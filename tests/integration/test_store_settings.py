@@ -164,4 +164,64 @@ async def test_a_key_with_control_characters_is_logged_escaped(
     async with engine.begin() as c:
         await set_setting(c, "pipeline.bad\nkey\x1b[31m", 1)
         await get_pipeline_settings(c)
-    assert "\n" not in caplog.text.strip() and "\x1b" not in caplog.text
+    messages = [record.getMessage() for record in caplog.records]
+    assert len(messages) == 1
+    assert "pipeline.bad" in messages[0]
+    assert "\\n" in messages[0] and "\\x1b" in messages[0]
+    assert "\n" not in messages[0] and "\x1b" not in messages[0]
+
+
+@pytest.mark.parametrize("key", ["PIPELINE.interval_seconds", "Pipeline.interval_seconds"])
+async def test_the_prefix_is_matched_exactly_not_without_regard_to_case(
+    engine: AsyncEngine, caplog: pytest.LogCaptureFixture, key: str
+) -> None:
+    async with engine.begin() as c:
+        await set_setting(c, key, 900)
+        assert await get_pipeline_settings(c) == PipelineSettings()
+    assert caplog.records == []
+
+
+def test_every_setting_has_bounds_and_its_default_lies_within_them() -> None:
+    names = {field.name for field in dataclasses.fields(PipelineSettings)}
+    assert set(store._BOUNDS) == names
+    for name, (low, high) in store._BOUNDS.items():
+        assert low <= getattr(PipelineSettings(), name) <= high, name
+
+
+def _edges() -> list[tuple[str, object, object]]:
+    """Each setting with its lowest and highest accepted value, and the nearest rejected ones."""
+    cases: list[tuple[str, object, object]] = []
+    for name, (low, high) in store._BOUNDS.items():
+        if name == "escalation_multiple":
+            cases += [(name, low, 0.99), (name, high, 1000.5)]
+        else:
+            cases += [(name, low, low - 1), (name, high, high + 1)]
+    return cases
+
+
+@pytest.mark.parametrize(("name", "inside", "outside"), _edges())
+async def test_a_value_just_inside_a_bound_is_used_and_just_outside_is_not(
+    engine: AsyncEngine,
+    caplog: pytest.LogCaptureFixture,
+    name: str,
+    inside: object,
+    outside: object,
+) -> None:
+    key = f"pipeline.{name}"
+    async with engine.begin() as c:
+        await set_setting(c, key, inside)
+        assert getattr(await get_pipeline_settings(c), name) == inside
+        assert caplog.records == []
+        await set_setting(c, key, outside)
+        assert (await get_pipeline_settings(c)) == PipelineSettings()
+    assert [key in record.getMessage() for record in caplog.records] == [True]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [n for n in store._BOUNDS if n.endswith(("_hours", "_minutes", "_days", "_seconds"))],
+)
+async def test_an_absurd_duration_is_ignored(engine: AsyncEngine, name: str) -> None:
+    async with engine.begin() as c:
+        await set_setting(c, f"pipeline.{name}", 10**18)
+        assert await get_pipeline_settings(c) == PipelineSettings()

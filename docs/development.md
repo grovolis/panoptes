@@ -102,6 +102,8 @@ The tables are declared as SQLAlchemy Core metadata in [src/panoptes/db/schema.p
 
 To add a migration, add a file to [src/panoptes/db/migrations/versions/](../src/panoptes/db/migrations/versions/) named after the next revision number and what it does, for example `0003_add_digests.py`. Follow the layout of [script.py.mako](../src/panoptes/db/migrations/script.py.mako): set `revision` to the new number as a string and `down_revision` to the previous one, write `upgrade()` with Alembic's `op` functions and `downgrade()` to undo it, dropping in the reverse order. Revisions are numbered in sequence, so a migration on a branch that falls behind `main` must be renumbered before it merges. Migrations ship inside the package, so the smoke test proves the image can find them. Add the tables a feature needs in the same change as the feature, and test the migration in `tests/integration/test_migrate.py` and `tests/integration/test_schema.py`.
 
+Tables keyed by `id` use SQLite's `AUTOINCREMENT` (`sqlite_autoincrement=True` in both `schema.py` and the migration), because ids are shown to users and passed back to commands, and an id must never be given to a second row. A foreign key column that does not lead the primary key or an index gets an index of its own, so that a cascade does not scan the child table.
+
 SQLite enforces foreign keys only on connections that ask for it, and the engine in [src/panoptes/db/engine.py](../src/panoptes/db/engine.py) does, so a test of a cascade must use that engine and not a bare connection.
 
 ## Tests

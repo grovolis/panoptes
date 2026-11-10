@@ -1,11 +1,10 @@
 import json
 import logging
 import math
-from collections.abc import Callable
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import Text, cast, select
+from sqlalchemy import Text, cast, func, select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
@@ -42,35 +41,39 @@ class PipelineSettings:
     silence_after_hours: int = 3
 
 
-def _positive_int(value: object) -> int:
-    # bool is an int in Python, and JSON `true` must not pass for 1.
-    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        raise ValueError
-    return value
-
-
-def _level(value: object) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 100:
-        raise ValueError
-    return value
-
-
-def _multiple(value: object) -> float:
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, int | float)
-        or not math.isfinite(value)
-        or value < 1
-    ):
-        raise ValueError
-    return float(value)
-
-
-_VALIDATORS: dict[str, Callable[[object], Any]] = {
-    field.name: _positive_int for field in fields(PipelineSettings)
+# The lowest and highest value accepted for each setting, inclusive. A stored value outside them
+# is ignored. The ceilings are what keeps later arithmetic safe: hours and minutes become
+# milliseconds, which must stay far inside a 64-bit integer, and counts bound loops and memory.
+_BOUNDS: dict[str, tuple[int, int]] = {
+    "interval_seconds": (1, 86_400),
+    "min_level": (0, 100),
+    "first_read_hours": (1, 8_760),
+    "max_events_per_stream": (1, 1_000_000),
+    "max_line_bytes": (1, 1_048_576),
+    "samples_first": (1, 100),
+    "samples_recent": (1, 100),
+    "escalation_multiple": (1, 1_000),
+    "escalation_min_count": (1, 1_000_000),
+    "resolve_after_hours": (1, 8_760),
+    "learning_days": (1, 365),
+    "unhealthy_after_minutes": (1, 10_080),
+    "restart_loop_count": (1, 1_000),
+    "restart_loop_minutes": (1, 10_080),
+    "unreachable_after_minutes": (1, 10_080),
+    "silence_after_hours": (1, 8_760),
 }
-_VALIDATORS["min_level"] = _level
-_VALIDATORS["escalation_multiple"] = _multiple
+_DEFAULTS = PipelineSettings()
+
+
+def _validated(name: str, value: object) -> int | float:
+    low, high = _BOUNDS[name]
+    wants_float = isinstance(getattr(_DEFAULTS, name), float)
+    # bool is an int in Python, and JSON `true` must not pass for 1.
+    if isinstance(value, bool) or not isinstance(value, int | float if wants_float else int):
+        raise ValueError
+    if not math.isfinite(value) or not low <= value <= high:
+        raise ValueError
+    return float(value) if wants_float else value
 
 
 def _warn_once(key: str, reason: str) -> None:
@@ -90,19 +93,19 @@ async def get_pipeline_settings(conn: AsyncConnection) -> PipelineSettings:
     # cast matters: a JSON column has numeric affinity, so SQLite hands back 900 as a number.
     rows = await conn.execute(
         select(settings.c.key, cast(settings.c.value, Text))
-        .where(settings.c.key.startswith(PREFIX, autoescape=True))
+        # Not LIKE, which SQLite matches without regard to case.
+        .where(func.substr(settings.c.key, 1, len(PREFIX)) == PREFIX)
         .order_by(settings.c.key)
         .limit(_MAX_ROWS)
     )
     chosen: dict[str, Any] = {}
     for key, raw in rows:
         name = key[len(PREFIX) :]
-        validate = _VALIDATORS.get(name)
-        if validate is None:
+        if name not in _BOUNDS:
             _warn_once(key, "which is not a pipeline setting")
             continue
         try:
-            chosen[name] = validate(json.loads(raw))
+            chosen[name] = _validated(name, json.loads(raw))
         except TypeError, ValueError, RecursionError:
             _warn_once(key, "whose value is not valid for it")
     return PipelineSettings(**chosen)

@@ -29,6 +29,7 @@ def upgrade() -> None:
         sa.Column("last_ok_ms", sa.BigInteger()),
         sa.Column("unreachable_since_ms", sa.BigInteger()),
         sa.Column("last_error", sa.Text()),
+        sqlite_autoincrement=True,
     )
 
     op.create_table(
@@ -62,6 +63,7 @@ def upgrade() -> None:
         sa.Column("last_event_ms", sa.BigInteger()),
         sa.Column("last_error", sa.Text()),
         sa.UniqueConstraint("source_id", "key", name="uq_streams_source_id_key"),
+        sqlite_autoincrement=True,
     )
 
     op.create_table(
@@ -89,7 +91,9 @@ def upgrade() -> None:
         sa.Column("at_ms", sa.BigInteger(), nullable=False),
         sa.Column("kind", sa.Text(), nullable=False),
         sa.Column("detail", sa.JSON(), nullable=False),
+        sqlite_autoincrement=True,
     )
+    op.create_index("ix_stream_changes_stream_id", "stream_changes", ["stream_id"])
 
     op.create_table(
         "patterns",
@@ -135,11 +139,13 @@ def upgrade() -> None:
         sa.Column("returns", sa.JSON(), nullable=False),
         sa.Column("muted_until_ms", sa.BigInteger()),
         sa.Column("pin", sa.Text()),
+        sqlite_autoincrement=True,
     )
     op.create_index(
         "ix_issues_source_id_stream_id_key", "issues", ["source_id", "stream_id", "key"]
     )
     op.create_index("ix_issues_status", "issues", ["status"])
+    op.create_index("ix_issues_stream_id", "issues", ["stream_id"])
 
     op.create_table(
         "issue_hours",
@@ -165,7 +171,9 @@ def upgrade() -> None:
         sa.Column("at_ms", sa.BigInteger(), nullable=False),
         sa.Column("slot", sa.Text(), nullable=False),
         sa.Column("text", sa.Text(), nullable=False),
+        sqlite_autoincrement=True,
     )
+    op.create_index("ix_issue_samples_issue_id", "issue_samples", ["issue_id"])
 
     op.create_table(
         "issue_events",
@@ -179,7 +187,9 @@ def upgrade() -> None:
         sa.Column("at_ms", sa.BigInteger(), nullable=False),
         sa.Column("type", sa.Text(), nullable=False),
         sa.Column("detail", sa.JSON(), nullable=False),
+        sqlite_autoincrement=True,
     )
+    op.create_index("ix_issue_events_issue_id", "issue_events", ["issue_id"])
 
     op.create_table(
         "runs",
@@ -193,6 +203,7 @@ def upgrade() -> None:
         sa.Column("new_issues", sa.Integer(), nullable=False),
         sa.Column("truncated_streams", sa.Integer(), nullable=False),
         sa.Column("error", sa.Text()),
+        sqlite_autoincrement=True,
     )
 
     op.create_table(
@@ -203,7 +214,9 @@ def upgrade() -> None:
         sa.Column("value", sa.Text(), nullable=False),
         sa.Column("note", sa.Text()),
         sa.Column("created_ms", sa.BigInteger(), nullable=False),
+        sqlite_autoincrement=True,
     )
+    op.create_index("ix_ignore_rules_stream_id", "ignore_rules", ["stream_id"])
 
     op.create_table(
         "settings",
@@ -214,15 +227,20 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_table("settings")
+    op.drop_index("ix_ignore_rules_stream_id", table_name="ignore_rules")
     op.drop_table("ignore_rules")
     op.drop_table("runs")
+    op.drop_index("ix_issue_events_issue_id", table_name="issue_events")
     op.drop_table("issue_events")
+    op.drop_index("ix_issue_samples_issue_id", table_name="issue_samples")
     op.drop_table("issue_samples")
     op.drop_table("issue_hours")
+    op.drop_index("ix_issues_stream_id", table_name="issues")
     op.drop_index("ix_issues_status", table_name="issues")
     op.drop_index("ix_issues_source_id_stream_id_key", table_name="issues")
     op.drop_table("issues")
     op.drop_table("patterns")
+    op.drop_index("ix_stream_changes_stream_id", table_name="stream_changes")
     op.drop_table("stream_changes")
     op.drop_table("stream_hours")
     op.drop_table("streams")

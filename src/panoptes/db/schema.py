@@ -3,6 +3,9 @@
 Migrations are written by hand and never import this module, so that each stays a frozen record
 of what it did. tests/integration/test_schema.py keeps the two in step.
 
+Rows keyed by `id` use AUTOINCREMENT, so that an id is never given to a second row: ids are shown to
+users and passed back to commands.
+
 Every `*_ms` column is milliseconds since the epoch, UTC; the `*_ns` checkpoint is nanoseconds
 because Docker timestamps are. Deleting a source removes everything that hangs off it.
 """
@@ -49,6 +52,7 @@ sources = Table(
     Column("last_ok_ms", BigInteger),
     Column("unreachable_since_ms", BigInteger),
     Column("last_error", Text),
+    sqlite_autoincrement=True,
 )
 
 streams = Table(
@@ -80,6 +84,7 @@ streams = Table(
     Column("last_event_ms", BigInteger),
     Column("last_error", Text),
     UniqueConstraint("source_id", "key", name="uq_streams_source_id_key"),
+    sqlite_autoincrement=True,
 )
 
 stream_hours = Table(
@@ -100,6 +105,8 @@ stream_changes = Table(
     # `created` or `image_changed`.
     Column("kind", Text, nullable=False),
     Column("detail", JSON, nullable=False),
+    Index("ix_stream_changes_stream_id", "stream_id"),
+    sqlite_autoincrement=True,
 )
 
 patterns = Table(
@@ -142,6 +149,8 @@ issues = Table(
     Column("pin", Text),
     Index("ix_issues_source_id_stream_id_key", "source_id", "stream_id", "key"),
     Index("ix_issues_status", "status"),
+    Index("ix_issues_stream_id", "stream_id"),
+    sqlite_autoincrement=True,
 )
 
 issue_hours = Table(
@@ -161,6 +170,8 @@ issue_samples = Table(
     # `first` or `recent`.
     Column("slot", Text, nullable=False),
     Column("text", Text, nullable=False),
+    Index("ix_issue_samples_issue_id", "issue_id"),
+    sqlite_autoincrement=True,
 )
 
 issue_events = Table(
@@ -171,6 +182,8 @@ issue_events = Table(
     Column("at_ms", BigInteger, nullable=False),
     Column("type", Text, nullable=False),
     Column("detail", JSON, nullable=False),
+    Index("ix_issue_events_issue_id", "issue_id"),
+    sqlite_autoincrement=True,
 )
 
 runs = Table(
@@ -186,6 +199,7 @@ runs = Table(
     Column("new_issues", Integer, nullable=False),
     Column("truncated_streams", Integer, nullable=False),
     Column("error", Text),
+    sqlite_autoincrement=True,
 )
 
 ignore_rules = Table(
@@ -198,6 +212,8 @@ ignore_rules = Table(
     Column("value", Text, nullable=False),
     Column("note", Text),
     Column("created_ms", BigInteger, nullable=False),
+    Index("ix_ignore_rules_stream_id", "stream_id"),
+    sqlite_autoincrement=True,
 )
 
 settings = Table(

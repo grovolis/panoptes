@@ -79,6 +79,7 @@ def describe_default(default: object) -> str | None:
 
 def declared(table: sa.Table) -> dict[str, Any]:
     return {
+        "autoincrement": bool(table.kwargs.get("sqlite_autoincrement")),
         "columns": {
             column.name: (
                 describe_type(column.type),
@@ -118,8 +119,13 @@ def declared(table: sa.Table) -> dict[str, Any]:
     }
 
 
-def reflected(inspector: sa.Inspector, name: str) -> dict[str, Any]:
+def reflected(connection: sa.Connection, inspector: sa.Inspector, name: str) -> dict[str, Any]:
+    # Reflection cannot see AUTOINCREMENT, so it is read from the statement that made the table.
+    statement = connection.exec_driver_sql(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)
+    ).scalar_one()
     return {
+        "autoincrement": "AUTOINCREMENT" in statement.upper(),
         "columns": {
             column["name"]: (
                 describe_type(column["type"]),
@@ -184,7 +190,10 @@ def differences(db: Path, metadata: sa.MetaData) -> list[str]:
                 if name not in metadata.tables
             ]
             for name in migrated & set(metadata.tables):
-                left, right = declared(metadata.tables[name]), reflected(inspector, name)
+                left, right = (
+                    declared(metadata.tables[name]),
+                    reflected(connection, inspector, name),
+                )
                 for facet in left:
                     found += facet_differences(f"{name}.{facet}", left[facet], right[facet])
     finally:
@@ -206,6 +215,8 @@ def test_migration_creates_exactly_the_declared_schema(tmp_path: Path) -> None:
         ("ALTER TABLE streams DROP COLUMN finished_ms", "streams.columns"),
         ("ALTER TABLE streams ADD COLUMN extra TEXT", "streams.columns"),
         ("DROP INDEX ix_issues_status", "issues.indexes"),
+        ("DROP INDEX ix_issue_samples_issue_id", "issue_samples.indexes"),
+        ("DROP INDEX ix_issues_stream_id", "issues.indexes"),
         ("CREATE INDEX ix_extra ON runs (started_ms)", "runs.indexes"),
         ("CREATE TABLE stray (id INTEGER)", "table stray is migrated but not declared"),
         ("DROP TABLE settings", "table settings is declared but not migrated"),
@@ -219,6 +230,18 @@ def test_comparison_fails_when_the_migrated_database_drifts(
     with closing(sqlite3.connect(db)) as conn, conn:
         conn.execute(statement)
     assert any(expected in line for line in differences(db, schema.metadata))
+
+
+def test_comparison_fails_when_the_migrated_table_lacks_autoincrement(tmp_path: Path) -> None:
+    db = tmp_path / "p.db"
+    upgrade_to_head(db)
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("PRAGMA writable_schema = ON")
+        conn.execute(
+            "UPDATE sqlite_master SET sql = replace(sql, ' AUTOINCREMENT', '') WHERE name = 'runs'"
+        )
+        conn.execute("PRAGMA writable_schema = OFF")
+    assert any("runs.autoincrement" in line for line in differences(db, schema.metadata))
 
 
 def _flip_nullable(metadata: sa.MetaData) -> None:
@@ -251,6 +274,15 @@ def _drop_foreign_key(metadata: sa.MetaData) -> None:
     metadata.tables["issue_hours"].foreign_keys.clear()
 
 
+def _drop_autoincrement(metadata: sa.MetaData) -> None:
+    del metadata.tables["issues"].kwargs["sqlite_autoincrement"]
+
+
+def _drop_an_index(metadata: sa.MetaData) -> None:
+    table = metadata.tables["ignore_rules"]
+    table.indexes -= {i for i in table.indexes if i.name == "ix_ignore_rules_stream_id"}
+
+
 def _change_primary_key(metadata: sa.MetaData) -> None:
     table = metadata.tables["patterns"]
     table.c.fingerprint.primary_key = False
@@ -268,6 +300,8 @@ def _change_primary_key(metadata: sa.MetaData) -> None:
         (_drop_unique, "streams.unique"),
         (_drop_foreign_key, "issue_hours.foreign_keys"),
         (_change_primary_key, "patterns.primary_key"),
+        (_drop_autoincrement, "issues.autoincrement"),
+        (_drop_an_index, "ignore_rules.indexes"),
     ],
 )
 def test_comparison_fails_when_the_declared_metadata_drifts(
@@ -300,7 +334,8 @@ def test_downgrade_removes_the_tables_and_upgrade_restores_them(tmp_path: Path) 
         names = {
             row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
         }
-    assert names == {"alembic_version"}
+    # SQLite keeps its own sequence table once any AUTOINCREMENT table has existed.
+    assert names - {"sqlite_sequence"} == {"alembic_version"}
     upgrade_to_head(db)
     assert differences(db, schema.metadata) == []
 
@@ -388,6 +423,17 @@ async def _seed_source(engine: AsyncEngine, name: str) -> dict[str, int]:
     await _insert(
         engine, schema.ignore_rules, kind="stream", stream_id=stream, value="web", created_ms=1
     )
+    await _insert(
+        engine,
+        schema.runs,
+        started_ms=1,
+        events_read=0,
+        candidates=0,
+        patterns=0,
+        known_or_ignored=0,
+        new_issues=0,
+        truncated_streams=0,
+    )
     return {"source": source, "stream": stream, "issue": issue}
 
 
@@ -439,3 +485,49 @@ async def test_cascade_removes_a_streams_rows_but_not_its_sources(engine: AsyncE
         await _count(engine, t)
         for t in (schema.issue_hours, schema.issue_samples, schema.issue_events)
     } == {0}
+
+
+KEYED_BY_ID = [table for table in schema.metadata.sorted_tables if "id" in table.c]
+
+
+def test_every_table_with_an_id_has_one_and_it_is_autoincrement() -> None:
+    assert {t.name for t in KEYED_BY_ID} == {
+        "sources",
+        "streams",
+        "stream_changes",
+        "issues",
+        "issue_samples",
+        "issue_events",
+        "runs",
+        "ignore_rules",
+    }
+    for table in KEYED_BY_ID:
+        assert table.kwargs.get("sqlite_autoincrement") is True, table.name
+
+
+@pytest.mark.parametrize("table", KEYED_BY_ID, ids=lambda t: t.name)
+async def test_an_id_is_never_reused(engine: AsyncEngine, table: sa.Table) -> None:
+    await _seed_source(engine, "alpha")
+    async with engine.begin() as conn:
+        row = (await conn.execute(sa.select(table).order_by(table.c.id.desc()))).first()
+        assert row is not None
+        values = dict(row._mapping)
+        old = values.pop("id")
+        await conn.execute(sa.delete(table).where(table.c.id == old))
+        result = await conn.execute(sa.insert(table).values(**values))
+        assert result.inserted_primary_key is not None
+        assert result.inserted_primary_key[0] > old
+
+
+def test_every_foreign_key_column_leads_a_key_or_an_index() -> None:
+    for table in schema.metadata.sorted_tables:
+        leading = {tuple(table.primary_key.columns.keys())[:1]}
+        leading |= {
+            tuple(c.name for c in constraint.columns)[:1]
+            for constraint in table.constraints
+            if isinstance(constraint, sa.UniqueConstraint)
+        }
+        leading |= {tuple(c.name for c in index.columns)[:1] for index in table.indexes}
+        for constraint in table.foreign_key_constraints:
+            first = (constraint.column_keys[0],)
+            assert first in leading, f"{table.name}.{first[0]} has no index"
