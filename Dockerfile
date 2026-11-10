@@ -46,9 +46,11 @@ RUN groupadd --gid 10001 panoptes \
     && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin panoptes \
     && install --directory --owner 10001 --group 10001 /data
 
-# The runtime installs nothing, and pip's vendored dependencies were the only fixable HIGH findings.
-RUN rm -rf /usr/local/lib/python3.14/site-packages/pip /usr/local/lib/python3.14/site-packages/pip-*.dist-info \
-    /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.14
+# Nothing installs packages at run time, and pip would only add findings to image scans. The
+# import check fails the build if a new base image keeps pip somewhere the globs miss.
+RUN rm -rf /usr/local/lib/python3.*/site-packages/pip /usr/local/lib/python3.*/site-packages/pip-*.dist-info \
+        /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.* \
+    && ! python3 -c 'import pip' 2>/dev/null
 
 # Without it the working directory is the root, and anything that resolves a relative path
 # would start from there.
