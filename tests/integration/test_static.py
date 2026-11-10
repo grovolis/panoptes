@@ -1,6 +1,11 @@
 from pathlib import Path
 
+import pytest
+from fastapi import FastAPI
 from httpx import AsyncClient
+
+from panoptes.api.static import mount_web
+from panoptes.errors import StartupError
 
 
 async def test_serves_index_and_assets(client_with_web: AsyncClient) -> None:
@@ -24,3 +29,8 @@ async def test_paths_outside_web_dir_fall_back_to_index(
     for path in ("/..%2fsecret.txt", "/%2e%2e/secret.txt", "/%00"):
         r = await client_with_web.get(path)
         assert r.status_code == 200 and "<title>Panoptes</title>" in r.text
+
+
+def test_refuses_a_web_dir_without_index(tmp_path: Path) -> None:
+    with pytest.raises(StartupError):
+        mount_web(FastAPI(), tmp_path)

@@ -20,6 +20,13 @@ def prepare_data_dir(data_dir: Path) -> None:
         ) from None
 
 
+def check_web_dir(web_dir: Path) -> None:
+    if not (web_dir / "index.html").is_file():
+        raise StartupError(
+            f"PANOPTES_WEB_DIR is {web_dir}, which is not a directory containing index.html."
+        )
+
+
 def check_port_free(host: str, port: int) -> None:
     try:
         family, kind, proto, _, address = socket.getaddrinfo(

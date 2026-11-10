@@ -12,11 +12,13 @@ from panoptes.config import load_settings
 from panoptes.db.engine import create_engine
 from panoptes.db.migrate import upgrade_to_head
 from panoptes.errors import StartupError
-from panoptes.preflight import check_port_free, prepare_data_dir
+from panoptes.preflight import check_port_free, check_web_dir, prepare_data_dir
 
 
 def _hub() -> int:
     settings = load_settings()
+    if settings.web_dir is not None:
+        check_web_dir(settings.web_dir)
     prepare_data_dir(settings.data_dir)
     check_port_free(settings.host, settings.port)
     upgrade_to_head(settings.database_path)

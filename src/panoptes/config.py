@@ -59,6 +59,13 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         for name in Settings.model_fields
         if _PREFIX + name.upper() in source
     }
+    # An empty value is almost always a variable left blank in a compose file, and an empty path
+    # would quietly mean the working directory.
+    for name, value in values.items():
+        if value == "":
+            raise StartupError(
+                f"{_PREFIX}{name.upper()} must be left unset or given a value (got '')."
+            )
     try:
         return _MappingSettings(**values)
     except ValidationError as error:

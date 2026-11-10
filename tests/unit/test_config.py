@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from panoptes.config import load_settings
+from panoptes.config import Settings, load_settings
 from panoptes.errors import StartupError
 
 
@@ -30,6 +30,14 @@ def test_invalid_port_is_one_plain_sentence(value: str) -> None:
         load_settings({"PANOPTES_PORT": value})
     assert "PANOPTES_PORT" in str(e.value) and repr(value) in str(e.value)
     assert "\n" not in str(e.value) and "Traceback" not in str(e.value)
+
+
+@pytest.mark.parametrize("name", [f"PANOPTES_{field.upper()}" for field in Settings.model_fields])
+def test_empty_value_is_one_plain_sentence(name: str) -> None:
+    # An empty path would resolve to the working directory, which in the image is the root.
+    with pytest.raises(StartupError) as e:
+        load_settings({name: ""})
+    assert str(e.value) == f"{name} must be left unset or given a value (got '')."
 
 
 def test_invalid_log_level_names_the_choices() -> None:

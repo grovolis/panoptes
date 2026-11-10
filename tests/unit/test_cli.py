@@ -65,6 +65,42 @@ def test_hub_serves_with_the_configured_log_level(
     assert served["port"] == unused_tcp_port and served["log_level"] == "warning"
 
 
+def test_hub_refuses_empty_web_dir_plainly(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    unused_tcp_port: int,
+) -> None:
+    monkeypatch.setattr("uvicorn.run", lambda app, **options: None)
+    monkeypatch.setenv("PANOPTES_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("PANOPTES_HOST", "127.0.0.1")
+    monkeypatch.setenv("PANOPTES_PORT", str(unused_tcp_port))
+    monkeypatch.setenv("PANOPTES_WEB_DIR", "")
+    assert main(["hub"]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("panoptes: error: PANOPTES_WEB_DIR ") and err.count("\n") == 1
+    assert "Traceback" not in err
+
+
+def test_hub_checks_web_dir_before_touching_the_database(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    unused_tcp_port: int,
+) -> None:
+    monkeypatch.setattr("uvicorn.run", lambda app, **options: None)
+    web_dir = tmp_path / "web"
+    web_dir.mkdir()
+    monkeypatch.setenv("PANOPTES_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("PANOPTES_HOST", "127.0.0.1")
+    monkeypatch.setenv("PANOPTES_PORT", str(unused_tcp_port))
+    monkeypatch.setenv("PANOPTES_WEB_DIR", str(web_dir))
+    assert main(["hub"]) == 1
+    err = capsys.readouterr().err
+    assert str(web_dir) in err and "Traceback" not in err
+    assert not (tmp_path / "panoptes.db").exists()
+
+
 def test_hub_reports_busy_port_plainly(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:

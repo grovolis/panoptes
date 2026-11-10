@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from panoptes.errors import StartupError
-from panoptes.preflight import check_port_free, prepare_data_dir
+from panoptes.preflight import check_port_free, check_web_dir, prepare_data_dir
 
 
 @pytest.fixture
@@ -43,3 +43,21 @@ def test_unusable_address_is_not_reported_as_a_busy_port() -> None:
     with pytest.raises(StartupError) as e:
         check_port_free("192.0.2.1", 7266)
     assert "PANOPTES_HOST" in str(e.value) and "already in use" not in str(e.value)
+
+
+def test_web_dir_with_index_is_accepted(web_dir: Path) -> None:
+    check_web_dir(web_dir)
+
+
+@pytest.mark.parametrize("kind", ["missing", "empty directory", "file"])
+def test_web_dir_must_be_a_directory_with_index(tmp_path: Path, kind: str) -> None:
+    web_dir = tmp_path / "web"
+    if kind == "empty directory":
+        web_dir.mkdir()
+    elif kind == "file":
+        web_dir.write_text("")
+    with pytest.raises(StartupError) as e:
+        check_web_dir(web_dir)
+    assert str(e.value) == (
+        f"PANOPTES_WEB_DIR is {web_dir}, which is not a directory containing index.html."
+    )

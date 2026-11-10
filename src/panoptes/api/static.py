@@ -3,8 +3,11 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 
+from panoptes.preflight import check_web_dir
+
 
 def mount_web(app: FastAPI, web_dir: Path) -> None:
+    check_web_dir(web_dir)
     root = web_dir.resolve()
     index = root / "index.html"
 
