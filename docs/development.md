@@ -8,7 +8,7 @@ This guide covers setting up a working copy, the commands CI runs, and the conve
 |---|---|---|
 | [uv](https://docs.astral.sh/uv/) | 0.13.7 is used for the image build | the `uv` stage of the [Dockerfile](../Dockerfile) |
 | Python | 3.14, installed by uv if missing | [.python-version](../.python-version), and `requires-python` in [pyproject.toml](../pyproject.toml) |
-| Node.js and npm | Node 26 or later | `engines` in [web/package.json](../web/package.json), which CI also reads; the image builds the web app on `node:26-alpine` |
+| Node.js and npm | Node 26 | `engines` in [web/package.json](../web/package.json), which CI also reads; the image builds the web app on `node:26-alpine` |
 | Docker | with the Buildx plugin | used by `make image`, `make smoke` and `make lint-ci`; the Compose plugin is needed only for the README's quick start |
 | Make | GNU Make; the 3.81 that ships with macOS works | the [Makefile](../Makefile) |
 
@@ -34,21 +34,21 @@ make smoke
 - `make format` applies Ruff's fixes and formatting, and Prettier's.
 - `make build` builds the web app into `web/dist`.
 - `make image` builds the container image as `panoptes:dev` for the host platform.
-- `make smoke` runs [scripts/smoke.sh](../scripts/smoke.sh) against `panoptes:dev`. It starts the image with a read-only root filesystem, no capabilities and one data volume, then checks the health endpoint, the web app, the JSON 404 for unknown API paths, the user id, the version command and the error for an unwritable data directory.
+- `make smoke` runs [scripts/smoke.sh](../scripts/smoke.sh) against `panoptes:dev`. It starts the image with a read-only root filesystem, no capabilities and one data volume, then checks the health endpoint, the web app, the JSON 404 for unknown API paths, the user id, the version command, the error for an unwritable data directory and the error for an empty setting.
 - `make lint-ci` lints the workflows with actionlint, run from its container image.
 
 CI builds and smoke-tests both `linux/amd64` and `linux/arm64`. To check the other platform locally, build it under its own tag and point the smoke test at it. On an arm64 machine:
 
 ```sh
 docker buildx build --platform linux/amd64 --load -t panoptes:dev-amd64 .
-SMOKE_SLOWDOWN=8 scripts/smoke.sh panoptes:dev-amd64 linux/amd64
+SMOKE_SLOWDOWN=3 scripts/smoke.sh panoptes:dev-amd64 linux/amd64
 ```
 
-An emulated platform is several times slower. `SMOKE_SLOWDOWN`, a whole number and 1 by default, scales the script's waits and time-outs.
+An emulated platform is several times slower. `SMOKE_SLOWDOWN`, a whole number and 1 by default, scales the script's waits and time-outs, and above 1 it also raises the image's 5 s health check timeout by the same factor. CI uses 3 for its emulated arm64 run.
 
 ## Running the hub and the web app
 
-The hub serves the API and, when `PANOPTES_WEB_DIR` points at a build, the web app. Its settings come from environment variables with the `PANOPTES_` prefix: `PANOPTES_DATA_DIR` (default `/data`), `PANOPTES_HOST` (default `0.0.0.0`), `PANOPTES_PORT` (default `7266`), `PANOPTES_LOG_LEVEL` (default `info`) and `PANOPTES_WEB_DIR`.
+The hub serves the API and, when `PANOPTES_WEB_DIR` points at a build, the web app. Its settings come from environment variables with the `PANOPTES_` prefix: `PANOPTES_DATA_DIR` (default `/data`), `PANOPTES_HOST` (default `0.0.0.0`), `PANOPTES_PORT` (default `7266`), `PANOPTES_LOG_LEVEL` (default `info`) and `PANOPTES_WEB_DIR`. A variable that is set must have a value: the hub refuses to start on an empty one rather than fall back to the working directory or a default. When `PANOPTES_WEB_DIR` is set, it must be a directory containing `index.html`.
 
 To work on the web app with hot reload, run the hub in one terminal:
 

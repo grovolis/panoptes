@@ -68,7 +68,7 @@ docker compose down -v
 
 ## Development
 
-With [uv](https://docs.astral.sh/uv/), Node 26 or later, Docker and Make installed:
+With [uv](https://docs.astral.sh/uv/), Node 26, Docker and Make installed:
 
 ```sh
 make setup
