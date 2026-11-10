@@ -179,9 +179,18 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
+          # Assigned on its own line, because a failure inside a for loop's word list would not stop
+          # the script and the check would pass without having looked at anything.
+          shas=$(git rev-list --no-merges "$HEAD_SHA" --not "origin/$BASE_REF")
+          # An empty list means the range was misread, not that the pull request is fine, so fail.
+          if [ -z "$shas" ]; then
+            echo "::error::No commits were found between origin/$BASE_REF and the head of the pull request."
+            exit 1
+          fi
           missing=0
-          for sha in $(git rev-list --no-merges "$HEAD_SHA" --not "origin/$BASE_REF"); do
-            if [ -z "$(git show --no-patch --format='%(trailers:key=Signed-off-by,valueonly)' "$sha")" ]; then
+          for sha in $shas; do
+            trailers=$(git show --no-patch --format='%(trailers:key=Signed-off-by,valueonly)' "$sha")
+            if [ -z "$trailers" ]; then
               echo "::error::Commit $sha has no Signed-off-by trailer. Amend it with git commit -s, or rebase with --signoff."
               missing=1
             fi
