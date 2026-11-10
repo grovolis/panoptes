@@ -1,0 +1,4 @@
+* text=auto eol=lf
+*.png binary
+uv.lock linguist-generated
+web/package-lock.json linguist-generated

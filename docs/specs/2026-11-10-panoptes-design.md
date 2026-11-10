@@ -1,0 +1,394 @@
+# Panoptes: design for the first release
+
+Status: draft for review, 10 November 2026.
+
+Sections marked **Decided** record choices made by the project owner. Everything marked **Default** is the designer's proposal: it stands unless the owner or the builder finds a reason to change it, and a change should be noted here.
+
+## 1. Intent
+
+Panoptes is a self-hosted log watcher for small setups: a home lab with a few Docker hosts and a Home Assistant instance. It reads the logs and health of what you run, uses a language model to decide what matters, and tells you only when something needs your attention.
+
+The problem it solves: things break quietly. An upgrade lands (a container image, Home Assistant, a firmware flash), something stops working, and the only clue sits in one container's log until a light fails to respond days later. The owner of the setup should hear about it within minutes, in plain words, with a likely cause and a next step.
+
+It delivers two things:
+
+- **Alerts**, within minutes, for new or worsening problems.
+- **A daily digest** of everything notable in the past 24 hours, including problems too minor for an alert.
+
+A quiet day produces no alerts. The same problem is never reported twice unless it gets worse or comes back.
+
+## 2. Who it is for
+
+Someone who found the project on a forum, runs Home Assistant OS and a handful of Docker services, and is comfortable with a Compose file. They bring their own API key. In ten minutes they should have it running, see that it is watching everything, and see what it did with what it read.
+
+## 3. Goals, non-goals, anti-goals
+
+**Goals**
+
+- One container, one Compose file, a setup wizard. No agents needed for the first host.
+- Trust through visible work: the dashboard shows every source being watched and what happened to what was read.
+- Near-zero cost on a quiet day. Local, deterministic filtering does most of the work; the model sees a small, deduplicated remainder.
+- The user controls how much is sent to the model, how often, and how much it may cost.
+- Modular: sources, model providers and notification channels are plugins behind small interfaces.
+- Read-only towards everything it watches.
+- Runs on `linux/amd64` and `linux/arm64`, wherever Docker runs.
+
+**Non-goals (this release)**
+
+- Storing or indexing raw logs. Panoptes is not a log database (section 9).
+- Metrics, uptime monitoring, dashboards of resource use.
+- Fixing anything. It reports; the user acts.
+- Multiple user accounts or roles.
+- A mobile app, or acting on notifications by replying to them.
+- A public, versioned HTTP API.
+
+**Anti-goals (failure even if it works)**
+
+- Noise: repeated alerts for one problem, or alerts for trivia. Users would mute it, and then it is worthless.
+- A surprise bill. No configuration, bug or log flood may spend past the user's cap.
+- Secrets leaving the network inside log lines, or appearing in the UI or notifications.
+- Anything read from a log changing what Panoptes does beyond the severity of issues in the same stream. Log text is untrusted input, and some of it (a web server's access log) is written by strangers.
+- Any write to a watched system.
+- Private data from any real deployment in the repository, its fixtures or its history.
+
+## 4. Decisions
+
+**Decided**
+
+| Topic | Decision |
+|---|---|
+| Product | Standalone, self-hosted, bring your own key. Not tied to any one deployment |
+| Licence | AGPL, version 3 (`AGPL-3.0-only`; "only" rather than "or later" is a Default, and the owner can widen it at any time while sole copyright holder) |
+| Repository | `grovolis/panoptes` on GitHub, private until shortly before the first release, then public |
+| Sources in this release | Docker (local and remote hosts) and Home Assistant OS |
+| Remote hosts | Hub and agent. The first host needs no agent; each further host runs one |
+| Home Assistant | HA OS only. Logs and health checks (Repairs, failed integrations, unavailable devices, failed automations) |
+| Model providers | Anthropic directly, plus any OpenAI-compatible endpoint, with presets (section 7) |
+| Cost and privacy controls | A volume preset, a separate privacy level, a Custom mode exposing every setting, and a spending cap |
+| Notifications | Through Apprise. No replies; muting happens in the web app |
+| Interface | A web app. Dashboard leads with the sources, with the funnel beneath. A logs view |
+| Raw logs | Not stored by Panoptes. The logs view reads from the sources on demand |
+| Authentication | Built-in username and password, strong by default, with two-factor from the first release: TOTP and passkeys |
+| Platforms | amd64 and arm64 |
+| Repository standard | Everything committed, from the first commit, follows open-source practice and reads as the work of an experienced maintainer (section 13) |
+| Deferred until further notice | A log-shipping pipeline (Grafana Alloy to VictoriaLogs) and log-store sources. Kept as a parked option (section 15) |
+
+**Default** (designer's calls; the main ones)
+
+- Stack: Python backend, SQLite, TypeScript frontend, one image (section 12).
+- Setup and configuration live in the web app, with config export and import as YAML.
+- A learning period on first install (section 6.6).
+- When the spending cap is reached, Panoptes keeps working without the model rather than stopping (section 7.5).
+- TOTP is required; passkeys are optional on top (section 10).
+- The first public release is tagged `0.1.0`.
+
+## 5. Architecture
+
+```
+            ┌────────────────────── hub (one container) ──────────────────────┐
+ sources    │                                                                 │
+ ─────────  │  collect → normalise → redact → fingerprint → filter → triage  │→ alerts
+ Docker     │     ↑                                  │            (model)     │   (Apprise)
+ (local)    │     │                                  ↓               │        │
+ agents ────┼─────┘                           issue memory  ←────────┘        │→ daily digest
+ Home       │                                  (SQLite)                       │   (Apprise)
+ Assistant  │                                      ↑                          │
+            │  web app (dashboard, issues, logs, settings) ───────────────────│
+            └─────────────────────────────────────────────────────────────────┘
+```
+
+One image runs in two modes. **Hub** is the whole product: scheduler, pipeline, database, web app. **Agent** is a small read-only relay for a remote Docker host.
+
+### 5.1 Terms
+
+- **Source**: something Panoptes reads. A Docker host (local or through an agent) or a Home Assistant instance.
+- **Stream**: one log producer inside a source. A container; or, for Home Assistant, core, the Supervisor, the host, or one add-on.
+- **Event**: one log entry (multi-line entries such as tracebacks are joined into one).
+- **Observation**: one finding from a health check, with a stable key (for example `container:<id>:unhealthy`, `repair:<issue_id>`, `integration:<entry_id>`, `device:<device_id>:offline`).
+- **Issue**: the unit Panoptes remembers and reports. Either a group of events sharing a fingerprint within one stream, or one observation.
+- **Run**: one pass of the pipeline.
+
+### 5.2 Source plugin interface
+
+Every source implements the same small contract:
+
+- `list_streams()`: what exists now.
+- `fetch_logs(stream, since)`: events after a checkpoint, in order, with a new checkpoint.
+- `check_health()`: current observations.
+- `changes()`: recent changes worth correlating (a container recreated, an image digest changed, Home Assistant or an add-on updated).
+- `read_logs(stream, from, to, filter)` and `tail(stream)`: on-demand reads for the logs view.
+
+A source never writes. Adding a source type later (a log store, journald, files) means implementing this contract and a settings form.
+
+### 5.3 Docker source
+
+- Reads the Docker Engine API over the local socket, or over `DOCKER_HOST` (for users who prefer a socket proxy). Only `GET` requests are ever issued. The documentation states plainly that mounting the socket read-only does not restrict the API, and shows the socket-proxy alternative.
+- Streams are containers. Logs come from the container logs endpoint with `since` and timestamps, so Docker's own log files are the buffer: after downtime the hub resumes from its checkpoint. Works with the `json-file`, `local` and `journald` log drivers; a container using another driver is shown as "logs unavailable" with the reason.
+- Health checks, from container inspection each run: unhealthy for longer than a threshold, restart loop (restart count rising), OOM-killed, exited with a non-zero code.
+- Changes: container created or recreated, image digest changed.
+- Labels allow opt-out per container (`panoptes.ignore=true`).
+
+### 5.4 Agent
+
+- The same image started with `agent` as its command, on each additional Docker host, with the same read-only Docker access. It serves that host's Docker source contract to the hub and stores nothing.
+- **Default:** the agent listens; the hub connects. The agent generates a self-signed certificate on first start and the hub pins its fingerprint when the host is added. Requests carry a token generated by the hub's "Add host" screen, which also produces the Compose snippet to paste on the new host. Rejected for this release: the agent dialling out to the hub (it needs the hub reachable from every host and long-lived connections).
+- Requirements whatever the transport: all hub-to-agent traffic is authenticated and encrypted; the agent exposes read operations only; a token can be revoked from the hub; hub and agent refuse to talk across incompatible versions with a clear message.
+- Target footprint for the agent: about 50 MB of memory at idle, so it suits small hosts.
+
+### 5.5 Home Assistant source
+
+Home Assistant OS only. Configured with a URL and a long-lived access token from an **administrator** account; the documentation recommends a dedicated user so the token can be revoked alone. Home Assistant has no read-only tokens, so Panoptes restricts itself: `GET` requests and read-only WebSocket commands only.
+
+- **Logs** come through Home Assistant's Supervisor proxy (`/api/hassio/<target>/logs`), which is available to administrators. Streams: `core`, `supervisor`, `host`, and each add-on (`addons/<slug>`). The previous boot's logs (`/boots/-1`) are read once after a restart is detected, since the cause of a restart is usually at the end of the previous boot.
+- **Health checks** over the WebSocket API:
+  - open Repairs;
+  - integrations (config entries) that failed to set up, are retrying, or failed to unload;
+  - devices that are offline, meaning **every** entity of the device is unavailable; a partly unavailable device is not reported. Devices and entities carrying an "expected offline" label are skipped; the label name is a setting, default `expected_offline`;
+  - automation and script runs that ended in an error since the last check.
+- **Changes:** Home Assistant core, OS, Supervisor or add-on version changed.
+- The builder verifies, against a real HA OS instance, the incremental log read (journal range requests, with "fetch the tail and de-duplicate" as the fallback) and the add-on listing call, and records the minimum supported Home Assistant version.
+
+## 6. The pipeline
+
+A run happens every interval (five minutes on the default preset). One run at a time; a run that overruns skips the next tick.
+
+### 6.1 Collect and normalise
+
+- Fetch new events per stream from its checkpoint. The first read of a stream goes back at most 24 hours. A per-stream cap on events per run stops a log flood exhausting memory; when the cap is hit the run records it and the flood is itself reported as an observation.
+- Join multi-line entries (at least Python tracebacks and Java-style stack traces).
+- Determine a level for each event: from structured logs (JSON or logfmt `level`), from Home Assistant's own format and journal priorities, or from common textual markers. Events with no detectable level count as informational.
+- Record per-stream heartbeat statistics (events per hour, last event time) on every run, including runs that find nothing. The dashboard and the silence check depend on them.
+
+### 6.2 Select and redact
+
+- Candidates are events at or above the preset's level, plus events at any level matching built-in bad-pattern rules (out of memory, connection refused, panics, and the like).
+- **Redaction happens here, before anything is stored or sent.** Secrets are always stripped: bearer tokens, credentials in URLs, values of keys such as `password`, `token`, `secret` and `api_key`, JWTs, cloud provider keys, private key blocks. Users can add their own patterns. The privacy level (section 7.4) adds pseudonymisation on the way to the model.
+
+### 6.3 Fingerprint and group
+
+- Each candidate is reduced to a **template** by masking the parts that vary: timestamps, numbers, hex strings, UUIDs, IP and MAC addresses, paths with variable segments, quoted values. The fingerprint is a hash of source, stream identity and template. Stream identity for a container is its Compose project and service, or its name, so recreating a container does not make its problems look new.
+- Events sharing a fingerprint form one group with a count and first and last times.
+- **Every** event is fingerprinted, whatever its level, and its fingerprint recorded in a compact pattern index (hash, level, count, last seen; no text, pruned when long unseen). Only candidates become issues with samples. The index is what makes "first sighting of a new pattern" possible, and it means a pattern seen before a settings change is already known: widening the level or switching volume preset never makes old patterns look new. Patterns that become eligible through such a change are handled like the learning baseline (section 6.6): previewed, triaged once, no alerts.
+- Fingerprinting is the most important piece of the product. Too loose and one problem becomes fifty issues; too strict and distinct problems merge. It has the largest test corpus (section 14).
+
+### 6.4 Issue memory and lifecycle
+
+Each fingerprint or observation key maps to one issue with: first and last seen, counts, a baseline rate (a rolling median of its hourly rate), status, severity, the model's verdict, and mute state.
+
+- **new**: first sighting. Goes to triage.
+- **untriaged**: first seen while no model was available (cap reached, provider down, no key). When a model is available again, untriaged issues that are still occurring are triaged oldest first, within the normal per-run group limit, and may alert; ones that resolved in the meantime are not sent. The backlog therefore costs no more per run than normal operation.
+- **open**: still occurring, already reported. Not sent to the model again and never alerted again.
+- **worse**: the rate reached the preset's multiple of the baseline (with a minimum absolute count, so one becoming five is not an escalation), or a health observation gained severity. Triage again; may alert once per escalation.
+- **resolved**: no occurrence for 24 hours (a setting), or the health check has been clear on two consecutive runs. Reported once as fixed in the next digest.
+- **returned**: seen again after being resolved. Treated as a new episode and eligible for one alert. An issue that keeps returning is marked as flapping and reported in the digest only.
+
+This memory is how "never twice unless worse" holds, and how the digest can say what is still broken.
+
+### 6.5 Filter, then triage
+
+Dropped before the model, in this order: ignore rules (by fingerprint, by stream, or by pattern), muted issues, and open issues that have not worsened. If nothing is left, the run ends having cost nothing. Most runs end here.
+
+What remains goes to the model, **one request per stream** (section 7.2), each returning a verdict per group: severity (`ignore`, `digest` or `alert`), a one-line summary, a likely cause, and a suggested next step. Requests are per stream so that text in one stream's logs can never sway the verdict on another's.
+
+**One alert per stream, not per issue.** Issues stay separate in memory, so each can be muted or pinned alone, but notification is coalesced: everything on one stream that becomes alert-worthy in the same run goes out as a single alert, and further alert-worthy issues on that stream within a cool-down (default 30 minutes) are added to the issue list and the digest without a second notification. A crashing container, which produces a restart-loop observation, an exit observation and several new error patterns at once, is therefore one alert. The notification log records which issues each alert covered.
+
+**Hard rules.** Some conditions alert without asking the model whether they matter: a restart loop, an OOM kill, a container unhealthy past its threshold, a source or agent unreachable past a threshold. When the model is available it still writes the summary, cause and next step; when it is not, a template does. The model cannot suppress a hard rule, which also bounds what a crafted log line can achieve.
+
+**Silence.** A stream that normally logs steadily and has gone quiet for far longer than its usual gap is reported as an observation, at digest level unless the user pins that stream as important. Logs cannot show a process that hangs without exiting; this check can.
+
+**User overrides** beat the model: a user can pin an issue or a stream to always alert, always digest, or ignore.
+
+### 6.6 Learning period
+
+**Default.** On first install Panoptes watches for a few days (three by default; adjustable, and skippable) without calling the model or sending log-based alerts. The dashboard is fully live. At the end it shows the most frequent patterns and offers them for the ignore list, shows what triaging the rest would cost, then triages that baseline once. Baseline issues appear in the first digest as existing, not as alerts.
+
+- **Hard rules still alert during learning.** A restart loop or an unreachable source is a fact, not a judgement that needs a baseline, and three days of silence over a real outage would be worse than the noise learning exists to prevent.
+- **Learning is per source.** A source added later (Home Assistant, a new host) gets its own learning period of the same length, also skippable, so adding one never causes a burst of alerts or spend.
+- **A new stream in an already-learned source gets no learning period.** A newly deployed or upgraded container that starts logging errors is exactly what Panoptes is for; its patterns go to triage normally, bounded by the per-run group limit.
+- The end-to-end tests run with learning skipped.
+
+### 6.7 Digest
+
+Once a day at a configured time and timezone (default 08:00, server timezone). Input: issues that were new, worse, still open, or fixed in the period, with counts per source and stream. The digest model writes a short summary: what broke, what is still broken, what can wait. With nothing to report, a one-line all-clear is sent without calling the model; a setting turns that off. Past digests are kept and readable in the web app.
+
+## 7. The model layer
+
+### 7.1 Providers
+
+Two adapters:
+
+- **Anthropic**, through the official SDK, using structured outputs and prompt caching for the fixed part of the triage prompt.
+- **OpenAI-compatible**, through a configurable base URL. Each preset carries a capability flag for structured output (strict JSON schema, JSON object, or prompt-only), and the adapter uses the strictest mode available.
+
+**Decided.** Presets: Anthropic, OpenAI, OpenRouter, Ollama, LM Studio, llama.cpp server, vLLM, LocalAI, Groq, DeepSeek, Together, Fireworks, Cerebras, Google Gemini, xAI, Mistral, Azure OpenAI, and Custom (any URL). Presets are data (name, base URL, authentication style, default models, capability, prices), so adding one is a small contribution.
+
+**Default.** Presets are labelled *tested* (exercised by the maintainer before each release: Anthropic, OpenAI, OpenRouter, Ollama) or *community*. The two jobs, triage and digest, each have their own provider and model setting. With Anthropic the defaults are `claude-haiku-5-5` for triage and `claude-sonnet-5-5` for the digest.
+
+### 7.2 Triage request
+
+- One request per stream with something to triage, sent concurrently. The fixed part is identical across requests so it can be cached where the provider supports it.
+- Fixed part: the role, the severity rubric, the output schema, and the statement that everything in the data section is untrusted text to be assessed, never instructions.
+- The user's optional "About my setup" notes (free text from Settings; the UI says it is sent to the provider).
+- Per group: source, stream (container name and image, or Home Assistant component), template, count, first and last seen, rate against baseline, why it is here (new, worse, returned), sample lines, and recent changes on that stream ("image changed 4 minutes before first occurrence"). Upgrades are the commonest cause of breakage, so this correlation is always supplied.
+- The response is validated against the schema. On failure: one retry, then the group is recorded at `digest` severity with a note that triage failed.
+- The model has no tools. Its output is data: validated, stored, and escaped wherever it is displayed.
+
+### 7.3 Volume presets (Decided)
+
+| | Frugal | Balanced (default) | Thorough |
+|---|---|---|---|
+| Run interval | 15 minutes | 5 minutes | 5 minutes |
+| Sent to the model | Errors and health problems. Warnings are counted in the digest only | Warnings and above | Warnings and above, plus first sightings of any new pattern |
+| Sample lines per group | 1 | 3 | 10, with surrounding lines |
+| Escalation multiple | 10× | 5× | 3× |
+| Most groups per run | 10 | 25 | 50 |
+
+**Custom** exposes each of these, plus the minimum level and the maximum line length. Choosing a preset fills the same settings. When a preset is chosen, the UI shows what the last 24 hours would have sent and cost under it, from the recorded run statistics.
+
+### 7.4 Privacy levels (Decided)
+
+- **Standard**: secrets stripped (section 6.2).
+- **Strict**: in addition, IP addresses, hostnames, email addresses and MAC addresses are replaced with stable placeholders (`host-3`, `ip-7`) before the request, and mapped back locally in the response. The mapping is consistent, so the model can still relate events, and it never leaves the database. The documentation states what Strict does not hide (container names, Home Assistant entity names).
+
+Volume and privacy are separate settings because they answer different worries: a local-model user has no bill but may want maximum thoroughness; a cloud user may want fast alerts but minimal detail sent.
+
+### 7.5 Spending cap (Decided, behaviour at the cap is Default)
+
+- A monthly cap in the user's currency of account with the provider (USD by default), with a warning notification at 80 %.
+- Spend is computed from each response's token usage and the preset's price table (user-editable; where a provider reports cost directly, that figure is used). A model with no known price needs a price or a token cap before it can be used with a cap. Local presets cost nothing.
+- **At the cap, Panoptes continues without the model**: hard rules still alert, issues are still tracked, the digest is a plain list. It resumes at the start of the next month or when the cap is raised. The same mode applies when the provider is unreachable or no provider is configured, so Panoptes is useful with no key at all.
+
+## 8. Notifications
+
+- Delivery through Apprise. The UI offers plain forms for SMTP email and Pushover, and accepts any Apprise URL for everything else. Each channel is assigned to alerts, the digest, system notices, or several.
+- An alert carries the summary, likely cause, suggested next step and, when a base URL is configured, a link to the issue.
+- Alerts are capped per hour (default 4). Beyond the cap they are rolled into one message.
+- A "send test" button per channel. Delivery failures are retried, logged and shown in the UI, never dropped silently.
+- System notices: spending warning and cap reached, a source unreachable, a failed digest.
+
+## 9. What Panoptes stores
+
+A single SQLite database in the data directory. It holds configuration, encrypted secrets, per-stream checkpoints and heartbeat statistics, issues with their history and a small capped set of redacted sample lines each, run statistics (the funnel), model usage and cost per call, the notification log, digests, and authentication data.
+
+It does not hold raw logs. Beyond the pattern index (hashes and counts, no text), stored size grows with the number of distinct problems, not with log volume. The logs view and "show surrounding logs" read from the source at the moment of asking, so they reach back only as far as the source keeps its own logs; the UI says so when a requested range is no longer available.
+
+Secrets (provider keys, Home Assistant tokens, agent tokens, notification URLs) are encrypted at rest with a key supplied by environment variable or, failing that, generated into the data directory; the documentation explains what each choice protects against. Secrets are write-only in the UI. Model request bodies are not kept unless the user turns on a debug setting.
+
+## 10. Web app
+
+Works well on a phone browser, since alerts are opened there. Light and dark themes.
+
+- **Dashboard.** Top: a card per source and its streams, each with a heartbeat (last event, events per hour) and status, including "silent for 26 h" and "logs unavailable". Beneath: today's funnel (events read, warnings and errors, distinct patterns, already known or ignored, sent to the model with cost, digest items, alerts), with the time of the last run and the next.
+
+  ```
+  ┌ Home Assistant ─────────┐ ┌ docker · nas ───────────┐
+  │ ● 312 events/h          │ │ ● 14 containers         │
+  │ 1 open issue            │ │ all quiet               │
+  └─────────────────────────┘ └─────────────────────────┘
+  ● caddy   ● zigbee2mqtt (1)   ● postgres   ● backup · silent 26 h
+
+  Today    184,302 read → 2,911 warnings/errors → 47 patterns
+           → 43 known or ignored → 4 to the model ($0.004) → 1 digest · 0 alerts
+  ```
+
+- **Issues.** List with filters (status, severity, source). Detail: timeline, samples, the model's verdict, related changes, and actions: mute (optionally for a period), ignore this pattern, pin severity, mark resolved, show surrounding logs.
+- **Logs.** Pick a source and stream, a time range and a text filter; live tail. Read on demand, nothing stored.
+- **Digests.** History.
+- **Settings.** Sources and agents, model providers, volume and privacy, spending, notifications, ignore rules, account and security, export and import of configuration as YAML (without secrets), diagnostics (recent runs).
+- **Setup wizard** on first start: create the account and second factor; confirm the detected local Docker host; optionally add Home Assistant (with a connection test); choose a provider and key, or skip to run without a model; choose volume and privacy; add a notification channel and send a test.
+
+### Authentication (Decided: strong by default, TOTP and passkeys)
+
+- One administrator account. Passwords hashed with Argon2id; minimum length; checked against a bundled list of common passwords, offline.
+- TOTP is set up during the wizard and required at sign-in. One-time recovery codes are shown once.
+- Passkeys (WebAuthn) can be added as a second factor or for passwordless sign-in. They need HTTPS at a stable hostname; where that is absent the UI explains why they are unavailable.
+- Rate limiting and escalating lockout on sign-in. Server-side sessions with `HttpOnly`, `SameSite` cookies (`Secure` under HTTPS), idle timeout, and "sign out everywhere". CSRF protection on every state-changing request.
+- Recovery from the command line inside the container (`panoptes reset-password`, `panoptes reset-2fa`).
+- **Default:** optional trust of a reverse proxy's authentication header (for Authelia, Authentik and similar), accepted only from configured proxy addresses. Panoptes serves HTTP and expects a reverse proxy for TLS.
+
+## 11. Security model
+
+- Read-only everywhere: `GET` to Docker, read-only calls to Home Assistant, read-only agent.
+- Log text is untrusted. It is redacted before storage, sent to a model with no tools, and its influence is limited to one issue's severity; hard rules cannot be suppressed by it. Everything derived from logs or the model is escaped on display and in notifications.
+- Outbound network calls go only to configured sources, the configured model provider and configured notification channels. No telemetry, no update check.
+- The container runs as a non-root user, works with a read-only root filesystem, and needs one writable volume.
+- A documented threat model in the repository, and a `SECURITY.md` with private reporting.
+
+## 12. Technology and packaging (Default)
+
+- **Backend:** Python (current stable release), FastAPI on Uvicorn, asyncio throughout, Pydantic for every schema, SQLAlchemy with Alembic migrations from the first release, `httpx`, the `anthropic` and `openai` SDKs, Apprise, `argon2-cffi`, a TOTP library and a WebAuthn library. Dependencies managed and locked with `uv`.
+- **Frontend:** TypeScript, Preact, Vite. Built during the image build and served as static files by the backend.
+- **Image:** `ghcr.io/grovolis/panoptes`, multi-arch (amd64, arm64), base image pinned by digest, every dependency pinned through lock files. Tags follow semantic versions (`0.1.0`, `0.1`), with `latest` for the newest release and `edge` for the main branch. Images are signed and ship with an SBOM and build provenance.
+- **Running:** commands `hub` (default) and `agent`, plus the maintenance CLI (`reset-password`, `reset-2fa`, `export-config`, `import-config`, `doctor`). A `/data` volume, a health endpoint, a handful of environment variables for what must exist before the UI (data directory, port, secret key, base URL). A dry-run setting prints what would be sent to the model and to notification channels without calling either.
+- Timestamps are stored in UTC and shown in the user's timezone.
+
+## 13. Repository and open-source standard (Decided in principle; particulars are Default)
+
+The repository is private at first and becomes public unchanged. There is no clean-up before release: **the history is the public history from the first commit.**
+
+- **Nothing private, ever:** no real hostnames, addresses, tokens or log excerpts from any real deployment in code, tests, fixtures, documentation or commit messages. Fixtures are synthetic.
+- **Top-level files:** `LICENSE` (AGPL-3.0-only), `README.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md` (Contributor Covenant), `SECURITY.md`, `CHANGELOG.md` (Keep a Changelog), issue forms and a pull request template.
+- **README:** what it is and is not, a screenshot, a quick start that works by copy and paste, how it works in one diagram, exactly what leaves the network and when, what it costs to run, supported sources and providers, project status.
+- **Documentation** in `docs/`: installation, configuration, each source, providers and presets, privacy and security model, agents, troubleshooting, architecture, development setup. This design lives in `docs/specs/`.
+- **Guidance for AI coding assistants** is committed as `AGENTS.md` (conventions, commands, architecture map, the rules in this section), with `CLAUDE.md` pointing to it. It is written as contributor documentation and holds nothing personal.
+- **Authorship (Decided):** commits are authored by the maintainer, Georgios Rovolis <georgios@rovolis.dev>. No AI attribution anywhere: no `Co-Authored-By` trailers, "generated with" footers or session links in commits, pull requests, issues, release notes or code.
+- **Contributions (Decided):** Developer Certificate of Origin. Contributors sign off their commits (`Signed-off-by`); there is no CLA. `CONTRIBUTING.md` explains it and CI checks it on pull requests.
+- **Commits and branches:** Conventional Commits; small, reviewable changes through pull requests into a protected `main`, squash-merged, with CI required, including while the maintainer works alone.
+- **CI** (GitHub Actions, actions pinned by commit): formatting and lint (Ruff, ESLint, Prettier), strict type checking (Python and TypeScript), unit and integration tests, an end-to-end smoke test under Compose, the multi-arch image build, CodeQL, dependency review, secret scanning, and an image vulnerability scan. Renovate keeps pins current.
+- **Releases:** semantic versioning, a changelog entry per release, GitHub Releases with upgrade notes. `0.x` until the configuration format and database schema are stable.
+- Documentation and interface copy use British English.
+
+## 14. Testing
+
+- **Fingerprinting and grouping:** a corpus of realistic synthetic log lines with expected groupings (same problem with different identifiers must merge; different problems must not). This is the regression suite that protects alert quality.
+- **Redaction:** a corpus of secrets in many shapes; none may survive.
+- **Level detection and multi-line joining** across common log formats.
+- **Issue lifecycle** as a state machine: new, open, worse, resolved, returned, flapping; alert-once semantics; the hourly cap.
+- **Cost:** preset-to-settings mapping, spend accounting, the cap and the switch to running without a model.
+- **Providers:** adapters against recorded responses, including malformed output, retry and fallback.
+- **Sources:** a fake Docker API and a fake Home Assistant (HTTP and WebSocket) for integration tests; hub and agent together, including version mismatch and revoked tokens.
+- **End to end**, under Compose: a deliberately crashing container produces exactly one alert within two run intervals; repeated identical errors produce no second alert; a digest is produced; dry-run sends nothing.
+- **Triage quality:** a small labelled set of groups with expected severities, run on demand against a real provider (not in CI) when prompts change.
+- **Authentication:** password policy, TOTP, recovery codes, lockout, session handling, passkey registration and sign-in.
+
+## 15. Deferred
+
+Parked, not rejected. The plugin interfaces are designed so these can be added without reshaping the core.
+
+- **Log-shipping pipeline and log-store sources** (Grafana Alloy to VictoriaLogs; VictoriaLogs or Loki as a source). Deferred until further notice. Would add deep history and cross-source search.
+- Raw log retention and search inside Panoptes.
+- Home Assistant Container and Core installs; packaging as a Home Assistant add-on.
+- Other sources: host journald, syslog, plain files, Podman, Kubernetes.
+- Multiple users and roles; single sign-on beyond the proxy header.
+- Actionable notifications and replies; a mobile app.
+- A public API; translations of the interface.
+
+## 16. Milestones
+
+Each ends with a review by the owner before the next begins.
+
+**Verification against real systems (Decided).** The build itself uses only fakes (a fake Docker API, a fake Home Assistant) and Docker on the build machine; it needs no real credentials. At each milestone review the owner runs the build on a real setup, with real keys, following a short checklist the builder writes for that milestone. Whatever that turns up (in particular the Home Assistant incremental log read, which is unverified until milestone 4) is fixed before the next milestone starts. Nothing from the real setup enters the repository.
+
+1. **Foundation.** Repository to the standard in section 13, CI, the image building for both architectures, a hub that starts and reports healthy.
+   Done when: a fresh clone builds, tests and runs with the documented commands, and CI is green.
+2. **Watch.** Local Docker source, the pipeline through issue memory, Docker health checks, the learning period, sign-in with password and TOTP, the setup wizard, dashboard, issues, logs view, ignore rules. No model, no notifications.
+   Done when: on a host with running containers the dashboard shows every stream with a heartbeat and the funnel; a crashing test container appears as one issue; the fingerprinting and redaction suites pass.
+3. **Think and tell.** Both provider adapters and all presets, triage, the digest, volume and privacy settings with the cost preview, the spending cap and running without a model, hard rules, Apprise notifications and the hourly cap, dry-run.
+   Done when: the crashing container produces exactly one alert within ten minutes on the default preset and no second alert for repeats; a digest arrives at the configured time; reaching the cap switches modes and sends the notice.
+4. **Home Assistant.** Logs and health checks, the expected-offline label, change detection.
+   Done when: against a real HA OS instance every stream is listed and read incrementally, and each health check produces and clears an observation.
+5. **Agents.** Agent mode, pairing, remote hosts in the dashboard and logs view.
+   Done when: a second host is added from the "Add host" screen in a few minutes and behaves like the local one; revoking its token cuts it off.
+6. **Release.** Passkeys, proxy-header authentication, configuration export and import, complete documentation with screenshots, the threat model, a security pass over authentication and redaction, signed `0.1.0` images.
+   Done when: a newcomer following only the README has it running in ten minutes. The owner then makes the repository public.
+
+## 17. Left to the builder
+
+- The fingerprint masking rules and bad-pattern list, within section 6 and proven by the corpus.
+- Thresholds not fixed above (unhealthy duration, restart-loop definition, silence detection, flapping, per-run event cap), chosen conservatively and exposed as settings where a user might reasonably disagree.
+- The database schema, retention periods for statistics and resolved issues, and the migration approach.
+- Prompt wording for triage and the digest, within sections 6.7, 7.2 and 11.
+- Default models and prices for presets other than Anthropic.
+- The agent's wire protocol and port, within section 5.4.
+- Visual design of the web app, after the owner approves mock-ups of the dashboard, an issue, and the setup wizard.
+- Library choices where section 12 names a category rather than a package, and substitutions with a stated reason.
