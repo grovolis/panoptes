@@ -1,4 +1,6 @@
 import random
+import re
+import sys
 import time
 
 import pytest
@@ -13,31 +15,62 @@ from corpus.secrets import (
     CONTAINER_CASES,
     COOKIE_CASES,
     CURL,
+    DIGIT_PASSWORD_CASES,
+    HEX,
     JWT,
     KEEP,
     KEY_BODY,
     KEY_LOOKING_CASES,
     LONG_TOKEN,
+    LOWER_CASE_CASES,
+    LOWER_CASE_KEEP,
     MORE_CASES,
     MORE_KEEP,
+    NEW_SHAPE_CASES,
+    NEW_SHAPE_KEEP,
     OPAQUE,
     OPAQUE_2,
     ORDINARY_DIAGNOSTICS,
+    ORDINARY_FIRST_WORD_CASES,
+    ORDINARY_VALUE_CASES,
+    PADDED_COOKIE_CASES,
+    PADDED_ONE,
     PASSWORD,
     SCHEME_CASES,
+    SCHEME_PAIR_CASES,
+    SCHEME_SEPARATOR_CASES,
     SHAPED_TOKENS,
     SHORT,
     SHORT_2,
     SHORT_3,
+    SHORT_6,
+    SHORT_7,
     SHORT_VALUE_CASES,
     SLACK_HOOK_PATH,
     SMTP_PLAIN,
+    TELEGRAM,
+    TOOL_CASES,
+    TOOL_KEEP,
     TOOL_PATH_CASES,
     TOOL_PATH_KEEP,
+    TOUCHING_CASES,
     URL_CASES,
     URL_PASSWORDS,
+    WORD_THEN_TOKEN_CASES,
 )
+from panoptes.pipeline import redact
 from panoptes.pipeline.redact import REDACTED, Redactor
+from panoptes.pipeline.redaction import text as redaction_text
+from panoptes.pipeline.redaction.words import (
+    IF_RANDOM,
+    NOT_SENSITIVE,
+    ORDINARY_WORDS,
+    PROSE,
+    SECRET,
+    classify,
+    is_field_name,
+    is_null,
+)
 
 # Armour lines are built, not written out, so that a secret scanner reading this file does not
 # take the strings below for a key.
@@ -99,7 +132,8 @@ def test_keeps_enough_to_diagnose() -> None:
         (f"--password={PASSWORD} --port 1", f"--password={REDACTED} --port 1"),
         (f"MYSQL_ROOT_PASSWORD={PASSWORD}\nnext", f"MYSQL_ROOT_PASSWORD={REDACTED}\nnext"),
         ('password="a \\"b\\" c" user=x', f'password="{REDACTED}" user=x'),
-        ("password='it''s' x", f"password='{REDACTED}''s' x"),
+        # A doubled quote is SQL's escape: the string goes on, and so does the secret.
+        ("password='it''s' x", f"password='{REDACTED}' x"),
         (f'password="{PASSWORD}', f'password="{REDACTED}'),
         (
             f'"auth": {{"user": "a", "token": "{OPAQUE}"}}',
@@ -441,6 +475,67 @@ PATHOLOGICAL = {
     "a yaml block with many lines": "password: |\n" + _repeat("  x\n"),
     "adjacent aws ids": _repeat("AKIA" + "A" * 16),
     "aws ids and secrets": _repeat("AKIA" + "A" * 16 + ":"),
+    # Hostile to the rules as they are now: each rule's own start, repeated, and joined by
+    # the characters its run can hold.
+    "token prefixes inside a body": _repeat("ghp_" + "a" * 19),
+    "touching github tokens": _repeat("ghp_" + "a" * 20),
+    "touching sk keys": _repeat("sk-" + "a" * 20),
+    "stripe prefixes": _repeat("sk_live_" + "a" * 15),
+    "hugging face prefixes": _repeat("hf_" + "a" * 29),
+    "an aws id and a long secret": "AKIA" + "A" * 16 + ":" + "a" * SIZE,
+    "aws ids inside a secret": "AKIA" + "A" * 16 + ":" + _repeat("AKIA" + "A" * 15 + "/"),
+    "telegram tokens": _repeat("123456789:" + "a" * 35),
+    "telegram digits and colons": _repeat("12345678:"),
+    "jwt dotted segments": _repeat("eyJa.b.c."),
+    "jwt starts in one segment": _repeat("eyJ") + ".a.b",
+    "jwt starts after letters": _repeat("xeyJa."),
+    "scheme words": _repeat("Bearer token basic auth "),
+    "scheme words and colons": _repeat("Bearer:"),
+    "scheme words in one token": "Bearer x" + _repeat(":Bearer"),
+    "scheme pairs": _repeat("Bearer a: b "),
+    "scheme words and equals": _repeat("Bearer = "),
+    "a scheme word and quotes": _repeat('Bearer "'),
+    "a scheme name and a container": _repeat("Bearer a={"),
+    "smtp auth in lower case": _repeat("auth plain "),
+    "tools chained": _repeat("mysql -px && "),
+    "tools in a list": _repeat("'mysql', '-px', "),
+    "tool arguments in quotes": "mysql" + _repeat(" '-p x'"),
+    "a tool and one long argument": "mysql -p'" + "x" * SIZE,
+    "tool names in quotes": _repeat('"mysql" '),
+    "docker and blanks": _repeat("docker ") + "login -p x",
+    "windows paths": _repeat("\\a"),
+    "sentences after a prose key": "token: " + _repeat("is not "),
+    "sentences after a secret key": "password: " + _repeat("is not "),
+    "sentences with commas": "token: " + _repeat("is, "),
+    "prose keys in sentences": _repeat("token: is not valid "),
+    "secret keys in sentences": _repeat("password: is not valid "),
+    "subscripted keys": _repeat("x['password']="),
+    "subscript brackets": _repeat("']="),
+    "value prefixes": _repeat("password=b'"),
+    "wrappers": _repeat('password=Some("'),
+    "wrapper names": "password=" + "a" * SIZE + '("x")',
+    "triple quotes": _repeat('password="""'),
+    "a triple quote that never closes": 'password="""' + "x\n" * (SIZE // 2),
+    "adjacent quoted strings": "password=" + _repeat('"a"'),
+    "a quoted value and a long tail": 'password="a"' + "x" * SIZE,
+    "a list over many lines": "password: [" + _repeat('\n "a",'),
+    "an object of unknown keys": "secret: {" + _repeat('"zq": 1, '),
+    "sensitive containers on every line": _repeat("token: [\n"),
+    "a yaml list": "password:\n" + _repeat("  - x\n"),
+    "a yaml mapping": "credentials:\n" + _repeat("  value: x\n"),
+    "yaml keys with no value": _repeat("password:\n"),
+    "yaml keys and deeper lines": _repeat("password:\n  a:\n"),
+    "a long line before an empty key": "x" * SIZE + "\npassword:\n  y",
+    "padded cookies": "cookie=" + _repeat("a=;"),
+    "cookie equals": "cookie=" + "=" * SIZE,
+    "xml attribute tags": _repeat('<add key="password" value="x"/>'),
+    "xml tags without values": _repeat('<add key="password"/>'),
+    "an xml element over lines": "<password>" + "x\n" * (SIZE // 2),
+    "urls with ports and paths": _repeat("a://h:1/@"),
+    "a quoted url with escapes": '"a://u:' + '\\"' * (SIZE // 2),
+    "image references": _repeat("a:b@sha256:"),
+    "null words": _repeat("password=null "),
+    "markers in a row after a key": "password=" + _repeat(REDACTED),
 }
 
 
@@ -632,7 +727,8 @@ def test_r1_a_short_value_after_a_sensitive_word_is_redacted(line: str, secrets:
             "failed to refresh token: connection refused",
         ),
         ("2026-11-10T03:04:05Z auth: ok", "2026-11-10T03:04:05Z auth: ok"),
-        ("{user: a, token: expired}", "{user: a, token: expired}"),
+        # Inside a structure a pair is data, whatever word its value is.
+        ("{user: a, token: expired}", f"{{user: a, token: {REDACTED}}}"),
     ],
 )
 def test_r1_only_an_ordinary_word_is_kept_after_a_sensitive_word(line: str, expected: str) -> None:
@@ -724,11 +820,17 @@ def test_s3_every_scalar_under_a_sensitive_key_is_redacted(line: str, secrets: l
         ),
         (f"password: ['{SHORT}']", f"password: ['{REDACTED}']"),
         (f"token: {{{SHORT}}} next", f"token: {{{REDACTED}}} next"),
-        # A container that never closes is redacted to the end of the line.
-        (f"secret=[{SHORT}, {SHORT_2}\nnext=1", f"secret=[{REDACTED}, {REDACTED}\nnext=1"),
+        # A container that never closes is redacted to the end of the text: it spans lines.
+        (
+            f"secret=[{SHORT}, {SHORT_2}\nnext=1",
+            f"secret=[{REDACTED}, {REDACTED}\n{REDACTED}={REDACTED}",
+        ),
+        # An inner key is kept where it is the name of a field (`basic`, `pw`), and not
+        # otherwise (`u`): it could be a secret used as a key.
         (
             f'"auth": {{"basic": {{"u": "a", "pw": [1, "{SHORT}"]}}}} "x": 1',
-            f'"auth": {{"basic": {{"u": "{REDACTED}", "pw": [{REDACTED}, "{REDACTED}"]}}}} "x": 1',
+            f'"auth": {{"basic": {{"{REDACTED}": "{REDACTED}", "pw": [{REDACTED}, "{REDACTED}"]}}}}'
+            ' "x": 1',
         ),
         ('"headers": {"accept": "*/*"}', '"headers": {"accept": "*/*"}'),
         ('"token": {}', '"token": {}'),
@@ -838,10 +940,12 @@ def test_r5_what_is_kept_around_the_new_rules(line: str, expected: str) -> None:
 @pytest.mark.parametrize(
     ("line", "expected"),
     [
-        ("token_type=Bearer expires_in=3600", "token_type=Bearer expires_in=3600"),
+        # What follows a scheme word is its credential, whatever it looks like.
+        ("token_type=Bearer expires_in=3600", f"token_type=Bearer {REDACTED}"),
+        # The first word that is not an ordinary one goes, here an address.
         (
             "Error: auth: failed to fetch token: dial tcp 192.0.2.1:443: i/o timeout",
-            "Error: auth: failed to fetch token: dial tcp 192.0.2.1:443: i/o timeout",
+            f"Error: auth: failed to fetch token: dial tcp {REDACTED} i/o timeout",
         ),
         (
             f"private_key: |\n  {KEY_BODY[0]}\n  {KEY_BODY[1]}\nnext: 1",
@@ -875,11 +979,10 @@ def test_t1_a_credential_followed_by_any_other_character_is_redacted(
 @pytest.mark.parametrize(
     ("line", "expected"),
     [
-        (f"Bearer {OPAQUE}:x", f"Bearer {REDACTED}:x"),
+        # The credential is the whole token, to the next blank.
+        (f"Bearer {OPAQUE}:x", f"Bearer {REDACTED}"),
         (f"Bearer {OPAQUE}=x", f"Bearer {REDACTED}"),
-        # The narrow exception: a lower-case name, `=`, and more, is a pair.
-        ("token_type=Bearer expires_in=3600", "token_type=Bearer expires_in=3600"),
-        (f"Bearer token_x={SHORT}", f"Bearer token_x={REDACTED}"),
+        (f"Bearer token_x={SHORT}", f"Bearer {REDACTED}"),
     ],
 )
 def test_t1_what_follows_a_scheme_word(line: str, expected: str) -> None:
@@ -918,3 +1021,487 @@ def test_t3_a_tool_called_by_a_path_or_after_a_prefix(line: str, secrets: list[s
 @pytest.mark.parametrize("line", TOOL_PATH_KEEP)
 def test_t3_near_misses_are_kept(line: str) -> None:
     assert Redactor().redact(line) == line
+
+
+# --- fix round 2 -----------------------------------------------------------------------------
+# Each test is named after the finding it pins; the generated matrix covers the combinations.
+
+
+@pytest.mark.parametrize(("line", "secrets"), TOUCHING_CASES)
+def test_r3_no_part_of_two_touching_tokens_is_left(line: str, secrets: list[str]) -> None:
+    out = Redactor().redact(line)
+    assert all(s not in out for s in secrets) and Redactor().redact(out) == out
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (TELEGRAM + TELEGRAM, REDACTED),
+        (f"{AWS_KEY_ID}:{AWS_SECRET}{JWT}", REDACTED),
+        (f"{JWT}{JWT}", REDACTED),
+        (f"{JWT}.", f"{REDACTED}."),
+        # A token is taken with the rest of the run it sits in, and no further.
+        (f"{AWS_KEY_ID}x1 next", f"{REDACTED} next"),
+        (f"{TELEGRAM}x1/sendMessage", f"{REDACTED}/sendMessage"),
+        # A prefix that also ends ordinary words needs a boundary; an unmistakable one does not.
+        (f"task-{'1' * 20} finished", f"task-{'1' * 20} finished"),
+        (f"x{AWS_KEY_ID} next", f"x{REDACTED} next"),
+        (f"key_eyJ{'a' * 20}.eyJ{'b' * 20}.{'c' * 20}", f"key_{REDACTED}"),
+        # Inside a word (`keyJob.run.now`) those letters are not a token, but a later start
+        # in the same run still is one.
+        ("monkeyJob.run.now", "monkeyJob.run.now"),
+        (f"aeyJx_eyJ{'a' * 20}.eyJ{'b' * 20}.{'c' * 20}", f"aeyJx_{REDACTED}"),
+        # An unsigned token ends in a dot, which is kept apart from a sentence's full stop.
+        (f"eyJ{'a' * 20}.eyJ{'b' * 20}. next", f"{REDACTED} next"),
+    ],
+)
+def test_r3_tokens_that_touch_become_one_marker(line: str, expected: str) -> None:
+    assert Redactor().redact(line) == expected
+
+
+@pytest.mark.parametrize(("line", "secrets"), WORD_THEN_TOKEN_CASES)
+def test_r5_a_token_after_a_sensitive_word_goes_whatever_follows_it(
+    line: str, secrets: list[str]
+) -> None:
+    out = Redactor().redact(line)
+    assert all(s not in out for s in secrets) and REDACTED in out
+
+
+@pytest.mark.parametrize(("line", "secrets"), TOOL_CASES)
+def test_r5_every_tool_on_a_line_has_its_own_flags(line: str, secrets: list[str]) -> None:
+    out = Redactor().redact(line)
+    assert all(s not in out for s in secrets) and REDACTED in out
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (
+            f"redis-cli -a x && /usr/bin/{CURL} -u a:{SHORT_6} y",
+            f"redis-cli -a {REDACTED} && /usr/bin/{CURL} -u a:{REDACTED} y",
+        ),
+        (f"sshpass -p '{SHORT_6} {SHORT_7}' ssh h", f"sshpass -p '{REDACTED}' ssh h"),
+        (f"mysql -uroot -p'{SHORT_6} x' app", f"mysql -uroot -p{REDACTED} app"),
+        (
+            f"Command '['mysql', '-p{SHORT_6}']' returned 1",
+            f"Command '['mysql', '-p{REDACTED}']' returned 1",
+        ),
+        (f'args=["{CURL}", "-u", "a:{SHORT_6}"]', f'args=["{CURL}", "-u", "a:{REDACTED}"]'),
+        (f"{CURL} --user={SHORT_6} x", f"{CURL} --user={REDACTED} x"),
+        # A value may start with a dash; a long option is the next flag.
+        (f"sshpass -p -{SHORT_6} ssh h", f"sshpass -p {REDACTED} ssh h"),
+        ("mysql -p --host db", "mysql -p --host db"),
+        # One tool's flags stop at the next tool and at a shell operator.
+        ("mysql -e x; nginx -p /etc/nginx", "mysql -e x; nginx -p /etc/nginx"),
+        (f"mysql -e x | grep -p {SHORT_6}", f"mysql -e x | grep -p {SHORT_6}"),
+    ],
+)
+def test_r5_what_is_kept_around_a_tool_flag(line: str, expected: str) -> None:
+    assert Redactor().redact(line) == expected
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        # The user is kept only where it is a plain name before a password.
+        (f"{CURL} -u bob:{SHORT_6} x", f"{CURL} -u bob:{REDACTED} x"),
+        (f"{CURL} -u {SHORT_6} x", f"{CURL} -u {REDACTED} x"),
+        (f"{CURL} -u name={SHORT_6}:{SHORT_7} x", f"{CURL} -u {REDACTED} x"),
+        (f"{CURL} -u 'bob:{SHORT_6} {SHORT_7}' x", f"{CURL} -u 'bob:{REDACTED}' x"),
+        # A tool named inside a quoted argument is not a command of its own.
+        (f"mysql -e '{CURL} -u a:b' -p{SHORT_6}", f"mysql -e '{CURL} -u a:b' -p{REDACTED}"),
+        (f"sshpass -p '{CURL} -u a:{SHORT_6}' ssh h", f"sshpass -p '{REDACTED}' ssh h"),
+    ],
+)
+def test_a_tool_flag_value_is_read_once(line: str, expected: str) -> None:
+    out = Redactor().redact(line)
+    assert out == expected and Redactor().redact(out) == out
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (f"--api-key '{SHORT_6} {SHORT_7}' next", f"--api-key '{REDACTED}' next"),
+        ("--password none --port 1", "--password none --port 1"),
+        ("--tokens 3 --sessions 12", "--tokens 3 --sessions 12"),
+        ("--key user:42", "--key user:42"),
+        (f"--key {HEX}{SHORT_6}", f"--key {REDACTED}"),
+        (f"--key x{REDACTED}", f"--key {REDACTED}"),
+        ("S: 250 AUTH PLAIN XOAUTH2 CRAM-MD5", "S: 250 AUTH PLAIN XOAUTH2 CRAM-MD5"),
+    ],
+)
+def test_what_a_flag_or_a_mechanism_list_keeps(line: str, expected: str) -> None:
+    assert Redactor().redact(line) == expected
+
+
+@pytest.mark.parametrize(("line", "secrets"), LOWER_CASE_CASES)
+def test_r5_basic_and_smtp_auth_in_any_case(line: str, secrets: list[str]) -> None:
+    out = Redactor().redact(line)
+    assert all(s not in out for s in secrets) and REDACTED in out
+
+
+@pytest.mark.parametrize("line", [*TOOL_KEEP, *LOWER_CASE_KEEP, *NEW_SHAPE_KEEP])
+def test_round_2_near_misses_are_kept(line: str) -> None:
+    assert Redactor().redact(line) == line
+
+
+@pytest.mark.parametrize(("line", "secrets"), SCHEME_SEPARATOR_CASES)
+def test_b1_a_separator_is_never_taken_for_a_credential(line: str, secrets: list[str]) -> None:
+    out = Redactor().redact(line)
+    assert out == line.replace(secrets[0], REDACTED)
+
+
+@pytest.mark.parametrize(("line", "secrets"), SCHEME_PAIR_CASES)
+def test_b2_a_pair_after_a_scheme_word_loses_its_value(line: str, secrets: list[str]) -> None:
+    out = Redactor().redact(line)
+    assert all(s not in out for s in secrets) and REDACTED in out
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (f"Bearer api_key: {SHORT_6}", f"Bearer {REDACTED}: {REDACTED}"),
+        (f'Bearer access_token="{SHORT_6}" x', f'Bearer {REDACTED}="{REDACTED}" x'),
+        (f"Bearer session_id = {SHORT_6}", f"Bearer {REDACTED} = {REDACTED}"),
+        (f'Bearer "{SHORT_6}"', f'Bearer "{REDACTED}"'),
+        (f"Bearer: {SHORT_6}", f"Bearer: {REDACTED}"),
+        # Words that describe a credential are stepped over; an ordinary word ends the phrase.
+        (f"bearer token {SHORT_6} rejected", f"bearer token {REDACTED} rejected"),
+        (f"basic auth header {SHORT_6}", f"basic auth header {REDACTED}"),
+        (f"Bearer token missing for {SHORT_6}", f"Bearer token missing for {SHORT_6}"),
+        # Padding goes with the credential, and an ordinary word after it stays.
+        (f"sent Basic {PADDED_ONE} after 401", f"sent Basic {REDACTED} after 401"),
+        (f"sent Basic api_key= {SHORT_6}", f"sent Basic {REDACTED} {REDACTED}"),
+        # A challenge names its parameters, which are not credentials.
+        (
+            'Bearer error="invalid_token", scope="read"',
+            'Bearer error="invalid_token", scope="read"',
+        ),
+        (f"Bearer realm={SHORT_6}", f"Bearer {REDACTED}"),
+        # One scheme word may be the value before another.
+        (f"password=Bearer {SHORT_6}", f"password={REDACTED} {REDACTED}"),
+    ],
+)
+def test_b2_what_follows_a_scheme_word(line: str, expected: str) -> None:
+    assert Redactor().redact(line) == expected
+
+
+@pytest.mark.parametrize(("line", "secrets"), PADDED_COOKIE_CASES)
+def test_b3_a_padded_value_is_not_a_cookie_name(line: str, secrets: list[str]) -> None:
+    out = Redactor().redact(line)
+    assert all(s not in out for s in secrets) and REDACTED in out
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (f"session_cookie={PADDED_ONE}", f"session_cookie={REDACTED}"),
+        (f"Cookie: sid={PADDED_ONE}; theme=dark", f"Cookie: sid={REDACTED}; theme={REDACTED}"),
+        # A cookie that is being deleted has no value: its name cannot be told from one.
+        ("Set-Cookie: sid=; Path=/; Max-Age=0", f"Set-Cookie: {REDACTED}; Path=/; Max-Age=0"),
+        (f"cookie={SHORT_6}==", f"cookie={REDACTED}"),
+    ],
+)
+def test_b3_cookie_names_are_kept_only_before_a_value(line: str, expected: str) -> None:
+    assert Redactor().redact(line) == expected
+
+
+@pytest.mark.parametrize(("line", "values"), ORDINARY_VALUE_CASES)
+def test_b4_no_word_list_keeps_the_value_of_a_secret_key(line: str, values: list[str]) -> None:
+    out = Redactor().redact(line)
+    assert REDACTED in out and not out.rstrip('"}').endswith(values[0])
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        # The only values kept after a secret key say that there is none.
+        ("password: none", "password: none"),
+        ("password=None user=bob", "password=None user=bob"),
+        ("Token:<nil>", "Token:<nil>"),
+        ('{"api_key": null, "secret": ""}', '{"api_key": null, "secret": ""}'),
+        ("password=undefined", "password=undefined"),
+        ("password: none, user: bob", "password: none, user: bob"),
+        # A word that only resembles one of them is a value.
+        ("password: nothing", f"password: {REDACTED}"),
+        ("password=empty", f"password={REDACTED}"),
+        ("password=false", f"password={REDACTED}"),
+        (f"password: none {SHORT_6}", f"password: {REDACTED}"),
+        # Diagnostics that this costs, on purpose.
+        ("secret: not found in vault path kv/app", f"secret: {REDACTED} path kv/app"),
+        ("(using password: YES)", f"(using password: {REDACTED})"),
+        ("auth=ok user=alice", f"auth={REDACTED} user=alice"),
+    ],
+)
+def test_b4_what_is_kept_after_a_sensitive_key(line: str, expected: str) -> None:
+    assert Redactor().redact(line) == expected
+
+
+def test_b5_nothing_in_a_list_is_a_key() -> None:
+    assert Redactor().redact(f'"token": ["{SHORT_6}":]') == f'"token": ["{REDACTED}":]'
+    assert Redactor().redact(f"token: [{SHORT_6}: 1]") == f"token: [{REDACTED}: {REDACTED}]"
+
+
+@pytest.mark.parametrize(("line", "secrets"), ORDINARY_FIRST_WORD_CASES)
+def test_an_ordinary_first_word_does_not_let_the_rest_through(
+    line: str, secrets: list[str]
+) -> None:
+    out = Redactor().redact(line)
+    assert all(s not in out for s in secrets) and REDACTED in out
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (f"token: user {SHORT_6}", f"token: user {REDACTED}"),
+        (f"token: user {SHORT_6} rejected", f"token: user {REDACTED} rejected"),
+        (f"password: is {SHORT_6}", f"password: {REDACTED}"),
+        (f"password: is {SHORT_6} for bob", f"password: {REDACTED} for bob"),
+        (f"X-Api-Key: the {SHORT_6}", f"X-Api-Key: {REDACTED}"),
+        # A header name is not a noun in a sentence, so its words go with the value.
+        ("X-Auth-Token: expired", f"X-Auth-Token: {REDACTED}"),
+        # The one token this costs a real message.
+        ("auth: user alice logged in", f"auth: user {REDACTED} logged in"),
+        ("AuthService : login failed for bob", f"AuthService : login failed for {REDACTED}"),
+        # In a structure a comma ends the value; in a sentence it does not end the sentence.
+        (f"{{token: expired, user: {SHORT_6}}}", f"{{token: {REDACTED}, user: {SHORT_6}}}"),
+        (f"token: expired, {SHORT_6}", f"token: expired, {REDACTED}"),
+        (f'token: invalid "{SHORT_6}"', f'token: invalid "{REDACTED}"'),
+        # A second pair in the sentence is read as a pair, by the class of its own key.
+        ("auth: failed password: server", f"auth: failed password: {REDACTED}"),
+        ("auth: ok password = server", f"auth: ok password = {REDACTED}"),
+        ("auth: ok user = bob", "auth: ok user = bob"),
+        (f"password: is token: {SHORT_6}", f"password: {REDACTED} token: {REDACTED}"),
+        ("password: none user: bob", "password: none user: bob"),
+        (f"auth: error: {SHORT_6}", f"auth: error: {REDACTED}"),
+        (f'password: is "{SHORT_6}"', f'password: {REDACTED} "{REDACTED}"'),
+    ],
+)
+def test_a_value_after_a_blank_is_the_ordinary_words_and_one_more(line: str, expected: str) -> None:
+    assert Redactor().redact(line) == expected
+
+
+@pytest.mark.parametrize(("line", "secrets"), DIGIT_PASSWORD_CASES)
+def test_s1_a_password_that_starts_with_digits_is_not_a_port(line: str, secrets: list[str]) -> None:
+    out = Redactor().redact(line)
+    assert all(s not in out for s in secrets) and REDACTED in out
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (f"amqp://guest:2024/{SHORT_6}@rabbit", f"amqp://{REDACTED}@rabbit"),
+        # A name with a dot, or `localhost`, before the digits is a host and its port.
+        ("http://localhost:8080/u@x", "http://localhost:8080/u@x"),
+        ("http://[::1]:8080/u@x", "http://[::1]:8080/u@x"),
+        # Without one, the text up to the last `@` goes: it may be a user and a password.
+        ("http://api:8080/users/bob@example.invalid", f"http://{REDACTED}@example.invalid"),
+        (f"rsync user:{SHORT_6}@[fe80::1]:/data", f"rsync user:{REDACTED}@[fe80::1]:/data"),
+    ],
+)
+def test_s1_what_counts_as_a_port(line: str, expected: str) -> None:
+    assert Redactor().redact(line) == expected
+
+
+@pytest.mark.parametrize(("line", "secrets"), NEW_SHAPE_CASES)
+def test_new_shapes_of_a_pair_are_read(line: str, secrets: list[str]) -> None:
+    out = Redactor().redact(line)
+    assert all(s not in out for s in secrets) and REDACTED in out
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (f"config['password'] = '{SHORT_6}'", f"config['password'] = '{REDACTED}'"),
+        (f"password=b'{SHORT_6}'", f"password=b'{REDACTED}'"),
+        (f'password: Some("{SHORT_6}")', f'password: Some("{REDACTED}")'),
+        (f'password = """{SHORT_6}"""', f'password = """{REDACTED}"""'),
+        (f'password = """a\n{SHORT_6}', f'password = """{REDACTED}'),
+        # A prefix is kept only where the string closes and the value ends there.
+        (f"password=b'{SHORT_6}'x", f"password={REDACTED}'{REDACTED}'{REDACTED}"),
+        (f'password="{SHORT_6}"{SHORT_7} x', f'password="{REDACTED}"{REDACTED} x'),
+        (
+            f'<property name="password" value="{SHORT_6}"/>',
+            f'<property name="password" value="{REDACTED}"/>',
+        ),
+        (f'<input id="csrf" value="{SHORT_6}">', f'<input id="csrf" value="{REDACTED}">'),
+        (f"<ns:secret>{SHORT_6}</ns:secret>", f"<ns:secret>{REDACTED}</ns:secret>"),
+        ("<password>null</password>", "<password>null</password>"),
+        (f"<key>{SHORT_6}</key>", f"<key>{SHORT_6}</key>"),
+        (f"<key>{HEX}{SHORT_6}</key>", f"<key>{REDACTED}</key>"),
+    ],
+)
+def test_new_shapes_keep_what_is_around_the_value(line: str, expected: str) -> None:
+    assert Redactor().redact(line) == expected
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        # A container under a sensitive key runs to its close, across lines.
+        (
+            f'"password": [\n  "{SHORT_6}",\n  "{SHORT_7}"\n], "user": "bob"',
+            f'"password": [\n  "{REDACTED}",\n  "{REDACTED}"\n], "user": "bob"',
+        ),
+        (
+            f'"credentials": {{\n  "user": "app",\n  "value": "{SHORT_6}"\n}}\nnext: 1',
+            f'"credentials": {{\n  "user": "{REDACTED}",\n  "value": "{REDACTED}"\n}}\nnext: 1',
+        ),
+        # A YAML block is the same thing with indentation in place of brackets.
+        (f"password:\n  - {SHORT_6}\nuser: bob", f"password:\n  - {REDACTED}\nuser: bob"),
+        (
+            f"  credentials:\n    user: app\n    value: {SHORT_6}\n  port: 5432",
+            f"  credentials:\n    user: {REDACTED}\n    value: {REDACTED}\n  port: 5432",
+        ),
+        (
+            f"secrets:\n- {SHORT_6}\n\n- {SHORT_7}\nx: 1",
+            f"secrets:\n- {REDACTED}\n\n- {REDACTED}\nx: 1",
+        ),
+        (
+            f'auth:\n  basic:\n    "user": "{SHORT_6}"\n  {SHORT_7}',
+            f'auth:\n  basic:\n    "user": {REDACTED}\n  {REDACTED}',
+        ),
+        # A secret used as a key is not the name of a field, in either form.
+        (f'api_keys: {{"{SHORT_6}": "service"}}', f'api_keys: {{"{REDACTED}": "{REDACTED}"}}'),
+        (f"api_keys:\n  {SHORT_6}: service", f"api_keys:\n  {REDACTED}: {REDACTED}"),
+        (
+            f"tokens: {{{SHORT_6}: 1, name: x}}",
+            f"tokens: {{{REDACTED}: {REDACTED}, name: {REDACTED}}}",
+        ),
+        # Not a block: the key ends a sentence, and what follows is a stack trace.
+        (
+            f'could not read token:\n  File "a.py", line 3\n    {SHORT_6}',
+            f'could not read token:\n  File "a.py", line 3\n    {SHORT_6}',
+        ),
+    ],
+)
+def test_a_container_under_a_sensitive_key_spans_lines(line: str, expected: str) -> None:
+    assert Redactor().redact(line) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [
+        ("password", SECRET),
+        ("X-Api-Key", SECRET),
+        ("config['password']", SECRET),
+        ("AWS_SECRET_ACCESS_KEY", SECRET),
+        ("Authorization", SECRET),
+        ("auth_password", SECRET),
+        ("token", PROSE),
+        ("session_id", PROSE),
+        ("X-Auth-Token", PROSE),
+        ("authcode", PROSE),
+        ("authentication", PROSE),
+        ("authentication_string", PROSE),
+        ("authdata", PROSE),
+        ("oauth", PROSE),
+        ("oauth_token", PROSE),
+        ("bearer", PROSE),
+        ("key", IF_RANDOM),
+        ("routing_key", IF_RANDOM),
+        ("oauth_provider", NOT_SENSITIVE),
+        ("password_changed_at", NOT_SENSITIVE),
+        ("auth_url", NOT_SENSITIVE),
+        ("token_count", NOT_SENSITIVE),
+        ("tokenizer", NOT_SENSITIVE),
+        ("author", NOT_SENSITIVE),
+        ("authenticated", NOT_SENSITIVE),
+        ("WWW-Authenticate", NOT_SENSITIVE),
+        ("unauthorized", NOT_SENSITIVE),
+        ("pa\u017fsword", NOT_SENSITIVE),
+        ("to\u212aen", NOT_SENSITIVE),
+        ("", NOT_SENSITIVE),
+    ],
+)
+def test_a_key_name_has_one_class(name: str, kind: int) -> None:
+    assert classify(name).kind == kind
+
+
+def test_the_words_a_key_is_judged_by() -> None:
+    assert classify("sessions").counts and classify("Set-Cookie").cookie
+    assert classify("Proxy-Authorization").authorization
+    # A secret word wins over a prose word, and no list holds a word of both kinds.
+    assert classify("session_secret").kind == SECRET
+    assert is_null("None") and is_null("<nil>") and is_null("(null)") and not is_null("nullable")
+    assert not is_null("\u212aone")
+    assert is_field_name("user") and is_field_name("access_token") and is_field_name("oauth2")
+    assert not is_field_name("u") and not is_field_name(SHORT_6) and not is_field_name("user name")
+    assert not {"null", "none", "nil", "undefined"} & ORDINARY_WORDS
+    assert all(word == word.lower() and word.isascii() for word in ORDINARY_WORDS)
+
+
+def test_a_quoted_string_is_read_to_where_it_really_ends() -> None:
+    read, quoted = redaction_text.read_quoted, redaction_text.Quoted
+    assert read("abc", 0) is None
+    assert read('"a" b', 0) == quoted(0, 3, 1, 2, '"', '"')
+    # A string that touches the closing quote is part of the same value.
+    assert read('"a""b" c', 0) == quoted(0, 6, 1, 5, '"', '"')
+    # Unclosed: to the end of the line. Triple: across lines, to the closing triple or the end.
+    assert read('"a b\nc', 0) == quoted(0, 4, 1, 4, '"', "")
+    assert read('"""a\nb""" c', 0) == quoted(0, 9, 3, 6, '"""', '"""')
+    assert read("'''a\nb", 0) == quoted(0, 6, 3, 6, "'''", "")
+    assert read('\\"a\\" b', 0) == quoted(0, 5, 2, 3, '\\"', '\\"')
+
+
+def test_a_blank_is_any_space_but_a_line_break() -> None:
+    # The class is spelt out for ASCII-only patterns, and has to agree with `str.isspace`.
+    blank = re.compile(redaction_text.BLANK)
+    for code in range(sys.maxunicode + 1):
+        character = chr(code)
+        assert bool(blank.fullmatch(character)) == (character.isspace() and character != "\n")
+
+
+@pytest.mark.parametrize("space", [" ", "\t", "\u00a0", "\u2003", "\u3000"])
+def test_any_blank_separates_what_a_space_does(space: str) -> None:
+    for line in (
+        f"Bearer{space}{SHORT_6}",
+        f"password{space}={space}{SHORT_6}",
+        f"--password{space}{SHORT_6}",
+        f"mysql{space}-p{space}{SHORT_6}",
+        f"AUTH{space}PLAIN{space}{SHORT_6}",
+        f"token{space}{LONG_TOKEN}",
+    ):
+        assert Redactor().redact(line) == line.replace(SHORT_6, REDACTED).replace(
+            LONG_TOKEN, REDACTED
+        )
+
+
+def test_a_failure_in_a_built_in_rule_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    def exploding(text: str) -> str:
+        raise RecursionError
+
+    monkeypatch.setattr(redact, "_RULES", (exploding,))
+    assert Redactor().redact(f"password={PASSWORD}") == REDACTED
+
+
+def test_text_that_never_settles_is_replaced_whole(monkeypatch: pytest.MonkeyPatch) -> None:
+    # No rule behaves like this one, but if rules ever kept changing each other's output, the
+    # caller must still get a fixed point and not a text that the next call would alter.
+    monkeypatch.setattr(redact, "_RULES", (lambda text: text + "x",))
+    assert Redactor().redact("abc") == REDACTED
+
+
+def test_the_rules_run_until_nothing_changes(monkeypatch: pytest.MonkeyPatch) -> None:
+    runs: list[str] = []
+
+    def once(text: str) -> str:
+        runs.append(text)
+        return text.replace("secret", REDACTED)
+
+    monkeypatch.setattr(redact, "_RULES", (once,))
+    assert Redactor().redact("no change") == "no change" and len(runs) == 1
+    assert Redactor().redact("a secret") == f"a {REDACTED}" and len(runs) == 3
+
+
+def test_a_value_made_of_markers_is_left_alone() -> None:
+    for line in (
+        f"password={REDACTED}{REDACTED}",
+        f"Bearer {REDACTED}{REDACTED}",
+        f"{CURL} -u {REDACTED}{REDACTED} x",
+        f"--password {REDACTED}{REDACTED}",
+        f'"token": "{REDACTED}{REDACTED}"',
+        f"Cookie: sid={REDACTED}; x={REDACTED}",
+        f"password: [{REDACTED}, {REDACTED}]",
+    ):
+        assert Redactor().redact(line) == line

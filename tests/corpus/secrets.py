@@ -223,7 +223,6 @@ SHORT_VALUE_CASES: list[tuple[str, list[str]]] = [
 
 # Diagnostics that a sensitive word appears in, but that hold no secret.
 ORDINARY_DIAGNOSTICS: list[str] = [
-    "secret: not found in vault path kv/app",
     "auth: token is expired",
     "auth=None",
     "session=None",
@@ -251,7 +250,6 @@ ORDINARY_DIAGNOSTICS: list[str] = [
     "tokenizer: loaded 32000 tokens",
     "keyboard layout: us",
     "monkey patching enabled",
-    "auth: user alice logged in",
 ]
 
 # Credentials in URLs whose password has a character that ends a URL's authority.
@@ -412,3 +410,182 @@ TOOL_PATH_KEEP: list[str] = [
 
 CASES += [*SCHEME_CASES, *KEY_LOOKING_CASES, *TOOL_PATH_CASES]
 KEEP += TOOL_PATH_KEEP
+
+# --- fix round 2 -------------------------------------------------------------------------------
+SHORT_6 = "Qv7r" + "Tp2x"
+SHORT_7 = "mElon" + "8Ki"
+# Base64 with one character of padding, which a cookie rule can take for a cookie's name.
+PADDED_ONE = "c2Vzc2lvbj" + "EyMzQ1Njc4OQ="
+BASIC_SHORT = "YWJjOm" + "RlZg"  # base64 with no digit and no padding
+BASIC_PLAIN = "dXNlcjpw" + "YXNz"
+
+# Two tokens with nothing between them: no part of either may be left.
+TOUCHING_CASES: list[tuple[str, list[str]]] = [
+    (GITHUB_PAT_CLASSIC + GITHUB_OAUTH, [GITHUB_PAT_CLASSIC[4:], GITHUB_OAUTH[4:]]),
+    (NPM + NPM, [NPM[4:]]),
+    (HUGGING_FACE + HUGGING_FACE, [HUGGING_FACE[3:]]),
+    (STRIPE_STYLE + OPENAI_STYLE, [STRIPE_STYLE[8:], OPENAI_STYLE[8:]]),
+    (GITLAB + HUGGING_FACE, [GITLAB[6:], HUGGING_FACE[3:]]),
+    (JWT + HA_TOKEN, [JWT.split(".")[1], HA_TOKEN.split(".")[1], HA_TOKEN.split(".")[2]]),
+    (f"{AWS_KEY_ID}:{AWS_SECRET}{GITHUB_PAT_CLASSIC}", [AWS_SECRET, GITHUB_PAT_CLASSIC[4:]]),
+    (f"{AWS_KEY_ID}:{AWS_SECRET}{AWS_SESSION_KEY_ID}:{AWS_SECRET}", [AWS_SECRET]),
+    (TELEGRAM + TELEGRAM, [TELEGRAM[10:]]),
+    (GITHUB_PAT_CLASSIC + TELEGRAM, [GITHUB_PAT_CLASSIC[4:], TELEGRAM[10:]]),
+    (f"x{AWS_KEY_ID}{AWS_SESSION_KEY_ID}", [AWS_KEY_ID, AWS_SESSION_KEY_ID]),
+]
+
+# A sensitive word, a blank and a long token, followed by a character that is not a blank.
+WORD_THEN_TOKEN_CASES: list[tuple[str, list[str]]] = [
+    (f'msg="refresh_token {LONG_TOKEN}"', [LONG_TOKEN]),
+    (f"('api key {BLOB}')", [BLOB]),
+    (f"Token {LONG_TOKEN}: rejected", [LONG_TOKEN]),
+    (f"access_token {LONG_TOKEN}|200", [LONG_TOKEN]),
+    *((f"session {LONG_TOKEN}{mark}", [LONG_TOKEN]) for mark in "!\"#$%&'(*:<>?@[\\^{|"),
+]
+
+# Command lines that one tool's flags do not cover, or that are not written as a shell would.
+TOOL_CASES: list[tuple[str, list[str]]] = [
+    (f"redis-cli -a x && /usr/bin/{CURL} -u a:{SHORT_6} y", [SHORT_6]),
+    (f"{CURL} -su a:{SHORT_6} https://x.example.invalid", [SHORT_6]),
+    (f'"/usr/bin/mysql" -p{SHORT_6}', [SHORT_6]),
+    (f"/usr/bin/{CURL}.exe -u a:{SHORT_6}", [SHORT_6]),
+    (f"C:\\tools\\{CURL}.exe -u a:{SHORT_6}", [SHORT_6]),
+    (f"sshpass -p '{SHORT_6} {SHORT_7}' ssh host", [SHORT_6, SHORT_7]),
+    (f"mysql -uroot -p'{SHORT_6} x'", [SHORT_6]),
+    (f"Command '['mysql', '-p{SHORT_6}']' returned non-zero exit status 1", [SHORT_6]),
+    (f'args=["{CURL}", "-u", "a:{SHORT_6}"]', [SHORT_6]),
+    (f"docker login -u deploy -p {SHORT_6} registry.example.invalid", [SHORT_6]),
+]
+TOOL_KEEP: list[str] = [
+    "redis-cli ping && nginx -p /etc/nginx",
+    "mysql -e 'select 1' | docker run -p 8080:80 app",
+    "docker run -p 8080:80 app login",
+]
+
+# `basic` in lower case, and SMTP authentication in any case.
+LOWER_CASE_CASES: list[tuple[str, list[str]]] = [
+    (f"proxy sent basic {BASIC_PLAIN}", [BASIC_PLAIN]),
+    (f"basic {BASIC_SHORT}", [BASIC_SHORT]),
+    (f"BASIC {BASIC_SHORT}", [BASIC_SHORT]),
+    (f"auth plain {SMTP_PLAIN}", [SMTP_PLAIN]),
+    (f"Auth Plain {SMTP_PLAIN}", [SMTP_PLAIN]),
+    (f"auth login {BASIC_PLAIN}", [BASIC_PLAIN]),
+    (f"send: 'AUTH PLAIN {BASIC_PLAIN}=\\r\\n'", [BASIC_PLAIN]),
+]
+LOWER_CASE_KEEP: list[str] = [
+    "auth login failed for bob",
+    "basic setup complete",
+    "sending basic auth header",
+]
+
+# A scheme word before a separator: the separator is not a credential.
+SCHEME_SEPARATOR_CASES: list[tuple[str, list[str]]] = [
+    (f"auth.bearer = {SHORT_6}", [SHORT_6]),
+    (f"token.bearer = {SHORT_6}", [SHORT_6]),
+    (f"proxy.auth.Basic = {SHORT_6}", [SHORT_6]),
+    (f'Basic = "{SHORT_6}"', [SHORT_6]),
+]
+# A scheme word before a pair: the value of the pair goes, whatever its name.
+SCHEME_PAIR_CASES: list[tuple[str, list[str]]] = [
+    (f"Bearer api_key: {SHORT_6}", [SHORT_6]),
+    (f"BEARER client_secret: {SHORT_6}", [SHORT_6]),
+    (f'WARN Bearer access_token="{SHORT_6}" rejected', [SHORT_6]),
+    (f"scheme Bearer session_id = {SHORT_6}", [SHORT_6]),
+    (f"Bearer x={SHORT_6}", [SHORT_6]),
+    (f"Bearer user={SHORT_6}", [SHORT_6]),
+    (f"Bearer expires_in={SHORT_6}", [SHORT_6]),
+    (f"Bearer abc%2F{SHORT_6}", [SHORT_6]),
+    (f'Bearer "{SHORT_6}"', [SHORT_6]),
+    (f"Bearer: {SHORT_6}", [SHORT_6]),
+    (f"Bearer\u00a0{SHORT_6}", [SHORT_6]),
+    (f'{{"bearer": "{SHORT_6}"}}', [SHORT_6]),
+    (f"bearer token {SHORT_6} was rejected", [SHORT_6]),
+]
+
+# A cookie value that ends in padding is not a cookie's name.
+PADDED_COOKIE_CASES: list[tuple[str, list[str]]] = [
+    (f"session_cookie={PADDED_ONE}", [PADDED_ONE[:-1]]),
+    (f"remember_cookie = {PADDED_ONE}", [PADDED_ONE[:-1]]),
+    (f'"cookie": "{PADDED_ONE}"', [PADDED_ONE[:-1]]),
+    (f"auth_cookie={SHORT_6}=", [SHORT_6]),
+    (f"Cookie: {PADDED_ONE}", [PADDED_ONE[:-1]]),
+    (f"session_cookie={PADDED_ONE} user=bob", [PADDED_ONE[:-1]]),
+]
+
+# After a secret key, a value that is an ordinary word is still a value.
+ORDINARY_VALUE_CASES: list[tuple[str, list[str]]] = [
+    ("password: server", ["server"]),
+    ("INFO password: user", ["user"]),
+    ("secret: refresh", ["refresh"]),
+    ("api_key: client", ["client"]),
+    ("client_secret: valid", ["valid"]),
+    ('{"password": "session"}', ["session"]),
+    ("password=token", ["token"]),
+    ("pwd=yes", ["yes"]),
+    ("password=no", ["=no"]),
+    ("session=jwt", ["jwt"]),
+]
+
+# An ordinary first word does not let the rest of a value through.
+ORDINARY_FIRST_WORD_CASES: list[tuple[str, list[str]]] = [
+    (f"token: user {SHORT_6}", [SHORT_6]),
+    (f"password: is {SHORT_6}", [SHORT_6]),
+    (f"X-Api-Key: the {SHORT_6}", [SHORT_6]),
+    (f"auth: failed, {SHORT_6}", [SHORT_6]),
+    (f"session_id: expired {SHORT_6}", [SHORT_6]),
+]
+
+# A password that starts with digits before a `/` or `#` is not a port.
+DIGIT_PASSWORD_CASES: list[tuple[str, list[str]]] = [
+    (f"amqp://guest:2024/{SHORT_6}@rabbit", [SHORT_6]),
+    (f"redis://u:1234#{SHORT_6}@cache.example.invalid", [SHORT_6]),
+    (f'x="sftp://u:{SHORT_6}\\"q@host.example.invalid"', [SHORT_6]),
+]
+
+# Ways of writing a pair that no earlier rule read.
+NEW_SHAPE_CASES: list[tuple[str, list[str]]] = [
+    (f"config['password'] = '{SHORT_6}'", [SHORT_6]),
+    (f'env["DB_PASSWORD"]="{SHORT_6}"', [SHORT_6]),
+    (f"password=b'{SHORT_6}'", [SHORT_6]),
+    (f'{{"password": b"{SHORT_6}"}}', [SHORT_6]),
+    (f'password: Some("{SHORT_6}")', [SHORT_6]),
+    (f'password = """{SHORT_6}"""', [SHORT_6]),
+    (f'password = """\n{SHORT_6}\n"""', [SHORT_6]),
+    (f'<property name="password" value="{SHORT_6}"/>', [SHORT_6]),
+    (f'<add key="password" value="{SHORT_6}"/>', [SHORT_6]),
+    (f'<input name="token" value="{SHORT_6}">', [SHORT_6]),
+    (f"<password>\n  {SHORT_6}\n</password>", [SHORT_6]),
+    (f'"password": [\n "{SHORT_6}"\n]', [SHORT_6]),
+    (f'"credentials": {{\n "value": "{SHORT_6}"}}', [SHORT_6]),
+    (f"password:\n  - {SHORT_6}", [SHORT_6]),
+    (f"credentials:\n  value: {SHORT_6}", [SHORT_6]),
+    (f"secrets:\n- {SHORT_6}\n- {SHORT_7}\nnext: 1", [SHORT_6, SHORT_7]),
+    (f'api_keys: {{"{SHORT_6}": "service"}}', [SHORT_6]),
+    (f"api_keys:\n  {SHORT_6}: service", [SHORT_6]),
+    (f'"token": ["{SHORT_6}":]', [SHORT_6]),
+    (f'password="{SHORT_6}"{SHORT_7}', [SHORT_6, SHORT_7]),
+]
+NEW_SHAPE_KEEP: list[str] = [
+    '<property name="timeout" value="30"/>',
+    "description:\n  - plain text\n  - more",
+    'could not read token:\n  File "app.py", line 3, in main',
+    f"pulled nginx:1.25@sha256:{HEX}{HEX}",
+    'WWW-Authenticate: Basic realm="example", charset="UTF-8"',
+    "authenticated=true authenticate=false",
+]
+
+ROUND_2_CASES = [
+    *TOUCHING_CASES,
+    *WORD_THEN_TOKEN_CASES,
+    *TOOL_CASES,
+    *LOWER_CASE_CASES,
+    *SCHEME_SEPARATOR_CASES,
+    *SCHEME_PAIR_CASES,
+    *PADDED_COOKIE_CASES,
+    *ORDINARY_FIRST_WORD_CASES,
+    *DIGIT_PASSWORD_CASES,
+    *NEW_SHAPE_CASES,
+]
+ROUND_2_KEEP = [*TOOL_KEEP, *LOWER_CASE_KEEP, *NEW_SHAPE_KEEP]
+CASES += ROUND_2_CASES
+KEEP += ROUND_2_KEEP

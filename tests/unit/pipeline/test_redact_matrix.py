@@ -19,7 +19,7 @@ import pytest
 
 from corpus.secrets import CURL, SHAPED_TOKENS
 from panoptes.pipeline.redact import REDACTED, Redactor
-from panoptes.pipeline.redact import _ORDINARY_WORDS as ORDINARY_WORDS
+from panoptes.pipeline.redaction.words import ORDINARY_WORDS
 
 REDACTOR = Redactor()
 
