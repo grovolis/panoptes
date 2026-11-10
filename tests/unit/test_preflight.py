@@ -30,6 +30,15 @@ def test_unwritable_data_dir_names_dir_and_uid(tmp_path: Path) -> None:
     with pytest.raises(StartupError) as e:
         prepare_data_dir(d)
     assert str(d) in str(e.value) and str(os.getuid()) in str(e.value)
+    assert "(Permission denied)" in str(e.value) and "\n" not in str(e.value)
+
+
+def test_data_dir_that_is_a_file_says_so(tmp_path: Path) -> None:
+    file = tmp_path / "file"
+    file.write_text("")
+    with pytest.raises(StartupError) as e:
+        prepare_data_dir(file)
+    assert str(e.value) == f"Data directory {file} is not a directory."
 
 
 def test_port_in_use(unused_tcp_port_bound: int) -> None:

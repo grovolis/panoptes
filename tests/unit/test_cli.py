@@ -12,7 +12,9 @@ import pytest
 
 import panoptes
 from panoptes.cli import main
+from panoptes.config import load_settings
 from panoptes.db.migrate import upgrade_to_head
+from panoptes.ports import parse_port
 
 
 def test_version(capsys: pytest.CaptureFixture[str]) -> None:
@@ -40,6 +42,7 @@ def test_hub_reports_unwritable_data_dir_plainly(
     assert main(["hub"]) == 1
     err = capsys.readouterr().err
     assert str(data_dir) in err and str(os.getuid()) in err and "Traceback" not in err
+    assert "(Permission denied)" in err
 
 
 def test_hub_refuses_newer_database_plainly(
@@ -138,15 +141,56 @@ def test_healthcheck_fails_against_degraded_hub(
     assert main(["healthcheck"]) == 1
 
 
+@pytest.mark.parametrize(
+    ("value", "problem"),
+    [
+        ("abc", "must be a whole number from 1 to 65535"),
+        ("0", "must be a whole number from 1 to 65535"),
+        ("70000", "must be a whole number from 1 to 65535"),
+        ("", "must be left unset or given a value"),
+        (" ", "must be left unset or given a value"),
+    ],
+)
+def test_healthcheck_with_bad_port_exits_1_plainly(
+    value: str, problem: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("PANOPTES_PORT", value)
+    assert main(["healthcheck"]) == 1
+    assert capsys.readouterr().err == f"panoptes: error: PANOPTES_PORT {problem} (got {value!r}).\n"
+
+
+def test_healthcheck_defaults_to_the_documented_port(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("PANOPTES_PORT", raising=False)
+    ports: list[int] = []
+
+    class Refused:
+        def __init__(self, host: str, port: int, timeout: float) -> None:
+            ports.append(port)
+
+        def request(self, method: str, path: str) -> None:
+            raise ConnectionRefusedError
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr("http.client.HTTPConnection", Refused)
+    assert main(["healthcheck"]) == 1 and ports == [7266]
+
+
+def test_healthcheck_and_settings_agree_on_the_port_rule() -> None:
+    for value in ["1", " 65535 ", "7266"]:
+        assert parse_port(value) == load_settings({"PANOPTES_PORT": value}).port
+
+
 # Docker runs the health check every 30 seconds with a 5 second timeout, so it must not pay for
-# importing the web framework, the database layer or the migrations.
+# importing the web framework, the database layer, the migrations or the settings library.
 @pytest.mark.parametrize("command", ["healthcheck", "version"])
 def test_command_does_not_import_the_hub(command: str, unused_tcp_port: int) -> None:
     script = (
         "import sys\n"
         "from panoptes.cli import main\n"
         f"main([{command!r}])\n"
-        "heavy = ('fastapi', 'sqlalchemy', 'uvicorn', 'alembic')\n"
+        "heavy = ('fastapi', 'sqlalchemy', 'uvicorn', 'alembic', 'pydantic', 'pydantic_settings')\n"
         "print('imported:', *[name for name in heavy if name in sys.modules])\n"
     )
     result = subprocess.run(  # noqa: S603  (runs this interpreter on a fixed script)

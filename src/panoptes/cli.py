@@ -5,17 +5,19 @@ import sys
 from collections.abc import Sequence
 
 import panoptes
-from panoptes.config import load_settings
 from panoptes.errors import StartupError
+from panoptes.ports import port_from_environment
 from panoptes.preflight import check_port_free, check_web_dir, prepare_data_dir
 
 
 def _hub() -> int:
     # Imported here, not at the top, so that the health check, which Docker runs every 30 seconds
-    # with a 5 second timeout, does not load the web framework, the database layer or Alembic.
+    # with a 5 second timeout, does not load the web framework, the database layer, Alembic or the
+    # settings library.
     import uvicorn
 
     from panoptes.api.app import create_app
+    from panoptes.config import load_settings
     from panoptes.db.engine import create_engine
     from panoptes.db.migrate import upgrade_to_head
 
@@ -38,7 +40,7 @@ def _hub() -> int:
 
 
 def _healthcheck() -> int:
-    port = load_settings().port
+    port = port_from_environment()
     try:
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
         try:

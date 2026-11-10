@@ -13,10 +13,12 @@ def prepare_data_dir(data_dir: Path) -> None:
         # Permission bits lie on bind mounts and network file systems, so write something.
         with tempfile.TemporaryFile(dir=data_dir):
             pass
-    except OSError:
+    except FileExistsError:
+        raise StartupError(f"Data directory {data_dir} is not a directory.") from None
+    except OSError as error:
         raise StartupError(
-            f"Data directory {data_dir} is not writable by user {os.getuid()}. "
-            "Mount a volume this user can write to."
+            f"Data directory {data_dir} is not writable by user {os.getuid()} "
+            f"({error.strerror}). Mount a volume this user can write to."
         ) from None
 
 
