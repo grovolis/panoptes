@@ -82,7 +82,8 @@ src/panoptes/           the hub
   ports.py              the rule for PANOPTES_PORT, shared with the health check, which cannot afford the settings library
   preflight.py          checks run before the hub starts: data directory, port
   api/                  the FastAPI app, the health endpoint and static file serving
-  db/                   the SQLite engine and the Alembic migrations
+  db/                   the SQLite engine, the tables in schema.py and the Alembic migrations
+  store/                what the watcher reads and writes in the database
 tests/unit/             tests of single modules
 tests/integration/      tests against a real SQLite database and the HTTP app
 web/                    the web app: TypeScript, Preact and Vite, with its tests in web/src
@@ -97,7 +98,13 @@ compose.yaml            the quick-start file users copy
 
 The database schema is managed by Alembic. The hub upgrades the database to the newest revision every time it starts, before it serves anything, and refuses to start on a database whose revision it does not know, which is what happens when a newer Panoptes wrote it. There is no `alembic.ini`; the configuration is built in [src/panoptes/db/migrate.py](../src/panoptes/db/migrate.py).
 
-To add a migration, add a file to [src/panoptes/db/migrations/versions/](../src/panoptes/db/migrations/versions/) named after the next revision number and what it does, for example `0002_add_issues.py`. Follow the layout of [script.py.mako](../src/panoptes/db/migrations/script.py.mako): set `revision` to the new number as a string and `down_revision` to the previous one, and write `upgrade()` with Alembic's `op` functions. Revisions are numbered in sequence, so a migration on a branch that falls behind `main` must be renumbered before it merges. Migrations ship inside the package, so the smoke test proves the image can find them. Add the tables a feature needs in the same change as the feature, and test the migration in `tests/integration/test_migrate.py`.
+The tables are declared as SQLAlchemy Core metadata in [src/panoptes/db/schema.py](../src/panoptes/db/schema.py), which the code uses to build its queries. The migrations are not generated from it. To change the schema, edit `schema.py`, then write the next migration by hand with Alembic's `op` functions. A migration never imports `schema.py`, because it is a frozen record of what it did and the module moves on. [tests/integration/test_schema.py](../tests/integration/test_schema.py) keeps the two in step: it migrates an empty database, reflects it, and fails on any difference from the declared tables in either direction, down to column types, nullability, defaults, keys, indexes and `ON DELETE` rules, so a change made in only one of the two fails the build.
+
+To add a migration, add a file to [src/panoptes/db/migrations/versions/](../src/panoptes/db/migrations/versions/) named after the next revision number and what it does, for example `0003_add_digests.py`. Follow the layout of [script.py.mako](../src/panoptes/db/migrations/script.py.mako): set `revision` to the new number as a string and `down_revision` to the previous one, write `upgrade()` with Alembic's `op` functions and `downgrade()` to undo it, dropping in the reverse order. Revisions are numbered in sequence, so a migration on a branch that falls behind `main` must be renumbered before it merges. Migrations ship inside the package, so the smoke test proves the image can find them. Add the tables a feature needs in the same change as the feature, and test the migration in `tests/integration/test_migrate.py` and `tests/integration/test_schema.py`.
+
+Tables keyed by `id` use SQLite's `AUTOINCREMENT` (`sqlite_autoincrement=True` in both `schema.py` and the migration), because ids are shown to users and passed back to commands, and an id must never be given to a second row. A foreign key column that does not lead the primary key or an index gets an index of its own, so that a cascade does not scan the child table.
+
+SQLite enforces foreign keys only on connections that ask for it, and the engine in [src/panoptes/db/engine.py](../src/panoptes/db/engine.py) does, so a test of a cascade must use that engine and not a bare connection.
 
 ## Tests
 

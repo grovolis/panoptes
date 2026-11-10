@@ -1,0 +1,120 @@
+import json
+import logging
+import math
+from dataclasses import dataclass
+from typing import Any
+
+from sqlalchemy import Text, cast, func, select
+from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from panoptes.db.schema import settings
+
+logger = logging.getLogger(__name__)
+
+PREFIX = "pipeline."
+# Far more than there are fields; it bounds the read if the table is ever filled with junk.
+_MAX_ROWS = 1_000
+_MAX_KEY_LOGGED = 80
+# Keys already reported, so that a run every few minutes does not repeat itself.
+_warned_keys: set[str] = set()
+
+
+@dataclass(frozen=True)
+class PipelineSettings:
+    interval_seconds: int = 300
+    # The value of Level.WARNING, which replaces the bare number once Level exists.
+    min_level: int = 30
+    first_read_hours: int = 24
+    max_events_per_stream: int = 50_000
+    max_line_bytes: int = 16_384
+    samples_first: int = 3
+    samples_recent: int = 3
+    escalation_multiple: float = 5.0
+    escalation_min_count: int = 10
+    resolve_after_hours: int = 24
+    learning_days: int = 3
+    unhealthy_after_minutes: int = 5
+    restart_loop_count: int = 3
+    restart_loop_minutes: int = 10
+    unreachable_after_minutes: int = 10
+    silence_after_hours: int = 3
+
+
+# The lowest and highest value accepted for each setting, inclusive. A stored value outside them
+# is ignored. The ceilings are what keeps later arithmetic safe: hours and minutes become
+# milliseconds, which must stay far inside a 64-bit integer, and counts bound loops and memory.
+_BOUNDS: dict[str, tuple[int, int]] = {
+    "interval_seconds": (1, 86_400),
+    "min_level": (0, 100),
+    "first_read_hours": (1, 8_760),
+    "max_events_per_stream": (1, 1_000_000),
+    "max_line_bytes": (1, 1_048_576),
+    "samples_first": (1, 100),
+    "samples_recent": (1, 100),
+    "escalation_multiple": (1, 1_000),
+    "escalation_min_count": (1, 1_000_000),
+    "resolve_after_hours": (1, 8_760),
+    "learning_days": (1, 365),
+    "unhealthy_after_minutes": (1, 10_080),
+    "restart_loop_count": (1, 1_000),
+    "restart_loop_minutes": (1, 10_080),
+    "unreachable_after_minutes": (1, 10_080),
+    "silence_after_hours": (1, 8_760),
+}
+_DEFAULTS = PipelineSettings()
+
+
+def _validated(name: str, value: object) -> int | float:
+    low, high = _BOUNDS[name]
+    wants_float = isinstance(getattr(_DEFAULTS, name), float)
+    # bool is an int in Python, and JSON `true` must not pass for 1.
+    if isinstance(value, bool) or not isinstance(value, int | float if wants_float else int):
+        raise ValueError
+    if not math.isfinite(value) or not low <= value <= high:
+        raise ValueError
+    return float(value) if wants_float else value
+
+
+def _warn_once(key: str, reason: str) -> None:
+    if key in _warned_keys:
+        return
+    _warned_keys.add(key)
+    # Only the key is named: a stored value is not trusted to be harmless in a log.
+    logger.warning(
+        "Ignoring the stored setting %s, %s. The default is used.",
+        ascii(key[:_MAX_KEY_LOGGED]),
+        reason,
+    )
+
+
+async def get_pipeline_settings(conn: AsyncConnection) -> PipelineSettings:
+    # Read as text, so that a row which is not valid JSON is ignored like any other bad row. The
+    # cast matters: a JSON column has numeric affinity, so SQLite hands back 900 as a number.
+    rows = await conn.execute(
+        select(settings.c.key, cast(settings.c.value, Text))
+        # Not LIKE, which SQLite matches without regard to case.
+        .where(func.substr(settings.c.key, 1, len(PREFIX)) == PREFIX)
+        .order_by(settings.c.key)
+        .limit(_MAX_ROWS)
+    )
+    chosen: dict[str, Any] = {}
+    for key, raw in rows:
+        name = key[len(PREFIX) :]
+        if name not in _BOUNDS:
+            _warn_once(key, "which is not a pipeline setting")
+            continue
+        try:
+            chosen[name] = _validated(name, json.loads(raw))
+        except TypeError, ValueError, RecursionError:
+            _warn_once(key, "whose value is not valid for it")
+    return PipelineSettings(**chosen)
+
+
+async def set_setting(conn: AsyncConnection, key: str, value: object) -> None:
+    statement = insert(settings).values(key=key, value=value)
+    await conn.execute(
+        statement.on_conflict_do_update(
+            index_elements=[settings.c.key], set_={"value": statement.excluded.value}
+        )
+    )
