@@ -44,6 +44,10 @@ RUN groupadd --gid 10001 panoptes \
     && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin panoptes \
     && install --directory --owner 10001 --group 10001 /data
 
+# The runtime installs nothing, and pip's vendored dependencies were the only fixable HIGH findings.
+RUN rm -rf /usr/local/lib/python3.14/site-packages/pip /usr/local/lib/python3.14/site-packages/pip-*.dist-info \
+    /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.14
+
 COPY --from=build /app/.venv /app/.venv
 COPY --from=web /web/dist /app/web
 
