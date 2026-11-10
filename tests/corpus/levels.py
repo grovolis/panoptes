@@ -76,7 +76,7 @@ CASES: list[tuple[str, Level | None]] = [
     ("level= msg=empty", None),
     # logfmt is checked before the text markers.
     ('level=info msg="ERROR: x"', INF),
-    ("ERROR component=api level=info", INF),  # logfmt is read before an upper-case word
+    ("ERROR component=api level=info", ERR),  # not logfmt-shaped: the earliest word wins
     # --- syslog and journal priorities ---------------------------------------------------
     ("<3>kernel: Out of memory: Killed process 4242", ERR),
     ("<4>kernel: nf_conntrack: table full, dropping packet", WRN),
@@ -206,7 +206,6 @@ CASES: list[tuple[str, Level | None]] = [
     ("Error doing job: Task exception was never retrieved", None),
     ("Error - connection refused", None),
     ("Error connecting: refused", None),
-    ("Fatal error: Uncaught exception in /app/index.php", None),
     ("Information: nothing to report", None),
     ("Errors: 3 found", None),
     ("Note: nothing to report", None),
@@ -243,6 +242,78 @@ CASES: list[tuple[str, Level | None]] = [
     ("a lone bracket [error and no end", None),
     ("x" * 130 + " [error] too late", None),
     ("the [error] flag is set", ERR),  # a bracketed word anywhere in the first 120 characters
+    # --- logfmt shape --------------------------------------------------------------------
+    # A level pair decides the line only when the line starts with a pair of its own. Anywhere
+    # else it is one more candidate, and the earliest candidate wins.
+    ('2026-01-02T03:04:05Z level=error msg="x"', ERR),
+    ("2026-01-02 03:04:05 ERROR failed to apply config level=info", ERR),
+    ("2026-01-02 03:04:05 INFO invalid value for level=warn in config", INF),
+    ("request done level=warn path=/index", WRN),
+    ("worker 3 lvl=critical msg=stalled", CRT),
+    ("host=h1 2026-01-02 level=error", ERR),
+    ("k=v " * 40 + "level=error", ERR),  # structured: the pair counts wherever it is
+    ("a " * 70 + "level=error", None),  # a candidate must lie within the first 120 characters
+    ("2026-01-02 03:04:05 level=verbose msg=x", None),
+    ('2026-01-02 03:04:05 msg="level=error inside a quote" ok', None),
+    ('2026-01-02 03:04:05 msg="a quote" level=debug', DBG),
+    # --- Celery, and words followed by a slash -----------------------------------------------
+    (
+        "[2026-01-02 03:04:05,123: ERROR/ForkPoolWorker-1] Task app.tasks.sync[8f2c1a4e] "
+        "raised unexpected: KeyError('item')",
+        ERR,
+    ),
+    ("[2026-01-02 03:04:05,123: WARNING/MainProcess] Substantial drift from the broker", WRN),
+    ("[2026-01-02 03:04:05,123: INFO/MainProcess] Connected to amqp://guest:**@mq:5672//", INF),
+    ("[2026-01-02 03:04:05,123: CRITICAL/MainProcess] Unrecoverable error", CRT),
+    ("[2026-01-02 03:04:05,123: DEBUG/ForkPoolWorker-2] Task accepted", DBG),
+    ("status=ERROR/timeout reason=slow", None),
+    ("GET /ERROR/list HTTP/1.1", None),
+    ("see /var/log/ERROR/today for details", None),
+    ("NO_ERROR/timeout seen", None),
+    ("retry-ERROR/timeout seen", None),
+    ("/var/log/ERROR.log", None),
+    # --- brackets only count at the start of a token -----------------------------------------
+    ('"GET /[alert] HTTP/1.1" 404', None),
+    ('"GET /x?[crit]=1 HTTP/1.1"', None),
+    ("GET /a[error] HTTP/1.1", None),
+    ("key=[error] seen", None),
+    ("a&[warn] seen", None),
+    ("values[3][error] chained after a name", None),
+    ("[7] [ERROR] worker failed", ERR),
+    ("[a][error] adjacent groups", ERR),
+    ("[a b c][warn] adjacent groups with spaces", WRN),
+    ("(x) [error] after a space", ERR),
+    # An upper-case word counts inside a bracket only if the bracket is at a token start.
+    ("values[ERROR]", None),
+    ("counts[WARN]=0", None),
+    ("map[ERROR:0 INFO:12]", None),
+    ("a[b ERROR c", None),
+    ("see values[ERROR] and ERROR: x", ERR),
+    ("[ERROR retrying the upload", ERR),
+    ("x [FATAL] y", CRT),
+    ("app[123]: ERROR msg", ERR),
+    ("[2026-01-02 03:04:05 ERROR] x", ERR),
+    ("values[3][ERROR]", None),
+    # --- PHP -----------------------------------------------------------------------------------
+    ("PHP Fatal error:  Uncaught Exception: boom in /var/www/a.php:3", CRT),
+    ("[02-Jan-2026 03:04:05 UTC] PHP Warning:  Undefined variable $x in /var/www/a.php", WRN),
+    ("PHP Parse error:  syntax error, unexpected end of file in /var/www/a.php on line 12", ERR),
+    ("PHP Notice:  Undefined index: id in /var/www/a.php on line 4", INF),
+    ("PHP Deprecated:  Function split() is deprecated in /var/www/a.php", INF),
+    ("Fatal error: Uncaught exception in /app/index.php", CRT),
+    ("[02-Jan-2026 03:04:05 UTC] Fatal error: Allowed memory size exhausted", CRT),
+    ("Parse error: syntax error, unexpected '}' in /app/index.php on line 9", ERR),
+    ("Deprecated: Function split() is deprecated in /app/index.php on line 5", INF),
+    ("Fatal error occurred while starting", None),
+    ("Fatal error", None),
+    ("The Fatal error: x", None),
+    ("PHP Fatal error without a colon", None),
+    ("php Fatal error: lower-case prefix", None),
+    ("PHP  Fatal error: two spaces", None),
+    ("Fatal  error: two spaces", None),
+    ("Fatal Error: wrong case", None),
+    ("deprecated: lower-case", None),
+    ("Parse errors: plural", None),
     # --- nothing to detect ------------------------------------------------------------------
     ("", None),
     ("   ", None),

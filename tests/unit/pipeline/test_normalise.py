@@ -216,6 +216,12 @@ PIECES = [
     "Caused by:",
     "\tat a.b(C.java:1)",
     "  ",
+    "ERROR/MainProcess",
+    "PHP Fatal error:  ",
+    "Deprecated:",
+    "[a][",
+    "x[",
+    "]",
 ]
 
 
@@ -734,6 +740,13 @@ PATHOLOGICAL = {
     "pairs": _repeat("a="),
     "level keys": _repeat("level=level="),
     "level pairs": _repeat("level=x "),
+    "words after an open bracket": _repeat("a[ ERROR "),
+    "words inside foreign brackets": _repeat("x[1][ERROR:0 INFO:1] "),
+    "bracket groups": _repeat("[a]"),
+    "bracket groups and spaces": _repeat("[x] [y][z]ERROR "),
+    "closing brackets and words": _repeat("]]ERROR]["),
+    "php prefixes": _repeat("PHP Fatal error "),
+    "slashes after words": _repeat("ERROR/"),
     "a long token before a level key": "[" * (SIZE - 8) + " level=x",
     "a long token before a quoted key": "a" * (SIZE - 12) + ' x="y" lvl=x',
     "open quotes": _repeat('msg="'),
@@ -782,11 +795,19 @@ def test_a_pathological_stack_frame_is_levelled_well_inside_a_second(unit: str) 
 
 
 def test_a_flood_of_short_lines_is_joined_in_linear_time() -> None:
-    lines = raw(*(["INFO a", "  b", "", "Caused by: c"] * 20_000))
-    started = time.perf_counter()
-    events = list(to_events(lines, 100))
-    assert time.perf_counter() - started < 5.0
-    assert sum(e.lines for e in events) == len(lines)
+    def seconds_for(repeats: int) -> float:
+        lines = raw(*(["INFO a", "  b", "", "Caused by: c"] * repeats))
+        best = float("inf")
+        for _ in range(3):
+            started = time.perf_counter()
+            events = list(to_events(lines, 100))
+            best = min(best, time.perf_counter() - started)
+        assert sum(e.lines for e in events) == len(lines)
+        return best
+
+    small, large = seconds_for(5_000), seconds_for(20_000)
+    # Four times the lines: linear is about four times the time and quadratic sixteen times.
+    assert large < 8 * small
 
 
 def test_the_cleaned_text_of_a_large_line_keeps_its_bound() -> None:
