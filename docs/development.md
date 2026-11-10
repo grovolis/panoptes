@@ -84,8 +84,10 @@ src/panoptes/           the hub
   api/                  the FastAPI app, the health endpoint and static file serving
   db/                   the SQLite engine, the tables in schema.py and the Alembic migrations
   store/                what the watcher reads and writes in the database
+  pipeline/             the pure stages that turn log lines into events: cleaning, joining and levels
 tests/unit/             tests of single modules
 tests/integration/      tests against a real SQLite database and the HTTP app
+tests/corpus/           synthetic log lines, with the answer each should get
 web/                    the web app: TypeScript, Preact and Vite, with its tests in web/src
 scripts/smoke.sh        runs a built image under the documented restrictions and checks it
 docs/specs/             the design for the first release
@@ -112,11 +114,12 @@ Behaviour is added test-first, and a change without a test needs a reason in the
 
 What is tested today:
 
-- **Unit tests** in `tests/unit` cover settings, the pre-start checks and the command line, including the plain one-sentence errors for a bad setting, a busy port and an unwritable data directory.
+- **Unit tests** in `tests/unit` cover settings, the pre-start checks and the command line, including the plain one-sentence errors for a bad setting, a busy port and an unwritable data directory, and the pipeline stages that clean and join log lines and detect their level.
+- **Corpora** in `tests/corpus` are lists of log lines, each paired with the result the code must give. `levels.py` holds the lines for level detection, grouped by the rule they exercise and including near misses that a naive rule would get wrong. A corpus is synthetic: every line is written by hand in the style of the software it imitates, with invented hosts, names and numbers, and never copied from a real system. To fix a misread line, add it to the corpus first, then change the code. The pipeline tests also run a 200 kB line of pathological input through each stage and require it to finish well inside a second, so a new pattern needs a case there.
 - **Integration tests** in `tests/integration` run migrations against real SQLite files in a temporary directory and exercise the HTTP app: the health endpoint (including a 503 when the database is unavailable), static files and the single-page app fallback, and the JSON 404 for unknown API paths.
 - **Web tests** in `web/src` run with Vitest and Testing Library in jsdom.
 - **The smoke test** runs the built image as users will run it.
 
 Coverage of the Python package must stay at 90 % or above.
 
-The design's test plan (section 14 of the [design](specs/2026-11-10-panoptes-design.md)) adds suites as the features arrive: corpora of synthetic log lines for fingerprinting, redaction and level detection, the issue lifecycle as a state machine, cost accounting, provider adapters against recorded responses, and fake Docker and Home Assistant APIs for the sources. The build uses fakes only and needs no real credentials. Every fixture is synthetic: never paste real log lines, hostnames, addresses or tokens into a test.
+The design's test plan (section 14 of the [design](specs/2026-11-10-panoptes-design.md)) adds suites as the features arrive: corpora of synthetic log lines for fingerprinting and redaction (level detection has its own already), the issue lifecycle as a state machine, cost accounting, provider adapters against recorded responses, and fake Docker and Home Assistant APIs for the sources. The build uses fakes only and needs no real credentials. Every fixture is synthetic: never paste real log lines, hostnames, addresses or tokens into a test.

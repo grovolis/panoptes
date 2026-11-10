@@ -9,6 +9,7 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.db.schema import settings
+from panoptes.pipeline.types import Level
 
 logger = logging.getLogger(__name__)
 
@@ -23,8 +24,7 @@ _warned_keys: set[str] = set()
 @dataclass(frozen=True)
 class PipelineSettings:
     interval_seconds: int = 300
-    # The value of Level.WARNING, which replaces the bare number once Level exists.
-    min_level: int = 30
+    min_level: Level = Level.WARNING
     first_read_hours: int = 24
     max_events_per_stream: int = 50_000
     max_line_bytes: int = 16_384
@@ -46,7 +46,7 @@ class PipelineSettings:
 # milliseconds, which must stay far inside a 64-bit integer, and counts bound loops and memory.
 _BOUNDS: dict[str, tuple[int, int]] = {
     "interval_seconds": (1, 86_400),
-    "min_level": (0, 100),
+    "min_level": (Level.DEBUG, Level.CRITICAL),
     "first_read_hours": (1, 8_760),
     "max_events_per_stream": (1, 1_000_000),
     "max_line_bytes": (1, 1_048_576),
@@ -65,7 +65,7 @@ _BOUNDS: dict[str, tuple[int, int]] = {
 _DEFAULTS = PipelineSettings()
 
 
-def _validated(name: str, value: object) -> int | float:
+def _validated(name: str, value: object) -> int | float | Level:
     low, high = _BOUNDS[name]
     wants_float = isinstance(getattr(_DEFAULTS, name), float)
     # bool is an int in Python, and JSON `true` must not pass for 1.
@@ -73,6 +73,9 @@ def _validated(name: str, value: object) -> int | float:
         raise ValueError
     if not math.isfinite(value) or not low <= value <= high:
         raise ValueError
+    if name == "min_level":
+        # Raises ValueError for a number between two levels, which is as good as out of range.
+        return Level(value)
     return float(value) if wants_float else value
 
 

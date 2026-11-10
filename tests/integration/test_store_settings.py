@@ -7,10 +7,9 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from panoptes.db import schema
+from panoptes.pipeline.types import Level
 from panoptes.store import settings as store
 from panoptes.store.settings import PipelineSettings, get_pipeline_settings, set_setting
-
-WARNING_LEVEL = 30
 
 
 @pytest.fixture(autouse=True)
@@ -30,7 +29,7 @@ async def test_pipeline_settings_default_then_overridden(engine: AsyncEngine) ->
 def test_defaults_are_the_documented_ones() -> None:
     assert dataclasses.asdict(PipelineSettings()) == {
         "interval_seconds": 300,
-        "min_level": WARNING_LEVEL,
+        "min_level": Level.WARNING,
         "first_read_hours": 24,
         "max_events_per_stream": 50_000,
         "max_line_bytes": 16_384,
@@ -49,10 +48,9 @@ def test_defaults_are_the_documented_ones() -> None:
 
 
 async def test_every_field_can_be_overridden(engine: AsyncEngine) -> None:
-    overrides = {
-        field.name: (2.5 if field.name == "escalation_multiple" else 7)
-        for field in dataclasses.fields(PipelineSettings)
-    }
+    overrides: dict[str, object] = {field.name: 7 for field in dataclasses.fields(PipelineSettings)}
+    overrides["escalation_multiple"] = 2.5
+    overrides["min_level"] = Level.ERROR
     async with engine.begin() as c:
         for name, value in overrides.items():
             await set_setting(c, f"pipeline.{name}", value)
@@ -66,6 +64,20 @@ async def test_set_setting_replaces_an_existing_value(engine: AsyncEngine) -> No
         assert (await get_pipeline_settings(c)).learning_days == 1
         rows = (await c.execute(sa.select(schema.settings.c.key))).scalars().all()
     assert rows == ["pipeline.learning_days"]
+
+
+@pytest.mark.parametrize("level", list(Level))
+async def test_min_level_is_returned_as_a_level(engine: AsyncEngine, level: Level) -> None:
+    async with engine.begin() as c:
+        await set_setting(c, "pipeline.min_level", int(level))
+        result = (await get_pipeline_settings(c)).min_level
+    assert result is level
+
+
+async def test_the_default_min_level_is_a_level(engine: AsyncEngine) -> None:
+    async with engine.begin() as c:
+        result = (await get_pipeline_settings(c)).min_level
+    assert result is Level.WARNING
 
 
 async def test_a_whole_number_is_accepted_for_the_multiple(engine: AsyncEngine) -> None:
@@ -100,6 +112,14 @@ BAD_VALUES = [
     ("pipeline.min_level", "WARNING"),
     ("pipeline.min_level", -10),
     ("pipeline.min_level", 1000),
+    # Between two levels, or beyond either end of them.
+    ("pipeline.min_level", 25),
+    ("pipeline.min_level", 31),
+    ("pipeline.min_level", 0),
+    ("pipeline.min_level", 60),
+    ("pipeline.min_level", 30.0),
+    ("pipeline.min_level", True),
+    ("pipeline.min_level", None),
     ("pipeline.escalation_multiple", 0.5),
     ("pipeline.escalation_multiple", 0),
     ("pipeline.escalation_multiple", "5"),

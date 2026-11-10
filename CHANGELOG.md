@@ -17,6 +17,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - CI on every pull request and push to `main`: linting, type checks, tests, the image build and smoke test on both platforms, workflow linting, validation of `compose.yaml`, an image vulnerability scan, secret scanning, and checks on pull request titles and sign-offs. Pushes to `main` publish the `edge` image.
 - The tables the watcher keeps its state in: sources, streams, issues with their samples and history, patterns, runs, ignore rules and settings, created by a migration when the hub starts. Deleting a source removes everything stored for it.
 - Typed pipeline settings read from the database, with defaults. A stored value that is unknown, of the wrong type or out of range is ignored with one warning.
+- The first stage of the watch pipeline: log lines are cleaned (ANSI escape sequences and control characters removed, invalid UTF-8 replaced, long lines truncated), multi-line entries such as Python tracebacks and Java stack traces are joined into one event, and each event gets a level from its JSON or logfmt `level`, a syslog priority, or a level word at the start of the line. A trace makes an event at least an error.
+- The pipeline setting `pipeline.min_level` is now one of the five levels (10, 20, 30, 40 or 50) and defaults to warning, as before; any other stored value is ignored.
 - The design for the first release, and the README, contributing guide, code of conduct, security policy, development guide, and issue and pull request templates.
 
 [Unreleased]: https://github.com/grovolis/panoptes/commits/main
