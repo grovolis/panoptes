@@ -1,0 +1,42 @@
+name: Bug report
+description: Something in Panoptes does not work as documented.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a problem. To report a security vulnerability, do not use this form; see the [security policy](https://github.com/grovolis/panoptes/blob/main/SECURITY.md).
+  - type: input
+    id: version
+    attributes:
+      label: Version or image tag
+      description: The image tag you run, such as `edge`, or the output of `docker compose exec panoptes panoptes version`.
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: How you run it
+      description: Docker or Compose, the host's operating system and architecture, and any `PANOPTES_` settings you changed. Include your Compose file if it is relevant, with secrets removed.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: What you did, and what Panoptes did.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        The relevant output of `docker logs` for the Panoptes container. Before pasting, remove tokens, passwords, API keys, hostnames, and IP and email addresses. This issue is public.
+      render: text

@@ -1,0 +1,114 @@
+# Development
+
+This guide covers setting up a working copy, the commands CI runs, and the conventions the code follows. The rules every change must keep are in [AGENTS.md](../AGENTS.md), and how to submit a change is in [CONTRIBUTING.md](../CONTRIBUTING.md).
+
+## Prerequisites
+
+| Tool | Version | Where the version comes from |
+|---|---|---|
+| [uv](https://docs.astral.sh/uv/) | 0.13.7 is used for the image build | the `uv` stage of the [Dockerfile](../Dockerfile) |
+| Python | 3.14, installed by uv if missing | [.python-version](../.python-version), and `requires-python` in [pyproject.toml](../pyproject.toml) |
+| Node.js and npm | Node 26 or later | `engines` in [web/package.json](../web/package.json), which CI also reads; the image builds the web app on `node:26-alpine` |
+| Docker | with the Buildx and Compose plugins | used by `make image`, `make smoke` and `make lint-ci` |
+| Make | GNU Make; the 3.81 that ships with macOS works | the [Makefile](../Makefile) |
+
+Python dependencies are locked in [uv.lock](../uv.lock) and web dependencies in [web/package-lock.json](../web/package-lock.json). Install from the lock files; `make setup` does.
+
+## Commands
+
+Run these from the repository root. CI runs the same commands, split into jobs in [.github/workflows/ci.yml](../.github/workflows/ci.yml), so a change that passes `make check` and `make smoke` locally should pass CI's build and test jobs.
+
+```sh
+make setup
+make check
+make build
+make image
+make smoke
+```
+
+- `make setup` installs the locked Python and web dependencies (`uv sync --frozen` and `npm ci`).
+- `make check` runs `make lint`, `make typecheck` and `make test`.
+  - `make lint` runs Ruff's checks and format check, then ESLint and Prettier's check over `web`.
+  - `make typecheck` runs mypy in strict mode over `src` and `tests`, and `tsc` over `web`.
+  - `make test` runs the Python tests with coverage, which fails below 90 %, then the web tests.
+- `make format` applies Ruff's fixes and formatting, and Prettier's.
+- `make build` builds the web app into `web/dist`.
+- `make image` builds the container image as `panoptes:dev` for the host platform.
+- `make smoke` runs [scripts/smoke.sh](../scripts/smoke.sh) against `panoptes:dev`. It starts the image with a read-only root filesystem, no capabilities and one data volume, then checks the health endpoint, the web app, the JSON 404 for unknown API paths, the user id, the version command and the error for an unwritable data directory.
+- `make lint-ci` lints the workflows with actionlint, run from its container image.
+
+CI builds and smoke-tests both `linux/amd64` and `linux/arm64`. To check the other platform locally, build it under its own tag and point the smoke test at it. On an arm64 machine:
+
+```sh
+docker buildx build --platform linux/amd64 --load -t panoptes:dev-amd64 .
+SMOKE_SLOWDOWN=8 scripts/smoke.sh panoptes:dev-amd64 linux/amd64
+```
+
+An emulated platform is several times slower. `SMOKE_SLOWDOWN`, a whole number and 1 by default, scales the script's waits and time-outs.
+
+## Running the hub and the web app
+
+The hub serves the API and, when `PANOPTES_WEB_DIR` points at a build, the web app. Its settings come from environment variables with the `PANOPTES_` prefix: `PANOPTES_DATA_DIR` (default `/data`), `PANOPTES_HOST` (default `0.0.0.0`), `PANOPTES_PORT` (default `7266`), `PANOPTES_LOG_LEVEL` (default `info`) and `PANOPTES_WEB_DIR`.
+
+To work on the web app with hot reload, run the hub in one terminal:
+
+```sh
+PANOPTES_DATA_DIR=data PANOPTES_HOST=127.0.0.1 uv run panoptes hub
+```
+
+and Vite's dev server in another:
+
+```sh
+npm --prefix web run dev
+```
+
+Then open the address Vite prints, <http://localhost:5173> unless that port is taken. Vite proxies `/api` to the hub on port 7266. The `data` directory is ignored by Git; delete it to start from an empty database.
+
+To run the hub with the built web app instead, as the image does:
+
+```sh
+make build
+PANOPTES_DATA_DIR=data PANOPTES_HOST=127.0.0.1 PANOPTES_WEB_DIR=web/dist uv run panoptes hub
+```
+
+and open <http://localhost:7266>.
+
+## Layout
+
+```
+src/panoptes/           the hub
+  cli.py                the hub, healthcheck and version commands
+  config.py             settings from PANOPTES_ environment variables
+  preflight.py          checks run before the hub starts: data directory, port
+  api/                  the FastAPI app, the health endpoint and static file serving
+  db/                   the SQLite engine and the Alembic migrations
+tests/unit/             tests of single modules
+tests/integration/      tests against a real SQLite database and the HTTP app
+web/                    the web app: TypeScript, Preact and Vite, with its tests in web/src
+scripts/smoke.sh        runs a built image under the documented restrictions and checks it
+docs/specs/             the design for the first release
+.github/workflows/      CI, CodeQL and dependency review
+Dockerfile              the image
+compose.yaml            the quick-start file users copy
+```
+
+## Migrations
+
+The database schema is managed by Alembic. The hub upgrades the database to the newest revision every time it starts, before it serves anything, and refuses to start on a database whose revision it does not know, which is what happens when a newer Panoptes wrote it. There is no `alembic.ini`; the configuration is built in [src/panoptes/db/migrate.py](../src/panoptes/db/migrate.py).
+
+To add a migration, add a file to [src/panoptes/db/migrations/versions/](../src/panoptes/db/migrations/versions/) named after the next revision number and what it does, for example `0002_add_issues.py`. Follow the layout of [script.py.mako](../src/panoptes/db/migrations/script.py.mako): set `revision` to the new number as a string and `down_revision` to the previous one, and write `upgrade()` with Alembic's `op` functions. Revisions are numbered in sequence, so a migration on a branch that falls behind `main` must be renumbered before it merges. Migrations ship inside the package, so the smoke test proves the image can find them. Add the tables a feature needs in the same change as the feature, and test the migration in `tests/integration/test_migrate.py`.
+
+## Tests
+
+Behaviour is added test-first, and a change without a test needs a reason in the pull request.
+
+What is tested today:
+
+- **Unit tests** in `tests/unit` cover settings, the pre-start checks and the command line, including the plain one-sentence errors for a bad setting, a busy port and an unwritable data directory.
+- **Integration tests** in `tests/integration` run migrations against real SQLite files in a temporary directory and exercise the HTTP app: the health endpoint (including a 503 when the database is unavailable), static files and the single-page app fallback, and the JSON 404 for unknown API paths.
+- **Web tests** in `web/src` run with Vitest and Testing Library in jsdom.
+- **The smoke test** runs the built image as users will run it.
+
+Coverage of the Python package must stay at 90 % or above.
+
+The design's test plan (section 14 of the [design](specs/2026-11-10-panoptes-design.md)) adds suites as the features arrive: corpora of synthetic log lines for fingerprinting, redaction and level detection, the issue lifecycle as a state machine, cost accounting, provider adapters against recorded responses, and fake Docker and Home Assistant APIs for the sources. The build uses fakes only and needs no real credentials. Every fixture is synthetic: never paste real log lines, hostnames, addresses or tokens into a test.
