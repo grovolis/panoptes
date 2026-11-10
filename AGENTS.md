@@ -21,20 +21,23 @@ Panoptes is a self-hosted log watcher for small setups: it reads the logs and he
 ## Layout
 
 - `docs/specs/` holds the design for the first release.
+- `web/` is the web app: TypeScript, Preact and Vite. `npm run build` writes `web/dist`, which the hub serves when `PANOPTES_WEB_DIR` points at it.
 
-The Python hub, the web app, the image and CI arrive with the build, and this section grows with them.
+The Python hub, the image and CI arrive with the build, and this section grows with them.
 
 ## Commands
 
-The Python tooling is [uv](https://docs.astral.sh/uv/); the targets below are what CI runs, so run them before you push.
+The Python tooling is [uv](https://docs.astral.sh/uv/) and the web app uses npm on Node 26 or later; the targets below cover both and are what CI runs, so run them before you push.
 
-- `make setup` installs the locked dependencies.
-- `make lint` runs Ruff's checks and its format check.
-- `make format` applies Ruff's fixes and formatting.
-- `make typecheck` runs mypy in strict mode over `src` and `tests`.
-- `make test` runs the tests with coverage; it fails below 90 %.
+- `make setup` installs the locked dependencies, Python and web.
+- `make lint` runs Ruff's checks and format check, then ESLint and Prettier's check over `web`.
+- `make format` applies Ruff's fixes and formatting, and Prettier's.
+- `make typecheck` runs mypy in strict mode over `src` and `tests`, and `tsc` over `web`.
+- `make test` runs the Python tests with coverage, which fails below 90 %, then the web tests.
+- `make build` builds the web app into `web/dist`.
 - `make check` runs lint, typecheck and test.
-- `uv run panoptes hub` runs the hub; set `PANOPTES_DATA_DIR` to a directory you can write to.
+- `uv run panoptes hub` runs the hub; set `PANOPTES_DATA_DIR` to a directory you can write to, and `PANOPTES_WEB_DIR=web/dist` to serve the built web app.
+- `npm --prefix web run dev` runs the web app with hot reload on Vite's own port and proxies `/api` to a hub on port 7266.
 
 ## Tests
 
