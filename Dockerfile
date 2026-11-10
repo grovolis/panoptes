@@ -48,6 +48,9 @@ RUN groupadd --gid 10001 panoptes \
 RUN rm -rf /usr/local/lib/python3.14/site-packages/pip /usr/local/lib/python3.14/site-packages/pip-*.dist-info \
     /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.14
 
+# Without it the working directory is the root, and anything that resolves a relative path
+# would start from there.
+WORKDIR /app
 COPY --from=build /app/.venv /app/.venv
 COPY --from=web /web/dist /app/web
 

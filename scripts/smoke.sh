@@ -26,11 +26,12 @@ fi
 run_id="panoptes-smoke-$$-$(date +%s)-${RANDOM}"
 hub="${run_id}-hub"
 readonly_data="${run_id}-ro"
+empty_setting="${run_id}-empty"
 volume="${run_id}-data"
 failures=0
 
 cleanup() {
-    docker rm -f -v "$hub" "$readonly_data" >/dev/null 2>&1 || true
+    docker rm -f -v "$hub" "$readonly_data" "$empty_setting" >/dev/null 2>&1 || true
     docker volume rm -f "$volume" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -122,6 +123,25 @@ if [ "$code" = 1 ] && echo "$errors" | grep -q 'is not writable' && ! echo "$err
     pass "unwritable /data exits 1 with a plain message"
 else
     fail "unwritable /data should exit 1 saying 'is not writable', got exit $code: $errors"
+fi
+
+# 8. An empty setting is a plain error and exit code 1, not a hub serving the wrong directory.
+# It gets the writable data volume, so that nothing else stops it, and runs detached, so that an
+# image which ignores the setting and keeps serving fails the check instead of hanging the script.
+docker run -d --name "$empty_setting" ${platform:+--platform="$platform"} "${hardening[@]}" \
+    -v "$volume:/data" -e PANOPTES_WEB_DIR= "$image" >/dev/null
+for _ in $(seq 1 "$health_wait"); do
+    if [ "$(docker inspect -f '{{.State.Running}}' "$empty_setting")" != true ]; then
+        break
+    fi
+    sleep 1
+done
+code=$(docker inspect -f '{{if .State.Running}}running{{else}}{{.State.ExitCode}}{{end}}' "$empty_setting")
+errors=$(docker logs "$empty_setting" 2>&1 || true)
+if [ "$code" = 1 ] && echo "$errors" | grep -q 'PANOPTES_WEB_DIR' && ! echo "$errors" | grep -q Traceback; then
+    pass "empty PANOPTES_WEB_DIR exits 1 with a plain message"
+else
+    fail "empty PANOPTES_WEB_DIR should exit 1 naming the variable, got exit $code: $errors"
 fi
 
 if [ "$failures" -ne 0 ]; then
