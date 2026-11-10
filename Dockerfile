@@ -19,6 +19,8 @@ FROM python:3.14-slim-bookworm@sha256:3fe1a0b6c2d6b2ebb572906cdabeca75aeb558c0c1
 FROM python AS build
 COPY --from=uv /uv /bin/uv
 # uv must use this system Python, not download its own, which would not exist in the runtime stage.
+# Bytecode is compiled here because the runtime filesystem is read-only, so nothing could be cached
+# there and every start would compile the imports again.
 ENV UV_PROJECT_ENVIRONMENT=/app/.venv \
     UV_PYTHON_DOWNLOADS=never \
     UV_LINK_MODE=copy \
@@ -32,15 +34,6 @@ RUN uv sync --frozen --no-dev --no-editable
 
 
 FROM python AS runtime
-
-ARG VERSION=dev
-ARG REVISION=unknown
-LABEL org.opencontainers.image.title="Panoptes" \
-      org.opencontainers.image.description="Self-hosted log watcher for small setups" \
-      org.opencontainers.image.source="https://github.com/grovolis/panoptes" \
-      org.opencontainers.image.licenses="AGPL-3.0-only" \
-      org.opencontainers.image.version="${VERSION}" \
-      org.opencontainers.image.revision="${REVISION}"
 
 RUN groupadd --gid 10001 panoptes \
     && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin panoptes \
@@ -71,3 +64,13 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD ["panoptes", "healthcheck"]
 ENTRYPOINT ["panoptes"]
 CMD ["hub"]
+
+# Last, so that a new revision changes only these lines and no layer above is rebuilt.
+ARG VERSION=dev
+ARG REVISION=unknown
+LABEL org.opencontainers.image.title="Panoptes" \
+      org.opencontainers.image.description="Self-hosted log watcher for small setups" \
+      org.opencontainers.image.source="https://github.com/grovolis/panoptes" \
+      org.opencontainers.image.licenses="AGPL-3.0-only" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${REVISION}"

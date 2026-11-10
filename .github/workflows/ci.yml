@@ -70,6 +70,17 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  # Runs the Makefile target, so that the actionlint image is pinned in one place, where Renovate
+  # updates it, and CI lints exactly as a contributor does.
+  workflows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: make lint-ci
+
   image:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -77,6 +88,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The file users copy for the quick start, so a mistake in it fails here and not on their host.
+      - name: Validate the Compose file
+        run: docker compose config -q
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
           image: ${{ env.BINFMT_IMAGE }}
@@ -206,7 +220,7 @@ jobs:
     # Only for pushes to main in this repository. The commits job runs on pull requests only, so
     # it is not listed: a skipped job in needs would skip this one as well.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'grovolis/panoptes'
-    needs: [backend, frontend, image, secrets]
+    needs: [backend, frontend, image, secrets, workflows]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:

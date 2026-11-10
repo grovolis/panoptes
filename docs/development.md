@@ -16,7 +16,7 @@ Python dependencies are locked in [uv.lock](../uv.lock) and web dependencies in 
 
 ## Commands
 
-Run these from the repository root. CI runs the same commands, split into jobs in [.github/workflows/ci.yml](../.github/workflows/ci.yml), so a change that passes `make check` and `make smoke` locally should pass CI's build and test jobs.
+Run these from the repository root. CI runs the same commands, split into jobs in [.github/workflows/ci.yml](../.github/workflows/ci.yml), and also validates `compose.yaml`, so a change that passes `make check` and `make smoke` locally should pass CI's build and test jobs.
 
 ```sh
 make setup
@@ -34,8 +34,8 @@ make smoke
 - `make format` applies Ruff's fixes and formatting, and Prettier's.
 - `make build` builds the web app into `web/dist`.
 - `make image` builds the container image as `panoptes:dev` for the host platform.
-- `make smoke` runs [scripts/smoke.sh](../scripts/smoke.sh) against `panoptes:dev`. It starts the image with a read-only root filesystem, no capabilities and one data volume, then checks the health endpoint, the web app, the JSON 404 for unknown API paths, the user id, the version command, the error for an unwritable data directory and the error for an empty setting.
-- `make lint-ci` lints the workflows with actionlint, run from its container image.
+- `make smoke` runs [scripts/smoke.sh](../scripts/smoke.sh) against `panoptes:dev`. It starts the image with a read-only root filesystem, no capabilities and one data volume, then checks the health endpoint, the web app, the JSON 404 for unknown API paths, the user id, the version command, the error for an unwritable data directory and the error for an empty setting. The unwritable data directory check starts the container detached and waits up to 30 seconds (scaled by `SMOKE_SLOWDOWN`) for it to exit. A hub that is still running then has started on a directory it cannot write to, and the check fails instead of waiting for it. If the container exits before it becomes healthy, the first check reports that it exited, with its exit code.
+- `make lint-ci` lints the workflows with actionlint, run from its container image. CI's `workflows` job runs this target, so the image is pinned once, in the [Makefile](../Makefile).
 
 CI builds and smoke-tests both `linux/amd64` and `linux/arm64`. To check the other platform locally, build it under its own tag and point the smoke test at it. On an arm64 machine:
 
