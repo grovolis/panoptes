@@ -36,6 +36,11 @@
       "matchManagers": ["dockerfile", "docker-compose", "custom.regex"],
       "matchUpdateTypes": ["minor", "patch"],
       "groupName": "container images"
+    },
+    {
+      "description": "Update uv in the Dockerfile and in CI's setup-uv step together, so that both use the same version",
+      "matchPackageNames": ["ghcr.io/astral-sh/uv", "astral-sh/uv"],
+      "groupName": "uv"
     }
   ],
   "customManagers": [
