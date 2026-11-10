@@ -224,9 +224,9 @@ _UPPER_WORD = re.compile(rf"(?<![^\s\[(<|])({_WORDS})(?![^\s\])>|:,;])")
 # A word at the start of the line, in lower case or capitalised (`error:`, `Error:`), directly
 # before a colon. After one short bracketed prefix, such as a timestamp, still counts as the
 # start. An upper-case word is left to the rule above, and anything else, such as `eRROR:`, is
-# not a level.
-_WORD_AT_START = re.compile(rf"(?:\[[^\]\n]{{0,40}}\][ \t]*)?({_WORDS}):", re.IGNORECASE)
-_BRACKETED = re.compile(rf"(?<![\w\]])\[({_WORDS})\]", re.IGNORECASE)
+# not a level. ASCII only: under Unicode case folding a dotted capital I would match `i`.
+_WORD_AT_START = re.compile(rf"(?:\[[^\]\n]{{0,40}}\][ \t]*)?({_WORDS}):", re.IGNORECASE | re.ASCII)
+_BRACKETED = re.compile(rf"(?<![\w\]])\[({_WORDS})\]", re.IGNORECASE | re.ASCII)
 
 
 def _from_value(value: object) -> Level | None:
@@ -235,7 +235,9 @@ def _from_value(value: object) -> Level | None:
     if isinstance(value, int):
         return _BY_NUMBER.get(value)
     if isinstance(value, str):
-        return _BY_NAME.get(value.strip().lower())
+        # Only an ASCII name is a level, whatever lower-casing would make of other characters.
+        name = value.strip()
+        return _BY_NAME.get(name.lower()) if name.isascii() else None
     return None
 
 
@@ -282,9 +284,10 @@ def _word_at_start(text: str) -> tuple[int, Level] | None:
     if found is None:
         return None
     word = found.group(1)
-    if word != word.lower() and word != word.capitalize():
+    level = _BY_NAME.get(word.lower())
+    if level is None or (word != word.lower() and word != word.capitalize()):
         return None
-    return found.start(1), _BY_NAME[word.lower()]
+    return found.start(1), level
 
 
 def _within_window(found: re.Match[str] | None) -> tuple[int, Level] | None:
@@ -292,7 +295,8 @@ def _within_window(found: re.Match[str] | None) -> tuple[int, Level] | None:
     # that ends at its edge; a word that ends beyond the edge does not count.
     if found is None or found.end() > _LEVEL_WINDOW:
         return None
-    return found.start(), _BY_NAME[found.group(1).lower()]
+    level = _BY_NAME.get(found.group(1).lower())
+    return None if level is None else (found.start(), level)
 
 
 def _from_text(text: str) -> Level | None:

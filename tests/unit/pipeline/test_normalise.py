@@ -128,6 +128,131 @@ def test_a_detected_level_is_a_level() -> None:
     assert isinstance(result, Level)
 
 
+# Text from outside is untrusted, and these run on every line, so none may raise. Under Unicode
+# case folding \u0130 (dotted capital I) and the long s or the Kelvin sign look like ASCII letters.
+LOOK_ALIKES = [
+    ("[\u0130NFO] x", None),
+    ("\u0130nfo: x", None),
+    ("[\u0130nfo] x", None),
+    ("WARN\u0130NG: x", None),
+    ("[WARN\u0130NG] x", None),
+    ("[warn\u0131ng] x", None),
+    ("\u0130NFO: x", None),
+    ("[\u017ferious] x", None),
+    ("\u212aelvin: x", None),
+    ("[\u212aelvin] x", None),
+    ("error\u0307: x", None),
+    ("[err\u00f2r] x", None),
+    ("\u0130\u0130\u0130: x", None),
+    ("[ERROR] \u0130 x", Level.ERROR),
+    ("Error: \u0130nfo", Level.ERROR),
+    ('{"level":"\u0130NFO"}', None),
+    ('{"level":"\u212aERROR"}', None),
+    ('{"\u017feverity":"error"}', None),
+    ('{"severity":"\u017f"}', None),
+    ('{"level":"error\u0307"}', None),
+    ("level=\u0130NFO", None),
+    ("level=\u212a", None),
+    ("\u212aevel=error", None),
+    ("lvl=warn\u0130ng", None),
+    # A level value that is not a string, or is a string no level could be read from.
+    ('{"level":123456789012345678901234567890}', None),
+    ('{"level":1e400}', None),
+    ('{"level":-1e400}', None),
+    ('{"level":[]}', None),
+    ('{"level":["error"]}', None),
+    ('{"level":{"level":"error"}}', None),
+    ('{"level":{}}', None),
+    ('{"level":"' + "x" * 10_000 + '"}', None),
+    ('{"level":"' + "\u0130" * 10_000 + '"}', None),
+    ('{"log":"error"}', None),
+    ('{"log":[1]}', None),
+    ('{"log":{"level":{"x":1}}}', None),
+    ('{"log":{"level":"\u0130NFO"}}', None),
+    ('{"log.level":null}', None),
+    ('{"level":NaN}', None),
+    ('{"level":Infinity}', None),
+    ("level=" + "9" * 10_000, None),
+    ('level="' + "\u0130" * 100 + '"', None),
+]
+
+
+@pytest.mark.parametrize(("line", "expected"), LOOK_ALIKES)
+def test_look_alike_characters_and_odd_values_never_raise(
+    line: str, expected: Level | None
+) -> None:
+    assert detect_level(line) == expected
+    assert [e.level for e in to_events(raw(line), 1_000_000)] == [expected]
+
+
+ALPHABETS = [
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 []():;,=|<>{}\"'\\/._-",
+    "\u00c0\u00e9\u00df\u00ff\u00a0\u00b5\u0152\u0153",  # Latin-1 and its neighbours
+    "\u0130\u0131\u017f\u212a\u212b\u1e9e\ufb01\ufb02\u03a3\u03c2",  # dotted i, long s, Kelvin
+    "\u0300\u0301\u0307\u0323\u200b\u200d\ufeff\u202e",  # combining marks, invisible and bidi
+    "\udc80\udcff\ud800\udfff",  # bytes smuggled through surrogates
+    "".join(chr(c) for c in [*range(0x20), 0x7F, *range(0x80, 0xA0)]),  # controls
+    "\x1b[\x9b]",
+]
+PIECES = [
+    "INFO",
+    "info",
+    "Info",
+    "ERROR",
+    "Error",
+    "error",
+    "WARNING",
+    "Warning",
+    "[warning]",
+    "[Error]",
+    "level=",
+    "lvl=",
+    "error:",
+    "Error:",
+    "<3>",
+    '{"level":"',
+    '{"severity":"error"',
+    "Traceback (most recent call last):",
+    "Caused by:",
+    "\tat a.b(C.java:1)",
+    "  ",
+]
+
+
+def _generated(rng: random.Random) -> str:
+    parts: list[str] = []
+    for _ in range(rng.randint(0, 12)):
+        if rng.random() < 0.5:
+            word = rng.choice(PIECES)
+            # Swap some letters for look-alikes, which is where case folding goes wrong.
+            word = "".join(
+                rng.choice("\u0130\u0131\u017f\u212a")
+                if c in "iIsSkK" and rng.random() < 0.4
+                else c
+                for c in word
+            )
+            parts.append(word)
+        else:
+            alphabet = rng.choice(ALPHABETS)
+            parts.append("".join(rng.choice(alphabet) for _ in range(rng.randint(1, 8))))
+    return "".join(parts)
+
+
+def test_nothing_raises_for_any_text() -> None:
+    rng = random.Random(20261110)  # noqa: S311 -- reproducible test data, not security
+    texts = [_generated(rng) for _ in range(4000)]
+    for text in texts:
+        assert detect_level(text) in {None, *Level}
+        assert isinstance(clean_text(text, 64), str)
+    events = list(to_events(raw(*texts), 128))
+    assert all(e.level in {None, *Level} for e in events)
+    assert sum(e.lines for e in events) == len(texts)
+    # A line has no newline once it is cleaned, so joining those loses nothing.
+    cleaned = [clean_text(text, 10**6) for text in texts]
+    assert texts_of(list(join_lines(raw(*cleaned), 7))) == cleaned
+    assert [clean_text(text, 10**6) for text in cleaned] == cleaned
+
+
 # --- join_lines ------------------------------------------------------------------------------
 
 PYTHON_TRACEBACK = [
