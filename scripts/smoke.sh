@@ -16,6 +16,7 @@ platform=${2:-}
 # health check keeps the timeout it ships with. Native runs keep every default.
 slowdown=${SMOKE_SLOWDOWN:-1}
 health_wait=$((60 * slowdown))
+exit_wait=$((30 * slowdown))
 request_timeout=$((5 * slowdown))
 
 # Unique per run, so two runs on one Docker host cannot remove each other's containers.
@@ -62,6 +63,9 @@ for _ in $(seq 1 "$health_wait"); do
 done
 if [ "$status" = healthy ]; then
     pass "container became healthy"
+elif [ "$(docker inspect -f '{{.State.Running}}' "$hub" 2>/dev/null || echo false)" != true ]; then
+    fail "container exited with code $(docker inspect -f '{{.State.ExitCode}}' "$hub" 2>/dev/null || echo unknown) before it became healthy"
+    docker logs --tail 40 "$hub" >&2 || true
 else
     fail "container is '$status', not healthy within $health_wait s"
     docker logs --tail 40 "$hub" >&2 || true
@@ -110,14 +114,25 @@ else
     fail "panoptes version printed: $version"
 fi
 
-# 7. An unwritable data directory is a plain error and exit code 1, not a traceback.
-code=0
-errors=$(docker run --name "$readonly_data" ${platform:+--platform="$platform"} "${hardening[@]}" \
-    --tmpfs /data:ro "$image" 2>&1 >/dev/null) || code=$?
-if [ "$code" = 1 ] && echo "$errors" | grep -q 'is not writable' && ! echo "$errors" | grep -q Traceback; then
+# 7. An unwritable data directory is a plain error and exit code 1, not a traceback. It runs
+# detached and is polled for a bounded time, so that an image which ignores the problem and keeps
+# serving fails the check instead of hanging the script.
+docker run -d --name "$readonly_data" ${platform:+--platform="$platform"} "${hardening[@]}" \
+    --tmpfs /data:ro "$image" >/dev/null
+for _ in $(seq 1 "$exit_wait"); do
+    if [ "$(docker inspect -f '{{.State.Running}}' "$readonly_data")" != true ]; then
+        break
+    fi
+    sleep 1
+done
+code=$(docker inspect -f '{{if .State.Running}}running{{else}}{{.State.ExitCode}}{{end}}' "$readonly_data")
+errors=$(docker logs "$readonly_data" 2>&1 >/dev/null || true)
+if [ "$code" = running ]; then
+    fail "the hub started on an unwritable /data and was still running after $exit_wait s, when it should have exited with code 1"
+elif [ "$code" = 1 ] && echo "$errors" | grep -q 'is not writable' && ! echo "$errors" | grep -q Traceback; then
     pass "unwritable /data exits 1 with a plain message"
 else
-    fail "unwritable /data should exit 1 saying 'is not writable', got exit $code: $errors"
+    fail "unwritable /data should exit 1 saying 'is not writable', got exit code $code: $errors"
 fi
 
 # 8. An empty setting is a plain error and exit code 1, not a hub serving the wrong directory.

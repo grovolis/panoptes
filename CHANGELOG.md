@@ -14,7 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Start-up errors in one plain sentence for a data directory that is a file, an unwritable data directory (with the reason the system gave), a busy or invalid port, a setting that is set but empty or only whitespace, a web app directory without `index.html`, and a database written by a newer version, which the hub refuses to open.
 - A web app that shows whether the hub and its database are up, and the version.
 - A container image for `linux/amd64` and `linux/arm64` that runs as uid 10001 with a read-only root filesystem and one volume at `/data`, and an example `compose.yaml`.
-- CI on every pull request and push to `main`: linting, type checks, tests, the image build and smoke test on both platforms, an image vulnerability scan, secret scanning, and checks on pull request titles and sign-offs. Pushes to `main` publish the `edge` image.
+- CI on every pull request and push to `main`: linting, type checks, tests, the image build and smoke test on both platforms, workflow linting, validation of `compose.yaml`, an image vulnerability scan, secret scanning, and checks on pull request titles and sign-offs. Pushes to `main` publish the `edge` image.
 - The design for the first release, and the README, contributing guide, code of conduct, security policy, development guide, and issue and pull request templates.
 
 [Unreleased]: https://github.com/grovolis/panoptes/commits/main

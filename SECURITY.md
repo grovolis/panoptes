@@ -21,6 +21,6 @@ You will get an acknowledgement within 7 days.
 
 The [design](docs/specs/2026-11-10-panoptes-design.md) (section 11) makes three promises that bear on security. A way to break any of them is a vulnerability:
 
-- **Read-only towards everything it watches.** It only issues `GET` requests to Docker, makes only read-only calls to Home Assistant, and agents are read-only relays.
+- **Read-only towards everything it watches.** It only issues `GET` requests to Docker, makes only read-only calls to Home Assistant, and the Panoptes agent is a read-only relay.
 - **Log text is untrusted input.** It is redacted before it is stored, sent only to a model that has no tools, and escaped wherever it or the model's output is displayed or sent. Text in a log may affect at most the severity of issues in its own stream, and cannot suppress the alerts that do not depend on the model.
 - **Outbound calls go only to what you configure**: your sources, your model provider and your notification channels. There is no telemetry and no update check.
