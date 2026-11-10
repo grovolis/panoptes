@@ -1,6 +1,8 @@
 import os
 import socket
 import sqlite3
+import subprocess
+import sys
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
@@ -134,6 +136,28 @@ def test_healthcheck_fails_against_degraded_hub(
 ) -> None:
     break_database()
     assert main(["healthcheck"]) == 1
+
+
+# Docker runs the health check every 30 seconds with a 5 second timeout, so it must not pay for
+# importing the web framework, the database layer or the migrations.
+@pytest.mark.parametrize("command", ["healthcheck", "version"])
+def test_command_does_not_import_the_hub(command: str, unused_tcp_port: int) -> None:
+    script = (
+        "import sys\n"
+        "from panoptes.cli import main\n"
+        f"main([{command!r}])\n"
+        "heavy = ('fastapi', 'sqlalchemy', 'uvicorn', 'alembic')\n"
+        "print('imported:', *[name for name in heavy if name in sys.modules])\n"
+    )
+    result = subprocess.run(  # noqa: S603  (runs this interpreter on a fixed script)
+        [sys.executable, "-c", script],
+        env={**os.environ, "PANOPTES_PORT": str(unused_tcp_port)},
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+    assert result.stdout.splitlines()[-1] == "imported:"
 
 
 def test_no_command_prints_usage(capsys: pytest.CaptureFixture[str]) -> None:

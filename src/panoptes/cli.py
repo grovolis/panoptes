@@ -4,18 +4,21 @@ import json
 import sys
 from collections.abc import Sequence
 
-import uvicorn
-
 import panoptes
-from panoptes.api.app import create_app
 from panoptes.config import load_settings
-from panoptes.db.engine import create_engine
-from panoptes.db.migrate import upgrade_to_head
 from panoptes.errors import StartupError
 from panoptes.preflight import check_port_free, check_web_dir, prepare_data_dir
 
 
 def _hub() -> int:
+    # Imported here, not at the top, so that the health check, which Docker runs every 30 seconds
+    # with a 5 second timeout, does not load the web framework, the database layer or Alembic.
+    import uvicorn
+
+    from panoptes.api.app import create_app
+    from panoptes.db.engine import create_engine
+    from panoptes.db.migrate import upgrade_to_head
+
     settings = load_settings()
     if settings.web_dir is not None:
         check_web_dir(settings.web_dir)
