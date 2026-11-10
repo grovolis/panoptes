@@ -44,11 +44,11 @@ docker buildx build --platform linux/amd64 --load -t panoptes:dev-amd64 .
 SMOKE_SLOWDOWN=3 scripts/smoke.sh panoptes:dev-amd64 linux/amd64
 ```
 
-An emulated platform is several times slower. `SMOKE_SLOWDOWN`, a whole number and 1 by default, scales the script's waits and time-outs, and above 1 it also raises the image's 5 s health check timeout by the same factor. CI uses 3 for its emulated arm64 run.
+An emulated platform is several times slower. `SMOKE_SLOWDOWN`, a whole number and 1 by default, scales the script's waits and time-outs. The image's own health check keeps the timeout it ships with. CI uses 3 for its emulated arm64 run.
 
 ## Running the hub and the web app
 
-The hub serves the API and, when `PANOPTES_WEB_DIR` points at a build, the web app. Its settings come from environment variables with the `PANOPTES_` prefix: `PANOPTES_DATA_DIR` (default `/data`), `PANOPTES_HOST` (default `0.0.0.0`), `PANOPTES_PORT` (default `7266`), `PANOPTES_LOG_LEVEL` (default `info`) and `PANOPTES_WEB_DIR`. A variable that is set must have a value: the hub refuses to start on an empty one rather than fall back to the working directory or a default. When `PANOPTES_WEB_DIR` is set, it must be a directory containing `index.html`.
+The hub serves the API and, when `PANOPTES_WEB_DIR` points at a build, the web app. Its settings come from environment variables with the `PANOPTES_` prefix: `PANOPTES_DATA_DIR` (default `/data`), `PANOPTES_HOST` (default `0.0.0.0`), `PANOPTES_PORT` (default `7266`), `PANOPTES_LOG_LEVEL` (default `info`) and `PANOPTES_WEB_DIR`. A variable that is set must have a value: the hub refuses to start on one that is empty or only whitespace, rather than fall back to the working directory or a default, and strips whitespace around any other value. When `PANOPTES_WEB_DIR` is set, it must be a directory containing `index.html`.
 
 To work on the web app with hot reload, run the hub in one terminal:
 
@@ -79,6 +79,7 @@ and open <http://localhost:7266>.
 src/panoptes/           the hub
   cli.py                the hub, healthcheck and version commands
   config.py             settings from PANOPTES_ environment variables
+  ports.py              the rule for PANOPTES_PORT, shared with the health check, which cannot afford the settings library
   preflight.py          checks run before the hub starts: data directory, port
   api/                  the FastAPI app, the health endpoint and static file serving
   db/                   the SQLite engine and the Alembic migrations

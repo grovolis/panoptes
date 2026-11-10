@@ -12,15 +12,11 @@ image=$1
 platform=${2:-}
 
 # How many times slower than a native run to expect. An emulated platform needs several times
-# longer to start, to answer, and to run the image's own health check, which has a 5 s timeout of
-# its own that a cold Python start under emulation can exceed. Native runs keep every default.
+# longer to start and to answer, so this scales the script's waits and time-outs. The image's own
+# health check keeps the timeout it ships with. Native runs keep every default.
 slowdown=${SMOKE_SLOWDOWN:-1}
 health_wait=$((60 * slowdown))
 request_timeout=$((5 * slowdown))
-health_timeout=
-if [ "$slowdown" -gt 1 ]; then
-    health_timeout="$((5 * slowdown))s"
-fi
 
 # Unique per run, so two runs on one Docker host cannot remove each other's containers.
 run_id="panoptes-smoke-$$-$(date +%s)-${RANDOM}"
@@ -53,8 +49,7 @@ fi
 
 # 1. Starts under the documented restrictions and becomes healthy.
 docker volume create "$volume" >/dev/null
-docker run -d --name "$hub" ${platform:+--platform="$platform"} \
-    ${health_timeout:+--health-timeout="$health_timeout"} "${hardening[@]}" \
+docker run -d --name "$hub" ${platform:+--platform="$platform"} "${hardening[@]}" \
     -v "$volume:/data" -p 127.0.0.1::7266 "$image" >/dev/null
 
 status=starting

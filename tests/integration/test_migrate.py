@@ -34,6 +34,9 @@ def test_is_idempotent(tmp_path: Path) -> None:
 def test_refuses_database_from_newer_version(tmp_path: Path) -> None:
     db = tmp_path / "panoptes.db"
     upgrade_to_head(db)
+    # The hub's own connections use WAL, where even opening a database can write to it.
+    with closing(sqlite3.connect(db)) as conn:
+        assert conn.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
     set_revision(db, "9999")
     before = db.read_bytes()
     with pytest.raises(StartupError) as e:

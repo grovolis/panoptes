@@ -24,7 +24,7 @@ def test_reads_prefixed_environment() -> None:
     assert s.port == 9000 and s.data_dir == Path("/tmp/p")  # noqa: S108
 
 
-@pytest.mark.parametrize("value", ["abc", "0", "70000", ""])
+@pytest.mark.parametrize("value", ["abc", "0", "70000", "+80", "9_000", "\u0663", "", " "])
 def test_invalid_port_is_one_plain_sentence(value: str) -> None:
     with pytest.raises(StartupError) as e:
         load_settings({"PANOPTES_PORT": value})
@@ -38,6 +38,34 @@ def test_empty_value_is_one_plain_sentence(name: str) -> None:
     with pytest.raises(StartupError) as e:
         load_settings({name: ""})
     assert str(e.value) == f"{name} must be left unset or given a value (got '')."
+
+
+@pytest.mark.parametrize("name", [field.upper() for field in Settings.model_fields])
+@pytest.mark.parametrize("blank", [" ", "\t", "  \n"])
+def test_whitespace_only_value_is_refused(name: str, blank: str) -> None:
+    with pytest.raises(StartupError) as e:
+        load_settings({f"PANOPTES_{name}": blank})
+    assert str(e.value) == (f"PANOPTES_{name} must be left unset or given a value (got {blank!r}).")
+    assert "\n" not in str(e.value)
+
+
+def test_surrounding_whitespace_is_stripped_from_values() -> None:
+    s = load_settings(
+        {
+            "PANOPTES_DATA_DIR": " /srv/panoptes\n",
+            "PANOPTES_HOST": "\t127.0.0.1 ",
+            "PANOPTES_PORT": " 9000 ",
+            "PANOPTES_LOG_LEVEL": "debug\n",
+            "PANOPTES_WEB_DIR": " /srv/web ",
+        }
+    )
+    assert (s.data_dir, s.host, s.port, s.log_level, s.web_dir) == (
+        Path("/srv/panoptes"),
+        "127.0.0.1",
+        9000,
+        "debug",
+        Path("/srv/web"),
+    )
 
 
 def test_invalid_log_level_names_the_choices() -> None:
