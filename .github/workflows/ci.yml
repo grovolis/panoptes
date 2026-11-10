@@ -121,12 +121,13 @@ jobs:
           tags: panoptes:ci-arm64
           cache-from: type=gha,scope=image-arm64
           cache-to: type=gha,scope=image-arm64,mode=max,ignore-error=true
-      # Importing the hub's dependencies alone takes about eight seconds under QEMU, which is longer
-      # than the image's five second health check timeout, so the smoke test is told to expect a
-      # run several times slower than native: longer waits and a longer health check timeout.
+      # Under QEMU, panoptes healthcheck was measured at about 3 s against 0.3 s natively, and an
+      # earlier measurement of the same emulation was twice as slow. That is too close to the
+      # image's 5 s health check timeout to rely on, so a factor of 3 triples the smoke test's
+      # waits and time-outs and gives the health check 15 s.
       - name: Smoke test linux/arm64
         env:
-          SMOKE_SLOWDOWN: "8"
+          SMOKE_SLOWDOWN: "3"
         run: scripts/smoke.sh panoptes:ci-arm64 linux/arm64
 
   secrets:
