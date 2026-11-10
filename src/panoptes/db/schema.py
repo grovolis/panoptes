@@ -1,0 +1,208 @@
+"""The tables, as SQLAlchemy Core metadata.
+
+Migrations are written by hand and never import this module, so that each stays a frozen record
+of what it did. tests/integration/test_schema.py keeps the two in step.
+
+Every `*_ms` column is milliseconds since the epoch, UTC; the `*_ns` checkpoint is nanoseconds
+because Docker timestamps are. Deleting a source removes everything that hangs off it.
+"""
+
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    Column,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    MetaData,
+    String,
+    Table,
+    Text,
+    UniqueConstraint,
+    false,
+    true,
+)
+
+metadata = MetaData()
+
+
+def _id() -> Column[int]:
+    return Column("id", Integer, primary_key=True)
+
+
+def _fk(target: str) -> ForeignKey:
+    return ForeignKey(target, ondelete="CASCADE")
+
+
+sources = Table(
+    "sources",
+    metadata,
+    _id(),
+    Column("kind", Text, nullable=False),
+    Column("name", Text, nullable=False),
+    Column("config", JSON, nullable=False),
+    Column("enabled", Boolean, nullable=False, server_default=true()),
+    Column("created_ms", BigInteger, nullable=False),
+    Column("learning_until_ms", BigInteger, nullable=False),
+    Column("last_ok_ms", BigInteger),
+    Column("unreachable_since_ms", BigInteger),
+    Column("last_error", Text),
+)
+
+streams = Table(
+    "streams",
+    metadata,
+    _id(),
+    Column("source_id", Integer, _fk("sources.id"), nullable=False),
+    Column("key", Text, nullable=False),
+    Column("name", Text, nullable=False),
+    Column("container_id", Text, nullable=False),
+    Column("image", Text, nullable=False),
+    Column("image_id", Text, nullable=False),
+    Column("created_ms", BigInteger, nullable=False),
+    Column("log_driver", Text, nullable=False),
+    Column("logs_available", Boolean, nullable=False, server_default=false()),
+    Column("ignored", Boolean, nullable=False, server_default=false()),
+    Column("status", Text, nullable=False),
+    Column("health", Text),
+    Column("restart_count", Integer, nullable=False),
+    # A list of [ms, count] pairs.
+    Column("restart_samples", JSON, nullable=False),
+    Column("unhealthy_since_ms", BigInteger),
+    # The last stop time seen, for the out-of-memory check.
+    Column("finished_ms", BigInteger),
+    Column("first_seen_ms", BigInteger, nullable=False),
+    Column("last_listed_ms", BigInteger, nullable=False),
+    Column("gone", Boolean, nullable=False, server_default=false()),
+    Column("checkpoint_ns", BigInteger),
+    Column("last_event_ms", BigInteger),
+    Column("last_error", Text),
+    UniqueConstraint("source_id", "key", name="uq_streams_source_id_key"),
+)
+
+stream_hours = Table(
+    "stream_hours",
+    metadata,
+    Column("stream_id", Integer, _fk("streams.id"), primary_key=True),
+    Column("hour_ms", BigInteger, primary_key=True),
+    Column("events", Integer, nullable=False),
+    Column("candidates", Integer, nullable=False),
+)
+
+stream_changes = Table(
+    "stream_changes",
+    metadata,
+    _id(),
+    Column("stream_id", Integer, _fk("streams.id"), nullable=False),
+    Column("at_ms", BigInteger, nullable=False),
+    # `created` or `image_changed`.
+    Column("kind", Text, nullable=False),
+    Column("detail", JSON, nullable=False),
+)
+
+patterns = Table(
+    "patterns",
+    metadata,
+    Column("stream_id", Integer, _fk("streams.id"), primary_key=True),
+    Column("fingerprint", String(32), primary_key=True),
+    Column("level", Integer),
+    Column("count", Integer, nullable=False),
+    Column("first_seen_ms", BigInteger, nullable=False),
+    Column("last_seen_ms", BigInteger, nullable=False),
+)
+
+issues = Table(
+    "issues",
+    metadata,
+    _id(),
+    Column("source_id", Integer, _fk("sources.id"), nullable=False),
+    Column("stream_id", Integer, _fk("streams.id")),
+    # `log` or `observation`.
+    Column("kind", Text, nullable=False),
+    Column("key", Text, nullable=False),
+    Column("title", Text, nullable=False),
+    Column("level", Integer),
+    Column("hard_rule", Boolean, nullable=False, server_default=false()),
+    Column("status", Text, nullable=False),
+    Column("flapping", Boolean, nullable=False, server_default=false()),
+    Column("during_learning", Boolean, nullable=False, server_default=false()),
+    Column("first_seen_ms", BigInteger, nullable=False),
+    Column("last_seen_ms", BigInteger, nullable=False),
+    Column("count", Integer, nullable=False),
+    Column("baseline_per_hour", Float),
+    Column("episode_started_ms", BigInteger, nullable=False),
+    Column("resolved_ms", BigInteger),
+    Column("escalated_ms", BigInteger),
+    Column("clear_runs", Integer, nullable=False, server_default="0"),
+    # A list of times, in ms.
+    Column("returns", JSON, nullable=False),
+    Column("muted_until_ms", BigInteger),
+    Column("pin", Text),
+    Index("ix_issues_source_id_stream_id_key", "source_id", "stream_id", "key"),
+    Index("ix_issues_status", "status"),
+)
+
+issue_hours = Table(
+    "issue_hours",
+    metadata,
+    Column("issue_id", Integer, _fk("issues.id"), primary_key=True),
+    Column("hour_ms", BigInteger, primary_key=True),
+    Column("count", Integer, nullable=False),
+)
+
+issue_samples = Table(
+    "issue_samples",
+    metadata,
+    _id(),
+    Column("issue_id", Integer, _fk("issues.id"), nullable=False),
+    Column("at_ms", BigInteger, nullable=False),
+    # `first` or `recent`.
+    Column("slot", Text, nullable=False),
+    Column("text", Text, nullable=False),
+)
+
+issue_events = Table(
+    "issue_events",
+    metadata,
+    _id(),
+    Column("issue_id", Integer, _fk("issues.id"), nullable=False),
+    Column("at_ms", BigInteger, nullable=False),
+    Column("type", Text, nullable=False),
+    Column("detail", JSON, nullable=False),
+)
+
+runs = Table(
+    "runs",
+    metadata,
+    _id(),
+    Column("started_ms", BigInteger, nullable=False),
+    Column("finished_ms", BigInteger),
+    Column("events_read", Integer, nullable=False),
+    Column("candidates", Integer, nullable=False),
+    Column("patterns", Integer, nullable=False),
+    Column("known_or_ignored", Integer, nullable=False),
+    Column("new_issues", Integer, nullable=False),
+    Column("truncated_streams", Integer, nullable=False),
+    Column("error", Text),
+)
+
+ignore_rules = Table(
+    "ignore_rules",
+    metadata,
+    _id(),
+    # `fingerprint`, `stream` or `regex`.
+    Column("kind", Text, nullable=False),
+    Column("stream_id", Integer, _fk("streams.id")),
+    Column("value", Text, nullable=False),
+    Column("note", Text),
+    Column("created_ms", BigInteger, nullable=False),
+)
+
+settings = Table(
+    "settings",
+    metadata,
+    Column("key", Text, primary_key=True),
+    Column("value", JSON, nullable=False),
+)

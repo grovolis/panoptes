@@ -15,6 +15,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A web app that shows whether the hub and its database are up, and the version.
 - A container image for `linux/amd64` and `linux/arm64` that runs as uid 10001 with a read-only root filesystem and one volume at `/data`, and an example `compose.yaml`.
 - CI on every pull request and push to `main`: linting, type checks, tests, the image build and smoke test on both platforms, workflow linting, validation of `compose.yaml`, an image vulnerability scan, secret scanning, and checks on pull request titles and sign-offs. Pushes to `main` publish the `edge` image.
+- The tables the watcher keeps its state in: sources, streams, issues with their samples and history, patterns, runs, ignore rules and settings, created by a migration when the hub starts. Deleting a source removes everything stored for it.
+- Typed pipeline settings read from the database, with defaults. A stored value that is unknown, of the wrong type or out of range is ignored with one warning.
 - The design for the first release, and the README, contributing guide, code of conduct, security policy, development guide, and issue and pull request templates.
 
 [Unreleased]: https://github.com/grovolis/panoptes/commits/main

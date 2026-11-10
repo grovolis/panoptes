@@ -21,7 +21,7 @@ Panoptes is a self-hosted log watcher for small setups: it reads the logs and he
 ## Layout
 
 - `docs/specs/` holds the design for the first release.
-- `src/panoptes/` is the Python hub: `cli.py` has the `hub`, `healthcheck` and `version` commands, `api/` the HTTP app and `db/` the SQLite engine and Alembic migrations.
+- `src/panoptes/` is the Python hub: `cli.py` has the `hub`, `healthcheck` and `version` commands, `api/` the HTTP app and `db/` the SQLite engine, the table definitions in `schema.py` and the Alembic migrations, and `store/` what the watcher reads and writes in the database, starting with its settings.
 - `tests/` holds the Python tests: `unit/` for single modules, `integration/` against a real SQLite database and the HTTP app.
 - `web/` is the web app: TypeScript, Preact and Vite. `npm run build` writes `web/dist`, which the hub serves when `PANOPTES_WEB_DIR` points at it.
 - `scripts/` holds `smoke.sh`, which runs a built image under the documented restrictions and checks it.
