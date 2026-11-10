@@ -21,9 +21,12 @@ Panoptes is a self-hosted log watcher for small setups: it reads the logs and he
 ## Layout
 
 - `docs/specs/` holds the design for the first release.
+- `src/panoptes/` is the Python hub: `cli.py` has the `hub`, `healthcheck` and `version` commands, `api/` the HTTP app and `db/` the SQLite engine and Alembic migrations.
 - `web/` is the web app: TypeScript, Preact and Vite. `npm run build` writes `web/dist`, which the hub serves when `PANOPTES_WEB_DIR` points at it.
+- `scripts/` holds `smoke.sh`, which runs a built image under the documented restrictions and checks it.
+- `Dockerfile` builds the image and `compose.yaml` is the quick-start file users copy. The image runs as uid 10001 with a read-only root filesystem and one writable volume at `/data`.
 
-The Python hub, the image and CI arrive with the build, and this section grows with them.
+CI arrives with the build, and this section grows with it.
 
 ## Commands
 
@@ -36,6 +39,8 @@ The Python tooling is [uv](https://docs.astral.sh/uv/) and the web app uses npm 
 - `make test` runs the Python tests with coverage, which fails below 90 %, then the web tests.
 - `make build` builds the web app into `web/dist`.
 - `make check` runs lint, typecheck and test.
+- `make image` builds the container image as `panoptes:dev` for the host platform.
+- `make smoke` runs `scripts/smoke.sh` against `panoptes:dev`. To check another platform, build it with `docker buildx build --platform linux/amd64 --load -t panoptes:dev-amd64 .` and run `scripts/smoke.sh panoptes:dev-amd64 linux/amd64`.
 - `uv run panoptes hub` runs the hub; set `PANOPTES_DATA_DIR` to a directory you can write to, and `PANOPTES_WEB_DIR=web/dist` to serve the built web app.
 - `npm --prefix web run dev` runs the web app with hot reload on Vite's own port and proxies `/api` to a hub on port 7266.
 

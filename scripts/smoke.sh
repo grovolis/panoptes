@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# Runs a built Panoptes image the way users are told to run it (read-only root, no
+# capabilities, one data volume) and checks it. Works on macOS's bash 3.2 and on Linux.
+set -euo pipefail
+
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
+    echo "usage: $0 <image> [platform]" >&2
+    exit 2
+fi
+
+image=$1
+platform=${2:-}
+
+# Unique per run, so two runs on one Docker host cannot remove each other's containers.
+run_id="panoptes-smoke-$$-$(date +%s)-${RANDOM}"
+hub="${run_id}-hub"
+readonly_data="${run_id}-ro"
+volume="${run_id}-data"
+failures=0
+
+cleanup() {
+    docker rm -f -v "$hub" "$readonly_data" >/dev/null 2>&1 || true
+    docker volume rm -f "$volume" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+pass() { echo "ok: $1"; }
+fail() {
+    echo "FAIL: $1"
+    failures=$((failures + 1))
+}
+
+hardening=(--read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges)
+
+if ! docker image inspect "$image" >/dev/null 2>&1; then
+    echo "FAIL: no such image: $image" >&2
+    exit 1
+fi
+
+# 1. Starts under the documented restrictions and becomes healthy.
+docker volume create "$volume" >/dev/null
+docker run -d --name "$hub" ${platform:+--platform="$platform"} "${hardening[@]}" \
+    -v "$volume:/data" -p 127.0.0.1::7266 "$image" >/dev/null
+
+status=starting
+for _ in $(seq 1 60); do
+    status=$(docker inspect -f '{{.State.Health.Status}}' "$hub" 2>/dev/null || echo gone)
+    if [ "$status" = healthy ] || [ "$(docker inspect -f '{{.State.Running}}' "$hub")" != true ]; then
+        break
+    fi
+    sleep 1
+done
+if [ "$status" = healthy ]; then
+    pass "container became healthy"
+else
+    fail "container is '$status', not healthy within 60 s"
+    docker logs --tail 40 "$hub" >&2 || true
+fi
+
+port=$(docker port "$hub" 7266/tcp 2>/dev/null | sed -n '1s/.*://p' || true)
+base="http://127.0.0.1:${port}"
+
+# 2. Health endpoint.
+body=$(curl -s --max-time 5 "$base/api/health" || true)
+if echo "$body" | grep -q '"status":"ok"'; then
+    pass "/api/health reports status ok"
+else
+    fail "/api/health did not report \"status\":\"ok\", got: $body"
+fi
+
+# 3. The web app is served.
+page=$(curl -s --max-time 5 "$base/" || true)
+if echo "$page" | grep -q '<title>Panoptes</title>'; then
+    pass "/ serves the web app"
+else
+    fail "/ did not contain <title>Panoptes</title>"
+fi
+
+# 4. Unknown API paths are a JSON 404, not the single-page app's HTML.
+reply=$(curl -s --max-time 5 -o /dev/null -w '%{http_code} %{content_type}' "$base/api/nope" || true)
+if [ "${reply%% *}" = 404 ] && echo "$reply" | grep -qi 'json'; then
+    pass "/api/nope is a JSON 404"
+else
+    fail "/api/nope should be a JSON 404, got: $reply"
+fi
+
+# 5. Runs as the unprivileged user.
+uid=$(docker exec "$hub" id -u 2>&1 || true)
+if [ "$uid" = 10001 ]; then
+    pass "runs as uid 10001"
+else
+    fail "uid should be 10001, got: $uid"
+fi
+
+# 6. The installed package reports its version.
+version=$(docker exec "$hub" panoptes version 2>&1 || true)
+if echo "$version" | grep -Eq '^[0-9]+\.[0-9]+'; then
+    pass "panoptes version prints $version"
+else
+    fail "panoptes version printed: $version"
+fi
+
+# 7. An unwritable data directory is a plain error and exit code 1, not a traceback.
+code=0
+errors=$(docker run --name "$readonly_data" ${platform:+--platform="$platform"} "${hardening[@]}" \
+    --tmpfs /data:ro "$image" 2>&1 >/dev/null) || code=$?
+if [ "$code" = 1 ] && echo "$errors" | grep -q 'is not writable' && ! echo "$errors" | grep -q Traceback; then
+    pass "unwritable /data exits 1 with a plain message"
+else
+    fail "unwritable /data should exit 1 saying 'is not writable', got exit $code: $errors"
+fi
+
+if [ "$failures" -ne 0 ]; then
+    echo "$failures check(s) failed" >&2
+    exit 1
+fi

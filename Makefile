@@ -1,4 +1,4 @@
-.PHONY: setup lint format typecheck test build check
+.PHONY: setup lint format typecheck test build check image smoke
 
 setup:
 	uv sync --frozen
@@ -24,3 +24,9 @@ build:
 	npm --prefix web run build
 
 check: lint typecheck test
+
+image:
+	docker buildx build --load -t panoptes:dev .
+
+smoke:
+	scripts/smoke.sh panoptes:dev

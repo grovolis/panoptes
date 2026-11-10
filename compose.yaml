@@ -1,0 +1,21 @@
+services:
+  panoptes:
+    image: ghcr.io/grovolis/panoptes:edge
+    restart: unless-stopped
+    ports:
+      - "7266:7266"
+    volumes:
+      # A bind mount instead of this named volume must be writable by uid 10001.
+      - panoptes-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      TZ: ${TZ:-UTC}
+
+volumes:
+  panoptes-data:
