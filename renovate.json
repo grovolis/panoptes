@@ -43,6 +43,15 @@
       "groupName": "uv"
     },
     {
+      "description": "A new Python minor or major version is a deliberate upgrade across pyproject.toml, .python-version and the Dockerfile, so it waits for approval on the dependency dashboard and comes as its own pull request",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["python"],
+      "matchUpdateTypes": ["minor", "major"],
+      "groupName": "python version",
+      "dependencyDashboardApproval": true,
+      "labels": ["python-upgrade"]
+    },
+    {
       "description": "The project's own image, which CI publishes from main, is never pinned or updated",
       "matchPackageNames": ["ghcr.io/grovolis/panoptes"],
       "enabled": false
