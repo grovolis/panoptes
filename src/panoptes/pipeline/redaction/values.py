@@ -11,6 +11,7 @@ from panoptes.pipeline.redaction.text import (
     BARE_VALUE,
     QUOTES,
     REDACTED,
+    WORD,
     Edit,
     end_of,
     is_blank,
@@ -30,6 +31,8 @@ _PREFIX = re.compile(r"(?:[bBrRuUfF]{1,2}|[A-Za-z_][\w.:]{0,63}\()(?=[\"'])", re
 
 def after_quoted(text: str, end: int) -> Redaction:
     """Redact what runs on from a closing quote with no break: `"abc"def` is one value."""
+    if text.startswith((">", "/>"), end):
+        return end, []  # the end of a tag that the string is an attribute of
     bare_end = end_of(BARE_VALUE, text, end)
     if bare_end == end or is_marked(text[end:bare_end]):
         return bare_end, []
@@ -87,11 +90,11 @@ def delimited_value(
 
 
 def one_value(text: str, start: int) -> Redaction:
-    """Redact the one value at `start`: a delimited one, or a bare token."""
+    """Redact the one value at `start`: a delimited one, or a bare one, to the next blank."""
     delimited = delimited_value(text, start)
     if delimited is not None:
         return delimited
-    end = end_of(BARE_VALUE, text, start)
+    end = end_of(WORD, text, start)
     if end == start or is_marked(text[start:end]):
         return end, []
     return end, [Edit(start, end, REDACTED)]

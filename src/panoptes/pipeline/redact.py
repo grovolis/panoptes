@@ -14,19 +14,24 @@ it is applied:
 1. Secrets recognisable on their own go wherever they are: private key blocks, provider
    tokens, webhook paths, and the credentials of a URL.
 2. On a command line, the password flags of a few named tools go, each within its own
-   command.
+   command, which a shell operator ends with or without blanks around it.
 3. In XML and HTML, the text of an element with a sensitive name goes, and the `value` of a
    tag whose `name`, `key` or `id` is sensitive.
-4. After `Bearer`, `Basic` or SMTP `AUTH`, the next token is the credential, unless it is an
-   ordinary word.
+4. After `Bearer`, `Basic` or SMTP `AUTH`, the next word is the credential, unless it is an
+   ordinary word; after `PASSWORD` or `IDENTIFIED BY` in SQL, the quoted string is.
 5. After a flag or a word with a sensitive name, the value or the long token that follows goes.
 6. In a pair, the class of the key decides. A secret key (`password`, `api_key`) always loses
    its value. A prose key (`token`, `session`, `auth`) keeps the ordinary words that follow it
-   in a sentence, and loses its value everywhere else. A value that is an object, a list or a
-   YAML block loses every scalar in it.
+   in a sentence, and loses its value everywhere else. A `value` named by the `name` beside
+   it (`{"name": "DB_PASSWORD", "value": …}`) is the value of that name. A value that is an
+   object, a list or a YAML block loses every scalar in it.
+
+A value or a credential that is not quoted runs to the next white space, whatever punctuation
+it holds or starts with: `password=x,user=y` loses both, because a password may hold a comma.
 
 The only values ever kept after a sensitive key are the ones that say there is no value
-(`null`, `None`, empty quotes), a small count after a plural key (`tokens=9`), and the marker.
+(`null`, `None`, empty quotes), a small count after a plural key (`tokens=9`), and the marker,
+and those only where nothing but a closing mark or the next pair of a structure follows.
 No value is kept because of how it looks: shape is only ever a reason to redact (a provider
 token, a long token after a sensitive word, a random-looking value after a bare `key`). And no
 rule declines a secret because of the character that follows it.
@@ -54,6 +59,7 @@ from panoptes.pipeline.redaction.pairs import redact_pairs
 from panoptes.pipeline.redaction.schemes import (
     redact_schemes,
     redact_smtp_auth,
+    redact_sql_passwords,
     redact_word_then_token,
 )
 from panoptes.pipeline.redaction.shapes import (
@@ -79,6 +85,7 @@ _RULES = (
     redact_tool_flags,
     redact_markup,
     redact_smtp_auth,
+    redact_sql_passwords,
     redact_schemes,
     redact_flags,
     redact_word_then_token,
@@ -87,7 +94,7 @@ _RULES = (
 
 
 # How many times the rules may run over one text. A run that changes nothing ends the work.
-_MAX_PASSES = 4
+_MAX_PASSES = 8
 
 
 def _one_pass(text: str) -> str:

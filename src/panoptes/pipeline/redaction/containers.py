@@ -39,6 +39,7 @@ _PART = re.compile(
     re.DOTALL,
 )
 _KEY_SEPARATOR = re.compile(rf"{BLANK}*+(?:=>|[:=])")
+_CLOSES = {"]": "[", "}": "{"}
 
 
 def _is_key(text: str, name: str, end: int, opened: list[str]) -> bool:
@@ -74,7 +75,9 @@ def redact_container(text: str, start: int) -> tuple[int, str]:
         if kind == "open":
             opened.append(piece)
         elif kind == "close":
-            opened.pop()
+            # A close of the other kind closes nothing: `[x} y]` is one list.
+            if _CLOSES[piece] == opened[-1]:
+                opened.pop()
         elif kind == "quote":
             quoted = read_quoted(text, part.start())
             if quoted is not None:
@@ -183,8 +186,11 @@ _COOKIE_ATTRIBUTES = frozenset(
 _COOKIE_FLAGS = frozenset({"secure", "httponly", "partitioned"})
 
 
-def redact_cookies(value: str) -> str:
+def redact_cookies(value: str, attributes: bool = True) -> str:
     """Redact each cookie's value in a `Cookie` or `Set-Cookie` header's value.
+
+    Only a `Set-Cookie` header has attributes (`Path=/`): in a request's `Cookie` header a
+    cookie called `path` is a cookie.
 
     A name is kept only where a value follows it directly. Base64 ends in `=`, so a segment
     whose `=` is followed by nothing, by more padding or by punctuation is a bare value that
@@ -199,7 +205,7 @@ def redact_cookies(value: str) -> str:
         lead = segment[: len(segment) - len(segment.lstrip(" \t"))]
         trail = segment[len(segment.rstrip(" \t")) :]
         name, _, cookie = body.partition("=")
-        if is_marked(cookie) or (cookie and lower_ascii(name) in _COOKIE_ATTRIBUTES):
+        if is_marked(cookie) or (attributes and cookie and lower_ascii(name) in _COOKIE_ATTRIBUTES):
             segments.append(segment)
         elif _COOKIE_NAME.fullmatch(name) and _COOKIE_VALUE.match(cookie):
             segments.append(f"{lead}{name}={REDACTED}{trail}")

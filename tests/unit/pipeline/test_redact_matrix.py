@@ -237,7 +237,15 @@ def test_every_key_with_every_separator_and_value_form() -> None:
 
 def test_a_pair_after_every_prefix() -> None:
     keys = ("password", "DB_PASSWORD", "apiKey", "client_secret", "token", "auth", "session_id")
-    forms = ("bare", "double quotes", "single quotes", "a bare list", "an object", "ending in ==")
+    forms = (
+        "bare",
+        "double quotes",
+        "single quotes",
+        "a bare list",
+        "an object",
+        "a list over lines",
+        "ending in ==",
+    )
     _check_pairs(_pair_cases(keys, ("=", ": ", ":", " = "), forms, SECRETS, prefixes=PREFIXES))
 
 
@@ -246,6 +254,59 @@ def test_a_pair_before_every_follower() -> None:
     forms = ("bare", "ending in =", "double quotes", "bytes, single quotes", "a bare list")
     secrets = (LETTERS, PADDED, WORD)
     _check_pairs(_pair_cases(keys, ("=", ": ", ":"), forms, secrets, followers=FOLLOWERS))
+
+
+# --- secrets with punctuation in them ---------------------------------------------------------
+
+# A password may start with, hold or end in any punctuation character. Unquoted, it runs to the
+# next blank whatever that character is.
+PLACES: dict[str, Callable[[str], str]] = {
+    "leading": lambda mark: f"{mark}{MIXED}",
+    "inner": lambda mark: f"{MIXED[:4]}{mark}{MIXED[4:]}",
+    "trailing": lambda mark: f"{MIXED}{mark}",
+}
+
+
+def _is_no_pair(key: str, separator: str, place: str, mark: str) -> bool:
+    """The combinations that are not a key and its value, by the syntax itself."""
+    if place == "leading" and separator[-1] == mark and mark in "=:":
+        return True  # `password==x` is a comparison and `password::x` a scope
+    # In a cookie header `name=value` is a cookie, and the name is kept by design.
+    return key in COOKIE_KEYS and mark == "=" and place == "inner"
+
+
+def test_a_bare_value_with_punctuation_anywhere_in_it() -> None:
+    failures: list[tuple[str, str, str]] = []
+    total = 0
+    for key, separator, place, mark in itertools.product(
+        KEYS, SEPARATORS, PLACES, string.punctuation
+    ):
+        if _is_no_pair(key, separator, place, mark):
+            continue
+        for line in (
+            f"{key}{separator}{PLACES[place](mark)}",
+            f"ERROR {key}{separator}{PLACES[place](mark)} user=bob",
+        ):
+            total += 1
+            out = REDACTOR.redact(line)
+            if _survives(MIXED, out) or key not in out:
+                failures.append((f"{place} {mark!r}", line, out))
+    _report(failures, total)
+
+
+def test_a_credential_with_punctuation_anywhere_in_it() -> None:
+    failures: list[tuple[str, str, str]] = []
+    total = 0
+    for scheme, place, mark in itertools.product(SCHEMES, PLACES, string.punctuation):
+        for line in (
+            f"retry {scheme} {PLACES[place](mark)}",
+            f"retry {scheme} {PLACES[place](mark)} after 401",
+        ):
+            total += 1
+            out = REDACTOR.redact(line)
+            if _survives(MIXED, out) or scheme not in out:
+                failures.append((f"scheme, {place} {mark!r}", line, out))
+    _report(failures, total)
 
 
 def test_the_fixed_text_of_the_matrix_holds_no_part_of_a_secret() -> None:
@@ -435,11 +496,17 @@ PATHS = (
     "C:\\tools\\{tool}.exe",
 )
 QUOTINGS = ("{value}", "'{value}'", '"{value}"')
+# What stands around a command. A shell operator ends a command with or without blanks.
 COMMANDS = (
     "exec: {command}",
     "redis-cli -a x && {command} && echo done",
     "nginx -p /etc/nginx; {command} | tee out",
     "$ sudo {command}",
+    "redis-cli -a x&&{command}",
+    "mysql -pq;{command}",
+    "echo start|{command}",
+    "true||{command}",
+    "sleep 1&{command}",
 )
 
 

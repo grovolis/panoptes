@@ -172,7 +172,7 @@ KEEP: list[str] = [
     f"postgres://{REDACTED}@db:5432/app",
 ]
 
-# --- fix round 1 -------------------------------------------------------------------------------
+# --- gaps found in review -----------------------------------------------------------------
 # Short secrets with nothing about their shape to give them away: the case that a rule judging
 # a value by how it looks lets through.
 SHORT = "letmein" + "now"
@@ -411,7 +411,7 @@ TOOL_PATH_KEEP: list[str] = [
 CASES += [*SCHEME_CASES, *KEY_LOOKING_CASES, *TOOL_PATH_CASES]
 KEEP += TOOL_PATH_KEEP
 
-# --- fix round 2 -------------------------------------------------------------------------------
+# --- one model for every rule -------------------------------------------------------------
 SHORT_6 = "Qv7r" + "Tp2x"
 SHORT_7 = "mElon" + "8Ki"
 # Base64 with one character of padding, which a cookie rule can take for a cookie's name.

@@ -55,7 +55,9 @@ _NAMES = "|".join(
 # path is read once, from the token's start, and possessively, so a path that does not end in a
 # tool fails at once. The lookahead bounds the name, so that `curl-config` and `mysql.sock` are
 # not tools; the secret is in a later argument and is not what this pattern matches.
-_TOOL = re.compile(rf"(?<![\w./\\-])(?:[\w.-]*+[/\\])*+({_NAMES})(?:\.exe)?(?![\w.-])", re.ASCII)
+_TOOL = re.compile(
+    rf"(?<![\w./\\-])(?:[A-Za-z]:)?(?:[\w.-]*+[/\\])*+({_NAMES})(?:\.exe)?(?![\w.-])", re.ASCII
+)
 # One argument, as a shell splits them: bare text and quoted strings with no blank between.
 _QUOTED_PIECE = r"\"(?:[^\"\\\n]|\\.)*+\"?|'[^'\n]*+'?"
 _ARGUMENT = re.compile(rf"(?:[^{BLANKS}\n\"']++|{_QUOTED_PIECE})++")
@@ -66,6 +68,8 @@ _LIST_PUNCTUATION = (",", "]", ")")
 # between two quoted arguments.
 _GAP = re.compile(rf"(?<=[\"']){BLANK}*+,{BLANK}*+(?=[\"'])|{BLANK}++")
 _OPERATORS = frozenset({"&&", "||", "|", ";", "&"})
+# The pieces of an argument, for finding a shell operator that is not inside quotes.
+_PIECE = re.compile(rf"(?P<operator>&&|\|\||[;|&])|[^{BLANKS}\n\"';|&]++|{_QUOTED_PIECE}")
 _LETTERS = re.compile(r"-[A-Za-z]++", re.ASCII)
 _USER_AND_COLON = re.compile(r"[A-Za-z0-9._@%+-]++:", re.ASCII)
 _LONG_OPTION = re.compile(r"--[A-Za-z]", re.ASCII)
@@ -119,11 +123,30 @@ def _argument_span(text: str, argument: re.Match[str]) -> tuple[int, int]:
     return argument.span()
 
 
+def _command_end(text: str, start: int, end: int) -> tuple[int, int] | None:
+    """Where a shell operator written without blanks ends the command inside an argument.
+
+    `mysql -px&&curl -u a:b` is two commands. An operator ends the first where it ends the
+    argument or where a tool's name follows it directly; anywhere else the character is taken
+    as part of the argument, since a URL holds `&` and a password may hold any of them, and
+    cutting a secret short is worse than reading one command as longer than it is.
+    """
+    position = start
+    while position < end and (piece := _PIECE.match(text, position, end)) is not None:
+        position = piece.end()
+        if piece.lastgroup == "operator" and (
+            position == end or _TOOL.match(text, position + len(quote_at(text, position)))
+        ):
+            return piece.start(), position
+    return None
+
+
 def _tool_edits(text: str, tool: re.Match[str]) -> tuple[int, list[Edit]]:
     """Redact the password flags among a tool's arguments.
 
-    The arguments end at a shell operator, at the end of the line, or at an argument that is
-    itself the name of a tool. Also returns where to look for the next tool.
+    The arguments end at a shell operator, with or without blanks around it, at the end of the
+    line, or at an argument that is itself the name of a tool. Also returns where to look for
+    the next tool.
     """
     name = " ".join(tool.group(1).split())
     flags = _TOOL_FLAGS.get(name, {})
@@ -138,6 +161,11 @@ def _tool_edits(text: str, tool: re.Match[str]) -> tuple[int, list[Edit]]:
             break
         start, end = _argument_span(text, argument)
         position = end
+        cut = _command_end(text, start, end)
+        if cut is not None:
+            end, position = cut
+            if start == end:
+                break
         if end - start > 1 and text[start] in "\"'" and text[end - 1] == text[start]:
             # Quoted as a whole: the flag or the value is what is inside the quotes.
             start, end = start + 1, end - 1
@@ -157,7 +185,7 @@ def _tool_edits(text: str, tool: re.Match[str]) -> tuple[int, list[Edit]]:
                 edit, pending = _secret_edit(text, start + flag[1], end, flag[0]), None
         if edit is not None:
             edits.append(edit)
-        if text[position - 1] == ";":
+        if cut is not None:
             break
     return position, edits
 

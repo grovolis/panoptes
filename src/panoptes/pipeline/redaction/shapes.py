@@ -116,7 +116,10 @@ def _json_web_tokens(text: str) -> Iterator[Find]:
         segment_end = end_of(_JWT_SEGMENT, text, position)
         rest = _JWT_REST.match(text, segment_end) if segment_end > position + 3 else None
         if rest is not None and (rest.group(1) or text.startswith("eyJ", segment_end + 1)):
-            at_boundary = not _after_alphanumeric(text, position)
+            # Inside a word the letters are usually a name (`monkeyJob.run.now`), unless both
+            # segments are as long as a real header and payload (`Bearer%20eyJ…`).
+            long_enough = min(segment_end - position, rest.start(1) - segment_end - 2) >= 20
+            at_boundary = long_enough or not _after_alphanumeric(text, position)
             yield position, rest.end(), at_boundary
             if not at_boundary:
                 later = _JWT_AT_BOUNDARY.search(text, position + 1, segment_end)

@@ -10,21 +10,27 @@ key of a pair, and the value after the separator goes.
 import re
 
 from panoptes.pipeline.redaction.text import (
-    BARE_VALUE,
     BLANK,
     BLANKS,
     MARKER,
     REDACTED,
+    WORD,
     Edit,
     apply,
     end_of,
     is_marked,
     lower_ascii,
+    plain,
     quote_at,
     skip_blanks,
     sub_declining,
 )
-from panoptes.pipeline.redaction.values import Redaction, delimited_value, one_value
+from panoptes.pipeline.redaction.values import (
+    Redaction,
+    delimited_value,
+    one_value,
+    quoted_value,
+)
 from panoptes.pipeline.redaction.words import (
     CHALLENGE_PARAMETERS,
     IF_RANDOM,
@@ -38,23 +44,27 @@ from panoptes.pipeline.redaction.words import (
 
 # The word, where a blank, a colon or an equals sign follows it: `Bearer x`, `Bearer: x`.
 _SCHEME = re.compile(rf"(?<![\w-])(?:bearer|basic)(?=[{BLANKS}:=])", re.IGNORECASE | re.ASCII)
-# A credential ends where any bare value ends: at a blank, a quote or the punctuation that
-# closes a list or a call. It is not limited to the characters a token may hold, so that
-# `abc%2Fdef` or `abc|def` goes whole, and it is read the same way here as by the pair rule, so
-# that the two agree on a second pass about what the first one redacted.
-_CREDENTIAL = BARE_VALUE
+# A credential runs to the next white space, whatever punctuation it holds, as a bare value
+# does after a key: the pair rule reads the same text the same way, so the two agree on a
+# second pass about what the first one redacted.
+_CREDENTIAL = WORD
 # After a scheme word a comparison counts as a separator too: `Basic == x` still names `x`.
 _SEPARATOR = re.compile(rf"{BLANK}*+(?:=>|:=|={{1,3}}+|:(?![:/])){BLANK}*+")
-_TRAILING_PUNCTUATION = ".:!?"
-# What a value attached to `name=` can start with, as opposed to what follows padding.
-_AFTER_EQUALS = ('"', "'", "`")
 # A separator at the very end of a credential: `api_key:`, `password:=`, `access_token=`.
 _ATTACHED_SEPARATOR = re.compile(r":=$|[:=]$")
 _LAST_WORD = re.compile(r"[^A-Za-z]")
-# An ordinary word that the pair rule has read as a key, with its value already redacted.
-_REDACTED_PAIR = re.compile(rf"[A-Za-z]++[:=](?:{MARKER})++", re.ASCII)
+# A name and a separator at the start of a quoted string.
+_SEPARATOR_INSIDE = re.compile(r"[A-Za-z_][\w.-]{0,63}[:=]", re.ASCII)
 # A separator inside a credential with a container directly after it: `name={"a": "b"}`.
 _BEFORE_OPENER = re.compile(rf"[=:](?=[{{\[])(?!{MARKER})")
+# An ordinary word that the pair rule has read as a key, with its value already redacted.
+_REDACTED_PAIR = re.compile(rf"[A-Za-z]++[:=](?:{MARKER})++", re.ASCII)
+# The value of an `Authorization` key belongs to the pair rule, which keeps the scheme word and
+# knows where the header ends (the line, or the quote it stands in).
+_AFTER_AUTHORIZATION = re.compile(
+    rf"authori[sz]ation(?:\\?[\"'])?{BLANK}*+[:=]{BLANK}*+(?:\\?[\"'])?$", re.IGNORECASE | re.ASCII
+)
+_CHALLENGE = re.compile(r"([A-Za-z_]++)=[\"']", re.ASCII)
 
 
 def _names_a_credential(token: str) -> bool:
@@ -77,9 +87,9 @@ def _credential(text: str, start: int, end: int) -> tuple[int, list[Edit], bool]
     opener = _BEFORE_OPENER.search(text, start, end)
     attached = _ATTACHED_SEPARATOR.search(text, start, end)
     if opener is not None:
-        # `name={…`: the credential pattern stops inside the container, which is read whole.
+        # `name={…` or `name=[…`: the container is read whole, to its close, across lines.
         end, value_at = opener.start(), opener.end()
-    elif attached is not None and (attached.group() != "=" or text[end : end + 1] in _AFTER_EQUALS):
+    elif attached is not None and attached.group() != "=":
         # The separator stays, so that what is left reads the same on a second pass.
         end = attached.start()
         value_at = skip_blanks(text, attached.end())
@@ -88,8 +98,8 @@ def _credential(text: str, start: int, end: int) -> tuple[int, list[Edit], bool]
         # nothing tells which: the padding goes with the credential, and the word after it
         # goes too unless it is an ordinary one.
         after = skip_blanks(text, end)
-        word = text[after : end_of(BARE_VALUE, text, after)]
-        if after > end and word and not is_ordinary(word.rstrip(_TRAILING_PUNCTUATION)):
+        word = text[after : end_of(WORD, text, after)]
+        if after > end and word and not is_ordinary(plain(word)):
             value_at = after
     else:
         separator = _SEPARATOR.match(text, end)
@@ -109,6 +119,11 @@ def _after_scheme(text: str, position: int) -> Redaction:
     if text.startswith(":", position) and not text.startswith(("::", ":/", ":="), position):
         position = skip_blanks(text, position + 1)
     while position < len(text) and text[position] != "\n":
+        quote = quote_at(text, position)
+        if quote and _SEPARATOR_INSIDE.match(text, position + len(quote)):
+            # A quote before a pair (`Bearer "api_key: x"`): what it holds is read as a pair.
+            position += len(quote)
+            continue
         delimited = delimited_value(text, position)
         if delimited is not None:
             return delimited[0], edits + delimited[1]
@@ -125,12 +140,10 @@ def _after_scheme(text: str, position: int) -> Redaction:
         if text[position] in "=:":
             break
         end = end_of(_CREDENTIAL, text, position)
-        if end == position:
-            break
         token = text[position:end]
-        word = token.rstrip(_TRAILING_PUNCTUATION)
-        name = lower_ascii(token[:-1]) if token.endswith("=") else ""
-        if name in CHALLENGE_PARAMETERS and quote_at(text, end):
+        word = plain(token)
+        challenge = _CHALLENGE.match(token)
+        if challenge is not None and lower_ascii(challenge.group(1)) in CHALLENGE_PARAMETERS:
             return end, edits
         if lower_ascii(word) in SCHEME_DESCRIPTORS:
             position = skip_blanks(text, end)
@@ -149,6 +162,9 @@ def redact_schemes(text: str) -> str:
     edits: list[Edit] = []
     position = 0
     while (found := _SCHEME.search(text, position)) is not None:
+        position = found.end()
+        if _AFTER_AUTHORIZATION.search(text, max(found.start() - 48, 0), found.start()):
+            continue
         resume, found_edits = _after_scheme(text, found.end())
         edits += found_edits
         # Resuming where the phrase ended is what keeps a long run of scheme words linear: a
@@ -175,13 +191,31 @@ def redact_smtp_auth(text: str) -> str:
         token = text[start:end]
         # A list of mechanisms (`250-AUTH PLAIN LOGIN CRAM-MD5`) or a sentence (`auth login
         # failed`) is not a credential.
-        word = lower_ascii(token.rstrip(_TRAILING_PUNCTUATION))
+        word = lower_ascii(plain(token))
         if not token or is_marked(token) or is_ordinary(word):
             continue
         if word.split("-")[0] in SASL_MECHANISMS:
             continue
         edits.append(Edit(start, end, REDACTED))
         position = end
+    return apply(text, edits)
+
+
+# A password given in a SQL statement, which a database logs when the statement fails:
+# `ALTER USER app WITH PASSWORD 'x'`, `CREATE USER app IDENTIFIED BY 'x'`.
+_SQL_PASSWORD = re.compile(
+    rf"(?<![\w-])(?:password|identified{BLANK}++(?:with{BLANK}++\w++{BLANK}++)?by)"
+    rf"{BLANK}++(?=[\"'])",
+    re.IGNORECASE | re.ASCII,
+)
+
+
+def redact_sql_passwords(text: str) -> str:
+    edits: list[Edit] = []
+    position = 0
+    while (found := _SQL_PASSWORD.search(text, position)) is not None:
+        position, value = quoted_value(text, found.end())
+        edits += value
     return apply(text, edits)
 
 

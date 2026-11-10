@@ -199,6 +199,12 @@ def _is_secret(words: list[str], joined: str) -> bool:
             for index, word in enumerate(words)
             if index
         )
+        # The owner and `key` written as one word: `masterkey`, `SIGNINGKEY`.
+        or any(
+            word.removesuffix("s").removesuffix("key") in _KEY_OWNERS
+            for word in words
+            if word.endswith(("key", "keys"))
+        )
     )
 
 

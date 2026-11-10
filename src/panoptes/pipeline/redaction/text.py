@@ -20,6 +20,12 @@ MARKER = re.escape(REDACTED)
 # marker from an earlier rule is part of the value it sits in, so that `postgres://[redacted]@db`
 # and `x[redacted]` are read whole, not cut at the marker's `]`.
 BARE_VALUE = re.compile(rf"(?:{MARKER}|\\(?![\"'])|[^{BLANKS}\n&,;)}}\]\"'`\\])*+")
+# A bare value after a sensitive key, and a credential after a scheme word, run to the next
+# white space whatever punctuation they hold: a password may start with `)` or hold a comma,
+# and losing the readable neighbour in `password=x,user=y` costs less than half a password.
+WORD = re.compile(rf"[^{BLANKS}\n]*+")
+# What may end a word of a sentence, or close what the word stands in, without being part of it.
+_WORD_END = ".,;:!?)]}\"'`"
 BLANK_RUN = re.compile(rf"{BLANK}*+")
 TO_LINE_END = re.compile(r"[^\n]*+")
 _MARKERS = re.compile(rf"(?:{MARKER})++")
@@ -79,6 +85,11 @@ def lower_ascii(word: str) -> str:
 def is_marked(value: str) -> bool:
     """Whether a value is nothing but markers, and so has been redacted already."""
     return _MARKERS.fullmatch(value) is not None
+
+
+def plain(word: str) -> str:
+    """A word of a sentence without the punctuation and closing marks after it."""
+    return word.rstrip(_WORD_END)
 
 
 def quote_at(text: str, start: int) -> str:
