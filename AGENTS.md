@@ -26,7 +26,15 @@ The Python hub, the web app, the image and CI arrive with the build, and this se
 
 ## Commands
 
-The build is not set up yet. Commands for setup, linting, type checking and tests will be listed here once it is.
+The Python tooling is [uv](https://docs.astral.sh/uv/); the targets below are what CI runs, so run them before you push.
+
+- `make setup` installs the locked dependencies.
+- `make lint` runs Ruff's checks and its format check.
+- `make format` applies Ruff's fixes and formatting.
+- `make typecheck` runs mypy in strict mode over `src` and `tests`.
+- `make test` runs the tests with coverage; it fails below 90 %.
+- `make check` runs lint, typecheck and test.
+- `uv run panoptes hub` runs the hub; set `PANOPTES_DATA_DIR` to a directory you can write to.
 
 ## Tests
 

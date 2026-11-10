@@ -1,0 +1,79 @@
+import os
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+import panoptes
+from panoptes.cli import main
+from panoptes.db.migrate import upgrade_to_head
+
+
+def test_version(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["version"]) == 0 and capsys.readouterr().out.strip() == panoptes.__version__
+
+
+def test_hub_reports_startup_error_plainly(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    monkeypatch.setenv("PANOPTES_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("PANOPTES_PORT", "abc")
+    assert main(["hub"]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("panoptes: error: ") and "PANOPTES_PORT" in err and "Traceback" not in err
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+def test_hub_reports_unwritable_data_dir_plainly(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    data_dir = tmp_path / "ro"
+    data_dir.mkdir()
+    data_dir.chmod(0o500)
+    monkeypatch.setenv("PANOPTES_DATA_DIR", str(data_dir))
+    assert main(["hub"]) == 1
+    err = capsys.readouterr().err
+    assert str(data_dir) in err and str(os.getuid()) in err and "Traceback" not in err
+
+
+def test_hub_refuses_newer_database_plainly(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    upgrade_to_head(tmp_path / "panoptes.db")
+    with closing(sqlite3.connect(tmp_path / "panoptes.db")) as conn, conn:
+        conn.execute("UPDATE alembic_version SET version_num = '9999'")
+    monkeypatch.setenv("PANOPTES_DATA_DIR", str(tmp_path))
+    assert main(["hub"]) == 1
+    err = capsys.readouterr().err
+    assert "newer" in err and "9999" in err and "Traceback" not in err
+
+
+def test_hub_serves_with_the_configured_log_level(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, unused_tcp_port: int
+) -> None:
+    served: dict[str, Any] = {}
+    monkeypatch.setattr("uvicorn.run", lambda app, **options: served.update(options))
+    monkeypatch.setenv("PANOPTES_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("PANOPTES_PORT", str(unused_tcp_port))
+    monkeypatch.setenv("PANOPTES_LOG_LEVEL", "warning")
+    assert main(["hub"]) == 0
+    assert (tmp_path / "panoptes.db").is_file()
+    assert served["port"] == unused_tcp_port and served["log_level"] == "warning"
+
+
+def test_healthcheck_fails_when_nothing_listens(
+    monkeypatch: pytest.MonkeyPatch, unused_tcp_port: int
+) -> None:
+    monkeypatch.setenv("PANOPTES_PORT", str(unused_tcp_port))
+    assert main(["healthcheck"]) == 1
+
+
+def test_healthcheck_passes_against_running_hub(running_hub: int) -> None:
+    assert main(["healthcheck"]) == 0
+
+
+def test_no_command_prints_usage(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main([]) == 2
+    assert "usage: panoptes" in capsys.readouterr().err
