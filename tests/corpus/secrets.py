@@ -378,3 +378,37 @@ SHAPED_TOKENS: tuple[str, ...] = (
     DOCKER_PAT,
     TELEGRAM,
 )
+
+# A credential after a scheme word, followed directly by a character that does not continue it.
+CREDENTIAL_FOLLOWERS = (":", "|", "<", "\\", "%", "&", "?", "#", "=x")
+SCHEME_CASES: list[tuple[str, list[str]]] = [
+    *((f"retry Bearer {OPAQUE}{after}tail", [OPAQUE]) for after in CREDENTIAL_FOLLOWERS),
+    *((f"retry Basic {BASIC}{after}tail", [BASIC]) for after in CREDENTIAL_FOLLOWERS),
+]
+
+# Under a sensitive key, values that look like keys.
+KEY_LOOKING_CASES: list[tuple[str, list[str]]] = [
+    (f"password: [{SHORT}=]", [SHORT]),
+    (f"credentials: {{{SHORT}: }}", [SHORT]),
+    (f"token: [{SHORT}==, {SHORT_2}:x]", [SHORT, SHORT_2]),
+    (f"secret: {{{SHORT}=}}", [SHORT]),
+    (f'secret: {{"user": "a", {SHORT}: 1}}', [SHORT]),
+]
+
+# Tools called by a path, or after a prefix.
+TOOL_PATH_CASES: list[tuple[str, list[str]]] = [
+    (f"exec: /usr/bin/mysql -p{SHORT} app", [SHORT]),
+    (f"exec: /usr/local/bin/redis-cli -a {SHORT} ping", [SHORT]),
+    (f"exec: ./{CURL} -u a:{SHORT} https://x.example.invalid", [SHORT]),
+    (f"exec: sudo /usr/bin/sshpass -p {SHORT} ssh host", [SHORT]),
+    (f"exec: env MYSQL_HOST=db mysql -p{SHORT}", [SHORT]),
+    (f"command: redis-cli -a {SHORT}", [SHORT]),
+]
+TOOL_PATH_KEEP: list[str] = [
+    "tail /var/log/mysql/error.log -p",
+    f"exec: {CURL}-config -u a:b",
+    f"exec: my{CURL} -u a:b",
+]
+
+CASES += [*SCHEME_CASES, *KEY_LOOKING_CASES, *TOOL_PATH_CASES]
+KEEP += TOOL_PATH_KEEP

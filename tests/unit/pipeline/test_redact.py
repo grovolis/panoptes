@@ -16,6 +16,7 @@ from corpus.secrets import (
     JWT,
     KEEP,
     KEY_BODY,
+    KEY_LOOKING_CASES,
     LONG_TOKEN,
     MORE_CASES,
     MORE_KEEP,
@@ -23,6 +24,7 @@ from corpus.secrets import (
     OPAQUE_2,
     ORDINARY_DIAGNOSTICS,
     PASSWORD,
+    SCHEME_CASES,
     SHAPED_TOKENS,
     SHORT,
     SHORT_2,
@@ -30,6 +32,8 @@ from corpus.secrets import (
     SHORT_VALUE_CASES,
     SLACK_HOOK_PATH,
     SMTP_PLAIN,
+    TOOL_PATH_CASES,
+    TOOL_PATH_KEEP,
     URL_CASES,
     URL_PASSWORDS,
 )
@@ -421,6 +425,14 @@ PATHOLOGICAL = {
     "dotted short words": _repeat("a."),
     "dotted sensitive words": _repeat("token."),
     "slashed words": _repeat("token/"),
+    "deep paths": _repeat("/a"),
+    "a deep path then a tool": "/a" * (SIZE // 4) + "/mysql -px",
+    "paths ending in a tool": _repeat("/usr/bin/mysql -p"),
+    "paths ending near a tool": _repeat("/usr/bin/mysqlx/"),
+    "bearer pairs": _repeat("Bearer a=a"),
+    "bearer equals": "Bearer " + "=" * SIZE,
+    "bearer then a long name": "Bearer " + "a" * SIZE + "=x",
+    "keys in a sensitive object": "secret: {" + _repeat('"a": b, '),
     "smtp auth": _repeat("AUTH PLAIN "),
     "telegram digits": _repeat("1234567890:"),
     "webhook prefixes": _repeat("hooks.slack.com/services/"),
@@ -847,3 +859,62 @@ def test_r5_what_is_kept_around_the_new_rules(line: str, expected: str) -> None:
 )
 def test_probe_follow_ups(line: str, expected: str) -> None:
     assert Redactor().redact(line) == expected
+
+
+# Findings from the security review of the fix round.
+
+
+@pytest.mark.parametrize(("line", "secrets"), SCHEME_CASES)
+def test_t1_a_credential_followed_by_any_other_character_is_redacted(
+    line: str, secrets: list[str]
+) -> None:
+    out = Redactor().redact(line)
+    assert all(s not in out for s in secrets) and REDACTED in out
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (f"Bearer {OPAQUE}:x", f"Bearer {REDACTED}:x"),
+        (f"Bearer {OPAQUE}=x", f"Bearer {REDACTED}"),
+        # The narrow exception: a lower-case name, `=`, and more, is a pair.
+        ("token_type=Bearer expires_in=3600", "token_type=Bearer expires_in=3600"),
+        (f"Bearer token_x={SHORT}", f"Bearer token_x={REDACTED}"),
+    ],
+)
+def test_t1_what_follows_a_scheme_word(line: str, expected: str) -> None:
+    assert Redactor().redact(line) == expected
+
+
+@pytest.mark.parametrize(("line", "secrets"), KEY_LOOKING_CASES)
+def test_t2_a_value_that_looks_like_a_key_is_redacted(line: str, secrets: list[str]) -> None:
+    out = Redactor().redact(line)
+    assert all(s not in out for s in secrets) and REDACTED in out
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (f"password: [{SHORT}=]", f"password: [{REDACTED}=]"),
+        (f"credentials: {{{SHORT}: }}", f"credentials: {{{REDACTED}: }}"),
+        (
+            f'secret: {{"user": "a", {SHORT}: 1}}',
+            f'secret: {{"user": "{REDACTED}", {REDACTED}: {REDACTED}}}',
+        ),
+        # A quoted key before a colon is still a key.
+        (f"secret: {{'user': '{SHORT}'}}", f"secret: {{'user': '{REDACTED}'}}"),
+    ],
+)
+def test_t2_only_a_quoted_key_before_a_colon_is_kept(line: str, expected: str) -> None:
+    assert Redactor().redact(line) == expected
+
+
+@pytest.mark.parametrize(("line", "secrets"), TOOL_PATH_CASES)
+def test_t3_a_tool_called_by_a_path_or_after_a_prefix(line: str, secrets: list[str]) -> None:
+    out = Redactor().redact(line)
+    assert all(s not in out for s in secrets) and REDACTED in out
+
+
+@pytest.mark.parametrize("line", TOOL_PATH_KEEP)
+def test_t3_near_misses_are_kept(line: str) -> None:
+    assert Redactor().redact(line) == line

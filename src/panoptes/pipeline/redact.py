@@ -103,9 +103,11 @@ _SMTP_AUTH = re.compile(
 _SASL_MECHANISMS = frozenset(
     {"PLAIN", "LOGIN", "XOAUTH2", "OAUTHBEARER", "GSSAPI", "NTLM", "CRAM", "DIGEST", "SCRAM"}
 )
-# A credential after `Bearer` or `Basic`: one whole token of the token68 alphabet, padding at
-# the end only. `Bearer expires_in=3600` (after `token_type=`) is a pair, not a credential.
-_CREDENTIAL = r"([\w.~+/-]++=*+)(?![^\s\"'`,;)}\]>])"
+# A credential after `Bearer` or `Basic`: the whole run of token68 characters, whatever follows
+# it. A run that starts with a lower-case name and one `=` followed by more is a pair, as in
+# `token_type=Bearer expires_in=3600`, and is left to the pair rule: see _is_pair.
+_CREDENTIAL = r"([\w.~+/=-]++)"
+_PAIR_NAME = re.compile(r"[a-z][a-z_]{0,31}=(?!=)", re.ASCII)
 _BEARER = re.compile(r"(?<![\w-])(bearer[ \t]+)" + _CREDENTIAL, re.IGNORECASE | re.ASCII)
 _BASIC = re.compile(r"(?<![\w-])(basic[ \t]+)" + _CREDENTIAL, re.IGNORECASE | re.ASCII)
 
@@ -136,8 +138,10 @@ _FLAG = re.compile(
 # else elsewhere (`docker run -u 1000:1000`, `nginx -p /etc/nginx`), so these apply only on a
 # line that runs one of the tools, from its name to the end of the line. `user:password` keeps
 # the user.
+# The name may be the last part of a path (`/usr/bin/mysql`, `./curl`). The path is read once,
+# from the token's start, and possessively, so a path that does not end in a tool fails at once.
 _TOOL = re.compile(
-    r"(?<![\w./-])(curl|redis-cli|sshpass|mysql|mysqldump|mysqladmin|mariadb|mariadb-dump"
+    r"(?<![\w./-])(?:[\w.-]*+/)*+(curl|redis-cli|sshpass|mysql|mysqldump|mysqladmin|mariadb|mariadb-dump"
     r"|mosquitto_pub|mosquitto_sub)(?![\w.-])",
     re.ASCII,
 )
@@ -570,18 +574,19 @@ _CONTAINER_PART = re.compile(
 
 
 def _is_key(text: str, end: int) -> bool:
-    """Whether what ends at `end` is a key: a `:` or `=` follows, after blanks."""
+    """Whether the quoted string that ends at `end` is a key: a `:` follows, after blanks."""
     while end < len(text) and _blank(text[end]):
         end += 1
-    return text[end : end + 1] in (":", "=")
+    return text[end : end + 1] == ":"
 
 
 def _redact_container(text: str, start: int) -> tuple[int, str]:
     """Redact every scalar in the object or list at `start`, keeping keys and structure.
 
     Used when the key that holds the container is sensitive: `"credentials": {"user": "a",
-    "value": "b"}` loses both values, where the pairs inside would only lose the second. A
-    container that does not close by the end of the line is redacted to there.
+    "value": "b"}` loses both values, where the pairs inside would only lose the second. Every
+    bare scalar goes, and every quoted one but a key (a quoted string before `:`). A container
+    that does not close by the end of the line is redacted to there.
     """
     pieces: list[str] = []
     depth = 0
@@ -602,7 +607,9 @@ def _redact_container(text: str, start: int) -> tuple[int, str]:
                 piece = value.group()
                 if value.group(1) and not _is_key(text, position):
                     piece = f"{text[part.start() : part.end()]}{REDACTED}{value.group(2)}"
-        elif kind == "scalar" and not _is_key(text, position):
+        elif kind == "scalar":
+            # Only a quoted key is kept: a bare word before `:` or `=` may be a secret too
+            # (`[s3cret=]`, `{abc123: }`), and nothing in a list is a key at all.
             piece = REDACTED
         pieces.append(piece)
         if depth <= 0:
@@ -950,13 +957,28 @@ def _scheme_word(credential: str) -> bool:
     return credential.rstrip("=").lower() in _SCHEME_PROSE
 
 
+def _is_pair(found: re.Match[str]) -> bool:
+    """Whether the run after a scheme word is a `name=value` pair rather than a credential.
+
+    Only a lower-case name, one `=`, and then more characters or a marker (which the pair rule
+    put there on an earlier pass). Base64 padding at the end is not a pair.
+    """
+    credential = found.group(2)
+    name = _PAIR_NAME.match(credential)
+    if name is None:
+        return False
+    return name.end() < len(credential) or found.string.startswith(REDACTED, found.end())
+
+
 def _bearer(found: re.Match[str]) -> str | None:
-    return None if _scheme_word(found.group(2)) else found.group(1) + REDACTED
+    if _scheme_word(found.group(2)) or _is_pair(found):
+        return None
+    return found.group(1) + REDACTED
 
 
 def _basic(found: re.Match[str]) -> str | None:
     credential = found.group(2)
-    if _scheme_word(credential):
+    if _scheme_word(credential) or _is_pair(found):
         return None
     # `Basic` written as the header writes it takes any credential. In other cases the word is
     # common in prose (`basic configuration`), so the credential has to look like base64.
