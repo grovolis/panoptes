@@ -6,9 +6,17 @@ COPY web/ ./
 RUN npm run build
 
 
-FROM ghcr.io/astral-sh/uv:python3.14-bookworm-slim@sha256:7cf77f594be8042dab6daa9fe326f90962252268b4f120a7f5dccce4d947e6c1 AS build
-# The venv is copied to the runtime stage, so it must link to the same system Python at the
-# same path; a Python that uv downloads itself would not exist there.
+FROM ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490 AS uv
+
+
+# The build and runtime stages both start from this one pinned image. The venv is copied between
+# them, so its interpreter symlinks and bytecode must come from exactly the same Python.
+FROM python:3.14-slim-bookworm@sha256:3fe1a0b6c2d6b2ebb572906cdabeca75aeb558c0c17db5ffefbcf8094871c32b AS python
+
+
+FROM python AS build
+COPY --from=uv /uv /bin/uv
+# uv must use this system Python, not download its own, which would not exist in the runtime stage.
 ENV UV_PROJECT_ENVIRONMENT=/app/.venv \
     UV_PYTHON_DOWNLOADS=never \
     UV_LINK_MODE=copy \
@@ -21,7 +29,7 @@ COPY src/ src/
 RUN uv sync --frozen --no-dev --no-editable
 
 
-FROM python:3.14-slim-bookworm@sha256:3fe1a0b6c2d6b2ebb572906cdabeca75aeb558c0c17db5ffefbcf8094871c32b AS runtime
+FROM python AS runtime
 
 ARG VERSION=dev
 ARG REVISION=unknown
