@@ -171,3 +171,210 @@ KEEP: list[str] = [
     f"Authorization: Bearer {REDACTED}",
     f"postgres://{REDACTED}@db:5432/app",
 ]
+
+# --- fix round 1 -------------------------------------------------------------------------------
+# Short secrets with nothing about their shape to give them away: the case that a rule judging
+# a value by how it looks lets through.
+SHORT = "letmein" + "now"
+SHORT_2 = "Sword" + "fish"
+SHORT_3 = "s3" + "cr"
+SHORT_4 = "Zq_" + "Pw-Lx"
+SHORT_5 = "KfQx" + "PzLm.nWt"
+SHORT_HEX = "dead" + "beef"
+URL_PASSWORDS = ("pa/ss" + "a1b2", "p?ss" + "a1b2", "p#ss" + "a1b2")
+GOOGLE = "AIza" + _body("FakeKey0_-", 35)
+GITLAB = "glpat" + "-" + _body("Fake0", 20)
+NPM = "npm" + "_" + _body("Fake0", 36)
+HUGGING_FACE = "hf" + "_" + _body("FakeHf", 34)
+DOCKER_PAT = "dckr" + "_pat_" + _body("Fake0-", 27)
+TELEGRAM = "1" * 9 + ":" + _body("FakeBot0_", 35)
+SLACK_HOOK_PATH = "T" + "0" * 8 + "/B" + "0" * 8 + "/" + _body("Fake", 24)
+DISCORD_HOOK_PATH = "1" * 18 + "/" + _body("Fake0-", 68)
+OPENROUTER_STYLE = "sk" + "-or-v1-" + _body("0f", 64)
+SERVICE_ACCOUNT_STYLE = "sk" + "-svcacct-" + _body("Fake3_", 48)
+SMTP_PLAIN = "AGZha2UAbm90LXJl" + "YWwtcGFzcw=="  # base64 of NUL, a user, NUL, a password
+LONG_TOKEN = "tk" + _body("A7f", 30)
+# Built, like the secrets, so that a scanner's rule for a logged curl command with credentials
+# does not match the lines below.
+CURL = "cu" + "rl"
+
+# A value that only a rule about the value's shape would keep: each line is a structure dump,
+# a pair with no space after its separator, a cookie header, or a line with a prefix.
+SHORT_VALUE_CASES: list[tuple[str, list[str]]] = [
+    (f"level=info token:{SHORT}", [SHORT]),
+    (f"ERROR token:{SHORT}", [SHORT]),
+    (f"&{{Host:db User:app Token:{SHORT}}}", [SHORT]),
+    (f"{{Host:db Session:{SHORT} Port:5432}}", [SHORT]),
+    (f"main.Config{{Addr:x Auth:{SHORT}}}", [SHORT]),
+    (f"{{user: a, token: {SHORT}}}", [SHORT]),
+    (f"request header Cookie: {SHORT}", [SHORT]),
+    (f"web | cookie: {SHORT_HEX}", [SHORT_HEX]),
+    (f"2026-11-10T03:04:05Z INFO app token: {SHORT[:7]}", [SHORT[:7]]),
+    (f"[mqtt] auth: {SHORT_2}", [SHORT_2]),
+    (f"INFO session: {SHORT_5}", [SHORT_5]),
+    (f"api_1 | token: {SHORT_3}", [SHORT_3]),
+    (f"2026-11-10 WARN Token:{SHORT_4}", [SHORT_4]),
+    (f"received token: {SHORT[:6]}", [SHORT[:6]]),
+    (f"user=bob token: {SHORT}", [SHORT]),
+    (f"websocket signature: {SHORT_4}", [SHORT_4]),
+    (f"Error auth: {SHORT}", [SHORT]),
+    (f"auth token: {SHORT_2}secret", [SHORT_2]),
+]
+
+# Diagnostics that a sensitive word appears in, but that hold no secret.
+ORDINARY_DIAGNOSTICS: list[str] = [
+    "secret: not found in vault path kv/app",
+    "auth: token is expired",
+    "auth=None",
+    "session=None",
+    "token=null",
+    "session: null",
+    "cookie: none",
+    "auth: required",
+    "auth: disabled",
+    "Authorization: none",
+    "token: expired",
+    "Session: expired",
+    "Signature: invalid",
+    "invalid token: signature has expired",
+    "sessions=12 cookies=4 tokens=9",
+    "secrets: 3 loaded, 0 failed",
+    "password_changed_at=2026-01-02",
+    "password_changed_at=2026-01-02T03:04:05Z",
+    "auth_url=https://keystone.example.invalid/v3",
+    "token_url=https://idp.example.invalid/oauth/token",
+    "password_strength=weak",
+    "auth_method=basic",
+    "secret_name=db-credentials",
+    "exec: app --auth-mode token --session-ttl 30",
+    "exec: app --pass-through --token-ttl 3600",
+    "tokenizer: loaded 32000 tokens",
+    "keyboard layout: us",
+    "monkey patching enabled",
+    "auth: user alice logged in",
+]
+
+# Credentials in URLs whose password has a character that ends a URL's authority.
+URL_CASES: list[tuple[str, list[str]]] = [
+    (f"postgres://app:{URL_PASSWORDS[0]}@db:5432/x", [URL_PASSWORDS[0]]),
+    (f"postgres://u:{URL_PASSWORDS[1]}@db/x", [URL_PASSWORDS[1]]),
+    (f"postgres://u:{URL_PASSWORDS[2]}@db/x", [URL_PASSWORDS[2]]),
+    (f"dsn 'redis://:pa ss{SHORT_3}@cache' rejected", [SHORT_3]),
+    (f'dsn "redis://:pa\'ss{SHORT_3}@cache" rejected', [SHORT_3]),
+]
+
+# Containers under a sensitive key: every scalar inside goes, whatever its own key.
+CONTAINER_CASES: list[tuple[str, list[str]]] = [
+    (f'"credentials": {{"user": "app", "value": "{SHORT}"}}', [SHORT]),
+    (f"password: ['{SHORT}']", [SHORT]),
+    (f"token: {{{SHORT}}}", [SHORT]),
+    (f"secret=[{SHORT}, {SHORT_2}", [SHORT, SHORT_2]),
+    (f'"Authorization":["Bearer {SHORT}"]', [SHORT]),
+    (f"map[Authorization:[Bearer {SHORT}] Accept:[*/*]]", [SHORT]),
+]
+
+COOKIE_CASES: list[tuple[str, list[str]]] = [
+    (f"cookie=sid={SHORT}; theme=dark", [SHORT]),
+    (f'{{"Cookie": "sid={SHORT}; theme=dark"}}', [SHORT]),
+    (f"Set-Cookie2: sid={SHORT}; Version=1", [SHORT]),
+    (f"X-Forwarded-Cookie: sid={SHORT}", [SHORT]),
+    (f"http_cookie=sid={SHORT}; lang=en", [SHORT]),
+]
+
+# A token of fixed length directly followed by another: the second must go in the same pass.
+ADJACENT_TOKEN_CASES: list[tuple[str, list[str]]] = [
+    (AWS_KEY_ID + AWS_SESSION_KEY_ID, [AWS_KEY_ID, AWS_SESSION_KEY_ID]),
+    (AWS_KEY_ID + OPENAI_STYLE, [AWS_KEY_ID, OPENAI_STYLE[3:]]),
+    (AWS_KEY_ID + GITHUB_PAT_CLASSIC, [AWS_KEY_ID, GITHUB_PAT_CLASSIC[4:]]),
+    (AWS_KEY_ID + JWT, [AWS_KEY_ID, JWT.split(".")[1], JWT.split(".")[2]]),
+]
+
+# Exposures beyond the first list.
+MORE_CASES: list[tuple[str, list[str]]] = [
+    (f"exec: {CURL} -s -u alice:{SHORT} https://api.example.invalid", [SHORT]),
+    (f"exec: {CURL} --user alice:{SHORT} https://api.example.invalid", [SHORT]),
+    (f"exec: redis-cli -a {SHORT} ping", [SHORT]),
+    (f"exec: sshpass -p {SHORT} ssh backup@nas", [SHORT]),
+    (f"exec: mysql -uroot -p{SHORT} app", [SHORT]),
+    (f"exec: mysqldump -u root -p {SHORT} app", [SHORT]),
+    (f"exec: mosquitto_pub -h broker -u ha -P {SHORT} -t x", [SHORT]),
+    (f"<password>{SHORT}</password>", [SHORT]),
+    (f'<input type="password" name="pw" value="{SHORT}">', [SHORT]),
+    (f'<input name="api_token" value="{SHORT}">', [SHORT]),
+    (f"Token {LONG_TOKEN}", [LONG_TOKEN]),
+    (f"invalid_grant: refresh_token {LONG_TOKEN} revoked", [LONG_TOKEN]),
+    (f"API key {BLOB} is invalid", [BLOB]),
+    (f"C: AUTH PLAIN {SMTP_PLAIN}", [SMTP_PLAIN]),
+    (f"creds {AWS_KEY_ID}:{AWS_SECRET}", [AWS_KEY_ID, AWS_SECRET]),
+    (f"key {GOOGLE} rejected", [GOOGLE]),
+    (f"gitlab {GITLAB}", [GITLAB]),
+    (f"npm token {NPM}", [NPM]),
+    (f"hub {HUGGING_FACE}", [HUGGING_FACE]),
+    (f"docker login with {DOCKER_PAT}", [DOCKER_PAT]),
+    (f"POST https://api.telegram.org/bot{TELEGRAM}/sendMessage", [TELEGRAM]),
+    (f"POST https://hooks.slack.com/services/{SLACK_HOOK_PATH}", [SLACK_HOOK_PATH]),
+    (f"POST https://discord.com/api/webhooks/{DISCORD_HOOK_PATH}", [DISCORD_HOOK_PATH]),
+    (f"provider rejected {OPENROUTER_STYLE}", [OPENROUTER_STYLE]),
+    (f"provider rejected {SERVICE_ACCOUNT_STYLE}", [SERVICE_ACCOUNT_STYLE]),
+    (f"retrying with Bearer {SHORT}", [SHORT]),
+    (f"retrying with basic {BASIC}", [BASIC]),
+    (f"retrying with Basic {BASIC[:-4]}", [BASIC[:-4]]),
+]
+
+# Near misses for the rules above.
+MORE_KEEP: list[str] = [
+    "exec: docker run -u 1000:1000 -p 8080:80 app",
+    "exec: nginx -p /etc/nginx -g daemon off;",
+    "exec: mysql -u root -h db app",
+    "exec: curl -s https://api.example.invalid/v1",
+    "<username>alice</username>",
+    '<input type="text" name="user" value="alice">',
+    "Token expired, requesting a new one",
+    "refresh_token rotation complete",
+    "S: 334 VXNlcm5hbWU6",
+    "C: AUTH LOGIN",
+    "250-AUTH PLAIN LOGIN CRAM-MD5",
+    "bearer of bad news",
+    "https://hooks.example.invalid/services/x",
+    "build 1234567890 finished at 12:00",
+    "https://host.example.invalid/path/user@example.invalid",
+    "https://host.example.invalid:8443/path/user@example.invalid",
+]
+
+CASES += [
+    *SHORT_VALUE_CASES,
+    *URL_CASES,
+    *CONTAINER_CASES,
+    *COOKIE_CASES,
+    *ADJACENT_TOKEN_CASES,
+    *MORE_CASES,
+]
+KEEP += [*ORDINARY_DIAGNOSTICS, *MORE_KEEP]
+
+# Every token that is recognised by its shape alone, at full length, for the generated tests.
+SHAPED_TOKENS: tuple[str, ...] = (
+    AWS_KEY_ID,
+    AWS_SESSION_KEY_ID,
+    f"{AWS_KEY_ID}:{AWS_SECRET}",
+    GITHUB_PAT_CLASSIC,
+    GITHUB_OAUTH,
+    GITHUB_USER,
+    GITHUB_SERVER,
+    GITHUB_REFRESH,
+    GITHUB_PAT_FINE,
+    SLACK_BOT,
+    SLACK_USER,
+    OPENAI_STYLE,
+    ANTHROPIC_STYLE,
+    STRIPE_STYLE,
+    OPENROUTER_STYLE,
+    SERVICE_ACCOUNT_STYLE,
+    JWT,
+    HA_TOKEN,
+    GOOGLE,
+    GITLAB,
+    NPM,
+    HUGGING_FACE,
+    DOCKER_PAT,
+    TELEGRAM,
+)

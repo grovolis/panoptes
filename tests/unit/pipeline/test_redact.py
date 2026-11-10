@@ -3,8 +3,42 @@ import time
 
 import pytest
 
-from corpus.secrets import BASIC, BLOB, CASES, JWT, KEEP, KEY_BODY, OPAQUE, OPAQUE_2, PASSWORD
+from corpus.secrets import (
+    ADJACENT_TOKEN_CASES,
+    AWS_KEY_ID,
+    AWS_SECRET,
+    BASIC,
+    BLOB,
+    CASES,
+    CONTAINER_CASES,
+    COOKIE_CASES,
+    CURL,
+    JWT,
+    KEEP,
+    KEY_BODY,
+    LONG_TOKEN,
+    MORE_CASES,
+    MORE_KEEP,
+    OPAQUE,
+    OPAQUE_2,
+    ORDINARY_DIAGNOSTICS,
+    PASSWORD,
+    SHAPED_TOKENS,
+    SHORT,
+    SHORT_2,
+    SHORT_3,
+    SHORT_VALUE_CASES,
+    SLACK_HOOK_PATH,
+    SMTP_PLAIN,
+    URL_CASES,
+    URL_PASSWORDS,
+)
 from panoptes.pipeline.redact import REDACTED, Redactor
+
+# Armour lines are built, not written out, so that a secret scanner reading this file does not
+# take the strings below for a key.
+DASHES = "-" * 5
+
 
 # --- the corpus ------------------------------------------------------------------------------
 
@@ -65,9 +99,9 @@ def test_keeps_enough_to_diagnose() -> None:
         (f'password="{PASSWORD}', f'password="{REDACTED}'),
         (
             f'"auth": {{"user": "a", "token": "{OPAQUE}"}}',
-            f'"auth": {{"user": "a", "token": "{REDACTED}"}}',
+            f'"auth": {{"user": "{REDACTED}", "token": "{REDACTED}"}}',
         ),
-        (f'"tokens": ["{OPAQUE}", "{OPAQUE_2}"]', f'"tokens": [{REDACTED}]'),
+        (f'"tokens": ["{OPAQUE}", "{OPAQUE_2}"]', f'"tokens": ["{REDACTED}", "{REDACTED}"]'),
         ("Server=db;Password=a b;Database=x", f"Server=db;Password={REDACTED};Database=x"),
         (f"password\u00a0=\u00a0{PASSWORD}", f"password\u00a0=\u00a0{REDACTED}"),
         (f"{{\\'password\\': \\'{PASSWORD}\\'}}", f"{{\\'password\\': \\'{REDACTED}\\'}}"),
@@ -110,7 +144,7 @@ def test_an_authorization_header_keeps_its_scheme(line: str, expected: str) -> N
         ),
         (f"Cookie: {OPAQUE}", f"Cookie: {REDACTED}"),
         (f"Cookie: odd name={OPAQUE}", f"Cookie: {REDACTED}"),
-        (f'{{"cookie": "a={OPAQUE}; b=1"}}', f'{{"cookie": "{REDACTED}"}}'),
+        (f'{{"cookie": "a={OPAQUE}; b=1"}}', f'{{"cookie": "a={REDACTED}; b={REDACTED}"}}'),
     ],
 )
 def test_cookies_lose_their_values_and_keep_their_names(line: str, expected: str) -> None:
@@ -161,7 +195,6 @@ def test_a_token_is_replaced_whole() -> None:
         "invalid token: connection reset",
         "refresh Token: expired",
         "lost session: closed by peer",
-        "set cookie: quota exceeded",
     ],
 )
 def test_a_sensitive_word_in_a_sentence_keeps_an_ordinary_word_after_it(line: str) -> None:
@@ -178,8 +211,9 @@ def test_a_sensitive_word_in_a_sentence_keeps_an_ordinary_word_after_it(line: st
         ("bad token: abc123", f"bad token: {REDACTED}"),
         ("bad session: a=b", f"bad session: {REDACTED}"),
         (f"bad token: {'x' * 16}", f"bad token: {REDACTED}"),
-        # The exception is for the weaker words only.
         ("bad password: hunter", f"bad password: {REDACTED}"),
+        # A cookie header always loses its value.
+        ("set cookie: quota exceeded", f"set cookie: {REDACTED}"),
     ],
 )
 def test_a_sensitive_word_as_a_key_still_loses_its_value(line: str, expected: str) -> None:
@@ -212,6 +246,9 @@ def test_a_sensitive_word_as_a_key_still_loses_its_value(line: str, expected: st
         "authorization_code=",
         "session_id=",
         "Set-Cookie2: ",
+        "PGPASS=",
+        "DBPASS=",
+        "smtppass: ",
     ],
 )
 def test_key_names_in_any_style_are_recognised(key: str) -> None:
@@ -237,6 +274,8 @@ def test_key_names_in_any_style_are_recognised(key: str) -> None:
         "oauth_provider=github",
         "keyboard=us",
         "bypass=true",
+        "overpass=north",
+        "compass: north",
         "key=not.a.blob.but.long.enough",
     ],
 )
@@ -296,9 +335,6 @@ def test_a_failure_while_redacting_fails_closed(monkeypatch: pytest.MonkeyPatch)
 # --- untrusted input -------------------------------------------------------------------------
 
 SIZE = 200_000
-# Armour lines are built, not written out, so that a secret scanner reading this file does not
-# take the strings below for a key.
-DASHES = "-" * 5
 
 
 def _repeat(unit: str) -> str:
@@ -359,6 +395,40 @@ PATHOLOGICAL = {
     "newlines": "\n" * SIZE,
     "camel case": _repeat("aB"),
     "upper case": "A" * SIZE + "=x",
+    # Hostile to the rules added after review.
+    "ordinary words after keys": _repeat("x token: expired "),
+    "keys inside braces": "{" * (SIZE // 2) + _repeat("Token:x "),
+    "a sensitive container that never closes": "token: " + "{" * SIZE,
+    "a sensitive list of many values": "token: [" + _repeat('"a", '),
+    "nested sensitive containers": _repeat('{"secret": ['),
+    "cookie keys": _repeat("cookie="),
+    "cookie keys with segments": "x_cookie: " + _repeat("a=b;c "),
+    "urls with colons and slashes": _repeat("a://u:p/"),
+    "a url in quotes with spaces": '"a://' + " " * SIZE,
+    "a url with many at signs and slashes": "a://u:" + _repeat("/@"),
+    "bare userinfo": _repeat("u:p@"),
+    "bare userinfo users": "a" * SIZE + ":p@h",
+    "tool names": _repeat("curl -u "),
+    "tool flags": "mysql" + _repeat(" -p"),
+    "attached tool flags": "mysql -p" + "x" * SIZE,
+    "xml elements": _repeat("<password>"),
+    "xml elements with text": "<password>" + "x" * SIZE,
+    "input tags": _repeat("<input "),
+    "input tag attributes": "<input " + _repeat('name="token" '),
+    "words then tokens": _repeat("token " + "a" * 20 + " "),
+    "a word then a long token": "token " + "a" * SIZE,
+    "dotted words": _repeat("eyJ."),
+    "dotted short words": _repeat("a."),
+    "dotted sensitive words": _repeat("token."),
+    "slashed words": _repeat("token/"),
+    "smtp auth": _repeat("AUTH PLAIN "),
+    "telegram digits": _repeat("1234567890:"),
+    "webhook prefixes": _repeat("hooks.slack.com/services/"),
+    "lower-case basic": _repeat("basic "),
+    "yaml blocks": _repeat("password: |\n"),
+    "a yaml block with many lines": "password: |\n" + _repeat("  x\n"),
+    "adjacent aws ids": _repeat("AKIA" + "A" * 16),
+    "aws ids and secrets": _repeat("AKIA" + "A" * 16 + ":"),
 }
 
 
@@ -442,6 +512,24 @@ PIECES = [
     "redacted]",
     "0123456789",
     "abcdefghijklmnopqrst",
+    # Added after review: the shapes in full, their new neighbours, and the new rules' words.
+    *SHAPED_TOKENS,
+    *(first + second for first in SHAPED_TOKENS[:6] for second in SHAPED_TOKENS[::4]),
+    "curl -u ",
+    "mysql -p",
+    "<password>",
+    "</password>",
+    '<input type="password" value="',
+    "AUTH PLAIN ",
+    "cookie=",
+    "Cookie: ",
+    "token: {",
+    "secret: [",
+    "password: |\n  ",
+    "u:p@h",
+    " expired",
+    " connection",
+    "none",
 ]
 ALPHABETS = [
     "abcxyz019 ",
@@ -482,6 +570,22 @@ def test_redact_never_raises_and_is_idempotent_for_any_text() -> None:
         assert redactor.redact(once) == once, repr(text)
 
 
+def _pieces_only(rng: random.Random) -> str:
+    """Text made only of pieces, which puts secret shapes and rule words side by side."""
+    return "".join(rng.choice(PIECES) for _ in range(rng.randint(1, 10)))
+
+
+def test_one_call_reaches_the_fixed_point() -> None:
+    rng = random.Random(1110)  # noqa: S311 -- reproducible test data, not security
+    redactor = Redactor()
+    changed = [
+        text
+        for text in (_pieces_only(rng) for _ in range(20_000))
+        if redactor.redact(redactor.redact(text)) != redactor.redact(text)
+    ]
+    assert changed == []
+
+
 def test_the_same_input_always_gives_the_same_output() -> None:
     first, second = Redactor(), Redactor()
     assert [first.redact(line) for line, _ in CASES] == [second.redact(line) for line, _ in CASES]
@@ -491,3 +595,255 @@ def test_the_marker_is_never_mangled() -> None:
     for text in [REDACTED, f"[{REDACTED}]", f'"{REDACTED}"', f"{REDACTED}{REDACTED}"]:
         assert Redactor().redact(text) == text
     assert Redactor().redact(f"token: {REDACTED}") == f"token: {REDACTED}"
+
+
+# --- fix round 1 -----------------------------------------------------------------------------
+# Each test is named after the review finding it pins.
+
+
+@pytest.mark.parametrize(("line", "secrets"), SHORT_VALUE_CASES)
+def test_r1_a_short_value_after_a_sensitive_word_is_redacted(line: str, secrets: list[str]) -> None:
+    out = Redactor().redact(line)
+    assert all(s not in out for s in secrets) and REDACTED in out
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (f"level=info token:{SHORT}", f"level=info token:{REDACTED}"),
+        (f"&{{Host:db User:app Token:{SHORT}}}", f"&{{Host:db User:app Token:{REDACTED}}}"),
+        (f"{{user: a, token: {SHORT}}}", f"{{user: a, token: {REDACTED}}}"),
+        (f"[mqtt] auth: {SHORT_2}", f"[mqtt] auth: {REDACTED}"),
+        # Kept: a blank after the separator, outside a structure, and an ordinary word.
+        (
+            "failed to refresh token: connection refused",
+            "failed to refresh token: connection refused",
+        ),
+        ("2026-11-10T03:04:05Z auth: ok", "2026-11-10T03:04:05Z auth: ok"),
+        ("{user: a, token: expired}", "{user: a, token: expired}"),
+    ],
+)
+def test_r1_only_an_ordinary_word_is_kept_after_a_sensitive_word(line: str, expected: str) -> None:
+    assert Redactor().redact(line) == expected
+
+
+@pytest.mark.parametrize("line", ORDINARY_DIAGNOSTICS)
+def test_r2_a_diagnostic_without_a_secret_is_left_alone(line: str) -> None:
+    assert Redactor().redact(line) == line
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("sessions=12 password=7", f"sessions=12 password={REDACTED}"),
+        (f"password={SHORT} password=none", f"password={REDACTED} password=none"),
+        ('{"token": null, "secret": "null"}', '{"token": null, "secret": "null"}'),
+    ],
+)
+def test_r2_status_words_and_counts_are_values_too(line: str, expected: str) -> None:
+    assert Redactor().redact(line) == expected
+
+
+@pytest.mark.parametrize(("line", "secrets"), URL_CASES)
+def test_s1_a_password_with_url_punctuation_is_redacted(line: str, secrets: list[str]) -> None:
+    out = Redactor().redact(line)
+    assert all(s not in out for s in secrets) and REDACTED in out
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (f"postgres://app:{URL_PASSWORDS[0]}@db:5432/x", f"postgres://{REDACTED}@db:5432/x"),
+        (f"postgres://u:{URL_PASSWORDS[1]}@db/x", f"postgres://{REDACTED}@db/x"),
+        (
+            f"dsn 'redis://:pa ss{SHORT_3}@cache' rejected",
+            f"dsn 'redis://{REDACTED}@cache' rejected",
+        ),
+        # Credentials, then a path with an `@` in it: the host and the path stay.
+        (
+            f"https://u:{SHORT}@h.example.invalid/users/bob@example.invalid",
+            f"https://{REDACTED}@h.example.invalid/users/bob@example.invalid",
+        ),
+        # No colon before the path: a path with an `@` in it, not credentials.
+        ("https://h.example.invalid/u@x", "https://h.example.invalid/u@x"),
+        # A colon that is a port: not credentials either.
+        ("https://h.example.invalid:8443/u@x", "https://h.example.invalid:8443/u@x"),
+        # Unquoted, a space ends the URL.
+        (
+            "see redis://h.example.invalid and mail bob@x",
+            "see redis://h.example.invalid and mail bob@x",
+        ),
+        # Quoted, a space without a colon before it is not inside a password.
+        ('"https://a.example.invalid -d user@x"', '"https://a.example.invalid -d user@x"'),
+    ],
+)
+def test_s1_the_userinfo_rule(line: str, expected: str) -> None:
+    assert Redactor().redact(line) == expected
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("--password -x9Fq2", f"--password {REDACTED}"),
+        ("--token -abc next", f"--token {REDACTED} next"),
+        ("--verbose -password hunter", f"--verbose -password {REDACTED}"),
+        # A long option after a sensitive flag is the next flag, not its value.
+        ("--password --verbose", "--password --verbose"),
+    ],
+)
+def test_s2_a_sensitive_flag_redacts_a_value_that_starts_with_a_dash(
+    line: str, expected: str
+) -> None:
+    assert Redactor().redact(line) == expected
+
+
+@pytest.mark.parametrize(("line", "secrets"), CONTAINER_CASES)
+def test_s3_every_scalar_under_a_sensitive_key_is_redacted(line: str, secrets: list[str]) -> None:
+    out = Redactor().redact(line)
+    assert all(s not in out for s in secrets) and REDACTED in out
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (
+            f'"credentials": {{"user": "app", "value": "{SHORT}"}}, "port": 5432',
+            f'"credentials": {{"user": "{REDACTED}", "value": "{REDACTED}"}}, "port": 5432',
+        ),
+        (f"password: ['{SHORT}']", f"password: ['{REDACTED}']"),
+        (f"token: {{{SHORT}}} next", f"token: {{{REDACTED}}} next"),
+        # A container that never closes is redacted to the end of the line.
+        (f"secret=[{SHORT}, {SHORT_2}\nnext=1", f"secret=[{REDACTED}, {REDACTED}\nnext=1"),
+        (
+            f'"auth": {{"basic": {{"u": "a", "pw": [1, "{SHORT}"]}}}} "x": 1',
+            f'"auth": {{"basic": {{"u": "{REDACTED}", "pw": [{REDACTED}, "{REDACTED}"]}}}} "x": 1',
+        ),
+        ('"headers": {"accept": "*/*"}', '"headers": {"accept": "*/*"}'),
+        ('"token": {}', '"token": {}'),
+    ],
+)
+def test_s3_a_container_keeps_its_structure(line: str, expected: str) -> None:
+    assert Redactor().redact(line) == expected
+
+
+@pytest.mark.parametrize(("line", "secrets"), COOKIE_CASES)
+def test_s4_any_cookie_key_goes_through_the_cookie_rule(line: str, secrets: list[str]) -> None:
+    out = Redactor().redact(line)
+    assert all(s not in out for s in secrets) and REDACTED in out
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (f"cookie=sid={SHORT}; theme=dark", f"cookie=sid={REDACTED}; theme={REDACTED}"),
+        (
+            f'{{"Cookie": "sid={SHORT}; theme=dark"}}',
+            f'{{"Cookie": "sid={REDACTED}; theme={REDACTED}"}}',
+        ),
+        (f"Set-Cookie2: sid={SHORT}; Version=1", f"Set-Cookie2: sid={REDACTED}; Version=1"),
+        (f"?cookie={SHORT}&x=1", f"?cookie={REDACTED}"),
+    ],
+)
+def test_s4_cookie_names_stay_and_values_go(line: str, expected: str) -> None:
+    assert Redactor().redact(line) == expected
+
+
+@pytest.mark.parametrize(("line", "secrets"), ADJACENT_TOKEN_CASES)
+def test_r3_adjacent_tokens_go_in_one_call(line: str, secrets: list[str]) -> None:
+    once = Redactor().redact(line)
+    assert all(s not in once for s in secrets)
+    assert Redactor().redact(once) == once
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        AWS_KEY_ID + AWS_KEY_ID,
+        "Basic 0/authorization=apiNonesession",
+        f"{REDACTED}{AWS_KEY_ID}",
+    ],
+)
+def test_r3_one_call_reaches_the_fixed_point(line: str) -> None:
+    once = Redactor().redact(line)
+    assert Redactor().redact(once) == once
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("secret=postgres://u:pw9x@db/x", f"secret={REDACTED}"),
+        (f"password=x{REDACTED}", f"password={REDACTED}"),
+        (f"password={REDACTED}x", f"password={REDACTED}"),
+        (f"password={REDACTED} next", f"password={REDACTED} next"),
+        # Whatever key, a value that an earlier stage redacted part of goes whole.
+        (f"key={AWS_KEY_ID}x1x1x1x1x1", f"key={REDACTED}"),
+        (f"key=x{REDACTED}", f"key={REDACTED}"),
+        (f"{AWS_KEY_ID}x1x1 next", f"{REDACTED} next"),
+    ],
+)
+def test_r4_a_value_holding_a_marker_ends_cleanly(line: str, expected: str) -> None:
+    assert Redactor().redact(line) == expected
+
+
+@pytest.mark.parametrize(("line", "secrets"), MORE_CASES)
+def test_r5_more_exposures_are_redacted(line: str, secrets: list[str]) -> None:
+    out = Redactor().redact(line)
+    assert all(s not in out for s in secrets) and REDACTED in out
+
+
+@pytest.mark.parametrize("line", MORE_KEEP)
+def test_r5_near_misses_are_kept(line: str) -> None:
+    assert Redactor().redact(line) == line
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (f"exec: {CURL} -u alice:{SHORT} https://x", f"exec: {CURL} -u alice:{REDACTED} https://x"),
+        (f"exec: mysql -uroot -p{SHORT} app", f"exec: mysql -uroot -p{REDACTED} app"),
+        (f"exec: redis-cli -a {SHORT} ping", f"exec: redis-cli -a {REDACTED} ping"),
+        (f"<password>{SHORT}</password>", f"<password>{REDACTED}</password>"),
+        (
+            f'<input type="password" name="pw" value="{SHORT}">',
+            f'<input type="password" name="pw" value="{REDACTED}">',
+        ),
+        (f"Token {LONG_TOKEN} ok", f"Token {REDACTED} ok"),
+        (f"C: AUTH PLAIN {SMTP_PLAIN}", f"C: AUTH PLAIN {REDACTED}"),
+        (f"creds {AWS_KEY_ID}:{AWS_SECRET} x", f"creds {REDACTED} x"),
+        (
+            f"POST https://hooks.slack.com/services/{SLACK_HOOK_PATH}",
+            f"POST https://hooks.slack.com/services/{REDACTED}",
+        ),
+        (f"retrying with Bearer {SHORT}", f"retrying with Bearer {REDACTED}"),
+        ("Bearer token missing from request", "Bearer token missing from request"),
+    ],
+)
+def test_r5_what_is_kept_around_the_new_rules(line: str, expected: str) -> None:
+    assert Redactor().redact(line) == expected
+
+
+# Lines from the review's own probes that still leaked or changed after the items above.
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("token_type=Bearer expires_in=3600", "token_type=Bearer expires_in=3600"),
+        (
+            "Error: auth: failed to fetch token: dial tcp 192.0.2.1:443: i/o timeout",
+            "Error: auth: failed to fetch token: dial tcp 192.0.2.1:443: i/o timeout",
+        ),
+        (
+            f"private_key: |\n  {KEY_BODY[0]}\n  {KEY_BODY[1]}\nnext: 1",
+            f"private_key: |\n  {REDACTED}\n  {REDACTED}\nnext: 1",
+        ),
+        (f"password: >-\n    {SHORT}\n  user: app", f"password: >-\n    {REDACTED}\n  user: app"),
+        ("description: |\n  plain text", "description: |\n  plain text"),
+        (
+            f"rsync user:{SHORT}@backup.example.invalid:/data",
+            f"rsync user:{REDACTED}@backup.example.invalid:/data",
+        ),
+        (f"ssh app:{SHORT}@host:22", f"ssh app:{REDACTED}@host:22"),
+        ("mail alice@example.invalid at 12:00", "mail alice@example.invalid at 12:00"),
+    ],
+)
+def test_probe_follow_ups(line: str, expected: str) -> None:
+    assert Redactor().redact(line) == expected
