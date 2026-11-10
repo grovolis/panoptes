@@ -14,7 +14,7 @@ Panoptes is a self-hosted log watcher for small setups: it reads the logs and he
 - Commits follow Conventional Commits (`type(scope): summary`, imperative, lower case after the colon, no full stop) and carry a sign-off (`git commit -s`). The project uses the Developer Certificate of Origin; there is no CLA.
 - The licence is AGPL-3.0-only. Declare it with the SPDX identifier in package metadata and image labels; do not add per-file headers.
 - Documentation and interface copy are in British English.
-- Panoptes never writes to a system it watches. Docker access is `GET` only, Home Assistant calls are read-only, and agents are read-only relays.
+- Panoptes never writes to a system it watches. Docker access is `GET` only, Home Assistant calls are read-only, and the Panoptes agent is a read-only relay.
 - Log text is untrusted input. Redact it before storing it, send it to a model that has no tools, and escape anything derived from logs or the model wherever it is displayed or sent.
 - Comments explain why, never what the code already says.
 
@@ -22,14 +22,15 @@ Panoptes is a self-hosted log watcher for small setups: it reads the logs and he
 
 - `docs/specs/` holds the design for the first release.
 - `src/panoptes/` is the Python hub: `cli.py` has the `hub`, `healthcheck` and `version` commands, `api/` the HTTP app and `db/` the SQLite engine and Alembic migrations.
+- `tests/` holds the Python tests: `unit/` for single modules, `integration/` against a real SQLite database and the HTTP app.
 - `web/` is the web app: TypeScript, Preact and Vite. `npm run build` writes `web/dist`, which the hub serves when `PANOPTES_WEB_DIR` points at it.
 - `scripts/` holds `smoke.sh`, which runs a built image under the documented restrictions and checks it.
 - `Dockerfile` builds the image and `compose.yaml` is the quick-start file users copy. The image runs as uid 10001 with a read-only root filesystem and one writable volume at `/data`.
-- `.github/workflows/` holds the CI. `ci.yml` runs the `backend`, `frontend`, `image`, `secrets` and `commits` checks on every pull request and push to `main`, and publishes the `edge` image from `main`. `codeql.yml` and `dependency-review.yml` run only once the repository is public. Every action is pinned to a full commit SHA with its version in a comment, and `renovate.json` keeps those pins and the image digests current.
+- `.github/workflows/` holds the CI. `ci.yml` runs the `backend`, `frontend`, `image` and `secrets` checks on every pull request and push to `main`, and the `commits` check on pull requests only, and publishes the `edge` image from `main`. `codeql.yml` and `dependency-review.yml` run only once the repository is public. Every action is pinned to a full commit SHA with its version in a comment, and `renovate.json` keeps those pins and the image digests current.
 
 ## Commands
 
-The Python tooling is [uv](https://docs.astral.sh/uv/) and the web app uses npm on Node 26 or later; the targets below cover both and are what CI runs, so run them before you push.
+The Python tooling is [uv](https://docs.astral.sh/uv/) and the web app uses npm on Node 26; the targets below cover both. CI does not call the targets: it runs the commands behind `make check`, `make build`, `make image` and `make smoke`, split into jobs, and it does not lint the workflows. Run `make check` before you push, and `make lint-ci` as well if you changed a workflow.
 
 - `make setup` installs the locked dependencies, Python and web.
 - `make lint` runs Ruff's checks and format check, then ESLint and Prettier's check over `web`.
@@ -42,7 +43,7 @@ The Python tooling is [uv](https://docs.astral.sh/uv/) and the web app uses npm 
 - `make smoke` runs `scripts/smoke.sh` against `panoptes:dev`. To check another platform, build it with `docker buildx build --platform linux/amd64 --load -t panoptes:dev-amd64 .` and run `scripts/smoke.sh panoptes:dev-amd64 linux/amd64`.
   An emulated platform is several times slower, so set `SMOKE_SLOWDOWN` (a whole number, 1 by default) to scale the script's waits and time-outs.
 - `make lint-ci` lints the workflows with `actionlint`, run from its container image so that nothing needs installing.
-- `uv run panoptes hub` runs the hub; set `PANOPTES_DATA_DIR` to a directory you can write to, and `PANOPTES_WEB_DIR=web/dist` to serve the built web app.
+- `PANOPTES_DATA_DIR=data PANOPTES_HOST=127.0.0.1 uv run panoptes hub` runs the hub on this machine only, with its database in `data`; add `PANOPTES_WEB_DIR=web/dist` to serve the built web app.
 - `npm --prefix web run dev` runs the web app with hot reload on Vite's own port and proxies `/api` to a hub on port 7266.
 
 ## Tests

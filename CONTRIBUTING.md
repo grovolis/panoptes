@@ -20,7 +20,7 @@ Every commit in a pull request must carry a sign-off line with your real name an
 Signed-off-by: Your Name <you@example.com>
 ```
 
-`git commit -s` adds it from your Git configuration. To add sign-offs to commits already on your branch, run `git rebase --signoff main` and force-push. CI checks every commit in a pull request and fails if one has no sign-off.
+`git commit -s` adds it from your Git configuration. To add sign-offs to commits already on your branch, run `git rebase --signoff main` and force-push. CI checks every non-merge commit in a pull request and fails if one has no sign-off.
 
 ## Commit messages and pull request titles
 

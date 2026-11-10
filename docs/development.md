@@ -9,7 +9,7 @@ This guide covers setting up a working copy, the commands CI runs, and the conve
 | [uv](https://docs.astral.sh/uv/) | 0.13.7 is used for the image build | the `uv` stage of the [Dockerfile](../Dockerfile) |
 | Python | 3.14, installed by uv if missing | [.python-version](../.python-version), and `requires-python` in [pyproject.toml](../pyproject.toml) |
 | Node.js and npm | Node 26 or later | `engines` in [web/package.json](../web/package.json), which CI also reads; the image builds the web app on `node:26-alpine` |
-| Docker | with the Buildx and Compose plugins | used by `make image`, `make smoke` and `make lint-ci` |
+| Docker | with the Buildx plugin | used by `make image`, `make smoke` and `make lint-ci`; the Compose plugin is needed only for the README's quick start |
 | Make | GNU Make; the 3.81 that ships with macOS works | the [Makefile](../Makefile) |
 
 Python dependencies are locked in [uv.lock](../uv.lock) and web dependencies in [web/package-lock.json](../web/package-lock.json). Install from the lock files; `make setup` does.

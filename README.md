@@ -9,7 +9,7 @@ A self-hosted log watcher for small setups. It will read the logs and health of 
 
 ## What Panoptes will do
 
-Things in a home lab break quietly. An upgrade lands, something stops working, and the only clue sits in one container's log until someone notices days later. Panoptes is for someone who runs Home Assistant OS and a handful of Docker services, is comfortable with a Compose file, and brings their own model API key. It will read the logs and health checks of everything they run, filter them locally, ask a language model to judge the small remainder, and remember every problem it has reported. It delivers two things:
+Things in a home lab break quietly. An upgrade lands, something stops working, and the only clue sits in one container's log until someone notices days later. Panoptes is for someone who runs Home Assistant OS and a handful of Docker services, is comfortable with a Compose file, and brings their own model API key. It will read the logs and health checks of everything they run, filter them locally, ask a language model to judge the small remainder, and remember every problem it finds. It delivers two things:
 
 - **Alerts**, within minutes, for new or worsening problems.
 - **A daily digest** of everything notable in the past 24 hours, including problems too minor for an alert.
@@ -50,7 +50,7 @@ Panoptes will make outbound calls only to the sources, the model provider and th
 
 ## Running the current build
 
-The current build shows a status page and nothing else: whether the hub and its database are up, and the version. It watches nothing.
+The current build shows a status page and nothing else: whether the hub and its database are up, and the version. It watches nothing. It has no sign-in yet, which arrives with the next milestone, so do not expose it beyond a network you trust.
 
 From a clone of this repository:
 
