@@ -1,0 +1,499 @@
+"""The redaction rules crossed with each other, generated.
+
+The corpus holds the lines someone thought of. This file builds the combinations nobody wrote
+down: every spelling of a key with every separator, value form, prefix and follower; every
+token shape touching every other; every scheme word with every follower; every tool with every
+way of writing its flag. For each one it asserts that no part of the secret is left, and it
+reports every failing combination of a class in one failure.
+
+A combination that is a documented gap is excluded by name, with its reason beside it, never by
+narrowing a generator. Everything is built here from harmless pieces, as in the corpus.
+"""
+
+import itertools
+import string
+from collections import Counter
+from collections.abc import Callable, Iterable, Iterator
+
+import pytest
+
+from corpus.secrets import CURL, SHAPED_TOKENS
+from panoptes.pipeline.redact import REDACTED, Redactor
+from panoptes.pipeline.redact import _ORDINARY_WORDS as ORDINARY_WORDS
+
+REDACTOR = Redactor()
+
+
+def _body(alphabet: str, length: int) -> str:
+    return (alphabet * (length // len(alphabet) + 1))[:length]
+
+
+# One secret of each kind that a rule might treat differently. None is recognisable by shape.
+LETTERS = "letmein" + "now"  # short, all letters
+MIXED = "Zq9x" + "Lm2w"  # short, mixed
+LONG = "tk" + _body("A7f", 38)  # a long token
+PADDED = "QmFzZTY0" + "cGFkZGVk" + "Zg=="  # base64 with padding
+WORD = "refused"  # a value that is an ordinary word
+SECRETS = (LETTERS, MIXED, LONG, PADDED, WORD)
+assert WORD in ORDINARY_WORDS
+
+_WIDTH = 4
+
+
+def _parts(secret: str) -> frozenset[str]:
+    """Every stretch of a secret long enough to matter: no window of it may survive."""
+    return frozenset(secret[i : i + _WIDTH] for i in range(max(len(secret) - _WIDTH, 0) + 1))
+
+
+def _survives(secret: str, out: str) -> bool:
+    return any(part in out for part in _parts(secret))
+
+
+def _report(failures: list[tuple[str, str, str]], total: int) -> None:
+    """Fail once, with the count by class and the first combinations of each class."""
+    if not failures:
+        return
+    by_class = Counter(kind for kind, _, _ in failures)
+    shown: Counter[str] = Counter()
+    lines = [f"{len(failures)} of {total} combinations failed: {dict(by_class)}"]
+    for kind, line, out in failures:
+        shown[kind] += 1
+        if shown[kind] <= 8:
+            lines.append(f"[{kind}] {line!r}\n    -> {out!r}")
+    pytest.fail("\n".join(lines), pytrace=False)
+
+
+# --- pairs -----------------------------------------------------------------------------------
+
+# Keys whose value always goes, in every spelling a log uses: snake, kebab, camel, upper,
+# dotted, subscripted and environment-style.
+SECRET_KEYS = (
+    "password",
+    "Password",
+    "PASSWORD",
+    "db_password",
+    "db-password",
+    "dbPassword",
+    "DB_PASSWORD",
+    "db.password",
+    "config['password']",
+    'env["DB_PASSWORD"]',
+    "MYSQL_ROOT_PASSWORD",
+    "passwd",
+    "pwd",
+    "secret",
+    "client_secret",
+    "clientSecret",
+    "api_key",
+    "api-key",
+    "apiKey",
+    "apikey",
+    "X-Api-Key",
+    "access_key",
+    "private_key",
+    "credential",
+    "credentials",
+    "Authorization",
+)
+# Keys that are sensitive only through a word that is also a noun in messages.
+PROSE_KEYS = (
+    "token",
+    "Token",
+    "TOKEN",
+    "session",
+    "auth",
+    "signature",
+    "authentication",
+    "access_token",
+    "refreshToken",
+    "X-Auth-Token",
+    "session_id",
+    "sessionId",
+    "oauth_token",
+    "oauth",
+    "authcode",
+    "authdata",
+    "authentication_string",
+    "bearer",
+    "app.auth.token",
+    "config['token']",
+)
+COOKIE_KEYS = ("cookie", "Cookie", "session_cookie", "Set-Cookie")
+KEYS = SECRET_KEYS + PROSE_KEYS + COOKIE_KEYS
+
+SEPARATORS = ("=", ":", " = ", ": ", "=>", " => ", ":=", ":\t", "\t=\t")
+
+FORMS: dict[str, Callable[[str], str]] = {
+    "bare": lambda s: s,
+    "double quotes": lambda s: f'"{s}"',
+    "single quotes": lambda s: f"'{s}'",
+    "backticks": lambda s: f"`{s}`",
+    "escaped quotes": lambda s: f'\\"{s}\\"',
+    "escaped quotes inside": lambda s: f'"a\\"{s}\\"b"',
+    "bytes, single quotes": lambda s: f"b'{s}'",
+    "bytes, double quotes": lambda s: f'b"{s}"',
+    "a wrapper": lambda s: f'Some("{s}")',
+    "triple quotes": lambda s: f'"""{s}"""',
+    "a list": lambda s: f'["{s}"]',
+    "a bare list": lambda s: f"[{s}]",
+    "an object": lambda s: f'{{"value": "{s}"}}',
+    "a bare object": lambda s: f"{{value: {s}}}",
+    "a list over lines": lambda s: f'[\n  "{s}"\n]',
+    "ending in =": lambda s: f"{s}=",
+    "ending in ==": lambda s: f"{s}==",
+    "a marker after": lambda s: f"{s}{REDACTED}",
+    "a marker before": lambda s: f"{REDACTED}{s}",
+}
+
+
+class Prefix:
+    """What stands around a pair: text before and after it, and how that changes the rules."""
+
+    def __init__(
+        self, before: str, after: str = "", *, quoted_key: bool = False, scheme: bool = False
+    ) -> None:
+        self.before, self.after = before, after
+        self.quoted_key, self.scheme = quoted_key, scheme
+        # Inside a structure a pair is never part of a sentence.
+        self.structure = bool(after)
+
+
+PREFIXES: dict[str, Prefix] = {
+    "none": Prefix(""),
+    "a timestamp": Prefix("2026-11-10T03:04:05Z "),
+    "a level": Prefix("ERROR "),
+    "a Compose service": Prefix("web-1  | "),
+    "a logger name": Prefix("[app.worker] "),
+    "JSON": Prefix('{"user": "bob", ', "}", quoted_key=True),
+    "a Go struct dump": Prefix("&{Host:db ", " Port:5432}"),
+    "a YAML flow map": Prefix("{user: bob, ", "}"),
+    "Bearer": Prefix("Bearer ", scheme=True),
+    "basic": Prefix("basic ", scheme=True),
+}
+
+FOLLOWERS = (
+    "",
+    *string.punctuation,
+    " user=bob",
+    ", user=bob",
+    "; user=bob",
+    "\nnext line",
+)
+
+# The words that may end a word of a sentence without making it something else.
+_SENTENCE_PUNCTUATION = ".:!?"
+
+
+def _in_sentence(key: str, separator: str, prefix: Prefix) -> bool:
+    """Whether a pair is where an ordinary word after a prose key is kept, by design."""
+    return (
+        key in PROSE_KEYS
+        and "-" not in key  # a header name
+        and "[" not in key  # a subscript
+        and separator[-1] in " \t"
+        and not prefix.structure
+        and not prefix.quoted_key
+    )
+
+
+def _pair_cases(
+    keys: Iterable[str],
+    separators: Iterable[str],
+    forms: Iterable[str],
+    secrets: Iterable[str],
+    prefixes: Iterable[str] = ("none",),
+    followers: Iterable[str] = ("",),
+) -> Iterator[tuple[str, str, str, str]]:
+    """Yield each combination as its class, its line, its key and its secret."""
+    for name, key, separator, form, secret, follower in itertools.product(
+        prefixes, keys, separators, forms, secrets, followers
+    ):
+        prefix = PREFIXES[name]
+        # Excluded: a prose key in a sentence keeps an ordinary word, and that is the rule,
+        # not a gap. The keep matrix below asserts those lines come back unchanged.
+        if secret == WORD and form == "bare" and _in_sentence(key, separator, prefix):
+            continue
+        written = f'"{key}"' if prefix.quoted_key else key
+        line = f"{prefix.before}{written}{separator}{FORMS[form](secret)}{follower}{prefix.after}"
+        kind = f"pair: {form}, after {name}" if name != "none" else f"pair: {form}"
+        # After a scheme word the name of a pair may itself be the credential, so it goes too.
+        yield kind, line, "" if prefix.scheme else key, secret
+
+
+def _check_pairs(cases: Iterable[tuple[str, str, str, str]]) -> None:
+    failures: list[tuple[str, str, str]] = []
+    total = 0
+    for kind, line, key, secret in cases:
+        total += 1
+        out = REDACTOR.redact(line)
+        if _survives(secret, out) or key not in out or REDACTED not in out:
+            failures.append((kind, line, out))
+    _report(failures, total)
+
+
+def test_every_key_with_every_separator_and_value_form() -> None:
+    _check_pairs(_pair_cases(KEYS, SEPARATORS, FORMS, SECRETS))
+
+
+def test_a_pair_after_every_prefix() -> None:
+    keys = ("password", "DB_PASSWORD", "apiKey", "client_secret", "token", "auth", "session_id")
+    forms = ("bare", "double quotes", "single quotes", "a bare list", "an object", "ending in ==")
+    _check_pairs(_pair_cases(keys, ("=", ": ", ":", " = "), forms, SECRETS, prefixes=PREFIXES))
+
+
+def test_a_pair_before_every_follower() -> None:
+    keys = ("password", "api_key", "token", "auth", "X-Api-Key", "cookie")
+    forms = ("bare", "ending in =", "double quotes", "bytes, single quotes", "a bare list")
+    secrets = (LETTERS, PADDED, WORD)
+    _check_pairs(_pair_cases(keys, ("=", ": ", ":"), forms, secrets, followers=FOLLOWERS))
+
+
+def test_the_fixed_text_of_the_matrix_holds_no_part_of_a_secret() -> None:
+    # Otherwise a survivor could be reported that was never part of a secret.
+    fixed = [
+        *KEYS,
+        *FOLLOWERS,
+        *(text for prefix in PREFIXES.values() for text in (prefix.before, prefix.after)),
+        *(form("") for form in FORMS.values()),
+    ]
+    for secret in SECRETS:
+        assert not any(_survives(secret, text) for text in fixed), secret
+
+
+# --- the keep matrix -------------------------------------------------------------------------
+
+# A sentence that ends in a prose key, a colon and a blank: where ordinary words are kept.
+SENTENCES = ("failed to refresh {key}: {word}", "{key}: {word}", "2026-11-10 WARN {key}: {word}")
+PLAIN_PROSE_KEYS = tuple(key for key in PROSE_KEYS if "-" not in key and "[" not in key)
+
+
+def test_an_ordinary_word_after_a_prose_key_in_a_sentence_is_kept() -> None:
+    failures: list[tuple[str, str, str]] = []
+    total = 0
+    for sentence, key, word in itertools.product(SENTENCES, PLAIN_PROSE_KEYS, ORDINARY_WORDS):
+        for line in (
+            sentence.format(key=key, word=word),
+            sentence.format(key=key, word=f"{word} {word}."),
+        ):
+            total += 1
+            out = REDACTOR.redact(line)
+            if out != line:
+                failures.append(("kept", line, out))
+    _report(failures, total)
+
+
+def test_an_ordinary_word_after_a_secret_key_is_redacted() -> None:
+    # No word list ever keeps the value of a secret key, wherever the pair sits.
+    templates = ("{key}: {word}", "INFO {key}: {word}", "{key}={word}", '{{"{key}": "{word}"}}')
+    failures: list[tuple[str, str, str]] = []
+    total = 0
+    for template, key, word in itertools.product(templates, SECRET_KEYS, ORDINARY_WORDS):
+        if "[" in key and template.startswith("{{"):
+            continue  # a subscript is not a JSON key
+        total += 1
+        line = template.format(key=key, word=word)
+        out = REDACTOR.redact(line)
+        if out == line or REDACTED not in out or out.endswith(word):
+            failures.append(("secret key", line, out))
+    _report(failures, total)
+
+
+def test_a_secret_after_ordinary_words_is_redacted_for_every_key() -> None:
+    # An ordinary first word must not let the rest of a value through.
+    failures: list[tuple[str, str, str]] = []
+    total = 0
+    for key, word, joiner in itertools.product(
+        KEYS, sorted(ORDINARY_WORDS)[::7], (" ", ", ", "\t", ".", "/", ":", "=")
+    ):
+        # Excluded: after a subscripted key the pair is part of a structure, where a comma
+        # separates it from the next element and so ends its value.
+        if "[" in key and joiner == ", ":
+            continue
+        total += 1
+        line = f"{key}: {word}{joiner}{MIXED}"
+        out = REDACTOR.redact(line)
+        if _survives(MIXED, out):
+            failures.append(("after an ordinary word", line, out))
+    _report(failures, total)
+
+
+# --- touching tokens -------------------------------------------------------------------------
+
+JOINERS = ("", *string.punctuation, " ")
+
+
+def _token_secret(token: str) -> str:
+    """The part of a token that is the secret: all of it but a prefix anyone may know."""
+    return token[6:] if len(token) > 24 else token
+
+
+def test_every_pair_of_token_shapes_with_every_joiner() -> None:
+    failures: list[tuple[str, str, str]] = []
+    total = 0
+    for first, second, joiner in itertools.product(SHAPED_TOKENS, SHAPED_TOKENS, JOINERS):
+        total += 1
+        line = f"{first}{joiner}{second}"
+        out = REDACTOR.redact(line)
+        if _survives(_token_secret(first), out) or _survives(_token_secret(second), out):
+            failures.append((f"tokens joined by {joiner!r}", line, out))
+        elif REDACTOR.redact(out) != out:
+            failures.append((f"tokens joined by {joiner!r}, second pass", line, out))
+    _report(failures, total)
+
+
+def test_every_token_shape_next_to_a_marker_and_inside_text() -> None:
+    failures: list[tuple[str, str, str]] = []
+    total = 0
+    arrangements = ("{marker}{token}", "{token}{marker}", "{marker}{token}{marker}", "x {token}.")
+    for token, arrangement in itertools.product(SHAPED_TOKENS, arrangements):
+        total += 1
+        line = arrangement.format(marker=REDACTED, token=token)
+        out = REDACTOR.redact(line)
+        if _survives(_token_secret(token), out) or REDACTOR.redact(out) != out:
+            failures.append(("token and marker", line, out))
+    _report(failures, total)
+
+
+# --- scheme words ----------------------------------------------------------------------------
+
+SCHEMES = ("Bearer", "bearer", "BEARER", "Basic", "basic", "BASIC")
+# What may stand between a scheme word and its credential.
+LEADS = (" ", "  ", "\t", "\u00a0", ": ", ":", ' "', " '", " token ", " auth: ")
+
+
+def _followed_by(mark: str) -> Callable[[str], str]:
+    return lambda secret: f"{secret}{mark}tail"
+
+
+# The forms a credential, or a pair in its place, can take after a scheme word.
+SCHEME_FORMS: dict[str, Callable[[str], str]] = {
+    "bare": lambda s: s,
+    **{f"then {mark!r}": _followed_by(mark) for mark in string.punctuation},
+    "an encoded part before": lambda s: f"abc%2F{s}",
+    "a name and =": lambda s: f"x={s}",
+    "a word and =": lambda s: f"user={s}",
+    "a key and =": lambda s: f"expires_in={s}",
+    "a sensitive key and :": lambda s: f"api_key: {s}",
+    "a sensitive key and quotes": lambda s: f'access_token="{s}"',
+    "a sensitive key and spaces": lambda s: f"session_id = {s}",
+    "a key and an object": lambda s: f'client_secret: {{"value": "{s}"}}',
+}
+
+
+def test_every_scheme_word_with_every_follower() -> None:
+    failures: list[tuple[str, str, str]] = []
+    total = 0
+    secrets = (LETTERS, MIXED, LONG, PADDED)
+    for scheme, lead, form, secret in itertools.product(SCHEMES, LEADS, SCHEME_FORMS, secrets):
+        # Excluded: a quote before a credential that holds quotes of its own closes at the
+        # first of them, which makes a different text from the one this row means to write.
+        if lead[-1] in "\"'" and '"' in SCHEME_FORMS[form](""):
+            continue
+        total += 1
+        line = f"retry {scheme}{lead}{SCHEME_FORMS[form](secret)}"
+        out = REDACTOR.redact(line)
+        if _survives(secret, out) or scheme not in out:
+            failures.append((f"scheme: {form}", line, out))
+    _report(failures, total)
+
+
+def test_a_separator_after_a_scheme_word_is_never_part_of_a_credential() -> None:
+    # The scheme word is then the key of a pair: the separator stays and the value goes.
+    for scheme, separator in itertools.product(SCHEMES, (" = ", " == ", "=", " : ", " => ", ":=")):
+        for line in (f"auth.{scheme}{separator}{MIXED}", f"retry {scheme}{separator}{MIXED}"):
+            assert REDACTOR.redact(line) == line.replace(MIXED, REDACTED), line
+
+
+# --- tool flags ------------------------------------------------------------------------------
+
+# Each tool with the flags that carry its password: (flag, value written after the flag).
+TOOL_FLAGS: dict[str, tuple[tuple[str, str], ...]] = {
+    CURL: (
+        ("-u", "bob:{s}"),
+        ("--user", "bob:{s}"),
+        ("-U", "bob:{s}"),
+        ("--proxy-user", "bob:{s}"),
+    ),
+    "redis-cli": (("-a", "{s}"),),
+    "sshpass": (("-p", "{s}"),),
+    "mysql": (("-p", "{s}"),),
+    "mysqldump": (("-p", "{s}"),),
+    "mysqladmin": (("-p", "{s}"),),
+    "mariadb": (("-p", "{s}"),),
+    "mariadb-dump": (("-p", "{s}"),),
+    "mosquitto_pub": (("-P", "{s}"),),
+    "mosquitto_sub": (("-P", "{s}"),),
+    "mongosh": (("-p", "{s}"),),
+    "docker login": (("-p", "{s}"),),
+    "sqlcmd": (("-P", "{s}"),),
+}
+PATHS = (
+    "{tool}",
+    "/usr/bin/{tool}",
+    "./{tool}",
+    '"/usr/local/bin/{tool}"',
+    "C:\\tools\\{tool}.exe",
+)
+QUOTINGS = ("{value}", "'{value}'", '"{value}"')
+COMMANDS = (
+    "exec: {command}",
+    "redis-cli -a x && {command} && echo done",
+    "nginx -p /etc/nginx; {command} | tee out",
+    "$ sudo {command}",
+)
+
+
+def _flag_forms(flag: str, value: str) -> Iterator[str]:
+    yield f"{flag} {value}"
+    if flag.startswith("--"):
+        yield f"{flag}={value}"
+    else:
+        yield f"{flag}{value}"
+
+
+def _tool_cases() -> Iterator[tuple[str, str]]:
+    for tool, flags in TOOL_FLAGS.items():
+        for (flag, shape), path, quoting, command in itertools.product(
+            flags, PATHS, QUOTINGS, COMMANDS
+        ):
+            # Excluded: `docker login` is recognised by its two words, which a quoted path or
+            # an `.exe` suffix on the first of them separates.
+            if " " in tool and path not in ("{tool}", "/usr/bin/{tool}", "./{tool}"):
+                continue
+            value = quoting.format(value=shape.format(s=MIXED))
+            for written in _flag_forms(flag, value):
+                invocation = f"{path.format(tool=tool)} -h db {written} extra"
+                yield f"tool: {tool} {flag}", command.format(command=invocation)
+        # A logged argument list, one quoted argument at a time.
+        flag, shape = flags[0]
+        if " " not in tool:
+            arguments = [tool, flag, shape.format(s=MIXED), "extra"]
+            for quote in ("'", '"'):
+                listed = ", ".join(f"{quote}{argument}{quote}" for argument in arguments)
+                yield f"tool: {tool} in a list", f"Command '[{listed}]' returned 1"
+
+
+def test_every_tool_with_every_way_of_writing_its_flag() -> None:
+    failures: list[tuple[str, str, str]] = []
+    total = 0
+    for kind, line in _tool_cases():
+        total += 1
+        out = REDACTOR.redact(line)
+        if _survives(MIXED, out) or "extra" not in out:
+            failures.append((kind, line, out))
+    _report(failures, total)
+
+
+def test_curl_keeps_the_user_and_takes_combined_flags() -> None:
+    assert REDACTOR.redact(f"{CURL} -su bob:{MIXED} x") == f"{CURL} -su bob:{REDACTED} x"
+    assert REDACTOR.redact(f"{CURL} -sSLu bob:{MIXED} x") == f"{CURL} -sSLu bob:{REDACTED} x"
+    # With no password after the colon, the user may itself be a key.
+    assert REDACTOR.redact(f"{CURL} -u {MIXED}: x") == f"{CURL} -u {REDACTED} x"
+
+
+def test_the_matrix_is_as_big_as_it_claims() -> None:
+    pairs = sum(1 for _ in _pair_cases(KEYS, SEPARATORS, FORMS, SECRETS))
+    tokens = len(SHAPED_TOKENS) ** 2 * len(JOINERS)
+    schemes = len(SCHEMES) * len(LEADS) * len(SCHEME_FORMS) * 4
+    tools = sum(1 for _ in _tool_cases())
+    assert pairs > 40_000 and tokens > 15_000 and schemes > 9_000 and tools > 900
