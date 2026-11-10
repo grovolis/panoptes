@@ -1,11 +1,14 @@
+import sqlite3
 import threading
 import time
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 import uvicorn
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import NullPool
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from panoptes.api.app import create_app
@@ -34,6 +37,19 @@ async def engine(settings: Settings) -> AsyncIterator[AsyncEngine]:
     engine = create_engine(settings.database_path)
     yield engine
     await engine.dispose()
+
+
+@pytest.fixture
+def break_database(engine: AsyncEngine) -> Callable[[], None]:
+    """Make every new connection the engine opens fail the way an unopenable database file does."""
+
+    def unopenable() -> Any:
+        return sqlite3.connect("/nonexistent/panoptes.db")
+
+    def break_() -> None:
+        engine.sync_engine.pool = NullPool(unopenable)
+
+    return break_
 
 
 @pytest.fixture

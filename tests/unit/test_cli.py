@@ -1,5 +1,7 @@
 import os
+import socket
 import sqlite3
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -63,6 +65,23 @@ def test_hub_serves_with_the_configured_log_level(
     assert served["port"] == unused_tcp_port and served["log_level"] == "warning"
 
 
+def test_hub_reports_busy_port_plainly(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    monkeypatch.setattr("uvicorn.run", lambda app, **options: None)
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        port = int(taken.getsockname()[1])
+        monkeypatch.setenv("PANOPTES_DATA_DIR", str(tmp_path))
+        monkeypatch.setenv("PANOPTES_HOST", "127.0.0.1")
+        monkeypatch.setenv("PANOPTES_PORT", str(port))
+        assert main(["hub"]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("panoptes: error: ") and "PANOPTES_PORT" in err and str(port) in err
+    assert "Traceback" not in err
+
+
 def test_healthcheck_fails_when_nothing_listens(
     monkeypatch: pytest.MonkeyPatch, unused_tcp_port: int
 ) -> None:
@@ -72,6 +91,13 @@ def test_healthcheck_fails_when_nothing_listens(
 
 def test_healthcheck_passes_against_running_hub(running_hub: int) -> None:
     assert main(["healthcheck"]) == 0
+
+
+def test_healthcheck_fails_against_degraded_hub(
+    running_hub: int, break_database: Callable[[], None]
+) -> None:
+    break_database()
+    assert main(["healthcheck"]) == 1
 
 
 def test_no_command_prints_usage(capsys: pytest.CaptureFixture[str]) -> None:

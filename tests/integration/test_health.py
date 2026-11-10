@@ -1,20 +1,9 @@
-import sqlite3
-from typing import Any
+from collections.abc import Callable
 
 from httpx import AsyncClient
-from sqlalchemy import NullPool
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 import panoptes
-
-
-def break_database(engine: AsyncEngine) -> None:
-    """Make every new connection fail the way an unopenable database file does."""
-
-    def unopenable() -> Any:
-        return sqlite3.connect("/nonexistent/panoptes.db")
-
-    engine.sync_engine.pool = NullPool(unopenable)
 
 
 async def test_health_ok(client: AsyncClient) -> None:
@@ -28,10 +17,10 @@ async def test_health_ok(client: AsyncClient) -> None:
 
 
 async def test_health_degraded_when_database_unavailable(
-    client: AsyncClient, engine: AsyncEngine
+    client: AsyncClient, engine: AsyncEngine, break_database: Callable[[], None]
 ) -> None:
     await engine.dispose()
-    break_database(engine)
+    break_database()
     r = await client.get("/api/health")
     assert r.status_code == 503
     assert r.json()["status"] == "degraded" and r.json()["checks"] == {"database": "error"}
