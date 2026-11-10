@@ -221,7 +221,11 @@ _WORDS = "TRACE|DEBUG|INFO|NOTICE|WARNING|WARN|ERROR|ERR|CRITICAL|CRIT|FATAL|PAN
 # the end, a space, a closing bracket, a bar or a punctuation mark. That keeps out `ERRORS`,
 # `ERROR_CODE`, `status=ERROR`, `/var/log/ERROR.log` and a word inside quotes.
 _UPPER_WORD = re.compile(rf"(?<![^\s\[(<|])({_WORDS})(?![^\s\])>|:,;])")
-_LOWER_AT_START = re.compile(rf"(?:\[[^\]\n]{{0,40}}\][ \t]*)?({_WORDS.lower()}):")
+# A word at the start of the line, in lower case or capitalised (`error:`, `Error:`), directly
+# before a colon. After one short bracketed prefix, such as a timestamp, still counts as the
+# start. An upper-case word is left to the rule above, and anything else, such as `eRROR:`, is
+# not a level.
+_WORD_AT_START = re.compile(rf"(?:\[[^\]\n]{{0,40}}\][ \t]*)?({_WORDS}):", re.IGNORECASE)
 _BRACKETED = re.compile(rf"(?<![\w\]])\[({_WORDS})\]", re.IGNORECASE)
 
 
@@ -273,17 +277,35 @@ def _from_syslog(text: str) -> Level | None:
     return _BY_SEVERITY[int(found.group(1)) & 7]
 
 
-def _from_lower_case_start(text: str) -> Level | None:
-    found = _LOWER_AT_START.match(text)
-    return None if found is None else _BY_NAME[found.group(1)]
+def _word_at_start(text: str) -> tuple[int, Level] | None:
+    found = _WORD_AT_START.match(text)
+    if found is None:
+        return None
+    word = found.group(1)
+    if word != word.lower() and word != word.capitalize():
+        return None
+    return found.start(1), _BY_NAME[word.lower()]
 
 
-def _within_window(found: re.Match[str] | None) -> Level | None:
+def _within_window(found: re.Match[str] | None) -> tuple[int, Level] | None:
     # The search stops a little past the window so that a lookahead can see what follows a word
     # that ends at its edge; a word that ends beyond the edge does not count.
     if found is None or found.end() > _LEVEL_WINDOW:
         return None
-    return _BY_NAME[found.group(1).lower()]
+    return found.start(), _BY_NAME[found.group(1).lower()]
+
+
+def _from_text(text: str) -> Level | None:
+    end = _LEVEL_WINDOW + 1
+    # Each rule finds its first word; the one that starts earliest in the line is the line's
+    # own level, where a later one is more likely part of the message.
+    candidates = [
+        _within_window(_UPPER_WORD.search(text, 0, end)),
+        _word_at_start(text),
+        _within_window(_BRACKETED.search(text, 0, end)),
+    ]
+    found = [candidate for candidate in candidates if candidate is not None]
+    return min(found, key=lambda candidate: candidate[0])[1] if found else None
 
 
 def detect_level(text: str) -> Level | None:
@@ -291,12 +313,7 @@ def detect_level(text: str) -> Level | None:
         level = detect(text)
         if level is not None:
             return level
-    end = _LEVEL_WINDOW + 1
-    return (
-        _within_window(_UPPER_WORD.search(text, 0, end))
-        or _from_lower_case_start(text)
-        or _within_window(_BRACKETED.search(text, 0, end))
-    )
+    return _from_text(text)
 
 
 # --- events ------------------------------------------------------------------------------------
