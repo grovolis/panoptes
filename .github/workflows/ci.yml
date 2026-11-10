@@ -1,0 +1,234 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # A push to main publishes the edge image, so let that run finish instead of cancelling it for
+  # the next push. Pull requests cancel their own superseded runs.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  # Gitleaks and Trivy run from their vendors' container images, pinned by digest, so that neither
+  # needs a licence key or a token and neither can change between runs. Renovate updates all three
+  # images (see renovate.json).
+  GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+  TRIVY_IMAGE: ghcr.io/aquasecurity/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+  # Registers the QEMU emulators, in a privileged container, hence the pin.
+  BINFMT_IMAGE: docker.io/tonistiigi/binfmt:qemu-v10.2.3-68@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+
+jobs:
+  # The Python and web jobs run the commands behind the Makefile targets, split by ecosystem so
+  # that each reports on its own. Keep them in step with the Makefile.
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # uv installs the Python version named in .python-version.
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy src tests
+      - run: uv run pytest --cov=panoptes
+
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The Node version is the range in the engines field of web/package.json.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: web/package.json
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          image: ${{ env.BINFMT_IMAGE }}
+          platforms: arm64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # One platform at a time, because a single build cannot load a multi-platform image into
+      # the local Docker store. The cache scope is per platform so that the two do not overwrite
+      # each other. Writing the cache can fail on pull requests from forks, which must not fail
+      # the build. Provenance attestations are left to the release workflow.
+      - name: Build linux/amd64
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          provenance: false
+          tags: panoptes:ci-amd64
+          cache-from: type=gha,scope=image-amd64
+          cache-to: type=gha,scope=image-amd64,mode=max,ignore-error=true
+      - name: Smoke test linux/amd64
+        run: scripts/smoke.sh panoptes:ci-amd64 linux/amd64
+      - name: Scan linux/amd64 for fixable vulnerabilities
+        run: |
+          docker run --rm \
+            --volume /var/run/docker.sock:/var/run/docker.sock \
+            "$TRIVY_IMAGE" image \
+            --scanners vuln \
+            --severity HIGH,CRITICAL \
+            --ignore-unfixed \
+            --exit-code 1 \
+            --no-progress \
+            panoptes:ci-amd64
+
+      - name: Build linux/arm64
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/arm64
+          load: true
+          provenance: false
+          tags: panoptes:ci-arm64
+          cache-from: type=gha,scope=image-arm64
+          cache-to: type=gha,scope=image-arm64,mode=max,ignore-error=true
+      # Importing the hub's dependencies alone takes about eight seconds under QEMU, which is longer
+      # than the image's five second health check timeout, so the smoke test is told to expect a
+      # run several times slower than native: longer waits and a longer health check timeout.
+      - name: Smoke test linux/arm64
+        env:
+          SMOKE_SLOWDOWN: "8"
+        run: scripts/smoke.sh panoptes:ci-arm64 linux/arm64
+
+  secrets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Running as the runner's own user keeps git from refusing the mounted checkout as being
+      # owned by someone else.
+      - name: Scan the full history for secrets
+        run: |
+          docker run --rm \
+            --user "$(id -u):$(id -g)" \
+            --volume "$PWD:/repo:ro" \
+            "$GITLEAKS_IMAGE" git --redact --verbose --no-banner /repo
+
+  commits:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Pull requests are squash-merged, so the title becomes the commit subject. It is read at run
+      # time, not taken from the event payload, so that re-running this job after fixing the title
+      # sees the new one. It reaches the shell as data in a variable, never as part of the script.
+      - name: Check the pull request title
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          title=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json title --jq .title)
+          pattern='^(feat|fix|docs|chore|build|ci|test|refactor|perf)(\([a-z0-9-]+\))?!?: [a-z].*[^.]$'
+          if [[ ! $title =~ $pattern ]]; then
+            echo "::error::The pull request title must be a Conventional Commit: type(scope): summary, starting in lower case and without a full stop. Edit the title, then re-run this job."
+            printf 'Title: %s\n' "$title"
+            exit 1
+          fi
+      # Merge commits, such as the ones made by "Update branch", carry no sign-off and are not
+      # part of the squashed result. Renovate's commits are exempt: a bot cannot certify the
+      # Developer Certificate of Origin, and the person who merges its pull request answers for it.
+      - name: Check the sign-off on every commit
+        if: github.event.pull_request.user.login != 'renovate[bot]'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          missing=0
+          for sha in $(git rev-list --no-merges "$HEAD_SHA" --not "origin/$BASE_REF"); do
+            if [ -z "$(git show --no-patch --format='%(trailers:key=Signed-off-by,valueonly)' "$sha")" ]; then
+              echo "::error::Commit $sha has no Signed-off-by trailer. Amend it with git commit -s, or rebase with --signoff."
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+  publish-edge:
+    # Only for pushes to main in this repository. The commits job runs on pull requests only, so
+    # it is not listed: a skipped job in needs would skip this one as well.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'grovolis/panoptes'
+    needs: [backend, frontend, image, secrets]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          image: ${{ env.BINFMT_IMAGE }}
+          platforms: arm64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Name the version after the commit
+        id: version
+        run: echo "version=edge-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      # Both platforms come from the cache the image job filled. Provenance attestations and
+      # SBOMs are left to the release workflow, and would add unknown/unknown entries to the
+      # manifest list until then.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: false
+          sbom: false
+          tags: ghcr.io/grovolis/panoptes:edge
+          build-args: |
+            VERSION=${{ steps.version.outputs.version }}
+            REVISION=${{ github.sha }}
+          cache-from: |
+            type=gha,scope=image-amd64
+            type=gha,scope=image-arm64

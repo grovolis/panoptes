@@ -25,8 +25,7 @@ Panoptes is a self-hosted log watcher for small setups: it reads the logs and he
 - `web/` is the web app: TypeScript, Preact and Vite. `npm run build` writes `web/dist`, which the hub serves when `PANOPTES_WEB_DIR` points at it.
 - `scripts/` holds `smoke.sh`, which runs a built image under the documented restrictions and checks it.
 - `Dockerfile` builds the image and `compose.yaml` is the quick-start file users copy. The image runs as uid 10001 with a read-only root filesystem and one writable volume at `/data`.
-
-CI arrives with the build, and this section grows with it.
+- `.github/workflows/` holds the CI. `ci.yml` runs the `backend`, `frontend`, `image`, `secrets` and `commits` checks on every pull request and push to `main`, and publishes the `edge` image from `main`. `codeql.yml` and `dependency-review.yml` run only once the repository is public. Every action is pinned to a full commit SHA with its version in a comment, and `renovate.json` keeps those pins and the image digests current.
 
 ## Commands
 
@@ -41,6 +40,8 @@ The Python tooling is [uv](https://docs.astral.sh/uv/) and the web app uses npm 
 - `make check` runs lint, typecheck and test.
 - `make image` builds the container image as `panoptes:dev` for the host platform.
 - `make smoke` runs `scripts/smoke.sh` against `panoptes:dev`. To check another platform, build it with `docker buildx build --platform linux/amd64 --load -t panoptes:dev-amd64 .` and run `scripts/smoke.sh panoptes:dev-amd64 linux/amd64`.
+  An emulated platform is several times slower, so set `SMOKE_SLOWDOWN` (a whole number, 1 by default) to scale the script's waits and time-outs.
+- `make lint-ci` lints the workflows with `actionlint`, run from its container image so that nothing needs installing.
 - `uv run panoptes hub` runs the hub; set `PANOPTES_DATA_DIR` to a directory you can write to, and `PANOPTES_WEB_DIR=web/dist` to serve the built web app.
 - `npm --prefix web run dev` runs the web app with hot reload on Vite's own port and proxies `/api` to a hub on port 7266.
 

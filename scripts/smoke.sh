@@ -11,6 +11,17 @@ fi
 image=$1
 platform=${2:-}
 
+# How many times slower than a native run to expect. An emulated platform needs several times
+# longer to start, to answer, and to run the image's own health check, which has a 5 s timeout of
+# its own that a cold Python start under emulation can exceed. Native runs keep every default.
+slowdown=${SMOKE_SLOWDOWN:-1}
+health_wait=$((60 * slowdown))
+request_timeout=$((5 * slowdown))
+health_timeout=
+if [ "$slowdown" -gt 1 ]; then
+    health_timeout="$((5 * slowdown))s"
+fi
+
 # Unique per run, so two runs on one Docker host cannot remove each other's containers.
 run_id="panoptes-smoke-$$-$(date +%s)-${RANDOM}"
 hub="${run_id}-hub"
@@ -41,11 +52,12 @@ fi
 
 # 1. Starts under the documented restrictions and becomes healthy.
 docker volume create "$volume" >/dev/null
-docker run -d --name "$hub" ${platform:+--platform="$platform"} "${hardening[@]}" \
+docker run -d --name "$hub" ${platform:+--platform="$platform"} \
+    ${health_timeout:+--health-timeout="$health_timeout"} "${hardening[@]}" \
     -v "$volume:/data" -p 127.0.0.1::7266 "$image" >/dev/null
 
 status=starting
-for _ in $(seq 1 60); do
+for _ in $(seq 1 "$health_wait"); do
     status=$(docker inspect -f '{{.State.Health.Status}}' "$hub" 2>/dev/null || echo gone)
     if [ "$status" = healthy ] || [ "$(docker inspect -f '{{.State.Running}}' "$hub")" != true ]; then
         break
@@ -55,7 +67,7 @@ done
 if [ "$status" = healthy ]; then
     pass "container became healthy"
 else
-    fail "container is '$status', not healthy within 60 s"
+    fail "container is '$status', not healthy within $health_wait s"
     docker logs --tail 40 "$hub" >&2 || true
 fi
 
@@ -63,7 +75,7 @@ port=$(docker port "$hub" 7266/tcp 2>/dev/null | sed -n '1s/.*://p' || true)
 base="http://127.0.0.1:${port}"
 
 # 2. Health endpoint.
-body=$(curl -s --max-time 5 "$base/api/health" || true)
+body=$(curl -s --max-time "$request_timeout" "$base/api/health" || true)
 if echo "$body" | grep -q '"status":"ok"'; then
     pass "/api/health reports status ok"
 else
@@ -71,7 +83,7 @@ else
 fi
 
 # 3. The web app is served.
-page=$(curl -s --max-time 5 "$base/" || true)
+page=$(curl -s --max-time "$request_timeout" "$base/" || true)
 if echo "$page" | grep -q '<title>Panoptes</title>'; then
     pass "/ serves the web app"
 else
@@ -79,7 +91,7 @@ else
 fi
 
 # 4. Unknown API paths are a JSON 404, not the single-page app's HTML.
-reply=$(curl -s --max-time 5 -o /dev/null -w '%{http_code} %{content_type}' "$base/api/nope" || true)
+reply=$(curl -s --max-time "$request_timeout" -o /dev/null -w '%{http_code} %{content_type}' "$base/api/nope" || true)
 if [ "${reply%% *}" = 404 ] && echo "$reply" | grep -qi 'json'; then
     pass "/api/nope is a JSON 404"
 else
