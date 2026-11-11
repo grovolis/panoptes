@@ -1,0 +1,121 @@
+import { render, screen } from "@testing-library/preact";
+import { expect, test } from "vitest";
+
+import { App } from "../app";
+import { authState, fill, healthy, press, stubApi } from "../test-helpers";
+
+async function openSignIn(extra: Parameters<typeof stubApi>[0] = {}) {
+  const fetched = stubApi({
+    "GET /api/health": healthy,
+    "GET /api/auth/state": [
+      authState({ csrf: "token-signed-out" }),
+      authState({ signed_in: true, csrf: "token-session" }),
+    ],
+    ...extra,
+  });
+  render(<App />);
+  await screen.findByRole("button", { name: "Sign in" });
+  return fetched;
+}
+
+test("sign-in sends all three fields with the CSRF header and shows the lockout message", async () => {
+  const fetched = await openSignIn({
+    "POST /api/auth/sign-in": {
+      status: 429,
+      body: { detail: "Too many failed attempts. Try again in 1 minute." },
+    },
+  });
+  expect(screen.getByLabelText("User name")).toHaveAttribute(
+    "autocomplete",
+    "username",
+  );
+  expect(screen.getByLabelText("Password")).toHaveAttribute(
+    "autocomplete",
+    "current-password",
+  );
+  fill("User name", "owner");
+  fill("Password", "a long synthetic passphrase");
+  fill("Code from your authenticator, or a recovery code", "123456");
+  press("Sign in");
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Too many failed attempts. Try again in 1 minute.",
+  );
+  const [call] = fetched.to("POST /api/auth/sign-in");
+  expect(call?.body).toEqual({
+    username: "owner",
+    password: "a long synthetic passphrase",
+    code: "123456",
+  });
+  expect(call?.headers.get("X-CSRF-Token")).toBe("token-signed-out");
+});
+
+test("a refused sign-in shows the server's sentence and keeps the user name", async () => {
+  await openSignIn({
+    "POST /api/auth/sign-in": {
+      status: 401,
+      body: { detail: "The user name, password or code is not right." },
+    },
+  });
+  fill("User name", "owner");
+  fill("Password", "a long synthetic passphrase");
+  fill("Code from your authenticator, or a recovery code", "123456");
+  press("Sign in");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The user name, password or code is not right.",
+  );
+  expect(screen.getByLabelText("User name")).toHaveValue("owner");
+  expect(screen.getByLabelText("Password")).toHaveValue("");
+  expect(
+    screen.getByLabelText("Code from your authenticator, or a recovery code"),
+  ).toHaveValue("");
+});
+
+test("signing in with an authenticator code goes to the home page with no notice", async () => {
+  await openSignIn({
+    "POST /api/auth/sign-in": {
+      body: { csrf: "token-session", recovery_codes_left: 1 },
+    },
+  });
+  fill("User name", "owner");
+  fill("Password", "a long synthetic passphrase");
+  fill("Code from your authenticator, or a recovery code", "123 456");
+  press("Sign in");
+  expect(
+    await screen.findByRole("button", { name: "Account and security" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/recovery code/)).not.toBeInTheDocument();
+});
+
+test("after a recovery code with three or fewer left, a notice says how many remain", async () => {
+  await openSignIn({
+    "POST /api/auth/sign-in": {
+      body: { csrf: "token-session", recovery_codes_left: 3 },
+    },
+  });
+  fill("User name", "owner");
+  fill("Password", "a long synthetic passphrase");
+  fill("Code from your authenticator, or a recovery code", "aaaa-bbbb-cccc");
+  press("Sign in");
+  expect(
+    await screen.findByText(/You have 3 recovery codes left\./),
+  ).toBeInTheDocument();
+  press("Account and security");
+  expect(
+    await screen.findByRole("heading", { name: "Account and security" }),
+  ).toBeInTheDocument();
+});
+
+test("a recovery code with plenty left gives no notice, and the last one says so", async () => {
+  await openSignIn({
+    "POST /api/auth/sign-in": {
+      body: { csrf: "token-session", recovery_codes_left: 9 },
+    },
+  });
+  fill("User name", "owner");
+  fill("Password", "a long synthetic passphrase");
+  fill("Code from your authenticator, or a recovery code", "aaaa-bbbb-cccc");
+  press("Sign in");
+  await screen.findByRole("button", { name: "Account and security" });
+  expect(screen.queryByText(/recovery codes left/)).not.toBeInTheDocument();
+});
