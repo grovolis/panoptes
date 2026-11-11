@@ -340,3 +340,45 @@ test("the live list keeps the newest 2,000 events and says so", async () => {
     ),
   ).toBeInTheDocument();
 });
+
+test("Show reads again with unchanged choices, from now", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const fetched = open("/logs?stream=11", [
+    logs([event(Date.now(), { text: "first" })]),
+    logs([event(Date.now(), { text: "again" })]),
+  ]);
+  await screen.findByText("first");
+  const before = Number(
+    query(fetched.to("GET /api/streams/11/logs")[0] as Call).from_ms,
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(60_000);
+  });
+  press("Show");
+  expect(await screen.findByText("again")).toBeInTheDocument();
+  const reads = fetched.to("GET /api/streams/11/logs");
+  expect(reads).toHaveLength(2);
+  expect(Number(query(reads[1] as Call).from_ms)).toBeGreaterThanOrEqual(
+    before + 60_000,
+  );
+  expect(window.location.search).toBe("?stream=11");
+});
+
+test("a live read that skipped lines says so in its own words", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const start = Date.now() - MIN;
+  open("/logs?stream=11&live=1", [
+    logs([event(start, { text: "first" })]),
+    logs([event(start + 1, { text: "second" })], { truncated: true }),
+  ]);
+  await screen.findByText("first");
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(3_000);
+  });
+  expect(
+    await screen.findByText(
+      "Lines came faster than Panoptes reads them; some were skipped.",
+    ),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/Choose a shorter range/)).toBeNull();
+});

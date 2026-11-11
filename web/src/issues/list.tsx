@@ -206,10 +206,13 @@ export function IssueList() {
   const [result, setResult] = useState<string | null>(null);
   const more = useAction();
   const reading = useRef<AbortController | null>(null);
+  const paging = useRef<AbortController | null>(null);
   const first = useRef(true);
 
   async function load() {
     reading.current?.abort();
+    // A next page asked for under other filters must not land under these.
+    paging.current?.abort();
     const controller = new AbortController();
     reading.current = controller;
     setShown({ kind: "loading" });
@@ -241,6 +244,7 @@ export function IssueList() {
   useEffect(
     () => () => {
       reading.current?.abort();
+      paging.current?.abort();
     },
     [],
   );
@@ -253,8 +257,22 @@ export function IssueList() {
     if (page.next === null) return;
     const before = page.next;
     setResult(null);
+    const controller = new AbortController();
+    paging.current = controller;
     void more.run(async () => {
-      const next = await api<Page>("GET", request(filters, before));
+      let next: Page;
+      try {
+        next = await api<Page>(
+          "GET",
+          request(filters, before),
+          undefined,
+          controller.signal,
+        );
+      } catch (caught) {
+        if (controller.signal.aborted) return;
+        throw caught;
+      }
+      if (controller.signal.aborted) return;
       setShown({
         kind: "shown",
         page: { issues: [...page.issues, ...next.issues], next: next.next },

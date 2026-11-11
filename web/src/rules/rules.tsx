@@ -121,7 +121,10 @@ function Confirm(props: {
   );
 }
 
-function Rules(props: { rules: Rule[]; onDeleted: (id: number) => void }) {
+function Rules(props: {
+  rules: Rule[];
+  onDeleted: (id: number, text: string) => void;
+}) {
   const [asking, setAsking] = useState<number | null>(null);
   const removal = useAction();
   const buttons = useRef(new Map<number, HTMLButtonElement>());
@@ -135,9 +138,17 @@ function Rules(props: { rules: Rule[]; onDeleted: (id: number) => void }) {
 
   function remove(rule: Rule) {
     void removal.run(async () => {
-      await api("DELETE", `/api/ignore-rules/${String(rule.id)}`);
+      let text = "The rule is deleted.";
+      try {
+        await api("DELETE", `/api/ignore-rules/${String(rule.id)}`);
+      } catch (caught) {
+        // Deleted elsewhere meanwhile: the row goes all the same.
+        if (!(caught instanceof ApiError && caught.status === 404))
+          throw caught;
+        text = "This rule had already been deleted.";
+      }
       setAsking(null);
-      props.onDeleted(rule.id);
+      props.onDeleted(rule.id, text);
     });
   }
 
@@ -411,14 +422,14 @@ export function IgnoreRules() {
     }
   });
 
-  function deleted(id: number) {
+  function deleted(id: number, text: string) {
     if (shown.kind !== "shown") return;
     const index = shown.rules.findIndex((r) => r.id === id);
     const rest = shown.rules.filter((r) => r.id !== id);
     const next = rest[index] ?? rest[index - 1];
     focusAfter.current = next === undefined ? "empty" : next.id;
     setShown({ kind: "shown", rules: rest });
-    setResult("The rule is deleted.");
+    setResult(text);
   }
 
   return (

@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/preact";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import { App } from "../app";
 import {
@@ -185,4 +185,34 @@ test("a list the hub refuses says why and can be read again", async () => {
   ).toBeInTheDocument();
   press("Try again");
   expect(fetched.to("GET /api/issues")).toHaveLength(2);
+});
+
+test("a page asked for under old filters never lands under new ones", async () => {
+  const fetched = open((call) => {
+    const q = query(call);
+    if (q.before_id === "40") return { hang: true };
+    if (q.kind === "log") {
+      return {
+        body: { issues: [row({ id: 5, title: "Log only" })], next: null },
+      };
+    }
+    return {
+      body: { issues: [row({ id: 40, title: "Disk almost full" })], next: 40 },
+    };
+  });
+  await screen.findByRole("link", { name: "Disk almost full" });
+  press("Load more");
+  fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "log" } });
+  expect(await screen.findByRole("link", { name: "Log only" })).toBeVisible();
+  expect(fetched.calls.some((c) => c.path.includes("before_id=40"))).toBe(true);
+  // The page asked for under the old filters is given up.
+  const init = vi
+    .mocked(fetch)
+    .mock.calls.find(([path]) =>
+      (path as string).includes("before_id=40"),
+    )?.[1];
+  expect(init?.signal?.aborted).toBe(true);
+  expect(screen.queryByRole("link", { name: "Disk almost full" })).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
 });

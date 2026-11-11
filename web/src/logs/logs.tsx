@@ -162,6 +162,7 @@ function useLogs(choice: Choice, hidden: boolean) {
   const [state, setState] = useState<Read>({ kind: "idle" });
   const [events, setEvents] = useState<Shown[]>([]);
   const [truncated, setTruncated] = useState(false);
+  const [skipped, setSkipped] = useState(false);
   const [dropped, setDropped] = useState(false);
   const [tailError, setTailError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
@@ -187,6 +188,7 @@ function useLogs(choice: Choice, hidden: boolean) {
     setReady(false);
     show([]);
     setTruncated(false);
+    setSkipped(false);
     setDropped(false);
     setTailError(null);
     if (choice.stream === "") {
@@ -226,7 +228,7 @@ function useLogs(choice: Choice, hidden: boolean) {
       if (reading.current !== controller) return;
       until.current = answer.until_ns;
       setTailError(null);
-      if (answer.truncated) setTruncated(true);
+      if (answer.truncated) setSkipped(true);
       if (answer.events.length > 0) {
         const all = [...shown.current, ...number(answer.events)];
         if (all.length > KEEP) setDropped(true);
@@ -266,7 +268,7 @@ function useLogs(choice: Choice, hidden: boolean) {
     };
   }, [following, key]);
 
-  return { state, events, truncated, dropped, tailError, load };
+  return { state, events, truncated, skipped, dropped, tailError, load };
 }
 
 function windowKey(choice: Choice): string {
@@ -362,7 +364,10 @@ export function Logs() {
       if (Number.isFinite(start)) change.from = start;
       if (Number.isFinite(end)) change.to = end;
     }
-    choose(change);
+    const next = address({ ...choice, ...change });
+    // Unchanged choices read again, so that a range ending now ends now again.
+    if (next === address(choice)) void logs.load();
+    else navigate(next, { replace: true });
   }
 
   const streamName =
@@ -547,6 +552,11 @@ export function Logs() {
                 <p class="panel-note">
                   Some lines are not shown: the range holds more than can be
                   read at once. Choose a shorter range or add a filter.
+                </p>
+              )}
+              {logs.skipped && (
+                <p class="panel-note">
+                  Lines came faster than Panoptes reads them; some were skipped.
                 </p>
               )}
               {logs.dropped && (

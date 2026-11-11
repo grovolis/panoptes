@@ -253,3 +253,22 @@ test("delete asks to confirm, moving the focus in and back", async () => {
     screen.getByRole("button", { name: "Delete the rule other" }),
   ).toHaveFocus();
 });
+
+test("a rule already deleted elsewhere leaves the list and says so", async () => {
+  open({
+    "GET /api/ignore-rules": rules([rule()]),
+    "DELETE /api/ignore-rules/1": {
+      status: 404,
+      body: { detail: "No such rule." },
+    },
+  });
+  await screen.findByText(String.raw`deprecated api v\d`);
+  press(String.raw`Delete the rule deprecated api v\d`);
+  press("Delete the rule");
+  expect(
+    await screen.findByText("This rule had already been deleted."),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(String.raw`deprecated api v\d`)).toBeNull();
+  expect(screen.queryByText("No such rule.")).toBeNull();
+  expect(screen.getByText("No ignore rules yet.")).toHaveFocus();
+});
