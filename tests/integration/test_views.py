@@ -1,0 +1,499 @@
+"""What the dashboard and the issue pages read, from rows written straight into the database."""
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from accounts import Clock
+from panoptes.db import schema
+from panoptes.store.views import (
+    MUTED_FOREVER,
+    Dashboard,
+    issue_detail,
+    issue_row,
+    list_issues,
+    read_dashboard,
+)
+from seed import DAY, MIN, H, Seed
+
+
+@pytest.fixture
+def seed(engine: AsyncEngine, clock: Clock) -> Seed:
+    return Seed(engine, clock.now_ms)
+
+
+async def dashboard(seed: Seed, day_start_ms: int | None = None) -> Dashboard:
+    async with seed.engine.connect() as conn:
+        return await read_dashboard(
+            conn,
+            now_ms=seed.now_ms,
+            day_start_ms=seed.now_ms - DAY if day_start_ms is None else day_start_ms,
+            interval_seconds=300,
+        )
+
+
+async def test_verdict_is_empty_without_a_source(seed: Seed) -> None:
+    d = await dashboard(seed)
+    assert d.verdict.state == "empty"
+    assert (d.verdict.sources, d.verdict.streams, d.verdict.needs) == (0, 0, 0)
+    assert d.sources == [] and d.needs == [] and d.activity == []
+
+
+async def test_verdict_is_reading_until_the_first_run_finishes(seed: Seed) -> None:
+    source = await seed.source()
+    await seed.stream(source, "app")
+    d = await dashboard(seed)
+    assert d.verdict.state == "reading"
+    assert (d.verdict.last_run_ms, d.verdict.next_run_ms) == (None, None)
+    # Even with something wrong already stored, the verdict waits for a finished run.
+    await seed.issue(source, None, "ERROR left over")
+    assert (await dashboard(seed)).verdict.state == "reading"
+    await seed.run(seed.now_ms - MIN, finished_ms=None)
+    assert (await dashboard(seed)).verdict.state == "reading"
+
+
+async def test_verdict_is_quiet_after_a_run_with_nothing_wrong(seed: Seed) -> None:
+    source = await seed.source()
+    await seed.stream(source, "app")
+    started = seed.now_ms - 2 * MIN
+    await seed.run(started)
+    v = (await dashboard(seed)).verdict
+    assert v.state == "quiet"
+    assert (v.needs, v.streams, v.sources) == (0, 1, 1)
+    assert v.last_run_ms == started + 2_000
+    assert v.next_run_ms == started + 300_000
+    assert v.learning == []
+
+
+async def test_a_disabled_source_is_not_watching(seed: Seed) -> None:
+    source = await seed.source(enabled=False)
+    await seed.stream(source, "app")
+    await seed.issue(source, None, "ERROR from before it was turned off")
+    await seed.run(seed.now_ms - MIN)
+    d = await dashboard(seed)
+    assert d.verdict.state == "empty"
+    assert d.needs == []
+    assert [s.state for s in d.sources] == ["off"]
+
+
+async def test_unreachable_source_is_attention_and_listed_first(seed: Seed) -> None:
+    near = await seed.source("near")
+    far = await seed.source(
+        "far", unreachable_since_ms=seed.now_ms - 3 * MIN, last_error="Docker refused."
+    )
+    stream = await seed.stream(near, "app")
+    await seed.observation(near, stream, "restart_loop", hard_rule=True, status="open")
+    await seed.run(seed.now_ms - MIN)
+    d = await dashboard(seed)
+    assert d.verdict.state == "attention" and d.verdict.needs == 2
+    first = d.needs[0]
+    assert first.reason == "unreachable"
+    assert (first.source.id, first.source.name, first.stream) == (far, "far", None)
+    assert first.issue_id is None
+    assert first.since_ms == seed.now_ms - 3 * MIN
+    assert first.error == "Docker refused."
+    assert [s.state for s in d.sources] == ["attention", "unreachable"]
+    assert d.sources[1].error == "Docker refused."
+
+
+async def test_unreachable_past_its_threshold_is_one_row_with_its_issue(seed: Seed) -> None:
+    source = await seed.source(unreachable_since_ms=seed.now_ms - 20 * MIN, last_error="Gone.")
+    issue = await seed.observation(
+        source, None, "unreachable", hard_rule=True, title="The source cannot be reached"
+    )
+    await seed.run(seed.now_ms - MIN)
+    d = await dashboard(seed)
+    [row] = d.needs
+    assert (row.reason, row.issue_id, row.title) == (
+        "unreachable",
+        issue,
+        "The source cannot be reached",
+    )
+    assert row.muted is False
+    # Muted or pinned to ignore, the host is still not being read: the row stays, and says so.
+    await seed.update(schema.issues, issue, muted_until_ms=seed.now_ms + H)
+    d = await dashboard(seed)
+    assert d.verdict.state == "attention"
+    [row] = d.needs
+    assert (row.reason, row.issue_id, row.muted) == ("unreachable", issue, True)
+    await seed.update(schema.issues, issue, muted_until_ms=None, pin="ignore")
+    [row] = (await dashboard(seed)).needs
+    assert (row.reason, row.muted) == ("unreachable", False)
+
+
+async def test_hard_rule_during_learning_is_attention_and_log_issues_are_not(seed: Seed) -> None:
+    source = await seed.source(learning_until_ms=seed.now_ms + DAY)
+    stream = await seed.stream(source, "app")
+    await seed.issue(source, stream, "ERROR while learning", during_learning=True)
+    await seed.run(seed.now_ms - MIN)
+    d = await dashboard(seed)
+    assert d.verdict.state == "learning" and d.needs == []
+    loop = await seed.observation(
+        source, stream, "restart_loop", hard_rule=True, during_learning=True
+    )
+    d = await dashboard(seed)
+    assert d.verdict.state == "attention"
+    assert [(n.reason, n.issue_id) for n in d.needs] == [("hard_rule", loop)]
+
+
+async def test_learning_verdict_names_each_learning_source(seed: Seed) -> None:
+    until = seed.now_ms + 2 * DAY
+    first = await seed.source("first", learning_until_ms=until)
+    second = await seed.source("second", learning_until_ms=until + H)
+    await seed.source("learnt")
+    await seed.source("off", learning_until_ms=until, enabled=False)
+    await seed.run(seed.now_ms - MIN)
+    v = (await dashboard(seed)).verdict
+    assert v.state == "learning"
+    assert [(s.source_id, s.name, s.until_ms) for s in v.learning] == [
+        (first, "first", until),
+        (second, "second", until + H),
+    ]
+
+
+async def test_needs_order_and_exclusions(seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    quiet = await seed.stream(source, "cron")
+    t = seed.now_ms - 10 * MIN
+    silent = await seed.observation(source, quiet, "silent", last_seen_ms=t + 9 * MIN)
+    new_warning = await seed.issue(source, stream, "WARNING a", level=30, last_seen_ms=t + 8 * MIN)
+    new_old = await seed.issue(source, stream, "ERROR b", level=40, last_seen_ms=t + MIN)
+    new_recent = await seed.issue(
+        source, stream, "ERROR c", level=40, status="new", last_seen_ms=t + 2 * MIN
+    )
+    returned = await seed.issue(source, stream, "ERROR d", status="returned", last_seen_ms=t)
+    worse = await seed.issue(source, stream, "ERROR e", status="worse", last_seen_ms=t)
+    hard = await seed.observation(source, stream, "unhealthy", hard_rule=True, status="open")
+    # Left out: resolved, muted for a while or for good, pinned to ignore, open and not worse.
+    await seed.issue(source, stream, "ERROR resolved", status="resolved")
+    await seed.issue(source, stream, "ERROR muted", muted_until_ms=seed.now_ms + MIN)
+    await seed.issue(source, stream, "ERROR muted for good", muted_until_ms=MUTED_FOREVER)
+    await seed.issue(source, stream, "ERROR ignored", pin="ignore")
+    await seed.issue(source, stream, "ERROR open", status="open")
+    # A mute that has lapsed counts again.
+    lapsed = await seed.issue(
+        source, stream, "ERROR lapsed", muted_until_ms=seed.now_ms - MIN, level=10
+    )
+    await seed.run(seed.now_ms - MIN)
+    d = await dashboard(seed)
+    assert [n.issue_id for n in d.needs] == [
+        hard,
+        worse,
+        returned,
+        new_recent,
+        new_old,
+        new_warning,
+        lapsed,
+        silent,
+    ]
+    assert [n.reason for n in d.needs] == [
+        "hard_rule",
+        "worse",
+        "returned",
+        "new",
+        "new",
+        "new",
+        "new",
+        "silent",
+    ]
+    assert d.needs_more == 0 and d.verdict.needs == 8
+    row = d.needs[1]
+    assert (row.source.name, row.stream is not None and row.stream.name) == ("nas", "app")
+    assert (row.level, row.count, row.error) == (40, 1, None)
+    states = {s.name: s.state for s in d.sources[0].streams}
+    assert states == {"app": "attention", "cron": "silent"}
+
+
+async def test_needs_capped_at_20_with_a_count_of_the_rest(seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    for n in range(25):
+        await seed.issue(source, stream, f"ERROR number {n}")
+    await seed.run(seed.now_ms - MIN)
+    d = await dashboard(seed)
+    assert len(d.needs) == 20
+    assert d.needs_more == 5
+    assert d.verdict.needs == 25
+
+
+async def test_pipeline_sums_runs_since_day_start(seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    day_start = seed.now_ms - 6 * H
+    await seed.run(day_start - MIN, events_read=1_000, candidates=100, patterns=50)
+    # Both runs saw the same pattern, and each counted it.
+    await seed.run(day_start, events_read=10, candidates=4, patterns=1, known_or_ignored=2)
+    await seed.run(day_start + H, events_read=5, candidates=1, patterns=1, new_issues=1)
+    # A run still going has not counted anything yet.
+    await seed.run(day_start + 2 * H, finished_ms=None, events_read=99, patterns=9)
+    async with seed.engine.begin() as conn:
+        await conn.execute(
+            schema.patterns.insert().values(
+                stream_id=stream,
+                fingerprint="0" * 32,
+                level=40,
+                count=5,
+                first_seen_ms=day_start - DAY,
+                last_seen_ms=day_start + H,
+            )
+        )
+    d = await dashboard(seed, day_start)
+    p = d.pipeline
+    assert (p.events_read, p.candidates, p.patterns, p.known_or_ignored, p.new_issues) == (
+        15,
+        5,
+        1,
+        2,
+        1,
+    )
+    assert p.runs == 2
+    assert p.patterns == d.kpis.patterns_today
+
+
+async def test_every_stream_is_listed_with_its_heartbeat(seed: Seed) -> None:
+    source = await seed.source()
+    hour = seed.now_ms - seed.now_ms % H
+    app = await seed.stream(source, "app", last_event_ms=seed.now_ms - 30_000)
+    await seed.hours(app, hour, 40)
+    await seed.hours(app, hour - H, 60)
+    await seed.hours(app, hour - 30 * H, 7)
+    await seed.stream(source, "skipped", ignored=True)
+    await seed.stream(source, "journal", logs_available=False, log_driver="syslog")
+    await seed.stream(source, "old", gone=True)
+    await seed.stream(source, "fresh", checkpoint=None, last_event_ms=None)
+    await seed.issue(source, app, "ERROR counted", status="open")
+    async with seed.engine.begin() as conn:
+        await conn.execute(
+            schema.patterns.insert(),
+            [
+                {
+                    "stream_id": app,
+                    "fingerprint": f"{n:032x}",
+                    "level": 40,
+                    "count": 1,
+                    "first_seen_ms": seed.now_ms - 2 * DAY,
+                    "last_seen_ms": seed.now_ms - (n * 10 * H),
+                }
+                for n in range(4)
+            ],
+        )
+    await seed.run(seed.now_ms - MIN)
+    d = await dashboard(seed)
+    [src] = d.sources
+    streams = {s.name: s for s in src.streams}
+    assert list(streams) == ["app", "fresh", "journal", "skipped", "old"]
+    covered = 1 - (seed.now_ms % H) / H
+    assert streams["app"].events_per_hour == 40 + round(60 * covered)
+    assert streams["app"].last_event_ms == seed.now_ms - 30_000
+    assert (streams["app"].state, streams["app"].open_issues) == ("reading", 1)
+    assert streams["skipped"].state == "ignored"
+    assert streams["skipped"].no_logs == "ignored (labelled panoptes.ignore=true)"
+    assert streams["journal"].state == "no_logs"
+    assert streams["journal"].no_logs is not None and "syslog" in streams["journal"].no_logs
+    assert streams["old"].state == "gone"
+    assert streams["fresh"].state == "not_read"
+    assert src.events_per_hour == streams["app"].events_per_hour
+    assert (src.state, src.open_issues, src.last_read_ms) == (
+        "healthy",
+        1,
+        seed.now_ms - MIN,
+    )
+    k = d.kpis
+    assert (k.streams_watched, k.streams_total, k.open_issues) == (2, 4, 1)
+    assert k.events_today == 100
+    # Seen at 0, 10 and 20 hours ago; the one seen 30 hours ago is not today's.
+    assert k.patterns_today == 3
+    assert d.verdict.streams == 2
+
+
+async def test_a_source_not_listed_yet_is_not_read(seed: Seed) -> None:
+    await seed.source(last_ok_ms=None)
+    await seed.run(seed.now_ms - MIN)
+    assert [s.state for s in (await dashboard(seed)).sources] == ["not_read"]
+
+
+async def test_activity_is_the_ten_newest_in_words(seed: Seed) -> None:
+    source = await seed.source(
+        "nas", unreachable_since_ms=seed.now_ms - 3 * MIN, last_error="Refused."
+    )
+    stream = await seed.stream(source, "zigbee2mqtt")
+    media = await seed.stream(source, "jellyfin")
+    issue = await seed.issue(source, stream, "Device not responding")
+    for n, kind in enumerate(["created", "escalated", "resolved", "returned"]):
+        await seed.insert(
+            schema.issue_events,
+            issue_id=issue,
+            at_ms=seed.now_ms - (20 - n) * MIN,
+            type=kind,
+            detail={},
+        )
+    await seed.insert(
+        schema.stream_changes,
+        stream_id=media,
+        at_ms=seed.now_ms - 2 * MIN,
+        kind="image_changed",
+        detail={"image": "example/media:2"},
+    )
+    for n in range(8):
+        await seed.insert(
+            schema.issue_events,
+            issue_id=issue,
+            at_ms=seed.now_ms - (100 + n) * MIN,
+            type="created",
+            detail={},
+        )
+    d = await dashboard(seed)
+    assert len(d.activity) == 10
+    first = [(a.kind, a.text, a.issue_id) for a in d.activity[:6]]
+    assert first == [
+        ("change", "jellyfin image changed", None),
+        ("source", "docker · nas could not be read", None),
+        ("issue", 'zigbee2mqtt: "Device not responding" came back', issue),
+        ("issue", 'zigbee2mqtt: "Device not responding" was resolved', issue),
+        ("issue", 'zigbee2mqtt: "Device not responding" got worse', issue),
+        ("issue", 'zigbee2mqtt: "Device not responding" appeared', issue),
+    ]
+    assert [a.at_ms for a in d.activity] == sorted((a.at_ms for a in d.activity), reverse=True)
+
+
+async def test_issue_list_filters_and_pages(seed: Seed) -> None:
+    near = await seed.source("near")
+    far = await seed.source("far")
+    stream = await seed.stream(near, "app")
+    ids = [await seed.issue(near, stream, f"ERROR {n}") for n in range(5)]
+    warning = await seed.issue(near, stream, "WARNING w", level=30)
+    resolved = await seed.issue(near, stream, "ERROR done", status="resolved")
+    loop = await seed.observation(far, None, "unreachable", hard_rule=True)
+
+    async def page(**query: object) -> tuple[list[int], int | None]:
+        async with seed.engine.connect() as conn:
+            found = await list_issues(conn, now_ms=seed.now_ms, **query)  # type: ignore[arg-type]
+        return [i.id for i in found.issues], found.next
+
+    assert await page() == ([loop, warning, *reversed(ids)], None)
+    assert await page(status="resolved") == ([resolved], None)
+    assert await page(status="all", limit=3) == ([loop, resolved, warning], warning)
+    assert await page(status="all", limit=3, before_id=warning) == (
+        [ids[4], ids[3], ids[2]],
+        ids[2],
+    )
+    assert await page(status="all", limit=3, before_id=ids[2]) == ([ids[1], ids[0]], None)
+    assert await page(source_id=far) == ([loop], None)
+    assert await page(kind="observation") == ([loop], None)
+    assert await page(min_level=40) == (list(reversed(ids)), None)
+
+
+async def test_issue_row_says_how_it_is_muted(seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    for_a_while = await seed.issue(source, stream, "ERROR a", muted_until_ms=seed.now_ms + H)
+    for_good = await seed.issue(source, stream, "ERROR b", muted_until_ms=MUTED_FOREVER)
+    lapsed = await seed.issue(source, stream, "ERROR c", muted_until_ms=seed.now_ms - H)
+    async with seed.engine.connect() as conn:
+        rows = {r.id: r for r in (await list_issues(conn, now_ms=seed.now_ms)).issues}
+    assert (rows[for_a_while].muted, rows[for_a_while].muted_until_ms) == (
+        True,
+        seed.now_ms + H,
+    )
+    assert (rows[for_good].muted, rows[for_good].muted_until_ms) == (True, None)
+    assert (rows[lapsed].muted, rows[lapsed].muted_until_ms) == (False, seed.now_ms - H)
+
+
+async def test_issue_detail_has_24_hours_with_zeros_and_its_changes(seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    other = await seed.stream(source, "db")
+    first_seen = seed.now_ms - 3 * DAY
+    issue = await seed.issue(
+        source, stream, "ERROR x", first_seen_ms=first_seen, baseline_per_hour=1.5
+    )
+    hour = seed.now_ms - seed.now_ms % H
+    async with seed.engine.begin() as conn:
+        await conn.execute(
+            schema.issue_hours.insert(),
+            [
+                {"issue_id": issue, "hour_ms": hour, "count": 3},
+                {"issue_id": issue, "hour_ms": hour - 5 * H, "count": 2},
+                {"issue_id": issue, "hour_ms": hour - 24 * H, "count": 9},
+            ],
+        )
+    await seed.insert(
+        schema.issue_samples, issue_id=issue, at_ms=first_seen, slot="first", text="ERROR x 1"
+    )
+    for n in range(60):
+        await seed.insert(
+            schema.issue_events,
+            issue_id=issue,
+            at_ms=first_seen + n * MIN,
+            type="created" if n == 0 else "returned",
+            detail={},
+        )
+    for at, stream_id in [
+        (first_seen - 8 * DAY, stream),
+        (first_seen - 6 * DAY, stream),
+        (first_seen - 6 * DAY, other),
+    ]:
+        await seed.insert(
+            schema.stream_changes, stream_id=stream_id, at_ms=at, kind="created", detail={}
+        )
+    for n in range(12):
+        await seed.insert(
+            schema.stream_changes,
+            stream_id=stream,
+            at_ms=first_seen + n * H,
+            kind="image_changed",
+            detail={"image": f"example/app:{n}"},
+        )
+    async with seed.engine.connect() as conn:
+        detail = await issue_detail(conn, issue, now_ms=seed.now_ms)
+    assert detail is not None
+    assert detail.issue.id == issue
+    assert [(s.at_ms, s.slot, s.text) for s in detail.samples] == [
+        (first_seen, "first", "ERROR x 1")
+    ]
+    assert len(detail.hours) == 24
+    assert detail.hours[-1].hour_ms == hour and detail.hours[-1].count == 3
+    assert detail.hours[0].hour_ms == hour - 23 * H
+    assert detail.hours[-6].count == 2
+    assert sum(h.count for h in detail.hours) == 5
+    assert detail.baseline_per_hour == 1.5
+    assert len(detail.events) == 50
+    assert detail.events[0].at_ms == first_seen + 59 * MIN
+    assert len(detail.changes) == 10
+    assert detail.changes[0].detail == {"image": "example/app:11"}
+    assert all(c.at_ms >= first_seen - 7 * DAY for c in detail.changes)
+
+
+async def test_unknown_issue_has_no_detail(seed: Seed) -> None:
+    async with seed.engine.connect() as conn:
+        assert await issue_detail(conn, 404, now_ms=seed.now_ms) is None
+
+
+async def test_unreachable_sources_fill_the_needs_before_any_issue(seed: Seed) -> None:
+    for n in range(21):
+        await seed.source(f"host{n}", unreachable_since_ms=seed.now_ms - (30 - n) * MIN)
+    source = await seed.source("near")
+    await seed.issue(source, None, "ERROR x")
+    await seed.run(seed.now_ms - MIN)
+    d = await dashboard(seed)
+    assert [n.source.name for n in d.needs] == [f"host{n}" for n in range(20)]
+    assert d.needs_more == 2 and d.verdict.needs == 22
+
+
+async def test_a_worse_issue_is_needed_since_it_got_worse(seed: Seed) -> None:
+    source = await seed.source()
+    escalated = seed.now_ms - 7 * MIN
+    await seed.issue(source, None, "ERROR x", status="worse", escalated_ms=escalated)
+    await seed.run(seed.now_ms - MIN)
+    [row] = (await dashboard(seed)).needs
+    assert (row.reason, row.since_ms) == ("worse", escalated)
+
+
+async def test_one_issue_row_by_id(seed: Seed) -> None:
+    source = await seed.source()
+    issue = await seed.issue(source, None, "ERROR x")
+    async with seed.engine.connect() as conn:
+        row = await issue_row(conn, issue, now_ms=seed.now_ms)
+        missing = await issue_row(conn, issue + 1, now_ms=seed.now_ms)
+    assert row is not None and (row.id, row.title, row.stream) == (issue, "ERROR x", None)
+    assert missing is None

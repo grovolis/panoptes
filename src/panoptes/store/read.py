@@ -2,6 +2,7 @@
 issues that are still open."""
 
 from dataclasses import dataclass
+from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -107,24 +108,40 @@ async def _sources(conn: AsyncConnection) -> list[SourceStatus]:
     return [SourceStatus(**row._asdict()) for row in rows]
 
 
-def _events_last_hour(this_hour: int, last_hour: int, now_ms: int) -> int:
+def events_last_hour(this_hour: int, last_hour: int, now_ms: int) -> int:
     # Counts are kept per clock hour, so the hour before is weighted by how much of it the last
     # sixty minutes still cover.
     covered = 1 - (now_ms % _HOUR_MS) / _HOUR_MS
     return this_hour + round(last_hour * covered)
 
 
-async def _streams(conn: AsyncConnection, now_ms: int) -> list[StreamStatus]:
-    c = streams.c
+def hour_events(now_ms: int) -> tuple[Any, Any]:
+    """A stream's events in this clock hour and the one before, as columns of a query over
+    `streams`, for `events_last_hour`."""
     hour = now_ms - now_ms % _HOUR_MS
 
-    def events_in(start: int) -> object:
-        return (
+    def events_in(start: int) -> Any:
+        return func.coalesce(
             select(stream_hours.c.events)
-            .where(stream_hours.c.stream_id == c.id, stream_hours.c.hour_ms == start)
-            .scalar_subquery()
+            .where(stream_hours.c.stream_id == streams.c.id, stream_hours.c.hour_ms == start)
+            .scalar_subquery(),
+            0,
         )
 
+    return events_in(hour).label("this_hour"), events_in(hour - _HOUR_MS).label("last_hour")
+
+
+def no_logs_reason(*, ignored: bool, logs_available: bool, log_driver: str) -> str | None:
+    """Why a stream is not read, or None when it is."""
+    if ignored:
+        return "ignored (labelled panoptes.ignore=true)"
+    if not logs_available:
+        return f"logs unavailable: the {log_driver} log driver cannot be read back"
+    return None
+
+
+async def _streams(conn: AsyncConnection, now_ms: int) -> list[StreamStatus]:
+    c = streams.c
     rows = await conn.execute(
         select(
             sources.c.name.label("source"),
@@ -139,8 +156,7 @@ async def _streams(conn: AsyncConnection, now_ms: int) -> list[StreamStatus]:
             c.restart_count,
             c.last_event_ms,
             c.last_error,
-            func.coalesce(events_in(hour), 0).label("this_hour"),
-            func.coalesce(events_in(hour - _HOUR_MS), 0).label("last_hour"),
+            *hour_events(now_ms),
         )
         .join(sources, sources.c.id == c.source_id)
         .order_by(c.source_id, c.key)
@@ -150,12 +166,9 @@ async def _streams(conn: AsyncConnection, now_ms: int) -> list[StreamStatus]:
     for row in rows:
         health = f" ({row.health})" if row.health else ""
         state = "gone" if row.gone else f"{row.status}{health}"
-        if row.ignored:
-            no_logs: str | None = "ignored (labelled panoptes.ignore=true)"
-        elif not row.logs_available:
-            no_logs = f"logs unavailable: the {row.log_driver} log driver cannot be read back"
-        else:
-            no_logs = None
+        no_logs = no_logs_reason(
+            ignored=row.ignored, logs_available=row.logs_available, log_driver=row.log_driver
+        )
         found.append(
             StreamStatus(
                 source=row.source,
@@ -163,7 +176,7 @@ async def _streams(conn: AsyncConnection, now_ms: int) -> list[StreamStatus]:
                 name=row.name,
                 state=state,
                 restart_count=row.restart_count,
-                events_last_hour=_events_last_hour(row.this_hour, row.last_hour, now_ms),
+                events_last_hour=events_last_hour(row.this_hour, row.last_hour, now_ms),
                 last_event_ms=row.last_event_ms,
                 last_event_age_s=(
                     None if row.last_event_ms is None else (now_ms - row.last_event_ms) // 1000

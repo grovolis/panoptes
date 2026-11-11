@@ -1,0 +1,37 @@
+"""The dashboard in one read: the verdict, what needs attention, every source and stream, today's
+funnel and the recent activity."""
+
+import dataclasses
+
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
+
+from panoptes.api.params import whole_number
+from panoptes.store.settings import get_pipeline_settings
+from panoptes.store.views import read_dashboard
+
+DAY_START_RANGE = "day_start_ms must be within the last 48 hours."
+_DAY_MS = 86_400_000
+_LOOK_BACK_MS = 2 * _DAY_MS
+
+router = APIRouter()
+
+
+@router.get("/api/dashboard")
+async def dashboard(request: Request) -> JSONResponse:
+    now_ms: int = request.app.state.clock()
+    # The page sends its own local midnight; without one, the last 24 hours stand in for today.
+    day_start_ms = whole_number(
+        request, "day_start_ms", now_ms - _LOOK_BACK_MS, now_ms, DAY_START_RANGE
+    )
+    if day_start_ms is None:
+        day_start_ms = now_ms - _DAY_MS
+    async with request.app.state.engine.connect() as conn:
+        # The schedule keeps the interval it started with, so the next run follows that one.
+        interval = getattr(request.app.state, "interval_seconds", None)
+        if interval is None:
+            interval = (await get_pipeline_settings(conn)).interval_seconds
+        found = await read_dashboard(
+            conn, now_ms=now_ms, day_start_ms=day_start_ms, interval_seconds=interval
+        )
+    return JSONResponse(dataclasses.asdict(found))

@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 import panoptes
-from panoptes.api import auth, health, setup
+from panoptes.api import auth, dashboard, health, issues, setup
 from panoptes.api import settings as settings_routes
 from panoptes.api.guard import Guard
 from panoptes.api.setup import PendingSetups, announce_setup
@@ -51,6 +51,9 @@ def create_app(
         try:
             async with engine.connect() as conn:
                 interval = (await get_pipeline_settings(conn)).interval_seconds
+            # What the dashboard counts the next run from, since a changed setting waits for a
+            # restart.
+            started.state.interval_seconds = interval
             scheduler = Scheduler(engine, sources, interval_seconds=interval, run=LocalRuns())
             await scheduler.start()
             try:
@@ -90,6 +93,8 @@ def create_app(
     app.include_router(auth.router)
     app.include_router(setup.router)
     app.include_router(settings_routes.router)
+    app.include_router(dashboard.router)
+    app.include_router(issues.router)
     if settings.web_dir is not None:
         mount_web(app, settings.web_dir)
     return app

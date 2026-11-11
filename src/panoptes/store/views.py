@@ -1,0 +1,880 @@
+"""Read-only queries behind the dashboard and the issue pages. Every list is bounded, and "now" is
+always the caller's, so that what the pages say follows the app's clock."""
+
+from dataclasses import dataclass
+from typing import Any
+
+from sqlalchemy import and_, case, func, not_, or_, select
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from panoptes.db.schema import (
+    issue_events,
+    issue_samples,
+    issues,
+    patterns,
+    runs,
+    sources,
+    stream_changes,
+    stream_hours,
+    streams,
+)
+from panoptes.pipeline.lifecycle import Status
+from panoptes.store.pipeline import OVERFLOW, hour_counts
+from panoptes.store.read import (
+    MAX_SOURCES,
+    MAX_STREAMS,
+    events_last_hour,
+    hour_events,
+    no_logs_reason,
+)
+
+# Stored for an issue muted until the owner unmutes it. It is past what JavaScript holds exactly,
+# so the pages are told "muted, with no end" instead.
+MUTED_FOREVER = 2**63 - 1
+MAX_NEEDS = 20
+MAX_ACTIVITY = 10
+MAX_LIST = 200
+MAX_SAMPLES = 100
+MAX_EVENTS = 50
+MAX_CHANGES = 10
+DETAIL_HOURS = 24
+CHANGES_BEFORE_MS = 7 * 86_400_000
+UNREACHABLE_KEY = "obs:unreachable"
+SILENT_KEY = "obs:silent"
+_HOUR_MS = 3_600_000
+
+_RESOLVED = str(Status.RESOLVED)
+_NEW = (str(Status.NEW), str(Status.UNTRIAGED))
+# The needs list's groups, in the order they are shown.
+_REASONS = {1: "hard_rule", 2: "worse", 3: "returned", 4: "new", 5: "silent"}
+_SILENT_RANK = 5
+_NEW_RANK = 4
+
+_KIND_LABELS = {"docker_local": "docker"}
+_ISSUE_VERBS = {
+    "created": "appeared",
+    "escalated": "got worse",
+    "resolved": "was resolved",
+    "returned": "came back",
+    "flapping": "keeps coming back",
+    "pinned": "was pinned",
+    "ignored": "was ignored",
+}
+_CHANGE_TEXTS = {
+    "created": "{} was started as a new container",
+    "image_changed": "{} image changed",
+    "checkpoint_reset": "{} log is read again from its last event",
+}
+
+
+@dataclass(frozen=True)
+class Ref:
+    id: int
+    name: str
+
+
+@dataclass(frozen=True)
+class LearningSource:
+    source_id: int
+    name: str
+    until_ms: int
+
+
+@dataclass(frozen=True)
+class Verdict:
+    state: str
+    needs: int
+    streams: int
+    sources: int
+    last_run_ms: int | None
+    next_run_ms: int | None
+    learning: list[LearningSource]
+
+
+@dataclass(frozen=True)
+class Need:
+    reason: str
+    title: str
+    issue_id: int | None
+    source: Ref
+    stream: Ref | None
+    since_ms: int
+    count: int
+    level: int | None
+    error: str | None
+    muted: bool
+
+
+@dataclass(frozen=True)
+class Kpis:
+    streams_watched: int
+    streams_total: int
+    open_issues: int
+    events_today: int
+    patterns_today: int
+
+
+@dataclass(frozen=True)
+class PipelineCounts:
+    events_read: int
+    candidates: int
+    patterns: int
+    known_or_ignored: int
+    new_issues: int
+    runs: int
+
+
+@dataclass(frozen=True)
+class StreamView:
+    id: int
+    name: str
+    key: str
+    state: str
+    events_per_hour: int
+    last_event_ms: int | None
+    open_issues: int
+    no_logs: str | None
+
+
+@dataclass(frozen=True)
+class SourceView:
+    id: int
+    name: str
+    kind: str
+    enabled: bool
+    state: str
+    error: str | None
+    events_per_hour: int
+    last_read_ms: int | None
+    open_issues: int
+    learning_until_ms: int
+    streams: list[StreamView]
+
+
+@dataclass(frozen=True)
+class Activity:
+    at_ms: int
+    kind: str
+    # Plain words from stored values, already redacted; the page shows it as text.
+    text: str
+    issue_id: int | None
+
+
+@dataclass(frozen=True)
+class Dashboard:
+    verdict: Verdict
+    needs: list[Need]
+    needs_more: int
+    kpis: Kpis
+    pipeline: PipelineCounts
+    sources: list[SourceView]
+    activity: list[Activity]
+    interval_seconds: int
+
+
+@dataclass(frozen=True)
+class IssueRow:
+    id: int
+    title: str
+    kind: str
+    status: str
+    hard_rule: bool
+    level: int | None
+    count: int
+    first_seen_ms: int
+    last_seen_ms: int
+    source: Ref
+    stream: Ref | None
+    muted_until_ms: int | None
+    muted: bool
+    pin: str | None
+    flapping: bool
+    during_learning: bool
+
+
+@dataclass(frozen=True)
+class IssuePage:
+    issues: list[IssueRow]
+    # The `before_id` of the next page, or None on the last.
+    next: int | None
+
+
+@dataclass(frozen=True)
+class Sample:
+    at_ms: int
+    slot: str
+    text: str
+
+
+@dataclass(frozen=True)
+class HourCount:
+    hour_ms: int
+    count: int
+
+
+@dataclass(frozen=True)
+class IssueEvent:
+    at_ms: int
+    type: str
+    detail: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class StreamChange:
+    at_ms: int
+    kind: str
+    detail: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class IssueDetail:
+    issue: IssueRow
+    samples: list[Sample]
+    hours: list[HourCount]
+    baseline_per_hour: float | None
+    events: list[IssueEvent]
+    changes: list[StreamChange]
+
+
+def source_label(kind: str, name: str) -> str:
+    return f"{_KIND_LABELS.get(kind, kind)} · {name}"
+
+
+def is_muted(muted_until_ms: int | None, now_ms: int) -> bool:
+    return muted_until_ms is not None and muted_until_ms > now_ms
+
+
+# --- the needs list ----------------------------------------------------------------------------
+
+
+def _rank() -> Any:
+    c = issues.c
+    return case(
+        (c.hard_rule, 1),
+        (and_(c.kind == "observation", c.key == SILENT_KEY), _SILENT_RANK),
+        (c.status == str(Status.WORSE), 2),
+        (c.status == str(Status.RETURNED), 3),
+        (c.status.in_(_NEW), _NEW_RANK),
+        else_=None,
+    )
+
+
+def _needs_filter(now_ms: int) -> list[Any]:
+    c = issues.c
+    return [
+        c.status != _RESOLVED,
+        or_(c.muted_until_ms.is_(None), c.muted_until_ms <= now_ms),
+        or_(c.pin.is_(None), c.pin != "ignore"),
+        # A source turned off is not watched, so what it found last is not news.
+        sources.c.enabled,
+        # Log issues wait for the learning period; hard rules and observations do not.
+        not_(and_(c.kind == "log", sources.c.learning_until_ms > now_ms)),
+        # The source's own row stands for it while the source is still out of reach.
+        not_(
+            and_(
+                c.kind == "observation",
+                c.key == UNREACHABLE_KEY,
+                c.stream_id.is_(None),
+                sources.c.unreachable_since_ms.is_not(None),
+            )
+        ),
+    ]
+
+
+def _needs_query(now_ms: int) -> Any:
+    c = issues.c
+    return (
+        select(
+            c.id,
+            c.source_id,
+            c.stream_id,
+            c.title,
+            c.status,
+            c.level,
+            c.count.label("occurrences"),
+            c.last_seen_ms,
+            c.episode_started_ms,
+            c.escalated_ms,
+            _rank().label("rank"),
+            sources.c.name.label("source_name"),
+            streams.c.name.label("stream_name"),
+        )
+        .join(sources, sources.c.id == c.source_id)
+        .outerjoin(streams, streams.c.id == c.stream_id)
+        .where(*_needs_filter(now_ms))
+        .subquery()
+    )
+
+
+async def _issue_needs(conn: AsyncConnection, now_ms: int, limit: int) -> list[Need]:
+    if limit <= 0:
+        return []
+    q = _needs_query(now_ms)
+    level_first = case((q.c.rank == _NEW_RANK, func.coalesce(q.c.level, -1)), else_=0)
+    rows = await conn.execute(
+        select(q)
+        .where(q.c.rank.is_not(None))
+        .order_by(q.c.rank, level_first.desc(), q.c.last_seen_ms.desc(), q.c.id.desc())
+        .limit(limit)
+    )
+    found = []
+    for row in rows:
+        since = row.episode_started_ms
+        if row.status == str(Status.WORSE) and row.escalated_ms is not None:
+            since = row.escalated_ms
+        found.append(
+            Need(
+                reason=_REASONS[row.rank],
+                title=row.title,
+                issue_id=row.id,
+                source=Ref(row.source_id, row.source_name),
+                stream=None if row.stream_id is None else Ref(row.stream_id, row.stream_name),
+                since_ms=since,
+                count=row.occurrences,
+                level=row.level,
+                error=None,
+                # Muted issues are left out of the list.
+                muted=False,
+            )
+        )
+    return found
+
+
+@dataclass(frozen=True)
+class _NeedCounts:
+    total: int
+    # The best rank of each stream's needs, and each source's, by id.
+    streams: dict[int, int]
+    sources: dict[int, int]
+
+
+async def _need_counts(conn: AsyncConnection, now_ms: int) -> _NeedCounts:
+    q = _needs_query(now_ms)
+    rows = await conn.execute(
+        select(q.c.source_id, q.c.stream_id, func.min(q.c.rank), func.count())
+        .where(q.c.rank.is_not(None))
+        .group_by(q.c.source_id, q.c.stream_id)
+        .limit(MAX_SOURCES + MAX_STREAMS)
+    )
+    total = 0
+    by_stream: dict[int, int] = {}
+    by_source: dict[int, int] = {}
+    for source_id, stream_id, rank, count in rows:
+        total += count
+        if stream_id is not None:
+            by_stream[stream_id] = rank
+        by_source[source_id] = min(rank, by_source.get(source_id, rank))
+    return _NeedCounts(total, by_stream, by_source)
+
+
+@dataclass(frozen=True)
+class _Source:
+    id: int
+    name: str
+    kind: str
+    enabled: bool
+    created_ms: int
+    learning_until_ms: int
+    last_ok_ms: int | None
+    unreachable_since_ms: int | None
+    last_error: str | None
+
+
+async def _sources(conn: AsyncConnection) -> list[_Source]:
+    c = sources.c
+    rows = await conn.execute(
+        select(
+            c.id,
+            c.name,
+            c.kind,
+            c.enabled,
+            c.created_ms,
+            c.learning_until_ms,
+            c.last_ok_ms,
+            c.unreachable_since_ms,
+            c.last_error,
+        )
+        .order_by(c.id)
+        .limit(MAX_SOURCES)
+    )
+    return [_Source(*row) for row in rows]
+
+
+async def _unreachable_needs(
+    conn: AsyncConnection, found: list[_Source], now_ms: int
+) -> list[Need]:
+    down = [
+        (s.unreachable_since_ms, s)
+        for s in found
+        if s.enabled and s.unreachable_since_ms is not None
+    ]
+    if not down:
+        return []
+    c = issues.c
+    rows = await conn.execute(
+        select(c.source_id, c.id, c.title, c.count.label("occurrences"), c.muted_until_ms)
+        .where(
+            c.source_id.in_([s.id for _, s in down]),
+            c.stream_id.is_(None),
+            c.kind == "observation",
+            c.key == UNREACHABLE_KEY,
+            c.status != _RESOLVED,
+        )
+        .limit(MAX_SOURCES)
+    )
+    raised = {row.source_id: row for row in rows}
+    needs = []
+    for since_ms, s in sorted(down, key=lambda pair: (pair[0], pair[1].id)):
+        issue = raised.get(s.id)
+        # Muted or pinned to ignore, the source is still not being read, so it stays listed.
+        needs.append(
+            Need(
+                reason="unreachable",
+                # Before its threshold the source has no issue yet, but it is out of reach all
+                # the same.
+                title="The source cannot be reached" if issue is None else issue.title,
+                issue_id=None if issue is None else issue.id,
+                source=Ref(s.id, s.name),
+                stream=None,
+                since_ms=since_ms,
+                count=1 if issue is None else issue.occurrences,
+                level=None,
+                error=s.last_error,
+                muted=issue is not None and is_muted(issue.muted_until_ms, now_ms),
+            )
+        )
+    return needs
+
+
+# --- sources and streams -----------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Open:
+    count: int
+    silent: bool
+
+
+async def _open_by_stream(conn: AsyncConnection) -> tuple[dict[int, _Open], dict[int, int]]:
+    c = issues.c
+    silent = func.max(case((and_(c.kind == "observation", c.key == SILENT_KEY), 1), else_=0))
+    rows = await conn.execute(
+        select(c.source_id, c.stream_id, func.count(), silent)
+        .where(c.status != _RESOLVED)
+        .group_by(c.source_id, c.stream_id)
+        .limit(MAX_SOURCES + MAX_STREAMS)
+    )
+    by_stream: dict[int, _Open] = {}
+    by_source: dict[int, int] = {}
+    for source_id, stream_id, count, is_silent in rows:
+        by_source[source_id] = by_source.get(source_id, 0) + count
+        if stream_id is not None:
+            by_stream[stream_id] = _Open(count, bool(is_silent))
+    return by_stream, by_source
+
+
+def _stream_state(row: Any, open_: _Open | None, need_rank: int | None) -> str:
+    if row.ignored:
+        return "ignored"
+    if not row.logs_available:
+        return "no_logs"
+    if row.gone:
+        return "gone"
+    if row.checkpoint is None:
+        return "not_read"
+    if need_rank is not None and need_rank < _SILENT_RANK:
+        return "attention"
+    if open_ is not None and open_.silent:
+        return "silent"
+    return "reading"
+
+
+def _source_state(s: _Source, needs: _NeedCounts) -> str:
+    if not s.enabled:
+        return "off"
+    if s.unreachable_since_ms is not None:
+        return "unreachable"
+    if s.last_ok_ms is None:
+        return "not_read"
+    if s.id in needs.sources:
+        return "attention"
+    return "healthy"
+
+
+async def _source_views(
+    conn: AsyncConnection, found: list[_Source], needs: _NeedCounts, now_ms: int
+) -> list[SourceView]:
+    c = streams.c
+    rows = await conn.execute(
+        select(
+            c.id,
+            c.source_id,
+            c.name,
+            c.key,
+            c.ignored,
+            c.logs_available,
+            c.log_driver,
+            c.gone,
+            c.checkpoint,
+            c.last_event_ms,
+            *hour_events(now_ms),
+        )
+        .order_by(c.source_id, c.gone, c.name, c.id)
+        .limit(MAX_STREAMS)
+    )
+    open_streams, open_sources = await _open_by_stream(conn)
+    by_source: dict[int, list[StreamView]] = {}
+    for row in rows:
+        open_ = open_streams.get(row.id)
+        by_source.setdefault(row.source_id, []).append(
+            StreamView(
+                id=row.id,
+                name=row.name,
+                key=row.key,
+                state=_stream_state(row, open_, needs.streams.get(row.id)),
+                events_per_hour=events_last_hour(row.this_hour, row.last_hour, now_ms),
+                last_event_ms=row.last_event_ms,
+                open_issues=0 if open_ is None else open_.count,
+                no_logs=no_logs_reason(
+                    ignored=row.ignored,
+                    logs_available=row.logs_available,
+                    log_driver=row.log_driver,
+                ),
+            )
+        )
+    return [
+        SourceView(
+            id=s.id,
+            name=s.name,
+            kind=s.kind,
+            enabled=s.enabled,
+            state=_source_state(s, needs),
+            error=s.last_error,
+            events_per_hour=sum(v.events_per_hour for v in by_source.get(s.id, [])),
+            last_read_ms=s.last_ok_ms,
+            open_issues=open_sources.get(s.id, 0),
+            learning_until_ms=s.learning_until_ms,
+            streams=by_source.get(s.id, []),
+        )
+        for s in found
+    ]
+
+
+# --- counts ------------------------------------------------------------------------------------
+
+
+async def _kpis(conn: AsyncConnection, day_start_ms: int, open_issues: int) -> Kpis:
+    c = streams.c
+    watched = and_(~c.gone, ~c.ignored, c.logs_available, sources.c.enabled)
+    row = (
+        await conn.execute(
+            select(
+                func.count().filter(watched),
+                func.count().filter(~c.gone),
+            ).join(sources, sources.c.id == c.source_id)
+        )
+    ).one()
+    # Counts are kept per clock hour, so today starts with the hour local midnight falls in.
+    first_hour = day_start_ms - day_start_ms % _HOUR_MS
+    events = (
+        await conn.execute(
+            select(func.coalesce(func.sum(stream_hours.c.events), 0)).where(
+                stream_hours.c.hour_ms >= first_hour
+            )
+        )
+    ).scalar_one()
+    seen = (
+        await conn.execute(
+            select(func.count()).where(
+                patterns.c.last_seen_ms >= day_start_ms, patterns.c.fingerprint != OVERFLOW
+            )
+        )
+    ).scalar_one()
+    return Kpis(int(row[0]), int(row[1]), open_issues, int(events), int(seen))
+
+
+async def _pipeline(
+    conn: AsyncConnection, day_start_ms: int, patterns_today: int
+) -> PipelineCounts:
+    c = runs.c
+    columns = (c.events_read, c.candidates, c.known_or_ignored, c.new_issues)
+    row = (
+        await conn.execute(
+            select(*(func.coalesce(func.sum(col), 0) for col in columns), func.count()).where(
+                c.started_ms >= day_start_ms, c.finished_ms.is_not(None)
+            )
+        )
+    ).one()
+    events_read, candidates, known_or_ignored, new_issues, count = (int(v) for v in row)
+    # Each run counts the patterns it saw, so a sum would count a pattern once for every run.
+    return PipelineCounts(
+        events_read, candidates, patterns_today, known_or_ignored, new_issues, count
+    )
+
+
+async def _open_issues(conn: AsyncConnection) -> int:
+    return int(
+        (await conn.execute(select(func.count()).where(issues.c.status != _RESOLVED))).scalar_one()
+    )
+
+
+async def _last_run(conn: AsyncConnection) -> tuple[int, int] | None:
+    row = (
+        await conn.execute(
+            select(runs.c.started_ms, runs.c.finished_ms)
+            .where(runs.c.finished_ms.is_not(None))
+            .order_by(runs.c.id.desc())
+            .limit(1)
+        )
+    ).first()
+    return None if row is None else (int(row.started_ms), int(row.finished_ms))
+
+
+# --- activity ----------------------------------------------------------------------------------
+
+
+async def _activity(conn: AsyncConnection, found: list[_Source], now_ms: int) -> list[Activity]:
+    e = issue_events.c
+    rows = await conn.execute(
+        select(
+            e.at_ms,
+            e.type,
+            issues.c.id,
+            issues.c.title,
+            streams.c.name.label("stream_name"),
+            sources.c.kind,
+            sources.c.name.label("source_name"),
+        )
+        .join(issues, issues.c.id == e.issue_id)
+        .join(sources, sources.c.id == issues.c.source_id)
+        .outerjoin(streams, streams.c.id == issues.c.stream_id)
+        .order_by(e.at_ms.desc(), e.id.desc())
+        .limit(MAX_ACTIVITY)
+    )
+    items = []
+    for row in rows:
+        where = row.stream_name or source_label(row.kind, row.source_name)
+        verb = _ISSUE_VERBS.get(row.type, row.type.replace("_", " "))
+        items.append(Activity(row.at_ms, "issue", f'{where}: "{row.title}" {verb}', row.id))
+    s = stream_changes.c
+    changes = await conn.execute(
+        select(s.at_ms, s.kind, streams.c.name)
+        .join(streams, streams.c.id == s.stream_id)
+        .order_by(s.at_ms.desc(), s.id.desc())
+        .limit(MAX_ACTIVITY)
+    )
+    for at_ms, kind, name in changes:
+        text = _CHANGE_TEXTS.get(kind, "{} changed").format(name)
+        items.append(Activity(at_ms, "change", text, None))
+    for source in found:
+        label = source_label(source.kind, source.name)
+        if source.unreachable_since_ms is not None:
+            items.append(
+                Activity(source.unreachable_since_ms, "source", f"{label} could not be read", None)
+            )
+        if source.created_ms < source.learning_until_ms <= now_ms:
+            items.append(
+                Activity(source.learning_until_ms, "source", f"{label} finished learning", None)
+            )
+    items.sort(key=lambda a: a.at_ms, reverse=True)
+    return items[:MAX_ACTIVITY]
+
+
+# --- the dashboard -----------------------------------------------------------------------------
+
+
+def _verdict_state(
+    found: list[_Source], last_run: tuple[int, int] | None, needs: int, now_ms: int
+) -> str:
+    enabled = [s for s in found if s.enabled]
+    if not enabled:
+        return "empty"
+    if last_run is None:
+        return "reading"
+    if needs:
+        return "attention"
+    if any(s.learning_until_ms > now_ms for s in enabled):
+        return "learning"
+    return "quiet"
+
+
+async def read_dashboard(
+    conn: AsyncConnection, *, now_ms: int, day_start_ms: int, interval_seconds: int
+) -> Dashboard:
+    found = await _sources(conn)
+    counts = await _need_counts(conn, now_ms)
+    unreachable = await _unreachable_needs(conn, found, now_ms)
+    needs = unreachable + await _issue_needs(conn, now_ms, MAX_NEEDS - len(unreachable))
+    needs = needs[:MAX_NEEDS]
+    total = len(unreachable) + counts.total
+    last_run = await _last_run(conn)
+    views = await _source_views(conn, found, counts, now_ms)
+    kpis = await _kpis(conn, day_start_ms, await _open_issues(conn))
+    learning = [
+        LearningSource(s.id, s.name, s.learning_until_ms)
+        for s in found
+        if s.enabled and s.learning_until_ms > now_ms
+    ]
+    verdict = Verdict(
+        state=_verdict_state(found, last_run, total, now_ms),
+        needs=total,
+        streams=kpis.streams_watched,
+        sources=sum(1 for s in found if s.enabled),
+        last_run_ms=None if last_run is None else last_run[1],
+        next_run_ms=None if last_run is None else last_run[0] + interval_seconds * 1000,
+        learning=learning,
+    )
+    return Dashboard(
+        verdict=verdict,
+        needs=needs,
+        needs_more=total - len(needs),
+        kpis=kpis,
+        pipeline=await _pipeline(conn, day_start_ms, kpis.patterns_today),
+        sources=views,
+        activity=await _activity(conn, found, now_ms),
+        interval_seconds=interval_seconds,
+    )
+
+
+# --- issues ------------------------------------------------------------------------------------
+
+
+def _row_query() -> Any:
+    c = issues.c
+    return (
+        select(
+            c.id,
+            c.title,
+            c.kind,
+            c.status,
+            c.hard_rule,
+            c.level,
+            c.count.label("occurrences"),
+            c.first_seen_ms,
+            c.last_seen_ms,
+            c.source_id,
+            sources.c.name.label("source_name"),
+            c.stream_id,
+            streams.c.name.label("stream_name"),
+            c.muted_until_ms,
+            c.pin,
+            c.flapping,
+            c.during_learning,
+            c.baseline_per_hour,
+        )
+        .join(sources, sources.c.id == c.source_id)
+        .outerjoin(streams, streams.c.id == c.stream_id)
+    )
+
+
+def _issue_row(row: Any, now_ms: int) -> IssueRow:
+    until = row.muted_until_ms
+    return IssueRow(
+        id=row.id,
+        title=row.title,
+        kind=row.kind,
+        status=row.status,
+        hard_rule=row.hard_rule,
+        level=row.level,
+        count=row.occurrences,
+        first_seen_ms=row.first_seen_ms,
+        last_seen_ms=row.last_seen_ms,
+        source=Ref(row.source_id, row.source_name),
+        stream=None if row.stream_id is None else Ref(row.stream_id, row.stream_name),
+        muted_until_ms=None if until is not None and until >= MUTED_FOREVER else until,
+        muted=is_muted(until, now_ms),
+        pin=row.pin,
+        flapping=row.flapping,
+        during_learning=row.during_learning,
+    )
+
+
+async def list_issues(
+    conn: AsyncConnection,
+    *,
+    now_ms: int,
+    status: str = "open",
+    source_id: int | None = None,
+    min_level: int | None = None,
+    kind: str | None = None,
+    limit: int = 50,
+    before_id: int | None = None,
+) -> IssuePage:
+    c = issues.c
+    query = _row_query()
+    if status == "open":
+        query = query.where(c.status != _RESOLVED)
+    elif status == "resolved":
+        query = query.where(c.status == _RESOLVED)
+    if source_id is not None:
+        query = query.where(c.source_id == source_id)
+    if min_level is not None:
+        query = query.where(c.level >= min_level)
+    if kind is not None:
+        query = query.where(c.kind == kind)
+    if before_id is not None:
+        query = query.where(c.id < before_id)
+    limit = max(1, min(limit, MAX_LIST))
+    rows = list(await conn.execute(query.order_by(c.id.desc()).limit(limit + 1)))
+    page = [_issue_row(row, now_ms) for row in rows[:limit]]
+    return IssuePage(page, page[-1].id if len(rows) > limit else None)
+
+
+async def issue_row(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> IssueRow | None:
+    row = (await conn.execute(_row_query().where(issues.c.id == issue_id))).first()
+    return None if row is None else _issue_row(row, now_ms)
+
+
+async def issue_detail(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> IssueDetail | None:
+    row = (await conn.execute(_row_query().where(issues.c.id == issue_id))).first()
+    if row is None:
+        return None
+    s = issue_samples.c
+    samples = [
+        Sample(*sample)
+        for sample in await conn.execute(
+            select(s.at_ms, s.slot, s.text)
+            .where(s.issue_id == issue_id)
+            .order_by(s.at_ms, s.id)
+            .limit(MAX_SAMPLES)
+        )
+    ]
+    last_hour = now_ms - now_ms % _HOUR_MS
+    first_hour = last_hour - (DETAIL_HOURS - 1) * _HOUR_MS
+    counted = (await hour_counts(conn, [issue_id], first_hour, last_hour)).get(issue_id, {})
+    hours = [
+        HourCount(hour, counted.get(hour, 0)) for hour in range(first_hour, last_hour + 1, _HOUR_MS)
+    ]
+    e = issue_events.c
+    events = [
+        IssueEvent(at_ms, type_, dict(detail))
+        for at_ms, type_, detail in await conn.execute(
+            select(e.at_ms, e.type, e.detail)
+            .where(e.issue_id == issue_id)
+            .order_by(e.at_ms.desc(), e.id.desc())
+            .limit(MAX_EVENTS)
+        )
+    ]
+    changes: list[StreamChange] = []
+    if row.stream_id is not None:
+        ch = stream_changes.c
+        changes = [
+            StreamChange(at_ms, kind, dict(detail))
+            for at_ms, kind, detail in await conn.execute(
+                select(ch.at_ms, ch.kind, ch.detail)
+                .where(
+                    ch.stream_id == row.stream_id,
+                    ch.at_ms >= row.first_seen_ms - CHANGES_BEFORE_MS,
+                )
+                .order_by(ch.at_ms.desc(), ch.id.desc())
+                .limit(MAX_CHANGES)
+            )
+        ]
+    return IssueDetail(
+        issue=_issue_row(row, now_ms),
+        samples=samples,
+        hours=hours,
+        baseline_per_hour=row.baseline_per_hour,
+        events=events,
+        changes=changes,
+    )
