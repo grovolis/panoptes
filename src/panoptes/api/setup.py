@@ -103,8 +103,11 @@ async def announce_setup(engine: AsyncEngine, setup_code: str) -> None:
     async with engine.connect() as conn:
         if await get_account(conn) is not None:
             return
-    logger.warning(
-        "Panoptes is not set up yet. Open the web app and enter the setup code %s.", setup_code
+    # Never below the level the log shows, so that the code is printed however quiet it is set.
+    logger.log(
+        max(logging.WARNING, logger.getEffectiveLevel()),
+        "Panoptes is not set up yet. Open the web app and enter the setup code %s.",
+        setup_code,
     )
 
 
