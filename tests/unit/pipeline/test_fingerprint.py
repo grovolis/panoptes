@@ -1,0 +1,493 @@
+import random
+import re
+import time
+
+import pytest
+
+from corpus.fingerprints import GROUPS
+from corpus.levels import CASES
+from panoptes.pipeline.fingerprint import fingerprint, template
+from panoptes.pipeline.redact import REDACTED
+
+ALL_LINES = [line for group in GROUPS for line in group]
+
+
+# --- the corpus --------------------------------------------------------------------------------
+
+
+def test_the_corpus_is_big_enough() -> None:
+    assert len(GROUPS) >= 30
+    assert all(len(group) >= 3 for group in GROUPS)
+
+
+@pytest.mark.parametrize("group", GROUPS, ids=[group[0][:50] for group in GROUPS])
+def test_same_problem_one_template(group: list[str]) -> None:
+    assert len({template(line) for line in group}) == 1
+
+
+def test_different_problems_differ() -> None:
+    firsts = [template(group[0]) for group in GROUPS]
+    assert len(set(firsts)) == len(GROUPS)
+
+
+def test_no_template_is_shared_between_groups() -> None:
+    owner: dict[str, int] = {}
+    for position, group in enumerate(GROUPS):
+        for line in group:
+            assert owner.setdefault(template(line), position) == position
+
+
+def test_near_misses_stay_apart() -> None:
+    def of(word: str) -> str:
+        return template(f"connect to 192.0.2.1:25: Connection {word}")
+
+    assert of("refused") != of("reset")
+    assert template("Timeout reading from 192.0.2.1") != template("Timeout writing to 192.0.2.1")
+    assert template("Traceback (most recent call last):\nValueError: bad") != template(
+        "Traceback (most recent call last):\nKeyError: bad"
+    )
+
+
+# --- what is masked ----------------------------------------------------------------------------
+
+
+def test_template_examples() -> None:
+    assert (
+        template(
+            "2026-01-02T03:04:05.123Z upstream 10.0.3.7:8080 timed out after 30s (req 9f8e7d6c5b4a)"
+        )
+        == "<ts> upstream <ip> timed out after <n> (req <hex>)"
+    )
+    assert (
+        template('Device "kitchen_motion" (0x00158d0001a2b3c4) not responding')
+        == "Device <str> (<hex>) not responding"
+    )
+    assert (
+        template("GET /api/items/4412?page=3&token=[redacted] 502") == "GET /api/items/<n>?<q> <n>"
+    )
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("at 2026-01-02T03:04:05Z done", "at <ts> done"),
+        ("at 2026-01-02T03:04:05.123456+01:00 done", "at <ts> done"),
+        ("at 2026-01-02 03:04:05,123 done", "at <ts> done"),
+        ("at 2026-01-02 03:04 done", "at <ts> done"),
+        ("at 2026/01/02 03:04:05 done", "at <ts> done"),
+        ("on 2026-01-02 done", "on <ts> done"),
+        ("at 20260102T030405Z done", "at <ts> done"),
+        ("[02/Jan/2026:03:04:05 +0000] done", "[<ts>] done"),
+        ("Fri, 02 Jan 2026 03:04:05 GMT done", "<ts> done"),
+        ("2 January 2026 done", "<ts> done"),
+        ("Jan  2 03:04:05 host1 sshd", "<ts> host1 sshd"),
+        ("Fri Jan  2 03:04:05 2026 done", "<ts> done"),
+        ("on Jan 2, 2026 done", "on <ts> done"),
+        ("at 12/31/2026 done", "at <ts> done"),
+        ("at 03:04:05 done", "at <ts> done"),
+        ("at 03:04:05.123 done", "at <ts> done"),
+        ("at 3:04:05 PM done", "at <ts> done"),
+        ("at 03:04:05: done", "at <ts>: done"),
+        # Not times.
+        ("May the force be with you", "May the force be with you"),
+        ("ports 80:80", "ports <n>:<n>"),
+        ("ratio 3:4", "ratio <n>:<n>"),
+    ],
+)
+def test_timestamps(line: str, expected: str) -> None:
+    assert template(line) == expected
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("job 3f2a9c1e-7b4d-4e8a-9c3b-1a2b3c4d5e6f ended", "job <uuid> ended"),
+        ("job 3F2A9C1E-7B4D-4E8A-9C3B-1A2B3C4D5E6F ended", "job <uuid> ended"),
+        ("mail from alice.b+tag@example.com failed", "mail from <email> failed"),
+        ("mail to bob@mail.example.co.uk failed", "mail to <email> failed"),
+        ("a@b", "a@b"),
+        ("seen aa:bb:cc:dd:ee:ff on eth0", "seen <mac> on eth0"),
+        ("seen AA-BB-CC-DD-EE-FF today", "seen <mac> today"),
+        ("ieee 00:15:8d:00:01:a2:b3:c4 joined", "ieee <mac> joined"),
+    ],
+)
+def test_identifiers(line: str, expected: str) -> None:
+    assert template(line) == expected
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("from 192.0.2.14 failed", "from <ip> failed"),
+        ("from 192.0.2.14:51522 failed", "from <ip> failed"),
+        ("from 192.0.2.14. Done", "from <ip>. Done"),
+        ("net 192.0.2.0/24 down", "net <ip> down"),
+        ("from 2001:db8::1 failed", "from <ip> failed"),
+        ("from [2001:db8::1]:8080 failed", "from <ip> failed"),
+        ("from fe80::1%eth0 failed", "from <ip> failed"),
+        ("from fe80::1: failed", "from <ip>: failed"),
+        ("from ::1 failed", "from <ip> failed"),
+        ("from ::ffff:192.0.2.1 failed", "from <ip> failed"),
+        ("from 2001:db8:0:0:0:0:0:1 failed", "from <ip> failed"),
+        # Not addresses: too many parts, out of range, a scope operator, a bare colon pair.
+        ("version 1.2.3.4.5 out", "version <n> out"),
+        ("from 999.1.1.1 failed", "from <n> failed"),
+        ("std::vector push failed", "std::vector push failed"),
+        ("a :: b", "a :: b"),
+        ("Foo::bar::baz failed", "Foo::bar::baz failed"),
+    ],
+)
+def test_addresses(line: str, expected: str) -> None:
+    assert template(line) == expected
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("req 9f8e7d6c5b4a done", "req <hex> done"),
+        ("req 9F8E7D6C5B4A done", "req <hex> done"),
+        ("sha deadbeef1 done", "sha <hex> done"),
+        ("addr 0xff done", "addr <hex> done"),
+        ("addr 0XDEADBEEF done", "addr <hex> done"),
+        ("(0x1d)", "(<hex>)"),
+        # Hexadecimal letters alone are a word, and short runs are numbers or words.
+        ("word deadbeef done", "word deadbeef done"),
+        ("word facade done", "word facade done"),
+        ("id abc123 done", "id abc123 done"),
+        # A run is bounded by non-word characters.
+        ("x9f8e7d6c5b4a", "x9f8e7d6c5b4a"),
+        ("req_9f8e7d6c5b4a", "req_<n>"),
+        ("9f8e7d6c5b4ax", "<n>"),
+        # All digits is a number, however long, so that sizes agree whatever their length.
+        ("took 9876543 ns", "took <n> ns"),
+        ("took 12345678 ns", "took <n> ns"),
+        ("took 1767323045123456 ns", "took <n> ns"),
+    ],
+)
+def test_hex(line: str, expected: str) -> None:
+    assert template(line) == expected
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ('says "hello there" ok', "says <str> ok"),
+        ("says 'hello there' ok", "says <str> ok"),
+        ('says "" ok', "says <str> ok"),
+        (r'says "a \"b\" c" ok', "says <str> ok"),
+        (r"says 'a \'b\' c' ok", "says <str> ok"),
+        ("name='kitchen_motion',x=1", "name=<str>,x=<n>"),
+        # An apostrophe is not a quote.
+        ("can't open it", "can't open it"),
+        ("the users' table 'x' is gone", "the users' table <str> is gone"),
+        ("it's a 'quoted' word's end", "it's a <str> word's end"),
+        ("rock 'n' roll", "rock <str> roll"),
+        ("unclosed 'quote here", "unclosed 'quote here"),
+        ('unclosed "quote here', 'unclosed "quote here'),
+    ],
+)
+def test_quoted_strings(line: str, expected: str) -> None:
+    assert template(line) == expected
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("GET /x?a=1&b=2 ok", "GET /x?<q> ok"),
+        ("GET /x?a=1&b=[redacted]&c=%20x ok", "GET /x?<q> ok"),
+        ("GET /x?a[]=1&a[]=2 ok", "GET /x?<q> ok"),
+        ("(GET /x?a=1)", "(GET /x?<q>)"),
+        ("GET /x?a=https://example.com/y?z=1", "GET /x?<q>"),
+        # A question mark that does not open a query string.
+        ("Is it down? yes", "Is it down? yes"),
+        ("GET /x?flag ok", "GET /x?flag ok"),
+        ("what?x", "what?x"),
+    ],
+)
+def test_query_strings(line: str, expected: str) -> None:
+    assert template(line) == expected
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("took 12ms", "took <n>"),
+        ("used 3.5GB of 8GiB", "used <n> of <n>"),
+        ("disk 91% full", "disk <n> full"),
+        ("retry 3 of 5", "retry <n> of <n>"),
+        ("temp -4.5 C", "temp -<n> C"),
+        ("1,234 rows", "<n>,<n> rows"),
+        ("(code 23)", "(code <n>)"),
+        ("pid=4821", "pid=<n>"),
+        ("kernel 6.1.0 booted", "kernel <n> booted"),
+        ("[Errno 111]", "[Errno <n>]"),
+        ("30s", "<n>"),
+        # A digit after a letter is part of a name.
+        ("disk sda1 full", "disk sda1 full"),
+        ("utf8 decode failed", "utf8 decode failed"),
+        ("zigbee2mqtt stopped", "zigbee2mqtt stopped"),
+        ("http2 stream reset", "http2 stream reset"),
+        ("ipv4 only", "ipv4 only"),
+        ("worker_3 died", "worker_<n> died"),
+        ("SyncWorker_12", "SyncWorker_<n>"),
+        ("psycopg2.OperationalError", "psycopg2.OperationalError"),
+        # ASCII digits only.
+        ("٣ items", "٣ items"),
+    ],
+)
+def test_numbers(line: str, expected: str) -> None:
+    assert template(line) == expected
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        # The message of a JSON or logfmt line, under any of its keys, in any case.
+        ('{"msg":"disk full"}', '{"msg":"disk full"}'),
+        ('{"msg": "disk full"}', '{"msg": "disk full"}'),
+        ('{ "msg" : "disk full" }', '{ "msg" : "disk full" }'),
+        ('{"MSG":"Disk Full"}', '{"MSG":"Disk Full"}'),
+        ('{"level":"error","message":"x"}', '{"level":"error","message":"x"}'),
+        ('msg="disk full" path="/data"', 'msg="disk full" path=<str>'),
+        ('Err="timed out" reason="gone"', 'Err="timed out" reason="gone"'),
+        ("msg='disk full'", "msg='disk full'"),
+        ('event="x" detail="y" description="z" status="s" lvl="l" severity="v"', None),
+        # What is inside a kept string is masked like any other text.
+        ('msg="open 192.0.2.1:80 in 12ms"', 'msg="open <ip> in <n>"'),
+        ('msg="job 3f2a9c1e-7b4d-4e8a-9c3b-1a2b3c4d5e6f took 3s"', 'msg="job <uuid> took <n>"'),
+        (r'{"msg":"cannot open \"/data/x\" now"}', '{"msg":"cannot open <str> now"}'),
+        ("msg=\"it's 'x' here\"", 'msg="it\'s <str> here"'),
+        # Any other key holds a value.
+        ('{"msg":"a","path":"/data","host":"db-1"}', '{"msg":"a",<str>:<str>,<str>:<str>}'),
+        ('error_message="disk full"', "error_message=<str>"),
+        ('x.msg="disk full"', "x.msg=<str>"),
+        ('xmsg="disk full"', "xmsg=<str>"),
+        ('msgs="disk full"', "msgs=<str>"),
+        ('"msg" "disk full"', "<str> <str>"),
+        # The argument of a printed exception.
+        ("Error('boom 3')", "Error('boom <n>')"),
+        ("ValueError('bad 3')", "ValueError('bad <n>')"),
+        ("OSError(2, 'No such file')", "OSError(<n>, 'No such file')"),
+        ("DeprecationWarning('old')", "DeprecationWarning('old')"),
+        ('KeyboardException("x")', 'KeyboardException("x")'),
+        ("Error(\"say 'hi'\")", 'Error("say <str>")'),
+        # Not one: the name is not an exception, or the string is not its argument.
+        ("Foo('boom')", "Foo(<str>)"),
+        ("ValueError: bad int() with base 10: 'abc'", "ValueError: bad int() with base <n>: <str>"),
+        ("KeyError: 'x'", "KeyError: <str>"),
+        ("Error(foo('x'))", "Error(foo(<str>))"),
+        # Only a string before any other quote, after bare arguments, is the message.
+        ("Error('a', 'b')", "Error('a', <str>)"),
+    ],
+)
+def test_message_strings_are_kept(line: str, expected: str | None) -> None:
+    if expected is None:
+        assert template(line) == line
+    else:
+        assert template(line) == expected
+
+
+def test_the_redaction_marker_stays() -> None:
+    assert template(f"password={REDACTED} retry 3") == f"password={REDACTED} retry <n>"
+    assert template(f'token="{REDACTED}" retry 3') == f'token="{REDACTED}" retry <n>'
+    assert (
+        template(f"user {REDACTED}@example.com {REDACTED}")
+        == f"user {REDACTED}@example.com {REDACTED}"
+    )
+    assert template(f"{REDACTED}{REDACTED}") == f"{REDACTED}{REDACTED}"
+
+
+def test_whitespace_is_collapsed() -> None:
+    assert template("  a \t b\u00a0 c  ") == "a b c"
+    assert template("") == ""
+    assert template(" \n\t ") == ""
+
+
+def test_the_template_is_truncated() -> None:
+    long = template("word " * 200)
+    assert len(long) <= 300
+    assert long == ("word " * 60).rstrip()
+
+
+# --- several lines -----------------------------------------------------------------------------
+
+
+def test_multi_line_template_uses_first_and_last_line() -> None:
+    text = (
+        "Traceback (most recent call last):\n"
+        '  File "/app/x.py", line 4, in f\n'
+        "    g()\n"
+        "KeyError: 'k7'"
+    )
+    assert template(text) == "Traceback (most recent call last): | KeyError: <str>"
+
+
+def test_the_middle_of_an_event_does_not_matter() -> None:
+    one = template("start 1\nmiddle a\nend 3")
+    two = template("start 1\nsomething else entirely\nmore\nend 3")
+    assert one == two == "start <n> | end <n>"
+
+
+def test_two_lines_are_joined_with_a_bar() -> None:
+    assert template("first 1\nlast 2") == "first <n> | last <n>"
+
+
+def test_trailing_blank_lines_are_not_the_last_line() -> None:
+    assert template("first 1\nlast 2\n\n  \n") == "first <n> | last <n>"
+    assert template("first 1\n") == "first <n>"
+
+
+def test_the_template_keeps_the_start_of_each_line() -> None:
+    first = "a" * 250 + " 1\n" + "middle\n" + "z" * 250 + " 2"
+    assert template(first) == ("a" * 250 + " <n> | " + "z" * 250)[:300]
+
+
+# --- stability ---------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("line", ALL_LINES)
+def test_template_is_stable_under_reapplication(line: str) -> None:
+    once = template(line)
+    assert template(once) == once
+
+
+def test_the_level_corpus_is_stable_too() -> None:
+    for line, _ in CASES:
+        once = template(line)
+        assert template(once) == once
+
+
+_PIECES = [
+    *"0123456789abcdefABCDEFxXzZ",
+    *" \t\n\n\"'\\?&=:.,;/-_+%@#!()[]{}<>|*~",
+    "[redacted]",
+    'msg="',
+    '"msg":"',
+    "level=",
+    "Error(",
+    "KeyError(",
+    "err='",
+    '\\"',
+    "<n>",
+    "<ts>",
+    "<ip>",
+    "<hex>",
+    "<str>",
+    "<uuid>",
+    "<email>",
+    "<mac>",
+    "?<q>",
+    "0x",
+    "::",
+    "192.0.2.1",
+    "2001:db8::1",
+    "[::1]:80",
+    "12:30:45",
+    "2026-01-02T03:04:05Z",
+    "Jan 2 03:04:05",
+    "aa:bb:cc:dd:ee:ff",
+    "deadbeef",
+    "9f8e7d6c5b4a",
+    "user@example.com",
+    "3f2a9c1e-7b4d-4e8a-9c3b-1a2b3c4d5e6f",
+    "12ms",
+    "91%",
+    "3.5GB",
+    "sda1",
+    "\u2019",
+    "\u0130",
+    "\u00e9",
+    "\u00a0",
+    "\r",
+]
+
+
+def test_template_is_stable_over_seeded_fuzz() -> None:
+    rng = random.Random(20261110)  # noqa: S311 -- reproducible test data, not security
+    for _ in range(4000):
+        text = "".join(rng.choice(_PIECES) for _ in range(rng.randint(1, 60)))
+        once = template(text)
+        assert len(once) <= 300
+        assert template(once) == once, repr(text)
+
+
+def test_template_is_stable_over_long_fuzz() -> None:
+    rng = random.Random(7)  # noqa: S311 -- reproducible test data, not security
+    for _ in range(40):
+        text = "".join(rng.choice(_PIECES) for _ in range(rng.randint(400, 1500)))
+        once = template(text)
+        assert template(once) == once, repr(text)
+
+
+# --- cost --------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "unit",
+    [
+        "a",
+        "1.2.3.4 ",
+        'x "\\',
+        "'a ",
+        "?a",
+        "@",
+        ":",
+        "ab:",
+        "0x",
+        "9f8e7d6c5",
+        "a@b.",
+        "1 ",
+        " ",
+        "<n>",
+        "[redacted]",
+        'msg="a" ',
+        '"msg":"a",',
+        "Error('a' ",
+        'msg="\\"',
+        "'a' ",
+        '"a" ',
+    ],
+)
+def test_a_two_megabyte_line_is_cheap(unit: str) -> None:
+    text = unit * (2_000_000 // len(unit))
+    started = time.perf_counter()
+    result = template(text)
+    assert time.perf_counter() - started < 0.5
+    assert len(result) <= 300
+
+
+def test_a_two_megabyte_event_of_many_lines_is_cheap() -> None:
+    text = "\n".join(f"line {number} 192.0.2.1" for number in range(100_000))
+    started = time.perf_counter()
+    assert template(text) == "line <n> <ip> | line <n> <ip>"
+    assert time.perf_counter() - started < 0.5
+
+
+# --- fingerprint -------------------------------------------------------------------------------
+
+
+def test_fingerprint_separates_sources_and_streams() -> None:
+    t = "x"
+    assert len({fingerprint(1, "a", t), fingerprint(2, "a", t), fingerprint(1, "b", t)}) == 3
+    assert re.fullmatch(r"[0-9a-f]{32}", fingerprint(1, "a", t))
+
+
+def test_fingerprint_is_deterministic_and_depends_on_the_template() -> None:
+    assert fingerprint(1, "a", "x") == fingerprint(1, "a", "x")
+    assert fingerprint(1, "a", "x") != fingerprint(1, "a", "y")
+
+
+def test_fingerprint_fields_cannot_run_together() -> None:
+    assert fingerprint(1, "ab", "c") != fingerprint(1, "a", "bc")
+    assert fingerprint(11, "a", "c") != fingerprint(1, "1a", "c")
+
+
+def test_fingerprint_is_the_documented_hash() -> None:
+    import hashlib
+
+    expected = hashlib.sha256(b"7\x1fweb\x1ferror <n>").hexdigest()[:32]
+    assert fingerprint(7, "web", "error <n>") == expected
+
+
+def test_fingerprint_accepts_any_text() -> None:
+    assert re.fullmatch(r"[0-9a-f]{32}", fingerprint(1, "\ud800", "\ud800 ✓"))

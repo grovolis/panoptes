@@ -84,8 +84,9 @@ src/panoptes/           the hub
   api/                  the FastAPI app, the health endpoint and static file serving
   db/                   the SQLite engine, the tables in schema.py and the Alembic migrations
   store/                what the watcher reads and writes in the database
-  pipeline/             the pure stages that turn log lines into events: cleaning, joining, levels
-                        and redaction, whose rules are in pipeline/redaction/
+  pipeline/             the pure stages that turn log lines into events: cleaning, joining, levels,
+                        redaction (its rules are in pipeline/redaction/), fingerprints
+                        and the choice of candidates
 tests/unit/             tests of single modules
 tests/integration/      tests against a real SQLite database and the HTTP app
 tests/corpus/           synthetic log lines, with the answer each should get
@@ -116,7 +117,7 @@ Behaviour is added test-first, and a change without a test needs a reason in the
 What is tested today:
 
 - **Unit tests** in `tests/unit` cover settings, the pre-start checks and the command line, including the plain one-sentence errors for a bad setting, a busy port and an unwritable data directory, and the pipeline stages that clean and join log lines, detect their level and strip secrets from them.
-- **Corpora** in `tests/corpus` are lists of log lines, each paired with the result the code must give. `levels.py` holds the lines for level detection, grouped by the rule they exercise and including near misses that a naive rule would get wrong. A corpus is synthetic: every line is written by hand in the style of the software it imitates, with invented hosts, names and numbers, and never copied from a real system. To fix a misread line, add it to the corpus first, then change the code.
+- **Corpora** in `tests/corpus` are lists of log lines, each paired with the result the code must give. `levels.py` holds the lines for level detection, grouped by the rule they exercise and including near misses that a naive rule would get wrong. `fingerprints.py` holds groups of lines that are the same problem with different identifiers, which must share one template, and no two groups may: a change to the masks needs a group or a line there, and the near misses that differ in one word are what stop a mask from merging problems. A corpus is synthetic: every line is written by hand in the style of the software it imitates, with invented hosts, names and numbers, and never copied from a real system. To fix a misread line, add it to the corpus first, then change the code.
 
   `secrets.py` holds lines with secrets in them, each with the substrings that must not survive redaction, and lines that must come back unchanged because a sensitive word in them is only a word. Its secrets have the shape of the real formats (the right prefix, length and alphabet) but are visibly fake, and none is written out in the file. Each is built when the module is imported, from a prefix joined to a repeated or made-up body, and armour lines such as a private key's are assembled from pieces. That keeps every committed line clear of the patterns that Gitleaks in CI, and GitHub's push protection once the repository is public, look for. The lines are grouped by what they test, and each group of secrets has near misses beside it in `KEEP`: lines that a rule could wrongly change, such as `failed to refresh token: connection refused` or `docker run -u 1000:1000`. Write new cases the same way, and run the scan before you push (see the `secrets` job in [.github/workflows/ci.yml](../.github/workflows/ci.yml)).
 
@@ -131,4 +132,4 @@ What is tested today:
 
 Coverage of the Python package must stay at 90 % or above.
 
-The design's test plan (section 14 of the [design](specs/2026-11-10-panoptes-design.md)) adds suites as the features arrive: a corpus of synthetic log lines for fingerprinting (level detection and redaction have theirs already), the issue lifecycle as a state machine, cost accounting, provider adapters against recorded responses, and fake Docker and Home Assistant APIs for the sources. The build uses fakes only and needs no real credentials. Every fixture is synthetic: never paste real log lines, hostnames, addresses or tokens into a test.
+The design's test plan (section 14 of the [design](specs/2026-11-10-panoptes-design.md)) adds suites as the features arrive: a corpus of synthetic log lines for fingerprinting (level detection, redaction and fingerprinting have theirs already), the issue lifecycle as a state machine, cost accounting, provider adapters against recorded responses, and fake Docker and Home Assistant APIs for the sources. The build uses fakes only and needs no real credentials. Every fixture is synthetic: never paste real log lines, hostnames, addresses or tokens into a test.
