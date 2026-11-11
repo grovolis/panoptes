@@ -30,7 +30,13 @@ from panoptes.pipeline.observations import Observation, docker_observations, str
 from panoptes.pipeline.redact import Redactor
 from panoptes.pipeline.select import is_candidate
 from panoptes.pipeline.types import Level, LogEvent
-from panoptes.sources.base import LogBatch, Source, SourceUnreachable, StreamInfo
+from panoptes.sources.base import (
+    InvalidCheckpoint,
+    LogBatch,
+    Source,
+    SourceUnreachable,
+    StreamInfo,
+)
 from panoptes.store import pipeline as store
 from panoptes.store.pipeline import IgnoreRules, IssueKey, PatternCount, StoredSource
 from panoptes.store.settings import PipelineSettings, get_pipeline_settings
@@ -138,10 +144,7 @@ async def run_once(
     except Exception as exc:
         tally.errors.append(f"The run stopped early. {_sentence(exc, 'the run')}")
     if tally.clock_behind:
-        tally.errors.append(
-            f"The clock is behind the time {tally.clock_behind} issues were last seen, so they "
-            "were left as they were on this run; check the system clock."
-        )
+        tally.errors.append(_clock_sentence(tally.clock_behind))
     finished_ms = started_ms + int((time.monotonic() - clock) * 1000)
     run_id = await _record_run(engine, started_ms, finished_ms, tally)
     return RunSummary(
@@ -156,6 +159,14 @@ async def run_once(
         truncated_streams=tally.truncated_streams,
         errors=tuple(tally.errors),
     )
+
+
+def _clock_sentence(count: int) -> str:
+    if count == 1:
+        what = "1 issue was last seen, so it was left as it was"
+    else:
+        what = f"{count} issues were last seen, so they were left as they were"
+    return f"The clock is behind the time {what} on this run; check the system clock."
 
 
 async def _run_sources(
@@ -300,10 +311,11 @@ async def _read(
     checkpoint = None if stored is None else stored.checkpoint
     try:
         return await _fetch(run, src, info, checkpoint), False
-    except ValueError:
+    except InvalidCheckpoint:
         if checkpoint is None:
             raise
-    # A checkpoint the source cannot read would fail the stream on every run.
+    # A checkpoint the source cannot read would fail the stream on every run. Any other error
+    # leaves the checkpoint where it is, so that nothing is read twice.
     return await _fetch(run, src, info, None), True
 
 

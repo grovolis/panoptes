@@ -48,8 +48,8 @@ case in the tests (the rule's own start repeated, joined by each character that 
 hold) and a row in the generated matrix.
 
 A line cut at the length limit ends in the truncation marker, and a secret cut there no longer
-has the shape a rule knows it by. So the token right before each marker is redacted whatever it
-looks like, unless it already ends in one.
+has the shape a rule knows it by. So the token right before a marker that ends a line is redacted
+whatever it looks like, unless it already ends in one; the marker anywhere else is only text.
 
 Extra patterns come from the user and are trusted for what they match, not for how they match.
 They run after the built-in rules, on the text between markers, so they cannot rewrite one, and
@@ -131,10 +131,14 @@ def _built_in(text: str) -> str:
 
 
 def _cut_tokens(text: str) -> str:
+    """Redact the token before each marker that ends a line, which is where cleaning puts one."""
     if TRUNCATED not in text:
         return text
     parts = text.split(TRUNCATED)
     for i, head in enumerate(parts[:-1]):
+        # A marker with more of the line after it is text that happens to read like one.
+        if parts[i + 1][:1] not in ("", "\n"):
+            continue
         start = len(head)
         while start > 0 and not head[start - 1].isspace():
             start -= 1
@@ -142,6 +146,21 @@ def _cut_tokens(text: str) -> str:
         if token and not token.endswith(REDACTED):
             parts[i] = head[:start] + REDACTED
     return TRUNCATED.join(parts)
+
+
+def _settled(text: str) -> str:
+    """The built-in rules and the cut tokens, until neither changes anything.
+
+    Redacting a cut token can change what a rule sees on the line, so the rules run again
+    afterwards; text still changing after the last run is replaced whole, as in `_built_in`.
+    """
+    text = _built_in(text)
+    for _ in range(_MAX_PASSES):
+        cut = _cut_tokens(text)
+        if cut == text:
+            return text
+        text = _built_in(cut)
+    return REDACTED
 
 
 def _whole(found: re.Match[str]) -> str:
@@ -165,7 +184,7 @@ class Redactor:
 
     def redact(self, text: str) -> str:
         try:
-            text = _cut_tokens(_built_in(text))
+            text = _settled(text)
             for pattern in self._extra:
                 text = REDACTED.join(pattern.sub(_whole, part) for part in text.split(REDACTED))
         except Exception:

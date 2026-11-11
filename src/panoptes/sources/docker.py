@@ -19,7 +19,13 @@ import httpx
 
 from panoptes.pipeline.normalise import TRUNCATED, clean_text
 from panoptes.pipeline.types import RawLine
-from panoptes.sources.base import ContainerState, LogBatch, SourceUnreachable, StreamInfo
+from panoptes.sources.base import (
+    ContainerState,
+    InvalidCheckpoint,
+    LogBatch,
+    SourceUnreachable,
+    StreamInfo,
+)
 
 __all__ = [
     "DockerSource",
@@ -246,12 +252,12 @@ def _positions(checkpoint: str) -> tuple[int, int]:
     try:
         token = json.loads(checkpoint)
     except (ValueError, RecursionError) as exc:
-        raise ValueError("not a Docker checkpoint") from exc
+        raise InvalidCheckpoint("not a Docker checkpoint") from exc
     if not isinstance(token, dict) or set(token) != {"out", "err"}:
-        raise ValueError("not a Docker checkpoint")
+        raise InvalidCheckpoint("not a Docker checkpoint")
     positions = token["out"], token["err"]
     if not all(isinstance(p, int) and not isinstance(p, bool) and p >= 0 for p in positions):
-        raise ValueError("not a Docker checkpoint")
+        raise InvalidCheckpoint("not a Docker checkpoint")
     return positions
 
 

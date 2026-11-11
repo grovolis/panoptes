@@ -701,6 +701,9 @@ PIECES = [
     " expired",
     " connection",
     "none",
+    # Where a line was cut at the length limit, as cleaning marks it.
+    TRUNCATED,
+    TRUNCATED + "\n",
 ]
 ALPHABETS = [
     "abcxyz019 ",
@@ -1925,3 +1928,44 @@ def test_only_the_token_against_the_cut_is_redacted() -> None:
     assert redactor.redact("nothing cut here") == "nothing cut here"
     once = redactor.redact('password="x' + TRUNCATED)
     assert redactor.redact(once) == once and "x" + TRUNCATED not in once
+
+
+def test_the_marker_inside_a_line_is_only_text() -> None:
+    redactor = Redactor()
+    text = "a b cdef" + TRUNCATED + " more text"
+    assert redactor.redact(text) == text
+    assert redactor.redact("cdef" + TRUNCATED + "\n" + "gh" + TRUNCATED) == (
+        "[redacted]" + TRUNCATED + "\n[redacted]" + TRUNCATED
+    )
+
+
+def test_cut_lines_reach_the_fixed_point_in_one_call() -> None:
+    rng = random.Random(7)  # noqa: S311 -- reproducible test data, not security
+    redactor = Redactor()
+    atoms = [
+        TRUNCATED,
+        REDACTED,
+        " ",
+        "\n",
+        "\t",
+        '"',
+        "'",
+        "=",
+        ":",
+        "password",
+        "token",
+        "abc",
+        "ghp_" + "a" * 36,
+        "https://u:p@h",
+        "[",
+        "]",
+        "\u2026",
+        "x",
+    ]
+    changed = []
+    for _ in range(50_000):
+        text = "".join(rng.choice(atoms) for _ in range(rng.randint(1, 12)))
+        once = redactor.redact(text)
+        if redactor.redact(once) != once:
+            changed.append(text)
+    assert changed == []

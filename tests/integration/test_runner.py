@@ -812,3 +812,48 @@ async def test_a_long_title_is_cut(env: Env) -> None:
     await env.run(T0)
     [issue] = await env.issues()
     assert len(issue.title) <= 300
+
+
+class FlakyFetch:
+    """A source whose first read from a checkpoint fails with a ValueError of its own."""
+
+    def __init__(self, inner: DockerSource) -> None:
+        self.inner = inner
+        self.failed = False
+
+    async def list_streams(self) -> list[StreamInfo]:
+        return await self.inner.list_streams()
+
+    async def fetch_logs(self, stream: StreamInfo, **kwargs: Any) -> LogBatch:
+        if kwargs["checkpoint"] is not None and not self.failed:
+            self.failed = True
+            raise ValueError("a parse problem inside the source")
+        return await self.inner.fetch_logs(stream, **kwargs)
+
+    async def aclose(self) -> None:
+        await self.inner.aclose()
+
+
+async def test_a_value_error_from_the_source_keeps_the_checkpoint(env: Env) -> None:
+    app = env.fake.add("app", lines=[err(f"job {n} failed") for n in range(20)])
+    await env.run(T0)
+    before = (await env.stream("app")).checkpoint
+    env.fake.log(app, [err("job 99 failed")])
+    inner = env.sources[env.source_id]
+    assert isinstance(inner, DockerSource)
+    s = await run_once(env.engine, {env.source_id: FlakyFetch(inner)}, now_ms=T0 + 5 * MIN)
+    assert (s.events_read, len(s.errors)) == (0, 1)
+    assert (await env.stream("app")).checkpoint == before
+    assert [c.kind for c in await env.changes()] == ["created"]
+    s = await env.run(T0 + 10 * MIN)
+    [issue] = await env.issues()
+    assert (s.events_read, issue.count) == (1, 21)
+
+
+async def test_one_issue_behind_the_clock_is_one_issue(env: Env) -> None:
+    app = env.fake.add("app", lines=[err("job 4 failed")])
+    await env.run(T0)
+    env.fake.log(app, [err("job 5 failed")])
+    s = await env.run(T0 - 10 * MIN)
+    [error] = s.errors
+    assert "1 issue was last seen" in error

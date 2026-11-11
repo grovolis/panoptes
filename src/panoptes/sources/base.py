@@ -13,6 +13,10 @@ class SourceUnreachable(Exception):
     """The source cannot be read. The message is one plain sentence, with the fix where known."""
 
 
+class InvalidCheckpoint(ValueError):
+    """A checkpoint the source cannot read, so the stream has to start again from a time."""
+
+
 @dataclass(frozen=True)
 class ContainerState:
     status: str
@@ -52,7 +56,7 @@ class Source(Protocol):
     async def list_streams(self) -> list[StreamInfo]: ...
 
     # Reads after `checkpoint`, a value this source returned earlier; with none, after `start_ns`.
-    # A checkpoint the source cannot read raises ValueError.
+    # A checkpoint the source cannot read raises InvalidCheckpoint.
     async def fetch_logs(
         self,
         stream: StreamInfo,
