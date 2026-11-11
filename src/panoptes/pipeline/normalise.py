@@ -412,12 +412,18 @@ _KLOG = re.compile(
     r"(?:\.\d{1,9})?(?=[ \t])"
 )
 _KLOG_LEVELS = {"I": Level.INFO, "W": Level.WARNING, "E": Level.ERROR, "F": Level.CRITICAL}
-# Traefik and zerolog: the first token, or the token after a leading timestamp of one or two
-# tokens that hold a digit and a colon or a dash (`2026-01-02T03:04:05Z WRN`, `3:04PM INF`).
-# `FTL` and `PNC` are also names (`PNC Bank`), so they count only after a timestamp.
-_LEADING_TIME = r"(?=[^ \t]{0,40}?\d)(?=[^ \t]{0,40}?[:-])[^ \t]{4,40}[ \t]{1,4}"
+# Traefik and zerolog: the first token, or the token after a leading time: an ISO date with or
+# without its clock, a clock time, or a syslog date (`2026-01-02T03:04:05Z WRN`, `3:04PM INF`).
+# `FTL` and `PNC` are also names (`PNC Bank`), so they count only after a time.
+_ZONE_AT_END = r"(?:Z|[+-]\d\d:?\d\d)?"
+_CLOCK_TOKEN = rf"\d{{1,2}}:\d\d(?::\d\d(?:[.,]\d{{1,9}})?)?(?:[AaPp][Mm])?{_ZONE_AT_END}"
+_DATE_TOKEN = rf"\d{{4}}[-/]\d\d[-/]\d\d(?:T{_CLOCK_TOKEN})?{_ZONE_AT_END}"
+_SYSLOG_DATE = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) {1,2}\d{1,2} \d\d:\d\d:\d\d"
+_LEADING_TIME = (
+    rf"(?:{_SYSLOG_DATE}|{_DATE_TOKEN}(?:[ \t]{{1,4}}{_CLOCK_TOKEN})?|{_CLOCK_TOKEN})[ \t]{{1,4}}"
+)
 _SHORT_AT_START = re.compile(
-    rf"(?:(?:{_LEADING_TIME}){{1,2}}({_SHORT_WORDS})|(TRC|DBG|INF|WRN))(?=[ \t]|$)", re.ASCII
+    rf"(?:{_LEADING_TIME}({_SHORT_WORDS})|(TRC|DBG|INF|WRN))(?=[ \t]|$)", re.ASCII
 )
 # Go's runtime, for a failure that no program can recover from. Exact case.
 _GO_FATAL = "fatal error: "

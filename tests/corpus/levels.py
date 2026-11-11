@@ -376,6 +376,12 @@ CASES: list[tuple[str, Level | None]] = [
     ("-INF to INF range", None),
     ("value is INF", None),
     ("2026-01-02T03:04:05Z PNC Bank import finished", CRT),
+    # The time before them has to be a time: an ISO date, a clock time or a syslog date.
+    ("ID-42 PNC payment ok", None),
+    ("build-2026 DBG x", None),
+    ("Jan  2 03:04:05 FTL disk gone", CRT),
+    ("2026/01/02 03:04:05.123 WRN slow", WRN),
+    ("03:04:05.123+01:00 PNC unrecoverable", CRT),
     # --- Laravel -------------------------------------------------------------------------------
     ("[2026-01-02 03:04:05] production.ERROR: SQLSTATE[HY000] [2002] Connection refused", ERR),
     ("[2026-01-02 03:04:05] local.WARNING: Undefined index: id", WRN),

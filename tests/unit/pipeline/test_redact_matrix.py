@@ -773,17 +773,14 @@ FLAG_LEADS = (
     "x,password = {flag}",
 )
 SENSITIVE_FLAGS = ("--password", "--api-key", "--client-secret", "--token")
-FLAG_VALUES = (MIXED, WORD, "auth", "identified", "Basic")
+# Not a scheme word: after a flag one announces a credential afresh, which its rule reads.
+FLAG_VALUES = (MIXED, WORD, "auth", "identified", "api_key")
 
 
 def _flag_value_cases() -> Iterator[tuple[str, str, str]]:
     for lead, flag, value, after in itertools.product(
         FLAG_LEADS, SENSITIVE_FLAGS, FLAG_VALUES, ("", " user=bob", " AUTH PLAIN")
     ):
-        # Excluded: after a scheme word, a sensitive name with a word after it (`--password auth
-        # user=bob`) is read as that name and its value, which is where its secret would be.
-        if lead.startswith(("Bearer", "Basic")) and value == "auth" and after == " user=bob":
-            continue
         line = lead.format(flag=flag, curl=CURL) + f" {value}{after}"
         yield f"flag value: {lead.format(flag=flag, curl=CURL)}", line, value
 
@@ -796,6 +793,55 @@ def test_the_value_of_a_sensitive_flag_another_rule_reached_is_redacted() -> Non
         out = REDACTOR.redact(line)
         lead = line[: line.rindex(value)]
         if value in out[len(REDACTOR.redact(lead.rstrip())) :] or REDACTED not in out:
+            failures.append((kind, line, out))
+    _report(failures, total)
+
+
+# A scheme word, in any spelling, then a sensitive flag whose value holds a sensitive word, then
+# a word that is not ordinary: the value is the flag's, whatever it looks like.
+SCHEME_SPELLINGS = (
+    "Bearer",
+    "BEARER",
+    "bEaReR",
+    "basic",
+    "Bearer:",
+    "basic=",
+    "Bearer=>",
+    "bearer:=",
+)
+VALUE_FLAGS = (
+    "--password",
+    "--passwd",
+    "--secret",
+    "--client-secret",
+    "--db-password",
+    "--token",
+    "--access-token",
+    "--auth-token",
+    "--apikey",
+    "--api_key",
+    "--auth",
+    "--passphrase",
+)
+NAMED_VALUES = ("Password1!", "MySecret99", "tokenX7k2", "X-Auth-Token9", "api_key Zq9xLm2w")
+FOLLOWING = ("", " -u bob", " --region eu", " https://api.example.org", " done")
+
+
+def _scheme_flag_cases() -> Iterator[tuple[str, str, str]]:
+    for scheme, flag, value, following in itertools.product(
+        SCHEME_SPELLINGS, VALUE_FLAGS, NAMED_VALUES, FOLLOWING
+    ):
+        secret = value.split()[-1]
+        yield f"scheme flag: {scheme} {flag}", f"{scheme} {flag} {value}{following}", secret
+
+
+def test_a_sensitive_flag_after_a_scheme_word_loses_its_value() -> None:
+    failures: list[tuple[str, str, str]] = []
+    total = 0
+    for kind, line, secret in _scheme_flag_cases():
+        total += 1
+        out = REDACTOR.redact(line)
+        if secret in out:
             failures.append((kind, line, out))
     _report(failures, total)
 

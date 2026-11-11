@@ -10,9 +10,11 @@ from panoptes.pipeline.redaction.containers import redact_container
 from panoptes.pipeline.redaction.text import (
     BARE_VALUE,
     BLANK,
+    BLANKS,
     KEY_CHARS,
     QUOTES,
     REDACTED,
+    TO_LINE_END,
     WORD,
     Edit,
     end_of,
@@ -52,6 +54,8 @@ _FLAG = re.compile(r"-{1,2}[A-Za-z][A-Za-z_.-]*+")
 _AUTH_HERE = re.compile(
     rf"auth{BLANK}++(?:plain|login|xoauth2|oauthbearer){BLANK}++\S", re.IGNORECASE | re.ASCII
 )
+_SET_PASSWORD_HERE = re.compile(rf"set{BLANK}++password{BLANK}++for{BLANK}", re.I | re.A)
+_PASSWORD_FOR_HERE = re.compile(rf"password{BLANK}++for{BLANK}++[^{BLANKS}\n=]", re.I | re.A)
 _IDENTIFIED_HERE = re.compile(
     rf"identified{BLANK}++(?:with{BLANK}++\w++{BLANK}++)?by{BLANK}++[\"']",
     re.IGNORECASE | re.ASCII,
@@ -199,6 +203,23 @@ def is_flag(word: str) -> bool:
     return _FLAG.fullmatch(word) is not None and classify(word).kind != NOT_SENSITIVE
 
 
+def begins_a_credential(text: str, start: int, end: int) -> bool:
+    """Whether the word `text[start:end]` announces a credential that its own rule reads after
+    it: a scheme word (also as the key of a pair, `Basic:=`), SMTP `AUTH PLAIN`, SQL
+    `IDENTIFIED BY` or `SET PASSWORD FOR`."""
+    word = text[start:end]
+    lowered = lower_ascii(word)
+    if lowered in _SCHEMES or _SCHEME_KEY.fullmatch(word):
+        return is_blank(text[end : end + 1]) or _SCHEME_KEY.fullmatch(word) is not None
+    here = {
+        "auth": _AUTH_HERE,
+        "identified": _IDENTIFIED_HERE,
+        "set": _SET_PASSWORD_HERE,
+        "password": _PASSWORD_FOR_HERE,
+    }
+    return lowered in here and here[lowered].match(text, start) is not None
+
+
 def _starts_a_reading(text: str, start: int, end: int) -> bool:
     """Whether the word `text[start:end]` begins what a rule reads as a whole.
 
@@ -209,13 +230,9 @@ def _starts_a_reading(text: str, start: int, end: int) -> bool:
     word = text[start:end]
     if not is_blank(text[end : end + 1]) or skip_blanks(text, end) >= len(text):
         return False
-    lowered = lower_ascii(word)
-    if lowered in _SCHEMES or _SCHEME_KEY.fullmatch(word):
+    if begins_a_credential(text, start, end):
         return True
-    if lowered in ("auth", "identified"):
-        return (_AUTH_HERE if lowered == "auth" else _IDENTIFIED_HERE).match(
-            text, start
-        ) is not None
+    lowered = lower_ascii(word)
     # Only a name and nothing else: a value that merely holds one (`:x9api_key`, or a secret
     # glued to a flag) is a value.
     if word.startswith("-"):
@@ -251,6 +268,14 @@ def and_what_it_names(
     end, edits = redaction[0], list(redaction[1])
     while (named := _named_value(text, start, end, announce)) is not None:
         end, announced = named
+        if announced:
+            value = flag_value(text, announced, end)
+            if value is None:
+                # No value here: the caller reads on from the end of the flag.
+                while end > 0 and is_blank(text[end - 1]):
+                    end -= 1
+                return end, edits
+            return value[0], edits + value[1]
         while True:
             start = skip_blanks(text, end)
             delimited = delimited_value(text, start)
@@ -264,9 +289,8 @@ def and_what_it_names(
                 return end, edits
             if (
                 (stops is not None and stops(text, start, end))
-                or (_starts_a_reading(text, start, end) and not _flag_takes(announced, word))
+                or _starts_a_reading(text, start, end)
                 or (announced == "" and is_ordinary(plain(word)))
-                or (announced and flag_keeps(announced, word))
             ):
                 # Resume before the blanks, so that the caller reads the word as it would
                 # have if nothing had been read here.
@@ -282,12 +306,61 @@ def and_what_it_names(
     return end, edits
 
 
-def _flag_takes(announced: str | None, word: str) -> bool:
-    """Whether a flag takes a scheme word as its value (`--password Basic`), as the flag rule
-    does: there the word is the secret, not the start of a credential."""
-    return bool(announced) and (
-        lower_ascii(word) in _SCHEMES or _SCHEME_KEY.fullmatch(word) is not None
-    )
+def starts_a_pair(text: str, start: int) -> bool:
+    """Whether the word at `start` is a sensitive key with its separator, glued or after it."""
+    end = end_of(WORD, text, start)
+    return end > start and _named_value(text, start, end, announce=False) is not None
+
+
+def flag_value(text: str, flag: str, start: int) -> Redaction | None:
+    """Redact the value of the sensitive flag `flag`, which is the token at `start`.
+
+    It is the next token, whatever it looks like, unless it is another flag or one the flag
+    rule keeps (nothing, a count); a separator standing on its own before it is stepped over.
+    A sensitive name glued to its separator, or before one, is a pair, and goes with its value;
+    a bare sensitive name, or a token ending in a scheme word, goes with the word after it,
+    since either may be the secret. None if there is no value to redact.
+    """
+    start = skip_blanks(text, start)
+    end = end_of(WORD, text, start)
+    while text[start:end] in _SEPARATORS and is_blank(text[end : end + 1]):
+        start = skip_blanks(text, end)
+        end = end_of(WORD, text, start)
+    # An escaped quote opens no string here: the flag rule reads it as a bare token too.
+    delimited = None if text.startswith("\\", start) else delimited_value(text, start)
+    if delimited is not None:
+        return delimited
+    token = text[start:end]
+    if not token or _FLAG.fullmatch(token) or is_marked(token) or flag_keeps(flag, token):
+        return None
+    if begins_a_credential(text, start, end):
+        # `--auth-type bearer` aside, a scheme word or `AUTH PLAIN` here announces the
+        # credential after it, which its own rule reads.
+        return None
+    edits = [Edit(start, end, REDACTED)]
+    pair = _named_value(text, start, end, announce=False)
+    if pair is not None:
+        if classify(token.rstrip("\"':=> ")).authorization:
+            # An `Authorization` header's value runs to the end of the line.
+            line_end = end_of(TO_LINE_END, text, pair[0])
+            return line_end, [*edits, Edit(pair[0], line_end, REDACTED)]
+        # A pair: the key loop reads its value, with the ordinary words before it.
+        return and_what_it_names(text, start, (end, edits), announce=False)
+    if not is_blank(text[end : end + 1]) or not (
+        is_key_name(token) or _ends_in_scheme(token.rstrip("=:>"))
+    ):
+        return end, edits
+    # A bare name, or a token ending in a scheme word: the word after it may be the secret.
+    after = skip_blanks(text, end)
+    after_end = end_of(WORD, text, after)
+    if (
+        after == after_end
+        or _FLAG.fullmatch(text[after:after_end])
+        or begins_a_credential(text, after, after_end)
+    ):
+        return end, edits
+    resume, value = one_value(text, after)
+    return resume, edits + value
 
 
 def flag_keeps(flag: str, value: str) -> bool:
@@ -313,7 +386,20 @@ def is_key_name(word: str) -> bool:
 
 
 def one_value(text: str, start: int, *, announce: bool = True) -> Redaction:
-    """Redact the one value at `start`: a delimited one, or a bare one, to the next blank."""
+    """Redact the one value at `start`: a delimited one, or a bare one, to the next blank.
+
+    Separators standing on their own before it are stepped over (`: => x`). A sensitive flag
+    there goes with its own value, which is the next token.
+    """
+    while True:
+        end = end_of(WORD, text, start)
+        if text[start:end] not in _SEPARATORS or not is_blank(text[end : end + 1]):
+            break
+        start = skip_blanks(text, end)
+    if is_flag(text[start:end]) and is_blank(text[end : end + 1]):
+        read = flag_value(text, text[start:end], end)
+        flag_edit = Edit(start, end, REDACTED)
+        return (end, [flag_edit]) if read is None else (read[0], [flag_edit, *read[1]])
     delimited = delimited_value(text, start)
     if delimited is not None:
         return and_what_it_names(text, start, delimited, announce=announce)

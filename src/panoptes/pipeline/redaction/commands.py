@@ -19,8 +19,14 @@ from panoptes.pipeline.redaction.text import (
     is_blank,
     is_marked,
     quote_at,
+    skip_blanks,
 )
-from panoptes.pipeline.redaction.values import after_quoted, and_what_it_names
+from panoptes.pipeline.redaction.values import (
+    after_quoted,
+    and_what_it_names,
+    is_flag,
+    starts_a_pair,
+)
 from panoptes.pipeline.redaction.words import (
     COUNT,
     IF_RANDOM,
@@ -187,7 +193,13 @@ def _tool_edits(text: str, tool: re.Match[str]) -> tuple[int, list[Edit]]:
             elif start + flag[1] == end:
                 pending = flag[0]
             else:
-                edit, pending = _secret_edit(text, start + flag[1], end, flag[0]), None
+                edit = _secret_edit(text, start + flag[1], end, flag[0])
+                # `-password x`: to the tool a flag with `assword` glued on, to a reader a
+                # sensitive flag and its value. Both go.
+                glued = is_flag(text[start:end])
+                pending = (
+                    flag[0] if glued and not starts_a_pair(text, skip_blanks(text, end)) else None
+                )
         if edit is not None:
             edits.append(edit)
             if is_blank(text[edit.end : edit.end + 1]):

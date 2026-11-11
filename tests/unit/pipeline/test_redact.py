@@ -1,5 +1,6 @@
 import random
 import re
+import string
 import sys
 import time
 from collections.abc import Callable
@@ -825,6 +826,39 @@ def test_a_secret_pair_appended_to_any_text_is_redacted(
         out = redactor.redact(text)
         if any(secret[i : i + 4] in out for i in range(len(secret) - 3)):
             survived.append((text, out))
+    assert survived[:20] == [], len(survived)
+
+
+# What may stand before a sensitive flag on a logged line: a tool, a scheme word in any spelling,
+# SMTP and SQL words, punctuation. None of them may keep the flag's value from going.
+BEFORE_A_FLAG = (
+    "mysqldump", "mongosh", "sqlcmd", "mosquitto_sub", "podman login", "redis-cli",
+    "/usr/bin/curl", "curl.exe", "-u bob", "-h db", "BEARER", "bEaReR", "Basic", "Bearer:",
+    "basic=", "Bearer=>", "bearer:=", "Digest", "NTLM", "auth login", "AUTH XOAUTH2",
+    "Auth OAuthBearer", "IDENTIFIED BY", "SET PASSWORD FOR app =", "(", "[", ";", "&&", "|",
+    "x", "ok", "the", "secret", "PASSWD", "X-Auth-Token", "--host", "--user",
+)  # fmt: skip
+SENSITIVE_FLAGS = (
+    "--password", "--passwd", "--secret", "--client-secret", "--db-password", "--token",
+    "--access-token", "--auth-token", "--apikey", "--api_key", "--passphrase", "--cookie",
+    "--signature", "--session", "-password",
+)  # fmt: skip
+AFTER_A_VALUE = ("", " ", " -u bob", " --region eu", " done", " x=1", " AUTH PLAIN", " Bearer")
+
+
+def test_a_secret_after_any_sensitive_flag_never_survives() -> None:
+    rng = random.Random(20261112)  # noqa: S311 -- reproducible test data, not security
+    redactor = Redactor()
+    alphabet = string.ascii_letters + string.digits
+    survived = []
+    for _ in range(20_000):
+        before = " ".join(rng.choice(BEFORE_A_FLAG) for _ in range(rng.randint(0, 3)))
+        body = "".join(rng.choice(alphabet) for _ in range(rng.randint(6, 12)))
+        secret = "Q" + body + rng.choice(("", "!", ".", "/"))
+        line = f"{before} {rng.choice(SENSITIVE_FLAGS)} {secret}{rng.choice(AFTER_A_VALUE)}"
+        out = redactor.redact(line)
+        if secret[:7] in out:
+            survived.append((line, out))
     assert survived[:20] == [], len(survived)
 
 
