@@ -1,6 +1,7 @@
 import asyncio
 import itertools
 import time
+from collections import Counter
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -18,6 +19,7 @@ from panoptes import process
 from panoptes.config import Settings
 from panoptes.db import schema
 from panoptes.db.engine import create_engine
+from panoptes.pipeline import patterns
 from panoptes.pipeline.fingerprint import fingerprint, template
 from panoptes.pipeline.runner import RunSummary, reclaim_predecessor_lease, run_once
 from panoptes.sources.base import LogBatch, Source, StreamInfo
@@ -319,8 +321,11 @@ async def test_ignore_rule_by_fingerprint_stream_and_regex(env: Env) -> None:
         schema.ignore_rules, kind="stream", stream_id=noisy_id, value="", created_ms=T0
     )
     await env.insert(schema.ignore_rules, kind="regex", value="(?i)deprecated", created_ms=T0)
-    # A rule that does not compile is passed over, not fatal.
-    await env.insert(schema.ignore_rules, kind="regex", value="(unclosed", created_ms=T0)
+    # A rule that cannot be used is passed over, not fatal.
+    unusable = [
+        await env.insert(schema.ignore_rules, kind="regex", value=value, created_ms=T0)
+        for value in ("(unclosed", "x" * 301, ".*")
+    ]
     env.fake.log(
         app,
         [
@@ -336,6 +341,8 @@ async def test_ignore_rule_by_fingerprint_stream_and_regex(env: Env) -> None:
     assert (s.events_read, s.candidates, s.known_or_ignored, s.new_issues) == (6, 6, 5, 1)
     [issue] = await env.issues()
     assert (issue.title, issue.stream_id) == ("ERROR job <n> failed", app_id)
+    marked = await env.rows(schema.ignore_rules, schema.ignore_rules.c.id.in_(unusable))
+    assert {r.problem for r in marked} == {"This pattern cannot be used and is passed over."}
 
 
 async def test_a_regex_rule_reads_only_the_redacted_text(env: Env) -> None:
@@ -354,6 +361,105 @@ async def test_a_regex_rule_reads_only_the_start_of_a_long_event(env: Env) -> No
     env.fake.log(app, [err("x" * 4100 + " needle"), err("needle early")])
     s = await env.run(T0 + 5 * MIN)
     assert (s.candidates, s.known_or_ignored, s.new_issues) == (2, 1, 1)
+
+
+async def test_catastrophic_rule_is_marked_and_the_run_finishes(
+    env: Env, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    app = env.fake.add("app")
+    other = env.fake.add("other")
+    await env.run(T0)
+    slow = await env.insert(schema.ignore_rules, kind="regex", value="(a+)+$", created_ms=T0)
+    await env.insert(schema.ignore_rules, kind="regex", value="(?i)deprecated", created_ms=T0)
+    calls: Counter[str] = Counter()
+    real = patterns.search
+
+    def counted(compiled: Any, text: str) -> bool:
+        calls[compiled.pattern] += 1
+        return real(compiled, text)
+
+    monkeypatch.setattr(patterns, "search", counted)
+    hostile = "a" * 3000 + "!"
+    env.fake.log(app, [err(hostile), warn("call to deprecated api v2"), err("job 4 failed")])
+    env.fake.log(other, [err(hostile), warn("call to Deprecated api v3")])
+    started = time.monotonic()
+    s = await env.run(T0 + 5 * MIN)
+    assert time.monotonic() - started < 5
+    assert s.errors == ()
+    # The deprecation warnings are still ignored; the line that timed out is not.
+    assert (s.candidates, s.known_or_ignored, s.new_issues) == (5, 2, 3)
+    # Tried once, on the first line, and passed over for the rest of the run, other streams too.
+    assert calls["(a+)+$"] == 1
+    [rule] = await env.rows(schema.ignore_rules, schema.ignore_rules.c.id == slow)
+    assert rule.problem == "This pattern took too long on a log line and was passed over."
+    said = [r.getMessage() for r in caplog.records if "too long" in r.getMessage()]
+    assert len(said) == 1
+    assert "(a+)" not in said[0] and "aaa" not in said[0]
+
+
+async def test_a_rule_slow_on_every_line_is_stopped_by_its_budget(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = env.fake.add("app")
+    other = env.fake.add("other")
+    await env.run(T0)
+    # Well under the limit on each line, and far over the budget across them.
+    slow = await env.insert(
+        schema.ignore_rules, kind="regex", value=r"(?:a|b)*a(?:a|b){5}c", created_ms=T0
+    )
+    await env.insert(schema.ignore_rules, kind="regex", value="(?i)deprecated", created_ms=T0)
+    calls: Counter[str] = Counter()
+    real = patterns.search
+
+    def counted(compiled: Any, text: str) -> bool:
+        calls[compiled.pattern] += 1
+        return real(compiled, text)
+
+    monkeypatch.setattr(patterns, "search", counted)
+    lines = [err(f"job {n} " + "ab" * 300) for n in range(150)]
+    env.fake.log(app, lines)
+    env.fake.log(other, [*lines[:50], warn("call to deprecated api v2")])
+    started = time.monotonic()
+    s = await env.run(T0 + 5 * MIN)
+    assert time.monotonic() - started < 3 * patterns.RULE_BUDGET_S + 2
+    assert s.errors == ()
+    assert 1 < calls[r"(?:a|b)*a(?:a|b){5}c"] < 200
+    assert s.known_or_ignored == 1
+    [rule] = await env.rows(schema.ignore_rules, schema.ignore_rules.c.id == slow)
+    assert rule.problem == "This pattern took too long on a log line and was passed over."
+
+
+async def test_a_rule_that_matches_slowly_is_stopped_by_its_budget(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = env.fake.add("app")
+    other = env.fake.add("other")
+    await env.run(T0)
+    # Each line matches, but only after the first branch has failed from every position.
+    pattern = r"(?:a|b)*a(?:a|b){5}c|done"
+    slow = await env.insert(schema.ignore_rules, kind="regex", value=pattern, created_ms=T0)
+    await env.insert(schema.ignore_rules, kind="regex", value="(?i)deprecated", created_ms=T0)
+    calls: Counter[str] = Counter()
+    real = patterns.search
+
+    def counted(compiled: Any, text: str) -> bool:
+        calls[compiled.pattern] += 1
+        return real(compiled, text)
+
+    monkeypatch.setattr(patterns, "search", counted)
+    lines = [err(f"job {n} " + "ab" * 500 + " done") for n in range(150)]
+    env.fake.log(app, lines)
+    env.fake.log(other, [*lines[:50], warn("call to deprecated api v2")])
+    started = time.monotonic()
+    s = await env.run(T0 + 5 * MIN)
+    assert time.monotonic() - started < 3 * patterns.RULE_BUDGET_S + 2
+    assert s.errors == ()
+    assert 1 < calls[pattern] < 200
+    # The lines it matched before the budget ran out were ignored; the rest were not.
+    assert s.new_issues == 2
+    assert not any("deprecated" in i.title for i in await env.issues())
+    [rule] = await env.rows(schema.ignore_rules, schema.ignore_rules.c.id == slow)
+    assert rule.problem == "This pattern took too long on a log line and was passed over."
 
 
 async def test_recreated_container_is_the_same_stream_and_records_a_change(env: Env) -> None:

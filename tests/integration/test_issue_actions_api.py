@@ -1,0 +1,360 @@
+import time
+from collections.abc import AsyncIterator
+from typing import Any
+
+import pytest
+import sqlalchemy as sa
+from httpx import AsyncClient, Response
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from accounts import Clock, Owner, csrf_headers, sign_in
+from fakes.docker import FakeContainer, FakeDocker
+from panoptes.db import schema
+from panoptes.pipeline.runner import RunSummary, run_once
+from panoptes.sources.docker import DockerSource
+from panoptes.store.views import MUTED_FOREVER
+from seed import DAY, MIN, Seed
+
+ACTIONS: list[tuple[str, dict[str, Any] | None]] = [
+    ("mute", {"for_minutes": 60}),
+    ("unmute", None),
+    ("pin", {"pin": "alert"}),
+    ("resolve", None),
+    ("ignore", None),
+]
+
+
+@pytest.fixture
+def clock() -> Clock:
+    # The Docker source holds back lines stamped a day past the wall clock, so the passes in
+    # these tests run at the time they run.
+    return Clock(time.time_ns() // 1_000_000)
+
+
+@pytest.fixture
+async def signed_in(account: Owner, client: AsyncClient) -> AsyncClient:
+    assert (await sign_in(client, account)).status_code == 200
+    return client
+
+
+@pytest.fixture
+def seed(engine: AsyncEngine, clock: Clock) -> Seed:
+    return Seed(engine, clock.now_ms)
+
+
+async def act(
+    client: AsyncClient, issue_id: int | str, action: str, body: dict[str, Any] | None = None
+) -> Response:
+    return await client.post(
+        f"/api/issues/{issue_id}/{action}", json=body, headers=await csrf_headers(client)
+    )
+
+
+async def needs(client: AsyncClient) -> list[int | None]:
+    r = await client.get("/api/dashboard")
+    assert r.status_code == 200, r.text
+    return [n["issue_id"] for n in r.json()["needs"]]
+
+
+async def row(engine: AsyncEngine, issue_id: int) -> Any:
+    async with engine.connect() as conn:
+        return (
+            await conn.execute(sa.select(schema.issues).where(schema.issues.c.id == issue_id))
+        ).one()
+
+
+async def events(engine: AsyncEngine, issue_id: int) -> list[tuple[str, dict[str, Any]]]:
+    e = schema.issue_events.c
+    async with engine.connect() as conn:
+        rows = await conn.execute(
+            sa.select(e.type, e.detail).where(e.issue_id == issue_id).order_by(e.id)
+        )
+        return [(t, dict(d)) for t, d in rows]
+
+
+async def test_mute_for_a_day_then_it_lapses(
+    signed_in: AsyncClient, seed: Seed, clock: Clock
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    issue = await seed.issue(source, stream, "ERROR x")
+    assert await needs(signed_in) == [issue]
+
+    r = await act(signed_in, issue, "mute", {"for_minutes": 24 * 60})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert (body["id"], body["muted"], body["muted_until_ms"]) == (issue, True, clock.now_ms + DAY)
+    assert await needs(signed_in) == []
+
+    clock.advance(DAY)
+    after = (await signed_in.get(f"/api/issues/{issue}")).json()
+    assert (after["muted"], after["muted_until_ms"]) == (False, seed.now_ms + DAY)
+    assert await needs(signed_in) == [issue]
+
+
+async def test_mute_until_unmuted_and_unmute(
+    signed_in: AsyncClient, seed: Seed, clock: Clock
+) -> None:
+    source = await seed.source()
+    issue = await seed.issue(source, await seed.stream(source, "app"), "ERROR x")
+    body = (await act(signed_in, issue, "mute", {"for_minutes": None})).json()
+    assert (body["muted"], body["muted_until_ms"]) == (True, None)
+    assert (await row(seed.engine, issue)).muted_until_ms == MUTED_FOREVER
+    clock.advance(2 * DAY)
+    assert await needs(signed_in) == []
+
+    body = (await act(signed_in, issue, "unmute")).json()
+    assert (body["muted"], body["muted_until_ms"]) == (False, None)
+    assert (await row(seed.engine, issue)).muted_until_ms is None
+    assert await needs(signed_in) == [issue]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"for_minutes": 0},
+        {"for_minutes": -5},
+        {"for_minutes": 525_601},
+    ],
+)
+async def test_mute_out_of_range_is_refused_plainly(
+    signed_in: AsyncClient, seed: Seed, body: dict[str, Any]
+) -> None:
+    source = await seed.source()
+    issue = await seed.issue(source, await seed.stream(source, "app"), "ERROR x")
+    r = await act(signed_in, issue, "mute", body)
+    assert r.status_code == 422
+    assert r.json() == {"detail": "Mute for 1 minute to 365 days, or until you unmute it."}
+    assert (await row(seed.engine, issue)).muted_until_ms is None
+
+
+@pytest.mark.parametrize(
+    ("action", "body"),
+    [
+        ("mute", {}),
+        ("mute", {"for_minutes": "60"}),
+        ("mute", {"for_minutes": True}),
+        ("mute", {"for_minutes": 1.5}),
+        ("pin", {}),
+        ("pin", {"pin": "always"}),
+    ],
+)
+async def test_a_body_that_is_not_the_right_shape_is_422(
+    signed_in: AsyncClient, seed: Seed, action: str, body: dict[str, Any]
+) -> None:
+    source = await seed.source()
+    issue = await seed.issue(source, await seed.stream(source, "app"), "ERROR x")
+    r = await act(signed_in, issue, action, body)
+    assert r.status_code == 422
+    assert r.json() == {"detail": "The request is not valid."}
+
+
+async def test_mute_at_the_bounds(signed_in: AsyncClient, seed: Seed, clock: Clock) -> None:
+    source = await seed.source()
+    issue = await seed.issue(source, await seed.stream(source, "app"), "ERROR x")
+    for minutes in (1, 525_600):
+        body = (await act(signed_in, issue, "mute", {"for_minutes": minutes})).json()
+        assert body["muted_until_ms"] == clock.now_ms + minutes * MIN
+
+
+async def test_pin_ignore_leaves_the_needs_list(signed_in: AsyncClient, seed: Seed) -> None:
+    source = await seed.source()
+    issue = await seed.issue(source, await seed.stream(source, "app"), "ERROR x")
+    body = (await act(signed_in, issue, "pin", {"pin": "ignore"})).json()
+    assert body["pin"] == "ignore"
+    assert await needs(signed_in) == []
+    # The same pin again changes nothing and says nothing.
+    await act(signed_in, issue, "pin", {"pin": "ignore"})
+    for pin in ("digest", "alert", None):
+        assert (await act(signed_in, issue, "pin", {"pin": pin})).json()["pin"] == pin
+    assert await needs(signed_in) == [issue]
+    assert await events(seed.engine, issue) == [
+        ("pinned", {"pin": "ignore"}),
+        ("pinned", {"pin": "digest"}),
+        ("pinned", {"pin": "alert"}),
+        ("pinned", {"pin": None}),
+    ]
+    detail = (await signed_in.get(f"/api/issues/{issue}")).json()
+    assert [e["type"] for e in detail["events"]] == ["pinned"] * 4
+
+
+async def test_resolve_by_hand(signed_in: AsyncClient, seed: Seed, clock: Clock) -> None:
+    source = await seed.source()
+    issue = await seed.issue(source, await seed.stream(source, "app"), "ERROR x", clear_runs=1)
+    body = (await act(signed_in, issue, "resolve")).json()
+    assert body["status"] == "resolved"
+    stored = await row(seed.engine, issue)
+    assert (stored.resolved_ms, stored.clear_runs) == (clock.now_ms, 0)
+    assert await needs(signed_in) == []
+    # Resolving again leaves it as it is.
+    assert (await act(signed_in, issue, "resolve")).json() == body
+    assert await events(seed.engine, issue) == [("resolved", {"by": "owner"})]
+
+
+# --- with the pipeline -------------------------------------------------------------------------
+
+
+class Watched:
+    def __init__(self, engine: AsyncEngine, clock: Clock, docker: FakeDocker, source_id: int):
+        self.engine = engine
+        self.clock = clock
+        self.docker = docker
+        self.source_id = source_id
+        self.app = docker.add(FakeContainer(id="1" * 12 + "0" * 52, name="app"))
+
+    def log(self, *texts: str) -> None:
+        for n, text in enumerate(texts):
+            at_ns = (self.clock.now_ms - MIN) * 1_000_000 + n * 1_000
+            self.app.lines.append((at_ns, False, text.encode()))
+
+    async def run(self, source: DockerSource) -> RunSummary:
+        summary = await run_once(self.engine, {self.source_id: source}, now_ms=self.clock.now_ms)
+        assert summary.errors == ()
+        return summary
+
+
+@pytest.fixture
+async def watched(
+    seed: Seed, clock: Clock, docker: tuple[FakeDocker, DockerSource]
+) -> AsyncIterator[tuple[Watched, DockerSource]]:
+    fake, source = docker
+    yield Watched(seed.engine, clock, fake, await seed.source("local")), source
+
+
+async def only_issue(engine: AsyncEngine) -> Any:
+    async with engine.connect() as conn:
+        [found] = (await conn.execute(sa.select(schema.issues))).all()
+    return found
+
+
+async def test_resolved_issue_that_recurs_returns(
+    signed_in: AsyncClient, watched: tuple[Watched, DockerSource]
+) -> None:
+    host, source = watched
+    host.log("ERROR job 4 failed")
+    await host.run(source)
+    issue = await only_issue(host.engine)
+    assert (await act(signed_in, issue.id, "resolve")).json()["status"] == "resolved"
+
+    host.clock.advance(5 * MIN)
+    host.log("ERROR job 5 failed")
+    await host.run(source)
+    body = (await signed_in.get(f"/api/issues/{issue.id}")).json()
+    # It came back; with no model to triage it, a returned issue waits as untriaged.
+    assert (body["status"], body["count"]) == ("untriaged", 2)
+    assert [e["type"] for e in body["events"]] == ["returned", "resolved", "created"]
+    assert await needs(signed_in) == [issue.id]
+
+
+async def test_ignore_pattern_stops_counting_next_run(
+    signed_in: AsyncClient, watched: tuple[Watched, DockerSource]
+) -> None:
+    host, source = watched
+    host.log("ERROR job 4 failed")
+    await host.run(source)
+    issue = await only_issue(host.engine)
+
+    r = await act(signed_in, issue.id, "ignore")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["status"] == "resolved"
+    # A second request changes nothing.
+    assert (await act(signed_in, issue.id, "ignore")).json() == body
+    rules = (await signed_in.get("/api/ignore-rules")).json()["rules"]
+    assert [(r["kind"], r["value"], r["stream"]["id"], r["issue"]) for r in rules] == [
+        ("fingerprint", issue.key, issue.stream_id, {"id": issue.id, "title": issue.title})
+    ]
+    assert await events(host.engine, issue.id) == [("created", {}), ("ignored", {"by": "owner"})]
+
+    host.clock.advance(5 * MIN)
+    host.log("ERROR job 5 failed", "ERROR job 6 failed")
+    summary = await host.run(source)
+    assert (summary.candidates, summary.known_or_ignored, summary.new_issues) == (2, 1, 0)
+    after = await only_issue(host.engine)
+    assert (after.count, after.status) == (issue.count, "resolved")
+
+
+async def test_ignoring_again_resolves_an_issue_that_is_open(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    issue = await seed.issue(source, await seed.stream(source, "app"), "ERROR x")
+    assert (await act(signed_in, issue, "ignore")).json()["status"] == "resolved"
+    await seed.update(schema.issues, issue, status="untriaged", resolved_ms=None)
+
+    body = (await act(signed_in, issue, "ignore")).json()
+    assert body["status"] == "resolved"
+    assert (await act(signed_in, issue, "ignore")).json() == body
+    assert len((await signed_in.get("/api/ignore-rules")).json()["rules"]) == 1
+    assert await events(seed.engine, issue) == [("ignored", {"by": "owner"})] * 2
+
+
+async def test_ignoring_an_observation_is_409(signed_in: AsyncClient, seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    for issue in (
+        await seed.observation(source, stream, "restart_loop", hard_rule=True),
+        await seed.observation(source, None, "unreachable", hard_rule=True),
+    ):
+        r = await act(signed_in, issue, "ignore")
+        assert r.status_code == 409
+        assert r.json() == {"detail": "Only a log pattern can be ignored. Mute this issue instead."}
+        assert (await row(seed.engine, issue)).status == "untriaged"
+    assert (await signed_in.get("/api/ignore-rules")).json() == {"rules": []}
+
+
+async def test_each_action_changes_only_that_issue(signed_in: AsyncClient, seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    target = await seed.issue(source, stream, "ERROR target")
+    others = [
+        await seed.issue(source, stream, "ERROR other"),
+        await seed.issue(source, await seed.stream(source, "db"), "ERROR target"),
+        await seed.observation(source, stream, "restart_loop"),
+    ]
+    before = [await row(seed.engine, other) for other in others]
+    for action, body in ACTIONS:
+        r = await act(signed_in, target, action, body)
+        assert r.status_code == 200, (action, r.text)
+        assert r.json()["id"] == target
+    assert [await row(seed.engine, other) for other in others] == before
+    for other in others:
+        assert await events(seed.engine, other) == []
+    changed = await row(seed.engine, target)
+    assert (changed.status, changed.pin) == ("resolved", "alert")
+
+
+@pytest.mark.parametrize(("action", "body"), ACTIONS)
+@pytest.mark.parametrize("path", ["404", "0", "x", "9" * 30])
+async def test_an_action_on_an_unknown_issue_is_404(
+    signed_in: AsyncClient, action: str, body: dict[str, Any] | None, path: str
+) -> None:
+    r = await act(signed_in, path, action, body)
+    assert r.status_code == 404
+    assert r.json() == {"detail": "No such issue."}
+
+
+async def test_actions_need_the_csrf_token(signed_in: AsyncClient, seed: Seed) -> None:
+    source = await seed.source()
+    issue = await seed.issue(source, await seed.stream(source, "app"), "ERROR x")
+    before = await row(seed.engine, issue)
+    requests = [(f"/api/issues/{issue}/{action}", body) for action, body in ACTIONS]
+    requests.append(("/api/ignore-rules", {"kind": "regex", "value": "job"}))
+    for path, body in requests:
+        r = await signed_in.post(path, json=body)
+        assert r.status_code == 403, path
+        assert r.json() == {"detail": "This page is out of date. Reload it and try again."}
+    rule = await seed.insert(schema.ignore_rules, kind="regex", value="job", created_ms=seed.now_ms)
+    r = await signed_in.delete(f"/api/ignore-rules/{rule}")
+    assert r.status_code == 403
+    assert await row(seed.engine, issue) == before
+    assert len((await signed_in.get("/api/ignore-rules")).json()["rules"]) == 1
+
+
+async def test_actions_need_a_session(client: AsyncClient, seed: Seed) -> None:
+    source = await seed.source()
+    issue = await seed.issue(source, await seed.stream(source, "app"), "ERROR x")
+    for action, body in ACTIONS:
+        r = await act(client, issue, action, body)
+        assert r.status_code == 401
+    assert (await client.get("/api/ignore-rules")).status_code == 401

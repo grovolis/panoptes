@@ -186,6 +186,15 @@ def quiet(
     return resolved, [Transition.RESOLVED]
 
 
+def resolve_by_owner(state: IssueState, *, now_ms: int) -> tuple[IssueState, list[Transition]]:
+    # The owner's word is taken whatever the clock says: an issue last seen "later" than now
+    # is still one they have dealt with.
+    if state.status is Status.RESOLVED:
+        return state, []
+    resolved = replace(state, status=Status.RESOLVED, resolved_ms=now_ms, clear_runs=0)
+    return resolved, [Transition.RESOLVED]
+
+
 def settle_without_model(state: IssueState) -> IssueState:
     if state.status in (Status.NEW, Status.RETURNED):
         return replace(state, status=Status.UNTRIAGED)

@@ -12,6 +12,7 @@ from panoptes.pipeline.lifecycle import (
     baseline,
     observe,
     quiet,
+    resolve_by_owner,
     settle_without_model,
 )
 
@@ -535,3 +536,18 @@ def test_random_sequences_keep_the_invariants(is_observation: bool) -> None:
         reached |= run_sequence(seed, is_observation=is_observation)
     # A property test that never reaches a transition proves nothing about it.
     assert reached == set(Transition)
+
+
+@pytest.mark.parametrize("status", [s for s in Status if s is not Status.RESOLVED])
+def test_resolve_by_owner(status: Status) -> None:
+    before = state(status, clear_runs=1)
+    after, transitions = resolve_by_owner(before, now_ms=T0 + H)
+    assert transitions == [Transition.RESOLVED]
+    assert after == replace(before, status=Status.RESOLVED, resolved_ms=T0 + H, clear_runs=0)
+    # A later occurrence starts a new episode, as after any resolution.
+    returned, seen = observe(after, now_ms=T0 + 2 * H, occurrences=1, last_hour_count=1, policy=P)
+    assert (returned.status, seen) == (Status.RETURNED, [Transition.RETURNED])
+
+
+def test_resolve_by_owner_leaves_a_resolved_issue_alone() -> None:
+    assert resolve_by_owner(resolved, now_ms=T0 + H) == (resolved, [])

@@ -237,6 +237,8 @@ ignore_rules = Table(
     Column("value", Text, nullable=False),
     Column("note", Text),
     Column("created_ms", BigInteger, nullable=False),
+    # Why a run passed the rule over, as a sentence for the owner.
+    Column("problem", Text),
     Index("ix_ignore_rules_stream_id", "stream_id"),
     sqlite_autoincrement=True,
 )
