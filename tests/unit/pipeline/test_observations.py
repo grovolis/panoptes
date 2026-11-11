@@ -1,0 +1,225 @@
+from dataclasses import replace
+from typing import Any
+
+from panoptes.pipeline.observations import (
+    Observation,
+    StreamSnapshot,
+    docker_observations,
+    stream_changes,
+)
+from panoptes.sources.base import ContainerState, StreamInfo
+from panoptes.store.settings import PipelineSettings
+
+MIN = 60_000
+T0 = 1_767_323_045_000
+S = PipelineSettings()
+
+
+def info(**state: Any) -> StreamInfo:
+    container: dict[str, Any] = {
+        "container_id": "c" * 64,
+        "image_id": "sha256:" + "ab" * 32,
+        "created_ms": T0 - 60 * MIN,
+    }
+    for name in tuple(state):
+        if name in container:
+            container[name] = state.pop(name)
+    fields: dict[str, Any] = {
+        "status": "running",
+        "health": None,
+        "restart_count": 0,
+        "oom_killed": False,
+        "exit_code": None,
+        "finished_ms": None,
+    }
+    fields.update(state)
+    return StreamInfo(
+        key="app",
+        name="app",
+        image="example/app:1.0",
+        log_driver="json-file",
+        logs_available=True,
+        ignored=False,
+        tty=False,
+        state=ContainerState(**fields),
+        **container,
+    )
+
+
+def keys(observations: list[Observation]) -> list[str]:
+    return [o.key for o in observations]
+
+
+def runs(*steps: tuple[int, StreamInfo]) -> list[list[Observation]]:
+    """Each step's observations, with the snapshot carried from one step to the next."""
+    previous: StreamSnapshot | None = None
+    seen = []
+    for now_ms, stream in steps:
+        found, previous = docker_observations(previous, stream, now_ms=now_ms, settings=S)
+        seen.append(found)
+    return seen
+
+
+def test_a_healthy_running_container_raises_nothing() -> None:
+    found, snapshot = docker_observations(None, info(), now_ms=T0, settings=S)
+    assert found == []
+    assert snapshot == StreamSnapshot(
+        restart_count=0,
+        restart_samples=((T0, 0),),
+        unhealthy_since_ms=None,
+        finished_ms=None,
+        container_id="c" * 64,
+        image_id="sha256:" + "ab" * 32,
+        created_ms=T0 - 60 * MIN,
+        status="running",
+    )
+
+
+def test_unhealthy_is_raised_only_once_it_has_lasted_the_threshold() -> None:
+    sick = info(health="unhealthy")
+    seen = runs((T0, sick), (T0 + 4 * MIN, sick), (T0 + 5 * MIN, sick), (T0 + 6 * MIN, sick))
+    assert [keys(f) for f in seen] == [[], [], ["unhealthy"], ["unhealthy"]]
+    [unhealthy] = seen[2]
+    assert unhealthy.hard_rule and "5 minutes" in unhealthy.detail
+
+
+def test_recovering_health_restarts_the_unhealthy_clock() -> None:
+    sick, well = info(health="unhealthy"), info(health="healthy")
+    seen = runs((T0, sick), (T0 + 3 * MIN, well), (T0 + 4 * MIN, sick), (T0 + 8 * MIN, sick))
+    assert [keys(f) for f in seen] == [[], [], [], []]
+
+
+def test_a_recreated_container_starts_its_own_unhealthy_clock() -> None:
+    sick = info(health="unhealthy")
+    seen = runs((T0, sick), (T0 + 6 * MIN, replace(sick, container_id="d" * 64)))
+    assert [keys(f) for f in seen] == [[], []]
+
+
+def test_restart_loop_needs_the_rise_within_the_window() -> None:
+    seen = runs(
+        (T0, info(restart_count=0)),
+        (T0 + 5 * MIN, info(restart_count=3)),
+        (T0 + 10 * MIN, info(restart_count=3)),
+        (T0 + 15 * MIN, info(restart_count=3)),
+    )
+    assert [keys(f) for f in seen] == [[], ["restart_loop"], [], []]
+    [loop] = seen[1]
+    assert loop.hard_rule and "3 times" in loop.detail
+
+
+def test_a_slow_rise_is_not_a_restart_loop() -> None:
+    seen = runs(
+        (T0, info(restart_count=0)),
+        (T0 + 6 * MIN, info(restart_count=2)),
+        (T0 + 12 * MIN, info(restart_count=3)),
+        (T0 + 18 * MIN, info(restart_count=4)),
+    )
+    assert [keys(f) for f in seen] == [[], [], [], []]
+
+
+def test_restarts_counted_before_the_first_sighting_are_not_a_loop() -> None:
+    found, _ = docker_observations(None, info(restart_count=40), now_ms=T0, settings=S)
+    assert found == []
+
+
+def test_a_recreated_container_does_not_compare_its_restarts_with_the_old_one() -> None:
+    seen = runs(
+        (T0, info(restart_count=9)),
+        (T0 + 5 * MIN, info(restart_count=0, container_id="d" * 64)),
+        (T0 + 6 * MIN, info(restart_count=2, container_id="d" * 64)),
+    )
+    assert [keys(f) for f in seen] == [[], [], []]
+
+
+def test_samples_older_than_the_window_are_dropped() -> None:
+    previous = StreamSnapshot(
+        restart_count=1,
+        restart_samples=((T0 - 30 * MIN, 0), (T0 - 20 * MIN, 1), (T0 - 5 * MIN, 1)),
+        unhealthy_since_ms=None,
+        finished_ms=None,
+        container_id="c" * 64,
+        image_id="sha256:" + "ab" * 32,
+        created_ms=T0 - 60 * MIN,
+        status="running",
+    )
+    _, snapshot = docker_observations(previous, info(restart_count=1), now_ms=T0, settings=S)
+    assert snapshot.restart_samples == ((T0 - 5 * MIN, 1), (T0, 1))
+
+
+def stopped(code: int, **state: Any) -> StreamInfo:
+    return info(status="exited", exit_code=code, finished_ms=T0 - MIN, **state)
+
+
+def test_a_non_zero_exit_is_observed_but_not_a_hard_rule() -> None:
+    [found] = runs((T0, stopped(1)))
+    [exited] = found
+    assert (exited.key, exited.hard_rule) == ("exited", False)
+    assert "code 1" in exited.detail
+
+
+def test_a_clean_exit_and_a_running_container_raise_nothing() -> None:
+    assert runs((T0, stopped(0)), (T0 + MIN, info(exit_code=None))) == [[], []]
+
+
+def test_out_of_memory_is_raised_once_per_stop() -> None:
+    killed = stopped(137, oom_killed=True)
+    later_stop = replace(
+        killed, state=replace(killed.state, finished_ms=T0 + 2 * MIN, status="exited")
+    )
+    seen = runs((T0, killed), (T0 + MIN, killed), (T0 + 3 * MIN, later_stop))
+    assert [sorted(keys(f)) for f in seen] == [
+        ["exited", "oom_killed"],
+        ["exited"],
+        ["exited", "oom_killed"],
+    ]
+    assert next(o for o in seen[0] if o.key == "oom_killed").hard_rule
+
+
+def test_out_of_memory_without_a_stop_time_is_not_raised() -> None:
+    assert runs((T0, info(oom_killed=True))) == [[]]
+
+
+def test_the_last_stop_time_is_kept_while_the_container_runs_again() -> None:
+    _, first = docker_observations(None, stopped(1), now_ms=T0, settings=S)
+    _, second = docker_observations(first, info(), now_ms=T0 + MIN, settings=S)
+    assert second.finished_ms == T0 - MIN
+
+
+def test_every_observation_has_a_title_and_a_detail() -> None:
+    every = runs((T0, stopped(137, oom_killed=True, health="unhealthy", restart_count=5)))[0]
+    for observation in every:
+        assert observation.title and observation.detail
+
+
+def test_a_stream_seen_for_the_first_time_is_created() -> None:
+    assert stream_changes(None, info()) == [
+        ("created", {"container_id": "c" * 64, "image": "example/app:1.0"})
+    ]
+
+
+def test_an_unchanged_container_is_no_change() -> None:
+    _, snapshot = docker_observations(None, info(), now_ms=T0, settings=S)
+    assert stream_changes(snapshot, info()) == []
+
+
+def test_a_container_recreated_from_the_same_image_is_created_again() -> None:
+    _, snapshot = docker_observations(None, info(), now_ms=T0, settings=S)
+    assert stream_changes(snapshot, info(container_id="d" * 64)) == [
+        ("created", {"container_id": "d" * 64, "image": "example/app:1.0"})
+    ]
+
+
+def test_a_new_image_is_an_image_change() -> None:
+    _, snapshot = docker_observations(None, info(), now_ms=T0, settings=S)
+    changed = stream_changes(snapshot, info(container_id="d" * 64, image_id="sha256:" + "cd" * 32))
+    assert changed == [
+        (
+            "image_changed",
+            {
+                "container_id": "d" * 64,
+                "image": "example/app:1.0",
+                "previous_image_id": "sha256:" + "ab" * 32,
+                "image_id": "sha256:" + "cd" * 32,
+            },
+        )
+    ]

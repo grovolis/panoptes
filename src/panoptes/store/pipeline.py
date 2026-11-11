@@ -1,0 +1,561 @@
+"""What a run reads from and writes to the database. Every function takes an open connection, so
+the caller decides what one transaction holds."""
+
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from sqlalchemy import and_, delete, func, or_, select, update
+from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from panoptes.db.schema import (
+    ignore_rules,
+    issue_events,
+    issue_hours,
+    issue_samples,
+    issues,
+    patterns,
+    runs,
+    sources,
+    stream_changes,
+    stream_hours,
+    streams,
+)
+from panoptes.pipeline.lifecycle import IssueState, Status, Transition
+from panoptes.pipeline.observations import StreamSnapshot
+from panoptes.sources.base import StreamInfo
+
+# Bounds on what one query hands back, far above what a small setup holds.
+MAX_RULES = 1_000
+MAX_OPEN_ISSUES = 10_000
+
+
+@dataclass(frozen=True)
+class StoredSource:
+    id: int
+    name: str
+    learning_until_ms: int
+
+
+@dataclass(frozen=True)
+class StoredStream:
+    id: int
+    snapshot: StreamSnapshot
+    checkpoint: str | None
+
+
+@dataclass(frozen=True)
+class IssueKey:
+    source_id: int
+    # None for an observation about the source as a whole.
+    stream_id: int | None
+    kind: str
+    key: str
+
+
+@dataclass(frozen=True)
+class StoredIssue:
+    id: int
+    kind: str
+    key: str
+    state: IssueState
+    muted_until_ms: int | None
+
+
+@dataclass(frozen=True)
+class IgnoreRules:
+    fingerprints: frozenset[str]
+    whole_stream: bool
+    regexes: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class PatternCount:
+    level: int | None
+    count: int
+    first_seen_ms: int
+    last_seen_ms: int
+
+
+@dataclass(frozen=True)
+class RunCounts:
+    started_ms: int
+    finished_ms: int
+    events_read: int
+    candidates: int
+    patterns: int
+    known_or_ignored: int
+    new_issues: int
+    truncated_streams: int
+    error: str | None
+
+
+# --- sources -----------------------------------------------------------------------------------
+
+
+async def enabled_sources(conn: AsyncConnection, ids: Collection[int]) -> list[StoredSource]:
+    rows = await conn.execute(
+        select(sources.c.id, sources.c.name, sources.c.learning_until_ms)
+        .where(sources.c.id.in_(list(ids)), sources.c.enabled)
+        .order_by(sources.c.id)
+    )
+    return [StoredSource(*row) for row in rows]
+
+
+async def mark_unreachable(conn: AsyncConnection, source_id: int, message: str, now_ms: int) -> int:
+    """Record why the source cannot be read, and return since when it has not been."""
+    result = await conn.execute(
+        update(sources)
+        .where(sources.c.id == source_id)
+        .values(
+            last_error=message,
+            unreachable_since_ms=func.coalesce(sources.c.unreachable_since_ms, now_ms),
+        )
+        .returning(sources.c.unreachable_since_ms)
+    )
+    return int(result.scalar_one())
+
+
+async def mark_reachable(conn: AsyncConnection, source_id: int, now_ms: int) -> None:
+    await conn.execute(
+        update(sources)
+        .where(sources.c.id == source_id)
+        .values(last_error=None, unreachable_since_ms=None, last_ok_ms=now_ms)
+    )
+
+
+# --- streams -----------------------------------------------------------------------------------
+
+
+async def get_stream(conn: AsyncConnection, source_id: int, key: str) -> StoredStream | None:
+    c = streams.c
+    row = (
+        await conn.execute(
+            select(
+                c.id,
+                c.checkpoint,
+                c.restart_count,
+                c.restart_samples,
+                c.unhealthy_since_ms,
+                c.finished_ms,
+                c.container_id,
+                c.image_id,
+                c.created_ms,
+                c.status,
+            ).where(c.source_id == source_id, c.key == key)
+        )
+    ).one_or_none()
+    if row is None:
+        return None
+    snapshot = StreamSnapshot(
+        restart_count=row.restart_count,
+        restart_samples=tuple((int(ms), int(n)) for ms, n in row.restart_samples),
+        unhealthy_since_ms=row.unhealthy_since_ms,
+        finished_ms=row.finished_ms,
+        container_id=row.container_id,
+        image_id=row.image_id,
+        created_ms=row.created_ms,
+        status=row.status,
+    )
+    return StoredStream(row.id, snapshot, row.checkpoint)
+
+
+async def save_stream(
+    conn: AsyncConnection,
+    source_id: int,
+    info: StreamInfo,
+    snapshot: StreamSnapshot,
+    now_ms: int,
+    *,
+    error: str | None = None,
+) -> int:
+    values: dict[str, Any] = {
+        "name": info.name,
+        "container_id": info.container_id,
+        "image": info.image,
+        "image_id": info.image_id,
+        "created_ms": info.created_ms,
+        "log_driver": info.log_driver,
+        "logs_available": info.logs_available,
+        "ignored": info.ignored,
+        "status": info.state.status,
+        "health": info.state.health,
+        "restart_count": snapshot.restart_count,
+        "restart_samples": [list(s) for s in snapshot.restart_samples],
+        "unhealthy_since_ms": snapshot.unhealthy_since_ms,
+        "finished_ms": snapshot.finished_ms,
+        "last_listed_ms": now_ms,
+        "gone": False,
+        "last_error": error,
+    }
+    statement = insert(streams).values(
+        source_id=source_id, key=info.key, first_seen_ms=now_ms, **values
+    )
+    result = await conn.execute(
+        statement.on_conflict_do_update(
+            index_elements=[streams.c.source_id, streams.c.key], set_=values
+        ).returning(streams.c.id)
+    )
+    return int(result.scalar_one())
+
+
+async def set_stream_error(conn: AsyncConnection, stream_id: int, message: str) -> None:
+    await conn.execute(update(streams).where(streams.c.id == stream_id).values(last_error=message))
+
+
+async def mark_gone(conn: AsyncConnection, source_id: int, listed: Collection[str]) -> None:
+    await conn.execute(
+        update(streams)
+        .where(streams.c.source_id == source_id, streams.c.key.not_in(list(listed)))
+        .values(gone=True)
+    )
+
+
+async def record_change(
+    conn: AsyncConnection, stream_id: int, now_ms: int, kind: str, detail: Mapping[str, str]
+) -> None:
+    await conn.execute(
+        insert(stream_changes).values(stream_id=stream_id, at_ms=now_ms, kind=kind, detail=detail)
+    )
+
+
+async def save_read(
+    conn: AsyncConnection, stream_id: int, checkpoint: str, last_event_ms: int | None
+) -> None:
+    # Batches are not in time order across reads, so the latest event is the larger of the two.
+    values: dict[str, Any] = {"checkpoint": checkpoint}
+    if last_event_ms is not None:
+        values["last_event_ms"] = func.max(
+            func.coalesce(streams.c.last_event_ms, last_event_ms), last_event_ms
+        )
+    await conn.execute(update(streams).where(streams.c.id == stream_id).values(**values))
+
+
+async def last_event_ms(conn: AsyncConnection, stream_id: int) -> int | None:
+    result = await conn.execute(select(streams.c.last_event_ms).where(streams.c.id == stream_id))
+    value = result.scalar_one()
+    return None if value is None else int(value)
+
+
+async def add_stream_hours(
+    conn: AsyncConnection, stream_id: int, hours: Mapping[int, tuple[int, int]]
+) -> None:
+    if not hours:
+        return
+    statement = insert(stream_hours)
+    await conn.execute(
+        statement.on_conflict_do_update(
+            index_elements=[stream_hours.c.stream_id, stream_hours.c.hour_ms],
+            set_={
+                "events": stream_hours.c.events + statement.excluded.events,
+                "candidates": stream_hours.c.candidates + statement.excluded.candidates,
+            },
+        ),
+        [
+            {"stream_id": stream_id, "hour_ms": hour, "events": events, "candidates": candidates}
+            for hour, (events, candidates) in hours.items()
+        ],
+    )
+
+
+async def busy_hours(conn: AsyncConnection, stream_id: int, after_ms: int, until_ms: int) -> int:
+    """How many hours in (after_ms, until_ms] the stream logged in."""
+    c = stream_hours.c
+    result = await conn.execute(
+        select(func.count()).where(
+            c.stream_id == stream_id, c.hour_ms > after_ms, c.hour_ms <= until_ms, c.events > 0
+        )
+    )
+    return int(result.scalar_one())
+
+
+async def add_patterns(
+    conn: AsyncConnection, stream_id: int, counts: Mapping[str, PatternCount]
+) -> None:
+    if not counts:
+        return
+    statement = insert(patterns)
+    c, new = patterns.c, statement.excluded
+    await conn.execute(
+        statement.on_conflict_do_update(
+            index_elements=[c.stream_id, c.fingerprint],
+            set_={
+                "level": func.max(func.coalesce(c.level, new.level), func.coalesce(new.level, 0)),
+                "count": c.count + new.count,
+                "first_seen_ms": func.min(c.first_seen_ms, new.first_seen_ms),
+                "last_seen_ms": func.max(c.last_seen_ms, new.last_seen_ms),
+            },
+        ),
+        [
+            {
+                "stream_id": stream_id,
+                "fingerprint": fp,
+                "level": p.level,
+                "count": p.count,
+                "first_seen_ms": p.first_seen_ms,
+                "last_seen_ms": p.last_seen_ms,
+            }
+            for fp, p in counts.items()
+        ],
+    )
+
+
+async def get_ignore_rules(conn: AsyncConnection, stream_id: int) -> IgnoreRules:
+    c = ignore_rules.c
+    rows = await conn.execute(
+        select(c.kind, c.stream_id, c.value)
+        .where(or_(c.stream_id == stream_id, c.stream_id.is_(None)))
+        .order_by(c.id)
+        .limit(MAX_RULES)
+    )
+    fingerprints, regexes, whole_stream = set(), [], False
+    for kind, rule_stream, value in rows:
+        if kind == "fingerprint":
+            fingerprints.add(value)
+        elif kind == "stream":
+            whole_stream = whole_stream or rule_stream == stream_id
+        elif kind == "regex":
+            regexes.append(value)
+    return IgnoreRules(frozenset(fingerprints), whole_stream, tuple(regexes))
+
+
+# --- issues ------------------------------------------------------------------------------------
+
+_STATE_COLUMNS = (
+    "status",
+    "first_seen_ms",
+    "last_seen_ms",
+    "count",
+    "episode_started_ms",
+    "resolved_ms",
+    "escalated_ms",
+    "baseline_per_hour",
+    "flapping",
+    "returns",
+    "clear_runs",
+)
+
+
+def _state_values(state: IssueState) -> dict[str, Any]:
+    values = {name: getattr(state, name) for name in _STATE_COLUMNS}
+    values["status"] = str(state.status)
+    values["returns"] = list(state.returns)
+    return values
+
+
+def _stored(row: Any) -> StoredIssue:
+    state = IssueState(
+        status=Status(row.status),
+        first_seen_ms=row.first_seen_ms,
+        last_seen_ms=row.last_seen_ms,
+        count=row.count,
+        episode_started_ms=row.episode_started_ms,
+        resolved_ms=row.resolved_ms,
+        escalated_ms=row.escalated_ms,
+        baseline_per_hour=row.baseline_per_hour,
+        flapping=row.flapping,
+        returns=tuple(int(r) for r in row.returns),
+        clear_runs=row.clear_runs,
+    )
+    return StoredIssue(row.id, row.kind, row.key, state, row.muted_until_ms)
+
+
+_ISSUE_COLUMNS = (
+    issues.c.id,
+    issues.c.kind,
+    issues.c.key,
+    issues.c.muted_until_ms,
+    *(issues.c[name] for name in _STATE_COLUMNS),
+)
+
+
+def _same_stream(source_id: int, stream_id: int | None) -> Any:
+    if stream_id is None:
+        return and_(issues.c.source_id == source_id, issues.c.stream_id.is_(None))
+    return issues.c.stream_id == stream_id
+
+
+async def find_issue(conn: AsyncConnection, key: IssueKey) -> StoredIssue | None:
+    row = (
+        await conn.execute(
+            select(*_ISSUE_COLUMNS)
+            .where(
+                _same_stream(key.source_id, key.stream_id),
+                issues.c.kind == key.kind,
+                issues.c.key == key.key,
+            )
+            .order_by(issues.c.id)
+            .limit(1)
+        )
+    ).one_or_none()
+    return None if row is None else _stored(row)
+
+
+async def unresolved_issues(
+    conn: AsyncConnection, source_id: int, stream_id: int | None, kind: str
+) -> list[StoredIssue]:
+    rows = await conn.execute(
+        select(*_ISSUE_COLUMNS)
+        .where(
+            _same_stream(source_id, stream_id),
+            issues.c.kind == kind,
+            issues.c.status != str(Status.RESOLVED),
+        )
+        .order_by(issues.c.id)
+        .limit(MAX_OPEN_ISSUES)
+    )
+    return [_stored(row) for row in rows]
+
+
+async def unresolved_issues_of_gone_streams(
+    conn: AsyncConnection, source_id: int
+) -> list[StoredIssue]:
+    gone = select(streams.c.id).where(streams.c.source_id == source_id, streams.c.gone)
+    rows = await conn.execute(
+        select(*_ISSUE_COLUMNS)
+        .where(issues.c.stream_id.in_(gone), issues.c.status != str(Status.RESOLVED))
+        .order_by(issues.c.id)
+        .limit(MAX_OPEN_ISSUES)
+    )
+    return [_stored(row) for row in rows]
+
+
+async def create_issue(
+    conn: AsyncConnection,
+    key: IssueKey,
+    state: IssueState,
+    *,
+    title: str,
+    level: int | None,
+    hard_rule: bool,
+    during_learning: bool,
+) -> int:
+    result = await conn.execute(
+        insert(issues)
+        .values(
+            source_id=key.source_id,
+            stream_id=key.stream_id,
+            kind=key.kind,
+            key=key.key,
+            title=title,
+            level=level,
+            hard_rule=hard_rule,
+            during_learning=during_learning,
+            **_state_values(state),
+        )
+        .returning(issues.c.id)
+    )
+    return int(result.scalar_one())
+
+
+async def update_issue(
+    conn: AsyncConnection, issue_id: int, state: IssueState, *, level: int | None = None
+) -> None:
+    values = _state_values(state)
+    if level is not None:
+        values["level"] = func.max(func.coalesce(issues.c.level, level), level)
+    await conn.execute(update(issues).where(issues.c.id == issue_id).values(**values))
+
+
+async def hour_counts(
+    conn: AsyncConnection, issue_id: int, from_ms: int, until_ms: int
+) -> dict[int, int]:
+    """The issue's count per hour for the hours in [from_ms, until_ms]."""
+    c = issue_hours.c
+    rows = await conn.execute(
+        select(c.hour_ms, c.count).where(
+            c.issue_id == issue_id, c.hour_ms >= from_ms, c.hour_ms <= until_ms
+        )
+    )
+    return {int(hour): int(count) for hour, count in rows}
+
+
+async def add_issue_hours(conn: AsyncConnection, issue_id: int, hours: Mapping[int, int]) -> None:
+    if not hours:
+        return
+    statement = insert(issue_hours)
+    await conn.execute(
+        statement.on_conflict_do_update(
+            index_elements=[issue_hours.c.issue_id, issue_hours.c.hour_ms],
+            set_={"count": issue_hours.c.count + statement.excluded.count},
+        ),
+        [{"issue_id": issue_id, "hour_ms": h, "count": n} for h, n in hours.items()],
+    )
+
+
+async def add_samples(
+    conn: AsyncConnection,
+    issue_id: int,
+    *,
+    first: Sequence[tuple[int, str]],
+    recent: Sequence[tuple[int, str]],
+    keep_first: int,
+) -> None:
+    """Keep an issue's first samples once, and only as many of its recent ones as `recent` holds."""
+    c = issue_samples.c
+    have_first = (
+        await conn.execute(select(func.count()).where(c.issue_id == issue_id, c.slot == "first"))
+    ).scalar_one()
+    rows = [
+        {"issue_id": issue_id, "at_ms": at_ms, "slot": slot, "text": text}
+        for slot, chosen in (
+            ("first", first[: max(keep_first - have_first, 0)]),
+            ("recent", recent),
+        )
+        for at_ms, text in chosen
+    ]
+    if not rows:
+        return
+    await conn.execute(insert(issue_samples), rows)
+    if not recent:
+        return
+    kept = (
+        select(c.id)
+        .where(c.issue_id == issue_id, c.slot == "recent")
+        .order_by(c.at_ms.desc(), c.id.desc())
+        .limit(len(recent))
+    )
+    await conn.execute(
+        delete(issue_samples).where(c.issue_id == issue_id, c.slot == "recent", c.id.not_in(kept))
+    )
+
+
+async def add_transitions(
+    conn: AsyncConnection,
+    issue_id: int,
+    now_ms: int,
+    transitions: Sequence[Transition],
+    detail: Mapping[str, str] | None = None,
+) -> None:
+    if not transitions:
+        return
+    await conn.execute(
+        insert(issue_events),
+        [
+            {"issue_id": issue_id, "at_ms": now_ms, "type": str(t), "detail": dict(detail or {})}
+            for t in transitions
+        ],
+    )
+
+
+# --- runs --------------------------------------------------------------------------------------
+
+
+async def insert_run(conn: AsyncConnection, counts: RunCounts) -> int:
+    result = await conn.execute(
+        insert(runs)
+        .values(
+            started_ms=counts.started_ms,
+            finished_ms=counts.finished_ms,
+            events_read=counts.events_read,
+            candidates=counts.candidates,
+            patterns=counts.patterns,
+            known_or_ignored=counts.known_or_ignored,
+            new_issues=counts.new_issues,
+            truncated_streams=counts.truncated_streams,
+            error=counts.error,
+        )
+        .returning(runs.c.id)
+    )
+    return int(result.scalar_one())
