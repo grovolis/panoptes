@@ -5,7 +5,7 @@
 A self-hosted log watcher for small setups. It will read the logs and health of your Docker hosts and Home Assistant, and tell you when something needs your attention.
 
 > [!IMPORTANT]
-> **Status.** Pre-release: the hub watches the Docker host it runs on and remembers the problems it finds, but there is no sign-in yet and no page that shows what it found. Not yet useful to run beyond trying it.
+> **Status.** Pre-release: the hub watches the Docker host it runs on and remembers the problems it finds, and its API has the first-start setup and sign-in, but the web app has no pages for them yet and none that shows what it found. Not yet useful to run beyond trying it.
 
 ## What Panoptes will do
 
@@ -50,13 +50,21 @@ Panoptes will make outbound calls only to the sources, the model provider and th
 
 ## Running the current build
 
-The current build watches the Docker host it runs on. Every five minutes it reads the new log lines and the state of each container, and remembers what looks like a problem: errors and warnings grouped into one issue per kind of message, containers that keep restarting, turn unhealthy, run out of memory or exit with an error, and Docker itself when it cannot be reached. It sends nothing anywhere, and it has no sign-in and no page that shows what it found yet; the web app shows only whether the hub and its database are up. Both arrive with the rest of the milestone, so do not expose it beyond a network you trust.
+The current build watches the Docker host it runs on. Every five minutes it reads the new log lines and the state of each container, and remembers what looks like a problem: errors and warnings grouped into one issue per kind of message, containers that keep restarting, turn unhealthy, run out of memory or exit with an error, and Docker itself when it cannot be reached. It sends nothing anywhere. Its API needs an account and a sign-in with a second factor, but the web app shows only whether the hub and its database are up: the pages for setting up, signing in and seeing what it found arrive with the rest of the milestone, so do not expose it beyond a network you trust.
 
 From a clone of this repository:
 
 ```sh
 docker compose up -d
 ```
+
+On first start, and at every start until an account exists, the hub writes a new setup code to its log. The setup wizard asks for it, so that only someone who can read the hub's log can make the account. To read it:
+
+```sh
+docker compose logs panoptes
+```
+
+Look for the line `Panoptes is not set up yet. Open the web app and enter the setup code …`. The wizard then makes the account with a password and an authenticator app, shows ten one-time recovery codes to keep somewhere safe, and asks whether to watch the Docker host the hub runs on. Nothing is saved until the authenticator's code is confirmed, so a setup left halfway starts again. The wizard's pages arrive in the web app with the rest of this milestone.
 
 To see what it has found:
 

@@ -231,18 +231,33 @@ async def _sign_in(
         raise HTTPException(status_code=401, detail=REFUSED)
 
     rehashed = await hash_password(body.password) if needs_rehash(account.password_hash) else None
-    token, csrf = new_token(), new_token()
-    previous: StoredSession | None = request.state.session
     async with state.engine.begin() as conn:
-        await clear_failures(conn, address)
         if rehashed is not None:
             await replace_password_hash(conn, rehashed)
-        if previous is not None:
-            await delete_session(conn, previous.id)
-        await create_session(conn, token_hash(token), csrf, now_ms)
+        token, csrf = await open_session(conn, request, address, now_ms)
         left = await recovery_codes_left(conn)
-    state.known_addresses.remember(address, now_ms)
-    response = JSONResponse({"csrf": csrf, "recovery_codes_left": left})
+    return signed_in(request, {"csrf": csrf, "recovery_codes_left": left}, token, address, now_ms)
+
+
+async def open_session(
+    conn: AsyncConnection, request: Request, address: str, now_ms: int
+) -> tuple[str, str]:
+    """A new session for whoever has just proved who they are, as its token and CSRF token."""
+    token, csrf = new_token(), new_token()
+    previous: StoredSession | None = request.state.session
+    await clear_failures(conn, address)
+    if previous is not None:
+        await delete_session(conn, previous.id)
+    await create_session(conn, token_hash(token), csrf, now_ms)
+    return token, csrf
+
+
+def signed_in(
+    request: Request, body: dict[str, object], token: str, address: str, now_ms: int
+) -> JSONResponse:
+    """The answer that hands over a session opened by open_session, once it is committed."""
+    request.app.state.known_addresses.remember(address, now_ms)
+    response = JSONResponse(body)
     set_cookie(response, request, SESSION_COOKIE, token, max_age=LIFETIME_MS // 1000)
     return response
 
