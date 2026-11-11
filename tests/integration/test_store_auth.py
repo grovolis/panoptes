@@ -20,6 +20,7 @@ from panoptes.store.auth import (
     get_session,
     mark_setup_completed,
     recovery_codes_left,
+    replace_password_hash,
     replace_recovery_codes,
     save_failures,
     set_password,
@@ -278,3 +279,14 @@ async def test_setup_completed_flag(engine: AsyncEngine) -> None:
         ).scalar_one()
     # The first time stays: it is when the owner finished, not when it was last said.
     assert value == T
+
+
+async def test_a_rehash_keeps_the_time_the_password_was_changed(engine: AsyncEngine) -> None:
+    async with engine.begin() as c:
+        await _owner(c, hashed="old")
+        await set_password(c, "changed", T + 5)
+        await replace_password_hash(c, "rehashed")
+        account = await get_account(c)
+        row = (await c.execute(sa.select(schema.account))).one()
+    assert account == Account(*("owner", "rehashed", "S", 1))
+    assert row.password_changed_ms == T + 5

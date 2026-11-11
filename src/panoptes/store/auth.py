@@ -77,6 +77,11 @@ async def set_password(conn: AsyncConnection, password_hash: str, now_ms: int) -
     )
 
 
+async def replace_password_hash(conn: AsyncConnection, password_hash: str) -> None:
+    # The same password under new hashing parameters: not a change the owner made.
+    await conn.execute(update(account).values(password_hash=password_hash))
+
+
 async def set_second_factor(conn: AsyncConnection, totp_secret: str, totp_step: int) -> None:
     # The step is set, not claimed forward: a new secret counts its own steps, and the code that
     # confirmed it must not be accepted again.

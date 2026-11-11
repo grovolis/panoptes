@@ -1,3 +1,4 @@
+import ipaddress
 import os
 from collections.abc import Mapping
 from pathlib import Path
@@ -31,11 +32,37 @@ def _parse_docker_host(value: object) -> object:
     raise ValueError(_DOCKER_HOST_RULE)
 
 
+_TRUSTED_PROXIES_RULE = (
+    "IP addresses or networks separated by commas, such as 172.18.0.2 or 172.18.0.0/16"
+)
+
+
+def _parse_trusted_proxies(value: object) -> object:
+    # Uvicorn takes anything it cannot parse as a literal name, which no client ever has, so a
+    # typing mistake would trust nothing without a word. "*" and a network of every address
+    # (0.0.0.0/0, ::/0) are refused: every client could then name its own address and step
+    # around the lockout.
+    if not isinstance(value, str) or not value:
+        return value
+    entries = [entry.strip() for entry in value.split(",")]
+    for entry in entries:
+        try:
+            if "/" in entry:
+                if ipaddress.ip_network(entry).prefixlen == 0:
+                    raise ValueError(entry)
+            else:
+                ipaddress.ip_address(entry)
+        except ValueError:
+            raise ValueError(_TRUSTED_PROXIES_RULE) from None
+    return ",".join(entries)
+
+
 # Plain-language rules for the message shown when a value is rejected. Pydantic's own wording
 # names types and parsing internals, which means nothing to someone editing a compose file.
 _RULES = {
     "port": RULE,
     "log_level": "one of debug, info, warning or error",
+    "trusted_proxies": _TRUSTED_PROXIES_RULE,
 }
 
 
@@ -52,6 +79,9 @@ class Settings(BaseSettings):
     docker_host: Annotated[str | None, BeforeValidator(_parse_docker_host)] = (
         "unix:///var/run/docker.sock"
     )
+    # Passed to Uvicorn, which takes the client address and scheme from X-Forwarded-For and
+    # X-Forwarded-Proto only on connections from these. Empty trusts no one.
+    trusted_proxies: Annotated[str, BeforeValidator(_parse_trusted_proxies)] = ""
 
     @property
     def database_path(self) -> Path:

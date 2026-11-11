@@ -1,4 +1,4 @@
-from collections import deque
+from collections import OrderedDict, deque
 from dataclasses import dataclass
 
 FREE_FAILURES = 5
@@ -47,6 +47,8 @@ class GlobalLimit:
         self._window_ms = window_ms
         # Only the newest limit + 1 failures can matter, whatever the rate.
         self._failures: deque[int] = deque(maxlen=limit + 1)
+        # Attempts let through and still being checked, each of which may yet be a failure.
+        self._pending = 0
 
     def blocked_for_ms(self, now_ms: int) -> int:
         if len(self._failures) <= self._limit:
@@ -55,3 +57,50 @@ class GlobalLimit:
 
     def record_failure(self, now_ms: int) -> None:
         self._failures.append(now_ms)
+
+    def reserve(self, now_ms: int) -> int:
+        """Let one more attempt through and return 0, or return how long until one could be.
+
+        An attempt counts from here until release(), so that attempts checked side by side
+        cannot together go past the limit. It is decided without waiting, so no lock is needed.
+        """
+        recent = [failed for failed in self._failures if failed + self._window_ms > now_ms]
+        excess = len(recent) + self._pending - self._limit
+        if excess <= 0:
+            self._pending += 1
+            return 0
+        if excess <= len(recent):
+            return recent[excess - 1] + self._window_ms - now_ms
+        # Over only with the attempts under way, which end within a second or so.
+        return 1_000
+
+    def release(self, *, failed_at: int | None = None) -> None:
+        # A failure takes its reservation's place in one step, never counted twice in between.
+        self._pending -= 1
+        if failed_at is not None:
+            self._failures.append(failed_at)
+
+
+KNOWN_FOR_MS = 30 * 86_400_000
+
+
+class KnownAddresses:
+    """Addresses that signed in lately, in memory, which the limit on all addresses spares.
+
+    Without it, an attacker with enough addresses could keep the owner out by failing on purpose.
+    """
+
+    def __init__(self, *, limit: int = 100, known_for_ms: int = KNOWN_FOR_MS) -> None:
+        self._limit = limit
+        self._known_for_ms = known_for_ms
+        self._last_success: OrderedDict[str, int] = OrderedDict()
+
+    def remember(self, address: str, now_ms: int) -> None:
+        self._last_success[address] = now_ms
+        self._last_success.move_to_end(address)
+        while len(self._last_success) > self._limit:
+            self._last_success.popitem(last=False)
+
+    def knows(self, address: str, now_ms: int) -> bool:
+        last = self._last_success.get(address)
+        return last is not None and now_ms - last < self._known_for_ms

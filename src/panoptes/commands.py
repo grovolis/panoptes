@@ -8,7 +8,7 @@ import argparse
 import json
 import time
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from panoptes.display import shown
 from panoptes.errors import StartupError
@@ -63,15 +63,24 @@ def hub(arguments: argparse.Namespace) -> int:
     upgrade_to_head(settings.database_path)
     _configure_logging(settings.log_level)
     app = create_app(settings, create_engine(settings.database_path))
-    uvicorn.run(
-        app,
-        host=settings.host,
-        port=settings.port,
-        log_level=settings.log_level,
-        # Docker polls the health endpoint every few seconds; logging each poll buries the rest.
-        access_log=settings.log_level == "debug",
-    )
+    uvicorn.run(app, **server_options(settings))
     return 0
+
+
+def server_options(settings: Settings) -> dict[str, Any]:
+    """What the hub passes to Uvicorn besides the app."""
+    return {
+        "host": settings.host,
+        "port": settings.port,
+        "log_level": settings.log_level,
+        # Docker polls the health endpoint every few seconds; logging each poll buries the rest.
+        "access_log": settings.log_level == "debug",
+        # The lockout counts failures per client address, which behind a reverse proxy is the
+        # proxy's own unless its X-Forwarded-For is believed. Uvicorn believes 127.0.0.1 unless
+        # told otherwise; an empty list believes no one.
+        "proxy_headers": True,
+        "forwarded_allow_ips": settings.trusted_proxies,
+    }
 
 
 def run_once_command(arguments: argparse.Namespace) -> int:

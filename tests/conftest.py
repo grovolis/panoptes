@@ -9,17 +9,21 @@ from typing import Any
 import pytest
 import uvicorn
 from argon2 import PasswordHasher
+from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import NullPool
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from accounts import PASSWORD, SECRET, USERNAME, Clock, Owner
 from fakes.docker import FakeDocker, client_for
 from panoptes.api.app import create_app
 from panoptes.auth import passwords
+from panoptes.auth.codes import code_hash, new_recovery_codes
 from panoptes.config import Settings, load_settings
 from panoptes.db.engine import create_engine
 from panoptes.db.migrate import upgrade_to_head
 from panoptes.sources.docker import DockerSource
+from panoptes.store.auth import create_account, mark_setup_completed, replace_recovery_codes
 
 
 @pytest.fixture(autouse=True)
@@ -77,17 +81,54 @@ def break_database(engine: AsyncEngine) -> Callable[[], None]:
 
 
 @pytest.fixture
-async def client(settings: Settings, engine: AsyncEngine) -> AsyncIterator[AsyncClient]:
-    app = create_app(settings, engine)
+def clock() -> Clock:
+    # 2027-01-15, an arbitrary fixed point, so that nothing depends on when the tests run.
+    return Clock(1_800_000_000_000)
+
+
+@pytest.fixture
+def app(settings: Settings, engine: AsyncEngine, clock: Clock) -> FastAPI:
+    return create_app(settings, engine, clock=clock)
+
+
+@pytest.fixture
+async def client(app: FastAPI) -> AsyncIterator[AsyncClient]:
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         yield client
 
 
 @pytest.fixture
+async def other_client(app: FastAPI) -> AsyncIterator[AsyncClient]:
+    """A second browser, with cookies of its own."""
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        yield client
+
+
+@pytest.fixture
+async def account(engine: AsyncEngine, clock: Clock) -> Owner:
+    """The owner's account, made through the store as the setup wizard would leave it."""
+    codes = new_recovery_codes()
+    password_hash = await passwords.hash_password(PASSWORD)
+    async with engine.begin() as conn:
+        await create_account(
+            conn,
+            username=USERNAME,
+            password_hash=password_hash,
+            totp_secret=SECRET,
+            # The step that confirmed the secret, well before the clock's own.
+            totp_step=clock.now_ms // 30_000 - 10,
+            now_ms=clock.now_ms,
+        )
+        await replace_recovery_codes(conn, [code_hash(code) for code in codes], clock.now_ms)
+        await mark_setup_completed(conn, clock.now_ms)
+    return Owner(USERNAME, PASSWORD, SECRET, codes, clock)
+
+
+@pytest.fixture
 async def client_with_web(
-    settings: Settings, engine: AsyncEngine, web_dir: Path
+    settings: Settings, engine: AsyncEngine, web_dir: Path, clock: Clock
 ) -> AsyncIterator[AsyncClient]:
-    app = create_app(settings.model_copy(update={"web_dir": web_dir}), engine)
+    app = create_app(settings.model_copy(update={"web_dir": web_dir}), engine, clock=clock)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         yield client
 
