@@ -1,0 +1,101 @@
+import { fireEvent, screen } from "@testing-library/preact";
+import { vi } from "vitest";
+
+export type Reply = { status?: number; body?: unknown };
+export type Call = {
+  method: string;
+  path: string;
+  body: unknown;
+  headers: Headers;
+};
+type Route = Reply | Reply[] | ((call: Call) => Reply);
+
+export type AuthState = {
+  account: boolean;
+  signed_in: boolean;
+  setup_complete: boolean;
+  csrf: string;
+};
+
+export function authState(overrides: Partial<AuthState> = {}): Reply {
+  return {
+    body: {
+      account: true,
+      signed_in: false,
+      setup_complete: true,
+      csrf: "token-signed-out",
+      ...overrides,
+    },
+  };
+}
+
+export const healthy: Reply = {
+  body: { status: "ok", version: "0.1.0.dev0", checks: { database: "ok" } },
+};
+
+/**
+ * Stands in for fetch, one entry per "METHOD /path". A list of replies is
+ * answered in turn, the last one repeating. A request nothing answers fails
+ * the test by rejecting, and is recorded.
+ */
+export function stubApi(routes: Record<string, Route>) {
+  const calls: Call[] = [];
+  const unanswered: string[] = [];
+  const turns = new Map<string, number>();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      const key = `${method} ${input}`;
+      const call: Call = {
+        method,
+        path: input,
+        body:
+          typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+        headers: new Headers(init?.headers),
+      };
+      calls.push(call);
+      const route = routes[key];
+      if (route === undefined) {
+        unanswered.push(key);
+        return Promise.reject(new TypeError(`nothing stubbed for ${key}`));
+      }
+      let reply: Reply;
+      if (typeof route === "function") {
+        reply = route(call);
+      } else if (Array.isArray(route)) {
+        const turn = turns.get(key) ?? 0;
+        turns.set(key, turn + 1);
+        reply = route[Math.min(turn, route.length - 1)] ?? {};
+      } else {
+        reply = route;
+      }
+      const status = reply.status ?? 200;
+      const body =
+        status === 204 || reply.body === undefined
+          ? null
+          : JSON.stringify(reply.body);
+      return Promise.resolve(
+        new Response(body, {
+          status,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    }),
+  );
+  return {
+    calls,
+    unanswered,
+    to(key: string): Call[] {
+      return calls.filter((c) => `${c.method} ${c.path}` === key);
+    },
+  };
+}
+
+export function fill(label: string, value: string) {
+  fireEvent.input(screen.getByLabelText(label), { target: { value } });
+}
+
+export function press(name: string | RegExp) {
+  fireEvent.click(screen.getByRole("button", { name }));
+}
