@@ -29,6 +29,10 @@ TABLES = [
     "runs",
     "ignore_rules",
     "settings",
+    "account",
+    "recovery_codes",
+    "sessions",
+    "sign_in_failures",
 ]
 
 
@@ -191,7 +195,8 @@ def differences(db: Path, metadata: sa.MetaData) -> list[str]:
     """The ways the migrated database and the declared metadata disagree, in either direction,
     in the facets compared: tables, columns with their types, nullability and defaults, keys,
     indexes with their conditions, foreign keys and AUTOINCREMENT. CHECK constraints and other
-    table options are not compared; the schema declares none."""
+    table options are not compared; the one the schema declares, on the account's id, has a test
+    of its own."""
     engine = sa.create_engine(sa.URL.create("sqlite", database=str(db)))
     try:
         with engine.connect() as connection:
@@ -224,7 +229,7 @@ def test_migration_creates_exactly_the_declared_schema(tmp_path: Path) -> None:
     upgrade_to_head(db)
     assert sorted(schema.metadata.tables) == sorted(TABLES)
     assert differences(db, schema.metadata) == []
-    assert current_revision(db) == "0004"
+    assert current_revision(db) == "0005"
 
 
 @pytest.mark.parametrize(
@@ -345,7 +350,7 @@ def test_upgrades_a_milestone_1_database(tmp_path: Path) -> None:
     upgrade_to(db, "0001")
     assert current_revision(db) == "0001"
     upgrade_to_head(db)
-    assert current_revision(db) == "0004"
+    assert current_revision(db) == "0005"
     assert differences(db, schema.metadata) == []
 
 
@@ -550,8 +555,11 @@ async def _seed_source(engine: AsyncEngine, name: str) -> dict[str, int]:
     return {"source": source, "stream": stream, "issue": issue}
 
 
+SIGN_IN_TABLES = ("account", "recovery_codes", "sessions", "sign_in_failures")
 SEEDED = [
-    t for t in (getattr(schema, name) for name in TABLES) if t.name not in ("runs", "settings")
+    t
+    for t in (getattr(schema, name) for name in TABLES)
+    if t.name not in ("runs", "settings", *SIGN_IN_TABLES)
 ]
 
 
@@ -600,7 +608,12 @@ async def test_cascade_removes_a_streams_rows_but_not_its_sources(engine: AsyncE
     } == {0}
 
 
-KEYED_BY_ID = [table for table in schema.metadata.sorted_tables if "id" in table.c]
+# The account is the one row whose id is 1, and a session's id is the hash of its token.
+KEYED_BY_ID = [
+    table
+    for table in schema.metadata.sorted_tables
+    if "id" in table.c and table.name not in ("account", "sessions")
+]
 
 
 def test_every_table_with_an_id_has_one_and_it_is_autoincrement() -> None:
@@ -613,6 +626,7 @@ def test_every_table_with_an_id_has_one_and_it_is_autoincrement() -> None:
         "issue_events",
         "runs",
         "ignore_rules",
+        "recovery_codes",
     }
     for table in KEYED_BY_ID:
         assert table.kwargs.get("sqlite_autoincrement") is True, table.name
@@ -621,6 +635,7 @@ def test_every_table_with_an_id_has_one_and_it_is_autoincrement() -> None:
 @pytest.mark.parametrize("table", KEYED_BY_ID, ids=lambda t: t.name)
 async def test_an_id_is_never_reused(engine: AsyncEngine, table: sa.Table) -> None:
     await _seed_source(engine, "alpha")
+    await _insert(engine, schema.recovery_codes, code_hash="h", created_ms=1)
     async with engine.begin() as conn:
         row = (await conn.execute(sa.select(table).order_by(table.c.id.desc()))).first()
         assert row is not None
@@ -644,3 +659,43 @@ def test_every_foreign_key_column_leads_a_key_or_an_index() -> None:
         for constraint in table.foreign_key_constraints:
             first = (constraint.column_keys[0],)
             assert first in leading, f"{table.name}.{first[0]} has no index"
+
+
+def test_upgrades_a_0004_database(tmp_path: Path) -> None:
+    db = tmp_path / "p.db"
+    upgrade_to(db, "0004")
+    assert current_revision(db) == "0004"
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("INSERT INTO settings (key, value) VALUES ('pipeline.learning_days', '5')")
+    upgrade_to_head(db)
+    assert current_revision(db) == "0005"
+    assert differences(db, schema.metadata) == []
+    with closing(sqlite3.connect(db)) as conn:
+        assert conn.execute("SELECT count(*) FROM settings").fetchone() == (1,)
+
+
+def test_downgrade_from_0005_drops_only_the_sign_in_tables(tmp_path: Path) -> None:
+    db = tmp_path / "p.db"
+    upgrade_to_head(db)
+    downgrade_to(db, "0004")
+    with closing(sqlite3.connect(db)) as conn:
+        names = {
+            row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        }
+    assert names.isdisjoint(SIGN_IN_TABLES)
+    assert {"sources", "settings"} <= names
+    upgrade_to_head(db)
+    assert differences(db, schema.metadata) == []
+
+
+def test_the_database_refuses_a_second_account_row(tmp_path: Path) -> None:
+    db = tmp_path / "p.db"
+    upgrade_to_head(db)
+    insert = (
+        "INSERT INTO account (id, username, password_hash, totp_secret, created_ms, "
+        "password_changed_ms) VALUES (?, 'owner', 'h', 'S', 1, 1)"
+    )
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute(insert, (1,))
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(insert, (2,))

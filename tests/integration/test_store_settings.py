@@ -9,7 +9,16 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from panoptes.db import schema
 from panoptes.pipeline.types import Level
 from panoptes.store import settings as store
-from panoptes.store.settings import PipelineSettings, get_pipeline_settings, set_setting
+from panoptes.store.pipeline import LEASE_KEY
+from panoptes.store.settings import (
+    InvalidSettings,
+    PipelineSettings,
+    get_pipeline_settings,
+    pipeline_bounds,
+    pipeline_defaults,
+    set_pipeline_settings,
+    set_setting,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -270,3 +279,141 @@ def test_a_whole_number_too_large_for_a_float_is_out_of_range_not_an_error() -> 
     for name in ("escalation_multiple", "learning_days"):
         with pytest.raises(ValueError):
             store._validated(name, 10**400)
+
+
+def test_the_bounds_and_defaults_cover_the_same_names_and_are_copies() -> None:
+    assert pipeline_bounds().keys() == pipeline_defaults().keys()
+    assert pipeline_bounds()["interval_seconds"] == (30, 86_400)
+    assert pipeline_defaults()["interval_seconds"] == 300
+    assert pipeline_defaults()["min_level"] == 30
+    assert type(pipeline_defaults()["min_level"]) is int
+    assert pipeline_defaults()["escalation_multiple"] == 5.0
+    pipeline_bounds()["interval_seconds"] = (1, 2)
+    pipeline_defaults()["interval_seconds"] = 1
+    assert pipeline_bounds()["interval_seconds"] == (30, 86_400)
+    assert pipeline_defaults()["interval_seconds"] == 300
+
+
+async def test_set_pipeline_settings_writes_valid_values(engine: AsyncEngine) -> None:
+    async with engine.begin() as c:
+        await set_pipeline_settings(c, {"interval_seconds": 600, "min_level": 40})
+        result = await get_pipeline_settings(c)
+        keys = (await c.execute(sa.select(schema.settings.c.key))).scalars().all()
+    assert (result.interval_seconds, result.min_level) == (600, Level.ERROR)
+    assert sorted(keys) == ["pipeline.interval_seconds", "pipeline.min_level"]
+
+
+async def test_set_pipeline_settings_stores_a_whole_number_for_a_float_as_a_float(
+    engine: AsyncEngine,
+) -> None:
+    async with engine.begin() as c:
+        await set_pipeline_settings(c, {"escalation_multiple": 2})
+        stored = (
+            await c.execute(
+                sa.select(sa.cast(schema.settings.c.value, sa.Text)).where(
+                    schema.settings.c.key == "pipeline.escalation_multiple"
+                )
+            )
+        ).scalar_one()
+        assert (await get_pipeline_settings(c)).escalation_multiple == 2.0
+    assert stored in ("2", "2.0")
+
+
+async def test_set_pipeline_settings_replaces_and_leaves_the_rest(engine: AsyncEngine) -> None:
+    async with engine.begin() as c:
+        await set_pipeline_settings(c, {"samples_first": 5, "samples_recent": 6})
+        await set_pipeline_settings(c, {"samples_first": 7})
+        result = await get_pipeline_settings(c)
+    assert (result.samples_first, result.samples_recent) == (7, 6)
+
+
+async def test_an_empty_write_is_fine(engine: AsyncEngine) -> None:
+    async with engine.begin() as c:
+        await set_pipeline_settings(c, {})
+        assert await get_pipeline_settings(c) == PipelineSettings()
+
+
+@pytest.mark.parametrize(
+    ("values", "field"),
+    [
+        ({"lease.run": {}}, "lease.run"),
+        ({"pipeline.interval_seconds": 100}, "pipeline.interval_seconds"),
+        ({"run": 1}, "run"),
+        ({"interval_seconds": 10}, "interval_seconds"),
+        ({"interval_seconds": True}, "interval_seconds"),
+        ({"interval_seconds": 100.5}, "interval_seconds"),
+        ({"min_level": 35}, "min_level"),
+        ({"min_level": "30"}, "min_level"),
+        ({"escalation_multiple": "5"}, "escalation_multiple"),
+        ({"escalation_multiple": float("nan")}, "escalation_multiple"),
+        ({"max_batch_bytes": 10**40}, "max_batch_bytes"),
+    ],
+)
+async def test_set_pipeline_settings_refuses_and_writes_nothing(
+    engine: AsyncEngine, values: dict[str, object], field: str
+) -> None:
+    async with engine.begin() as c:
+        with pytest.raises(InvalidSettings) as refused:
+            await set_pipeline_settings(c, {"samples_first": 5, **values})
+        assert field in refused.value.fields
+        assert (await get_pipeline_settings(c)).samples_first == 3
+        assert (
+            await c.execute(sa.select(sa.func.count()).select_from(schema.settings))
+        ).scalar_one() == 0
+
+
+@pytest.mark.parametrize(
+    ("values", "sentences"),
+    [
+        ({"x": 1}, {"x": "Not a setting."}),
+        (
+            {"interval_seconds": 10},
+            {"interval_seconds": "Must be a whole number from 30 to 86400."},
+        ),
+        (
+            {"escalation_multiple": "a"},
+            {"escalation_multiple": "Must be a number from 1 to 1000."},
+        ),
+        ({"min_level": 35}, {"min_level": "Must be one of 10, 20, 30, 40 or 50."}),
+        ({"min_level": 60}, {"min_level": "Must be one of 10, 20, 30, 40 or 50."}),
+    ],
+)
+async def test_each_refusal_is_one_sentence(
+    engine: AsyncEngine, values: dict[str, object], sentences: dict[str, str]
+) -> None:
+    async with engine.begin() as c:
+        with pytest.raises(InvalidSettings) as refused:
+            await set_pipeline_settings(c, values)
+    assert refused.value.fields == sentences
+
+
+async def test_every_bad_field_is_named_at_once(engine: AsyncEngine) -> None:
+    async with engine.begin() as c:
+        with pytest.raises(InvalidSettings) as refused:
+            await set_pipeline_settings(
+                c, {"interval_seconds": 1, "min_level": 1, "lease.run": 1, "learning_days": 3}
+            )
+    assert set(refused.value.fields) == {"interval_seconds", "min_level", "lease.run"}
+
+
+async def test_the_refusal_does_not_echo_the_value(engine: AsyncEngine) -> None:
+    async with engine.begin() as c:
+        with pytest.raises(InvalidSettings) as refused:
+            await set_pipeline_settings(c, {"interval_seconds": "hunter2-secret"})
+    assert "hunter2" not in str(refused.value) and "hunter2" not in repr(refused.value.fields)
+
+
+async def test_lease_rows_are_untouched_by_settings_writes(engine: AsyncEngine) -> None:
+    async with engine.begin() as c:
+        await set_setting(c, LEASE_KEY, {"holder": "h"})
+        await set_pipeline_settings(c, {"learning_days": 2})
+        with pytest.raises(InvalidSettings):
+            await set_pipeline_settings(c, {LEASE_KEY: {}})
+        stored = (
+            await c.execute(
+                sa.select(schema.settings.c.value).where(schema.settings.c.key == LEASE_KEY)
+            )
+        ).scalar_one()
+    assert stored == {"holder": "h"}
+    assert not any(name.startswith("lease") for name in pipeline_defaults())
+    assert not any(name.startswith("lease") for name in pipeline_bounds())

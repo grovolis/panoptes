@@ -9,12 +9,16 @@ users and passed back to commands.
 Every `*_ms` column is milliseconds since the epoch, UTC. A stream's checkpoint is text that only
 its source reads, since each kind of source keeps its place in its own way. Deleting a source
 removes everything that hangs off it.
+
+The owner's account is one row, and the database refuses a second. A session's id is the hash of
+its token, so that a copy of the database cannot be used to sign in.
 """
 
 from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    CheckConstraint,
     Column,
     Float,
     ForeignKey,
@@ -242,4 +246,49 @@ settings = Table(
     metadata,
     Column("key", Text, primary_key=True),
     Column("value", JSON, nullable=False),
+)
+
+account = Table(
+    "account",
+    metadata,
+    _id(),
+    Column("username", Text, nullable=False),
+    Column("password_hash", Text, nullable=False),
+    Column("totp_secret", Text, nullable=False),
+    # The last 30-second step a code was accepted for, so that a code works once.
+    Column("totp_last_step", Integer),
+    Column("created_ms", BigInteger, nullable=False),
+    Column("password_changed_ms", BigInteger, nullable=False),
+    CheckConstraint("id = 1", name="ck_account_single_row"),
+)
+
+recovery_codes = Table(
+    "recovery_codes",
+    metadata,
+    _id(),
+    Column("code_hash", Text, nullable=False),
+    Column("created_ms", BigInteger, nullable=False),
+    Column("used_ms", BigInteger),
+    UniqueConstraint("code_hash", name="uq_recovery_codes_code_hash"),
+    sqlite_autoincrement=True,
+)
+
+sessions = Table(
+    "sessions",
+    metadata,
+    Column("id", Text, primary_key=True),
+    Column("csrf", Text, nullable=False),
+    Column("created_ms", BigInteger, nullable=False),
+    Column("last_seen_ms", BigInteger, nullable=False),
+    Index("ix_sessions_last_seen_ms", "last_seen_ms"),
+)
+
+sign_in_failures = Table(
+    "sign_in_failures",
+    metadata,
+    Column("address", Text, primary_key=True),
+    Column("count", Integer, nullable=False),
+    Column("last_failure_ms", BigInteger, nullable=False),
+    Column("locked_until_ms", BigInteger, nullable=False),
+    Index("ix_sign_in_failures_last_failure_ms", "last_failure_ms"),
 )

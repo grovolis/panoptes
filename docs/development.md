@@ -91,7 +91,8 @@ src/panoptes/           the hub
   db/                   the SQLite engine, the tables in schema.py and the Alembic migrations
   auth/                 credentials: password rules and Argon2id hashing, the bundled list of common
                         passwords, TOTP, recovery and setup codes, sign-in throttling and session tokens
-  store/                what the watcher reads and writes in the database; read.py is what
+  store/                what the watcher reads and writes in the database, and the account,
+                        sessions and failed sign-ins in auth.py; read.py is what
                         the status command reads
   pipeline/             the pure stages that turn log lines into events: cleaning, joining, levels,
                         redaction (its rules are in pipeline/redaction/), fingerprints,
