@@ -36,8 +36,13 @@ services:
       # which X-Forwarded-For and X-Forwarded-Proto are believed. Without it the hub sees plain
       # HTTP, refuses every change the page asks for, does not mark its cookies Secure, and counts
       # failed sign-ins against the proxy's address, locking out everyone. The proxy must pass
-      # on the original Host header (Caddy does by default; nginx needs proxy_set_header Host $host).
-      # PANOPTES_TRUSTED_PROXIES: 172.18.0.0/16
+      # on the original Host header and send X-Forwarded-Proto and X-Forwarded-For. Caddy does all
+      # three by default; nginx needs proxy_set_header Host $host, proxy_set_header
+      # X-Forwarded-Proto $scheme and proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for.
+      # Trust the proxy's own address where you can rather than a whole network, and remove ports
+      # above when the proxy reaches the hub over the Compose network: a client reaching the hub
+      # directly from a trusted address can name its own address and step round the lockout.
+      # PANOPTES_TRUSTED_PROXIES: 172.18.0.2
 
 volumes:
   panoptes-data:
