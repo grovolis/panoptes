@@ -1,0 +1,164 @@
+"""Move an issue through its lifecycle. Pure functions over an immutable state: the caller reads
+the state, applies one of these and stores the result, so every rule here can be tested without a
+database or a clock."""
+
+import statistics
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+from enum import StrEnum
+
+
+class Status(StrEnum):
+    NEW = "new"
+    UNTRIAGED = "untriaged"
+    OPEN = "open"
+    WORSE = "worse"
+    RESOLVED = "resolved"
+    RETURNED = "returned"
+
+
+class Transition(StrEnum):
+    CREATED = "created"
+    ESCALATED = "escalated"
+    RESOLVED = "resolved"
+    RETURNED = "returned"
+    FLAPPING = "flapping"
+
+
+@dataclass(frozen=True)
+class Policy:
+    escalation_multiple: float = 5.0
+    escalation_min_count: int = 10
+    resolve_after_ms: int = 86_400_000
+    escalation_cooldown_ms: int = 86_400_000
+    flapping_returns: int = 3
+    flapping_window_ms: int = 7 * 86_400_000
+    clear_runs: int = 2
+
+
+@dataclass(frozen=True)
+class IssueState:
+    status: Status
+    first_seen_ms: int
+    last_seen_ms: int
+    # The lifetime total, returns included; `episode_started_ms` marks the current episode.
+    count: int
+    episode_started_ms: int
+    resolved_ms: int | None = None
+    escalated_ms: int | None = None
+    baseline_per_hour: float | None = None
+    flapping: bool = False
+    # Only the returns still inside the flapping window, oldest first.
+    returns: tuple[int, ...] = ()
+    clear_runs: int = 0
+
+
+# Below three busy hours a median says nothing about what is normal.
+_MIN_BASELINE_HOURS = 3
+
+_ESCALATABLE = frozenset({Status.NEW, Status.UNTRIAGED, Status.OPEN, Status.RETURNED, Status.WORSE})
+
+
+def baseline(hourly_counts: Sequence[int]) -> float | None:
+    # Hours with no occurrence are left out: an issue seen twice a week would otherwise have a
+    # median of zero and every sighting would look like an escalation.
+    busy = [c for c in hourly_counts if c > 0]
+    if len(busy) < _MIN_BASELINE_HOURS:
+        return None
+    return float(statistics.median(busy))
+
+
+def _check_clock(state: IssueState, now_ms: int) -> None:
+    if now_ms < state.last_seen_ms:
+        raise ValueError(
+            f"now_ms {now_ms} is before last_seen_ms {state.last_seen_ms}; the clock went backwards"
+        )
+
+
+def observe(
+    state: IssueState | None,
+    *,
+    now_ms: int,
+    occurrences: int,
+    last_hour_count: int,
+    policy: Policy,
+) -> tuple[IssueState, list[Transition]]:
+    if occurrences < 1:
+        raise ValueError(f"occurrences must be at least 1, not {occurrences}")
+    if state is None:
+        created = IssueState(
+            status=Status.NEW,
+            first_seen_ms=now_ms,
+            last_seen_ms=now_ms,
+            count=occurrences,
+            episode_started_ms=now_ms,
+        )
+        return created, [Transition.CREATED]
+    _check_clock(state, now_ms)
+
+    seen = replace(state, count=state.count + occurrences, last_seen_ms=now_ms, clear_runs=0)
+    if state.status is Status.RESOLVED:
+        return _returned(seen, now_ms, policy)
+    if state.status in _ESCALATABLE and _escalates(state, now_ms, last_hour_count, policy):
+        return replace(seen, status=Status.WORSE, escalated_ms=now_ms), [Transition.ESCALATED]
+    return seen, []
+
+
+def _returned(seen: IssueState, now_ms: int, policy: Policy) -> tuple[IssueState, list[Transition]]:
+    returns = (
+        *(r for r in seen.returns if now_ms - r < policy.flapping_window_ms),
+        now_ms,
+    )
+    flapping = len(returns) >= policy.flapping_returns
+    transitions = [Transition.RETURNED]
+    if flapping and not seen.flapping:
+        transitions.append(Transition.FLAPPING)
+    returned = replace(
+        seen,
+        status=Status.RETURNED,
+        episode_started_ms=now_ms,
+        # A new episode starts without the last one's resolution or escalation.
+        resolved_ms=None,
+        escalated_ms=None,
+        returns=returns,
+        flapping=flapping,
+    )
+    return returned, transitions
+
+
+def _escalates(state: IssueState, now_ms: int, last_hour_count: int, policy: Policy) -> bool:
+    if state.baseline_per_hour is None:
+        return False
+    if (
+        state.escalated_ms is not None
+        and now_ms - state.escalated_ms < policy.escalation_cooldown_ms
+    ):
+        return False
+    threshold = max(
+        policy.escalation_min_count, policy.escalation_multiple * state.baseline_per_hour
+    )
+    return last_hour_count >= threshold
+
+
+def quiet(
+    state: IssueState, *, now_ms: int, is_observation: bool, policy: Policy
+) -> tuple[IssueState, list[Transition]]:
+    _check_clock(state, now_ms)
+    if state.status is Status.RESOLVED:
+        return state, []
+    if is_observation:
+        # A check that is clear says so every run, so only consecutive clear runs count, never
+        # the time since it last failed.
+        clear_runs = state.clear_runs + 1
+        if clear_runs < policy.clear_runs:
+            return replace(state, clear_runs=clear_runs), []
+    elif now_ms - state.last_seen_ms < policy.resolve_after_ms:
+        return state, []
+    resolved = replace(state, status=Status.RESOLVED, resolved_ms=now_ms, clear_runs=0)
+    return resolved, [Transition.RESOLVED]
+
+
+def settle_without_model(state: IssueState) -> IssueState:
+    if state.status in (Status.NEW, Status.RETURNED):
+        return replace(state, status=Status.UNTRIAGED)
+    return state
