@@ -40,6 +40,28 @@ export function clock(ms: number, now: number = Date.now()): string {
   return `${day} ${String(at.getFullYear())} ${time}`;
 }
 
+function day(at: Date, today: Date): string {
+  if (at.toDateString() === today.toDateString()) return "";
+  const date = `${String(at.getDate())} ${MONTHS[at.getMonth()] ?? ""}`;
+  if (at.getFullYear() === today.getFullYear()) return `${date} `;
+  return `${date} ${String(at.getFullYear())} `;
+}
+
+// To the millisecond, for log lines that arrive several in a second.
+export function precise(ms: number, now: number = Date.now()): string {
+  const at = new Date(ms);
+  const time = `${two(at.getHours())}:${two(at.getMinutes())}:${two(at.getSeconds())}`;
+  const millis = String(at.getMilliseconds()).padStart(3, "0");
+  return `${day(at, new Date(now))}${time}.${millis}`;
+}
+
+// The local time as an <input type="datetime-local"> holds it, to the second.
+export function localInput(ms: number): string {
+  const at = new Date(ms);
+  const date = `${String(at.getFullYear())}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
+  return `${date}T${two(at.getHours())}:${two(at.getMinutes())}:${two(at.getSeconds())}`;
+}
+
 export function count(n: number): string {
   return n.toLocaleString("en-GB");
 }

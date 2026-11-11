@@ -59,7 +59,7 @@ type Shown =
   | { kind: "failed"; message: string }
   | { kind: "shown"; issue: IssueDetail };
 
-type Tone = "ok" | "att" | "ser" | "neu";
+export type Tone = "ok" | "att" | "ser" | "neu";
 
 const STATUSES: Record<string, [Tone, string]> = {
   new: ["att", "New"],
@@ -70,7 +70,7 @@ const STATUSES: Record<string, [Tone, string]> = {
   resolved: ["ok", "Resolved"],
 };
 
-const LEVELS: Record<number, string> = {
+export const LEVELS: Record<number, string> = {
   10: "Debug",
   20: "Info",
   30: "Warning",
@@ -94,7 +94,7 @@ const CHANGES: Record<string, string> = {
 // Five minutes either side of the newest sample.
 const AROUND_MS = 5 * 60_000;
 
-function statusWord(status: string): [Tone, string] {
+export function statusWord(status: string): [Tone, string] {
   return STATUSES[status] ?? ["neu", status];
 }
 
@@ -130,7 +130,7 @@ function happened(event: Happening): string {
 }
 
 // A redaction shows as a muted mark inside the text, never as markup.
-function Redacted(props: { text: string }) {
+export function Redacted(props: { text: string }) {
   const parts = props.text.split("[redacted]");
   return (
     <>

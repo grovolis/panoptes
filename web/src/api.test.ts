@@ -88,3 +88,15 @@ test("a 401 calls the sign-out handler, except from sign-in itself", async () =>
   await api("GET", "/api/settings/pipeline").catch(() => undefined);
   expect(handler).toHaveBeenCalledOnce();
 });
+
+test("a delete sends the token and an empty answer is undefined", async () => {
+  const fetched = stubApi({
+    "GET /api/auth/state": { body: { csrf: "token-three" } },
+    "DELETE /api/ignore-rules/4": { status: 204 },
+  });
+  await api("GET", "/api/auth/state");
+  expect(await api("DELETE", "/api/ignore-rules/4")).toBeUndefined();
+  const remove = fetched.to("DELETE /api/ignore-rules/4")[0];
+  expect(remove?.headers.get("X-CSRF-Token")).toBe("token-three");
+  expect(remove?.body).toBeUndefined();
+});

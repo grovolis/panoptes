@@ -7,7 +7,9 @@ import {
   every,
   lasting,
   midnight,
+  localInput,
   plural,
+  precise,
   rate,
   sourceLabel,
   times,
@@ -71,4 +73,23 @@ test("plural and source labels", () => {
   expect(sourceLabel("docker_local", "nas")).toBe("docker · nas");
   expect(sourceLabel("other", "nas")).toBe("other · nas");
   expect(sourceLabel(undefined, "nas")).toBe("nas");
+});
+
+test("precise gives the second and millisecond, and the day when not today", () => {
+  const now = new Date(2026, 10, 11, 14, 5, 30).getTime();
+  expect(precise(new Date(2026, 10, 11, 9, 4, 3, 7).getTime(), now)).toBe(
+    "09:04:03.007",
+  );
+  expect(precise(new Date(2026, 10, 3, 23, 59, 59, 999).getTime(), now)).toBe(
+    "3 Nov 23:59:59.999",
+  );
+  expect(precise(new Date(2025, 0, 1, 0, 0, 0, 0).getTime(), now)).toBe(
+    "1 Jan 2025 00:00:00.000",
+  );
+});
+
+test("localInput writes a time as a datetime-local field reads it", () => {
+  const at = new Date(2026, 1, 3, 4, 5, 6, 700).getTime();
+  expect(localInput(at)).toBe("2026-02-03T04:05:06");
+  expect(new Date(localInput(at)).getTime()).toBe(at - 700);
 });

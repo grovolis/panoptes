@@ -2,7 +2,15 @@ import { fireEvent, render, screen, within } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import { App } from "./app";
-import { authState, fill, healthy, press, stubApi } from "./test-helpers";
+import {
+  authState,
+  fill,
+  healthy,
+  press,
+  signedInRoutes,
+  streamsDashboard,
+  stubApi,
+} from "./test-helpers";
 
 test("says so when the hub cannot be reached", async () => {
   stubApi({});
@@ -127,12 +135,22 @@ test("each page the app knows opens inside the shell", async () => {
     ["/ignore-rules", "Ignore rules"],
     ["/learning", "Learning"],
   ] as const) {
-    signedInAt(path);
+    window.history.replaceState(null, "", path);
+    stubApi(
+      signedInRoutes({
+        "GET /api/dashboard": streamsDashboard(),
+        "GET /api/issues": { body: { issues: [], next: null } },
+        "GET /api/ignore-rules": { body: { rules: [] } },
+        "GET /api/learning": {
+          body: { sources: [], patterns: [], total: 0 },
+        },
+      }),
+    );
     const { unmount } = render(<App />);
     expect(
       await screen.findByRole("heading", { level: 1, name: title }),
     ).toBeInTheDocument();
-    expect(screen.getByText("Arrives in a later version.")).toBeInTheDocument();
+    expect(screen.queryByText("Arrives in a later version.")).toBeNull();
     expect(document.title).toBe(`${title} · Panoptes`);
     unmount();
   }

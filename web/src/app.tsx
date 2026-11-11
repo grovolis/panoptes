@@ -6,7 +6,11 @@ import { SignIn } from "./auth/sign-in";
 import { Dashboard } from "./dashboard/dashboard";
 import { describeHealth, useHealth } from "./health";
 import { Issue } from "./issues/issue";
+import { IssueList } from "./issues/list";
+import { Learning } from "./learning/learning";
+import { Logs } from "./logs/logs";
 import { Link, match, usePath } from "./router";
+import { IgnoreRules } from "./rules/rules";
 import { AccountSettings } from "./settings/account";
 import { Watching } from "./settings/watching";
 import { Wizard } from "./setup/wizard";
@@ -56,17 +60,6 @@ function Unavailable(props: { onRetry: () => void }) {
   );
 }
 
-function Later(props: { title: string }) {
-  return (
-    <>
-      <PageHead title={props.title} />
-      <section class="panel">
-        <p class="body muted">Arrives in a later version.</p>
-      </section>
-    </>
-  );
-}
-
 function Crumbs() {
   return (
     <nav class="crumbs" aria-label="Breadcrumb">
@@ -96,7 +89,7 @@ function pageFor(
     };
   }
   if (match("/issues", path) !== null) {
-    return { current: "issues", body: <Later title="Issues" /> };
+    return { current: "issues", body: <IssueList /> };
   }
   const issue = match("/issues/:id", path);
   if (issue !== null) {
@@ -106,13 +99,13 @@ function pageFor(
     };
   }
   if (match("/logs", path) !== null) {
-    return { current: "logs", body: <Later title="Logs" /> };
+    return { current: "logs", body: <Logs /> };
   }
   if (match("/ignore-rules", path) !== null) {
-    return { current: "rules", body: <Later title="Ignore rules" /> };
+    return { current: "rules", body: <IgnoreRules /> };
   }
   if (match("/learning", path) !== null) {
-    return { current: "learning", body: <Later title="Learning" /> };
+    return { current: "learning", body: <Learning /> };
   }
   if (match("/settings", path) !== null) {
     return {

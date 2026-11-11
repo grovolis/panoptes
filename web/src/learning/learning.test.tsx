@@ -1,0 +1,199 @@
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/preact";
+import { expect, test } from "vitest";
+
+import { App } from "../app";
+import { clock } from "../format";
+import { press, signedInRoutes, stubApi, type Reply } from "../test-helpers";
+
+type Body = Record<string, unknown>;
+
+const DAY = 86_400_000;
+const UNTIL = Date.now() + 3 * DAY;
+
+function entry(overrides: Body = {}): Body {
+  return {
+    id: 1,
+    name: "nas",
+    learning: true,
+    until_ms: UNTIL,
+    started_ms: UNTIL - 7 * DAY,
+    ...overrides,
+  };
+}
+
+function pattern(overrides: Body = {}): Body {
+  return {
+    issue_id: 42,
+    title: "WARN cache miss",
+    count: 120,
+    level: 30,
+    first_seen_ms: Date.now() - DAY,
+    last_seen_ms: Date.now() - 60_000,
+    source: { id: 1, name: "nas" },
+    stream: { id: 11, name: "app" },
+    ...overrides,
+  };
+}
+
+function review(overrides: Body = {}): Reply {
+  return {
+    body: {
+      sources: [entry(), entry({ id: 2, name: "pi", learning: false })],
+      patterns: [
+        pattern(),
+        pattern({ issue_id: 43, title: "ERROR <i>retry</i>", count: 3 }),
+      ],
+      total: 7,
+      ...overrides,
+    },
+  };
+}
+
+function open(routes: Parameters<typeof stubApi>[0]) {
+  const fetched = stubApi(signedInRoutes(routes));
+  window.history.replaceState(null, "", "/learning");
+  render(<App />);
+  return fetched;
+}
+
+test("shows each source's learning and the patterns by count", async () => {
+  open({ "GET /api/learning": review() });
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "Learning" }),
+  ).toBeInTheDocument();
+  const sources = await screen.findByRole("table", { name: "Sources" });
+  const [nas, pi] = within(sources).getAllByRole("row").slice(1) as [
+    HTMLElement,
+    HTMLElement,
+  ];
+  expect(within(nas).getByText("Learning")).toHaveClass("badge");
+  expect(within(nas).getByText(`until ${clock(UNTIL)}`)).toBeVisible();
+  expect(
+    within(nas).getByRole("button", { name: "End learning now for nas" }),
+  ).toBeVisible();
+  expect(within(pi).getByText("Finished")).toHaveClass("badge");
+  expect(within(pi).queryByRole("button")).toBeNull();
+
+  const patterns = screen.getByRole("table", {
+    name: "Patterns seen while learning",
+  });
+  const rows = within(patterns).getAllByRole("row").slice(1);
+  expect(rows).toHaveLength(2);
+  expect(
+    within(rows[0] as HTMLElement).getByRole("link", {
+      name: "WARN cache miss",
+    }),
+  ).toHaveAttribute("href", "/issues/42");
+  expect(within(rows[0] as HTMLElement).getByText("120")).toBeVisible();
+  expect(within(rows[0] as HTMLElement).getByText("Warning")).toBeVisible();
+  expect(screen.getByText("2 of 7")).toBeInTheDocument();
+  expect(document.querySelector("i")).toBeNull();
+});
+
+test("end learning asks to confirm and then posts", async () => {
+  const fetched = open({
+    "GET /api/learning": [
+      review(),
+      review({
+        sources: [entry({ learning: false, until_ms: Date.now() })],
+      }),
+    ],
+    "POST /api/learning/1/end": {
+      body: entry({ learning: false, until_ms: Date.now() }),
+    },
+  });
+  const end = await screen.findByRole("button", {
+    name: "End learning now for nas",
+  });
+  end.focus();
+  fireEvent.click(end);
+  const heading = screen.getByRole("heading", {
+    name: "End learning for nas now?",
+  });
+  expect(heading).toHaveFocus();
+  expect(
+    screen.getByText(
+      "The patterns learned so far become issues that need your attention. Ignore the noisy ones first.",
+    ),
+  ).toBeVisible();
+  expect(fetched.to("POST /api/learning/1/end")).toHaveLength(0);
+  press("Cancel");
+  expect(end).toHaveFocus();
+  expect(fetched.to("POST /api/learning/1/end")).toHaveLength(0);
+
+  fireEvent.click(end);
+  press("End learning");
+  await waitFor(() => {
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "nas has stopped learning.",
+    );
+  });
+  expect(fetched.to("POST /api/learning/1/end")).toHaveLength(1);
+  expect(
+    fetched.to("POST /api/learning/1/end")[0]?.headers.get("X-CSRF-Token"),
+  ).toBe("token-session");
+  const sources = screen.getByRole("table", { name: "Sources" });
+  expect(within(sources).queryByText("Learning")).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "End learning now for nas" }),
+  ).toBeNull();
+});
+
+test("ignore from the learning review removes the row", async () => {
+  const fetched = open({
+    "GET /api/learning": review(),
+    "POST /api/issues/42/ignore": { body: { id: 42 } },
+  });
+  const button = await screen.findByRole("button", {
+    name: "Ignore WARN cache miss",
+  });
+  fireEvent.click(button);
+  await waitFor(() => {
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "WARN cache miss is ignored on app from now on.",
+    );
+  });
+  expect(fetched.to("POST /api/issues/42/ignore")).toHaveLength(1);
+  expect(screen.queryByRole("link", { name: "WARN cache miss" })).toBeNull();
+  expect(screen.getByText("1 of 6")).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Ignore ERROR <i>retry</i>" }),
+  ).toHaveFocus();
+});
+
+test("an ignore the hub refuses keeps the row and says why", async () => {
+  open({
+    "GET /api/learning": review(),
+    "POST /api/issues/42/ignore": {
+      status: 409,
+      body: {
+        detail: "Only a log pattern can be ignored. Mute this issue instead.",
+      },
+    },
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Ignore WARN cache miss" }),
+  );
+  expect(
+    await screen.findByText(
+      "Only a log pattern can be ignored. Mute this issue instead.",
+    ),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "WARN cache miss" })).toBeVisible();
+});
+
+test("with nothing learned the review says so", async () => {
+  open({
+    "GET /api/learning": review({ sources: [], patterns: [], total: 0 }),
+  });
+  expect(
+    await screen.findByText("No patterns were seen while learning."),
+  ).toBeInTheDocument();
+  expect(screen.getByText("No sources yet.")).toBeInTheDocument();
+});

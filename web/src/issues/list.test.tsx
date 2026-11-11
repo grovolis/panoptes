@@ -1,0 +1,218 @@
+import { fireEvent, render, screen, within } from "@testing-library/preact";
+import { expect, test, vi } from "vitest";
+
+import { App } from "../app";
+import {
+  press,
+  signedInRoutes,
+  streamsDashboard,
+  stubApi,
+  type Call,
+  type Reply,
+} from "../test-helpers";
+
+const MIN = 60_000;
+
+type Body = Record<string, unknown>;
+
+function row(overrides: Body = {}): Body {
+  return {
+    id: 42,
+    title: "Device not responding",
+    kind: "log",
+    status: "new",
+    hard_rule: false,
+    level: 40,
+    count: 5,
+    first_seen_ms: Date.now() - 60 * MIN,
+    last_seen_ms: Date.now() - 3 * MIN,
+    source: { id: 1, name: "nas" },
+    stream: { id: 11, name: "app" },
+    muted_until_ms: null,
+    muted: false,
+    pin: null,
+    flapping: false,
+    during_learning: false,
+    ...overrides,
+  };
+}
+
+function query(call: Call): Record<string, string> {
+  return Object.fromEntries(
+    new URL(call.path, "http://hub").searchParams.entries(),
+  );
+}
+
+function open(issues: (call: Call) => Reply, path = "/issues") {
+  const fetched = stubApi(
+    signedInRoutes({
+      "GET /api/dashboard": streamsDashboard(),
+      "GET /api/issues": issues,
+    }),
+  );
+  window.history.replaceState(null, "", path);
+  render(<App />);
+  return fetched;
+}
+
+test("issue filters build the query and Load more uses the cursor", async () => {
+  const fetched = open((call) => {
+    const q = query(call);
+    if (q.before_id === "40") {
+      return {
+        body: { issues: [row({ id: 39, title: "Older" })], next: null },
+      };
+    }
+    return {
+      body: {
+        issues: [row(), row({ id: 40, title: "Disk almost full" })],
+        next: 40,
+      },
+    };
+  });
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "Issues" }),
+  ).toBeInTheDocument();
+  expect(
+    await screen.findByRole("link", { name: "Device not responding" }),
+  ).toHaveAttribute("href", "/issues/42");
+  expect(query(fetched.to("GET /api/issues")[0] as Call)).toEqual({
+    status: "open",
+    limit: "50",
+  });
+  const table = screen.getByRole("table");
+  expect(
+    within(table)
+      .getAllByRole("columnheader")
+      .map((th) => th.textContent),
+  ).toEqual(["Status", "Issue", "Where", "Last seen"]);
+
+  await screen.findByRole("option", { name: "docker · nas" });
+  fireEvent.change(screen.getByLabelText("Status"), {
+    target: { value: "all" },
+  });
+  fireEvent.change(screen.getByLabelText("Source"), {
+    target: { value: "1" },
+  });
+  fireEvent.change(screen.getByLabelText("Level"), {
+    target: { value: "40" },
+  });
+  fireEvent.change(screen.getByLabelText("Kind"), {
+    target: { value: "observation" },
+  });
+  expect(window.location.search).toBe(
+    "?status=all&source=1&level=40&kind=observation",
+  );
+  await screen.findByRole("link", { name: "Disk almost full" });
+  const calls = fetched.to("GET /api/issues");
+  expect(query(calls[calls.length - 1] as Call)).toEqual({
+    status: "all",
+    source_id: "1",
+    min_level: "40",
+    kind: "observation",
+    limit: "50",
+  });
+
+  press("Load more");
+  expect(await screen.findByRole("link", { name: "Older" })).toBeVisible();
+  const last = fetched.to("GET /api/issues").at(-1) as Call;
+  expect(query(last)).toMatchObject({ before_id: "40", status: "all" });
+  // The earlier rows stay, and there is nothing more to load.
+  expect(screen.getByRole("link", { name: "Disk almost full" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+  expect(screen.getByRole("status")).toHaveTextContent("1 more issue shown.");
+});
+
+test("filters in the address open the list on them, and an empty list says so per filter", async () => {
+  const fetched = open(
+    () => ({ body: { issues: [], next: null } }),
+    "/issues?status=resolved",
+  );
+  expect(await screen.findByText("No resolved issues.")).toBeInTheDocument();
+  expect(screen.getByLabelText("Status")).toHaveValue("resolved");
+  expect(query(fetched.to("GET /api/issues")[0] as Call)).toMatchObject({
+    status: "resolved",
+  });
+
+  fireEvent.change(screen.getByLabelText("Status"), {
+    target: { value: "open" },
+  });
+  expect(await screen.findByText("No open issues.")).toBeInTheDocument();
+
+  fireEvent.change(screen.getByLabelText("Kind"), {
+    target: { value: "log" },
+  });
+  expect(
+    await screen.findByText("No open issues match these filters."),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("link", { name: "Clear the filters" }));
+  expect(await screen.findByText("No open issues.")).toBeInTheDocument();
+  expect(window.location.search).toBe("");
+});
+
+test("a row shows its state in words and a hostile title as text", async () => {
+  const hostile = '<script>alert("x")</script><b>bold</b>';
+  open(() => ({
+    body: {
+      issues: [
+        row({ title: hostile, hard_rule: true, muted: true, status: "worse" }),
+        row({ id: 7, stream: null, kind: "observation", level: null }),
+      ],
+      next: null,
+    },
+  }));
+  const link = await screen.findByRole("link", { name: hostile });
+  expect(document.querySelector("script")).toBeNull();
+  const first = link.closest("tr") as HTMLElement;
+  expect(within(first).getByText("Worse")).toBeInTheDocument();
+  expect(within(first).getByText("Serious")).toBeInTheDocument();
+  expect(within(first).getByText("Muted")).toBeInTheDocument();
+  expect(within(first).getByText("app · docker · nas")).toBeInTheDocument();
+  expect(within(first).getByText("3 min ago")).toBeInTheDocument();
+  const rows = screen.getAllByRole("row");
+  expect(
+    within(rows[2] as HTMLElement).getByText("docker · nas"),
+  ).toBeVisible();
+});
+
+test("a list the hub refuses says why and can be read again", async () => {
+  const fetched = open(() => ({
+    status: 422,
+    body: { detail: "status must be open, resolved or all." },
+  }));
+  expect(
+    await screen.findByText("status must be open, resolved or all."),
+  ).toBeInTheDocument();
+  press("Try again");
+  expect(fetched.to("GET /api/issues")).toHaveLength(2);
+});
+
+test("a page asked for under old filters never lands under new ones", async () => {
+  const fetched = open((call) => {
+    const q = query(call);
+    if (q.before_id === "40") return { hang: true };
+    if (q.kind === "log") {
+      return {
+        body: { issues: [row({ id: 5, title: "Log only" })], next: null },
+      };
+    }
+    return {
+      body: { issues: [row({ id: 40, title: "Disk almost full" })], next: 40 },
+    };
+  });
+  await screen.findByRole("link", { name: "Disk almost full" });
+  press("Load more");
+  fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "log" } });
+  expect(await screen.findByRole("link", { name: "Log only" })).toBeVisible();
+  expect(fetched.calls.some((c) => c.path.includes("before_id=40"))).toBe(true);
+  // The page asked for under the old filters is given up.
+  const init = vi
+    .mocked(fetch)
+    .mock.calls.find(([path]) =>
+      (path as string).includes("before_id=40"),
+    )?.[1];
+  expect(init?.signal?.aborted).toBe(true);
+  expect(screen.queryByRole("link", { name: "Disk almost full" })).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+});
