@@ -2206,3 +2206,14 @@ def test_cut_lines_reach_the_fixed_point_in_one_call() -> None:
         if redactor.redact(once) != once:
             changed.append(text)
     assert changed == []
+
+
+def test_the_glued_value_waits_for_the_other_rules_to_settle() -> None:
+    # Some values are read only on a second run of the rules, once a marker stands in them. The
+    # value glued to an open tag must not take the key's word before that second run reads it.
+    for line, secret in (
+        (f"ERROR <password>the key: {PASSWORD}|{{access_token={SHORT_6}", PASSWORD),
+        (f"ERROR <password>token key = {PASSWORD}|=api_key={SHORT_6}", PASSWORD),
+    ):
+        redacted = Redactor().redact(line)
+        assert secret not in redacted and SHORT_6 not in redacted
