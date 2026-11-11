@@ -589,3 +589,29 @@ ROUND_2_CASES = [
 ROUND_2_KEEP = [*TOOL_KEEP, *LOWER_CASE_KEEP, *NEW_SHAPE_KEEP]
 CASES += ROUND_2_CASES
 KEEP += ROUND_2_KEEP
+
+# A credential that a rule before the pair rule reads to the next blank, with a second secret
+# glued on behind a separator that has blanks around it, a scheme word or a flag.
+GLUED_CASES: list[tuple[str, list[str]]] = [
+    (f"AUTH PLAIN {SHORT_6},password = {SHORT_7}", [SHORT_6, SHORT_7]),
+    (f"AUTH PLAIN {SHORT_6}password = {SHORT_7}", [SHORT_6, SHORT_7]),
+    (f"exec: {CURL} -u a:{SHORT_6},password = {SHORT_7}", [SHORT_6, SHORT_7]),
+    (f"exec: {CURL} -u a:{SHORT_6},Bearer {SHORT_7}", [SHORT_6, SHORT_7]),
+    (f"exec: mysql -p{SHORT_6},token = {SHORT_7}", [SHORT_6, SHORT_7]),
+    (f"exec: mysql -p{SHORT_6},token : {SHORT_7}", [SHORT_6, SHORT_7]),
+    (f"exec: mysql -p{SHORT_6};api_key := {SHORT_7}", [SHORT_6, SHORT_7]),
+    (f"exec: mysql -p{SHORT_6}|api_key => {SHORT_7}", [SHORT_6, SHORT_7]),
+    (f'exec: mysql -p{SHORT_6},"api_key" = "{SHORT_7}"', [SHORT_6, SHORT_7]),
+    (f"ALTER USER app PASSWORD '{SHORT_6}'password = {SHORT_7}", [SHORT_6, SHORT_7]),
+    (f"ALTER USER app PASSWORD '{SHORT_6}'Bearer {SHORT_7}", [SHORT_6, SHORT_7]),
+    (f"--password {SHORT_6},secret = {SHORT_7}", [SHORT_6, SHORT_7]),
+    (f"Bearer {SHORT_6},api_key = {SHORT_7}", [SHORT_6, SHORT_7]),
+    (f"Bearer 'api_key' = '{SHORT_7}'", [SHORT_7]),
+    (f"exec: mysql -p password = {SHORT_7}", [SHORT_7]),
+    (f"exec: mysql -pAuthorization: expired --password {SHORT_7}", [SHORT_7]),
+    (f"Bearer :token --api-key {SHORT_7}", [SHORT_7]),
+    # A header written over two lines: the scheme word starts a line of its own.
+    (f"authorization=\nBearer {SHORT_7}", [SHORT_7]),
+    (f"Authorization: \nBearer {SHORT_7}", [SHORT_7]),
+]
+CASES += GLUED_CASES

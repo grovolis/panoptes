@@ -63,14 +63,20 @@ _REDACTED_PAIR = re.compile(rf"[A-Za-z]++[:=](?:{MARKER})++", re.ASCII)
 # The value of an `Authorization` key belongs to the pair rule, which keeps the scheme word and
 # knows where the header ends (the line, or the quote it stands in).
 _AFTER_AUTHORIZATION = re.compile(
-    rf"authori[sz]ation(?:\\?[\"'])?{BLANK}*+[:=]{BLANK}*+(?:\\?[\"'])?$", re.IGNORECASE | re.ASCII
+    rf"authori[sz]ation(?:\\?[\"'])?{BLANK}*+[:=]{BLANK}*+(?:\\?[\"'])?\Z", re.IGNORECASE | re.ASCII
 )
 _CHALLENGE = re.compile(r"([A-Za-z_]++)=[\"']", re.ASCII)
 
 
 def _names_a_credential(token: str) -> bool:
-    """Whether a token ends in a word that announces a credential: `password=Bearer`."""
-    return lower_ascii(_LAST_WORD.split(token)[-1]) in SCHEME_DESCRIPTORS
+    """Whether a token ends in a word that announces a credential: `password=Bearer`.
+
+    A sensitive flag announces one too: in `Bearer --password x` the flag was read as the
+    credential, and `x` is its value.
+    """
+    if lower_ascii(_LAST_WORD.split(token)[-1]) in SCHEME_DESCRIPTORS:
+        return True
+    return token.startswith("-") and classify(token).kind != NOT_SENSITIVE
 
 
 def _credential(text: str, start: int, end: int) -> tuple[int, list[Edit], bool]:

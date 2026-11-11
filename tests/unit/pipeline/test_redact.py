@@ -589,6 +589,17 @@ PATHOLOGICAL = {
     "set password for": _repeat("set password for a="),
     "set password for and no equals": "set password for " + "a" * SIZE,
     "cookie attributes": "Set-Cookie: a=b; " + _repeat("Path=/1:2; "),
+    # A credential glued to a key with a spaced separator, a scheme word or a flag.
+    "smtp credentials ending in a spaced key": _repeat("AUTH PLAIN x,password = "),
+    "smtp credentials ending in a quoted spaced key": _repeat('AUTH PLAIN x,"password" = '),
+    "smtp credentials ending in a scheme word": _repeat("AUTH PLAIN x,Bearer "),
+    "tool flags ending in a spaced key": "mysql " + _repeat("-px,token = "),
+    "flag values ending in a flag": _repeat("--password x,--password "),
+    "a scheme word before flags": "Bearer " + _repeat("--password "),
+    "a key and blanks before the separator": "AUTH PLAIN x,password" + " " * SIZE + "= y",
+    "a long credential ending in a key": "AUTH PLAIN " + "a" * SIZE + "password = y",
+    "a credential of glued scheme words": "AUTH PLAIN " + _repeat("xBearer") + " y",
+    "header names before a line break": _repeat("authorization=\nBearer x "),
 }
 
 
@@ -763,19 +774,41 @@ def test_one_call_reaches_the_fixed_point() -> None:
 # A pair appended to a text: how it is joined on, its key, and how its value is written.
 APPENDED_JOINERS = (",", "&", ";", "|", " ", "", ", ", "\n")
 APPENDED_KEYS = ("password", "api_key", "client_secret", "DB_PASSWORD", "token", "session_id")
-APPENDED_SECRET = "Zq9x" + "Lm2w"
-APPENDED_FORMS = ("{key}={secret}", "{key}:{secret}", "{key}: {secret}", '"{key}":"{secret}"')
+APPENDED_SECRETS = ("Zq9x" + "Lm2w", "Zq9x" + ".Lm2w", "Zq9x" + "!Lm2w")
+APPENDED_FORMS = (
+    "{key}={secret}",
+    "{key}:{secret}",
+    "{key}: {secret}",
+    '"{key}":"{secret}"',
+    "{key} = {secret}",
+    "{key} : {secret}",
+    "{key} := {secret}",
+    "{key}=>{secret}",
+    "{key} => {secret}",
+    "'{key}':'{secret}'",
+    "'{key}' = '{secret}'",
+)
+# A credential announced by a word rather than by a key. A flag counts only at the start of an
+# argument, so it follows a blank.
+APPENDED_CREDENTIALS = ("Bearer {secret}", "basic {secret}")
+APPENDED_FLAGS = ("--password {secret}", "--api-key {secret}", "--client-secret={secret}")
+# What may follow the pair, so that it is not always the end of the text.
+APPENDED_TAILS = ("", "", " done", ",x=1", "}", " user=bob", '"', "\nnext")
 
 
-def _with_a_pair_appended(rng: random.Random, text: str) -> str:
+def _with_a_pair_appended(rng: random.Random, text: str) -> tuple[str, str]:
     key, joiner = rng.choice(APPENDED_KEYS), rng.choice(APPENDED_JOINERS)
+    secret = rng.choice(APPENDED_SECRETS)
+    form = rng.choice((*APPENDED_FORMS, *APPENDED_FORMS, *APPENDED_CREDENTIALS, *APPENDED_FLAGS))
     # A key glued to the end of a word is another key (`max_` and `token`), and one glued to
     # a provider token is part of that token, so with no joiner the pair follows only what
     # neither a key nor a token can hold.
     if not joiner and text and (text[-1].isalnum() or text[-1] in "_.-[]=/+"):
         joiner = rng.choice(APPENDED_JOINERS[:5])
-    written = rng.choice(APPENDED_FORMS).format(key=key, secret=APPENDED_SECRET)
-    return f"{text}{joiner}{written}"
+    if form in APPENDED_FLAGS:
+        joiner = " "
+    written = form.format(key=key, secret=secret)
+    return f"{text}{joiner}{written}{rng.choice(APPENDED_TAILS)}", secret
 
 
 @pytest.mark.parametrize(("generate", "seed"), [(_generated, 20261111), (_pieces_only, 1111)])
@@ -786,12 +819,11 @@ def test_a_secret_pair_appended_to_any_text_is_redacted(
     # may read past it in a way that hides the pair that follows.
     rng = random.Random(seed)  # noqa: S311 -- reproducible test data, not security
     redactor = Redactor()
-    parts = [APPENDED_SECRET[i : i + 4] for i in range(len(APPENDED_SECRET) - 3)]
     survived = []
     for _ in range(20_000):
-        text = _with_a_pair_appended(rng, generate(rng))
+        text, secret = _with_a_pair_appended(rng, generate(rng))
         out = redactor.redact(text)
-        if any(part in out for part in parts):
+        if any(secret[i : i + 4] in out for i in range(len(secret) - 3)):
             survived.append((text, out))
     assert survived[:20] == [], len(survived)
 

@@ -34,8 +34,9 @@ The only values ever kept after a sensitive key are the ones that say there is n
 and those only where nothing but a closing mark or the next pair of a structure follows.
 A kept value takes up only itself: the pair glued to it (`"password":null,"token":"x"`) is
 read as a pair. And no rule reads past a pair without reading it: where a value that ran to
-the next blank ends in a key and its separator (`password=x,token: y`), the value after that
-separator goes too.
+the next blank ends in a key and its separator (`password=x,token: y`), in a key with a blank
+before its separator (`x,token = y`), or in a word that announces a value of its own (a scheme
+word, `x,Bearer y`, or a sensitive flag), the value after it goes too.
 No value is kept because of how it looks: shape is only ever a reason to redact (a provider
 token, a long token after a sensitive word, a random-looking value after a bare `key`). And no
 rule declines a secret because of the character that follows it.

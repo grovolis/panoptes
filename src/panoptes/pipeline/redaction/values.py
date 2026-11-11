@@ -18,6 +18,7 @@ from panoptes.pipeline.redaction.text import (
     end_of,
     is_blank,
     is_marked,
+    lower_ascii,
     plain,
     quote_at,
     read_quoted,
@@ -32,6 +33,10 @@ Redaction = tuple[int, list[Edit]]
 # name of a wrapper (`Some("x")`, `SecretStr('x')`).
 # The quote that closes a key, and the separator after it.
 _AFTER_QUOTED_KEY = re.compile(rf"\\?[\"'`]{BLANK}*+(?:=>|:=|=(?!=)|:(?![:/])){BLANK}*+")
+# A separator with a blank before it, after a key that ends a value: `x,password = y`.
+_SPACED_SEPARATOR = re.compile(rf"{BLANK}++(?:=>|:=|=(?!=)|:(?![:/])){BLANK}*+")
+# The words after which the next word is a credential, glued to a value as in `x,Bearer y`.
+_SCHEMES = ("bearer", "basic")
 _PREFIX = re.compile(r"(?:[bBrRuUfF]{1,2}|[A-Za-z_][\w.:]{0,63}\()(?=[\"'])", re.ASCII)
 
 
@@ -102,12 +107,33 @@ def separator_at_end(text: str, start: int, end: int) -> int:
     return end - 1 if end > start and text[end - 1] in "=:" else end
 
 
-def _is_sensitive_key(text: str, start: int, key_end: int) -> bool:
-    """Whether the key characters that end at `key_end`, none before `start`, name a secret."""
+def _key_before(text: str, start: int, key_end: int) -> str:
+    """The key characters that end at `key_end`, none before `start`."""
     key_start = key_end
     while key_start > start and text[key_start - 1] in KEY_CHARS:
         key_start -= 1
-    return classify(text[key_start:key_end]).kind != NOT_SENSITIVE
+    return text[key_start:key_end]
+
+
+def _is_sensitive_key(text: str, start: int, key_end: int) -> bool:
+    """Whether the key characters that end at `key_end`, none before `start`, name a secret."""
+    return classify(_key_before(text, start, key_end)).kind != NOT_SENSITIVE
+
+
+def _announces_a_value(text: str, start: int, end: int) -> bool:
+    """Whether `text[start:end]` ends in a word whose value is the next word, after a blank.
+
+    A scheme word (`x,Bearer y`) or a sensitive flag (`x --password y`): the rule that would
+    have read them never sees them, since they are part of a value it has already redacted.
+    """
+    if not is_blank(text[end : end + 1]):
+        return False
+    key = _key_before(text, start, end)
+    return _ends_in_scheme(key) or (key.startswith("-") and classify(key).kind != NOT_SENSITIVE)
+
+
+def _ends_in_scheme(key: str) -> bool:
+    return lower_ascii(key[-6:]).endswith(_SCHEMES)
 
 
 def _named_value(text: str, start: int, end: int) -> int | None:
@@ -115,7 +141,8 @@ def _named_value(text: str, start: int, end: int) -> int | None:
 
     Either the separator is in it too (`x,token:`), or the key is all that runs on from a
     closing quote and its own quote and separator follow: in `"x, "token":"y"` the first
-    string was never closed, and the quote that opens the key closes it.
+    string was never closed, and the quote that opens the key closes it. Or the separator
+    follows after a blank (`x,token = y`), or what it ends in announces a value of its own.
     """
     key_end = separator_at_end(text, start, end)
     if key_end < end:
@@ -125,7 +152,14 @@ def _named_value(text: str, start: int, end: int) -> int | None:
     separator = _AFTER_QUOTED_KEY.match(text, end)
     if separator is not None and _is_sensitive_key(text, start, end):
         return separator.end()
-    return None
+    separator = _SPACED_SEPARATOR.match(text, end)
+    if separator is not None:
+        # The key may be quoted: `x,"password" = y`.
+        key_end = end - 1 if end > start and text[end - 1] in QUOTES else end
+        key = _key_before(text, start, key_end)
+        if classify(key).kind != NOT_SENSITIVE or _ends_in_scheme(key):
+            return separator.end()
+    return skip_blanks(text, end) if _announces_a_value(text, start, end) else None
 
 
 def and_what_it_names(text: str, start: int, redaction: Redaction) -> Redaction:
