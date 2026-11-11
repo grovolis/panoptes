@@ -1,8 +1,12 @@
 """Signing in and out, and the owner's own password and recovery codes."""
 
+import asyncio
 import hmac
 import logging
 import unicodedata
+import weakref
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -88,7 +92,19 @@ def _same_name(given: str, stored: str) -> bool:
     return hmac.compare_digest(folded(given), folded(stored))
 
 
+@asynccontextmanager
+async def serialised(request: Request, address: str) -> AsyncIterator[None]:
+    """One attempt at a time from this address, from its lockout check to its recorded failure."""
+    locks: weakref.WeakValueDictionary[str, asyncio.Lock] = request.app.state.address_locks
+    lock = locks.get(address)
+    if lock is None:
+        lock = locks[address] = asyncio.Lock()
+    async with lock:
+        yield
+
+
 async def record_failure(request: Request, address: str, now_ms: int, *, sign_in: bool) -> None:
+    # Called under serialised(), so that the count read here is the latest for the address.
     state = request.app.state
     if sign_in:
         state.global_limit.record_failure(now_ms)
@@ -148,15 +164,31 @@ async def auth_state(request: Request) -> JSONResponse:
 @router.post("/api/auth/sign-in")
 async def sign_in(body: SignIn, request: Request) -> JSONResponse:
     state = request.app.state
-    now_ms: int = state.clock()
     address = client_address(request)
+    async with serialised(request, address):
+        now_ms: int = state.clock()
+        if state.known_addresses.knows(address, now_ms):
+            # An address the owner signed in from is spared the limit on all addresses, so that
+            # failures from elsewhere cannot keep the owner out; its own lockout still holds.
+            return await _sign_in(body, request, address, now_ms, spared=True)
+        # The limit on all addresses is checked and counted by one attempt at a time.
+        async with state.global_lock:
+            return await _sign_in(body, request, address, now_ms, spared=False)
+
+
+async def _sign_in(
+    body: SignIn, request: Request, address: str, now_ms: int, *, spared: bool
+) -> JSONResponse:
+    state = request.app.state
     async with state.engine.connect() as conn:
         account = await get_account(conn)
         failures = await get_failures(conn, address)
     if account is None:
         raise HTTPException(status_code=409, detail=NOT_SET_UP)
     # Before any hash, so that a locked address costs the hub nothing.
-    wait_ms = max(locked_for_ms(failures, now_ms), state.global_limit.blocked_for_ms(now_ms))
+    wait_ms = locked_for_ms(failures, now_ms)
+    if not spared:
+        wait_ms = max(wait_ms, state.global_limit.blocked_for_ms(now_ms))
     if wait_ms:
         raise too_many_attempts(wait_ms)
 
@@ -180,6 +212,7 @@ async def sign_in(body: SignIn, request: Request) -> JSONResponse:
             await delete_session(conn, previous.id)
         await create_session(conn, token_hash(token), csrf, now_ms)
         left = await recovery_codes_left(conn)
+    state.known_addresses.remember(address, now_ms)
     response = JSONResponse({"csrf": csrf, "recovery_codes_left": left})
     set_cookie(response, request, SESSION_COOKIE, token, max_age=LIFETIME_MS // 1000)
     return response
@@ -208,20 +241,21 @@ async def sign_out_everywhere(request: Request) -> Response:
 async def _confirm_password(request: Request, password: str) -> tuple[Account, int]:
     """The account, once the signed-in owner has given its password again, and the time."""
     state = request.app.state
-    now_ms: int = state.clock()
     address = client_address(request)
-    async with state.engine.connect() as conn:
-        account = await get_account(conn)
-        failures = await get_failures(conn, address)
-    if account is None:
-        raise HTTPException(status_code=409, detail=NOT_SET_UP)
-    wait_ms = locked_for_ms(failures, now_ms)
-    if wait_ms:
-        raise too_many_attempts(wait_ms)
-    if not await verify_password(account.password_hash, password):
-        # A stolen session must not make a free guess at the password.
-        await record_failure(request, address, now_ms, sign_in=False)
-        raise HTTPException(status_code=403, detail=CURRENT_REFUSED)
+    async with serialised(request, address):
+        now_ms: int = state.clock()
+        async with state.engine.connect() as conn:
+            account = await get_account(conn)
+            failures = await get_failures(conn, address)
+        if account is None:
+            raise HTTPException(status_code=409, detail=NOT_SET_UP)
+        wait_ms = locked_for_ms(failures, now_ms)
+        if wait_ms:
+            raise too_many_attempts(wait_ms)
+        if not await verify_password(account.password_hash, password):
+            # A stolen session must not make a free guess at the password.
+            await record_failure(request, address, now_ms, sign_in=False)
+            raise HTTPException(status_code=403, detail=CURRENT_REFUSED)
     return account, now_ms
 
 

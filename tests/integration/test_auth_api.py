@@ -567,3 +567,58 @@ async def test_account_routes_need_the_account(
         await conn.execute(delete(account_table))
     r = await post(client, "/api/account/recovery-codes", {"password": account.password})
     assert r.status_code == 409 and r.json() == {"detail": "Panoptes is not set up yet."}
+
+
+async def test_a_burst_from_one_address_is_checked_one_at_a_time(
+    account: Owner, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hasher = CountingHasher(time_cost=1, memory_cost=8, parallelism=1)
+    monkeypatch.setattr(passwords, "HASHER", hasher)
+    CountingHasher.calls = 0
+    headers = await csrf_headers(client)
+    body = {"username": account.username, "password": WRONG, "code": account.code()}
+    results = await asyncio.gather(
+        *(client.post("/api/auth/sign-in", json=body, headers=headers) for _ in range(10))
+    )
+    # Five failures are free and the sixth locks, so only six can have been looked at.
+    assert CountingHasher.calls == 6
+    assert sorted(r.status_code for r in results) == [401] * 6 + [429] * 4
+
+
+async def test_a_burst_across_addresses_does_not_overshoot_the_global_limit(
+    account: Owner, app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hasher = CountingHasher(time_cost=1, memory_cost=8, parallelism=1)
+    monkeypatch.setattr(passwords, "HASHER", hasher)
+
+    async def attempt(index: int) -> Response:
+        transport = ASGITransport(app=app, client=(f"192.0.2.{index}", 50000))
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            return await sign_in(client, account, password=WRONG)
+
+    CountingHasher.calls = 0
+    results = await asyncio.gather(*(attempt(index) for index in range(1, 41)))
+    assert CountingHasher.calls == 31
+    assert sorted(r.status_code for r in results) == [401] * 31 + [429] * 9
+
+
+async def test_an_address_that_signed_in_before_passes_the_global_limit(
+    account: Owner, app: FastAPI, clock: Clock
+) -> None:
+    async def attempt(address: str, **details: str) -> Response:
+        transport = ASGITransport(app=app, client=(address, 50000))
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            return await sign_in(client, account, **details)
+
+    owner = "203.0.113.9"
+    assert (await attempt(owner)).status_code == 200
+    clock.advance(30_000)
+    for index in range(1, 32):
+        assert (await attempt(f"192.0.2.{index}", password=WRONG)).status_code == 401
+    assert (await attempt("198.51.100.7")).status_code == 429
+    assert (await attempt(owner)).status_code == 200
+    # Still under its own lockout, like any other address.
+    clock.advance(30_000)
+    for _ in range(6):
+        assert (await attempt(owner, password=WRONG)).status_code == 401
+    assert (await attempt(owner)).status_code == 429

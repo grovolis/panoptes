@@ -1,4 +1,4 @@
-from collections import deque
+from collections import OrderedDict, deque
 from dataclasses import dataclass
 
 FREE_FAILURES = 5
@@ -55,3 +55,28 @@ class GlobalLimit:
 
     def record_failure(self, now_ms: int) -> None:
         self._failures.append(now_ms)
+
+
+KNOWN_FOR_MS = 30 * 86_400_000
+
+
+class KnownAddresses:
+    """Addresses that signed in lately, in memory, which the limit on all addresses spares.
+
+    Without it, an attacker with enough addresses could keep the owner out by failing on purpose.
+    """
+
+    def __init__(self, *, limit: int = 100, known_for_ms: int = KNOWN_FOR_MS) -> None:
+        self._limit = limit
+        self._known_for_ms = known_for_ms
+        self._last_success: OrderedDict[str, int] = OrderedDict()
+
+    def remember(self, address: str, now_ms: int) -> None:
+        self._last_success[address] = now_ms
+        self._last_success.move_to_end(address)
+        while len(self._last_success) > self._limit:
+            self._last_success.popitem(last=False)
+
+    def knows(self, address: str, now_ms: int) -> bool:
+        last = self._last_success.get(address)
+        return last is not None and now_ms - last < self._known_for_ms

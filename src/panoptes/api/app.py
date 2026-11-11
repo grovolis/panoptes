@@ -1,4 +1,6 @@
+import asyncio
 import time
+import weakref
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
@@ -13,7 +15,7 @@ from panoptes.api.guard import Guard
 from panoptes.api.static import mount_web
 from panoptes.auth.codes import new_setup_code
 from panoptes.auth.passwords import verify_password
-from panoptes.auth.throttle import GlobalLimit
+from panoptes.auth.throttle import GlobalLimit, KnownAddresses
 from panoptes.config import Settings
 from panoptes.pipeline.runner import reclaim_predecessor_lease
 from panoptes.pipeline.scheduler import Scheduler
@@ -71,6 +73,12 @@ def create_app(
     app.state.clock = clock or _wall_clock_ms
     app.state.setup_code = setup_code or new_setup_code()
     app.state.global_limit = GlobalLimit()
+    app.state.known_addresses = KnownAddresses()
+    # Each check of a lockout and the failure it may record happen under these, so that a burst
+    # of attempts cannot all pass the check before the first failure is stored. The hub is one
+    # process, so locks in memory are enough. A lock lives only while a request holds it.
+    app.state.address_locks = weakref.WeakValueDictionary()
+    app.state.global_lock = asyncio.Lock()
     app.add_middleware(Guard)
     app.add_exception_handler(RequestValidationError, _invalid_request)
     app.include_router(health.router)
