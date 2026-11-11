@@ -67,8 +67,9 @@ def test_global_limit_forgets_slow_failures() -> None:
     assert limit.blocked_for_ms(T + 20 * 400) == 0
 
 
-def test_global_limit_keeps_no_more_than_it_needs() -> None:
+def test_global_limit_remembers_only_the_newest_failures() -> None:
     limit = GlobalLimit(limit=2, window_ms=1000)
     for i in range(10_000):
         limit.record_failure(T + i // 100)
     assert limit.blocked_for_ms(T + 100) > 0
+    assert len(limit._failures) == 3

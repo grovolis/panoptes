@@ -1,4 +1,5 @@
 import asyncio
+import importlib.util
 import threading
 import time
 
@@ -35,6 +36,17 @@ def test_check_password_refuses(password: str, reason: str) -> None:
 
 def test_check_password_accepts_a_long_unusual_one() -> None:
     assert check_password("correct horse battery staple 7", username="owner") is None
+
+
+def test_the_user_name_is_compared_after_nfkc() -> None:
+    assert (
+        check_password("my-name-is-owner-ok", username=fullwidth("owner"))
+        == "The password must not contain the user name."
+    )
+    assert (
+        check_password("my-name-is-" + fullwidth("owner") + "-ok", username="owner")
+        == "The password must not contain the user name."
+    )
 
 
 def test_a_short_user_name_is_not_held_against_the_password() -> None:
@@ -102,6 +114,51 @@ def test_production_parameters_are_rfc_9106_low_memory() -> None:
     )
 
 
+def test_the_modules_own_hasher_has_the_production_parameters() -> None:
+    # The autouse fixture hides the real default, so read it from a fresh copy of the module.
+    spec = importlib.util.spec_from_file_location("fresh_passwords", passwords.__file__)
+    assert spec is not None
+    assert spec.loader is not None
+    fresh = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fresh)
+    hasher = fresh.HASHER
+    assert (hasher.time_cost, hasher.memory_cost, hasher.parallelism, hasher.type) == (
+        3,
+        65536,
+        4,
+        argon2.Type.ID,
+    )
+
+
+async def test_a_password_longer_than_the_maximum_is_never_a_match() -> None:
+    hashed = await hash_password("x" * 256)
+    assert await verify_password(hashed, "x" * 256)
+    assert not await verify_password(hashed, "x" * 257)
+    assert not await verify_password(None, "x" * 100_000)
+
+
+async def test_the_reference_hash_for_no_account_is_made_off_the_event_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    threads: list[int] = []
+    real = passwords.HASHER
+
+    class Spy:
+        def hash(self, password: str) -> str:
+            threads.append(threading.get_ident())
+            return real.hash(password)
+
+        def verify(self, stored: str, password: str) -> bool:
+            threads.append(threading.get_ident())
+            return real.verify(stored, password)
+
+    monkeypatch.setattr(passwords, "HASHER", Spy())
+    assert not await verify_password(None, "anything at all 1")
+    assert not await verify_password(None, "anything at all 1")
+    assert len(threads) == 3
+    assert threading.get_ident() not in threads
+
+
 async def test_nfkc_forms_verify_alike() -> None:
     hashed = await hash_password("ﬁle-cabinet-key-9")
     assert await verify_password(hashed, "file-cabinet-key-9")
@@ -139,4 +196,34 @@ async def test_at_most_two_hashes_run_at_once(monkeypatch: pytest.MonkeyPatch) -
         *(hash_password("correct horse battery staple 7") for _ in range(5))
     )
     assert results == ["hashed"] * 5
+    assert peak == 2
+
+
+async def test_a_cancelled_caller_does_not_free_its_slot_while_the_hash_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lock = threading.Lock()
+    running = 0
+    peak = 0
+
+    class Slow:
+        def hash(self, password: str) -> str:
+            nonlocal running, peak
+            with lock:
+                running += 1
+                peak = max(peak, running)
+            time.sleep(0.15)
+            with lock:
+                running -= 1
+            return "hashed"
+
+    monkeypatch.setattr(passwords, "HASHER", Slow())
+    tasks = [asyncio.create_task(hash_password("correct horse battery staple 7")) for _ in range(4)]
+    await asyncio.sleep(0.05)
+    assert running == 2
+    tasks[0].cancel()
+    tasks[1].cancel()
+    results = await asyncio.gather(*tasks, return_exceptions=True)
+    assert isinstance(results[0], asyncio.CancelledError)
+    assert results[2:] == ["hashed", "hashed"]
     assert peak == 2
