@@ -391,9 +391,11 @@ function Samples(props: { issue: IssueDetail }) {
         samples.map((sample, index) => (
           <div key={`${String(sample.at_ms)}-${String(index)}`}>
             <div class="slabel">
-              <span>
-                {sample.slot === "first" ? "First seen" : "Most recent"}
-              </span>
+              {samples[index - 1]?.slot !== sample.slot && (
+                <span>
+                  {sample.slot === "first" ? "First seen" : "Most recent"}
+                </span>
+              )}
               <time dateTime={new Date(sample.at_ms).toISOString()}>
                 {clock(sample.at_ms)}
               </time>

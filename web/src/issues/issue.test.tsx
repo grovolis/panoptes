@@ -56,6 +56,7 @@ function detail(overrides: Body = {}): Body {
         slot: "recent",
         text: "info: publish to the bridge, token [redacted] sent",
       },
+      { at_ms: NEWEST + 1_000, slot: "recent", text: "info: retrying" },
     ],
     hours: Array.from({ length: 24 }, (_, i) => ({
       hour_ms: hour - (23 - i) * H,
@@ -142,7 +143,7 @@ test("shows the issue as the design lays it out", async () => {
   expect(occurrences).toHaveTextContent("against a usual about 1 a day");
 
   const samples = screen.getByRole("region", { name: "Samples" });
-  expect(within(samples).getByText("redacted · 2 of 41")).toBeInTheDocument();
+  expect(within(samples).getByText("redacted · 3 of 41")).toBeInTheDocument();
   expect(within(samples).getByText("First seen")).toBeInTheDocument();
   expect(within(samples).getByText("Most recent")).toBeInTheDocument();
   expect(within(samples).getByText("[redacted]")).toHaveClass("redacted");
@@ -298,7 +299,7 @@ test("surrounding logs links to the sample's window", async () => {
   const link = await screen.findByRole("link", { name: "Surrounding logs" });
   expect(link).toHaveAttribute(
     "href",
-    `/logs?stream=11&from=${String(NEWEST - 5 * MIN)}&to=${String(NEWEST + 5 * MIN)}`,
+    `/logs?stream=11&from=${String(NEWEST + 1_000 - 5 * MIN)}&to=${String(NEWEST + 1_000 + 5 * MIN)}`,
   );
 });
 
