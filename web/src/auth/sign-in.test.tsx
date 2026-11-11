@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/preact";
+import { fireEvent, render, screen } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import { App } from "../app";
@@ -89,7 +89,7 @@ test("signing in with an authenticator code goes to the home page with no notice
   fill("Code from your authenticator, or a recovery code", "123 456");
   press("Sign in");
   expect(
-    await screen.findByRole("button", { name: "Account and security" }),
+    await screen.findByRole("heading", { level: 1, name: "Dashboard" }),
   ).toBeInTheDocument();
   expect(screen.queryByText(/recovery code/)).not.toBeInTheDocument();
 });
@@ -107,9 +107,12 @@ test("after a recovery code with three or fewer left, a notice says how many rem
   expect(
     await screen.findByText(/You have 3 recovery codes left\./),
   ).toBeInTheDocument();
-  press("Account and security");
+  fireEvent.click(screen.getByRole("link", { name: "Account and security" }));
   expect(
-    await screen.findByRole("heading", { name: "Account and security" }),
+    await screen.findByRole("heading", {
+      level: 1,
+      name: "Account and security",
+    }),
   ).toBeInTheDocument();
 });
 
@@ -123,6 +126,6 @@ test("a recovery code with plenty left gives no notice, and the last one says so
   fill("Password", "a long synthetic passphrase");
   fill("Code from your authenticator, or a recovery code", "aaaa-bbbb-cccc");
   press("Sign in");
-  await screen.findByRole("button", { name: "Account and security" });
+  await screen.findByRole("heading", { level: 1, name: "Dashboard" });
   expect(screen.queryByText(/recovery codes left/)).not.toBeInTheDocument();
 });

@@ -1,10 +1,16 @@
 import type { ComponentChildren } from "preact";
-import { useId, useState } from "preact/hooks";
+import { useId, useLayoutEffect, useState } from "preact/hooks";
 
 import { ApiError } from "./api";
 
 // Checked in the page, since the API takes the new password once.
 export const PASSWORDS_DIFFER = "The two passwords differ.";
+
+export function useTitle(title: string) {
+  useLayoutEffect(() => {
+    document.title = `${title} · Panoptes`;
+  }, [title]);
+}
 
 export function messageOf(error: unknown): string {
   if (error instanceof ApiError) return error.detail;
@@ -52,6 +58,8 @@ type TextFieldProps = {
   max?: number;
   step?: number | "any";
   required?: boolean;
+  // A code to type from another screen, set large and spaced for reading by eye.
+  code?: boolean;
 };
 
 export function TextField(props: TextFieldProps) {
@@ -66,6 +74,7 @@ export function TextField(props: TextFieldProps) {
     .join(" ");
   const common = {
     id,
+    class: props.code === true ? "input code-input" : "input",
     value: props.value,
     required: props.required ?? false,
     autocomplete: props.autocomplete,
@@ -116,16 +125,54 @@ export function Button(props: {
   type?: "button" | "submit";
   disabled?: boolean;
   primary?: boolean;
+  quiet?: boolean;
 }) {
+  const disabled = props.disabled ?? false;
+  const variant =
+    props.primary === true ? " primary" : props.quiet === true ? " quiet" : "";
+  // aria-disabled rather than disabled, so that a button that was just
+  // pressed keeps the focus while its form is busy.
   return (
     <button
       type={props.type ?? "button"}
-      class={props.primary === true ? "primary" : undefined}
-      disabled={props.disabled ?? false}
-      onClick={props.onClick}
+      class={`btn${variant}`}
+      aria-disabled={disabled ? "true" : undefined}
+      onClick={(event) => {
+        if (disabled) {
+          event.preventDefault();
+          return;
+        }
+        props.onClick?.();
+      }}
     >
       {props.children}
     </button>
+  );
+}
+
+export function Badge(props: {
+  tone: "ok" | "att" | "ser" | "neu";
+  children: string;
+}) {
+  return <span class={`badge ${props.tone}`}>{props.children}</span>;
+}
+
+// The body is the caller's: a table runs edge to edge, prose sits in a
+// <div class="body">.
+export function Panel(props: {
+  title: string;
+  aside?: ComponentChildren;
+  children: ComponentChildren;
+}) {
+  const id = useId();
+  return (
+    <section class="panel" aria-labelledby={id}>
+      <header>
+        <h2 id={id}>{props.title}</h2>
+        {props.aside !== undefined && <div class="aside">{props.aside}</div>}
+      </header>
+      {props.children}
+    </section>
   );
 }
 

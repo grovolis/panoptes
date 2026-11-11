@@ -6,6 +6,7 @@ import {
   Button,
   ErrorAlert,
   PASSWORDS_DIFFER,
+  Panel,
   TextField,
   useAction,
 } from "../ui";
@@ -37,46 +38,47 @@ function ChangePassword() {
   }
 
   return (
-    <form onSubmit={submit}>
-      <h3>Change password</h3>
-      <TextField
-        label="Current password"
-        type="password"
-        value={current}
-        onInput={setCurrent}
-        autocomplete="current-password"
-        required
-      />
-      <TextField
-        label="New password"
-        type="password"
-        value={next}
-        onInput={setNext}
-        autocomplete="new-password"
-        hint="12 to 256 characters."
-        required
-      />
-      <TextField
-        label="Repeat the new password"
-        type="password"
-        value={again}
-        onInput={setAgain}
-        autocomplete="new-password"
-        required
-      />
-      <ErrorAlert message={error} />
-      {done && (
-        <p role="status" class="notice">
-          Your password has been changed. Every other session has been signed
-          out.
-        </p>
-      )}
-      <div class="actions">
-        <Button type="submit" primary disabled={busy}>
-          Change password
-        </Button>
-      </div>
-    </form>
+    <Panel title="Change password">
+      <form class="body stack narrow-form" onSubmit={submit}>
+        <TextField
+          label="Current password"
+          type="password"
+          value={current}
+          onInput={setCurrent}
+          autocomplete="current-password"
+          required
+        />
+        <TextField
+          label="New password"
+          type="password"
+          value={next}
+          onInput={setNext}
+          autocomplete="new-password"
+          hint="12 to 256 characters."
+          required
+        />
+        <TextField
+          label="Repeat the new password"
+          type="password"
+          value={again}
+          onInput={setAgain}
+          autocomplete="new-password"
+          required
+        />
+        <ErrorAlert message={error} />
+        {done && (
+          <p role="status" class="notice ok">
+            Your password has been changed. Every other session has been signed
+            out.
+          </p>
+        )}
+        <div class="actions">
+          <Button type="submit" primary disabled={busy}>
+            Change password
+          </Button>
+        </div>
+      </form>
+    </Panel>
   );
 }
 
@@ -100,33 +102,34 @@ function NewRecoveryCodes() {
   }
 
   return (
-    <form onSubmit={submit}>
-      <h3>New recovery codes</h3>
-      <p>Makes ten new codes to replace the ones you have.</p>
-      <TextField
-        label="Password"
-        type="password"
-        value={password}
-        onInput={setPassword}
-        autocomplete="current-password"
-        required
-      />
-      <ErrorAlert message={error} />
-      <div class="actions">
-        <Button type="submit" disabled={busy}>
-          Make new recovery codes
-        </Button>
-      </div>
-      {codes !== null && (
-        <>
-          <p>
-            These are shown only now. Your earlier codes no longer work, so keep
-            these somewhere safe.
-          </p>
-          <RecoveryCodes codes={codes} />
-        </>
-      )}
-    </form>
+    <Panel title="New recovery codes">
+      <form class="body stack narrow-form" onSubmit={submit}>
+        <p class="muted">Makes ten new codes to replace the ones you have.</p>
+        <TextField
+          label="Password"
+          type="password"
+          value={password}
+          onInput={setPassword}
+          autocomplete="current-password"
+          required
+        />
+        <ErrorAlert message={error} />
+        <div class="actions">
+          <Button type="submit" disabled={busy}>
+            Make new recovery codes
+          </Button>
+        </div>
+        {codes !== null && (
+          <>
+            <p class="notice">
+              These are shown only now. Your earlier codes no longer work, so
+              keep these somewhere safe.
+            </p>
+            <RecoveryCodes codes={codes} />
+          </>
+        )}
+      </form>
+    </Panel>
   );
 }
 
@@ -139,38 +142,41 @@ function SignOut(props: { onLeave: () => void }) {
     });
   }
   return (
-    <div>
-      <h3>Sign out</h3>
-      <ErrorAlert message={error} />
-      <div class="actions">
-        <Button
-          disabled={busy}
-          onClick={() => {
-            leave("/api/auth/sign-out");
-          }}
-        >
-          Sign out
-        </Button>
-        <Button
-          disabled={busy}
-          onClick={() => {
-            leave("/api/auth/sign-out-everywhere");
-          }}
-        >
-          Sign out everywhere
-        </Button>
+    <Panel title="Sign out">
+      <div class="body stack">
+        <p class="muted">
+          Signing out everywhere also ends the sessions in other browsers.
+        </p>
+        <ErrorAlert message={error} />
+        <div class="actions">
+          <Button
+            disabled={busy}
+            onClick={() => {
+              leave("/api/auth/sign-out");
+            }}
+          >
+            Sign out
+          </Button>
+          <Button
+            disabled={busy}
+            onClick={() => {
+              leave("/api/auth/sign-out-everywhere");
+            }}
+          >
+            Sign out everywhere
+          </Button>
+        </div>
       </div>
-    </div>
+    </Panel>
   );
 }
 
 export function AccountSettings(props: { onLeave: () => void }) {
   return (
-    <section>
-      <h2>Account and security</h2>
+    <>
       <ChangePassword />
       <NewRecoveryCodes />
       <SignOut onLeave={props.onLeave} />
-    </section>
+    </>
   );
 }

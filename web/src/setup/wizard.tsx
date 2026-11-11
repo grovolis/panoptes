@@ -1,8 +1,13 @@
-import { useEffect, useState } from "preact/hooks";
+import type { ComponentChildren } from "preact";
+import { useEffect, useId, useState } from "preact/hooks";
 
 import { ApiError, api } from "../api";
+import { CheckIcon } from "../icons";
 import { RecoveryCodes } from "../recovery-codes";
+import { Link } from "../router";
+import { Bare } from "../shell";
 import {
+  Badge,
   Button,
   CopyButton,
   ErrorAlert,
@@ -10,6 +15,7 @@ import {
   TextField,
   messageOf,
   useAction,
+  useTitle,
 } from "../ui";
 
 type Pending = { secret: string; uri: string; qr: string };
@@ -23,12 +29,95 @@ type Docker = {
   error: string | null;
 };
 
+const STEPS = [
+  "Your account",
+  "Second factor",
+  "Recovery codes",
+  "Docker host",
+];
+
 const LATER_STEPS = [
   "Home Assistant",
   "Model provider",
   "Volume and privacy",
   "Notifications",
 ];
+
+function Steps({ now }: { now: number }) {
+  const laterId = useId();
+  return (
+    <>
+      <ol class="steps" aria-label="Steps">
+        {STEPS.map((name, index) => {
+          const n = index + 1;
+          const state = n < now ? "done" : n === now ? "now" : "";
+          return (
+            <li
+              key={name}
+              class={state}
+              aria-current={n === now ? "step" : undefined}
+            >
+              <span class="n" aria-hidden="true">
+                {n < now ? <CheckIcon /> : String(n)}
+              </span>
+              <span>
+                {name}
+                {n < now && <span class="sr"> (done)</span>}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+      <p id={laterId} class="group-label steps-later-label">
+        In a later version
+      </p>
+      <ul class="steps later" aria-labelledby={laterId}>
+        {LATER_STEPS.map((name) => (
+          <li key={name}>
+            <span class="n" aria-hidden="true" />
+            {name}
+          </li>
+        ))}
+      </ul>
+      <div class="progress" aria-hidden="true">
+        {STEPS.map((name, index) => (
+          <span key={name} class={index < now ? "on" : undefined} />
+        ))}
+      </div>
+      <p class="progress-label">
+        Step {String(now)} of {String(STEPS.length)}: {STEPS[now - 1]}
+      </p>
+    </>
+  );
+}
+
+function SetupLayout(props: { now: number; children: ComponentChildren }) {
+  useTitle("Set up");
+  return (
+    <Bare label="Setup">
+      <main class="setup">
+        <div class="intro">
+          <h1>Set up Panoptes</h1>
+          <p>
+            About five minutes. Panoptes only reads what it watches, and sends
+            nothing anywhere.
+          </p>
+          <Steps now={props.now} />
+        </div>
+        <div class="setup-card">{props.children}</div>
+      </main>
+    </Bare>
+  );
+}
+
+function CardHead(props: { id: string; title: string; lead?: string }) {
+  return (
+    <header>
+      <h2 id={props.id}>{props.title}</h2>
+      {props.lead !== undefined && <p>{props.lead}</p>}
+    </header>
+  );
+}
 
 function Account(props: { onPending: (pending: Pending) => void }) {
   const [setupCode, setSetupCode] = useState("");
@@ -53,10 +142,15 @@ function Account(props: { onPending: (pending: Pending) => void }) {
     });
   }
 
+  const id = useId();
   return (
-    <section>
-      <h2>1. Your account</h2>
-      <form onSubmit={submit}>
+    <form class="card" aria-labelledby={id} onSubmit={submit}>
+      <CardHead
+        id={id}
+        title="Create your account"
+        lead="This is the only account. You will add a second factor next."
+      />
+      <div class="content">
         <TextField
           label="Setup code"
           value={setupCode}
@@ -90,13 +184,13 @@ function Account(props: { onPending: (pending: Pending) => void }) {
           required
         />
         <ErrorAlert message={error} />
-        <div class="actions">
-          <Button type="submit" primary disabled={busy}>
-            Continue
-          </Button>
-        </div>
-      </form>
-    </section>
+      </div>
+      <footer>
+        <Button type="submit" primary disabled={busy}>
+          Continue
+        </Button>
+      </footer>
+    </form>
   );
 }
 
@@ -126,100 +220,145 @@ function SecondFactor(props: {
     });
   }
 
+  const id = useId();
   return (
-    <section>
-      <h2>2. Second factor</h2>
-      <p>
-        Scan this code with an authenticator app, or type in the secret below
-        it.
-      </p>
-      <div class="qr">
-        <img
-          src={props.pending.qr}
-          alt="QR code for your authenticator app"
-          width="224"
-          height="224"
-        />
-      </div>
-      <p>The secret, if you cannot scan the code:</p>
-      <p>
-        <code class="block">{props.pending.secret}</code>
-      </p>
-      <div class="actions">
-        <CopyButton text={props.pending.secret} label="Copy secret" />
-      </div>
-      {/* A link opens whatever its scheme names, so only an authenticator's is ever one. */}
-      {props.pending.uri.startsWith("otpauth://") && (
-        <p>
-          <a href={props.pending.uri}>
-            Open in an authenticator app on this device
-          </a>
-        </p>
-      )}
-      <form onSubmit={submit}>
-        <TextField
-          label="Code from your authenticator"
-          value={code}
-          onInput={setCode}
-          autocomplete="one-time-code"
-          inputmode="numeric"
-          required
-        />
-        <ErrorAlert message={error} />
-        <div class="actions">
-          {lapsed ? (
-            <Button primary onClick={props.onRestart}>
-              Start again
-            </Button>
-          ) : (
-            <Button type="submit" primary disabled={busy}>
-              Confirm
-            </Button>
-          )}
+    <form class="card" aria-labelledby={id} onSubmit={submit}>
+      <CardHead
+        id={id}
+        title="Add a second factor"
+        lead="Scan the code with an authenticator app, then enter the six digits it shows."
+      />
+      <div class="content two">
+        <div class="qr">
+          <img
+            src={props.pending.qr}
+            alt="QR code for your authenticator app"
+            width="176"
+            height="176"
+          />
         </div>
-      </form>
-    </section>
+        <div class="stack">
+          <div class="field">
+            <p class="label">Or enter this key by hand</p>
+            <div class="secret">
+              <code>{props.pending.secret}</code>
+              <CopyButton text={props.pending.secret} label="Copy secret" />
+            </div>
+            {/* A link opens whatever its scheme names, so only an authenticator's is ever one. */}
+            {props.pending.uri.startsWith("otpauth://") && (
+              <a class="hint" href={props.pending.uri}>
+                Open in an authenticator app on this device
+              </a>
+            )}
+          </div>
+          <TextField
+            label="Code from your authenticator"
+            value={code}
+            onInput={setCode}
+            autocomplete="one-time-code"
+            inputmode="numeric"
+            code
+            required
+          />
+          <ErrorAlert message={error} />
+        </div>
+      </div>
+      <footer>
+        <span class="left">
+          The account is created when this code is confirmed.
+        </span>
+        {lapsed ? (
+          <Button primary onClick={props.onRestart}>
+            Start again
+          </Button>
+        ) : (
+          <Button type="submit" primary disabled={busy}>
+            Confirm
+          </Button>
+        )}
+      </footer>
+    </form>
   );
 }
 
 function Codes(props: { codes: string[]; onContinue: () => void }) {
   const [saved, setSaved] = useState(false);
+  const id = useId();
   return (
-    <section>
-      <h2>3. Recovery codes</h2>
-      <p>
-        Each code signs you in once, if you lose your authenticator. They are
-        shown only now, so keep them somewhere safe.
-      </p>
-      <RecoveryCodes codes={props.codes} />
-      <label class="check">
-        <input
-          type="checkbox"
-          checked={saved}
-          onChange={(event) => {
-            setSaved(event.currentTarget.checked);
-          }}
-        />
-        I have saved these codes
-      </label>
-      <div class="actions">
+    <section class="card" aria-labelledby={id}>
+      <CardHead
+        id={id}
+        title="Save your recovery codes"
+        lead="Each code signs you in once if you lose your authenticator. They are shown only now, so keep them somewhere safe."
+      />
+      <div class="content">
+        <RecoveryCodes codes={props.codes} />
+        <label class="check">
+          <input
+            type="checkbox"
+            checked={saved}
+            onChange={(event) => {
+              setSaved(event.currentTarget.checked);
+            }}
+          />
+          I have saved these codes
+        </label>
+      </div>
+      <footer>
         <Button primary disabled={!saved} onClick={props.onContinue}>
           Continue
         </Button>
-      </div>
+      </footer>
     </section>
   );
 }
 
-function reachability(docker: Docker): string {
-  if (docker.reachable === true) return "Reachable";
-  if (docker.reachable === false) return "Not reachable";
-  return "Not checked yet";
+function reachability(docker: Docker) {
+  if (docker.reachable === true) return <Badge tone="ok">Reachable</Badge>;
+  if (docker.reachable === false) {
+    return <Badge tone="ser">Not reachable</Badge>;
+  }
+  return <Badge tone="neu">Not checked yet</Badge>;
 }
 
-function DockerHost() {
+function Choice(props: {
+  title: string;
+  detail: string;
+  checked: boolean;
+  disabled: boolean;
+  onChoose: () => void;
+}) {
+  const id = useId();
+  return (
+    <label class={props.checked ? "chosen" : undefined}>
+      <input
+        type="radio"
+        name="watch"
+        checked={props.checked}
+        aria-labelledby={`${id}-title`}
+        aria-describedby={`${id}-detail`}
+        aria-disabled={props.disabled ? "true" : undefined}
+        onClick={(event) => {
+          // Kept focusable while busy, so a second choice waits its turn.
+          if (props.disabled) event.preventDefault();
+        }}
+        onChange={() => {
+          if (!props.disabled) props.onChoose();
+        }}
+      />
+      <span>
+        <b id={`${id}-title`}>{props.title}</b>
+        <small id={`${id}-detail`}>{props.detail}</small>
+      </span>
+    </label>
+  );
+}
+
+function DockerHost(props: { resumed: boolean; onDone: () => void }) {
   const [docker, setDocker] = useState<Docker | null>(null);
   const { busy, error, run } = useAction();
+  const finishing = useAction();
+  const id = useId();
 
   function load() {
     return run(async () => {
@@ -240,111 +379,94 @@ function DockerHost() {
   }
 
   return (
-    <section>
-      <h2>4. Docker host</h2>
-      {docker === null && error === null && <p>Checking the Docker host.</p>}
-      {docker?.configured === false && (
-        <p>
-          There is no local Docker host to watch. To watch one, set{" "}
-          <code>PANOPTES_DOCKER_HOST</code> and restart the hub. You can finish
-          the setup without it.
-        </p>
-      )}
-      {docker?.configured === true && (
-        <>
-          <dl>
-            <dt>Name</dt>
-            <dd>{docker.name}</dd>
-            <dt>Status</dt>
-            <dd>{reachability(docker)}</dd>
-            {docker.error !== null && (
-              <>
-                <dt>Problem</dt>
-                <dd>{docker.error}</dd>
-              </>
-            )}
-            <dt>Containers</dt>
-            <dd>{String(docker.containers)}</dd>
-            <dt>Watched</dt>
-            <dd>{docker.watching ? "Yes" : "No"}</dd>
-          </dl>
-          <div class="actions">
-            <Button
-              primary={!docker.watching}
-              disabled={busy}
-              onClick={() => {
-                watch(true);
-              }}
-            >
-              Watch this Docker host
-            </Button>
-            <Button
-              disabled={busy}
-              onClick={() => {
-                watch(false);
-              }}
-            >
-              Don't watch it
-            </Button>
-            <Button
-              disabled={busy}
-              onClick={() => {
-                void load();
-              }}
-            >
-              Check again
-            </Button>
-          </div>
-        </>
-      )}
-      <ErrorAlert message={error} />
-      {docker === null && error !== null && (
-        <div class="actions">
-          <Button
-            onClick={() => {
-              void load();
-            }}
-          >
-            Check again
-          </Button>
-        </div>
-      )}
-    </section>
-  );
-}
-
-function Finish(props: { onDone: () => void }) {
-  const { busy, error, run } = useAction();
-  return (
-    <>
-      <section>
-        <h2>Later steps</h2>
-        <p>These arrive with later versions. Nothing here needs doing now.</p>
-        <ul class="later">
-          {LATER_STEPS.map((step) => (
-            <li key={step}>
-              <span>{step}</span>
-              <span class="tag">Coming in a later version</span>
-            </li>
-          ))}
-        </ul>
-      </section>
-      <ErrorAlert message={error} />
-      <div class="actions">
+    <section class="card" aria-labelledby={id}>
+      <CardHead
+        id={id}
+        title="Confirm the Docker host"
+        lead="Panoptes reads the Docker on the machine it runs on, with GET requests only."
+      />
+      <div class="content">
+        {props.resumed && (
+          <p class="notice">
+            If you did not save your recovery codes, make new ones in{" "}
+            <Link href="/settings/account">Account and security</Link>.
+          </p>
+        )}
+        {docker === null && error === null && (
+          <p role="status" class="muted">
+            Checking the Docker host.
+          </p>
+        )}
+        {docker?.configured === false && (
+          <p>
+            There is no local Docker host to watch. To watch one, set{" "}
+            <code>PANOPTES_DOCKER_HOST</code> and restart the hub. You can
+            finish the setup without it.
+          </p>
+        )}
+        {docker?.configured === true && (
+          <>
+            <div class="host">
+              <span class="name">{docker.name}</span>
+              {reachability(docker)}
+              <div class="meta">
+                <span>
+                  <b>{String(docker.containers)}</b> containers
+                </span>
+                {docker.error !== null && (
+                  <span class="problem">{docker.error}</span>
+                )}
+              </div>
+            </div>
+            <fieldset class="choice">
+              <legend class="sr">Whether to watch this Docker host</legend>
+              <Choice
+                title="Watch this Docker host"
+                detail="Every container's logs and health, read on each run."
+                checked={docker.watching}
+                disabled={busy}
+                onChoose={() => {
+                  watch(true);
+                }}
+              />
+              <Choice
+                title="Don't watch it"
+                detail="Panoptes leaves it alone."
+                checked={!docker.watching}
+                disabled={busy}
+                onChoose={() => {
+                  watch(false);
+                }}
+              />
+            </fieldset>
+          </>
+        )}
+        <ErrorAlert message={error} />
+        <ErrorAlert message={finishing.error} />
+      </div>
+      <footer>
         <Button
-          primary
           disabled={busy}
           onClick={() => {
-            void run(async () => {
+            void load();
+          }}
+        >
+          Check again
+        </Button>
+        <Button
+          primary
+          disabled={finishing.busy}
+          onClick={() => {
+            void finishing.run(async () => {
               await api("POST", "/api/setup/finish");
               props.onDone();
             });
           }}
         >
-          Finish
+          Finish setup
         </Button>
-      </div>
-    </>
+      </footer>
+    </section>
   );
 }
 
@@ -354,21 +476,30 @@ type Step =
   | { kind: "codes"; codes: string[] }
   | { kind: "docker" };
 
+const NOW: Record<Step["kind"], number> = {
+  account: 1,
+  "second-factor": 2,
+  codes: 3,
+  docker: 4,
+};
+
 export function Wizard(props: { from: 1 | 4; onDone: () => void }) {
   const [step, setStep] = useState<Step>(
     props.from === 1 ? { kind: "account" } : { kind: "docker" },
   );
+  let card;
   switch (step.kind) {
     case "account":
-      return (
+      card = (
         <Account
           onPending={(pending) => {
             setStep({ kind: "second-factor", pending });
           }}
         />
       );
+      break;
     case "second-factor":
-      return (
+      card = (
         <SecondFactor
           pending={step.pending}
           onOpened={(codes) => {
@@ -379,8 +510,9 @@ export function Wizard(props: { from: 1 | 4; onDone: () => void }) {
           }}
         />
       );
+      break;
     case "codes":
-      return (
+      card = (
         <Codes
           codes={step.codes}
           onContinue={() => {
@@ -388,12 +520,12 @@ export function Wizard(props: { from: 1 | 4; onDone: () => void }) {
           }}
         />
       );
+      break;
     case "docker":
-      return (
-        <>
-          <DockerHost />
-          <Finish onDone={props.onDone} />
-        </>
-      );
+      // Opened from the start, the owner saw the codes a moment ago; opened
+      // after a reload or a sign-in, they may never have saved them.
+      card = <DockerHost resumed={props.from === 4} onDone={props.onDone} />;
+      break;
   }
+  return <SetupLayout now={NOW[step.kind]}>{card}</SetupLayout>;
 }

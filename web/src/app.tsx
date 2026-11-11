@@ -1,10 +1,15 @@
-import { useEffect, useState } from "preact/hooks";
+import type { ComponentChildren } from "preact";
+import { useEffect, useRef, useState } from "preact/hooks";
 
 import { api, onSignedOut } from "./api";
 import { SignIn } from "./auth/sign-in";
 import { describeHealth, Home, useHealth } from "./home";
+import { Link, match, usePath } from "./router";
+import { AccountSettings } from "./settings/account";
+import { Watching } from "./settings/watching";
 import { Wizard } from "./setup/wizard";
-import { Button } from "./ui";
+import { Bare, type Section, Shell } from "./shell";
+import { Button, useTitle } from "./ui";
 
 type AuthState = {
   account: boolean;
@@ -26,6 +31,8 @@ function screenFor(state: AuthState, notice?: string): Screen {
   return { kind: "home" };
 }
 
+const ACCOUNT_PATH = "/settings/account";
+
 function Unavailable(props: { onRetry: () => void }) {
   const health = useHealth();
   // The hub answers /api/health even when it cannot read its database, which
@@ -35,14 +42,145 @@ function Unavailable(props: { onRetry: () => void }) {
       ? "The hub could not say who is signed in."
       : describeHealth(health);
   return (
-    <section>
-      <p role="status" class="status">
+    <main class="narrow">
+      <h1>Panoptes</h1>
+      <p role="status" class="notice">
         {text}
       </p>
       <div class="actions">
         <Button onClick={props.onRetry}>Try again</Button>
       </div>
-    </section>
+    </main>
+  );
+}
+
+function PageHead(props: { title: string; children?: ComponentChildren }) {
+  useTitle(props.title);
+  return (
+    <div class="page-head">
+      {props.children}
+      <h1>{props.title}</h1>
+    </div>
+  );
+}
+
+function Later(props: { title: string }) {
+  return (
+    <>
+      <PageHead title={props.title} />
+      <section class="panel">
+        <p class="body muted">Arrives in a later version.</p>
+      </section>
+    </>
+  );
+}
+
+function Crumbs() {
+  return (
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <Link href="/settings">Settings</Link>
+      <span aria-hidden="true">/</span>
+    </nav>
+  );
+}
+
+type Page = { current: Section | null; body: ComponentChildren };
+
+function pageFor(
+  path: string,
+  recoveryCodesLeft: number | null,
+  onLeave: () => void,
+): Page {
+  if (match("/", path) !== null) {
+    return {
+      current: "dashboard",
+      body: (
+        <>
+          <PageHead title="Dashboard" />
+          <Home recoveryCodesLeft={recoveryCodesLeft} />
+        </>
+      ),
+    };
+  }
+  if (match("/issues", path) !== null) {
+    return { current: "issues", body: <Later title="Issues" /> };
+  }
+  if (match("/issues/:id", path) !== null) {
+    return { current: "issues", body: <Later title="Issue" /> };
+  }
+  if (match("/logs", path) !== null) {
+    return { current: "logs", body: <Later title="Logs" /> };
+  }
+  if (match("/ignore-rules", path) !== null) {
+    return { current: "rules", body: <Later title="Ignore rules" /> };
+  }
+  if (match("/learning", path) !== null) {
+    return { current: "learning", body: <Later title="Learning" /> };
+  }
+  if (match("/settings", path) !== null) {
+    return {
+      current: "settings",
+      body: (
+        <>
+          <PageHead title="Settings" />
+          <section class="panel" aria-label="Account and security">
+            <div class="body row">
+              <span>
+                Change the password, make new recovery codes or sign out.
+              </span>
+              <Link href={ACCOUNT_PATH}>Account and security</Link>
+            </div>
+          </section>
+          <Watching />
+        </>
+      ),
+    };
+  }
+  if (match(ACCOUNT_PATH, path) !== null) {
+    return {
+      current: "settings",
+      body: (
+        <>
+          <PageHead title="Account and security">
+            <Crumbs />
+          </PageHead>
+          <AccountSettings onLeave={onLeave} />
+        </>
+      ),
+    };
+  }
+  return {
+    current: null,
+    body: (
+      <>
+        <PageHead title="No such page" />
+        <section class="panel">
+          <p class="body muted">
+            There is no page at this address.{" "}
+            <Link href="/">Go to the dashboard</Link>
+          </p>
+        </section>
+      </>
+    ),
+  };
+}
+
+// Reachable before setup is finished, from the notice on the Docker step, for
+// an owner who reloaded before saving the recovery codes.
+function SetupAccount(props: { onLeave: () => void }) {
+  useTitle("Account and security");
+  return (
+    <Bare label="Setup">
+      <main class="narrow wide-narrow">
+        <div class="page-head">
+          <nav class="crumbs" aria-label="Breadcrumb">
+            <Link href="/">Back to setup</Link>
+          </nav>
+          <h1>Account and security</h1>
+        </div>
+        <AccountSettings onLeave={props.onLeave} />
+      </main>
+    </Bare>
   );
 }
 
@@ -51,16 +189,25 @@ export function App() {
   const [recoveryCodesLeft, setRecoveryCodesLeft] = useState<number | null>(
     null,
   );
+  const path = usePath();
+  // Several requests refused at once would each ask for the state again.
+  const loading = useRef(false);
 
   function load(notice?: string) {
-    api<AuthState>("GET", "/api/auth/state").then(
-      (state) => {
-        setScreen(screenFor(state, notice));
-      },
-      () => {
-        setScreen({ kind: "unavailable" });
-      },
-    );
+    if (loading.current) return;
+    loading.current = true;
+    api<AuthState>("GET", "/api/auth/state")
+      .then(
+        (state) => {
+          setScreen(screenFor(state, notice));
+        },
+        () => {
+          setScreen({ kind: "unavailable" });
+        },
+      )
+      .finally(() => {
+        loading.current = false;
+      });
   }
 
   useEffect(() => {
@@ -70,23 +217,38 @@ export function App() {
     load();
   }, []);
 
-  let body;
+  function leave() {
+    setRecoveryCodesLeft(null);
+    load();
+  }
+
   switch (screen.kind) {
     case "loading":
-      body = <p role="status">Checking the hub</p>;
-      break;
-    case "unavailable":
-      body = (
-        <Unavailable
-          onRetry={() => {
-            setScreen({ kind: "loading" });
-            load();
-          }}
-        />
+      return (
+        <Bare>
+          <main class="narrow">
+            <p role="status" class="muted">
+              Checking the hub
+            </p>
+          </main>
+        </Bare>
       );
-      break;
+    case "unavailable":
+      return (
+        <Bare>
+          <Unavailable
+            onRetry={() => {
+              setScreen({ kind: "loading" });
+              load();
+            }}
+          />
+        </Bare>
+      );
     case "wizard":
-      body = (
+      if (screen.from === 4 && match(ACCOUNT_PATH, path) !== null) {
+        return <SetupAccount onLeave={leave} />;
+      }
+      return (
         <Wizard
           from={screen.from}
           onDone={() => {
@@ -94,9 +256,8 @@ export function App() {
           }}
         />
       );
-      break;
     case "sign-in":
-      body = (
+      return (
         <SignIn
           notice={screen.notice}
           onSignedIn={(left) => {
@@ -105,24 +266,9 @@ export function App() {
           }}
         />
       );
-      break;
-    case "home":
-      body = (
-        <Home
-          recoveryCodesLeft={recoveryCodesLeft}
-          onLeave={() => {
-            setRecoveryCodesLeft(null);
-            load();
-          }}
-        />
-      );
-      break;
+    case "home": {
+      const page = pageFor(path, recoveryCodesLeft, leave);
+      return <Shell current={page.current}>{page.body}</Shell>;
+    }
   }
-
-  return (
-    <main>
-      <h1>Panoptes</h1>
-      {body}
-    </main>
-  );
 }

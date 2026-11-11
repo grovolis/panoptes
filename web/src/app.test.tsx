@@ -1,8 +1,8 @@
-import { render, screen } from "@testing-library/preact";
+import { fireEvent, render, screen, within } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import { App } from "./app";
-import { authState, healthy, press, stubApi } from "./test-helpers";
+import { authState, fill, healthy, press, stubApi } from "./test-helpers";
 
 test("says so when the hub cannot be reached", async () => {
   stubApi({});
@@ -38,7 +38,7 @@ test("try again reads the state once more", async () => {
   await screen.findByRole("button", { name: "Try again" });
   press("Try again");
   expect(
-    await screen.findByRole("heading", { name: "1. Your account" }),
+    await screen.findByRole("heading", { name: "Create your account" }),
   ).toBeInTheDocument();
 });
 
@@ -63,8 +63,6 @@ test("a 401 from a protected call returns to sign-in", async () => {
     },
   });
   render(<App />);
-  await screen.findByText("Hub is running");
-  press("Watching");
   expect(
     await screen.findByRole("button", { name: "Sign in" }),
   ).toBeInTheDocument();
@@ -83,9 +81,9 @@ test("sign out everywhere posts and returns to sign-in", async () => {
     ],
     "POST /api/auth/sign-out-everywhere": { status: 204 },
   });
+  window.history.replaceState(null, "", "/settings/account");
   render(<App />);
-  await screen.findByText("Hub is running");
-  press("Account and security");
+  await screen.findByRole("heading", { name: "Sign out" });
   press("Sign out everywhere");
   expect(
     await screen.findByRole("button", { name: "Sign in" }),
@@ -104,12 +102,126 @@ test("sign out posts and returns to sign-in", async () => {
     ],
     "POST /api/auth/sign-out": { status: 204 },
   });
+  window.history.replaceState(null, "", "/settings/account");
   render(<App />);
-  await screen.findByText("Hub is running");
-  press("Account and security");
+  await screen.findByRole("heading", { name: "Sign out" });
   press("Sign out");
   expect(
     await screen.findByRole("button", { name: "Sign in" }),
   ).toBeInTheDocument();
   expect(fetched.to("POST /api/auth/sign-out")).toHaveLength(1);
+});
+
+function signedInAt(path: string) {
+  window.history.replaceState(null, "", path);
+  return stubApi({
+    "GET /api/health": healthy,
+    "GET /api/auth/state": authState({ signed_in: true }),
+  });
+}
+
+test("each page the app knows opens inside the shell", async () => {
+  for (const [path, title] of [
+    ["/issues", "Issues"],
+    ["/issues/42", "Issue"],
+    ["/logs", "Logs"],
+    ["/ignore-rules", "Ignore rules"],
+    ["/learning", "Learning"],
+  ] as const) {
+    signedInAt(path);
+    const { unmount } = render(<App />);
+    expect(
+      await screen.findByRole("heading", { level: 1, name: title }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Arrives in a later version.")).toBeInTheDocument();
+    expect(document.title).toBe(`${title} · Panoptes`);
+    unmount();
+  }
+});
+
+test("unknown paths show No such page inside the shell", async () => {
+  signedInAt("/nowhere/at/all");
+  render(<App />);
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "No such page" }),
+  ).toBeInTheDocument();
+  const side = screen.getByRole("complementary", { name: "Panoptes" });
+  expect(within(side).getByRole("link", { name: "Dashboard" })).toBeVisible();
+  expect(
+    within(side).queryByRole("link", { current: "page" }),
+  ).not.toBeInTheDocument();
+  fireEvent.click(within(side).getByRole("link", { name: "Dashboard" }));
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "Dashboard" }),
+  ).toBeInTheDocument();
+  expect(window.location.pathname).toBe("/");
+});
+
+test("signed out, every path shows sign-in", async () => {
+  for (const path of ["/", "/issues/42", "/settings/account", "/nowhere"]) {
+    window.history.replaceState(null, "", path);
+    stubApi({ "GET /api/auth/state": authState() });
+    const { unmount } = render(<App />);
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Sign in" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("complementary", { name: "Panoptes" }),
+    ).not.toBeInTheDocument();
+    // The address is kept, so that signing in opens the page that was asked for.
+    expect(window.location.pathname).toBe(path);
+    unmount();
+  }
+});
+
+test("a sign-in after sign-out sends the new CSRF token", async () => {
+  const fetched = stubApi({
+    "GET /api/health": healthy,
+    "GET /api/auth/state": [
+      authState({ signed_in: true, csrf: "token-session" }),
+      authState({ csrf: "token-after-sign-out" }),
+      authState({ signed_in: true, csrf: "token-second-session" }),
+    ],
+    "POST /api/auth/sign-out": { status: 204 },
+    "POST /api/auth/sign-in": {
+      body: { csrf: "token-second-session", recovery_codes_left: 10 },
+    },
+  });
+  window.history.replaceState(null, "", "/settings/account");
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+  await screen.findByRole("heading", { level: 1, name: "Sign in" });
+  fill("User name", "owner");
+  fill("Password", "a long synthetic passphrase");
+  fill("Code from your authenticator, or a recovery code", "123456");
+  press("Sign in");
+  await screen.findByRole("heading", {
+    level: 1,
+    name: "Account and security",
+  });
+  expect(
+    fetched.to("POST /api/auth/sign-out")[0]?.headers.get("X-CSRF-Token"),
+  ).toBe("token-session");
+  expect(
+    fetched.to("POST /api/auth/sign-in")[0]?.headers.get("X-CSRF-Token"),
+  ).toBe("token-after-sign-out");
+});
+
+test("several refusals at once read the sign-in state only once more", async () => {
+  window.history.replaceState(null, "", "/settings");
+  const fetched = stubApi({
+    "GET /api/health": healthy,
+    "GET /api/auth/state": [
+      authState({ signed_in: true }),
+      authState({ csrf: "token-after" }),
+    ],
+    "GET /api/settings/pipeline": {
+      status: 401,
+      body: { detail: "Sign in first." },
+    },
+  });
+  render(<App />);
+  await screen.findByRole("heading", { level: 1, name: "Sign in" });
+  expect(fetched.to("GET /api/settings/pipeline").length).toBeGreaterThan(1);
+  expect(fetched.to("GET /api/auth/state")).toHaveLength(2);
 });

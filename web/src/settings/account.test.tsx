@@ -13,10 +13,12 @@ async function openAccount(extra: Parameters<typeof stubApi>[0] = {}) {
     }),
     ...extra,
   });
+  window.history.replaceState(null, "", "/settings/account");
   render(<App />);
-  await screen.findByText("Hub is running");
-  press("Account and security");
-  await screen.findByRole("heading", { name: "Account and security" });
+  await screen.findByRole("heading", {
+    level: 1,
+    name: "Account and security",
+  });
   return fetched;
 }
 

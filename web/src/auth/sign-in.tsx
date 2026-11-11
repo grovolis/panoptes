@@ -1,7 +1,8 @@
 import { useState } from "preact/hooks";
 
 import { api } from "../api";
-import { Button, ErrorAlert, TextField, useAction } from "../ui";
+import { Bare } from "../shell";
+import { Button, ErrorAlert, TextField, useAction, useTitle } from "../ui";
 
 type SignedIn = { csrf: string; recovery_codes_left: number };
 
@@ -19,6 +20,7 @@ export function SignIn(props: {
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const { busy, error, run } = useAction();
+  useTitle("Sign in");
 
   function submit(event: Event) {
     event.preventDefault();
@@ -42,39 +44,45 @@ export function SignIn(props: {
   }
 
   return (
-    <section>
-      <h2>Sign in</h2>
-      {props.notice !== undefined && <p class="notice">{props.notice}</p>}
-      <form onSubmit={submit}>
-        <TextField
-          label="User name"
-          value={username}
-          onInput={setUsername}
-          autocomplete="username"
-          required
-        />
-        <TextField
-          label="Password"
-          type="password"
-          value={password}
-          onInput={setPassword}
-          autocomplete="current-password"
-          required
-        />
-        <TextField
-          label="Code from your authenticator, or a recovery code"
-          value={code}
-          onInput={setCode}
-          autocomplete="one-time-code"
-          required
-        />
-        <ErrorAlert message={error} />
-        <div class="actions">
-          <Button type="submit" primary disabled={busy}>
-            Sign in
-          </Button>
-        </div>
-      </form>
-    </section>
+    <Bare>
+      <main class="narrow">
+        <h1>Sign in</h1>
+        {props.notice !== undefined && (
+          <p class="notice neutral">{props.notice}</p>
+        )}
+        <form class="card" aria-label="Sign in" onSubmit={submit}>
+          <div class="content">
+            <TextField
+              label="User name"
+              value={username}
+              onInput={setUsername}
+              autocomplete="username"
+              required
+            />
+            <TextField
+              label="Password"
+              type="password"
+              value={password}
+              onInput={setPassword}
+              autocomplete="current-password"
+              required
+            />
+            <TextField
+              label="Code from your authenticator, or a recovery code"
+              value={code}
+              onInput={setCode}
+              autocomplete="one-time-code"
+              required
+            />
+            <ErrorAlert message={error} />
+          </div>
+          <footer>
+            <Button type="submit" primary disabled={busy}>
+              Sign in
+            </Button>
+          </footer>
+        </form>
+      </main>
+    </Bare>
   );
 }
