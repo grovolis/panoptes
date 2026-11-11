@@ -385,6 +385,41 @@ JAVA_TRACE = (
 )
 
 
+LOGBACK_TRACE = (
+    "org.springframework.beans.factory.BeanCreationException: Error creating bean\n"
+    "\tat org.springframework.Foo.bar(Foo.java:12)\n"
+    "Caused by: {cause}\n"
+    "\tat java.base/java.net.Net.connect0(Native Method)\n"
+    "\t... 58 common frames omitted"
+)
+
+
+def test_logbacks_trailer_is_not_a_last_line() -> None:
+    refused = template(LOGBACK_TRACE.format(cause="java.net.ConnectException: Connection refused"))
+    denied = template(LOGBACK_TRACE.format(cause="java.sql.SQLException: Access denied"))
+    assert refused.endswith(" | Caused by: java.net.ConnectException: Connection refused")
+    assert refused != denied
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("retry 2 decoders 03:04:05", "retry <n> decoders <ts>"),
+        ("found 3 separators 1024 bytes", "found <n> separators <n> bytes"),
+        ("2 Mar 03:04:05 x", "<ts> x"),
+        ("2 March 03:04:05 x", "<ts> x"),
+        ("2 Sept 03:04:05 x", "<ts> x"),
+        ("2 Marching 03:04:05 x", "<n> Marching <ts> x"),
+        ("on Marching 2 2026", "on Marching <n> <n>"),
+        ("[02/Jan/2026:03:04:05 +0000]", "[<ts>]"),
+        ("Sept. 2, 2026 x", "<ts> x"),
+        ("2 Mayhem 2026 x", "<n> Mayhem <n> x"),
+    ],
+)
+def test_a_month_is_a_whole_word(line: str, expected: str) -> None:
+    assert template(line) == expected
+
+
 def test_the_last_line_is_not_a_frame_or_a_trailer() -> None:
     refused = template(JAVA_TRACE.format(cause="java.net.ConnectException: Connection refused"))
     denied = template(JAVA_TRACE.format(cause="java.sql.SQLException: Access denied"))
@@ -406,6 +441,18 @@ def test_the_last_line_is_not_a_frame_or_a_trailer() -> None:
         "\t/app/main.go:42 +0x1d",
         "\tmain.main()\n\t/app/main.go:42 +0x1d",
         "goroutine 1 [running]:",
+        "created by main.main in goroutine 1",
+        "created by main.main in goroutine 1\n\t/app/main.go:12 +0x5a",
+        "\t... 58 common frames omitted",
+        "\t... 7 more\n\t... 58 common frames omitted",
+        "    ~^^^",
+        "    ^^^^^^^^",
+        "        ~~~~~~^^^^^",
+        "  at async Promise.all (index 0)",
+        "  at new Foo (/app/foo.js:1:2)",
+        "  at /app/foo.js:1:2",
+        "  at Object.<anonymous> (/app/foo.js:1:2)",
+        "\tat com.example.Foo$Bar.<init>(Foo.java:3)",
         "\tat a.b.C.d(C.java:1)\n\n\tat a.b.E.f(E.java:2)\n\n",
     ],
 )
@@ -425,7 +472,9 @@ def test_an_event_of_frames_alone_falls_back_to_its_last_line() -> None:
 
 def test_a_line_that_only_looks_like_a_frame_is_one() -> None:
     assert template("start 1\nattempt at 3 failed") == "start <n> | attempt at <n> failed"
-    assert template("start 1\n  at least 3 failed") == "start <n>"
+    assert template("start 1\n  at least 3 failed") == "start <n> | at least <n> failed"
+    assert template("Report:\n  at most 3 files kept") == "Report: | at most <n> files kept"
+    assert template("Report:\n  at 3 files skipped") == "Report: | at <n> files skipped"
 
 
 def test_many_trailing_frames_do_not_cost_more() -> None:
@@ -607,6 +656,14 @@ HOSTILE = [
     "1 Jan ",
     "2026-01-02 ",
     "\\\n",
+    "\n  at a(",
+    "\n  at a:1:1",
+    "\n  ~^",
+    "  ~^ ",
+    "\n\t... 3 more",
+    "\ncreated by ",
+    "\n  at ",
+    " ",
 ]
 
 

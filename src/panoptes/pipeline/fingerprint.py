@@ -33,7 +33,11 @@ _ASCII_I = re.ASCII | re.IGNORECASE
 
 # --- timestamps --------------------------------------------------------------------------------
 
-_MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*"
+# A month, whole or abbreviated, and nothing that merely starts like one (`decoders`).
+_MONTH = (
+    r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
+    r"|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b"
+)
 _WEEKDAY = r"(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s+)?"
 _DAY = r"\d{1,2}(?:st|nd|rd|th)?"
 _CLOCK = r"(?:[01]?\d|2[0-3]):[0-5]\d:[0-5]\d(?:[.,]\d+)?(?:\s?[ap]m\b)?"
@@ -252,11 +256,21 @@ def _reduce(shape: str) -> str:
     return " ".join(_mask(shape).split())[:_MAX_LENGTH].rstrip()
 
 
-# The lines of a trace that say where, not what: a Java or JavaScript frame, the count that ends
-# a cause, a Python frame, a Go frame, and Go's goroutine header. Telling traces apart by their
-# last line only works if the last line is not one of these.
+# The lines of a trace that say where, not what: a Java frame, a JavaScript frame, the count that
+# ends a cause (Java's and Logback's), a Python frame and its carets, a Go frame, the line that
+# says where a goroutine began, and Go's goroutine header. Telling traces apart by their last
+# line only works if the last line is not one of these. An `at` is a frame only when a name or a
+# location follows it, so that an indented `at least 3 files` is a sentence.
 _FRAME = re.compile(
-    r"\s+at |\s*\.\.\. \d+ more|\s+File \"[^\"]*\", line|\s+\S+\.go:\d+|goroutine \d+ \[",
+    r"\s+at [\w$.<>/-]+\("
+    r"|\s+at (?:async |new )?[^\s(]+ \("
+    r"|\s+at [^\s(]+:\d+:\d+"
+    r"|\s*\.\.\. \d+ (?:more|common frames omitted)"
+    r"|\s+File \"[^\"]*\", line"
+    r"|\s+[~^]+\s*$"
+    r"|\s+\S+\.go:\d+"
+    r"|created by \S"
+    r"|goroutine \d+ \[",
     _ASCII,
 )
 # How far back to look for a line that is not a frame.
