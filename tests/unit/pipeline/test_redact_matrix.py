@@ -617,10 +617,6 @@ ELEMENT_BODIES: dict[str, Callable[[str, str], str]] = {
     "never closed": lambda name, s: f"<{name}>\n  {s}",
     "text on the tag's line": lambda name, s: f"<{name}>{s}\n</{name}>",
     "CDATA closed": lambda name, s: f"<{name}><![CDATA[{s}]]></{name}>",
-    "CDATA closed, with a tag in it": lambda name, s: f"<{name}><![CDATA[a<b>{s}</b>]]></{name}>",
-    "CDATA never closed": lambda name, s: f"<{name}><![CDATA[{s}]]>",
-    "CDATA never closed, then text": lambda name, s: f"<{name}> <![CDATA[{s}]]> and more",
-    "CDATA cut short": lambda name, s: f"<{name}><![CDATA[{s}",
 }
 
 

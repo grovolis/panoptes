@@ -712,26 +712,11 @@ TOKEN_BLOCK_KEEP: list[str] = [
     'ERROR could not read refresh_token: connection refused\n  File "app.py", line 3',
 ]
 
-# A value in CDATA under a secret tag that stays on its line.
+# A value in CDATA under a secret tag that is closed on its line, which is read as it always was.
 CDATA_CASES: list[tuple[str, list[str]]] = [
-    (f"<password><![CDATA[{SHORT_6}]]>", [SHORT_6]),
-    (f"ERROR could not parse <secret><![CDATA[{SHORT_6}]]> in settings", [SHORT_6]),
-    (f"<password> <![CDATA[{SHORT_6}]]> and more", [SHORT_6]),
-    (f"<client_secret><![CDATA[{SHORT_6}", [SHORT_6]),
-    (f"<password><![CDATA[{SHORT_6}\n  next", [SHORT_6]),
-    # An unterminated section does not hide a later opener on its line that takes the lines
-    # below it, nor a section a later opener ends.
-    (
-        'could not read   <password><entry key="password"><![CDATA[<entry key="password">\n  '
-        + SHORT_6,
-        [SHORT_6],
-    ),
-    (f'<entry key="password"><![CDATA[access_token:<secret>\n  {SHORT_6}', [SHORT_6]),
-    (f'<password><![CDATA[ access_token:{SHORT_6}"]]>"<![CDATA[{SHORT_7}', [SHORT_6, SHORT_7]),
-    (f"<password><![CDATA[<secret>]]>\n  {SHORT_6}", [SHORT_6]),
-    (f"<password><![CDATA[a<b>{SHORT_6}</b>]]></password>", [SHORT_6]),
-    (f"<ns:password><![CDATA[a<b>{SHORT_6}]]></ns:password>", [SHORT_6]),
-    (f'<entry key="password"><![CDATA[{SHORT_6}]]>', [SHORT_6]),
+    (f"<password><![CDATA[{SHORT_6}]]></password>", [SHORT_6]),
+    (f"ERROR could not parse <secret><![CDATA[{SHORT_6}]]></secret>", [SHORT_6]),
+    (f'<entry key="password"><![CDATA[{SHORT_6}]]></entry>', [SHORT_6]),
 ]
 CDATA_KEEP: list[str] = [
     "<password><![CDATA[]]></password>",

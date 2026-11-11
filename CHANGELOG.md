@@ -49,6 +49,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
-- Redaction reads two more shapes of a secret. A token name that ends its line (`refresh_token:`, `access_token:`, `session_id:`, `X-Auth-Token:`, a cookie header) now takes the indented lines after it wherever it stands, behind a logger's prefix too, as a secret key already did; a bare word such as `token:` or `session:` in the middle of a line still ends a sentence, so the stack trace below `could not read token:` is kept. A value in CDATA under a secret tag on one line is redacted when the tag is never closed (`<password><![CDATA[x]]>`) or when a closed element's section holds tags of its own; some forms of an unclosed tag are still read as text, and the guide lists them. A token name that ends a line takes the indented lines below it even when they are a stack trace.
+- Redaction reads a token name that ends its line (`refresh_token:`, `access_token:`, `session_id:`, `X-Auth-Token:`, a cookie header) as it reads a secret key: it takes the indented lines after it wherever it stands, behind a logger's prefix too. A bare word such as `token:` or `session:` in the middle of a line still ends a sentence, so the stack trace below `could not read token:` is kept; a token name that ends a line takes an indented stack trace below it too, which fails safe.
 
 [Unreleased]: https://github.com/grovolis/panoptes/commits/main

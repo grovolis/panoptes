@@ -18,8 +18,7 @@ it is applied:
 3. In XML and HTML, the text of an element with a sensitive name goes, to the end of the text
    if the element is never closed and its tag leads onto the lines after it, and the `value` of
    a tag whose `name`, `key` or `id` is sensitive. On one line, an element never closed loses
-   only what is glued to its tag, and that rule runs after all the others (7). A CDATA
-   section on the tag's line is that element's text whether or not it is closed.
+   only what is glued to its tag, and that rule runs after all the others (7).
 4. After `Bearer`, `Basic` or SMTP `AUTH`, the next word is the credential, unless it is an
    ordinary word; after `PASSWORD` or `IDENTIFIED BY` in SQL, the quoted string is.
 5. After a flag or a word with a sensitive name, the value or the long token that follows goes.

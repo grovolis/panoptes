@@ -1616,7 +1616,7 @@ PADDED_VALUE = "QmFzZTY0" + "cGFkZGVkZg=="
 )
 def test_a_cdata_opener_with_its_value_on_the_lines_below_is_a_known_gap(line: str) -> None:
     # Parked, and listed in the development guide: with nothing after the opener, the rules for
-    # text over lines see what they saw before CDATA was read on a line, which is no value.
+    # text over lines see no value there.
     assert Redactor().redact(line) == line
 
 
