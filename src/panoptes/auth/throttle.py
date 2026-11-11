@@ -50,11 +50,6 @@ class GlobalLimit:
         # Attempts let through and still being checked, each of which may yet be a failure.
         self._pending = 0
 
-    def blocked_for_ms(self, now_ms: int) -> int:
-        if len(self._failures) <= self._limit:
-            return 0
-        return max(0, self._failures[0] + self._window_ms - now_ms)
-
     def record_failure(self, now_ms: int) -> None:
         self._failures.append(now_ms)
 
