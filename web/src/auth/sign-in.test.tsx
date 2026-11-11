@@ -33,6 +33,13 @@ test("sign-in sends all three fields with the CSRF header and shows the lockout 
     "autocomplete",
     "current-password",
   );
+  // A phone would otherwise turn a recovery code or a user name into words.
+  for (const label of [
+    "User name",
+    "Code from your authenticator, or a recovery code",
+  ]) {
+    expect(screen.getByLabelText(label)).toHaveAttribute("autocorrect", "off");
+  }
   fill("User name", "owner");
   fill("Password", "a long synthetic passphrase");
   fill("Code from your authenticator, or a recovery code", "123456");

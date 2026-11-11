@@ -69,6 +69,8 @@ export function TextField(props: TextFieldProps) {
     inputmode: props.inputmode,
     spellcheck: false,
     autocapitalize: "off" as const,
+    // Recovery codes and user names are not words; Safari on a phone would correct them.
+    autocorrect: "off",
     "aria-invalid": props.error === undefined ? undefined : true,
     "aria-describedby": described === "" ? undefined : described,
     onInput: (event: { currentTarget: HTMLInputElement }) => {
