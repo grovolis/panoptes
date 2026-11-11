@@ -355,21 +355,55 @@ GROUPS: list[list[str]] = [
         'Exception in thread "pool-3-thread-1" java.lang.IllegalStateException: Pool is closed\n\tat com.example.Pool.acquire(Pool.java:130)\n\tat com.example.OrderService.process(OrderService.java:51)\n\tat java.base/java.lang.Thread.run(Thread.java:1583)',
         'Exception in thread "main" java.lang.IllegalStateException: Pool is closed\n\tat com.example.Pool.acquire(Pool.java:112)\n\tat com.example.OrderService.process(OrderService.java:48)\n\tat java.base/java.lang.Thread.run(Thread.java:1583)',
     ],
-    # Go: a panic is read one line at a time, so each line is an event.
+    # Go: a panic, the goroutines it dumps and the status `go run` exits with are one event. A
+    # panic logged by the `log` package, with its timestamp, is a line of its own.
     [
         "2026/01/02 03:04:05 panic: runtime error: invalid memory address or nil pointer dereference",
         "2026/01/02 09:15:00 panic: runtime error: invalid memory address or nil pointer dereference",
         "2026/06/30 23:59:59 panic: runtime error: invalid memory address or nil pointer dereference",
     ],
     [
-        "[signal SIGSEGV: segmentation violation code=0x1 addr=0x0 pc=0x4a2b3c]",
-        "[signal SIGSEGV: segmentation violation code=0x1 addr=0x18 pc=0x4a2b99]",
-        "[signal SIGSEGV: segmentation violation code=0x2 addr=0x7f3a2c000 pc=0x4a2f00]",
-    ],
-    [
         "2026/01/02 03:04:05 panic: assignment to entry in nil map",
         "2026/01/02 09:15:00 panic: assignment to entry in nil map",
         "2026/06/30 23:59:59 panic: assignment to entry in nil map",
+    ],
+    [
+        "panic: runtime error: invalid memory address or nil pointer dereference\n[signal SIGSEGV: segmentation violation code=0x1 addr=0x0 pc=0x4a2b3c]\n\ngoroutine 1 [running]:\nmain.(*Store).Get(0xc000012345, {0x4a2b3c?, 0x5c1a20?})\n\t/app/store.go:42 +0x1d\nmain.main()\n\t/app/main.go:72 +0x8f\nexit status 2",
+        "panic: runtime error: invalid memory address or nil pointer dereference\n[signal SIGSEGV: segmentation violation code=0x1 addr=0x18 pc=0x4a2b99]\n\ngoroutine 17 [running]:\nmain.(*Store).Get(0xc0000a6000, {0x4a2b3c?, 0x5c1a20?})\n\t/app/store.go:45 +0x1d\nmain.main()\n\t/app/main.go:75 +0x8f",
+        "panic: runtime error: invalid memory address or nil pointer dereference\n[signal SIGSEGV: segmentation violation code=0x2 addr=0x7f3a2c000 pc=0x4a2f00]\n\ngoroutine 1 [running]:\nmain.handler(0xc0001a2000)\n\t/app/handler.go:12 +0x5a\ncreated by main.serve in goroutine 1\n\t/app/main.go:30 +0x65\nexit status 2",
+    ],
+    [
+        "panic: assignment to entry in nil map\n\ngoroutine 1 [running]:\nmain.(*Cache).Put(...)\n\t/app/cache.go:18\nmain.main()\n\t/app/main.go:40 +0x2a\nexit status 2",
+        "panic: assignment to entry in nil map\n\ngoroutine 9 [running]:\nmain.(*Cache).Put(...)\n\t/app/cache.go:21\nmain.worker(0xc000012345)\n\t/app/main.go:58 +0x2a\ncreated by main.main in goroutine 1\n\t/app/main.go:33 +0x5c\n\ngoroutine 1 [chan receive]:\nmain.main()\n\t/app/main.go:36 +0xa5",
+        "panic: assignment to entry in nil map\n\ngoroutine 1 [running]:\nmain.main()\n\t/app/main.go:12 +0x2a\nexit status 2",
+    ],
+    # Node: an exception nothing caught. The banner says where it was thrown, quotes the line,
+    # and ends with the version of Node; the error between them is what tells problems apart.
+    [
+        "/app/server.js:12\n    throw new Error('config file missing');\n    ^\n\nError: config file missing\n    at Object.<anonymous> (/app/server.js:12:11)\n    at Module._compile (node:internal/modules/cjs/loader:1256:14)\n    at node:internal/main/run_main_module:28:49\n\nNode.js v20.11.0",
+        "/app/server.js:40\n        throw new Error('config file missing');\n        ^\n\nError: config file missing\n    at loadConfig (/app/server.js:40:15)\n    at Object.<anonymous> (/app/server.js:88:1)\n\nNode.js v22.3.0",
+        "/app/server.js:7\nthrow new Error('config file missing');\n^\n\nError: config file missing\n    at Object.<anonymous> (/app/server.js:7:7)\n\nNode.js v18.19.1",
+    ],
+    [
+        "/app/server.js:12\n    throw new TypeError('port must be a number');\n    ^\n\nTypeError: port must be a number\n    at Object.<anonymous> (/app/server.js:12:11)\n\nNode.js v20.11.0",
+        "/app/server.js:40\n    throw new TypeError('port must be a number');\n    ^\n\nTypeError: port must be a number\n    at start (/app/server.js:40:9)\n    at Object.<anonymous> (/app/server.js:52:1)\n\nNode.js v22.3.0",
+        "/app/server.js:3\nthrow new TypeError('port must be a number');\n^\n\nTypeError: port must be a number\n    at Object.<anonymous> (/app/server.js:3:7)\n\nNode.js v18.19.1",
+    ],
+    [
+        "node:events:497\n      throw er; // Unhandled 'error' event\n      ^\n\nError: connect ECONNREFUSED 192.0.2.10:5432\n    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1595:16)\nEmitted 'error' event on Socket instance at:\n    at emitErrorNT (node:internal/streams/destroy:169:8)\n    at process.processTicksAndRejections (node:internal/process/task_queues:82:21) {\n  errno: -111,\n  code: 'ECONNREFUSED',\n  syscall: 'connect',\n  address: '192.0.2.10',\n  port: 5432\n}\n\nNode.js v20.11.0",
+        "node:events:502\n      throw er; // Unhandled 'error' event\n      ^\n\nError: connect ECONNREFUSED 198.51.100.7:6379\n    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1607:16)\nEmitted 'error' event on Socket instance at:\n    at emitErrorNT (node:internal/streams/destroy:170:8) {\n  errno: -111,\n  code: 'ECONNREFUSED',\n  port: 6379\n}\n\nNode.js v22.3.0",
+        "node:events:497\n      throw er; // Unhandled 'error' event\n      ^\n\nError: connect ECONNREFUSED 203.0.113.4:5432\n    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1595:16)\nEmitted 'error' event on Socket instance at:\n    at emitErrorNT (node:internal/streams/destroy:169:8)\n    at process.processTicksAndRejections (node:internal/process/task_queues:82:21) {\n  errno: -111,\n  code: 'ECONNREFUSED',\n  syscall: 'connect',\n  address: '203.0.113.4',\n  port: 5432\n}\n\nNode.js v20.11.0",
+    ],
+    [
+        "node:events:497\n      throw er; // Unhandled 'error' event\n      ^\n\nError: getaddrinfo ENOTFOUND db.example.com\n    at GetAddrInfoReqWrap.onlookup [as oncomplete] (node:dns:107:26)\nEmitted 'error' event on Socket instance at:\n    at emitErrorNT (node:internal/streams/destroy:169:8) {\n  errno: -3008,\n  code: 'ENOTFOUND',\n  syscall: 'getaddrinfo',\n  hostname: 'db.example.com'\n}\n\nNode.js v20.11.0",
+        "node:events:502\n      throw er; // Unhandled 'error' event\n      ^\n\nError: getaddrinfo ENOTFOUND db.example.com\n    at GetAddrInfoReqWrap.onlookup [as oncomplete] (node:dns:120:26)\nEmitted 'error' event on Socket instance at:\n    at emitErrorNT (node:internal/streams/destroy:170:8) {\n  errno: -3008,\n  code: 'ENOTFOUND',\n  syscall: 'getaddrinfo',\n  hostname: 'db.example.com'\n}\n\nNode.js v22.3.0",
+        "node:events:497\n      throw er; // Unhandled 'error' event\n      ^\n\nError: getaddrinfo ENOTFOUND db.example.com\n    at GetAddrInfoReqWrap.onlookup [as oncomplete] (node:dns:107:26)\nEmitted 'error' event on Socket instance at:\n    at emitErrorNT (node:internal/streams/destroy:169:8) {\n  errno: -3008,\n  code: 'ENOTFOUND',\n  syscall: 'getaddrinfo',\n  hostname: 'db.example.com'\n}\n\nNode.js v18.19.1",
+    ],
+    # Logback: a log line, then the exception of the call on a line of its own, then its frames.
+    [
+        "2026-01-02 03:04:05,123 ERROR [http-nio-8080-exec-7] c.e.OrderService - Payment refused for order 8812\njava.lang.IllegalStateException: gateway rejected the card\n\tat com.example.PaymentClient.charge(PaymentClient.java:61)\n\tat com.example.OrderService.process(OrderService.java:48)",
+        "2026-01-02 09:00:12,001 ERROR [http-nio-8080-exec-12] c.e.OrderService - Payment refused for order 9\njava.lang.IllegalStateException: gateway rejected the card\n\tat com.example.PaymentClient.charge(PaymentClient.java:64)\n\tat com.example.OrderService.process(OrderService.java:51)\n\t... 12 common frames omitted",
+        "2026-03-03 14:15:16,789 ERROR [http-nio-8080-exec-1] c.e.OrderService - Payment refused for order 70123\njava.lang.IllegalStateException: gateway rejected the card\n\tat java.base@17.0.2/java.lang.Thread.run(Thread.java:833)",
     ],
     # --- timestamps that vary in shape ----------------------------------------------------------
     [

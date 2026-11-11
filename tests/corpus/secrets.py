@@ -589,3 +589,102 @@ ROUND_2_CASES = [
 ROUND_2_KEEP = [*TOOL_KEEP, *LOWER_CASE_KEEP, *NEW_SHAPE_KEEP]
 CASES += ROUND_2_CASES
 KEEP += ROUND_2_KEEP
+
+# A credential that a rule before the pair rule reads to the next blank, with a second secret
+# glued on behind a separator that has blanks around it, a scheme word or a flag.
+GLUED_CASES: list[tuple[str, list[str]]] = [
+    (f"AUTH PLAIN {SHORT_6},password = {SHORT_7}", [SHORT_6, SHORT_7]),
+    (f"AUTH PLAIN {SHORT_6}password = {SHORT_7}", [SHORT_6, SHORT_7]),
+    (f"exec: {CURL} -u a:{SHORT_6},password = {SHORT_7}", [SHORT_6, SHORT_7]),
+    (f"exec: {CURL} -u a:{SHORT_6},Bearer {SHORT_7}", [SHORT_6, SHORT_7]),
+    (f"exec: mysql -p{SHORT_6},token = {SHORT_7}", [SHORT_6, SHORT_7]),
+    (f"exec: mysql -p{SHORT_6},token : {SHORT_7}", [SHORT_6, SHORT_7]),
+    (f"exec: mysql -p{SHORT_6};api_key := {SHORT_7}", [SHORT_6, SHORT_7]),
+    (f"exec: mysql -p{SHORT_6}|api_key => {SHORT_7}", [SHORT_6, SHORT_7]),
+    (f'exec: mysql -p{SHORT_6},"api_key" = "{SHORT_7}"', [SHORT_6, SHORT_7]),
+    (f"ALTER USER app PASSWORD '{SHORT_6}'password = {SHORT_7}", [SHORT_6, SHORT_7]),
+    (f"ALTER USER app PASSWORD '{SHORT_6}'Bearer {SHORT_7}", [SHORT_6, SHORT_7]),
+    (f"--password {SHORT_6},secret = {SHORT_7}", [SHORT_6, SHORT_7]),
+    (f"Bearer {SHORT_6},api_key = {SHORT_7}", [SHORT_6, SHORT_7]),
+    (f"Bearer 'api_key' = '{SHORT_7}'", [SHORT_7]),
+    (f"exec: mysql -p password = {SHORT_7}", [SHORT_7]),
+    (f"exec: mysql -pAuthorization: expired --password {SHORT_7}", [SHORT_7]),
+    (f"Bearer :token --api-key {SHORT_7}", [SHORT_7]),
+    # A header written over two lines: the scheme word starts a line of its own.
+    (f"authorization=\nBearer {SHORT_7}", [SHORT_7]),
+    (f"Authorization: \nBearer {SHORT_7}", [SHORT_7]),
+    # The next password flag of the same tool is a flag, not the word a value names.
+    (f"{CURL} -s -u admin:basic -u bob:{SHORT_7} http://h", [SHORT_7]),
+    (f"{CURL} -u admin:basic --proxy-user bob:{SHORT_7} http://h", [SHORT_7]),
+    (f"{CURL} -u a:b,Bearer ok -u c:{SHORT_7}", [SHORT_7]),
+    (f"{CURL} -u a:b,password = -u c:{SHORT_7}", [SHORT_7]),
+    (f"{CURL} -u a:b,--password -u c:{SHORT_7}", [SHORT_7]),
+    (f"{CURL} -u a:b,password: ok -u c:{SHORT_7}", [SHORT_7]),
+    (f"redis-cli -a xbearer host -a {SHORT_7}", [SHORT_7]),
+    (f"mysql -pxbasic redis-cli -a {SHORT_7}", [SHORT_7]),
+    (f"AUTH PLAIN xBearer ok AUTH PLAIN {SHORT_7}", [SHORT_7]),
+    # A separator on its own is never the value.
+    (f"--api-key ]Bearer name PASSWORD := {SHORT_7}", [SHORT_7]),
+    # A value after a flag that another rule reached goes even when it is an ordinary word,
+    # and `auth` or `identified` is a value unless SMTP or SQL reads it there.
+    ("AUTH PLAIN x,--password refused", ["refused"]),
+    ("Bearer --password refused", ["refused"]),
+    ("AUTH PLAIN --token refused", ["refused"]),
+    (f"exec: {CURL} -u a:b,token: identified secret", ["identified"]),
+    (f"exec: {CURL} -u a:b,password = auth more", ["auth"]),
+]
+CASES += GLUED_CASES
+
+# Realistic command lines and messages built around a password change or a second credential.
+# The old password is one a tutorial would use, often a word that also names a secret, and the
+# new secret after it must go whatever the old one looks like.
+NEW_SECRET = "S2SECRET" + "x9"
+OLD_PASSWORDS = (
+    "password", "Password1", "secret", "mypassword", "P@ssw0rd", "root", "changeme", "admin",
+    "passw0rd", "letmein", "dbpassword", "MyPassword2024", "token", "apikey", "rootpassword",
+    "old_password", "'password'", '"secret"',
+)  # fmt: skip
+CHANGE_FORMS = (
+    "mysqladmin -u root -p{old} password '{new}'",
+    'mysqladmin -u root -p{old} password "{new}"',
+    "mysqladmin -uroot -p{old} -h db password '{new}'",
+    "mariadb-admin -u root -p{old} password '{new}'",
+    f"{CURL} -u admin:{{old}} -H 'Authorization: Bearer {{new}}' http://h",
+    "mysql -u root -p{old} -e \"ALTER USER root IDENTIFIED BY '{new}'\"",
+    "psql -c \"ALTER USER app PASSWORD '{new}'\" --password {old}",
+    "app --password {old} password '{new}'",
+    "app --secret {old} --password '{new}'",
+)
+REALISTIC_CASES: list[tuple[str, list[str]]] = [
+    (form.format(old=old, new=NEW_SECRET), [NEW_SECRET])
+    for form in CHANGE_FORMS
+    for old in OLD_PASSWORDS
+]
+REALISTIC_CASES += [
+    (line, [NEW_SECRET])
+    for line in (
+        f"mysqladmin -u root -ppassword password '{NEW_SECRET}'",
+        f"Running: docker exec db mysqladmin -uroot -ppassword password '{NEW_SECRET}'",
+        f"mysql -uroot -ppassword -e \"ALTER USER 'app'@'%' IDENTIFIED BY '{NEW_SECRET}'\"",
+        f"mysql -uroot -ppassword -e \"SET PASSWORD FOR app = '{NEW_SECRET}'\"",
+        f"mysql -uroot -ptoken mydb -p{NEW_SECRET}",
+        f"{CURL} -u admin:password --proxy-user bob:{NEW_SECRET} http://h",
+        f"{CURL} -u admin:secret -U bob:{NEW_SECRET} http://h",
+        f"redis-cli -a secret -h db -a {NEW_SECRET}",
+        f"docker login -u bob -p password r.example.org && docker login -u bob -p {NEW_SECRET} o",
+        f"mongosh -u admin -p password --authenticationDatabase admin mongodb://u:{NEW_SECRET}@h/db",
+        f"{CURL} -u admin:password -d 'password={NEW_SECRET}' http://h",
+        f"mysql -ppassword --password={NEW_SECRET}",
+        f"app --password secret --token {NEW_SECRET}",
+        f"app --password token --api-key {NEW_SECRET}",
+        f"app --api-key password --token={NEW_SECRET}",
+        f"--password Bearer {NEW_SECRET}",
+        f"app --password secret Bearer {NEW_SECRET}",
+        f"app --token password = {NEW_SECRET}",
+        f"app --password secret password: {NEW_SECRET}",
+        f"--password password password '{NEW_SECRET}'",
+        f"export PGPASSWORD=password; psql -c \"ALTER ROLE app PASSWORD '{NEW_SECRET}'\"",
+        f"http --auth-type bearer --auth {NEW_SECRET} https://api.example.org",
+        f"Bearer --api-key {NEW_SECRET} --region eu",
+    )
+]

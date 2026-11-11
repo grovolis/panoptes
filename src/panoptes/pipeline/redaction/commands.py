@@ -13,14 +13,22 @@ from panoptes.pipeline.redaction.text import (
     BLANK,
     BLANKS,
     REDACTED,
+    WORD,
     Edit,
     apply,
     end_of,
     is_blank,
     is_marked,
+    lower_ascii,
     quote_at,
+    skip_blanks,
 )
-from panoptes.pipeline.redaction.values import after_quoted, and_what_it_names
+from panoptes.pipeline.redaction.values import (
+    after_quoted,
+    and_what_it_names,
+    begins_a_credential,
+    starts_a_pair,
+)
 from panoptes.pipeline.redaction.words import (
     COUNT,
     IF_RANDOM,
@@ -187,17 +195,42 @@ def _tool_edits(text: str, tool: re.Match[str]) -> tuple[int, list[Edit]]:
             elif start + flag[1] == end:
                 pending = flag[0]
             else:
-                edit, pending = _secret_edit(text, start + flag[1], end, flag[0]), None
+                edit = _secret_edit(text, start + flag[1], end, flag[0])
+                # `-password x`: to the tool a flag with `assword` glued on, to a reader a
+                # sensitive flag and its value. Both go, unless what follows is a construct of
+                # its own (`-ppassword password 'new'` changes a password, read by its rule).
+                following = skip_blanks(text, end)
+                glued = (
+                    lower_ascii(text[start:end]) in _GLUED_FLAGS
+                    and not text.startswith("-", following)
+                    and not starts_a_pair(text, following)
+                    and not begins_a_credential(text, following, end_of(WORD, text, following))
+                )
+                pending = flag[0] if glued else None
         if edit is not None:
             edits.append(edit)
             if is_blank(text[edit.end : edit.end + 1]):
                 # The value may end in a key (`-px,token: y`), whose value is not an argument.
-                resume, named = and_what_it_names(text, edit.start, (edit.end, []))
+                resume, named = and_what_it_names(
+                    text,
+                    edit.start,
+                    (edit.end, []),
+                    lambda line, start, end: _ends_arguments(line[start:end], name, flags),
+                )
                 edits += named
                 position = max(position, resume)
         if cut is not None:
             break
     return position, edits
+
+
+# The words that are both a tool's `-p` with a value glued on and a sensitive flag of their own.
+_GLUED_FLAGS = frozenset(("-password", "-passwd", "-pass"))
+
+
+def _ends_arguments(word: str, tool: str, flags: dict[str, int]) -> bool:
+    """Whether a word is one of the tool's own password flags, or the name of the next tool."""
+    return _flag_of(word, tool, flags) is not None or _TOOL.fullmatch(word) is not None
 
 
 def redact_tool_flags(text: str) -> str:

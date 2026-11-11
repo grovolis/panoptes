@@ -2,8 +2,8 @@
 
 Everything here runs on every line the product reads, so it has to be linear in the size of a
 line. No pattern nests one unbounded repetition in another; the ones that scan a whole line
-(cleaning, and the logfmt pairs of a line that starts with one) pass over it once, and the text
-rules look only at the first 120 characters. A change that adds a pattern needs a
+(cleaning, and the logfmt pairs of a line that starts with one) pass over it once, and a level
+found by any text rule lies within the first 120 characters. A change that adds a pattern needs a
 pathological-line test beside the others in the tests for this module.
 """
 
@@ -59,11 +59,45 @@ _CHAIN_MARKERS = (
 # parenthesis, which is what keeps the match linear.
 _FRAME = re.compile(r"[ \t]+at [^\n(]+\((?:[^\n()]*:\d+(?::\d+)?|Native Method|Unknown Source)\)$")
 
+# The unindented line that Logback writes after a log line when the call carried an exception:
+# a qualified class name ending in what such a class is called, and its message if it has one.
+# Each package name ends at its dot, so the repetition is read once.
+_EXCEPTION_LINE = re.compile(
+    r"(?:[a-z_][\w$]*\.)+[\w$]*(?:Exception|Error|Throwable)(?::[ \t]|$)", re.ASCII
+)
+
+# A Go panic or fatal error, and the dump of goroutines that follows it.
+_GO_START = ("panic: ", "fatal error: ")
+_GO_SIGNAL = "[signal "
+_GOROUTINE = re.compile(r"goroutine \d+ \[[^\]\n]*\]:$")
+# A function in a goroutine's stack: `main.main()`, `main.(*Worker).run(0xc000012345, {…})`. The
+# name is read up to its argument list; that the line ends the list is checked apart, since a
+# pattern that also read the arguments would read them again from every parenthesis.
+_GO_CALL = re.compile(r"(?:[\w$.*/\[\]-]|\(\*[\w$.\[\]-]+\))+\(", re.ASCII)
+_GO_CREATED = "created by "
+# The runtime's own stack, which a `fatal error:` prints before the goroutines.
+_GO_RUNTIME_STACK = "runtime stack:"
+_GO_EXIT = re.compile(r"exit status \d+$")
+
+# The banner Node prints when an exception is not caught: where it was thrown, that line of
+# source, a caret under it, a blank, the error and its frames, and the version of Node.
+_NODE_LOCATION = re.compile(r"(?:node:\S+|\S+\.(?:[cm]?js|jsx|ts|tsx)):\d+$")
+_NODE_CARET = re.compile(r"[ \t]*\^+[ \t]*$")
+_NODE_EMITTED = ("Emitted '", " at:")
+_NODE_VERSION = re.compile(r"Node\.js v\d+[.\d]*$")
+
 # What a line is, for deciding whether it continues the event before it.
 _BLANK, _INDENTED, _TRACEBACK_START, _CAUSED, _CHAIN, _OTHER = range(6)
 # Where a Python traceback has got to. A traceback is closed by its exception line, and a chain
-# of them can follow, which is why the closed state remembers what came before.
+# of them can follow, which is why the closed state remembers what came before. A Go panic and
+# a Node banner have states of their own, entered only from their first line.
 _OUTSIDE, _HEADER_SEEN, _IN_FRAMES, _CLOSED, _CHAINED = range(5)
+_GO_HEADER, _GO_STACKS = 5, 6
+_NODE_SOURCE, _NODE_CARET_DUE, _NODE_ERROR_DUE, _NODE_FRAMES = 7, 8, 9, 10
+_GO = (_GO_HEADER, _GO_STACKS)
+_NODE = (_NODE_SOURCE, _NODE_CARET_DUE, _NODE_ERROR_DUE, _NODE_FRAMES)
+# The states in which a blank line may be followed by more of the event.
+_HOLDS_BLANKS = (_CLOSED, _GO_HEADER, _GO_STACKS, _NODE_ERROR_DUE, _NODE_FRAMES)
 
 
 def _kind(text: str) -> int:
@@ -81,9 +115,42 @@ def _kind(text: str) -> int:
     return _OTHER
 
 
-def _joins(kind: int, state: int) -> bool:
+def _go_joins(state: int, text: str) -> bool:
+    if _GOROUTINE.match(text) or text == _GO_RUNTIME_STACK:
+        return True
+    if state == _GO_HEADER:
+        return text.startswith(_GO_SIGNAL)
+    return (
+        text.startswith(_GO_CREATED)
+        or (text.endswith(")") and _GO_CALL.match(text) is not None)
+        or _GO_EXIT.match(text) is not None
+    )
+
+
+def _node_joins(kind: int, state: int, text: str) -> bool:
+    if state == _NODE_SOURCE:
+        return True  # the line of source, whatever it holds
+    if state == _NODE_CARET_DUE:
+        return kind == _INDENTED or _NODE_CARET.match(text) is not None
+    if state == _NODE_ERROR_DUE:
+        return True  # the error, after the blank that follows the caret
+    return (
+        kind == _INDENTED
+        or text == "}"
+        or (text.startswith(_NODE_EMITTED[0]) and text.endswith(_NODE_EMITTED[1]))
+        or _NODE_VERSION.match(text) is not None
+    )
+
+
+def _joins(kind: int, state: int, text: str) -> bool:
     if kind == _BLANK:
         return state in (_HEADER_SEEN, _IN_FRAMES, _CHAINED)
+    if state in _NODE:
+        return _node_joins(kind, state, text)
+    if kind == _INDENTED:
+        return True
+    if state in _GO:
+        return _go_joins(state, text)
     if kind == _OTHER:
         # The first unindented line after the frames is the exception line.
         return state == _IN_FRAMES
@@ -91,6 +158,20 @@ def _joins(kind: int, state: int) -> bool:
 
 
 def _advance(kind: int, state: int, traceback: bool, text: str) -> tuple[int, bool]:
+    if state in _GO:
+        if _GOROUTINE.match(text) or text == _GO_RUNTIME_STACK:
+            return _GO_STACKS, True
+        return (_OUTSIDE if _GO_EXIT.match(text) else state), traceback
+    if state in _NODE:
+        traceback = traceback or (kind == _INDENTED and _FRAME.match(text) is not None)
+        if state == _NODE_SOURCE:
+            return _NODE_CARET_DUE, traceback
+        if state == _NODE_CARET_DUE:
+            # Without its caret the banner is something else, and joins no further.
+            return (_NODE_ERROR_DUE if _NODE_CARET.match(text) else _OUTSIDE), traceback
+        if state == _NODE_ERROR_DUE:
+            return (state if kind == _BLANK else _NODE_FRAMES), traceback
+        return (_OUTSIDE if _NODE_VERSION.match(text) else state), traceback
     if kind == _TRACEBACK_START:
         return _HEADER_SEEN, True
     if kind == _CHAIN:
@@ -103,19 +184,28 @@ def _advance(kind: int, state: int, traceback: bool, text: str) -> tuple[int, bo
         return state, traceback or _FRAME.match(text) is not None
     if kind == _BLANK:
         return state, traceback
-    return (_CLOSED if state == _IN_FRAMES else _OUTSIDE), traceback
+    if state == _IN_FRAMES:
+        return _CLOSED, traceback
+    if state == _OUTSIDE and text.startswith(_GO_START):
+        return _GO_HEADER, traceback
+    if state == _OUTSIDE and _NODE_LOCATION.match(text):
+        return _NODE_SOURCE, traceback
+    return _OUTSIDE, traceback
 
 
 def _group(lines: Iterable[RawLine], max_lines: int) -> Iterator[tuple[RawLine, list[str], bool]]:
     """Yield each event as its first line, the text of all its lines, and whether it has a trace.
 
-    Memory is one event, which the line cap bounds. A blank line after a finished traceback is
-    held back until the next line shows whether it belongs to a chain; if it does not, it
-    comes out as the event of its own that it would have been.
+    Memory is one event, which the line cap bounds. Two kinds of line are held back until the
+    next line shows where they belong. A blank line where more of a trace may follow (after a
+    finished traceback, inside a Go panic or a Node banner) comes out as the event of its own
+    that it would have been if nothing joins after it. An exception class line after a log line
+    joins it only if a frame follows; otherwise it starts the next event.
     """
     first: RawLine | None = None
     texts: list[str] = []
     held: list[RawLine] = []
+    exception: RawLine | None = None
     state = _OUTSIDE
     traceback = False
     # An event that the cap cut off from its beginning is not marked as a trace again: the first
@@ -124,17 +214,40 @@ def _group(lines: Iterable[RawLine], max_lines: int) -> Iterator[tuple[RawLine, 
 
     for line in lines:
         kind = _kind(line.text)
+        if exception is not None and first is not None:
+            if kind == _INDENTED and _FRAME.match(line.text):
+                texts.append(exception.text)
+            else:
+                yield first, texts, traceback and markable
+                first, texts, traceback, markable = exception, [exception.text], False, True
+                state = _OUTSIDE
+            exception = None
         if (
             first is not None
             and kind == _BLANK
-            and state == _CLOSED
+            and state in _HOLDS_BLANKS
             # Room for this blank and at least one line that could follow it.
             and len(texts) + len(held) + 2 <= max_lines
         ):
             held.append(line)
             continue
+        if (
+            first is not None
+            and kind == _OTHER
+            and state == _OUTSIDE
+            and not traceback
+            and not held
+            # After a log line: not after a blank, nor after an exception line that had no frames.
+            and texts[-1]
+            and _EXCEPTION_LINE.match(texts[0]) is None
+            # Room for this line and the frame that has to follow it.
+            and len(texts) + 2 <= max_lines
+            and _EXCEPTION_LINE.match(line.text)
+        ):
+            exception = line
+            continue
 
-        joins = first is not None and _joins(kind, state)
+        joins = first is not None and _joins(kind, state, line.text)
         capped = joins and len(texts) + len(held) + 1 > max_lines
         if joins and not capped:
             texts.extend(blank.text for blank in held)
@@ -153,6 +266,9 @@ def _group(lines: Iterable[RawLine], max_lines: int) -> Iterator[tuple[RawLine, 
             markable = not capped
         state, traceback = _advance(kind, state, traceback, line.text)
 
+    if exception is not None and first is not None:
+        yield first, texts, traceback and markable
+        first, texts, traceback, markable = exception, [exception.text], False, True
     if first is not None:
         yield first, texts, traceback and markable
         for blank in held:
@@ -186,7 +302,28 @@ _BY_NAME = {
     "fatal": Level.CRITICAL,
     "panic": Level.CRITICAL,
     "emerg": Level.CRITICAL,
+    "emergency": Level.CRITICAL,
     "alert": Level.CRITICAL,
+    # zap's development panic, which in production logs at error level and carries on.
+    "dpanic": Level.ERROR,
+}
+# The abbreviations of single formats, read only by the text rule for that format: Traefik's and
+# zerolog's three letters, logrus's four and the .NET console logger's own.
+_BY_ABBREVIATION = {
+    "trc": Level.DEBUG,
+    "dbg": Level.DEBUG,
+    "inf": Level.INFO,
+    "wrn": Level.WARNING,
+    "ftl": Level.CRITICAL,
+    "pnc": Level.CRITICAL,
+    "trac": Level.DEBUG,
+    "debu": Level.DEBUG,
+    "erro": Level.ERROR,
+    "fata": Level.CRITICAL,
+    "pani": Level.CRITICAL,
+    "trce": Level.DEBUG,
+    "dbug": Level.DEBUG,
+    "fail": Level.ERROR,
 }
 # The numbering of pino and bunyan, in tens from trace to fatal. Python's own numbers overlap
 # it, so a number is only read where a JSON log put it, and only if it is one of these.
@@ -220,6 +357,10 @@ _LOGFMT_PAIR = re.compile(r'(?<!\S)([^\s="]+)=(?:"((?:[^"\\]|\\.)*)"|(\S*))')
 _SYSLOG_PRIORITY = re.compile(r"<(\d{1,3})>")
 
 _WORDS = "TRACE|DEBUG|INFO|NOTICE|WARNING|WARN|ERROR|ERR|CRITICAL|CRIT|FATAL|PANIC|EMERG|ALERT"
+# Three letters, as Traefik and zerolog write them: in brackets, or in the place those loggers
+# give them (`_SHORT_AT_START`). Anywhere else `INF` or `PNC` is as likely a word, and as the
+# earliest match it would hide a later `ERROR`.
+_SHORT_WORDS = "TRC|DBG|INF|WRN|FTL|PNC"
 # A level word stands alone: after the start, a space or an opening bracket or bar, and before
 # the end, a space, a closing bracket, a bar, a slash (Celery writes `ERROR/MainProcess`) or a
 # punctuation mark. That keeps out `ERRORS`, `ERROR_CODE`, `status=ERROR`, `/var/log/ERROR.log`
@@ -242,9 +383,55 @@ _PHP_LEVELS = {
     "Deprecated": Level.INFO,
 }
 # A bracketed word at the start of a token, or directly after bracketed groups that are, as in
-# `[7][ERROR]`. A stranger controls much of an access log line, and `GET /[alert]` must not
-# raise it, so a bracket after any other character (`/`, `?`, `=`, a name) is not a level.
-_BRACKETED = re.compile(rf"(?<!\S)(?:\[[^\[\]\n]*\])*\[({_WORDS})\]", re.IGNORECASE | re.ASCII)
+# `[7][ERROR]`, or directly after a syslog tag (`app[123]:[ERROR]`). A stranger controls much of
+# an access log line, and `GET /[alert]` must not raise it, so a bracket after any other
+# character (`/`, `?`, `=`, a name) is not a level, and a tag starts with a letter. A no-break
+# space separates tokens as a space does.
+_BRACKETED = re.compile(
+    r"(?<![^\s\xa0])(?:[A-Za-z][\w.-]{0,63}\[\d{1,10}\]:[ \t]{0,8})?"
+    rf"(?:\[[^\[\]\n]*\])*\[({_WORDS}|{_SHORT_WORDS})\]",
+    re.IGNORECASE | re.ASCII,
+)
+# The formats that put their level in a place of their own, each at the start of the line unless
+# it says otherwise. Exact case throughout.
+# logrus with a terminal: `ERRO[0005]`, or `ERRO[2026-01-02T03:04:05Z]` with full timestamps.
+_LOGRUS = re.compile(
+    r"(TRAC|DEBU|INFO|WARN|ERRO|FATA|PANI)\[(?:\d{1,10}|\d{4}-\d\d-\d\d[^\]\n]{0,30})\]"
+)
+# Laravel: `[2026-01-02 03:04:05] production.ERROR:`, the environment before the level.
+_LARAVEL = re.compile(
+    r"(?:\[[^\]\n]{0,40}\][ \t]{0,8})?[A-Za-z][\w-]{0,31}\."
+    r"(DEBUG|INFO|NOTICE|WARNING|ERROR|CRITICAL|ALERT|EMERGENCY):",
+    re.ASCII,
+)
+# Zigbee2MQTT before version 1.17: `Zigbee2MQTT:error 2026-01-02 03:04:05: …`.
+_ZIGBEE2MQTT = re.compile(r"Zigbee2MQTT:(debug|info|warn|error)(?=[ \t])")
+# klog, Kubernetes' logger: the level letter, then the month and day, then the time.
+_KLOG = re.compile(
+    r"([IWEF])(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]) (?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d"
+    r"(?:\.\d{1,9})?(?=[ \t])"
+)
+_KLOG_LEVELS = {"I": Level.INFO, "W": Level.WARNING, "E": Level.ERROR, "F": Level.CRITICAL}
+# Traefik and zerolog: the first token, or the token after a leading time: an ISO date with or
+# without its clock, a clock time, or a syslog date (`2026-01-02T03:04:05Z WRN`, `3:04PM INF`).
+# `FTL` and `PNC` are also names (`PNC Bank`), so they count only after a time.
+_ZONE_AT_END = r"(?:Z|[+-]\d\d:?\d\d)?"
+_CLOCK_TOKEN = rf"\d{{1,2}}:\d\d(?::\d\d(?:[.,]\d{{1,9}})?)?(?:[AaPp][Mm])?{_ZONE_AT_END}"
+_DATE_TOKEN = rf"\d{{4}}[-/]\d\d[-/]\d\d(?:T{_CLOCK_TOKEN})?{_ZONE_AT_END}"
+_SYSLOG_DATE = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) {1,2}\d{1,2} \d\d:\d\d:\d\d"
+_LEADING_TIME = (
+    rf"(?:{_SYSLOG_DATE}|{_DATE_TOKEN}(?:[ \t]{{1,4}}{_CLOCK_TOKEN})?|{_CLOCK_TOKEN})[ \t]{{1,4}}"
+)
+_SHORT_AT_START = re.compile(
+    rf"(?:{_LEADING_TIME}({_SHORT_WORDS})|(TRC|DBG|INF|WRN))(?=[ \t]|$)", re.ASCII
+)
+# Go's runtime, for a failure that no program can recover from. Exact case.
+_GO_FATAL = "fatal error: "
+# The .NET console logger's words that no other rule reads (`warn:`, `info:` and `crit:` are
+# ordinary level words at the start).
+_DOTNET = re.compile(r"(fail|dbug|trce):[ \t]")
+# zap's console encoder: fields separated by tabs, the level a lower-case field of its own.
+_ZAP = re.compile(r"(?<=\t)(debug|info|warn|error|dpanic|panic|fatal)\t")
 
 
 def _from_value(value: object) -> Level | None:
@@ -320,7 +507,7 @@ def _from_syslog(text: str) -> Level | None:
 
 
 def _word_at_start(text: str) -> tuple[int, Level] | None:
-    found = _WORD_AT_START.match(text)
+    found = _WORD_AT_START.match(text, 0, _LEVEL_WINDOW)
     if found is None:
         return None
     word = found.group(1)
@@ -331,14 +518,36 @@ def _word_at_start(text: str) -> tuple[int, Level] | None:
 
 
 def _php_at_start(text: str) -> tuple[int, Level] | None:
-    found = _PHP_AT_START.match(text)
+    found = _PHP_AT_START.match(text, 0, _LEVEL_WINDOW)
     return None if found is None else (found.start(1), _PHP_LEVELS[found.group(1)])
+
+
+def _format_at_start(text: str) -> tuple[int, Level] | None:
+    """The level in the place a single format gives it, at the start of the line."""
+    for pattern in (_LOGRUS, _DOTNET, _LARAVEL, _ZIGBEE2MQTT):
+        found = pattern.match(text, 0, _LEVEL_WINDOW)
+        level = None if found is None else _level_word(found.group(1))
+        if found is not None and level is not None:
+            return found.start(1), level
+    found = _SHORT_AT_START.match(text, 0, _LEVEL_WINDOW)
+    if found is not None:
+        group = 1 if found.group(1) else 2
+        return found.start(group), _BY_ABBREVIATION[found.group(group).lower()]
+    if text.startswith(_GO_FATAL):
+        return 0, Level.CRITICAL
+    found = _KLOG.match(text, 0, _LEVEL_WINDOW)
+    return None if found is None else (0, _KLOG_LEVELS[found.group(1)])
+
+
+def _zap_field(text: str) -> tuple[int, Level] | None:
+    found = _ZAP.search(text, 0, _LEVEL_WINDOW)
+    return None if found is None else (found.start(1), _BY_NAME[found.group(1)])
 
 
 def _token_start(text: str, index: int) -> bool:
     """Whether a bracket opens a token: at the start, after a space, or after such a group."""
     while True:
-        if index == 0 or text[index - 1] in " \t":
+        if index == 0 or text[index - 1] in " \t\xa0":
             return True
         if text[index - 1] != "]":
             return False
@@ -362,13 +571,18 @@ def _inside_foreign_bracket(text: str, end: int) -> bool:
     return any(not _token_start(text, index) for index in opened)
 
 
+def _level_word(word: str) -> Level | None:
+    lowered = word.lower()
+    return _BY_NAME.get(lowered) or _BY_ABBREVIATION.get(lowered)
+
+
 def _upper_word(text: str) -> tuple[int, Level] | None:
     # The search stops a little past the window so that a lookahead can see what follows a word
     # that ends at its edge; a word that ends beyond the edge does not count.
     for found in _UPPER_WORD.finditer(text, 0, _LEVEL_WINDOW + 1):
         if found.end() > _LEVEL_WINDOW:
             return None
-        level = _BY_NAME.get(found.group(1).lower())
+        level = _level_word(found.group(1))
         if level is not None and not _inside_foreign_bracket(text, found.start()):
             return found.start(), level
     return None
@@ -378,7 +592,7 @@ def _bracketed_word(text: str) -> tuple[int, Level] | None:
     found = _BRACKETED.search(text, 0, _LEVEL_WINDOW + 1)
     if found is None or found.end() > _LEVEL_WINDOW:
         return None
-    level = _BY_NAME.get(found.group(1).lower())
+    level = _level_word(found.group(1))
     return None if level is None else (found.start(1) - 1, level)
 
 
@@ -391,6 +605,8 @@ def _from_text(text: str) -> Level | None:
         _php_at_start(text),
         _bracketed_word(text),
         _logfmt_candidate(text),
+        _format_at_start(text),
+        _zap_field(text),
     ]
     found = [candidate for candidate in candidates if candidate is not None]
     return min(found, key=lambda candidate: candidate[0])[1] if found else None

@@ -297,17 +297,49 @@ FIRST_VALUES = (*KEPT_VALUES, *(FORMS[form](EARLIER) for form in REDACTED_FORMS)
 FIRST_KEYS = ("password", "token", "tokens", "sessions", "cookie")
 FIRST_SEPARATORS = ("=", ":", ": ")
 PAIR_JOINERS = (",", "&", ";", "|", " ", "", ", ", "},{")
-# How the second pair is written. The third is JSON's `,"k":` once a comma joins it on.
+# How the second pair is written. The third is JSON's `,"k":` once a comma joins it on. The
+# last two are no pair at all, but a credential announced by a word, which a value glued on in
+# front of them must not hide either.
 SECOND_PAIRS: dict[str, Callable[[str, str], str]] = {
     "key=value": lambda key, s: f"{key}={s}",
     "key:value": lambda key, s: f"{key}:{s}",
     "quoted key and value": lambda key, s: f'"{key}":"{s}"',
     "a blank after the colon": lambda key, s: f"{key}: {s}",
+    "a blank around =": lambda key, s: f"{key} = {s}",
+    "a blank around :": lambda key, s: f"{key} : {s}",
+    "a blank around :=": lambda key, s: f"{key} := {s}",
+    "a blank around =>": lambda key, s: f"{key} => {s}",
+    "a quoted key and a blank around =": lambda key, s: f'"{key}" = "{s}"',
+    "a scheme word": lambda _, s: f"Bearer {s}",
+    "a flag": lambda _, s: f"--password {s}",
 }
+# The forms whose value follows a blank, where an ordinary word after a prose key is kept.
+_AFTER_A_BLANK = frozenset(name for name, write in SECOND_PAIRS.items() if " s" in write("k", "s"))
 SECOND_KEYS = ("api_key", "token")
 SECOND_SECRETS = (MIXED, WORD)
 # What the two pairs stand in: a log line or a JSON object.
 SURROUNDINGS = ("INFO {} user=bob", '{{"name":"bob",{},"email":"a@b"}}')
+
+
+def _kept_after_a_blank(second: str, second_key: str) -> bool:
+    """Whether an ordinary word as the second value is kept by design, not by a gap."""
+    if second == "a scheme word":
+        return True  # `Bearer refused` is a sentence
+    return second_key in PROSE_KEYS and second in _AFTER_A_BLANK and second != "a flag"
+
+
+def _not_a_word_start(second: str, before: str, joiner: str) -> bool:
+    """Whether a scheme word or a flag is glued to what is before it, which makes it no word.
+
+    Excluded, as documented gaps: a flag is a flag only at the start of an argument (`x,--password
+    y` is one argument), and a scheme word glued to a letter or a digit (`xBearer y`) is part of
+    a longer word.
+    """
+    if second == "a flag":
+        return not joiner[-1:].isspace()
+    if second == "a scheme word" and not joiner:
+        return before[-1:].isalnum()
+    return False
 
 
 def _pair_after_pair_cases() -> Iterator[tuple[str, str, tuple[str, ...]]]:
@@ -324,12 +356,14 @@ def _pair_after_pair_cases() -> Iterator[tuple[str, str, tuple[str, ...]]]:
         # Excluded: an ordinary word after a prose key and a blank is kept where the pair is
         # in a sentence, which is the rule and not a gap. Whether this one is depends on the
         # joiner, and the keep matrix below is what pins those lines.
-        if secret == WORD and second_key in PROSE_KEYS and second.startswith("a blank"):
+        if secret == WORD and _kept_after_a_blank(second, second_key):
             continue
         # Excluded: a key glued straight on to a provider token, with its own value after a
         # blank. The token's shape runs through the letters of the key (`AKIA…token` is one
         # word to any reader), so no key is left to say that the next word is a value.
-        if value in SHAPED_TOKENS and not joiner and second.startswith("a blank"):
+        if value in SHAPED_TOKENS and not joiner and second in _AFTER_A_BLANK:
+            continue
+        if _not_a_word_start(second, value, joiner):
             continue
         first_key = f'"{key}"' if around.startswith("{{") else key
         pairs = f"{first_key}{separator}{value}{joiner}{SECOND_PAIRS[second](second_key, secret)}"
@@ -340,15 +374,55 @@ def _pair_after_pair_cases() -> Iterator[tuple[str, str, tuple[str, ...]]]:
         yield f"pair after pair: joined by {joiner!r}", around.format(pairs), secrets
 
 
-def test_a_pair_after_any_value_and_any_joiner_is_redacted() -> None:
+# A credential that a rule before the pair rule redacts: a tool's flag, SMTP, SQL, a scheme word.
+# Each runs to the next blank, so what is glued on to it is part of what that rule reads.
+CREDENTIALS = (
+    f"{CURL} -u bob:{EARLIER}",
+    f"mysql -p{EARLIER}",
+    f"AUTH PLAIN {EARLIER}",
+    f"ALTER USER app PASSWORD '{EARLIER}'",
+    f"IDENTIFIED BY '{EARLIER}'",
+    f"Bearer {EARLIER}",
+    f"Basic {EARLIER}",
+    f"--password {EARLIER}",
+    f"--password '{EARLIER}'",
+)
+
+
+def _pair_after_credential_cases() -> Iterator[tuple[str, str, tuple[str, ...]]]:
+    for credential, joiner, second, second_key, secret, around in itertools.product(
+        CREDENTIALS,
+        PAIR_JOINERS,
+        SECOND_PAIRS,
+        SECOND_KEYS,
+        SECOND_SECRETS,
+        ("INFO {} user=bob", "{}"),
+    ):
+        if secret == WORD and _kept_after_a_blank(second, second_key):
+            continue
+        if _not_a_word_start(second, credential, joiner):
+            continue
+        line = around.format(f"{credential}{joiner}{SECOND_PAIRS[second](second_key, secret)}")
+        yield f"pair after a credential: joined by {joiner!r}", line, (secret, EARLIER)
+
+
+def _check_both(cases: Iterable[tuple[str, str, tuple[str, ...]]]) -> None:
     failures: list[tuple[str, str, str]] = []
     total = 0
-    for kind, line, secrets in _pair_after_pair_cases():
+    for kind, line, secrets in cases:
         total += 1
         out = REDACTOR.redact(line)
         if any(_survives(secret, out) for secret in secrets):
             failures.append((kind, line, out))
     _report(failures, total)
+
+
+def test_a_pair_after_any_value_and_any_joiner_is_redacted() -> None:
+    _check_both(_pair_after_pair_cases())
+
+
+def test_a_pair_after_a_credential_that_no_pair_holds_is_redacted() -> None:
+    _check_both(_pair_after_credential_cases())
 
 
 # --- secrets with punctuation in them ---------------------------------------------------------
@@ -639,6 +713,139 @@ def _tool_cases() -> Iterator[tuple[str, str]]:
                 yield f"tool: {tool} in a list", f"Command '[{listed}]' returned 1"
 
 
+# What a first value of a tool's password flag may end in that makes a rule read on past it: a
+# scheme word, glued or not, a flag, or a key with its separator, glued on or after a blank.
+GLUED_ENDINGS = (
+    "basic",
+    "Basic",
+    "xbasic",
+    "xBearer",
+    "b,Bearer",
+    "b,--password",
+    "b,--api-key",
+    "b,password:",
+    "b,token:",
+    "b,password =",
+    "b,token =",
+    'b,"password" =',
+    "b,bearer =",
+    "pw1",
+)
+# What may stand between that value and the second password flag of the same tool.
+BETWEEN_FLAGS = ("", " ok", " -h h", " db", " ok ok")
+
+
+def _second_flag_cases() -> Iterator[tuple[str, str]]:
+    for tool, flags in TOOL_FLAGS.items():
+        for (flag, shape), (second, second_shape), ending, between in itertools.product(
+            flags, flags, GLUED_ENDINGS, BETWEEN_FLAGS
+        ):
+            first = shape.format(s=ending)
+            value = second_shape.format(s=MIXED)
+            line = f"{tool} {flag} {first}{between} {second} {value} extra"
+            yield f"second flag: {tool} {second} after {ending!r}", line
+
+
+def test_a_second_password_flag_of_the_same_tool_is_still_read() -> None:
+    # A value that a rule reads on past must not take the tool's next password flag for the
+    # word it names: the flag's own value is the secret.
+    failures: list[tuple[str, str, str]] = []
+    total = 0
+    for kind, line in _second_flag_cases():
+        total += 1
+        out = REDACTOR.redact(line)
+        if _survives(MIXED, out) or "extra" not in out:
+            failures.append((kind, line, out))
+    _report(failures, total)
+
+
+# A sensitive flag reached by another rule (glued into a value, after a scheme word, after SMTP
+# `AUTH`): its value goes as the flag rule takes it, even an ordinary word or one that also
+# begins a reading somewhere else.
+FLAG_LEADS = (
+    "AUTH PLAIN x,{flag}",
+    "{curl} -u a:b,{flag}",
+    "mysql -px,{flag}",
+    "Bearer {flag}",
+    "Basic: {flag}",
+    "Bearer x {flag}",
+    "AUTH PLAIN {flag}",
+    "x,password = {flag}",
+)
+SENSITIVE_FLAGS = ("--password", "--api-key", "--client-secret", "--token")
+# Not a scheme word: after a flag one announces a credential afresh, which its rule reads.
+FLAG_VALUES = (MIXED, WORD, "auth", "identified", "api_key")
+
+
+def _flag_value_cases() -> Iterator[tuple[str, str, str]]:
+    for lead, flag, value, after in itertools.product(
+        FLAG_LEADS, SENSITIVE_FLAGS, FLAG_VALUES, ("", " user=bob", " AUTH PLAIN")
+    ):
+        line = lead.format(flag=flag, curl=CURL) + f" {value}{after}"
+        yield f"flag value: {lead.format(flag=flag, curl=CURL)}", line, value
+
+
+def test_the_value_of_a_sensitive_flag_another_rule_reached_is_redacted() -> None:
+    failures: list[tuple[str, str, str]] = []
+    total = 0
+    for kind, line, value in _flag_value_cases():
+        total += 1
+        out = REDACTOR.redact(line)
+        lead = line[: line.rindex(value)]
+        if value in out[len(REDACTOR.redact(lead.rstrip())) :] or REDACTED not in out:
+            failures.append((kind, line, out))
+    _report(failures, total)
+
+
+# A scheme word, in any spelling, then a sensitive flag whose value holds a sensitive word, then
+# a word that is not ordinary: the value is the flag's, whatever it looks like.
+SCHEME_SPELLINGS = (
+    "Bearer",
+    "BEARER",
+    "bEaReR",
+    "basic",
+    "Bearer:",
+    "basic=",
+    "Bearer=>",
+    "bearer:=",
+)
+VALUE_FLAGS = (
+    "--password",
+    "--passwd",
+    "--secret",
+    "--client-secret",
+    "--db-password",
+    "--token",
+    "--access-token",
+    "--auth-token",
+    "--apikey",
+    "--api_key",
+    "--auth",
+    "--passphrase",
+)
+NAMED_VALUES = ("Password1!", "MySecret99", "tokenX7k2", "X-Auth-Token9", "api_key Zq9xLm2w")
+FOLLOWING = ("", " -u bob", " --region eu", " https://api.example.org", " done")
+
+
+def _scheme_flag_cases() -> Iterator[tuple[str, str, str]]:
+    for scheme, flag, value, following in itertools.product(
+        SCHEME_SPELLINGS, VALUE_FLAGS, NAMED_VALUES, FOLLOWING
+    ):
+        secret = value.split()[-1]
+        yield f"scheme flag: {scheme} {flag}", f"{scheme} {flag} {value}{following}", secret
+
+
+def test_a_sensitive_flag_after_a_scheme_word_loses_its_value() -> None:
+    failures: list[tuple[str, str, str]] = []
+    total = 0
+    for kind, line, secret in _scheme_flag_cases():
+        total += 1
+        out = REDACTOR.redact(line)
+        if secret in out:
+            failures.append((kind, line, out))
+    _report(failures, total)
+
+
 def test_every_tool_with_every_way_of_writing_its_flag() -> None:
     failures: list[tuple[str, str, str]] = []
     total = 0
@@ -662,6 +869,8 @@ def test_the_matrix_is_as_big_as_it_claims() -> None:
     tokens = len(SHAPED_TOKENS) ** 2 * len(JOINERS)
     schemes = len(SCHEMES) * len(LEADS) * len(SCHEME_FORMS) * 4
     tools = sum(1 for _ in _tool_cases())
+    second_flags = sum(1 for _ in _second_flag_cases())
     after_pairs = sum(1 for _ in _pair_after_pair_cases())
+    after_credentials = sum(1 for _ in _pair_after_credential_cases())
     assert pairs > 40_000 and tokens > 15_000 and schemes > 9_000 and tools > 900
-    assert after_pairs > 90_000
+    assert after_pairs > 200_000 and after_credentials > 4_000 and second_flags > 1_500
