@@ -4,6 +4,7 @@ import json
 import os
 import socket
 import tempfile
+import time
 import tracemalloc
 from collections.abc import Iterator
 from pathlib import Path
@@ -925,3 +926,57 @@ async def test_a_body_that_ends_inside_a_part_keeps_what_came(docker: Docker) ->
     fake.app = cut_short  # type: ignore[method-assign]
     batch = await fetch(src, stream)
     assert [line.text for line in batch.lines] == ["begun, 2026-01-02"]
+
+
+async def test_a_checkpoint_more_than_a_day_ahead_is_refused(docker: Docker) -> None:
+    fake, src = docker
+    fake.add(app(lines=numbered(3)))
+    stream = await only_stream(src)
+    ahead = time.time_ns() + 25 * 3600 * 1_000_000_000
+    with pytest.raises(InvalidCheckpoint, match="ahead"):
+        await fetch(src, stream, checkpoint=token(ahead, 0))
+    soon = time.time_ns() + 3600 * 1_000_000_000
+    assert (await fetch(src, stream, checkpoint=token(soon, soon))).lines == []
+
+
+@pytest.mark.parametrize("bad", ["", "abc", "AB" * 32, "ab" * 31, "ab" * 33, "../" + "a" * 61])
+async def test_a_container_id_that_is_not_one_is_skipped_and_said(
+    docker: Docker, caplog: pytest.LogCaptureFixture, bad: str
+) -> None:
+    fake, src = docker
+    fake.add(app(1))
+    fake.add(FakeContainer(id=bad, name="odd"))
+    streams = await src.list_streams()
+    assert [s.name for s in streams] == ["app-1"]
+    assert not [path for _, path in fake.requests if "odd" in path or (bad and bad in path)]
+    assert "not a container id" in caplog.text
+    # Docker's own text is not repeated: it is not to be trusted in a log.
+    assert not bad or bad not in caplog.text
+
+
+async def test_an_unknown_stream_in_a_frame_is_logged_once(
+    docker: Docker, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake, src = docker
+    fake.add(app(1))
+    original = fake.app
+    stamp = b"2026-01-02T03:04:05.000000001Z "
+
+    def frame(kind: int, text: bytes) -> bytes:
+        payload = stamp + text + b"\n"
+        return bytes([kind, 0, 0, 0]) + len(payload).to_bytes(4, "big") + payload
+
+    async def odd_frames(scope, receive, send):  # type: ignore[no-untyped-def]
+        if not scope["path"].endswith("/logs"):
+            await original(scope, receive, send)
+            return
+        body = frame(1, b"one") + frame(7, b"two") + frame(9, b"three")
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": body, "more_body": False})
+
+    fake.app = odd_frames  # type: ignore[method-assign]
+    stream = await only_stream(src)
+    batch = await fetch(src, stream)
+    assert [line.text for line in batch.lines][:3] == ["one", "two", "three"]
+    unknown = [r for r in caplog.records if "stream type" in r.getMessage()]
+    assert len(unknown) == 2  # once for each of the two reads, stderr's and stdout's

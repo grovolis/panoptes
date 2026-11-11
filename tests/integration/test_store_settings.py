@@ -201,7 +201,16 @@ async def test_a_key_with_control_characters_is_logged_escaped(
     assert "\n" not in messages[0] and "\x1b" not in messages[0]
 
 
-@pytest.mark.parametrize("key", ["PIPELINE.interval_seconds", "Pipeline.interval_seconds"])
+@pytest.mark.parametrize(
+    "key",
+    [
+        "PIPELINE.interval_seconds",
+        "Pipeline.interval_seconds",
+        "pipeline/interval_seconds",
+        "pipelineXinterval_seconds",
+        "pipeline",
+    ],
+)
 async def test_the_prefix_is_matched_exactly_not_without_regard_to_case(
     engine: AsyncEngine, caplog: pytest.LogCaptureFixture, key: str
 ) -> None:
@@ -255,3 +264,9 @@ async def test_an_absurd_duration_is_ignored(engine: AsyncEngine, name: str) -> 
     async with engine.begin() as c:
         await set_setting(c, f"pipeline.{name}", 10**18)
         assert await get_pipeline_settings(c) == PipelineSettings()
+
+
+def test_a_whole_number_too_large_for_a_float_is_out_of_range_not_an_error() -> None:
+    for name in ("escalation_multiple", "learning_days"):
+        with pytest.raises(ValueError):
+            store._validated(name, 10**400)

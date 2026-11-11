@@ -14,6 +14,7 @@ import panoptes
 from panoptes.cli import main
 from panoptes.config import load_settings
 from panoptes.db.migrate import upgrade_to_head
+from panoptes.errors import StartupError
 from panoptes.ports import parse_port
 
 
@@ -265,9 +266,19 @@ def test_healthcheck_has_one_deadline_for_the_whole_check(
     assert hub.timeouts == [3.0, 1.0]
 
 
-def test_healthcheck_and_settings_agree_on_the_port_rule() -> None:
+def test_healthcheck_and_settings_agree_on_the_port_rule(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     for value in ["1", " 65535 ", "7266"]:
         assert parse_port(value) == load_settings({"PANOPTES_PORT": value}).port
+    # A bad value is refused by both, in the same sentence.
+    for value in ["0", "65536", "abc", "-1", "١٢٣", "7266.0", "", " "]:
+        monkeypatch.setenv("PANOPTES_PORT", value)
+        assert main(["healthcheck"]) == 1
+        from_healthcheck = capsys.readouterr().err.removeprefix("panoptes: error: ").strip()
+        with pytest.raises(StartupError) as refused:
+            load_settings({"PANOPTES_PORT": value})
+        assert str(refused.value) == from_healthcheck, value
 
 
 # Docker runs the health check every 30 seconds with a 5 second timeout, and under emulation every

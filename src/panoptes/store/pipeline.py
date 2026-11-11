@@ -52,6 +52,7 @@ class StoredStream:
     id: int
     snapshot: StreamSnapshot
     checkpoint: str | None
+    last_event_ms: int | None = None
 
 
 @dataclass(frozen=True)
@@ -153,6 +154,7 @@ async def get_stream(conn: AsyncConnection, source_id: int, key: str) -> StoredS
                 c.created_ms,
                 c.status,
                 c.first_seen_ms,
+                c.last_event_ms,
             ).where(c.source_id == source_id, c.key == key)
         )
     ).one_or_none()
@@ -169,7 +171,7 @@ async def get_stream(conn: AsyncConnection, source_id: int, key: str) -> StoredS
         status=row.status,
         first_seen_ms=row.first_seen_ms,
     )
-    return StoredStream(row.id, snapshot, row.checkpoint)
+    return StoredStream(row.id, snapshot, row.checkpoint, row.last_event_ms)
 
 
 async def save_stream(

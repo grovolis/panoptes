@@ -439,16 +439,27 @@ async def _read(
     try:
         return await _fetch(run, src, info, checkpoint), False
     except InvalidCheckpoint:
-        if checkpoint is None:
+        if checkpoint is None or stored is None:
             raise
     # A checkpoint the source cannot read would fail the stream on every run. Any other error
-    # leaves the checkpoint where it is, so that nothing is read twice.
-    return await _fetch(run, src, info, None), True
+    # leaves the checkpoint where it is, so that nothing is read twice. Starting again from the
+    # last event counted bounds what is counted twice to the lines of that one millisecond, and
+    # loses none.
+    return await _fetch(run, src, info, None, after_ms=stored.last_event_ms), True
 
 
-async def _fetch(run: _Run, src: Source, info: StreamInfo, checkpoint: str | None) -> LogBatch:
+async def _fetch(
+    run: _Run,
+    src: Source,
+    info: StreamInfo,
+    checkpoint: str | None,
+    *,
+    after_ms: int | None = None,
+) -> LogBatch:
     settings = run.settings
     start_ms = run.now_ms - settings.first_read_hours * _HOUR_MS
+    if after_ms is not None:
+        start_ms = max(start_ms, after_ms)
     return await src.fetch_logs(
         info,
         checkpoint=checkpoint,

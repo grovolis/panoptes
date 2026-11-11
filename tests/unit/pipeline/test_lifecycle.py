@@ -346,6 +346,10 @@ def test_observe_accepts_an_hour_count_of_zero() -> None:
         {"flapping_window_ms": 0},
         {"clear_runs": 0},
         {"clear_runs": -1},
+        {"escalation_multiple": float("nan")},
+        {"escalation_multiple": float("inf")},
+        {"resolve_after_ms": float("inf")},
+        {"flapping_window_ms": float("nan")},
     ],
 )
 def test_policy_rejects_values_that_break_the_rules(changes: dict[str, Any]) -> None:
@@ -393,6 +397,7 @@ SHORT = Policy(
 
 
 LIVE_NEW = (Status.NEW, Status.UNTRIAGED, Status.RETURNED)
+BASELINES = (None, 0.25, 1.0, 1.0, 2.5, 6.0)
 
 
 def run_sequence(seed: int, *, is_observation: bool) -> set[Transition]:
@@ -413,9 +418,10 @@ def run_sequence(seed: int, *, is_observation: bool) -> set[Transition]:
             operation = "observe"
             occurrences = rng.randint(1, 8)
             hour_count = occurrences * rng.randint(1, 4)
-            # The caller keeps the baseline; give the sequence one so that escalation is reachable.
+            # The caller keeps the baseline; vary it, so that escalation is reached at different
+            # counts and an issue with no baseline yet is tried as well.
             if before is not None:
-                before = replace(before, baseline_per_hour=1.0)
+                before = replace(before, baseline_per_hour=rng.choice(BASELINES))
             current, transitions = observe(
                 before,
                 now_ms=now,

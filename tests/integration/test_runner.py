@@ -1095,6 +1095,35 @@ async def test_a_checkpoint_the_source_cannot_read_starts_again_and_is_recorded(
     assert (await env.stream("app")).checkpoint != "not a checkpoint"
 
 
+async def test_a_checkpoint_reset_restarts_at_the_last_event_not_the_first_read(env: Env) -> None:
+    app = env.fake.add("app")
+    for minutes in (30, 20, 10):
+        env.fake.stamp(app, T0 - minutes * MIN, err(f"job {minutes} failed"))
+    s = await env.run(T0)
+    assert s.events_read == 3
+    async with env.engine.begin() as conn:
+        await conn.execute(sa.update(schema.streams).values(checkpoint="not a checkpoint"))
+    env.fake.stamp(app, T0 + MIN, err("job 0 failed"))
+    s = await env.run(T0 + 5 * MIN)
+    # Only what came after the last event already counted is read again.
+    assert (s.errors, s.events_read) == ((), 1)
+
+
+async def test_a_checkpoint_far_ahead_of_now_starts_again(env: Env) -> None:
+    app = env.fake.add("app")
+    env.fake.stamp(app, T0 - MIN, err("job 4 failed"))
+    await env.run(T0)
+    far = time.time_ns() + 3 * DAY * 1_000_000
+    async with env.engine.begin() as conn:
+        await conn.execute(
+            sa.update(schema.streams).values(checkpoint=f'{{"out":{far},"err":{far}}}')
+        )
+    env.fake.log(app, [err("job 5 failed")], at_ms=T0 + MIN)
+    s = await env.run(T0 + 5 * MIN)
+    assert (s.errors, s.events_read) == ((), 1)
+    assert [c.kind for c in await env.changes()] == ["created", "checkpoint_reset"]
+
+
 async def test_hitting_the_open_issue_cap_is_logged_once(
     env: Env, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

@@ -511,6 +511,26 @@ def _from_json(text: str) -> Level | None:
     return None
 
 
+# A level key and its value in a JSON line the length limit cut, which no longer parses. Bounded
+# on both sides, and found by a search that only a quote can start.
+_CUT_JSON_LEVEL = re.compile(
+    r'"(?:level|lvl|severity|levelname|log\.level)"[ \t]{0,8}:[ \t]{0,8}'
+    r'(?:"([A-Za-z]{1,12})"|([0-9]{1,3})(?![0-9]))',
+    re.ASCII,
+)
+
+
+def _from_cut_json(text: str) -> Level | None:
+    stripped = text.strip()
+    if not (stripped.startswith("{") and stripped.endswith(TRUNCATED)):
+        return None
+    found = _CUT_JSON_LEVEL.search(stripped)
+    if found is None:
+        return None
+    name, number = found.groups()
+    return _from_value(name if name is not None else int(number))
+
+
 def _level_pairs(text: str, end: int) -> Iterator[re.Match[str]]:
     if "level=" not in text and "lvl=" not in text:
         return
@@ -657,7 +677,7 @@ def _from_text(text: str) -> Level | None:
 
 
 def detect_level(text: str) -> Level | None:
-    for detect in (_from_json, _from_logfmt, _from_syslog):
+    for detect in (_from_json, _from_cut_json, _from_logfmt, _from_syslog):
         level = detect(text)
         if level is not None:
             return level

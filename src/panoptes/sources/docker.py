@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import re
+import time
 from collections.abc import AsyncGenerator, AsyncIterator, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -61,6 +62,10 @@ _DOCKER_TS = re.compile(
 )
 # Docker names its own container's host after the first twelve characters of its id.
 _CONTAINER_HOSTNAME = re.compile(r"[0-9a-f]{12,64}", flags=re.ASCII)
+_CONTAINER_ID = re.compile(r"[0-9a-f]{64}", flags=re.ASCII)
+# How far ahead of the clock a checkpoint may be. Docker's clock and this one can differ, but a
+# position a day ahead would hold the stream still until that day came.
+_CHECKPOINT_AHEAD_NS = 24 * 3600 * 1_000_000_000
 
 
 def stream_key(name: str, labels: Mapping[str, str]) -> str:
@@ -132,6 +137,7 @@ async def _lines(
     header = bytearray()
     remaining = 0
     stderr = False
+    unknown_reported = False
     # The start of a frame that continues a line, held until it shows whether it is a timestamp.
     probe: bytearray | None = None
     async for chunk in chunks:
@@ -150,6 +156,14 @@ async def _lines(
                 if len(header) < 8:
                     break
                 stderr = header[0] != 1
+                if header[0] not in (1, 2) and not unknown_reported:
+                    # Read as stderr, as before; said once a read, since every frame may be odd.
+                    unknown_reported = True
+                    logger.warning(
+                        "Docker sent a log frame of stream type %d, which is neither stdout nor "
+                        "stderr; it is read as stderr.",
+                        header[0],
+                    )
                 remaining = int.from_bytes(header[4:8], "big")
                 header.clear()
                 if partial_stamps and remaining and lines[stderr].open:
@@ -238,11 +252,18 @@ def _without_part_stamps(body: bytes, stamp: bytes) -> bytes:
     Without frames to mark where its parts begin, they are found where Docker puts them: every
     16 KiB of the line's text, the line's own timestamp again.
     """
-    position = _PART_BYTES
+    parts: list[bytes] = []
+    start, position = 0, _PART_BYTES
+    # Each stamp sits a part's length after the end of the one before, in the line as it is
+    # read; the parts are joined once, at the end, rather than the line copied for each.
     while body[position : position + len(stamp)] == stamp:
-        body = body[:position] + body[position + len(stamp) :]
-        position += _PART_BYTES
-    return body
+        parts.append(body[start:position])
+        start = position + len(stamp)
+        position = start + _PART_BYTES
+    if not parts:
+        return body
+    parts.append(body[start:])
+    return b"".join(parts)
 
 
 def _token(out_ns: int, err_ns: int) -> str:
@@ -259,6 +280,8 @@ def _positions(checkpoint: str) -> tuple[int, int]:
     positions = token["out"], token["err"]
     if not all(isinstance(p, int) and not isinstance(p, bool) and p >= 0 for p in positions):
         raise InvalidCheckpoint("not a Docker checkpoint")
+    if max(positions) > time.time_ns() + _CHECKPOINT_AHEAD_NS:
+        raise InvalidCheckpoint("a Docker checkpoint more than a day ahead of the clock")
     return positions
 
 
@@ -377,7 +400,13 @@ class DockerSource:
         streams = []
         for summary in listing[:MAX_CONTAINERS]:
             container_id = _str(_dict(summary).get("Id"))
-            if not container_id or self._is_own(container_id):
+            if not _CONTAINER_ID.fullmatch(container_id):
+                # Docker's value is not repeated, nor put in a path to ask Docker about it.
+                logger.warning(
+                    "Docker listed a container whose id is not a container id; it is skipped."
+                )
+                continue
+            if self._is_own(container_id):
                 continue
             path = f"/containers/{quote(container_id, safe='')}/json"
             inspected = await self._get_json(path, missing_ok=True)

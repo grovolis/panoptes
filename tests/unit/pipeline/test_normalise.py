@@ -857,6 +857,24 @@ def test_a_line_on_the_other_output_stream_does_not_split_an_event() -> None:
     assert events[0].text.endswith("ValueError: bad") and events[0].level == Level.ERROR
 
 
+@pytest.mark.parametrize(
+    ("head", "level"),
+    [
+        ('{"level":"error","msg":"', Level.ERROR),
+        ('{"time":"2026-01-02T03:04:05Z", "severity": "WARNING", "msg": "', Level.WARNING),
+        ('{"lvl":50,"msg":"', Level.ERROR),
+        ('{"log":{"level":"critical"},"msg":"', Level.CRITICAL),
+        ('{"msg":"', None),
+    ],
+)
+def test_a_json_line_cut_by_the_limit_keeps_a_level_given_before_the_cut(
+    head: str, level: Level | None
+) -> None:
+    line = head + "lorem ipsum " * 3_000 + '", "level": "debug"}'
+    [event] = to_events(raw(line), 16_384)
+    assert event.text.endswith(TRUNCATED) and event.level == level
+
+
 def test_each_event_carries_the_time_text_and_line_count() -> None:
     events = list(to_events(raw("INFO one", "  more", "WARN two", ts_ns=77), 100))
     assert events == [
@@ -1113,6 +1131,14 @@ def test_a_pathological_line_inside_a_key_block_is_joined_well_inside_a_second(u
     events = list(to_events(raw(f"{DASHES}BEGIN PRIVATE KEY{DASHES}", line, line + "x"), 10 * SIZE))
     assert time.perf_counter() - started < 1.0
     assert sum(e.lines for e in events) == 3
+
+
+def test_a_cut_json_line_full_of_quotes_is_read_well_inside_a_second() -> None:
+    for unit in ('"level":', '"level": "', '"', '{"lvl": 1'):
+        line = "{" + _repeat(unit) + TRUNCATED
+        started = time.perf_counter()
+        list(to_events(raw(line), 10 * SIZE))
+        assert time.perf_counter() - started < 1.0
 
 
 def test_a_flood_of_short_lines_is_joined_in_linear_time() -> None:

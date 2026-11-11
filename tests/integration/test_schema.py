@@ -188,7 +188,10 @@ def facet_differences(label: str, left: Any, right: Any) -> list[str]:
 
 
 def differences(db: Path, metadata: sa.MetaData) -> list[str]:
-    """Every way the migrated database and the declared metadata disagree, in either direction."""
+    """The ways the migrated database and the declared metadata disagree, in either direction,
+    in the facets compared: tables, columns with their types, nullability and defaults, keys,
+    indexes with their conditions, foreign keys and AUTOINCREMENT. CHECK constraints and other
+    table options are not compared; the schema declares none."""
     engine = sa.create_engine(sa.URL.create("sqlite", database=str(db)))
     try:
         with engine.connect() as connection:
