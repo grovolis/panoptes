@@ -1666,6 +1666,12 @@ PADDED_VALUE = "QmFzZTY0" + "cGFkZGVkZg=="
         (f"<password>AUTH LOGIN {SHORT_6}", f"<password>{REDACTED} {REDACTED} {REDACTED}"),
         (f"<password>api_key: {SHORT_6}", f"<password>api_key: {REDACTED}"),
         (f"<password>{SHORT_6}=7xLm9", f"<password>{REDACTED}"),
+        # A value of punctuation or of letters outside ASCII is a value like any other.
+        ("<password>!@#$%^&*", f"<password>{REDACTED}&{REDACTED}"),
+        ("<password>pässwörd€ more", f"<password>{REDACTED} more"),
+        ("<secret>————", f"<secret>{REDACTED}"),
+        ("<password>refused ¡¿", f"<password>{REDACTED} {REDACTED}"),
+        ("<password>none", "<password>none"),
         # A separator with no marker after it is padding or text, not a key another rule read.
         (f"<SMTP_PASSWORD>{SHORT_6}= =", f"<SMTP_PASSWORD>{REDACTED} ="),
         (f"<passwd>{SHORT_6}: -v -v", f"<passwd>{REDACTED} -v -v"),

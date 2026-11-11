@@ -158,9 +158,9 @@ _GLUED = re.compile(r"[^\s<]*+")
 _PIECE = re.compile(rf"(?P<marker>{MARKER})|(?P<joiner>[,;&|])|(?P<text>(?:(?!{MARKER})[^,;&|])++)")
 # A piece that is the key of a pair: it ends in a separator, which is not padding.
 _KEY = re.compile(r"[^=\s][=:][\"'`]?$")
-_ALNUM = re.compile(r"[A-Za-z0-9]", re.ASCII)
 # The marker opens with a bracket, so a bracket before it is only one that is not the marker's.
 _MARKED_VALUE = re.compile(rf"{BLANK}*+(?:[\"'`{{(]|\[(?!{re.escape(REDACTED[1:])}))*+{MARKER}")
+_CLOSING_MARKS = re.compile(r"[\"'`)\]}/>]++")
 _NEXT_WORD = re.compile(rf"{BLANK}++([^\s<]++)")
 
 
@@ -178,9 +178,10 @@ def redact_glued_values(text: str) -> str:
     This runs after every other rule, so it only ever adds markers to what they left: what any
     of them reads (a pair glued to the tag, a scheme and its credential, a flag) has been read
     already, and every span they redact stays redacted. Of what is glued to the tag, each piece
-    between markers and joining marks goes, except a piece that is the key of a pair and one
-    without a letter or digit. A placeholder (`<password> [options]`, `Vec<Token>`) has nothing
-    glued to it and stays.
+    between markers and joining marks goes, whatever characters it is made of, except a piece
+    that is the key of a pair whose value another rule redacted and the closing marks of what
+    another rule redacted (`"/>` after `secret="[redacted]`). A placeholder (`<password>
+    [options]`, `Vec<Token>`) has nothing glued to it and stays.
     """
     if "<" not in text:
         return text
@@ -208,14 +209,16 @@ def redact_glued_values(text: str) -> str:
         glued = _GLUED.match(text, position)
         if glued is None or _keeps(kind, glued.group()):
             continue
+        after_marker = False
         for piece in _PIECE.finditer(text, position, glued.end()):
             content = piece.group("text")
             if (
                 content is not None
-                and _ALNUM.search(content) is not None
                 and not _is_key(content, text, piece.end())
+                and not (after_marker and _CLOSING_MARKS.fullmatch(content))
             ):
                 edits.append(Edit(piece.start(), piece.end(), REDACTED))
+            after_marker = piece.group("marker") is not None
         if glued.group() and _announces(glued.group()):
             # A word may announce the value after it: an ordinary word (`<password>refused x`),
             # a flag or a sensitive word (`<password>--password x`).
@@ -244,9 +247,4 @@ def _announces(word: str) -> bool:
 def _takes(word: str, text: str, end: int) -> bool:
     """Whether the word after an ordinary one glued to a tag is taken as its value: not a flag,
     not something another rule has redacted or kept, and not the key of a pair."""
-    return (
-        not word.startswith("-")
-        and REDACTED not in word
-        and _ALNUM.search(word) is not None
-        and not _is_key(word, text, end)
-    )
+    return not word.startswith("-") and REDACTED not in word and not _is_key(word, text, end)
