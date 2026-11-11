@@ -608,6 +608,9 @@ PATHOLOGICAL = {
     "prefixed keys at deepening indents": "".join(f"{' ' * i}x secret:\n" for i in range(600)),
     "a prefixed key over a long block": "ERROR password:\n" + _repeat("  x: y\n"),
     "unclosed elements over lines": _repeat("ERROR <password>\n  x\n"),
+    "unclosed elements with a word on one line": _repeat("<password> x"),
+    "unclosed elements glued on one line": _repeat("<password>ab"),
+    "unclosed elements with loose attributes": _repeat("<token id=4 x>\n"),
 }
 
 
@@ -1621,16 +1624,31 @@ def test_a_container_under_a_sensitive_key_spans_lines(line: str, expected: str)
             f'ERROR could not read token:\n  File "a.py", line 3\n    {SHORT_6}',
             f'ERROR could not read token:\n  File "a.py", line 3\n    {SHORT_6}',
         ),
-        # A sensitive element left open at the end of the text loses everything after it.
+        # A sensitive element left open, whose tag leads onto the lines after it, loses
+        # everything after the tag: its text there, and on the tag's own line.
         (
             f"ERROR could not parse <password>\n  {SHORT_6}",
             f"ERROR could not parse <password>{REDACTED}",
         ),
-        (f"<secret>{SHORT_6} and more", f"<secret>{REDACTED}"),
+        (f"ERROR <secret>{SHORT_6}\n  {SHORT_7}", f"ERROR <secret>{REDACTED}"),
+        (f'<param name="password">\n  {SHORT_6}', f'<param name="password">{REDACTED}'),
+        (f"<key>\n  {HEX}{SHORT_6}", f"<key>{REDACTED}"),
+        (f"<key>\n  {SHORT_6}", f"<key>\n  {SHORT_6}"),
+        ("<password>\n  ", "<password>\n  "),
+        # On one line, or with words or loose attributes after the tag, it is text, as before.
+        (f"<secret>{SHORT_6} and more", f"<secret>{SHORT_6} and more"),
+        (f"<secret>{SHORT_6} and more\n  next", f"<secret>{SHORT_6} and more\n  next"),
         ("<password>", "<password>"),
         ("<password>  ", "<password>  "),
-        (f"<key>{SHORT_6}", f"<key>{SHORT_6}"),
-        (f"<key>{HEX}{SHORT_6}", f"<key>{REDACTED}"),
+        (f"<key>{HEX}{SHORT_6}", f"<key>{HEX}{SHORT_6}"),
+        ("<Session id=42 at 0x7f3a>", "<Session id=42 at 0x7f3a>"),
+        (
+            'closing <Session id=42 at 0x7f3a>\n  File "a.py", line 3',
+            'closing <Session id=42 at 0x7f3a>\n  File "a.py", line 3',
+        ),
+        ("missing required argument <token> for x", "missing required argument <token> for x"),
+        ("expected Vec<Token> but found x", "expected Vec<Token> but found x"),
+        ('<input type="password"> has no label', '<input type="password"> has no label'),
         # A closed element, or one closed by another element's tag, is read as before.
         (f"<password>{SHORT_6}</password> ok", f"<password>{REDACTED}</password> ok"),
         # A private key block in one event goes from its armour to its end, whatever prefix

@@ -585,6 +585,10 @@ def test_a_sensitive_element_over_lines_is_redacted() -> None:
         for prefix, name, body, s in itertools.product(
             LOG_PREFIXES, ELEMENTS, ELEMENT_BODIES, SECRETS
         )
+        # Excluded: text on the tag's own line with the close on the next, unindented, line.
+        # The joiner ends the event at the close, so the element is open on a single line,
+        # where a tag with no close is far more often text that reads like one (`Vec<Token>`).
+        if body != "text on the tag's line"
     )
 
 

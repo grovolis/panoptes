@@ -38,6 +38,32 @@ _NAMING_ATTRIBUTES = ("name", "key", "id")
 _CDATA = ("<![CDATA[", "]]>")
 
 
+# Attributes that are all `name="value"`, as markup writes them: `<Session id=42 at 0x7f>` is a
+# printed object, not a tag.
+_ATTRIBUTES = re.compile(
+    rf"(?:{BLANK}++[\w:-]++{BLANK}*+={BLANK}*+(?:\"[^\"\n]*+\"|'[^'\n]*+'))*+{BLANK}*+",
+    re.ASCII,
+)
+
+
+# The rest of a tag's line, blank or one word, then the line break. The word stops at a `<`, so
+# that a line of many tags is read once and not again from each of them.
+_ONTO_NEXT_LINE = re.compile(rf"{BLANK}*+[^\s<]*+{BLANK}*+\n")
+
+
+def _opens_onto_lines(text: str, position: int, attributes: str) -> bool:
+    """Whether an element that is never closed opens onto the lines after it.
+
+    Only then is what follows taken for its text: the rest of the tag's line is blank or one
+    word, the start of the value, and more lines follow. On a single line a tag with no close
+    is usually text that reads like one (`--password <password>`, `Vec<Token>`).
+    """
+    return (
+        _ONTO_NEXT_LINE.match(text, position) is not None
+        and _ATTRIBUTES.fullmatch(attributes) is not None
+    )
+
+
 def _keeps(kind: int, content: str) -> bool:
     if kind == NOT_SENSITIVE or not content or is_marked(content) or is_null(content):
         return True
@@ -80,8 +106,10 @@ def _redact_elements(text: str) -> str:
         if not searched or (closing is not None and closing.start() < position):
             closing, searched = _CLOSING.search(text, position), True
         if closing is None:
-            # Never closed: the event ended inside the element, often because a joiner ended it
-            # at the unindented closing tag, so what follows the tag is its text.
+            # Never closed: the event may have ended inside the element, because the joiner
+            # ended it at the unindented closing tag, so what follows the tag is its text.
+            if not _opens_onto_lines(text, position, attributes):
+                continue
             if not _keeps(kind, text[position:].strip()):
                 edits.append(Edit(position, len(text), REDACTED))
             break
