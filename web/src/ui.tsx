@@ -3,6 +3,9 @@ import { useId, useState } from "preact/hooks";
 
 import { ApiError } from "./api";
 
+// Checked in the page, since the API takes the new password once.
+export const PASSWORDS_DIFFER = "The two passwords differ.";
+
 export function messageOf(error: unknown): string {
   if (error instanceof ApiError) return error.detail;
   return "The hub could not be reached. Check the connection and try again.";

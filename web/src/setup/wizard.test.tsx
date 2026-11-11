@@ -35,6 +35,7 @@ async function reachSecondFactor(extra: Parameters<typeof stubApi>[0] = {}) {
   fill("Setup code", "abcde-fghjk");
   fill("User name", "owner");
   fill("Password", "a long synthetic passphrase");
+  fill("Repeat the password", "a long synthetic passphrase");
   press("Continue");
   await screen.findByRole("heading", { name: "2. Second factor" });
   return fetched;
@@ -85,6 +86,7 @@ test("the first step asks for the right things and shows the server's refusal", 
   fill("Setup code", "wrong");
   fill("User name", "owner");
   fill("Password", "a long synthetic passphrase");
+  fill("Repeat the password", "a long synthetic passphrase");
   press("Continue");
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "That setup code is not right. The hub prints it in its log when it starts.",
@@ -92,6 +94,49 @@ test("the first step asks for the right things and shows the server's refusal", 
   expect(
     screen.queryByRole("heading", { name: "2. Second factor" }),
   ).not.toBeInTheDocument();
+});
+
+test("two passwords that differ are refused before anything is sent", async () => {
+  const fetched = stubApi({
+    "GET /api/auth/state": authState({ account: false }),
+    "POST /api/setup/account": { body: account },
+  });
+  render(<App />);
+  await screen.findByRole("heading", { name: "1. Your account" });
+  expect(screen.getByLabelText("Repeat the password")).toHaveAttribute(
+    "type",
+    "password",
+  );
+  expect(screen.getByLabelText("Repeat the password")).toHaveAttribute(
+    "autocomplete",
+    "new-password",
+  );
+  fill("Setup code", "abcde-fghjk");
+  fill("User name", "owner");
+  fill("Password", "a long synthetic passphrase");
+  fill("Repeat the password", "a long synthetic passphrase!");
+  press("Continue");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The two passwords differ.",
+  );
+  expect(fetched.to("POST /api/setup/account")).toHaveLength(0);
+});
+
+test("the second factor step offers the authenticator link on this device", async () => {
+  await reachSecondFactor();
+  const link = screen.getByRole("link", {
+    name: "Open in an authenticator app on this device",
+  });
+  expect(link).toHaveAttribute("href", account.uri);
+});
+
+test("a URI that is not an otpauth one is not offered as a link", async () => {
+  await reachSecondFactor({
+    "POST /api/setup/account": {
+      body: { ...account, uri: "javascript:alert(1)" },
+    },
+  });
+  expect(screen.queryByRole("link")).not.toBeInTheDocument();
 });
 
 test("the second factor step shows the QR code as an image and the secret as text", async () => {
@@ -127,6 +172,7 @@ test("a wrong code stays on the step and a lapsed setup starts again", async () 
   fill("Setup code", "abcde-fghjk");
   fill("User name", "owner");
   fill("Password", "a long synthetic passphrase");
+  fill("Repeat the password", "a long synthetic passphrase");
   press("Continue");
   await screen.findByRole("heading", { name: "2. Second factor" });
   fill("Code from your authenticator", "000000");
