@@ -1,0 +1,155 @@
+"""Strip secrets from log text before anything is stored, shown or sent.
+
+This is the stage that keeps a credential in a log line out of the database, the interface,
+notifications and the model provider, so it errs towards redacting: a lost word costs a little
+detail, a missed secret is a leak. Its input is untrusted, so it never raises, and if anything
+fails while redacting, the whole text is replaced: nothing unredacted leaves this module.
+
+The rules live in `panoptes.pipeline.redaction`, one kind of secret to a module, and run here
+in a fixed order. Each replaces what it finds with the marker, and every later rule reads a
+marker as part of a secret value and never as something to redact again. The rules run again
+until a run changes nothing, so one call always returns a fixed point. The model, in the order
+it is applied:
+
+1. Secrets recognisable on their own go wherever they are: private key blocks, provider
+   tokens, webhook paths, and the credentials of a URL.
+2. On a command line, the password flags of a few named tools go, each within its own
+   command, which a shell operator ends with or without blanks around it.
+3. In XML and HTML, the text of an element with a sensitive name goes, and the `value` of a
+   tag whose `name`, `key` or `id` is sensitive.
+4. After `Bearer`, `Basic` or SMTP `AUTH`, the next word is the credential, unless it is an
+   ordinary word; after `PASSWORD` or `IDENTIFIED BY` in SQL, the quoted string is.
+5. After a flag or a word with a sensitive name, the value or the long token that follows goes.
+6. In a pair, the class of the key decides. A secret key (`password`, `api_key`) always loses
+   its value. A prose key (`token`, `session`, `auth`) keeps the ordinary words that follow it
+   in a sentence, and loses its value everywhere else. A `value` named by the `name` beside
+   it (`{"name": "DB_PASSWORD", "value": …}`) is the value of that name. A value that is an
+   object, a list or a YAML block loses every scalar in it.
+
+A value or a credential that is not quoted runs to the next white space, whatever punctuation
+it holds or starts with: `password=x,user=y` loses both, because a password may hold a comma.
+
+The only values ever kept after a sensitive key are the ones that say there is no value
+(`null`, `None`, empty quotes), a small count after a plural key (`tokens=9`), and the marker,
+and those only where nothing but a closing mark or the next pair of a structure follows.
+A kept value takes up only itself: the pair glued to it (`"password":null,"token":"x"`) is
+read as a pair. And no rule reads past a pair without reading it: where a value that ran to
+the next blank ends in a key and its separator (`password=x,token: y`), the value after that
+separator goes too.
+No value is kept because of how it looks: shape is only ever a reason to redact (a provider
+token, a long token after a sensitive word, a random-looking value after a bare `key`). And no
+rule declines a secret because of the character that follows it.
+
+Every pattern is linear in the length of the text: a repetition over a run of characters
+starts only where a lookbehind that keeps out every character of the run says a token starts,
+or is driven by a scan that moves past what it has read, and it is possessive or bounded.
+Anything that folds case is ASCII-only. A change that adds a rule needs a pathological-input
+case in the tests (the rule's own start repeated, joined by each character that its run can
+hold) and a row in the generated matrix.
+
+Extra patterns come from the user and are trusted for what they match, not for how they match.
+They run after the built-in rules, on the text between markers, so they cannot rewrite one, and
+an empty match changes nothing. Python's regular expressions have no time limit, so a pattern
+that backtracks catastrophically (`(a+)+$`) can stall a run; nothing here can detect that, and
+whoever writes one has to avoid nested repetition.
+"""
+
+import re
+from collections.abc import Sequence
+
+from panoptes.pipeline.redaction.commands import redact_flags, redact_tool_flags
+from panoptes.pipeline.redaction.markup import redact_markup
+from panoptes.pipeline.redaction.pairs import redact_pairs
+from panoptes.pipeline.redaction.schemes import (
+    redact_schemes,
+    redact_smtp_auth,
+    redact_sql_passwords,
+    redact_word_then_token,
+)
+from panoptes.pipeline.redaction.shapes import (
+    redact_bare_userinfo,
+    redact_private_keys,
+    redact_tokens,
+    redact_url_userinfo,
+    redact_webhooks,
+)
+from panoptes.pipeline.redaction.text import REDACTED
+
+__all__ = ["REDACTED", "Redactor"]
+
+# The order matters where rules meet. Shapes go first, so that every later rule sees a marker
+# where a token was. Scheme words go before pairs, so that `Authorization: Bearer x` keeps its
+# scheme, and pairs go last, since a key's value may hold anything the rules before it redact.
+_RULES = (
+    redact_private_keys,
+    redact_tokens,
+    redact_webhooks,
+    redact_url_userinfo,
+    redact_bare_userinfo,
+    redact_tool_flags,
+    redact_markup,
+    redact_smtp_auth,
+    redact_sql_passwords,
+    redact_schemes,
+    redact_flags,
+    redact_word_then_token,
+    redact_pairs,
+)
+
+
+# How many times the rules may run over one text. A run that changes nothing ends the work.
+_MAX_PASSES = 8
+
+
+def _one_pass(text: str) -> str:
+    for rule in _RULES:
+        text = rule(text)
+    return text
+
+
+def _built_in(text: str) -> str:
+    """Run the rules until a run changes nothing, so that what is returned is a fixed point.
+
+    One run is nearly always enough: the rules are written so that each reads what the others
+    leave as they left it. The second run is what proves it for this text, and it catches the
+    rare input where a rule late in the order uncovers something for an earlier one (a marker
+    that closes a tag which had been cut short, say). Every run replaces text with markers and
+    never the reverse, so the runs converge; text still changing after the last one is replaced
+    whole rather than returned in a state that another call would alter.
+    """
+    for _ in range(_MAX_PASSES):
+        once = _one_pass(text)
+        if once == text:
+            return text
+        text = once
+    return REDACTED
+
+
+def _whole(found: re.Match[str]) -> str:
+    return REDACTED if found.group(0) else ""
+
+
+class Redactor:
+    def __init__(self, extra_patterns: Sequence[str] = ()) -> None:
+        if isinstance(extra_patterns, str):
+            raise TypeError("extra_patterns is a sequence of patterns, not one pattern")
+        compiled = []
+        for pattern in extra_patterns:
+            try:
+                regex = re.compile(pattern)
+            except Exception as error:  # re.error, but also OverflowError and RecursionError
+                raise ValueError(f"invalid redaction pattern {pattern!r}: {error}") from None
+            if not isinstance(regex.pattern, str):
+                raise ValueError(f"invalid redaction pattern {pattern!r}: not a string")
+            compiled.append(regex)
+        self._extra: tuple[re.Pattern[str], ...] = tuple(compiled)
+
+    def redact(self, text: str) -> str:
+        try:
+            text = _built_in(text)
+            for pattern in self._extra:
+                text = REDACTED.join(pattern.sub(_whole, part) for part in text.split(REDACTED))
+        except Exception:
+            # Fail closed: a bug or a hostile pattern must not let the text out unredacted.
+            return REDACTED
+        return text
