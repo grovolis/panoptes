@@ -1607,6 +1607,25 @@ PADDED_VALUE = "QmFzZTY0" + "cGFkZGVkZg=="
 
 
 @pytest.mark.parametrize(
+    "line",
+    [
+        f"<password><![CDATA[\n  {SHORT_6}",
+        f"ERROR could not parse <password><![CDATA[\n  {SHORT_6}",
+        f"<password><![CDATA[  \n  {SHORT_6}\n  {SHORT_7}",
+    ],
+)
+def test_a_cdata_opener_with_its_value_on_the_lines_below_is_a_known_gap(line: str) -> None:
+    # Parked, and listed in the development guide: with nothing after the opener, the rules for
+    # text over lines see what they saw before CDATA was read on a line, which is no value.
+    assert Redactor().redact(line) == line
+
+
+def test_a_cdata_opener_with_its_value_below_is_redacted_where_a_close_follows() -> None:
+    line = f"<password><![CDATA[\n  {SHORT_6}\n</password>"
+    assert Redactor().redact(line) == f"<password>{REDACTED}</password>"
+
+
+@pytest.mark.parametrize(
     ("line", "expected"),
     [
         # A logger's prefix comes before the key on the first line of a real event, so a secret

@@ -718,6 +718,7 @@ CDATA_CASES: list[tuple[str, list[str]]] = [
     (f"ERROR could not parse <secret><![CDATA[{SHORT_6}]]> in settings", [SHORT_6]),
     (f"<password> <![CDATA[{SHORT_6}]]> and more", [SHORT_6]),
     (f"<client_secret><![CDATA[{SHORT_6}", [SHORT_6]),
+    (f"<password><![CDATA[{SHORT_6}\n  next", [SHORT_6]),
     (f"<password><![CDATA[a<b>{SHORT_6}</b>]]></password>", [SHORT_6]),
     (f"<ns:password><![CDATA[a<b>{SHORT_6}]]></ns:password>", [SHORT_6]),
     (f'<entry key="password"><![CDATA[{SHORT_6}]]>', [SHORT_6]),

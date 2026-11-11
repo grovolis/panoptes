@@ -106,7 +106,8 @@ class _Sections:
     def after_tag(self, position: int) -> tuple[int, int, int, bool] | None:
         """The section after a tag, with its start, where its content starts and ends, and
         whether it is closed: the end is after its `]]>`, or at the line's end if nothing
-        closes it. A section that a later line closes is left to the rules for text over lines."""
+        closes it. A section that a later line closes, or an opener with nothing after it, is
+        left to the rules for text over lines."""
         text = self._text
         start = skip_blanks(text, position)
         if not text.startswith(_CDATA[0], start):
@@ -117,6 +118,10 @@ class _Sections:
         content = start + len(_CDATA[0])
         end, line_end = self._next(self._ends, content), self._next(self._lines or [], content)
         if end == len(text):
+            # Nothing after the opener: its value is on the lines below, which the rules for
+            # text over lines read as they do for any tag.
+            if not text[content:line_end].strip():
+                return None
             return start, content, line_end, False
         return None if end > line_end else (start, content, end + len(_CDATA[1]), True)
 
