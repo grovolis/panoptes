@@ -7,7 +7,7 @@ being registered at all: one added without a thought for sign-in still needs a s
 import hmac
 import logging
 
-from fastapi import Request, Response
+from fastapi import HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.datastructures import MutableHeaders
@@ -33,6 +33,11 @@ _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 CROSS_SITE = "Cross-site request refused. The hub's log says why."
 OUT_OF_DATE = "This page is out of date. Reload it and try again."
 SIGN_IN_FIRST = "Sign in first."
+TOO_LARGE = "The request is too large."
+
+# Far above any body the web app sends, so that nothing is hashed, parsed or stored for a body
+# that no page would send. The settings route keeps a smaller limit of its own.
+MAX_BODY_BYTES = 65_536
 
 logger = logging.getLogger(__name__)
 
@@ -141,6 +146,29 @@ def _no_store(send: Send) -> Send:
     return wrapped
 
 
+def _bounded(receive: Receive) -> Receive:
+    # A body with no length, or a lying one, is counted as it arrives.
+    received = 0
+
+    async def wrapped() -> Message:
+        nonlocal received
+        message = await receive()
+        if message["type"] == "http.request":
+            received += len(message.get("body", b""))
+            if received > MAX_BODY_BYTES:
+                # An HTTPException, since FastAPI answers any other error from reading a body
+                # with 400.
+                raise HTTPException(status_code=413, detail=TOO_LARGE)
+        return message
+
+    return wrapped
+
+
+def _declared_too_large(request: Request) -> bool:
+    declared = request.headers.get("content-length", "")
+    return declared.isdigit() and int(declared) > MAX_BODY_BYTES
+
+
 class Guard:
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -158,6 +186,10 @@ class Guard:
             return
         send = _no_store(send)
         request = Request(scope)
+        # Before the session is read, so that an oversized request costs nothing at all.
+        if _declared_too_large(request):
+            await _refuse(413, TOO_LARGE)(scope, receive, send)
+            return
         session = await _session(request)
         scope.setdefault("state", {})["session"] = session
 
@@ -181,7 +213,7 @@ class Guard:
             # which routes exist.
             await _refuse(401, SIGN_IN_FIRST)(scope, receive, send)
             return
-        await self.app(scope, receive, send)
+        await self.app(scope, _bounded(receive), send)
 
 
 def _refuse(status: int, detail: str) -> JSONResponse:

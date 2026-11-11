@@ -19,13 +19,14 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from panoptes.api.auth import (
     Code,
     Password,
+    lockout_address,
     open_session,
     record_failure,
     serialised,
     signed_in,
     too_many_attempts,
 )
-from panoptes.api.guard import clear_cookie, client_address, set_cookie
+from panoptes.api.guard import clear_cookie, set_cookie
 from panoptes.auth.codes import code_hash, new_recovery_codes, normalise_code
 from panoptes.auth.passwords import check_password, hash_password
 from panoptes.auth.sessions import SETUP_COOKIE, new_token, token_hash
@@ -163,7 +164,7 @@ async def _check_lockout(request: Request, address: str, now_ms: int) -> None:
 @router.post("/api/setup/account", dependencies=[NotSetUp])
 async def setup_account(body: SetupAccount, request: Request) -> JSONResponse:
     state = request.app.state
-    address = client_address(request)
+    address = lockout_address(request)
     async with serialised(request, address):
         now_ms: int = state.clock()
         await _check_lockout(request, address, now_ms)
@@ -199,7 +200,7 @@ def _setup_over(request: Request, status: int, detail: str) -> JSONResponse:
 @router.post("/api/setup/second-factor", dependencies=[NotSetUp])
 async def setup_second_factor(body: SecondFactor, request: Request) -> JSONResponse:
     state = request.app.state
-    address = client_address(request)
+    address = lockout_address(request)
     setups: PendingSetups = state.pending_setups
     key = token_hash(request.cookies.get(SETUP_COOKIE, ""))
     async with serialised(request, address):
