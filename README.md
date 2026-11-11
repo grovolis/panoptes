@@ -74,6 +74,15 @@ docker compose exec panoptes panoptes status
 
 `panoptes status --json` prints the same as JSON, and `panoptes run-once` reads everything once now instead of waiting for the next run. Open <http://localhost:7266> for the status page.
 
+If you lose your password or your authenticator, run one of these inside the container, from a terminal on the host that runs Panoptes:
+
+```sh
+docker compose exec -it panoptes panoptes reset-password
+docker compose exec -it panoptes panoptes reset-2fa
+```
+
+`reset-password` asks for a new password twice and checks it against the same rules as the web app. `panoptes reset-password --stdin` reads it from one line of standard input instead, for a script. `reset-2fa` shows a QR code and a secret for a new authenticator entry, asks for a code from it to prove it works, and then prints ten new one-time recovery codes, which replace the old ones. Both sign every session out and clear every lockout, so the change takes effect at once on a running hub. Anyone who can run a command in the container can do this, which is why access to Docker on the host is access to Panoptes.
+
 [compose.yaml](compose.yaml) runs the image `ghcr.io/grovolis/panoptes:edge`, which CI builds from `main` for `linux/amd64` and `linux/arm64`. The container has a read-only root filesystem and keeps its data in the named volume `panoptes-data`; if you replace that with a bind mount, the directory must be writable by uid 10001.
 
 **What mounting the Docker socket means.** Panoptes reads Docker through its socket, which the Compose file mounts. Whatever can use the socket can see everything Docker knows, including every container's environment variables, and can also start, stop and change containers: mounting it `:ro` does not make the API read-only. Panoptes itself only ever sends `GET` requests, but a flaw in it would be a flaw with that reach. To narrow it, run a socket proxy that allows only `GET` requests, remove the socket from the Compose file and set `PANOPTES_DOCKER_HOST` to the proxy's address, for example `tcp://socket-proxy:2375`. `PANOPTES_DOCKER_HOST=none` turns the Docker source off.

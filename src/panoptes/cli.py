@@ -96,6 +96,15 @@ def _parsed(argv: list[str]) -> int:
     status = commands.add_parser("status", help="print the sources, streams, last run and issues")
     for command in (run_once, status):
         command.add_argument("--json", action="store_true", help="print one JSON object")
+    reset_password = commands.add_parser(
+        "reset-password", help="choose a new password, for an owner who has lost theirs"
+    )
+    reset_password.add_argument(
+        "--stdin", action="store_true", help="read the new password from one line of standard input"
+    )
+    commands.add_parser(
+        "reset-2fa", help="set up a new authenticator, for an owner who has lost theirs"
+    )
     commands.add_parser("healthcheck", help="exit 0 if a hub on this machine is healthy")
     commands.add_parser("version", help="print the version")
     arguments = parser.parse_args(argv)
@@ -109,5 +118,11 @@ def _parsed(argv: list[str]) -> int:
 
     from panoptes import commands as run
 
-    chosen = {"hub": run.hub, "run-once": run.run_once_command, "status": run.status}
+    chosen = {
+        "hub": run.hub,
+        "run-once": run.run_once_command,
+        "status": run.status,
+        "reset-password": run.reset_password,
+        "reset-2fa": run.reset_2fa,
+    }
     return chosen[arguments.command](arguments)

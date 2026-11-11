@@ -286,7 +286,7 @@ def test_healthcheck_and_settings_agree_on_the_port_rule(
 # database layer, the migrations, the settings library, argparse, an HTTP client or the package
 # metadata.
 HUB = ("fastapi", "sqlalchemy", "uvicorn", "alembic", "pydantic", "pydantic_settings")
-LIGHT = ("argparse", "http.client", "importlib.metadata", "panoptes.commands")
+LIGHT = ("argparse", "http.client", "importlib.metadata", "panoptes.commands", "panoptes.recovery")
 
 
 @pytest.mark.parametrize(("command", "heavy"), [("healthcheck", HUB + LIGHT), ("version", HUB)])
@@ -314,3 +314,16 @@ def test_command_does_not_import_the_hub(
 def test_no_command_prints_usage(capsys: pytest.CaptureFixture[str]) -> None:
     assert main([]) == 2
     assert "usage: panoptes" in capsys.readouterr().err
+
+
+def test_the_recovery_commands_import_what_they_need_only_when_they_run() -> None:
+    script = (
+        "import sys\n"
+        "import panoptes.commands\n"
+        "heavy = ('panoptes.recovery', 'sqlalchemy', 'argon2', 'segno', 'pyotp')\n"
+        "print('imported:', *[name for name in heavy if name in sys.modules])\n"
+    )
+    result = subprocess.run(  # noqa: S603  (runs this interpreter on a fixed script)
+        [sys.executable, "-c", script], capture_output=True, text=True, check=True, timeout=60
+    )
+    assert result.stdout.splitlines()[-1] == "imported:"
