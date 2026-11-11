@@ -195,7 +195,7 @@ What remains goes to the model, **one request per stream** (section 7.2), each r
 
 **Hard rules.** Some conditions alert without asking the model whether they matter: a restart loop, an OOM kill, a container unhealthy past its threshold, a source or agent unreachable past a threshold. When the model is available it still writes the summary, cause and next step; when it is not, a template does. The model cannot suppress a hard rule, which also bounds what a crafted log line can achieve.
 
-**Silence.** A stream that normally logs steadily and has gone quiet for far longer than its usual gap is reported as an observation, at digest level unless the user pins that stream as important. Logs cannot show a process that hangs without exiting; this check can.
+**Silence.** A stream that normally logs steadily and has gone quiet for far longer than its usual gap is reported as an observation, at digest level unless the user pins that stream as important. Logs cannot show a process that hangs without exiting; this check can. As built, a stream is steady when it logged in at least 90 % of the 72 hours before its last event, measured back from that event so that the observation holds for as long as the silence lasts.
 
 **User overrides** beat the model: a user can pin an issue or a stream to always alert, always digest, or ignore.
 

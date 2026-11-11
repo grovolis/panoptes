@@ -12,7 +12,7 @@ import pytest
 
 from fakes.docker import FakeContainer, FakeDocker, client_for
 from panoptes.pipeline.types import RawLine
-from panoptes.sources.base import LogBatch, Source, StreamInfo
+from panoptes.sources.base import InvalidCheckpoint, LogBatch, Source, StreamInfo
 from panoptes.sources.docker import DockerSource, SourceUnreachable
 
 Docker = tuple[FakeDocker, DockerSource]
@@ -807,7 +807,7 @@ async def test_a_checkpoint_that_is_not_one_of_ours_is_refused(
     fake, src = docker
     fake.add(app(lines=numbered(3)))
     stream = await only_stream(src)
-    with pytest.raises(ValueError, match="not a Docker checkpoint"):
+    with pytest.raises(InvalidCheckpoint, match="not a Docker checkpoint"):
         await fetch(src, stream, checkpoint=checkpoint)
     assert not [path for _, path in fake.requests if "/logs" in path]
 
