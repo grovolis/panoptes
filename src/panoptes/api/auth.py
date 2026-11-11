@@ -90,7 +90,8 @@ def _same_name(given: str, stored: str) -> bool:
     def folded(name: str) -> bytes:
         return unicodedata.normalize("NFKC", name).casefold().encode()
 
-    return hmac.compare_digest(folded(given), folded(stored))
+    # Setup stored the name stripped, and a phone keyboard may add a space after it.
+    return hmac.compare_digest(folded(given.strip()), folded(stored))
 
 
 @asynccontextmanager
