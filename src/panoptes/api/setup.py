@@ -50,6 +50,7 @@ NO_LOCAL_DOCKER = "There is no local Docker host to watch. Set PANOPTES_DOCKER_H
 MAX_PENDING = 16
 PENDING_MS = 30 * 60_000
 MAX_WRONG_CODES = 5
+_COOKIE_SECONDS = PENDING_MS // 1000
 MAX_USERNAME = 64
 
 logger = logging.getLogger(__name__)
@@ -181,7 +182,7 @@ async def setup_account(body: SetupAccount, request: Request) -> JSONResponse:
     setups.add(token_hash(token), PendingSetup(username, password_hash, secret, now_ms), now_ms)
     uri = provisioning_uri(secret, username)
     response = JSONResponse({"secret": secret, "uri": uri, "qr": qr_data_uri(uri)})
-    set_cookie(response, request, SETUP_COOKIE, token, max_age=PENDING_MS // 1000)
+    set_cookie(response, request, SETUP_COOKIE, token, max_age=_COOKIE_SECONDS)
     return response
 
 
