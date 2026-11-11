@@ -22,7 +22,7 @@ from panoptes.db.engine import create_engine
 from panoptes.pipeline import patterns
 from panoptes.pipeline.fingerprint import fingerprint, template
 from panoptes.pipeline.runner import RunSummary, reclaim_predecessor_lease, run_once
-from panoptes.sources.base import LogBatch, Source, StreamInfo
+from panoptes.sources.base import LogBatch, LogRead, Source, StreamInfo
 from panoptes.sources.docker import DockerSource
 from panoptes.store import pipeline as store
 from panoptes.store.settings import set_setting
@@ -736,6 +736,9 @@ class FailsAfterListing:
         self.fetched += 1
         return await self.inner.fetch_logs(stream, **kwargs)
 
+    async def read_logs(self, container_id: str, **kwargs: Any) -> LogRead:
+        raise AssertionError("a pass never reads logs on demand")
+
     async def aclose(self) -> None:
         await self.inner.aclose()
 
@@ -772,6 +775,9 @@ class OneStuckStream:
         if stream.key == self.stuck:
             raise self.inner._unreachable(self.error)
         return await self.inner.fetch_logs(stream, **kwargs)
+
+    async def read_logs(self, container_id: str, **kwargs: Any) -> LogRead:
+        raise AssertionError("a pass never reads logs on demand")
 
     async def aclose(self) -> None:
         await self.inner.aclose()
@@ -861,6 +867,9 @@ class BrokenStream:
         if stream.key == self.broken:
             raise RuntimeError('unparsable line: password="hunter2-very-secret"')
         return await self.inner.fetch_logs(stream, **kwargs)
+
+    async def read_logs(self, container_id: str, **kwargs: Any) -> LogRead:
+        raise AssertionError("a pass never reads logs on demand")
 
     async def aclose(self) -> None:
         await self.inner.aclose()
@@ -1366,6 +1375,9 @@ class FlakyFetch:
             self.failed = True
             raise ValueError("a parse problem inside the source")
         return await self.inner.fetch_logs(stream, **kwargs)
+
+    async def read_logs(self, container_id: str, **kwargs: Any) -> LogRead:
+        raise AssertionError("a pass never reads logs on demand")
 
     async def aclose(self) -> None:
         await self.inner.aclose()

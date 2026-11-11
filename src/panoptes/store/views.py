@@ -968,3 +968,34 @@ async def read_learning(conn: AsyncConnection, *, now_ms: int) -> LearningReview
         patterns=found,
         total=int(total),
     )
+
+
+@dataclass(frozen=True)
+class LogTarget:
+    source_id: int
+    container_id: str
+    gone: bool
+    # Why the stream's logs are not read, or None when they are.
+    no_logs: str | None
+
+
+async def log_target(conn: AsyncConnection, stream_id: int) -> LogTarget | None:
+    """What the logs view needs to read a stream from its source, or None for no such stream."""
+    c = streams.c
+    row = (
+        await conn.execute(
+            select(
+                c.source_id, c.container_id, c.gone, c.ignored, c.logs_available, c.log_driver
+            ).where(c.id == stream_id)
+        )
+    ).one_or_none()
+    if row is None:
+        return None
+    return LogTarget(
+        source_id=row.source_id,
+        container_id=row.container_id,
+        gone=row.gone,
+        no_logs=no_logs_reason(
+            ignored=row.ignored, logs_available=row.logs_available, log_driver=row.log_driver
+        ),
+    )

@@ -117,6 +117,12 @@ def _continues_key(text: str) -> bool:
     return not text.strip() or "-----" in text or _KEY_BODY.search(text) is not None
 
 
+def may_be_inside_key(text: str) -> bool:
+    """Whether every line of an event could be inside a private key block, for a reader that
+    starts in the middle of a log and so cannot see whether a block was opened."""
+    return all(_continues_key(line) for line in text.split("\n"))
+
+
 # What a line is, for deciding whether it continues the event before it.
 _BLANK, _INDENTED, _TRACEBACK_START, _CAUSED, _CHAIN, _OTHER = range(6)
 # Where a Python traceback has got to. A traceback is closed by its exception line, and a chain

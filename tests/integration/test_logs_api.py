@@ -1,0 +1,410 @@
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient, Response
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from accounts import Clock, Owner, sign_in
+from fakes.docker import FakeContainer, FakeDocker, client_for
+from panoptes.api.app import create_app
+from panoptes.config import Settings
+from panoptes.sources.docker import DockerSource
+from seed import DAY, MIN, Seed
+
+CONTAINER = "c0ffee" + "0" * 58
+MS = 1_000_000
+
+
+@dataclass
+class Hub:
+    client: AsyncClient
+    fake: FakeDocker
+    seed: Seed
+    source_id: int
+    stream_id: int
+    now_ms: int
+    app: FastAPI
+
+    def at(self, ms_ago: float) -> int:
+        """A time in nanoseconds, `ms_ago` milliseconds before the clock."""
+        return (self.now_ms - int(ms_ago)) * MS
+
+    def log(self, ms_ago: float, text: str, *, stderr: bool = False) -> int:
+        ts_ns = self.at(ms_ago)
+        self.fake.containers[CONTAINER].lines.append((ts_ns, stderr, text.encode()))
+        return ts_ns
+
+    async def logs(self, **params: str | int) -> dict[str, Any]:
+        r = await self.get(**params)
+        assert r.status_code == 200, r.text
+        body: dict[str, Any] = r.json()
+        return body
+
+    async def get(self, stream_id: int | str | None = None, /, **params: str | int) -> Response:
+        wanted = self.stream_id if stream_id is None else stream_id
+        return await self.client.get(f"/api/streams/{wanted}/logs", params=params)
+
+
+def texts(body: dict[str, Any]) -> list[str]:
+    return [event["text"] for event in body["events"]]
+
+
+@pytest.fixture
+async def hub(
+    settings: Settings, engine: AsyncEngine, clock: Clock, account: Owner
+) -> AsyncIterator[Hub]:
+    fake = FakeDocker()
+    fake.add(FakeContainer(id=CONTAINER, name="app"))
+    seed = Seed(engine, clock.now_ms)
+    source_id = await seed.source()
+    stream_id = await seed.stream(source_id, "app", container_id=CONTAINER)
+    source = DockerSource(client_for(fake))
+    app = create_app(settings, engine, clock=clock, sources={source_id: source})
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        assert (await sign_in(client, account)).status_code == 200
+        yield Hub(client, fake, seed, source_id, stream_id, clock.now_ms, app)
+    await source.aclose()
+
+
+async def test_the_last_fifteen_minutes_by_default_oldest_first(hub: Hub) -> None:
+    hub.log(20 * MIN, "too old")
+    hub.log(10 * MIN, "first")
+    hub.log(5 * MIN, "second", stderr=True)
+    hub.log(1 * MIN, "third")
+    body = await hub.logs()
+    assert texts(body) == ["first", "second", "third"]
+    assert [e["stderr"] for e in body["events"]] == [False, True, False]
+    assert body["truncated"] is False
+    assert {method for method, _ in hub.fake.requests} == {"GET"}
+
+
+async def test_logs_api_redacts_and_filters_on_redacted_text(hub: Hub) -> None:
+    secret = "hunter2-" + "very-secret"
+    hub.log(3 * MIN, f'login failed password="{secret}" user=alice')
+    hub.log(2 * MIN, "hunter gatherer")
+    body = await hub.logs()
+    assert secret not in str(body)
+    assert "[redacted]" in texts(body)[0]
+    assert texts(await hub.logs(q="hunter2")) == []
+    assert texts(await hub.logs(q="HUNTER")) == ["hunter gatherer"]
+    assert len(texts(await hub.logs(q="[REDACTED]"))) == 1
+
+
+async def test_traceback_comes_back_as_one_event(hub: Hub) -> None:
+    trace = [
+        "Traceback (most recent call last):",
+        '  File "/srv/app/main.py", line 3, in <module>',
+        "    run()",
+        "ValueError: synthetic failure",
+    ]
+    for i, line in enumerate(trace):
+        hub.log(4 * MIN - i, line, stderr=True)
+    # Written to stdout between the trace's lines; it must not split the trace.
+    hub.log(4 * MIN - 1.5, "a request on stdout")
+    body = await hub.logs()
+    assert texts(body) == ["\n".join(trace), "a request on stdout"]
+    first = body["events"][0]
+    assert first["stderr"] is True and first["level"] == 40
+
+
+async def test_logs_api_live_tail_after_ns(hub: Hub) -> None:
+    hub.log(3 * MIN, "before")
+    newest = hub.log(2 * MIN, "at the position")
+    body = await hub.logs()
+    assert body["until_ns"] == str(newest)
+    # Nothing new: the position stays where it was.
+    again = await hub.logs(after_ns=body["until_ns"])
+    assert again == {"events": [], "truncated": False, "until_ns": str(newest)}
+    later = hub.log(1 * MIN, "after")
+    # A range given with a tail position is left aside.
+    tail = await hub.logs(after_ns=str(newest), from_ms=hub.now_ms - DAY - 1, to_ms=0)
+    assert texts(tail) == ["after"] and tail["until_ns"] == str(later)
+
+
+async def test_an_explicit_range_reads_only_it(hub: Hub) -> None:
+    hub.log(3 * 60 * MIN, "three hours ago")
+    hub.log(2 * 60 * MIN, "two hours ago")
+    hub.log(1 * MIN, "now")
+    start, end = hub.now_ms - 3 * 60 * MIN, hub.now_ms - 2 * 60 * MIN
+    body = await hub.logs(from_ms=start, to_ms=end)
+    assert texts(body) == ["three hours ago", "two hours ago"]
+    # Nothing in the range: the next tail starts at its end.
+    empty = await hub.logs(from_ms=start - 60 * MIN, to_ms=start - 1)
+    assert empty["events"] == [] and empty["until_ns"] == str((start - 1) * MS + MS - 1)
+
+
+async def test_the_newest_are_kept_up_to_the_limit(hub: Hub) -> None:
+    for i in range(12):
+        hub.log(10 * MIN - i * 1000, f"line {i}")
+    body = await hub.logs(limit=5)
+    assert texts(body) == [f"line {i}" for i in range(7, 12)]
+    assert body["truncated"] is True
+    assert (await hub.logs(limit=12))["truncated"] is False
+
+
+async def test_a_read_that_reaches_the_line_cap_says_more_may_exist(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("panoptes.api.logs.READ_LINES", 4)
+    for i in range(6):
+        hub.log(10 * MIN - i * 1000, f"line {i}")
+    body = await hub.logs()
+    # The oldest of the four kept may be the middle of an event, so its event is left out.
+    assert texts(body) == [f"line {i}" for i in range(3, 6)] and body["truncated"] is True
+    assert "tail=4" in hub.fake.requests[-1][1]
+
+
+async def test_nanosecond_positions_are_strings(hub: Hub) -> None:
+    ts = hub.log(MIN, "precise") + 123_456
+    hub.fake.containers[CONTAINER].lines[-1] = (ts, False, b"precise")
+    body = await hub.logs()
+    [event] = body["events"]
+    assert event["ts_ns"] == str(ts) and body["until_ns"] == str(ts)
+    assert isinstance(event["ts_ns"], str) and isinstance(body["until_ns"], str)
+
+
+@pytest.mark.parametrize(
+    ("params", "word"),
+    [
+        ({"from_ms": 1_000_000, "to_ms": 1_000_000 + 8 * DAY}, "7 days"),
+        ({"from_ms": 2_000_000, "to_ms": 1_000_000}, "before"),
+        ({"limit": 5000}, "limit"),
+        ({"limit": 0}, "limit"),
+        ({"limit": "many"}, "limit"),
+        ({"q": "x" * 201}, "200 characters"),
+        ({"from_ms": "-1"}, "from_ms"),
+        ({"to_ms": "soon"}, "to_ms"),
+        ({"after_ns": "1e9"}, "after_ns"),
+    ],
+)
+async def test_ranges_and_limits_are_bounded(
+    hub: Hub, params: dict[str, str | int], word: str
+) -> None:
+    r = await hub.get(**params)
+    assert r.status_code == 422
+    assert word in r.json()["detail"]
+    assert not [path for _, path in hub.fake.requests if "/logs" in path]
+
+
+async def test_a_range_without_a_start_or_end_is_bounded_too(hub: Hub) -> None:
+    # Only a start, more than 7 days before the clock.
+    r = await hub.get(from_ms=hub.now_ms - 8 * DAY)
+    assert r.status_code == 422
+    assert (await hub.get(from_ms=hub.now_ms - 7 * DAY)).status_code == 200
+    # Only an end: the 15 minutes before it.
+    hub.log(60 * MIN, "an hour ago")
+    hub.log(80 * MIN, "too early")
+    assert texts(await hub.logs(to_ms=hub.now_ms - 55 * MIN)) == ["an hour ago"]
+
+
+async def test_gone_stream_unavailable_logs_and_unreachable_source(hub: Hub) -> None:
+    for wanted in ("999", "0", "abc", "9" * 30):
+        r = await hub.get(wanted)
+        assert r.status_code == 404 and r.json()["detail"] == "No such stream."
+
+    gone = await hub.seed.stream(hub.source_id, "gone", container_id=CONTAINER, gone=True)
+    r = await hub.get(gone)
+    assert r.status_code == 404
+    assert r.json()["detail"] == "This stream's container no longer exists."
+
+    removed = await hub.seed.stream(hub.source_id, "removed", container_id="ab" * 32)
+    r = await hub.get(removed)
+    assert r.status_code == 404
+    assert r.json()["detail"] == "This stream's container no longer exists."
+
+    unreadable = await hub.seed.stream(
+        hub.source_id, "syslog", logs_available=False, log_driver="syslog"
+    )
+    r = await hub.get(unreadable)
+    assert r.status_code == 409
+    assert r.json()["detail"] == "Logs unavailable: the syslog log driver cannot be read back."
+    ignored = await hub.seed.stream(hub.source_id, "quiet", ignored=True)
+    assert (await hub.get(ignored)).status_code == 409
+
+    other = await hub.seed.source("elsewhere")
+    elsewhere = await hub.seed.stream(other, "app", container_id=CONTAINER)
+    r = await hub.get(elsewhere)
+    assert r.status_code == 503
+    assert r.json()["detail"] == "Panoptes is not reading this stream's source now."
+
+    hub.fake.transport_failure = "refuse"
+    r = await hub.get()
+    assert r.status_code == 503
+    assert r.json()["detail"].startswith("Nothing accepted the connection")
+
+
+async def test_logs_need_a_session(
+    settings: Settings, engine: AsyncEngine, clock: Clock, hub: Hub
+) -> None:
+    app: FastAPI = create_app(settings, engine, clock=clock)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        r = await client.get(f"/api/streams/{hub.stream_id}/logs")
+    assert r.status_code == 401
+
+
+# --- windows that start inside an event ---------------------------------------------------------
+
+# Built from parts, so that no committed line looks like a secret to a scanner.
+SECRET = "hunter2-" + "very-" + "secret"
+ARMOUR = "-" * 5 + "{} RSA " + "PRIVATE KEY" + "-" * 5
+BODY = ["MIIEowIBAAKCAQEA" + "x7" * 12 + str(i) for i in range(4)]
+
+
+def key_block() -> list[str]:
+    return [ARMOUR.format("BEGIN"), *BODY, ARMOUR.format("END")]
+
+
+def leaked(body: dict[str, Any]) -> bool:
+    shown = str(body)
+    return SECRET in shown or any(line in shown for line in BODY)
+
+
+async def test_a_value_on_the_line_after_its_key_is_not_shown_without_it(hub: Hub) -> None:
+    start = hub.now_ms - 10 * MIN
+    hub.log(10 * MIN + 1000, "password:")
+    hub.log(10 * MIN - 1000, f"  {SECRET}")
+    hub.log(9 * MIN, "after")
+    body = await hub.logs(from_ms=start, to_ms=hub.now_ms)
+    assert not leaked(body)
+    assert texts(body) == ["after"]
+
+
+async def test_a_key_block_split_by_the_window_start_shows_no_line_of_its_body(hub: Hub) -> None:
+    start = hub.now_ms - 10 * MIN
+    lines = key_block()
+    for i, line in enumerate(lines):
+        # The window starts after the second line of the body.
+        hub.log(10 * MIN + (3 - i) * 100, line, stderr=True)
+    hub.log(9 * MIN, "after", stderr=True)
+    body = await hub.logs(from_ms=start, to_ms=hub.now_ms)
+    assert not leaked(body)
+    assert texts(body) == ["after"]
+
+
+async def test_a_read_cut_inside_an_event_does_not_show_the_fragment(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("panoptes.api.logs.READ_LINES", 7)
+    key = key_block()
+    written = [
+        (key[0], True),
+        (key[1], True),
+        ("password:", False),
+        (key[2], True),
+        (f"  {SECRET}", False),
+        *((line, True) for line in key[3:]),
+        ("after", False),
+        ("after on stderr", True),
+    ]
+    for i, (line, stderr) in enumerate(written):
+        hub.log(5 * MIN - i * 100, line, stderr=stderr)
+    # Docker keeps the newest seven: on stdout the secret's line without its key, and on
+    # stderr the key's body from its second line.
+    body = await hub.logs()
+    assert not leaked(body)
+    assert texts(body) == ["after", "after on stderr"] and body["truncated"] is True
+
+
+async def test_context_cut_short_inside_a_key_block_shows_none_of_it(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("panoptes.api.logs.CONTEXT_LINES", 2)
+    start = hub.now_ms - 10 * MIN
+    lines = key_block()
+    for i, line in enumerate(lines):
+        # Three lines before the start, of which the context keeps the two of the body.
+        hub.log(10 * MIN + (3 - i) * 100, line)
+    hub.log(9 * MIN, "after")
+    body = await hub.logs(from_ms=start, to_ms=hub.now_ms)
+    assert not leaked(body)
+    assert texts(body) == ["after"] and body["truncated"] is True
+
+
+async def test_live_tail_between_a_key_and_its_value_hides_the_value(hub: Hub) -> None:
+    position = hub.log(2 * MIN, "password:")
+    hub.log(2 * MIN - 100, f"  {SECRET}")
+    hub.log(MIN, "after")
+    body = await hub.logs(after_ns=str(position))
+    assert not leaked(body)
+    assert texts(body) == ["after"]
+
+
+async def test_a_tail_cut_inside_the_parts_of_a_long_line_is_a_cut(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("panoptes.api.logs.READ_LINES", 6)
+    hub.log(5 * MIN, "password:")
+    hub.log(5 * MIN - 100, f"  {SECRET}")
+    # Four parts of 16 KiB, each an entry of Docker's tail: six entries, but three lines.
+    hub.log(5 * MIN - 200, "lorem ipsum " * 5_000)
+    hub.log(5 * MIN - 300, "after")
+    body = await hub.logs()
+    assert "tail=6" in hub.fake.requests[-1][1]
+    assert not leaked(body)
+    assert len(texts(body)) == 2 and texts(body)[-1] == "after"
+    assert body["truncated"] is True
+
+
+async def test_skipping_after_a_cut_stops_at_the_key_block_cap(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("panoptes.api.logs.READ_LINES", 12)
+    monkeypatch.setattr("panoptes.api.logs.KEY_BLOCK_LINES", 3)
+    for i in range(14):
+        # Ordinary lines that look like the body of a key.
+        hub.log(5 * MIN - i * 100, f"/srv/app/cache/items/{i:04d}")
+    body = await hub.logs()
+    # Twelve kept, the first left out at the cut and the three after it as a key's body could be.
+    assert texts(body) == [f"/srv/app/cache/items/{i:04d}" for i in range(6, 14)]
+    assert body["truncated"] is True
+
+
+async def test_a_tail_position_is_within_seven_days(hub: Hub) -> None:
+    old = (hub.now_ms - 7 * DAY - 1) * MS
+    r = await hub.get(after_ns=str(old))
+    assert r.status_code == 422 and "7 days" in r.json()["detail"]
+    ahead = (hub.now_ms + 7 * DAY + 1) * MS
+    assert (await hub.get(after_ns=str(ahead))).status_code == 422
+    assert (await hub.get(after_ns=str(old + 2 * MS))).status_code == 200
+
+
+async def test_a_read_that_takes_too_long_is_stopped(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("panoptes.api.logs.READ_DEADLINE_S", 0.05)
+    hub.log(MIN, "slow")
+    hub.fake.slow = 0.5
+    r = await hub.get()
+    assert r.status_code == 503
+    assert r.json()["detail"] == "Reading these logs took too long. Choose a shorter range."
+    # The slot it held is free again.
+    hub.fake.slow = 0
+    assert texts(await hub.logs()) == ["slow"]
+
+
+async def test_only_a_few_reads_run_at_once(hub: Hub, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("panoptes.api.logs.SLOT_WAIT_S", 0.05)
+    slots = hub.app.state.log_reads
+    for _ in range(2):
+        await slots.acquire()
+    r = await hub.get()
+    assert r.status_code == 503
+    assert r.json()["detail"] == "Too many log reads at once. Try again in a moment."
+    assert not [path for _, path in hub.fake.requests if "/logs" in path]
+    slots.release()
+    assert (await hub.get()).status_code == 200
+    slots.release()
+
+
+async def test_an_overlong_line_from_a_terminal_marks_the_read_cut(hub: Hub) -> None:
+    hub.fake.containers[CONTAINER].tty = True
+    hub.log(5 * MIN, "first")
+    # Past twice the 16 KiB line cap, so the stamps of its later parts are not seen.
+    hub.log(5 * MIN - 100, "lorem ipsum " * 5_000)
+    hub.log(5 * MIN - 200, "last")
+    body = await hub.logs()
+    assert len(texts(body)) == 2 and texts(body)[0].startswith("lorem ipsum")
+    assert texts(body)[-1] == "last" and body["truncated"] is True

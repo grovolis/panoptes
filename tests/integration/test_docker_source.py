@@ -8,12 +8,20 @@ import time
 import tracemalloc
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from fakes.docker import FakeContainer, FakeDocker, client_for
 from panoptes.pipeline.types import RawLine
-from panoptes.sources.base import InvalidCheckpoint, LogBatch, Source, StreamInfo
+from panoptes.sources.base import (
+    ContainerGone,
+    InvalidCheckpoint,
+    LogBatch,
+    LogRead,
+    Source,
+    StreamInfo,
+)
 from panoptes.sources.docker import DockerSource, SourceUnreachable
 
 Docker = tuple[FakeDocker, DockerSource]
@@ -1006,3 +1014,177 @@ async def test_lines_stamped_more_than_a_day_ahead_are_left_until_the_clock_reac
     assert again.lines == [] and again.checkpoint == batch.checkpoint
     # Said once for the container, not on every read.
     assert caplog.text.count("ahead of this clock") == 1
+
+
+# --- reading on demand -------------------------------------------------------------------------
+
+SECOND = 1_000_000_000
+
+
+async def read_whole(
+    src: DockerSource,
+    container: str = container_id(1),
+    *,
+    since_ns: int = 0,
+    until_ns: int | None = None,
+    tail: int = 100,
+    max_line_bytes: int = LINE_BYTES,
+) -> LogRead:
+    return await src.read_logs(
+        container, since_ns=since_ns, until_ns=until_ns, tail=tail, max_line_bytes=max_line_bytes
+    )
+
+
+async def read(src: DockerSource, container: str = container_id(1), **kwargs: Any) -> list[RawLine]:
+    return (await read_whole(src, container, **kwargs)).lines
+
+
+def by_second(count: int) -> list[tuple[int, bool, bytes]]:
+    return [(BASE_NS + i * SECOND, i % 2 == 1, f"line {i}".encode()) for i in range(count)]
+
+
+async def test_read_logs_returns_the_range_and_only_gets(docker: Docker) -> None:
+    fake, src = docker
+    fake.add(app(1, lines=by_second(10)))
+    fake.add(app(2, tty=True, lines=by_second(10)))
+    lines = await read(src, since_ns=BASE_NS + 2 * SECOND, until_ns=BASE_NS + 5 * SECOND)
+    # After `since`, up to and including `until`, each with its stream.
+    assert lines == [
+        RawLine(BASE_NS + 3 * SECOND, "line 3", True),
+        RawLine(BASE_NS + 4 * SECOND, "line 4", False),
+        RawLine(BASE_NS + 5 * SECOND, "line 5", True),
+    ]
+    tty = await read(src, container_id(2), since_ns=BASE_NS + 7 * SECOND)
+    assert tty == [RawLine(BASE_NS + i * SECOND, f"line {i}", False) for i in (8, 9)]
+    assert {method for method, _ in fake.requests} == {"GET"}
+    # One inspection for the terminal flag, and one read of both output streams.
+    assert len(fake.requests) == 4
+    logs = [path for _, path in fake.requests if "/logs" in path]
+    assert "stdout=1" in logs[0] and "stderr=1" in logs[0] and "until=" in logs[0]
+
+
+async def test_read_logs_tail_keeps_the_newest(docker: Docker) -> None:
+    fake, src = docker
+    fake.add(app(1, lines=by_second(10)))
+    assert [line.text for line in await read(src, tail=3)] == ["line 7", "line 8", "line 9"]
+    assert "tail=3" in fake.requests[-1][1]
+    # Docker takes the tail of the whole log before it applies a range that ends earlier, so a
+    # range with an end is read whole and its newest lines kept.
+    bounded = await read(src, until_ns=BASE_NS + 5 * SECOND, tail=2)
+    assert [line.text for line in bounded] == ["line 4", "line 5"]
+    assert "tail=" not in fake.requests[-1][1]
+
+
+async def test_read_logs_joins_the_parts_of_a_long_line_and_caps_it(docker: Docker) -> None:
+    fake, src = docker
+    long = b"x" * (3 * 16 * 1024 + 5)
+    fake.add(app(1, lines=[(BASE_NS, False, long)]))
+    fake.add(app(2, tty=True, lines=[(BASE_NS, False, long)]))
+    [whole] = await read(src, max_line_bytes=64 * 1024)
+    assert whole.text == long.decode()
+    [cut] = await read(src, container_id(2), max_line_bytes=1024)
+    assert cut.text.endswith(TRUNCATED) and len(cut.text.encode()) <= 1024 + len(TRUNCATED.encode())
+
+
+@pytest.mark.parametrize("bad", ["", "abc", "AB" * 32, "ab" * 31, "../" + "a" * 61])
+async def test_read_logs_never_sends_an_id_that_is_not_one(docker: Docker, bad: str) -> None:
+    fake, src = docker
+    with pytest.raises(ContainerGone):
+        await read(src, bad)
+    assert fake.requests == []
+
+
+async def test_read_logs_of_a_removed_container_says_so(docker: Docker) -> None:
+    fake, src = docker
+    with pytest.raises(ContainerGone):
+        await read(src)
+    fake.add(app(1, lines=by_second(3)))
+    # Removed between the inspection and the read.
+    fake.remove_before_logs = True
+    with pytest.raises(ContainerGone):
+        await read(src)
+
+
+async def test_read_logs_from_an_unreachable_docker_is_one_sentence(docker: Docker) -> None:
+    fake, src = docker
+    fake.transport_failure = "refuse"
+    with pytest.raises(SourceUnreachable) as error:
+        await read(src)
+    assert_one_sentence(error)
+    fake.transport_failure = None
+    fake.fail_status = 500
+    with pytest.raises(SourceUnreachable):
+        await read(src)
+
+
+async def test_read_logs_that_stall_are_one_sentence() -> None:
+    fake = FakeDocker(slow=1.0)
+    fake.add(app(1, lines=by_second(3)))
+    src = DockerSource(client_for(fake, read_timeout=0.05))
+    try:
+        with pytest.raises(SourceUnreachable, match="stopped sending") as error:
+            await read(src)
+        assert_one_sentence(error)
+    finally:
+        await src.aclose()
+
+
+async def test_read_logs_says_when_the_tail_may_have_cut_it(docker: Docker) -> None:
+    fake, src = docker
+    fake.add(app(1, lines=by_second(5)))
+    assert not (await read_whole(src, tail=6)).cut
+    assert not (await read_whole(src, since_ns=BASE_NS + 2 * SECOND, tail=3)).cut
+    whole = await read_whole(src, tail=5)
+    assert whole.cut and len(whole.lines) == 5
+    # A range with an end is read whole, and cut only when lines beyond the tail were left out.
+    assert not (await read_whole(src, until_ns=BASE_NS + 4 * SECOND, tail=5)).cut
+    assert (await read_whole(src, until_ns=BASE_NS + 4 * SECOND, tail=4)).cut
+
+
+@pytest.mark.parametrize("tty", [False, True])
+async def test_the_parts_of_a_long_line_count_towards_the_tail(docker: Docker, tty: bool) -> None:
+    fake, src = docker
+    long = b"y" * (3 * 16 * 1024 + 5)
+    lines = [(BASE_NS, False, b"first"), (BASE_NS + 1, False, long), (BASE_NS + 2, False, b"last")]
+    fake.add(app(1, tty=tty, lines=lines))
+    # Four parts and a line: five entries, in two lines.
+    found = await read_whole(src, tail=5, max_line_bytes=64 * 1024)
+    assert [len(line.text) for line in found.lines] == [len(long), 4]
+    assert found.cut
+    # Started inside the long line: what is left of it comes back as a line of its own.
+    inside = await read_whole(src, tail=3, max_line_bytes=64 * 1024)
+    assert inside.cut and [line.text for line in inside.lines][-1] == "last"
+    assert len(inside.lines[0].text) < len(long)
+    assert not (await read_whole(src, tail=7, max_line_bytes=64 * 1024)).cut
+
+
+async def test_read_logs_keeps_each_stream_in_the_order_it_was_written(docker: Docker) -> None:
+    fake, src = docker
+    # A clock that stepped back between two lines of one stream.
+    fake.add(
+        app(
+            lines=[
+                (BASE_NS + 5, False, b"out 1"),
+                (BASE_NS + 2, False, b"out 2"),
+                (BASE_NS + 3, True, b"err 1"),
+                (BASE_NS + 6, True, b"err 2"),
+            ]
+        )
+    )
+    texts = [line.text for line in await read(src)]
+    assert [t for t in texts if t.startswith("out")] == ["out 1", "out 2"]
+    assert [t for t in texts if t.startswith("err")] == ["err 1", "err 2"]
+
+
+@pytest.mark.parametrize("tty", [False, True])
+async def test_a_line_past_the_byte_cap_makes_a_tail_read_cut(docker: Docker, tty: bool) -> None:
+    fake, src = docker
+    long = b"z" * (3 * 16 * 1024 + 5)
+    lines = [(BASE_NS, False, b"first"), (BASE_NS + 1, False, long), (BASE_NS + 2, False, b"last")]
+    fake.add(app(1, tty=tty, lines=lines))
+    # Fewer entries than the tail, but the long line was cut, so its parts cannot all be counted.
+    found = await read_whole(src, tail=10, max_line_bytes=1024)
+    assert found.cut and [line.text for line in found.lines][-1] == "last"
+    # A range with an end is read whole, so a cut line does not make it cut.
+    bounded = await read_whole(src, until_ns=BASE_NS + 2, tail=10, max_line_bytes=1024)
+    assert not bounded.cut
