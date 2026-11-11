@@ -161,20 +161,49 @@ def test_healthcheck_with_bad_port_exits_1_plainly(
 
 def test_healthcheck_defaults_to_the_documented_port(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("PANOPTES_PORT", raising=False)
-    ports: list[int] = []
+    addresses: list[tuple[str, int]] = []
 
-    class Refused:
-        def __init__(self, host: str, port: int, timeout: float) -> None:
-            ports.append(port)
+    def refused(address: tuple[str, int], timeout: float) -> socket.socket:
+        addresses.append(address)
+        raise ConnectionRefusedError
 
-        def request(self, method: str, path: str) -> None:
-            raise ConnectionRefusedError
+    monkeypatch.setattr("socket.create_connection", refused)
+    assert main(["healthcheck"]) == 1 and addresses == [("127.0.0.1", 7266)]
 
-        def close(self) -> None:
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        b"",
+        b"HTTP/1.1 200 OK\r\n\r\nnot json",
+        b"HTTP/1.1 200 OK\r\n\r\n[]",
+        b'HTTP/1.1 200 OK\r\n\r\n{"status": "degraded"}',
+        b'HTTP/1.1 503 Service Unavailable\r\n\r\n{"status": "ok"}',
+        b"garbage",
+        b"HTTP/1.1 200 OK\r\n\r\n\xff\xfe",
+    ],
+)
+def test_healthcheck_fails_on_any_reply_but_a_healthy_one(
+    reply: bytes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Hub:
+        def __init__(self) -> None:
+            self.chunks = [reply, b""]
+
+        def __enter__(self) -> Hub:
+            return self
+
+        def __exit__(self, *args: object) -> None:
             pass
 
-    monkeypatch.setattr("http.client.HTTPConnection", Refused)
-    assert main(["healthcheck"]) == 1 and ports == [7266]
+        def sendall(self, data: bytes) -> None:
+            assert data.startswith(b"GET /api/health HTTP/1.0\r\n")
+
+        def recv(self, size: int) -> bytes:
+            return self.chunks.pop(0)
+
+    monkeypatch.setattr("socket.create_connection", lambda address, timeout: Hub())
+    assert main(["healthcheck"]) == 1
 
 
 def test_healthcheck_and_settings_agree_on_the_port_rule() -> None:
@@ -182,15 +211,23 @@ def test_healthcheck_and_settings_agree_on_the_port_rule() -> None:
         assert parse_port(value) == load_settings({"PANOPTES_PORT": value}).port
 
 
-# Docker runs the health check every 30 seconds with a 5 second timeout, so it must not pay for
-# importing the web framework, the database layer, the migrations or the settings library.
-@pytest.mark.parametrize("command", ["healthcheck", "version"])
-def test_command_does_not_import_the_hub(command: str, unused_tcp_port: int) -> None:
+# Docker runs the health check every 30 seconds with a 5 second timeout, and under emulation every
+# import costs a hundred times more, so it must not pay for importing the web framework, the
+# database layer, the migrations, the settings library, argparse, an HTTP client or the package
+# metadata.
+HUB = ("fastapi", "sqlalchemy", "uvicorn", "alembic", "pydantic", "pydantic_settings")
+LIGHT = ("argparse", "http.client", "importlib.metadata", "panoptes.commands")
+
+
+@pytest.mark.parametrize(("command", "heavy"), [("healthcheck", HUB + LIGHT), ("version", HUB)])
+def test_command_does_not_import_the_hub(
+    command: str, heavy: tuple[str, ...], unused_tcp_port: int
+) -> None:
     script = (
         "import sys\n"
         "from panoptes.cli import main\n"
         f"main([{command!r}])\n"
-        "heavy = ('fastapi', 'sqlalchemy', 'uvicorn', 'alembic', 'pydantic', 'pydantic_settings')\n"
+        f"heavy = {heavy!r}\n"
         "print('imported:', *[name for name in heavy if name in sys.modules])\n"
     )
     result = subprocess.run(  # noqa: S603  (runs this interpreter on a fixed script)

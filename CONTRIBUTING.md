@@ -38,7 +38,7 @@ Pull requests are squash-merged, so the pull request title becomes the commit on
 
 A pull request is merged when:
 
-- CI passes. Run `make check` locally first, and `make smoke` if you changed the image or the hub's start-up.
+- CI passes. Run `make check` locally first, `make smoke` if you changed the image or the hub's start-up, and `make e2e` if you changed how it reads Docker.
 - It includes a test for the behaviour it adds or fixes. A change without a test needs a reason in the description.
 - The documentation and the `Unreleased` section of [CHANGELOG.md](CHANGELOG.md) are updated where users would notice the change.
 

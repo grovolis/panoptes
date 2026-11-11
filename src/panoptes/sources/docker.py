@@ -352,8 +352,8 @@ class DockerSource:
         else:
             given = "it is empty" if not docker_host else "it has neither"
         raise SourceUnreachable(
-            "DOCKER_HOST must be unix:// followed by the path of a socket, or tcp:// followed by "
-            f"a host and port, but {given}."
+            "PANOPTES_DOCKER_HOST must be unix:// followed by the path of a socket, or tcp:// "
+            f"followed by a host and port, but {given}."
         )
 
     async def aclose(self) -> None:
@@ -376,7 +376,7 @@ class DockerSource:
         streams = []
         for summary in listing[:MAX_CONTAINERS]:
             container_id = _str(_dict(summary).get("Id"))
-            if not container_id:
+            if not container_id or self._is_own(container_id):
                 continue
             path = f"/containers/{quote(container_id, safe='')}/json"
             inspected = await self._get_json(path, missing_ok=True)
@@ -384,6 +384,11 @@ class DockerSource:
             if inspected is not None:
                 streams.append(self._stream(container_id, _dict(inspected)))
         return streams
+
+    def _is_own(self, container_id: str) -> bool:
+        # Left out entirely, not just ignored: Panoptes's own warnings about what it read must
+        # never become something it reads.
+        return self._own_id_prefix is not None and container_id.startswith(self._own_id_prefix)
 
     def _stream(self, container_id: str, inspected: dict[str, Any]) -> StreamInfo:
         config = _dict(inspected.get("Config"))
@@ -393,7 +398,6 @@ class DockerSource:
         driver = _str(_dict(_dict(inspected.get("HostConfig")).get("LogConfig")).get("Type"))
         status = _str(state.get("Status"))
         health = _dict(state.get("Health")).get("Status")
-        own = self._own_id_prefix is not None and container_id.startswith(self._own_id_prefix)
         return StreamInfo(
             key=stream_key(name, labels),
             name=name,
@@ -403,7 +407,7 @@ class DockerSource:
             created_ms=_ms(inspected.get("Created")) or 0,
             log_driver=driver,
             logs_available=driver in LOG_DRIVERS_WITH_LOGS,
-            ignored=own or labels.get("panoptes.ignore", "").strip().lower() == "true",
+            ignored=labels.get("panoptes.ignore", "").strip().lower() == "true",
             tty=config.get("Tty") is True,
             state=ContainerState(
                 status=status,
@@ -530,7 +534,7 @@ class DockerSource:
         if isinstance(exc, httpx.ConnectTimeout):
             return SourceUnreachable(
                 f"Docker did not answer at {self._where} within {timeout.connect or 0:g} seconds; "
-                "check that the host is up and that DOCKER_HOST points at it."
+                "check that the host is up and that PANOPTES_DOCKER_HOST points at it."
             )
         if isinstance(exc, httpx.TimeoutException):
             return SourceUnreachable(
@@ -542,7 +546,7 @@ class DockerSource:
         if path is not None and not os.path.exists(path):
             return SourceUnreachable(
                 f"There is no Docker socket at {path}; mount the host's socket there, or set "
-                "DOCKER_HOST to the address of a socket proxy."
+                "PANOPTES_DOCKER_HOST to the address of a socket proxy."
             )
         if path is not None and (
             any(isinstance(c, PermissionError) for c in causes)
@@ -553,12 +557,13 @@ class DockerSource:
         if refused and path is not None:
             return SourceUnreachable(
                 f"Docker refused the connection at {self._where}; check that Docker is running "
-                "and that DOCKER_HOST points at it."
+                "and that PANOPTES_DOCKER_HOST points at it."
             )
         if refused:
             return SourceUnreachable(
                 f"Nothing accepted the connection at {self._where}; check that Docker or the "
-                "socket proxy is running there and that DOCKER_HOST names the right host and port."
+                "socket proxy is running there and that PANOPTES_DOCKER_HOST names the right host "
+                "and port."
             )
         reasons = [c.strerror for c in causes if c.strerror]
         reason = reasons[0] if reasons else "the connection failed"

@@ -5,7 +5,7 @@
 A self-hosted log watcher for small setups. It will read the logs and health of your Docker hosts and Home Assistant, and tell you when something needs your attention.
 
 > [!IMPORTANT]
-> **Status.** Pre-release: the foundation is in place and the watcher is being built. Not yet useful to run.
+> **Status.** Pre-release: the hub watches the Docker host it runs on and remembers the problems it finds, but there is no sign-in yet and no page that shows what it found. Not yet useful to run beyond trying it.
 
 ## What Panoptes will do
 
@@ -18,7 +18,7 @@ A quiet day produces no alerts, and the same problem is not reported twice unles
 
 ## How it works
 
-This is the design. Of the parts below, only the hub, its database and the web app exist today.
+This is the design. Of the parts below, the hub, its database, the local Docker source, the pipeline up to issue memory and a web app that shows only the hub's status exist today.
 
 ```
             ┌────────────────────── hub (one container) ──────────────────────┐
@@ -50,7 +50,7 @@ Panoptes will make outbound calls only to the sources, the model provider and th
 
 ## Running the current build
 
-The current build shows a status page and nothing else: whether the hub and its database are up, and the version. It watches nothing. It has no sign-in yet, which arrives with the next milestone, so do not expose it beyond a network you trust.
+The current build watches the Docker host it runs on. Every five minutes it reads the new log lines and the state of each container, and remembers what looks like a problem: errors and warnings grouped into one issue per kind of message, containers that keep restarting, turn unhealthy, run out of memory or exit with an error, and Docker itself when it cannot be reached. It sends nothing anywhere, and it has no sign-in and no page that shows what it found yet; the web app shows only whether the hub and its database are up. Both arrive with the rest of the milestone, so do not expose it beyond a network you trust.
 
 From a clone of this repository:
 
@@ -58,7 +58,19 @@ From a clone of this repository:
 docker compose up -d
 ```
 
-Then open <http://localhost:7266>. [compose.yaml](compose.yaml) runs the image `ghcr.io/grovolis/panoptes:edge`, which CI builds from `main` for `linux/amd64` and `linux/arm64`. The container runs as uid 10001 with a read-only root filesystem and keeps its data in the named volume `panoptes-data`; if you replace that with a bind mount, the directory must be writable by uid 10001.
+To see what it has found:
+
+```sh
+docker compose exec panoptes panoptes status
+```
+
+`panoptes status --json` prints the same as JSON, and `panoptes run-once` reads everything once now instead of waiting for the next run. Open <http://localhost:7266> for the status page.
+
+[compose.yaml](compose.yaml) runs the image `ghcr.io/grovolis/panoptes:edge`, which CI builds from `main` for `linux/amd64` and `linux/arm64`. The container has a read-only root filesystem and keeps its data in the named volume `panoptes-data`; if you replace that with a bind mount, the directory must be writable by uid 10001.
+
+**What mounting the Docker socket means.** Panoptes reads Docker through its socket, which the Compose file mounts. Whatever can use the socket can see everything Docker knows, including every container's environment variables, and can also start, stop and change containers: mounting it `:ro` does not make the API read-only. Panoptes itself only ever sends `GET` requests, but a flaw in it would be a flaw with that reach. To narrow it, run a socket proxy that allows only `GET` requests, remove the socket from the Compose file and set `PANOPTES_DOCKER_HOST` to the proxy's address, for example `tcp://socket-proxy:2375`. `PANOPTES_DOCKER_HOST=none` turns the Docker source off.
+
+The container starts as root with every capability dropped except `SETUID` and `SETGID`, which it uses for one thing: to join the group that owns the socket on your host, whatever its number, and switch to uid 10001 before it does anything else. Containers labelled `panoptes.ignore=true` are not read, and Panoptes never reads its own container.
 
 To stop it and remove its data volume:
 

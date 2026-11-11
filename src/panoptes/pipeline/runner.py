@@ -3,10 +3,15 @@ remembered about them.
 
 Sources and streams are taken one at a time, and each stream is written in its own transaction, so
 that one that fails costs only itself. A pass never raises: every failure becomes a plain sentence
-in the summary, and the pass is recorded whatever happened. A stream's transaction commits only
-if its checkpoint is still where the pass read it from, so two passes that overlap, in one process
-or two, never count a line twice. Only redacted text is stored, and an error that might carry log
-text is reported by its type alone.
+in the summary, and the pass is recorded whatever happened.
+
+Only one pass runs at a time, in one process or several: a pass first takes a lease in the
+database, renews it after each stream and gives it up at the end, and a pass that finds the lease
+held does nothing. Should a lease run out mid-pass, a stream's transaction still commits only if
+its checkpoint is where the pass read it from, so two passes never count a line twice.
+
+Only redacted text is stored, and an error that might carry log text is reported by its type
+alone.
 """
 
 import functools
@@ -15,6 +20,7 @@ import math
 import re
 import time
 import traceback
+import uuid
 from collections import Counter, deque
 from collections.abc import Awaitable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -22,6 +28,7 @@ from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from panoptes import process
 from panoptes.pipeline.fingerprint import fingerprint, template
 from panoptes.pipeline.lifecycle import Policy, Transition, baseline, observe, quiet
 from panoptes.pipeline.lifecycle import settle_without_model as settle
@@ -55,6 +62,10 @@ _IGNORE_REGEX_CHARS = 4096
 _TITLE_CHARS = 300
 _NEW = frozenset({Transition.CREATED, Transition.RETURNED})
 _ALREADY_READ = "Another run already read this stream, so this run left it alone."
+_IN_PROGRESS = "Another run is in progress."
+_TAKEN_OVER = "Another run took over, so this run stopped early."
+# Long enough for the slowest stream; renewed after each one.
+_LEASE_MS = 15 * _MINUTE_MS
 
 
 @dataclass(frozen=True)
@@ -102,6 +113,18 @@ class _Run:
     policy: Policy
     redactor: Redactor
     now_ms: int
+    lease: _Lease
+
+
+@dataclass(frozen=True)
+class _Lease:
+    holder: str
+    started_ms: int
+    clock: float
+    owner: Mapping[str, object]
+
+    def expiry(self) -> int:
+        return self.started_ms + int((time.monotonic() - self.clock) * 1000) + _LEASE_MS
 
 
 @dataclass
@@ -129,6 +152,10 @@ class _AlreadyRead(Exception):
     """Another run moved the stream's checkpoint on while this one was reading it."""
 
 
+class _TakenOver(Exception):
+    """The run's lease ran out and another run holds it now."""
+
+
 def _hour(ms: int) -> int:
     return ms - ms % _HOUR_MS
 
@@ -138,15 +165,60 @@ async def run_once(
 ) -> RunSummary:
     started_ms = now_ms if now_ms is not None else time.time_ns() // 1_000_000
     clock = time.monotonic()
+    lease = _Lease(uuid.uuid4().hex, started_ms, clock, process.identity())
     tally = _Tally()
     try:
-        await _run_sources(engine, sources, started_ms, tally)
+        async with engine.begin() as conn:
+            taken = await store.take_lease(
+                conn, lease.holder, started_ms, lease.expiry(), lease.owner
+            )
     except Exception as exc:
-        tally.errors.append(f"The run stopped early. {_sentence(exc, 'the run')}")
-    if tally.clock_behind:
-        tally.errors.append(_clock_sentence(tally.clock_behind))
-    finished_ms = started_ms + int((time.monotonic() - clock) * 1000)
-    run_id = await _record_run(engine, started_ms, finished_ms, tally)
+        tally.errors.append(f"The run could not start. {_sentence(exc, 'the run lease')}")
+        return _summary(None, started_ms, started_ms, tally)
+    if not taken:
+        tally.errors.append(_IN_PROGRESS)
+        return _summary(None, started_ms, started_ms, tally)
+    try:
+        try:
+            await _run_sources(engine, sources, lease, tally)
+        except _TakenOver:
+            tally.errors.append(_TAKEN_OVER)
+        except Exception as exc:
+            tally.errors.append(f"The run stopped early. {_sentence(exc, 'the run')}")
+        if tally.clock_behind:
+            tally.errors.append(_clock_sentence(tally.clock_behind))
+        finished_ms = started_ms + int((time.monotonic() - clock) * 1000)
+        run_id = await _record_run(engine, started_ms, finished_ms, tally)
+    finally:
+        await _release(engine, lease)
+    return _summary(run_id, started_ms, finished_ms, tally)
+
+
+async def _release(engine: AsyncEngine, lease: _Lease) -> None:
+    try:
+        async with engine.begin() as conn:
+            await store.release_lease(conn, lease.holder)
+    except Exception as exc:
+        # The lease runs out on its own; until then the next run reports one in progress.
+        logger.warning(
+            "The run lease could not be given up (%s); runs wait until it runs out in %d minutes.",
+            type(exc).__name__,
+            _LEASE_MS // _MINUTE_MS,
+        )
+
+
+async def reclaim_predecessor_lease(engine: AsyncEngine) -> bool:
+    """Free a lease held by a process on this host that has ended, such as the hub this one
+    replaces after it was killed, so that runs need not wait for it to run out."""
+    host = str(process.identity()["host"])
+    async with engine.begin() as conn:
+        reclaimed = await store.reclaim_lease(conn, host, process.has_gone)
+    if reclaimed:
+        logger.warning("The run lease of a process that has ended was taken back.")
+    return reclaimed
+
+
+def _summary(run_id: int | None, started_ms: int, finished_ms: int, tally: _Tally) -> RunSummary:
     return RunSummary(
         run_id=run_id,
         started_ms=started_ms,
@@ -170,7 +242,7 @@ def _clock_sentence(count: int) -> str:
 
 
 async def _run_sources(
-    engine: AsyncEngine, sources: Mapping[int, Source], now_ms: int, tally: _Tally
+    engine: AsyncEngine, sources: Mapping[int, Source], lease: _Lease, tally: _Tally
 ) -> None:
     async with engine.connect() as conn:
         settings = await get_pipeline_settings(conn)
@@ -180,7 +252,7 @@ async def _run_sources(
         escalation_min_count=settings.escalation_min_count,
         resolve_after_ms=settings.resolve_after_hours * _HOUR_MS,
     )
-    run = _Run(engine, settings, policy, Redactor(), now_ms)
+    run = _Run(engine, settings, policy, Redactor(), lease.started_ms, lease)
     for source in stored:
         await _run_source(run, source, sources[source.id], tally)
 
@@ -242,6 +314,16 @@ async def _run_source(run: _Run, source: StoredSource, src: Source, tally: _Tall
     await _guarded(tally, source.name, where, _source_reachable(run, source, listed, tally))
     for info in listed:
         await _run_stream(run, source, src, info, tally)
+        await _renew(run)
+
+
+async def _renew(run: _Run) -> None:
+    async with run.engine.begin() as conn:
+        renewed = await store.renew_lease(
+            conn, run.lease.holder, run.lease.expiry(), run.lease.owner
+        )
+    if not renewed:
+        raise _TakenOver
 
 
 async def _source_reachable(

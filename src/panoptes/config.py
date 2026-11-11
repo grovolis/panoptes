@@ -10,10 +10,26 @@ from pydantic_settings import (
     SettingsConfigDict,
 )
 
-from panoptes.errors import blank_setting, invalid_setting
+from panoptes.errors import StartupError, blank_setting, invalid_setting
 from panoptes.ports import DEFAULT_PORT, RULE, parse_port
 
 _PREFIX = "PANOPTES_"
+
+_DOCKER_HOST_RULE = (
+    "unix:// followed by the path of a socket, tcp:// followed by a host and port, or none"
+)
+
+
+def _parse_docker_host(value: object) -> object:
+    if not isinstance(value, str):
+        return value
+    if value.lower() == "none":
+        return None
+    for scheme in ("unix://", "tcp://"):
+        if value.startswith(scheme) and len(value) > len(scheme):
+            return value
+    raise ValueError(_DOCKER_HOST_RULE)
+
 
 # Plain-language rules for the message shown when a value is rejected. Pydantic's own wording
 # names types and parsing internals, which means nothing to someone editing a compose file.
@@ -32,10 +48,20 @@ class Settings(BaseSettings):
     port: Annotated[int, BeforeValidator(parse_port)] = DEFAULT_PORT
     log_level: Literal["debug", "info", "warning", "error"] = "info"
     web_dir: Path | None = None
+    # None turns the local Docker source off.
+    docker_host: Annotated[str | None, BeforeValidator(_parse_docker_host)] = (
+        "unix:///var/run/docker.sock"
+    )
 
     @property
     def database_path(self) -> Path:
         return self.data_dir / "panoptes.db"
+
+    @property
+    def docker_socket(self) -> Path | None:
+        if self.docker_host is None or not self.docker_host.startswith("unix://"):
+            return None
+        return Path(self.docker_host.removeprefix("unix://"))
 
 
 class _MappingSettings(Settings):
@@ -69,5 +95,8 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     except ValidationError as error:
         problem = error.errors()[0]
         name = str(problem["loc"][0])
+        if name == "docker_host":
+            # The value is not repeated: an address can hold a user name and password.
+            raise StartupError(f"{_PREFIX}DOCKER_HOST must be {_DOCKER_HOST_RULE}.") from None
         rule = _RULES.get(name, problem["msg"].removeprefix("Input should be "))
         raise invalid_setting(_PREFIX + name.upper(), rule, problem["input"]) from None

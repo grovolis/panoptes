@@ -7,13 +7,29 @@ services:
     volumes:
       # A bind mount instead of this named volume must be writable by uid 10001.
       - panoptes-data:/data
+      # Panoptes reads the containers' logs and state through Docker's socket. Mounting it gives
+      # read access to everything Docker knows, and :ro does not make the API read-only: Panoptes
+      # only ever sends GET requests, but whatever can use the socket can control Docker. To limit
+      # that, run a socket proxy that allows only GET requests and point PANOPTES_DOCKER_HOST at it
+      # (for example tcp://socket-proxy:2375) instead of mounting the socket.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    # Starts as root only to join the group that owns the socket, whatever its id on this host,
+    # then switches to uid 10001 before it opens anything else.
+    user: root
     read_only: true
     tmpfs:
       - /tmp
     cap_drop:
       - ALL
+    # The two capabilities that switch user and groups; they are of no use after the switch.
+    cap_add:
+      - SETGID
+      - SETUID
     security_opt:
       - no-new-privileges:true
+    labels:
+      # Panoptes does not watch its own logs, so that it never reports on its own reports.
+      panoptes.ignore: "true"
     environment:
       TZ: ${TZ:-UTC}
 

@@ -21,7 +21,8 @@ from panoptes.sources.docker import DockerSource
 
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
-    return load_settings({"PANOPTES_DATA_DIR": str(tmp_path)})
+    # Never the Docker of the machine running the tests.
+    return load_settings({"PANOPTES_DATA_DIR": str(tmp_path), "PANOPTES_DOCKER_HOST": "none"})
 
 
 @pytest.fixture

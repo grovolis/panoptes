@@ -9,7 +9,7 @@ This guide covers setting up a working copy, the commands CI runs, and the conve
 | [uv](https://docs.astral.sh/uv/) | 0.13.7 is used for the image build | the `uv` stage of the [Dockerfile](../Dockerfile) |
 | Python | 3.14, installed by uv if missing | [.python-version](../.python-version), and `requires-python` in [pyproject.toml](../pyproject.toml) |
 | Node.js and npm | Node 26 | `engines` in [web/package.json](../web/package.json), which CI also reads; the image builds the web app on `node:26-alpine` |
-| Docker | with the Buildx plugin | used by `make image`, `make smoke` and `make lint-ci`; the Compose plugin is needed only for the README's quick start |
+| Docker | with the Buildx plugin | used by `make image`, `make smoke`, `make e2e` and `make lint-ci`; the Compose plugin is needed only for the README's quick start |
 | Make | GNU Make; the 3.81 that ships with macOS works | the [Makefile](../Makefile) |
 
 Python dependencies are locked in [uv.lock](../uv.lock) and web dependencies in [web/package-lock.json](../web/package-lock.json). Install from the lock files; `make setup` does.
@@ -24,6 +24,7 @@ make check
 make build
 make image
 make smoke
+make e2e
 ```
 
 - `make setup` installs the locked Python and web dependencies (`uv sync --frozen` and `npm ci`).
@@ -34,7 +35,8 @@ make smoke
 - `make format` applies Ruff's fixes and formatting, and Prettier's.
 - `make build` builds the web app into `web/dist`.
 - `make image` builds the container image as `panoptes:dev` for the host platform.
-- `make smoke` runs [scripts/smoke.sh](../scripts/smoke.sh) against `panoptes:dev`. It starts the image with a read-only root filesystem, no capabilities and one data volume, then checks the health endpoint, the web app, the JSON 404 for unknown API paths, the user id, the version command, the error for an unwritable data directory and the error for an empty setting. The unwritable data directory check starts the container detached and waits up to 30 seconds (scaled by `SMOKE_SLOWDOWN`) for it to exit. A hub that is still running then has started on a directory it cannot write to, and the check fails instead of waiting for it. If the container exits before it becomes healthy, the first check reports that it exited, with its exit code.
+- `make smoke` runs [scripts/smoke.sh](../scripts/smoke.sh) against `panoptes:dev`. It starts the image with a read-only root filesystem, no capabilities and one data volume, then checks the health endpoint, the web app, the JSON 404 for unknown API paths, the user id, the version command, the error for an unwritable data directory and the error for an empty setting, and last starts it as the Compose example does (as root with only the `SETGID` and `SETUID` capabilities, here without the Docker socket) and checks that the hub's process runs as uid 10001. The unwritable data directory check starts the container detached and waits up to 30 seconds (scaled by `SMOKE_SLOWDOWN`) for it to exit. A hub that is still running then has started on a directory it cannot write to, and the check fails instead of waiting for it. If the container exits before it becomes healthy, the first check reports that it exited, with its exit code.
+- `make e2e` runs [scripts/e2e.sh](../scripts/e2e.sh) against `panoptes:dev` and this machine's Docker. It starts the hub as the Compose example does, with the socket mounted, then a BusyBox container (pinned by digest) that prints one error line and exits, restarted by Docker each time, and checks seven things: the hub runs as uid 10001; `panoptes run-once` twice, 15 seconds apart, succeeds (each tried again for a while if the hub's own pass holds the lease); `panoptes status --json` lists the crasher and not Panoptes; the crasher has exactly one log issue, counted at least twice, under its template; its restart loop is an issue raised by a hard rule; a later pass raises the count and not the number of issues; and a second hub without the socket stays healthy and says why it cannot read Docker. It creates only containers and volumes with names unique to the run, removes them however it ends (and the BusyBox image, if it pulled it), and stops after ten minutes (`E2E_TIME_LIMIT`, in seconds) whatever it is waiting for. CI runs it on `linux/amd64` in the `e2e` job, and the `edge` image is published only if it passes.
 - `make lint-ci` lints the workflows with actionlint, run from its container image. CI's `workflows` job runs this target, so the image is pinned once, in the [Makefile](../Makefile).
 
 CI builds and smoke-tests both `linux/amd64` and `linux/arm64`. To check the other platform locally, build it under its own tag and point the smoke test at it. On an arm64 machine:
@@ -48,7 +50,9 @@ An emulated platform is several times slower. `SMOKE_SLOWDOWN`, a whole number a
 
 ## Running the hub and the web app
 
-The hub serves the API and, when `PANOPTES_WEB_DIR` points at a build, the web app. Its settings come from environment variables with the `PANOPTES_` prefix: `PANOPTES_DATA_DIR` (default `/data`), `PANOPTES_HOST` (default `0.0.0.0`), `PANOPTES_PORT` (default `7266`), `PANOPTES_LOG_LEVEL` (default `info`) and `PANOPTES_WEB_DIR`. A variable that is set must have a value: the hub refuses to start on one that is empty or only whitespace, rather than fall back to the working directory or a default, and strips whitespace around any other value. When `PANOPTES_WEB_DIR` is set, it must be a directory containing `index.html`.
+The hub serves the API and, when `PANOPTES_WEB_DIR` points at a build, the web app. Its settings come from environment variables with the `PANOPTES_` prefix: `PANOPTES_DATA_DIR` (default `/data`), `PANOPTES_HOST` (default `0.0.0.0`), `PANOPTES_PORT` (default `7266`), `PANOPTES_LOG_LEVEL` (default `info`), `PANOPTES_WEB_DIR` and `PANOPTES_DOCKER_HOST` (default `unix:///var/run/docker.sock`; a `tcp://` address for a socket proxy, or `none` to watch no Docker). A variable that is set must have a value: the hub refuses to start on one that is empty or only whitespace, rather than fall back to the working directory or a default, and strips whitespace around any other value. When `PANOPTES_WEB_DIR` is set, it must be a directory containing `index.html`.
+
+The hub watches the Docker it can reach from the start. To run it on this machine without reading your own containers, add `PANOPTES_DOCKER_HOST=none`. With the same `PANOPTES_DATA_DIR`, `uv run panoptes status` prints what the hub has found and `uv run panoptes run-once` runs a pass now; both are safe beside a running hub, since only one pass runs at a time and `status` only reads.
 
 To work on the web app with hot reload, run the hub in one terminal:
 
@@ -77,24 +81,30 @@ and open <http://localhost:7266>.
 
 ```
 src/panoptes/           the hub
-  cli.py                the hub, healthcheck and version commands
+  cli.py                the command line, with the healthcheck and version commands, kept light
+  commands.py           the hub, run-once and status commands
+  privileges.py         leaving root for uid 10001, joining the Docker socket's group on the way
   config.py             settings from PANOPTES_ environment variables
   ports.py              the rule for PANOPTES_PORT, shared with the health check, which cannot afford the settings library
   preflight.py          checks run before the hub starts: data directory, port
   api/                  the FastAPI app, the health endpoint and static file serving
   db/                   the SQLite engine, the tables in schema.py and the Alembic migrations
-  store/                what the watcher reads and writes in the database
+  store/                what the watcher reads and writes in the database; read.py is what
+                        the status command reads
   pipeline/             the pure stages that turn log lines into events: cleaning, joining, levels,
                         redaction (its rules are in pipeline/redaction/), fingerprints,
                         the choice of candidates, the issue lifecycle and the observations
-                        from a container's state; runner.py takes one pass through them all
-  sources/              what the watcher reads: the contract every source meets, and Docker
+                        from a container's state; runner.py takes one pass through them all,
+                        and scheduler.py runs a pass at start and then on an interval
+  sources/              what the watcher reads: the contract every source meets, Docker, and
+                        local.py, which sets up the Docker the hub runs on
 tests/unit/             tests of single modules
 tests/integration/      tests against a real SQLite database and the HTTP app
 tests/corpus/           synthetic log lines, with the answer each should get
 tests/fakes/            fake APIs of the systems Panoptes reads, starting with Docker's
 web/                    the web app: TypeScript, Preact and Vite, with its tests in web/src
 scripts/smoke.sh        runs a built image under the documented restrictions and checks it
+scripts/e2e.sh          runs a built image beside a crashing container and checks the issues
 docs/specs/             the design for the first release
 .github/workflows/      CI, CodeQL and dependency review
 Dockerfile              the image
@@ -129,9 +139,11 @@ What is tested today:
   `tests/unit/pipeline/test_redact_matrix.py` is the test that catches one redaction rule leaking through another. Where the corpus holds the lines someone thought of, the matrix generates the combinations nobody wrote down: every spelling of a key with every separator, way of writing a value, prefix and follower; a value with each punctuation character at its start, inside it and at its end; every token shape touching every other, with every punctuation character between; `Bearer` and `Basic` in each case with everything that can follow them; every tool with every way of writing its password flag, in commands chained with and without blanks; every ordinary word after every kind of key; and a second pair after every kind of value, kept or redacted, with every joiner between them. For each of about 350,000 lines it asserts that no stretch of the secret is left, and a failure lists the combinations by class. A combination that is a known gap is excluded by name, with the reason beside it, never by narrowing a generator. A change to a rule needs a row in the matrix, and a new rule needs its own.
 
   What the redaction stage does is set out at the top of `src/panoptes/pipeline/redact.py`. Its known gaps are deliberate and worth knowing when you read a sample: a separator that is URL- or HTML-encoded (`password%3Dx`, `password=&quot;x&quot;`) is not seen as one; a bare `-p x` with no recognisable tool before it is not a password flag; a secret that is exactly `null`, `none`, `nil` or `undefined` is taken for the absence of one; an unquoted value with spaces loses only its first word unless ordinary words lead up to it, and an unquoted value loses the text that touches it up to the next space (`password=x,user=y` loses `user=y` too), since a password may hold any punctuation; a key written straight after a provider token with nothing between them is read as part of the token, so its value is seen only if another rule finds it; and an extra pattern supplied by the user that backtracks catastrophically can stall a run, since Python's regular expressions have no time limit.
-- **Integration tests** in `tests/integration` run migrations against real SQLite files in a temporary directory and exercise the HTTP app: the health endpoint (including a 503 when the database is unavailable), static files and the single-page app fallback, and the JSON 404 for unknown API paths. The Docker source is tested against the fake Docker Engine API in `tests/fakes/docker.py`, which keeps containers in memory and serves their logs with Docker's own framing, a chunk at a time, through a transport that hands the body over as a socket would (httpx's own ASGI transport collects the whole body first, which would hide a reader that does the same). The tests check that only `GET` requests are sent, that a 10 MB line is cut without being held in memory, that a read resumes from its checkpoint without losing or repeating a line, even when stdout and stderr are stored out of timestamp order across the two as Docker stores them, that a long line split into parts as Docker splits it reads as written, and that each failure is one plain sentence. `test_runner.py` runs whole passes of the pipeline over the fake and a migrated database, with the time of each pass given: the funnel counts, issues counted and not repeated, samples, ignore rules, every observation, a flood cut short and resumed, a source that is unreachable and comes back without losing a line, a failing stream or source that leaves the others alone, a clock set back, two overlapping passes (one engine, then two) that count each line once, a checkpoint the source rejects, and that no secret from a log line reaches the database file or its write-ahead log.
+- **Integration tests** in `tests/integration` run migrations against real SQLite files in a temporary directory and exercise the HTTP app: the health endpoint (including a 503 when the database is unavailable), static files and the single-page app fallback, and the JSON 404 for unknown API paths. The Docker source is tested against the fake Docker Engine API in `tests/fakes/docker.py`, which keeps containers in memory and serves their logs with Docker's own framing, a chunk at a time, through a transport that hands the body over as a socket would (httpx's own ASGI transport collects the whole body first, which would hide a reader that does the same). The tests check that only `GET` requests are sent, that a 10 MB line is cut without being held in memory, that a read resumes from its checkpoint without losing or repeating a line, even when stdout and stderr are stored out of timestamp order across the two as Docker stores them, that a long line split into parts as Docker splits it reads as written, and that each failure is one plain sentence. `test_runner.py` runs whole passes of the pipeline over the fake and a migrated database, with the time of each pass given: the funnel counts, issues counted and not repeated, samples, ignore rules, every observation, a flood cut short and resumed, a source that is unreachable and comes back without losing a line, a failing stream or source that leaves the others alone, a clock set back, the run lease (a pass that finds another in progress touches nothing, an expired or senseless lease is taken over, the lease is renewed after each stream and a pass that loses it stops), two overlapping passes without the lease that still count each line once, a checkpoint the source rejects, and that no secret from a log line reaches the database file or its write-ahead log.
+  `test_scheduler.py` drives the scheduler with a fake clock (a pass at start and one per interval, a skipped tick while a pass overruns, a failing pass logged without its message, `stop` waiting up to five seconds for the pass in progress and then cutting it short, its lease given up) and starts the app's lifespan against a Docker that never answers, which must not delay serving or stopping, and with a lease left by a predecessor that has ended, which it takes back, or by a live process, which it leaves alone. `tests/unit/test_process.py` covers how a lease's holder is known to have ended. The lifespan is also started against a missing socket, with Docker turned off, and against the fake Docker. The tests' settings turn the Docker source off, so that no test ever reads the Docker of the machine it runs on.
+- **Unit tests of the commands and privileges**: `tests/unit/test_cli_status.py` runs `status` and `run-once` against a database filled by hand, including control characters in names and a database file that may not be written, and checks that importing the command line loads none of the heavy modules. `tests/unit/test_privileges.py` replaces the `os` functions with a fake that applies root's rules, and checks the order of the calls and that a process that could regain root refuses to run.
 - **Web tests** in `web/src` run with Vitest and Testing Library in jsdom.
-- **The smoke test** runs the built image as users will run it.
+- **The smoke test** runs the built image as users will run it, and **the end-to-end test** runs it against a real Docker beside a crashing container.
 
 Coverage of the Python package must stay at 90 % or above.
 
