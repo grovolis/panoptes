@@ -68,6 +68,7 @@ _TITLE_CHARS = 300
 _SAMPLE_BYTES = 8_192
 _NEW = frozenset({Transition.CREATED, Transition.RETURNED})
 TOO_SLOW = "This pattern took too long on a log line and was passed over."
+UNUSABLE = "This pattern cannot be used and is passed over."
 _ALREADY_READ = "Another run already read this stream, so this run left it alone."
 _IN_PROGRESS = "Another run is in progress."
 _TAKEN_OVER = "Another run took over, so this run stopped early."
@@ -120,6 +121,16 @@ class _Tally:
         self.errors += other.errors
 
 
+@dataclass
+class _RuleUse:
+    """What the regex rules have cost this run, across its streams."""
+
+    # Rules that ran out of time, or cannot be used, passed over for the rest of the run.
+    passed_over: set[int] = field(default_factory=set)
+    # Seconds each rule has spent matching.
+    spent: dict[int, float] = field(default_factory=dict)
+
+
 @dataclass(frozen=True)
 class _Run:
     engine: AsyncEngine
@@ -129,9 +140,8 @@ class _Run:
     now_ms: int
     lease: _Lease
     on_listed: ListedHook | None = None
-    # The ids of regex rules that ran out of time on a line, passed over for the rest of the run.
     # Only the worker thread of one stream at a time touches it.
-    passed_over: set[int] = field(default_factory=set, compare=False)
+    rule_use: _RuleUse = field(default_factory=_RuleUse, compare=False)
 
 
 @dataclass(frozen=True)
@@ -531,6 +541,8 @@ async def _record_stream(
     if sorted_ is not None:
         for rule_id in sorted_.timed_out:
             await store.set_rule_problem(conn, rule_id, TOO_SLOW)
+        for rule_id in sorted_.unusable:
+            await store.set_rule_problem(conn, rule_id, UNUSABLE)
     if batch is not None and sorted_ is not None:
         not_recorded = await _record_logs(conn, run, source, stream_id, sorted_, tally)
         if not_recorded:
@@ -616,6 +628,7 @@ class _Sorted:
     ignored: set[str] = field(default_factory=set)
     # Regex rules that ran out of time in this batch, to be marked in the stream's transaction.
     timed_out: list[int] = field(default_factory=list)
+    unusable: list[int] = field(default_factory=list)
 
 
 def _sort(
@@ -639,7 +652,7 @@ def _sort(
         if not candidate:
             continue
         out.candidates += 1
-        if _is_ignored(rules, fp, text, run.passed_over, out.timed_out):
+        if _is_ignored(rules, fp, text, run.rule_use, out):
             out.ignored.add(fp)
             continue
         group = out.groups.get(fp)
@@ -718,27 +731,34 @@ def _counted(previous: PatternCount | None, level: Level | None, at_ms: int) -> 
     )
 
 
-def _is_ignored(
-    rules: IgnoreRules, fp: str, text: str, passed_over: set[int], timed_out: list[int]
-) -> bool:
+def _is_ignored(rules: IgnoreRules, fp: str, text: str, use: _RuleUse, out: _Sorted) -> bool:
     if rules.whole_stream or fp in rules.fingerprints:
         return True
     head = text[:_IGNORE_REGEX_CHARS]
     for rule in rules.regexes:
-        if rule.id in passed_over:
+        if rule.id in use.passed_over:
             continue
         compiled = _compiled(rule.pattern)
         if compiled is None:
+            use.passed_over.add(rule.id)
+            out.unusable.append(rule.id)
             continue
+        started = time.perf_counter()
         try:
-            if patterns.search(compiled, head):
-                return True
+            found = patterns.search(compiled, head)
         except TimeoutError:
-            passed_over.add(rule.id)
-            timed_out.append(rule.id)
+            found = None
+        # Each line is held to a limit of its own, and the run to a budget for each rule, so
+        # that a pattern just under the limit on every line cannot hold the run either.
+        spent = use.spent[rule.id] = use.spent.get(rule.id, 0.0) + time.perf_counter() - started
+        if found:
+            return True
+        if found is None or spent > patterns.RULE_BUDGET_S:
+            use.passed_over.add(rule.id)
+            out.timed_out.append(rule.id)
             # Neither the pattern nor the line: both may be what the owner would rather not log.
             logger.warning(
-                "Ignore rule %d took too long on a log line, so it is passed over for the rest "
+                "Ignore rule %d took too long on log lines, so it is passed over for the rest "
                 "of the run.",
                 rule.id,
             )
@@ -751,7 +771,7 @@ def _compiled(pattern: str) -> regex.Pattern[str] | None:
         return patterns.compile_user_pattern(pattern)
     except patterns.PatternProblem:
         # Cached, so this is said once and not for every event.
-        logger.warning("An ignore rule's pattern does not compile, so the rule is passed over.")
+        logger.warning("An ignore rule's pattern cannot be used, so the rule is passed over.")
         return None
 
 

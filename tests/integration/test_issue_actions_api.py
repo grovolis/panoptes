@@ -274,6 +274,21 @@ async def test_ignore_pattern_stops_counting_next_run(
     assert (after.count, after.status) == (issue.count, "resolved")
 
 
+async def test_ignoring_again_resolves_an_issue_that_is_open(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    issue = await seed.issue(source, await seed.stream(source, "app"), "ERROR x")
+    assert (await act(signed_in, issue, "ignore")).json()["status"] == "resolved"
+    await seed.update(schema.issues, issue, status="untriaged", resolved_ms=None)
+
+    body = (await act(signed_in, issue, "ignore")).json()
+    assert body["status"] == "resolved"
+    assert (await act(signed_in, issue, "ignore")).json() == body
+    assert len((await signed_in.get("/api/ignore-rules")).json()["rules"]) == 1
+    assert await events(seed.engine, issue) == [("ignored", {"by": "owner"})] * 2
+
+
 async def test_ignoring_an_observation_is_409(signed_in: AsyncClient, seed: Seed) -> None:
     source = await seed.source()
     stream = await seed.stream(source, "app")

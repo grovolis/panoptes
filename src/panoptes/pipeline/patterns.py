@@ -7,6 +7,8 @@ import regex
 
 MAX_PATTERN_CHARS = 300
 MATCH_TIMEOUT_S = 0.05
+# What one rule may spend matching in a whole run, across every line and stream.
+RULE_BUDGET_S = 1.0
 
 EMPTY = "Write the pattern to ignore."
 TOO_LONG = f"Keep the pattern to {MAX_PATTERN_CHARS} characters."

@@ -121,7 +121,9 @@ async def ignore(conn: AsyncConnection, issue_id: int, now_ms: int) -> Ignored:
                 kind="fingerprint", stream_id=stream_id, value=key, created_ms=now_ms
             )
         )
-        await _resolve(conn, issue_id, now_ms)
+    # With the rule already there, an issue still open (one the owner reopened, or that a run
+    # wrote just before the rule) is resolved all the same.
+    if await _resolve(conn, issue_id, now_ms) or existing is None:
         await _event(conn, issue_id, now_ms, "ignored", BY_OWNER)
     return Ignored.DONE
 
