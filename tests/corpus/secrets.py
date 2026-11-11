@@ -719,6 +719,16 @@ CDATA_CASES: list[tuple[str, list[str]]] = [
     (f"<password> <![CDATA[{SHORT_6}]]> and more", [SHORT_6]),
     (f"<client_secret><![CDATA[{SHORT_6}", [SHORT_6]),
     (f"<password><![CDATA[{SHORT_6}\n  next", [SHORT_6]),
+    # An unterminated section does not hide a later opener on its line that takes the lines
+    # below it, nor a section a later opener ends.
+    (
+        'could not read   <password><entry key="password"><![CDATA[<entry key="password">\n  '
+        + SHORT_6,
+        [SHORT_6],
+    ),
+    (f'<entry key="password"><![CDATA[access_token:<secret>\n  {SHORT_6}', [SHORT_6]),
+    (f'<password><![CDATA[ access_token:{SHORT_6}"]]>"<![CDATA[{SHORT_7}', [SHORT_6, SHORT_7]),
+    (f"<password><![CDATA[<secret>]]>\n  {SHORT_6}", [SHORT_6]),
     (f"<password><![CDATA[a<b>{SHORT_6}</b>]]></password>", [SHORT_6]),
     (f"<ns:password><![CDATA[a<b>{SHORT_6}]]></ns:password>", [SHORT_6]),
     (f'<entry key="password"><![CDATA[{SHORT_6}]]>', [SHORT_6]),

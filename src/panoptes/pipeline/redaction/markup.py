@@ -120,7 +120,7 @@ class _Sections:
         if end == len(text):
             # Nothing after the opener: its value is on the lines below, which the rules for
             # text over lines read as they do for any tag.
-            if not text[content:line_end].strip():
+            if skip_blanks(text, content) >= line_end:
                 return None
             return start, content, line_end, False
         return None if end > line_end else (start, content, end + len(_CDATA[1]), True)
@@ -153,7 +153,7 @@ def _redact_elements(text: str) -> str:
         # after the tag is read whole and not looked into for child elements or a closing tag.
         cdata = sections.after_tag(position)
         if cdata is not None:
-            start, content_start, end, terminated = cdata
+            _, content_start, end, terminated = cdata
             own_close = _CLOSING.match(text, skip_blanks(text, end)) if terminated else None
             if own_close is not None and lower_ascii(own_close.group(1)) == lower_ascii(name):
                 if not _keeps(kind, text[content_start : end - len(_CDATA[1])].strip()):
@@ -163,13 +163,6 @@ def _redact_elements(text: str) -> str:
         if not searched or (closing is not None and closing.start() < position):
             closing, searched = _CLOSING.search(text, position), True
         if closing is None:
-            if cdata is not None:
-                # On one line, with nothing closing it: the section is the tag's value.
-                stop = end - len(_CDATA[1]) if terminated else end
-                if not _keeps(kind, text[content_start:stop].strip()):
-                    edits.append(Edit(start, end, REDACTED))
-                position = end
-                continue
             # Never closed: the event may have ended inside the element, because the joiner
             # ended it at the unindented closing tag, so what follows the tag is its text.
             if not _opens_onto_lines(text, position, attributes):
@@ -251,6 +244,7 @@ def redact_glued_values(text: str) -> str:
     position = 0
     closing: re.Match[str] | None = None
     searched = False
+    sections = _Sections(text)
     while (opening := _OPENING.search(text, position)) is not None:
         position = opening.end()
         name, attributes = opening.group(1), opening.group(2)
@@ -267,6 +261,17 @@ def redact_glued_values(text: str) -> str:
         if not searched or (closing is not None and closing.start() < position):
             closing, searched = _CLOSING.search(text, position), True
         if closing is not None or _opens_onto_lines(text, position, attributes):
+            continue
+        cdata = sections.after_tag(position)
+        if cdata is not None:
+            # A CDATA section on the tag's line, with nothing to close the tag: it is the value.
+            # Done here, after the other rules, so that an element they read inside it, one
+            # that opens onto the lines below, has taken those lines already.
+            start, content_start, end, terminated = cdata
+            stop = end - len(_CDATA[1]) if terminated else end
+            if not _keeps(kind, text[content_start:stop].strip()):
+                edits.append(Edit(start, end, REDACTED))
+            position = end
             continue
         glued = _GLUED.match(text, position)
         if glued is None or _keeps(kind, glued.group()):
