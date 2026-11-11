@@ -89,6 +89,8 @@ src/panoptes/           the hub
   preflight.py          checks run before the hub starts: data directory, port
   api/                  the FastAPI app, the health endpoint and static file serving
   db/                   the SQLite engine, the tables in schema.py and the Alembic migrations
+  auth/                 credentials: password rules and Argon2id hashing, the bundled list of common
+                        passwords, TOTP, recovery and setup codes, sign-in throttling and session tokens
   store/                what the watcher reads and writes in the database; read.py is what
                         the status command reads
   pipeline/             the pure stages that turn log lines into events: cleaning, joining, levels,
@@ -110,6 +112,20 @@ docs/specs/             the design for the first release
 Dockerfile              the image
 compose.yaml            the quick-start file users copy
 ```
+
+## The common-password list
+
+`src/panoptes/auth/common-passwords.txt` is the list that passwords are checked against, offline, when an account is made or its password changed. It is built from two files of [SecLists](https://github.com/danielmiessler/SecLists), which is MIT licensed (Copyright (c) 2018 Daniel Miessler): `Passwords/Common-Credentials/xato-net-10-million-passwords-1000000.txt` and `Passwords/Common-Credentials/10k-most-common.txt`, as they were at commit `b68489393c7a9bc20f15947b63509a9cbeeb3f92`. Only entries of 12 characters or more are kept, since shorter passwords are refused for their length, lower-cased because the check ignores case, de-duplicated and sorted, one per line. The loader reads every line, so the file has no header.
+
+To rebuild it, download the two files into an empty directory outside the repository and run, from that directory:
+
+```sh
+cat xato-net-10-million-passwords-1000000.txt 10k-most-common.txt \
+  | LC_ALL=C awk 'length($0) >= 12 { print tolower($0) }' | LC_ALL=C sort -u \
+  > /path/to/panoptes/src/panoptes/auth/common-passwords.txt
+```
+
+The raw downloads are not committed.
 
 ## Migrations
 
