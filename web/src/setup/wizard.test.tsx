@@ -175,12 +175,22 @@ test("the recovery codes can be copied and downloaded as text", async () => {
     made.push(blob);
     return "blob:test";
   });
-  URL.revokeObjectURL = vi.fn();
+  const revoke = vi.fn();
+  URL.revokeObjectURL = revoke;
   const click = vi
     .spyOn(HTMLAnchorElement.prototype, "click")
     .mockImplementation(() => undefined);
-  press("Download as text");
-  expect(click).toHaveBeenCalledOnce();
+  vi.useFakeTimers();
+  try {
+    press("Download as text");
+    expect(click).toHaveBeenCalledOnce();
+    // Revoked at once, Safari can cancel the download it has only just begun.
+    expect(revoke).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(60_000);
+    expect(revoke).toHaveBeenCalledWith("blob:test");
+  } finally {
+    vi.useRealTimers();
+  }
   expect(await made[0]?.text()).toContain("aaaa-bbbb-cccc");
 });
 

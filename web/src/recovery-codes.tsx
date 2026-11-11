@@ -6,7 +6,10 @@ function download(filename: string, text: string) {
   link.href = url;
   link.download = filename;
   link.click();
-  URL.revokeObjectURL(url);
+  // Not at once: Safari can cancel a download whose URL is revoked as it starts.
+  setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 60_000);
 }
 
 export function RecoveryCodes({ codes }: { codes: string[] }) {
