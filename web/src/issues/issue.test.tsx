@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, within } from "@testing-library/preact";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import { App } from "../app";
@@ -81,6 +87,13 @@ function detail(overrides: Body = {}): Body {
     assessment: null,
     ...overrides,
   };
+}
+
+// The one live region for results, present before any action.
+async function result(text: string) {
+  await waitFor(() => {
+    expect(screen.getByRole("status")).toHaveTextContent(text);
+  });
 }
 
 function open(
@@ -200,9 +213,7 @@ test("mute for a day posts for_minutes 1440 and shows Muted until", async () => 
   ).toEqual(["1 hour", "1 day", "1 week", "Until I unmute"]);
   fireEvent.click(within(menu).getByRole("button", { name: "1 day" }));
 
-  expect(await screen.findByRole("status")).toHaveTextContent(
-    `Muted until ${clock(until)}.`,
-  );
+  await result(`Muted until ${clock(until)}.`);
   const [call] = fetched.to("POST /api/issues/42/mute");
   expect(call?.body).toEqual({ for_minutes: 1440 });
   expect(call?.headers.get("X-CSRF-Token")).toBe("token-session");
@@ -227,7 +238,7 @@ test("muted with no end says until you unmute, and unmute posts", async () => {
     "neu",
   );
   press("Unmute");
-  expect(await screen.findByRole("status")).toHaveTextContent("Unmuted.");
+  await result("Unmuted.");
   expect(fetched.to("POST /api/issues/42/unmute")).toHaveLength(1);
   expect(screen.getByRole("button", { name: "Mute…" })).toBeInTheDocument();
 });
@@ -253,7 +264,7 @@ test("ignore asks to confirm, then posts and shows the result", async () => {
 
   press("Ignore this pattern");
   fireEvent.click(screen.getByRole("button", { name: "Ignore the pattern" }));
-  expect(await screen.findByRole("status")).toHaveTextContent(
+  await result(
     "This pattern is ignored on app from now on, and the issue is resolved.",
   );
   expect(fetched.to("POST /api/issues/42/ignore")).toHaveLength(1);
@@ -288,9 +299,7 @@ test("mark resolved posts and says so", async () => {
     name: "Device not responding",
   });
   press("Mark resolved");
-  expect(await screen.findByRole("status")).toHaveTextContent(
-    "Marked resolved.",
-  );
+  await result("Marked resolved.");
   expect(fetched.to("POST /api/issues/42/resolve")).toHaveLength(1);
 });
 
@@ -402,4 +411,125 @@ test("an issue the hub cannot read says so and can be read again", async () => {
       name: "Device not responding",
     }),
   ).toBeInTheDocument();
+});
+
+test("the mute menu follows its button, takes the focus and gives it back", async () => {
+  const until = Date.now() + 1440 * MIN;
+  open(
+    [
+      { body: detail() },
+      { body: detail({ muted: true, muted_until_ms: until }) },
+    ],
+    {
+      "POST /api/issues/42/mute": {
+        body: row({ muted: true, muted_until_ms: until }),
+      },
+    },
+  );
+  await screen.findByRole("heading", {
+    level: 1,
+    name: "Device not responding",
+  });
+  const mute = screen.getByRole("button", { name: "Mute…" });
+  mute.focus();
+  fireEvent.click(mute);
+  const menu = screen.getByRole("group", { name: "Mute for" });
+  const ignore = screen.getByRole("button", { name: "Ignore this pattern" });
+  // Next in the tab order after its button, before the rest of the row.
+  expect(
+    mute.compareDocumentPosition(menu) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    menu.compareDocumentPosition(ignore) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(within(menu).getByRole("button", { name: "1 hour" })).toHaveFocus();
+
+  fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
+  expect(screen.queryByRole("group", { name: "Mute for" })).toBeNull();
+  expect(mute).toHaveFocus();
+
+  // Escape from the button itself closes it too.
+  fireEvent.click(mute);
+  mute.focus();
+  fireEvent.keyDown(mute, { key: "Escape" });
+  expect(screen.queryByRole("group", { name: "Mute for" })).toBeNull();
+  expect(mute).toHaveFocus();
+
+  fireEvent.click(mute);
+  fireEvent.click(screen.getByRole("button", { name: "1 day" }));
+  await result("Muted until");
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "Unmute" })).toHaveFocus();
+  });
+});
+
+test("the ignore step takes the focus, closes on Escape and leaves it on the row", async () => {
+  open([{ body: detail() }, { body: detail({ status: "resolved" }) }], {
+    "POST /api/issues/42/ignore": { body: row({ status: "resolved" }) },
+  });
+  await screen.findByRole("heading", {
+    level: 1,
+    name: "Device not responding",
+  });
+  const ignore = screen.getByRole("button", { name: "Ignore this pattern" });
+  fireEvent.click(ignore);
+  const confirm = screen.getByRole("group", { name: "Ignore this pattern?" });
+  const resolve = screen.getByRole("button", { name: "Mark resolved" });
+  expect(
+    ignore.compareDocumentPosition(confirm) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    confirm.compareDocumentPosition(resolve) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    within(confirm).getByRole("heading", { name: "Ignore this pattern?" }),
+  ).toHaveFocus();
+
+  fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
+  expect(
+    screen.queryByRole("group", { name: "Ignore this pattern?" }),
+  ).toBeNull();
+  expect(ignore).toHaveFocus();
+
+  fireEvent.click(ignore);
+  fireEvent.click(screen.getByRole("button", { name: "Ignore the pattern" }));
+  await result("is ignored");
+  // The ignore and resolve buttons are gone, so the focus rests on Mute.
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "Mute…" })).toHaveFocus();
+  });
+});
+
+test("one live region holds the result, cleared when the next action starts", async () => {
+  open(
+    [
+      { body: detail() },
+      { body: detail({ muted: true, muted_until_ms: null }) },
+    ],
+    {
+      "POST /api/issues/42/mute": {
+        body: row({ muted: true, muted_until_ms: null }),
+      },
+      "POST /api/issues/42/unmute": {
+        status: 500,
+        body: { detail: "The database is busy." },
+      },
+    },
+  );
+  await screen.findByRole("heading", {
+    level: 1,
+    name: "Device not responding",
+  });
+  const region = screen.getByRole("status");
+  expect(region).toHaveAttribute("aria-live", "polite");
+  expect(region).toHaveTextContent("");
+  press("Mute…");
+  press("Until I unmute");
+  await result("Muted until you unmute.");
+  press("Unmute");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The database is busy.",
+  );
+  expect(screen.getByRole("status")).toBe(region);
+  expect(region).toHaveTextContent("");
 });

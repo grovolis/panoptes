@@ -144,6 +144,13 @@ function Tag(props: { badges: Record<string, [Tone, string]>; state: string }) {
   return <Badge tone={tone}>{word}</Badge>;
 }
 
+// How long a read may take before it is given up, so that a hub that has
+// stopped answering cannot hold back every later refresh.
+const READ_TIMEOUT_MS = 15_000;
+// The page's own clock, so that ages and the stale note move on even while
+// no read is answered.
+const TICK_MS = 15_000;
+
 // Reads the dashboard now, every interval and whenever the window comes back
 // into focus, keeping the last answer while a refresh fails.
 function useDashboard(onOpenIssues: (n: number) => void) {
@@ -152,23 +159,39 @@ function useDashboard(onOpenIssues: (n: number) => void) {
   const [now, setNow] = useState(Date.now);
   const busy = useRef(false);
   const live = useRef(true);
+  const reading = useRef<AbortController | null>(null);
 
   async function load() {
     if (busy.current) return;
     busy.current = true;
+    const controller = new AbortController();
+    reading.current = controller;
+    const timer = window.setTimeout(() => {
+      controller.abort();
+    }, READ_TIMEOUT_MS);
     try {
       const body = await api<DashboardBody>(
         "GET",
         `/api/dashboard?day_start_ms=${String(midnight(Date.now()))}`,
+        undefined,
+        controller.signal,
       );
       if (!live.current) return;
       setLoaded({ body, at: Date.now() });
       setError(null);
       onOpenIssues(body.kpis.open_issues);
     } catch (caught) {
-      if (live.current) setError(messageOf(caught));
+      if (live.current) {
+        setError(
+          controller.signal.aborted
+            ? "The hub did not answer in time."
+            : messageOf(caught),
+        );
+      }
     } finally {
+      window.clearTimeout(timer);
       busy.current = false;
+      reading.current = null;
       if (live.current) setNow(Date.now());
     }
   }
@@ -180,9 +203,14 @@ function useDashboard(onOpenIssues: (n: number) => void) {
       void load();
     };
     window.addEventListener("focus", onFocus);
+    const tick = window.setInterval(() => {
+      setNow(Date.now());
+    }, TICK_MS);
     return () => {
       live.current = false;
+      reading.current?.abort();
       window.removeEventListener("focus", onFocus);
+      window.clearInterval(tick);
     };
   }, []);
 

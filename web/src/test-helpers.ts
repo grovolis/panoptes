@@ -1,7 +1,8 @@
 import { fireEvent, screen } from "@testing-library/preact";
 import { vi } from "vitest";
 
-export type Reply = { status?: number; body?: unknown };
+// A reply with hang never comes: the request waits until it is aborted.
+export type Reply = { status?: number; body?: unknown; hang?: boolean };
 export type Call = {
   method: string;
   path: string;
@@ -70,6 +71,13 @@ export function stubApi(routes: Record<string, Route>) {
         reply = route[Math.min(turn, route.length - 1)] ?? {};
       } else {
         reply = route;
+      }
+      if (reply.hang === true) {
+        return new Promise<Response>((_, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(new DOMException("The request was aborted.", "AbortError"));
+          });
+        });
       }
       const status = reply.status ?? 200;
       const body =

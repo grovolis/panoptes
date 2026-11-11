@@ -558,3 +558,41 @@ test("a dashboard the hub refuses says so and can be read again", async () => {
     await screen.findByText("Nothing needs your attention"),
   ).toBeInTheDocument();
 });
+
+test("a read the hub never answers is given up, and the verdict says it is old", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const fetched = open([
+    { body: dashboard({ interval_seconds: 60 }) },
+    { hang: true },
+  ]);
+  await screen.findByText("Nothing needs your attention");
+
+  // The second read hangs; after 15 s it is given up, so the next one goes out.
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(60_000 + 15_000);
+  });
+  expect(fetched.to("GET /api/dashboard")).toHaveLength(2);
+  await act(async () => {
+    // The interval started a moment after the first answer.
+    await vi.advanceTimersByTimeAsync(46_000);
+  });
+  expect(fetched.to("GET /api/dashboard")).toHaveLength(3);
+
+  // Every read since hangs too, yet the clock moves on and the note appears.
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30_000);
+  });
+  expect(screen.getByText("Nothing needs your attention")).toBeInTheDocument();
+  expect(screen.getByText(/could not be refreshed/)).toBeInTheDocument();
+});
+
+test("times on the page move on between reads", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  open(dashboard());
+  const panel = await screen.findByRole("region", { name: "Sources" });
+  expect(within(panel).getByText("2 min ago")).toBeInTheDocument();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(61_000);
+  });
+  expect(within(panel).getByText("3 min ago")).toBeInTheDocument();
+});

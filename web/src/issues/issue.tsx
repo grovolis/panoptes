@@ -191,71 +191,185 @@ function surrounding(issue: IssueDetail): string | null {
 
 function Actions(props: {
   issue: IssueDetail;
+  onStart: () => void;
   onDone: (row: IssueRow, text: string) => void;
 }) {
   const { issue } = props;
   const action = useAction();
   const [menu, setMenu] = useState<"mute" | "ignore" | null>(null);
-  const muteButton = useRef<HTMLButtonElement>(null);
+  // The first button of the row is always there, as Mute… or Unmute, so the
+  // focus can rest on it when the control that had it goes away.
+  const first = useRef<HTMLButtonElement>(null);
+  const ignoreButton = useRef<HTMLButtonElement>(null);
+  const firstChoice = useRef<HTMLDivElement>(null);
+  const confirmHeading = useRef<HTMLHeadingElement>(null);
+  const settled = useRef(false);
   const menuId = useId();
+  const confirmId = useId();
+  const headingId = useId();
   const path = `/api/issues/${String(issue.id)}`;
   const logs = surrounding(issue);
   const resolved = issue.status === "resolved";
   const ignorable = issue.kind === "log" && issue.stream !== null && !resolved;
 
-  function post(what: string, text: (row: IssueRow) => string, body?: unknown) {
+  useEffect(() => {
+    if (menu === "mute") {
+      firstChoice.current?.querySelector<HTMLElement>("button")?.focus();
+    } else if (menu === "ignore") {
+      confirmHeading.current?.focus();
+    }
+  }, [menu]);
+
+  // After an action the button that was pressed may have gone (a menu item,
+  // Mute… turned into Unmute, Mark resolved once resolved).
+  useEffect(() => {
+    if (action.busy || !settled.current) return;
+    settled.current = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body || !active.isConnected) {
+      first.current?.focus();
+    }
+  });
+
+  function close() {
+    const trigger = menu === "ignore" ? ignoreButton.current : first.current;
     setMenu(null);
+    trigger?.focus();
+  }
+
+  function post(what: string, text: (row: IssueRow) => string, body?: unknown) {
+    if (menu !== null) close();
+    props.onStart();
+    settled.current = true;
     void action.run(async () => {
       const row = await api<IssueRow>("POST", `${path}/${what}`, body);
       props.onDone(row, text(row));
     });
   }
 
-  function onMenuKey(event: KeyboardEvent) {
-    if (event.key !== "Escape") return;
+  function onKeyDown(event: KeyboardEvent) {
+    if (event.key !== "Escape" || menu === null) return;
     event.preventDefault();
-    setMenu(null);
-    muteButton.current?.focus();
+    close();
   }
 
+  const muteMenu = menu === "mute" && (
+    <div
+      id={menuId}
+      ref={firstChoice}
+      class="menu"
+      role="group"
+      aria-label="Mute for"
+    >
+      {MUTES.map(([label, minutes]) => (
+        <Button
+          key={label}
+          onClick={() => {
+            post(
+              "mute",
+              (row) =>
+                row.muted_until_ms === null
+                  ? "Muted until you unmute."
+                  : `Muted until ${clock(row.muted_until_ms)}.`,
+              { for_minutes: minutes },
+            );
+          }}
+        >
+          {label}
+        </Button>
+      ))}
+    </div>
+  );
+
+  const confirm = menu === "ignore" && issue.stream !== null && (
+    <div
+      id={confirmId}
+      class="confirm"
+      role="group"
+      aria-labelledby={headingId}
+    >
+      <h3 id={headingId} ref={confirmHeading} tabIndex={-1}>
+        Ignore this pattern?
+      </h3>
+      <p>
+        Panoptes stops raising this pattern on {issue.stream.name} and resolves
+        this issue. The rule can be removed in{" "}
+        <Link href="/ignore-rules">Ignore rules</Link>.
+      </p>
+      <div class="actions">
+        <Button
+          primary
+          onClick={() => {
+            const name = issue.stream?.name ?? "";
+            post(
+              "ignore",
+              () =>
+                `This pattern is ignored on ${name} from now on, and the issue is resolved.`,
+            );
+          }}
+        >
+          Ignore the pattern
+        </Button>
+        <Button quiet onClick={close}>
+          Cancel
+        </Button>
+      </div>
+    </div>
+  );
+
   return (
-    <div class="issue-actions">
+    <div class="issue-actions" onKeyDown={onKeyDown}>
+      {/* Each menu comes straight after its button, so that it is next in the
+          tab order; it takes a line of its own in the row. */}
       <div class="actions">
         {issue.muted ? (
-          <Button
-            primary
-            disabled={action.busy}
+          <button
+            ref={first}
+            type="button"
+            class="btn primary"
+            aria-disabled={action.busy ? "true" : undefined}
             onClick={() => {
-              post("unmute", () => "Unmuted.");
+              if (!action.busy) post("unmute", () => "Unmuted.");
             }}
           >
             Unmute
-          </Button>
+          </button>
         ) : (
           <button
-            ref={muteButton}
+            ref={first}
             type="button"
             class="btn primary"
             aria-expanded={menu === "mute" ? "true" : "false"}
             aria-controls={menuId}
             aria-disabled={action.busy ? "true" : undefined}
             onClick={() => {
-              if (!action.busy) setMenu(menu === "mute" ? null : "mute");
+              if (action.busy) return;
+              if (menu === "mute") close();
+              else setMenu("mute");
             }}
           >
             Mute…
           </button>
         )}
+        {muteMenu}
         {ignorable && (
-          <Button
-            disabled={action.busy}
+          <button
+            ref={ignoreButton}
+            type="button"
+            class="btn"
+            aria-expanded={menu === "ignore" ? "true" : "false"}
+            aria-controls={confirmId}
+            aria-disabled={action.busy ? "true" : undefined}
             onClick={() => {
-              setMenu("ignore");
+              if (action.busy) return;
+              if (menu === "ignore") close();
+              else setMenu("ignore");
             }}
           >
             Ignore this pattern
-          </Button>
+          </button>
         )}
+        {confirm}
         {!resolved && (
           <Button
             disabled={action.busy}
@@ -272,65 +386,6 @@ function Actions(props: {
           </Link>
         )}
       </div>
-      {menu === "mute" && (
-        <div
-          id={menuId}
-          class="menu"
-          role="group"
-          aria-label="Mute for"
-          onKeyDown={onMenuKey}
-        >
-          {MUTES.map(([label, minutes]) => (
-            <Button
-              key={label}
-              onClick={() => {
-                post(
-                  "mute",
-                  (row) =>
-                    row.muted_until_ms === null
-                      ? "Muted until you unmute."
-                      : `Muted until ${clock(row.muted_until_ms)}.`,
-                  { for_minutes: minutes },
-                );
-              }}
-            >
-              {label}
-            </Button>
-          ))}
-        </div>
-      )}
-      {menu === "ignore" && issue.stream !== null && (
-        <div class="confirm" role="group" aria-label="Ignore this pattern?">
-          <p>
-            Panoptes stops raising this pattern on {issue.stream.name} and
-            resolves this issue. The rule can be removed in{" "}
-            <Link href="/ignore-rules">Ignore rules</Link>.
-          </p>
-          <div class="actions">
-            <Button
-              primary
-              onClick={() => {
-                const name = issue.stream?.name ?? "";
-                post(
-                  "ignore",
-                  () =>
-                    `This pattern is ignored on ${name} from now on, and the issue is resolved.`,
-                );
-              }}
-            >
-              Ignore the pattern
-            </Button>
-            <Button
-              quiet
-              onClick={() => {
-                setMenu(null);
-              }}
-            >
-              Cancel
-            </Button>
-          </div>
-        </div>
-      )}
       <ErrorAlert message={action.error} />
     </div>
   );
@@ -522,6 +577,7 @@ function Crumbs(props: { here?: string }) {
 
 function Loaded(props: {
   issue: IssueDetail;
+  onStart: () => void;
   onDone: (row: IssueRow, text: string) => void;
   result: string | null;
 }) {
@@ -533,12 +589,15 @@ function Loaded(props: {
         <Tags issue={issue} />
       </PageHead>
       <div class="issue-head">
-        <Actions issue={issue} onDone={props.onDone} />
-        {props.result !== null && (
-          <p role="status" class="notice ok">
-            {props.result}
-          </p>
-        )}
+        <Actions issue={issue} onStart={props.onStart} onDone={props.onDone} />
+        {/* One region, always present, so that each result is announced. */}
+        <p
+          role="status"
+          aria-live="polite"
+          class={props.result === null ? "result" : "result notice ok"}
+        >
+          {props.result}
+        </p>
       </div>
       <div class="columns">
         <div class="col">
@@ -646,6 +705,9 @@ export function Issue(props: { id: string }) {
         <Loaded
           issue={shown.issue}
           result={result}
+          onStart={() => {
+            setResult(null);
+          }}
           onDone={(row, text) => {
             setShown({ kind: "shown", issue: { ...shown.issue, ...row } });
             setResult(text);

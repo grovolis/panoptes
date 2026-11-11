@@ -1035,7 +1035,6 @@ a.hint {
   font-size: 12.5px;
 }
 
-/* On a touch screen every control is a 44 px target. */
 /* Dashboard and issue pages: a main column and a side column from 1180 px.
    Every column is minmax(0, …), so a long log line wraps rather than
    widening the page. */
@@ -1252,8 +1251,14 @@ td.title a {
 
 /* The problems table becomes stacked rows on a phone. */
 @media (max-width: 719px) {
+  /* Hidden from sight only, so that a screen reader still names each cell. */
   .problems thead {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
   }
 
   .problems tr {
@@ -1457,7 +1462,36 @@ a.btn.quiet:hover {
   display: flex;
   flex-wrap: wrap;
   gap: var(--s2);
-  width: fit-content;
+}
+
+/* In the action row a menu takes a line of its own, under its button. */
+.actions > .menu,
+.actions > .confirm {
+  flex-basis: 100%;
+}
+
+.confirm h3 {
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.confirm h3:focus {
+  outline: none;
+}
+
+.confirm h3:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Empty, the live region stays in the page, out of sight, so that a screen
+   reader still hears the next result. */
+.result:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
 }
 
 .confirm p {
@@ -1624,6 +1658,7 @@ a.btn.quiet:hover {
   }
 }
 
+/* On a touch screen every control is a 44 px target. */
 @media (pointer: coarse) {
   .btn {
     min-height: 44px;
