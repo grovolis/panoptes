@@ -14,7 +14,7 @@ from collections.abc import Iterable, Iterator
 from panoptes.pipeline.types import Level, LogEvent, RawLine
 
 DEFAULT_MAX_LINES = 50
-_TRUNCATED = "…[truncated]"
+TRUNCATED = "…[truncated]"
 # Level words are looked for near the start of a line, where a logger puts its own.
 _LEVEL_WINDOW = 120
 
@@ -43,7 +43,7 @@ def clean_text(raw: bytes | str, max_bytes: int) -> str:
     if len(encoded) <= max_bytes:
         return text
     # Cut on bytes, since that is what is stored, and drop a character the cut split.
-    return encoded[: max(max_bytes, 0)].decode("utf-8", errors="ignore") + _TRUNCATED
+    return encoded[: max(max_bytes, 0)].decode("utf-8", errors="ignore") + TRUNCATED
 
 
 # --- joining -----------------------------------------------------------------------------------

@@ -1,0 +1,456 @@
+"""The Docker source: containers and their logs, read from the Docker Engine API.
+
+Only GET requests are ever sent. Docker's own log files are the buffer between runs: each read
+asks for the lines after a checkpoint, so nothing is lost while the hub is down.
+"""
+
+import contextlib
+import json
+import logging
+import os
+import re
+from collections.abc import AsyncGenerator, AsyncIterator, Mapping
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any, Self
+from urllib.parse import quote
+
+import httpx
+
+from panoptes.pipeline.normalise import TRUNCATED, clean_text
+from panoptes.pipeline.types import RawLine
+from panoptes.sources.base import ContainerState, LogBatch, SourceUnreachable, StreamInfo
+
+__all__ = [
+    "DockerSource",
+    "SourceUnreachable",
+    "demux",
+    "parse_docker_ts",
+    "stream_key",
+]
+
+logger = logging.getLogger(__name__)
+
+CONNECT_TIMEOUT = 5.0
+# Between bytes, not for a whole reply: a long log can take longer than this to arrive.
+READ_TIMEOUT = 30.0
+LOG_DRIVERS_WITH_LOGS = frozenset({"json-file", "local", "journald"})
+# Far more containers than a small setup runs; it bounds the work of one listing.
+MAX_CONTAINERS = 1_000
+# A listing of the most containers, or one container's inspection, fits easily.
+MAX_REPLY_BYTES = 16 * 1024 * 1024
+DEFAULT_MAX_LINE_BYTES = 1024 * 1024
+
+# The timestamp in front of each line is 30 to 36 bytes. A line is cut before cleaning at twice
+# the limit and this much more, so escape sequences that cleaning removes rarely cost text.
+_TIMESTAMP_ROOM = 64
+_COMPOSE_PROJECT = "com.docker.compose.project"
+_COMPOSE_SERVICE = "com.docker.compose.service"
+_COMPOSE_NUMBER = "com.docker.compose.container-number"
+_DOCKER_TS = re.compile(
+    r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d)", flags=re.ASCII
+)
+# Docker names its own container's host after the first twelve characters of its id.
+_CONTAINER_HOSTNAME = re.compile(r"[0-9a-f]{12,64}", flags=re.ASCII)
+
+
+def stream_key(name: str, labels: Mapping[str, str]) -> str:
+    project, service = labels.get(_COMPOSE_PROJECT), labels.get(_COMPOSE_SERVICE)
+    if not project or not service:
+        return name.removeprefix("/")
+    number = labels.get(_COMPOSE_NUMBER, "")
+    if number.isascii() and number.isdigit() and int(number) > 1:
+        return f"{project}/{service}#{int(number)}"
+    return f"{project}/{service}"
+
+
+def parse_docker_ts(text: str) -> int:
+    match = _DOCKER_TS.fullmatch(text)
+    if match is None:
+        raise ValueError(f"not an RFC 3339 time: {text[:40]!r}")
+    whole, fraction, zone = match.groups()
+    # datetime keeps only microseconds, so the seconds and the fraction are read apart.
+    moment = datetime.fromisoformat(whole + ("+00:00" if zone == "Z" else zone))
+    nanos = int((fraction or "").ljust(9, "0"))
+    return int(moment.timestamp()) * 1_000_000_000 + nanos
+
+
+@dataclass
+class _Line:
+    """One line being put together, kept up to a cap however long it runs."""
+
+    cap: int
+    data: bytearray = field(default_factory=bytearray)
+    cut: bool = False
+
+    def take(self, chunk: bytes, start: int, end: int) -> list[tuple[bytes, bool]]:
+        done: list[tuple[bytes, bool]] = []
+        while start < end:
+            newline = chunk.find(b"\n", start, end)
+            stop = end if newline < 0 else newline
+            room = self.cap - len(self.data)
+            if stop - start > room:
+                self.cut = True
+            # Sliced through a view, so that a huge chunk is never copied whole.
+            self.data += memoryview(chunk)[start : start + min(stop - start, max(room, 0))]
+            if newline < 0:
+                break
+            done.append(self.finish())
+            start = newline + 1
+        return done
+
+    def finish(self) -> tuple[bytes, bool]:
+        line = (bytes(self.data), self.cut)
+        self.data.clear()
+        self.cut = False
+        return line
+
+
+async def _lines(
+    chunks: AsyncIterator[bytes], tty: bool, cap: int
+) -> AsyncGenerator[tuple[bool, bytes, bool]]:
+    """Yield (is_stderr, line, whether it was cut) from a log body, holding at most one line."""
+    lines = {False: _Line(cap), True: _Line(cap)}
+    header = bytearray()
+    remaining = 0
+    stderr = False
+    async for chunk in chunks:
+        if tty:
+            for line, cut in lines[False].take(chunk, 0, len(chunk)):
+                yield False, line, cut
+            continue
+        position = 0
+        while position < len(chunk):
+            if remaining == 0:
+                # Eight bytes: the stream (1 for stdout, 2 for stderr), three zeros, and the
+                # payload's length, big-endian.
+                wanted = 8 - len(header)
+                header += chunk[position : position + wanted]
+                position += wanted
+                if len(header) < 8:
+                    break
+                stderr = header[0] != 1
+                remaining = int.from_bytes(header[4:8], "big")
+                header.clear()
+                continue
+            end = min(len(chunk), position + remaining)
+            for line, cut in lines[stderr].take(chunk, position, end):
+                yield stderr, line, cut
+            remaining -= end - position
+            position = end
+    for is_stderr, pending in lines.items():
+        if pending.data or pending.cut:
+            line, cut = pending.finish()
+            yield is_stderr, line, cut
+
+
+async def demux(
+    chunks: AsyncIterator[bytes], tty: bool, *, max_line_bytes: int = DEFAULT_MAX_LINE_BYTES
+) -> AsyncIterator[tuple[bool, bytes]]:
+    """Yield (is_stderr, one line) from a log body; a line longer than the cap is cut to it."""
+    async with contextlib.aclosing(_lines(chunks, tty, max_line_bytes)) as lines:
+        async for stderr, line, _ in lines:
+            yield stderr, line
+
+
+def _split_timestamp(line: bytes) -> tuple[int, bytes] | None:
+    space = line.find(b" ", 0, _TIMESTAMP_ROOM)
+    stamp, body = (line, b"") if space < 0 else (line[:space], line[space + 1 :])
+    try:
+        return parse_docker_ts(stamp[:_TIMESTAMP_ROOM].decode("ascii")), body
+    except ValueError:
+        return None
+
+
+def _dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _str(value: object) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def _int(value: object) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def _ms(text: object) -> int | None:
+    try:
+        ns = parse_docker_ts(_str(text))
+    except ValueError:
+        return None
+    # Docker writes the year 1 for a time that has not happened.
+    return ns // 1_000_000 if ns > 0 else None
+
+
+class DockerSource:
+    def __init__(
+        self,
+        client: httpx.AsyncClient,
+        *,
+        own_hostname: str | None = None,
+        socket_path: str | None = None,
+    ) -> None:
+        self.client = client
+        # Only a hostname that is a container id can identify Panoptes's own container: a short
+        # or custom one would match the start of unrelated ids.
+        hostname = (own_hostname or "").lower()
+        self._own_id_prefix = hostname if _CONTAINER_HOSTNAME.fullmatch(hostname) else None
+        self._socket_path = socket_path
+        self._where = socket_path or client.base_url.netloc.decode("ascii")
+
+    @classmethod
+    def connect(cls, docker_host: str, *, own_hostname: str | None = None) -> Self:
+        timeout = httpx.Timeout(READ_TIMEOUT, connect=CONNECT_TIMEOUT)
+        if docker_host.startswith("unix://") and len(docker_host) > len("unix://"):
+            path = docker_host.removeprefix("unix://")
+            transport = httpx.AsyncHTTPTransport(uds=path)
+            client = httpx.AsyncClient(
+                transport=transport, base_url="http://docker", timeout=timeout
+            )
+            return cls(client, own_hostname=own_hostname, socket_path=path)
+        if docker_host.startswith("tcp://") and len(docker_host) > len("tcp://"):
+            address = docker_host.removeprefix("tcp://")
+            client = httpx.AsyncClient(base_url=f"http://{address}", timeout=timeout)
+            return cls(client, own_hostname=own_hostname)
+        raise SourceUnreachable(
+            "DOCKER_HOST must be unix:// followed by the path of a socket, or tcp:// followed by "
+            f"a host and port (got {docker_host!r})."
+        )
+
+    async def aclose(self) -> None:
+        await self.client.aclose()
+
+    async def host_name(self) -> str:
+        info = _dict(await self._get_json("/info"))
+        return _str(info.get("Name")) or "local"
+
+    async def list_streams(self) -> list[StreamInfo]:
+        listing = await self._get_json("/containers/json", params={"all": "1"})
+        if not isinstance(listing, list):
+            raise self._unreadable("/containers/json")
+        if len(listing) > MAX_CONTAINERS:
+            logger.warning(
+                "Docker lists %d containers; only the first %d are watched.",
+                len(listing),
+                MAX_CONTAINERS,
+            )
+        streams = []
+        for summary in listing[:MAX_CONTAINERS]:
+            container_id = _str(_dict(summary).get("Id"))
+            if not container_id:
+                continue
+            path = f"/containers/{quote(container_id, safe='')}/json"
+            inspected = await self._get_json(path, missing_ok=True)
+            # Removed between the listing and its inspection.
+            if inspected is not None:
+                streams.append(self._stream(container_id, _dict(inspected)))
+        return streams
+
+    def _stream(self, container_id: str, inspected: dict[str, Any]) -> StreamInfo:
+        config = _dict(inspected.get("Config"))
+        state = _dict(inspected.get("State"))
+        labels = {str(k): v for k, v in _dict(config.get("Labels")).items() if isinstance(v, str)}
+        name = _str(inspected.get("Name")).removeprefix("/") or container_id[:12]
+        driver = _str(_dict(_dict(inspected.get("HostConfig")).get("LogConfig")).get("Type"))
+        status = _str(state.get("Status"))
+        health = _dict(state.get("Health")).get("Status")
+        own = self._own_id_prefix is not None and container_id.startswith(self._own_id_prefix)
+        return StreamInfo(
+            key=stream_key(name, labels),
+            name=name,
+            container_id=container_id,
+            image=_str(config.get("Image")),
+            image_id=_str(inspected.get("Image")),
+            created_ms=_ms(inspected.get("Created")) or 0,
+            log_driver=driver,
+            logs_available=driver in LOG_DRIVERS_WITH_LOGS,
+            ignored=own or labels.get("panoptes.ignore", "").strip().lower() == "true",
+            tty=config.get("Tty") is True,
+            state=ContainerState(
+                status=status,
+                health=health if isinstance(health, str) and health else None,
+                restart_count=_int(inspected.get("RestartCount")),
+                oom_killed=state.get("OOMKilled") is True,
+                exit_code=_int(state.get("ExitCode")) if status in ("exited", "dead") else None,
+                finished_ms=_ms(state.get("FinishedAt")),
+            ),
+        )
+
+    async def fetch_logs(
+        self,
+        stream: StreamInfo,
+        *,
+        since_ns: int,
+        limit: int,
+        max_line_bytes: int,
+        max_bytes: int,
+    ) -> LogBatch:
+        if not stream.logs_available:
+            # Docker answers with an error for a driver it cannot read back.
+            return LogBatch([], since_ns, False)
+        path = f"/containers/{quote(stream.container_id, safe='')}/logs"
+        seconds, nanos = divmod(max(since_ns, 0), 1_000_000_000)
+        params = {
+            "stdout": "1",
+            "stderr": "1",
+            "timestamps": "1",
+            "since": f"{seconds}.{nanos:09d}",
+        }
+        try:
+            async with self.client.stream("GET", path, params=params) as response:
+                if response.status_code == httpx.codes.NOT_FOUND:
+                    return LogBatch([], since_ns, False)
+                self._check(response, path)
+                return await self._batch(
+                    response.aiter_bytes(),
+                    stream.tty,
+                    since_ns=since_ns,
+                    limit=limit,
+                    max_line_bytes=max_line_bytes,
+                    max_bytes=max_bytes,
+                )
+        except httpx.TransportError as exc:
+            raise self._unreachable(exc) from None
+
+    async def _batch(
+        self,
+        chunks: AsyncIterator[bytes],
+        tty: bool,
+        *,
+        since_ns: int,
+        limit: int,
+        max_line_bytes: int,
+        max_bytes: int,
+    ) -> LogBatch:
+        kept: list[RawLine] = []
+        kept_bytes = 0
+        last_ts: int | None = None
+        next_ts: int | None = None
+        cap = 2 * max_line_bytes + _TIMESTAMP_ROOM
+        async with contextlib.aclosing(_lines(chunks, tty, cap)) as lines:
+            async for stderr, line, cut in lines:
+                stamped = _split_timestamp(line)
+                if stamped is not None:
+                    last_ts, body = stamped
+                elif last_ts is not None:
+                    # A line Docker did not stamp belongs with the one before it.
+                    body = line
+                else:
+                    continue
+                if last_ts <= since_ns:
+                    continue
+                text = clean_text(body, max_line_bytes)
+                if cut and not text.endswith(TRUNCATED):
+                    text += TRUNCATED
+                size = len(text.encode("utf-8"))
+                # The first line is always kept, however large, so that every read moves on.
+                if kept and (len(kept) >= limit or kept_bytes + size > max_bytes):
+                    next_ts = last_ts
+                    break
+                kept.append(RawLine(last_ts, text, stderr))
+                kept_bytes += size
+        if next_ts is None:
+            return LogBatch(kept, kept[-1].ts_ns if kept else since_ns, False)
+        # Docker can only be asked for lines after a time, so a checkpoint inside a run of lines
+        # sharing one time would lose the rest of the run. Give the run back to the next read,
+        # unless it is the whole batch: then the rest of it is lost, which only a run longer
+        # than the limit at a single nanosecond can cause.
+        start_of_run = len(kept)
+        while start_of_run > 0 and kept[start_of_run - 1].ts_ns == next_ts:
+            start_of_run -= 1
+        if start_of_run > 0:
+            del kept[start_of_run:]
+        return LogBatch(kept, kept[-1].ts_ns, True)
+
+    async def _get_json(
+        self, path: str, *, params: Mapping[str, str] | None = None, missing_ok: bool = False
+    ) -> Any:
+        try:
+            async with self.client.stream("GET", path, params=params) as response:
+                if missing_ok and response.status_code == httpx.codes.NOT_FOUND:
+                    return None
+                self._check(response, path)
+                body = bytearray()
+                async for chunk in response.aiter_bytes():
+                    body += chunk
+                    if len(body) > MAX_REPLY_BYTES:
+                        raise self._unreadable(path)
+        except httpx.TransportError as exc:
+            raise self._unreachable(exc) from None
+        try:
+            return json.loads(body)
+        except ValueError, RecursionError:
+            raise self._unreadable(path) from None
+
+    def _check(self, response: httpx.Response, path: str) -> None:
+        status = response.status_code
+        if status < 400:
+            return
+        # Docker's message is not repeated: it can quote a container's name or command.
+        if status in (httpx.codes.UNAUTHORIZED, httpx.codes.FORBIDDEN):
+            raise SourceUnreachable(
+                f"Docker at {self._where} refused to answer {path} (HTTP {status}); if it is "
+                "a socket proxy, allow that request in its settings."
+            )
+        raise SourceUnreachable(f"Docker at {self._where} answered {path} with HTTP {status}.")
+
+    def _unreadable(self, path: str) -> SourceUnreachable:
+        return SourceUnreachable(
+            f"Docker at {self._where} answered {path} with a reply Panoptes could not read."
+        )
+
+    def _unreachable(self, exc: httpx.TransportError) -> SourceUnreachable:
+        if isinstance(exc, httpx.ConnectTimeout):
+            return SourceUnreachable(
+                f"Docker did not answer at {self._where} within {CONNECT_TIMEOUT:g} seconds; "
+                "check that the host is up and that DOCKER_HOST points at it."
+            )
+        if isinstance(exc, httpx.TimeoutException):
+            return SourceUnreachable(
+                f"Docker at {self._where} stopped sending for {READ_TIMEOUT:g} seconds, which "
+                "usually means it is overloaded or restarting."
+            )
+        cause = _os_error(exc)
+        path = self._socket_path
+        if path is not None and not os.path.exists(path):
+            return SourceUnreachable(
+                f"There is no Docker socket at {path}; mount the host's socket there, or set "
+                "DOCKER_HOST to the address of a socket proxy."
+            )
+        if path is not None and (
+            isinstance(cause, PermissionError) or not os.access(path, os.R_OK | os.W_OK)
+        ):
+            return SourceUnreachable(_permission_denied(path))
+        if isinstance(cause, ConnectionRefusedError):
+            return SourceUnreachable(
+                f"Docker refused the connection at {self._where}; check that Docker is running "
+                "and that DOCKER_HOST points at it."
+            )
+        reason = cause.strerror if cause is not None and cause.strerror else "the connection failed"
+        return SourceUnreachable(f"Panoptes could not reach Docker at {self._where} ({reason}).")
+
+
+def _os_error(exc: BaseException) -> OSError | None:
+    """The operating system's error under httpx's, if there is one."""
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        if isinstance(current, OSError):
+            return current
+        seen.add(id(current))
+        current = current.__cause__ or current.__context__
+    return None
+
+
+def _permission_denied(path: str) -> str:
+    uid = os.getuid()
+    try:
+        group = f"group {os.stat(path).st_gid}"
+    except OSError:
+        group = "its group"
+    return (
+        f"Panoptes runs as uid {uid} and may not open the Docker socket {path}, so add "
+        f"{group} to the container with group_add, or start the container as root so that "
+        "Panoptes can drop to an unprivileged user that has it."
+    )

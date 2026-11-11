@@ -127,6 +127,7 @@ A source never writes. Adding a source type later (a log store, journald, files)
 - Health checks, from container inspection each run: unhealthy for longer than a threshold, restart loop (restart count rising), OOM-killed, exited with a non-zero code.
 - Changes: container created or recreated, image digest changed.
 - Labels allow opt-out per container (`panoptes.ignore=true`).
+- As built, a read stops at a cap on lines and on bytes of cleaned text, and the checkpoint is the time of the last line returned. Docker can only be asked for lines after a time, so a read never stops between two lines with the same timestamp: it leaves the lines with that timestamp to the next read. Only when every line of a read shares one timestamp does it stop there, and the lines after the cap at that same nanosecond are lost.
 
 ### 5.4 Agent
 
