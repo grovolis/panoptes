@@ -6,7 +6,6 @@ from pathlib import Path
 
 from panoptes.errors import StartupError
 
-
 # Whatever the commands that open the database write is their user's alone: the database will
 # hold what Panoptes signs in with.
 PRIVATE_UMASK = 0o077

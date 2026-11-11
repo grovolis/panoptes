@@ -23,7 +23,7 @@ import time
 import traceback
 import uuid
 from collections import Counter, deque
-from collections.abc import Awaitable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -71,6 +71,9 @@ _IN_PROGRESS = "Another run is in progress."
 _TAKEN_OVER = "Another run took over, so this run stopped early."
 # Long enough for the slowest stream; renewed after each one.
 _LEASE_MS = 15 * _MINUTE_MS
+
+# Called with a source's id and the source, after its streams were listed in a pass.
+ListedHook = Callable[[int, Source], Awaitable[None]]
 
 
 @dataclass(frozen=True)
@@ -123,6 +126,7 @@ class _Run:
     redactor: Redactor
     now_ms: int
     lease: _Lease
+    on_listed: ListedHook | None = None
 
 
 @dataclass(frozen=True)
@@ -170,8 +174,14 @@ def _hour(ms: int) -> int:
 
 
 async def run_once(
-    engine: AsyncEngine, sources: Mapping[int, Source], *, now_ms: int | None = None
+    engine: AsyncEngine,
+    sources: Mapping[int, Source],
+    *,
+    now_ms: int | None = None,
+    on_listed: ListedHook | None = None,
 ) -> RunSummary:
+    """One pass. `on_listed` runs for each source whose streams it listed, inside the pass's
+    guard: whatever it raises is one of the pass's errors."""
     started_ms = now_ms if now_ms is not None else time.time_ns() // 1_000_000
     clock = time.monotonic()
     lease = _Lease(uuid.uuid4().hex, started_ms, clock, process.identity())
@@ -189,7 +199,7 @@ async def run_once(
         return _summary(None, started_ms, started_ms, tally)
     try:
         try:
-            await _run_sources(engine, sources, lease, tally)
+            await _run_sources(engine, sources, lease, tally, on_listed)
         except _TakenOver:
             tally.errors.append(_TAKEN_OVER)
         except Exception as exc:
@@ -217,11 +227,14 @@ async def _release(engine: AsyncEngine, lease: _Lease) -> None:
 
 
 async def reclaim_predecessor_lease(engine: AsyncEngine) -> bool:
-    """Free a lease held by a process on this host that has ended, such as the hub this one
-    replaces after it was killed, so that runs need not wait for it to run out."""
-    host = str(process.identity()["host"])
+    """Free a lease held by a process that has ended on this host, since this boot and in this
+    pid namespace, such as the hub this one replaces after it was killed, so that runs need not
+    wait for it to run out."""
+    mine = process.identity()
     async with engine.begin() as conn:
-        reclaimed = await store.reclaim_lease(conn, host, process.has_gone)
+        reclaimed = await store.reclaim_lease(
+            conn, lambda owner: process.same_place(owner, mine), process.has_gone
+        )
     if reclaimed:
         logger.warning("The run lease of a process that has ended was taken back.")
     return reclaimed
@@ -252,7 +265,11 @@ def _clock_sentence(count: int) -> str:
 
 
 async def _run_sources(
-    engine: AsyncEngine, sources: Mapping[int, Source], lease: _Lease, tally: _Tally
+    engine: AsyncEngine,
+    sources: Mapping[int, Source],
+    lease: _Lease,
+    tally: _Tally,
+    on_listed: ListedHook | None,
 ) -> None:
     async with engine.connect() as conn:
         settings = await get_pipeline_settings(conn)
@@ -262,7 +279,7 @@ async def _run_sources(
         escalation_min_count=settings.escalation_min_count,
         resolve_after_ms=settings.resolve_after_hours * _HOUR_MS,
     )
-    run = _Run(engine, settings, policy, Redactor(), lease.started_ms, lease)
+    run = _Run(engine, settings, policy, Redactor(), lease.started_ms, lease, on_listed)
     for source in stored:
         await _run_source(run, source, sources[source.id], tally)
 
@@ -322,6 +339,8 @@ async def _run_source(run: _Run, source: StoredSource, src: Source, tally: _Tall
         await _guarded(tally, source.name, where, _source_unreachable(run, source, sentence, tally))
         return
     await _guarded(tally, source.name, where, _source_reachable(run, source, listed, tally))
+    if run.on_listed is not None:
+        await _guarded(tally, source.name, where, run.on_listed(source.id, src))
     for info in listed:
         lost = await _run_stream(run, source, src, info, tally)
         await _renew(run)

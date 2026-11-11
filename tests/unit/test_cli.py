@@ -187,10 +187,39 @@ def test_healthcheck_defaults_to_the_documented_port(monkeypatch: pytest.MonkeyP
     assert main(["healthcheck"]) == 1 and addresses == [("127.0.0.1", 7266)]
 
 
+class Hub:
+    """A listener on the hub's port that answers with whatever it is given, a chunk a time."""
+
+    def __init__(self, *chunks: bytes, clock: list[float] | None = None) -> None:
+        self.chunks = [*chunks, b""]
+        self.clock = clock
+        self.timeouts: list[float] = []
+
+    def __enter__(self) -> Hub:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        pass
+
+    def sendall(self, data: bytes) -> None:
+        assert data.startswith(b"GET /api/health HTTP/1.0\r\n")
+
+    def settimeout(self, seconds: float) -> None:
+        self.timeouts.append(seconds)
+
+    def recv(self, size: int) -> bytes:
+        if self.clock is not None:
+            # A byte every two seconds: each read is inside a per-read time-out.
+            self.clock[0] += 2.0
+        return self.chunks.pop(0) if len(self.chunks) > 1 else (b"x" if self.clock else b"")
+
+
 @pytest.mark.parametrize(
     "reply",
     [
         b"",
+        b"HTTP/1.1 200 OK\r\n\r\n" + b"[" * 60_000,
+        b"HTTP/1.1 200 OK\r\n\r\n" + b'{"a":' * 30_000,
         b"HTTP/1.1 200 OK\r\n\r\nnot json",
         b"HTTP/1.1 200 OK\r\n\r\n[]",
         b'HTTP/1.1 200 OK\r\n\r\n{"status": "degraded"}',
@@ -200,26 +229,40 @@ def test_healthcheck_defaults_to_the_documented_port(monkeypatch: pytest.MonkeyP
     ],
 )
 def test_healthcheck_fails_on_any_reply_but_a_healthy_one(
-    reply: bytes, monkeypatch: pytest.MonkeyPatch
+    reply: bytes, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    class Hub:
-        def __init__(self) -> None:
-            self.chunks = [reply, b""]
-
-        def __enter__(self) -> Hub:
-            return self
-
-        def __exit__(self, *args: object) -> None:
-            pass
-
-        def sendall(self, data: bytes) -> None:
-            assert data.startswith(b"GET /api/health HTTP/1.0\r\n")
-
-        def recv(self, size: int) -> bytes:
-            return self.chunks.pop(0)
-
-    monkeypatch.setattr("socket.create_connection", lambda address, timeout: Hub())
+    monkeypatch.setattr("socket.create_connection", lambda address, timeout: Hub(reply))
     assert main(["healthcheck"]) == 1
+    out, err = capsys.readouterr()
+    assert out == "" and err.startswith("panoptes: unhealthy: ") and err.count("\n") == 1
+
+
+def test_healthcheck_says_what_it_found_in_one_line(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for reply, reason in [
+        (b'HTTP/1.1 503 Service Unavailable\r\n\r\n{"status": "ok"}', "HTTP status 503"),
+        (b'HTTP/1.1 200 OK\r\n\r\n{"status": "degraded"}', "the hub reports a problem"),
+        (b"HTTP/1.1 \xff\xfe OK\r\n\r\n", "HTTP status none"),
+    ]:
+        monkeypatch.setattr(
+            "socket.create_connection", lambda address, timeout, reply=reply: Hub(reply)
+        )
+        assert main(["healthcheck"]) == 1
+        assert capsys.readouterr().err == f"panoptes: unhealthy: {reason}\n"
+
+
+def test_healthcheck_has_one_deadline_for_the_whole_check(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    clock = [1000.0]
+    hub = Hub(b"HTTP/1.1 200 OK\r\n", clock=clock)
+    monkeypatch.setattr("time.monotonic", lambda: clock[0])
+    monkeypatch.setattr("socket.create_connection", lambda address, timeout: hub)
+    assert main(["healthcheck"]) == 1
+    assert capsys.readouterr().err == "panoptes: unhealthy: no reply within 3 seconds\n"
+    # Each read may wait only for what is left of the three seconds.
+    assert hub.timeouts == [3.0, 1.0]
 
 
 def test_healthcheck_and_settings_agree_on_the_port_rule() -> None:

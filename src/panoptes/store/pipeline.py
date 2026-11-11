@@ -725,10 +725,12 @@ async def release_lease(conn: AsyncConnection, holder: str) -> None:
 
 
 async def reclaim_lease(
-    conn: AsyncConnection, host: str, has_gone: Callable[[Mapping[str, object]], bool]
+    conn: AsyncConnection,
+    is_ours: Callable[[Mapping[str, object]], bool],
+    has_gone: Callable[[Mapping[str, object]], bool],
 ) -> bool:
-    """Remove the lease if a process on `host` holds it and `has_gone` says that process has
-    ended; never any other lease."""
+    """Remove the lease if `is_ours` says its holder ran where this process does and `has_gone`
+    says that process has ended; never any other lease."""
     raw = (
         await conn.execute(select(cast(settings.c.value, Text)).where(settings.c.key == LEASE_KEY))
     ).scalar()
@@ -738,7 +740,7 @@ async def reclaim_lease(
         value = json.loads(raw)
     except ValueError, RecursionError:
         return False
-    if not isinstance(value, dict) or value.get("host") != host or not has_gone(value):
+    if not isinstance(value, dict) or not is_ours(value) or not has_gone(value):
         return False
     # Only the lease as it was read: a run that took it meanwhile keeps it.
     result = await conn.execute(

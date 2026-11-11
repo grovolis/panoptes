@@ -1163,16 +1163,22 @@ async def test_one_issue_behind_the_clock_is_one_issue(env: Env) -> None:
 @pytest.mark.parametrize(
     ("owner", "reclaimed"),
     [
-        ({"host": "this-host", "pid": "dead"}, True),
-        ({"host": "this-host", "pid": "alive"}, False),
-        ({"host": "other-host", "pid": "dead"}, False),
+        ({"host": "this-host", "boot": "b1", "pid_ns": 7, "pid": "dead"}, True),
+        ({"host": "this-host", "boot": "b1", "pid_ns": 7, "pid": "alive"}, False),
+        ({"host": "other-host", "boot": "b1", "pid_ns": 7, "pid": "dead"}, False),
+        # Another container given the same hostname and sharing the volume: in its own pid
+        # namespace the holder's pid looks free, or taken by another process.
+        ({"host": "this-host", "boot": "b1", "pid_ns": 8, "pid": "dead"}, False),
+        ({"host": "this-host", "boot": "b2", "pid_ns": 7, "pid": "dead"}, False),
+        ({"host": "this-host", "pid": "dead"}, False),
         ({"pid": "dead"}, False),
     ],
 )
 async def test_only_a_lease_whose_holder_on_this_host_has_ended_is_reclaimed(
     env: Env, monkeypatch: pytest.MonkeyPatch, owner: dict[str, object], reclaimed: bool
 ) -> None:
-    monkeypatch.setattr(process, "identity", lambda: {"host": "this-host", "pid": 1})
+    me = {"host": "this-host", "boot": "b1", "pid_ns": 7, "pid": 1}
+    monkeypatch.setattr(process, "identity", lambda: me)
     monkeypatch.setattr(process, "has_gone", lambda value: value.get("pid") == "dead")
     lease = {**owner, "holder": "old", "expires_ms": T0 + 15 * MIN}
     await env.setting("lease.run", lease)
@@ -1205,4 +1211,6 @@ async def test_the_lease_says_which_process_holds_it(
     await env.run(T0)
     [lease] = seen
     assert isinstance(lease, dict)
-    assert {k: lease[k] for k in ("host", "pid", "started")} == process.identity()
+    mine = process.identity()
+    assert set(mine) == {"host", "pid", "started", "boot", "pid_ns"}
+    assert {k: lease[k] for k in mine} == mine

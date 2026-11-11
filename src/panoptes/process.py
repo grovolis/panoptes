@@ -20,9 +20,40 @@ def start_time(pid: int) -> int | None:
         return None
 
 
+# What says two processes run on the same machine since the same boot, in the same pid namespace,
+# so that one may judge by its own process table whether the other has ended. A hostname alone
+# does not: two containers can be given the same one and share a volume.
+PLACE = ("host", "boot", "pid_ns")
+
+
+def _boot_id() -> str | None:
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip() or None
+    except OSError:
+        return None
+
+
+def _pid_namespace() -> int | None:
+    try:
+        return os.stat("/proc/self/ns/pid").st_ino
+    except OSError:
+        return None
+
+
 def identity() -> dict[str, object]:
     pid = os.getpid()
-    return {"host": socket.gethostname(), "pid": pid, "started": start_time(pid)}
+    return {
+        "host": socket.gethostname(),
+        "boot": _boot_id(),
+        "pid_ns": _pid_namespace(),
+        "pid": pid,
+        "started": start_time(pid),
+    }
+
+
+def same_place(owner: Mapping[str, object], mine: Mapping[str, object]) -> bool:
+    """Whether `owner` ran where `mine` does; a lease that does not say counts as elsewhere."""
+    return all(key in owner and owner[key] == mine.get(key) for key in PLACE)
 
 
 def has_gone(owner: Mapping[str, object]) -> bool:

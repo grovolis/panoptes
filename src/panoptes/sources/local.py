@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from panoptes.pipeline.runner import RunSummary, run_once
-from panoptes.sources.base import Source, SourceUnreachable
+from panoptes.sources.base import Source
 from panoptes.sources.docker import DockerSource
 from panoptes.store import pipeline as store
 from panoptes.store.settings import get_pipeline_settings
@@ -37,25 +37,26 @@ async def open_local_sources(engine: AsyncEngine, docker_host: str | None) -> di
 
 
 class LocalRuns:
-    """run_once, with the Docker source named after its host before the first pass that reaches
-    it. Until then the name stays as it was, `local` for a new source."""
+    """run_once, with the Docker source named after its host by the first pass that lists its
+    containers. Until then the name stays as it was, `local` for a new source.
+
+    The name is asked for only once Docker has answered in a pass, so that a Docker that hangs
+    costs no extra time-out, and only until it has been given once since the hub started.
+    """
 
     def __init__(self) -> None:
         self._named: set[int] = set()
 
     async def __call__(self, engine: AsyncEngine, sources: Mapping[int, Source]) -> RunSummary:
-        for source_id, source in sources.items():
+        async def name(source_id: int, source: Source) -> None:
             if source_id in self._named or not isinstance(source, DockerSource):
-                continue
-            try:
-                name = (await source.host_name())[:MAX_NAME_CHARS]
-            except SourceUnreachable:
-                # The pass that follows records why, and the next one tries again.
-                continue
+                return
+            host = (await source.host_name())[:MAX_NAME_CHARS]
             async with engine.begin() as conn:
-                await store.rename_source(conn, source_id, name)
+                await store.rename_source(conn, source_id, host)
             self._named.add(source_id)
-        return await run_once(engine, sources)
+
+        return await run_once(engine, sources, on_listed=name)
 
 
 async def close_sources(sources: Mapping[int, Source]) -> None:

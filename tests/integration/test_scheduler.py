@@ -1,7 +1,6 @@
 import asyncio
 import json
 import logging
-import socket
 import sys
 import time
 from collections.abc import Awaitable, Callable, Mapping
@@ -331,7 +330,7 @@ async def test_a_starting_hub_takes_back_the_lease_of_the_hub_it_replaces(
 ) -> None:
     child = await asyncio.create_subprocess_exec(sys.executable, "-c", "pass")
     await child.wait()
-    predecessor = {"host": socket.gethostname(), "pid": child.pid, "started": None}
+    predecessor = {**process.identity(), "pid": child.pid, "started": None}
     far = time.time_ns() // 1_000_000 + 600_000
     async with engine.begin() as conn:
         await set_setting(conn, "lease.run", {**predecessor, "holder": "old", "expires_ms": far})

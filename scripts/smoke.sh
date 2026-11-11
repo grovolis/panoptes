@@ -126,38 +126,44 @@ fi
 # 7. An unwritable data directory is a plain error and exit code 1, not a traceback. It runs
 # detached and is polled for a bounded time, so that an image which ignores the problem and keeps
 # serving fails the check instead of hanging the script.
+# Every Docker command here may fail without stopping the script, so a FAIL line always says why.
 docker run -d --name "$readonly_data" ${platform:+--platform="$platform"} "${hardening[@]}" \
-    --tmpfs /data:ro "$image" >/dev/null
+    --tmpfs /data:ro "$image" >/dev/null || true
 for _ in $(seq 1 "$exit_wait"); do
-    if [ "$(docker inspect -f '{{.State.Running}}' "$readonly_data")" != true ]; then
+    if [ "$(docker inspect -f '{{.State.Running}}' "$readonly_data" 2>/dev/null || echo false)" != true ]; then
         break
     fi
     sleep 1
 done
-code=$(docker inspect -f '{{if .State.Running}}running{{else}}{{.State.ExitCode}}{{end}}' "$readonly_data")
+code=$(docker inspect -f '{{if .State.Running}}running{{else}}{{.State.ExitCode}}{{end}}' "$readonly_data" 2>/dev/null || echo "unknown (no container)")
 errors=$(docker logs "$readonly_data" 2>&1 >/dev/null || true)
 if [ "$code" = running ]; then
     fail "the hub started on an unwritable /data and was still running after $exit_wait s, when it should have exited with code 1"
+    docker logs --tail 40 "$readonly_data" >&2 || true
 elif [ "$code" = 1 ] && echo "$errors" | grep -q 'is not writable' && ! echo "$errors" | grep -q Traceback; then
     pass "unwritable /data exits 1 with a plain message"
 else
     fail "unwritable /data should exit 1 saying 'is not writable', got exit code $code: $errors"
+    docker logs --tail 40 "$readonly_data" >&2 || true
 fi
 
 # 8. An empty setting is a plain error and exit code 1, not a hub serving the wrong directory.
 # It gets the writable data volume, so that nothing else stops it, and runs detached, so that an
 # image which ignores the setting and keeps serving fails the check instead of hanging the script.
 docker run -d --name "$empty_setting" ${platform:+--platform="$platform"} "${hardening[@]}" \
-    -v "$volume:/data" -e PANOPTES_WEB_DIR= "$image" >/dev/null
+    -v "$volume:/data" -e PANOPTES_WEB_DIR= "$image" >/dev/null || true
 for _ in $(seq 1 "$health_wait"); do
-    if [ "$(docker inspect -f '{{.State.Running}}' "$empty_setting")" != true ]; then
+    if [ "$(docker inspect -f '{{.State.Running}}' "$empty_setting" 2>/dev/null || echo false)" != true ]; then
         break
     fi
     sleep 1
 done
-code=$(docker inspect -f '{{if .State.Running}}running{{else}}{{.State.ExitCode}}{{end}}' "$empty_setting")
+code=$(docker inspect -f '{{if .State.Running}}running{{else}}{{.State.ExitCode}}{{end}}' "$empty_setting" 2>/dev/null || echo "unknown (no container)")
 errors=$(docker logs "$empty_setting" 2>&1 || true)
-if [ "$code" = 1 ] && echo "$errors" | grep -q 'PANOPTES_WEB_DIR' && ! echo "$errors" | grep -q Traceback; then
+if [ "$code" = running ]; then
+    fail "with an empty PANOPTES_WEB_DIR the hub was still running after $health_wait s, when it should have exited with code 1"
+    docker logs --tail 40 "$empty_setting" >&2 || true
+elif [ "$code" = 1 ] && echo "$errors" | grep -q 'PANOPTES_WEB_DIR' && ! echo "$errors" | grep -q Traceback; then
     pass "empty PANOPTES_WEB_DIR exits 1 with a plain message"
 else
     fail "empty PANOPTES_WEB_DIR should exit 1 naming the variable, got exit $code: $errors"

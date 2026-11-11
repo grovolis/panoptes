@@ -87,12 +87,15 @@ wait_healthy() {
 # One pass. run-once exits 1 when no pass happened, which here can only be the hub's own scheduled
 # pass holding the lease, so it is tried again for a while.
 run_once() {
+    local output
     for _ in $(seq 1 10); do
-        if docker exec "$hub" panoptes run-once >/dev/null 2>&1; then
+        if output=$(docker exec "$hub" panoptes run-once 2>&1); then
             return 0
         fi
         sleep 3
     done
+    echo "run-once failed ten times; the last attempt said:" >&2
+    echo "$output" >&2
     return 1
 }
 
