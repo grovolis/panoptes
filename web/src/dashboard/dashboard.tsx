@@ -45,7 +45,7 @@ type Need = {
   muted: boolean;
 };
 
-type StreamView = {
+export type StreamView = {
   id: number;
   name: string;
   key: string;
@@ -56,7 +56,7 @@ type StreamView = {
   no_logs: string | null;
 };
 
-type SourceView = {
+export type SourceView = {
   id: number;
   name: string;
   kind: string;

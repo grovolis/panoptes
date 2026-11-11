@@ -112,3 +112,62 @@ export function fill(label: string, value: string) {
 export function press(name: string | RegExp) {
   fireEvent.click(screen.getByRole("button", { name }));
 }
+
+type Routes = Parameters<typeof stubApi>[0];
+
+/** Stubs what every signed-in page reads, plus the given routes. */
+export function signedInRoutes(routes: Routes): Routes {
+  return {
+    "GET /api/health": healthy,
+    "GET /api/auth/state": authState({
+      signed_in: true,
+      csrf: "token-session",
+    }),
+    "GET /api/settings/pipeline": {
+      body: { values: { interval_seconds: 300 } },
+    },
+    ...routes,
+  };
+}
+
+// The dashboard as the pickers of streams read it: one source, two streams.
+export function streamsDashboard(
+  sources: unknown[] = [
+    {
+      id: 1,
+      name: "nas",
+      kind: "docker_local",
+      enabled: true,
+      state: "healthy",
+      error: null,
+      events_per_hour: 0,
+      last_read_ms: null,
+      open_issues: 0,
+      learning_until_ms: 0,
+      streams: [
+        {
+          id: 11,
+          name: "app",
+          key: "app",
+          state: "reading",
+          events_per_hour: 0,
+          last_event_ms: null,
+          open_issues: 0,
+          no_logs: null,
+        },
+        {
+          id: 12,
+          name: "db",
+          key: "db",
+          state: "reading",
+          events_per_hour: 0,
+          last_event_ms: null,
+          open_issues: 0,
+          no_logs: null,
+        },
+      ],
+    },
+  ],
+): Reply {
+  return { body: { sources } };
+}

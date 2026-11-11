@@ -8,10 +8,13 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 
 import { App } from "../app";
+import { clock } from "../format";
 import { authState, healthy, stubApi, type Reply } from "../test-helpers";
 
 const MIN = 60_000;
 const H = 60 * MIN;
+// Two days ahead, so that the time is always shown with its day.
+const LEARNS_UNTIL = Date.now() + 2 * 24 * H;
 
 type Body = Record<string, unknown>;
 
@@ -164,7 +167,7 @@ test("each verdict state shows its sentence and badge", async () => {
           {
             source_id: 1,
             name: "nas",
-            until_ms: new Date(2026, 10, 12, 9, 30).getTime(),
+            until_ms: LEARNS_UNTIL,
           },
         ],
       },
@@ -208,7 +211,7 @@ test("each verdict state shows its sentence and badge", async () => {
     );
     if (verdict.state === "learning") {
       expect(within(region as HTMLElement).getByText(/nas/)).toHaveTextContent(
-        /nas.*12 Nov 09:30/,
+        `nas learns until ${clock(LEARNS_UNTIL)}`,
       );
     }
     if (verdict.state === "empty") {

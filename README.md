@@ -5,7 +5,7 @@
 A self-hosted log watcher for small setups. It will read the logs and health of your Docker hosts and Home Assistant, and tell you when something needs your attention.
 
 > [!IMPORTANT]
-> **Status.** Pre-release: the hub watches the Docker host it runs on and remembers the problems it finds, and the web app has the first-start setup, sign-in and settings, but no page yet that shows what it found. Not yet useful to run beyond trying it.
+> **Status.** Pre-release: the hub watches the Docker host it runs on and remembers the problems it finds, and the web app has the first-start setup, sign-in, the dashboard, the issues, the logs, ignore rules, learning and settings, but it sends no alert or digest yet. Not yet useful to run beyond trying it.
 
 ## What Panoptes will do
 
@@ -18,7 +18,7 @@ A quiet day produces no alerts, and the same problem is not reported twice unles
 
 ## How it works
 
-This is the design. Of the parts below, the hub, its database, the local Docker source, the pipeline up to issue memory and a web app that shows only the hub's status exist today.
+This is the design. Of the parts below, the hub, its database, the local Docker source, the pipeline up to issue memory and the web app's pages for setup, sign-in, the dashboard, issues, logs, ignore rules, learning and settings exist today.
 
 ```
             ┌────────────────────── hub (one container) ──────────────────────┐
@@ -50,7 +50,7 @@ Panoptes will make outbound calls only to the sources, the model provider and th
 
 ## Running the current build
 
-The current build watches the Docker host it runs on. Every five minutes it reads the new log lines and the state of each container, and remembers what looks like a problem: errors and warnings grouped into one issue per kind of message, containers that keep restarting, turn unhealthy, run out of memory or exit with an error, and Docker itself when it cannot be reached. It sends nothing anywhere. Its API needs an account and a sign-in with a second factor, and the web app has the pages for both. The web app's dashboard shows what needs attention, every source and stream, the day's counts and the latest changes, and each issue has its own page with its samples, its last 24 hours and its history, where it can be muted, resolved or, for a log pattern, ignored. Do not expose it beyond a network you trust.
+The current build watches the Docker host it runs on. Every five minutes it reads the new log lines and the state of each container, and remembers what looks like a problem: errors and warnings grouped into one issue per kind of message, containers that keep restarting, turn unhealthy, run out of memory or exit with an error, and Docker itself when it cannot be reached. It sends nothing anywhere. Its API needs an account and a sign-in with a second factor, and the web app has the pages for both. The web app's dashboard shows what needs attention, every source and stream, the day's counts and the latest changes, and each issue has its own page with its samples, its last 24 hours and its history, where it can be muted, resolved or, for a log pattern, ignored. The issues can be listed by status, source, level and kind; a stream's logs can be read over a range or followed live, redacted and never stored; ignore rules can be listed, added and deleted; and the learning review shows what each source took as normal, to ignore the noisy patterns before learning ends. Do not expose it beyond a network you trust.
 
 From a clone of this repository:
 
