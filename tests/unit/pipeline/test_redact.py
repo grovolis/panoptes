@@ -2,6 +2,7 @@ import random
 import re
 import sys
 import time
+from collections.abc import Callable
 
 import pytest
 
@@ -562,6 +563,31 @@ PATHOLOGICAL = {
     "authorization and schemes": _repeat("Authorization: Bearer "),
     "long jwt segments": _repeat("xeyJ" + "a" * 30 + "."),
     "joined key owners": _repeat("masterkey=x "),
+    # A kept value ends where it does, so each pair of a long run must not read the whole run.
+    "null pairs with no blank": _repeat("password=null,"),
+    "null pairs in an object": _repeat('"password":null,'),
+    "counts with no blank": _repeat("tokens=9&"),
+    "marker pairs with no blank": _repeat(f"password={REDACTED};"),
+    "bare keys with no blank": _repeat("key=a,"),
+    "bare keys and colons": _repeat("key=a:"),
+    "null and closing marks": _repeat("password=null)]}"),
+    # A value that ends in a key, whose separator is read again.
+    "values ending in a key": _repeat("password=x,token: "),
+    "values ending in a quoted key": _repeat('password="x, "token": '),
+    "a long value ending in a key": "password=" + "a" * SIZE + "token: x",
+    "keys after comparisons": _repeat("x!=token: "),
+    "quoted values running on into keys": "password=" + _repeat('"a"token":'),
+    "credentials running on into keys": "Bearer " + _repeat('"a"token":'),
+    "flag values running on into keys": "--password " + _repeat('"a"token":'),
+    "sql passwords running on into keys": "PASSWORD " + _repeat("'a'token':"),
+    "flag values ending in a key": _repeat("--password x,token: y "),
+    "tool flags ending in a key": "mysql " + _repeat("-px,token: y "),
+    "credentials ending in a key": _repeat("Bearer x,token: y "),
+    "ordinary words after a key in a value": "--password x,token: " + _repeat("the "),
+    "operators and subshells": "mysql -p" + _repeat("x;$("),
+    "set password for": _repeat("set password for a="),
+    "set password for and no equals": "set password for " + "a" * SIZE,
+    "cookie attributes": "Set-Cookie: a=b; " + _repeat("Path=/1:2; "),
 }
 
 
@@ -728,6 +754,42 @@ def test_one_call_reaches_the_fixed_point() -> None:
         if redactor.redact(redactor.redact(text)) != redactor.redact(text)
     ]
     assert changed == []
+
+
+# A pair appended to a text: how it is joined on, its key, and how its value is written.
+APPENDED_JOINERS = (",", "&", ";", "|", " ", "", ", ", "\n")
+APPENDED_KEYS = ("password", "api_key", "client_secret", "DB_PASSWORD", "token", "session_id")
+APPENDED_SECRET = "Zq9x" + "Lm2w"
+APPENDED_FORMS = ("{key}={secret}", "{key}:{secret}", "{key}: {secret}", '"{key}":"{secret}"')
+
+
+def _with_a_pair_appended(rng: random.Random, text: str) -> str:
+    key, joiner = rng.choice(APPENDED_KEYS), rng.choice(APPENDED_JOINERS)
+    # A key glued to the end of a word is another key (`max_` and `token`), and one glued to
+    # a provider token is part of that token, so with no joiner the pair follows only what
+    # neither a key nor a token can hold.
+    if not joiner and text and (text[-1].isalnum() or text[-1] in "_.-[]=/+"):
+        joiner = rng.choice(APPENDED_JOINERS[:5])
+    written = rng.choice(APPENDED_FORMS).format(key=key, secret=APPENDED_SECRET)
+    return f"{text}{joiner}{written}"
+
+
+@pytest.mark.parametrize(("generate", "seed"), [(_generated, 20261111), (_pieces_only, 1111)])
+def test_a_secret_pair_appended_to_any_text_is_redacted(
+    generate: Callable[[random.Random], str], seed: int
+) -> None:
+    # Whatever a text ends in (a kept value, a redacted one, half a rule's own start), no rule
+    # may read past it in a way that hides the pair that follows.
+    rng = random.Random(seed)  # noqa: S311 -- reproducible test data, not security
+    redactor = Redactor()
+    parts = [APPENDED_SECRET[i : i + 4] for i in range(len(APPENDED_SECRET) - 3)]
+    survived = []
+    for _ in range(20_000):
+        text = _with_a_pair_appended(rng, generate(rng))
+        out = redactor.redact(text)
+        if any(part in out for part in parts):
+            survived.append((text, out))
+    assert survived[:20] == [], len(survived)
 
 
 def test_the_same_input_always_gives_the_same_output() -> None:
@@ -1695,3 +1757,154 @@ def test_a_value_named_by_the_pair_beside_it(line: str, expected: str) -> None:
 def test_smaller_shapes_are_read(line: str, expected: str) -> None:
     out = Redactor().redact(line)
     assert out == expected and Redactor().redact(out) == out
+
+
+# --- a pair after a pair -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        # A value that is kept takes up only itself: the pair glued to it is read as a pair.
+        (
+            f'{{"name":"bob","password":null,"token":"{SHORT_6}","email":"a@b"}}',
+            f'{{"name":"bob","password":null,"token":"{REDACTED}","email":"a@b"}}',
+        ),
+        (
+            f'{{"password":null,"api_key":"{SHORT_6}"}}',
+            f'{{"password":null,"api_key":"{REDACTED}"}}',
+        ),
+        (
+            f"GET /cb?id_token=null&access_token={SHORT_6} 302",
+            f"GET /cb?id_token=null&access_token={REDACTED} 302",
+        ),
+        (
+            f"GET /cb?token={JWT}&api_key={SHORT_6} 200",
+            f"GET /cb?token={REDACTED}&api_key={REDACTED} 200",
+        ),
+        (f"secret={SHAPED_TOKENS[2]},api_key={SHORT_6}", f"secret={REDACTED},api_key={REDACTED}"),
+        (f"password={REDACTED};secret={SHORT_6}", f"password={REDACTED};secret={REDACTED}"),
+        (f"tokens=9,secret={SHORT_6}", f"tokens=9,secret={REDACTED}"),
+        (f"sessions=3&session={SHORT_6}", f"sessions=3&session={REDACTED}"),
+        (f"password: null,api_key={SHORT_6}", f"password: null,api_key={REDACTED}"),
+        (f"token: none,password={SHORT_6}", f"token: none,password={REDACTED}"),
+        (
+            f"auth=None,client_secret={SHORT_6} user=bob",
+            f"auth=None,client_secret={REDACTED} user=bob",
+        ),
+        (f"password=null,user=bob,token={SHORT_6}", f"password=null,user=bob,token={REDACTED}"),
+        # A value that is not a secret by its key's name may hold a pair of its own.
+        (f"sort_key=name,token={SHORT_6}", f"sort_key=name,token={REDACTED}"),
+        (f"key=a|password:{SHORT_6}", f"key={REDACTED}"),
+        ("cache key=user:42 hit", "cache key=user:42 hit"),
+        (f"Server=db;Key={LONG_TOKEN};Timeout=3", f"Server=db;Key={REDACTED};Timeout=3"),
+        ("Server=db;Key=primary;Timeout=3", "Server=db;Key=primary;Timeout=3"),
+        # A value that runs to the next blank may end in a key, and that key has a value.
+        (
+            f"password={SHORT_6},token: {SHORT_7} user=bob",
+            f"password={REDACTED} {REDACTED} user=bob",
+        ),
+        (f"password: {SHORT_6};api_key: {SHORT_7}", f"password: {REDACTED} {REDACTED}"),
+        (
+            f"password={SHORT_6}|token: the {SHORT_7} then",
+            f"password={REDACTED} the {REDACTED} then",
+        ),
+        (f'password="{SHORT_6}"token: {SHORT_7}', f'password="{REDACTED}"{REDACTED} {REDACTED}'),
+        (f"password={SHORT_6}: rejected", f"password={REDACTED} rejected"),
+        # The same where another rule reads the value: there the ordinary words go too.
+        (f"mysql -p{SHORT_6},token: {SHORT_7} -h db", f"mysql -p{REDACTED} {REDACTED} -h db"),
+        (
+            f"{CURL} -u bob:{SHORT_6};api_key: the {SHORT_7} x",
+            f"{CURL} -u bob:{REDACTED} {REDACTED} {REDACTED} x",
+        ),
+        (f"--password {SHORT_6},token: {SHORT_7} next", f"--password {REDACTED} {REDACTED} next"),
+        (
+            f'--password "{SHORT_6}"token: {SHORT_7}',
+            f'--password "{REDACTED}"{REDACTED} {REDACTED}',
+        ),
+        (f"AUTH PLAIN {SMTP_PLAIN},token: {SHORT_7}", f"AUTH PLAIN {REDACTED} {REDACTED}"),
+        (f"Bearer {SHORT_6},api_key: {SHORT_7} next", f"Bearer {REDACTED}: {REDACTED} next"),
+        (f"sh: mysql -p{SHORT_6}: command not found", f"sh: mysql -p{REDACTED} command not found"),
+        # A string that was never closed, so that the next key's quote closes it.
+        (
+            f'password="{SHORT_6}, "token":"{SHORT_7}"',
+            f'password="{REDACTED}"{REDACTED}":"{REDACTED}"',
+        ),
+        (
+            f'Bearer "{SHORT_6}, "api_key": "{SHORT_7}"',
+            f'Bearer "{REDACTED}"{REDACTED}": "{REDACTED}"',
+        ),
+        (
+            f"PASSWORD '{SHORT_6}, 'token':'{SHORT_7}'",
+            f"PASSWORD '{REDACTED}'{REDACTED}':'{REDACTED}'",
+        ),
+        # A scheme word with nothing after it is not a value.
+        ("authorization=Bearer ", "authorization=Bearer "),
+        # A comparison is not a pair, and what follows it may be one.
+        (f"x!=token: {SHORT_6}", f"x!=token: {REDACTED}"),
+        (f"mode===session_id: {SHORT_6}", f"mode===session_id: {REDACTED}"),
+        (f"count>=password: {SHORT_6}", f"count>=password: {REDACTED}"),
+        # A cookie attribute is kept only while its value could not hold a pair.
+        (
+            f"Set-Cookie: sid={SHORT_6}; Path=/ api_key:{SHORT_7}",
+            f"Set-Cookie: sid={REDACTED}; {REDACTED}",
+        ),
+        (
+            f"Set-Cookie: sid={SHORT_6}; Path=/; Expires=Wed, 21 Oct 2026 07:28:00 GMT; Secure",
+            f"Set-Cookie: sid={REDACTED}; Path=/; Expires=Wed, 21 Oct 2026 07:28:00 GMT; Secure",
+        ),
+    ],
+)
+def test_the_pair_after_a_value_is_read_as_a_pair(line: str, expected: str) -> None:
+    out = Redactor().redact(line)
+    assert out == expected and Redactor().redact(out) == out
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        # A subshell, a group or a negation between a shell operator and the next tool.
+        (
+            f"mysql -p{SHORT_6}&&({CURL} -u a:{SHORT_7} h)",
+            f"mysql -p{REDACTED}&&({CURL} -u a:{REDACTED} h)",
+        ),
+        (
+            f"redis-cli -a {SHORT_6};$({CURL} -u a:{SHORT_7} h)",
+            f"redis-cli -a {REDACTED};$({CURL} -u a:{REDACTED} h)",
+        ),
+        (
+            f"mysql -p{SHORT_6}&&!{CURL} -u a:{SHORT_7}",
+            f"mysql -p{REDACTED}&&!{CURL} -u a:{REDACTED}",
+        ),
+        # A name that is a path, and one that is a secret only if its value looks like one.
+        (
+            f'{{"Name":"/prod/db/password","Value":"{SHORT_6}"}}',
+            f'{{"Name":"/prod/db/password","Value":"{REDACTED}"}}',
+        ),
+        (f"- name: TLS_KEY\n  value: {LONG_TOKEN}", f"- name: TLS_KEY\n  value: {REDACTED}"),
+        (
+            f'{{"value": "{LONG_TOKEN}", "name": "TLS_KEY"}}',
+            f'{{"value": "{REDACTED}", "name": "TLS_KEY"}}',
+        ),
+        ("- name: SORT_KEY\n  value: created_at", "- name: SORT_KEY\n  value: created_at"),
+        (
+            '{"name": "/var/log/app.log", "value": "rotated"}',
+            '{"name": "/var/log/app.log", "value": "rotated"}',
+        ),
+        # MySQL's statement for another account's password.
+        (f"SET PASSWORD FOR 'app'@'%' = '{SHORT_6}'", f"SET PASSWORD FOR 'app'@'%' = '{REDACTED}'"),
+        (f"set password for app='{SHORT_6}'", f"set password for app='{REDACTED}'"),
+        ("password for the user 'bob' is wrong", "password for the user 'bob' is wrong"),
+    ],
+)
+def test_more_smaller_shapes_are_read(line: str, expected: str) -> None:
+    out = Redactor().redact(line)
+    assert out == expected and Redactor().redact(out) == out
+
+
+@pytest.mark.parametrize("lead", ["password=", "Bearer ", "--password ", "PASSWORD "])
+def test_a_long_chain_of_values_that_end_in_keys_is_read_through(lead: str) -> None:
+    # Each value names the next. Read by recursion, a chain this long failed, and the whole
+    # text was replaced.
+    out = Redactor().redact(lead + '"a"token":' * 5000 + f'"{SHORT_6}"')
+    assert out.startswith(lead) and SHORT_6 not in out and out.count(REDACTED) > 5000

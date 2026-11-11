@@ -184,6 +184,9 @@ _COOKIE_ATTRIBUTES = frozenset(
     {"path", "domain", "expires", "max-age", "samesite", "priority", "version", "comment"}
 )
 _COOKIE_FLAGS = frozenset({"secure", "httponly", "partitioned"})
+# What an attribute's value is made of: a path, a host, a number, a date. With a quote, an
+# equals sign or a colon that is not in a time of day, it may hold a pair, and goes.
+_ATTRIBUTE_VALUE = re.compile(r"(?:[^=:\"'`]|(?<=[0-9]):(?=[0-9]))*+", re.ASCII)
 
 
 def redact_cookies(value: str, attributes: bool = True) -> str:
@@ -205,7 +208,12 @@ def redact_cookies(value: str, attributes: bool = True) -> str:
         lead = segment[: len(segment) - len(segment.lstrip(" \t"))]
         trail = segment[len(segment.rstrip(" \t")) :]
         name, _, cookie = body.partition("=")
-        if is_marked(cookie) or (attributes and cookie and lower_ascii(name) in _COOKIE_ATTRIBUTES):
+        if is_marked(cookie) or (
+            attributes
+            and lower_ascii(name) in _COOKIE_ATTRIBUTES
+            and cookie
+            and _ATTRIBUTE_VALUE.fullmatch(cookie)
+        ):
             segments.append(segment)
         elif _COOKIE_NAME.fullmatch(name) and _COOKIE_VALUE.match(cookie):
             segments.append(f"{lead}{name}={REDACTED}{trail}")

@@ -15,10 +15,12 @@ from panoptes.pipeline.redaction.text import (
     REDACTED,
     Edit,
     apply,
+    end_of,
+    is_blank,
     is_marked,
     quote_at,
-    sub_declining,
 )
+from panoptes.pipeline.redaction.values import after_quoted, and_what_it_names
 from panoptes.pipeline.redaction.words import (
     COUNT,
     IF_RANDOM,
@@ -70,6 +72,7 @@ _GAP = re.compile(rf"(?<=[\"']){BLANK}*+,{BLANK}*+(?=[\"'])|{BLANK}++")
 _OPERATORS = frozenset({"&&", "||", "|", ";", "&"})
 # The pieces of an argument, for finding a shell operator that is not inside quotes.
 _PIECE = re.compile(rf"(?P<operator>&&|\|\||[;|&])|[^{BLANKS}\n\"';|&]++|{_QUOTED_PIECE}")
+_OPENING = re.compile(r"[($`{!]*+")
 _LETTERS = re.compile(r"-[A-Za-z]++", re.ASCII)
 _USER_AND_COLON = re.compile(r"[A-Za-z0-9._@%+-]++:", re.ASCII)
 _LONG_OPTION = re.compile(r"--[A-Za-z]", re.ASCII)
@@ -134,9 +137,11 @@ def _command_end(text: str, start: int, end: int) -> tuple[int, int] | None:
     position = start
     while position < end and (piece := _PIECE.match(text, position, end)) is not None:
         position = piece.end()
-        if piece.lastgroup == "operator" and (
-            position == end or _TOOL.match(text, position + len(quote_at(text, position)))
-        ):
+        if piece.lastgroup != "operator":
+            continue
+        # A subshell, a group or a negation may open between the operator and the tool.
+        name = min(end_of(_OPENING, text, position), end)
+        if position == end or _TOOL.match(text, name + len(quote_at(text, name))):
             return piece.start(), position
     return None
 
@@ -185,6 +190,11 @@ def _tool_edits(text: str, tool: re.Match[str]) -> tuple[int, list[Edit]]:
                 edit, pending = _secret_edit(text, start + flag[1], end, flag[0]), None
         if edit is not None:
             edits.append(edit)
+            if is_blank(text[edit.end : edit.end + 1]):
+                # The value may end in a key (`-px,token: y`), whose value is not an argument.
+                resume, named = and_what_it_names(text, edit.start, (edit.end, []))
+                edits += named
+                position = max(position, resume)
         if cut is not None:
             break
     return position, edits
@@ -209,11 +219,12 @@ _FLAG = re.compile(
 )
 
 
-def _flag(found: re.Match[str]) -> str | None:
-    name, space, value = found.groups()
+def _flag(found: re.Match[str]) -> Edit | None:
+    name, value = found.group(1, 3)
     key = classify(name)
     quote = value[0] if value[0] in "\"'" else ""
     closing = quote if quote and len(value) > 1 and value.endswith(quote) else ""
+    start, end = found.start(3) + len(quote), found.end(3) - len(closing)
     content = value[len(quote) : len(value) - len(closing)]
     if key.kind == NOT_SENSITIVE or not content or is_marked(content) or is_null(content):
         return None
@@ -221,8 +232,23 @@ def _flag(found: re.Match[str]) -> str | None:
         return None
     if key.counts and COUNT.fullmatch(content):
         return None
-    return f"{name}{space}{quote}{REDACTED}{closing}"
+    return Edit(start, end, REDACTED)
 
 
 def redact_flags(text: str) -> str:
-    return sub_declining(_FLAG, text, _flag)
+    edits: list[Edit] = []
+    position = 0
+    while (found := _FLAG.search(text, position)) is not None:
+        edit = _flag(found)
+        if edit is None:
+            # In `--verbose --password x` the value of the first flag is the second flag.
+            position = found.end(1)
+            continue
+        end, found_edits = found.end(), [edit]
+        if text[end - 1] in "\"'" and end > edit.end:
+            # What runs on from a closing quote is part of the value.
+            end, trailing = after_quoted(text, end)
+            found_edits += trailing
+        position, found_edits = and_what_it_names(text, edit.start, (end, found_edits))
+        edits += found_edits
+    return apply(text, edits)

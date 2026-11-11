@@ -14,6 +14,9 @@ BLANKS = _ASCII_BLANKS + r"\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u
 BLANK = f"[{BLANKS}]"
 QUOTES = "\"'`"
 
+# What a key is written in: `db.password`, `X-Api-Key`, `config[password]`.
+KEY_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-[]")
+
 MARKER = re.escape(REDACTED)
 # A bare value ends at white space or at the punctuation that ends a value in a query string, a
 # list, a call or an object, and before an escaped quote, which closes the string it is in. A

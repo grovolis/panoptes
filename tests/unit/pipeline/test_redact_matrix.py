@@ -256,6 +256,101 @@ def test_a_pair_before_every_follower() -> None:
     _check_pairs(_pair_cases(keys, ("=", ": ", ":"), forms, secrets, followers=FOLLOWERS))
 
 
+# --- a pair after a pair ---------------------------------------------------------------------
+
+# A value that is kept (it says there is no value, or is a count or a marker) takes up only
+# itself, and one that goes takes up no more than it is: either way the pair that follows it,
+# however it is joined on, is read as a pair and loses its value.
+EARLIER = "Hj4k" + "Vb7n"  # the first pair's secret, where it has one
+KEPT_VALUES = (
+    "null",
+    "None",
+    "nil",
+    "undefined",
+    "<nil>",
+    "(null)",
+    "",
+    '""',
+    "''",
+    '"null"',
+    REDACTED,
+    f'"{REDACTED}"',
+    "9",
+    "0",
+    SHAPED_TOKENS[0],  # a marker by the time the pair is read
+    SHAPED_TOKENS[-1],
+)
+REDACTED_FORMS = (
+    "bare",
+    "double quotes",
+    "single quotes",
+    "escaped quotes",
+    "bytes, single quotes",
+    "a list",
+    "a bare list",
+    "an object",
+    "ending in =",
+    "a marker after",
+    "a marker before",
+)
+FIRST_VALUES = (*KEPT_VALUES, *(FORMS[form](EARLIER) for form in REDACTED_FORMS))
+FIRST_KEYS = ("password", "token", "tokens", "sessions", "cookie")
+FIRST_SEPARATORS = ("=", ":", ": ")
+PAIR_JOINERS = (",", "&", ";", "|", " ", "", ", ", "},{")
+# How the second pair is written. The third is JSON's `,"k":` once a comma joins it on.
+SECOND_PAIRS: dict[str, Callable[[str, str], str]] = {
+    "key=value": lambda key, s: f"{key}={s}",
+    "key:value": lambda key, s: f"{key}:{s}",
+    "quoted key and value": lambda key, s: f'"{key}":"{s}"',
+    "a blank after the colon": lambda key, s: f"{key}: {s}",
+}
+SECOND_KEYS = ("api_key", "token")
+SECOND_SECRETS = (MIXED, WORD)
+# What the two pairs stand in: a log line or a JSON object.
+SURROUNDINGS = ("INFO {} user=bob", '{{"name":"bob",{},"email":"a@b"}}')
+
+
+def _pair_after_pair_cases() -> Iterator[tuple[str, str, tuple[str, ...]]]:
+    for value, key, separator, joiner, second, second_key, secret, around in itertools.product(
+        FIRST_VALUES,
+        FIRST_KEYS,
+        FIRST_SEPARATORS,
+        PAIR_JOINERS,
+        SECOND_PAIRS,
+        SECOND_KEYS,
+        SECOND_SECRETS,
+        SURROUNDINGS,
+    ):
+        # Excluded: an ordinary word after a prose key and a blank is kept where the pair is
+        # in a sentence, which is the rule and not a gap. Whether this one is depends on the
+        # joiner, and the keep matrix below is what pins those lines.
+        if secret == WORD and second_key in PROSE_KEYS and second.startswith("a blank"):
+            continue
+        # Excluded: a key glued straight on to a provider token, with its own value after a
+        # blank. The token's shape runs through the letters of the key (`AKIA…token` is one
+        # word to any reader), so no key is left to say that the next word is a value.
+        if value in SHAPED_TOKENS and not joiner and second.startswith("a blank"):
+            continue
+        first_key = f'"{key}"' if around.startswith("{{") else key
+        pairs = f"{first_key}{separator}{value}{joiner}{SECOND_PAIRS[second](second_key, secret)}"
+        # Excluded: the first secret under a cookie key, which with the second pair glued to
+        # it may be the name of a cookie (`x|token=y` is a cookie called `x|token`), and a
+        # cookie's name is kept by design. The second secret still has to go.
+        secrets = (secret,) if key in COOKIE_KEYS else (secret, EARLIER)
+        yield f"pair after pair: joined by {joiner!r}", around.format(pairs), secrets
+
+
+def test_a_pair_after_any_value_and_any_joiner_is_redacted() -> None:
+    failures: list[tuple[str, str, str]] = []
+    total = 0
+    for kind, line, secrets in _pair_after_pair_cases():
+        total += 1
+        out = REDACTOR.redact(line)
+        if any(_survives(secret, out) for secret in secrets):
+            failures.append((kind, line, out))
+    _report(failures, total)
+
+
 # --- secrets with punctuation in them ---------------------------------------------------------
 
 # A password may start with, hold or end in any punctuation character. Unquoted, it runs to the
@@ -316,8 +411,12 @@ def test_the_fixed_text_of_the_matrix_holds_no_part_of_a_secret() -> None:
         *FOLLOWERS,
         *(text for prefix in PREFIXES.values() for text in (prefix.before, prefix.after)),
         *(form("") for form in FORMS.values()),
+        *KEPT_VALUES,
+        *PAIR_JOINERS,
+        *SURROUNDINGS,
+        *(pair(key, "") for pair in SECOND_PAIRS.values() for key in SECOND_KEYS),
     ]
-    for secret in SECRETS:
+    for secret in (*SECRETS, EARLIER):
         assert not any(_survives(secret, text) for text in fixed), secret
 
 
@@ -563,4 +662,6 @@ def test_the_matrix_is_as_big_as_it_claims() -> None:
     tokens = len(SHAPED_TOKENS) ** 2 * len(JOINERS)
     schemes = len(SCHEMES) * len(LEADS) * len(SCHEME_FORMS) * 4
     tools = sum(1 for _ in _tool_cases())
+    after_pairs = sum(1 for _ in _pair_after_pair_cases())
     assert pairs > 40_000 and tokens > 15_000 and schemes > 9_000 and tools > 900
+    assert after_pairs > 90_000

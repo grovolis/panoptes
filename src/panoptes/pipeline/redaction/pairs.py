@@ -6,8 +6,11 @@ header, a YAML block, or bare. What is kept is decided by the key's class and wh
 sits, never by how the value looks:
 
 - a value that says there is none (`null`, `None`, empty quotes), a marker, and a small number
-  after a plural key (`tokens=9`) are always kept;
-- a bare value runs to the next white space, whatever punctuation it holds, and it goes;
+  after a plural key (`tokens=9`) are always kept, and take up only themselves: the scan goes
+  on from the character after one, so the pair glued to it is read;
+- a bare value runs to the next white space, whatever punctuation it holds, and it goes. If
+  it ends in a separator, that separator is read again as a pair's, with its key looked for
+  inside the value: in `password=x,token: y` the second value is beyond the first blank;
 - with a blank after the separator, the value is the leading run of ordinary words and the
   word after them. After a prose key in a sentence the words are kept and that word goes
   (`token: user x`). Anywhere else the words go too, so that `password: is x` loses `x` and
@@ -30,6 +33,7 @@ from panoptes.pipeline.redaction.containers import (
 from panoptes.pipeline.redaction.text import (
     BARE_VALUE,
     BLANK,
+    KEY_CHARS,
     QUOTES,
     REDACTED,
     TO_LINE_END,
@@ -44,7 +48,12 @@ from panoptes.pipeline.redaction.text import (
     read_quoted,
     skip_blanks,
 )
-from panoptes.pipeline.redaction.values import Redaction, after_quoted, delimited_value
+from panoptes.pipeline.redaction.values import (
+    Redaction,
+    after_quoted,
+    delimited_value,
+    separator_at_end,
+)
 from panoptes.pipeline.redaction.words import (
     COUNT,
     IF_RANDOM,
@@ -56,10 +65,10 @@ from panoptes.pipeline.redaction.words import (
     is_null,
     is_ordinary,
     looks_random,
+    looks_random_to,
 )
 
 _SEPARATOR = re.compile(r"[=:]")
-_KEY_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-[]")
 # How far a value that may hold blanks runs: to the quote the pair sits in, to the next `;` of
 # a connection string, or to the end of the line.
 _UNTIL = {
@@ -77,21 +86,21 @@ _HEADER_SCHEME = re.compile(
 _HEADER_NAME = re.compile(r"[A-Za-z0-9]++(?:-[A-Za-z0-9]++)++", re.ASCII)
 # What may stand after a kept value without making it another value: closing marks, or the
 # separator and key of the next pair in a structure or a query string.
-_CLOSING_MARKS = ")]},;&\"'`"
+_CLOSING_RUN = re.compile(r"[)\]},;&\"'`]*+")
 _NEXT_PAIR = re.compile(
     r"[)\]}\"'`]*+[,;&][\"'\\]*+[\w.\-\[\]]++[\"'\\]*+(?:=(?!=)|:(?!:))", re.ASCII
 )
 # What a `name` or `key` pair names: `"name": "DB_PASSWORD"`, `name: DB_PASSWORD`.
-_NAMED = re.compile(rf"{BLANK}*+\\?[\"']?([\w.-]{{1,128}})", re.ASCII)
+_NAME = re.compile(rf"{BLANK}*+\\?[\"']?([\w./-]{{1,128}})", re.ASCII)
 # The same pair standing directly after a `value` pair, whose value is skipped. Every part is
 # bounded, so a text full of `value:` costs a constant for each.
 _NAMED_AFTER = re.compile(
     rf"{BLANK}*+(?:\"[^\"\n]{{0,256}}\"|'[^'\n]{{0,256}}'|[^\s,{{}}]{{0,256}})\s{{0,64}},?\s{{0,64}}"
-    rf"[\"']?(?:name|key)[\"']?{BLANK}*+[:=]{BLANK}*+[\"']?([\w.-]{{1,128}})",
+    rf"[\"']?(?:name|key)[\"']?{BLANK}*+[:=]{BLANK}*+[\"']?([\w./-]{{1,128}})",
     re.IGNORECASE | re.ASCII,
 )
 _NAME_REACH = 256
-_NAMED_SECRET = Key(SECRET)
+_NAMED = {SECRET: Key(SECRET), PROSE: Key(SECRET), IF_RANDOM: Key(IF_RANDOM)}
 # What may stand between a key and its value: a YAML anchor or tag, or a word with no letter
 # or digit in it.
 _NOT_A_VALUE = re.compile(r"[&!][\w!.-]*+|[^\w\[\]{}\"'`]++", re.ASCII)
@@ -128,37 +137,40 @@ class _Scan:
     counts), which is enough to tell a structure dump from a sentence.
     """
 
-    __slots__ = ("_at", "_depth", "_keys", "_named", "text")
+    __slots__ = ("_at", "_depth", "_keys", "_named", "kept", "text")
 
     def __init__(self, text: str) -> None:
         self.text, self._depth, self._at = text, 0, 0
         self._keys: dict[str, Key] = {}
         self._named = (NOT_SENSITIVE, 0)  # the class of the last `name: …`, and where it ended
+        self.kept = (0, 0)  # the last value of a bare `key` that was kept
 
     def note_name(self, separator_end: int) -> None:
         """Remember what a `name` or `key` pair names, for the `value` pair beside it."""
-        named = _NAMED.match(self.text, separator_end)
+        named = _NAME.match(self.text, separator_end)
         if named is not None:
             self._named = (self.classify(named.group(1)).kind, named.end())
 
-    def value_is_named_secret(self, key_start: int, separator_end: int) -> bool:
-        """Whether a `value` pair sits beside a `name` pair that names a secret.
+    def named_value(self, key_start: int, separator_end: int) -> Key | None:
+        """The class of a `value` pair that sits beside a `name` pair naming a secret.
 
         Environment variables are often logged as objects (`{"name": "DB_PASSWORD", "value":
         "x"}`, or the same in YAML), where the key that says what the value is stands in a
         sibling. The name counts if it comes just before, in the same object, or just after.
+        A name that is a secret only if its value looks like one (`TLS_KEY`) makes the value
+        that of a bare `key`.
         """
         kind, named_end = self._named
         text = self.text
-        if kind in (SECRET, PROSE) and 0 <= key_start - named_end <= _NAME_REACH:
+        if kind != NOT_SENSITIVE and 0 <= key_start - named_end <= _NAME_REACH:
             between = text[named_end:key_start]
             if "{" not in between and "}" not in between:
-                return True
+                return _NAMED[kind]
         ahead = text[separator_end : separator_end + _NAME_REACH].lower()
         if "name" not in ahead and "key" not in ahead:
-            return False
+            return None
         after = _NAMED_AFTER.match(text, separator_end)
-        return after is not None and self.classify(after.group(1)).kind in (SECRET, PROSE)
+        return None if after is None else _NAMED.get(self.classify(after.group(1)).kind)
 
     def classify(self, name: str) -> Key:
         key = self._keys.get(name)
@@ -193,7 +205,7 @@ def _read_key(text: str, at: int, floor: int) -> tuple[int, int, bool]:
         if end > floor and text[end - 1] == "\\":
             end -= 1
     start = end
-    while start > floor and text[start - 1] in _KEY_CHARS:
+    while start > floor and text[start - 1] in KEY_CHARS:
         start -= 1
     return start, end, quoted
 
@@ -209,8 +221,11 @@ def _read_pair(scan: _Scan, at: int, floor: int) -> tuple[_Pair | None, int]:
             return None, at + 2
         separator = ":=" if after[:1] == "=" else ":"
     else:
-        if after[:1] == "=" or before in ("!", "<", ">", "="):
+        if after[:1] == "=":
             return None, at + 2
+        if before in ("!", "<", ">", "="):
+            # The end of a comparison. What follows it may be a key: `x!=token: y`.
+            return None, at + 1
         separator = "=>" if after[:1] == ">" else "="
     separator_end = at + len(separator)
 
@@ -220,8 +235,8 @@ def _read_pair(scan: _Scan, at: int, floor: int) -> tuple[_Pair | None, int]:
     role = lower_ascii(name)
     if role in ("name", "key"):
         scan.note_name(separator_end)
-    elif role == "value" and scan.value_is_named_secret(key_start, separator_end):
-        key = _NAMED_SECRET
+    elif role == "value":
+        key = scan.named_value(key_start, separator_end) or key
     if key.kind == NOT_SENSITIVE:
         return None, separator_end
     start = skip_blanks(text, separator_end)
@@ -335,23 +350,31 @@ def _starts_a_pair(scan: _Scan, start: int, end: int, words: int, in_sentence: b
     return scan.classify(name).kind != NOT_SENSITIVE or (words > 0 and not in_sentence)
 
 
-def _says_nothing(pair: _Pair, start: int, end: int, null: bool = True) -> bool:
-    """Whether the bare value `text[start:end]` is one of the few that are kept.
+def _kept_end(pair: _Pair, start: int, null: bool = True) -> int | None:
+    """Where the bare value at `start` ends if it is one of the few that are kept.
 
     That is a marker, a count after a plural key or a word for no value, alone or with only
     closing marks or the next pair of a structure after it (`null}`, `none,"user":"x"}`).
-    Anything else glued to it makes it a value like any other.
+    Anything else glued to it makes it a value like any other, and there is no such end.
+
+    A kept value is no longer than itself. With the next pair glued to it, it ends where its
+    own word does, so that the scan reads that pair: a value that claimed everything up to the
+    next blank would hide `"token":"x"` in `"password":null,"token":"x"`. Nothing here reads as
+    far as that blank, either: in a long run of such pairs each would read the whole run.
     """
     text = pair.text
     head_end = end_of(BARE_VALUE, text, start)
     head = text[start:head_end]
-    kept = (
+    if not (
         is_marked(head)
         or (null and is_null(head))
         or (pair.key.counts and COUNT.fullmatch(head) is not None)
-    )
-    rest = text[head_end:end]
-    return kept and (not rest.strip(_CLOSING_MARKS) or _NEXT_PAIR.match(rest) is not None)
+    ):
+        return None
+    marks_end = end_of(_CLOSING_RUN, text, head_end)
+    if marks_end == len(text) or text[marks_end].isspace():
+        return marks_end
+    return head_end if _NEXT_PAIR.match(text, head_end) is not None else None
 
 
 def _sentence_value(
@@ -374,9 +397,12 @@ def _sentence_value(
             return delimited[0], lead + delimited[1]
         end = end_of(WORD, text, position)
         token = text[position:end]
-        nothing = words == 0 and _says_nothing(pair, position, end)
+        kept_end = _kept_end(pair, position) if words == 0 else None
+        nothing = kept_end is not None
         if is_marked(token) or (nothing and is_marked(text[position : position + len(REDACTED)])):
             break
+        if kept_end is not None and kept_end < end:
+            return kept_end, []  # the next pair is glued to it, and is read as a pair
         if _starts_a_pair(scan, position, end, words, keep_words):
             break
         following = skip_blanks(text, end)
@@ -409,41 +435,61 @@ def _sentence_value(
     return position, [Edit(start, words_end, REDACTED)]
 
 
+def _bare_key_value(scan: _Scan, start: int) -> Redaction:
+    """The value of a key that is not a secret by its name: it goes only if it looks like one.
+
+    It is read as far as the punctuation that ends a value in a list or a query string. One
+    that is kept has not been read as a secret and may hold a pair of its own
+    (`sort_key=token:x`), so the scan goes on from its start. Where that pair is another such
+    key, its value ends where this one does and is not read to its end a second time, which a
+    long run of them would have every one do.
+    """
+    text = scan.text
+    kept_from, kept_until = scan.kept
+    if kept_from <= start < kept_until:
+        # Inside a value that was kept: no marker, or it would have gone.
+        end = kept_until
+        goes = looks_random_to(text, start, end)
+    else:
+        end = end_of(BARE_VALUE, text, start)
+        value = text[start:end]
+        goes = (REDACTED in value or looks_random(value)) and not is_marked(value)
+        if not goes:
+            scan.kept = (start, end)
+    return (end, [Edit(start, end, REDACTED)]) if goes else (start, [])
+
+
 def _bare_value(pair: _Pair, scan: _Scan) -> Redaction:
     text, start, key = pair.text, pair.start, pair.key
     if key.authorization:
         scheme = _HEADER_SCHEME.match(text, start)
         if scheme is not None:
             start = scheme.end()
-    # In a connection string a value runs to the next `;` and may have blanks.
-    in_connection_string = pair.key_start > 0 and text[pair.key_start - 1] == ";"
-    end = _value_end(text, start, ";") if in_connection_string else end_of(WORD, text, start)
-    value = text[start:end]
-
-    line_end = skip_blanks(text, end)
-    if text.startswith("\n", line_end) and (not value or BLOCK_INDICATOR.fullmatch(value)):
-        return _block_value(pair, line_end, scalar=bool(value))
-    if not value or is_marked(value):
-        return end, []
+    indicator_end = end_of(BLOCK_INDICATOR, text, start)
+    line_end = skip_blanks(text, indicator_end)
+    if text.startswith("\n", line_end):
+        # Nothing on the key's own line, or only the mark of a block scalar.
+        return _block_value(pair, line_end, scalar=indicator_end > start)
+    if start == len(text) or text[start] == "\n":
+        return start, []
     if key.kind == IF_RANDOM:
-        # Not a secret by its name: only a value that looks like one goes, read as far as the
-        # punctuation that ends a value in a list or a query string.
-        end = end if in_connection_string else end_of(BARE_VALUE, text, start)
+        return _bare_key_value(scan, start)
+    if pair.key_start > 0 and text[pair.key_start - 1] == ";":
+        # In a connection string a value runs to the next `;` and may have blanks.
+        end = _value_end(text, start, ";")
         value = text[start:end]
-        if value and (REDACTED in value or looks_random(value)) and not is_marked(value):
-            return end, [Edit(start, end, REDACTED)]
-        return end, []
-    if in_connection_string:
-        return end, [] if is_null(value) else [Edit(start, end, REDACTED)]
-    if is_blank(text[pair.separator_end : pair.separator_end + 1]):
+        kept = not value or is_marked(value) or is_null(value)
+        return end, [] if kept else [Edit(start, end, REDACTED)]
+    after_blank = is_blank(text[pair.separator_end : pair.separator_end + 1])
+    kept_end = _kept_end(pair, start, null=not after_blank)
+    if kept_end is not None:
+        return kept_end, []
+    if after_blank:
         # Words may follow: the ordinary ones are kept only after a prose key in a sentence.
-        if _says_nothing(pair, start, end, null=False):
-            return end, []
         structure = _in_structure(pair, scan)
         prose = key.kind == PROSE and not structure and _HEADER_NAME.fullmatch(pair.name) is None
         return _sentence_value(pair, scan, start, prose, structure)
-    if _says_nothing(pair, start, end):
-        return end, []
+    end = end_of(WORD, text, start)
     return end, [Edit(start, end, REDACTED)]
 
 
@@ -464,13 +510,20 @@ def _value_edits(pair: _Pair, scan: _Scan) -> Redaction:
 def redact_pairs(text: str) -> str:
     """Find each separator, read the key before it, and redact the value after a sensitive one."""
     edits: list[Edit] = []
+    position = 0  # the scan has read everything before this
     floor = 0  # a key cannot start before this
     scan = _Scan(text)
-    while (found := _SEPARATOR.search(text, floor)) is not None:
-        pair, floor = _read_pair(scan, found.start(), floor)
+    while (found := _SEPARATOR.search(text, position)) is not None:
+        pair, position = _read_pair(scan, found.start(), floor)
+        floor = position
         if pair is None:
             continue
         end, found_edits = _value_edits(pair, scan)
         edits += found_edits
-        floor = max(end, floor)
+        if end > position:
+            # What was read as a value may end in the key of the next pair: with its
+            # separator, where the value ran to the next blank (`password=x,token: y`), or
+            # between quotes, where a string was never closed (`"x, "token": "y"`). So that
+            # separator is read again, and a key may start inside the value.
+            position, floor = separator_at_end(text, pair.start, end), pair.start
     return apply(text, edits)

@@ -256,6 +256,12 @@ def looks_random(value: str) -> bool:
     )
 
 
+def looks_random_to(text: str, start: int, end: int) -> bool:
+    """The same of `text[start:end]`, read no further than the first character it cannot hold."""
+    found = _RANDOM.match(text, start, end)
+    return found is not None and found.end() == end and looks_random(text[start:end])
+
+
 # The literals that say there is no value. Nothing else is kept after a secret key, so a
 # password that is exactly one of these words is not redacted.
 _NULL_WORDS = frozenset({"nil", "none", "null", "undefined"})

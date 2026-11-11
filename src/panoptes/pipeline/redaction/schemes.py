@@ -27,6 +27,7 @@ from panoptes.pipeline.redaction.text import (
 )
 from panoptes.pipeline.redaction.values import (
     Redaction,
+    and_what_it_names,
     delimited_value,
     one_value,
     quoted_value,
@@ -126,7 +127,8 @@ def _after_scheme(text: str, position: int) -> Redaction:
             continue
         delimited = delimited_value(text, position)
         if delimited is not None:
-            return delimited[0], edits + delimited[1]
+            resume, value = and_what_it_names(text, position, delimited)
+            return resume, edits + value
         separator = _SEPARATOR.match(text, position)
         if separator is not None:
             # `bearer = x`: the scheme word is the key of a pair. The separator is never part
@@ -196,16 +198,17 @@ def redact_smtp_auth(text: str) -> str:
             continue
         if word.split("-")[0] in SASL_MECHANISMS:
             continue
-        edits.append(Edit(start, end, REDACTED))
-        position = end
+        position, found_edits = and_what_it_names(text, start, (end, [Edit(start, end, REDACTED)]))
+        edits += found_edits
     return apply(text, edits)
 
 
 # A password given in a SQL statement, which a database logs when the statement fails:
-# `ALTER USER app WITH PASSWORD 'x'`, `CREATE USER app IDENTIFIED BY 'x'`.
+# `ALTER USER app WITH PASSWORD 'x'`, `CREATE USER app IDENTIFIED BY 'x'`, `SET PASSWORD FOR
+# app = 'x'`.
 _SQL_PASSWORD = re.compile(
-    rf"(?<![\w-])(?:password|identified{BLANK}++(?:with{BLANK}++\w++{BLANK}++)?by)"
-    rf"{BLANK}++(?=[\"'])",
+    rf"(?<![\w-])(?:password{BLANK}++for{BLANK}++[^{BLANKS}\n=]{{1,128}}+{BLANK}*+={BLANK}*+"
+    rf"|(?:password|identified{BLANK}++(?:with{BLANK}++\w++{BLANK}++)?by){BLANK}++)(?=[\"'])",
     re.IGNORECASE | re.ASCII,
 )
 
@@ -214,7 +217,7 @@ def redact_sql_passwords(text: str) -> str:
     edits: list[Edit] = []
     position = 0
     while (found := _SQL_PASSWORD.search(text, position)) is not None:
-        position, value = quoted_value(text, found.end())
+        position, value = and_what_it_names(text, found.end(), quoted_value(text, found.end()))
         edits += value
     return apply(text, edits)
 
