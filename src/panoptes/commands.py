@@ -286,8 +286,12 @@ def _new_password(from_stdin: bool) -> str:
     if from_stdin:
         # Only the line's own end goes: a space at either end of a passphrase is part of it.
         return sys.stdin.readline().removesuffix("\n").removesuffix("\r")
-    password = getpass.getpass("New password: ")
-    if getpass.getpass("Again: ") != password:
+    try:
+        password = getpass.getpass("New password: ")
+        again = getpass.getpass("Again: ")
+    except EOFError, KeyboardInterrupt:
+        raise StartupError("No password was entered. Nothing has been changed.") from None
+    if again != password:
         raise StartupError("The two passwords differ.")
     return password
 

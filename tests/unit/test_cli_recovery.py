@@ -134,6 +134,32 @@ async def test_reset_password_mismatch(
     assert await stored_hash(engine) == before
 
 
+@pytest.mark.parametrize(("ending", "answered"), [(EOFError, 0), (KeyboardInterrupt, 1)])
+async def test_reset_password_stops_when_the_input_ends(
+    cli_env: Path,
+    account: Owner,
+    engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    ending: type[BaseException],
+    answered: int,
+) -> None:
+    before = await stored_hash(engine)
+    remaining = [NEW_PASSWORD] * answered
+
+    def getpass(prompt: str = "") -> str:
+        if not remaining:
+            raise ending
+        return remaining.pop(0)
+
+    monkeypatch.setattr("getpass.getpass", getpass)
+    assert await cli("reset-password") == 1
+    assert capsys.readouterr().err == (
+        "panoptes: error: No password was entered. Nothing has been changed.\n"
+    )
+    assert await stored_hash(engine) == before
+
+
 async def test_reset_password_says_what_the_policy_refuses(
     cli_env: Path,
     account: Owner,
