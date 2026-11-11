@@ -84,3 +84,36 @@ def test_none_reads_the_process_environment(monkeypatch: pytest.MonkeyPatch) -> 
 def test_mapping_ignores_the_process_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PANOPTES_PORT", "9001")
     assert load_settings({}).port == 7266
+
+
+def test_docker_host_defaults_to_the_local_socket() -> None:
+    s = load_settings({})
+    assert s.docker_host == "unix:///var/run/docker.sock"
+    assert s.docker_socket == Path("/var/run/docker.sock")
+
+
+@pytest.mark.parametrize("value", ["none", "None", " NONE "])
+def test_docker_host_none_turns_the_source_off(value: str) -> None:
+    s = load_settings({"PANOPTES_DOCKER_HOST": value})
+    assert s.docker_host is None and s.docker_socket is None
+
+
+@pytest.mark.parametrize(
+    ("value", "socket"),
+    [("tcp://socket-proxy:2375", None), ("unix:///run/docker.sock", Path("/run/docker.sock"))],
+)
+def test_docker_host_takes_a_socket_or_a_proxy(value: str, socket: Path | None) -> None:
+    s = load_settings({"PANOPTES_DOCKER_HOST": value})
+    assert s.docker_host == value and s.docker_socket == socket
+
+
+@pytest.mark.parametrize(
+    "value", ["https://user:hunter2@proxy:2375", "unix://", "tcp://", "/var/run/docker.sock"]
+)
+def test_invalid_docker_host_is_one_plain_sentence_that_does_not_repeat_it(value: str) -> None:
+    with pytest.raises(StartupError) as e:
+        load_settings({"PANOPTES_DOCKER_HOST": value})
+    assert str(e.value) == (
+        "PANOPTES_DOCKER_HOST must be unix:// followed by the path of a socket, tcp:// followed "
+        "by a host and port, or none."
+    )

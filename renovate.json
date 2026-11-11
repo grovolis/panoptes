@@ -59,9 +59,13 @@
   ],
   "customManagers": [
     {
-      "description": "Container images that the Makefile and the workflows run by digest",
+      "description": "Container images that the Makefile, the scripts and the workflows run by digest",
       "customType": "regex",
-      "managerFilePatterns": ["/^Makefile$/", "/^\\.github/workflows/[^/]+\\.ya?ml$/"],
+      "managerFilePatterns": [
+        "/^Makefile$/",
+        "/^scripts/[^/]+\\.sh$/",
+        "/^\\.github/workflows/[^/]+\\.ya?ml$/"
+      ],
       "matchStrings": [
         "(?<depName>(?:docker\\.io|ghcr\\.io)/[a-z0-9._/-]+):(?<currentValue>[A-Za-z0-9._-]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
       ],

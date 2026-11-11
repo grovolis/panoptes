@@ -6,7 +6,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import and_, delete, func, or_, select, update
+from sqlalchemy import and_, case, delete, func, literal, or_, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
@@ -18,6 +18,7 @@ from panoptes.db.schema import (
     issues,
     patterns,
     runs,
+    settings,
     sources,
     stream_changes,
     stream_hours,
@@ -598,3 +599,90 @@ async def insert_run(conn: AsyncConnection, counts: RunCounts) -> int:
         .returning(runs.c.id)
     )
     return int(result.scalar_one())
+
+
+# --- the run lease -----------------------------------------------------------------------------
+
+LEASE_KEY = "lease.run"
+
+
+def _lease_expiry() -> Any:
+    # A value that is not JSON, or has no expiry, counts as expired, so that it cannot block every
+    # run for good. CASE keeps json_extract away from text that is not JSON, which it rejects.
+    value = settings.c.value
+    return case(
+        (func.json_valid(value), func.coalesce(func.json_extract(value, "$.expires_ms"), 0)),
+        else_=0,
+    )
+
+
+async def take_lease(conn: AsyncConnection, holder: str, now_ms: int, expires_ms: int) -> bool:
+    """Take the run lease if no one holds it, or its holder's has expired. An expiry twice as far
+    ahead as a lease is given means the clock went back, and counts as expired too."""
+    statement = insert(settings).values(
+        key=LEASE_KEY, value={"holder": holder, "expires_ms": expires_ms}
+    )
+    expiry = _lease_expiry()
+    result = await conn.execute(
+        statement.on_conflict_do_update(
+            index_elements=[settings.c.key],
+            set_={"value": statement.excluded.value},
+            where=or_(expiry <= now_ms, expiry > 2 * expires_ms - now_ms),
+        ).returning(settings.c.key)
+    )
+    return result.first() is not None
+
+
+async def renew_lease(conn: AsyncConnection, holder: str, expires_ms: int) -> bool:
+    result = await conn.execute(
+        update(settings)
+        .where(settings.c.key == LEASE_KEY, _lease_holder() == holder)
+        .values(value={"holder": holder, "expires_ms": expires_ms})
+        .returning(settings.c.key)
+    )
+    return result.first() is not None
+
+
+async def release_lease(conn: AsyncConnection, holder: str) -> None:
+    await conn.execute(
+        delete(settings).where(settings.c.key == LEASE_KEY, _lease_holder() == holder)
+    )
+
+
+def _lease_holder() -> Any:
+    value = settings.c.value
+    return case((func.json_valid(value), func.json_extract(value, "$.holder")), else_=None)
+
+
+# --- the local source --------------------------------------------------------------------------
+
+
+async def ensure_local_source(
+    conn: AsyncConnection, name: str | None, now_ms: int, learning_until_ms: int
+) -> int:
+    """The id of the local Docker source, created if there is none. `name` is the Docker host's
+    own name, or None when Docker could not say, which leaves an existing name as it is."""
+    kind = "docker_local"
+    # One statement, so that the hub and the run-once command starting together make one row.
+    values = select(
+        literal(kind),
+        literal(name or "local"),
+        literal("{}"),
+        literal(now_ms),
+        literal(learning_until_ms),
+    ).where(~select(sources.c.id).where(sources.c.kind == kind).exists())
+    await conn.execute(
+        insert(sources).from_select(
+            ["kind", "name", "config", "created_ms", "learning_until_ms"], values
+        )
+    )
+    source_id = int(
+        (
+            await conn.execute(
+                select(sources.c.id).where(sources.c.kind == kind).order_by(sources.c.id).limit(1)
+            )
+        ).scalar_one()
+    )
+    if name is not None:
+        await conn.execute(update(sources).where(sources.c.id == source_id).values(name=name))
+    return source_id

@@ -140,7 +140,11 @@ async def test_lists_streams_with_state(docker: Docker) -> None:
     assert worker.state.finished_ms == 1_767_326_400_500
 
 
-async def test_own_container_and_labelled_containers_are_ignored(docker: Docker) -> None:
+# Panoptes's own container is not a stream at all, so that nothing it logs about what it read can
+# ever come back to it; a labelled container is listed, so that the dashboard can say it is ignored.
+async def test_own_container_is_left_out_and_labelled_containers_are_ignored(
+    docker: Docker,
+) -> None:
     fake, _ = docker
     own = fake.add(app(1))
     fake.add(app(2, labels={"panoptes.ignore": "true"}))
@@ -151,7 +155,7 @@ async def test_own_container_and_labelled_containers_are_ignored(docker: Docker)
         ignored = {s.name: s.ignored for s in await src.list_streams()}
     finally:
         await src.aclose()
-    assert ignored == {"app-1": True, "app-2": True, "app-3": False, "app-4": False}
+    assert ignored == {"app-2": True, "app-3": False, "app-4": False}
 
 
 @pytest.mark.parametrize("hostname", ["", "app", "0000", "not-a-container-id"])

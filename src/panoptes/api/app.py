@@ -8,13 +8,27 @@ import panoptes
 from panoptes.api import health
 from panoptes.api.static import mount_web
 from panoptes.config import Settings
+from panoptes.pipeline.scheduler import Scheduler
+from panoptes.sources.local import close_sources, open_local_sources
+from panoptes.store.settings import get_pipeline_settings
 
 
 def create_app(settings: Settings, engine: AsyncEngine) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        yield
-        await engine.dispose()
+        sources = await open_local_sources(engine, settings.docker_host)
+        try:
+            async with engine.connect() as conn:
+                interval = (await get_pipeline_settings(conn)).interval_seconds
+            scheduler = Scheduler(engine, sources, interval_seconds=interval)
+            await scheduler.start()
+            try:
+                yield
+            finally:
+                await scheduler.stop()
+        finally:
+            await close_sources(sources)
+            await engine.dispose()
 
     # The interface is private to the web app, so there are no public docs to serve.
     app = FastAPI(

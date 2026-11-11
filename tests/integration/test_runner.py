@@ -125,6 +125,10 @@ class Env:
         async with self.engine.begin() as conn:
             await set_setting(conn, key, value)
 
+    async def lease(self) -> object:
+        rows = await self.rows(schema.settings, schema.settings.c.key == "lease.run")
+        return rows[0].value if rows else None
+
     async def run(self, now_ms: int) -> RunSummary:
         return await run_once(self.engine, self.sources, now_ms=now_ms)
 
@@ -748,25 +752,120 @@ def lines_of(n: int) -> list[str]:
     return [err(f"job {i} failed") if i % 11 == 0 else info(f"tick {i}") for i in range(n)]
 
 
-async def assert_counted_once(env: Env, summaries: Sequence[RunSummary]) -> None:
+async def assert_counted_once(env: Env, summaries: Sequence[RunSummary], error: str) -> None:
     [pattern_total] = [sum(p.count for p in await env.rows(schema.patterns))]
     assert pattern_total == 220
     [issue] = await env.issues()
     assert issue.count == 20
     assert sum(s.events_read for s in summaries) == 220
     errors = [e for s in summaries for e in s.errors]
-    assert len(errors) == 1 and "Another run already read this stream" in errors[0]
+    assert len(errors) == 1 and error in errors[0]
 
 
 async def test_overlapping_runs_count_each_line_once(env: Env) -> None:
     env.fake.add("app", lines=lines_of(220))
-    # Slow enough that each run reads the stream before the other has stored it.
     env.fake.docker.slow = 0.002
     summaries = await asyncio.gather(env.run(T0), env.run(T0))
-    await assert_counted_once(env, summaries)
+    await assert_counted_once(env, summaries, "Another run is in progress.")
 
 
-async def test_runs_from_two_processes_count_each_line_once(env: Env, settings: Settings) -> None:
+async def until_leased(env: Env) -> None:
+    async with asyncio.timeout(10):
+        while await env.lease() is None:  # noqa: ASYNC110  (the lease is a row, not an event)
+            await asyncio.sleep(0.001)
+
+
+async def test_a_run_that_finds_another_in_progress_touches_nothing(env: Env) -> None:
+    env.fake.add("app", lines=lines_of(220), restart_count=5)
+    env.fake.docker.slow = 0.002
+    second_engine = create_engine(env.data_dir / "panoptes.db")
+    second_source = DockerSource(client_for(env.fake.docker))
+    try:
+        first = asyncio.create_task(env.run(T0))
+        await until_leased(env)
+        second = await run_once(second_engine, {env.source_id: second_source}, now_ms=T0)
+        summaries = [await first, second]
+    finally:
+        await second_source.aclose()
+        await second_engine.dispose()
+    assert second.run_id is None and second.errors == ("Another run is in progress.",)
+    assert counts(second) == (0, 0, 0, 0, 0)
+    await assert_counted_once(env, summaries, "Another run is in progress.")
+    assert len(await env.rows(schema.runs)) == 1
+    assert await env.lease() is None
+
+
+async def test_an_expired_lease_is_taken_over(env: Env) -> None:
+    env.fake.add("app", lines=[err("job 4 failed")])
+    await env.setting("lease.run", {"holder": "gone", "expires_ms": T0 - 1})
+    s = await env.run(T0)
+    assert (s.errors, s.new_issues) == ((), 1) and await env.lease() is None
+
+
+async def test_a_live_lease_held_by_another_run_is_respected(env: Env) -> None:
+    env.fake.add("app", lines=[err("job 4 failed")])
+    await env.setting("lease.run", {"holder": "other", "expires_ms": T0 + 15 * MIN})
+    s = await env.run(T0)
+    assert s.errors == ("Another run is in progress.",) and await env.issues() == []
+    assert await env.lease() == {"holder": "other", "expires_ms": T0 + 15 * MIN}
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["not a lease", {"holder": "other"}, {"holder": "other", "expires_ms": T0 + 20 * DAY}],
+)
+async def test_a_lease_that_makes_no_sense_is_taken_over(env: Env, value: object) -> None:
+    await env.setting("lease.run", value)
+    s = await env.run(T0)
+    assert s.errors == () and s.run_id is not None and await env.lease() is None
+
+
+async def test_the_lease_is_renewed_after_each_stream(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env.fake.add("app", lines=[err("job 4 failed")])
+    env.fake.add("db", lines=[err("disk almost full")])
+    seen: list[object] = []
+    record = store.record_change
+
+    async def watch(*args: Any, **kwargs: Any) -> None:
+        seen.append(await env.lease())
+        await record(*args, **kwargs)
+
+    monkeypatch.setattr(store, "record_change", watch)
+    await env.run(T0)
+    [first, second] = seen
+    assert isinstance(first, dict) and isinstance(second, dict)
+    assert first["holder"] == second["holder"]
+    assert T0 + 15 * MIN <= first["expires_ms"] <= second["expires_ms"] <= T0 + 16 * MIN
+
+
+async def test_a_run_that_loses_its_lease_stops(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    env.fake.add("app", lines=[err("job 4 failed")])
+    env.fake.add("db", lines=[err("disk almost full")])
+    get_stream = store.get_stream
+
+    async def steal(*args: Any, **kwargs: Any) -> Any:
+        async with env.engine.begin() as conn:
+            await set_setting(conn, "lease.run", {"holder": "thief", "expires_ms": T0 + MIN})
+        return await get_stream(*args, **kwargs)
+
+    monkeypatch.setattr(store, "get_stream", steal)
+    s = await env.run(T0)
+    assert [st.key for st in await env.streams()] == ["app"]
+    assert s.errors == ("Another run took over, so this run stopped early.",)
+    assert await env.lease() == {"holder": "thief", "expires_ms": T0 + MIN}
+
+
+async def test_overlapping_runs_without_the_lease_still_count_each_line_once(
+    env: Env, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def always(*args: Any, **kwargs: Any) -> bool:
+        return True
+
+    # The checkpoint's compare-and-set is the second guard, for a lease that expired mid-run.
+    monkeypatch.setattr(store, "take_lease", always)
+    monkeypatch.setattr(store, "renew_lease", always)
     env.fake.add("app", lines=lines_of(220))
     # Slow enough that each run reads the stream before the other has stored it.
     env.fake.docker.slow = 0.002
@@ -779,7 +878,7 @@ async def test_runs_from_two_processes_count_each_line_once(env: Env, settings: 
     finally:
         await second_source.aclose()
         await second_engine.dispose()
-    await assert_counted_once(env, summaries)
+    await assert_counted_once(env, summaries, "Another run already read this stream")
 
 
 async def test_a_checkpoint_the_source_cannot_read_starts_again_and_is_recorded(env: Env) -> None:

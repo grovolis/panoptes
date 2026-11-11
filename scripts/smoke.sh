@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs a built Panoptes image the way users are told to run it (read-only root, no
-# capabilities, one data volume) and checks it. Works on macOS's bash 3.2 and on Linux.
+# capabilities, one data volume, or root with only the two capabilities that switch user) and
+# checks it. Works on macOS's bash 3.2 and on Linux.
 set -euo pipefail
 
 if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
@@ -24,12 +25,14 @@ run_id="panoptes-smoke-$$-$(date +%s)-${RANDOM}"
 hub="${run_id}-hub"
 readonly_data="${run_id}-ro"
 empty_setting="${run_id}-empty"
+as_root="${run_id}-root"
 volume="${run_id}-data"
+root_volume="${run_id}-root-data"
 failures=0
 
 cleanup() {
-    docker rm -f -v "$hub" "$readonly_data" "$empty_setting" >/dev/null 2>&1 || true
-    docker volume rm -f "$volume" >/dev/null 2>&1 || true
+    docker rm -f -v "$hub" "$readonly_data" "$empty_setting" "$as_root" >/dev/null 2>&1 || true
+    docker volume rm -f "$volume" "$root_volume" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -152,6 +155,28 @@ if [ "$code" = 1 ] && echo "$errors" | grep -q 'PANOPTES_WEB_DIR' && ! echo "$er
     pass "empty PANOPTES_WEB_DIR exits 1 with a plain message"
 else
     fail "empty PANOPTES_WEB_DIR should exit 1 naming the variable, got exit $code: $errors"
+fi
+
+# 9. Started as the Compose example starts it (root, with only the SETGID and SETUID capabilities,
+# here without the Docker socket), the hub switches to uid 10001 and serves. Read from the hub's own
+# process, since a command run with docker exec starts as the container's user, root.
+docker volume create "$root_volume" >/dev/null
+docker run -d --name "$as_root" ${platform:+--platform="$platform"} "${hardening[@]}" \
+    --user root --cap-add SETGID --cap-add SETUID -v "$root_volume:/data" "$image" >/dev/null
+status=starting
+for _ in $(seq 1 "$health_wait"); do
+    status=$(docker inspect -f '{{.State.Health.Status}}' "$as_root" 2>/dev/null || echo gone)
+    if [ "$status" = healthy ] || [ "$(docker inspect -f '{{.State.Running}}' "$as_root" 2>/dev/null || echo false)" != true ]; then
+        break
+    fi
+    sleep 1
+done
+uids=$(docker exec "$as_root" sh -c 'grep "^Uid:" /proc/1/status' 2>&1 || true)
+if [ "$status" = healthy ] && [ "$(echo "$uids" | awk '{print $2 $3 $4 $5}')" = 10001100011000110001 ]; then
+    pass "started as root with SETGID and SETUID, the hub runs as uid 10001"
+else
+    fail "started as root, the hub should be healthy as uid 10001, got '$status' and: $uids"
+    docker logs --tail 40 "$as_root" >&2 || true
 fi
 
 if [ "$failures" -ne 0 ]; then

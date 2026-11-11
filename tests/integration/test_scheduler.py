@@ -1,0 +1,250 @@
+import asyncio
+import json
+import logging
+import time
+from collections.abc import Awaitable, Callable, Mapping
+from pathlib import Path
+from typing import Any
+
+import pytest
+import sqlalchemy as sa
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from fakes.docker import FakeContainer, FakeDocker, client_for
+from panoptes.api.app import create_app
+from panoptes.cli import main
+from panoptes.config import Settings
+from panoptes.db import schema
+from panoptes.pipeline.runner import RunSummary
+from panoptes.pipeline.scheduler import Scheduler
+from panoptes.sources.base import Source
+from panoptes.sources.docker import DockerSource
+from panoptes.store.settings import set_setting
+
+
+async def settle() -> None:
+    for _ in range(50):
+        await asyncio.sleep(0)
+
+
+class FakeClock:
+    """Stands in for asyncio.sleep: each sleep lasts until the test moves the clock on."""
+
+    def __init__(self) -> None:
+        self.slept: list[float] = []
+        self._sleepers: list[asyncio.Future[None]] = []
+
+    async def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        sleeper = asyncio.get_running_loop().create_future()
+        self._sleepers.append(sleeper)
+        await sleeper
+
+    async def advance(self) -> None:
+        await settle()
+        assert self._sleepers, "nothing is waiting for the clock"
+        self._sleepers.pop(0).set_result(None)
+        await settle()
+
+
+def summary(run_id: int | None = 1, errors: tuple[str, ...] = ()) -> RunSummary:
+    return RunSummary(run_id, 0, 0, 0, 0, 0, 0, 0, 0, errors)
+
+
+RunFn = Callable[[AsyncEngine, Mapping[int, Source]], Awaitable[RunSummary]]
+
+
+def scheduler(engine: AsyncEngine, run: RunFn, clock: FakeClock) -> Scheduler:
+    return Scheduler(engine, {}, interval_seconds=60, run=run, sleep=clock.sleep)
+
+
+async def test_scheduler_runs_at_start_and_on_the_interval(engine: AsyncEngine) -> None:
+    runs: list[int] = []
+
+    async def run(engine: AsyncEngine, sources: Mapping[int, Source]) -> RunSummary:
+        runs.append(len(runs))
+        return summary()
+
+    clock = FakeClock()
+    s = scheduler(engine, run, clock)
+    await s.start()
+    await settle()
+    assert len(runs) == 1
+    await clock.advance()
+    await clock.advance()
+    await s.stop()
+    assert len(runs) == 3 and clock.slept == [60, 60, 60]
+
+
+async def test_overrunning_run_skips_a_tick_and_never_overlaps(
+    engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger="panoptes.pipeline.scheduler")
+    release = asyncio.Event()
+    running = 0
+    most = 0
+    runs = 0
+
+    async def run(engine: AsyncEngine, sources: Mapping[int, Source]) -> RunSummary:
+        nonlocal running, most, runs
+        runs += 1
+        running += 1
+        most = max(most, running)
+        if runs == 1:
+            await release.wait()
+        running -= 1
+        return summary()
+
+    clock = FakeClock()
+    s = scheduler(engine, run, clock)
+    await s.start()
+    await clock.advance()
+    assert runs == 1 and "skipped" in caplog.text
+    release.set()
+    await clock.advance()
+    await s.stop()
+    assert (runs, most) == (2, 1)
+
+
+async def test_a_failing_run_is_logged_plainly_and_the_schedule_continues(
+    engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    runs: list[int] = []
+
+    async def run(engine: AsyncEngine, sources: Mapping[int, Source]) -> RunSummary:
+        runs.append(1)
+        if len(runs) == 1:
+            raise RuntimeError("ERROR login failed for password=hunter2")
+        return summary()
+
+    clock = FakeClock()
+    s = scheduler(engine, run, clock)
+    await s.start()
+    await clock.advance()
+    await s.stop()
+    failures = [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert len(failures) == 1 and "RuntimeError" in failures[0].getMessage()
+    assert failures[0].exc_info is None and "\n" not in failures[0].getMessage()
+    assert "hunter2" not in caplog.text and len(runs) == 2
+
+
+async def test_a_run_that_was_not_recorded_is_reported_without_error(
+    engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger="panoptes.pipeline.scheduler")
+
+    async def run(engine: AsyncEngine, sources: Mapping[int, Source]) -> RunSummary:
+        return summary(None, ("This run could not be recorded.",))
+
+    clock = FakeClock()
+    s = scheduler(engine, run, clock)
+    await s.start()
+    await settle()
+    await s.stop()
+    assert "not recorded" in caplog.text and "This run could not be recorded." in caplog.text
+
+
+async def test_stop_waits_for_the_run_in_progress(engine: AsyncEngine) -> None:
+    release = asyncio.Event()
+    finished: list[bool] = []
+
+    async def run(engine: AsyncEngine, sources: Mapping[int, Source]) -> RunSummary:
+        await release.wait()
+        finished.append(True)
+        return summary()
+
+    clock = FakeClock()
+    s = scheduler(engine, run, clock)
+    await s.start()
+    await settle()
+    stopping = asyncio.create_task(s.stop())
+    await settle()
+    assert not stopping.done()
+    release.set()
+    await asyncio.wait_for(stopping, 5)
+    assert finished == [True]
+
+
+async def test_stop_before_start_does_nothing(engine: AsyncEngine) -> None:
+    await scheduler(engine, lambda e, s: asyncio.sleep(0, summary()), FakeClock()).stop()
+
+
+# --- the hub -----------------------------------------------------------------------------------
+
+
+async def wait_for_a_run(engine: AsyncEngine) -> None:
+    deadline = time.monotonic() + 10
+    while True:
+        async with engine.connect() as conn:
+            if (await conn.execute(sa.select(sa.func.count()).select_from(schema.runs))).scalar():
+                return
+        assert time.monotonic() < deadline, "no run was recorded"
+        await asyncio.sleep(0.05)
+
+
+async def status_json(data_dir: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any) -> Any:
+    monkeypatch.setenv("PANOPTES_DATA_DIR", str(data_dir))
+    capsys.readouterr()
+    assert await asyncio.to_thread(main, ["status", "--json"]) == 0
+    return json.loads(capsys.readouterr().out)
+
+
+async def test_hub_starts_and_stays_healthy_when_docker_is_unreachable(
+    settings: Settings,
+    engine: AsyncEngine,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    missing = tmp_path / "missing.sock"
+    app = create_app(settings.model_copy(update={"docker_host": f"unix://{missing}"}), engine)
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        assert (await client.get("/api/health")).status_code == 200
+        await wait_for_a_run(engine)
+        assert (await client.get("/api/health")).status_code == 200
+    out = await status_json(settings.data_dir, monkeypatch, capsys)
+    [source] = out["sources"]
+    assert source["name"] == "local" and source["kind"] == "docker_local"
+    assert f"There is no Docker socket at {missing}" in source["error"]
+    assert await asyncio.to_thread(main, ["status"]) == 0
+    assert f"There is no Docker socket at {missing}" in capsys.readouterr().out
+
+
+async def test_docker_host_none_turns_the_source_off(
+    settings: Settings, engine: AsyncEngine
+) -> None:
+    app = create_app(settings.model_copy(update={"docker_host": None}), engine)
+    async with app.router.lifespan_context(app):
+        await wait_for_a_run(engine)
+    async with engine.connect() as conn:
+        assert list(await conn.execute(sa.select(schema.sources))) == []
+
+
+async def test_hub_names_the_local_source_after_the_docker_host_and_starts_it_learning(
+    settings: Settings, engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeDocker(host_name="dockerhost")
+    fake.add(FakeContainer(id="ab" * 32, name="app"))
+
+    def connect(docker_host: str, *, own_hostname: str | None = None) -> DockerSource:
+        return DockerSource(client_for(fake), own_hostname=own_hostname)
+
+    monkeypatch.setattr(DockerSource, "connect", connect)
+    async with engine.begin() as conn:
+        await set_setting(conn, "pipeline.learning_days", 5)
+    before = time.time_ns() // 1_000_000
+    app = create_app(settings.model_copy(update={"docker_host": "unix:///fake.sock"}), engine)
+    async with app.router.lifespan_context(app):
+        await wait_for_a_run(engine)
+    async with app.router.lifespan_context(app):
+        pass
+    async with engine.connect() as conn:
+        [source] = list(await conn.execute(sa.select(schema.sources)))
+        [stream] = list(await conn.execute(sa.select(schema.streams)))
+    assert (source.kind, source.name, stream.key) == ("docker_local", "dockerhost", "app")
+    days = (source.learning_until_ms - source.created_ms) / 86_400_000
+    assert days == 5 and source.created_ms >= before

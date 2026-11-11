@@ -47,7 +47,7 @@ class PipelineSettings:
 # is ignored. The ceilings are what keeps later arithmetic safe: hours and minutes become
 # milliseconds, which must stay far inside a 64-bit integer, and counts bound loops and memory.
 _BOUNDS: dict[str, tuple[int, int]] = {
-    "interval_seconds": (1, 86_400),
+    "interval_seconds": (30, 86_400),
     "min_level": (Level.DEBUG, Level.CRITICAL),
     "first_read_hours": (1, 8_760),
     "max_events_per_stream": (1, 1_000_000),

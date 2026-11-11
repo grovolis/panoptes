@@ -126,7 +126,8 @@ A source never writes. Adding a source type later (a log store, journald, files)
 - Streams are containers. Logs come from the container logs endpoint with `since` and timestamps, so Docker's own log files are the buffer: after downtime the hub resumes from its checkpoint. Works with the `json-file`, `local` and `journald` log drivers; a container using another driver is shown as "logs unavailable" with the reason.
 - Health checks, from container inspection each run: unhealthy for longer than a threshold, restart loop (restart count rising), OOM-killed, exited with a non-zero code.
 - Changes: container created or recreated, image digest changed.
-- Labels allow opt-out per container (`panoptes.ignore=true`).
+- Labels allow opt-out per container (`panoptes.ignore=true`). As built, Panoptes's own container, recognised by the container id its hostname starts with, is left out of the listing altogether rather than listed as ignored, so that its own warnings about what it read can never become something it reads.
+- As built, the address comes from `PANOPTES_DOCKER_HOST` (the local socket by default, `none` to turn the source off), and the hub keeps one source row of kind `docker_local` for it, named after the Docker host.
 - As built, stdout and stderr are read in separate requests (one for a container with a terminal, which has only stdout), each from its own position, and the two are merged by timestamp. Docker copies the two streams into its log in separate threads, so the log holds them out of timestamp order across the two, while each is in order on its own: a single position for both would lose lines on the next read and repeat others. The checkpoint holds both positions, as the time of the last line returned from each. The two reads share the caps on lines and on bytes of cleaned text: stderr is read first with half of each, and stdout gets what stderr left, so a container that writes only to stdout keeps the whole budget and a flood on stderr leaves stdout at least half. Docker can only be asked for lines after a time, so a read never stops between two lines of one stream with the same timestamp: it leaves the lines with that timestamp to the next read. Only when every line of a read shares one timestamp does it stop there, and the lines after the cap at that same nanosecond are lost. Docker stores a line longer than 16 KiB as several parts behind the same timestamp, and the parts' timestamps are removed so that the line reads as written.
 
 ### 5.4 Agent
@@ -151,7 +152,7 @@ Home Assistant OS only. Configured with a URL and a long-lived access token from
 
 ## 6. The pipeline
 
-A run happens every interval (five minutes on the default preset). One run at a time; a run that overruns skips the next tick.
+A run happens every interval (five minutes on the default preset). One run at a time; a run that overruns skips the next tick. As built, one run at a time holds across processes too (the hub's schedule and the `run-once` command): a run takes a lease stored in the `settings` table, renewed after each stream and released at the end, and a run that finds it held does nothing; a lease not renewed for 15 minutes is taken over. The interval is at least 30 seconds.
 
 ### 6.1 Collect and normalise
 
@@ -312,7 +313,7 @@ Works well on a phone browser, since alerts are opened there. Light and dark the
 - Read-only everywhere: `GET` to Docker, read-only calls to Home Assistant, read-only agent.
 - Log text is untrusted. It is redacted before storage, sent to a model with no tools, and its influence is limited to one issue's severity; hard rules cannot be suppressed by it. Everything derived from logs or the model is escaped on display and in notifications.
 - Outbound network calls go only to configured sources, the configured model provider and configured notification channels. No telemetry, no update check.
-- The container runs as a non-root user, works with a read-only root filesystem, and needs one writable volume.
+- The container runs as a non-root user, works with a read-only root filesystem, and needs one writable volume. As built, the Compose example starts it as root with only the `SETUID` and `SETGID` capabilities, so that it can join whatever group owns the Docker socket on the host; every command that opens the database then switches to uid 10001 before anything else and refuses to run if it could regain root.
 - A documented threat model in the repository, and a `SECURITY.md` with private reporting.
 
 ## 12. Technology and packaging (Default)
@@ -320,7 +321,7 @@ Works well on a phone browser, since alerts are opened there. Light and dark the
 - **Backend:** Python (current stable release), FastAPI on Uvicorn, asyncio throughout, Pydantic for every schema, SQLAlchemy with Alembic migrations from the first release, `httpx`, the `anthropic` and `openai` SDKs, Apprise, `argon2-cffi`, a TOTP library and a WebAuthn library. Dependencies managed and locked with `uv`.
 - **Frontend:** TypeScript, Preact, Vite. Built during the image build and served as static files by the backend.
 - **Image:** `ghcr.io/grovolis/panoptes`, multi-arch (amd64, arm64), base image pinned by digest, every dependency pinned through lock files. Tags follow semantic versions (`0.1.0`, `0.1`), with `latest` for the newest release and `edge` for the main branch. Images are signed and ship with an SBOM and build provenance.
-- **Running:** commands `hub` (default) and `agent`, plus the maintenance CLI (`reset-password`, `reset-2fa`, `export-config`, `import-config`, `doctor`). A `/data` volume, a health endpoint, a handful of environment variables for what must exist before the UI (data directory, port, secret key, base URL). A dry-run setting prints what would be sent to the model and to notification channels without calling either.
+- **Running:** commands `hub` (default) and `agent`, `run-once` and `status` (as built: one pass now, and a read-only summary of sources, streams, the last run and open issues), plus the maintenance CLI (`reset-password`, `reset-2fa`, `export-config`, `import-config`, `doctor`). A `/data` volume, a health endpoint, a handful of environment variables for what must exist before the UI (data directory, port, secret key, base URL). A dry-run setting prints what would be sent to the model and to notification channels without calling either.
 - Timestamps are stored in UTC and shown in the user's timezone.
 
 ## 13. Repository and open-source standard (Decided in principle; particulars are Default)
