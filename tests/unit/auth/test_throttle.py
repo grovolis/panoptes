@@ -98,3 +98,35 @@ def test_known_addresses_keep_the_most_recent_100() -> None:
     known.remember("address 1", 300)
     known.remember("address 101", 301)
     assert known.knows("address 1", 400) and not known.knows("address 2", 400)
+
+
+def test_global_limit_counts_attempts_still_being_checked() -> None:
+    limit = GlobalLimit(limit=3, window_ms=1000)
+    limit.record_failure(T)
+    assert limit.reserve(T) == 0 and limit.reserve(T) == 0 and limit.reserve(T) == 0
+    # One failure and three attempts under way: a fourth could make five.
+    assert limit.reserve(T) > 0
+    limit.release()
+    assert limit.reserve(T) == 0
+
+
+def test_global_limit_reservations_turn_into_failures_or_go() -> None:
+    limit = GlobalLimit(limit=2, window_ms=1000)
+    for _ in range(3):
+        assert limit.reserve(T) == 0
+    for _ in range(3):
+        limit.release(failed_at=T)
+    assert limit.reserve(T + 1) == 999
+    assert limit.reserve(T + 1000) == 0
+
+
+def test_global_limit_counts_a_failure_in_place_of_its_reservation() -> None:
+    limit = GlobalLimit(limit=1, window_ms=1000)
+    assert limit.reserve(T) == 0
+    limit.release(failed_at=T)
+    assert limit.reserve(T) == 0
+    # Two failures recorded, or one and an attempt under way: either is past a limit of one.
+    assert limit.reserve(T) > 0
+    limit.release()
+    limit.record_failure(T)
+    assert limit.reserve(T + 1) == 999

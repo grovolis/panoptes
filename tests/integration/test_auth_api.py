@@ -1,6 +1,8 @@
 import asyncio
 import logging
 import sqlite3
+import threading
+import time
 from collections.abc import AsyncIterator
 from typing import Any, Literal, cast
 
@@ -8,7 +10,7 @@ import pytest
 from argon2 import PasswordHasher
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient, Response
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.types import ASGIApp
@@ -622,3 +624,51 @@ async def test_an_address_that_signed_in_before_passes_the_global_limit(
     for _ in range(6):
         assert (await attempt(owner, password=WRONG)).status_code == 401
     assert (await attempt(owner)).status_code == 429
+
+
+async def test_sign_ins_from_two_addresses_hash_side_by_side(
+    account: Owner, app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    running, most = 0, 0
+    guard = threading.Lock()
+
+    class SlowHasher(PasswordHasher):
+        def verify(self, hash: str | bytes, password: str | bytes) -> Literal[True]:
+            nonlocal running, most
+            with guard:
+                running += 1
+                most = max(most, running)
+            time.sleep(0.05)
+            with guard:
+                running -= 1
+            return super().verify(hash, password)
+
+    monkeypatch.setattr(passwords, "HASHER", SlowHasher(time_cost=1, memory_cost=8, parallelism=1))
+
+    async def attempt(address: str) -> Response:
+        transport = ASGITransport(app=app, client=(address, 50000))
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            return await sign_in(client, account, password=WRONG)
+
+    await asyncio.gather(attempt("192.0.2.1"), attempt("192.0.2.2"))
+    # The limit on all addresses is decided before the hash, not held across it.
+    assert most == 2
+
+
+async def test_a_rehash_on_sign_in_is_not_a_password_change(
+    account: Owner, client: AsyncClient, engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with engine.connect() as conn:
+        before = (await conn.execute(select(account_table.c.password_changed_ms))).scalar_one()
+    monkeypatch.setattr(
+        passwords, "HASHER", PasswordHasher(time_cost=2, memory_cost=8, parallelism=1)
+    )
+    account.clock.advance(60_000)
+    assert (await sign_in(client, account)).status_code == 200
+    async with engine.connect() as conn:
+        row = (
+            await conn.execute(
+                select(account_table.c.password_hash, account_table.c.password_changed_ms)
+            )
+        ).one()
+    assert ",t=2," in row.password_hash and row.password_changed_ms == before

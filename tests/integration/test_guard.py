@@ -1,13 +1,15 @@
+import logging
 from collections.abc import Callable
 
 import pytest
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, FastAPI, WebSocket
 from fastapi.routing import iter_route_contexts
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncEngine
+from starlette.types import Message, Receive, Scope, Send
 
 from accounts import Owner, csrf_headers, sign_in
-from panoptes.api.guard import PUBLIC
+from panoptes.api.guard import PUBLIC, Guard
 from panoptes.store.auth import get_failures
 
 
@@ -171,12 +173,117 @@ async def test_an_unreadable_session_signs_no_one_in(
     assert (await signed_in_client.get("/api/health")).status_code == 503
 
 
-async def test_other_paths_and_scopes_pass_untouched(app: FastAPI) -> None:
+async def test_paths_outside_the_api_pass_untouched(app: FastAPI) -> None:
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         r = await client.post("/somewhere")
         # No guard answer: the app's own 404 or 405, not 401 or 403.
         assert r.status_code in {404, 405}
+
+
+class Recorder:
+    """An ASGI app that records whether a scope reached it."""
+
+    def __init__(self) -> None:
+        self.reached: list[str] = []
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        self.reached.append(scope["type"])
+
+
+async def test_lifespan_and_websockets_outside_the_api_pass_untouched() -> None:
+    inner = Recorder()
+    guard = Guard(inner)
+    await guard({"type": "lifespan"}, _never_receive, _never_send)
+    await guard(websocket_scope("/live"), _never_receive, _never_send)
+    assert inner.reached == ["lifespan", "websocket"]
+
+
+async def test_a_websocket_under_the_api_is_refused(app: FastAPI) -> None:
+    reached: list[str] = []
+
+    @app.websocket("/api/live")
+    async def live(websocket: WebSocket) -> None:
+        reached.append("live")
+        await websocket.accept()
+
+    sent: list[Message] = []
+
+    async def receive() -> Message:
+        return {"type": "websocket.connect"}
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    # Refused before it is accepted, so that the server answers the handshake with 403.
+    await app(websocket_scope("/api/live"), receive, send)
+    assert reached == [] and [m["type"] for m in sent] == ["websocket.close"]
+
+
+def websocket_scope(path: str) -> Scope:
+    return {
+        "type": "websocket",
+        "asgi": {"version": "3.0"},
+        "scheme": "ws",
+        "path": path,
+        "raw_path": path.encode(),
+        "root_path": "",
+        "query_string": b"",
+        "headers": [(b"host", b"test")],
+        "client": ("127.0.0.1", 50000),
+        "server": ("test", 80),
+        "subprotocols": [],
+    }
+
+
+async def _never_receive() -> Message:
+    raise AssertionError("the guard should not read the request")
+
+
+async def _never_send(message: Message) -> None:
+    raise AssertionError("the guard should not answer")
+
+
+@pytest.mark.parametrize(
+    ("origin", "base_url", "headers", "warning"),
+    [
+        (
+            "https://test",
+            "http://test",
+            {},
+            "A request was refused because the page was loaded over https but the hub was "
+            "reached over http. Behind a reverse proxy that serves HTTPS, set "
+            "PANOPTES_TRUSTED_PROXIES to the proxy's address.",
+        ),
+        (
+            "http://panoptes.example",
+            "http://test",
+            {},
+            "A request was refused because its origin names another host than the request's "
+            "Host header. Behind a reverse proxy, it must pass on the original Host header and "
+            "be listed in PANOPTES_TRUSTED_PROXIES.",
+        ),
+    ],
+)
+async def test_a_refused_origin_says_what_to_fix_once(
+    app: FastAPI,
+    caplog: pytest.LogCaptureFixture,
+    origin: str,
+    base_url: str,
+    headers: dict[str, str],
+    warning: str,
+) -> None:
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url=base_url) as client:
+        token = await csrf_headers(client)
+        with caplog.at_level(logging.WARNING, logger="panoptes.api.guard"):
+            for _ in range(3):
+                r = await client.post(
+                    "/api/auth/sign-out", headers=token | headers | {"Origin": origin}
+                )
+                assert r.status_code == 403
+    assert [record.getMessage() for record in caplog.records] == [warning]
+    assert "panoptes.example" not in caplog.text
 
 
 async def test_a_route_added_later_is_protected_too(client: AsyncClient, app: FastAPI) -> None:

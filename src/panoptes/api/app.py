@@ -1,4 +1,3 @@
-import asyncio
 import time
 import weakref
 from collections.abc import AsyncIterator, Callable
@@ -74,11 +73,11 @@ def create_app(
     app.state.setup_code = setup_code or new_setup_code()
     app.state.global_limit = GlobalLimit()
     app.state.known_addresses = KnownAddresses()
-    # Each check of a lockout and the failure it may record happen under these, so that a burst
-    # of attempts cannot all pass the check before the first failure is stored. The hub is one
-    # process, so locks in memory are enough. A lock lives only while a request holds it.
+    # Each check of an address's lockout and the failure it may record happen under its lock, so
+    # that a burst of attempts cannot all pass the check before the first failure is stored. The
+    # hub is one process, so locks in memory are enough. A lock lives only while a request holds
+    # it.
     app.state.address_locks = weakref.WeakValueDictionary()
-    app.state.global_lock = asyncio.Lock()
     app.add_middleware(Guard)
     app.add_exception_handler(RequestValidationError, _invalid_request)
     app.include_router(health.router)

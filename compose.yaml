@@ -32,9 +32,11 @@ services:
       panoptes.ignore: "true"
     environment:
       TZ: ${TZ:-UTC}
-      # Behind a reverse proxy, every request comes from the proxy's address, so failed sign-ins
-      # from anyone would lock out everyone. Set this to the proxy's address or network to take
-      # the client's address from X-Forwarded-For, believed only on connections from these.
+      # Required behind a reverse proxy that serves HTTPS: the proxy's address or network, from
+      # which X-Forwarded-For and X-Forwarded-Proto are believed. Without it the hub sees plain
+      # HTTP, refuses every change the page asks for, does not mark its cookies Secure, and counts
+      # failed sign-ins against the proxy's address, locking out everyone. The proxy must pass
+      # on the original Host header (Caddy does by default; nginx needs proxy_set_header Host $host).
       # PANOPTES_TRUSTED_PROXIES: 172.18.0.0/16
 
 volumes:

@@ -19,7 +19,7 @@ from panoptes.api.guard import SIGN_IN_FIRST, clear_cookie, client_address, set_
 from panoptes.auth.codes import code_hash, looks_like_totp, new_recovery_codes
 from panoptes.auth.passwords import check_password, hash_password, needs_rehash, verify_password
 from panoptes.auth.sessions import CSRF_COOKIE, LIFETIME_MS, SESSION_COOKIE, new_token, token_hash
-from panoptes.auth.throttle import after_failure, locked_for_ms
+from panoptes.auth.throttle import GlobalLimit, after_failure, locked_for_ms
 from panoptes.auth.totp import verify_code
 from panoptes.store.auth import (
     Account,
@@ -32,6 +32,7 @@ from panoptes.store.auth import (
     get_account,
     get_failures,
     recovery_codes_left,
+    replace_password_hash,
     replace_recovery_codes,
     save_failures,
     set_password,
@@ -167,38 +168,66 @@ async def sign_in(body: SignIn, request: Request) -> JSONResponse:
     address = client_address(request)
     async with serialised(request, address):
         now_ms: int = state.clock()
-        if state.known_addresses.knows(address, now_ms):
-            # An address the owner signed in from is spared the limit on all addresses, so that
-            # failures from elsewhere cannot keep the owner out; its own lockout still holds.
-            return await _sign_in(body, request, address, now_ms, spared=True)
-        # The limit on all addresses is checked and counted by one attempt at a time.
-        async with state.global_lock:
-            return await _sign_in(body, request, address, now_ms, spared=False)
+        async with state.engine.connect() as conn:
+            account = await get_account(conn)
+            failures = await get_failures(conn, address)
+        if account is None:
+            raise HTTPException(status_code=409, detail=NOT_SET_UP)
+        # Before any hash, so that a locked address costs the hub nothing.
+        wait_ms = locked_for_ms(failures, now_ms)
+        if wait_ms:
+            raise too_many_attempts(wait_ms)
+        # An address the owner signed in from is spared the limit on all addresses, so that
+        # failures from elsewhere cannot keep the owner out; its own lockout still holds.
+        spared = state.known_addresses.knows(address, now_ms)
+        if not spared:
+            # A slot is taken before the hash and given back after it, so that attempts from
+            # many addresses hash side by side without together passing the limit.
+            wait_ms = state.global_limit.reserve(now_ms)
+            if wait_ms:
+                raise too_many_attempts(wait_ms)
+        slot = _GlobalSlot(state.global_limit, reserved=not spared)
+        try:
+            return await _sign_in(body, request, account, address, now_ms, slot)
+        finally:
+            slot.settle()
+
+
+class _GlobalSlot:
+    """An attempt's place under the limit on all addresses, settled once, as a failure or not."""
+
+    def __init__(self, limit: GlobalLimit, *, reserved: bool) -> None:
+        self._limit = limit
+        self._reserved = reserved
+        self._settled = False
+
+    def settle(self, failed_at: int | None = None) -> None:
+        if self._settled:
+            return
+        self._settled = True
+        if self._reserved:
+            self._limit.release(failed_at=failed_at)
+        elif failed_at is not None:
+            self._limit.record_failure(failed_at)
 
 
 async def _sign_in(
-    body: SignIn, request: Request, address: str, now_ms: int, *, spared: bool
+    body: SignIn,
+    request: Request,
+    account: Account,
+    address: str,
+    now_ms: int,
+    slot: _GlobalSlot,
 ) -> JSONResponse:
     state = request.app.state
-    async with state.engine.connect() as conn:
-        account = await get_account(conn)
-        failures = await get_failures(conn, address)
-    if account is None:
-        raise HTTPException(status_code=409, detail=NOT_SET_UP)
-    # Before any hash, so that a locked address costs the hub nothing.
-    wait_ms = locked_for_ms(failures, now_ms)
-    if not spared:
-        wait_ms = max(wait_ms, state.global_limit.blocked_for_ms(now_ms))
-    if wait_ms:
-        raise too_many_attempts(wait_ms)
-
     # A wrong user name still costs a hash, so that the time taken does not tell it apart.
     stored = account.password_hash if _same_name(body.username, account.username) else None
     # The code is spent only after the password is right, so that a guess cannot burn it.
     if not await verify_password(stored, body.password) or not await _spend(
         request, account, body.code, now_ms
     ):
-        await record_failure(request, address, now_ms, sign_in=True)
+        slot.settle(failed_at=now_ms)
+        await record_failure(request, address, now_ms, sign_in=False)
         raise HTTPException(status_code=401, detail=REFUSED)
 
     rehashed = await hash_password(body.password) if needs_rehash(account.password_hash) else None
@@ -207,7 +236,7 @@ async def _sign_in(
     async with state.engine.begin() as conn:
         await clear_failures(conn, address)
         if rehashed is not None:
-            await set_password(conn, rehashed, now_ms)
+            await replace_password_hash(conn, rehashed)
         if previous is not None:
             await delete_session(conn, previous.id)
         await create_session(conn, token_hash(token), csrf, now_ms)

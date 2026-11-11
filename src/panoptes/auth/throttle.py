@@ -47,6 +47,8 @@ class GlobalLimit:
         self._window_ms = window_ms
         # Only the newest limit + 1 failures can matter, whatever the rate.
         self._failures: deque[int] = deque(maxlen=limit + 1)
+        # Attempts let through and still being checked, each of which may yet be a failure.
+        self._pending = 0
 
     def blocked_for_ms(self, now_ms: int) -> int:
         if len(self._failures) <= self._limit:
@@ -55,6 +57,28 @@ class GlobalLimit:
 
     def record_failure(self, now_ms: int) -> None:
         self._failures.append(now_ms)
+
+    def reserve(self, now_ms: int) -> int:
+        """Let one more attempt through and return 0, or return how long until one could be.
+
+        An attempt counts from here until release(), so that attempts checked side by side
+        cannot together go past the limit. It is decided without waiting, so no lock is needed.
+        """
+        recent = [failed for failed in self._failures if failed + self._window_ms > now_ms]
+        excess = len(recent) + self._pending - self._limit
+        if excess <= 0:
+            self._pending += 1
+            return 0
+        if excess <= len(recent):
+            return recent[excess - 1] + self._window_ms - now_ms
+        # Over only with the attempts under way, which end within a second or so.
+        return 1_000
+
+    def release(self, *, failed_at: int | None = None) -> None:
+        # A failure takes its reservation's place in one step, never counted twice in between.
+        self._pending -= 1
+        if failed_at is not None:
+            self._failures.append(failed_at)
 
 
 KNOWN_FOR_MS = 30 * 86_400_000

@@ -146,3 +146,11 @@ def test_invalid_trusted_proxies_are_one_plain_sentence(value: str) -> None:
         "PANOPTES_TRUSTED_PROXIES must be IP addresses or networks separated by commas, such as "
         f"172.18.0.2 or 172.18.0.0/16 (got {value!r})."
     )
+
+
+@pytest.mark.parametrize("value", ["0.0.0.0/0", "::/0", "192.0.2.1,0.0.0.0/0"])
+def test_trusting_every_address_is_refused(value: str) -> None:
+    # Every client could then name its own address and step around the lockout.
+    with pytest.raises(StartupError) as e:
+        load_settings({"PANOPTES_TRUSTED_PROXIES": value})
+    assert "PANOPTES_TRUSTED_PROXIES must be IP addresses or networks" in str(e.value)

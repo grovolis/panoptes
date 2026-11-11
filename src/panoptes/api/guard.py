@@ -11,7 +11,9 @@ from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.datastructures import MutableHeaders
+from starlette.status import WS_1008_POLICY_VIOLATION
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+from starlette.websockets import WebSocketClose
 
 from panoptes.auth.sessions import CSRF_COOKIE, SESSION_COOKIE, TOUCH_EVERY_MS, token_hash
 from panoptes.store.auth import StoredSession, get_session, touch_session
@@ -69,15 +71,35 @@ def _same(given: str, expected: str) -> bool:
     return hmac.compare_digest(given.encode(), expected.encode())
 
 
-def _cross_site(request: Request) -> bool:
-    if request.headers.get("sec-fetch-site") == "cross-site":
-        return True
+SCHEME_DIFFERS = (
+    "A request was refused because the page was loaded over {page} but the hub was reached over "
+    "{hub}. Behind a reverse proxy that serves HTTPS, set PANOPTES_TRUSTED_PROXIES to the "
+    "proxy's address."
+)
+HOST_DIFFERS = (
+    "A request was refused because its origin names another host than the request's Host "
+    "header. Behind a reverse proxy, it must pass on the original Host header and be listed in "
+    "PANOPTES_TRUSTED_PROXIES."
+)
+
+
+def _foreign_origin(request: Request) -> str | None:
+    """Why the request's Origin is not the hub's own, as a log line, or None if it is."""
     origin = request.headers.get("origin")
     if origin is None:
-        return False
-    # The scheme is the one the browser used, after a trusted proxy's X-Forwarded-Proto.
-    own = f"{request.url.scheme}://{request.headers.get('host', '')}"
-    return origin.lower() != own.lower()
+        return None
+    # The scheme is the one the browser used, after a trusted proxy's X-Forwarded-Proto. The whole
+    # origin is compared: a page on another port or scheme of the same host is another site.
+    scheme = request.url.scheme
+    host = request.headers.get("host", "").lower()
+    page_scheme, _, page_host = origin.lower().partition("://")
+    if (page_scheme, page_host) == (scheme, host):
+        return None
+    # The usual cause is a reverse proxy the hub has not been told about, which the owner can fix;
+    # only the schemes go in the line, never a host from the request.
+    if page_host == host and page_scheme in {"http", "https"}:
+        return SCHEME_DIFFERS.format(page=page_scheme, hub=scheme)
+    return HOST_DIFFERS
 
 
 def _token_matches(request: Request, session: StoredSession | None) -> bool:
@@ -121,10 +143,17 @@ def _no_store(send: Send) -> Send:
 class Guard:
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
+        # Each explanation is logged once, so that a page retrying cannot flood the log.
+        self._explained: set[str] = set()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or not scope["path"].startswith("/api/"):
+        if scope["type"] not in {"http", "websocket"} or not scope["path"].startswith("/api/"):
             await self.app(scope, receive, send)
+            return
+        if scope["type"] == "websocket":
+            # Nothing here checks a WebSocket's session or origin yet, so none is let through:
+            # closed before it is accepted, the handshake is answered with 403.
+            await WebSocketClose(code=WS_1008_POLICY_VIOLATION)(scope, receive, send)
             return
         send = _no_store(send)
         request = Request(scope)
@@ -133,7 +162,11 @@ class Guard:
 
         method = request.method
         if method not in _SAFE_METHODS:
-            if _cross_site(request):
+            foreign = _foreign_origin(request)
+            if foreign is not None or request.headers.get("sec-fetch-site") == "cross-site":
+                if foreign is not None and foreign not in self._explained:
+                    self._explained.add(foreign)
+                    logger.warning(foreign)
                 await _refuse(403, CROSS_SITE)(scope, receive, send)
                 return
             if not _token_matches(request, session):

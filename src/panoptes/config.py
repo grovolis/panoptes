@@ -39,15 +39,17 @@ _TRUSTED_PROXIES_RULE = (
 
 def _parse_trusted_proxies(value: object) -> object:
     # Uvicorn takes anything it cannot parse as a literal name, which no client ever has, so a
-    # typing mistake would trust nothing without a word. "*" is refused for the same reason it is
-    # dangerous: every client could then name its own address and step around the lockout.
+    # typing mistake would trust nothing without a word. "*" and a network of every address
+    # (0.0.0.0/0, ::/0) are refused: every client could then name its own address and step
+    # around the lockout.
     if not isinstance(value, str) or not value:
         return value
     entries = [entry.strip() for entry in value.split(",")]
     for entry in entries:
         try:
             if "/" in entry:
-                ipaddress.ip_network(entry)
+                if ipaddress.ip_network(entry).prefixlen == 0:
+                    raise ValueError(entry)
             else:
                 ipaddress.ip_address(entry)
         except ValueError:
