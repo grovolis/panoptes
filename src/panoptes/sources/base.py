@@ -60,6 +60,14 @@ class LogBatch:
     truncated: bool
 
 
+@dataclass(frozen=True)
+class LogRead:
+    lines: list[RawLine]
+    # Whether the read may have stopped short of the start: its oldest line can then be the middle
+    # of an event.
+    cut: bool
+
+
 class Source(Protocol):
     async def list_streams(self) -> list[StreamInfo]: ...
 
@@ -77,8 +85,8 @@ class Source(Protocol):
     ) -> LogBatch: ...
 
     # The lines after `since_ns` and up to `until_ns` (with none, up to now), at most the newest
-    # `tail`, oldest first; for the logs view, so nothing is kept. A container that does not
-    # exist raises ContainerGone.
+    # `tail` entries, each output stream in the order it was written; for the logs view, so
+    # nothing is kept. A container that does not exist raises ContainerGone.
     async def read_logs(
         self,
         container_id: str,
@@ -87,6 +95,6 @@ class Source(Protocol):
         until_ns: int | None,
         tail: int,
         max_line_bytes: int,
-    ) -> list[RawLine]: ...
+    ) -> LogRead: ...
 
     async def aclose(self) -> None: ...

@@ -5,6 +5,7 @@ asks for the lines after a checkpoint, so nothing is lost while the hub is down.
 """
 
 import contextlib
+import heapq
 import json
 import logging
 import os
@@ -27,6 +28,7 @@ from panoptes.sources.base import (
     ContainerState,
     InvalidCheckpoint,
     LogBatch,
+    LogRead,
     SourceUnreachable,
     StreamInfo,
 )
@@ -92,6 +94,14 @@ def parse_docker_ts(text: str) -> int:
 
 
 @dataclass
+class _Tally:
+    """How many entries Docker sent, counting each part of a line it split as one, as its `tail`
+    does."""
+
+    entries: int = 0
+
+
+@dataclass
 class _Line:
     """One line being put together, kept up to a cap however long it runs."""
 
@@ -128,7 +138,12 @@ class _Line:
 
 
 async def _lines(
-    chunks: AsyncIterator[bytes], tty: bool, cap: int, *, partial_stamps: bool = False
+    chunks: AsyncIterator[bytes],
+    tty: bool,
+    cap: int,
+    *,
+    partial_stamps: bool = False,
+    tally: _Tally | None = None,
 ) -> AsyncGenerator[tuple[bool, bytes, bool]]:
     """Yield (is_stderr, line, whether it was cut) from a log body, holding at most one line.
 
@@ -168,6 +183,8 @@ async def _lines(
                     )
                 remaining = int.from_bytes(header[4:8], "big")
                 header.clear()
+                if tally is not None:
+                    tally.entries += 1
                 if partial_stamps and remaining and lines[stderr].open:
                     probe = bytearray()
                 continue
@@ -288,19 +305,27 @@ def _positions(checkpoint: str) -> tuple[int, int]:
 
 
 async def _stamped(
-    chunks: AsyncIterator[bytes], tty: bool, max_line_bytes: int
+    chunks: AsyncIterator[bytes], tty: bool, max_line_bytes: int, tally: _Tally | None = None
 ) -> AsyncGenerator[tuple[int, bool, bytes, bool]]:
     """Yield (time, is_stderr, text before cleaning, whether it was cut) from a log body read with
     timestamps."""
     last_ts: int | None = None
     cap = 2 * max_line_bytes + _TIMESTAMP_ROOM
-    async with contextlib.aclosing(_lines(chunks, tty, cap, partial_stamps=True)) as lines:
+    stream = _lines(chunks, tty, cap, partial_stamps=True, tally=tally)
+    async with contextlib.aclosing(stream) as lines:
         async for stderr, line, cut in lines:
+            if tty and tally is not None:
+                # Without frames, a line is an entry, and so is each part after its first.
+                tally.entries += 1
             stamped = _split_timestamp(line)
             if stamped is not None:
                 last_ts, body = stamped
                 if tty:
-                    body = _without_part_stamps(body, line[: len(line) - len(body)])
+                    stamp = line[: len(line) - len(body)]
+                    whole = _without_part_stamps(body, stamp)
+                    if tally is not None:
+                        tally.entries += (len(body) - len(whole)) // len(stamp)
+                    body = whole
             elif last_ts is not None:
                 # A line Docker did not stamp belongs with the one before it.
                 body = line
@@ -574,7 +599,7 @@ class DockerSource:
         until_ns: int | None,
         tail: int,
         max_line_bytes: int,
-    ) -> list[RawLine]:
+    ) -> LogRead:
         if not _CONTAINER_ID.fullmatch(container_id):
             # Not put in a path: no container can have it, and it would reach Docker as given.
             raise ContainerGone
@@ -591,23 +616,39 @@ class DockerSource:
             # ends in the past would come back empty from a busy container. It is read whole
             # instead, and only its newest lines are kept.
             params["until"] = _docker_time(until_ns)
-        kept: deque[RawLine] = deque(maxlen=max(tail, 1))
+        # Kept as Docker sent it, and cleaned only once the newest are known.
+        kept: deque[tuple[int, bool, bytes, bool]] = deque(maxlen=max(tail, 1))
+        dropped = False
+        # A line from before the window shows that the read reached back past its start.
+        reached_start = False
+        tally = _Tally()
         try:
             async with self.client.stream("GET", path, params=params) as response:
                 if response.status_code == httpx.codes.NOT_FOUND:
                     raise ContainerGone
                 self._check(response, path)
-                async with contextlib.aclosing(
-                    _stamped(response.aiter_bytes(), tty, max_line_bytes)
-                ) as entries:
-                    async for ts_ns, stderr, body, cut in entries:
-                        if ts_ns <= since_ns or (until_ns is not None and ts_ns > until_ns):
+                entries = _stamped(response.aiter_bytes(), tty, max_line_bytes, tally)
+                async with contextlib.aclosing(entries) as stamped:
+                    async for entry in stamped:
+                        ts_ns = entry[0]
+                        if ts_ns <= since_ns:
+                            reached_start = True
                             continue
-                        kept.append(RawLine(ts_ns, _text(body, cut, max_line_bytes), stderr))
+                        if until_ns is not None and ts_ns > until_ns:
+                            continue
+                        dropped = dropped or len(kept) == kept.maxlen
+                        kept.append(entry)
         except httpx.TransportError as exc:
             raise self._unreachable(exc) from None
-        # Stable: each output stream is already in order, and only the two are interleaved.
-        return sorted(kept, key=lambda line: line.ts_ns)
+        streams: dict[bool, list[RawLine]] = {False: [], True: []}
+        for ts_ns, stderr, body, cut in kept:
+            streams[stderr].append(RawLine(ts_ns, _text(body, cut, max_line_bytes), stderr))
+        # Each output stream stays in the order Docker wrote it; only the two are interleaved.
+        lines = list(heapq.merge(streams[False], streams[True], key=lambda line: line.ts_ns))
+        # Docker counts its tail in entries, the parts of a long line among them, so a read can
+        # stop inside a line, or between a line and the next, with fewer lines than asked for.
+        tail_cut = until_ns is None and tally.entries >= tail and not reached_start
+        return LogRead(lines, dropped or tail_cut)
 
     async def _get_json(
         self, path: str, *, params: Mapping[str, str] | None = None, missing_ok: bool = False

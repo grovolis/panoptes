@@ -26,6 +26,7 @@ class Hub:
     source_id: int
     stream_id: int
     now_ms: int
+    app: FastAPI
 
     def at(self, ms_ago: float) -> int:
         """A time in nanoseconds, `ms_ago` milliseconds before the clock."""
@@ -64,7 +65,7 @@ async def hub(
     app = create_app(settings, engine, clock=clock, sources={source_id: source})
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         assert (await sign_in(client, account)).status_code == 200
-        yield Hub(client, fake, seed, source_id, stream_id, clock.now_ms)
+        yield Hub(client, fake, seed, source_id, stream_id, clock.now_ms, app)
     await source.aclose()
 
 
@@ -319,7 +320,7 @@ async def test_context_cut_short_inside_a_key_block_shows_none_of_it(
     hub.log(9 * MIN, "after")
     body = await hub.logs(from_ms=start, to_ms=hub.now_ms)
     assert not leaked(body)
-    assert texts(body) == ["after"]
+    assert texts(body) == ["after"] and body["truncated"] is True
 
 
 async def test_live_tail_between_a_key_and_its_value_hides_the_value(hub: Hub) -> None:
@@ -329,3 +330,70 @@ async def test_live_tail_between_a_key_and_its_value_hides_the_value(hub: Hub) -
     body = await hub.logs(after_ns=str(position))
     assert not leaked(body)
     assert texts(body) == ["after"]
+
+
+async def test_a_tail_cut_inside_the_parts_of_a_long_line_is_a_cut(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("panoptes.api.logs.READ_LINES", 6)
+    hub.log(5 * MIN, "password:")
+    hub.log(5 * MIN - 100, f"  {SECRET}")
+    # Four parts of 16 KiB, each an entry of Docker's tail: six entries, but three lines.
+    hub.log(5 * MIN - 200, "lorem ipsum " * 5_000)
+    hub.log(5 * MIN - 300, "after")
+    body = await hub.logs()
+    assert "tail=6" in hub.fake.requests[-1][1]
+    assert not leaked(body)
+    assert len(texts(body)) == 2 and texts(body)[-1] == "after"
+    assert body["truncated"] is True
+
+
+async def test_skipping_after_a_cut_stops_at_the_key_block_cap(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("panoptes.api.logs.READ_LINES", 12)
+    monkeypatch.setattr("panoptes.api.logs.KEY_BLOCK_LINES", 3)
+    for i in range(14):
+        # Ordinary lines that look like the body of a key.
+        hub.log(5 * MIN - i * 100, f"/srv/app/cache/items/{i:04d}")
+    body = await hub.logs()
+    # Twelve kept, the first left out at the cut and the three after it as a key's body could be.
+    assert texts(body) == [f"/srv/app/cache/items/{i:04d}" for i in range(6, 14)]
+    assert body["truncated"] is True
+
+
+async def test_a_tail_position_is_within_seven_days(hub: Hub) -> None:
+    old = (hub.now_ms - 7 * DAY - 1) * MS
+    r = await hub.get(after_ns=str(old))
+    assert r.status_code == 422 and "7 days" in r.json()["detail"]
+    ahead = (hub.now_ms + 7 * DAY + 1) * MS
+    assert (await hub.get(after_ns=str(ahead))).status_code == 422
+    assert (await hub.get(after_ns=str(old + 2 * MS))).status_code == 200
+
+
+async def test_a_read_that_takes_too_long_is_stopped(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("panoptes.api.logs.READ_DEADLINE_S", 0.05)
+    hub.log(MIN, "slow")
+    hub.fake.slow = 0.5
+    r = await hub.get()
+    assert r.status_code == 503
+    assert r.json()["detail"] == "Reading these logs took too long. Choose a shorter range."
+    # The slot it held is free again.
+    hub.fake.slow = 0
+    assert texts(await hub.logs()) == ["slow"]
+
+
+async def test_only_a_few_reads_run_at_once(hub: Hub, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("panoptes.api.logs.SLOT_WAIT_S", 0.05)
+    slots = hub.app.state.log_reads
+    for _ in range(2):
+        await slots.acquire()
+    r = await hub.get()
+    assert r.status_code == 503
+    assert r.json()["detail"] == "Too many log reads at once. Try again in a moment."
+    assert not [path for _, path in hub.fake.requests if "/logs" in path]
+    slots.release()
+    assert (await hub.get()).status_code == 200
+    slots.release()

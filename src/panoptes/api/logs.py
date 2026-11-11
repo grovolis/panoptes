@@ -5,25 +5,30 @@ Nothing read here is stored: the source's own logs are the only copy.
 
 import asyncio
 import heapq
-import itertools
 from collections import deque
-from collections.abc import Iterator
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from panoptes.api.params import MAX_ID, path_id, whole_number
-from panoptes.pipeline.normalise import may_be_inside_key, to_events
+from panoptes.pipeline.normalise import KEY_BLOCK_LINES, may_be_inside_key, to_events
 from panoptes.pipeline.redact import Redactor
 from panoptes.pipeline.types import LogEvent, RawLine
-from panoptes.sources.base import ContainerGone, Source, SourceUnreachable
+from panoptes.sources.base import ContainerGone, LogRead, Source, SourceUnreachable
 from panoptes.store.settings import get_pipeline_settings
 from panoptes.store.views import log_target
 
 NO_SUCH_STREAM = "No such stream."
 CONTAINER_GONE = "This stream's container no longer exists."
 NOT_READING = "Panoptes is not reading this stream's source now."
+TOO_SLOW = "Reading these logs took too long. Choose a shorter range."
+TOO_MANY = "Too many log reads at once. Try again in a moment."
+# Each read streams from Docker and is parsed on the event loop, so a long range of a busy
+# container is bounded in time, and only a few run at once.
+READ_DEADLINE_S = 10.0
+MAX_READS = 2
+SLOT_WAIT_S = 1.0
 DEFAULT_WINDOW_MS = 15 * 60_000
 MAX_RANGE_MS = 7 * 86_400_000
 DEFAULT_LIMIT = 500
@@ -73,14 +78,23 @@ def _range(request: Request) -> tuple[int, int | None]:
 
 def _stream_events(
     lines: list[RawLine], stderr: bool, max_line_bytes: int, *, drop_first: bool
-) -> Iterator[tuple[LogEvent, bool]]:
-    events = to_events((line for line in lines if line.stderr == stderr), max_line_bytes)
-    if drop_first:
-        next(events, None)
+) -> tuple[list[tuple[LogEvent, bool]], bool]:
+    """The events of one output stream, and whether any were left out at a cut."""
+    events = list(to_events((line for line in lines if line.stderr == stderr), max_line_bytes))
+    skip = 0
+    if drop_first and events:
+        skip, skipped_lines = 1, 0
         # The body of a private key block joins only after the line that opens it, so lines of
-        # a block that began before the cut come out one event each and are passed over too.
-        events = itertools.dropwhile(lambda event: may_be_inside_key(event.text), events)
-    return ((event, stderr) for event in events)
+        # a block that began before the cut come out one event each and are passed over too, as
+        # far as the pipeline would join a block; ordinary lines can look like a key's body.
+        while (
+            skip < len(events)
+            and skipped_lines + events[skip].lines <= KEY_BLOCK_LINES
+            and may_be_inside_key(events[skip].text)
+        ):
+            skipped_lines += events[skip].lines
+            skip += 1
+    return [(event, stderr) for event in events[skip:]], skip > 0
 
 
 def _events(
@@ -93,7 +107,7 @@ def _events(
     cut: bool,
 ) -> tuple[list[dict[str, Any]], bool]:
     """The newest `limit` events that begin after `start_ns` and whose redacted text holds
-    `query`, oldest first, and whether the limit left some out.
+    `query`, oldest first, and whether any were left out, by the limit or at a cut.
 
     With `cut`, the oldest lines may have lost the start of their event to a cap, so each output
     stream's first event is left out, whatever it holds, and any that could be the rest of a
@@ -101,8 +115,8 @@ def _events(
     """
     # Each output stream is joined on its own, so that a line on stdout cannot split a trace on
     # stderr, as in the pipeline.
-    out = _stream_events(lines, False, max_line_bytes, drop_first=cut)
-    err = _stream_events(lines, True, max_line_bytes, drop_first=cut)
+    out, out_skipped = _stream_events(lines, False, max_line_bytes, drop_first=cut)
+    err, err_skipped = _stream_events(lines, True, max_line_bytes, drop_first=cut)
     wanted = query.casefold()
     kept: deque[dict[str, Any]] = deque(maxlen=limit)
     matched = 0
@@ -117,12 +131,12 @@ def _events(
         matched += 1
         level = None if event.level is None else int(event.level)
         kept.append({"ts_ns": str(event.ts_ns), "stderr": stderr, "level": level, "text": text})
-    return list(kept), matched > limit
+    return list(kept), matched > limit or out_skipped or err_skipped
 
 
 async def _read(
     source: Source, container_id: str, since_ns: int, until_ns: int | None, tail: int, size: int
-) -> list[RawLine]:
+) -> LogRead:
     try:
         return await source.read_logs(
             container_id, since_ns=since_ns, until_ns=until_ns, tail=tail, max_line_bytes=size
@@ -133,12 +147,32 @@ async def _read(
         raise HTTPException(status_code=503, detail=str(exc)) from None
 
 
+async def _window_and_context(
+    source: Source, container_id: str, since_ns: int, until_ns: int | None, line_bytes: int
+) -> tuple[LogRead, LogRead | None]:
+    window = await _read(source, container_id, since_ns, until_ns, READ_LINES, line_bytes)
+    # A read that may have been cut kept only the newest lines, and its oldest may be the middle
+    # of an event; lines from before the window would not join on to them, so none are read.
+    if window.cut:
+        return window, None
+    context = await _read(
+        source, container_id, since_ns - CONTEXT_NS, since_ns, CONTEXT_LINES, line_bytes
+    )
+    return window, context
+
+
 @router.get("/api/streams/{stream_id}/logs")
 async def stream_logs(request: Request, stream_id: str) -> JSONResponse:
     wanted = path_id(stream_id, NO_SUCH_STREAM)
     after_ns = whole_number(
         request, "after_ns", 0, MAX_ID, "after_ns must be a position in nanoseconds."
     )
+    if after_ns is not None:
+        now_ns = request.app.state.clock() * _MS
+        if abs(now_ns - after_ns) > MAX_RANGE_MS * _MS:
+            raise HTTPException(
+                status_code=422, detail="after_ns must be within 7 days of the hub's clock."
+            )
     # A live tail reads on from its position, whatever range the page last asked for.
     since_ns, until_ns = (after_ns, None) if after_ns is not None else _range(request)
     limit = whole_number(
@@ -161,17 +195,24 @@ async def stream_logs(request: Request, stream_id: str) -> JSONResponse:
     source: Source | None = request.app.state.sources.get(target.source_id)
     if source is None:
         raise HTTPException(status_code=503, detail=NOT_READING)
-    container = target.container_id
-    lines = await _read(source, container, since_ns, until_ns, READ_LINES, line_bytes)
-    # A read that reached its cap kept only the newest lines, and its oldest may be the middle
-    # of an event; lines from before the window would not join on to them, so none are read.
-    window_cut = len(lines) >= READ_LINES
-    joined, cut = lines, window_cut
-    if not window_cut:
-        context = await _read(
-            source, container, since_ns - CONTEXT_NS, since_ns, CONTEXT_LINES, line_bytes
-        )
-        joined, cut = context + lines, len(context) >= CONTEXT_LINES
+    slots: asyncio.Semaphore = request.app.state.log_reads
+    try:
+        async with asyncio.timeout(SLOT_WAIT_S):
+            await slots.acquire()
+    except TimeoutError:
+        raise HTTPException(status_code=503, detail=TOO_MANY) from None
+    try:
+        async with asyncio.timeout(READ_DEADLINE_S):
+            window, context = await _window_and_context(
+                source, target.container_id, since_ns, until_ns, line_bytes
+            )
+    except TimeoutError:
+        raise HTTPException(status_code=503, detail=TOO_SLOW) from None
+    finally:
+        slots.release()
+    lines = window.lines
+    joined = lines if context is None else context.lines + lines
+    cut = window.cut or (context is not None and context.cut)
     # Joining and redacting a full read takes long enough to hold up other requests.
     events, limited = await asyncio.to_thread(
         _events,
@@ -189,7 +230,7 @@ async def stream_logs(request: Request, stream_id: str) -> JSONResponse:
     return JSONResponse(
         {
             "events": events,
-            "truncated": limited or window_cut,
+            "truncated": limited or cut,
             "until_ns": str(position),
         }
     )

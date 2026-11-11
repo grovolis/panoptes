@@ -1,3 +1,4 @@
+import asyncio
 import time
 import weakref
 from collections.abc import AsyncIterator, Callable, Mapping
@@ -89,6 +90,7 @@ def create_app(
     app.state.docker_host = settings.docker_host
     # By source id; filled when the lifespan opens them, unless a test hands its own.
     app.state.sources = dict(sources) if sources is not None else {}
+    app.state.log_reads = asyncio.Semaphore(logs.MAX_READS)
     app.state.global_limit = GlobalLimit()
     app.state.known_addresses = KnownAddresses()
     # Each check of an address's lockout and the failure it may record happen under its lock, so

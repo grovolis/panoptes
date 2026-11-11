@@ -156,34 +156,51 @@ class FakeDocker:
         wanted = {False: query.get("stdout") == ["1"], True: query.get("stderr") == ["1"]}
         assert wanted[False] or wanted[True]
         # In the order they were stored, which is not timestamp order across the two streams.
-        entries = [e for e in container.lines if container.tty or wanted[e[1]]]
+        entries = [(*e, 0) for e in container.lines if container.tty or wanted[e[1]]]
         if tail != "all":
-            # As Docker's json-file driver does: the tail of the whole log first, then the range.
-            entries = entries[len(entries) - min(int(tail), len(entries)) :]
-        for ts_ns, stderr, payload in entries:
+            # As Docker's json-file driver does: the tail of the whole log first, then the range,
+            # with each part of a long line counted as an entry, so the tail can start inside one.
+            room = int(tail)
+            start = len(entries)
+            while start > 0 and room > 0:
+                parts = _parts(entries[start - 1][2])
+                start -= 1
+                if parts > room:
+                    entries[start] = (*entries[start][:3], parts - room)
+                room -= parts
+            entries = entries[start:]
+        for ts_ns, stderr, payload, skip in entries:
             if ts_ns < since_ns or (until_ns is not None and ts_ns > until_ns):
                 continue
-            for piece in _framed(docker_ts(ts_ns).encode() + b" ", payload, stderr, container.tty):
+            prefix = docker_ts(ts_ns).encode() + b" "
+            for piece in _framed(prefix, payload, stderr, container.tty, skip):
                 if self.slow:
                     await asyncio.sleep(self.slow)
                 await send({"type": "http.response.body", "body": piece, "more_body": True})
         await send({"type": "http.response.body", "body": b"", "more_body": False})
 
 
-def _framed(prefix: bytes, payload: bytes, stderr: bool, tty: bool) -> Iterator[bytes]:
+def _parts(payload: bytes) -> int:
+    return max(-(-len(payload) // PARTIAL), 1)
+
+
+def _framed(
+    prefix: bytes, payload: bytes, stderr: bool, tty: bool, skip: int = 0
+) -> Iterator[bytes]:
     """One log entry as Docker sends it, a chunk at a time, never copying the payload whole.
 
     Docker stores a line longer than 16 KiB as several partial messages and sends each behind the
     same timestamp, in a frame of its own unless there is a terminal; only the last ends the line.
+    The first `skip` parts are left out, as when a tail starts inside the line.
     """
     if tty:
         # No frames, so the repeated timestamps sit inside the line.
-        for start in range(0, max(len(payload), 1), PARTIAL):
+        for start in range(skip * PARTIAL, max(len(payload), 1), PARTIAL):
             yield prefix
             yield payload[start : start + PARTIAL]
         yield b"\n"
         return
-    starts = range(0, len(payload), PARTIAL) if payload else range(1)
+    starts = range(skip * PARTIAL, len(payload), PARTIAL) if payload else range(1)
     for start in starts:
         piece = payload[start : start + PARTIAL]
         last = start + PARTIAL >= len(payload)
