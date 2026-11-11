@@ -99,7 +99,12 @@ def declared(table: sa.Table) -> dict[str, Any]:
         ),
         "indexes": sorted(
             (
-                (i.name, [column.name for column in i.columns], bool(i.unique))
+                (
+                    i.name,
+                    [column.name for column in i.columns],
+                    bool(i.unique),
+                    _condition(i.dialect_options["sqlite"].get("where")),
+                )
                 for i in table.indexes
             ),
             key=repr,
@@ -117,6 +122,11 @@ def declared(table: sa.Table) -> dict[str, Any]:
             key=repr,
         ),
     }
+
+
+def _condition(where: Any) -> str | None:
+    """The condition of a partial index, written the same way from either side."""
+    return None if where is None else " ".join(str(where).split()).upper()
 
 
 def reflected(connection: sa.Connection, inspector: sa.Inspector, name: str) -> dict[str, Any]:
@@ -141,7 +151,12 @@ def reflected(connection: sa.Connection, inspector: sa.Inspector, name: str) -> 
         ),
         "indexes": sorted(
             (
-                (i["name"], list(i["column_names"]), bool(i["unique"]))
+                (
+                    i["name"],
+                    list(i["column_names"]),
+                    bool(i["unique"]),
+                    _condition(i.get("dialect_options", {}).get("sqlite_where")),
+                )
                 for i in inspector.get_indexes(name)
             ),
             key=repr,
@@ -173,7 +188,10 @@ def facet_differences(label: str, left: Any, right: Any) -> list[str]:
 
 
 def differences(db: Path, metadata: sa.MetaData) -> list[str]:
-    """Every way the migrated database and the declared metadata disagree, in either direction."""
+    """The ways the migrated database and the declared metadata disagree, in either direction,
+    in the facets compared: tables, columns with their types, nullability and defaults, keys,
+    indexes with their conditions, foreign keys and AUTOINCREMENT. CHECK constraints and other
+    table options are not compared; the schema declares none."""
     engine = sa.create_engine(sa.URL.create("sqlite", database=str(db)))
     try:
         with engine.connect() as connection:
@@ -206,7 +224,7 @@ def test_migration_creates_exactly_the_declared_schema(tmp_path: Path) -> None:
     upgrade_to_head(db)
     assert sorted(schema.metadata.tables) == sorted(TABLES)
     assert differences(db, schema.metadata) == []
-    assert current_revision(db) == "0003"
+    assert current_revision(db) == "0004"
 
 
 @pytest.mark.parametrize(
@@ -218,6 +236,12 @@ def test_migration_creates_exactly_the_declared_schema(tmp_path: Path) -> None:
         ("DROP INDEX ix_issue_samples_issue_id", "issue_samples.indexes"),
         ("DROP INDEX ix_issues_stream_id", "issues.indexes"),
         ("CREATE INDEX ix_extra ON runs (started_ms)", "runs.indexes"),
+        ("DROP INDEX ux_issues_source_kind_key", "issues.indexes"),
+        (
+            "DROP INDEX ux_issues_stream_kind_key; CREATE UNIQUE INDEX ux_issues_stream_kind_key "
+            "ON issues (source_id, stream_id, kind, key)",
+            "issues.indexes",
+        ),
         ("CREATE TABLE stray (id INTEGER)", "table stray is migrated but not declared"),
         ("DROP TABLE settings", "table settings is declared but not migrated"),
     ],
@@ -228,7 +252,7 @@ def test_comparison_fails_when_the_migrated_database_drifts(
     db = tmp_path / "p.db"
     upgrade_to_head(db)
     with closing(sqlite3.connect(db)) as conn, conn:
-        conn.execute(statement)
+        conn.executescript(statement)
     assert any(expected in line for line in differences(db, schema.metadata))
 
 
@@ -321,7 +345,7 @@ def test_upgrades_a_milestone_1_database(tmp_path: Path) -> None:
     upgrade_to(db, "0001")
     assert current_revision(db) == "0001"
     upgrade_to_head(db)
-    assert current_revision(db) == "0003"
+    assert current_revision(db) == "0004"
     assert differences(db, schema.metadata) == []
 
 
@@ -357,6 +381,76 @@ def test_the_stream_checkpoint_becomes_text(tmp_path: Path) -> None:
     assert columns["checkpoint_ns"] == "BIGINT" and "checkpoint" not in columns
     upgrade_to_head(db)
     assert differences(db, schema.metadata) == []
+
+
+_ISSUE = (
+    "INSERT INTO issues (source_id, stream_id, kind, key, title, status, first_seen_ms, "
+    "last_seen_ms, count, episode_started_ms, returns) VALUES (?, ?, ?, ?, 't', 'untriaged', "
+    "1, 1, 1, 1, '[]')"
+)
+
+
+def _rows_at_0003(db: Path) -> None:
+    """A 0003 database holding two issues for the same key of a stream, and two for the same
+    key of the source as a whole, as only two runs without the lease could have made."""
+    upgrade_to(db, "0003")
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute(
+            "INSERT INTO sources (id, kind, name, config, created_ms, learning_until_ms) "
+            "VALUES (1, 'docker_local', 'local', '{}', 1, 1)"
+        )
+        conn.execute(
+            "INSERT INTO streams (id, source_id, key, name, container_id, image, image_id, "
+            "created_ms, log_driver, logs_available, ignored, status, restart_count, "
+            "restart_samples, first_seen_ms, last_listed_ms, gone) VALUES (1, 1, 'web', 'web', "
+            "'c', 'i', 'sha256:aa', 1, 'json-file', 1, 0, 'running', 0, '[]', 1, 1, 0)"
+        )
+        for stream_id, kind, key in [
+            (1, "log", "aa"),
+            (1, "log", "aa"),
+            (1, "log", "bb"),
+            (None, "observation", "obs:unreachable"),
+            (None, "observation", "obs:unreachable"),
+            (1, "observation", "obs:unreachable"),
+        ]:
+            conn.execute(_ISSUE, (1, stream_id, kind, key))
+        conn.execute(
+            "INSERT INTO issue_samples (issue_id, at_ms, slot, text) VALUES (2, 1, 'first', 'x')"
+        )
+
+
+def _issue_keys(db: Path) -> list[tuple[int, int | None, str, str]]:
+    with closing(sqlite3.connect(db)) as conn:
+        return list(conn.execute("SELECT id, stream_id, kind, key FROM issues ORDER BY id"))
+
+
+def test_an_issue_key_becomes_unique_and_older_duplicates_keep_theirs(tmp_path: Path) -> None:
+    db = tmp_path / "p.db"
+    _rows_at_0003(db)
+    upgrade_to_head(db)
+    assert differences(db, schema.metadata) == []
+    # The oldest issue of a key keeps it, as find_issues always chose; a later one keeps its
+    # rows under a key that no fingerprint can take.
+    assert _issue_keys(db) == [
+        (1, 1, "log", "aa"),
+        (2, 1, "log", "aa#2"),
+        (3, 1, "log", "bb"),
+        (4, None, "observation", "obs:unreachable"),
+        (5, None, "observation", "obs:unreachable#5"),
+        (6, 1, "observation", "obs:unreachable"),
+    ]
+    with closing(sqlite3.connect(db)) as conn:
+        assert conn.execute("SELECT issue_id FROM issue_samples").fetchall() == [(2,)]
+        for stream_id, key in ((1, "aa"), (None, "obs:unreachable")):
+            kind = "log" if stream_id else "observation"
+            with pytest.raises(sqlite3.IntegrityError):
+                conn.execute(_ISSUE, (1, stream_id, kind, key))
+        # The same key in another kind, or for the source rather than a stream, is another issue.
+        conn.execute(_ISSUE, (1, 1, "observation", "aa"))
+        conn.execute(_ISSUE, (1, None, "log", "aa"))
+    downgrade_to(db, "0003")
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute(_ISSUE, (1, 1, "log", "aa"))
 
 
 async def _insert(engine: AsyncEngine, table: sa.Table, **values: Any) -> int:

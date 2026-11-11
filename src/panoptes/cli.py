@@ -10,27 +10,58 @@ from panoptes.ports import port_from_environment
 # lives in panoptes.commands, imported when it runs.
 _HEALTH_REQUEST = b"GET /api/health HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n"
 _MAX_REPLY = 64 * 1024
+# The whole check, connection and reply together, inside Docker's own five seconds.
+HEALTH_DEADLINE_SECONDS = 3.0
 
 
 def _healthcheck() -> int:
     import json
     import socket
+    import time
 
     port = port_from_environment()
+    deadline = time.monotonic() + HEALTH_DEADLINE_SECONDS
+
+    def left() -> float:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        return remaining
+
     try:
-        with socket.create_connection(("127.0.0.1", port), timeout=3) as connection:
+        with socket.create_connection(("127.0.0.1", port), timeout=left()) as connection:
             connection.sendall(_HEALTH_REQUEST)
             reply = b""
             # HTTP/1.0, so the hub closes the connection after its reply.
-            while len(reply) <= _MAX_REPLY and (chunk := connection.recv(_MAX_REPLY)):
+            while len(reply) <= _MAX_REPLY:
+                connection.settimeout(left())
+                chunk = connection.recv(_MAX_REPLY)
+                if not chunk:
+                    break
                 reply += chunk
         head, _, body = reply.partition(b"\r\n\r\n")
         status = head.split(b"\r\n", 1)[0].split()
-        healthy = len(status) >= 2 and status[1] == b"200"
-        parsed = json.loads(body) if healthy else None
-    except OSError, ValueError:
-        return 1
-    return 0 if isinstance(parsed, dict) and parsed.get("status") == "ok" else 1
+        code = status[1].decode("ascii", "replace") if len(status) >= 2 else ""
+        code = code if code.isdigit() and len(code) == 3 else "none"
+        parsed = json.loads(body) if code == "200" else None
+    except TimeoutError:
+        return _unhealthy(f"no reply within {HEALTH_DEADLINE_SECONDS:g} seconds")
+    except OSError as error:
+        return _unhealthy(f"no connection to port {port}: {error.strerror or type(error).__name__}")
+    except ValueError, RecursionError:
+        return _unhealthy("a reply that is not the hub's")
+    if not isinstance(parsed, dict):
+        return _unhealthy(
+            f"HTTP status {code}" if code != "200" else "a reply that is not the hub's"
+        )
+    if parsed.get("status") != "ok":
+        return _unhealthy("the hub reports a problem")
+    return 0
+
+
+def _unhealthy(reason: str) -> int:
+    print(f"panoptes: unhealthy: {reason}", file=sys.stderr)
+    return 1
 
 
 def _version() -> int:

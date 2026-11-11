@@ -52,6 +52,7 @@ class StoredStream:
     id: int
     snapshot: StreamSnapshot
     checkpoint: str | None
+    last_event_ms: int | None = None
 
 
 @dataclass(frozen=True)
@@ -152,6 +153,8 @@ async def get_stream(conn: AsyncConnection, source_id: int, key: str) -> StoredS
                 c.image_id,
                 c.created_ms,
                 c.status,
+                c.first_seen_ms,
+                c.last_event_ms,
             ).where(c.source_id == source_id, c.key == key)
         )
     ).one_or_none()
@@ -166,8 +169,9 @@ async def get_stream(conn: AsyncConnection, source_id: int, key: str) -> StoredS
         image_id=row.image_id,
         created_ms=row.created_ms,
         status=row.status,
+        first_seen_ms=row.first_seen_ms,
     )
-    return StoredStream(row.id, snapshot, row.checkpoint)
+    return StoredStream(row.id, snapshot, row.checkpoint, row.last_event_ms)
 
 
 async def save_stream(
@@ -287,13 +291,68 @@ async def busy_hours(conn: AsyncConnection, stream_id: int, after_ms: int, until
     return int(result.scalar_one())
 
 
+# The one row per stream that counts the events of patterns past the cap. A fingerprint is hex,
+# so no pattern's row can take this key.
+OVERFLOW = "overflow"
+
+
+def merged_count(previous: PatternCount | None, more: PatternCount) -> PatternCount:
+    if previous is None:
+        return more
+    levels = [lv for lv in (previous.level, more.level) if lv is not None]
+    return PatternCount(
+        max(levels) if levels else None,
+        previous.count + more.count,
+        min(previous.first_seen_ms, more.first_seen_ms),
+        max(previous.last_seen_ms, more.last_seen_ms),
+    )
+
+
+async def _known_patterns(
+    conn: AsyncConnection, stream_id: int, fingerprints: Sequence[str]
+) -> set[str]:
+    c = patterns.c
+    known: set[str] = set()
+    for start in range(0, len(fingerprints), _CHUNK):
+        rows = await conn.execute(
+            select(c.fingerprint).where(
+                c.stream_id == stream_id, c.fingerprint.in_(fingerprints[start : start + _CHUNK])
+            )
+        )
+        known.update(rows.scalars())
+    return known
+
+
 async def add_patterns(
-    conn: AsyncConnection, stream_id: int, counts: Mapping[str, PatternCount]
+    conn: AsyncConnection, stream_id: int, counts: Mapping[str, PatternCount], *, cap: int
 ) -> None:
+    """Count a batch's patterns in. A stream holds at most `cap` rows of patterns: the events
+    of a new pattern past that are counted in its overflow row, so that a log writing a new
+    line every time cannot grow the index without bound."""
     if not counts:
         return
+    c = patterns.c
+    held = (
+        await conn.execute(
+            select(func.count()).where(c.stream_id == stream_id, c.fingerprint != OVERFLOW)
+        )
+    ).scalar_one()
+    known = await _known_patterns(conn, stream_id, list(counts))
+    room = max(cap - held, 0)
+    kept: dict[str, PatternCount] = {}
+    overflow: PatternCount | None = None
+    for fp, count in counts.items():
+        if fp in known:
+            kept[fp] = count
+        elif room > 0 and fp != OVERFLOW:
+            room -= 1
+            kept[fp] = count
+        else:
+            overflow = merged_count(overflow, count)
+    if overflow is not None:
+        kept[OVERFLOW] = overflow
     statement = insert(patterns)
-    c, new = patterns.c, statement.excluded
+    new = statement.excluded
     await conn.execute(
         statement.on_conflict_do_update(
             index_elements=[c.stream_id, c.fingerprint],
@@ -313,12 +372,14 @@ async def add_patterns(
                 "first_seen_ms": p.first_seen_ms,
                 "last_seen_ms": p.last_seen_ms,
             }
-            for fp, p in counts.items()
+            for fp, p in kept.items()
         ],
     )
 
 
-async def get_ignore_rules(conn: AsyncConnection, stream_id: int) -> IgnoreRules:
+async def get_ignore_rules(conn: AsyncConnection, stream_id: int | None) -> IgnoreRules:
+    """The rules that apply to a stream, or with None to a stream not stored yet: the global
+    ones."""
     c = ignore_rules.c
     rows = await conn.execute(
         select(c.kind, c.stream_id, c.value)
@@ -331,7 +392,7 @@ async def get_ignore_rules(conn: AsyncConnection, stream_id: int) -> IgnoreRules
         if kind == "fingerprint":
             fingerprints.add(value)
         elif kind == "stream":
-            whole_stream = whole_stream or rule_stream == stream_id
+            whole_stream = whole_stream or (stream_id is not None and rule_stream == stream_id)
         elif kind == "regex":
             regexes.append(value)
     return IgnoreRules(frozenset(fingerprints), whole_stream, tuple(regexes))
@@ -538,12 +599,12 @@ async def add_samples(
     have_first = (
         await conn.execute(select(func.count()).where(c.issue_id == issue_id, c.slot == "first"))
     ).scalar_one()
+    chosen_first = list(first[: max(keep_first - have_first, 0)])
+    # A line kept as one of the first is not kept again as a recent one.
+    recent = [sample for sample in recent if sample not in chosen_first]
     rows = [
         {"issue_id": issue_id, "at_ms": at_ms, "slot": slot, "text": text}
-        for slot, chosen in (
-            ("first", first[: max(keep_first - have_first, 0)]),
-            ("recent", recent),
-        )
+        for slot, chosen in (("first", chosen_first), ("recent", recent))
         for at_ms, text in chosen
     ]
     if not rows:
@@ -666,10 +727,12 @@ async def release_lease(conn: AsyncConnection, holder: str) -> None:
 
 
 async def reclaim_lease(
-    conn: AsyncConnection, host: str, has_gone: Callable[[Mapping[str, object]], bool]
+    conn: AsyncConnection,
+    is_ours: Callable[[Mapping[str, object]], bool],
+    has_gone: Callable[[Mapping[str, object]], bool],
 ) -> bool:
-    """Remove the lease if a process on `host` holds it and `has_gone` says that process has
-    ended; never any other lease."""
+    """Remove the lease if `is_ours` says its holder ran where this process does and `has_gone`
+    says that process has ended; never any other lease."""
     raw = (
         await conn.execute(select(cast(settings.c.value, Text)).where(settings.c.key == LEASE_KEY))
     ).scalar()
@@ -679,7 +742,7 @@ async def reclaim_lease(
         value = json.loads(raw)
     except ValueError, RecursionError:
         return False
-    if not isinstance(value, dict) or value.get("host") != host or not has_gone(value):
+    if not isinstance(value, dict) or not is_ours(value) or not has_gone(value):
         return False
     # Only the lease as it was read: a run that took it meanwhile keeps it.
     result = await conn.execute(

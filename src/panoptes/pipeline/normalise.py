@@ -7,9 +7,10 @@ found by any text rule lies within the first 120 characters. A change that adds 
 pathological-line test beside the others in the tests for this module.
 """
 
+import heapq
 import json
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 
 from panoptes.pipeline.types import Level, LogEvent, RawLine
 
@@ -85,6 +86,36 @@ _NODE_LOCATION = re.compile(r"(?:node:\S+|\S+\.(?:[cm]?js|jsx|ts|tsx)):\d+$")
 _NODE_CARET = re.compile(r"[ \t]*\^+[ \t]*$")
 _NODE_EMITTED = ("Emitted '", " at:")
 _NODE_VERSION = re.compile(r"Node\.js v\d+[.\d]*$")
+
+# A private key's armour lines. A logger that prefixes every line it writes makes each line of a
+# key its own event, and redaction only sees a key whole inside one event, so the lines from a
+# BEGIN to its END stay together, beyond the usual cap: a 4096-bit RSA key has 51 lines of body.
+# Only lines that look like the inside of a key join, so that text quoting a BEGIN line does not
+# swallow the lines after it.
+_KEY_ARMOUR = re.compile(
+    r"-{5}(BEGIN|END)[ A-Z0-9]{0,40}PRIVATE KEY(?: BLOCK)?-{5}", re.IGNORECASE | re.ASCII
+)
+_KEY_BODY = re.compile(
+    r"(?:^|[ \t])"
+    r"(?:[A-Za-z0-9+/]{16,}={0,2}|[A-Za-z0-9+/]*={1,2}|(?:Proc-Type|DEK-Info|Comment):.*)"
+    r"[ \t]*$",
+    re.ASCII,
+)
+KEY_BLOCK_LINES = 128
+
+
+def _opens_key(text: str, inside: bool) -> bool:
+    """Whether a private key block is still open after this line, given whether it was before."""
+    if "-----" not in text:
+        return inside
+    for armour in _KEY_ARMOUR.finditer(text):
+        inside = armour.group(1).upper() == "BEGIN"
+    return inside
+
+
+def _continues_key(text: str) -> bool:
+    return not text.strip() or "-----" in text or _KEY_BODY.search(text) is not None
+
 
 # What a line is, for deciding whether it continues the event before it.
 _BLANK, _INDENTED, _TRACEBACK_START, _CAUSED, _CHAIN, _OTHER = range(6)
@@ -208,11 +239,21 @@ def _group(lines: Iterable[RawLine], max_lines: int) -> Iterator[tuple[RawLine, 
     exception: RawLine | None = None
     state = _OUTSIDE
     traceback = False
+    in_key = False
     # An event that the cap cut off from its beginning is not marked as a trace again: the first
     # part carries that, and a long stack would otherwise raise one error per fifty frames.
     markable = True
 
     for line in lines:
+        if in_key:
+            room = len(texts) + len(held) < max(max_lines, KEY_BLOCK_LINES)
+            in_key = first is not None and room and _continues_key(line.text)
+            if in_key:
+                texts.extend(blank.text for blank in held)
+                held.clear()
+                texts.append(line.text)
+                in_key = _opens_key(line.text, in_key)
+                continue
         kind = _kind(line.text)
         if exception is not None and first is not None:
             if kind == _INDENTED and _FRAME.match(line.text):
@@ -221,6 +262,7 @@ def _group(lines: Iterable[RawLine], max_lines: int) -> Iterator[tuple[RawLine, 
                 yield first, texts, traceback and markable
                 first, texts, traceback, markable = exception, [exception.text], False, True
                 state = _OUTSIDE
+                in_key = _opens_key(exception.text, False)
             exception = None
         if (
             first is not None
@@ -264,7 +306,9 @@ def _group(lines: Iterable[RawLine], max_lines: int) -> Iterator[tuple[RawLine, 
                 state = _OUTSIDE
             traceback = False
             markable = not capped
+            in_key = False
         state, traceback = _advance(kind, state, traceback, line.text)
+        in_key = _opens_key(line.text, in_key)
 
     if exception is not None and first is not None:
         yield first, texts, traceback and markable
@@ -467,6 +511,26 @@ def _from_json(text: str) -> Level | None:
     return None
 
 
+# A level key and its value in a JSON line the length limit cut, which no longer parses. Bounded
+# on both sides, and found by a search that only a quote can start.
+_CUT_JSON_LEVEL = re.compile(
+    r'"(?:level|lvl|severity|levelname|log\.level)"[ \t]{0,8}:[ \t]{0,8}'
+    r'(?:"([A-Za-z]{1,12})"|([0-9]{1,3})(?![0-9]))',
+    re.ASCII,
+)
+
+
+def _from_cut_json(text: str) -> Level | None:
+    stripped = text.strip()
+    if not (stripped.startswith("{") and stripped.endswith(TRUNCATED)):
+        return None
+    found = _CUT_JSON_LEVEL.search(stripped)
+    if found is None:
+        return None
+    name, number = found.groups()
+    return _from_value(name if name is not None else int(number))
+
+
 def _level_pairs(text: str, end: int) -> Iterator[re.Match[str]]:
     if "level=" not in text and "lvl=" not in text:
         return
@@ -613,7 +677,7 @@ def _from_text(text: str) -> Level | None:
 
 
 def detect_level(text: str) -> Level | None:
-    for detect in (_from_json, _from_logfmt, _from_syslog):
+    for detect in (_from_json, _from_cut_json, _from_logfmt, _from_syslog):
         level = detect(text)
         if level is not None:
             return level
@@ -630,3 +694,15 @@ def to_events(lines: Iterable[RawLine], max_bytes: int) -> Iterator[LogEvent]:
         if traceback and (level is None or level < Level.ERROR):
             level = Level.ERROR
         yield LogEvent(first.ts_ns, "\n".join(texts), level, len(texts))
+
+
+def batch_events(lines: Sequence[RawLine], max_bytes: int) -> Iterator[LogEvent]:
+    """The events of a batch read from both output streams, in time order.
+
+    Each stream is joined on its own and the two are merged afterwards: a line written to stdout
+    while a trace went to stderr lands inside the trace by time, and would cut it in two.
+    """
+    out = to_events((line for line in lines if not line.stderr), max_bytes)
+    err = to_events((line for line in lines if line.stderr), max_bytes)
+    # Stable, so that where the two share a time stdout's event comes first, as its line did.
+    return heapq.merge(out, err, key=lambda event: event.ts_ns)

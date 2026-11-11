@@ -41,3 +41,20 @@ def test_start_time_reads_proc_where_there_is_one(tmp_path: object) -> None:
         assert isinstance(started, int) and started > 0
     else:
         assert started is None
+
+
+def test_the_identity_names_the_boot_and_the_pid_namespace_where_proc_says() -> None:
+    mine = process.identity()
+    if os.path.exists("/proc/sys/kernel/random/boot_id"):
+        assert isinstance(mine["boot"], str) and mine["boot"]
+        assert isinstance(mine["pid_ns"], int)
+    else:
+        assert mine["boot"] is None and mine["pid_ns"] is None
+
+
+def test_a_lease_is_from_this_place_only_if_host_boot_and_namespace_all_match() -> None:
+    mine = {"host": "h", "boot": "b", "pid_ns": 1, "pid": 5}
+    assert process.same_place({"host": "h", "boot": "b", "pid_ns": 1, "pid": 9}, mine)
+    assert not process.same_place({"host": "h", "boot": "b", "pid_ns": 2}, mine)
+    assert not process.same_place({"host": "h", "pid_ns": 1}, mine)
+    assert not process.same_place({"host": "g", "boot": "b", "pid_ns": 1}, mine)

@@ -2,9 +2,10 @@
 the state, applies one of these and stores the result, so every rule here can be tested without a
 database or a clock."""
 
+import math
 import statistics
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from enum import StrEnum
 
 
@@ -37,7 +38,12 @@ class Policy:
 
     def __post_init__(self) -> None:
         # Zero or negative values do not mean "off": a clear_runs of 0 would resolve an issue on its
-        # first clear run and a flapping_returns of 1 would flag every return.
+        # first clear run and a flapping_returns of 1 would flag every return. NaN compares false
+        # with everything, so it would pass every check below and then never escalate.
+        for item in fields(self):
+            value = getattr(self, item.name)
+            if isinstance(value, float) and not math.isfinite(value):
+                raise ValueError(f"{item.name} must be a finite number, not {value}")
         for name in (
             "escalation_multiple",
             "resolve_after_ms",

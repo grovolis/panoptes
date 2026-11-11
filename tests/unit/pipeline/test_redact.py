@@ -602,6 +602,21 @@ PATHOLOGICAL = {
     "a long credential ending in a key": "AUTH PLAIN " + "a" * SIZE + "password = y",
     "a credential of glued scheme words": "AUTH PLAIN " + _repeat("xBearer") + " y",
     "header names before a line break": _repeat("authorization=\nBearer x "),
+    # A secret key that ends a line after a prefix takes the indented lines below it.
+    "prefixed keys ending lines": _repeat("ERROR password:\n"),
+    "prefixed keys over deeper lines": _repeat("ERROR password:\n  a\n"),
+    "prefixed keys at deepening indents": "".join(f"{' ' * i}x secret:\n" for i in range(600)),
+    "a prefixed key over a long block": "ERROR password:\n" + _repeat("  x: y\n"),
+    "unclosed elements over lines": _repeat("ERROR <password>\n  x\n"),
+    "unclosed elements with a word on one line": _repeat("<password> x"),
+    "unclosed elements glued on one line": _repeat("<password>ab"),
+    "unclosed elements with loose attributes": _repeat("<token id=4 x>\n"),
+    "unclosed elements with padded values": _repeat("<password>a=="),
+    "unclosed elements with ordinary words": _repeat("<password>basic "),
+    "an unclosed element before a long run of padding": "<password>" + "=" * SIZE,
+    "an unclosed element before many joined pieces": "<password>" + _repeat("a,"),
+    "unclosed elements named in an attribute": _repeat('<entry key="password">x '),
+    "unclosed elements before flags": _repeat("<password>--p "),
 }
 
 
@@ -771,6 +786,33 @@ def test_one_call_reaches_the_fixed_point() -> None:
         if redactor.redact(redactor.redact(text)) != redactor.redact(text)
     ]
     assert changed == []
+
+
+# The first line of an event as loggers write it, and what a value on the lines below may be.
+EVENT_HEADS = ("ERROR ", "WARN  ", "2026-11-10 10:00:00 ERROR [app] ", "x: ", "failed, ")
+EVENT_KEYS = ("password:", "api_key:", "secret :", "Authorization:", "credentials:", "<password>")
+EVENT_TAILS = ("", " ", "\t", " x", ":")
+EVENT_VALUE_LINES = ("  {s}", "    - {s}", "\t{s}", "  a: {s}", "  {s}: b", '  "{s}"', "  {s} x")
+EVENT_AFTER = ("", "\nnext", "\n  more", "\n\n  more", "\n</password>")
+
+
+def test_a_secret_below_a_prefixed_key_never_survives_and_reaches_the_fixed_point() -> None:
+    rng = random.Random(20261111)  # noqa: S311 -- reproducible test data, not security
+    redactor = Redactor()
+    secret = "Zq9x" + "Lm2w"
+    leaks: list[str] = []
+    for _ in range(5_000):
+        head = rng.choice(EVENT_HEADS) + _generated(rng).replace("\n", " ")[:20]
+        key, tail = rng.choice(EVENT_KEYS), rng.choice(EVENT_TAILS)
+        text = f"{head} {key}{tail if tail != ':' or key.endswith('>') else ''}\n"
+        text += rng.choice(EVENT_VALUE_LINES).format(s=secret) + rng.choice(EVENT_AFTER)
+        once = redactor.redact(text)
+        assert redactor.redact(once) == once, repr(text)
+        # A blank or a word after the key on its own line makes the key's value that word, and
+        # an earlier rule may have taken the key itself for a credential (`curl -u password:`).
+        if tail in ("", ":") and key.rstrip(": ") in once and secret in once:
+            leaks.append(text)
+    assert leaks == []
 
 
 # A pair appended to a text: how it is joined on, its key, and how its value is written.
@@ -1555,6 +1597,128 @@ def test_a_container_under_a_sensitive_key_spans_lines(line: str, expected: str)
     assert Redactor().redact(line) == expected
 
 
+PADDED_VALUE = "QmFzZTY0" + "cGFkZGVkZg=="
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        # A logger's prefix comes before the key on the first line of a real event, so a secret
+        # key that ends its line takes the indented lines after it wherever it stands.
+        (f"ERROR api_key:\n  {SHORT_6}", f"ERROR api_key:\n  {REDACTED}"),
+        (f"WARN  secret:\n    {SHORT_6}", f"WARN  secret:\n    {REDACTED}"),
+        (
+            f"ERROR invalid settings: smtp_password:\n  {SHORT_6}",
+            f"ERROR invalid settings: smtp_password:\n  {REDACTED}",
+        ),
+        (
+            f"2026-11-10 10:00:00 ERROR [app] password:\n  - {SHORT_6}\n  - {SHORT_7}",
+            f"2026-11-10 10:00:00 ERROR [app] password:\n  - {REDACTED}\n  - {REDACTED}",
+        ),
+        (
+            f"ERROR credentials:\n  user: app\n  value: {SHORT_6}",
+            f"ERROR credentials:\n  user: {REDACTED}\n  value: {REDACTED}",
+        ),
+        (f"ERROR api_keys:\n  {SHORT_6}: service", f"ERROR api_keys:\n  {REDACTED}: {REDACTED}"),
+        # A header key with nothing after it on its line heads a block like any secret key.
+        (f"Authorization:\n  {SHORT_6}", f"Authorization:\n  {REDACTED}"),
+        (f"ERROR Authorization:\n  value: {SHORT_6}", f"ERROR Authorization:\n  value: {REDACTED}"),
+        # The block ends at the first line that is not indented further than the key's line.
+        (
+            f"ERROR db password:\n  {SHORT_6}\nnext line",
+            f"ERROR db password:\n  {REDACTED}\nnext line",
+        ),
+        # A prose key in a sentence still ends it: what follows is a stack trace.
+        (
+            f'ERROR could not read token:\n  File "a.py", line 3\n    {SHORT_6}',
+            f'ERROR could not read token:\n  File "a.py", line 3\n    {SHORT_6}',
+        ),
+        # A sensitive element left open, whose tag leads onto the lines after it, loses
+        # everything after the tag: its text there, and on the tag's own line.
+        (
+            f"ERROR could not parse <password>\n  {SHORT_6}",
+            f"ERROR could not parse <password>{REDACTED}",
+        ),
+        (f"ERROR <secret>{SHORT_6}\n  {SHORT_7}", f"ERROR <secret>{REDACTED}"),
+        (f'<param name="password">\n  {SHORT_6}', f'<param name="password">{REDACTED}'),
+        (f"<key>\n  {HEX}{SHORT_6}", f"<key>{REDACTED}"),
+        (f"<key>\n  {SHORT_6}", f"<key>\n  {SHORT_6}"),
+        ("<password>\n  ", "<password>\n  "),
+        # On one line, or with words or loose attributes after the tag, only a value glued to
+        # the tag goes; the words after it are text, and a tag with nothing glued to it is text
+        # that reads like one.
+        (f"<secret>{SHORT_6} and more", f"<secret>{REDACTED} and more"),
+        (f"<secret>{SHORT_6} and more\n  next", f"<secret>{REDACTED} and more\n  next"),
+        (f"<password>{SHORT_6}", f"<password>{REDACTED}"),
+        (
+            f"ERROR could not parse <password>{SHORT_6}",
+            f"ERROR could not parse <password>{REDACTED}",
+        ),
+        (f"<token>{SHORT_6} x", f"<token>{REDACTED} x"),
+        # What another rule reads after the tag is read by it first: a pair glued to the tag,
+        # a scheme and its credential, a key with its value after a blank.
+        (
+            f'WARN <entry key="password">secret="{SHORT_6}"/>',
+            f'WARN <entry key="{REDACTED}">secret="{REDACTED}"/>',
+        ),
+        (f'<password>{{"password"= "{SHORT_6}"}}', f'<password>{{"password"= "{REDACTED}"}}'),
+        (f"<password>AUTH PLAIN {SHORT_6}", f"<password>{REDACTED} {REDACTED} {REDACTED}"),
+        (f"<password>AUTH LOGIN {SHORT_6}", f"<password>{REDACTED} {REDACTED} {REDACTED}"),
+        (f"<password>api_key: {SHORT_6}", f"<password>api_key: {REDACTED}"),
+        (f"<password>{SHORT_6}=7xLm9", f"<password>{REDACTED}"),
+        # A value of punctuation or of letters outside ASCII is a value like any other.
+        ("<password>!@#$%^&*", f"<password>{REDACTED}&{REDACTED}"),
+        ("<password>pässwörd€ more", f"<password>{REDACTED} more"),
+        ("<secret>————", f"<secret>{REDACTED}"),
+        ("<password>refused ¡¿", f"<password>{REDACTED} {REDACTED}"),
+        ("<password>none", "<password>none"),
+        # A separator with no marker after it is padding or text, not a key another rule read.
+        (f"<SMTP_PASSWORD>{SHORT_6}= =", f"<SMTP_PASSWORD>{REDACTED} ="),
+        (f"<passwd>{SHORT_6}: -v -v", f"<passwd>{REDACTED} -v -v"),
+        (f"<password>{SHORT_6},2xLm9", f"<password>{REDACTED},{REDACTED}"),
+        (f"<password>basic {SHORT_6} x", f"<password>{REDACTED} {REDACTED} x"),
+        (f"<password>basic {PADDED_VALUE}", f"<password>{REDACTED} {REDACTED}"),
+        (f"<password>refused {SHORT_6}", f"<password>{REDACTED} {REDACTED}"),
+        (f"<password>Token --api-key {SHORT_6}", f"<password>{REDACTED} --api-key {REDACTED}"),
+        (f"<secret>{PADDED_VALUE},x=1", f"<secret>{REDACTED},{REDACTED}"),
+        (f"<secret>'{PADDED_VALUE}' more", f"<secret>{REDACTED} more"),
+        ("<password>null</ok>", "<password>null</ok>"),
+        ("<password>", "<password>"),
+        ("<password>  ", "<password>  "),
+        (f"<key>{SHORT_6}", f"<key>{SHORT_6}"),
+        (f"<key>{HEX}{SHORT_6}", f"<key>{REDACTED}"),
+        (
+            "usage: tool --password <password> [options]",
+            "usage: tool --password [redacted] [options]",
+        ),
+        ("<Session id=42 at 0x7f3a>", "<Session id=42 at 0x7f3a>"),
+        (
+            'closing <Session id=42 at 0x7f3a>\n  File "a.py", line 3',
+            'closing <Session id=42 at 0x7f3a>\n  File "a.py", line 3',
+        ),
+        ("missing required argument <token> for x", "missing required argument <token> for x"),
+        ("expected Vec<Token> but found x", "expected Vec<Token> but found x"),
+        ('<input type="password"> has no label', '<input type="password"> has no label'),
+        # A closed element, or one closed by another element's tag, is read as before.
+        (f"<password>{SHORT_6}</password> ok", f"<password>{REDACTED}</password> ok"),
+        # A private key block in one event goes from its armour to its end, whatever prefix
+        # each of its lines carries, or to the end of the event if its end never came.
+        (
+            f"ERROR {DASHES}BEGIN RSA PRIVATE KEY{DASHES}\nERROR {KEY_BODY[0]}\n"
+            f"ERROR {KEY_BODY[1]}\nERROR {DASHES}END RSA PRIVATE KEY{DASHES}",
+            f"ERROR {DASHES}BEGIN RSA PRIVATE KEY{DASHES}{REDACTED}"
+            f"{DASHES}END RSA PRIVATE KEY{DASHES}",
+        ),
+        (
+            f"ERROR {DASHES}BEGIN PRIVATE KEY{DASHES}\n  {KEY_BODY[0]}\n  {KEY_BODY[1]}",
+            f"ERROR {DASHES}BEGIN PRIVATE KEY{DASHES}{REDACTED}",
+        ),
+    ],
+)
+def test_a_value_on_the_lines_after_a_prefixed_key_is_redacted(line: str, expected: str) -> None:
+    assert Redactor().redact(line) == expected
+
+
 @pytest.mark.parametrize(
     ("name", "kind"),
     [
@@ -2042,3 +2206,14 @@ def test_cut_lines_reach_the_fixed_point_in_one_call() -> None:
         if redactor.redact(once) != once:
             changed.append(text)
     assert changed == []
+
+
+def test_the_glued_value_waits_for_the_other_rules_to_settle() -> None:
+    # Some values are read only on a second run of the rules, once a marker stands in them. The
+    # value glued to an open tag must not take the key's word before that second run reads it.
+    for line, secret in (
+        (f"ERROR <password>the key: {PASSWORD}|{{access_token={SHORT_6}", PASSWORD),
+        (f"ERROR <password>token key = {PASSWORD}|=api_key={SHORT_6}", PASSWORD),
+    ):
+        redacted = Redactor().redact(line)
+        assert secret not in redacted and SHORT_6 not in redacted

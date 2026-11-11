@@ -13,13 +13,17 @@ narrowing a generator. Everything is built here from harmless pieces, as in the 
 import itertools
 import string
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 
 import pytest
 
+from corpus import secrets as corpus
 from corpus.secrets import CURL, SHAPED_TOKENS
+from panoptes.pipeline.normalise import to_events
 from panoptes.pipeline.redact import REDACTED, Redactor
 from panoptes.pipeline.redaction.words import ORDINARY_WORDS
+from panoptes.pipeline.select import is_candidate
+from panoptes.pipeline.types import Level, RawLine
 
 REDACTOR = Redactor()
 
@@ -489,9 +493,152 @@ def test_the_fixed_text_of_the_matrix_holds_no_part_of_a_secret() -> None:
         *PAIR_JOINERS,
         *SURROUNDINGS,
         *(pair(key, "") for pair in SECOND_PAIRS.values() for key in SECOND_KEYS),
+        *LOG_PREFIXES,
+        *KEY_LEADS,
+        *(block("") for block in BLOCKS.values()),
+        *BLOCK_FOLLOWERS,
+        *(body(name, "") for body in ELEMENT_BODIES.values() for name in ELEMENTS),
+        *OPEN_TAGS,
+        *(reading("") for reading in GLUED_READINGS.values()),
     ]
     for secret in (*SECRETS, EARLIER):
         assert not any(_survives(secret, text) for text in fixed), secret
+
+
+# --- a value on the lines after its key, as the joiner hands it over -------------------------
+
+# The corpus and the matrix above give a multi-line value as bare text, but in a real event the
+# first line carries the logger's prefix and the joiner decides which lines follow it. So these
+# cases are written as a container would write them, line by line, joined by `to_events`, and
+# each event that the runner would keep text of is redacted as the runner redacts it: one with
+# a level, at the lowest minimum a user can set, or one that reads badly without one.
+LOG_PREFIXES = (
+    "",
+    "ERROR ",
+    "WARN  ",
+    "2026-11-10 10:00:00 ERROR [app] ",
+    "web-1  | 2026-11-10T03:04:05Z ERROR ",
+)
+KEY_LEADS = ("", "invalid settings: ")
+BLOCK_SEPARATORS = (":", " :", "=")
+BLOCKS: dict[str, Callable[[str], str]] = {
+    "indented": lambda s: f"  {s}",
+    "deeper": lambda s: f"      {s}",
+    "a tab": lambda s: f"\t{s}",
+    "a list item": lambda s: f"  - {s}",
+    "an inner pair": lambda s: f"  value: {s}",
+    "a secret as a key": lambda s: f"  {s}: service",
+    "after a field": lambda s: f"  user: app\n  value: {s}",
+    "an environment entry": lambda s: f"  - name: x\n    value: {s}",
+    "a quoted line": lambda s: f'  "{s}"',
+}
+BLOCK_FOLLOWERS = ("", "\nnext line")
+_EVENT_LINE_BYTES = 16_384
+
+
+def _redacted_events(lines: Sequence[str]) -> list[str]:
+    raw = [RawLine(i, line) for i, line in enumerate(lines)]
+    return [
+        REDACTOR.redact(event.text)
+        for event in to_events(raw, _EVENT_LINE_BYTES)
+        if is_candidate(event, Level.DEBUG)
+    ]
+
+
+def _check_events(cases: Iterable[tuple[str, str, Sequence[str]]]) -> None:
+    failures: list[tuple[str, str, str]] = []
+    total = 0
+    for kind, text, secrets in cases:
+        total += 1
+        out = "\n".join(_redacted_events(text.split("\n")))
+        if any(_survives(secret, out) for secret in secrets):
+            failures.append((kind, text, out))
+    _report(failures, total)
+
+
+def _block_cases() -> Iterator[tuple[str, str, Sequence[str]]]:
+    for prefix, lead, key, separator, block, secret, follower in itertools.product(
+        LOG_PREFIXES, KEY_LEADS, SECRET_KEYS, BLOCK_SEPARATORS, BLOCKS, SECRETS, BLOCK_FOLLOWERS
+    ):
+        # Excluded: an ordinary word used as a key inside a block reads as the name of a
+        # field, which a block keeps (as `password:\n  refused: x` does with no prefix).
+        if block == "a secret as a key" and secret == WORD:
+            continue
+        text = f"{prefix}{lead}{key}{separator}\n{BLOCKS[block](secret)}{follower}"
+        yield f"block: {block}, after {prefix or 'nothing'!r}", text, (secret,)
+
+
+def test_a_secret_key_that_ends_its_line_takes_the_lines_after_it() -> None:
+    _check_events(_block_cases())
+
+
+ELEMENTS = ("password", "secret", "client_secret", "ns:password")
+ELEMENT_BODIES: dict[str, Callable[[str, str], str]] = {
+    "closed on its own line": lambda name, s: f"<{name}>\n  {s}\n</{name}>",
+    "closed after its text": lambda name, s: f"<{name}>\n  {s}</{name}>",
+    "never closed": lambda name, s: f"<{name}>\n  {s}",
+    "text on the tag's line": lambda name, s: f"<{name}>{s}\n</{name}>",
+}
+
+
+def test_a_sensitive_element_over_lines_is_redacted() -> None:
+    _check_events(
+        (f"element: {body}", f"{prefix}could not parse {ELEMENT_BODIES[body](name, s)}", (s,))
+        for prefix, name, body, s in itertools.product(
+            LOG_PREFIXES, ELEMENTS, ELEMENT_BODIES, SECRETS
+        )
+    )
+
+
+OPEN_TAGS = ("<password>", "<secret>", '<entry key="password">', "<client_secret>", "<token>")
+GLUED_READINGS: dict[str, Callable[[str], str]] = {
+    "a quoted pair": lambda s: f'secret="{s}"/>',
+    "a JSON pair": lambda s: f'{{"password"= "{s}"}}',
+    "a pair after a blank": lambda s: f"api_key: {s}",
+    "AUTH PLAIN": lambda s: f"AUTH PLAIN {s}",
+    "AUTH LOGIN": lambda s: f"AUTH LOGIN {s}",
+    "Bearer": lambda s: f"Bearer {s}",
+    "basic": lambda s: f"basic {s} done",
+    "a flag": lambda s: f"--password {s}",
+    "the value itself": lambda s: f"{s} more",
+}
+
+
+SCHEME_READINGS = frozenset({"AUTH PLAIN", "AUTH LOGIN", "Bearer", "basic"})
+
+
+def test_what_another_rule_reads_after_an_open_tag_is_redacted() -> None:
+    # The value glued to an open tag on one line is redacted last, after every other rule has
+    # read the line, so a pair, a scheme or a flag glued to the tag keeps its own reading.
+    _check_events(
+        (f"open tag: {reading}", f"{prefix}{tag}{GLUED_READINGS[reading](s)}", (s,))
+        for prefix, tag, reading, s in itertools.product(
+            LOG_PREFIXES, OPEN_TAGS, GLUED_READINGS, SECRETS
+        )
+        # Excluded: an ordinary word after a scheme word is not its credential, by design of
+        # the scheme rules (`AUTH PLAIN refused`), wherever the scheme word stands.
+        if not (s == WORD and reading in SCHEME_READINGS)
+    )
+
+
+def _corpus_cases() -> Iterator[tuple[str, list[str]]]:
+    for name in sorted(dir(corpus)):
+        cases = getattr(corpus, name)
+        if name.endswith("CASES") and isinstance(cases, list):
+            yield from cases
+
+
+MULTI_LINE_CASES = sorted(
+    {text: secrets for text, secrets in _corpus_cases() if "\n" in text}.items()
+)
+
+
+def test_every_multi_line_case_of_the_corpus_after_a_log_prefix() -> None:
+    _check_events(
+        (f"corpus, after {prefix or 'nothing'!r}", f"{prefix}{text}", secrets)
+        for prefix in LOG_PREFIXES
+        for text, secrets in MULTI_LINE_CASES
+    )
 
 
 # --- the keep matrix -------------------------------------------------------------------------
@@ -874,3 +1021,4 @@ def test_the_matrix_is_as_big_as_it_claims() -> None:
     after_credentials = sum(1 for _ in _pair_after_credential_cases())
     assert pairs > 40_000 and tokens > 15_000 and schemes > 9_000 and tools > 900
     assert after_pairs > 200_000 and after_credentials > 4_000 and second_flags > 1_500
+    assert sum(1 for _ in _block_cases()) > 50_000 and len(MULTI_LINE_CASES) >= 13

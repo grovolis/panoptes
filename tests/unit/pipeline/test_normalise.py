@@ -5,7 +5,13 @@ from collections.abc import Iterator
 import pytest
 
 from corpus.levels import CASES
-from panoptes.pipeline.normalise import clean_text, detect_level, join_lines, to_events
+from panoptes.pipeline.normalise import (
+    batch_events,
+    clean_text,
+    detect_level,
+    join_lines,
+    to_events,
+)
 from panoptes.pipeline.types import Level, LogEvent, RawLine
 
 TRUNCATED = "…[truncated]"
@@ -691,6 +697,51 @@ def test_a_cap_never_lets_a_held_blank_line_push_an_event_over_it() -> None:
         assert all(e.text.count("\n") + 1 <= cap for e in events), cap
 
 
+DASHES = "-" * 5
+KEY_LINE = "FakeKeyBody0" * 5 + "Fake"
+
+
+def _key(prefix: str, body_lines: int, *, end: bool = True) -> list[str]:
+    lines = [f"{prefix}{DASHES}BEGIN RSA PRIVATE KEY{DASHES}"]
+    lines += [f"{prefix}{KEY_LINE}"] * body_lines + [f"{prefix}QUJD=="]
+    if end:
+        lines.append(f"{prefix}{DASHES}END RSA PRIVATE KEY{DASHES}")
+    return lines
+
+
+@pytest.mark.parametrize("prefix", ["", "ERROR ", "2026-11-10 10:00:00 ERROR [app] "])
+def test_a_private_key_block_is_one_event_whatever_prefix_its_lines_carry(prefix: str) -> None:
+    lines = [*_key(prefix, 3), "INFO after"]
+    assert line_counts(raw(*lines)) == [6, 1]
+
+
+def test_a_private_key_block_longer_than_the_cap_stays_whole() -> None:
+    lines = [*_key("ERROR ", 51), "INFO after"]
+    assert line_counts(raw(*lines)) == [54, 1]
+
+
+def test_a_private_key_block_is_bounded_and_ends_at_a_line_that_is_no_part_of_a_key() -> None:
+    endless = _key("ERROR ", 400, end=False)
+    assert line_counts(raw(*endless))[0] == 128
+    quoted = ["WARN expected -----BEGIN PRIVATE KEY----- at the start", "INFO next", "INFO done"]
+    assert line_counts(raw(*quoted)) == [1, 1, 1]
+    encrypted = [
+        f"{DASHES}BEGIN RSA PRIVATE KEY{DASHES}",
+        "Proc-Type: 4,ENCRYPTED",
+        "DEK-Info: AES-128-CBC,00FF00FF",
+        "",
+        KEY_LINE,
+        f"{DASHES}END RSA PRIVATE KEY{DASHES}",
+    ]
+    assert line_counts(raw(*encrypted, "next")) == [6, 1]
+
+
+def test_a_private_key_block_on_one_line_joins_nothing() -> None:
+    pem = f"{DASHES}BEGIN PRIVATE KEY{DASHES}\\n{KEY_LINE}\\n{DASHES}END PRIVATE KEY{DASHES}"
+    one = f'{{"pem":"{pem}"}}'
+    assert line_counts(raw(one, KEY_LINE)) == [1, 1]
+
+
 def test_a_joined_event_takes_the_time_and_stream_of_its_first_line() -> None:
     lines = [
         RawLine(500, "head", stderr=True),
@@ -790,6 +841,38 @@ def test_the_corpus_survives_joining_whole(cap: int) -> None:
 
 def levels_of(events: list[LogEvent]) -> list[Level | None]:
     return [event.level for event in events]
+
+
+def test_a_line_on_the_other_output_stream_does_not_split_an_event() -> None:
+    lines = [
+        RawLine(1, "ERROR request failed", True),
+        RawLine(2, "Traceback (most recent call last):", True),
+        RawLine(3, "INFO served /healthz", False),
+        RawLine(4, '  File "app.py", line 3, in handle', True),
+        RawLine(5, "ValueError: bad", True),
+        RawLine(6, "  indented on stdout", False),
+    ]
+    events = list(batch_events(lines, 100))
+    assert [(e.ts_ns, e.lines) for e in events] == [(1, 4), (3, 2)]
+    assert events[0].text.endswith("ValueError: bad") and events[0].level == Level.ERROR
+
+
+@pytest.mark.parametrize(
+    ("head", "level"),
+    [
+        ('{"level":"error","msg":"', Level.ERROR),
+        ('{"time":"2026-01-02T03:04:05Z", "severity": "WARNING", "msg": "', Level.WARNING),
+        ('{"lvl":50,"msg":"', Level.ERROR),
+        ('{"log":{"level":"critical"},"msg":"', Level.CRITICAL),
+        ('{"msg":"', None),
+    ],
+)
+def test_a_json_line_cut_by_the_limit_keeps_a_level_given_before_the_cut(
+    head: str, level: Level | None
+) -> None:
+    line = head + "lorem ipsum " * 3_000 + '", "level": "debug"}'
+    [event] = to_events(raw(line), 16_384)
+    assert event.text.endswith(TRUNCATED) and event.level == level
 
 
 def test_each_event_carries_the_time_text_and_line_count() -> None:
@@ -1037,6 +1120,25 @@ def test_a_pathological_banner_line_is_joined_well_inside_a_second(
     events = list(to_events(raw(*head, line, line + "x", "\tat a.B.c(B.java:1)"), 10 * SIZE))
     assert time.perf_counter() - started < 1.0
     assert sum(e.lines for e in events) == len(head) + 3
+
+
+@pytest.mark.parametrize(
+    "unit", ["-----", "-----BEGIN PRIVATE KEY-----", "a ", "a= ", "A" * 15 + " ", "Proc-Type:"]
+)
+def test_a_pathological_line_inside_a_key_block_is_joined_well_inside_a_second(unit: str) -> None:
+    line = _repeat(unit)
+    started = time.perf_counter()
+    events = list(to_events(raw(f"{DASHES}BEGIN PRIVATE KEY{DASHES}", line, line + "x"), 10 * SIZE))
+    assert time.perf_counter() - started < 1.0
+    assert sum(e.lines for e in events) == 3
+
+
+def test_a_cut_json_line_full_of_quotes_is_read_well_inside_a_second() -> None:
+    for unit in ('"level":', '"level": "', '"', '{"lvl": 1'):
+        line = "{" + _repeat(unit) + TRUNCATED
+        started = time.perf_counter()
+        list(to_events(raw(line), 10 * SIZE))
+        assert time.perf_counter() - started < 1.0
 
 
 def test_a_flood_of_short_lines_is_joined_in_linear_time() -> None:

@@ -4,7 +4,7 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import Text, cast, func, select
+from sqlalchemy import Text, cast, select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
@@ -14,6 +14,7 @@ from panoptes.pipeline.types import Level
 logger = logging.getLogger(__name__)
 
 PREFIX = "pipeline."
+_PREFIX_END = PREFIX[:-1] + chr(ord(PREFIX[-1]) + 1)
 # Far more than there are fields; it bounds the read if the table is ever filled with junk.
 _MAX_ROWS = 1_000
 _MAX_KEY_LOGGED = 80
@@ -41,6 +42,9 @@ class PipelineSettings:
     restart_loop_minutes: int = 10
     unreachable_after_minutes: int = 10
     silence_after_hours: int = 3
+    # What one run may add for one stream: new issues, and rows in the pattern index.
+    max_new_issues_per_stream_run: int = 50
+    max_patterns_per_stream: int = 5_000
 
 
 # The lowest and highest value accepted for each setting, inclusive. A stored value outside them
@@ -64,6 +68,8 @@ _BOUNDS: dict[str, tuple[int, int]] = {
     "restart_loop_minutes": (1, 10_080),
     "unreachable_after_minutes": (1, 10_080),
     "silence_after_hours": (1, 8_760),
+    "max_new_issues_per_stream_run": (1, 1_000),
+    "max_patterns_per_stream": (100, 100_000),
 }
 _DEFAULTS = PipelineSettings()
 
@@ -74,7 +80,8 @@ def _validated(name: str, value: object) -> int | float | Level:
     # bool is an int in Python, and JSON `true` must not pass for 1.
     if isinstance(value, bool) or not isinstance(value, int | float if wants_float else int):
         raise ValueError
-    if not math.isfinite(value) or not low <= value <= high:
+    # The range first: an integer too large for a float would make isfinite raise OverflowError.
+    if not low <= value <= high or not math.isfinite(value):
         raise ValueError
     if name == "min_level":
         # Raises ValueError for a number between two levels, which is as good as out of range.
@@ -99,8 +106,10 @@ async def get_pipeline_settings(conn: AsyncConnection) -> PipelineSettings:
     # cast matters: a JSON column has numeric affinity, so SQLite hands back 900 as a number.
     rows = await conn.execute(
         select(settings.c.key, cast(settings.c.value, Text))
-        # Not LIKE, which SQLite matches without regard to case.
-        .where(func.substr(settings.c.key, 1, len(PREFIX)) == PREFIX)
+        # A range on the key, which its index answers, and which matches case as LIKE would not:
+        # every key that starts with the prefix sorts between it and the prefix with its last
+        # character's successor.
+        .where(settings.c.key >= PREFIX, settings.c.key < _PREFIX_END)
         .order_by(settings.c.key)
         .limit(_MAX_ROWS)
     )

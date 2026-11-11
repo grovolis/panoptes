@@ -15,8 +15,10 @@ it is applied:
    tokens, webhook paths, and the credentials of a URL.
 2. On a command line, the password flags of a few named tools go, each within its own
    command, which a shell operator ends with or without blanks around it.
-3. In XML and HTML, the text of an element with a sensitive name goes, and the `value` of a
-   tag whose `name`, `key` or `id` is sensitive.
+3. In XML and HTML, the text of an element with a sensitive name goes, to the end of the text
+   if the element is never closed and its tag leads onto the lines after it, and the `value` of
+   a tag whose `name`, `key` or `id` is sensitive. On one line, an element never closed loses
+   only what is glued to its tag, and that rule runs after all the others (7).
 4. After `Bearer`, `Basic` or SMTP `AUTH`, the next word is the credential, unless it is an
    ordinary word; after `PASSWORD` or `IDENTIFIED BY` in SQL, the quoted string is.
 5. After a flag or a word with a sensitive name, the value or the long token that follows goes.
@@ -24,7 +26,12 @@ it is applied:
    its value. A prose key (`token`, `session`, `auth`) keeps the ordinary words that follow it
    in a sentence, and loses its value everywhere else. A `value` named by the `name` beside
    it (`{"name": "DB_PASSWORD", "value": …}`) is the value of that name. A value that is an
-   object, a list or a YAML block loses every scalar in it.
+   object, a list or a YAML block loses every scalar in it. A secret key that ends its line
+   heads a YAML block wherever it stands on the line, since the first line of a real event
+   starts with the logger's own prefix.
+7. Last, the value glued to a sensitive tag left open on its line. It runs only once every
+   other rule has settled, and adds markers to what they left, so nothing they read or redact
+   is lost; then the others run again over what it added.
 
 A value or a credential that is not quoted runs to the next white space, whatever punctuation
 it holds or starts with: `password=x,user=y` loses both, because a password may hold a comma.
@@ -63,11 +70,11 @@ whoever writes one has to avoid nested repetition.
 """
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from panoptes.pipeline.normalise import TRUNCATED
 from panoptes.pipeline.redaction.commands import redact_flags, redact_tool_flags
-from panoptes.pipeline.redaction.markup import redact_markup
+from panoptes.pipeline.redaction.markup import redact_glued_values, redact_markup
 from panoptes.pipeline.redaction.pairs import redact_pairs
 from panoptes.pipeline.redaction.schemes import (
     redact_schemes,
@@ -88,7 +95,9 @@ __all__ = ["REDACTED", "Redactor"]
 
 # The order matters where rules meet. Shapes go first, so that every later rule sees a marker
 # where a token was. Scheme words go before pairs, so that `Authorization: Bearer x` keeps its
-# scheme, and pairs go last, since a key's value may hold anything the rules before it redact.
+# scheme, and pairs go after them, since a key's value may hold anything the rules before it
+# redact. The value glued to an open tag on one line goes last of all, in `_LAST`, so that it
+# only adds to what every other rule has read and redacted.
 _RULES = (
     redact_private_keys,
     redact_tokens,
@@ -105,15 +114,25 @@ _RULES = (
     redact_pairs,
 )
 
+# Run only once the rules above have settled: some values are read on their second run, once a
+# marker stands in them, and a glued value taken earlier would swallow the key that reads them.
+_LAST = (redact_glued_values,)
+
 
 # How many times the rules may run over one text. A run that changes nothing ends the work.
 _MAX_PASSES = 8
 
 
-def _one_pass(text: str) -> str:
-    for rule in _RULES:
-        text = rule(text)
-    return text
+def _settle(text: str, rules: tuple[Callable[[str], str], ...]) -> str | None:
+    """Run `rules` until a run changes nothing, or return None if the text never settles."""
+    for _ in range(_MAX_PASSES):
+        once = text
+        for rule in rules:
+            once = rule(once)
+        if once == text:
+            return text
+        text = once
+    return None
 
 
 def _built_in(text: str) -> str:
@@ -122,15 +141,21 @@ def _built_in(text: str) -> str:
     One run is nearly always enough: the rules are written so that each reads what the others
     leave as they left it. The second run is what proves it for this text, and it catches the
     rare input where a rule late in the order uncovers something for an earlier one (a marker
-    that closes a tag which had been cut short, say). Every run replaces text with markers and
-    never the reverse, so the runs converge; text still changing after the last one is replaced
-    whole rather than returned in a state that another call would alter.
+    that closes a tag which had been cut short, say). The rules in `_LAST` run only on text the
+    others have settled, and then the others run again over what they added. Every run replaces
+    text with markers and never the reverse, so the runs converge; text still changing after the
+    last one is replaced whole rather than returned in a state that another call would alter.
     """
     for _ in range(_MAX_PASSES):
-        once = _one_pass(text)
-        if once == text:
-            return text
-        text = once
+        settled = _settle(text, _RULES)
+        if settled is None:
+            return REDACTED
+        last = settled
+        for rule in _LAST:
+            last = rule(last)
+        if last == settled:
+            return settled
+        text = last
     return REDACTED
 
 

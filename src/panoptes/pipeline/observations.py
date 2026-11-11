@@ -31,6 +31,8 @@ class StreamSnapshot:
     image_id: str
     created_ms: int
     status: str
+    # When the stream was first seen, which bounds how old a stop can be and still be news.
+    first_seen_ms: int | None = None
 
 
 def docker_observations(
@@ -45,11 +47,12 @@ def docker_observations(
     finished_ms = state.finished_ms
     if finished_ms is None and previous is not None:
         finished_ms = previous.finished_ms
+    first_seen_ms = now_ms if previous is None else previous.first_seen_ms
     found = [
         *_unhealthy(unhealthy_since, now_ms, settings),
         *_restart_loop(samples, settings),
         *_oom_killed(previous, info, now_ms, settings),
-        *_exited(info),
+        *_exited(info, first_seen_ms, settings),
     ]
     snapshot = StreamSnapshot(
         restart_count=state.restart_count,
@@ -60,6 +63,7 @@ def docker_observations(
         image_id=info.image_id,
         created_ms=info.created_ms,
         status=state.status,
+        first_seen_ms=first_seen_ms,
     )
     return found, snapshot
 
@@ -133,9 +137,24 @@ def _oom_killed(
     ]
 
 
-def _exited(info: StreamInfo) -> list[Observation]:
-    code = info.state.exit_code
-    if info.state.status == "running" or code is None or code == 0:
+def _exited(
+    info: StreamInfo, first_seen_ms: int | None, settings: PipelineSettings
+) -> list[Observation]:
+    """A container stopped with an error code. A stop from before the logs first read for the
+    stream is not news: a container stopped by hand months ago is not a problem today.
+
+    Docker keeps no record of whether a stop was asked for, so 137 and 143 after `docker stop`
+    cannot be told from a crash's here; the bound on age is what keeps old ones out.
+    """
+    state = info.state
+    code = state.exit_code
+    if state.status == "running" or code is None or code == 0:
+        return []
+    if (
+        first_seen_ms is not None
+        and state.finished_ms is not None
+        and state.finished_ms < first_seen_ms - settings.first_read_hours * _HOUR_MS
+    ):
         return []
     return [
         Observation(
