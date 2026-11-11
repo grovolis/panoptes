@@ -45,6 +45,8 @@ def test_defaults_are_the_documented_ones() -> None:
         "restart_loop_minutes": 10,
         "unreachable_after_minutes": 10,
         "silence_after_hours": 3,
+        "max_new_issues_per_stream_run": 50,
+        "max_patterns_per_stream": 5000,
     }
 
 
@@ -54,6 +56,7 @@ async def test_every_field_can_be_overridden(engine: AsyncEngine) -> None:
     overrides["interval_seconds"] = 60
     overrides["max_batch_bytes"] = 2_097_152
     overrides["min_level"] = Level.ERROR
+    overrides["max_patterns_per_stream"] = 700
     async with engine.begin() as c:
         for name, value in overrides.items():
             await set_setting(c, f"pipeline.{name}", value)

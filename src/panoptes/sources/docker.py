@@ -20,6 +20,7 @@ import httpx
 from panoptes.pipeline.normalise import TRUNCATED, clean_text
 from panoptes.pipeline.types import RawLine
 from panoptes.sources.base import (
+    ConnectionLost,
     ContainerState,
     InvalidCheckpoint,
     LogBatch,
@@ -529,22 +530,22 @@ class DockerSource:
             f"Docker at {self._where} answered {path} with a reply Panoptes could not read."
         )
 
-    def _unreachable(self, exc: httpx.TransportError) -> SourceUnreachable:
+    def _unreachable(self, exc: httpx.TransportError) -> ConnectionLost:
         timeout = self.client.timeout
         if isinstance(exc, httpx.ConnectTimeout):
-            return SourceUnreachable(
+            return ConnectionLost(
                 f"Docker did not answer at {self._where} within {timeout.connect or 0:g} seconds; "
                 "check that the host is up and that PANOPTES_DOCKER_HOST points at it."
             )
         if isinstance(exc, httpx.TimeoutException):
-            return SourceUnreachable(
+            return ConnectionLost(
                 f"Docker at {self._where} stopped sending for {timeout.read or 0:g} "
                 "seconds, which usually means it is overloaded or restarting."
             )
         causes = _os_errors(exc)
         path = self._socket_path
         if path is not None and not os.path.exists(path):
-            return SourceUnreachable(
+            return ConnectionLost(
                 f"There is no Docker socket at {path}; mount the host's socket there, or set "
                 "PANOPTES_DOCKER_HOST to the address of a socket proxy."
             )
@@ -552,22 +553,22 @@ class DockerSource:
             any(isinstance(c, PermissionError) for c in causes)
             or not os.access(path, os.R_OK | os.W_OK)
         ):
-            return SourceUnreachable(_permission_denied(path))
+            return ConnectionLost(_permission_denied(path))
         refused = any(isinstance(c, ConnectionRefusedError) for c in causes)
         if refused and path is not None:
-            return SourceUnreachable(
+            return ConnectionLost(
                 f"Docker refused the connection at {self._where}; check that Docker is running "
                 "and that PANOPTES_DOCKER_HOST points at it."
             )
         if refused:
-            return SourceUnreachable(
+            return ConnectionLost(
                 f"Nothing accepted the connection at {self._where}; check that Docker or the "
                 "socket proxy is running there and that PANOPTES_DOCKER_HOST names the right host "
                 "and port."
             )
         reasons = [c.strerror for c in causes if c.strerror]
         reason = reasons[0] if reasons else "the connection failed"
-        return SourceUnreachable(f"Panoptes could not reach Docker at {self._where} ({reason}).")
+        return ConnectionLost(f"Panoptes could not reach Docker at {self._where} ({reason}).")
 
 
 def _os_errors(exc: BaseException) -> list[OSError]:

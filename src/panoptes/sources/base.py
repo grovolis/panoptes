@@ -13,6 +13,10 @@ class SourceUnreachable(Exception):
     """The source cannot be read. The message is one plain sentence, with the fix where known."""
 
 
+class ConnectionLost(SourceUnreachable):
+    """The connection to the source failed, so nothing more can be read from it for now."""
+
+
 class InvalidCheckpoint(ValueError):
     """A checkpoint the source cannot read, so the stream has to start again from a time."""
 

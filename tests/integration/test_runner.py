@@ -1,5 +1,6 @@
 import asyncio
 import itertools
+import time
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -7,6 +8,7 @@ from typing import Any
 
 import pytest
 import sqlalchemy as sa
+from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from corpus import secrets as secret_corpus
@@ -492,6 +494,160 @@ async def test_flood_is_truncated_bounded_and_observed(env: Env) -> None:
     assert (s3.events_read, s3.truncated_streams) == (20_000, 0)
 
 
+async def test_the_hub_answers_its_health_check_while_a_capped_batch_is_worked_on(
+    env: Env, client: AsyncClient
+) -> None:
+    words = ("upstream", "cache", "retrying", "request", "session", "miss", "value", "served")
+    env.fake.add(
+        "chatty",
+        lines=[
+            info(" ".join(words[(i * k) % len(words)] for k in range(1, 16)) + f" id={i}")
+            for i in range(50_000)
+        ],
+    )
+    run = asyncio.create_task(env.run(T0))
+    slowest, answers = 0.0, 0
+    while not run.done():
+        # Timed across the pause as well, so that a stall between two checks counts too.
+        started = time.perf_counter()
+        response = await client.get("/api/health")
+        assert response.status_code == 200
+        answers += 1
+        await asyncio.sleep(0.05)
+        slowest = max(slowest, time.perf_counter() - started - 0.05)
+    assert (await run).events_read == 50_000
+    # Docker's health check gives up after three seconds; a stall of that order failed it.
+    assert answers > 5 and slowest < 1.0
+
+
+async def test_catching_up_on_a_long_stretch_of_log_is_not_a_flood(env: Env) -> None:
+    await env.setting("pipeline.max_events_per_stream", 100)
+    chatty = env.fake.add("chatty")
+    # One line a minute for the last 16 hours: more than the cap, but spread over far longer
+    # than one interval between runs.
+    for minute in range(16 * 60, 0, -1):
+        env.fake.stamp(chatty, T0 - minute * MIN, info(f"tick {minute}"))
+    s = await env.run(T0)
+    assert (s.truncated_streams, s.events_read) == (1, 100)
+    assert "obs:flood" not in await env.issue_keys()
+
+
+async def test_a_flood_within_one_interval_is_still_a_flood(env: Env) -> None:
+    await env.setting("pipeline.max_events_per_stream", 100)
+    chatty = env.fake.add("chatty")
+    for second in range(200):
+        env.fake.stamp(chatty, T0 - 4 * MIN + second * 1000, info(f"tick {second}"))
+    s = await env.run(T0)
+    assert s.truncated_streams == 1
+    assert "obs:flood" in await env.issue_keys()
+
+
+async def test_a_stream_still_catching_up_is_not_called_silent(env: Env) -> None:
+    await env.setting("pipeline.first_read_hours", 100)
+    steady = env.fake.add("steady")
+    for hour in range(72, 0, -1):
+        env.fake.stamp(steady, T0 - hour * H, info("heartbeat"))
+    await env.run(T0)
+    # The hub was down for four hours while the stream logged a line a second; the first read
+    # after it reaches only the start of that stretch, hours before now.
+    for second in range(1, 2001):
+        env.fake.stamp(steady, T0 + MIN + second * 1000, info("heartbeat"))
+    await env.setting("pipeline.max_events_per_stream", 1000)
+    s = await env.run(T0 + 4 * H)
+    assert s.truncated_streams == 1
+    assert {"obs:silent", "obs:flood"}.isdisjoint(await env.issue_keys())
+
+
+async def test_new_issues_beyond_the_cap_are_counted_not_created(env: Env) -> None:
+    await env.setting("pipeline.max_new_issues_per_stream_run", 5)
+    app = env.fake.add(
+        "app", lines=[warn(f"could not match file {chr(97 + n) * 3}") for n in range(20)]
+    )
+    s = await env.run(T0)
+    logs = [i for i in await env.issues() if i.kind == "log"]
+    assert len(logs) == 5
+    observation = await env.issue("obs:too_many_problems")
+    assert observation.stream_id == (await env.stream("app")).id
+    [detail] = await env.samples(observation.id, "first")
+    assert "15" in detail
+    assert s.new_issues == 6 and s.candidates == 20
+    # Known issues are still counted on the next run, and new ones are again capped.
+    env.fake.log(app, [warn("could not match file aaa"), warn("could not match file zzz")])
+    s = await env.run(T0 + 5 * MIN)
+    assert len([i for i in await env.issues() if i.kind == "log"]) == 6
+    assert (await env.issue(fp_of("WARNING could not match file aaa", env))).count == 2
+
+
+async def test_pattern_rows_beyond_the_cap_are_counted_in_one_overflow_row(env: Env) -> None:
+    await env.setting("pipeline.max_patterns_per_stream", 100)
+    app = env.fake.add(
+        "app", lines=[info(f"served {chr(97 + n // 26)}{chr(97 + n % 26)}x") for n in range(300)]
+    )
+    s = await env.run(T0)
+    assert s.events_read == 300
+    rows = await env.rows(schema.patterns)
+    overflow = [r for r in rows if r.fingerprint == "overflow"]
+    assert len(rows) == 101 and len(overflow) == 1 and overflow[0].count == 200
+    # A known pattern keeps counting; a new one past the cap goes to the overflow row.
+    env.fake.log(app, [info("served aax"), info("served zzzz")])
+    await env.run(T0 + 5 * MIN)
+    counted = {r.fingerprint: r.count for r in await env.rows(schema.patterns)}
+    assert len(counted) == 101 and counted["overflow"] == 201
+    assert counted[fingerprint(env.source_id, "app", "INFO served aax")] == 2
+
+
+async def test_an_issue_seen_once_stores_its_line_once(env: Env) -> None:
+    env.fake.add("app", lines=[err("job 4 failed")])
+    await env.run(T0)
+    [issue] = await env.issues()
+    assert await env.samples(issue.id, "first") == ["ERROR job 4 failed"]
+    assert await env.samples(issue.id, "recent") == []
+
+
+async def test_a_stored_sample_is_capped(env: Env) -> None:
+    await env.setting("pipeline.max_line_bytes", 65_536)
+    env.fake.add("app", lines=[err("dump " + "x" * 30_000)])
+    await env.run(T0)
+    [issue] = await env.issues()
+    [sample] = await env.samples(issue.id, "first")
+    assert len(sample.encode()) <= 8192 + len("…[truncated]".encode())
+    assert sample.startswith("ERROR dump x") and sample.endswith("…[truncated]")
+
+
+class FailsAfterListing:
+    """Docker answers the listing, then the connection drops for every request after it."""
+
+    def __init__(self, inner: DockerSource, fake: FakeHost) -> None:
+        self.inner, self.fake, self.fetched = inner, fake, 0
+
+    async def list_streams(self) -> list[StreamInfo]:
+        listed = await self.inner.list_streams()
+        self.fake.fail("reset")
+        return listed
+
+    async def fetch_logs(self, stream: StreamInfo, **kwargs: Any) -> LogBatch:
+        self.fetched += 1
+        return await self.inner.fetch_logs(stream, **kwargs)
+
+    async def aclose(self) -> None:
+        await self.inner.aclose()
+
+
+async def test_a_connection_lost_mid_pass_stops_the_source_and_marks_it_unreachable(
+    env: Env,
+) -> None:
+    for name in ("one", "two", "three"):
+        env.fake.add(name, lines=[err("job 4 failed")])
+    inner = env.sources[env.source_id]
+    assert isinstance(inner, DockerSource)
+    source = FailsAfterListing(inner, env.fake)
+    s = await run_once(env.engine, {env.source_id: source}, now_ms=T0)
+    assert source.fetched == 1
+    [error] = s.errors
+    [row] = await env.rows(schema.sources)
+    assert row.unreachable_since_ms == T0 and row.last_error and row.last_error in error
+
+
 async def test_unreachable_source_is_recorded_then_observed_then_recovers_without_loss(
     env: Env,
 ) -> None:
@@ -674,12 +830,13 @@ async def test_recent_samples_are_kept_across_runs(env: Env) -> None:
         await env.run(T0 + n * 5 * MIN)
     [issue] = await env.issues()
     assert await env.samples(issue.id, "first") == [f"ERROR job {n} failed" for n in (1, 2, 3)]
-    assert await env.samples(issue.id, "recent") == [f"ERROR job {n} failed" for n in (3, 4, 5)]
+    # A line kept as one of the first is not stored again as a recent one.
+    assert await env.samples(issue.id, "recent") == [f"ERROR job {n} failed" for n in (4, 5)]
 
 
 async def test_an_observation_keeps_its_latest_samples(env: Env) -> None:
     env.fake.add("app", health="unhealthy")
-    for minutes in range(0, 10):
+    for minutes in range(0, 12):
         await env.run(T0 + minutes * MIN)
     unhealthy = await env.issue("obs:unhealthy")
     assert len(await env.samples(unhealthy.id, "recent")) == 3

@@ -7,9 +7,10 @@ found by any text rule lies within the first 120 characters. A change that adds 
 pathological-line test beside the others in the tests for this module.
 """
 
+import heapq
 import json
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 
 from panoptes.pipeline.types import Level, LogEvent, RawLine
 
@@ -673,3 +674,15 @@ def to_events(lines: Iterable[RawLine], max_bytes: int) -> Iterator[LogEvent]:
         if traceback and (level is None or level < Level.ERROR):
             level = Level.ERROR
         yield LogEvent(first.ts_ns, "\n".join(texts), level, len(texts))
+
+
+def batch_events(lines: Sequence[RawLine], max_bytes: int) -> Iterator[LogEvent]:
+    """The events of a batch read from both output streams, in time order.
+
+    Each stream is joined on its own and the two are merged afterwards: a line written to stdout
+    while a trace went to stderr lands inside the trace by time, and would cut it in two.
+    """
+    out = to_events((line for line in lines if not line.stderr), max_bytes)
+    err = to_events((line for line in lines if line.stderr), max_bytes)
+    # Stable, so that where the two share a time stdout's event comes first, as its line did.
+    return heapq.merge(out, err, key=lambda event: event.ts_ns)

@@ -14,6 +14,7 @@ Only redacted text is stored, and an error that might carry log text is reported
 alone.
 """
 
+import asyncio
 import functools
 import logging
 import math
@@ -32,12 +33,13 @@ from panoptes import process
 from panoptes.pipeline.fingerprint import fingerprint, template
 from panoptes.pipeline.lifecycle import Policy, Transition, baseline, observe, quiet
 from panoptes.pipeline.lifecycle import settle_without_model as settle
-from panoptes.pipeline.normalise import to_events
+from panoptes.pipeline.normalise import TRUNCATED, batch_events
 from panoptes.pipeline.observations import Observation, docker_observations, stream_changes
 from panoptes.pipeline.redact import Redactor
 from panoptes.pipeline.select import is_candidate
 from panoptes.pipeline.types import Level, LogEvent
 from panoptes.sources.base import (
+    ConnectionLost,
     InvalidCheckpoint,
     LogBatch,
     Source,
@@ -60,6 +62,9 @@ _STEADY_BUSY_HOURS = math.ceil(0.9 * _STEADY_HOURS)
 # Ignore patterns are user-written; reading only the start of an event bounds what one costs.
 _IGNORE_REGEX_CHARS = 4096
 _TITLE_CHARS = 300
+# What one stored sample may hold. An event is up to fifty lines of the line limit, which is far
+# more than anyone reads or a model should be sent.
+_SAMPLE_BYTES = 8_192
 _NEW = frozenset({Transition.CREATED, Transition.RETURNED})
 _ALREADY_READ = "Another run already read this stream, so this run left it alone."
 _IN_PROGRESS = "Another run is in progress."
@@ -81,6 +86,8 @@ class RunSummary:
     new_issues: int
     truncated_streams: int
     errors: tuple[str, ...]
+    # Distinct problems past a stream's cap on new issues, counted but not made issues.
+    problems_not_recorded: int = 0
 
 
 @dataclass
@@ -93,6 +100,7 @@ class _Tally:
     truncated_streams: int = 0
     # Issues left alone because the clock is behind the time they were last seen.
     clock_behind: int = 0
+    problems_not_recorded: int = 0
     errors: list[str] = field(default_factory=list)
 
     def add(self, other: _Tally) -> None:
@@ -103,6 +111,7 @@ class _Tally:
         self.new_issues += other.new_issues
         self.truncated_streams += other.truncated_streams
         self.clock_behind += other.clock_behind
+        self.problems_not_recorded += other.problems_not_recorded
         self.errors += other.errors
 
 
@@ -230,6 +239,7 @@ def _summary(run_id: int | None, started_ms: int, finished_ms: int, tally: _Tall
         new_issues=tally.new_issues,
         truncated_streams=tally.truncated_streams,
         errors=tuple(tally.errors),
+        problems_not_recorded=tally.problems_not_recorded,
     )
 
 
@@ -313,8 +323,13 @@ async def _run_source(run: _Run, source: StoredSource, src: Source, tally: _Tall
         return
     await _guarded(tally, source.name, where, _source_reachable(run, source, listed, tally))
     for info in listed:
-        await _run_stream(run, source, src, info, tally)
+        lost = await _run_stream(run, source, src, info, tally)
         await _renew(run)
+        if lost is not None:
+            # Every stream left would wait out its own time-out and fail the same way.
+            unreachable = _source_unreachable(run, source, lost, tally)
+            await _guarded(tally, source.name, where, unreachable)
+            return
 
 
 async def _renew(run: _Run) -> None:
@@ -364,24 +379,35 @@ async def _source_unreachable(
 
 async def _run_stream(
     run: _Run, source: StoredSource, src: Source, info: StreamInfo, tally: _Tally
-) -> None:
+) -> str | None:
+    """Read and record one stream. Return the sentence that says why, if the connection to the
+    source was lost on the way."""
     label = f"{source.name}, {info.name}"
     stored = None
     try:
         async with run.engine.connect() as conn:
             stored = await store.get_stream(conn, source.id, info.key)
+            rules = await store.get_ignore_rules(conn, None if stored is None else stored.id)
         batch, reset = await _read(run, src, info, stored)
+        # The work on the text runs in a thread, and before the write transaction opens, so that
+        # the event loop serving HTTP and the database's writers wait for neither.
+        sorted_ = (
+            None
+            if batch is None
+            else await asyncio.to_thread(_sort, run, source.id, info.key, batch, rules)
+        )
         async with run.engine.begin() as conn:
-            counted = await _record_stream(conn, run, source, info, stored, batch, reset)
+            counted = await _record_stream(conn, run, source, info, stored, batch, sorted_, reset)
     except _AlreadyRead:
         tally.errors.append(f"{label}: {_ALREADY_READ}")
-        return
+        return None
     except Exception as exc:
         sentence = _sentence(exc, f"stream {info.key!a} of source {source.id}")
         tally.errors.append(f"{label}: {sentence}")
         await _stream_failed(run, source, info, stored, sentence)
-        return
+        return sentence if isinstance(exc, ConnectionLost) else None
     tally.add(counted)
+    return None
 
 
 async def _read(
@@ -446,6 +472,7 @@ async def _record_stream(
     info: StreamInfo,
     stored: store.StoredStream | None,
     batch: LogBatch | None,
+    sorted_: _Sorted | None,
     reset: bool,
 ) -> _Tally:
     previous = None if stored is None else stored.snapshot
@@ -461,15 +488,30 @@ async def _record_stream(
     for kind, detail in changes:
         await store.record_change(conn, stream_id, run.now_ms, kind, detail)
     tally = _Tally()
-    if batch is not None:
-        await _record_logs(conn, run, source, stream_id, info.key, batch, tally)
+    if batch is not None and sorted_ is not None:
+        not_recorded = await _record_logs(conn, run, source, stream_id, sorted_, tally)
+        if not_recorded:
+            tally.problems_not_recorded += not_recorded
+            observations.append(_too_many_problems(run.settings, not_recorded))
         if batch.truncated:
             tally.truncated_streams += 1
-            observations.append(_flood(run.settings))
-        if await _is_silent(conn, run, stream_id):
+            if _floods(batch, run.settings):
+                observations.append(_flood(run.settings))
+        # A read cut short is still catching up, and its last event says nothing about now.
+        elif await _is_silent(conn, run, stream_id):
             observations.append(_silent(run.settings))
     await _apply_observations(conn, run, source, stream_id, observations, tally)
     return tally
+
+
+def _floods(batch: LogBatch, settings: PipelineSettings) -> bool:
+    """Whether a read that stopped at a cap is a flood: more than the cap written within one
+    interval. One that reached the cap across a longer stretch is catching up, as on the first
+    read or after the hub was down."""
+    if not batch.lines:
+        return False
+    times = [line.ts_ns for line in batch.lines]
+    return max(times) - min(times) < settings.interval_seconds * 1_000_000_000
 
 
 def _flood(settings: PipelineSettings) -> Observation:
@@ -477,8 +519,19 @@ def _flood(settings: PipelineSettings) -> Observation:
         "flood",
         "The container is flooding its log",
         f"It logged more than {settings.max_events_per_stream} events, or more than "
-        f"{settings.max_batch_bytes // 1_048_576} MiB, between two runs. The rest is read on "
-        "the runs that follow.",
+        f"{settings.max_batch_bytes // 1_048_576} MiB, within {settings.interval_seconds} "
+        "seconds. The rest is read on the runs that follow.",
+        hard_rule=False,
+    )
+
+
+def _too_many_problems(settings: PipelineSettings, not_recorded: int) -> Observation:
+    return Observation(
+        "too_many_problems",
+        "The container logs too many distinct problems",
+        f"A run records at most {settings.max_new_issues_per_stream_run} new issues for one "
+        f"container; {not_recorded} more distinct problems were counted in this run but not "
+        "recorded.",
         hard_rule=False,
     )
 
@@ -525,7 +578,7 @@ def _sort(
 ) -> _Sorted:
     settings = run.settings
     out = _Sorted()
-    for event in to_events(batch.lines, settings.max_line_bytes):
+    for event in batch_events(batch.lines, settings.max_line_bytes):
         text = run.redactor.redact(event.text)
         at_ms = event.ts_ns // 1_000_000
         shape = template(text)
@@ -547,8 +600,16 @@ def _sort(
         group = out.groups.get(fp)
         if group is None:
             group = out.groups[fp] = _Group(shape, [], deque(maxlen=settings.samples_recent))
-        group.add(at_ms, text, event.level, settings.samples_first)
+        group.add(at_ms, _sample(text), event.level, settings.samples_first)
     return out
+
+
+def _sample(text: str) -> str:
+    encoded = text.encode("utf-8")
+    if len(encoded) <= _SAMPLE_BYTES:
+        return text
+    # Cut on bytes, dropping a character the cut split; the text is redacted already.
+    return encoded[:_SAMPLE_BYTES].decode("utf-8", errors="ignore") + TRUNCATED
 
 
 async def _record_logs(
@@ -556,26 +617,32 @@ async def _record_logs(
     run: _Run,
     source: StoredSource,
     stream_id: int,
-    stream_key: str,
-    batch: LogBatch,
+    sorted_: _Sorted,
     tally: _Tally,
-) -> None:
-    rules = await store.get_ignore_rules(conn, stream_id)
-    sorted_ = _sort(run, source.id, stream_key, batch, rules)
+) -> int:
+    """Write a sorted batch; return how many new problems were past the cap and not recorded."""
     groups = sorted_.groups
     tally.events_read += sorted_.events
     tally.candidates += sorted_.candidates
     tally.patterns += len(sorted_.ignored | groups.keys())
     tally.known_or_ignored += len(sorted_.ignored - groups.keys())
-    await store.add_patterns(conn, stream_id, sorted_.patterns)
+    await store.add_patterns(
+        conn, stream_id, sorted_.patterns, cap=run.settings.max_patterns_per_stream
+    )
     await store.add_stream_hours(conn, stream_id, sorted_.hours)
     known = await store.find_issues(conn, source.id, stream_id, "log", groups.keys())
     now_hour = _hour(run.now_ms)
     past = await store.hour_counts(
         conn, [issue.id for issue in known.values()], now_hour - _BASELINE_MS, now_hour
     )
+    room, not_recorded = run.settings.max_new_issues_per_stream_run, 0
     for fp, group in groups.items():
         stored = known.get(fp)
+        if stored is None:
+            if room == 0:
+                not_recorded += 1
+                continue
+            room -= 1
         hours = {} if stored is None else past.get(stored.id, {})
         key = IssueKey(source.id, stream_id, "log", fp)
         seen = await _observe_issue(conn, run, source, key, group, stored, hours, tally)
@@ -591,6 +658,7 @@ async def _record_logs(
             await _quiet(conn, run, issue, tally)
     if sorted_.latest_ms is not None:
         await store.save_last_event(conn, stream_id, sorted_.latest_ms)
+    return not_recorded
 
 
 def _counted(previous: PatternCount | None, level: Level | None, at_ms: int) -> PatternCount:

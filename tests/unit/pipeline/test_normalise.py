@@ -5,7 +5,13 @@ from collections.abc import Iterator
 import pytest
 
 from corpus.levels import CASES
-from panoptes.pipeline.normalise import clean_text, detect_level, join_lines, to_events
+from panoptes.pipeline.normalise import (
+    batch_events,
+    clean_text,
+    detect_level,
+    join_lines,
+    to_events,
+)
 from panoptes.pipeline.types import Level, LogEvent, RawLine
 
 TRUNCATED = "…[truncated]"
@@ -835,6 +841,20 @@ def test_the_corpus_survives_joining_whole(cap: int) -> None:
 
 def levels_of(events: list[LogEvent]) -> list[Level | None]:
     return [event.level for event in events]
+
+
+def test_a_line_on_the_other_output_stream_does_not_split_an_event() -> None:
+    lines = [
+        RawLine(1, "ERROR request failed", True),
+        RawLine(2, "Traceback (most recent call last):", True),
+        RawLine(3, "INFO served /healthz", False),
+        RawLine(4, '  File "app.py", line 3, in handle', True),
+        RawLine(5, "ValueError: bad", True),
+        RawLine(6, "  indented on stdout", False),
+    ]
+    events = list(batch_events(lines, 100))
+    assert [(e.ts_ns, e.lines) for e in events] == [(1, 4), (3, 2)]
+    assert events[0].text.endswith("ValueError: bad") and events[0].level == Level.ERROR
 
 
 def test_each_event_carries_the_time_text_and_line_count() -> None:

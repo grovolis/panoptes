@@ -41,6 +41,9 @@ class PipelineSettings:
     restart_loop_minutes: int = 10
     unreachable_after_minutes: int = 10
     silence_after_hours: int = 3
+    # What one run may add for one stream: new issues, and rows in the pattern index.
+    max_new_issues_per_stream_run: int = 50
+    max_patterns_per_stream: int = 5_000
 
 
 # The lowest and highest value accepted for each setting, inclusive. A stored value outside them
@@ -64,6 +67,8 @@ _BOUNDS: dict[str, tuple[int, int]] = {
     "restart_loop_minutes": (1, 10_080),
     "unreachable_after_minutes": (1, 10_080),
     "silence_after_hours": (1, 8_760),
+    "max_new_issues_per_stream_run": (1, 1_000),
+    "max_patterns_per_stream": (100, 100_000),
 }
 _DEFAULTS = PipelineSettings()
 
