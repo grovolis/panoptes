@@ -454,13 +454,35 @@ def test_the_last_line_is_not_a_frame_or_a_trailer() -> None:
         "  at Object.<anonymous> (/app/foo.js:1:2)",
         "\tat com.example.Foo$Bar.<init>(Foo.java:3)",
         "\tat a.b.C.d(C.java:1)\n\n\tat a.b.E.f(E.java:2)\n\n",
+        # Node's alias frames, Java's module versions and class loaders, a frame with no source.
+        "    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1595:16)",
+        "    at Socket.emit [as _emit] (/app/node_modules/x/index.js:3:9)",
+        "\tat java.base@17.0.2/java.lang.Thread.run(Thread.java:833)",
+        "\tat com.foo.loader/foo@9.0/com.foo.Bar.baz(Bar.java:12)",
+        "    at <anonymous>",
+        "    at new Promise (<anonymous>)",
+        "    at file:///app/server.mjs:4:7",
+        "    at async file:///app/server.mjs:4:7",
+        "    at node:internal/main/run_main_module:28:49",
+        # Go's functions, with and without a receiver, and the end of `go run`.
+        "main.main()",
+        "main.foo(0x1)",
+        "main.(*Worker).run(0xc000012345, {0x4a2b3c?, 0x5c1a20?})",
+        "github.com/example/app/server.(*Server).Serve(0xc0001a2000)",
+        "panic({0x4a2b3c?, 0x5c1a20?})",
+        "created by main.start in goroutine 1",
+        "created by main.start",
+        "exit status 2",
+        # Node's version under its banner, and an error's properties after its frames.
+        "\nNode.js v20.11.0",
+        "    at a (/app/a.js:1:2) {\n  code: 'ECONNREFUSED',\n  port: 5432\n}",
+        "Emitted 'error' event on Socket instance at:\n    at emitErrorNT (node:internal/x:1:2)",
     ],
 )
 def test_frames_after_the_first_line_add_nothing(frames: str) -> None:
     text = f"boom 1\n{frames}"
-    last = template(text)
-    # What is left is the first line, plus a last line only if a line that is no frame is there.
-    assert last in ("boom <n>", "boom <n> | main.main()")
+    # What is left is the first line, as a last line has to be one that is no frame.
+    assert template(text) == "boom <n>"
 
 
 def test_an_event_of_frames_alone_falls_back_to_its_last_line() -> None:
@@ -475,6 +497,26 @@ def test_a_line_that_only_looks_like_a_frame_is_one() -> None:
     assert template("start 1\n  at least 3 failed") == "start <n> | at least <n> failed"
     assert template("Report:\n  at most 3 files kept") == "Report: | at most <n> files kept"
     assert template("Report:\n  at 3 files skipped") == "Report: | at <n> files skipped"
+
+
+@pytest.mark.parametrize(
+    ("last", "expected"),
+    [
+        ("  at noon (local time)", "at noon (local time)"),
+        ("  at 12:30:00 retried", "at <ts> retried"),
+        ("  at 12:30:00", "at <ts>"),
+        ("  at home (see notes)", "at home (see notes)"),
+        ("created by admin", "created by admin"),
+        ("created by admin in goroutine 1", "created by admin in goroutine <n>"),
+        ("retry(3)", "retry(<n>)"),
+        ("Report done (3 files)", "Report done (<n> files)"),
+        ("exit status unknown", "exit status unknown"),
+        ("Node.js is required", "Node.js is required"),
+        ("}", "}"),
+    ],
+)
+def test_prose_in_the_shape_of_a_frame_is_still_a_last_line(last: str, expected: str) -> None:
+    assert template(f"start 1\n{last}") == f"start <n> | {expected}"
 
 
 def test_many_trailing_frames_do_not_cost_more() -> None:
@@ -664,6 +706,20 @@ HOSTILE = [
     "\ncreated by ",
     "\n  at ",
     " ",
+    "\n  at a [as ",
+    "\n  at a [as b] (",
+    "\n  at a (x:1",
+    "\n  at a.b@",
+    "\n  at <",
+    "\na.(*",
+    "\na.b(",
+    "\npanic(",
+    "\ncreated by a.",
+    "\nexit status ",
+    "\nNode.js v",
+    "\n}",
+    "{\n",
+    "\nEmitted '",
 ]
 
 

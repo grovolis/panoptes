@@ -306,17 +306,191 @@ def test_java_stack_trace_joins() -> None:
     assert events[1].level == Level.INFO
 
 
-def test_an_exception_class_line_after_a_log_line_is_not_joined_to_it() -> None:
-    # Nothing marks the line as part of the entry before it: it could as well be a message
-    # of its own. The frames below it join it, and they make it an error in its own right.
-    lines = raw(
-        "2026-01-02 03:04:05.123 [main] WARN c.e.api.ItemController - lookup failed",
+LOGBACK_TRACE = [
+    "2026-01-02 03:04:05.123 [main] WARN c.e.api.ItemController - lookup failed",
+    "java.lang.IllegalStateException: no connection available",
+    "\tat com.example.db.Pool.acquire(Pool.java:88)",
+    "\tat com.example.api.ItemController.get(ItemController.java:41)",
+]
+
+
+def test_an_exception_class_line_before_frames_joins_the_log_line_before_it() -> None:
+    # Logback writes the exception of a log call on the next line, unindented, with its frames
+    # below it. The frames make the whole entry an error.
+    events = list(to_events(raw(*LOGBACK_TRACE, "2026-01-02 03:04:06 INFO next"), 16384))
+    assert [e.lines for e in events] == [4, 1]
+    assert levels_of(events) == [Level.ERROR, Level.INFO]
+
+
+@pytest.mark.parametrize(
+    "exception",
+    [
         "java.lang.IllegalStateException: no connection available",
-        "\tat com.example.db.Pool.acquire(Pool.java:88)",
-    )
-    events = list(to_events(lines, 16384))
-    assert [e.lines for e in events] == [1, 2]
-    assert levels_of(events) == [Level.WARNING, Level.ERROR]
+        "java.lang.OutOfMemoryError",
+        "org.example.db.Pool$ExhaustedException: 20 of 20 in use",
+        "kotlin.KotlinNullPointerException",
+    ],
+)
+def test_an_exception_class_line_in_any_style_joins(exception: str) -> None:
+    lines = raw("2026-01-02 03:04:05 ERROR failed", exception, "\tat a.B.c(B.java:1)")
+    assert line_counts(lines) == [3]
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        ["2026-01-02 03:04:06 INFO next"],
+        ["  an indented line that is no frame"],
+        [""],
+        [],
+    ],
+)
+def test_an_exception_class_line_without_frames_is_an_event_of_its_own(after: list[str]) -> None:
+    lines = raw("2026-01-02 03:04:05 WARN retrying", "java.io.IOException: reset", *after)
+    events = list(join_lines(lines))
+    assert texts_of(events) == [line.text for line in lines]
+    assert events[0].text == "2026-01-02 03:04:05 WARN retrying"
+    assert events[1].text.startswith("java.io.IOException: reset")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "IllegalStateException: no package",
+        "java.lang.IllegalState: no suffix",
+        "see java.lang.IllegalStateException: not at the start",
+        "Java.Lang.IllegalStateException: capitalised packages",
+    ],
+)
+def test_a_line_that_is_no_exception_class_line_does_not_join(text: str) -> None:
+    lines = raw("2026-01-02 03:04:05 ERROR failed", text, "\tat a.B.c(B.java:1)")
+    assert line_counts(lines) == [1, 2]
+
+
+def test_an_exception_class_line_after_a_trace_starts_a_new_event() -> None:
+    lines = raw(*LOGBACK_TRACE, *LOGBACK_TRACE[1:])
+    assert line_counts(lines) == [4, 3]
+
+
+def test_a_cap_leaves_no_room_to_join_an_exception_class_line() -> None:
+    assert line_counts(raw(*LOGBACK_TRACE), 2) == [1, 2, 1]
+    assert line_counts(raw(*LOGBACK_TRACE), 3) == [3, 1]
+
+
+GO_PANIC = [
+    "panic: runtime error: invalid memory address or nil pointer dereference",
+    "[signal SIGSEGV: segmentation violation code=0x1 addr=0x0 pc=0x4a2b3c]",
+    "",
+    "goroutine 1 [running]:",
+    "main.main()",
+    "\t/app/main.go:12 +0x1d",
+    "exit status 2",
+]
+
+GO_PANIC_GOROUTINES = [
+    "panic: send on closed channel",
+    "",
+    "goroutine 7 [running]:",
+    "main.(*Worker).run(0xc000012345, {0x4a2b3c?, 0x5c1a20?})",
+    "\t/app/worker.go:31 +0x65",
+    "created by main.main in goroutine 1",
+    "\t/app/main.go:18 +0x8f",
+    "",
+    "goroutine 1 [chan receive]:",
+    "main.main()",
+    "\t/app/main.go:22 +0xa5",
+]
+
+GO_DEADLOCK = [
+    "fatal error: all goroutines are asleep - deadlock!",
+    "",
+    "goroutine 1 [chan receive]:",
+    "main.main()",
+    "\t/app/main.go:9 +0x2c",
+]
+
+NODE_CRASH = [
+    "/app/server.js:12",
+    "    throw new Error('boom');",
+    "    ^",
+    "",
+    "Error: boom",
+    "    at Object.<anonymous> (/app/server.js:12:11)",
+    "    at Module._compile (node:internal/modules/cjs/loader:1256:14)",
+    "    at node:internal/main/run_main_module:28:49",
+    "",
+    "Node.js v20.11.0",
+]
+
+NODE_UNHANDLED = [
+    "node:events:497",
+    "      throw er; // Unhandled 'error' event",
+    "      ^",
+    "",
+    "Error: connect ECONNREFUSED 192.0.2.10:5432",
+    "    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1595:16)",
+    "Emitted 'error' event on Socket instance at:",
+    "    at emitErrorNT (node:internal/streams/destroy:169:8) {",
+    "  errno: -111,",
+    "  code: 'ECONNREFUSED',",
+    "  port: 5432",
+    "}",
+    "",
+    "Node.js v20.11.0",
+]
+
+
+@pytest.mark.parametrize(
+    ("banner", "level"),
+    [
+        (GO_PANIC, Level.CRITICAL),
+        (GO_PANIC_GOROUTINES, Level.CRITICAL),
+        (GO_PANIC[:-1], Level.CRITICAL),
+        (NODE_CRASH, Level.ERROR),
+        (NODE_UNHANDLED, Level.ERROR),
+        (NODE_CRASH[:-2], Level.ERROR),
+        (GO_DEADLOCK, Level.ERROR),
+    ],
+)
+def test_a_crash_banner_is_one_event(banner: list[str], level: Level) -> None:
+    events = list(to_events(raw(*banner, "2026-01-02 03:04:06 INFO restarted"), 16384))
+    assert [e.lines for e in events] == [len(banner), 1]
+    assert events[0].level == level
+
+
+def test_a_crash_banner_after_a_log_line_starts_its_own_event() -> None:
+    for banner in (GO_PANIC, NODE_CRASH):
+        assert line_counts(raw("2026-01-02 03:04:05 INFO started", *banner)) == [1, len(banner)]
+
+
+@pytest.mark.parametrize(
+    ("lines", "counts"),
+    [
+        (["panic: boom", "next"], [1, 1]),
+        (["panic: boom", "", "next"], [1, 1, 1]),
+        (["panic: boom", "main.main()"], [1, 1]),
+        (["fatal: not a Go panic", "", "goroutine 1 [running]:"], [1, 1, 1]),
+        (["/app/server.js:12", ""], [1, 1]),
+        (["/app/server.js:12", "    throw x;", "next"], [2, 1]),
+        (["/app/server.js:12", "    throw x;", "    ^", "", "", "Error: x", "next"], [6, 1]),
+        # Not a location on a line of its own, so the indented lines join as any would.
+        (["see /app/server.js:12", "    throw x;", "    ^", "", "Error: x"], [3, 1, 1]),
+    ],
+)
+def test_a_banner_cut_short_joins_only_what_belongs_to_it(
+    lines: list[str], counts: list[int]
+) -> None:
+    events = list(join_lines(raw(*lines)))
+    assert texts_of(events) == lines
+    assert [e.text.count("\n") + 1 for e in events] == counts
+
+
+def test_a_banner_longer_than_the_cap_keeps_every_line() -> None:
+    lines = raw(*GO_PANIC_GOROUTINES, *NODE_UNHANDLED)
+    for cap in range(1, 30):
+        events = list(join_lines(lines, cap))
+        assert texts_of(events) == [line.text for line in lines]
+        assert all(e.text.count("\n") + 1 <= cap for e in events), cap
 
 
 def test_a_java_trace_without_a_level_word_is_still_an_error() -> None:
@@ -540,6 +714,17 @@ def test_a_sequence_is_not_consumed_twice_or_modified() -> None:
 
 
 FRAGMENTS = [
+    "java.lang.IllegalStateException: no connection",
+    "panic: boom",
+    "goroutine 1 [running]:",
+    "main.main()",
+    "\t/app/main.go:12 +0x1d",
+    "exit status 2",
+    "/app/server.js:12",
+    "    ^",
+    "Error: boom",
+    "Node.js v20.11.0",
+    "}",
     "2026-01-02 03:04:05 INFO started",
     "2026-01-02 03:04:05 ERROR failed",
     "Traceback (most recent call last):",
@@ -769,6 +954,16 @@ PATHOLOGICAL = {
     "intermediate bytes": "\x1b" + " " * SIZE,
     "controls": "\x00" * SIZE,
     "invalid utf-8": "\udcff" * SIZE,
+    "syslog tags": _repeat("a[1]:["),
+    "syslog tags and levels": _repeat("a[1]:[x]"),
+    "no-break spaces and brackets": _repeat("\u00a0[x]"),
+    "logrus prefixes": _repeat("ERRO[0"),
+    "laravel prefixes": _repeat("a.ERROR"),
+    "zigbee2mqtt prefixes": _repeat("Zigbee2MQTT:"),
+    "klog prefixes": _repeat("E0102 "),
+    "dotnet prefixes": _repeat("fail:"),
+    "zap fields": _repeat("\terror"),
+    "three-letter words": _repeat("WRN"),
 }
 
 
@@ -792,6 +987,33 @@ def test_a_pathological_stack_frame_is_levelled_well_inside_a_second(unit: str) 
     events = list(to_events(raw("INFO head", frame, frame, "INFO next"), 10 * SIZE))
     assert time.perf_counter() - started < 1.0
     assert [e.lines for e in events] == [3, 1]
+
+
+@pytest.mark.parametrize(
+    ("head", "unit"),
+    [
+        (["panic: x", "goroutine 1 [running]:"], "(*a)"),
+        (["panic: x", "goroutine 1 [running]:"], "a("),
+        (["panic: x", "goroutine 1 [running]:"], "(("),
+        (["panic: x"], "goroutine 1 ["),
+        (["/a.js:1", "x"], "^ "),
+        (["/a.js:1", "x", "^", "", "Error: x"], "Node.js v1."),
+        ([], "a.js:1"),
+        ([], "node:"),
+        ([], "a."),
+        ([], "a.Exception"),
+        (["INFO head"], "a.b"),
+        (["INFO head"], "a.Error:"),
+    ],
+)
+def test_a_pathological_banner_line_is_joined_well_inside_a_second(
+    head: list[str], unit: str
+) -> None:
+    line = _repeat(unit)
+    started = time.perf_counter()
+    events = list(to_events(raw(*head, line, line + "x", "\tat a.B.c(B.java:1)"), 10 * SIZE))
+    assert time.perf_counter() - started < 1.0
+    assert sum(e.lines for e in events) == len(head) + 3
 
 
 def test_a_flood_of_short_lines_is_joined_in_linear_time() -> None:

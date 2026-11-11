@@ -258,19 +258,31 @@ def _reduce(shape: str) -> str:
 
 # The lines of a trace that say where, not what: a Java frame, a JavaScript frame, the count that
 # ends a cause (Java's and Logback's), a Python frame and its carets, a Go frame, the line that
-# says where a goroutine began, and Go's goroutine header. Telling traces apart by their last
-# line only works if the last line is not one of these. An `at` is a frame only when a name or a
-# location follows it, so that an indented `at least 3 files` is a sentence.
+# says where a goroutine began, and Go's goroutine header; and the lines that end a crash
+# banner, the status `go run` exits with, Node's version and where Node says an unhandled error
+# was emitted. Telling traces apart by their last line only works if the last line is not one of
+# these. A frame has to have a frame's shape, not only its first word: an `at` is a frame only
+# before a qualified name and its parenthesis, or a source location, so that `at least 3 files`
+# and `at noon (local time)` are sentences, and a Go function is qualified by its package, so
+# that `retry(3)` is not one. The pattern is matched only at the start of a line and no
+# alternative nests one repetition in another, so a line is read a bounded number of times.
 _FRAME = re.compile(
-    r"\s+at [\w$.<>/-]+\("
-    r"|\s+at (?:async |new )?[^\s(]+ \("
-    r"|\s+at [^\s(]+:\d+:\d+"
+    r"\s+at [\w$.<>/@-]++\("
+    r"|\s+at (?:async |new )?[^\s(\[]++(?: \[as [^\]\n]++\])? "
+    r"\((?:[^()\n]*:\d+(?::\d+)?|<anonymous>|native|index \d++)\)"
+    r"|\s+at <anonymous>\s*$"
+    r"|\s+at (?:async )?(?=[^\s(]*?[/.])[^\s(]*:\d+:\d+\s*$"
     r"|\s*\.\.\. \d+ (?:more|common frames omitted)"
     r"|\s+File \"[^\"]*\", line"
     r"|\s+[~^]+\s*$"
     r"|\s+\S+\.go:\d+"
-    r"|created by \S"
-    r"|goroutine \d+ \[",
+    r"|\t?(?=[\w$*/\[\]().-]*?\.)(?:[\w$.*/\[\]-]|\(\*[\w$.\[\]-]++\))++\([^\n]*\)$"
+    r"|panic\([^\n]*\)$"
+    r"|created by (?=[^\s]*?\.)[\w$.*/\[\]()-]++(?: in goroutine \d++)?$"
+    r"|goroutine \d+ \["
+    r"|exit status \d+$"
+    r"|Node\.js v\d"
+    r"|Emitted '[^'\n]*+' event on ",
     _ASCII,
 )
 # How far back to look for a line that is not a frame.
@@ -281,18 +293,27 @@ def _last_line(body: str, first_end: int) -> str | None:
     """The last line after the first, which ends at `first_end`, that is not a frame.
 
     None if there is no such line within the look-back. A pipeline event has at most 50 lines, so
-    the look-back only matters to text that did not come from one.
+    the look-back only matters to text that did not come from one. An object that Node prints
+    after an error's frames, from the line that opens it to the `}` that closes it, is stepped
+    over whole: its properties belong to the error the frames came from. A `}` that nothing
+    opens is a line like any other.
     """
     end = len(body)
+    closing: str | None = None
     for _ in range(_FRAME_LOOKBACK):
         newline = body.rfind("\n", first_end, end)
         line = body[newline + 1 : end]
-        if line and not line.isspace() and _FRAME.match(line) is None:
+        if closing is not None:
+            if line.endswith("{"):
+                closing = None
+        elif line == "}":
+            closing = line
+        if closing is None and line and not line.isspace() and _FRAME.match(line) is None:
             return line[:_LINE_LIMIT]
         if newline == first_end:
-            return None
+            break
         end = newline
-    return None
+    return closing
 
 
 def template(text: str) -> str:
