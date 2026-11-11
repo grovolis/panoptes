@@ -1,7 +1,8 @@
 import { fireEvent, screen } from "@testing-library/preact";
 import { vi } from "vitest";
 
-export type Reply = { status?: number; body?: unknown };
+// A reply with hang never comes: the request waits until it is aborted.
+export type Reply = { status?: number; body?: unknown; hang?: boolean };
 export type Call = {
   method: string;
   path: string;
@@ -34,9 +35,10 @@ export const healthy: Reply = {
 };
 
 /**
- * Stands in for fetch, one entry per "METHOD /path". A list of replies is
- * answered in turn, the last one repeating. A request nothing answers fails
- * the test by rejecting, and is recorded.
+ * Stands in for fetch, one entry per "METHOD /path". A path with a query is
+ * answered by its own entry, or else by the entry for the path without it. A
+ * list of replies is answered in turn, the last one repeating. A request
+ * nothing answers fails the test by rejecting, and is recorded.
  */
 export function stubApi(routes: Record<string, Route>) {
   const calls: Call[] = [];
@@ -55,7 +57,7 @@ export function stubApi(routes: Record<string, Route>) {
         headers: new Headers(init?.headers),
       };
       calls.push(call);
-      const route = routes[key];
+      const route = routes[key] ?? routes[key.split("?")[0] ?? key];
       if (route === undefined) {
         unanswered.push(key);
         return Promise.reject(new TypeError(`nothing stubbed for ${key}`));
@@ -69,6 +71,13 @@ export function stubApi(routes: Record<string, Route>) {
         reply = route[Math.min(turn, route.length - 1)] ?? {};
       } else {
         reply = route;
+      }
+      if (reply.hang === true) {
+        return new Promise<Response>((_, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(new DOMException("The request was aborted.", "AbortError"));
+          });
+        });
       }
       const status = reply.status ?? 200;
       const body =
@@ -87,7 +96,11 @@ export function stubApi(routes: Record<string, Route>) {
     calls,
     unanswered,
     to(key: string): Call[] {
-      return calls.filter((c) => `${c.method} ${c.path}` === key);
+      return calls.filter(
+        (c) =>
+          `${c.method} ${c.path}` === key ||
+          `${c.method} ${c.path.split("?")[0] ?? ""}` === key,
+      );
     },
   };
 }

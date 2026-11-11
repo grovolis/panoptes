@@ -50,7 +50,7 @@ Panoptes will make outbound calls only to the sources, the model provider and th
 
 ## Running the current build
 
-The current build watches the Docker host it runs on. Every five minutes it reads the new log lines and the state of each container, and remembers what looks like a problem: errors and warnings grouped into one issue per kind of message, containers that keep restarting, turn unhealthy, run out of memory or exit with an error, and Docker itself when it cannot be reached. It sends nothing anywhere. Its API needs an account and a sign-in with a second factor, and the web app has the pages for both. It still has no page that shows what it found, which comes in a later version, so do not expose it beyond a network you trust.
+The current build watches the Docker host it runs on. Every five minutes it reads the new log lines and the state of each container, and remembers what looks like a problem: errors and warnings grouped into one issue per kind of message, containers that keep restarting, turn unhealthy, run out of memory or exit with an error, and Docker itself when it cannot be reached. It sends nothing anywhere. Its API needs an account and a sign-in with a second factor, and the web app has the pages for both. The web app's dashboard shows what needs attention, every source and stream, the day's counts and the latest changes, and each issue has its own page with its samples, its last 24 hours and its history, where it can be muted, resolved or, for a log pattern, ignored. Do not expose it beyond a network you trust.
 
 From a clone of this repository:
 
@@ -72,7 +72,7 @@ To see what it has found:
 docker compose exec panoptes panoptes status
 ```
 
-`panoptes status --json` prints the same as JSON, and `panoptes run-once` reads everything once now instead of waiting for the next run. Open <http://localhost:7266> for the status page, which shows whether the hub and its database are up.
+`panoptes status --json` prints the same as JSON, and `panoptes run-once` reads everything once now instead of waiting for the next run. Open <http://localhost:7266> for the dashboard; the version of the hub is at the foot of the sidebar, with a warning when its database is unavailable.
 
 If you lose your password or your authenticator, run one of these inside the container, from a terminal on the host that runs Panoptes:
 

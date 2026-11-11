@@ -450,23 +450,6 @@ pre,
   max-width: 480px;
 }
 
-.verdict {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--s3);
-}
-
-.verdict .badge {
-  flex: none;
-  margin-top: 3px;
-}
-
-.verdict-line {
-  font-size: 18px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-}
-
 /* Badges carry a word; colour and the dot only reinforce it. */
 .badge {
   display: inline-flex;
@@ -1052,6 +1035,629 @@ a.hint {
   font-size: 12.5px;
 }
 
+/* Dashboard and issue pages: a main column and a side column from 1180 px.
+   Every column is minmax(0, …), so a long log line wraps rather than
+   widening the page. */
+.page-head .meta {
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.page-head .meta b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.columns,
+.col {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--s4);
+  min-width: 0;
+}
+
+@media (min-width: 1180px) {
+  .columns {
+    grid-template-columns: minmax(0, 8fr) minmax(0, 4fr);
+    align-items: start;
+    gap: var(--s5);
+  }
+
+  .col {
+    gap: var(--s5);
+  }
+}
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.strong {
+  font-weight: 600;
+}
+
+/* Status banner: the verdict, with the figures that back it. */
+.status {
+  display: grid;
+  gap: var(--s4);
+  padding: var(--s4);
+}
+
+.status-line {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s3);
+}
+
+.status-line > .badge {
+  flex: none;
+  margin-top: 3px;
+}
+
+.status-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.status-text h2 {
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.learning {
+  margin: 0;
+  padding: 0;
+  color: var(--muted);
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.stale {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s2);
+  margin-top: var(--s1);
+  color: var(--att);
+  font-size: 13px;
+}
+
+.kpis {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0 calc(-1 * var(--s4)) calc(-1 * var(--s4));
+  padding: 0;
+  border-top: 1px solid var(--border);
+  list-style: none;
+}
+
+.kpi {
+  display: grid;
+  gap: 2px;
+  padding: var(--s3) var(--s4);
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.kpi:nth-child(2n) {
+  border-right: 0;
+}
+
+.kpi:nth-last-child(-n + 2) {
+  border-bottom: 0;
+}
+
+.kpi .term {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.kpi .figure {
+  font-size: 20px;
+  font-weight: 620;
+  letter-spacing: -0.01em;
+}
+
+.kpi .figure small {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.kpi .figure.att {
+  color: var(--att);
+}
+
+@media (min-width: 720px) {
+  .kpis {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .kpi,
+  .kpi:nth-child(2n) {
+    border-right: 1px solid var(--border);
+    border-bottom: 0;
+  }
+
+  .kpi:last-child {
+    border-right: 0;
+  }
+}
+
+/* Tables */
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th {
+  padding: var(--s2) var(--s4);
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+td {
+  padding: 10px var(--s4);
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+tbody:last-child tr:last-child td {
+  border-bottom: 0;
+}
+
+td.num,
+th.num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+td .sub {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+td .sub.problem {
+  color: var(--ser);
+}
+
+td.title a {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.empty {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s5) var(--s4);
+  color: var(--muted);
+}
+
+/* The problems table becomes stacked rows on a phone. */
+@media (max-width: 719px) {
+  /* Hidden from sight only, so that a screen reader still names each cell. */
+  .problems thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  .problems tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--s1) var(--s3);
+    padding: var(--s3) var(--s4);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .problems tr:last-child {
+    border-bottom: 0;
+  }
+
+  .problems td {
+    padding: 0;
+    border: 0;
+  }
+
+  .problems td.sev {
+    grid-column: 1;
+  }
+
+  .problems td.since {
+    grid-row: 1;
+    grid-column: 2;
+    color: var(--muted);
+    font-size: 13px;
+  }
+
+  .problems td.title,
+  .problems td.where {
+    grid-column: 1 / -1;
+  }
+
+  .problems td.where {
+    color: var(--muted);
+    font-size: 13px;
+  }
+
+  .sources .hide-sm {
+    display: none;
+  }
+}
+
+/* Sources: a row per source that opens onto its streams. */
+.sources td:first-child {
+  width: 45%;
+}
+
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: 600 14px/1.45 var(--sans);
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.toggle:focus-visible {
+  border-radius: 3px;
+}
+
+.toggle .icon {
+  color: var(--muted);
+  transition: transform 120ms;
+}
+
+.toggle[aria-expanded="true"] .icon {
+  transform: rotate(90deg);
+}
+
+.stream-row td {
+  padding-top: 7px;
+  padding-bottom: 7px;
+  background: var(--bg);
+  font-size: 13px;
+}
+
+.stream-row td:first-child {
+  padding-left: calc(var(--s4) + 24px);
+}
+
+/* The pipeline: each stage a bar on a log scale. */
+.pipe {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: var(--s3) var(--s4) var(--s4);
+  list-style: none;
+}
+
+.pipe li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--s1) var(--s3);
+}
+
+.pipe .name {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.pipe .val {
+  font-weight: 620;
+}
+
+.pipe .track {
+  grid-column: 1 / -1;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--neu-bg);
+}
+
+.pipe .fill {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--bar);
+}
+
+.pipe li.last .fill {
+  background: var(--accent);
+}
+
+/* Recent activity */
+.feed {
+  margin: 0;
+  padding: var(--s2) 0;
+  list-style: none;
+}
+
+.feed li {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: var(--s3);
+  padding: var(--s2) var(--s4);
+  font-size: 13px;
+}
+
+.feed time {
+  color: var(--muted);
+}
+
+.feed .what {
+  overflow-wrap: anywhere;
+}
+
+/* An issue */
+.crumbs .here {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.page-head h1 {
+  overflow-wrap: anywhere;
+}
+
+.page-head .badges {
+  margin: var(--s2) 0 var(--s1);
+}
+
+.issue-head {
+  display: grid;
+  gap: var(--s3);
+}
+
+.issue-actions {
+  display: grid;
+  gap: var(--s3);
+}
+
+a.btn:hover {
+  text-decoration: none;
+}
+
+a.btn.quiet:hover {
+  color: var(--ink);
+}
+
+.menu,
+.confirm {
+  display: grid;
+  gap: var(--s3);
+  max-width: 560px;
+  padding: var(--s3);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--panel);
+}
+
+.menu {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+/* In the action row a menu takes a line of its own, under its button. */
+.actions > .menu,
+.actions > .confirm {
+  flex-basis: 100%;
+}
+
+.confirm h3 {
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.confirm h3:focus {
+  outline: none;
+}
+
+.confirm h3:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Empty, the live region stays in the page, out of sight, so that a screen
+   reader still hears the next result. */
+.result:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+.confirm p {
+  overflow-wrap: anywhere;
+}
+
+/* Occurrences: the last 24 hours by hour, against the usual rate. */
+.chart {
+  display: grid;
+  gap: var(--s2);
+  padding: var(--s4);
+}
+
+.bars {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  grid-template-rows: 100%;
+  align-items: end;
+  gap: 3px;
+  height: 96px;
+}
+
+.bar {
+  min-height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--strong);
+  opacity: 0.45;
+}
+
+.bar.hot {
+  background: var(--att-bar);
+  opacity: 1;
+}
+
+.baseline {
+  position: absolute;
+  right: 0;
+  left: 0;
+  border-top: 1px dashed var(--muted);
+}
+
+.baseline::after {
+  position: absolute;
+  top: -16px;
+  right: 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-style: normal;
+  content: "usual";
+}
+
+.axis {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.legend {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+/* Samples: redacted log text, shown as text and wrapped. */
+.slabel {
+  display: flex;
+  gap: var(--s3);
+  padding: var(--s2) var(--s4);
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.sample {
+  margin: 0;
+  padding: var(--s3) var(--s4);
+  border-bottom: 1px solid var(--border);
+  background: var(--code-bg);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.panel > div:last-child > .sample {
+  border-bottom: 0;
+  border-radius: 0 0 var(--r) var(--r);
+}
+
+.redacted {
+  padding: 0 3px;
+  border-radius: 3px;
+  background: var(--neu-bg);
+  color: var(--neu);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--s2) var(--s4);
+  margin: 0;
+  padding: var(--s4);
+  font-size: 13px;
+}
+
+.facts dt {
+  color: var(--muted);
+}
+
+.facts dd {
+  margin: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.changes,
+.timeline {
+  display: grid;
+  gap: var(--s3);
+  margin: 0;
+  padding: var(--s3) var(--s4);
+  list-style: none;
+  font-size: 13px;
+}
+
+.changes li {
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.timeline li {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr);
+  gap: var(--s3);
+}
+
+.timeline .dot {
+  width: 8px;
+  height: 8px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--strong);
+}
+
+.timeline .dot.att {
+  background: var(--att-bar);
+}
+
+.timeline time {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.hub-problem {
+  color: var(--ser);
+  font-weight: 600;
+}
+
+@media (max-width: 719px) {
+  .issue-actions .actions .btn {
+    flex: 1 1 auto;
+  }
+}
+
 /* On a touch screen every control is a 44 px target. */
 @media (pointer: coarse) {
   .btn {
@@ -1068,6 +1674,10 @@ a.hint {
   }
 
   .side nav a {
+    min-height: 44px;
+  }
+
+  .toggle {
     min-height: 44px;
   }
 }

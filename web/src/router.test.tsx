@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
-import { Link, match, navigate, usePath } from "./router";
+import { Link, match, navigate, usePath, useQuery } from "./router";
 
 test("match reads parameters and refuses other shapes", () => {
   expect(match("/issues/:id", "/issues/42")).toEqual({ id: "42" });
@@ -73,4 +73,53 @@ test("navigate pushes or replaces, and the back button is followed", async () =>
     fireEvent.popState(window);
   });
   expect(screen.getByTestId("path")).toHaveTextContent("/settings");
+});
+
+function Query() {
+  const query = useQuery();
+  return (
+    <>
+      <p data-testid="stream">{query.get("stream") ?? "none"}</p>
+      <Link href="/logs?stream=7&from=1#top">Window</Link>
+      <Link href="/logs">Plain</Link>
+      <Link href="/export.txt" download>
+        Download
+      </Link>
+      <Link href="/elsewhere" target="_blank">
+        Elsewhere
+      </Link>
+    </>
+  );
+}
+
+test("Link keeps the query and the hash, and useQuery follows them", () => {
+  render(<Query />);
+  expect(screen.getByTestId("stream")).toHaveTextContent("none");
+  fireEvent.click(screen.getByRole("link", { name: "Window" }));
+  expect(window.location.pathname).toBe("/logs");
+  expect(window.location.search).toBe("?stream=7&from=1");
+  expect(window.location.hash).toBe("#top");
+  expect(screen.getByTestId("stream")).toHaveTextContent("7");
+
+  // The same path without the query is another address.
+  expect(fireEvent.click(screen.getByRole("link", { name: "Plain" }))).toBe(
+    false,
+  );
+  expect(window.location.search).toBe("");
+  expect(screen.getByTestId("stream")).toHaveTextContent("none");
+});
+
+test("Link leaves a download or another window to the browser", () => {
+  render(<Query />);
+  const leftAlone: boolean[] = [];
+  const record = (event: Event) => {
+    leftAlone.push(!event.defaultPrevented);
+    event.preventDefault();
+  };
+  window.addEventListener("click", record);
+  fireEvent.click(screen.getByRole("link", { name: "Download" }));
+  fireEvent.click(screen.getByRole("link", { name: "Elsewhere" }));
+  window.removeEventListener("click", record);
+  expect(leftAlone).toEqual([true, true]);
+  expect(window.location.pathname).toBe("/");
 });

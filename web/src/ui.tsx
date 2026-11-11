@@ -12,6 +12,22 @@ export function useTitle(title: string) {
   }, [title]);
 }
 
+// The crumbs, if any, go above the title and the meta line under it.
+export function PageHead(props: {
+  title: string;
+  children?: ComponentChildren;
+  meta?: ComponentChildren;
+}) {
+  useTitle(props.title);
+  return (
+    <div class="page-head">
+      {props.children}
+      <h1>{props.title}</h1>
+      {props.meta !== undefined && <p class="meta">{props.meta}</p>}
+    </div>
+  );
+}
+
 export function messageOf(error: unknown): string {
   if (error instanceof ApiError) return error.detail;
   return "The hub could not be reached. Check the connection and try again.";

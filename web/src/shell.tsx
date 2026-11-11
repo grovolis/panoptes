@@ -34,7 +34,7 @@ function Brand() {
   );
 }
 
-type Foot = { version?: string; interval?: number };
+type Foot = { version?: string; interval?: number; degraded?: boolean };
 
 // Read once for the shell, which stays mounted from page to page. Either half
 // may be missing, and the foot then leaves it out rather than guess.
@@ -44,7 +44,13 @@ function useFoot(): Foot {
     let live = true;
     fetchHealth().then(
       (health) => {
-        if (live) setFoot((was) => ({ ...was, version: health.version }));
+        if (live) {
+          setFoot((was) => ({
+            ...was,
+            version: health.version,
+            degraded: health.checks.database !== "ok",
+          }));
+        }
       },
       () => undefined,
     );
@@ -110,6 +116,9 @@ function HubFoot({ foot }: { foot: Foot }) {
         <span>
           Hub <b>{foot.version}</b>
         </span>
+      )}
+      {foot.degraded === true && (
+        <span class="hub-problem">Database unavailable</span>
       )}
       {foot.interval !== undefined && (
         <span>

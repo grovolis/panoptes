@@ -14,11 +14,17 @@ function current(): string {
   return window.location.pathname;
 }
 
-export function usePath(): string {
-  const [path, setPath] = useState(current);
+function address(): string {
+  const { pathname, search, hash } = window.location;
+  return pathname + search + hash;
+}
+
+// Re-renders on every change of address, the query and the hash included.
+function useAddress(): string {
+  const [where, setWhere] = useState(address);
   useEffect(() => {
     const update = () => {
-      setPath(current());
+      setWhere(address());
     };
     window.addEventListener("popstate", update);
     window.addEventListener(CHANGED, update);
@@ -29,7 +35,17 @@ export function usePath(): string {
       window.removeEventListener(CHANGED, update);
     };
   }, []);
-  return path;
+  return where;
+}
+
+export function usePath(): string {
+  useAddress();
+  return current();
+}
+
+export function useQuery(): URLSearchParams {
+  useAddress();
+  return new URLSearchParams(window.location.search);
 }
 
 export function navigate(path: string, opts: { replace?: boolean } = {}): void {
@@ -53,9 +69,12 @@ export function Link(props: LinkProps): JSX.Element {
     ...rest,
     onClick: (event: TargetedMouseEvent<HTMLAnchorElement>) => {
       onClick?.(event);
-      // A modified or middle click opens a tab or a window, as on any link.
+      // A modified or middle click opens a tab or a window, as on any link,
+      // and so do a download and a link to another window.
       if (
         event.defaultPrevented ||
+        props.download !== undefined ||
+        (props.target !== undefined && props.target !== "_self") ||
         event.button !== 0 ||
         event.metaKey ||
         event.ctrlKey ||
@@ -65,7 +84,7 @@ export function Link(props: LinkProps): JSX.Element {
         return;
       }
       event.preventDefault();
-      if (props.href !== current()) navigate(props.href);
+      if (props.href !== address()) navigate(props.href);
     },
   });
 }

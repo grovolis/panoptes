@@ -67,6 +67,7 @@ export async function api<T>(
   method: "GET" | "POST" | "PATCH",
   path: string,
   body?: unknown,
+  signal?: AbortSignal,
 ): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
   if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -76,6 +77,7 @@ export async function api<T>(
     headers,
     credentials: "same-origin",
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    ...(signal === undefined ? {} : { signal }),
   });
   if (response.status === 204) return undefined as T;
 
