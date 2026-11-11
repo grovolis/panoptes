@@ -15,7 +15,8 @@ def create_engine(database_path: Path, *, read_only: bool = False) -> AsyncEngin
         )
     else:
         url = URL.create("sqlite+aiosqlite", database=str(database_path))
-    engine = create_async_engine(url)
+    # A failed statement's text can reach a log, and its values may be a secret or a token.
+    engine = create_async_engine(url, hide_parameters=True)
 
     @event.listens_for(engine.sync_engine, "connect")
     def _configure_connection(dbapi_connection: Any, _record: Any) -> None:

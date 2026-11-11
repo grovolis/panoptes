@@ -90,7 +90,8 @@ def _same_name(given: str, stored: str) -> bool:
     def folded(name: str) -> bytes:
         return unicodedata.normalize("NFKC", name).casefold().encode()
 
-    return hmac.compare_digest(folded(given), folded(stored))
+    # Setup stored the name stripped, and a phone keyboard may add a space after it.
+    return hmac.compare_digest(folded(given.strip()), folded(stored))
 
 
 @asynccontextmanager
@@ -104,12 +105,9 @@ async def serialised(request: Request, address: str) -> AsyncIterator[None]:
         yield
 
 
-async def record_failure(request: Request, address: str, now_ms: int, *, sign_in: bool) -> None:
+async def record_failure(request: Request, address: str, now_ms: int) -> None:
     # Called under serialised(), so that the count read here is the latest for the address.
-    state = request.app.state
-    if sign_in:
-        state.global_limit.record_failure(now_ms)
-    async with state.engine.begin() as conn:
+    async with request.app.state.engine.begin() as conn:
         previous = await get_failures(conn, address)
         await save_failures(conn, address, after_failure(previous, now_ms), now_ms)
 
@@ -227,7 +225,7 @@ async def _sign_in(
         request, account, body.code, now_ms
     ):
         slot.settle(failed_at=now_ms)
-        await record_failure(request, address, now_ms, sign_in=False)
+        await record_failure(request, address, now_ms)
         raise HTTPException(status_code=401, detail=REFUSED)
 
     rehashed = await hash_password(body.password) if needs_rehash(account.password_hash) else None
@@ -298,7 +296,7 @@ async def _confirm_password(request: Request, password: str) -> tuple[Account, i
             raise too_many_attempts(wait_ms)
         if not await verify_password(account.password_hash, password):
             # A stolen session must not make a free guess at the password.
-            await record_failure(request, address, now_ms, sign_in=False)
+            await record_failure(request, address, now_ms)
             raise HTTPException(status_code=403, detail=CURRENT_REFUSED)
     return account, now_ms
 

@@ -59,25 +59,25 @@ def test_global_limit_blocks_after_30_in_a_minute_then_lifts() -> None:
     limit = GlobalLimit()
     for i in range(30):
         limit.record_failure(T + i)
-    assert limit.blocked_for_ms(T + 30) == 0
-    limit.record_failure(T + 30)
-    assert limit.blocked_for_ms(T + 31) > 0
-    assert limit.blocked_for_ms(T + 59_999) == 1
-    assert limit.blocked_for_ms(T + 60_000) == 0
+    assert limit.reserve(T + 30) == 0
+    limit.release(failed_at=T + 30)
+    assert limit.reserve(T + 31) > 0
+    assert limit.reserve(T + 59_999) == 1
+    assert limit.reserve(T + 60_000) == 0
 
 
 def test_global_limit_forgets_slow_failures() -> None:
     limit = GlobalLimit(limit=3, window_ms=1000)
     for i in range(20):
         limit.record_failure(T + i * 400)
-    assert limit.blocked_for_ms(T + 20 * 400) == 0
+    assert limit.reserve(T + 20 * 400) == 0
 
 
 def test_global_limit_remembers_only_the_newest_failures() -> None:
     limit = GlobalLimit(limit=2, window_ms=1000)
     for i in range(10_000):
         limit.record_failure(T + i // 100)
-    assert limit.blocked_for_ms(T + 100) > 0
+    assert limit.reserve(T + 100) > 0
     assert len(limit._failures) == 3
 
 

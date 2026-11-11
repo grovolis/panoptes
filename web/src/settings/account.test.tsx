@@ -32,8 +32,13 @@ test("changing the password sends both passwords and says the other sessions end
     "autocomplete",
     "new-password",
   );
+  expect(screen.getByLabelText("Repeat the new password")).toHaveAttribute(
+    "autocomplete",
+    "new-password",
+  );
   fill("Current password", "the old synthetic passphrase");
   fill("New password", "the new synthetic passphrase");
+  fill("Repeat the new password", "the new synthetic passphrase");
   press("Change password");
   expect(
     await screen.findByText(/Your password has been changed/),
@@ -44,6 +49,7 @@ test("changing the password sends both passwords and says the other sessions end
   });
   expect(screen.getByLabelText("Current password")).toHaveValue("");
   expect(screen.getByLabelText("New password")).toHaveValue("");
+  expect(screen.getByLabelText("Repeat the new password")).toHaveValue("");
 });
 
 test("a refused password change shows the server's sentence", async () => {
@@ -55,10 +61,25 @@ test("a refused password change shows the server's sentence", async () => {
   });
   fill("Current password", "the old synthetic passphrase");
   fill("New password", "the new synthetic passphrase");
+  fill("Repeat the new password", "the new synthetic passphrase");
   press("Change password");
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "The current password is not right.",
   );
+});
+
+test("two new passwords that differ are refused before anything is sent", async () => {
+  const fetched = await openAccount({
+    "POST /api/account/password": { status: 204 },
+  });
+  fill("Current password", "the old synthetic passphrase");
+  fill("New password", "the new synthetic passphrase");
+  fill("Repeat the new password", "the new synthetic passphrase!");
+  press("Change password");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The two passwords differ.",
+  );
+  expect(fetched.to("POST /api/account/password")).toHaveLength(0);
 });
 
 test("new recovery codes need the password and are shown with copy and download", async () => {

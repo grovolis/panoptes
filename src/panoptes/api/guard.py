@@ -30,7 +30,7 @@ PUBLIC: frozenset[tuple[str, str]] = frozenset(
 
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
-CROSS_SITE = "Cross-site request refused."
+CROSS_SITE = "Cross-site request refused. The hub's log says why."
 OUT_OF_DATE = "This page is out of date. Reload it and try again."
 SIGN_IN_FIRST = "Sign in first."
 
@@ -73,14 +73,15 @@ def _same(given: str, expected: str) -> bool:
 
 SCHEME_DIFFERS = (
     "A request was refused because the page was loaded over {page} but the hub was reached over "
-    "{hub}. Behind a reverse proxy that serves HTTPS, set PANOPTES_TRUSTED_PROXIES to the "
-    "proxy's address."
+    "{hub}. Behind a reverse proxy that serves HTTPS, the proxy must be listed in "
+    "PANOPTES_TRUSTED_PROXIES and send X-Forwarded-Proto and X-Forwarded-For."
 )
 HOST_DIFFERS = (
     "A request was refused because its origin names another host than the request's Host "
     "header. Behind a reverse proxy, it must pass on the original Host header and be listed in "
     "PANOPTES_TRUSTED_PROXIES."
 )
+FROM_ANOTHER_SITE = "A request was refused because the browser said it came from another site."
 
 
 def _foreign_origin(request: Request) -> str | None:
@@ -163,8 +164,11 @@ class Guard:
         method = request.method
         if method not in _SAFE_METHODS:
             foreign = _foreign_origin(request)
-            if foreign is not None or request.headers.get("sec-fetch-site") == "cross-site":
-                if foreign is not None and foreign not in self._explained:
+            if foreign is None and request.headers.get("sec-fetch-site") == "cross-site":
+                # The refusal points the owner at the log, so every refusal has a line there.
+                foreign = FROM_ANOTHER_SITE
+            if foreign is not None:
+                if foreign not in self._explained:
                     self._explained.add(foreign)
                     logger.warning(foreign)
                 await _refuse(403, CROSS_SITE)(scope, receive, send)

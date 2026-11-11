@@ -89,8 +89,12 @@ async def test_sign_in_with_totp_then_reach_a_protected_route(
     assert (await post(client, "/api/auth/sign-out")).status_code == 204
 
 
-async def test_user_name_is_compared_without_case(account: Owner, client: AsyncClient) -> None:
-    assert (await sign_in(client, account, username="OWNER")).status_code == 200
+@pytest.mark.parametrize("username", ["OWNER", "owner ", " Owner\t"])
+async def test_user_name_is_compared_without_case(
+    account: Owner, client: AsyncClient, username: str
+) -> None:
+    # Setup strips the name it is given, and a phone keyboard often adds a space after a word.
+    assert (await sign_in(client, account, username=username)).status_code == 200
 
 
 async def test_sign_in_with_a_recovery_code_once(account: Owner, client: AsyncClient) -> None:

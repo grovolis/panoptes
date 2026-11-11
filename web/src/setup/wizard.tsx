@@ -6,6 +6,7 @@ import {
   Button,
   CopyButton,
   ErrorAlert,
+  PASSWORDS_DIFFER,
   TextField,
   messageOf,
   useAction,
@@ -33,10 +34,15 @@ function Account(props: { onPending: (pending: Pending) => void }) {
   const [setupCode, setSetupCode] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const { busy, error, run } = useAction();
+  const [again, setAgain] = useState("");
+  const { busy, error, setError, run } = useAction();
 
   function submit(event: Event) {
     event.preventDefault();
+    if (again !== password) {
+      setError(PASSWORDS_DIFFER);
+      return;
+    }
     void run(async () => {
       const pending = await api<Pending>("POST", "/api/setup/account", {
         setup_code: setupCode,
@@ -73,6 +79,14 @@ function Account(props: { onPending: (pending: Pending) => void }) {
           onInput={setPassword}
           autocomplete="new-password"
           hint="12 to 256 characters. A few unrelated words make a good password."
+          required
+        />
+        <TextField
+          label="Repeat the password"
+          type="password"
+          value={again}
+          onInput={setAgain}
+          autocomplete="new-password"
           required
         />
         <ErrorAlert message={error} />
@@ -134,6 +148,14 @@ function SecondFactor(props: {
       <div class="actions">
         <CopyButton text={props.pending.secret} label="Copy secret" />
       </div>
+      {/* A link opens whatever its scheme names, so only an authenticator's is ever one. */}
+      {props.pending.uri.startsWith("otpauth://") && (
+        <p>
+          <a href={props.pending.uri}>
+            Open in an authenticator app on this device
+          </a>
+        </p>
+      )}
       <form onSubmit={submit}>
         <TextField
           label="Code from your authenticator"

@@ -80,10 +80,10 @@ async def test_unknown_api_path_is_401_signed_out_and_404_signed_in(
 @pytest.mark.parametrize(
     ("headers", "detail"),
     [
-        ({"Origin": "https://evil.example"}, "Cross-site request refused."),
-        ({"Origin": "https://test"}, "Cross-site request refused."),
-        ({"Origin": "null"}, "Cross-site request refused."),
-        ({"Sec-Fetch-Site": "cross-site"}, "Cross-site request refused."),
+        ({"Origin": "https://evil.example"}, "Cross-site request refused. The hub's log says why."),
+        ({"Origin": "https://test"}, "Cross-site request refused. The hub's log says why."),
+        ({"Origin": "null"}, "Cross-site request refused. The hub's log says why."),
+        ({"Sec-Fetch-Site": "cross-site"}, "Cross-site request refused. The hub's log says why."),
         ({"X-CSRF-Token": ""}, "This page is out of date. Reload it and try again."),
         ({"X-CSRF-Token": "not the token"}, "This page is out of date. Reload it and try again."),
         ({}, "This page is out of date. Reload it and try again."),
@@ -252,8 +252,14 @@ async def _never_send(message: Message) -> None:
             "http://test",
             {},
             "A request was refused because the page was loaded over https but the hub was "
-            "reached over http. Behind a reverse proxy that serves HTTPS, set "
-            "PANOPTES_TRUSTED_PROXIES to the proxy's address.",
+            "reached over http. Behind a reverse proxy that serves HTTPS, the proxy must be "
+            "listed in PANOPTES_TRUSTED_PROXIES and send X-Forwarded-Proto and X-Forwarded-For.",
+        ),
+        (
+            "http://test",
+            "http://test",
+            {"Sec-Fetch-Site": "cross-site"},
+            "A request was refused because the browser said it came from another site.",
         ),
         (
             "http://panoptes.example",

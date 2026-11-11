@@ -2,17 +2,28 @@ import { useState } from "preact/hooks";
 
 import { api } from "../api";
 import { RecoveryCodes } from "../recovery-codes";
-import { Button, ErrorAlert, TextField, useAction } from "../ui";
+import {
+  Button,
+  ErrorAlert,
+  PASSWORDS_DIFFER,
+  TextField,
+  useAction,
+} from "../ui";
 
 function ChangePassword() {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
+  const [again, setAgain] = useState("");
   const [done, setDone] = useState(false);
-  const { busy, error, run } = useAction();
+  const { busy, error, setError, run } = useAction();
 
   function submit(event: Event) {
     event.preventDefault();
     setDone(false);
+    if (again !== next) {
+      setError(PASSWORDS_DIFFER);
+      return;
+    }
     void run(async () => {
       await api("POST", "/api/account/password", {
         current_password: current,
@@ -20,6 +31,7 @@ function ChangePassword() {
       });
       setCurrent("");
       setNext("");
+      setAgain("");
       setDone(true);
     });
   }
@@ -42,6 +54,14 @@ function ChangePassword() {
         onInput={setNext}
         autocomplete="new-password"
         hint="12 to 256 characters."
+        required
+      />
+      <TextField
+        label="Repeat the new password"
+        type="password"
+        value={again}
+        onInput={setAgain}
+        autocomplete="new-password"
         required
       />
       <ErrorAlert message={error} />

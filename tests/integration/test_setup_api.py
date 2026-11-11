@@ -112,6 +112,17 @@ async def test_setup_needs_the_code_from_the_log(
     assert (await start(client, setup_code=" ABCDE FGHJK ")).status_code == 200
 
 
+async def test_the_setup_code_is_announced_at_the_quietest_log_level(
+    engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    # With PANOPTES_LOG_LEVEL=error a warning is dropped, and the wizard would ask for a code
+    # that was never printed.
+    with caplog.at_level(logging.ERROR, logger="panoptes"):
+        await announce_setup(engine, SETUP_CODE)
+    [record] = caplog.records
+    assert record.levelno == logging.ERROR and SETUP_CODE in record.getMessage()
+
+
 async def test_the_setup_code_is_not_announced_once_there_is_an_account(
     account: Owner, engine: AsyncEngine, caplog: pytest.LogCaptureFixture
 ) -> None:

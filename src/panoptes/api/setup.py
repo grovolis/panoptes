@@ -103,8 +103,11 @@ async def announce_setup(engine: AsyncEngine, setup_code: str) -> None:
     async with engine.connect() as conn:
         if await get_account(conn) is not None:
             return
-    logger.warning(
-        "Panoptes is not set up yet. Open the web app and enter the setup code %s.", setup_code
+    # Never below the level the log shows, so that the code is printed however quiet it is set.
+    logger.log(
+        max(logging.WARNING, logger.getEffectiveLevel()),
+        "Panoptes is not set up yet. Open the web app and enter the setup code %s.",
+        setup_code,
     )
 
 
@@ -165,7 +168,7 @@ async def setup_account(body: SetupAccount, request: Request) -> JSONResponse:
         now_ms: int = state.clock()
         await _check_lockout(request, address, now_ms)
         if not _right_setup_code(request, body.setup_code):
-            await record_failure(request, address, now_ms, sign_in=False)
+            await record_failure(request, address, now_ms)
             raise HTTPException(status_code=403, detail=WRONG_SETUP_CODE)
     username = _username(body.username)
     if username is None:
@@ -208,7 +211,7 @@ async def setup_second_factor(body: SecondFactor, request: Request) -> JSONRespo
         step = verify_code(pending.totp_secret, body.code, now_ms=now_ms, last_step=None)
         if step is None:
             pending.wrong_codes += 1
-            await record_failure(request, address, now_ms, sign_in=False)
+            await record_failure(request, address, now_ms)
             if pending.wrong_codes >= MAX_WRONG_CODES:
                 setups.discard(key)
                 return _setup_over(request, 410, EXPIRED)
