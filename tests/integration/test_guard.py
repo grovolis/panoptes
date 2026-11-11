@@ -38,8 +38,9 @@ async def test_every_api_route_needs_a_session_except_the_public_ones(
     protected = [route for route in api_routes(app) if route not in PUBLIC]
     # A walk that found nothing to check would pass for the wrong reason.
     assert ("POST", "/api/auth/sign-out") in protected
-    for route in ("/api/dashboard", "/api/issues", "/api/issues/{issue_id}"):
+    for route in ("/api/dashboard", "/api/issues", "/api/issues/{issue_id}", "/api/learning"):
         assert ("GET", route) in protected
+    assert ("POST", "/api/learning/{source_id}/end") in protected
     assert len(protected) >= 4
     for method, path in protected:
         r = await client.request(
