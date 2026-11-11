@@ -5,7 +5,7 @@ import dataclasses
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from panoptes.api.issues import path_id
+from panoptes.api.params import path_id
 from panoptes.store import actions
 from panoptes.store.views import read_learning, source_learning
 

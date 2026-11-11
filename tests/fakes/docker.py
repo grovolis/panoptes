@@ -101,6 +101,8 @@ class FakeDocker:
     fail_status: int | None = None
     # Seconds to wait before each chunk of a log body.
     slow: float = 0.0
+    # Remove a container when its logs are asked for, as if it went between inspection and read.
+    remove_before_logs: bool = False
 
     def add(self, container: FakeContainer) -> FakeContainer:
         self.containers[container.id] = container
@@ -121,6 +123,8 @@ class FakeDocker:
         elif path == "/containers/json":
             await _json(send, 200, [c.summary() for c in self.containers.values()])
         elif match := re.fullmatch(r"/containers/([^/]+)/(json|logs)", path):
+            if match[2] == "logs" and self.remove_before_logs:
+                self.containers.pop(match[1], None)
             container = self.containers.get(match[1])
             if container is None:
                 await _json(send, 404, {"message": f"No such container: {match[1]}"})
@@ -135,8 +139,12 @@ class FakeDocker:
         self, send: Send, container: FakeContainer, query: dict[str, list[str]]
     ) -> None:
         assert query.get("timestamps") == ["1"]
-        # Docker keeps a line stamped exactly at `since`; the reader has to drop it itself.
+        # Docker keeps a line stamped exactly at `since`, and at `until`; the reader has to drop
+        # the one at `since` itself.
         since_ns = _parse_since(query.get("since", ["0"])[0])
+        until = query.get("until")
+        until_ns = _parse_since(until[0]) if until else None
+        tail = query.get("tail", ["all"])[0]
         content_type = "raw-stream" if container.tty else "multiplexed-stream"
         await send(
             {
@@ -148,30 +156,51 @@ class FakeDocker:
         wanted = {False: query.get("stdout") == ["1"], True: query.get("stderr") == ["1"]}
         assert wanted[False] or wanted[True]
         # In the order they were stored, which is not timestamp order across the two streams.
-        for ts_ns, stderr, payload in container.lines:
-            if ts_ns < since_ns or not (container.tty or wanted[stderr]):
+        entries = [(*e, 0) for e in container.lines if container.tty or wanted[e[1]]]
+        if tail != "all":
+            # As Docker's json-file driver does: the tail of the whole log first, then the range,
+            # with each part of a long line counted as an entry, so the tail can start inside one.
+            room = int(tail)
+            start = len(entries)
+            while start > 0 and room > 0:
+                parts = _parts(entries[start - 1][2])
+                start -= 1
+                if parts > room:
+                    entries[start] = (*entries[start][:3], parts - room)
+                room -= parts
+            entries = entries[start:]
+        for ts_ns, stderr, payload, skip in entries:
+            if ts_ns < since_ns or (until_ns is not None and ts_ns > until_ns):
                 continue
-            for piece in _framed(docker_ts(ts_ns).encode() + b" ", payload, stderr, container.tty):
+            prefix = docker_ts(ts_ns).encode() + b" "
+            for piece in _framed(prefix, payload, stderr, container.tty, skip):
                 if self.slow:
                     await asyncio.sleep(self.slow)
                 await send({"type": "http.response.body", "body": piece, "more_body": True})
         await send({"type": "http.response.body", "body": b"", "more_body": False})
 
 
-def _framed(prefix: bytes, payload: bytes, stderr: bool, tty: bool) -> Iterator[bytes]:
+def _parts(payload: bytes) -> int:
+    return max(-(-len(payload) // PARTIAL), 1)
+
+
+def _framed(
+    prefix: bytes, payload: bytes, stderr: bool, tty: bool, skip: int = 0
+) -> Iterator[bytes]:
     """One log entry as Docker sends it, a chunk at a time, never copying the payload whole.
 
     Docker stores a line longer than 16 KiB as several partial messages and sends each behind the
     same timestamp, in a frame of its own unless there is a terminal; only the last ends the line.
+    The first `skip` parts are left out, as when a tail starts inside the line.
     """
     if tty:
         # No frames, so the repeated timestamps sit inside the line.
-        for start in range(0, max(len(payload), 1), PARTIAL):
+        for start in range(skip * PARTIAL, max(len(payload), 1), PARTIAL):
             yield prefix
             yield payload[start : start + PARTIAL]
         yield b"\n"
         return
-    starts = range(0, len(payload), PARTIAL) if payload else range(1)
+    starts = range(skip * PARTIAL, len(payload), PARTIAL) if payload else range(1)
     for start in starts:
         piece = payload[start : start + PARTIAL]
         last = start + PARTIAL >= len(payload)

@@ -10,6 +10,7 @@ from panoptes.pipeline.normalise import (
     clean_text,
     detect_level,
     join_lines,
+    may_be_inside_key,
     to_events,
 )
 from panoptes.pipeline.types import Level, LogEvent, RawLine
@@ -1160,3 +1161,19 @@ def test_a_flood_of_short_lines_is_joined_in_linear_time() -> None:
 def test_the_cleaned_text_of_a_large_line_keeps_its_bound() -> None:
     cleaned = clean_text(b"\x1b[31m" + b"x" * 5_000_000, 16_384)
     assert len(cleaned.encode()) == 16_384 + len(TRUNCATED.encode())
+
+
+@pytest.mark.parametrize(
+    ("text", "inside"),
+    [
+        ("MIIEowIBAAKCAQEA" + "x7" * 12, True),
+        ("ab12==", True),
+        ("", True),
+        ("-" * 5 + "END RSA " + "PRIVATE KEY" + "-" * 5, True),
+        ("MIIEowIBAAKCAQEA" + "x7" * 12 + "\n" + "Ab+/" * 8, True),
+        ("a request took 20 ms", False),
+        ("MIIEowIBAAKCAQEA" + "x7" * 12 + "\nGET /health 200", False),
+    ],
+)
+def test_may_be_inside_key(text: str, inside: bool) -> None:
+    assert may_be_inside_key(text) is inside
