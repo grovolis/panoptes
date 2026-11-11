@@ -6,6 +6,7 @@ and a value in another (`<property name="password" value="x"/>`) loses the value
 """
 
 import re
+from bisect import bisect_left
 
 from panoptes.pipeline.redaction.text import (
     BLANK,
@@ -15,6 +16,7 @@ from panoptes.pipeline.redaction.text import (
     apply,
     is_marked,
     lower_ascii,
+    skip_blanks,
 )
 from panoptes.pipeline.redaction.words import (
     IF_RANDOM,
@@ -83,6 +85,42 @@ def _named_kind(attributes: str) -> int:
     return min((kind for kind in kinds if kind != NOT_SENSITIVE), default=NOT_SENSITIVE)
 
 
+class _Sections:
+    """The CDATA sections that open right after a tag and stay on their line.
+
+    The ends of sections and of lines are listed once for the text, so that a long run of
+    openers with no end costs a lookup each and not a scan of the rest of the text.
+    """
+
+    __slots__ = ("_ends", "_lines", "_text")
+
+    def __init__(self, text: str) -> None:
+        self._text = text
+        self._ends: list[int] | None = None
+        self._lines: list[int] | None = None
+
+    def _next(self, found: list[int], position: int) -> int:
+        index = bisect_left(found, position)
+        return found[index] if index < len(found) else len(self._text)
+
+    def after_tag(self, position: int) -> tuple[int, int, int, bool] | None:
+        """The section after a tag, with its start, where its content starts and ends, and
+        whether it is closed: the end is after its `]]>`, or at the line's end if nothing
+        closes it. A section that a later line closes is left to the rules for text over lines."""
+        text = self._text
+        start = skip_blanks(text, position)
+        if not text.startswith(_CDATA[0], start):
+            return None
+        if self._ends is None:
+            self._ends = [found.start() for found in re.finditer(re.escape(_CDATA[1]), text)]
+            self._lines = [found.start() for found in re.finditer("\n", text)]
+        content = start + len(_CDATA[0])
+        end, line_end = self._next(self._ends, content), self._next(self._lines or [], content)
+        if end == len(text):
+            return start, content, line_end, False
+        return None if end > line_end else (start, content, end + len(_CDATA[1]), True)
+
+
 def _redact_elements(text: str) -> str:
     """Redact the text of each sensitive element that has no child elements.
 
@@ -95,6 +133,7 @@ def _redact_elements(text: str) -> str:
     position = 0
     closing: re.Match[str] | None = None
     searched = False
+    sections = _Sections(text)
     while (opening := _OPENING.search(text, position)) is not None:
         position = opening.end()
         name, attributes = opening.group(1), opening.group(2)
@@ -105,9 +144,27 @@ def _redact_elements(text: str) -> str:
             kind = _named_kind(attributes)
         if kind == NOT_SENSITIVE:
             continue
+        # A password may hold a `<`, which is what CDATA is for, so a section that opens right
+        # after the tag is read whole and not looked into for child elements or a closing tag.
+        cdata = sections.after_tag(position)
+        if cdata is not None:
+            start, content_start, end, terminated = cdata
+            own_close = _CLOSING.match(text, skip_blanks(text, end)) if terminated else None
+            if own_close is not None and lower_ascii(own_close.group(1)) == lower_ascii(name):
+                if not _keeps(kind, text[content_start : end - len(_CDATA[1])].strip()):
+                    edits.append(Edit(position, own_close.start(), REDACTED))
+                position = own_close.end()
+                continue
         if not searched or (closing is not None and closing.start() < position):
             closing, searched = _CLOSING.search(text, position), True
         if closing is None:
+            if cdata is not None:
+                # On one line, with nothing closing it: the section is the tag's value.
+                stop = end - len(_CDATA[1]) if terminated else end
+                if not _keeps(kind, text[content_start:stop].strip()):
+                    edits.append(Edit(start, end, REDACTED))
+                position = end
+                continue
             # Never closed: the event may have ended inside the element, because the joiner
             # ended it at the unindented closing tag, so what follows the tag is its text.
             if not _opens_onto_lines(text, position, attributes):

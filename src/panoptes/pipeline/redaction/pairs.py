@@ -66,6 +66,7 @@ from panoptes.pipeline.redaction.words import (
     is_ordinary,
     looks_random,
     looks_random_to,
+    words_of,
 )
 
 _SEPARATOR = re.compile(r"[=:]")
@@ -319,16 +320,29 @@ def _cookie_value(pair: _Pair) -> Redaction:
     return end, [Edit(start, end, redact_cookies(value, _sets_cookies(pair)))]
 
 
+def _is_a_token_name(pair: _Pair) -> bool:
+    """Whether a prose key is the name of something (`refresh_token`, `session_id`, a cookie
+    header) and not a word of a sentence. A name says more than one word, or is a cookie; the
+    bare word (`token`, `session`) is what a sentence ends in."""
+    return pair.key.kind == PROSE and (pair.key.cookie or len(words_of(pair.name)) > 1)
+
+
 def _block_value(pair: _Pair, line_end: int, scalar: bool) -> Redaction:
     """A YAML block under the key: a block scalar (`password: |`), a mapping or a list.
 
     A secret key takes the block wherever it stands on its line: in a real event the first line
-    starts with the logger's time and level, so the key is never first there. Any other key
-    takes one only where it starts its line, since in the middle of one (`could not read
-    token:`) it ends a sentence, and the indented lines after it are a stack trace.
+    starts with the logger's time and level, so the key is never first there. So does a token
+    name, which is written for a program to read. Any other key takes one only where it starts
+    its line, since in the middle of one (`could not read token:`) it ends a sentence, and the
+    indented lines after it are a stack trace.
     """
     text = pair.text
-    if not scalar and pair.key.kind != SECRET and not key_starts_line(text, pair.key_start):
+    if (
+        not scalar
+        and pair.key.kind != SECRET
+        and not _is_a_token_name(pair)
+        and not key_starts_line(text, pair.key_start)
+    ):
         return line_end, []
     indent = line_indent(text, pair.key_start)
     block_end, block = redact_block(text, line_end + 1, indent, scalar)

@@ -47,4 +47,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A smoke test of the built image, and an end-to-end test (`make e2e`) that runs the image beside a container crashing in a loop and checks the issues it makes.
 - The design for the first release, and the README, contributing guide, code of conduct, security policy, development guide, and issue and pull request templates.
 
+### Fixed
+
+- Redaction reads two more shapes of a secret. A token name that ends its line (`refresh_token:`, `access_token:`, `session_id:`, `X-Auth-Token:`, a cookie header) now takes the indented lines after it wherever it stands, behind a logger's prefix too, as a secret key already did; a bare word such as `token:` or `session:` in the middle of a line still ends a sentence, so the stack trace below `could not read token:` is kept. A value in CDATA under a secret tag on one line is redacted when the tag is never closed (`<password><![CDATA[x]]>`) or when the section holds tags of its own.
+
 [Unreleased]: https://github.com/grovolis/panoptes/commits/main

@@ -556,9 +556,9 @@ def _check_events(cases: Iterable[tuple[str, str, Sequence[str]]]) -> None:
     _report(failures, total)
 
 
-def _block_cases() -> Iterator[tuple[str, str, Sequence[str]]]:
+def _block_cases(keys: Sequence[str] = SECRET_KEYS) -> Iterator[tuple[str, str, Sequence[str]]]:
     for prefix, lead, key, separator, block, secret, follower in itertools.product(
-        LOG_PREFIXES, KEY_LEADS, SECRET_KEYS, BLOCK_SEPARATORS, BLOCKS, SECRETS, BLOCK_FOLLOWERS
+        LOG_PREFIXES, KEY_LEADS, keys, BLOCK_SEPARATORS, BLOCKS, SECRETS, BLOCK_FOLLOWERS
     ):
         # Excluded: an ordinary word used as a key inside a block reads as the name of a
         # field, which a block keeps (as `password:\n  refused: x` does with no prefix).
@@ -572,12 +572,55 @@ def test_a_secret_key_that_ends_its_line_takes_the_lines_after_it() -> None:
     _check_events(_block_cases())
 
 
+# A token-class key that is a name, not a word of a sentence: it says more than one word
+# (`access_token`, `sessionId`, `X-Auth-Token`), or it is a cookie header. The words `token`,
+# `session` and `auth` alone are left out, since `could not read token:` ends a sentence.
+TOKEN_NAME_KEYS = (
+    "access_token",
+    "refreshToken",
+    "X-Auth-Token",
+    "session_id",
+    "sessionId",
+    "oauth_token",
+    "authentication_string",
+    "app.auth.token",
+)
+TOKEN_BLOCK_KEYS = TOKEN_NAME_KEYS + COOKIE_KEYS
+
+
+def test_a_token_name_that_ends_its_line_takes_the_lines_after_it() -> None:
+    _check_events(_block_cases(TOKEN_BLOCK_KEYS))
+
+
+PROSE_WORD_KEYS = ("token", "Token", "TOKEN", "session", "auth", "signature", "bearer")
+STACK_TRACES = ('  File "app.py", line 3, in main', "\tat app.Main.run(Main.java:3)")
+
+
+def test_a_prose_word_that_ends_a_sentence_keeps_the_trace_after_it() -> None:
+    failures: list[tuple[str, str, str]] = []
+    total = 0
+    for prefix, key, separator, trace in itertools.product(
+        LOG_PREFIXES[1:], (*PROSE_WORD_KEYS, "key"), BLOCK_SEPARATORS[:1], STACK_TRACES
+    ):
+        total += 1
+        text = f"{prefix}could not read {key}{separator}\n{trace}"
+        out = "\n".join(_redacted_events(text.split("\n")))
+        if out != text:
+            failures.append((f"prose word {key!r}", text, out))
+    _report(failures, total)
+
+
 ELEMENTS = ("password", "secret", "client_secret", "ns:password")
 ELEMENT_BODIES: dict[str, Callable[[str, str], str]] = {
     "closed on its own line": lambda name, s: f"<{name}>\n  {s}\n</{name}>",
     "closed after its text": lambda name, s: f"<{name}>\n  {s}</{name}>",
     "never closed": lambda name, s: f"<{name}>\n  {s}",
     "text on the tag's line": lambda name, s: f"<{name}>{s}\n</{name}>",
+    "CDATA closed": lambda name, s: f"<{name}><![CDATA[{s}]]></{name}>",
+    "CDATA closed, with a tag in it": lambda name, s: f"<{name}><![CDATA[a<b>{s}</b>]]></{name}>",
+    "CDATA never closed": lambda name, s: f"<{name}><![CDATA[{s}]]>",
+    "CDATA never closed, then text": lambda name, s: f"<{name}> <![CDATA[{s}]]> and more",
+    "CDATA cut short": lambda name, s: f"<{name}><![CDATA[{s}",
 }
 
 

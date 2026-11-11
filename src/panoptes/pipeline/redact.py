@@ -18,7 +18,8 @@ it is applied:
 3. In XML and HTML, the text of an element with a sensitive name goes, to the end of the text
    if the element is never closed and its tag leads onto the lines after it, and the `value` of
    a tag whose `name`, `key` or `id` is sensitive. On one line, an element never closed loses
-   only what is glued to its tag, and that rule runs after all the others (7).
+   only what is glued to its tag, and that rule runs after all the others (7). A CDATA
+   section on the tag's line is that element's text whether or not it is closed.
 4. After `Bearer`, `Basic` or SMTP `AUTH`, the next word is the credential, unless it is an
    ordinary word; after `PASSWORD` or `IDENTIFIED BY` in SQL, the quoted string is.
 5. After a flag or a word with a sensitive name, the value or the long token that follows goes.
@@ -28,7 +29,8 @@ it is applied:
    it (`{"name": "DB_PASSWORD", "value": …}`) is the value of that name. A value that is an
    object, a list or a YAML block loses every scalar in it. A secret key that ends its line
    heads a YAML block wherever it stands on the line, since the first line of a real event
-   starts with the logger's own prefix.
+   starts with the logger's own prefix, and so does a token name (`refresh_token`, a cookie
+   header), though a bare prose word (`could not read token:`) ends a sentence instead.
 7. Last, the value glued to a sensitive tag left open on its line. It runs only once every
    other rule has settled, and adds markers to what they left, so nothing they read or redact
    is lost; then the others run again over what it added.
