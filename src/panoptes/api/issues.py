@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, StrictInt, StrictStr
 
-from panoptes.api.params import MAX_ID, choice, whole_number
+from panoptes.api.params import MAX_ID, choice, path_id, whole_number
 from panoptes.pipeline.patterns import PatternProblem, compile_user_pattern
 from panoptes.store import actions
 from panoptes.store.views import (
@@ -40,18 +40,9 @@ def issue_body(row: IssueRow) -> dict[str, Any]:
     return dataclasses.asdict(row)
 
 
-def _path_id(raw: str, problem: str) -> int:
-    if not (raw.isascii() and raw.isdigit()) or len(raw) > len(str(MAX_ID)):
-        raise HTTPException(status_code=404, detail=problem)
-    value = int(raw)
-    if not 1 <= value <= MAX_ID:
-        raise HTTPException(status_code=404, detail=problem)
-    return value
-
-
 def parse_issue_id(raw: str) -> int:
     """The issue named in a path, or a 404 for anything that cannot be one."""
-    return _path_id(raw, NO_SUCH_ISSUE)
+    return path_id(raw, NO_SUCH_ISSUE)
 
 
 @router.get("/api/issues")
@@ -232,7 +223,7 @@ async def add_ignore_rule(request: Request, body: NewRule) -> JSONResponse:
 
 @router.delete("/api/ignore-rules/{rule_id}")
 async def delete_ignore_rule(request: Request, rule_id: str) -> Response:
-    wanted = _path_id(rule_id, NO_SUCH_RULE)
+    wanted = path_id(rule_id, NO_SUCH_RULE)
     async with request.app.state.engine.begin() as conn:
         if not await actions.delete_rule(conn, wanted):
             raise HTTPException(status_code=404, detail=NO_SUCH_RULE)

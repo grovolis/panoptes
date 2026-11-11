@@ -25,6 +25,10 @@ The [design](docs/specs/2026-11-10-panoptes-design.md) (section 11) makes three 
 - **Log text is untrusted input.** It is redacted before it is stored, sent only to a model that has no tools, and escaped wherever it or the model's output is displayed or sent. Text in a log may affect at most the severity of issues in its own stream, and cannot suppress the alerts that do not depend on the model.
 - **Outbound calls go only to what you configure**: your sources, your model provider and your notification channels. There is no telemetry and no update check.
 
+## The logs view
+
+The logs view reads a stream's logs from Docker at the moment of asking and stores nothing it reads. Each event is redacted with the same rules as the pipeline before it leaves the hub, and the filter is matched against the redacted text, so that it cannot be used to find a secret the view does not show. A read covers at most 7 days and returns at most 1 000 events. A way to get a secret out through the view, or to make it store what it reads, is a vulnerability.
+
 ## The Docker socket
 
 The example `compose.yaml` mounts the Docker socket. Access to the socket is access to the whole Docker API, whatever the mount's `:ro` flag says: it reveals every container's configuration, environment variables included, and allows starting, stopping and creating containers, which amounts to root on the host. Panoptes sends only `GET` requests, so a way to make it send anything else is a vulnerability. To limit what a compromised Panoptes could do, put a socket proxy that allows only `GET` requests in front of Docker and point `PANOPTES_DOCKER_HOST` at it instead of mounting the socket.

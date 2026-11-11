@@ -101,6 +101,8 @@ class FakeDocker:
     fail_status: int | None = None
     # Seconds to wait before each chunk of a log body.
     slow: float = 0.0
+    # Remove a container when its logs are asked for, as if it went between inspection and read.
+    remove_before_logs: bool = False
 
     def add(self, container: FakeContainer) -> FakeContainer:
         self.containers[container.id] = container
@@ -121,6 +123,8 @@ class FakeDocker:
         elif path == "/containers/json":
             await _json(send, 200, [c.summary() for c in self.containers.values()])
         elif match := re.fullmatch(r"/containers/([^/]+)/(json|logs)", path):
+            if match[2] == "logs" and self.remove_before_logs:
+                self.containers.pop(match[1], None)
             container = self.containers.get(match[1])
             if container is None:
                 await _json(send, 404, {"message": f"No such container: {match[1]}"})
@@ -135,8 +139,12 @@ class FakeDocker:
         self, send: Send, container: FakeContainer, query: dict[str, list[str]]
     ) -> None:
         assert query.get("timestamps") == ["1"]
-        # Docker keeps a line stamped exactly at `since`; the reader has to drop it itself.
+        # Docker keeps a line stamped exactly at `since`, and at `until`; the reader has to drop
+        # the one at `since` itself.
         since_ns = _parse_since(query.get("since", ["0"])[0])
+        until = query.get("until")
+        until_ns = _parse_since(until[0]) if until else None
+        tail = query.get("tail", ["all"])[0]
         content_type = "raw-stream" if container.tty else "multiplexed-stream"
         await send(
             {
@@ -148,8 +156,12 @@ class FakeDocker:
         wanted = {False: query.get("stdout") == ["1"], True: query.get("stderr") == ["1"]}
         assert wanted[False] or wanted[True]
         # In the order they were stored, which is not timestamp order across the two streams.
-        for ts_ns, stderr, payload in container.lines:
-            if ts_ns < since_ns or not (container.tty or wanted[stderr]):
+        entries = [e for e in container.lines if container.tty or wanted[e[1]]]
+        if tail != "all":
+            # As Docker's json-file driver does: the tail of the whole log first, then the range.
+            entries = entries[len(entries) - min(int(tail), len(entries)) :]
+        for ts_ns, stderr, payload in entries:
+            if ts_ns < since_ns or (until_ns is not None and ts_ns > until_ns):
                 continue
             for piece in _framed(docker_ts(ts_ns).encode() + b" ", payload, stderr, container.tty):
                 if self.slow:

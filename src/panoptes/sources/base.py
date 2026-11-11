@@ -17,6 +17,10 @@ class ConnectionLost(SourceUnreachable):
     """The connection to the source failed, so nothing more can be read from it for now."""
 
 
+class ContainerGone(Exception):
+    """The container asked about does not exist, or no longer does."""
+
+
 class InvalidCheckpoint(ValueError):
     """A checkpoint the source cannot read, so the stream has to start again from a time."""
 
@@ -71,5 +75,18 @@ class Source(Protocol):
         max_line_bytes: int,
         max_bytes: int,
     ) -> LogBatch: ...
+
+    # The lines after `since_ns` and up to `until_ns` (with none, up to now), at most the newest
+    # `tail`, oldest first; for the logs view, so nothing is kept. A container that does not
+    # exist raises ContainerGone.
+    async def read_logs(
+        self,
+        container_id: str,
+        *,
+        since_ns: int,
+        until_ns: int | None,
+        tail: int,
+        max_line_bytes: int,
+    ) -> list[RawLine]: ...
 
     async def aclose(self) -> None: ...

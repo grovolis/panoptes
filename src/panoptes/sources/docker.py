@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import time
+from collections import deque
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -22,6 +23,7 @@ from panoptes.pipeline.normalise import TRUNCATED, clean_text
 from panoptes.pipeline.types import RawLine
 from panoptes.sources.base import (
     ConnectionLost,
+    ContainerGone,
     ContainerState,
     InvalidCheckpoint,
     LogBatch,
@@ -285,6 +287,40 @@ def _positions(checkpoint: str) -> tuple[int, int]:
     return positions
 
 
+async def _stamped(
+    chunks: AsyncIterator[bytes], tty: bool, max_line_bytes: int
+) -> AsyncGenerator[tuple[int, bool, bytes, bool]]:
+    """Yield (time, is_stderr, text before cleaning, whether it was cut) from a log body read with
+    timestamps."""
+    last_ts: int | None = None
+    cap = 2 * max_line_bytes + _TIMESTAMP_ROOM
+    async with contextlib.aclosing(_lines(chunks, tty, cap, partial_stamps=True)) as lines:
+        async for stderr, line, cut in lines:
+            stamped = _split_timestamp(line)
+            if stamped is not None:
+                last_ts, body = stamped
+                if tty:
+                    body = _without_part_stamps(body, line[: len(line) - len(body)])
+            elif last_ts is not None:
+                # A line Docker did not stamp belongs with the one before it.
+                body = line
+            else:
+                continue
+            yield last_ts, stderr, body, cut
+
+
+def _text(body: bytes, cut: bool, max_line_bytes: int) -> str:
+    text = clean_text(body, max_line_bytes)
+    if cut and not text.endswith(TRUNCATED):
+        text += TRUNCATED
+    return text
+
+
+def _docker_time(ts_ns: int) -> str:
+    seconds, nanos = divmod(max(ts_ns, 0), 1_000_000_000)
+    return f"{seconds}.{nanos:09d}"
+
+
 async def _batch(
     chunks: AsyncIterator[bytes],
     tty: bool,
@@ -301,30 +337,16 @@ async def _batch(
     cannot hold the stream past lines stamped right that follow it in the log."""
     kept: list[RawLine] = []
     kept_bytes = 0
-    last_ts: int | None = None
     next_ts: int | None = None
-    cap = 2 * max_line_bytes + _TIMESTAMP_ROOM
-    async with contextlib.aclosing(_lines(chunks, tty, cap, partial_stamps=True)) as lines:
-        async for stderr, line, cut in lines:
-            stamped = _split_timestamp(line)
-            if stamped is not None:
-                last_ts, body = stamped
-                if tty:
-                    body = _without_part_stamps(body, line[: len(line) - len(body)])
-            elif last_ts is not None:
-                # A line Docker did not stamp belongs with the one before it.
-                body = line
-            else:
-                continue
+    async with contextlib.aclosing(_stamped(chunks, tty, max_line_bytes)) as entries:
+        async for last_ts, stderr, body, cut in entries:
             if last_ts <= since_ns:
                 continue
             if ahead_ns is not None and last_ts > ahead_ns:
                 if on_ahead is not None:
                     on_ahead()
                 continue
-            text = clean_text(body, max_line_bytes)
-            if cut and not text.endswith(TRUNCATED):
-                text += TRUNCATED
+            text = _text(body, cut, max_line_bytes)
             size = len(text.encode("utf-8"))
             # The first line is always kept, however large, so that every read moves on.
             if kept and (len(kept) >= limit or kept_bytes + size > max_bytes):
@@ -520,12 +542,11 @@ class DockerSource:
         """Read one output stream after a time: its lines, its new position, and whether it stopped
         short."""
         path = f"/containers/{quote(stream.container_id, safe='')}/logs"
-        seconds, nanos = divmod(since_ns, 1_000_000_000)
         params = {
             "stdout": "0" if which == "stderr" else "1",
             "stderr": "0" if which == "stdout" else "1",
             "timestamps": "1",
-            "since": f"{seconds}.{nanos:09d}",
+            "since": _docker_time(since_ns),
         }
         try:
             async with self.client.stream("GET", path, params=params) as response:
@@ -544,6 +565,49 @@ class DockerSource:
                 )
         except httpx.TransportError as exc:
             raise self._unreachable(exc) from None
+
+    async def read_logs(
+        self,
+        container_id: str,
+        *,
+        since_ns: int,
+        until_ns: int | None,
+        tail: int,
+        max_line_bytes: int,
+    ) -> list[RawLine]:
+        if not _CONTAINER_ID.fullmatch(container_id):
+            # Not put in a path: no container can have it, and it would reach Docker as given.
+            raise ContainerGone
+        inspected = await self._get_json(f"/containers/{container_id}/json", missing_ok=True)
+        if inspected is None:
+            raise ContainerGone
+        tty = _dict(_dict(inspected).get("Config")).get("Tty") is True
+        path = f"/containers/{container_id}/logs"
+        params = {"stdout": "1", "stderr": "1", "timestamps": "1", "since": _docker_time(since_ns)}
+        if until_ns is None:
+            params["tail"] = str(tail)
+        else:
+            # Docker takes the tail of the whole log before it applies `until`, so a range that
+            # ends in the past would come back empty from a busy container. It is read whole
+            # instead, and only its newest lines are kept.
+            params["until"] = _docker_time(until_ns)
+        kept: deque[RawLine] = deque(maxlen=max(tail, 1))
+        try:
+            async with self.client.stream("GET", path, params=params) as response:
+                if response.status_code == httpx.codes.NOT_FOUND:
+                    raise ContainerGone
+                self._check(response, path)
+                async with contextlib.aclosing(
+                    _stamped(response.aiter_bytes(), tty, max_line_bytes)
+                ) as entries:
+                    async for ts_ns, stderr, body, cut in entries:
+                        if ts_ns <= since_ns or (until_ns is not None and ts_ns > until_ns):
+                            continue
+                        kept.append(RawLine(ts_ns, _text(body, cut, max_line_bytes), stderr))
+        except httpx.TransportError as exc:
+            raise self._unreachable(exc) from None
+        # Stable: each output stream is already in order, and only the two are interleaved.
+        return sorted(kept, key=lambda line: line.ts_ns)
 
     async def _get_json(
         self, path: str, *, params: Mapping[str, str] | None = None, missing_ok: bool = False

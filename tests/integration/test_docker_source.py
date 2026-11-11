@@ -13,7 +13,7 @@ import pytest
 
 from fakes.docker import FakeContainer, FakeDocker, client_for
 from panoptes.pipeline.types import RawLine
-from panoptes.sources.base import InvalidCheckpoint, LogBatch, Source, StreamInfo
+from panoptes.sources.base import ContainerGone, InvalidCheckpoint, LogBatch, Source, StreamInfo
 from panoptes.sources.docker import DockerSource, SourceUnreachable
 
 Docker = tuple[FakeDocker, DockerSource]
@@ -1006,3 +1006,112 @@ async def test_lines_stamped_more_than_a_day_ahead_are_left_until_the_clock_reac
     assert again.lines == [] and again.checkpoint == batch.checkpoint
     # Said once for the container, not on every read.
     assert caplog.text.count("ahead of this clock") == 1
+
+
+# --- reading on demand -------------------------------------------------------------------------
+
+SECOND = 1_000_000_000
+
+
+async def read(
+    src: DockerSource,
+    container: str = container_id(1),
+    *,
+    since_ns: int = 0,
+    until_ns: int | None = None,
+    tail: int = 100,
+    max_line_bytes: int = LINE_BYTES,
+) -> list[RawLine]:
+    return await src.read_logs(
+        container, since_ns=since_ns, until_ns=until_ns, tail=tail, max_line_bytes=max_line_bytes
+    )
+
+
+def by_second(count: int) -> list[tuple[int, bool, bytes]]:
+    return [(BASE_NS + i * SECOND, i % 2 == 1, f"line {i}".encode()) for i in range(count)]
+
+
+async def test_read_logs_returns_the_range_and_only_gets(docker: Docker) -> None:
+    fake, src = docker
+    fake.add(app(1, lines=by_second(10)))
+    fake.add(app(2, tty=True, lines=by_second(10)))
+    lines = await read(src, since_ns=BASE_NS + 2 * SECOND, until_ns=BASE_NS + 5 * SECOND)
+    # After `since`, up to and including `until`, each with its stream.
+    assert lines == [
+        RawLine(BASE_NS + 3 * SECOND, "line 3", True),
+        RawLine(BASE_NS + 4 * SECOND, "line 4", False),
+        RawLine(BASE_NS + 5 * SECOND, "line 5", True),
+    ]
+    tty = await read(src, container_id(2), since_ns=BASE_NS + 7 * SECOND)
+    assert tty == [RawLine(BASE_NS + i * SECOND, f"line {i}", False) for i in (8, 9)]
+    assert {method for method, _ in fake.requests} == {"GET"}
+    # One inspection for the terminal flag, and one read of both output streams.
+    assert len(fake.requests) == 4
+    logs = [path for _, path in fake.requests if "/logs" in path]
+    assert "stdout=1" in logs[0] and "stderr=1" in logs[0] and "until=" in logs[0]
+
+
+async def test_read_logs_tail_keeps_the_newest(docker: Docker) -> None:
+    fake, src = docker
+    fake.add(app(1, lines=by_second(10)))
+    assert [line.text for line in await read(src, tail=3)] == ["line 7", "line 8", "line 9"]
+    assert "tail=3" in fake.requests[-1][1]
+    # Docker takes the tail of the whole log before it applies a range that ends earlier, so a
+    # range with an end is read whole and its newest lines kept.
+    bounded = await read(src, until_ns=BASE_NS + 5 * SECOND, tail=2)
+    assert [line.text for line in bounded] == ["line 4", "line 5"]
+    assert "tail=" not in fake.requests[-1][1]
+
+
+async def test_read_logs_joins_the_parts_of_a_long_line_and_caps_it(docker: Docker) -> None:
+    fake, src = docker
+    long = b"x" * (3 * 16 * 1024 + 5)
+    fake.add(app(1, lines=[(BASE_NS, False, long)]))
+    fake.add(app(2, tty=True, lines=[(BASE_NS, False, long)]))
+    [whole] = await read(src, max_line_bytes=64 * 1024)
+    assert whole.text == long.decode()
+    [cut] = await read(src, container_id(2), max_line_bytes=1024)
+    assert cut.text.endswith(TRUNCATED) and len(cut.text.encode()) <= 1024 + len(TRUNCATED.encode())
+
+
+@pytest.mark.parametrize("bad", ["", "abc", "AB" * 32, "ab" * 31, "../" + "a" * 61])
+async def test_read_logs_never_sends_an_id_that_is_not_one(docker: Docker, bad: str) -> None:
+    fake, src = docker
+    with pytest.raises(ContainerGone):
+        await read(src, bad)
+    assert fake.requests == []
+
+
+async def test_read_logs_of_a_removed_container_says_so(docker: Docker) -> None:
+    fake, src = docker
+    with pytest.raises(ContainerGone):
+        await read(src)
+    fake.add(app(1, lines=by_second(3)))
+    # Removed between the inspection and the read.
+    fake.remove_before_logs = True
+    with pytest.raises(ContainerGone):
+        await read(src)
+
+
+async def test_read_logs_from_an_unreachable_docker_is_one_sentence(docker: Docker) -> None:
+    fake, src = docker
+    fake.transport_failure = "refuse"
+    with pytest.raises(SourceUnreachable) as error:
+        await read(src)
+    assert_one_sentence(error)
+    fake.transport_failure = None
+    fake.fail_status = 500
+    with pytest.raises(SourceUnreachable):
+        await read(src)
+
+
+async def test_read_logs_that_stall_are_one_sentence() -> None:
+    fake = FakeDocker(slow=1.0)
+    fake.add(app(1, lines=by_second(3)))
+    src = DockerSource(client_for(fake, read_timeout=0.05))
+    try:
+        with pytest.raises(SourceUnreachable, match="stopped sending") as error:
+            await read(src)
+        assert_one_sentence(error)
+    finally:
+        await src.aclose()

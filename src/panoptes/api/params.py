@@ -28,3 +28,13 @@ def choice(request: Request, name: str, allowed: tuple[str, ...], problem: str) 
     if raw not in allowed:
         raise HTTPException(status_code=422, detail=problem)
     return raw
+
+
+def path_id(raw: str, problem: str) -> int:
+    """The id named in a path, or a 404 saying `problem` for anything that cannot be one."""
+    if not (raw.isascii() and raw.isdigit()) or len(raw) > len(str(MAX_ID)):
+        raise HTTPException(status_code=404, detail=problem)
+    value = int(raw)
+    if not 1 <= value <= MAX_ID:
+        raise HTTPException(status_code=404, detail=problem)
+    return value

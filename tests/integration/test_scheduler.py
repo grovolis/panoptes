@@ -21,6 +21,7 @@ from panoptes.db import schema
 from panoptes.pipeline import scheduler as scheduler_module
 from panoptes.pipeline.runner import RunSummary
 from panoptes.pipeline.scheduler import Scheduler
+from panoptes.pipeline.types import RawLine
 from panoptes.sources.base import LogBatch, Source, StreamInfo
 from panoptes.sources.docker import DockerSource
 from panoptes.store.pipeline import ensure_local_source
@@ -263,6 +264,9 @@ class HangingSource:
 
     async def fetch_logs(self, stream: StreamInfo, **kwargs: Any) -> LogBatch:
         raise AssertionError("never listed, so never read")
+
+    async def read_logs(self, container_id: str, **kwargs: Any) -> list[RawLine]:
+        raise AssertionError("a pass never reads logs on demand")
 
     async def aclose(self) -> None:
         pass

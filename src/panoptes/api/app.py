@@ -1,6 +1,6 @@
 import time
 import weakref
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 import panoptes
-from panoptes.api import auth, dashboard, health, issues, setup
+from panoptes.api import auth, dashboard, health, issues, logs, setup
 from panoptes.api import settings as settings_routes
 from panoptes.api.guard import Guard
 from panoptes.api.setup import PendingSetups, announce_setup
@@ -20,6 +20,7 @@ from panoptes.auth.throttle import GlobalLimit, KnownAddresses
 from panoptes.config import Settings
 from panoptes.pipeline.runner import reclaim_predecessor_lease
 from panoptes.pipeline.scheduler import Scheduler
+from panoptes.sources.base import Source
 from panoptes.sources.local import LocalRuns, close_sources, open_local_sources
 from panoptes.store.settings import get_pipeline_settings
 
@@ -39,6 +40,7 @@ def create_app(
     *,
     clock: Callable[[], int] | None = None,
     setup_code: str | None = None,
+    sources: Mapping[int, Source] | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(started: FastAPI) -> AsyncIterator[None]:
@@ -47,21 +49,26 @@ def create_app(
         await verify_password(None, "")
         await announce_setup(engine, started.state.setup_code)
         await reclaim_predecessor_lease(engine)
-        sources = await open_local_sources(engine, settings.docker_host)
+        opened = await open_local_sources(engine, settings.docker_host)
+        if sources is None:
+            # The logs view reads through the same open sources as the schedule.
+            started.state.sources = opened
         try:
             async with engine.connect() as conn:
                 interval = (await get_pipeline_settings(conn)).interval_seconds
             # What the dashboard counts the next run from, since a changed setting waits for a
             # restart.
             started.state.interval_seconds = interval
-            scheduler = Scheduler(engine, sources, interval_seconds=interval, run=LocalRuns())
+            scheduler = Scheduler(engine, opened, interval_seconds=interval, run=LocalRuns())
             await scheduler.start()
             try:
                 yield
             finally:
                 await scheduler.stop()
         finally:
-            await close_sources(sources)
+            if sources is None:
+                started.state.sources = {}
+            await close_sources(opened)
             await engine.dispose()
 
     # The interface is private to the web app, so there are no public docs to serve.
@@ -80,6 +87,8 @@ def create_app(
     app.state.pending_setups = PendingSetups()
     # The setup wizard's Docker step shows the local source only while it is configured.
     app.state.docker_host = settings.docker_host
+    # By source id; filled when the lifespan opens them, unless a test hands its own.
+    app.state.sources = dict(sources) if sources is not None else {}
     app.state.global_limit = GlobalLimit()
     app.state.known_addresses = KnownAddresses()
     # Each check of an address's lockout and the failure it may record happen under its lock, so
@@ -95,6 +104,7 @@ def create_app(
     app.include_router(settings_routes.router)
     app.include_router(dashboard.router)
     app.include_router(issues.router)
+    app.include_router(logs.router)
     if settings.web_dir is not None:
         mount_web(app, settings.web_dir)
     return app
