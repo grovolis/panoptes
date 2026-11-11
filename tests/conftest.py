@@ -8,12 +8,14 @@ from typing import Any
 
 import pytest
 import uvicorn
+from argon2 import PasswordHasher
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import NullPool
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from fakes.docker import FakeDocker, client_for
 from panoptes.api.app import create_app
+from panoptes.auth import passwords
 from panoptes.config import Settings, load_settings
 from panoptes.db.engine import create_engine
 from panoptes.db.migrate import upgrade_to_head
@@ -28,6 +30,14 @@ def _restore_umask() -> Iterator[None]:
     os.umask(previous)
     yield
     os.umask(previous)
+
+
+@pytest.fixture(autouse=True)
+def _cheap_password_hasher(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Production parameters take about 100 ms and 64 MiB a hash; the tests only need the shape.
+    monkeypatch.setattr(
+        passwords, "HASHER", PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)
+    )
 
 
 @pytest.fixture
