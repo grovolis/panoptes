@@ -380,23 +380,22 @@ class _Source:
     last_error: str | None
 
 
-async def _sources(conn: AsyncConnection) -> list[_Source]:
+async def _sources(conn: AsyncConnection, only: int | None = None) -> list[_Source]:
     c = sources.c
-    rows = await conn.execute(
-        select(
-            c.id,
-            c.name,
-            c.kind,
-            c.enabled,
-            c.created_ms,
-            c.learning_until_ms,
-            c.last_ok_ms,
-            c.unreachable_since_ms,
-            c.last_error,
-        )
-        .order_by(c.id)
-        .limit(MAX_SOURCES)
+    query = select(
+        c.id,
+        c.name,
+        c.kind,
+        c.enabled,
+        c.created_ms,
+        c.learning_until_ms,
+        c.last_ok_ms,
+        c.unreachable_since_ms,
+        c.last_error,
     )
+    if only is not None:
+        query = query.where(c.id == only)
+    rows = await conn.execute(query.order_by(c.id).limit(MAX_SOURCES))
     return [_Source(*row) for row in rows]
 
 
@@ -877,6 +876,97 @@ async def issue_detail(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> 
         baseline_per_hour=row.baseline_per_hour,
         events=events,
         changes=changes,
+    )
+
+
+# --- the learning review -----------------------------------------------------------------------
+
+MAX_LEARNED = 50
+
+
+@dataclass(frozen=True)
+class LearningEntry:
+    id: int
+    name: str
+    learning: bool
+    until_ms: int
+    started_ms: int
+
+
+@dataclass(frozen=True)
+class LearnedPattern:
+    issue_id: int
+    title: str
+    count: int
+    level: int | None
+    first_seen_ms: int
+    last_seen_ms: int
+    source: Ref
+    stream: Ref | None
+
+
+@dataclass(frozen=True)
+class LearningReview:
+    sources: list[LearningEntry]
+    patterns: list[LearnedPattern]
+    # Every pattern learned and not yet resolved, of which `patterns` shows the most frequent.
+    total: int
+
+
+def _learning_entry(s: _Source, now_ms: int) -> LearningEntry:
+    return LearningEntry(
+        s.id, s.name, s.learning_until_ms > now_ms, s.learning_until_ms, s.created_ms
+    )
+
+
+async def source_learning(
+    conn: AsyncConnection, source_id: int, *, now_ms: int
+) -> LearningEntry | None:
+    found = await _sources(conn, source_id)
+    return _learning_entry(found[0], now_ms) if found else None
+
+
+async def read_learning(conn: AsyncConnection, *, now_ms: int) -> LearningReview:
+    c = issues.c
+    # Only log issues are what a source learned; an observation is a fact, not a baseline.
+    learned = (c.kind == "log", c.during_learning, c.status != _RESOLVED)
+    rows = await conn.execute(
+        select(
+            c.id,
+            c.title,
+            c.count.label("occurrences"),
+            c.level,
+            c.first_seen_ms,
+            c.last_seen_ms,
+            c.source_id,
+            sources.c.name.label("source_name"),
+            c.stream_id,
+            streams.c.name.label("stream_name"),
+        )
+        .join(sources, sources.c.id == c.source_id)
+        .outerjoin(streams, streams.c.id == c.stream_id)
+        .where(*learned)
+        .order_by(c.count.desc(), c.last_seen_ms.desc(), c.id.desc())
+        .limit(MAX_LEARNED)
+    )
+    found = [
+        LearnedPattern(
+            issue_id=row.id,
+            title=row.title,
+            count=row.occurrences,
+            level=row.level,
+            first_seen_ms=row.first_seen_ms,
+            last_seen_ms=row.last_seen_ms,
+            source=Ref(row.source_id, row.source_name),
+            stream=None if row.stream_id is None else Ref(row.stream_id, row.stream_name),
+        )
+        for row in rows
+    ]
+    total = (await conn.execute(select(func.count()).where(*learned))).scalar_one()
+    return LearningReview(
+        sources=[_learning_entry(s, now_ms) for s in await _sources(conn)],
+        patterns=found,
+        total=int(total),
     )
 
 

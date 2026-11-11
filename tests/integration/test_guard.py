@@ -42,9 +42,11 @@ async def test_every_api_route_needs_a_session_except_the_public_ones(
         "/api/dashboard",
         "/api/issues",
         "/api/issues/{issue_id}",
+        "/api/learning",
         "/api/streams/{stream_id}/logs",
     ):
         assert ("GET", route) in protected
+    assert ("POST", "/api/learning/{source_id}/end") in protected
     assert len(protected) >= 4
     for method, path in protected:
         r = await client.request(

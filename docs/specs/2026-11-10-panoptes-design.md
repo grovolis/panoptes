@@ -211,6 +211,8 @@ As built, the owner can also mute an issue for 1 minute to 365 days or until unm
 - **A new stream in an already-learned source gets no learning period.** A newly deployed or upgraded container that starts logging errors is exactly what Panoptes is for; its patterns go to triage normally, bounded by the per-run group limit.
 - The end-to-end tests run with learning skipped.
 
+As built, in milestone 2 the review shows counts and no cost, since there is no model to price a triage with; the baseline is triaged once when triage arrives in milestone 3. `GET /api/learning` lists each source with whether it is still learning, when its period ends and when it started, and the log issues first seen during learning that are not resolved, the most frequent first and at most 50, with the count of all of them. Ignoring one of them uses the ordinary ignore of an issue. `POST /api/learning/{source_id}/end` ends a source's period now when it has not ended, leaves the issues already learned as they are, and so lets the log issues of that source onto the dashboard's list of what needs attention from the next read. Ending a period that has already ended changes nothing.
+
 ### 6.7 Digest
 
 Once a day at a configured time and timezone (default 08:00, server timezone). Input: issues that were new, worse, still open, or fixed in the period, with counts per source and stream. The digest model writes a short summary: what broke, what is still broken, what can wait. With nothing to report, a one-line all-clear is sent without calling the model; a setting turns that off. Past digests are kept and readable in the web app.
