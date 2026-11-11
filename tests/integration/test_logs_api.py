@@ -397,3 +397,14 @@ async def test_only_a_few_reads_run_at_once(hub: Hub, monkeypatch: pytest.Monkey
     slots.release()
     assert (await hub.get()).status_code == 200
     slots.release()
+
+
+async def test_an_overlong_line_from_a_terminal_marks_the_read_cut(hub: Hub) -> None:
+    hub.fake.containers[CONTAINER].tty = True
+    hub.log(5 * MIN, "first")
+    # Past twice the 16 KiB line cap, so the stamps of its later parts are not seen.
+    hub.log(5 * MIN - 100, "lorem ipsum " * 5_000)
+    hub.log(5 * MIN - 200, "last")
+    body = await hub.logs()
+    assert len(texts(body)) == 2 and texts(body)[0].startswith("lorem ipsum")
+    assert texts(body)[-1] == "last" and body["truncated"] is True

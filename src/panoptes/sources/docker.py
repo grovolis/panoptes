@@ -621,6 +621,9 @@ class DockerSource:
         dropped = False
         # A line from before the window shows that the read reached back past its start.
         reached_start = False
+        # A line cut at the byte cap loses what follows the cap, the stamps of its later parts
+        # among them, so the entries it held cannot be counted.
+        overlong = False
         tally = _Tally()
         try:
             async with self.client.stream("GET", path, params=params) as response:
@@ -631,6 +634,7 @@ class DockerSource:
                 async with contextlib.aclosing(entries) as stamped:
                     async for entry in stamped:
                         ts_ns = entry[0]
+                        overlong = overlong or entry[3]
                         if ts_ns <= since_ns:
                             reached_start = True
                             continue
@@ -647,6 +651,9 @@ class DockerSource:
         lines = list(heapq.merge(streams[False], streams[True], key=lambda line: line.ts_ns))
         # Docker counts its tail in entries, the parts of a long line among them, so a read can
         # stop inside a line, or between a line and the next, with fewer lines than asked for.
+        if until_ns is None and overlong:
+            # Fail closed: the tally may have missed entries, so the tail may have cut the read.
+            return LogRead(lines, True)
         tail_cut = until_ns is None and tally.entries >= tail and not reached_start
         return LogRead(lines, dropped or tail_cut)
 

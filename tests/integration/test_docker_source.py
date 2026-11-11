@@ -1174,3 +1174,17 @@ async def test_read_logs_keeps_each_stream_in_the_order_it_was_written(docker: D
     texts = [line.text for line in await read(src)]
     assert [t for t in texts if t.startswith("out")] == ["out 1", "out 2"]
     assert [t for t in texts if t.startswith("err")] == ["err 1", "err 2"]
+
+
+@pytest.mark.parametrize("tty", [False, True])
+async def test_a_line_past_the_byte_cap_makes_a_tail_read_cut(docker: Docker, tty: bool) -> None:
+    fake, src = docker
+    long = b"z" * (3 * 16 * 1024 + 5)
+    lines = [(BASE_NS, False, b"first"), (BASE_NS + 1, False, long), (BASE_NS + 2, False, b"last")]
+    fake.add(app(1, tty=tty, lines=lines))
+    # Fewer entries than the tail, but the long line was cut, so its parts cannot all be counted.
+    found = await read_whole(src, tail=10, max_line_bytes=1024)
+    assert found.cut and [line.text for line in found.lines][-1] == "last"
+    # A range with an end is read whole, so a cut line does not make it cut.
+    bounded = await read_whole(src, until_ns=BASE_NS + 2, tail=10, max_line_bytes=1024)
+    assert not bounded.cut
