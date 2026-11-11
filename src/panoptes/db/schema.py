@@ -6,8 +6,9 @@ of what it did. tests/integration/test_schema.py keeps the two in step.
 Rows keyed by `id` use AUTOINCREMENT, so that an id is never given to a second row: ids are shown to
 users and passed back to commands.
 
-Every `*_ms` column is milliseconds since the epoch, UTC; the `*_ns` checkpoint is nanoseconds
-because Docker timestamps are. Deleting a source removes everything that hangs off it.
+Every `*_ms` column is milliseconds since the epoch, UTC. A stream's checkpoint is text that only
+its source reads, since each kind of source keeps its place in its own way. Deleting a source
+removes everything that hangs off it.
 """
 
 from sqlalchemy import (
@@ -80,9 +81,10 @@ streams = Table(
     Column("first_seen_ms", BigInteger, nullable=False),
     Column("last_listed_ms", BigInteger, nullable=False),
     Column("gone", Boolean, nullable=False, server_default=false()),
-    Column("checkpoint_ns", BigInteger),
     Column("last_event_ms", BigInteger),
     Column("last_error", Text),
+    # Where the next read of the stream starts, as its source wrote it.
+    Column("checkpoint", Text),
     UniqueConstraint("source_id", "key", name="uq_streams_source_id_key"),
     sqlite_autoincrement=True,
 )

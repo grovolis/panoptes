@@ -113,7 +113,7 @@ One image runs in two modes. **Hub** is the whole product: scheduler, pipeline, 
 Every source implements the same small contract:
 
 - `list_streams()`: what exists now.
-- `fetch_logs(stream, since)`: events after a checkpoint, in order, with a new checkpoint.
+- `fetch_logs(stream, since)`: events after a checkpoint, in order, with a new checkpoint. As built, the checkpoint is text that only the source reads, because each kind of source keeps its place in its own way; the hub stores it as given and hands it back. A stream read for the first time starts from a time instead.
 - `check_health()`: current observations.
 - `changes()`: recent changes worth correlating (a container recreated, an image digest changed, Home Assistant or an add-on updated).
 - `read_logs(stream, from, to, filter)` and `tail(stream)`: on-demand reads for the logs view.
@@ -127,7 +127,7 @@ A source never writes. Adding a source type later (a log store, journald, files)
 - Health checks, from container inspection each run: unhealthy for longer than a threshold, restart loop (restart count rising), OOM-killed, exited with a non-zero code.
 - Changes: container created or recreated, image digest changed.
 - Labels allow opt-out per container (`panoptes.ignore=true`).
-- As built, a read stops at a cap on lines and on bytes of cleaned text, and the checkpoint is the time of the last line returned. Docker can only be asked for lines after a time, so a read never stops between two lines with the same timestamp: it leaves the lines with that timestamp to the next read. Only when every line of a read shares one timestamp does it stop there, and the lines after the cap at that same nanosecond are lost.
+- As built, stdout and stderr are read in separate requests (one for a container with a terminal, which has only stdout), each from its own position, and the two are merged by timestamp. Docker copies the two streams into its log in separate threads, so the log holds them out of timestamp order across the two, while each is in order on its own: a single position for both would lose lines on the next read and repeat others. The checkpoint holds both positions, as the time of the last line returned from each. The two reads share the caps on lines and on bytes of cleaned text: stderr is read first with half of each, and stdout gets what stderr left, so a container that writes only to stdout keeps the whole budget and a flood on stderr leaves stdout at least half. Docker can only be asked for lines after a time, so a read never stops between two lines of one stream with the same timestamp: it leaves the lines with that timestamp to the next read. Only when every line of a read shares one timestamp does it stop there, and the lines after the cap at that same nanosecond are lost. Docker stores a line longer than 16 KiB as several parts behind the same timestamp, and the parts' timestamps are removed so that the line reads as written.
 
 ### 5.4 Agent
 

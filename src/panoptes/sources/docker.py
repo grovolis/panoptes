@@ -44,6 +44,8 @@ DEFAULT_MAX_LINE_BYTES = 1024 * 1024
 # The timestamp in front of each line is 30 to 36 bytes. A line is cut before cleaning at twice
 # the limit and this much more, so escape sequences that cleaning removes rarely cost text.
 _TIMESTAMP_ROOM = 64
+# Docker stores a longer line as several partial messages, each behind the line's timestamp.
+_PART_BYTES = 16 * 1024
 _COMPOSE_PROJECT = "com.docker.compose.project"
 _COMPOSE_SERVICE = "com.docker.compose.service"
 _COMPOSE_NUMBER = "com.docker.compose.container-number"
@@ -99,6 +101,11 @@ class _Line:
             start = newline + 1
         return done
 
+    @property
+    def open(self) -> bool:
+        """Whether a line has begun and not yet ended."""
+        return bool(self.data) or self.cut
+
     def finish(self) -> tuple[bytes, bool]:
         line = (bytes(self.data), self.cut)
         self.data.clear()
@@ -107,13 +114,19 @@ class _Line:
 
 
 async def _lines(
-    chunks: AsyncIterator[bytes], tty: bool, cap: int
+    chunks: AsyncIterator[bytes], tty: bool, cap: int, *, partial_stamps: bool = False
 ) -> AsyncGenerator[tuple[bool, bytes, bool]]:
-    """Yield (is_stderr, line, whether it was cut) from a log body, holding at most one line."""
+    """Yield (is_stderr, line, whether it was cut) from a log body, holding at most one line.
+
+    With `partial_stamps`, the timestamp Docker puts in front of each frame of a line it split
+    (every 16 KiB) is dropped from every frame but the first, so the line reads as it was written.
+    """
     lines = {False: _Line(cap), True: _Line(cap)}
     header = bytearray()
     remaining = 0
     stderr = False
+    # The start of a frame that continues a line, held until it shows whether it is a timestamp.
+    probe: bytearray | None = None
     async for chunk in chunks:
         if tty:
             for line, cut in lines[False].take(chunk, 0, len(chunk)):
@@ -132,16 +145,45 @@ async def _lines(
                 stderr = header[0] != 1
                 remaining = int.from_bytes(header[4:8], "big")
                 header.clear()
+                if partial_stamps and remaining and lines[stderr].open:
+                    probe = bytearray()
+                continue
+            if probe is not None:
+                taken = min(remaining, len(chunk) - position, _TIMESTAMP_ROOM - len(probe))
+                probe += chunk[position : position + taken]
+                position += taken
+                remaining -= taken
+                if b" " not in probe and len(probe) < _TIMESTAMP_ROOM and remaining:
+                    continue
+                rest = bytes(_without_timestamp(probe))
+                probe = None
+                for line, cut in lines[stderr].take(rest, 0, len(rest)):
+                    yield stderr, line, cut
                 continue
             end = min(len(chunk), position + remaining)
             for line, cut in lines[stderr].take(chunk, position, end):
                 yield stderr, line, cut
             remaining -= end - position
             position = end
+    if probe is not None:
+        rest = bytes(_without_timestamp(probe))
+        for line, cut in lines[stderr].take(rest, 0, len(rest)):
+            yield stderr, line, cut
     for is_stderr, pending in lines.items():
-        if pending.data or pending.cut:
+        if pending.open:
             line, cut = pending.finish()
             yield is_stderr, line, cut
+
+
+def _without_timestamp(start: bytearray) -> bytearray:
+    space = start.find(b" ")
+    if space > 0:
+        try:
+            parse_docker_ts(start[:space].decode("ascii"))
+        except ValueError:
+            return start
+        return start[space + 1 :]
+    return start
 
 
 async def demux(
@@ -183,6 +225,88 @@ def _ms(text: object) -> int | None:
     return ns // 1_000_000 if ns > 0 else None
 
 
+def _without_part_stamps(body: bytes, stamp: bytes) -> bytes:
+    """Drop the timestamps Docker repeats inside a long line from a terminal.
+
+    Without frames to mark where its parts begin, they are found where Docker puts them: every
+    16 KiB of the line's text, the line's own timestamp again.
+    """
+    position = _PART_BYTES
+    while body[position : position + len(stamp)] == stamp:
+        body = body[:position] + body[position + len(stamp) :]
+        position += _PART_BYTES
+    return body
+
+
+def _token(out_ns: int, err_ns: int) -> str:
+    return json.dumps({"out": out_ns, "err": err_ns}, separators=(",", ":"))
+
+
+def _positions(checkpoint: str) -> tuple[int, int]:
+    try:
+        token = json.loads(checkpoint)
+    except (ValueError, RecursionError) as exc:
+        raise ValueError("not a Docker checkpoint") from exc
+    if not isinstance(token, dict) or set(token) != {"out", "err"}:
+        raise ValueError("not a Docker checkpoint")
+    positions = token["out"], token["err"]
+    if not all(isinstance(p, int) and not isinstance(p, bool) and p >= 0 for p in positions):
+        raise ValueError("not a Docker checkpoint")
+    return positions
+
+
+async def _batch(
+    chunks: AsyncIterator[bytes],
+    tty: bool,
+    *,
+    since_ns: int,
+    limit: int,
+    max_line_bytes: int,
+    max_bytes: int,
+) -> tuple[list[RawLine], int, bool]:
+    kept: list[RawLine] = []
+    kept_bytes = 0
+    last_ts: int | None = None
+    next_ts: int | None = None
+    cap = 2 * max_line_bytes + _TIMESTAMP_ROOM
+    async with contextlib.aclosing(_lines(chunks, tty, cap, partial_stamps=True)) as lines:
+        async for stderr, line, cut in lines:
+            stamped = _split_timestamp(line)
+            if stamped is not None:
+                last_ts, body = stamped
+                if tty:
+                    body = _without_part_stamps(body, line[: len(line) - len(body)])
+            elif last_ts is not None:
+                # A line Docker did not stamp belongs with the one before it.
+                body = line
+            else:
+                continue
+            if last_ts <= since_ns:
+                continue
+            text = clean_text(body, max_line_bytes)
+            if cut and not text.endswith(TRUNCATED):
+                text += TRUNCATED
+            size = len(text.encode("utf-8"))
+            # The first line is always kept, however large, so that every read moves on.
+            if kept and (len(kept) >= limit or kept_bytes + size > max_bytes):
+                next_ts = last_ts
+                break
+            kept.append(RawLine(last_ts, text, stderr))
+            kept_bytes += size
+    if next_ts is None:
+        return kept, kept[-1].ts_ns if kept else since_ns, False
+    # Docker can only be asked for lines after a time, so a position inside a run of lines
+    # sharing one time would lose the rest of the run. Give the run back to the next read,
+    # unless it is the whole batch: then the rest of it is lost, which only a run longer
+    # than the limit at a single nanosecond can cause.
+    start_of_run = len(kept)
+    while start_of_run > 0 and kept[start_of_run - 1].ts_ns == next_ts:
+        start_of_run -= 1
+    if start_of_run > 0:
+        del kept[start_of_run:]
+    return kept, kept[-1].ts_ns, True
+
+
 class DockerSource:
     def __init__(
         self,
@@ -213,9 +337,17 @@ class DockerSource:
             address = docker_host.removeprefix("tcp://")
             client = httpx.AsyncClient(base_url=f"http://{address}", timeout=timeout)
             return cls(client, own_hostname=own_hostname)
+        # The value is not repeated: it can hold a user name and password.
+        scheme, found, _ = docker_host.partition("://")
+        if scheme in ("unix", "tcp") and found:
+            given = f"nothing follows {scheme}://"
+        elif found and scheme.isalnum():
+            given = f"it starts with {scheme}://"
+        else:
+            given = "it is empty" if not docker_host else "it has neither"
         raise SourceUnreachable(
             "DOCKER_HOST must be unix:// followed by the path of a socket, or tcp:// followed by "
-            f"a host and port (got {docker_host!r})."
+            f"a host and port, but {given}."
         )
 
     async def aclose(self) -> None:
@@ -281,28 +413,65 @@ class DockerSource:
         self,
         stream: StreamInfo,
         *,
-        since_ns: int,
+        checkpoint: str | None,
+        start_ns: int,
         limit: int,
         max_line_bytes: int,
         max_bytes: int,
     ) -> LogBatch:
+        start_ns = max(start_ns, 0)
+        out_ns, err_ns = (start_ns, start_ns) if checkpoint is None else _positions(checkpoint)
         if not stream.logs_available:
             # Docker answers with an error for a driver it cannot read back.
-            return LogBatch([], since_ns, False)
+            return LogBatch([], _token(out_ns, err_ns), False)
+        if stream.tty:
+            # A terminal has one output stream: everything arrives as stdout.
+            lines, out_ns, truncated = await self._read(
+                stream, "tty", out_ns, limit, max_line_bytes, max_bytes
+            )
+            return LogBatch(lines, _token(out_ns, err_ns), truncated)
+        # Docker copies stdout and stderr into its log in two threads, so the log file holds them
+        # out of timestamp order across the two. Each is in order on its own, and only a read of
+        # one stream at a time can resume from a time without losing or repeating lines.
+        # stderr is read first, with half of each cap, and stdout gets what stderr left: a
+        # container that writes only to stdout keeps the whole budget, and a flood on stderr
+        # cannot starve stdout below half. Each read keeps at least one line, so both move on.
+        err, err_ns, err_cut = await self._read(
+            stream, "stderr", err_ns, -(-limit // 2), max_line_bytes, -(-max_bytes // 2)
+        )
+        err_bytes = sum(len(line.text.encode("utf-8")) for line in err)
+        out, out_ns, out_cut = await self._read(
+            stream, "stdout", out_ns, limit - len(err), max_line_bytes, max_bytes - err_bytes
+        )
+        # Stable, so that stdout comes first where the two share a time.
+        merged = sorted(out + err, key=lambda line: line.ts_ns)
+        return LogBatch(merged, _token(out_ns, err_ns), out_cut or err_cut)
+
+    async def _read(
+        self,
+        stream: StreamInfo,
+        which: str,
+        since_ns: int,
+        limit: int,
+        max_line_bytes: int,
+        max_bytes: int,
+    ) -> tuple[list[RawLine], int, bool]:
+        """Read one output stream after a time: its lines, its new position, and whether it stopped
+        short."""
         path = f"/containers/{quote(stream.container_id, safe='')}/logs"
-        seconds, nanos = divmod(max(since_ns, 0), 1_000_000_000)
+        seconds, nanos = divmod(since_ns, 1_000_000_000)
         params = {
-            "stdout": "1",
-            "stderr": "1",
+            "stdout": "0" if which == "stderr" else "1",
+            "stderr": "0" if which == "stdout" else "1",
             "timestamps": "1",
             "since": f"{seconds}.{nanos:09d}",
         }
         try:
             async with self.client.stream("GET", path, params=params) as response:
                 if response.status_code == httpx.codes.NOT_FOUND:
-                    return LogBatch([], since_ns, False)
+                    return [], since_ns, False
                 self._check(response, path)
-                return await self._batch(
+                return await _batch(
                     response.aiter_bytes(),
                     stream.tty,
                     since_ns=since_ns,
@@ -312,56 +481,6 @@ class DockerSource:
                 )
         except httpx.TransportError as exc:
             raise self._unreachable(exc) from None
-
-    async def _batch(
-        self,
-        chunks: AsyncIterator[bytes],
-        tty: bool,
-        *,
-        since_ns: int,
-        limit: int,
-        max_line_bytes: int,
-        max_bytes: int,
-    ) -> LogBatch:
-        kept: list[RawLine] = []
-        kept_bytes = 0
-        last_ts: int | None = None
-        next_ts: int | None = None
-        cap = 2 * max_line_bytes + _TIMESTAMP_ROOM
-        async with contextlib.aclosing(_lines(chunks, tty, cap)) as lines:
-            async for stderr, line, cut in lines:
-                stamped = _split_timestamp(line)
-                if stamped is not None:
-                    last_ts, body = stamped
-                elif last_ts is not None:
-                    # A line Docker did not stamp belongs with the one before it.
-                    body = line
-                else:
-                    continue
-                if last_ts <= since_ns:
-                    continue
-                text = clean_text(body, max_line_bytes)
-                if cut and not text.endswith(TRUNCATED):
-                    text += TRUNCATED
-                size = len(text.encode("utf-8"))
-                # The first line is always kept, however large, so that every read moves on.
-                if kept and (len(kept) >= limit or kept_bytes + size > max_bytes):
-                    next_ts = last_ts
-                    break
-                kept.append(RawLine(last_ts, text, stderr))
-                kept_bytes += size
-        if next_ts is None:
-            return LogBatch(kept, kept[-1].ts_ns if kept else since_ns, False)
-        # Docker can only be asked for lines after a time, so a checkpoint inside a run of lines
-        # sharing one time would lose the rest of the run. Give the run back to the next read,
-        # unless it is the whole batch: then the rest of it is lost, which only a run longer
-        # than the limit at a single nanosecond can cause.
-        start_of_run = len(kept)
-        while start_of_run > 0 and kept[start_of_run - 1].ts_ns == next_ts:
-            start_of_run -= 1
-        if start_of_run > 0:
-            del kept[start_of_run:]
-        return LogBatch(kept, kept[-1].ts_ns, True)
 
     async def _get_json(
         self, path: str, *, params: Mapping[str, str] | None = None, missing_ok: bool = False
@@ -401,17 +520,18 @@ class DockerSource:
         )
 
     def _unreachable(self, exc: httpx.TransportError) -> SourceUnreachable:
+        timeout = self.client.timeout
         if isinstance(exc, httpx.ConnectTimeout):
             return SourceUnreachable(
-                f"Docker did not answer at {self._where} within {CONNECT_TIMEOUT:g} seconds; "
+                f"Docker did not answer at {self._where} within {timeout.connect or 0:g} seconds; "
                 "check that the host is up and that DOCKER_HOST points at it."
             )
         if isinstance(exc, httpx.TimeoutException):
             return SourceUnreachable(
-                f"Docker at {self._where} stopped sending for {READ_TIMEOUT:g} seconds, which "
-                "usually means it is overloaded or restarting."
+                f"Docker at {self._where} stopped sending for {timeout.read or 0:g} "
+                "seconds, which usually means it is overloaded or restarting."
             )
-        cause = _os_error(exc)
+        causes = _os_errors(exc)
         path = self._socket_path
         if path is not None and not os.path.exists(path):
             return SourceUnreachable(
@@ -419,28 +539,41 @@ class DockerSource:
                 "DOCKER_HOST to the address of a socket proxy."
             )
         if path is not None and (
-            isinstance(cause, PermissionError) or not os.access(path, os.R_OK | os.W_OK)
+            any(isinstance(c, PermissionError) for c in causes)
+            or not os.access(path, os.R_OK | os.W_OK)
         ):
             return SourceUnreachable(_permission_denied(path))
-        if isinstance(cause, ConnectionRefusedError):
+        refused = any(isinstance(c, ConnectionRefusedError) for c in causes)
+        if refused and path is not None:
             return SourceUnreachable(
                 f"Docker refused the connection at {self._where}; check that Docker is running "
                 "and that DOCKER_HOST points at it."
             )
-        reason = cause.strerror if cause is not None and cause.strerror else "the connection failed"
+        if refused:
+            return SourceUnreachable(
+                f"Nothing accepted the connection at {self._where}; check that Docker or the "
+                "socket proxy is running there and that DOCKER_HOST names the right host and port."
+            )
+        reasons = [c.strerror for c in causes if c.strerror]
+        reason = reasons[0] if reasons else "the connection failed"
         return SourceUnreachable(f"Panoptes could not reach Docker at {self._where} ({reason}).")
 
 
-def _os_error(exc: BaseException) -> OSError | None:
-    """The operating system's error under httpx's, if there is one."""
+def _os_errors(exc: BaseException) -> list[OSError]:
+    """The operating system's errors under httpx's, outermost first.
+
+    Over TCP the first is a summary without an errno ("All connection attempts failed"), and the
+    refusal that says what happened is under it.
+    """
+    found: list[OSError] = []
     seen: set[int] = set()
     current: BaseException | None = exc
     while current is not None and id(current) not in seen:
         if isinstance(current, OSError):
-            return current
+            found.append(current)
         seen.add(id(current))
         current = current.__cause__ or current.__context__
-    return None
+    return found
 
 
 def _permission_denied(path: str) -> str:

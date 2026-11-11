@@ -1,4 +1,5 @@
 import contextlib
+import itertools
 import json
 import os
 import socket
@@ -39,17 +40,28 @@ async def only_stream(src: DockerSource) -> StreamInfo:
     return stream
 
 
+def token(out_ns: int, err_ns: int) -> str:
+    return json.dumps({"out": out_ns, "err": err_ns}, separators=(",", ":"))
+
+
+def positions(checkpoint: str) -> tuple[int, int]:
+    decoded = json.loads(checkpoint)
+    return decoded["out"], decoded["err"]
+
+
 async def fetch(
     src: DockerSource,
     stream: StreamInfo,
-    since_ns: int = 0,
+    checkpoint: str | None = None,
+    start_ns: int = 0,
     limit: int = 100,
     max_bytes: int = BUDGET,
     max_line_bytes: int = LINE_BYTES,
 ) -> LogBatch:
     return await src.fetch_logs(
         stream,
-        since_ns=since_ns,
+        checkpoint=checkpoint,
+        start_ns=start_ns,
         limit=limit,
         max_line_bytes=max_line_bytes,
         max_bytes=max_bytes,
@@ -59,12 +71,14 @@ async def fetch(
 async def read_all(src: DockerSource, stream: StreamInfo, **kwargs: int) -> list[list[RawLine]]:
     """Every batch from the start until one comes back untruncated."""
     batches: list[list[RawLine]] = []
-    since_ns = 0
+    checkpoint = None
     while True:
-        batch = await fetch(src, stream, since_ns=since_ns, **kwargs)
+        batch = await fetch(src, stream, checkpoint, **kwargs)
         batches.append(batch.lines)
-        assert batch.checkpoint_ns >= since_ns
-        since_ns = batch.checkpoint_ns
+        if checkpoint is not None:
+            before, after = positions(checkpoint), positions(batch.checkpoint)
+            assert after[0] >= before[0] and after[1] >= before[1]
+        checkpoint = batch.checkpoint
         if not batch.truncated:
             return batches
         assert len(batches) < 1_000
@@ -198,33 +212,48 @@ async def test_fetch_returns_only_lines_after_since(docker: Docker) -> None:
     fake, src = docker
     fake.add(app(lines=numbered(5)))
     s = await only_stream(src)
-    b1 = await fetch(src, s, since_ns=0)
-    b2 = await fetch(src, s, since_ns=b1.checkpoint_ns)
-    assert len(b1.lines) == 5 and b2.lines == [] and b2.checkpoint_ns == b1.checkpoint_ns
+    b1 = await fetch(src, s, start_ns=0)
+    b2 = await fetch(src, s, checkpoint=b1.checkpoint)
+    assert len(b1.lines) == 5 and b2.lines == [] and b2.checkpoint == b1.checkpoint
     assert not b1.truncated and not b2.truncated
     assert b1.lines[0] == RawLine(BASE_NS, "line 0", False)
     assert b1.lines[3] == RawLine(BASE_NS + 3_000, "line 3", True)
-    assert b1.checkpoint_ns == BASE_NS + 4_000
+    assert b1.checkpoint == token(BASE_NS + 4_000, BASE_NS + 3_000)
 
 
 async def test_since_is_sent_with_nanoseconds(docker: Docker) -> None:
     fake, src = docker
     fake.add(app(lines=numbered(3)))
     s = await only_stream(src)
-    batch = await fetch(src, s, since_ns=BASE_NS + 1_000)
+    batch = await fetch(src, s, start_ns=BASE_NS + 1_000)
     assert [line.text for line in batch.lines] == ["line 2"]
-    [logs] = [path for _, path in fake.requests if "/logs" in path]
-    assert logs == (
+    logs = [path for _, path in fake.requests if "/logs" in path]
+    path = f"/containers/{s.container_id}/logs"
+    assert logs == [
+        f"{path}?stdout=0&stderr=1&timestamps=1&since=1767323045.000001000",
+        f"{path}?stdout=1&stderr=0&timestamps=1&since=1767323045.000001000",
+    ]
+
+
+async def test_a_tty_container_is_read_in_one_request(docker: Docker) -> None:
+    fake, src = docker
+    fake.add(app(tty=True, lines=numbered(3)))
+    s = await only_stream(src)
+    batch = await fetch(src, s, checkpoint=token(BASE_NS, BASE_NS + 7))
+    assert [line.text for line in batch.lines] == ["line 1", "line 2"]
+    assert batch.checkpoint == token(BASE_NS + 2_000, BASE_NS + 7)
+    logs = [path for _, path in fake.requests if "/logs" in path]
+    assert logs == [
         f"/containers/{s.container_id}/logs"
-        "?stdout=1&stderr=1&timestamps=1&since=1767323045.000001000"
-    )
+        "?stdout=1&stderr=1&timestamps=1&since=1767323045.000000000"
+    ]
 
 
 async def test_an_empty_log_keeps_the_checkpoint(docker: Docker) -> None:
     fake, src = docker
     fake.add(app())
-    batch = await fetch(src, await only_stream(src), since_ns=BASE_NS)
-    assert batch == LogBatch([], BASE_NS, False)
+    batch = await fetch(src, await only_stream(src), start_ns=BASE_NS)
+    assert batch == LogBatch([], token(BASE_NS, BASE_NS), False)
 
 
 @pytest.mark.parametrize(
@@ -243,7 +272,7 @@ async def test_fetch_stops_at_the_limit_and_resumes_without_loss_or_repeats(
     lines = numbered(250)
     for tie in ties:
         lines[tie] = (lines[tie - 1][0], lines[tie][1], lines[tie][2])
-    fake.add(app(lines=lines))
+    fake.add(app(tty=True, lines=lines))
     batches = await read_all(src, await only_stream(src), limit=100)
     assert [len(b) for b in batches] == sizes
     assert [line.text for b in batches for line in b] == [f"line {i}" for i in range(250)]
@@ -256,11 +285,11 @@ def tied_at_the_cuts(count: int) -> list[tuple[int, bool, bytes]]:
 
 async def test_a_cut_inside_a_tie_backs_off_to_the_earlier_time(docker: Docker) -> None:
     fake, src = docker
-    fake.add(app(lines=tied_at_the_cuts(10)))
+    fake.add(app(tty=True, lines=tied_at_the_cuts(10)))
     stream = await only_stream(src)
     batch = await fetch(src, stream, limit=5)
     assert [line.text for line in batch.lines] == [f"line {i}" for i in range(4)]
-    assert batch.checkpoint_ns == BASE_NS + 1_000 and batch.truncated
+    assert positions(batch.checkpoint)[0] == BASE_NS + 1_000 and batch.truncated
     batches = await read_all(src, stream, limit=5)
     assert [line.text for b in batches for line in b] == [f"line {i}" for i in range(10)]
 
@@ -270,12 +299,12 @@ async def test_a_batch_that_is_all_one_time_is_kept_and_the_rest_of_that_time_dr
 ) -> None:
     fake, src = docker
     same = [(BASE_NS, False, f"same {i}".encode()) for i in range(5)]
-    fake.add(app(lines=[*same, (BASE_NS + 1, False, b"later")]))
+    fake.add(app(tty=True, lines=[*same, (BASE_NS + 1, False, b"later")]))
     stream = await only_stream(src)
     first = await fetch(src, stream, limit=3)
     assert [line.text for line in first.lines] == ["same 0", "same 1", "same 2"]
-    assert first.checkpoint_ns == BASE_NS and first.truncated
-    second = await fetch(src, stream, since_ns=first.checkpoint_ns, limit=3)
+    assert positions(first.checkpoint)[0] == BASE_NS and first.truncated
+    second = await fetch(src, stream, first.checkpoint, limit=3)
     # Docker reads by time, so the two lines left at that very nanosecond cannot be asked for.
     assert [line.text for line in second.lines] == ["later"]
 
@@ -283,7 +312,7 @@ async def test_a_batch_that_is_all_one_time_is_kept_and_the_rest_of_that_time_dr
 async def test_fetch_stops_before_the_byte_budget_and_resumes(docker: Docker) -> None:
     fake, src = docker
     line = b"y" * 1_000
-    fake.add(app(lines=[(BASE_NS + i, False, line) for i in range(25)]))
+    fake.add(app(tty=True, lines=[(BASE_NS + i, False, line) for i in range(25)]))
     stream = await only_stream(src)
     first = await fetch(src, stream, max_bytes=10_500)
     assert len(first.lines) == 10 and first.truncated
@@ -293,11 +322,11 @@ async def test_fetch_stops_before_the_byte_budget_and_resumes(docker: Docker) ->
 
 async def test_one_line_over_the_byte_budget_is_still_read(docker: Docker) -> None:
     fake, src = docker
-    fake.add(app(lines=[(BASE_NS, False, b"z" * 400), (BASE_NS + 1, False, b"next")]))
+    fake.add(app(tty=True, lines=[(BASE_NS, False, b"z" * 400), (BASE_NS + 1, False, b"next")]))
     stream = await only_stream(src)
     first = await fetch(src, stream, max_bytes=100, max_line_bytes=1_000)
     assert [len(line.text) for line in first.lines] == [400] and first.truncated
-    second = await fetch(src, stream, since_ns=first.checkpoint_ns, max_bytes=100)
+    second = await fetch(src, stream, first.checkpoint, max_bytes=100)
     assert [line.text for line in second.lines] == ["next"]
 
 
@@ -377,7 +406,9 @@ async def test_container_removed_between_list_and_fetch_is_an_empty_batch(docker
     fake.add(app(lines=numbered(3)))
     stream = await only_stream(src)
     fake.containers.clear()
-    assert await fetch(src, stream, since_ns=BASE_NS) == LogBatch([], BASE_NS, False)
+    assert await fetch(src, stream, start_ns=BASE_NS) == LogBatch(
+        [], token(BASE_NS, BASE_NS), False
+    )
 
 
 async def test_only_get_requests_are_ever_sent(docker: Docker) -> None:
@@ -387,10 +418,12 @@ async def test_only_get_requests_are_ever_sent(docker: Docker) -> None:
     await src.host_name()
     for stream in await src.list_streams():
         await fetch(src, stream)
-        await fetch(src, stream, since_ns=BASE_NS + 2_000, limit=1)
+        await fetch(src, stream, start_ns=BASE_NS + 2_000, limit=1)
     fake.containers.clear()
     await fetch(src, stream)
-    assert len(fake.requests) == 9
+    # Information, a listing, two inspections, and the reads: two per read of the container
+    # without a terminal, one per read of the one with.
+    assert len(fake.requests) == 4 + 2 * 2 + 2 * 1 + 1
     assert {m for m, _ in fake.requests} == {"GET"}
 
 
@@ -470,7 +503,7 @@ async def test_a_socket_nobody_listens_on_is_refused() -> None:
 @pytest.mark.parametrize(
     ("failure", "words"),
     [
-        ("refuse", "refused the connection"),
+        ("refuse", "Nothing accepted the connection"),
         ("connect_timeout", "within 5 seconds"),
     ],
 )
@@ -516,7 +549,7 @@ async def test_a_daemon_that_stalls_mid_log_is_unreachable() -> None:
             await fetch(src, stream)
     finally:
         await src.aclose()
-    assert "30 seconds" in assert_one_sentence(e)
+    assert "0.05 seconds" in assert_one_sentence(e)
 
 
 async def test_a_reply_that_is_not_what_docker_sends_is_unreachable(docker: Docker) -> None:
@@ -644,5 +677,247 @@ async def test_a_container_without_logs_is_not_asked_for_them(docker: Docker) ->
     fake, src = docker
     fake.add(app(log_driver="syslog", lines=numbered(3)))
     stream = await only_stream(src)
-    assert await fetch(src, stream, since_ns=BASE_NS) == LogBatch([], BASE_NS, False)
+    assert await fetch(src, stream, start_ns=BASE_NS) == LogBatch(
+        [], token(BASE_NS, BASE_NS), False
+    )
     assert not [path for _, path in fake.requests if "/logs" in path]
+
+
+# --- stdout and stderr out of order ------------------------------------------------------------
+
+
+def out_of_order(count: int) -> list[tuple[int, bool, bytes]]:
+    """Lines as Docker's log file holds them: each stream in order, the two interleaved out of it.
+
+    Docker copies the two streams in separate threads, so a stderr line written a little before a
+    stdout line can be stored after it, and the other way round.
+    """
+    out = [(BASE_NS + i * 1_000, False, f"out {i}".encode()) for i in range(count)]
+    err = [(BASE_NS + i * 1_000 + 500, True, f"err {i}".encode()) for i in range(count)]
+    stored: list[tuple[int, bool, bytes]] = []
+    # Runs of a few lines of one stream, then a few of the other, each run reaching back in time.
+    while out or err:
+        for source in (out, err):
+            stored += source[:3]
+            del source[:3]
+        if out:
+            stored.append(out.pop(0))
+    return stored
+
+
+async def test_lines_stored_out_of_order_come_back_in_timestamp_order(docker: Docker) -> None:
+    fake, src = docker
+    fake.add(app(lines=out_of_order(20)))
+    stored = fake.containers[container_id(1)].lines
+    assert any(b[0] < a[0] for a, b in itertools.pairwise(stored))
+    batch = await fetch(src, await only_stream(src), limit=1_000)
+    assert [line.ts_ns for line in batch.lines] == sorted(line.ts_ns for line in batch.lines)
+    assert len(batch.lines) == 40 and not batch.truncated
+    assert batch.checkpoint == token(BASE_NS + 19_000, BASE_NS + 19_500)
+
+
+@pytest.mark.parametrize("limit", [1, 2, 3, 5, 7, 10, 50])
+async def test_paging_out_of_order_lines_loses_and_repeats_nothing(
+    docker: Docker, limit: int
+) -> None:
+    fake, src = docker
+    fake.add(app(lines=out_of_order(60)))
+    stream = await only_stream(src)
+    whole = await fetch(src, stream, limit=1_000)
+    paged = [line for batch in await read_all(src, stream, limit=limit) for line in batch]
+    assert sorted(paged, key=lambda line: line.text) == sorted(
+        whole.lines, key=lambda line: line.text
+    )
+    assert len(paged) == len(whole.lines) == 120
+
+
+async def test_ties_across_the_two_streams_put_stdout_first(docker: Docker) -> None:
+    fake, src = docker
+    fake.add(app(lines=[(BASE_NS, True, b"err"), (BASE_NS, False, b"out")]))
+    batch = await fetch(src, await only_stream(src))
+    assert batch.lines == [RawLine(BASE_NS, "out", False), RawLine(BASE_NS, "err", True)]
+
+
+async def test_the_two_streams_share_the_limit_and_the_budget(docker: Docker) -> None:
+    fake, src = docker
+    fake.add(app(lines=out_of_order(10)))
+    stream = await only_stream(src)
+    # stderr takes its half, rounded up, and stdout what is left of the limit.
+    by_count = await fetch(src, stream, limit=5)
+    assert [line.text for line in by_count.lines] == ["out 0", "err 0", "out 1", "err 1", "err 2"]
+    assert by_count.truncated
+    by_bytes = await fetch(src, stream, max_bytes=21)
+    assert [line.text for line in by_bytes.lines] == ["out 0", "err 0", "out 1", "err 1"]
+    assert by_bytes.truncated
+
+
+async def test_a_container_that_writes_only_to_stdout_gets_the_whole_limit(
+    docker: Docker,
+) -> None:
+    fake, src = docker
+    fake.add(app(lines=[(BASE_NS + i, False, f"out {i}".encode()) for i in range(30)]))
+    stream = await only_stream(src)
+    by_count = await fetch(src, stream, limit=10)
+    assert [line.text for line in by_count.lines] == [f"out {i}" for i in range(10)]
+    assert by_count.truncated
+    by_bytes = await fetch(src, stream, max_bytes=50)
+    assert len(by_bytes.lines) == 10 and by_bytes.truncated
+
+
+async def test_a_flood_on_stderr_leaves_stdout_at_least_half(docker: Docker) -> None:
+    fake, src = docker
+    flood = [(BASE_NS + i, True, f"err {i}".encode()) for i in range(100)]
+    fake.add(app(lines=[*flood, *((BASE_NS + i, False, f"out {i}".encode()) for i in range(5))]))
+    stream = await only_stream(src)
+    batch = await fetch(src, stream, limit=10)
+    assert sum(not line.stderr for line in batch.lines) == 5
+    assert sum(line.stderr for line in batch.lines) == 5
+    assert batch.truncated
+    batches = await read_all(src, stream, limit=10)
+    assert sum(len(b) for b in batches) == 105
+
+
+async def test_a_stream_with_nothing_new_keeps_its_position(docker: Docker) -> None:
+    fake, src = docker
+    fake.add(app(lines=[(BASE_NS + 1, False, b"out")]))
+    batch = await fetch(src, await only_stream(src), checkpoint=token(0, BASE_NS + 9))
+    assert batch.checkpoint == token(BASE_NS + 1, BASE_NS + 9)
+
+
+@pytest.mark.parametrize(
+    "checkpoint",
+    [
+        "",
+        "not json",
+        "[]",
+        "{}",
+        "5",
+        '{"out":1}',
+        '{"out":1,"err":2,"extra":3}',
+        '{"out":"1","err":2}',
+        '{"out":true,"err":2}',
+        '{"out":1.5,"err":2}',
+        '{"out":-1,"err":2}',
+        "[" * 100_000,
+    ],
+)
+async def test_a_checkpoint_that_is_not_one_of_ours_is_refused(
+    docker: Docker, checkpoint: str
+) -> None:
+    fake, src = docker
+    fake.add(app(lines=numbered(3)))
+    stream = await only_stream(src)
+    with pytest.raises(ValueError, match="not a Docker checkpoint"):
+        await fetch(src, stream, checkpoint=checkpoint)
+    assert not [path for _, path in fake.requests if "/logs" in path]
+
+
+# --- long lines in partial messages ------------------------------------------------------------
+
+
+async def test_a_long_line_reads_without_the_timestamps_of_its_parts(docker: Docker) -> None:
+    fake, src = docker
+    # As Docker sends a 40,000-byte line: three frames, each behind the same timestamp.
+    text = bytes(ord("a") + i % 26 for i in range(40_000))
+    fake.add(app(lines=[(BASE_NS, False, text), (BASE_NS + 1, True, b"next")]))
+    batch = await fetch(src, await only_stream(src), max_line_bytes=100_000)
+    assert batch.lines == [RawLine(BASE_NS, text.decode()), RawLine(BASE_NS + 1, "next", True)]
+
+
+def frame(stream: int, payload: bytes) -> bytes:
+    return bytes([stream, 0, 0, 0]) + len(payload).to_bytes(4, "big") + payload
+
+
+@pytest.mark.parametrize("chunk", [1, 3, 8, 64, 10_000])
+async def test_part_timestamps_are_found_however_the_body_is_cut(
+    docker: Docker, chunk: int
+) -> None:
+    fake, src = docker
+    fake.add(app())
+    stream = await only_stream(src)
+    stamp = b"2026-01-02T03:04:05.000000001Z "
+    body = (
+        frame(1, stamp + b"first part, ")
+        + frame(2, stamp + b"an error\n")
+        + frame(1, stamp + b"second part, ")
+        + frame(1, b"not a stamp, ")
+        + frame(1, stamp[:-1])
+        + frame(1, b" last part\n")
+    )
+
+    async def parts(scope, receive, send):  # type: ignore[no-untyped-def]
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        sent = body if b"stderr=0" in scope["query_string"] else b""
+        for start in range(0, len(sent), chunk):
+            piece = sent[start : start + chunk]
+            await send({"type": "http.response.body", "body": piece, "more_body": True})
+        await send({"type": "http.response.body", "body": b"", "more_body": False})
+
+    fake.app = parts  # type: ignore[method-assign]
+    batch = await fetch(src, stream)
+    assert sorted(line.text for line in batch.lines) == [
+        "an error",
+        "first part, second part, not a stamp, 2026-01-02T03:04:05.000000001Z last part",
+    ]
+
+
+async def test_a_refused_tcp_connection_names_the_address_and_the_fix() -> None:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    src = DockerSource.connect(f"tcp://127.0.0.1:{port}")
+    try:
+        with pytest.raises(SourceUnreachable) as e:
+            await src.list_streams()
+    finally:
+        await src.aclose()
+    message = assert_one_sentence(e)
+    assert f"Nothing accepted the connection at 127.0.0.1:{port}" in message
+    assert "DOCKER_HOST" in message
+
+
+@pytest.mark.parametrize(
+    "host", ["https://admin:hunter2@docker.example:2376", "admin:hunter2@docker.example"]
+)
+def test_a_bad_docker_host_is_not_repeated(host: str) -> None:
+    with pytest.raises(SourceUnreachable) as e:
+        DockerSource.connect(host)
+    message = assert_one_sentence(e)
+    assert "hunter2" not in message and "admin" not in message
+
+
+async def test_a_long_line_from_a_terminal_reads_without_the_timestamps_of_its_parts(
+    docker: Docker,
+) -> None:
+    fake, src = docker
+    text = bytes(ord("a") + i % 26 for i in range(40_000))
+    fake.add(app(tty=True, lines=[(BASE_NS, False, text), (BASE_NS + 1, False, b"next")]))
+    batch = await fetch(src, await only_stream(src), max_line_bytes=100_000)
+    assert batch.lines == [RawLine(BASE_NS, text.decode()), RawLine(BASE_NS + 1, "next")]
+
+
+async def test_a_timestamp_written_by_the_program_itself_is_kept(docker: Docker) -> None:
+    fake, src = docker
+    # The program's own timestamp, right where Docker puts the second part's, is kept.
+    text = b"a" * 16_384 + b"2026-01-02T03:04:05.000000009Z " + b"b" * 10
+    fake.add(app(tty=True, lines=[(BASE_NS, False, text)]))
+    batch = await fetch(src, await only_stream(src), max_line_bytes=100_000)
+    assert batch.lines[0].text == text.decode()
+
+
+async def test_a_body_that_ends_inside_a_part_keeps_what_came(docker: Docker) -> None:
+    fake, src = docker
+    fake.add(app())
+    stream = await only_stream(src)
+    stamp = b"2026-01-02T03:04:05.000000001Z "
+    # The last frame promises more than arrives, and stops inside its timestamp.
+    body = frame(1, stamp + b"begun, ") + b"\x01\x00\x00\x00\x00\x00\x00\x40" + stamp[:10]
+
+    async def cut_short(scope, receive, send):  # type: ignore[no-untyped-def]
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        sent = body if b"stderr=0" in scope["query_string"] else b""
+        await send({"type": "http.response.body", "body": sent, "more_body": False})
+
+    fake.app = cut_short  # type: ignore[method-assign]
+    batch = await fetch(src, stream)
+    assert [line.text for line in batch.lines] == ["begun, 2026-01-02"]

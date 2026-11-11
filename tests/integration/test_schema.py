@@ -206,7 +206,7 @@ def test_migration_creates_exactly_the_declared_schema(tmp_path: Path) -> None:
     upgrade_to_head(db)
     assert sorted(schema.metadata.tables) == sorted(TABLES)
     assert differences(db, schema.metadata) == []
-    assert current_revision(db) == "0002"
+    assert current_revision(db) == "0003"
 
 
 @pytest.mark.parametrize(
@@ -321,7 +321,7 @@ def test_upgrades_a_milestone_1_database(tmp_path: Path) -> None:
     upgrade_to(db, "0001")
     assert current_revision(db) == "0001"
     upgrade_to_head(db)
-    assert current_revision(db) == "0002"
+    assert current_revision(db) == "0003"
     assert differences(db, schema.metadata) == []
 
 
@@ -336,6 +336,25 @@ def test_downgrade_removes_the_tables_and_upgrade_restores_them(tmp_path: Path) 
         }
     # SQLite keeps its own sequence table once any AUTOINCREMENT table has existed.
     assert names - {"sqlite_sequence"} == {"alembic_version"}
+    upgrade_to_head(db)
+    assert differences(db, schema.metadata) == []
+
+
+def _stream_columns(db: Path) -> dict[str, str]:
+    with closing(sqlite3.connect(db)) as conn:
+        return {row[1]: row[2] for row in conn.execute("PRAGMA table_info(streams)")}
+
+
+def test_the_stream_checkpoint_becomes_text(tmp_path: Path) -> None:
+    db = tmp_path / "p.db"
+    upgrade_to(db, "0002")
+    assert _stream_columns(db)["checkpoint_ns"] == "BIGINT"
+    upgrade_to_head(db)
+    columns = _stream_columns(db)
+    assert columns["checkpoint"] == "TEXT" and "checkpoint_ns" not in columns
+    downgrade_to(db, "0002")
+    columns = _stream_columns(db)
+    assert columns["checkpoint_ns"] == "BIGINT" and "checkpoint" not in columns
     upgrade_to_head(db)
     assert differences(db, schema.metadata) == []
 

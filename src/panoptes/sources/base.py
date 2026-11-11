@@ -43,19 +43,22 @@ class StreamInfo:
 @dataclass(frozen=True)
 class LogBatch:
     lines: list[RawLine]
-    # Where the next read starts: every line at or before it has been returned or given up.
-    checkpoint_ns: int
+    # Where the next read starts, in a form only the source that wrote it reads.
+    checkpoint: str
     truncated: bool
 
 
 class Source(Protocol):
     async def list_streams(self) -> list[StreamInfo]: ...
 
+    # Reads after `checkpoint`, a value this source returned earlier; with none, after `start_ns`.
+    # A checkpoint the source cannot read raises ValueError.
     async def fetch_logs(
         self,
         stream: StreamInfo,
         *,
-        since_ns: int,
+        checkpoint: str | None,
+        start_ns: int,
         limit: int,
         max_line_bytes: int,
         max_bytes: int,
