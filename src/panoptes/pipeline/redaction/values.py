@@ -55,7 +55,9 @@ _AUTH_HERE = re.compile(
     rf"auth{BLANK}++(?:plain|login|xoauth2|oauthbearer){BLANK}++\S", re.IGNORECASE | re.ASCII
 )
 _SET_PASSWORD_HERE = re.compile(rf"set{BLANK}++password{BLANK}++for{BLANK}", re.I | re.A)
-_PASSWORD_FOR_HERE = re.compile(rf"password{BLANK}++for{BLANK}++[^{BLANKS}\n=]", re.I | re.A)
+_PASSWORD_FOR_HERE = re.compile(
+    rf"password{BLANK}++(?:for{BLANK}++[^{BLANKS}\n=]|(?=[\"']))", re.IGNORECASE | re.ASCII
+)
 _IDENTIFIED_HERE = re.compile(
     rf"identified{BLANK}++(?:with{BLANK}++\w++{BLANK}++)?by{BLANK}++[\"']",
     re.IGNORECASE | re.ASCII,

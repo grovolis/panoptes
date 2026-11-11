@@ -38,6 +38,7 @@ from corpus.secrets import (
     PADDED_COOKIE_CASES,
     PADDED_ONE,
     PASSWORD,
+    REALISTIC_CASES,
     SCHEME_CASES,
     SCHEME_PAIR_CASES,
     SCHEME_SEPARATOR_CASES,
@@ -860,6 +861,12 @@ def test_a_secret_after_any_sensitive_flag_never_survives() -> None:
         if secret[:7] in out:
             survived.append((line, out))
     assert survived[:20] == [], len(survived)
+
+
+@pytest.mark.parametrize(("line", "secrets"), REALISTIC_CASES)
+def test_a_realistic_second_credential_is_redacted(line: str, secrets: list[str]) -> None:
+    out = Redactor().redact(line)
+    assert all(s not in out for s in secrets), out
 
 
 def test_the_same_input_always_gives_the_same_output() -> None:

@@ -634,3 +634,57 @@ GLUED_CASES: list[tuple[str, list[str]]] = [
     (f"exec: {CURL} -u a:b,password = auth more", ["auth"]),
 ]
 CASES += GLUED_CASES
+
+# Realistic command lines and messages built around a password change or a second credential.
+# The old password is one a tutorial would use, often a word that also names a secret, and the
+# new secret after it must go whatever the old one looks like.
+NEW_SECRET = "S2SECRET" + "x9"
+OLD_PASSWORDS = (
+    "password", "Password1", "secret", "mypassword", "P@ssw0rd", "root", "changeme", "admin",
+    "passw0rd", "letmein", "dbpassword", "MyPassword2024", "token", "apikey", "rootpassword",
+    "old_password", "'password'", '"secret"',
+)  # fmt: skip
+CHANGE_FORMS = (
+    "mysqladmin -u root -p{old} password '{new}'",
+    'mysqladmin -u root -p{old} password "{new}"',
+    "mysqladmin -uroot -p{old} -h db password '{new}'",
+    "mariadb-admin -u root -p{old} password '{new}'",
+    f"{CURL} -u admin:{{old}} -H 'Authorization: Bearer {{new}}' http://h",
+    "mysql -u root -p{old} -e \"ALTER USER root IDENTIFIED BY '{new}'\"",
+    "psql -c \"ALTER USER app PASSWORD '{new}'\" --password {old}",
+    "app --password {old} password '{new}'",
+    "app --secret {old} --password '{new}'",
+)
+REALISTIC_CASES: list[tuple[str, list[str]]] = [
+    (form.format(old=old, new=NEW_SECRET), [NEW_SECRET])
+    for form in CHANGE_FORMS
+    for old in OLD_PASSWORDS
+]
+REALISTIC_CASES += [
+    (line, [NEW_SECRET])
+    for line in (
+        f"mysqladmin -u root -ppassword password '{NEW_SECRET}'",
+        f"Running: docker exec db mysqladmin -uroot -ppassword password '{NEW_SECRET}'",
+        f"mysql -uroot -ppassword -e \"ALTER USER 'app'@'%' IDENTIFIED BY '{NEW_SECRET}'\"",
+        f"mysql -uroot -ppassword -e \"SET PASSWORD FOR app = '{NEW_SECRET}'\"",
+        f"mysql -uroot -ptoken mydb -p{NEW_SECRET}",
+        f"{CURL} -u admin:password --proxy-user bob:{NEW_SECRET} http://h",
+        f"{CURL} -u admin:secret -U bob:{NEW_SECRET} http://h",
+        f"redis-cli -a secret -h db -a {NEW_SECRET}",
+        f"docker login -u bob -p password r.example.org && docker login -u bob -p {NEW_SECRET} o",
+        f"mongosh -u admin -p password --authenticationDatabase admin mongodb://u:{NEW_SECRET}@h/db",
+        f"{CURL} -u admin:password -d 'password={NEW_SECRET}' http://h",
+        f"mysql -ppassword --password={NEW_SECRET}",
+        f"app --password secret --token {NEW_SECRET}",
+        f"app --password token --api-key {NEW_SECRET}",
+        f"app --api-key password --token={NEW_SECRET}",
+        f"--password Bearer {NEW_SECRET}",
+        f"app --password secret Bearer {NEW_SECRET}",
+        f"app --token password = {NEW_SECRET}",
+        f"app --password secret password: {NEW_SECRET}",
+        f"--password password password '{NEW_SECRET}'",
+        f"export PGPASSWORD=password; psql -c \"ALTER ROLE app PASSWORD '{NEW_SECRET}'\"",
+        f"http --auth-type bearer --auth {NEW_SECRET} https://api.example.org",
+        f"Bearer --api-key {NEW_SECRET} --region eu",
+    )
+]
