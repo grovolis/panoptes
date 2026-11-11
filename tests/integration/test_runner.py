@@ -429,6 +429,39 @@ async def test_a_rule_slow_on_every_line_is_stopped_by_its_budget(
     assert rule.problem == "This pattern took too long on a log line and was passed over."
 
 
+async def test_a_rule_that_matches_slowly_is_stopped_by_its_budget(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = env.fake.add("app")
+    other = env.fake.add("other")
+    await env.run(T0)
+    # Each line matches, but only after the first branch has failed from every position.
+    pattern = r"(?:a|b)*a(?:a|b){5}c|done"
+    slow = await env.insert(schema.ignore_rules, kind="regex", value=pattern, created_ms=T0)
+    await env.insert(schema.ignore_rules, kind="regex", value="(?i)deprecated", created_ms=T0)
+    calls: Counter[str] = Counter()
+    real = patterns.search
+
+    def counted(compiled: Any, text: str) -> bool:
+        calls[compiled.pattern] += 1
+        return real(compiled, text)
+
+    monkeypatch.setattr(patterns, "search", counted)
+    lines = [err(f"job {n} " + "ab" * 500 + " done") for n in range(150)]
+    env.fake.log(app, lines)
+    env.fake.log(other, [*lines[:50], warn("call to deprecated api v2")])
+    started = time.monotonic()
+    s = await env.run(T0 + 5 * MIN)
+    assert time.monotonic() - started < 3 * patterns.RULE_BUDGET_S + 2
+    assert s.errors == ()
+    assert 1 < calls[pattern] < 200
+    # The lines it matched before the budget ran out were ignored; the rest were not.
+    assert s.new_issues == 2
+    assert not any("deprecated" in i.title for i in await env.issues())
+    [rule] = await env.rows(schema.ignore_rules, schema.ignore_rules.c.id == slow)
+    assert rule.problem == "This pattern took too long on a log line and was passed over."
+
+
 async def test_recreated_container_is_the_same_stream_and_records_a_change(env: Env) -> None:
     old = env.fake.add("app", lines=[err("job 4 failed")])
     await env.run(T0)

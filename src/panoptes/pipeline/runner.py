@@ -751,8 +751,7 @@ def _is_ignored(rules: IgnoreRules, fp: str, text: str, use: _RuleUse, out: _Sor
         # Each line is held to a limit of its own, and the run to a budget for each rule, so
         # that a pattern just under the limit on every line cannot hold the run either.
         spent = use.spent[rule.id] = use.spent.get(rule.id, 0.0) + time.perf_counter() - started
-        if found:
-            return True
+        # Whether or not it matched: a pattern that matches slowly costs the run as much.
         if found is None or spent > patterns.RULE_BUDGET_S:
             use.passed_over.add(rule.id)
             out.timed_out.append(rule.id)
@@ -762,6 +761,8 @@ def _is_ignored(rules: IgnoreRules, fp: str, text: str, use: _RuleUse, out: _Sor
                 "of the run.",
                 rule.id,
             )
+        if found:
+            return True
     return False
 
 
