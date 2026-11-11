@@ -94,6 +94,7 @@ async def test_dashboard_body_has_every_part(signed_in: AsyncClient, seed: Seed)
         "last_event_ms",
         "open_issues",
         "no_logs",
+        "error",
     }
     assert set(body["kpis"]) == {
         "streams_watched",

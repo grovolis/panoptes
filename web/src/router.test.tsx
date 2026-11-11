@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/preact";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import { Link, match, navigate, usePath, useQuery } from "./router";
 
@@ -73,6 +73,27 @@ test("navigate pushes or replaces, and the back button is followed", async () =>
     fireEvent.popState(window);
   });
   expect(screen.getByTestId("path")).toHaveTextContent("/settings");
+});
+
+test("navigate scrolls to the top of a new page, not for a new query", async () => {
+  const scrollTo = vi.fn();
+  vi.stubGlobal("scrollTo", scrollTo);
+  render(<Where />);
+  await act(() => {
+    navigate("/issues");
+  });
+  expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0);
+  await act(() => {
+    navigate("/issues?status=resolved");
+  });
+  await act(() => {
+    navigate("/issues?status=all", { replace: true });
+  });
+  expect(scrollTo).toHaveBeenCalledOnce();
+  await act(() => {
+    navigate("/logs", { replace: true });
+  });
+  expect(scrollTo).toHaveBeenCalledTimes(2);
 });
 
 function Query() {

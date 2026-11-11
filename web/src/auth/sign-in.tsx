@@ -48,7 +48,9 @@ export function SignIn(props: {
       <main class="narrow">
         <h1>Sign in</h1>
         {props.notice !== undefined && (
-          <p class="notice neutral">{props.notice}</p>
+          <p class="notice neutral" role="status">
+            {props.notice}
+          </p>
         )}
         <form class="card" aria-label="Sign in" onSubmit={submit}>
           <div class="content">

@@ -271,6 +271,12 @@ function useLogs(choice: Choice, hidden: boolean) {
   return { state, events, truncated, skipped, dropped, tailError, load };
 }
 
+function endsInPast(choice: Choice): boolean {
+  return (
+    choice.range === "custom" && choice.to !== null && choice.to < Date.now()
+  );
+}
+
 function windowKey(choice: Choice): string {
   return [choice.stream, choice.range, choice.from, choice.to, choice.q].join(
     "|",
@@ -570,6 +576,8 @@ export function Logs() {
                   {choice.q === ""
                     ? "No events in this range."
                     : "No events in this range match the filter."}
+                  {endsInPast(choice) &&
+                    " The source may no longer keep logs this old."}
                 </p>
               ) : (
                 <Events events={logs.events} />

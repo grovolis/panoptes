@@ -113,6 +113,14 @@ async def test_settings_refusals_are_bounded(client_signed_in: AsyncClient) -> N
         "/api/settings/pipeline", content=chunks(), headers=await csrf_headers(client_signed_in)
     )
     assert r.status_code == 413
+    # A superscript two counts as a digit to `str.isdigit`, and `int` cannot read it.
+    headers = {k.encode(): v.encode() for k, v in (await csrf_headers(client_signed_in)).items()}
+    r = await client_signed_in.patch(
+        "/api/settings/pipeline",
+        content=b'{"min_level": 40}',
+        headers=headers | {b"content-length": "\u00b2".encode("latin-1")},
+    )
+    assert r.status_code == 200
     for body in ([1, 2], "interval_seconds", None):
         r = await patch(client_signed_in, body)
         assert r.status_code == 422 and r.json() == {"detail": "The request is not valid."}

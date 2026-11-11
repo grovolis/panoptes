@@ -138,7 +138,9 @@ test("adding a regex rule posts it and lists it", async () => {
   fill("Note (optional)", "noisy");
   press("Add the rule");
   await waitFor(() => {
-    expect(screen.getByRole("status")).toHaveTextContent("The rule is added.");
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "The rule is added. Issues already open stay until you resolve them or a quiet day passes.",
+    );
   });
   expect(fetched.to("POST /api/ignore-rules")[0]?.body).toEqual({
     kind: "regex",
@@ -172,7 +174,9 @@ test("a whole-stream rule sends the stream and no pattern", async () => {
     target: { value: "12" },
   });
   press("Add the rule");
-  await screen.findByText("The rule is added.");
+  await screen.findByText(
+    "The rule is added. Issues already open stay until you resolve them or a quiet day passes.",
+  );
   expect(fetched.to("POST /api/ignore-rules")[0]?.body).toEqual({
     kind: "stream",
     stream_id: 12,

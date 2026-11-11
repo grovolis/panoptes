@@ -471,7 +471,9 @@ export function IgnoreRules() {
         <div class="col">
           <AddRule
             onAdded={() => {
-              setResult("The rule is added.");
+              setResult(
+                "The rule is added. Issues already open stay until you resolve them or a quiet day passes.",
+              );
               void load(true);
             }}
           />

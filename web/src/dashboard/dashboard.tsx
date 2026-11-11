@@ -54,6 +54,7 @@ export type StreamView = {
   last_event_ms: number | null;
   open_issues: number;
   no_logs: string | null;
+  error: string | null;
 };
 
 export type SourceView = {
@@ -113,6 +114,7 @@ const VERDICT_BADGES: Record<State, [Tone, string]> = {
 
 const NEED_BADGES: Record<string, [Tone, string]> = {
   unreachable: ["ser", "Unreachable"],
+  unread: ["att", "Not read"],
   hard_rule: ["ser", "Serious"],
   worse: ["att", "Worse"],
   returned: ["att", "Returned"],
@@ -130,6 +132,7 @@ const SOURCE_BADGES: Record<string, [Tone, string]> = {
 
 const STREAM_BADGES: Record<string, [Tone, string]> = {
   attention: ["att", "Attention"],
+  unread: ["att", "Not read"],
   silent: ["neu", "Silent"],
   ignored: ["neu", "Ignored"],
   no_logs: ["neu", "No logs"],
@@ -377,7 +380,9 @@ function where(need: Need, kinds: Map<number, string>): string {
 }
 
 function subLine(need: Need): string | null {
-  if (need.reason === "unreachable") return need.error;
+  if (need.reason === "unreachable" || need.reason === "unread") {
+    return need.error;
+  }
   if (need.reason === "silent") return null;
   return `Seen ${times(need.count)}`;
 }
@@ -506,6 +511,9 @@ function SourceRows(props: {
               </Link>
               {stream.no_logs !== null && (
                 <span class="sub">{stream.no_logs}</span>
+              )}
+              {stream.error !== null && (
+                <span class="sub problem">{stream.error}</span>
               )}
             </td>
             <td>
