@@ -32,6 +32,10 @@ services:
       panoptes.ignore: "true"
     environment:
       TZ: ${TZ:-UTC}
+      # Behind a reverse proxy, every request comes from the proxy's address, so failed sign-ins
+      # from anyone would lock out everyone. Set this to the proxy's address or network to take
+      # the client's address from X-Forwarded-For, believed only on connections from these.
+      # PANOPTES_TRUSTED_PROXIES: 172.18.0.0/16
 
 volumes:
   panoptes-data:

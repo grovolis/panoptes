@@ -1,12 +1,19 @@
-from collections.abc import AsyncIterator
+import time
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 import panoptes
-from panoptes.api import health
+from panoptes.api import auth, health
+from panoptes.api.guard import Guard
 from panoptes.api.static import mount_web
+from panoptes.auth.codes import new_setup_code
+from panoptes.auth.passwords import verify_password
+from panoptes.auth.throttle import GlobalLimit
 from panoptes.config import Settings
 from panoptes.pipeline.runner import reclaim_predecessor_lease
 from panoptes.pipeline.scheduler import Scheduler
@@ -14,9 +21,27 @@ from panoptes.sources.local import LocalRuns, close_sources, open_local_sources
 from panoptes.store.settings import get_pipeline_settings
 
 
-def create_app(settings: Settings, engine: AsyncEngine) -> FastAPI:
+def _wall_clock_ms() -> int:
+    return time.time_ns() // 1_000_000
+
+
+async def _invalid_request(_request: Request, _error: Exception) -> JSONResponse:
+    # FastAPI's own answer lists each field with the value given, which may be a password.
+    return JSONResponse(status_code=422, content={"detail": "The request is not valid."})
+
+
+def create_app(
+    settings: Settings,
+    engine: AsyncEngine,
+    *,
+    clock: Callable[[], int] | None = None,
+    setup_code: str | None = None,
+) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        # The first sign-in with an unknown user name would otherwise also make the reference
+        # hash, and take noticeably longer than one with the right name.
+        await verify_password(None, "")
         await reclaim_predecessor_lease(engine)
         sources = await open_local_sources(engine, settings.docker_host)
         try:
@@ -42,7 +67,14 @@ def create_app(settings: Settings, engine: AsyncEngine) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.engine = engine
+    # Every decision about sessions and lockouts reads this clock, in milliseconds.
+    app.state.clock = clock or _wall_clock_ms
+    app.state.setup_code = setup_code or new_setup_code()
+    app.state.global_limit = GlobalLimit()
+    app.add_middleware(Guard)
+    app.add_exception_handler(RequestValidationError, _invalid_request)
     app.include_router(health.router)
+    app.include_router(auth.router)
     if settings.web_dir is not None:
         mount_web(app, settings.web_dir)
     return app

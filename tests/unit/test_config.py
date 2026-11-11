@@ -117,3 +117,32 @@ def test_invalid_docker_host_is_one_plain_sentence_that_does_not_repeat_it(value
         "PANOPTES_DOCKER_HOST must be unix:// followed by the path of a socket, tcp:// followed "
         "by a host and port, or none."
     )
+
+
+def test_trusted_proxies_default_to_none() -> None:
+    assert load_settings({}).trusted_proxies == ""
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("192.0.2.10", "192.0.2.10"),
+        (" 192.0.2.10 , 198.51.100.0/24 ", "192.0.2.10,198.51.100.0/24"),
+        ("2001:db8::1,10.0.0.0/8", "2001:db8::1,10.0.0.0/8"),
+    ],
+)
+def test_trusted_proxies_take_addresses_and_networks(value: str, expected: str) -> None:
+    assert load_settings({"PANOPTES_TRUSTED_PROXIES": value}).trusted_proxies == expected
+
+
+@pytest.mark.parametrize(
+    "value", ["proxy.example", "*", "192.0.2.10,", "192.0.2.300", "10.0.0.1/8"]
+)
+def test_invalid_trusted_proxies_are_one_plain_sentence(value: str) -> None:
+    # Uvicorn would take any of these as a name no client ever has, and trust nothing in silence.
+    with pytest.raises(StartupError) as e:
+        load_settings({"PANOPTES_TRUSTED_PROXIES": value})
+    assert str(e.value) == (
+        "PANOPTES_TRUSTED_PROXIES must be IP addresses or networks separated by commas, such as "
+        f"172.18.0.2 or 172.18.0.0/16 (got {value!r})."
+    )

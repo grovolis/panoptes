@@ -99,12 +99,13 @@ else
     fail "/ did not contain <title>Panoptes</title>"
 fi
 
-# 4. Unknown API paths are a JSON 404, not the single-page app's HTML.
+# 4. Without a session, an API path other than the public ones is a JSON 401, whether or not it
+# exists, never the single-page app's HTML.
 reply=$(curl -s --max-time "$request_timeout" -o /dev/null -w '%{http_code} %{content_type}' "$base/api/nope" || true)
-if [ "${reply%% *}" = 404 ] && echo "$reply" | grep -qi 'json'; then
-    pass "/api/nope is a JSON 404"
+if [ "${reply%% *}" = 401 ] && echo "$reply" | grep -qi 'json'; then
+    pass "/api/nope is a JSON 401 without a session"
 else
-    fail "/api/nope should be a JSON 404, got: $reply"
+    fail "/api/nope should be a JSON 401 without a session, got: $reply"
 fi
 
 # 5. Runs as the unprivileged user.
