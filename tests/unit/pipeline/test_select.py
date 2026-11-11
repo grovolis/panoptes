@@ -89,6 +89,36 @@ def test_ordinary_text_is_not_a_bad_pattern(text: str) -> None:
 @pytest.mark.parametrize(
     "text",
     [
+        "java.lang.OutOfMemoryError: Java heap space",
+        "out\u00a0of\u00a0memory",
+        "no\u00a0space left on device",
+        "Oom-kill:constraint=CONSTRAINT_NONE",
+        "x\npanic: boom",
+        "[panic: boom]",
+    ],
+)
+def test_more_ways_to_say_a_bad_thing(text: str) -> None:
+    assert BAD_PATTERNS.search(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "rpanic: boom",
+        "gopanic: boom",
+        "nosegfault",
+        "xoom-kill",
+        "0 processes killed process-wide",
+        "unkilled process x",
+    ],
+)
+def test_a_bad_phrase_is_a_whole_word_at_its_start(text: str) -> None:
+    assert BAD_PATTERNS.search(text) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
         # Unicode case folding would match these: a dotless i is an `I`, a long s is an `s`.
         "cert\u0131ficate has expired",
         "CERT\u0130FICATE HAS EXPIRED",

@@ -6,7 +6,9 @@ and several are near misses that differ in one meaningful word. Everything is in
 style of the software named in its section: hosts are `example.com`, addresses come from the
 documentation ranges. Add groups the same way and never paste a line from a real system.
 
-An event of several lines is one string joined with newlines, as the pipeline produces it.
+An event of several lines is one string joined with newlines. The tests feed its lines through
+`to_events`, so each must come out as the one event the pipeline would make of it; a trace that
+the pipeline would split belongs in the groups as the lines it splits into.
 """
 
 # A log line is one line, however long, and splitting it would change what is tested.
@@ -15,19 +17,19 @@ An event of several lines is one string joined with newlines, as the pipeline pr
 GROUPS: list[list[str]] = [
     # --- reverse proxy ---------------------------------------------------------------------
     [
-        '2026/01/02 03:04:05 [error] 31#31: *4412 upstream timed out (110: Operation timed out) while reading response header from upstream, client: 192.0.2.14, server: example.com, request: "GET /api/items/17 HTTP/1.1", upstream: "http://172.16.0.5:8080/api/items/17", host: "example.com"',
-        '2026/01/02 03:09:51 [error] 31#31: *4980 upstream timed out (110: Operation timed out) while reading response header from upstream, client: 192.0.2.201, server: example.com, request: "GET /api/items/9031?page=2 HTTP/1.1", upstream: "http://172.16.0.6:8080/api/items/9031?page=2", host: "example.com"',
-        '2026/02/11 18:22:07 [error] 32#32: *71 upstream timed out (110: Operation timed out) while reading response header from upstream, client: 198.51.100.8, server: example.com, request: "POST /api/orders HTTP/2.0", upstream: "http://172.16.0.5:8081/api/orders", host: "example.com"',
+        '2026/01/02 03:04:05 [error] 31#31: *4412 upstream timed out (110: Operation timed out) while reading response header from upstream, client: 192.0.2.14, server: example.com, request: "GET /api/items/17 HTTP/1.1", upstream: "http://203.0.113.5:8080/api/items/17", host: "example.com"',
+        '2026/01/02 03:09:51 [error] 31#31: *4980 upstream timed out (110: Operation timed out) while reading response header from upstream, client: 192.0.2.201, server: example.com, request: "GET /api/items/9031?page=2 HTTP/1.1", upstream: "http://203.0.113.6:8080/api/items/9031?page=2", host: "example.com"',
+        '2026/02/11 18:22:07 [error] 32#32: *71 upstream timed out (110: Operation timed out) while reading response header from upstream, client: 198.51.100.8, server: example.com, request: "POST /api/orders HTTP/2.0", upstream: "http://203.0.113.5:8081/api/orders", host: "example.com"',
     ],
     [
-        '2026/01/02 03:04:05 [error] 31#31: *4412 connect() failed (111: Connection refused) while connecting to upstream, client: 192.0.2.14, server: example.com, request: "GET /api/items/17 HTTP/1.1", upstream: "http://172.16.0.5:8080/api/items/17", host: "example.com"',
-        '2026/01/02 04:10:55 [error] 31#31: *5120 connect() failed (111: Connection refused) while connecting to upstream, client: 192.0.2.77, server: example.com, request: "GET /healthz HTTP/1.1", upstream: "http://172.16.0.9:3000/healthz", host: "example.com"',
-        '2026/03/20 23:59:01 [error] 33#33: *9 connect() failed (111: Connection refused) while connecting to upstream, client: 203.0.113.5, server: example.com, request: "GET / HTTP/1.1", upstream: "http://172.16.0.5:8080/", host: "example.com"',
+        '2026/01/02 03:04:05 [error] 31#31: *4412 connect() failed (111: Connection refused) while connecting to upstream, client: 192.0.2.14, server: example.com, request: "GET /api/items/17 HTTP/1.1", upstream: "http://203.0.113.5:8080/api/items/17", host: "example.com"',
+        '2026/01/02 04:10:55 [error] 31#31: *5120 connect() failed (111: Connection refused) while connecting to upstream, client: 192.0.2.77, server: example.com, request: "GET /healthz HTTP/1.1", upstream: "http://203.0.113.9:3000/healthz", host: "example.com"',
+        '2026/03/20 23:59:01 [error] 33#33: *9 connect() failed (111: Connection refused) while connecting to upstream, client: 203.0.113.5, server: example.com, request: "GET / HTTP/1.1", upstream: "http://203.0.113.5:8080/", host: "example.com"',
     ],
     [
-        '2026/01/02 03:04:05 [error] 31#31: *4412 recv() failed (104: Connection reset by peer) while reading response header from upstream, client: 192.0.2.14, server: example.com, request: "GET /api/items/17 HTTP/1.1", upstream: "http://172.16.0.5:8080/api/items/17", host: "example.com"',
-        '2026/01/02 06:44:12 [error] 31#31: *6003 recv() failed (104: Connection reset by peer) while reading response header from upstream, client: 192.0.2.90, server: example.com, request: "GET /api/items/88 HTTP/1.1", upstream: "http://172.16.0.6:8080/api/items/88", host: "example.com"',
-        '2026/04/01 00:00:30 [error] 34#34: *2 recv() failed (104: Connection reset by peer) while reading response header from upstream, client: 198.51.100.40, server: example.com, request: "PUT /api/items/5 HTTP/1.1", upstream: "http://172.16.0.7:8080/api/items/5", host: "example.com"',
+        '2026/01/02 03:04:05 [error] 31#31: *4412 recv() failed (104: Connection reset by peer) while reading response header from upstream, client: 192.0.2.14, server: example.com, request: "GET /api/items/17 HTTP/1.1", upstream: "http://203.0.113.5:8080/api/items/17", host: "example.com"',
+        '2026/01/02 06:44:12 [error] 31#31: *6003 recv() failed (104: Connection reset by peer) while reading response header from upstream, client: 192.0.2.90, server: example.com, request: "GET /api/items/88 HTTP/1.1", upstream: "http://203.0.113.6:8080/api/items/88", host: "example.com"',
+        '2026/04/01 00:00:30 [error] 34#34: *2 recv() failed (104: Connection reset by peer) while reading response header from upstream, client: 198.51.100.40, server: example.com, request: "PUT /api/items/5 HTTP/1.1", upstream: "http://203.0.113.7:8080/api/items/5", host: "example.com"',
     ],
     [
         '192.0.2.14 - - [02/Jan/2026:03:04:05 +0000] "GET /api/items/17?page=2 HTTP/1.1" 502 157 "-" "curl/8.5.0"',
@@ -319,25 +321,87 @@ GROUPS: list[list[str]] = [
         'Traceback (most recent call last):\n  File "/app/db.py", line 99, in connect\n    engine.connect()\nsqlalchemy.exc.OperationalError: (psycopg2.OperationalError) connection to server at "db.example.com" (192.0.2.31), port 5433 failed: Connection refused',
         'Traceback (most recent call last):\n  File "/app/db.py", line 3, in connect\n    engine.connect()\nsqlalchemy.exc.OperationalError: (psycopg2.OperationalError) connection to server at "db-replica.example.com" (198.51.100.12), port 5432 failed: Connection refused',
     ],
+    # Java: the event is the exception line, its frames and its causes; the logger line before it
+    # is an event of its own.
     [
-        "2026-01-02 03:04:05,123 ERROR [http-nio-8080-exec-7] c.e.OrderService - Failed to process order 8812\njava.lang.IllegalStateException: Connection pool exhausted (active=20, max=20)\n\tat com.example.Pool.acquire(Pool.java:112)\n\tat com.example.OrderService.process(OrderService.java:48)\nCaused by: java.net.SocketTimeoutException: Read timed out",
-        "2026-01-02 09:00:12,001 ERROR [http-nio-8080-exec-12] c.e.OrderService - Failed to process order 9\njava.lang.IllegalStateException: Connection pool exhausted (active=20, max=20)\n\tat com.example.Pool.acquire(Pool.java:130)\n\tat com.example.OrderService.process(OrderService.java:51)\nCaused by: java.net.SocketTimeoutException: Read timed out",
-        "2026-03-03 14:15:16,789 ERROR [http-nio-8080-exec-1] c.e.OrderService - Failed to process order 70123\njava.lang.IllegalStateException: Connection pool exhausted (active=20, max=20)\n\tat com.example.Pool.acquire(Pool.java:112)\n\tat com.example.OrderService.process(OrderService.java:48)\nCaused by: java.net.SocketTimeoutException: Read timed out",
+        "2026-01-02 03:04:05,123 ERROR [http-nio-8080-exec-7] c.e.OrderService - Failed to process order 8812",
+        "2026-01-02 09:00:12,001 ERROR [http-nio-8080-exec-12] c.e.OrderService - Failed to process order 9",
+        "2026-03-03 14:15:16,789 ERROR [http-nio-8080-exec-1] c.e.OrderService - Failed to process order 70123",
     ],
     [
-        "2026-01-02 03:04:05,123 ERROR [http-nio-8080-exec-7] c.e.OrderService - Failed to process order 8812\njava.lang.IllegalStateException: Connection pool exhausted (active=20, max=20)\n\tat com.example.Pool.acquire(Pool.java:112)\n\tat com.example.OrderService.process(OrderService.java:48)\nCaused by: java.net.ConnectException: Connection refused (Connection refused)",
-        "2026-01-02 09:00:12,001 ERROR [http-nio-8080-exec-12] c.e.OrderService - Failed to process order 9\njava.lang.IllegalStateException: Connection pool exhausted (active=20, max=20)\n\tat com.example.Pool.acquire(Pool.java:130)\n\tat com.example.OrderService.process(OrderService.java:51)\nCaused by: java.net.ConnectException: Connection refused (Connection refused)",
-        "2026-03-03 14:15:16,789 ERROR [http-nio-8080-exec-1] c.e.OrderService - Failed to process order 70123\njava.lang.IllegalStateException: Connection pool exhausted (active=20, max=20)\n\tat com.example.Pool.acquire(Pool.java:112)\n\tat com.example.OrderService.process(OrderService.java:48)\nCaused by: java.net.ConnectException: Connection refused (Connection refused)",
+        "org.springframework.beans.factory.BeanCreationException: Error creating bean with name 'dataSource'\n\tat org.springframework.beans.factory.support.AbstractAutowireCapableBeanFactory.createBean(AbstractAutowireCapableBeanFactory.java:1786)\n\tat org.springframework.boot.SpringApplication.run(SpringApplication.java:315)\nCaused by: java.net.ConnectException: Connection refused (Connection refused)\n\tat java.base/java.net.PlainSocketImpl.socketConnect(Native Method)\n\t... 23 more",
+        "org.springframework.beans.factory.BeanCreationException: Error creating bean with name 'entityManager'\n\tat org.springframework.beans.factory.support.AbstractAutowireCapableBeanFactory.createBean(AbstractAutowireCapableBeanFactory.java:1790)\n\tat org.springframework.boot.SpringApplication.run(SpringApplication.java:322)\nCaused by: java.net.ConnectException: Connection refused (Connection refused)\n\tat java.base/java.net.PlainSocketImpl.socketConnect(Native Method)\n\t... 41 more",
+        "org.springframework.beans.factory.BeanCreationException: Error creating bean with name 'jdbcTemplate'\n\tat org.springframework.beans.factory.support.AbstractAutowireCapableBeanFactory.createBean(AbstractAutowireCapableBeanFactory.java:1786)\n\tat org.springframework.boot.SpringApplication.run(SpringApplication.java:315)\nCaused by: java.net.ConnectException: Connection refused (Connection refused)\n\tat java.base/java.net.PlainSocketImpl.socketConnect(Native Method)\n\t... 7 more",
     ],
     [
-        "panic: runtime error: invalid memory address or nil pointer dereference\n[signal SIGSEGV: segmentation violation code=0x1 addr=0x0 pc=0x4a2b3c]\n\ngoroutine 1 [running]:\nmain.main()\n\t/app/main.go:42 +0x1d",
-        "panic: runtime error: invalid memory address or nil pointer dereference\n[signal SIGSEGV: segmentation violation code=0x1 addr=0x18 pc=0x4a2b99]\n\ngoroutine 17 [running]:\nmain.main()\n\t/app/main.go:77 +0x2f0",
-        "panic: runtime error: invalid memory address or nil pointer dereference\n[signal SIGSEGV: segmentation violation code=0x1 addr=0x0 pc=0x4a2b3c]\n\ngoroutine 4 [running]:\nmain.main()\n\t/app/main.go:5 +0x9",
+        "org.springframework.beans.factory.BeanCreationException: Error creating bean with name 'dataSource'\n\tat org.springframework.beans.factory.support.AbstractAutowireCapableBeanFactory.createBean(AbstractAutowireCapableBeanFactory.java:1786)\n\tat org.springframework.boot.SpringApplication.run(SpringApplication.java:315)\nCaused by: java.sql.SQLException: Access denied for user 'app'@'192.0.2.9'\n\tat com.mysql.cj.jdbc.exceptions.SQLError.createSQLException(SQLError.java:129)\n\t... 23 more",
+        "org.springframework.beans.factory.BeanCreationException: Error creating bean with name 'entityManager'\n\tat org.springframework.beans.factory.support.AbstractAutowireCapableBeanFactory.createBean(AbstractAutowireCapableBeanFactory.java:1790)\n\tat org.springframework.boot.SpringApplication.run(SpringApplication.java:322)\nCaused by: java.sql.SQLException: Access denied for user 'app'@'198.51.100.4'\n\tat com.mysql.cj.jdbc.exceptions.SQLError.createSQLException(SQLError.java:130)\n\t... 41 more",
+        "org.springframework.beans.factory.BeanCreationException: Error creating bean with name 'jdbcTemplate'\n\tat org.springframework.beans.factory.support.AbstractAutowireCapableBeanFactory.createBean(AbstractAutowireCapableBeanFactory.java:1786)\n\tat org.springframework.boot.SpringApplication.run(SpringApplication.java:315)\nCaused by: java.sql.SQLException: Access denied for user 'app'@'203.0.113.30'\n\tat com.mysql.cj.jdbc.exceptions.SQLError.createSQLException(SQLError.java:129)\n\t... 7 more",
     ],
     [
-        "panic: assignment to entry in nil map\n\ngoroutine 1 [running]:\nmain.main()\n\t/app/main.go:42 +0x1d",
-        "panic: assignment to entry in nil map\n\ngoroutine 17 [running]:\nmain.main()\n\t/app/main.go:77 +0x2f0",
-        "panic: assignment to entry in nil map\n\ngoroutine 4 [running]:\nmain.main()\n\t/app/main.go:5 +0x9",
+        'Exception in thread "main" java.lang.IllegalStateException: Connection pool exhausted (active=20, max=20)\n\tat com.example.Pool.acquire(Pool.java:112)\n\tat com.example.OrderService.process(OrderService.java:48)\n\tat java.base/java.lang.Thread.run(Thread.java:1583)',
+        'Exception in thread "pool-3-thread-1" java.lang.IllegalStateException: Connection pool exhausted (active=20, max=20)\n\tat com.example.Pool.acquire(Pool.java:130)\n\tat com.example.OrderService.process(OrderService.java:51)\n\tat java.base/java.lang.Thread.run(Thread.java:1583)',
+        'Exception in thread "main" java.lang.IllegalStateException: Connection pool exhausted (active=40, max=40)\n\tat com.example.Pool.acquire(Pool.java:112)\n\tat com.example.OrderService.process(OrderService.java:48)\n\tat java.base/java.lang.Thread.run(Thread.java:1583)',
+    ],
+    [
+        'Exception in thread "main" java.lang.IllegalStateException: Pool is closed\n\tat com.example.Pool.acquire(Pool.java:112)\n\tat com.example.OrderService.process(OrderService.java:48)\n\tat java.base/java.lang.Thread.run(Thread.java:1583)',
+        'Exception in thread "pool-3-thread-1" java.lang.IllegalStateException: Pool is closed\n\tat com.example.Pool.acquire(Pool.java:130)\n\tat com.example.OrderService.process(OrderService.java:51)\n\tat java.base/java.lang.Thread.run(Thread.java:1583)',
+        'Exception in thread "main" java.lang.IllegalStateException: Pool is closed\n\tat com.example.Pool.acquire(Pool.java:112)\n\tat com.example.OrderService.process(OrderService.java:48)\n\tat java.base/java.lang.Thread.run(Thread.java:1583)',
+    ],
+    # Go: a panic is read one line at a time, so each line is an event.
+    [
+        "2026/01/02 03:04:05 panic: runtime error: invalid memory address or nil pointer dereference",
+        "2026/01/02 09:15:00 panic: runtime error: invalid memory address or nil pointer dereference",
+        "2026/06/30 23:59:59 panic: runtime error: invalid memory address or nil pointer dereference",
+    ],
+    [
+        "[signal SIGSEGV: segmentation violation code=0x1 addr=0x0 pc=0x4a2b3c]",
+        "[signal SIGSEGV: segmentation violation code=0x1 addr=0x18 pc=0x4a2b99]",
+        "[signal SIGSEGV: segmentation violation code=0x2 addr=0x7f3a2c000 pc=0x4a2f00]",
+    ],
+    [
+        "2026/01/02 03:04:05 panic: assignment to entry in nil map",
+        "2026/01/02 09:15:00 panic: assignment to entry in nil map",
+        "2026/06/30 23:59:59 panic: assignment to entry in nil map",
+    ],
+    # --- timestamps that vary in shape ----------------------------------------------------------
+    [
+        "2026-01-02  3:04:05 0 [ERROR] Aborted connection 12 to db: 'app' user: 'app_rw' host: '192.0.2.5' (Got an error reading communication packets)",
+        "2026-01-02 13:04:05 0 [ERROR] Aborted connection 3341 to db: 'app' user: 'app_rw' host: '192.0.2.8' (Got an error reading communication packets)",
+        "2026-11-30  9:59:59 0 [ERROR] Aborted connection 7 to db: 'app' user: 'app_rw' host: '198.51.100.8' (Got an error reading communication packets)",
+        "2026-12-31 23:00:00 0 [ERROR] Aborted connection 99 to db: 'app' user: 'app_rw' host: '198.51.100.9' (Got an error reading communication packets)",
+    ],
+    [
+        "2 Jan 03:04:05 - [error] [mqtt-broker:Home] Connection failed: ECONNREFUSED 192.0.2.40:1883",
+        "15 Mar 13:44:31 - [error] [mqtt-broker:Home] Connection failed: ECONNREFUSED 192.0.2.41:1883",
+        "30 Nov 23:59:59 - [error] [mqtt-broker:Home] Connection failed: ECONNREFUSED 198.51.100.4:1884",
+        "7 Aug 00:00:01 - [error] [mqtt-broker:Home] Connection failed: ECONNREFUSED 192.0.2.40:1883",
+    ],
+    [
+        'E0102 03:04:05.123456       1 reflector.go:138] pkg/mod/k8s.example.com/client-go/tools/cache/reflector.go:167: Failed to watch *v1.Pod: Get "https://192.0.2.1:6443/api/v1/pods?limit=500": dial tcp 192.0.2.1:6443: connect: connection refused',
+        'E0314 13:44:31.000001      17 reflector.go:140] pkg/mod/k8s.example.com/client-go/tools/cache/reflector.go:169: Failed to watch *v1.Pod: Get "https://192.0.2.2:6443/api/v1/pods?limit=500": dial tcp 192.0.2.2:6443: connect: connection refused',
+        'E1130 23:59:59.999999       1 reflector.go:138] pkg/mod/k8s.example.com/client-go/tools/cache/reflector.go:167: Failed to watch *v1.Pod: Get "https://198.51.100.1:6443/api/v1/pods?limit=500": dial tcp 198.51.100.1:6443: connect: connection refused',
+    ],
+    [
+        "1767323045: Client mqttjs_a1b2c3d4 has exceeded timeout, disconnecting.",
+        "1767323999: Client mqttjs_9f8e7d6c has exceeded timeout, disconnecting.",
+        "1767400000: Client mqttjs_f00dba11 has exceeded timeout, disconnecting.",
+        "1767400123: Client mqttjs_0b1c2d3e has exceeded timeout, disconnecting.",
+    ],
+    [
+        "Failed to update sensor.0x00158d0001a2b3c4_battery: unavailable",
+        "Failed to update sensor.0x00158d0002c4d5e6_battery: unavailable",
+        "Failed to update sensor.0x00158d00f0e1d2c3_battery: unavailable",
+    ],
+    [
+        "Failed to update sensor.0x00158d0001a2b3c4_temperature: unavailable",
+        "Failed to update sensor.0x00158d0002c4d5e6_temperature: unavailable",
+        "Failed to update sensor.0x00158d00f0e1d2c3_temperature: unavailable",
+    ],
+    [
+        "Failed to start app v1.2.3 on 192.0.2.1: port in use",
+        "Failed to start app v10.14.0 on 192.0.2.2: port in use",
+        "Failed to start app v2.0.7 on 198.51.100.1: port in use",
     ],
     # --- containers and services -------------------------------------------------------------
     [

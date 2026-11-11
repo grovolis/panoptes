@@ -7,9 +7,19 @@ import pytest
 from corpus.fingerprints import GROUPS
 from corpus.levels import CASES
 from panoptes.pipeline.fingerprint import fingerprint, template
+from panoptes.pipeline.normalise import to_events
 from panoptes.pipeline.redact import REDACTED
+from panoptes.pipeline.types import RawLine
 
 ALL_LINES = [line for group in GROUPS for line in group]
+
+
+def event_template(text: str) -> str:
+    """The template of what the pipeline makes of these lines, which must be one event."""
+    lines = [RawLine(position, line) for position, line in enumerate(text.split("\n"))]
+    events = list(to_events(lines, 65536))
+    assert len(events) == 1, text
+    return template(events[0].text)
 
 
 # --- the corpus --------------------------------------------------------------------------------
@@ -22,11 +32,11 @@ def test_the_corpus_is_big_enough() -> None:
 
 @pytest.mark.parametrize("group", GROUPS, ids=[group[0][:50] for group in GROUPS])
 def test_same_problem_one_template(group: list[str]) -> None:
-    assert len({template(line) for line in group}) == 1
+    assert len({event_template(line) for line in group}) == 1
 
 
 def test_different_problems_differ() -> None:
-    firsts = [template(group[0]) for group in GROUPS]
+    firsts = [event_template(group[0]) for group in GROUPS]
     assert len(set(firsts)) == len(GROUPS)
 
 
@@ -34,7 +44,7 @@ def test_no_template_is_shared_between_groups() -> None:
     owner: dict[str, int] = {}
     for position, group in enumerate(GROUPS):
         for line in group:
-            assert owner.setdefault(template(line), position) == position
+            assert owner.setdefault(event_template(line), position) == position
 
 
 def test_near_misses_stay_apart() -> None:
@@ -88,8 +98,25 @@ def test_template_examples() -> None:
         ("at 03:04:05.123 done", "at <ts> done"),
         ("at 3:04:05 PM done", "at <ts> done"),
         ("at 03:04:05: done", "at <ts>: done"),
+        # A padded hour, a month with no year, a month name in other orders, klog's prefix.
+        ("at 2026-01-02  3:04:05 done", "at <ts> done"),
+        ("at 2026-01-02 3:04:05 done", "at <ts> done"),
+        ("at 2026-01-02T3:04 done", "at <ts> done"),
+        ("2 Jan 03:04:05 - [error] x", "<ts> - [error] x"),
+        ("15 March 13:04:05 - x", "<ts> - x"),
+        ("Fri 2 Jan 03:04:05 - x", "<ts> - x"),
+        ("on January 2nd 2026 done", "on <ts> done"),
+        ("on 2nd January 2026 done", "on <ts> done"),
+        ("on Jan 2 2026 03:04:05 done", "on <ts> done"),
+        ("E0102 13:04:05.123456       1 reflector.go:138] x", "<ts> <n> reflector.go:<n>] x"),
+        ("I1130 23:59:59.000001 x", "<ts> x"),
+        ("W0314 03:04:05 x", "<ts> x"),
+        ("F0314 3:04:05 x", "<ts> x"),
         # Not times.
+        ("e0102 13:04:05 x", "e0102 <ts> x"),
+        ("X0102 13:04:05 x", "X0102 <ts> x"),
         ("May the force be with you", "May the force be with you"),
+        ("2 Jan is a date", "<n> Jan is a date"),
         ("ports 80:80", "ports <n>:<n>"),
         ("ratio 3:4", "ratio <n>:<n>"),
     ],
@@ -156,7 +183,13 @@ def test_addresses(line: str, expected: str) -> None:
         ("id abc123 done", "id abc123 done"),
         # A run is bounded by non-word characters.
         ("x9f8e7d6c5b4a", "x9f8e7d6c5b4a"),
-        ("req_9f8e7d6c5b4a", "req_<n>"),
+        ("req_9f8e7d6c5b4a", "req_<hex>"),
+        ("req_a1b2c3d4e5f6", "req_<hex>"),
+        ("mqttjs_a1b2c3d4", "mqttjs_<hex>"),
+        ("mqttjs_9f8e7d6c", "mqttjs_<hex>"),
+        ("tasmota_A1B2C3D4 on", "tasmota_<hex> on"),
+        ("sensor.0x00158d0001a2b3c4_battery", "sensor.<hex>_battery"),
+        ("a9f8e7d6c5b4a_x", "<hex>_x"),
         ("9f8e7d6c5b4ax", "<n>"),
         # All digits is a number, however long, so that sizes agree whatever their length.
         ("took 9876543 ns", "took <n> ns"),
@@ -230,6 +263,16 @@ def test_query_strings(line: str, expected: str) -> None:
         ("ipv4 only", "ipv4 only"),
         ("worker_3 died", "worker_<n> died"),
         ("SyncWorker_12", "SyncWorker_<n>"),
+        # A number does not take the words of a snake_case name after it.
+        ("3d_printer_bed_temp", "<n>_printer_bed_temp"),
+        ("3d_printer_nozzle_temp", "<n>_printer_nozzle_temp"),
+        ("12_000 rows", "<n>_<n> rows"),
+        ("1a000 rows", "<n> rows"),
+        # A version is one number, with or without its v.
+        ("app v1.2.3 up", "app <n> up"),
+        ("app v10.14 up", "app <n> up"),
+        ("api v2 up", "api v2 up"),
+        ("a v1.x up", "a v1.x up"),
         ("psycopg2.OperationalError", "psycopg2.OperationalError"),
         # ASCII digits only.
         ("٣ items", "٣ items"),
@@ -259,7 +302,12 @@ def test_numbers(line: str, expected: str) -> None:
         ("msg=\"it's 'x' here\"", 'msg="it\'s <str> here"'),
         # Any other key holds a value.
         ('{"msg":"a","path":"/data","host":"db-1"}', '{"msg":"a",<str>:<str>,<str>:<str>}'),
-        ('error_message="disk full"', "error_message=<str>"),
+        ('error_message="disk full"', 'error_message="disk full"'),
+        ('errorMessage="disk full"', 'errorMessage="disk full"'),
+        ('error_msg="disk full"', 'error_msg="disk full"'),
+        ('{"exception":"disk full"}', '{"exception":"disk full"}'),
+        ('{"@m":"disk full 3","@mt":"disk {n}"}', '{"@m":"disk full <n>","@mt":"disk {n}"}'),
+        ('my_msg="disk full"', "my_msg=<str>"),
         ('x.msg="disk full"', "x.msg=<str>"),
         ('xmsg="disk full"', "xmsg=<str>"),
         ('msgs="disk full"', "msgs=<str>"),
@@ -328,6 +376,65 @@ def test_the_middle_of_an_event_does_not_matter() -> None:
     assert one == two == "start <n> | end <n>"
 
 
+JAVA_TRACE = (
+    "org.springframework.beans.factory.BeanCreationException: Error creating bean\n"
+    "\tat org.springframework.Foo.bar(Foo.java:12)\n"
+    "Caused by: {cause}\n"
+    "\tat java.base/java.net.Net.connect0(Native Method)\n"
+    "\t... 23 more"
+)
+
+
+def test_the_last_line_is_not_a_frame_or_a_trailer() -> None:
+    refused = template(JAVA_TRACE.format(cause="java.net.ConnectException: Connection refused"))
+    denied = template(JAVA_TRACE.format(cause="java.sql.SQLException: Access denied"))
+    assert refused == (
+        "org.springframework.beans.factory.BeanCreationException: Error creating bean"
+        " | Caused by: java.net.ConnectException: Connection refused"
+    )
+    assert refused != denied
+
+
+@pytest.mark.parametrize(
+    "frames",
+    [
+        "\tat a.b.C.d(C.java:1)\n\tat a.b.E.f(E.java:2)",
+        "  at a.b.C.d (/app/c.js:1:2)\n  at a.b.E.f (/app/e.js:2:3)",
+        "\t... 12 more",
+        "\t... 12 more\n",
+        '  File "/app/a.py", line 4, in f',
+        "\t/app/main.go:42 +0x1d",
+        "\tmain.main()\n\t/app/main.go:42 +0x1d",
+        "goroutine 1 [running]:",
+        "\tat a.b.C.d(C.java:1)\n\n\tat a.b.E.f(E.java:2)\n\n",
+    ],
+)
+def test_frames_after_the_first_line_add_nothing(frames: str) -> None:
+    text = f"boom 1\n{frames}"
+    last = template(text)
+    # What is left is the first line, plus a last line only if a line that is no frame is there.
+    assert last in ("boom <n>", "boom <n> | main.main()")
+
+
+def test_an_event_of_frames_alone_falls_back_to_its_last_line() -> None:
+    assert (
+        template("\tat a.B.c(B.java:1)\n\tat a.B.d(B.java:2)")
+        == "at a.B.c(B.java:<n>) | at a.B.d(B.java:<n>)"
+    )
+
+
+def test_a_line_that_only_looks_like_a_frame_is_one() -> None:
+    assert template("start 1\nattempt at 3 failed") == "start <n> | attempt at <n> failed"
+    assert template("start 1\n  at least 3 failed") == "start <n>"
+
+
+def test_many_trailing_frames_do_not_cost_more() -> None:
+    text = "boom\n" + "\tat a.B.c(B.java:1)\n" * 100_000
+    started = time.perf_counter()
+    assert template(text) == "boom"
+    assert time.perf_counter() - started < 0.2
+
+
 def test_two_lines_are_joined_with_a_bar() -> None:
     assert template("first 1\nlast 2") == "first <n> | last <n>"
 
@@ -347,7 +454,7 @@ def test_the_template_keeps_the_start_of_each_line() -> None:
 
 @pytest.mark.parametrize("line", ALL_LINES)
 def test_template_is_stable_under_reapplication(line: str) -> None:
-    once = template(line)
+    once = event_template(line)
     assert template(once) == once
 
 
@@ -385,6 +492,14 @@ _PIECES = [
     "12:30:45",
     "2026-01-02T03:04:05Z",
     "Jan 2 03:04:05",
+    "2 Jan 3:04:05",
+    "E0102 13:04:05.123",
+    "2026-01-02  3:04",
+    "v1.2.3",
+    "mqttjs_a1b2c3d4",
+    "\\n\tat a.B.c(B.java:1)",
+    "\n\t... 3 more",
+    "\nCaused by: x",
     "aa:bb:cc:dd:ee:ff",
     "deadbeef",
     "9f8e7d6c5b4a",
@@ -454,6 +569,62 @@ def test_a_two_megabyte_line_is_cheap(unit: str) -> None:
     result = template(text)
     assert time.perf_counter() - started < 0.5
     assert len(result) <= 300
+
+
+HOSTILE = [
+    '\\"',
+    '"\\',
+    "'\\",
+    "\\'",
+    "'\\'",
+    '"\\"',
+    "x'\\",
+    ' "',
+    " '",
+    "a:",
+    ":",
+    "::",
+    "[::",
+    "1:",
+    "1.",
+    "0x",
+    "a1",
+    "a@",
+    "?a",
+    "?a=",
+    "[",
+    "<",
+    "-",
+    "9f8e",
+    "a_",
+    "1_",
+    "msg=",
+    'msg="',
+    "Error('",
+    'Error("',
+    "E0102 ",
+    "Jan ",
+    "1 Jan ",
+    "2026-01-02 ",
+    "\\\n",
+]
+
+
+@pytest.mark.parametrize("unit", HOSTILE)
+def test_a_hostile_event_costs_no_more_than_an_ordinary_one(unit: str) -> None:
+    # Under the cap, so the bound is on the work per event, not on its size: an event of
+    # ordinary lines of this length takes under a millisecond, and a quadratic pattern 90.
+    line = (unit * 4096)[:4096]
+    text = f"{line}\n{line}"
+    template(text)
+    best = min(_time(text) for _ in range(3))
+    assert best < 0.02, f"{best * 1000:.1f} ms"
+
+
+def _time(text: str) -> float:
+    started = time.perf_counter()
+    template(text)
+    return time.perf_counter() - started
 
 
 def test_a_two_megabyte_event_of_many_lines_is_cheap() -> None:

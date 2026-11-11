@@ -7,26 +7,31 @@ from panoptes.pipeline.types import Level, LogEvent
 
 # Plenty of software logs a fatal condition at info, or with no level at all. ASCII only: under
 # Unicode case folding a dotless i would match `i` and a long s would match `s`. The
-# alternatives are plain literals, so a scan is linear in the text.
+# alternatives are literals with runs of spaces, so a scan is linear in the text.
+# A phrase starts at a word (`gopanic:` is not `panic:`) and spaces may be non-breaking, which
+# some loggers write. `OutOfMemoryError` is out of memory too.
+_SPACE = r"[\s\xa0]+"
 BAD_PATTERNS = re.compile(
-    "|".join(
+    r"\b(?:"
+    + "|".join(
         (
-            r"out\s+of\s+memory",
+            rf"out(?:{_SPACE})?of(?:{_SPACE})?memory",
             r"oom-kill",
-            r"killed\s+process",
+            rf"killed{_SPACE}process(?![\w-])",
             r"panic:",
-            r"segmentation\s+fault",
+            rf"segmentation{_SPACE}fault",
             r"segfault",
-            r"connection\s+refused",
-            r"no\s+space\s+left\s+on\s+device",
-            r"read-only\s+file\s+system",
-            r"too\s+many\s+open\s+files",
-            r"certificate\s+has\s+expired",
-            r"certificate\s+verify\s+failed",
-            r"database\s+is\s+locked",
-            r"Traceback\s+\(most\s+recent\s+call\s+last\)",
+            rf"connection{_SPACE}refused",
+            rf"no{_SPACE}space{_SPACE}left{_SPACE}on{_SPACE}device",
+            rf"read-only{_SPACE}file{_SPACE}system",
+            rf"too{_SPACE}many{_SPACE}open{_SPACE}files",
+            rf"certificate{_SPACE}has{_SPACE}expired",
+            rf"certificate{_SPACE}verify{_SPACE}failed",
+            rf"database{_SPACE}is{_SPACE}locked",
+            rf"Traceback{_SPACE}\(most{_SPACE}recent{_SPACE}call{_SPACE}last\)",
         )
-    ),
+    )
+    + ")",
     re.IGNORECASE | re.ASCII,
 )
 

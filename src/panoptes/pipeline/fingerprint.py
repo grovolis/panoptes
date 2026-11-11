@@ -3,10 +3,14 @@ fingerprint, the identity of a problem on one stream.
 
 The text is already redacted. Too loose a template merges different problems and too strict a
 one splits a problem into many, so the masks are listed in order and each has a test in the
-corpus. Only the first and the last line of an event take part, each cut to a fixed length
+corpus. Only the first and the last line of an event take part (the last being the last that is
+not a stack frame, so that a trace is told by its cause), each cut to a fixed length
 before anything is matched, so the cost of an event does not depend on its size. Every pattern
-is linear in the text it reads: no repetition is nested in another, and a pattern that scans a
-run of characters can start only at the beginning of that run.
+is linear in the text it reads: no repetition is nested in another, a pattern that scans a run
+of characters can start only at the beginning of that run, and a quote that follows a backslash
+is an escape, which never opens a string, so that no opening quote scans to the end of the line
+for a closing one that is not there. `test_a_hostile_event_costs_no_more_than_an_ordinary_one`
+holds each pattern to that.
 """
 
 import hashlib
@@ -19,9 +23,9 @@ from panoptes.pipeline.redact import REDACTED
 _MAX_LENGTH = 300
 _LINE_LIMIT = 4096
 # Masking can make a new match of what it leaves (`'a'5` is not a string, but `'a'<n>` is), so a
-# template is masked until it stops changing. It does within a few passes; the limit is
-# only a guarantee that the loop ends.
-_MAX_PASSES = 8
+# template is masked until it stops changing. Ordinary text settles in one or two passes and
+# hostile text in up to seven; the limit only ends the loop and is well above that.
+_MAX_PASSES = 16
 _SEPARATOR = " | "
 
 _ASCII = re.ASCII
@@ -31,23 +35,31 @@ _ASCII_I = re.ASCII | re.IGNORECASE
 
 _MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*"
 _WEEKDAY = r"(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s+)?"
+_DAY = r"\d{1,2}(?:st|nd|rd|th)?"
 _CLOCK = r"(?:[01]?\d|2[0-3]):[0-5]\d:[0-5]\d(?:[.,]\d+)?(?:\s?[ap]m\b)?"
-_ISO_CLOCK = r"\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?"
+# A space may stand for a leading zero of the hour (MariaDB writes `2026-01-02  3:04:05`).
+_ISO_CLOCK = r"\d{1,2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?"
 _ZONE = r"(?:z\b|\s?(?:utc|gmt)\b|\s?[+-]\d{2}:?\d{2}\b)?"
+_THEN_CLOCK = rf"(?:[t ,]+{_CLOCK}{_ZONE})?"
+_YEAR = r"\d{4}"
 _TIMESTAMP = re.compile(
     r"(?<![\w:.])(?:"
-    # 2026-01-02, 2026-01-02T03:04:05.123Z, 2026/01/02 03:04:05 (a date alone is one too)
-    rf"\d{{4}}[-/]\d{{2}}[-/]\d{{2}}(?:[t ]{_ISO_CLOCK}{_ZONE})?"
+    # 2026-01-02, 2026-01-02T03:04:05.123Z, 2026/01/02 03:04:05, 2026-01-02  3:04:05 (a date
+    # alone is one too)
+    rf"\d{{4}}[-/]\d{{2}}[-/]\d{{2}}(?:(?:t|\s+){_ISO_CLOCK}{_ZONE})?"
     # 20260102T030405Z
     r"|\d{8}t\d{6}(?:[.,]\d+)?z?"
     # 02/Jan/2026:03:04:05 +0000
     rf"|\d{{1,2}}/{_MONTH}/\d{{4}}:{_CLOCK}{_ZONE}"
-    # Fri, 02 Jan 2026 03:04:05 GMT
-    rf"|{_WEEKDAY}\d{{1,2}}[ ,-]+{_MONTH}[ ,-]+\d{{4}}(?:[t ,]+{_CLOCK}{_ZONE})?"
-    # Jan  2 03:04:05, Fri Jan  2 03:04:05 2026, Jan 2, 2026; a month and a day alone is a word
-    rf"|{_WEEKDAY}{_MONTH}\.?\s+\d{{1,2}}(?:,?\s+\d{{4}}|\s+{_CLOCK}{_ZONE}(?:\s+\d{{4}})?)"
+    # Fri, 02 Jan 2026 03:04:05 GMT, 2 January 2026, and Node-RED's 2 Jan 03:04:05 with no year
+    rf"|{_WEEKDAY}{_DAY}[ ,-]+{_MONTH}(?:[ ,-]+{_YEAR}{_THEN_CLOCK}|\s+{_CLOCK}{_ZONE})"
+    # Jan  2 03:04:05, Fri Jan  2 03:04:05 2026, Jan 2, 2026, January 2nd 2026; a month and a day
+    # alone is a word
+    rf"|{_WEEKDAY}{_MONTH}\.?\s+{_DAY}(?:,?\s+{_YEAR}{_THEN_CLOCK}|\s+{_CLOCK}{_ZONE}(?:\s+{_YEAR})?)"
     # 12/31/2026, 31-12-2026
     rf"|\d{{2}}[/-]\d{{2}}[/-]\d{{4}}(?:[t ,]+{_CLOCK})?"
+    # klog: E0102 13:04:05.123456, the level and the day in one
+    rf"|(?-i:[IWEF])[01]\d[0-3]\d\s+{_CLOCK}"
     # 03:04:05.123, a clock time with no date
     rf"|{_CLOCK}{_ZONE}"
     r")(?!\w|:\d)",
@@ -91,19 +103,21 @@ _IPV6 = re.compile(
 
 # A hexadecimal number, or a run of eight or more that has a digit, so that it is not a word
 # (`deadbeef`), and a letter, so that it is not a decimal number: a size of seven digits and
-# one of eight are the same shape.
+# one of eight are the same shape. An underscore bounds a run (`mqttjs_a1b2c3d4`), as it does a
+# number.
 _HEX = re.compile(
-    r"(?<!\w)(?:0x[0-9a-f]+|(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,})(?!\w)",
+    r"(?<![A-Za-z0-9])(?:0x[0-9a-f]+|(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,})(?![A-Za-z0-9])",
     _ASCII_I,
 )
 
 # --- strings, queries and numbers --------------------------------------------------------------
 
 # An apostrophe inside a word is not a quote, so a single quote opens only where a word could
-# start and closes only where one could end. A backslash escapes the next character; the two
-# alternatives of the repetition start with different characters, so it is read once.
+# start and closes only where one could end. A backslash escapes the next character, and an
+# escaped quote does not open a string: it is the quotes after a backslash that a string with no
+# end would otherwise scan to the end of the line for, one after another.
 _QUOTED = re.compile(
-    r"\"(?:[^\"\\]|\\.)*\"|(?<!\w)'(?:[^'\\]|\\.)*'(?!\w)",
+    r"(?<!\\)\"(?:[^\"\\]|\\.)*\"|(?<![\w\\])'(?:[^'\\]|\\.)*'(?!\w)",
     _ASCII,
 )
 # A question mark followed by a name and an equals sign, which is what makes it a query string
@@ -114,7 +128,7 @@ _QUERY = re.compile(r"\?(?=[\w%.\[\]-]+=)[^\s\"')]*", _ASCII)
 # one pass reach the same result as two. Digits after a letter belong to a name (`sda1`, `utf8`,
 # `zigbee2mqtt`, `http2`), so they stay, all of them: the look-behind also refuses a digit, or
 # `sda12` would lose its `2`. After an underscore a number is a number (`SyncWorker_3`).
-_NUMBER = re.compile(r"(?<![A-Za-z\d])\d[\w%]*(?:\.\d[\w%]*)*", _ASCII)
+_NUMBER = re.compile(r"(?<![A-Za-z\d])(?:v(?=\d+\.\d))?\d[A-Za-z\d%]*(?:\.\d[A-Za-z\d%]*)*", _ASCII)
 
 
 def _ipv6(found: re.Match[str]) -> str:
@@ -138,7 +152,7 @@ def _ipv6(found: re.Match[str]) -> str:
 # What a log says about itself is worth keeping: the message of a JSON or logfmt line, and the
 # argument of an exception that was printed. Any other quoted string is a value.
 _MESSAGE_KEYS = frozenset(
-    [
+    (
         "msg",
         "message",
         "error",
@@ -151,15 +165,21 @@ _MESSAGE_KEYS = frozenset(
         "status",
         "description",
         "detail",
-    ]
+        "exception",
+        "errormessage",
+        "error_message",
+        "error_msg",
+        "@m",
+        "@mt",
+    )
 )
 _CONTEXT = 64
-_LETTERS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
+_KEY_CHARACTERS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_@")
 _EXCEPTIONS = ("Error", "Exception", "Warning")
 # Quotes inside a kept string are values again. In JSON they are escaped, in a repr they are the
 # other kind of quote.
 _NESTED = re.compile(
-    r"\\\"(?:[^\"\\]|\\[^\"])*\\\"|\"(?:[^\"\\]|\\.)*\"|(?<!\w)'(?:[^'\\]|\\.)*'(?!\w)",
+    r"\\\"(?:[^\"\\]|\\[^\"])*\\\"|(?<!\\)\"(?:[^\"\\]|\\.)*\"|(?<![\w\\])'(?:[^'\\]|\\.)*'(?!\w)",
     _ASCII,
 )
 
@@ -170,10 +190,10 @@ def _follows_message_key(text: str, start: int) -> bool:
         return False
     head = head[:-1].rstrip().removesuffix('"')
     word = len(head)
-    while word and head[word - 1] in _LETTERS:
+    while word and head[word - 1] in _KEY_CHARACTERS:
         word -= 1
-    # `error_message` and `x.msg` are other keys.
-    if word and (head[word - 1].isalnum() or head[word - 1] in "_.-"):
+    # `x.msg` and `x1msg` belong to some other key.
+    if word and (head[word - 1].isalnum() or head[word - 1] in ".-"):
         return False
     return head[word:].lower() in _MESSAGE_KEYS
 
@@ -232,12 +252,46 @@ def _reduce(shape: str) -> str:
     return " ".join(_mask(shape).split())[:_MAX_LENGTH].rstrip()
 
 
+# The lines of a trace that say where, not what: a Java or JavaScript frame, the count that ends
+# a cause, a Python frame, a Go frame, and Go's goroutine header. Telling traces apart by their
+# last line only works if the last line is not one of these.
+_FRAME = re.compile(
+    r"\s+at |\s*\.\.\. \d+ more|\s+File \"[^\"]*\", line|\s+\S+\.go:\d+|goroutine \d+ \[",
+    _ASCII,
+)
+# How far back to look for a line that is not a frame.
+_FRAME_LOOKBACK = 64
+
+
+def _last_line(body: str, first_end: int) -> str | None:
+    """The last line after the first, which ends at `first_end`, that is not a frame.
+
+    None if there is no such line within the look-back. A pipeline event has at most 50 lines, so
+    the look-back only matters to text that did not come from one.
+    """
+    end = len(body)
+    for _ in range(_FRAME_LOOKBACK):
+        newline = body.rfind("\n", first_end, end)
+        line = body[newline + 1 : end]
+        if line and not line.isspace() and _FRAME.match(line) is None:
+            return line[:_LINE_LIMIT]
+        if newline == first_end:
+            return None
+        end = newline
+    return None
+
+
 def template(text: str) -> str:
-    body = text.strip()
-    first, newline, rest = body.partition("\n")
+    body = text.rstrip().lstrip("\r\n")
+    first, newline, _ = body.partition("\n")
     shape = first[:_LINE_LIMIT]
     if newline:
-        shape += _SEPARATOR + rest.rpartition("\n")[2][:_LINE_LIMIT]
+        last = _last_line(body, len(first))
+        if last is not None:
+            shape += _SEPARATOR + last
+        elif _FRAME.match(first) is not None:
+            # An event of frames alone: they are all there is to tell it by.
+            shape += _SEPARATOR + body[body.rfind("\n") + 1 :][:_LINE_LIMIT]
     for _ in range(_MAX_PASSES):
         reduced = _reduce(shape)
         if reduced == shape:
