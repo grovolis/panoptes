@@ -1,4 +1,4 @@
-"""The commands that open the database: the hub, run-once and status.
+"""The commands that open the database: the hub, run-once, status and the two recovery commands.
 
 Imported only when one of them runs, so that the health check stays light; within each, the
 heavy modules are imported inside the function that needs them.
@@ -6,6 +6,7 @@ heavy modules are imported inside the function that needs them.
 
 import argparse
 import json
+import sys
 import time
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -250,3 +251,102 @@ def _overview_text(overview: Overview, now_ms: int) -> str:
     if not overview.issues:
         lines.append("  No open issues.")
     return "".join(f"{shown(line)}\n" for line in lines)
+
+
+def reset_password(arguments: argparse.Namespace) -> int:
+    import asyncio
+
+    from panoptes.db.migrate import upgrade_to_head
+
+    settings = _watcher_settings()
+    prepare_data_dir(settings.data_dir)
+    upgrade_to_head(settings.database_path)
+    asyncio.run(_reset_password(settings, from_stdin=arguments.stdin))
+    print("Password changed. Every session has been signed out.")
+    return 0
+
+
+async def _reset_password(settings: Settings, *, from_stdin: bool) -> None:
+    from panoptes.db.engine import create_engine
+    from panoptes.recovery import owner_name, reset_password
+
+    engine = create_engine(settings.database_path)
+    try:
+        # Before anyone types a password for nothing.
+        await owner_name(engine)
+        password = _new_password(from_stdin)
+        await reset_password(engine, password, now_ms=time.time_ns() // 1_000_000)
+    finally:
+        await engine.dispose()
+
+
+def _new_password(from_stdin: bool) -> str:
+    import getpass
+
+    if from_stdin:
+        # Only the line's own end goes: a space at either end of a passphrase is part of it.
+        return sys.stdin.readline().removesuffix("\n").removesuffix("\r")
+    password = getpass.getpass("New password: ")
+    if getpass.getpass("Again: ") != password:
+        raise StartupError("The two passwords differ.")
+    return password
+
+
+def reset_2fa(arguments: argparse.Namespace) -> int:
+    import asyncio
+
+    from panoptes.db.migrate import upgrade_to_head
+
+    # The secret and the codes are printed, and a pipe could be logged.
+    if not sys.stdin.isatty():
+        raise StartupError(
+            "Run this in a terminal: docker compose exec -it panoptes panoptes reset-2fa"
+        )
+    settings = _watcher_settings()
+    prepare_data_dir(settings.data_dir)
+    upgrade_to_head(settings.database_path)
+    asyncio.run(_reset_2fa(settings))
+    return 0
+
+
+_CODE_ATTEMPTS = 3
+
+
+async def _reset_2fa(settings: Settings) -> None:
+    import segno
+
+    from panoptes.auth.totp import new_secret, provisioning_uri
+    from panoptes.db.engine import create_engine
+    from panoptes.recovery import WrongCode, owner_name, reset_second_factor
+
+    engine = create_engine(settings.database_path)
+    try:
+        username = await owner_name(engine)
+        # Made once and shown once: a wrong code is a typing slip, not a reason for another secret.
+        secret = new_secret()
+        uri = provisioning_uri(secret, username)
+        print("Scan this with your authenticator app, or enter the secret by hand.\n")
+        segno.make(uri, error="m").terminal(compact=True)
+        print(f"\nSecret: {secret}\nURI: {uri}\n")
+        for _ in range(_CODE_ATTEMPTS):
+            code = _typed("Code from your authenticator: ")
+            try:
+                codes = await reset_second_factor(
+                    engine, secret, code, now_ms=time.time_ns() // 1_000_000
+                )
+            except WrongCode as wrong:
+                print(wrong, file=sys.stderr)
+                continue
+            print("\nKeep these somewhere safe. Each works once.\n")
+            print("\n".join(codes))
+            return
+        raise StartupError("Three wrong codes in a row. Nothing has been changed.")
+    finally:
+        await engine.dispose()
+
+
+def _typed(prompt: str) -> str:
+    try:
+        return input(prompt)
+    except EOFError, KeyboardInterrupt:
+        raise StartupError("No code was entered. Nothing has been changed.") from None
