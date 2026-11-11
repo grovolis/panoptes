@@ -611,6 +611,9 @@ PATHOLOGICAL = {
     "unclosed elements with a word on one line": _repeat("<password> x"),
     "unclosed elements glued on one line": _repeat("<password>ab"),
     "unclosed elements with loose attributes": _repeat("<token id=4 x>\n"),
+    "unclosed elements with padded values": _repeat("<password>a=="),
+    "unclosed elements with ordinary words": _repeat("<password>basic "),
+    "an unclosed element before a long run of padding": "<password>" + "=" * SIZE,
 }
 
 
@@ -1591,6 +1594,9 @@ def test_a_container_under_a_sensitive_key_spans_lines(line: str, expected: str)
     assert Redactor().redact(line) == expected
 
 
+PADDED_VALUE = "QmFzZTY0" + "cGFkZGVkZg=="
+
+
 @pytest.mark.parametrize(
     ("line", "expected"),
     [
@@ -1635,12 +1641,32 @@ def test_a_container_under_a_sensitive_key_spans_lines(line: str, expected: str)
         (f"<key>\n  {HEX}{SHORT_6}", f"<key>{REDACTED}"),
         (f"<key>\n  {SHORT_6}", f"<key>\n  {SHORT_6}"),
         ("<password>\n  ", "<password>\n  "),
-        # On one line, or with words or loose attributes after the tag, it is text, as before.
-        (f"<secret>{SHORT_6} and more", f"<secret>{SHORT_6} and more"),
-        (f"<secret>{SHORT_6} and more\n  next", f"<secret>{SHORT_6} and more\n  next"),
+        # On one line, or with words or loose attributes after the tag, only a value glued to
+        # the tag goes; the words after it are text, and a tag with nothing glued to it is text
+        # that reads like one.
+        (f"<secret>{SHORT_6} and more", f"<secret>{REDACTED} and more"),
+        (f"<secret>{SHORT_6} and more\n  next", f"<secret>{REDACTED} and more\n  next"),
+        (f"<password>{SHORT_6}", f"<password>{REDACTED}"),
+        (
+            f"ERROR could not parse <password>{SHORT_6}",
+            f"ERROR could not parse <password>{REDACTED}",
+        ),
+        (f"<token>{SHORT_6} x", f"<token>{REDACTED} x"),
+        (f"<password>basic {SHORT_6} x", f"<password>{REDACTED} x"),
+        (f"<password>basic {PADDED_VALUE}", f"<password>{REDACTED}"),
+        (f"<password>refused {SHORT_6}", f"<password>{REDACTED}"),
+        (f"<password>Token --api-key {SHORT_6}", f"<password>{REDACTED} --api-key {REDACTED}"),
+        (f"<secret>{PADDED_VALUE},x=1", f"<secret>{REDACTED},x=1"),
+        (f"<secret>'{PADDED_VALUE}' more", f"<secret>{REDACTED} more"),
+        ("<password>null</ok>", "<password>null</ok>"),
         ("<password>", "<password>"),
         ("<password>  ", "<password>  "),
-        (f"<key>{HEX}{SHORT_6}", f"<key>{HEX}{SHORT_6}"),
+        (f"<key>{SHORT_6}", f"<key>{SHORT_6}"),
+        (f"<key>{HEX}{SHORT_6}", f"<key>{REDACTED}"),
+        (
+            "usage: tool --password <password> [options]",
+            "usage: tool --password [redacted] [options]",
+        ),
         ("<Session id=42 at 0x7f3a>", "<Session id=42 at 0x7f3a>"),
         (
             'closing <Session id=42 at 0x7f3a>\n  File "a.py", line 3',

@@ -16,8 +16,9 @@ it is applied:
 2. On a command line, the password flags of a few named tools go, each within its own
    command, which a shell operator ends with or without blanks around it.
 3. In XML and HTML, the text of an element with a sensitive name goes, to the end of the text
-   if the element is never closed and its tag leads onto the lines after it, and the `value` of
-   a tag whose `name`, `key` or `id` is sensitive.
+   if the element is never closed and its tag leads onto the lines after it (on one line, only
+   the value glued to the tag), and the `value` of a tag whose `name`, `key` or `id` is
+   sensitive.
 4. After `Bearer`, `Basic` or SMTP `AUTH`, the next word is the credential, unless it is an
    ordinary word; after `PASSWORD` or `IDENTIFIED BY` in SQL, the quoted string is.
 5. After a flag or a word with a sensitive name, the value or the long token that follows goes.

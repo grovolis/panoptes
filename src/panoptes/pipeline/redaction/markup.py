@@ -21,6 +21,7 @@ from panoptes.pipeline.redaction.words import (
     SECRET,
     classify,
     is_null,
+    is_ordinary,
     looks_random,
 )
 
@@ -46,9 +47,38 @@ _ATTRIBUTES = re.compile(
 )
 
 
+# A word glued to a tag, which stops at a blank, the next tag, or what joins or separates pairs:
+# what follows such a mark may be a pair of its own, which the pair rule reads. Base64 padding
+# at its end is part of it.
+_PADDING = r"(?:=++(?=[\s<,;&|\"'`)\]}]|$))?"
+_GLUED = re.compile(rf"[^\s<,;&|:=]*+{_PADDING}")
+# The word after an ordinary one, unless it begins a reading of its own: a flag, or a key.
+_NEXT_WORD = re.compile(rf"{BLANK}++[^\s<\-=][^\s<,;&|:=]*+{_PADDING}")
+_SEPARATOR_AFTER = re.compile(rf"{BLANK}*+(?:=>|:=|[:=])")
 # The rest of a tag's line, blank or one word, then the line break. The word stops at a `<`, so
 # that a line of many tags is read once and not again from each of them.
 _ONTO_NEXT_LINE = re.compile(rf"{BLANK}*+[^\s<]*+{BLANK}*+\n")
+
+
+def _glued_value_end(text: str, position: int, kind: int) -> int:
+    """Where the value glued to an open tag on a single line ends, or `position` for none.
+
+    A word with a separator after it is the key of a pair, which the pair rule reads. An
+    ordinary word may announce the value after it (`<password>basic x`), so that word goes with
+    it, unless it begins a reading of its own: a flag (`<password>Token --api-key x`) or a key.
+    """
+    glued = _GLUED.match(text, position)
+    if glued is None or not glued.group() or _SEPARATOR_AFTER.match(text, glued.end()):
+        return position
+    word = glued.group()
+    if _keeps(kind, word):
+        return position
+    end = glued.end()
+    if is_ordinary(word):
+        following = _NEXT_WORD.match(text, end)
+        if following is not None and _SEPARATOR_AFTER.match(text, following.end()) is None:
+            end = following.end()
+    return end
 
 
 def _opens_onto_lines(text: str, position: int, attributes: str) -> bool:
@@ -109,6 +139,12 @@ def _redact_elements(text: str) -> str:
             # Never closed: the event may have ended inside the element, because the joiner
             # ended it at the unindented closing tag, so what follows the tag is its text.
             if not _opens_onto_lines(text, position, attributes):
+                # Its text is not taken from the lines after it, but a value glued to the tag
+                # is its value: `<password>x more` loses `x`. A placeholder (`<password>
+                # [options]`, `Vec<Token>`) has nothing glued to it and stays.
+                end = _glued_value_end(text, position, kind)
+                if end > position:
+                    edits.append(Edit(position, end, REDACTED))
                 continue
             if not _keeps(kind, text[position:].strip()):
                 edits.append(Edit(position, len(text), REDACTED))
