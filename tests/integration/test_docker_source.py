@@ -980,3 +980,29 @@ async def test_an_unknown_stream_in_a_frame_is_logged_once(
     assert [line.text for line in batch.lines][:3] == ["one", "two", "three"]
     unknown = [r for r in caplog.records if "stream type" in r.getMessage()]
     assert len(unknown) == 2  # once for each of the two reads, stderr's and stdout's
+
+
+async def test_lines_stamped_more_than_a_day_ahead_are_left_until_the_clock_reaches_them(
+    docker: Docker, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake, src = docker
+    now_ns = time.time_ns()
+    day_ns = 24 * 3600 * 1_000_000_000
+    fake.add(
+        app(
+            lines=[
+                (now_ns - 1_000, False, b"on time"),
+                (now_ns + 2 * day_ns, False, b"ahead"),
+                (now_ns + 2 * day_ns + 1, True, b"ahead on stderr"),
+            ]
+        )
+    )
+    stream = await only_stream(src)
+    batch = await fetch(src, stream, start_ns=now_ns - day_ns)
+    assert [line.text for line in batch.lines] == ["on time"]
+    out, err = positions(batch.checkpoint)
+    assert out == now_ns - 1_000 and err == now_ns - day_ns
+    again = await fetch(src, stream, checkpoint=batch.checkpoint)
+    assert again.lines == [] and again.checkpoint == batch.checkpoint
+    # Said once for the container, not on every read.
+    assert caplog.text.count("ahead of this clock") == 1

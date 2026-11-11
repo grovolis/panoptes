@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 import sqlalchemy as sa
 from httpx import AsyncClient
@@ -615,14 +616,14 @@ async def test_a_stored_sample_is_capped(env: Env) -> None:
 
 
 class FailsAfterListing:
-    """Docker answers the listing, then the connection drops for every request after it."""
+    """Docker answers the listing, then refuses every connection after it."""
 
-    def __init__(self, inner: DockerSource, fake: FakeHost) -> None:
-        self.inner, self.fake, self.fetched = inner, fake, 0
+    def __init__(self, inner: DockerSource, fake: FakeHost, failure: TransportFailure) -> None:
+        self.inner, self.fake, self.failure, self.fetched = inner, fake, failure, 0
 
     async def list_streams(self) -> list[StreamInfo]:
         listed = await self.inner.list_streams()
-        self.fake.fail("reset")
+        self.fake.fail(self.failure)
         return listed
 
     async def fetch_logs(self, stream: StreamInfo, **kwargs: Any) -> LogBatch:
@@ -633,19 +634,77 @@ class FailsAfterListing:
         await self.inner.aclose()
 
 
+@pytest.mark.parametrize("failure", ["refuse", "connect_timeout", "permission_denied"])
 async def test_a_connection_lost_mid_pass_stops_the_source_and_marks_it_unreachable(
-    env: Env,
+    env: Env, failure: TransportFailure
 ) -> None:
     for name in ("one", "two", "three"):
         env.fake.add(name, lines=[err("job 4 failed")])
     inner = env.sources[env.source_id]
     assert isinstance(inner, DockerSource)
-    source = FailsAfterListing(inner, env.fake)
+    source = FailsAfterListing(inner, env.fake, failure)
     s = await run_once(env.engine, {env.source_id: source}, now_ms=T0)
     assert source.fetched == 1
     [error] = s.errors
     [row] = await env.rows(schema.sources)
     assert row.unreachable_since_ms == T0 and row.last_error and row.last_error in error
+
+
+class OneStuckStream:
+    """Docker answers, but reading one container's log fails on every pass, as a read that
+    times out or a reply cut short does."""
+
+    def __init__(self, inner: DockerSource, stuck: str, error: httpx.TransportError) -> None:
+        self.inner, self.stuck, self.error = inner, stuck, error
+        self.read: list[str] = []
+
+    async def list_streams(self) -> list[StreamInfo]:
+        return await self.inner.list_streams()
+
+    async def fetch_logs(self, stream: StreamInfo, **kwargs: Any) -> LogBatch:
+        self.read.append(stream.key)
+        if stream.key == self.stuck:
+            raise self.inner._unreachable(self.error)
+        return await self.inner.fetch_logs(stream, **kwargs)
+
+    async def aclose(self) -> None:
+        await self.inner.aclose()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        httpx.ReadTimeout("timed out"),
+        httpx.ReadError("connection reset"),
+        httpx.RemoteProtocolError("peer closed the connection"),
+    ],
+    ids=["read time-out", "read error", "broken reply"],
+)
+async def test_one_stream_that_cannot_be_read_leaves_the_others_read_on_every_pass(
+    env: Env, error: httpx.TransportError
+) -> None:
+    for name in ("slow", "web", "db"):
+        env.fake.add(name, lines=[err(f"job failed on {name}")])
+    inner = env.sources[env.source_id]
+    assert isinstance(inner, DockerSource)
+    source = OneStuckStream(inner, "slow", error)
+    for k in range(3):
+        source.read.clear()
+        if k:
+            for name in ("web", "db"):
+                container = next(c for c in env.fake.docker.containers.values() if c.name == name)
+                env.fake.log(container, [err(f"job failed on {name}")], at_ms=T0 + k * 5 * MIN)
+        s = await run_once(env.engine, {env.source_id: source}, now_ms=T0 + k * 5 * MIN)
+        assert source.read == ["slow", "web", "db"]
+        assert s.events_read == 2
+        [stream_error] = s.errors
+        assert stream_error.startswith("local, slow: ")
+    slow = await env.stream("slow")
+    assert slow.checkpoint is None and slow.last_error and slow.last_error in stream_error
+    [row] = await env.rows(schema.sources)
+    assert row.unreachable_since_ms is None
+    logs = [i for i in await env.issues() if i.kind == "log"]
+    assert sorted(i.count for i in logs) == [3, 3]
 
 
 async def test_unreachable_source_is_recorded_then_observed_then_recovers_without_loss(
@@ -1121,6 +1180,48 @@ async def test_a_checkpoint_far_ahead_of_now_starts_again(env: Env) -> None:
     env.fake.log(app, [err("job 5 failed")], at_ms=T0 + MIN)
     s = await env.run(T0 + 5 * MIN)
     assert (s.errors, s.events_read) == ((), 1)
+    assert [c.kind for c in await env.changes()] == ["created", "checkpoint_reset"]
+
+
+async def test_lines_stamped_ahead_of_the_clock_never_hold_the_stream_or_count_twice(
+    env: Env, caplog: pytest.LogCaptureFixture
+) -> None:
+    # The Docker host's clock was three days ahead for a while, then put right.
+    now = time.time_ns() // 1_000_000
+    app = env.fake.add("app")
+    for i in range(3):
+        env.fake.stamp(app, now + 3 * DAY + i, err("job 4 failed"))
+    counted = []
+    for k in range(5):
+        env.fake.stamp(app, now + k * 5 * MIN - 1000, err(f"backup {k} failed"))
+        counted.append((await env.run(now + k * 5 * MIN)).events_read)
+    # Each line stamped right is read once; the lines stamped ahead wait for the clock.
+    assert counted == [1, 1, 1, 1, 1]
+    assert [c.kind for c in await env.changes()] == ["created"]
+    titles = {i.title: i.count for i in await env.issues() if i.kind == "log"}
+    assert titles == {"ERROR backup <n> failed": 5}
+    assert caplog.text.count("ahead of this clock") == 1
+
+
+async def test_a_stream_left_ahead_of_the_clock_resets_once_and_then_reads_on(env: Env) -> None:
+    now = time.time_ns() // 1_000_000
+    app = env.fake.add("app")
+    env.fake.stamp(app, now - 2 * H, err("disk full on volume"))
+    await env.run(now - H)
+    # As lines stamped ahead, counted before the source passed them over, would leave it.
+    ahead = (now + 3 * DAY) * 1_000_000
+    async with env.engine.begin() as conn:
+        await conn.execute(
+            sa.update(schema.streams).values(
+                checkpoint=f'{{"out":{ahead},"err":{ahead}}}', last_event_ms=now + 3 * DAY
+            )
+        )
+    counted = []
+    for k in range(1, 5):
+        env.fake.stamp(app, now + k * 5 * MIN - 1000, err(f"backup {k} failed"))
+        counted.append((await env.run(now + k * 5 * MIN)).events_read)
+    # One reset, which reads the first-read window again once; then each new line once.
+    assert counted == [2, 1, 1, 1]
     assert [c.kind for c in await env.changes()] == ["created", "checkpoint_reset"]
 
 

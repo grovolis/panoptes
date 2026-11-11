@@ -10,7 +10,7 @@ import logging
 import os
 import re
 import time
-from collections.abc import AsyncGenerator, AsyncIterator, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Self
@@ -293,7 +293,12 @@ async def _batch(
     limit: int,
     max_line_bytes: int,
     max_bytes: int,
+    ahead_ns: int | None = None,
+    on_ahead: Callable[[], None] | None = None,
 ) -> tuple[list[RawLine], int, bool]:
+    """With `ahead_ns`, a line stamped after it is passed over, and `on_ahead` is called: such a
+    line is read on a later run, once the clock has reached it, so that a position taken from it
+    cannot hold the stream past lines stamped right that follow it in the log."""
     kept: list[RawLine] = []
     kept_bytes = 0
     last_ts: int | None = None
@@ -312,6 +317,10 @@ async def _batch(
             else:
                 continue
             if last_ts <= since_ns:
+                continue
+            if ahead_ns is not None and last_ts > ahead_ns:
+                if on_ahead is not None:
+                    on_ahead()
                 continue
             text = clean_text(body, max_line_bytes)
             if cut and not text.endswith(TRUNCATED):
@@ -351,6 +360,7 @@ class DockerSource:
         hostname = (own_hostname or "").lower()
         self._own_id_prefix = hostname if _CONTAINER_HOSTNAME.fullmatch(hostname) else None
         self._socket_path = socket_path
+        self._ahead_reported: set[str] = set()
         self._where = socket_path or client.base_url.netloc.decode("ascii")
 
     @classmethod
@@ -414,6 +424,17 @@ class DockerSource:
             if inspected is not None:
                 streams.append(self._stream(container_id, _dict(inspected)))
         return streams
+
+    def _report_ahead(self, stream: StreamInfo) -> None:
+        # Once a container for the life of the source: every read would otherwise say it again.
+        if stream.container_id in self._ahead_reported:
+            return
+        self._ahead_reported.add(stream.container_id)
+        logger.warning(
+            "Some log lines of %s are stamped more than a day ahead of this clock; they are read "
+            "once the clock reaches them.",
+            ascii(stream.name[:80]),
+        )
 
     def _is_own(self, container_id: str) -> bool:
         # Left out entirely, not just ignored: Panoptes's own warnings about what it read must
@@ -518,6 +539,8 @@ class DockerSource:
                     limit=limit,
                     max_line_bytes=max_line_bytes,
                     max_bytes=max_bytes,
+                    ahead_ns=time.time_ns() + _CHECKPOINT_AHEAD_NS,
+                    on_ahead=lambda: self._report_ahead(stream),
                 )
         except httpx.TransportError as exc:
             raise self._unreachable(exc) from None
@@ -559,22 +582,30 @@ class DockerSource:
             f"Docker at {self._where} answered {path} with a reply Panoptes could not read."
         )
 
-    def _unreachable(self, exc: httpx.TransportError) -> ConnectionLost:
+    def _unreachable(self, exc: httpx.TransportError) -> SourceUnreachable:
+        """The sentence for a transport failure. Only a failure to connect means nothing more can
+        be read from Docker now; one that came while a reply was being read is about that reply,
+        as when one container's log read stalls, and the other containers are still read."""
+        kind = (
+            ConnectionLost
+            if isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout)
+            else SourceUnreachable
+        )
         timeout = self.client.timeout
         if isinstance(exc, httpx.ConnectTimeout):
-            return ConnectionLost(
+            return kind(
                 f"Docker did not answer at {self._where} within {timeout.connect or 0:g} seconds; "
                 "check that the host is up and that PANOPTES_DOCKER_HOST points at it."
             )
         if isinstance(exc, httpx.TimeoutException):
-            return ConnectionLost(
+            return kind(
                 f"Docker at {self._where} stopped sending for {timeout.read or 0:g} "
                 "seconds, which usually means it is overloaded or restarting."
             )
         causes = _os_errors(exc)
         path = self._socket_path
         if path is not None and not os.path.exists(path):
-            return ConnectionLost(
+            return kind(
                 f"There is no Docker socket at {path}; mount the host's socket there, or set "
                 "PANOPTES_DOCKER_HOST to the address of a socket proxy."
             )
@@ -582,22 +613,22 @@ class DockerSource:
             any(isinstance(c, PermissionError) for c in causes)
             or not os.access(path, os.R_OK | os.W_OK)
         ):
-            return ConnectionLost(_permission_denied(path))
+            return kind(_permission_denied(path))
         refused = any(isinstance(c, ConnectionRefusedError) for c in causes)
         if refused and path is not None:
-            return ConnectionLost(
+            return kind(
                 f"Docker refused the connection at {self._where}; check that Docker is running "
                 "and that PANOPTES_DOCKER_HOST points at it."
             )
         if refused:
-            return ConnectionLost(
+            return kind(
                 f"Nothing accepted the connection at {self._where}; check that Docker or the "
                 "socket proxy is running there and that PANOPTES_DOCKER_HOST names the right host "
                 "and port."
             )
         reasons = [c.strerror for c in causes if c.strerror]
         reason = reasons[0] if reasons else "the connection failed"
-        return ConnectionLost(f"Panoptes could not reach Docker at {self._where} ({reason}).")
+        return kind(f"Panoptes could not reach Docker at {self._where} ({reason}).")
 
 
 def _os_errors(exc: BaseException) -> list[OSError]:

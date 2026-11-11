@@ -444,8 +444,13 @@ async def _read(
     # A checkpoint the source cannot read would fail the stream on every run. Any other error
     # leaves the checkpoint where it is, so that nothing is read twice. Starting again from the
     # last event counted bounds what is counted twice to the lines of that one millisecond, and
-    # loses none.
-    return await _fetch(run, src, info, None, after_ms=stored.last_event_ms), True
+    # loses none. A last event ahead of the clock, counted from lines stamped ahead before the
+    # source passed such lines over, would hold the stream there: the read starts from the
+    # first-read window instead, once.
+    after_ms = stored.last_event_ms
+    if after_ms is not None and after_ms > run.now_ms:
+        after_ms = None
+    return await _fetch(run, src, info, None, after_ms=after_ms), True
 
 
 async def _fetch(
