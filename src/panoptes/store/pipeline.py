@@ -1,6 +1,7 @@
 """What a run reads from and writes to the database. Every function takes an open connection, so
 the caller decides what one transaction holds."""
 
+import logging
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -29,6 +30,12 @@ from panoptes.sources.base import StreamInfo
 # Bounds on what one query hands back, far above what a small setup holds.
 MAX_RULES = 1_000
 MAX_OPEN_ISSUES = 10_000
+# Well inside SQLite's limit on the parameters of one statement.
+_CHUNK = 500
+
+logger = logging.getLogger(__name__)
+# The open-issue cap is reported once, not on every run that meets it.
+_cap_reported = False
 
 
 @dataclass(frozen=True)
@@ -220,16 +227,24 @@ async def record_change(
     )
 
 
-async def save_read(
-    conn: AsyncConnection, stream_id: int, checkpoint: str, last_event_ms: int | None
-) -> None:
+async def claim_checkpoint(
+    conn: AsyncConnection, stream_id: int, previous: str | None, checkpoint: str
+) -> bool:
+    """Move the stream's checkpoint on, only if it is still where this run read it from."""
+    result = await conn.execute(
+        update(streams)
+        .where(streams.c.id == stream_id, streams.c.checkpoint.is_not_distinct_from(previous))
+        .values(checkpoint=checkpoint)
+    )
+    return result.rowcount == 1
+
+
+async def save_last_event(conn: AsyncConnection, stream_id: int, last_event_ms: int) -> None:
     # Batches are not in time order across reads, so the latest event is the larger of the two.
-    values: dict[str, Any] = {"checkpoint": checkpoint}
-    if last_event_ms is not None:
-        values["last_event_ms"] = func.max(
-            func.coalesce(streams.c.last_event_ms, last_event_ms), last_event_ms
-        )
-    await conn.execute(update(streams).where(streams.c.id == stream_id).values(**values))
+    latest = func.max(func.coalesce(streams.c.last_event_ms, last_event_ms), last_event_ms)
+    await conn.execute(
+        update(streams).where(streams.c.id == stream_id).values(last_event_ms=latest)
+    )
 
 
 async def last_event_ms(conn: AsyncConnection, stream_id: int) -> int | None:
@@ -376,20 +391,36 @@ def _same_stream(source_id: int, stream_id: int | None) -> Any:
     return issues.c.stream_id == stream_id
 
 
-async def find_issue(conn: AsyncConnection, key: IssueKey) -> StoredIssue | None:
-    row = (
-        await conn.execute(
+async def find_issues(
+    conn: AsyncConnection, source_id: int, stream_id: int | None, kind: str, keys: Collection[str]
+) -> dict[str, StoredIssue]:
+    found: dict[str, StoredIssue] = {}
+    wanted = list(keys)
+    for start in range(0, len(wanted), _CHUNK):
+        rows = await conn.execute(
             select(*_ISSUE_COLUMNS)
             .where(
-                _same_stream(key.source_id, key.stream_id),
-                issues.c.kind == key.kind,
-                issues.c.key == key.key,
+                _same_stream(source_id, stream_id),
+                issues.c.kind == kind,
+                issues.c.key.in_(wanted[start : start + _CHUNK]),
             )
-            .order_by(issues.c.id)
-            .limit(1)
+            .order_by(issues.c.id.desc())
         )
-    ).one_or_none()
-    return None if row is None else _stored(row)
+        # The oldest issue for a key wins, as it always has.
+        found.update((row.key, _stored(row)) for row in rows)
+    return found
+
+
+def _capped(rows: list[StoredIssue]) -> list[StoredIssue]:
+    global _cap_reported
+    if len(rows) >= MAX_OPEN_ISSUES and not _cap_reported:
+        _cap_reported = True
+        logger.warning(
+            "More than %d open issues were found for one stream; the rest are not checked for "
+            "resolution until fewer are open.",
+            MAX_OPEN_ISSUES,
+        )
+    return rows
 
 
 async def unresolved_issues(
@@ -405,7 +436,7 @@ async def unresolved_issues(
         .order_by(issues.c.id)
         .limit(MAX_OPEN_ISSUES)
     )
-    return [_stored(row) for row in rows]
+    return _capped([_stored(row) for row in rows])
 
 
 async def unresolved_issues_of_gone_streams(
@@ -418,7 +449,7 @@ async def unresolved_issues_of_gone_streams(
         .order_by(issues.c.id)
         .limit(MAX_OPEN_ISSUES)
     )
-    return [_stored(row) for row in rows]
+    return _capped([_stored(row) for row in rows])
 
 
 async def create_issue(
@@ -459,16 +490,23 @@ async def update_issue(
 
 
 async def hour_counts(
-    conn: AsyncConnection, issue_id: int, from_ms: int, until_ms: int
-) -> dict[int, int]:
-    """The issue's count per hour for the hours in [from_ms, until_ms]."""
+    conn: AsyncConnection, issue_ids: Collection[int], from_ms: int, until_ms: int
+) -> dict[int, dict[int, int]]:
+    """Each issue's count per hour for the hours in [from_ms, until_ms], by issue id."""
     c = issue_hours.c
-    rows = await conn.execute(
-        select(c.hour_ms, c.count).where(
-            c.issue_id == issue_id, c.hour_ms >= from_ms, c.hour_ms <= until_ms
+    counts: dict[int, dict[int, int]] = {}
+    wanted = list(issue_ids)
+    for start in range(0, len(wanted), _CHUNK):
+        rows = await conn.execute(
+            select(c.issue_id, c.hour_ms, c.count).where(
+                c.issue_id.in_(wanted[start : start + _CHUNK]),
+                c.hour_ms >= from_ms,
+                c.hour_ms <= until_ms,
+            )
         )
-    )
-    return {int(hour): int(count) for hour, count in rows}
+        for issue_id, hour, count in rows:
+            counts.setdefault(int(issue_id), {})[int(hour)] = int(count)
+    return counts
 
 
 async def add_issue_hours(conn: AsyncConnection, issue_id: int, hours: Mapping[int, int]) -> None:
@@ -491,8 +529,9 @@ async def add_samples(
     first: Sequence[tuple[int, str]],
     recent: Sequence[tuple[int, str]],
     keep_first: int,
+    keep_recent: int,
 ) -> None:
-    """Keep an issue's first samples once, and only as many of its recent ones as `recent` holds."""
+    """Keep an issue's first samples once, and its latest `keep_recent` across every run."""
     c = issue_samples.c
     have_first = (
         await conn.execute(select(func.count()).where(c.issue_id == issue_id, c.slot == "first"))
@@ -514,7 +553,7 @@ async def add_samples(
         select(c.id)
         .where(c.issue_id == issue_id, c.slot == "recent")
         .order_by(c.at_ms.desc(), c.id.desc())
-        .limit(len(recent))
+        .limit(keep_recent)
     )
     await conn.execute(
         delete(issue_samples).where(c.issue_id == issue_id, c.slot == "recent", c.id.not_in(kept))

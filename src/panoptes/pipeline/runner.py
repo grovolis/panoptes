@@ -2,8 +2,11 @@
 remembered about them.
 
 Sources and streams are taken one at a time, and each stream is written in its own transaction, so
-that one that fails costs only itself. Only redacted text is stored, and an error that might
-carry log text is reported by its type alone.
+that one that fails costs only itself. A pass never raises: every failure becomes a plain sentence
+in the summary, and the pass is recorded whatever happened. A stream's transaction commits only
+if its checkpoint is still where the pass read it from, so two passes that overlap, in one process
+or two, never count a line twice. Only redacted text is stored, and an error that might carry log
+text is reported by its type alone.
 """
 
 import functools
@@ -11,9 +14,11 @@ import logging
 import math
 import re
 import time
+import traceback
 from collections import Counter, deque
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
@@ -41,12 +46,15 @@ _STEADY_HOURS = 72
 _STEADY_BUSY_HOURS = math.ceil(0.9 * _STEADY_HOURS)
 # Ignore patterns are user-written; reading only the start of an event bounds what one costs.
 _IGNORE_REGEX_CHARS = 4096
+_TITLE_CHARS = 300
 _NEW = frozenset({Transition.CREATED, Transition.RETURNED})
+_ALREADY_READ = "Another run already read this stream, so this run left it alone."
 
 
 @dataclass(frozen=True)
 class RunSummary:
-    run_id: int
+    # None when the run could not be recorded; the reason is the last of the errors.
+    run_id: int | None
     started_ms: int
     finished_ms: int
     events_read: int
@@ -66,6 +74,8 @@ class _Tally:
     known_or_ignored: int = 0
     new_issues: int = 0
     truncated_streams: int = 0
+    # Issues left alone because the clock is behind the time they were last seen.
+    clock_behind: int = 0
     errors: list[str] = field(default_factory=list)
 
     def add(self, other: _Tally) -> None:
@@ -75,6 +85,7 @@ class _Tally:
         self.known_or_ignored += other.known_or_ignored
         self.new_issues += other.new_issues
         self.truncated_streams += other.truncated_streams
+        self.clock_behind += other.clock_behind
         self.errors += other.errors
 
 
@@ -108,6 +119,10 @@ class _Group:
         self.recent.append((at_ms, text))
 
 
+class _AlreadyRead(Exception):
+    """Another run moved the stream's checkpoint on while this one was reading it."""
+
+
 def _hour(ms: int) -> int:
     return ms - ms % _HOUR_MS
 
@@ -117,32 +132,18 @@ async def run_once(
 ) -> RunSummary:
     started_ms = now_ms if now_ms is not None else time.time_ns() // 1_000_000
     clock = time.monotonic()
-    async with engine.connect() as conn:
-        settings = await get_pipeline_settings(conn)
-        stored = await store.enabled_sources(conn, sources.keys())
-    policy = Policy(
-        escalation_multiple=settings.escalation_multiple,
-        escalation_min_count=settings.escalation_min_count,
-        resolve_after_ms=settings.resolve_after_hours * _HOUR_MS,
-    )
-    run = _Run(engine, settings, policy, Redactor(), started_ms)
     tally = _Tally()
-    for source in stored:
-        await _run_source(run, source, sources[source.id], tally)
+    try:
+        await _run_sources(engine, sources, started_ms, tally)
+    except Exception as exc:
+        tally.errors.append(f"The run stopped early. {_sentence(exc, 'the run')}")
+    if tally.clock_behind:
+        tally.errors.append(
+            f"The clock is behind the time {tally.clock_behind} issues were last seen, so they "
+            "were left as they were on this run; check the system clock."
+        )
     finished_ms = started_ms + int((time.monotonic() - clock) * 1000)
-    counts = store.RunCounts(
-        started_ms=started_ms,
-        finished_ms=finished_ms,
-        events_read=tally.events_read,
-        candidates=tally.candidates,
-        patterns=tally.patterns,
-        known_or_ignored=tally.known_or_ignored,
-        new_issues=tally.new_issues,
-        truncated_streams=tally.truncated_streams,
-        error="\n".join(tally.errors) or None,
-    )
-    async with engine.begin() as conn:
-        run_id = await store.insert_run(conn, counts)
+    run_id = await _record_run(engine, started_ms, finished_ms, tally)
     return RunSummary(
         run_id=run_id,
         started_ms=started_ms,
@@ -157,55 +158,112 @@ async def run_once(
     )
 
 
+async def _run_sources(
+    engine: AsyncEngine, sources: Mapping[int, Source], now_ms: int, tally: _Tally
+) -> None:
+    async with engine.connect() as conn:
+        settings = await get_pipeline_settings(conn)
+        stored = await store.enabled_sources(conn, sources.keys())
+    policy = Policy(
+        escalation_multiple=settings.escalation_multiple,
+        escalation_min_count=settings.escalation_min_count,
+        resolve_after_ms=settings.resolve_after_hours * _HOUR_MS,
+    )
+    run = _Run(engine, settings, policy, Redactor(), now_ms)
+    for source in stored:
+        await _run_source(run, source, sources[source.id], tally)
+
+
+async def _record_run(
+    engine: AsyncEngine, started_ms: int, finished_ms: int, tally: _Tally
+) -> int | None:
+    counts = store.RunCounts(
+        started_ms=started_ms,
+        finished_ms=finished_ms,
+        events_read=tally.events_read,
+        candidates=tally.candidates,
+        patterns=tally.patterns,
+        known_or_ignored=tally.known_or_ignored,
+        new_issues=tally.new_issues,
+        truncated_streams=tally.truncated_streams,
+        error="\n".join(tally.errors) or None,
+    )
+    try:
+        async with engine.begin() as conn:
+            return await store.insert_run(conn, counts)
+    except Exception as exc:
+        tally.errors.append(f"This run could not be recorded. {_sentence(exc, 'the run row')}")
+        return None
+
+
+def _sentence(exc: Exception, where: str) -> str:
+    if isinstance(exc, SourceUnreachable):
+        return str(exc)
+    # Any other message might quote a log line, so only the type and the place are kept.
+    frames = traceback.extract_tb(exc.__traceback__)
+    place = " < ".join(f"{Path(f.filename).name}:{f.lineno}" for f in reversed(frames))
+    logger.error("Working on %s failed with %s at %s.", where, type(exc).__name__, place)
+    return (
+        f"An unexpected error ({type(exc).__name__}) stopped it; it is tried again on the next "
+        "run, and the hub's log says where it happened."
+    )
+
+
+async def _guarded(tally: _Tally, label: str, where: str, step: Awaitable[None]) -> None:
+    try:
+        await step
+    except Exception as exc:
+        tally.errors.append(f"{label}: {_sentence(exc, where)}")
+
+
 # --- sources -----------------------------------------------------------------------------------
 
 
 async def _run_source(run: _Run, source: StoredSource, src: Source, tally: _Tally) -> None:
+    where = f"source {source.id}"
     try:
         listed = await src.list_streams()
     except Exception as exc:
-        sentence = _sentence(exc, f"source {source.id}")
+        sentence = _sentence(exc, where)
         tally.errors.append(f"{source.name}: {sentence}")
-        await _source_unreachable(run, source, sentence, tally)
+        await _guarded(tally, source.name, where, _source_unreachable(run, source, sentence, tally))
         return
+    await _guarded(tally, source.name, where, _source_reachable(run, source, listed, tally))
+    for info in listed:
+        await _run_stream(run, source, src, info, tally)
+
+
+async def _source_reachable(
+    run: _Run, source: StoredSource, listed: Sequence[StreamInfo], tally: _Tally
+) -> None:
+    counted = _Tally()
     async with run.engine.begin() as conn:
         await store.mark_reachable(conn, source.id, run.now_ms)
-        await _apply_observations(conn, run, source, None, [], tally)
+        await _apply_observations(conn, run, source, None, [], counted)
         await store.mark_gone(conn, source.id, [info.key for info in listed])
         # A removed container says nothing more, so its issues resolve once the quiet day passes.
         for issue in await store.unresolved_issues_of_gone_streams(conn, source.id):
-            await _quiet(conn, run, issue)
-    for info in listed:
-        await _run_stream(run, source, src, info, tally)
+            await _quiet(conn, run, issue, counted)
+    tally.add(counted)
 
 
 async def _source_unreachable(
     run: _Run, source: StoredSource, sentence: str, tally: _Tally
 ) -> None:
     minutes = run.settings.unreachable_after_minutes
+    counted = _Tally()
     async with run.engine.begin() as conn:
         since_ms = await store.mark_unreachable(conn, source.id, sentence, run.now_ms)
         # Nothing is quieted while the source is out of reach: no news is not good news.
-        if run.now_ms - since_ms < minutes * _MINUTE_MS:
-            return
-        unreachable = Observation(
-            "unreachable",
-            "The source cannot be reached",
-            f"It has not been reachable for {minutes} minutes or more. {sentence}",
-            hard_rule=True,
-        )
-        await _raise_observation(conn, run, source, None, unreachable, tally)
-
-
-def _sentence(exc: Exception, where: str) -> str:
-    if isinstance(exc, SourceUnreachable):
-        return str(exc)
-    # Any other message might quote a log line, so it is neither stored nor logged.
-    logger.error("Reading %s failed with %s.", where, type(exc).__name__)
-    return (
-        f"It could not be read because of an unexpected error ({type(exc).__name__}); "
-        "it is tried again on the next run."
-    )
+        if run.now_ms - since_ms >= minutes * _MINUTE_MS:
+            unreachable = Observation(
+                "unreachable",
+                "The source cannot be reached",
+                f"It has not been reachable for {minutes} minutes or more. {sentence}",
+                hard_rule=True,
+            )
+            await _raise_observation(conn, run, source, None, unreachable, counted)
+    tally.add(counted)
 
 
 # --- streams -----------------------------------------------------------------------------------
@@ -214,21 +272,39 @@ def _sentence(exc: Exception, where: str) -> str:
 async def _run_stream(
     run: _Run, source: StoredSource, src: Source, info: StreamInfo, tally: _Tally
 ) -> None:
+    label = f"{source.name}, {info.name}"
     stored = None
     try:
         async with run.engine.connect() as conn:
             stored = await store.get_stream(conn, source.id, info.key)
-        batch = None
-        if info.logs_available and not info.ignored:
-            batch = await _fetch(run, src, info, None if stored is None else stored.checkpoint)
+        batch, reset = await _read(run, src, info, stored)
         async with run.engine.begin() as conn:
-            counted = await _record_stream(conn, run, source, info, stored, batch)
+            counted = await _record_stream(conn, run, source, info, stored, batch, reset)
+    except _AlreadyRead:
+        tally.errors.append(f"{label}: {_ALREADY_READ}")
+        return
     except Exception as exc:
         sentence = _sentence(exc, f"stream {info.key!a} of source {source.id}")
-        tally.errors.append(f"{source.name}, {info.name}: {sentence}")
+        tally.errors.append(f"{label}: {sentence}")
         await _stream_failed(run, source, info, stored, sentence)
         return
     tally.add(counted)
+
+
+async def _read(
+    run: _Run, src: Source, info: StreamInfo, stored: store.StoredStream | None
+) -> tuple[LogBatch | None, bool]:
+    """The stream's new lines, if it is read, and whether its checkpoint had to start again."""
+    if not info.logs_available or info.ignored:
+        return None, False
+    checkpoint = None if stored is None else stored.checkpoint
+    try:
+        return await _fetch(run, src, info, checkpoint), False
+    except ValueError:
+        if checkpoint is None:
+            raise
+    # A checkpoint the source cannot read would fail the stream on every run.
+    return await _fetch(run, src, info, None), True
 
 
 async def _fetch(run: _Run, src: Source, info: StreamInfo, checkpoint: str | None) -> LogBatch:
@@ -251,17 +327,22 @@ async def _stream_failed(
     stored: store.StoredStream | None,
     sentence: str,
 ) -> None:
-    async with run.engine.begin() as conn:
-        if stored is not None:
-            await store.set_stream_error(conn, stored.id, sentence)
-            return
-        # A stream that fails on its first sighting is still recorded, so that its error shows.
-        _, snapshot = docker_observations(None, info, now_ms=run.now_ms, settings=run.settings)
-        stream_id = await store.save_stream(
-            conn, source.id, info, snapshot, run.now_ms, error=sentence
-        )
-        for kind, detail in stream_changes(None, info):
-            await store.record_change(conn, stream_id, run.now_ms, kind, detail)
+    """Record the error on the stream, as far as the database lets it."""
+    try:
+        async with run.engine.begin() as conn:
+            if stored is not None:
+                await store.set_stream_error(conn, stored.id, sentence)
+                return
+            # A stream that fails on its first sighting is still recorded, so its error shows.
+            _, snapshot = docker_observations(None, info, now_ms=run.now_ms, settings=run.settings)
+            stream_id = await store.save_stream(
+                conn, source.id, info, snapshot, run.now_ms, error=sentence
+            )
+            for kind, detail in stream_changes(None, info):
+                await store.record_change(conn, stream_id, run.now_ms, kind, detail)
+    except Exception as exc:
+        # Already in the run's errors; saying it twice would not help.
+        _sentence(exc, f"the error of stream {info.key!a} of source {source.id}")
 
 
 async def _record_stream(
@@ -271,13 +352,19 @@ async def _record_stream(
     info: StreamInfo,
     stored: store.StoredStream | None,
     batch: LogBatch | None,
+    reset: bool,
 ) -> _Tally:
     previous = None if stored is None else stored.snapshot
     found, snapshot = docker_observations(previous, info, now_ms=run.now_ms, settings=run.settings)
     # An ignored container has opted out of being watched, state included.
     observations = [] if info.ignored else found
     stream_id = await store.save_stream(conn, source.id, info, snapshot, run.now_ms)
-    for kind, detail in stream_changes(previous, info):
+    if batch is not None:
+        checkpoint = None if stored is None else stored.checkpoint
+        if not await store.claim_checkpoint(conn, stream_id, checkpoint, batch.checkpoint):
+            raise _AlreadyRead
+    changes = stream_changes(previous, info) + ([("checkpoint_reset", {})] if reset else [])
+    for kind, detail in changes:
         await store.record_change(conn, stream_id, run.now_ms, kind, detail)
     tally = _Tally()
     if batch is not None:
@@ -388,17 +475,28 @@ async def _record_logs(
     tally.known_or_ignored += len(sorted_.ignored - groups.keys())
     await store.add_patterns(conn, stream_id, sorted_.patterns)
     await store.add_stream_hours(conn, stream_id, sorted_.hours)
+    known = await store.find_issues(conn, source.id, stream_id, "log", groups.keys())
+    now_hour = _hour(run.now_ms)
+    past = await store.hour_counts(
+        conn, [issue.id for issue in known.values()], now_hour - _BASELINE_MS, now_hour
+    )
     for fp, group in groups.items():
+        stored = known.get(fp)
+        hours = {} if stored is None else past.get(stored.id, {})
         key = IssueKey(source.id, stream_id, "log", fp)
-        transitions, muted = await _observe_issue(conn, run, source, key, group, hard_rule=False)
+        seen = await _observe_issue(conn, run, source, key, group, stored, hours, tally)
+        if seen is None:
+            continue
+        transitions, muted = seen
         if muted or not transitions:
             tally.known_or_ignored += 1
         elif _NEW.intersection(transitions):
             tally.new_issues += 1
     for issue in await store.unresolved_issues(conn, source.id, stream_id, "log"):
         if issue.key not in groups:
-            await _quiet(conn, run, issue)
-    await store.save_read(conn, stream_id, batch.checkpoint, sorted_.latest_ms)
+            await _quiet(conn, run, issue, tally)
+    if sorted_.latest_ms is not None:
+        await store.save_last_event(conn, stream_id, sorted_.latest_ms)
 
 
 def _counted(previous: PatternCount | None, level: Level | None, at_ms: int) -> PatternCount:
@@ -437,18 +535,39 @@ def _compiled(pattern: str) -> re.Pattern[str] | None:
 # --- issues ------------------------------------------------------------------------------------
 
 
+def _clock_behind(run: _Run, issue: store.StoredIssue | None, tally: _Tally) -> bool:
+    if issue is None or run.now_ms >= issue.state.last_seen_ms:
+        return False
+    tally.clock_behind += 1
+    return True
+
+
+def _rates(run: _Run, past: Mapping[int, int], group: _Group) -> tuple[float | None, int]:
+    """The issue's usual hourly rate over the seven days before this hour, and its count in this
+    hour, both by event time and with this batch included."""
+    now_hour = _hour(run.now_ms)
+    merged = Counter(past) + group.hours
+    rate = baseline([n for hour, n in merged.items() if now_hour - _BASELINE_MS <= hour < now_hour])
+    return rate, merged.get(now_hour, 0)
+
+
 async def _observe_issue(
     conn: AsyncConnection,
     run: _Run,
     source: StoredSource,
     key: IssueKey,
     group: _Group,
+    stored: store.StoredIssue | None,
+    past: Mapping[int, int],
+    tally: _Tally,
     *,
-    hard_rule: bool,
-) -> tuple[list[Transition], bool]:
-    """Count a group into its issue; return the transitions and whether the issue is muted."""
-    stored = await store.find_issue(conn, key)
-    rate, this_hour = (None, 0) if key.kind != "log" else await _rates(conn, run, stored, group)
+    hard_rule: bool = False,
+) -> tuple[list[Transition], bool] | None:
+    """Count a group into its issue; return the transitions and whether the issue is muted, or
+    None if the issue was left alone because the clock is behind it."""
+    if _clock_behind(run, stored, tally):
+        return None
+    rate, this_hour = _rates(run, past, group) if key.kind == "log" else (None, 0)
     state = None if stored is None else replace(stored.state, baseline_per_hour=rate)
     observed, transitions = observe(
         state,
@@ -463,7 +582,7 @@ async def _observe_issue(
             conn,
             key,
             observed,
-            title=group.title,
+            title=group.title[:_TITLE_CHARS],
             level=group.level,
             hard_rule=hard_rule,
             during_learning=source.learning_until_ms > run.now_ms,
@@ -479,26 +598,16 @@ async def _observe_issue(
         first=group.first,
         recent=list(group.recent),
         keep_first=run.settings.samples_first,
+        keep_recent=run.settings.samples_recent,
     )
     await store.add_transitions(conn, issue_id, run.now_ms, transitions)
     muted = stored is not None and (stored.muted_until_ms or 0) > run.now_ms
     return transitions, muted
 
 
-async def _rates(
-    conn: AsyncConnection, run: _Run, stored: store.StoredIssue | None, group: _Group
-) -> tuple[float | None, int]:
-    """The issue's usual hourly rate over the seven days before this hour, and its count in this
-    hour, both by event time and with this batch included."""
-    now_hour = _hour(run.now_ms)
-    week_start = now_hour - _BASELINE_MS
-    past = {} if stored is None else await store.hour_counts(conn, stored.id, week_start, now_hour)
-    merged = Counter(past) + group.hours
-    rate = baseline([n for hour, n in merged.items() if week_start <= hour < now_hour])
-    return rate, merged.get(now_hour, 0)
-
-
-async def _quiet(conn: AsyncConnection, run: _Run, issue: store.StoredIssue) -> None:
+async def _quiet(conn: AsyncConnection, run: _Run, issue: store.StoredIssue, tally: _Tally) -> None:
+    if _clock_behind(run, issue, tally):
+        return
     quieted, transitions = quiet(
         issue.state,
         now_ms=run.now_ms,
@@ -522,10 +631,19 @@ async def _raise_observation(
     sample = (run.now_ms, observation.detail)
     group = _Group(observation.title, [sample], deque([sample]), count=1)
     key = IssueKey(source.id, stream_id, "observation", f"obs:{observation.key}")
-    transitions, _ = await _observe_issue(
-        conn, run, source, key, group, hard_rule=observation.hard_rule
+    found = await store.find_issues(conn, source.id, stream_id, key.kind, [key.key])
+    seen = await _observe_issue(
+        conn,
+        run,
+        source,
+        key,
+        group,
+        found.get(key.key),
+        {},
+        tally,
+        hard_rule=observation.hard_rule,
     )
-    if _NEW.intersection(transitions):
+    if seen is not None and _NEW.intersection(seen[0]):
         tally.new_issues += 1
 
 
@@ -542,4 +660,4 @@ async def _apply_observations(
     keys = {f"obs:{o.key}" for o in raised}
     for issue in await store.unresolved_issues(conn, source.id, stream_id, "observation"):
         if issue.key not in keys:
-            await _quiet(conn, run, issue)
+            await _quiet(conn, run, issue, tally)

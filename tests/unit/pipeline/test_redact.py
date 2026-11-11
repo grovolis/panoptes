@@ -60,6 +60,7 @@ from corpus.secrets import (
     WORD_THEN_TOKEN_CASES,
 )
 from panoptes.pipeline import redact
+from panoptes.pipeline.normalise import TRUNCATED, clean_text
 from panoptes.pipeline.redact import REDACTED, Redactor
 from panoptes.pipeline.redaction import text as redaction_text
 from panoptes.pipeline.redaction.words import (
@@ -1908,3 +1909,19 @@ def test_a_long_chain_of_values_that_end_in_keys_is_read_through(lead: str) -> N
     # text was replaced.
     out = Redactor().redact(lead + '"a"token":' * 5000 + f'"{SHORT_6}"')
     assert out.startswith(lead) and SHORT_6 not in out and out.count(REDACTED) > 5000
+
+
+def test_a_token_cut_by_the_line_limit_is_redacted() -> None:
+    cut = clean_text("login token ghp_" + "a" * 36, 30)
+    assert cut.endswith(TRUNCATED) and "ghp_" in cut
+    assert Redactor().redact(cut) == "login token [redacted]" + TRUNCATED
+
+
+def test_only_the_token_against_the_cut_is_redacted() -> None:
+    redactor = Redactor()
+    assert redactor.redact("a b cdef" + TRUNCATED + "\nnext line") == (
+        "a b [redacted]" + TRUNCATED + "\nnext line"
+    )
+    assert redactor.redact("nothing cut here") == "nothing cut here"
+    once = redactor.redact('password="x' + TRUNCATED)
+    assert redactor.redact(once) == once and "x" + TRUNCATED not in once

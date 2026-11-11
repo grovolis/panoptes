@@ -47,6 +47,10 @@ Anything that folds case is ASCII-only. A change that adds a rule needs a pathol
 case in the tests (the rule's own start repeated, joined by each character that its run can
 hold) and a row in the generated matrix.
 
+A line cut at the length limit ends in the truncation marker, and a secret cut there no longer
+has the shape a rule knows it by. So the token right before each marker is redacted whatever it
+looks like, unless it already ends in one.
+
 Extra patterns come from the user and are trusted for what they match, not for how they match.
 They run after the built-in rules, on the text between markers, so they cannot rewrite one, and
 an empty match changes nothing. Python's regular expressions have no time limit, so a pattern
@@ -57,6 +61,7 @@ whoever writes one has to avoid nested repetition.
 import re
 from collections.abc import Sequence
 
+from panoptes.pipeline.normalise import TRUNCATED
 from panoptes.pipeline.redaction.commands import redact_flags, redact_tool_flags
 from panoptes.pipeline.redaction.markup import redact_markup
 from panoptes.pipeline.redaction.pairs import redact_pairs
@@ -125,6 +130,20 @@ def _built_in(text: str) -> str:
     return REDACTED
 
 
+def _cut_tokens(text: str) -> str:
+    if TRUNCATED not in text:
+        return text
+    parts = text.split(TRUNCATED)
+    for i, head in enumerate(parts[:-1]):
+        start = len(head)
+        while start > 0 and not head[start - 1].isspace():
+            start -= 1
+        token = head[start:]
+        if token and not token.endswith(REDACTED):
+            parts[i] = head[:start] + REDACTED
+    return TRUNCATED.join(parts)
+
+
 def _whole(found: re.Match[str]) -> str:
     return REDACTED if found.group(0) else ""
 
@@ -146,7 +165,7 @@ class Redactor:
 
     def redact(self, text: str) -> str:
         try:
-            text = _built_in(text)
+            text = _cut_tokens(_built_in(text))
             for pattern in self._extra:
                 text = REDACTED.join(pattern.sub(_whole, part) for part in text.split(REDACTED))
         except Exception:

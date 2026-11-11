@@ -175,6 +175,12 @@ def test_out_of_memory_is_raised_once_per_stop() -> None:
     assert next(o for o in seen[0] if o.key == "oom_killed").hard_rule
 
 
+def test_an_old_kill_seen_for_the_first_time_is_not_raised() -> None:
+    long_ago = info(status="exited", exit_code=137, oom_killed=True, finished_ms=T0 - 25 * 60 * MIN)
+    found, _ = docker_observations(None, long_ago, now_ms=T0, settings=S)
+    assert keys(found) == ["exited"]
+
+
 def test_out_of_memory_without_a_stop_time_is_not_raised() -> None:
     assert runs((T0, info(oom_killed=True))) == [[]]
 

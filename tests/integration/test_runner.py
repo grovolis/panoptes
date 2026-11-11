@@ -1,5 +1,6 @@
+import asyncio
 import itertools
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -11,10 +12,12 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from fakes.docker import FakeContainer, FakeDocker, TransportFailure, client_for, docker_ts
 from panoptes.config import Settings
 from panoptes.db import schema
+from panoptes.db.engine import create_engine
 from panoptes.pipeline.fingerprint import fingerprint, template
 from panoptes.pipeline.runner import RunSummary, run_once
 from panoptes.sources.base import LogBatch, Source, StreamInfo
 from panoptes.sources.docker import DockerSource
+from panoptes.store import pipeline as store
 from panoptes.store.settings import set_setting
 
 MIN = 60_000
@@ -583,6 +586,7 @@ async def test_run_row_matches_the_summary(env: Env) -> None:
     assert run.error == s.errors[0]
     s2 = await env.run(T0 + 5 * MIN)
     [_, second] = await env.rows(schema.runs)
+    assert s.run_id is not None
     assert (second.id, second.error, s2.run_id) == (s.run_id + 1, None, s.run_id + 1)
 
 
@@ -611,3 +615,200 @@ async def test_an_ignored_container_is_listed_but_neither_read_nor_observed(env:
         ("quiet", True, True),
         ("nologs", False, False),
     }
+
+
+async def test_recent_samples_are_kept_across_runs(env: Env) -> None:
+    app = env.fake.add("app", lines=[err("job 1 failed")])
+    await env.run(T0)
+    for n in range(2, 6):
+        env.fake.log(app, [err(f"job {n} failed")], at_ms=T0 + n * MIN)
+        await env.run(T0 + n * 5 * MIN)
+    [issue] = await env.issues()
+    assert await env.samples(issue.id, "first") == [f"ERROR job {n} failed" for n in (1, 2, 3)]
+    assert await env.samples(issue.id, "recent") == [f"ERROR job {n} failed" for n in (3, 4, 5)]
+
+
+async def test_an_observation_keeps_its_latest_samples(env: Env) -> None:
+    env.fake.add("app", health="unhealthy")
+    for minutes in range(0, 10):
+        await env.run(T0 + minutes * MIN)
+    unhealthy = await env.issue("obs:unhealthy")
+    assert len(await env.samples(unhealthy.id, "recent")) == 3
+    assert len(await env.samples(unhealthy.id, "first")) == 3
+
+
+async def test_a_clock_gone_back_skips_the_issues_it_would_corrupt(env: Env) -> None:
+    gone = env.fake.add("gone", lines=[err("job 4 failed")])
+    live = env.fake.add("live", lines=[err("disk almost full")])
+    await env.run(T0)
+    env.fake.remove(gone)
+    env.fake.log(live, [err("disk almost full")])
+    env.fake.add("later", lines=[err("cache cold")])
+    s = await env.run(T0 - 10 * MIN)
+    [error] = s.errors
+    assert "clock" in error and "2 issues" in error
+    assert (await env.stream("later")).checkpoint is not None
+    assert {i.title: i.count for i in await env.issues()} == {
+        "ERROR job <n> failed": 1,
+        "ERROR disk almost full": 1,
+        "ERROR cache cold": 1,
+    }
+    [_, run] = await env.rows(schema.runs)
+    assert run.error == error
+    s = await env.run(T0 + 5 * MIN)
+    assert s.errors == ()
+
+
+async def test_a_failure_in_one_source_leaves_the_next_one_read(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = FakeHost()
+    other_id = await env.insert(
+        schema.sources,
+        kind="docker_local",
+        name="other",
+        config={},
+        created_ms=T0 - 10 * DAY,
+        learning_until_ms=T0 - 7 * DAY,
+    )
+    env.sources[other_id] = DockerSource(client_for(other.docker))
+    env.fake.add("app", lines=[err("job 4 failed")])
+    other.add("db", lines=[err("disk almost full")])
+    real = store.mark_reachable
+
+    async def broken(conn: Any, source_id: int, now_ms: int) -> None:
+        if source_id == env.source_id:
+            raise RuntimeError('cannot store password="hunter2-very-secret"')
+        await real(conn, source_id, now_ms)
+
+    monkeypatch.setattr(store, "mark_reachable", broken)
+    try:
+        s = await env.run(T0)
+    finally:
+        await env.sources[other_id].aclose()
+    assert any(e.startswith("local: ") for e in s.errors)
+    assert not any("hunter2" in e for e in s.errors)
+    assert {st.key for st in await env.streams()} == {"app", "db"}
+    assert s.new_issues == 2 and len(await env.rows(schema.runs)) == 1
+
+
+async def test_a_stream_whose_failure_cannot_be_recorded_still_lets_the_run_finish(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env.fake.add("app", lines=[err("job 4 failed")])
+    env.fake.add("db", lines=[err("disk almost full")])
+
+    async def broken(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(store, "claim_checkpoint", broken)
+    monkeypatch.setattr(store, "save_stream", broken)
+    s = await env.run(T0)
+    assert len(s.errors) == 2 and s.events_read == 0
+    [run] = await env.rows(schema.runs)
+    assert run.id == s.run_id
+
+
+async def test_a_run_whose_row_cannot_be_written_still_returns(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env.fake.add("app", lines=[err("job 4 failed")])
+
+    async def broken(*args: Any, **kwargs: Any) -> int:
+        raise RuntimeError("disk I/O error")
+
+    monkeypatch.setattr(store, "insert_run", broken)
+    s = await env.run(T0)
+    assert s.run_id is None and s.new_issues == 1
+    assert "could not be recorded" in s.errors[-1]
+
+
+async def test_a_database_that_cannot_be_opened_does_not_raise(
+    env: Env, break_database: Callable[[], None]
+) -> None:
+    break_database()
+    s = await env.run(T0)
+    assert s.run_id is None and s.errors
+
+
+async def test_an_unexpected_error_is_logged_by_type_and_place_only(
+    env: Env, caplog: pytest.LogCaptureFixture
+) -> None:
+    env.fake.add("bad", lines=[err("job 4 failed")])
+    inner = env.sources[env.source_id]
+    assert isinstance(inner, DockerSource)
+    await run_once(env.engine, {env.source_id: BrokenStream(inner, "bad")}, now_ms=T0)
+    [record] = [r for r in caplog.records if r.name == "panoptes.pipeline.runner"]
+    message = record.getMessage()
+    assert "RuntimeError" in message and "test_runner.py:" in message
+    assert "hunter2" not in message and record.exc_info is None
+
+
+def lines_of(n: int) -> list[str]:
+    return [err(f"job {i} failed") if i % 11 == 0 else info(f"tick {i}") for i in range(n)]
+
+
+async def assert_counted_once(env: Env, summaries: Sequence[RunSummary]) -> None:
+    [pattern_total] = [sum(p.count for p in await env.rows(schema.patterns))]
+    assert pattern_total == 220
+    [issue] = await env.issues()
+    assert issue.count == 20
+    assert sum(s.events_read for s in summaries) == 220
+    errors = [e for s in summaries for e in s.errors]
+    assert len(errors) == 1 and "Another run already read this stream" in errors[0]
+
+
+async def test_overlapping_runs_count_each_line_once(env: Env) -> None:
+    env.fake.add("app", lines=lines_of(220))
+    # Slow enough that each run reads the stream before the other has stored it.
+    env.fake.docker.slow = 0.002
+    summaries = await asyncio.gather(env.run(T0), env.run(T0))
+    await assert_counted_once(env, summaries)
+
+
+async def test_runs_from_two_processes_count_each_line_once(env: Env, settings: Settings) -> None:
+    env.fake.add("app", lines=lines_of(220))
+    # Slow enough that each run reads the stream before the other has stored it.
+    env.fake.docker.slow = 0.002
+    second_engine = create_engine(settings.database_path)
+    second_source = DockerSource(client_for(env.fake.docker))
+    try:
+        summaries = await asyncio.gather(
+            env.run(T0), run_once(second_engine, {env.source_id: second_source}, now_ms=T0)
+        )
+    finally:
+        await second_source.aclose()
+        await second_engine.dispose()
+    await assert_counted_once(env, summaries)
+
+
+async def test_a_checkpoint_the_source_cannot_read_starts_again_and_is_recorded(env: Env) -> None:
+    app = env.fake.add("app", lines=[err("job 4 failed")])
+    await env.run(T0)
+    async with env.engine.begin() as conn:
+        await conn.execute(sa.update(schema.streams).values(checkpoint="not a checkpoint"))
+    env.fake.log(app, [err("job 5 failed")])
+    s = await env.run(T0 + 5 * MIN)
+    assert (s.errors, s.events_read) == ((), 2)
+    assert [c.kind for c in await env.changes()] == ["created", "checkpoint_reset"]
+    assert (await env.stream("app")).checkpoint != "not a checkpoint"
+
+
+async def test_hitting_the_open_issue_cap_is_logged_once(
+    env: Env, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(store, "MAX_OPEN_ISSUES", 2)
+    monkeypatch.setattr(store, "_cap_reported", False)
+    env.fake.add("app", lines=[err("job 4 failed"), err("disk full"), err("cache cold")])
+    await env.run(T0)
+    await env.run(T0 + 5 * MIN)
+    await env.run(T0 + 10 * MIN)
+    capped = [r for r in caplog.records if "open issues" in r.getMessage()]
+    assert len(capped) == 1 and capped[0].levelname == "WARNING"
+
+
+async def test_a_long_title_is_cut(env: Env) -> None:
+    env.fake.add("app", lines=[err("failed " + "word " * 200)])
+    await env.run(T0)
+    [issue] = await env.issues()
+    assert len(issue.title) <= 300

@@ -9,6 +9,7 @@ from panoptes.sources.base import StreamInfo
 from panoptes.store.settings import PipelineSettings
 
 _MINUTE_MS = 60_000
+_HOUR_MS = 60 * _MINUTE_MS
 
 
 @dataclass(frozen=True)
@@ -47,7 +48,7 @@ def docker_observations(
     found = [
         *_unhealthy(unhealthy_since, now_ms, settings),
         *_restart_loop(samples, settings),
-        *_oom_killed(previous, info),
+        *_oom_killed(previous, info, now_ms, settings),
         *_exited(info),
     ]
     snapshot = StreamSnapshot(
@@ -109,13 +110,18 @@ def _restart_loop(
     ]
 
 
-def _oom_killed(previous: StreamSnapshot | None, info: StreamInfo) -> list[Observation]:
+def _oom_killed(
+    previous: StreamSnapshot | None, info: StreamInfo, now_ms: int, settings: PipelineSettings
+) -> list[Observation]:
     state = info.state
     if not state.oom_killed or state.finished_ms is None:
         return []
     # Docker keeps the flag until the next stop, so only a stop not seen before is a new kill.
     seen_ms = None if previous is None else previous.finished_ms
     if seen_ms is not None and state.finished_ms <= seen_ms:
+        return []
+    # On a first sighting, only a kill as recent as the logs read for it is news.
+    if previous is None and now_ms - state.finished_ms > settings.first_read_hours * _HOUR_MS:
         return []
     return [
         Observation(
