@@ -1,6 +1,8 @@
+import dataclasses
 import json
 import logging
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -133,3 +135,55 @@ async def set_setting(conn: AsyncConnection, key: str, value: object) -> None:
             index_elements=[settings.c.key], set_={"value": statement.excluded.value}
         )
     )
+
+
+class InvalidSettings(ValueError):
+    """Settings that were refused, each field with one sentence saying what it must be. The
+    value itself is never repeated, since a caller may have passed it on from anywhere."""
+
+    def __init__(self, fields: dict[str, str]) -> None:
+        super().__init__(
+            "Some settings are not valid: "
+            + ", ".join(ascii(name[:_MAX_KEY_LOGGED]) for name in fields)
+        )
+        self.fields = fields
+
+
+def pipeline_bounds() -> dict[str, tuple[int, int]]:
+    return dict(_BOUNDS)
+
+
+def pipeline_defaults() -> dict[str, int | float]:
+    # A level as its number, which is what is stored and what a client sends back.
+    return {
+        name: int(value) if isinstance(value, Level) else value
+        for name, value in dataclasses.asdict(_DEFAULTS).items()
+    }
+
+
+def _requirement(name: str) -> str:
+    if name == "min_level":
+        numbers = [str(int(level)) for level in Level]
+        return f"Must be one of {', '.join(numbers[:-1])} or {numbers[-1]}."
+    low, high = _BOUNDS[name]
+    kind = "a number" if isinstance(getattr(_DEFAULTS, name), float) else "a whole number"
+    return f"Must be {kind} from {low} to {high}."
+
+
+async def set_pipeline_settings(conn: AsyncConnection, values: Mapping[str, object]) -> None:
+    """Write pipeline settings, all or none. Only names that `_BOUNDS` lists are accepted, which
+    is what keeps every other row of the table, the run lease among them, out of reach."""
+    problems: dict[str, str] = {}
+    checked: dict[str, int | float] = {}
+    for name, value in values.items():
+        if name not in _BOUNDS:
+            problems[name] = "Not a setting."
+            continue
+        try:
+            checked[name] = _validated(name, value)
+        except ValueError:
+            problems[name] = _requirement(name)
+    if problems:
+        raise InvalidSettings(problems)
+    for name, value in checked.items():
+        await set_setting(conn, PREFIX + name, int(value) if isinstance(value, Level) else value)
