@@ -59,8 +59,9 @@ def _redact_elements(text: str) -> str:
     """Redact the text of each sensitive element that has no child elements.
 
     The text runs to the first closing tag, which has to be the element's own (in any case),
-    and may hold a `<` or a CDATA section. The closing tag found for one element is remembered
-    for the next, so that a run of opening tags with no close is searched once.
+    and may hold a `<` or a CDATA section; with no closing tag after it, to the end of the
+    text. The closing tag found for one element is remembered for the next, so that a run of
+    opening tags with no close is searched once.
     """
     edits: list[Edit] = []
     position = 0
@@ -79,6 +80,10 @@ def _redact_elements(text: str) -> str:
         if not searched or (closing is not None and closing.start() < position):
             closing, searched = _CLOSING.search(text, position), True
         if closing is None:
+            # Never closed: the event ended inside the element, often because a joiner ended it
+            # at the unindented closing tag, so what follows the tag is its text.
+            if not _keeps(kind, text[position:].strip()):
+                edits.append(Edit(position, len(text), REDACTED))
             break
         if lower_ascii(closing.group(1)) != lower_ascii(name):
             continue

@@ -320,9 +320,15 @@ def _cookie_value(pair: _Pair) -> Redaction:
 
 
 def _block_value(pair: _Pair, line_end: int, scalar: bool) -> Redaction:
-    """A YAML block under the key: a block scalar (`password: |`), a mapping or a list."""
+    """A YAML block under the key: a block scalar (`password: |`), a mapping or a list.
+
+    A secret key takes the block wherever it stands on its line: in a real event the first line
+    starts with the logger's time and level, so the key is never first there. Any other key
+    takes one only where it starts its line, since in the middle of one (`could not read
+    token:`) it ends a sentence, and the indented lines after it are a stack trace.
+    """
     text = pair.text
-    if not scalar and not key_starts_line(text, pair.key_start):
+    if not scalar and pair.key.kind != SECRET and not key_starts_line(text, pair.key_start):
         return line_end, []
     indent = line_indent(text, pair.key_start)
     block_end, block = redact_block(text, line_end + 1, indent, scalar)
@@ -500,6 +506,9 @@ def _value_edits(pair: _Pair, scan: _Scan) -> Redaction:
     delimited = _one_value(pair, start)
     if delimited is not None:
         return delimited
+    if text[start] == "\n":
+        # Nothing on the key's own line: a header or a cookie key may still head a block.
+        return _bare_value(pair, scan)
     if pair.separator == ":" and not pair.quoted_key and pair.key.header:
         return _header_value(pair)
     if pair.key.cookie:

@@ -86,6 +86,36 @@ _NODE_CARET = re.compile(r"[ \t]*\^+[ \t]*$")
 _NODE_EMITTED = ("Emitted '", " at:")
 _NODE_VERSION = re.compile(r"Node\.js v\d+[.\d]*$")
 
+# A private key's armour lines. A logger that prefixes every line it writes makes each line of a
+# key its own event, and redaction only sees a key whole inside one event, so the lines from a
+# BEGIN to its END stay together, beyond the usual cap: a 4096-bit RSA key has 51 lines of body.
+# Only lines that look like the inside of a key join, so that text quoting a BEGIN line does not
+# swallow the lines after it.
+_KEY_ARMOUR = re.compile(
+    r"-{5}(BEGIN|END)[ A-Z0-9]{0,40}PRIVATE KEY(?: BLOCK)?-{5}", re.IGNORECASE | re.ASCII
+)
+_KEY_BODY = re.compile(
+    r"(?:^|[ \t])"
+    r"(?:[A-Za-z0-9+/]{16,}={0,2}|[A-Za-z0-9+/]*={1,2}|(?:Proc-Type|DEK-Info|Comment):.*)"
+    r"[ \t]*$",
+    re.ASCII,
+)
+KEY_BLOCK_LINES = 128
+
+
+def _opens_key(text: str, inside: bool) -> bool:
+    """Whether a private key block is still open after this line, given whether it was before."""
+    if "-----" not in text:
+        return inside
+    for armour in _KEY_ARMOUR.finditer(text):
+        inside = armour.group(1).upper() == "BEGIN"
+    return inside
+
+
+def _continues_key(text: str) -> bool:
+    return not text.strip() or "-----" in text or _KEY_BODY.search(text) is not None
+
+
 # What a line is, for deciding whether it continues the event before it.
 _BLANK, _INDENTED, _TRACEBACK_START, _CAUSED, _CHAIN, _OTHER = range(6)
 # Where a Python traceback has got to. A traceback is closed by its exception line, and a chain
@@ -208,11 +238,21 @@ def _group(lines: Iterable[RawLine], max_lines: int) -> Iterator[tuple[RawLine, 
     exception: RawLine | None = None
     state = _OUTSIDE
     traceback = False
+    in_key = False
     # An event that the cap cut off from its beginning is not marked as a trace again: the first
     # part carries that, and a long stack would otherwise raise one error per fifty frames.
     markable = True
 
     for line in lines:
+        if in_key:
+            room = len(texts) + len(held) < max(max_lines, KEY_BLOCK_LINES)
+            in_key = first is not None and room and _continues_key(line.text)
+            if in_key:
+                texts.extend(blank.text for blank in held)
+                held.clear()
+                texts.append(line.text)
+                in_key = _opens_key(line.text, in_key)
+                continue
         kind = _kind(line.text)
         if exception is not None and first is not None:
             if kind == _INDENTED and _FRAME.match(line.text):
@@ -221,6 +261,7 @@ def _group(lines: Iterable[RawLine], max_lines: int) -> Iterator[tuple[RawLine, 
                 yield first, texts, traceback and markable
                 first, texts, traceback, markable = exception, [exception.text], False, True
                 state = _OUTSIDE
+                in_key = _opens_key(exception.text, False)
             exception = None
         if (
             first is not None
@@ -264,7 +305,9 @@ def _group(lines: Iterable[RawLine], max_lines: int) -> Iterator[tuple[RawLine, 
                 state = _OUTSIDE
             traceback = False
             markable = not capped
+            in_key = False
         state, traceback = _advance(kind, state, traceback, line.text)
+        in_key = _opens_key(line.text, in_key)
 
     if exception is not None and first is not None:
         yield first, texts, traceback and markable

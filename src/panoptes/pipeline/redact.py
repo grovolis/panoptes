@@ -15,8 +15,9 @@ it is applied:
    tokens, webhook paths, and the credentials of a URL.
 2. On a command line, the password flags of a few named tools go, each within its own
    command, which a shell operator ends with or without blanks around it.
-3. In XML and HTML, the text of an element with a sensitive name goes, and the `value` of a
-   tag whose `name`, `key` or `id` is sensitive.
+3. In XML and HTML, the text of an element with a sensitive name goes, to the end of the text
+   if the element is never closed, and the `value` of a tag whose `name`, `key` or `id` is
+   sensitive.
 4. After `Bearer`, `Basic` or SMTP `AUTH`, the next word is the credential, unless it is an
    ordinary word; after `PASSWORD` or `IDENTIFIED BY` in SQL, the quoted string is.
 5. After a flag or a word with a sensitive name, the value or the long token that follows goes.
@@ -24,7 +25,9 @@ it is applied:
    its value. A prose key (`token`, `session`, `auth`) keeps the ordinary words that follow it
    in a sentence, and loses its value everywhere else. A `value` named by the `name` beside
    it (`{"name": "DB_PASSWORD", "value": …}`) is the value of that name. A value that is an
-   object, a list or a YAML block loses every scalar in it.
+   object, a list or a YAML block loses every scalar in it. A secret key that ends its line
+   heads a YAML block wherever it stands on the line, since the first line of a real event
+   starts with the logger's own prefix.
 
 A value or a credential that is not quoted runs to the next white space, whatever punctuation
 it holds or starts with: `password=x,user=y` loses both, because a password may hold a comma.

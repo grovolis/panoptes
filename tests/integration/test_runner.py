@@ -9,6 +9,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from corpus import secrets as secret_corpus
 from fakes.docker import FakeContainer, FakeDocker, TransportFailure, client_for, docker_ts
 from panoptes import process
 from panoptes.config import Settings
@@ -207,18 +208,61 @@ async def test_repeats_add_to_the_count_not_to_the_issues(env: Env) -> None:
     assert await env.events(issue.id) == ["created"]
 
 
+def _secret_cases() -> list[tuple[str, list[str]]]:
+    found: dict[str, list[str]] = {}
+    for name in sorted(dir(secret_corpus)):
+        cases = getattr(secret_corpus, name)
+        if name.endswith("CASES") and isinstance(cases, list):
+            found.update(cases)
+    return list(found.items())
+
+
 async def test_no_secret_reaches_the_database_file(env: Env) -> None:
-    env.fake.add(
-        "app", lines=[err('login failed password="hunter2-very-secret" token=ghp_' + "a" * 36)]
-    )
-    await run_once(env.engine, env.sources, now_ms=T0)
-    [issue] = await env.issues()
-    assert "[redacted]" in (await env.samples(issue.id, "first"))[0]
+    # Every case of the corpus, each from its own container and written a line at a time behind
+    # a logger's prefix, read through Docker's framing, joined, redacted and stored.
+    cases = _secret_cases()
+    for number, (text, _) in enumerate(cases):
+        first, *rest = text.split("\n")
+        env.fake.add(f"case{number}", lines=[err(first), *rest])
+    s = await run_once(env.engine, env.sources, now_ms=T0)
+    assert s.errors == () and s.candidates >= len(cases)
+    assert len(await env.issues()) > len(cases) // 2
+    stored = await _stored_text_by_stream(env)
+    leaks = [
+        (text, secret)
+        for number, (text, found) in enumerate(cases)
+        for secret in found
+        if any(secret in kept for kept in stored.get(f"case{number}", []))
+    ]
+    assert leaks == []
+    # A secret of one case may be ordinary text in another (a user name, a word), so the file
+    # is searched for the secrets that no case keeps as text.
+    secrets = {secret for _, found in cases for secret in found}
+    kept_elsewhere = {
+        secret
+        for secret in secrets
+        for text, found in cases
+        if secret not in found and secret in text
+    }
     # Once while the write-ahead log still holds the run's pages, and once after it is folded in.
     for _ in range(2):
         blob = b"".join(p.read_bytes() for p in env.data_dir.glob("panoptes.db*"))
-        assert b"hunter2-very-secret" not in blob and b"ghp_aaaa" not in blob
+        assert sorted(s for s in secrets - kept_elsewhere if s.encode() in blob) == []
         await env.engine.dispose()
+
+
+async def _stored_text_by_stream(env: Env) -> dict[str, list[str]]:
+    issues, streams, samples = schema.issues, schema.streams, schema.issue_samples
+    query = sa.select(streams.c.name, issues.c.title, samples.c.text).select_from(
+        issues.join(streams, streams.c.id == issues.c.stream_id).join(
+            samples, samples.c.issue_id == issues.c.id
+        )
+    )
+    stored: dict[str, list[str]] = {}
+    async with env.engine.connect() as conn:
+        for name, title, text in await conn.execute(query):
+            stored.setdefault(name, []).extend([title, text])
+    return stored
 
 
 async def test_samples_keep_the_first_three_and_the_latest_three(env: Env) -> None:

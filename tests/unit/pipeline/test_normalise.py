@@ -691,6 +691,51 @@ def test_a_cap_never_lets_a_held_blank_line_push_an_event_over_it() -> None:
         assert all(e.text.count("\n") + 1 <= cap for e in events), cap
 
 
+DASHES = "-" * 5
+KEY_LINE = "FakeKeyBody0" * 5 + "Fake"
+
+
+def _key(prefix: str, body_lines: int, *, end: bool = True) -> list[str]:
+    lines = [f"{prefix}{DASHES}BEGIN RSA PRIVATE KEY{DASHES}"]
+    lines += [f"{prefix}{KEY_LINE}"] * body_lines + [f"{prefix}QUJD=="]
+    if end:
+        lines.append(f"{prefix}{DASHES}END RSA PRIVATE KEY{DASHES}")
+    return lines
+
+
+@pytest.mark.parametrize("prefix", ["", "ERROR ", "2026-11-10 10:00:00 ERROR [app] "])
+def test_a_private_key_block_is_one_event_whatever_prefix_its_lines_carry(prefix: str) -> None:
+    lines = [*_key(prefix, 3), "INFO after"]
+    assert line_counts(raw(*lines)) == [6, 1]
+
+
+def test_a_private_key_block_longer_than_the_cap_stays_whole() -> None:
+    lines = [*_key("ERROR ", 51), "INFO after"]
+    assert line_counts(raw(*lines)) == [54, 1]
+
+
+def test_a_private_key_block_is_bounded_and_ends_at_a_line_that_is_no_part_of_a_key() -> None:
+    endless = _key("ERROR ", 400, end=False)
+    assert line_counts(raw(*endless))[0] == 128
+    quoted = ["WARN expected -----BEGIN PRIVATE KEY----- at the start", "INFO next", "INFO done"]
+    assert line_counts(raw(*quoted)) == [1, 1, 1]
+    encrypted = [
+        f"{DASHES}BEGIN RSA PRIVATE KEY{DASHES}",
+        "Proc-Type: 4,ENCRYPTED",
+        "DEK-Info: AES-128-CBC,00FF00FF",
+        "",
+        KEY_LINE,
+        f"{DASHES}END RSA PRIVATE KEY{DASHES}",
+    ]
+    assert line_counts(raw(*encrypted, "next")) == [6, 1]
+
+
+def test_a_private_key_block_on_one_line_joins_nothing() -> None:
+    pem = f"{DASHES}BEGIN PRIVATE KEY{DASHES}\\n{KEY_LINE}\\n{DASHES}END PRIVATE KEY{DASHES}"
+    one = f'{{"pem":"{pem}"}}'
+    assert line_counts(raw(one, KEY_LINE)) == [1, 1]
+
+
 def test_a_joined_event_takes_the_time_and_stream_of_its_first_line() -> None:
     lines = [
         RawLine(500, "head", stderr=True),
@@ -1037,6 +1082,17 @@ def test_a_pathological_banner_line_is_joined_well_inside_a_second(
     events = list(to_events(raw(*head, line, line + "x", "\tat a.B.c(B.java:1)"), 10 * SIZE))
     assert time.perf_counter() - started < 1.0
     assert sum(e.lines for e in events) == len(head) + 3
+
+
+@pytest.mark.parametrize(
+    "unit", ["-----", "-----BEGIN PRIVATE KEY-----", "a ", "a= ", "A" * 15 + " ", "Proc-Type:"]
+)
+def test_a_pathological_line_inside_a_key_block_is_joined_well_inside_a_second(unit: str) -> None:
+    line = _repeat(unit)
+    started = time.perf_counter()
+    events = list(to_events(raw(f"{DASHES}BEGIN PRIVATE KEY{DASHES}", line, line + "x"), 10 * SIZE))
+    assert time.perf_counter() - started < 1.0
+    assert sum(e.lines for e in events) == 3
 
 
 def test_a_flood_of_short_lines_is_joined_in_linear_time() -> None:
