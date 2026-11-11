@@ -39,6 +39,11 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 pass() { echo "ok: $1"; }
+# The results of the image's own health check, which say why Docker thinks it failed.
+health_log() {
+    echo "health of $1:" >&2
+    docker inspect -f '{{json .State.Health}}' "$1" >&2 || true
+}
 fail() {
     echo "FAIL: $1"
     failures=$((failures + 1))
@@ -72,6 +77,7 @@ elif [ "$(docker inspect -f '{{.State.Running}}' "$hub" 2>/dev/null || echo fals
 else
     fail "container is '$status', not healthy within $health_wait s"
     docker logs --tail 40 "$hub" >&2 || true
+    health_log "$hub"
 fi
 
 port=$(docker port "$hub" 7266/tcp 2>/dev/null | sed -n '1s/.*://p' || true)
@@ -177,6 +183,15 @@ if [ "$status" = healthy ] && [ "$(echo "$uids" | awk '{print $2 $3 $4 $5}')" = 
 else
     fail "started as root, the hub should be healthy as uid 10001, got '$status' and: $uids"
     docker logs --tail 40 "$as_root" >&2 || true
+    health_log "$as_root"
+    # DIAGNOSTIC: how long the health check takes as root and as 10001, and what it reports.
+    for who in root 10001; do
+        start=$(date +%s%N)
+        out=$(docker exec -u "$who" "$as_root" sh -c 'panoptes healthcheck; echo "exit $?"' 2>&1 || true)
+        echo "diag: healthcheck as $who took $((($(date +%s%N) - start) / 1000000)) ms: $out" >&2
+        out=$(docker exec -u "$who" "$as_root" sh -c 'id; echo HOME=$HOME; python3 -X importtime -c "import panoptes.cli" 2>&1 | sort -t"|" -k2 -n | tail -5; grep -E "^(Cap|NoNew)" /proc/self/status' 2>&1 || true)
+        echo "diag: as $who: $out" >&2
+    done
 fi
 
 if [ "$failures" -ne 0 ]; then
