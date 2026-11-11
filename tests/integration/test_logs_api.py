@@ -11,6 +11,7 @@ from accounts import Clock, Owner, sign_in
 from fakes.docker import FakeContainer, FakeDocker, client_for
 from panoptes.api.app import create_app
 from panoptes.config import Settings
+from panoptes.db import schema
 from panoptes.sources.docker import DockerSource
 from seed import DAY, MIN, Seed
 
@@ -234,6 +235,16 @@ async def test_gone_stream_unavailable_logs_and_unreachable_source(hub: Hub) -> 
     r = await hub.get()
     assert r.status_code == 503
     assert r.json()["detail"].startswith("Nothing accepted the connection")
+
+
+async def test_a_source_turned_off_is_not_read(hub: Hub) -> None:
+    hub.log(MIN, "still in the log")
+    await hub.seed.update(schema.sources, hub.source_id, enabled=False)
+    requests = len(hub.fake.requests)
+    r = await hub.get()
+    assert r.status_code == 503
+    assert r.json()["detail"] == "Panoptes is not reading this stream's source now."
+    assert len(hub.fake.requests) == requests
 
 
 async def test_logs_need_a_session(

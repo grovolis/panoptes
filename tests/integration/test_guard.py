@@ -368,6 +368,16 @@ async def test_streamed_body_over_the_limit_is_refused(
     assert no_hashing == []
 
 
+async def test_a_length_in_digits_other_than_ascii_is_not_read_as_one(
+    account: Owner, client: AsyncClient
+) -> None:
+    # A superscript two counts as a digit to `str.isdigit`, and `int` cannot read it.
+    headers = {k.encode(): v.encode() for k, v in (await csrf_headers(client)).items()}
+    headers |= {b"content-type": b"application/json", b"content-length": "\u00b2".encode("latin-1")}
+    r = await client.post("/api/auth/sign-in", content=b"{}", headers=headers)
+    assert r.status_code == 422
+
+
 async def test_the_limit_holds_for_a_signed_in_route_and_an_unknown_path(
     signed_in_client: AsyncClient,
 ) -> None:

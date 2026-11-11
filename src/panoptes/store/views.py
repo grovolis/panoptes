@@ -134,6 +134,8 @@ class StreamView:
     last_event_ms: int | None
     open_issues: int
     no_logs: str | None
+    # Why the last pass could not read the stream, or None when it could.
+    error: str | None
 
 
 @dataclass(frozen=True)
@@ -445,6 +447,47 @@ async def _unreachable_needs(
     return needs
 
 
+async def _unread_needs(conn: AsyncConnection) -> list[Need]:
+    c = streams.c
+    rows = await conn.execute(
+        select(
+            c.id,
+            c.name,
+            c.source_id,
+            c.last_listed_ms,
+            c.last_error,
+            sources.c.name.label("source_name"),
+        )
+        .join(sources, sources.c.id == c.source_id)
+        .where(
+            sources.c.enabled,
+            # While the source is out of reach its own row stands for every stream it has.
+            sources.c.unreachable_since_ms.is_(None),
+            c.last_error.is_not(None),
+            ~c.ignored,
+            c.logs_available,
+            ~c.gone,
+        )
+        .order_by(c.last_listed_ms, c.id)
+        .limit(MAX_STREAMS)
+    )
+    return [
+        Need(
+            reason="unread",
+            title="The stream could not be read",
+            issue_id=None,
+            source=Ref(row.source_id, row.source_name),
+            stream=Ref(row.id, row.name),
+            since_ms=row.last_listed_ms,
+            count=1,
+            level=None,
+            error=row.last_error,
+            muted=False,
+        )
+        for row in rows
+    ]
+
+
 # --- sources and streams -----------------------------------------------------------------------
 
 
@@ -479,6 +522,8 @@ def _stream_state(row: Any, open_: _Open | None, need_rank: int | None) -> str:
         return "no_logs"
     if row.gone:
         return "gone"
+    if row.last_error is not None:
+        return "unread"
     if row.checkpoint is None:
         return "not_read"
     if need_rank is not None and need_rank < _SILENT_RANK:
@@ -488,20 +533,24 @@ def _stream_state(row: Any, open_: _Open | None, need_rank: int | None) -> str:
     return "reading"
 
 
-def _source_state(s: _Source, needs: _NeedCounts) -> str:
+def _source_state(s: _Source, needs: _NeedCounts, unread: set[int]) -> str:
     if not s.enabled:
         return "off"
     if s.unreachable_since_ms is not None:
         return "unreachable"
     if s.last_ok_ms is None:
         return "not_read"
-    if s.id in needs.sources:
+    if s.id in needs.sources or s.id in unread:
         return "attention"
     return "healthy"
 
 
 async def _source_views(
-    conn: AsyncConnection, found: list[_Source], needs: _NeedCounts, now_ms: int
+    conn: AsyncConnection,
+    found: list[_Source],
+    needs: _NeedCounts,
+    unread: list[Need],
+    now_ms: int,
 ) -> list[SourceView]:
     c = streams.c
     rows = await conn.execute(
@@ -516,6 +565,7 @@ async def _source_views(
             c.gone,
             c.checkpoint,
             c.last_event_ms,
+            c.last_error,
             *hour_events(now_ms),
         )
         .order_by(c.source_id, c.gone, c.name, c.id)
@@ -539,15 +589,17 @@ async def _source_views(
                     logs_available=row.logs_available,
                     log_driver=row.log_driver,
                 ),
+                error=row.last_error,
             )
         )
+    unread_sources = {need.source.id for need in unread}
     return [
         SourceView(
             id=s.id,
             name=s.name,
             kind=s.kind,
             enabled=s.enabled,
-            state=_source_state(s, needs),
+            state=_source_state(s, needs, unread_sources),
             error=s.last_error,
             events_per_hour=sum(v.events_per_hour for v in by_source.get(s.id, [])),
             last_read_ms=s.last_ok_ms,
@@ -703,11 +755,13 @@ async def read_dashboard(
     found = await _sources(conn)
     counts = await _need_counts(conn, now_ms)
     unreachable = await _unreachable_needs(conn, found, now_ms)
-    needs = unreachable + await _issue_needs(conn, now_ms, MAX_NEEDS - len(unreachable))
+    unread = await _unread_needs(conn)
+    first = unreachable + unread
+    needs = first + await _issue_needs(conn, now_ms, MAX_NEEDS - len(first))
     needs = needs[:MAX_NEEDS]
-    total = len(unreachable) + counts.total
+    total = len(first) + counts.total
     last_run = await _last_run(conn)
-    views = await _source_views(conn, found, counts, now_ms)
+    views = await _source_views(conn, found, counts, unread, now_ms)
     kpis = await _kpis(conn, day_start_ms, await _open_issues(conn))
     learning = [
         LearningSource(s.id, s.name, s.learning_until_ms)
@@ -808,7 +862,8 @@ async def list_issues(
     if source_id is not None:
         query = query.where(c.source_id == source_id)
     if min_level is not None:
-        query = query.where(c.level >= min_level)
+        # The level is a log pattern's; an observation has none and is never filtered out by it.
+        query = query.where(or_(c.level >= min_level, c.kind == "observation"))
     if kind is not None:
         query = query.where(c.kind == kind)
     if before_id is not None:
@@ -975,6 +1030,8 @@ class LogTarget:
     source_id: int
     container_id: str
     gone: bool
+    # Whether the stream's source is turned on, and so being read at all.
+    enabled: bool
     # Why the stream's logs are not read, or None when they are.
     no_logs: str | None
 
@@ -985,8 +1042,16 @@ async def log_target(conn: AsyncConnection, stream_id: int) -> LogTarget | None:
     row = (
         await conn.execute(
             select(
-                c.source_id, c.container_id, c.gone, c.ignored, c.logs_available, c.log_driver
-            ).where(c.id == stream_id)
+                c.source_id,
+                c.container_id,
+                c.gone,
+                c.ignored,
+                c.logs_available,
+                c.log_driver,
+                sources.c.enabled,
+            )
+            .join(sources, sources.c.id == c.source_id)
+            .where(c.id == stream_id)
         )
     ).one_or_none()
     if row is None:
@@ -995,6 +1060,7 @@ async def log_target(conn: AsyncConnection, stream_id: int) -> LogTarget | None:
         source_id=row.source_id,
         container_id=row.container_id,
         gone=row.gone,
+        enabled=row.enabled,
         no_logs=no_logs_reason(
             ignored=row.ignored, logs_available=row.logs_available, log_driver=row.log_driver
         ),

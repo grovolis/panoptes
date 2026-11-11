@@ -8,6 +8,7 @@ from panoptes.db import schema
 from panoptes.store.views import (
     MUTED_FOREVER,
     Dashboard,
+    Ref,
     issue_detail,
     issue_row,
     list_issues,
@@ -93,6 +94,50 @@ async def test_unreachable_source_is_attention_and_listed_first(seed: Seed) -> N
     assert first.error == "Docker refused."
     assert [s.state for s in d.sources] == ["attention", "unreachable"]
     assert d.sources[1].error == "Docker refused."
+
+
+async def test_a_stream_that_could_not_be_read_needs_attention(seed: Seed) -> None:
+    far = await seed.source("far", unreachable_since_ms=seed.now_ms - 3 * MIN, last_error="Gone.")
+    near = await seed.source("near")
+    off = await seed.source("off", enabled=False)
+    app = await seed.stream(near, "app")
+    broken = await seed.stream(
+        near, "broken", last_listed_ms=seed.now_ms - 4 * MIN, last_error="The log broke off."
+    )
+    # An ignored or vanished stream is not read anyway, and a source turned off is not watched.
+    await seed.stream(near, "skipped", ignored=True, last_error="Old.")
+    await seed.stream(near, "old", gone=True, last_error="Old.")
+    await seed.stream(off, "elsewhere", last_error="Old.")
+    # While its source is out of reach, the source's own row stands for the stream.
+    await seed.stream(far, "behind", last_error="Old.")
+    await seed.issue(near, app, "ERROR counted", status="worse", escalated_ms=seed.now_ms - MIN)
+    await seed.run(seed.now_ms - MIN)
+    d = await dashboard(seed)
+    assert d.verdict.state == "attention" and d.verdict.needs == 3
+    assert [n.reason for n in d.needs] == ["unreachable", "unread", "worse"]
+    unread = d.needs[1]
+    assert unread.title == "The stream could not be read"
+    assert (unread.source, unread.stream) == (Ref(near, "near"), Ref(broken, "broken"))
+    assert unread.since_ms == seed.now_ms - 4 * MIN
+    assert (unread.error, unread.issue_id, unread.muted) == ("The log broke off.", None, False)
+    src = {s.name: s for s in d.sources}
+    assert src["near"].state == "attention"
+    streams = {s.name: s for s in src["near"].streams}
+    assert (streams["broken"].state, streams["broken"].error) == ("unread", "The log broke off.")
+    assert (streams["app"].error, streams["skipped"].state, streams["old"].state) == (
+        None,
+        "ignored",
+        "gone",
+    )
+
+
+async def test_unread_alone_turns_a_quiet_verdict_to_attention(seed: Seed) -> None:
+    source = await seed.source()
+    await seed.stream(source, "app", last_error="The log broke off.")
+    await seed.run(seed.now_ms - MIN)
+    d = await dashboard(seed)
+    assert (d.verdict.state, d.verdict.needs, d.needs_more) == ("attention", 1, 0)
+    assert [s.state for s in d.sources] == ["attention"]
 
 
 async def test_unreachable_past_its_threshold_is_one_row_with_its_issue(seed: Seed) -> None:
@@ -380,7 +425,8 @@ async def test_issue_list_filters_and_pages(seed: Seed) -> None:
     assert await page(status="all", limit=3, before_id=ids[2]) == ([ids[1], ids[0]], None)
     assert await page(source_id=far) == ([loop], None)
     assert await page(kind="observation") == ([loop], None)
-    assert await page(min_level=40) == (list(reversed(ids)), None)
+    # Observations carry no level, so the level filter, which is about log patterns, keeps them.
+    assert await page(min_level=40) == ([loop, *reversed(ids)], None)
 
 
 async def test_issue_row_says_how_it_is_muted(seed: Seed) -> None:

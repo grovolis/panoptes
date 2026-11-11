@@ -28,6 +28,7 @@ function stream(overrides: Body = {}): Body {
     last_event_ms: Date.now() - 2_000,
     open_issues: 0,
     no_logs: null,
+    error: null,
     ...overrides,
   };
 }
@@ -395,6 +396,48 @@ test("an unreachable source opens and says why", async () => {
   expect(
     within(panel).getByText("Cannot connect to the Docker daemon."),
   ).toBeInTheDocument();
+});
+
+test("a stream that could not be read needs attention and says why", async () => {
+  const reason = "Docker stopped sending this stream's log.";
+  open(
+    dashboard({
+      verdict: { state: "attention", needs: 1 },
+      needs: [
+        need({
+          reason: "unread",
+          title: "The stream could not be read",
+          issue_id: null,
+          since_ms: Date.now() - 4 * MIN - 5_000,
+          count: 1,
+          level: null,
+          error: reason,
+        }),
+      ],
+      sources: [
+        source({
+          state: "attention",
+          streams: [stream({ state: "unread", error: reason })],
+        }),
+      ],
+    }),
+  );
+  const needs = await screen.findByRole("region", { name: "Needs attention" });
+  const [row] = within(needs).getAllByRole("row").slice(1) as [HTMLElement];
+  expect(within(row).getByText("Not read")).toHaveClass("badge");
+  expect(within(row).queryByRole("link")).toBeNull();
+  expect(
+    within(row).getByText("The stream could not be read"),
+  ).toBeInTheDocument();
+  expect(within(row).getByText(reason)).toBeInTheDocument();
+  expect(within(row).getByText("app · docker · nas")).toBeInTheDocument();
+  expect(within(row).getByText("4 min")).toBeInTheDocument();
+
+  const panel = screen.getByRole("region", { name: "Sources" });
+  const app = within(panel).getByRole("link", { name: "app" });
+  const streamRow = app.closest("tr") as HTMLElement;
+  expect(within(streamRow).getByText("Not read")).toHaveClass("badge");
+  expect(within(streamRow).getByText(reason)).toHaveClass("sub", "problem");
 });
 
 test("pipeline bars use a log scale and show the counts as text", async () => {

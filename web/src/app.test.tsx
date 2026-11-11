@@ -74,9 +74,9 @@ test("a 401 from a protected call returns to sign-in", async () => {
   expect(
     await screen.findByRole("button", { name: "Sign in" }),
   ).toBeInTheDocument();
-  expect(
-    screen.getByText("Your session has ended. Sign in again."),
-  ).toBeInTheDocument();
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "Your session has ended. Sign in again.",
+  );
   expect(fetched.to("GET /api/auth/state")).toHaveLength(2);
 });
 

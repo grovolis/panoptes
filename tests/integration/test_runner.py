@@ -24,6 +24,7 @@ from panoptes.pipeline.fingerprint import fingerprint, template
 from panoptes.pipeline.runner import RunSummary, reclaim_predecessor_lease, run_once
 from panoptes.sources.base import LogBatch, LogRead, Source, StreamInfo
 from panoptes.sources.docker import DockerSource
+from panoptes.store import actions
 from panoptes.store import pipeline as store
 from panoptes.store.settings import set_setting
 
@@ -397,33 +398,51 @@ async def test_catastrophic_rule_is_marked_and_the_run_finishes(
     assert "(a+)" not in said[0] and "aaa" not in said[0]
 
 
+# Each match of the slow rule below costs at least this, and a run allows it this much, so that
+# when it is stopped depends on neither the machine nor how busy it is.
+_RULE_COST_S = 0.004
+_RULE_BUDGET_S = 0.2
+
+
+def _slow_rule(monkeypatch: pytest.MonkeyPatch, pattern: str) -> Counter[str]:
+    """Make every match of `pattern` cost `_RULE_COST_S`, well under the limit on one line, and
+    count the matches of each pattern."""
+    monkeypatch.setattr(patterns, "RULE_BUDGET_S", _RULE_BUDGET_S)
+    calls: Counter[str] = Counter()
+    real = patterns.search
+
+    def counted(compiled: Any, text: str) -> bool:
+        calls[compiled.pattern] += 1
+        if compiled.pattern == pattern:
+            time.sleep(_RULE_COST_S)
+        return real(compiled, text)
+
+    monkeypatch.setattr(patterns, "search", counted)
+    return calls
+
+
+# The budget is spent after this many matches at the latest.
+_MOST_CALLS = int(_RULE_BUDGET_S / _RULE_COST_S) + 1
+
+
 async def test_a_rule_slow_on_every_line_is_stopped_by_its_budget(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app = env.fake.add("app")
     other = env.fake.add("other")
     await env.run(T0)
-    # Well under the limit on each line, and far over the budget across them.
-    slow = await env.insert(
-        schema.ignore_rules, kind="regex", value=r"(?:a|b)*a(?:a|b){5}c", created_ms=T0
-    )
+    pattern = "never in these lines"
+    slow = await env.insert(schema.ignore_rules, kind="regex", value=pattern, created_ms=T0)
     await env.insert(schema.ignore_rules, kind="regex", value="(?i)deprecated", created_ms=T0)
-    calls: Counter[str] = Counter()
-    real = patterns.search
-
-    def counted(compiled: Any, text: str) -> bool:
-        calls[compiled.pattern] += 1
-        return real(compiled, text)
-
-    monkeypatch.setattr(patterns, "search", counted)
+    calls = _slow_rule(monkeypatch, pattern)
     lines = [err(f"job {n} " + "ab" * 300) for n in range(150)]
     env.fake.log(app, lines)
     env.fake.log(other, [*lines[:50], warn("call to deprecated api v2")])
-    started = time.monotonic()
     s = await env.run(T0 + 5 * MIN)
-    assert time.monotonic() - started < 3 * patterns.RULE_BUDGET_S + 2
     assert s.errors == ()
-    assert 1 < calls[r"(?:a|b)*a(?:a|b){5}c"] < 200
+    # Under the limit on every line, it is still stopped once the budget is spent, other
+    # streams included, while the other rule goes on applying.
+    assert 1 < calls[pattern] <= _MOST_CALLS
     assert s.known_or_ignored == 1
     [rule] = await env.rows(schema.ignore_rules, schema.ignore_rules.c.id == slow)
     assert rule.problem == "This pattern took too long on a log line and was passed over."
@@ -435,26 +454,17 @@ async def test_a_rule_that_matches_slowly_is_stopped_by_its_budget(
     app = env.fake.add("app")
     other = env.fake.add("other")
     await env.run(T0)
-    # Each line matches, but only after the first branch has failed from every position.
-    pattern = r"(?:a|b)*a(?:a|b){5}c|done"
+    pattern = "done"
     slow = await env.insert(schema.ignore_rules, kind="regex", value=pattern, created_ms=T0)
     await env.insert(schema.ignore_rules, kind="regex", value="(?i)deprecated", created_ms=T0)
-    calls: Counter[str] = Counter()
-    real = patterns.search
-
-    def counted(compiled: Any, text: str) -> bool:
-        calls[compiled.pattern] += 1
-        return real(compiled, text)
-
-    monkeypatch.setattr(patterns, "search", counted)
+    calls = _slow_rule(monkeypatch, pattern)
     lines = [err(f"job {n} " + "ab" * 500 + " done") for n in range(150)]
     env.fake.log(app, lines)
     env.fake.log(other, [*lines[:50], warn("call to deprecated api v2")])
-    started = time.monotonic()
     s = await env.run(T0 + 5 * MIN)
-    assert time.monotonic() - started < 3 * patterns.RULE_BUDGET_S + 2
     assert s.errors == ()
-    assert 1 < calls[pattern] < 200
+    # A match costs the run as much as a miss, so a rule that matches is stopped all the same.
+    assert 1 < calls[pattern] <= _MOST_CALLS
     # The lines it matched before the budget ran out were ignored; the rest were not.
     assert s.new_issues == 2
     assert not any("deprecated" in i.title for i in await env.issues())
@@ -510,6 +520,25 @@ async def test_log_issue_resolves_after_24_quiet_hours_and_returns(env: Env) -> 
     returned = await env.issue(key)
     assert (returned.status, returned.count, s.new_issues) == ("untriaged", 2, 1)
     assert returned.episode_started_ms == T0 + DAY + 5 * MIN
+    assert await env.events(returned.id) == ["created", "resolved", "returned"]
+
+
+async def test_lines_written_before_the_owner_resolved_do_not_reopen_it(env: Env) -> None:
+    app = env.fake.add("app", lines=[err("job 4 failed")])
+    await env.run(T0)
+    key = fp_of("ERROR job 4 failed", env)
+    # Written before the owner marked it resolved, and read only by the next run.
+    env.fake.stamp(app, T0 + MIN, err("job 5 failed"))
+    async with env.engine.begin() as conn:
+        assert await actions.resolve(conn, (await env.issue(key)).id, T0 + 2 * MIN)
+    s = await env.run(T0 + 5 * MIN)
+    resolved = await env.issue(key)
+    assert (resolved.status, resolved.count, resolved.resolved_ms) == ("resolved", 1, T0 + 2 * MIN)
+    assert (s.known_or_ignored, s.new_issues) == (1, 0)
+    env.fake.stamp(app, T0 + 6 * MIN, err("job 6 failed"))
+    s = await env.run(T0 + 10 * MIN)
+    returned = await env.issue(key)
+    assert (returned.status, s.new_issues) == ("untriaged", 1)
     assert await env.events(returned.id) == ["created", "resolved", "returned"]
 
 

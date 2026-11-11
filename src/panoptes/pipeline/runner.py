@@ -32,7 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from panoptes import process
 from panoptes.pipeline import patterns
 from panoptes.pipeline.fingerprint import fingerprint, template
-from panoptes.pipeline.lifecycle import Policy, Transition, baseline, observe, quiet
+from panoptes.pipeline.lifecycle import Policy, Status, Transition, baseline, observe, quiet
 from panoptes.pipeline.lifecycle import settle_without_model as settle
 from panoptes.pipeline.normalise import TRUNCATED, batch_events
 from panoptes.pipeline.observations import Observation, docker_observations, stream_changes
@@ -164,10 +164,12 @@ class _Group:
     recent: deque[tuple[int, str]]
     level: Level | None = None
     count: int = 0
+    latest_ms: int = 0
     hours: Counter[int] = field(default_factory=Counter)
 
     def add(self, at_ms: int, text: str, level: Level | None, keep_first: int) -> None:
         self.count += 1
+        self.latest_ms = max(self.latest_ms, at_ms)
         self.hours[_hour(at_ms)] += 1
         if level is not None and (self.level is None or level > self.level):
             self.level = level
@@ -696,6 +698,10 @@ async def _record_logs(
     room, not_recorded = run.settings.max_new_issues_per_stream_run, 0
     for fp, group in groups.items():
         stored = known.get(fp)
+        if stored is not None and _resolved_since(stored, group):
+            # Lines written before the issue was resolved, read only now, are not its return.
+            tally.known_or_ignored += 1
+            continue
         if stored is None:
             if room == 0:
                 not_recorded += 1
@@ -717,6 +723,15 @@ async def _record_logs(
     if sorted_.latest_ms is not None:
         await store.save_last_event(conn, stream_id, sorted_.latest_ms)
     return not_recorded
+
+
+def _resolved_since(stored: store.StoredIssue, group: _Group) -> bool:
+    resolved_ms = stored.state.resolved_ms
+    return (
+        stored.state.status == Status.RESOLVED
+        and resolved_ms is not None
+        and group.latest_ms <= resolved_ms
+    )
 
 
 def _counted(previous: PatternCount | None, level: Level | None, at_ms: int) -> PatternCount:

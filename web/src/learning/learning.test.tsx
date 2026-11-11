@@ -147,7 +147,7 @@ test("end learning asks to confirm and then posts", async () => {
 
 test("ignore from the learning review removes the row", async () => {
   const fetched = open({
-    "GET /api/learning": review(),
+    "GET /api/learning": review({ total: 2 }),
     "POST /api/issues/42/ignore": { body: { id: 42 } },
   });
   const button = await screen.findByRole("button", {
@@ -161,10 +161,41 @@ test("ignore from the learning review removes the row", async () => {
   });
   expect(fetched.to("POST /api/issues/42/ignore")).toHaveLength(1);
   expect(screen.queryByRole("link", { name: "WARN cache miss" })).toBeNull();
-  expect(screen.getByText("1 of 6")).toBeInTheDocument();
+  expect(screen.getByText("1 of 1")).toBeInTheDocument();
   expect(
     screen.getByRole("button", { name: "Ignore ERROR <i>retry</i>" }),
   ).toHaveFocus();
+  // Every pattern learned was shown, so there is nothing to refill the list with.
+  expect(fetched.to("GET /api/learning")).toHaveLength(1);
+});
+
+test("an ignore with more patterns than shown refills the list", async () => {
+  const fetched = open({
+    "GET /api/learning": [
+      review(),
+      review({
+        patterns: [
+          pattern({ issue_id: 43, title: "ERROR <i>retry</i>", count: 3 }),
+          pattern({ issue_id: 44, title: "WARN slow disk", count: 2 }),
+        ],
+        total: 6,
+      }),
+    ],
+    "POST /api/issues/42/ignore": { body: { id: 42 } },
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Ignore WARN cache miss" }),
+  );
+  expect(
+    await screen.findByRole("button", { name: "Ignore WARN slow disk" }),
+  ).toBeInTheDocument();
+  expect(screen.getByText("2 of 6")).toBeInTheDocument();
+  expect(fetched.to("GET /api/learning")).toHaveLength(2);
+  // Read again quietly: the page and what it said stay.
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "WARN cache miss is ignored on app from now on.",
+  );
+  expect(screen.queryByText("Reading what was learned")).toBeNull();
 });
 
 test("an ignore the hub refuses keeps the row and says why", async () => {

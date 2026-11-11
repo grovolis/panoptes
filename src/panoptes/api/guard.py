@@ -166,7 +166,8 @@ def _bounded(receive: Receive) -> Receive:
 
 def _declared_too_large(request: Request) -> bool:
     declared = request.headers.get("content-length", "")
-    return declared.isdigit() and int(declared) > MAX_BODY_BYTES
+    # `isdigit` alone also takes digits that `int` cannot read, such as a superscript two.
+    return declared.isascii() and declared.isdigit() and int(declared) > MAX_BODY_BYTES
 
 
 class Guard:

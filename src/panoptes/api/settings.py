@@ -31,7 +31,8 @@ router = APIRouter()
 
 async def _body(request: Request) -> bytes:
     declared = request.headers.get("content-length", "")
-    if declared.isdigit() and int(declared) > MAX_BODY_BYTES:
+    # `isdigit` alone also takes digits that `int` cannot read, such as a superscript two.
+    if declared.isascii() and declared.isdigit() and int(declared) > MAX_BODY_BYTES:
         raise HTTPException(status_code=413, detail=TOO_LARGE)
     received = bytearray()
     async for chunk in request.stream():

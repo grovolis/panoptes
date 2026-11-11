@@ -419,6 +419,8 @@ export function Learning() {
             <Patterns
               patterns={shown.review.patterns}
               onIgnored={(pattern) => {
+                // The hub holds more than it showed, so the next most frequent fills the gap.
+                const more = shown.review.total > shown.review.patterns.length;
                 change(
                   (review) => ({
                     ...review,
@@ -429,6 +431,7 @@ export function Learning() {
                   }),
                   `${pattern.title} is ignored on ${pattern.stream?.name ?? pattern.source.name} from now on.`,
                 );
+                if (more) void load(true);
               }}
             />
             <p class="panel-foot">

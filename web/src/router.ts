@@ -49,11 +49,14 @@ export function useQuery(): URLSearchParams {
 }
 
 export function navigate(path: string, opts: { replace?: boolean } = {}): void {
+  const before = current();
   if (opts.replace === true) {
     window.history.replaceState(null, "", path);
   } else {
     window.history.pushState(null, "", path);
   }
+  // A new page starts at its top, as after a load; a new query keeps the reader's place.
+  if (current() !== before) window.scrollTo(0, 0);
   window.dispatchEvent(new Event(CHANGED));
 }
 

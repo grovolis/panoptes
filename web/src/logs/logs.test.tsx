@@ -186,6 +186,19 @@ test("choices go into the address and a filter is sent as q", async () => {
   expect(fetched.to("GET /api/streams/12/logs")).toHaveLength(1);
 });
 
+test("an empty range in the past says the logs may be gone", async () => {
+  const to = Date.now() - 30 * 24 * 60 * MIN;
+  open(
+    `/logs?stream=11&from=${String(to - 10 * MIN)}&to=${String(to)}`,
+    logs([]),
+  );
+  expect(
+    await screen.findByText(
+      "No events in this range. The source may no longer keep logs this old.",
+    ),
+  ).toBeInTheDocument();
+});
+
 test("with no stream chosen the page asks for one", async () => {
   const fetched = open("/logs", logs([]));
   expect(

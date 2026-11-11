@@ -35,7 +35,8 @@ DEFAULT_LIMIT = 500
 MAX_LIMIT = 1_000
 MAX_FILTER_CHARS = 200
 # Twice the most events a request returns, so that a trace or a filter still fills a page. At the
-# line cap below it is the pipeline's own default budget for one read, 32 MiB.
+# line cap below that is 32 MiB of lines, the pipeline's own default budget for one read, held
+# once as Docker sent them and once as text, so with the context read about 65 MiB at worst.
 READ_LINES = 2_000
 # A longer line is cut for the view however the pipeline's own limit is set, which bounds what
 # one request holds.
@@ -193,7 +194,8 @@ async def stream_logs(request: Request, stream_id: str) -> JSONResponse:
     if target.no_logs is not None:
         raise HTTPException(status_code=409, detail=_sentence(target.no_logs))
     source: Source | None = request.app.state.sources.get(target.source_id)
-    if source is None:
+    # Sources are opened when the hub starts, so one turned off since is still open here.
+    if source is None or not target.enabled:
         raise HTTPException(status_code=503, detail=NOT_READING)
     slots: asyncio.Semaphore = request.app.state.log_reads
     try:
