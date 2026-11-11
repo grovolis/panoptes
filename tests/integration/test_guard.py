@@ -1,5 +1,5 @@
 import logging
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 
 import pytest
 from fastapi import APIRouter, FastAPI, WebSocket
@@ -9,7 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.types import Message, Receive, Scope, Send
 
 from accounts import Owner, csrf_headers, sign_in
-from panoptes.api.guard import PUBLIC, Guard
+from panoptes.api.guard import MAX_BODY_BYTES, PUBLIC, Guard
+from panoptes.auth import passwords
 from panoptes.store.auth import get_failures
 
 
@@ -303,3 +304,75 @@ async def test_a_route_added_later_is_protected_too(client: AsyncClient, app: Fa
     assert ("POST", "/api/later/{name}") in api_routes(app)
     r = await client.post("/api/later/x", headers=await csrf_headers(client))
     assert r.status_code == 401
+
+
+@pytest.fixture
+def no_hashing(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Records any password check, which a body refused for its size must never reach."""
+    calls: list[str] = []
+
+    async def verify(stored: str | None, password: str) -> bool:
+        calls.append(password[:8])
+        return False
+
+    monkeypatch.setattr(passwords, "verify_password", verify)
+    monkeypatch.setattr("panoptes.api.auth.verify_password", verify)
+    return calls
+
+
+async def test_oversized_body_is_refused_before_any_work(
+    account: Owner, client: AsyncClient, engine: AsyncEngine, no_hashing: list[str]
+) -> None:
+    headers = await csrf_headers(client)
+    body = b'{"username": "' + b"x" * MAX_BODY_BYTES + b'"}'
+    assert len(body) > MAX_BODY_BYTES
+    r = await client.post(
+        "/api/auth/sign-in", content=body, headers=headers | {"Content-Type": "application/json"}
+    )
+    assert r.status_code == 413 and r.json() == {"detail": "The request is too large."}
+    assert r.headers["cache-control"] == "no-store"
+    assert no_hashing == []
+    # Not a failed sign-in either: nothing of the request was looked at.
+    async with engine.connect() as conn:
+        assert await get_failures(conn, "127.0.0.1") is None
+
+
+async def test_a_body_at_the_limit_is_read(client: AsyncClient, account: Owner) -> None:
+    headers = await csrf_headers(client) | {"Content-Type": "application/json"}
+    padding = b" " * (MAX_BODY_BYTES - len(b"{}"))
+    r = await client.post("/api/auth/sign-in", content=b"{}" + padding, headers=headers)
+    assert r.status_code == 422
+
+
+async def test_streamed_body_over_the_limit_is_refused(
+    account: Owner, client: AsyncClient, no_hashing: list[str]
+) -> None:
+    async def chunks() -> AsyncIterator[bytes]:
+        # Sent without a length, so that only counting what arrives can stop it.
+        yield b'{"username": "'
+        for _ in range(70):
+            yield b"x" * 1_024
+
+    headers = await csrf_headers(client) | {"Content-Type": "application/json"}
+    r = await client.post("/api/auth/sign-in", content=chunks(), headers=headers)
+    assert r.status_code == 413 and r.json() == {"detail": "The request is too large."}
+    assert no_hashing == []
+
+
+async def test_the_limit_holds_for_a_signed_in_route_and_an_unknown_path(
+    signed_in_client: AsyncClient,
+) -> None:
+    headers = await csrf_headers(signed_in_client)
+    big = b"x" * (MAX_BODY_BYTES + 1)
+    for path in ("/api/account/password", "/api/nope"):
+        r = await signed_in_client.post(path, content=big, headers=headers)
+        assert r.status_code == 413, path
+
+
+async def test_settings_patch_keeps_its_own_smaller_limit(signed_in_client: AsyncClient) -> None:
+    r = await signed_in_client.patch(
+        "/api/settings/pipeline",
+        json={"interval_seconds": "x" * 20_000},
+        headers=await csrf_headers(signed_in_client),
+    )
+    assert r.status_code == 413 and r.json() == {"detail": "The request is too large."}

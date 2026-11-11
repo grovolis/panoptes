@@ -239,6 +239,21 @@ async def test_wrong_setup_codes_lock_the_address_out(
     assert r.json() == {"detail": "Too many failed attempts. Try again in 1 minute."}
 
 
+async def test_wrong_setup_codes_from_one_ipv6_network_share_a_lockout(
+    app: FastAPI, engine: AsyncEngine
+) -> None:
+    for address in ("2001:db8:1:2::1", "2001:db8:1:2::2") * 3:
+        transport = ASGITransport(app=app, client=(address, 50000))
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            assert (await start(client, setup_code="zzzzz-zzzzz")).status_code == 403
+    transport = ASGITransport(app=app, client=("2001:db8:1:2::3", 50000))
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        assert (await start(client)).status_code == 429
+    async with engine.connect() as conn:
+        failures = await get_failures(conn, "2001:db8:1:2::/64")
+    assert failures is not None and failures.count == 6
+
+
 # --- step two: the second factor ----------------------------------------------------------------
 
 

@@ -2,6 +2,7 @@
 
 import asyncio
 import hmac
+import ipaddress
 import logging
 import unicodedata
 import weakref
@@ -66,6 +67,27 @@ class PasswordChange(BaseModel):
 
 class PasswordCheck(BaseModel):
     password: Password
+
+
+def lockout_key(address: str) -> str:
+    """What a client's failures are counted under: its IPv4 address, or its IPv6 /64 network.
+
+    A single IPv6 client can use any address in its /64, so counting each address separately would
+    give it as many free guesses as it likes. An IPv4-mapped address is the IPv4 client it is.
+    """
+    try:
+        parsed = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    if isinstance(parsed, ipaddress.IPv6Address):
+        if parsed.ipv4_mapped is not None:
+            return str(parsed.ipv4_mapped)
+        return str(ipaddress.ip_network((parsed, 64), strict=False))
+    return str(parsed)
+
+
+def lockout_address(request: Request) -> str:
+    return lockout_key(client_address(request))
 
 
 def too_many_attempts(wait_ms: int) -> HTTPException:
@@ -163,7 +185,7 @@ async def auth_state(request: Request) -> JSONResponse:
 @router.post("/api/auth/sign-in")
 async def sign_in(body: SignIn, request: Request) -> JSONResponse:
     state = request.app.state
-    address = client_address(request)
+    address = lockout_address(request)
     async with serialised(request, address):
         now_ms: int = state.clock()
         async with state.engine.connect() as conn:
@@ -283,7 +305,7 @@ async def sign_out_everywhere(request: Request) -> Response:
 async def _confirm_password(request: Request, password: str) -> tuple[Account, int]:
     """The account, once the signed-in owner has given its password again, and the time."""
     state = request.app.state
-    address = client_address(request)
+    address = lockout_address(request)
     async with serialised(request, address):
         now_ms: int = state.clock()
         async with state.engine.connect() as conn:
@@ -311,7 +333,7 @@ async def change_password(body: PasswordChange, request: Request) -> Response:
     password_hash = await hash_password(body.new_password)
     async with request.app.state.engine.begin() as conn:
         await set_password(conn, password_hash, now_ms)
-        await clear_failures(conn, client_address(request))
+        await clear_failures(conn, lockout_address(request))
         # Whoever else held a session may have been the reason for the change.
         await delete_sessions(conn, keep=session.id)
     return Response(status_code=204)
@@ -324,5 +346,5 @@ async def new_codes(body: PasswordCheck, request: Request) -> JSONResponse:
     codes = new_recovery_codes()
     async with request.app.state.engine.begin() as conn:
         await replace_recovery_codes(conn, [code_hash(code) for code in codes], now_ms)
-        await clear_failures(conn, client_address(request))
+        await clear_failures(conn, lockout_address(request))
     return JSONResponse({"recovery_codes": codes})

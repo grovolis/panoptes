@@ -676,3 +676,59 @@ async def test_a_rehash_on_sign_in_is_not_a_password_change(
             )
         ).one()
     assert ",t=2," in row.password_hash and row.password_changed_ms == before
+
+
+async def test_two_addresses_in_one_ipv6_network_share_a_lockout(
+    account: Owner, app: FastAPI, engine: AsyncEngine, clock: Clock
+) -> None:
+    async def attempt(address: str, **details: str) -> Response:
+        transport = ASGITransport(app=app, client=(address, 50000))
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            return await sign_in(client, account, **details)
+
+    first, second = "2001:db8:1:2::1", "2001:db8:1:2:aaaa:bbbb:cccc:dddd"
+    for address in (first, second, first):
+        assert (await attempt(address, password=WRONG)).status_code == 401
+    for address in (second, first, second):
+        assert (await attempt(address, password=WRONG)).status_code == 401
+    # The sixth failure, however the addresses alternated, locks the whole /64.
+    assert (await attempt(first)).status_code == 429
+    assert (await attempt(second)).status_code == 429
+    async with engine.connect() as conn:
+        failures = await get_failures(conn, "2001:db8:1:2::/64")
+    assert failures is not None and failures.count == 6
+    # Another network is not affected, and neither is an IPv4 client.
+    assert (await attempt("2001:db8:1:3::1")).status_code == 200
+    # A code is accepted once, so the next sign-in waits for the next one.
+    clock.advance(30_000)
+    assert (await attempt("192.0.2.7")).status_code == 200
+
+
+async def test_an_ipv4_mapped_address_is_locked_out_as_its_ipv4_address(
+    account: Owner, app: FastAPI
+) -> None:
+    async def attempt(address: str, **details: str) -> Response:
+        transport = ASGITransport(app=app, client=(address, 50000))
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            return await sign_in(client, account, **details)
+
+    for address in ("192.0.2.9", "::ffff:192.0.2.9") * 3:
+        assert (await attempt(address, password=WRONG)).status_code == 401
+    assert (await attempt("192.0.2.9")).status_code == 429
+
+
+async def test_a_known_ipv6_client_spares_its_whole_network_from_the_global_limit(
+    account: Owner, app: FastAPI, clock: Clock
+) -> None:
+    async def attempt(address: str, **details: str) -> Response:
+        transport = ASGITransport(app=app, client=(address, 50000))
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            return await sign_in(client, account, **details)
+
+    assert (await attempt("2001:db8:9:9::1")).status_code == 200
+    clock.advance(30_000)
+    for index in range(1, 32):
+        assert (await attempt(f"192.0.2.{index}", password=WRONG)).status_code == 401
+    assert (await attempt("198.51.100.7")).status_code == 429
+    # Privacy extensions rotate the low 64 bits; the owner is still the same network.
+    assert (await attempt("2001:db8:9:9:1234:5678:9abc:def0")).status_code == 200
