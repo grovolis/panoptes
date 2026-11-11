@@ -1,7 +1,14 @@
 import { useEffect, useState } from "preact/hooks";
 
 import { ApiError, api } from "../api";
-import { Button, ErrorAlert, TextField, messageOf, useAction } from "../ui";
+import {
+  Button,
+  ErrorAlert,
+  Panel,
+  TextField,
+  messageOf,
+  useAction,
+} from "../ui";
 
 type Pipeline = {
   values: Record<string, number>;
@@ -75,6 +82,7 @@ function LevelField(props: {
       <label for={props.id}>{labelOf(props.name)}</label>
       <select
         id={props.id}
+        class="input"
         value={props.value}
         aria-invalid={props.error === undefined ? undefined : true}
         aria-describedby={
@@ -124,11 +132,16 @@ export function Watching() {
 
   if (pipeline === null) {
     return (
-      <section>
-        <h2>Watching</h2>
-        {loadError === null ? <p>Loading the settings.</p> : null}
-        <ErrorAlert message={loadError} />
-      </section>
+      <Panel title="Watching">
+        <div class="body">
+          {loadError === null ? (
+            <p role="status" class="muted">
+              Loading the settings.
+            </p>
+          ) : null}
+          <ErrorAlert message={loadError} />
+        </div>
+      </Panel>
     );
   }
 
@@ -159,67 +172,70 @@ export function Watching() {
   }
 
   return (
-    <section>
-      <h2>Watching</h2>
-      <p>
-        How often Panoptes reads and how it decides what matters. Each setting
-        shows the range it accepts and its default.
-      </p>
+    <Panel title="Watching">
       {/* The hub's sentence for a value out of range is the one to show, under its field, not the browser's bubble. */}
       <form onSubmit={submit} noValidate>
-        {Object.entries(pipeline.bounds).map(([name, [low, high]]) => {
-          const id = `setting-${name}`;
-          const fallback = pipeline.defaults[name];
-          const restart = pipeline.after_restart.includes(name)
-            ? " A change applies after the hub restarts."
-            : "";
-          const hint =
-            (name === "min_level"
-              ? `Default ${LEVELS.find(([level]) => level === fallback)?.[1] ?? String(fallback)}.`
-              : `Default ${String(fallback)}. From ${String(low)} to ${String(high)}.`) +
-            restart;
-          return name === "min_level" ? (
-            <LevelField
-              key={name}
-              id={id}
-              name={name}
-              value={form[name] ?? ""}
-              error={fieldErrors[name]}
-              hint={hint}
-              onChange={(value) => {
-                setForm({ ...form, [name]: value });
-              }}
-            />
-          ) : (
-            <TextField
-              key={name}
-              label={labelOf(name)}
-              type="number"
-              inputmode={DECIMAL.has(name) ? "decimal" : "numeric"}
-              step={DECIMAL.has(name) ? "any" : 1}
-              min={low}
-              max={high}
-              value={form[name] ?? ""}
-              hint={hint}
-              error={fieldErrors[name]}
-              onInput={(value) => {
-                setForm({ ...form, [name]: value });
-              }}
-            />
-          );
-        })}
-        <ErrorAlert message={error} />
-        {saved && (
-          <p role="status" class="notice">
-            Settings saved.
+        <div class="body stack">
+          <p class="muted">
+            How often Panoptes reads and how it decides what matters. Each
+            setting shows the range it accepts and its default.
           </p>
-        )}
-        <div class="actions">
+          <div class="fields">
+            {Object.entries(pipeline.bounds).map(([name, [low, high]]) => {
+              const id = `setting-${name}`;
+              const fallback = pipeline.defaults[name];
+              const restart = pipeline.after_restart.includes(name)
+                ? " A change applies after the hub restarts."
+                : "";
+              const hint =
+                (name === "min_level"
+                  ? `Default ${LEVELS.find(([level]) => level === fallback)?.[1] ?? String(fallback)}.`
+                  : `Default ${String(fallback)}. From ${String(low)} to ${String(high)}.`) +
+                restart;
+              return name === "min_level" ? (
+                <LevelField
+                  key={name}
+                  id={id}
+                  name={name}
+                  value={form[name] ?? ""}
+                  error={fieldErrors[name]}
+                  hint={hint}
+                  onChange={(value) => {
+                    setForm({ ...form, [name]: value });
+                  }}
+                />
+              ) : (
+                <TextField
+                  key={name}
+                  label={labelOf(name)}
+                  type="number"
+                  inputmode={DECIMAL.has(name) ? "decimal" : "numeric"}
+                  step={DECIMAL.has(name) ? "any" : 1}
+                  min={low}
+                  max={high}
+                  value={form[name] ?? ""}
+                  hint={hint}
+                  error={fieldErrors[name]}
+                  onInput={(value) => {
+                    setForm({ ...form, [name]: value });
+                  }}
+                />
+              );
+            })}
+          </div>
+          <ErrorAlert message={error} />
+          {saved && (
+            <p role="status" class="notice ok">
+              Settings saved.
+            </p>
+          )}
+        </div>
+        <div class="panel-actions">
           <Button type="submit" primary disabled={busy}>
             Save settings
           </Button>
         </div>
       </form>
-    </section>
+    </Panel>
   );
 }

@@ -31,13 +31,13 @@ async function reachSecondFactor(extra: Parameters<typeof stubApi>[0] = {}) {
     ...extra,
   });
   render(<App />);
-  await screen.findByRole("heading", { name: "1. Your account" });
+  await screen.findByRole("heading", { name: "Create your account" });
   fill("Setup code", "abcde-fghjk");
   fill("User name", "owner");
   fill("Password", "a long synthetic passphrase");
   fill("Repeat the password", "a long synthetic passphrase");
   press("Continue");
-  await screen.findByRole("heading", { name: "2. Second factor" });
+  await screen.findByRole("heading", { name: "Add a second factor" });
   return fetched;
 }
 
@@ -45,7 +45,7 @@ async function reachRecoveryCodes(extra: Parameters<typeof stubApi>[0] = {}) {
   const fetched = await reachSecondFactor(extra);
   fill("Code from your authenticator", "123456");
   press("Confirm");
-  await screen.findByRole("heading", { name: "3. Recovery codes" });
+  await screen.findByRole("heading", { name: "Save your recovery codes" });
   return fetched;
 }
 
@@ -72,7 +72,7 @@ test("the first step asks for the right things and shows the server's refusal", 
     },
   });
   render(<App />);
-  await screen.findByRole("heading", { name: "1. Your account" });
+  await screen.findByRole("heading", { name: "Create your account" });
   expect(screen.getByLabelText("User name")).toHaveAttribute(
     "autocomplete",
     "username",
@@ -92,7 +92,7 @@ test("the first step asks for the right things and shows the server's refusal", 
     "That setup code is not right. The hub prints it in its log when it starts.",
   );
   expect(
-    screen.queryByRole("heading", { name: "2. Second factor" }),
+    screen.queryByRole("heading", { name: "Add a second factor" }),
   ).not.toBeInTheDocument();
 });
 
@@ -102,7 +102,7 @@ test("two passwords that differ are refused before anything is sent", async () =
     "POST /api/setup/account": { body: account },
   });
   render(<App />);
-  await screen.findByRole("heading", { name: "1. Your account" });
+  await screen.findByRole("heading", { name: "Create your account" });
   expect(screen.getByLabelText("Repeat the password")).toHaveAttribute(
     "type",
     "password",
@@ -168,13 +168,13 @@ test("a wrong code stays on the step and a lapsed setup starts again", async () 
     ],
   });
   render(<App />);
-  await screen.findByRole("heading", { name: "1. Your account" });
+  await screen.findByRole("heading", { name: "Create your account" });
   fill("Setup code", "abcde-fghjk");
   fill("User name", "owner");
   fill("Password", "a long synthetic passphrase");
   fill("Repeat the password", "a long synthetic passphrase");
   press("Continue");
-  await screen.findByRole("heading", { name: "2. Second factor" });
+  await screen.findByRole("heading", { name: "Add a second factor" });
   fill("Code from your authenticator", "000000");
   press("Confirm");
   expect(await screen.findByRole("alert")).toHaveTextContent(
@@ -187,7 +187,7 @@ test("a wrong code stays on the step and a lapsed setup starts again", async () 
   );
   press("Start again");
   expect(
-    await screen.findByRole("heading", { name: "1. Your account" }),
+    await screen.findByRole("heading", { name: "Create your account" }),
   ).toBeInTheDocument();
   expect(screen.getByLabelText("Password")).toHaveValue("");
 });
@@ -200,12 +200,16 @@ test("continue after recovery codes needs the checkbox", async () => {
     expect(screen.getByText(code)).toBeInTheDocument();
   }
   const next = screen.getByRole("button", { name: "Continue" });
-  expect(next).toBeDisabled();
-  fireEvent.click(screen.getByLabelText("I have saved these codes"));
-  expect(next).toBeEnabled();
+  expect(next).toHaveAttribute("aria-disabled", "true");
   fireEvent.click(next);
   expect(
-    await screen.findByRole("heading", { name: "4. Docker host" }),
+    screen.getByRole("heading", { name: "Save your recovery codes" }),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText("I have saved these codes"));
+  expect(next).not.toHaveAttribute("aria-disabled");
+  fireEvent.click(next);
+  expect(
+    await screen.findByRole("heading", { name: "Confirm the Docker host" }),
   ).toBeInTheDocument();
 });
 
@@ -259,7 +263,7 @@ test("docker step shows the unreachable sentence and can check again", async () 
   });
   render(<App />);
   expect(
-    await screen.findByRole("heading", { name: "4. Docker host" }),
+    await screen.findByRole("heading", { name: "Confirm the Docker host" }),
   ).toBeInTheDocument();
   expect(
     await screen.findByText("Docker did not answer within five seconds."),
@@ -286,20 +290,26 @@ test("the owner chooses whether to watch the Docker host, then finishes", async 
     "POST /api/setup/finish": { status: 204 },
   });
   render(<App />);
-  await screen.findByRole("heading", { name: "4. Docker host" });
+  await screen.findByRole("heading", { name: "Confirm the Docker host" });
   await screen.findByText("Reachable");
-  press("Don't watch it");
-  expect(await screen.findByText("No")).toBeInTheDocument();
+  const watch = screen.getByRole("radio", { name: "Watch this Docker host" });
+  const leave = screen.getByRole("radio", { name: "Don't watch it" });
+  expect(watch).toBeChecked();
+  expect(leave).toHaveAccessibleDescription("Panoptes leaves it alone.");
+  fireEvent.click(leave);
+  await vi.waitFor(() => {
+    expect(leave).toBeChecked();
+  });
   expect(fetched.to("POST /api/setup/docker")[0]?.body).toEqual({
     watch: false,
   });
-  press("Watch this Docker host");
+  fireEvent.click(watch);
   expect(fetched.to("POST /api/setup/docker")[1]?.body).toEqual({
     watch: true,
   });
-  press("Finish");
+  press("Finish setup");
   expect(
-    await screen.findByRole("button", { name: "Account and security" }),
+    await screen.findByRole("heading", { level: 1, name: "Dashboard" }),
   ).toBeInTheDocument();
   expect(fetched.to("POST /api/setup/finish")).toHaveLength(1);
 });
@@ -322,14 +332,16 @@ test("with no local Docker host the step says so and lets the owner finish", asy
     },
   });
   render(<App />);
-  await screen.findByRole("heading", { name: "4. Docker host" });
+  await screen.findByRole("heading", { name: "Confirm the Docker host" });
   expect(
     await screen.findByText(/There is no local Docker host to watch/),
   ).toBeInTheDocument();
   expect(
-    screen.queryByRole("button", { name: "Watch this Docker host" }),
+    screen.queryByRole("radio", { name: "Watch this Docker host" }),
   ).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Finish" })).toBeEnabled();
+  expect(
+    screen.getByRole("button", { name: "Finish setup" }),
+  ).not.toHaveAttribute("aria-disabled");
 });
 
 test("later steps are listed as coming later and are not forms", async () => {
@@ -341,18 +353,36 @@ test("later steps are listed as coming later and are not forms", async () => {
     "GET /api/setup/docker": { body: docker },
   });
   render(<App />);
-  const heading = await screen.findByRole("heading", { name: "Later steps" });
-  const section = heading.parentElement;
-  if (section === null) throw new Error("the heading has no section");
-  const items = within(section).getAllByRole("listitem");
-  expect(items.map((item) => item.textContent)).toEqual([
-    "Home AssistantComing in a later version",
-    "Model providerComing in a later version",
-    "Volume and privacyComing in a later version",
-    "NotificationsComing in a later version",
+  await screen.findByRole("heading", { name: "Confirm the Docker host" });
+  const steps = screen.getByRole("list", { name: "Steps" });
+  expect(
+    within(steps)
+      .getAllByRole("listitem")
+      .map((item) => item.textContent),
+  ).toEqual([
+    "Your account (done)",
+    "Second factor (done)",
+    "Recovery codes (done)",
+    "4Docker host",
   ]);
-  expect(within(section).queryAllByRole("textbox")).toHaveLength(0);
-  expect(within(section).queryAllByRole("button")).toHaveLength(0);
+  expect(within(steps).getAllByRole("listitem")[3]).toHaveAttribute(
+    "aria-current",
+    "step",
+  );
+  const later = screen.getByRole("list", { name: "In a later version" });
+  expect(
+    within(later)
+      .getAllByRole("listitem")
+      .map((item) => item.textContent),
+  ).toEqual([
+    "Home Assistant",
+    "Model provider",
+    "Volume and privacy",
+    "Notifications",
+  ]);
+  expect(within(later).queryAllByRole("textbox")).toHaveLength(0);
+  expect(within(later).queryAllByRole("button")).toHaveLength(0);
+  expect(screen.getByText("Step 4 of 4: Docker host")).toBeInTheDocument();
 });
 
 test("text from the API is rendered as text", async () => {
@@ -376,5 +406,52 @@ test("text from the API is rendered as text", async () => {
   ).toBeInTheDocument();
   expect(screen.getByText("<b>refused</b>")).toBeInTheDocument();
   expect(container.querySelector("img")).toBeNull();
-  expect(container.querySelector("b")).toBeNull();
+  for (const bold of container.querySelectorAll("b")) {
+    expect(bold.textContent).not.toBe("refused");
+  }
+});
+
+test("the wizard resumed at the Docker step points to new recovery codes", async () => {
+  stubApi({
+    "GET /api/health": healthy,
+    "GET /api/auth/state": authState({
+      signed_in: true,
+      setup_complete: false,
+    }),
+    "GET /api/setup/docker": { body: docker },
+  });
+  render(<App />);
+  await screen.findByRole("heading", { name: "Confirm the Docker host" });
+  expect(
+    screen.getByText(
+      /If you did not save your recovery codes, make new ones in/,
+    ),
+  ).toHaveTextContent(
+    "If you did not save your recovery codes, make new ones in Account and security.",
+  );
+  fireEvent.click(screen.getByRole("link", { name: "Account and security" }));
+  expect(
+    await screen.findByRole("heading", {
+      level: 1,
+      name: "Account and security",
+    }),
+  ).toBeInTheDocument();
+  expect(screen.getByLabelText("Password")).toBeInTheDocument();
+  expect(
+    screen.queryByRole("complementary", { name: "Panoptes" }),
+  ).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("link", { name: "Back to setup" }));
+  expect(
+    await screen.findByRole("heading", { name: "Confirm the Docker host" }),
+  ).toBeInTheDocument();
+});
+
+test("the wizard reached step by step does not point to new recovery codes", async () => {
+  await reachRecoveryCodes({ "GET /api/setup/docker": { body: docker } });
+  fireEvent.click(screen.getByLabelText("I have saved these codes"));
+  press("Continue");
+  await screen.findByRole("heading", { name: "Confirm the Docker host" });
+  expect(
+    screen.queryByText(/If you did not save your recovery codes/),
+  ).not.toBeInTheDocument();
 });
