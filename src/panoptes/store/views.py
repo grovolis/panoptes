@@ -102,6 +102,7 @@ class Need:
     count: int
     level: int | None
     error: str | None
+    muted: bool
 
 
 @dataclass(frozen=True)
@@ -332,6 +333,8 @@ async def _issue_needs(conn: AsyncConnection, now_ms: int, limit: int) -> list[N
                 count=row.occurrences,
                 level=row.level,
                 error=None,
+                # Muted issues are left out of the list.
+                muted=False,
             )
         )
     return found
@@ -409,7 +412,7 @@ async def _unreachable_needs(
         return []
     c = issues.c
     rows = await conn.execute(
-        select(c.source_id, c.id, c.title, c.count.label("occurrences"), c.muted_until_ms, c.pin)
+        select(c.source_id, c.id, c.title, c.count.label("occurrences"), c.muted_until_ms)
         .where(
             c.source_id.in_([s.id for _, s in down]),
             c.stream_id.is_(None),
@@ -423,8 +426,7 @@ async def _unreachable_needs(
     needs = []
     for since_ms, s in sorted(down, key=lambda pair: (pair[0], pair[1].id)):
         issue = raised.get(s.id)
-        if issue is not None and (is_muted(issue.muted_until_ms, now_ms) or issue.pin == "ignore"):
-            continue
+        # Muted or pinned to ignore, the source is still not being read, so it stays listed.
         needs.append(
             Need(
                 reason="unreachable",
@@ -438,6 +440,7 @@ async def _unreachable_needs(
                 count=1 if issue is None else issue.occurrences,
                 level=None,
                 error=s.last_error,
+                muted=issue is not None and is_muted(issue.muted_until_ms, now_ms),
             )
         )
     return needs
@@ -590,17 +593,23 @@ async def _kpis(conn: AsyncConnection, day_start_ms: int, open_issues: int) -> K
     return Kpis(int(row[0]), int(row[1]), open_issues, int(events), int(seen))
 
 
-async def _pipeline(conn: AsyncConnection, day_start_ms: int) -> PipelineCounts:
+async def _pipeline(
+    conn: AsyncConnection, day_start_ms: int, patterns_today: int
+) -> PipelineCounts:
     c = runs.c
-    columns = (c.events_read, c.candidates, c.patterns, c.known_or_ignored, c.new_issues)
+    columns = (c.events_read, c.candidates, c.known_or_ignored, c.new_issues)
     row = (
         await conn.execute(
             select(*(func.coalesce(func.sum(col), 0) for col in columns), func.count()).where(
-                c.started_ms >= day_start_ms
+                c.started_ms >= day_start_ms, c.finished_ms.is_not(None)
             )
         )
     ).one()
-    return PipelineCounts(*(int(value) for value in row))
+    events_read, candidates, known_or_ignored, new_issues, count = (int(v) for v in row)
+    # Each run counts the patterns it saw, so a sum would count a pattern once for every run.
+    return PipelineCounts(
+        events_read, candidates, patterns_today, known_or_ignored, new_issues, count
+    )
 
 
 async def _open_issues(conn: AsyncConnection) -> int:
@@ -720,7 +729,7 @@ async def read_dashboard(
         needs=needs,
         needs_more=total - len(needs),
         kpis=kpis,
-        pipeline=await _pipeline(conn, day_start_ms),
+        pipeline=await _pipeline(conn, day_start_ms, kpis.patterns_today),
         sources=views,
         activity=await _activity(conn, found, now_ms),
         interval_seconds=interval_seconds,

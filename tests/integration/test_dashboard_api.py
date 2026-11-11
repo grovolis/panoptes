@@ -67,6 +67,7 @@ async def test_dashboard_body_has_every_part(signed_in: AsyncClient, seed: Seed)
             "count": 1,
             "level": 40,
             "error": None,
+            "muted": False,
         }
     ]
     assert body["pipeline"]["events_read"] == 7 and body["pipeline"]["runs"] == 1

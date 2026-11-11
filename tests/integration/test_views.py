@@ -108,9 +108,16 @@ async def test_unreachable_past_its_threshold_is_one_row_with_its_issue(seed: Se
         issue,
         "The source cannot be reached",
     )
-    # Muted, the row goes with its issue.
+    assert row.muted is False
+    # Muted or pinned to ignore, the host is still not being read: the row stays, and says so.
     await seed.update(schema.issues, issue, muted_until_ms=seed.now_ms + H)
-    assert (await dashboard(seed)).needs == []
+    d = await dashboard(seed)
+    assert d.verdict.state == "attention"
+    [row] = d.needs
+    assert (row.reason, row.issue_id, row.muted) == ("unreachable", issue, True)
+    await seed.update(schema.issues, issue, muted_until_ms=None, pin="ignore")
+    [row] = (await dashboard(seed)).needs
+    assert (row.reason, row.muted) == ("unreachable", False)
 
 
 async def test_hard_rule_during_learning_is_attention_and_log_issues_are_not(seed: Seed) -> None:
@@ -210,20 +217,37 @@ async def test_needs_capped_at_20_with_a_count_of_the_rest(seed: Seed) -> None:
 
 
 async def test_pipeline_sums_runs_since_day_start(seed: Seed) -> None:
-    await seed.source()
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
     day_start = seed.now_ms - 6 * H
-    await seed.run(day_start - MIN, events_read=1_000, candidates=100)
-    await seed.run(day_start, events_read=10, candidates=4, patterns=3, known_or_ignored=2)
+    await seed.run(day_start - MIN, events_read=1_000, candidates=100, patterns=50)
+    # Both runs saw the same pattern, and each counted it.
+    await seed.run(day_start, events_read=10, candidates=4, patterns=1, known_or_ignored=2)
     await seed.run(day_start + H, events_read=5, candidates=1, patterns=1, new_issues=1)
-    p = (await dashboard(seed, day_start)).pipeline
+    # A run still going has not counted anything yet.
+    await seed.run(day_start + 2 * H, finished_ms=None, events_read=99, patterns=9)
+    async with seed.engine.begin() as conn:
+        await conn.execute(
+            schema.patterns.insert().values(
+                stream_id=stream,
+                fingerprint="0" * 32,
+                level=40,
+                count=5,
+                first_seen_ms=day_start - DAY,
+                last_seen_ms=day_start + H,
+            )
+        )
+    d = await dashboard(seed, day_start)
+    p = d.pipeline
     assert (p.events_read, p.candidates, p.patterns, p.known_or_ignored, p.new_issues) == (
         15,
         5,
-        4,
+        1,
         2,
         1,
     )
     assert p.runs == 2
+    assert p.patterns == d.kpis.patterns_today
 
 
 async def test_every_stream_is_listed_with_its_heartbeat(seed: Seed) -> None:
