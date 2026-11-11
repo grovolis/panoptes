@@ -1,3 +1,4 @@
+import os
 import sqlite3
 import threading
 import time
@@ -17,6 +18,16 @@ from panoptes.config import Settings, load_settings
 from panoptes.db.engine import create_engine
 from panoptes.db.migrate import upgrade_to_head
 from panoptes.sources.docker import DockerSource
+
+
+@pytest.fixture(autouse=True)
+def _restore_umask() -> Iterator[None]:
+    # The commands make the process's files private; a test that runs one must not change the
+    # files every later test creates.
+    previous = os.umask(0o022)
+    os.umask(previous)
+    yield
+    os.umask(previous)
 
 
 @pytest.fixture

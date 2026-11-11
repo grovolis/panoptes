@@ -27,10 +27,12 @@ def _watcher_settings() -> Settings:
     to the one unprivileged user, whoever started the command.
     """
     from panoptes.config import load_settings
+    from panoptes.preflight import keep_files_private
     from panoptes.privileges import drop_privileges
 
     settings = load_settings()
     drop_privileges(socket_path=settings.docker_socket)
+    keep_files_private()
     return settings
 
 

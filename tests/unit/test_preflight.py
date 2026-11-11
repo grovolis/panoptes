@@ -70,3 +70,24 @@ def test_web_dir_must_be_a_directory_with_index(tmp_path: Path, kind: str) -> No
     assert str(e.value) == (
         f"PANOPTES_WEB_DIR is {web_dir}, which is not a directory containing index.html."
     )
+
+
+def test_a_failure_without_a_reason_is_named_by_its_kind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fails(*args: object, **kwargs: object) -> None:
+        raise OSError("no errno")
+
+    monkeypatch.setattr("tempfile.TemporaryFile", fails)
+    with pytest.raises(StartupError) as e:
+        prepare_data_dir(tmp_path)
+    assert "(OSError)" in str(e.value) and "None" not in str(e.value)
+
+
+def test_an_existing_database_is_made_private(tmp_path: Path) -> None:
+    for name in ("panoptes.db", "panoptes.db-shm", "other.txt"):
+        (tmp_path / name).write_bytes(b"")
+        (tmp_path / name).chmod(0o644)
+    prepare_data_dir(tmp_path)
+    modes = {p.name: p.stat().st_mode & 0o777 for p in tmp_path.iterdir()}
+    assert modes == {"panoptes.db": 0o600, "panoptes.db-shm": 0o600, "other.txt": 0o644}

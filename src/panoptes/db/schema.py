@@ -26,6 +26,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     false,
+    text,
     true,
 )
 
@@ -150,6 +151,24 @@ issues = Table(
     Column("muted_until_ms", BigInteger),
     Column("pin", Text),
     Index("ix_issues_source_id_stream_id_key", "source_id", "stream_id", "key"),
+    # One issue for each key of a stream, and of a source as a whole, which has no stream.
+    Index(
+        "ux_issues_stream_kind_key",
+        "source_id",
+        "stream_id",
+        "kind",
+        "key",
+        unique=True,
+        sqlite_where=text("stream_id IS NOT NULL"),
+    ),
+    Index(
+        "ux_issues_source_kind_key",
+        "source_id",
+        "kind",
+        "key",
+        unique=True,
+        sqlite_where=text("stream_id IS NULL"),
+    ),
     Index("ix_issues_status", "status"),
     Index("ix_issues_stream_id", "stream_id"),
     sqlite_autoincrement=True,

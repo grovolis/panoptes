@@ -7,6 +7,15 @@ from pathlib import Path
 from panoptes.errors import StartupError
 
 
+# Whatever the commands that open the database write is their user's alone: the database will
+# hold what Panoptes signs in with.
+PRIVATE_UMASK = 0o077
+
+
+def keep_files_private() -> None:
+    os.umask(PRIVATE_UMASK)
+
+
 def prepare_data_dir(data_dir: Path) -> None:
     try:
         data_dir.mkdir(parents=True, exist_ok=True)
@@ -18,8 +27,19 @@ def prepare_data_dir(data_dir: Path) -> None:
     except OSError as error:
         raise StartupError(
             f"Data directory {data_dir} is not writable by user {os.getuid()} "
-            f"({error.strerror}). Mount a volume this user can write to."
+            f"({_reason(error)}). Mount a volume this user can write to."
         ) from None
+    # A database made before the umask was set may be readable by anyone on the host.
+    for path in data_dir.glob("panoptes.db*"):
+        try:
+            if path.is_file() and path.stat().st_mode & 0o077:
+                path.chmod(0o600)
+        except OSError:
+            pass  # someone else's file: opening it says what is wrong, more plainly
+
+
+def _reason(error: OSError) -> str:
+    return error.strerror or type(error).__name__
 
 
 def check_web_dir(web_dir: Path) -> None:

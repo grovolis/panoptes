@@ -152,6 +152,7 @@ async def get_stream(conn: AsyncConnection, source_id: int, key: str) -> StoredS
                 c.image_id,
                 c.created_ms,
                 c.status,
+                c.first_seen_ms,
             ).where(c.source_id == source_id, c.key == key)
         )
     ).one_or_none()
@@ -166,6 +167,7 @@ async def get_stream(conn: AsyncConnection, source_id: int, key: str) -> StoredS
         image_id=row.image_id,
         created_ms=row.created_ms,
         status=row.status,
+        first_seen_ms=row.first_seen_ms,
     )
     return StoredStream(row.id, snapshot, row.checkpoint)
 

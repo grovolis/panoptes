@@ -72,6 +72,7 @@ def test_a_healthy_running_container_raises_nothing() -> None:
         image_id="sha256:" + "ab" * 32,
         created_ms=T0 - 60 * MIN,
         status="running",
+        first_seen_ms=T0,
     )
 
 
@@ -178,7 +179,19 @@ def test_out_of_memory_is_raised_once_per_stop() -> None:
 def test_an_old_kill_seen_for_the_first_time_is_not_raised() -> None:
     long_ago = info(status="exited", exit_code=137, oom_killed=True, finished_ms=T0 - 25 * 60 * MIN)
     found, _ = docker_observations(None, long_ago, now_ms=T0, settings=S)
-    assert keys(found) == ["exited"]
+    assert keys(found) == []
+
+
+def test_a_stop_older_than_the_first_read_is_never_raised() -> None:
+    # Stopped by hand long before Panoptes first saw it: not news then, nor on later runs.
+    old = info(status="exited", exit_code=143, finished_ms=T0 - 20 * 30 * 24 * 60 * MIN)
+    assert runs((T0, old), (T0 + 5 * MIN, old), (T0 + 48 * 60 * MIN, old)) == [[], [], []]
+
+
+def test_a_stop_within_the_first_read_is_raised_on_every_run_while_it_lasts() -> None:
+    recent = stopped(1)
+    seen = runs((T0, recent), (T0 + 5 * MIN, recent), (T0 + 48 * 60 * MIN, recent))
+    assert [keys(found) for found in seen] == [["exited"], ["exited"], ["exited"]]
 
 
 def test_out_of_memory_without_a_stop_time_is_not_raised() -> None:

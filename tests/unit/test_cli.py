@@ -70,6 +70,22 @@ def test_hub_serves_with_the_configured_log_level(
     assert served["port"] == unused_tcp_port and served["log_level"] == "warning"
 
 
+def test_the_database_and_its_files_are_readable_by_their_owner_only(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, unused_tcp_port: int
+) -> None:
+    os.umask(0o022)
+    monkeypatch.setattr("uvicorn.run", lambda app, **options: None)
+    monkeypatch.setenv("PANOPTES_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("PANOPTES_PORT", str(unused_tcp_port))
+    (tmp_path / "panoptes.db-wal").write_bytes(b"")
+    (tmp_path / "panoptes.db-wal").chmod(0o644)
+    assert main(["hub"]) == 0
+    for path in tmp_path.glob("panoptes.db*"):
+        assert path.stat().st_mode & 0o777 == 0o600, path.name
+    # Whatever the command writes from now on is its owner's alone.
+    assert os.umask(0o077) == 0o077
+
+
 def test_hub_refuses_empty_web_dir_plainly(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
