@@ -35,6 +35,26 @@ class Policy:
     flapping_window_ms: int = 7 * 86_400_000
     clear_runs: int = 2
 
+    def __post_init__(self) -> None:
+        # Zero or negative values do not mean "off": a clear_runs of 0 would resolve an issue on its
+        # first clear run and a flapping_returns of 1 would flag every return.
+        for name in (
+            "escalation_multiple",
+            "resolve_after_ms",
+            "escalation_cooldown_ms",
+            "flapping_window_ms",
+        ):
+            if getattr(self, name) <= 0:
+                raise ValueError(f"{name} must be greater than 0, not {getattr(self, name)}")
+        if self.escalation_min_count < 1:
+            raise ValueError(
+                f"escalation_min_count must be at least 1, not {self.escalation_min_count}"
+            )
+        if self.clear_runs < 1:
+            raise ValueError(f"clear_runs must be at least 1, not {self.clear_runs}")
+        if self.flapping_returns < 2:
+            raise ValueError(f"flapping_returns must be at least 2, not {self.flapping_returns}")
+
 
 @dataclass(frozen=True)
 class IssueState:
@@ -85,6 +105,8 @@ def observe(
 ) -> tuple[IssueState, list[Transition]]:
     if occurrences < 1:
         raise ValueError(f"occurrences must be at least 1, not {occurrences}")
+    if last_hour_count < 0:
+        raise ValueError(f"last_hour_count must not be negative, not {last_hour_count}")
     if state is None:
         created = IssueState(
             status=Status.NEW,

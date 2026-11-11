@@ -322,6 +322,57 @@ def test_observe_accepts_the_same_instant(now_ms: int) -> None:
     assert observe(open_, now_ms=now_ms, occurrences=1, last_hour_count=1, policy=P)[0].count == 5
 
 
+@pytest.mark.parametrize("last_hour_count", [-1, -50])
+def test_observe_rejects_a_negative_hour_count(last_hour_count: int) -> None:
+    with pytest.raises(ValueError, match="last_hour_count"):
+        observe(open_, now_ms=T0, occurrences=1, last_hour_count=last_hour_count, policy=P)
+
+
+def test_observe_accepts_an_hour_count_of_zero() -> None:
+    assert observe(open_, now_ms=T0, occurrences=1, last_hour_count=0, policy=P)[1] == []
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"escalation_multiple": 0.0},
+        {"escalation_multiple": -1.0},
+        {"escalation_min_count": 0},
+        {"resolve_after_ms": 0},
+        {"escalation_cooldown_ms": 0},
+        {"escalation_cooldown_ms": -1},
+        {"flapping_returns": 1},
+        {"flapping_returns": 0},
+        {"flapping_window_ms": 0},
+        {"clear_runs": 0},
+        {"clear_runs": -1},
+    ],
+)
+def test_policy_rejects_values_that_break_the_rules(changes: dict[str, Any]) -> None:
+    (name,) = changes
+    with pytest.raises(ValueError, match=name):
+        Policy(**changes)
+
+
+def test_policy_accepts_the_smallest_valid_values() -> None:
+    Policy(
+        escalation_multiple=0.1,
+        escalation_min_count=1,
+        resolve_after_ms=1,
+        escalation_cooldown_ms=1,
+        flapping_returns=2,
+        flapping_window_ms=1,
+        clear_runs=1,
+    )
+
+
+@pytest.mark.parametrize("status", [Status.RETURNED, Status.OPEN, Status.WORSE])
+def test_a_plain_repeat_keeps_flapping(status: Status) -> None:
+    s = state(status, flapping=True, returns=(T0 - DAY, T0 - H, T0))
+    repeated, t = observe(s, now_ms=T0 + H, occurrences=1, last_hour_count=1, policy=P)
+    assert (repeated.flapping, repeated.returns, t) == (True, s.returns, [])
+
+
 @pytest.mark.parametrize("occurrences", [0, -1])
 def test_observe_needs_an_occurrence(occurrences: int) -> None:
     with pytest.raises(ValueError, match="occurrences"):
@@ -341,6 +392,9 @@ SHORT = Policy(
 )
 
 
+LIVE_NEW = (Status.NEW, Status.UNTRIAGED, Status.RETURNED)
+
+
 def run_sequence(seed: int, *, is_observation: bool) -> set[Transition]:
     rng = random.Random(seed)  # noqa: S311  (a replayable sequence, not a secret)
     now = T0
@@ -350,23 +404,33 @@ def run_sequence(seed: int, *, is_observation: bool) -> set[Transition]:
         where = (seed, step)
         now += rng.choice([0, H // 4, H, 2 * H, 5 * H])
         before = current
-        operation = rng.choice(["observe", "observe", "quiet", "quiet", "quiet", "settle"])
+        operation = rng.choice(
+            ["observe", "observe", "quiet", "quiet", "quiet", "settle", "settle", "open"]
+        )
         transitions: list[Transition] = []
+        hour_count = 0
         if operation == "observe" or current is None:
             operation = "observe"
             occurrences = rng.randint(1, 8)
+            hour_count = occurrences * rng.randint(1, 4)
             # The caller keeps the baseline; give the sequence one so that escalation is reachable.
-            with_baseline = None if current is None else replace(current, baseline_per_hour=1.0)
+            if before is not None:
+                before = replace(before, baseline_per_hour=1.0)
             current, transitions = observe(
-                with_baseline,
+                before,
                 now_ms=now,
                 occurrences=occurrences,
-                last_hour_count=occurrences * rng.randint(1, 4),
+                last_hour_count=hour_count,
                 policy=SHORT,
             )
         elif operation == "quiet":
             current, transitions = quiet(
                 current, now_ms=now, is_observation=is_observation, policy=SHORT
+            )
+        elif operation == "open":
+            # What triage will do in a later milestone, so that sequences also hold open issues.
+            current = (
+                replace(current, status=Status.OPEN) if current.status in LIVE_NEW else current
             )
         else:
             current = settle_without_model(current)
@@ -398,12 +462,59 @@ def run_sequence(seed: int, *, is_observation: bool) -> set[Transition]:
             assert transitions == [Transition.RESOLVED] and current.resolved_ms == now, where
         if operation == "observe":
             assert current.clear_runs == 0 and current.last_seen_ms == now, where
-        else:
+        if Transition.RETURNED not in transitions:
             assert current.flapping == before.flapping, where
+            assert current.returns == before.returns, where
         if Transition.FLAPPING in transitions:
             assert current.flapping and not before.flapping, where
+        # A status is only ever left or entered through the transition that names it.
+        if current.status == Status.WORSE and before.status != Status.WORSE:
+            assert Transition.ESCALATED in transitions, where
         if Transition.ESCALATED in transitions:
+            assert operation == "observe" and before.status != Status.RESOLVED, where
+            assert Transition.RETURNED not in transitions, where
             assert current.status == Status.WORSE and current.escalated_ms == now, where
+            assert before.baseline_per_hour is not None, where
+            assert hour_count >= max(
+                SHORT.escalation_min_count, SHORT.escalation_multiple * before.baseline_per_hour
+            ), where
+            assert (
+                before.escalated_ms is None
+                or now - before.escalated_ms >= SHORT.escalation_cooldown_ms
+            ), where
+        if (
+            operation == "observe"
+            and before.status != Status.RESOLVED
+            and before.baseline_per_hour is not None
+            and hour_count
+            >= max(SHORT.escalation_min_count, SHORT.escalation_multiple * before.baseline_per_hour)
+            and (
+                before.escalated_ms is None
+                or now - before.escalated_ms >= SHORT.escalation_cooldown_ms
+            )
+        ):
+            # The converse: a count at the threshold, outside the cool-down, always escalates.
+            assert transitions == [Transition.ESCALATED], where
+        if Transition.RETURNED in transitions:
+            assert before.status == Status.RESOLVED and operation == "observe", where
+            assert (current.resolved_ms, current.escalated_ms) == (None, None), where
+        if Transition.RESOLVED in transitions:
+            assert before.status != Status.RESOLVED, where
+            if is_observation:
+                assert before.clear_runs + 1 >= SHORT.clear_runs, where
+            else:
+                assert now - before.last_seen_ms >= SHORT.resolve_after_ms, where
+        elif operation == "quiet" and before.status != Status.RESOLVED:
+            # Not resolving is as much a rule as resolving.
+            if is_observation:
+                assert current.clear_runs == before.clear_runs + 1, where
+            else:
+                assert now - before.last_seen_ms < SHORT.resolve_after_ms, where
+        if operation == "settle":
+            moved = before.status in (Status.NEW, Status.RETURNED)
+            assert current == replace(
+                before, status=Status.UNTRIAGED if moved else before.status
+            ), where
         if Transition.RETURNED in transitions:
             assert current.returns[-1] == now and current.episode_started_ms == now, where
             assert all(now - r < SHORT.flapping_window_ms for r in current.returns), where
