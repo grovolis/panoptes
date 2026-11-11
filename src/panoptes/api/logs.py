@@ -5,6 +5,7 @@ Nothing read here is stored: the source's own logs are the only copy.
 
 import asyncio
 import heapq
+import itertools
 from collections import deque
 from collections.abc import Iterator
 from typing import Any
@@ -13,7 +14,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from panoptes.api.params import MAX_ID, path_id, whole_number
-from panoptes.pipeline.normalise import to_events
+from panoptes.pipeline.normalise import may_be_inside_key, to_events
 from panoptes.pipeline.redact import Redactor
 from panoptes.pipeline.types import LogEvent, RawLine
 from panoptes.sources.base import ContainerGone, Source, SourceUnreachable
@@ -34,6 +35,13 @@ READ_LINES = 2_000
 # A longer line is cut for the view however the pipeline's own limit is set, which bounds what
 # one request holds.
 MAX_LINE_BYTES = 16_384
+# Read from before a window's start, so that an event the window starts inside is joined and
+# redacted whole before it is left out: a secret on the line after its key, or the body of a
+# private key block, would otherwise come back without what makes it one. As many lines as the
+# pipeline joins in one key block, and only from the minute before, since a multi-line entry is
+# written at once and a live tail asks every few seconds.
+CONTEXT_LINES = 128
+CONTEXT_NS = 60 * 1_000_000_000
 _MS = 1_000_000
 # Positions in nanoseconds stay within what SQLite and Docker take as a whole number.
 _MAX_MS = MAX_ID // _MS
@@ -63,25 +71,45 @@ def _range(request: Request) -> tuple[int, int | None]:
     return start_ms * _MS - 1, until_ns
 
 
-def _tagged(events: Iterator[LogEvent], stderr: bool) -> Iterator[tuple[LogEvent, bool]]:
+def _stream_events(
+    lines: list[RawLine], stderr: bool, max_line_bytes: int, *, drop_first: bool
+) -> Iterator[tuple[LogEvent, bool]]:
+    events = to_events((line for line in lines if line.stderr == stderr), max_line_bytes)
+    if drop_first:
+        next(events, None)
+        # The body of a private key block joins only after the line that opens it, so lines of
+        # a block that began before the cut come out one event each and are passed over too.
+        events = itertools.dropwhile(lambda event: may_be_inside_key(event.text), events)
     return ((event, stderr) for event in events)
 
 
 def _events(
-    lines: list[RawLine], max_line_bytes: int, query: str, limit: int
+    lines: list[RawLine],
+    max_line_bytes: int,
+    query: str,
+    limit: int,
+    *,
+    start_ns: int,
+    cut: bool,
 ) -> tuple[list[dict[str, Any]], bool]:
-    """The newest `limit` events whose redacted text holds `query`, oldest first, and whether
-    the limit left some out."""
+    """The newest `limit` events that begin after `start_ns` and whose redacted text holds
+    `query`, oldest first, and whether the limit left some out.
+
+    With `cut`, the oldest lines may have lost the start of their event to a cap, so each output
+    stream's first event is left out, whatever it holds, and any that could be the rest of a
+    private key block after it.
+    """
     # Each output stream is joined on its own, so that a line on stdout cannot split a trace on
     # stderr, as in the pipeline.
-    out = to_events((line for line in lines if not line.stderr), max_line_bytes)
-    err = to_events((line for line in lines if line.stderr), max_line_bytes)
+    out = _stream_events(lines, False, max_line_bytes, drop_first=cut)
+    err = _stream_events(lines, True, max_line_bytes, drop_first=cut)
     wanted = query.casefold()
     kept: deque[dict[str, Any]] = deque(maxlen=limit)
     matched = 0
-    for event, stderr in heapq.merge(
-        _tagged(out, False), _tagged(err, True), key=lambda pair: pair[0].ts_ns
-    ):
+    for event, stderr in heapq.merge(out, err, key=lambda pair: pair[0].ts_ns):
+        # Begun before the window, so read only for its context.
+        if event.ts_ns <= start_ns:
+            continue
         text = _REDACTOR.redact(event.text)
         # On the redacted text, so that a filter cannot find a secret the view does not show.
         if wanted and wanted not in text.casefold():
@@ -90,6 +118,19 @@ def _events(
         level = None if event.level is None else int(event.level)
         kept.append({"ts_ns": str(event.ts_ns), "stderr": stderr, "level": level, "text": text})
     return list(kept), matched > limit
+
+
+async def _read(
+    source: Source, container_id: str, since_ns: int, until_ns: int | None, tail: int, size: int
+) -> list[RawLine]:
+    try:
+        return await source.read_logs(
+            container_id, since_ns=since_ns, until_ns=until_ns, tail=tail, max_line_bytes=size
+        )
+    except ContainerGone:
+        raise HTTPException(status_code=404, detail=CONTAINER_GONE) from None
+    except SourceUnreachable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from None
 
 
 @router.get("/api/streams/{stream_id}/logs")
@@ -120,21 +161,26 @@ async def stream_logs(request: Request, stream_id: str) -> JSONResponse:
     source: Source | None = request.app.state.sources.get(target.source_id)
     if source is None:
         raise HTTPException(status_code=503, detail=NOT_READING)
-    try:
-        lines = await source.read_logs(
-            target.container_id,
-            since_ns=since_ns,
-            until_ns=until_ns,
-            tail=READ_LINES,
-            max_line_bytes=line_bytes,
+    container = target.container_id
+    lines = await _read(source, container, since_ns, until_ns, READ_LINES, line_bytes)
+    # A read that reached its cap kept only the newest lines, and its oldest may be the middle
+    # of an event; lines from before the window would not join on to them, so none are read.
+    window_cut = len(lines) >= READ_LINES
+    joined, cut = lines, window_cut
+    if not window_cut:
+        context = await _read(
+            source, container, since_ns - CONTEXT_NS, since_ns, CONTEXT_LINES, line_bytes
         )
-    except ContainerGone:
-        raise HTTPException(status_code=404, detail=CONTAINER_GONE) from None
-    except SourceUnreachable as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from None
+        joined, cut = context + lines, len(context) >= CONTEXT_LINES
     # Joining and redacting a full read takes long enough to hold up other requests.
-    events, cut = await asyncio.to_thread(
-        _events, lines, line_bytes, query, DEFAULT_LIMIT if limit is None else limit
+    events, limited = await asyncio.to_thread(
+        _events,
+        joined,
+        line_bytes,
+        query,
+        DEFAULT_LIMIT if limit is None else limit,
+        start_ns=since_ns,
+        cut=cut,
     )
     # Where the next tail reads from: past every line read, shown or filtered out.
     position = max(
@@ -143,7 +189,7 @@ async def stream_logs(request: Request, stream_id: str) -> JSONResponse:
     return JSONResponse(
         {
             "events": events,
-            "truncated": cut or len(lines) >= READ_LINES,
+            "truncated": limited or window_cut,
             "until_ns": str(position),
         }
     )

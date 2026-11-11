@@ -151,7 +151,8 @@ async def test_a_read_that_reaches_the_line_cap_says_more_may_exist(
     for i in range(6):
         hub.log(10 * MIN - i * 1000, f"line {i}")
     body = await hub.logs()
-    assert texts(body) == [f"line {i}" for i in range(2, 6)] and body["truncated"] is True
+    # The oldest of the four kept may be the middle of an event, so its event is left out.
+    assert texts(body) == [f"line {i}" for i in range(3, 6)] and body["truncated"] is True
     assert "tail=4" in hub.fake.requests[-1][1]
 
 
@@ -241,3 +242,90 @@ async def test_logs_need_a_session(
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         r = await client.get(f"/api/streams/{hub.stream_id}/logs")
     assert r.status_code == 401
+
+
+# --- windows that start inside an event ---------------------------------------------------------
+
+# Built from parts, so that no committed line looks like a secret to a scanner.
+SECRET = "hunter2-" + "very-" + "secret"
+ARMOUR = "-" * 5 + "{} RSA " + "PRIVATE KEY" + "-" * 5
+BODY = ["MIIEowIBAAKCAQEA" + "x7" * 12 + str(i) for i in range(4)]
+
+
+def key_block() -> list[str]:
+    return [ARMOUR.format("BEGIN"), *BODY, ARMOUR.format("END")]
+
+
+def leaked(body: dict[str, Any]) -> bool:
+    shown = str(body)
+    return SECRET in shown or any(line in shown for line in BODY)
+
+
+async def test_a_value_on_the_line_after_its_key_is_not_shown_without_it(hub: Hub) -> None:
+    start = hub.now_ms - 10 * MIN
+    hub.log(10 * MIN + 1000, "password:")
+    hub.log(10 * MIN - 1000, f"  {SECRET}")
+    hub.log(9 * MIN, "after")
+    body = await hub.logs(from_ms=start, to_ms=hub.now_ms)
+    assert not leaked(body)
+    assert texts(body) == ["after"]
+
+
+async def test_a_key_block_split_by_the_window_start_shows_no_line_of_its_body(hub: Hub) -> None:
+    start = hub.now_ms - 10 * MIN
+    lines = key_block()
+    for i, line in enumerate(lines):
+        # The window starts after the second line of the body.
+        hub.log(10 * MIN + (3 - i) * 100, line, stderr=True)
+    hub.log(9 * MIN, "after", stderr=True)
+    body = await hub.logs(from_ms=start, to_ms=hub.now_ms)
+    assert not leaked(body)
+    assert texts(body) == ["after"]
+
+
+async def test_a_read_cut_inside_an_event_does_not_show_the_fragment(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("panoptes.api.logs.READ_LINES", 7)
+    key = key_block()
+    written = [
+        (key[0], True),
+        (key[1], True),
+        ("password:", False),
+        (key[2], True),
+        (f"  {SECRET}", False),
+        *((line, True) for line in key[3:]),
+        ("after", False),
+        ("after on stderr", True),
+    ]
+    for i, (line, stderr) in enumerate(written):
+        hub.log(5 * MIN - i * 100, line, stderr=stderr)
+    # Docker keeps the newest seven: on stdout the secret's line without its key, and on
+    # stderr the key's body from its second line.
+    body = await hub.logs()
+    assert not leaked(body)
+    assert texts(body) == ["after", "after on stderr"] and body["truncated"] is True
+
+
+async def test_context_cut_short_inside_a_key_block_shows_none_of_it(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("panoptes.api.logs.CONTEXT_LINES", 2)
+    start = hub.now_ms - 10 * MIN
+    lines = key_block()
+    for i, line in enumerate(lines):
+        # Three lines before the start, of which the context keeps the two of the body.
+        hub.log(10 * MIN + (3 - i) * 100, line)
+    hub.log(9 * MIN, "after")
+    body = await hub.logs(from_ms=start, to_ms=hub.now_ms)
+    assert not leaked(body)
+    assert texts(body) == ["after"]
+
+
+async def test_live_tail_between_a_key_and_its_value_hides_the_value(hub: Hub) -> None:
+    position = hub.log(2 * MIN, "password:")
+    hub.log(2 * MIN - 100, f"  {SECRET}")
+    hub.log(MIN, "after")
+    body = await hub.logs(after_ns=str(position))
+    assert not leaked(body)
+    assert texts(body) == ["after"]
