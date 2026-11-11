@@ -498,6 +498,8 @@ def test_the_fixed_text_of_the_matrix_holds_no_part_of_a_secret() -> None:
         *(block("") for block in BLOCKS.values()),
         *BLOCK_FOLLOWERS,
         *(body(name, "") for body in ELEMENT_BODIES.values() for name in ELEMENTS),
+        *OPEN_TAGS,
+        *(reading("") for reading in GLUED_READINGS.values()),
     ]
     for secret in (*SECRETS, EARLIER):
         assert not any(_survives(secret, text) for text in fixed), secret
@@ -585,6 +587,37 @@ def test_a_sensitive_element_over_lines_is_redacted() -> None:
         for prefix, name, body, s in itertools.product(
             LOG_PREFIXES, ELEMENTS, ELEMENT_BODIES, SECRETS
         )
+    )
+
+
+OPEN_TAGS = ("<password>", "<secret>", '<entry key="password">', "<client_secret>", "<token>")
+GLUED_READINGS: dict[str, Callable[[str], str]] = {
+    "a quoted pair": lambda s: f'secret="{s}"/>',
+    "a JSON pair": lambda s: f'{{"password"= "{s}"}}',
+    "a pair after a blank": lambda s: f"api_key: {s}",
+    "AUTH PLAIN": lambda s: f"AUTH PLAIN {s}",
+    "AUTH LOGIN": lambda s: f"AUTH LOGIN {s}",
+    "Bearer": lambda s: f"Bearer {s}",
+    "basic": lambda s: f"basic {s} done",
+    "a flag": lambda s: f"--password {s}",
+    "the value itself": lambda s: f"{s} more",
+}
+
+
+SCHEME_READINGS = frozenset({"AUTH PLAIN", "AUTH LOGIN", "Bearer", "basic"})
+
+
+def test_what_another_rule_reads_after_an_open_tag_is_redacted() -> None:
+    # The value glued to an open tag on one line is redacted last, after every other rule has
+    # read the line, so a pair, a scheme or a flag glued to the tag keeps its own reading.
+    _check_events(
+        (f"open tag: {reading}", f"{prefix}{tag}{GLUED_READINGS[reading](s)}", (s,))
+        for prefix, tag, reading, s in itertools.product(
+            LOG_PREFIXES, OPEN_TAGS, GLUED_READINGS, SECRETS
+        )
+        # Excluded: an ordinary word after a scheme word is not its credential, by design of
+        # the scheme rules (`AUTH PLAIN refused`), wherever the scheme word stands.
+        if not (s == WORD and reading in SCHEME_READINGS)
     )
 
 

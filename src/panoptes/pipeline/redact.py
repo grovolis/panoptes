@@ -16,9 +16,9 @@ it is applied:
 2. On a command line, the password flags of a few named tools go, each within its own
    command, which a shell operator ends with or without blanks around it.
 3. In XML and HTML, the text of an element with a sensitive name goes, to the end of the text
-   if the element is never closed and its tag leads onto the lines after it (on one line, only
-   the value glued to the tag), and the `value` of a tag whose `name`, `key` or `id` is
-   sensitive.
+   if the element is never closed and its tag leads onto the lines after it, and the `value` of
+   a tag whose `name`, `key` or `id` is sensitive. On one line, an element never closed loses
+   only what is glued to its tag, and that rule runs after all the others (7).
 4. After `Bearer`, `Basic` or SMTP `AUTH`, the next word is the credential, unless it is an
    ordinary word; after `PASSWORD` or `IDENTIFIED BY` in SQL, the quoted string is.
 5. After a flag or a word with a sensitive name, the value or the long token that follows goes.
@@ -29,6 +29,8 @@ it is applied:
    object, a list or a YAML block loses every scalar in it. A secret key that ends its line
    heads a YAML block wherever it stands on the line, since the first line of a real event
    starts with the logger's own prefix.
+7. Last, the value glued to a sensitive tag left open on its line. Running after every other
+   rule, it only adds markers to what they left, so nothing they read or redact is lost.
 
 A value or a credential that is not quoted runs to the next white space, whatever punctuation
 it holds or starts with: `password=x,user=y` loses both, because a password may hold a comma.
@@ -71,7 +73,7 @@ from collections.abc import Sequence
 
 from panoptes.pipeline.normalise import TRUNCATED
 from panoptes.pipeline.redaction.commands import redact_flags, redact_tool_flags
-from panoptes.pipeline.redaction.markup import redact_markup
+from panoptes.pipeline.redaction.markup import redact_glued_values, redact_markup
 from panoptes.pipeline.redaction.pairs import redact_pairs
 from panoptes.pipeline.redaction.schemes import (
     redact_schemes,
@@ -92,7 +94,9 @@ __all__ = ["REDACTED", "Redactor"]
 
 # The order matters where rules meet. Shapes go first, so that every later rule sees a marker
 # where a token was. Scheme words go before pairs, so that `Authorization: Bearer x` keeps its
-# scheme, and pairs go last, since a key's value may hold anything the rules before it redact.
+# scheme, and pairs go after them, since a key's value may hold anything the rules before it
+# redact. The value glued to an open tag on one line goes last of all, so that it only adds to
+# what every other rule has read and redacted.
 _RULES = (
     redact_private_keys,
     redact_tokens,
@@ -107,6 +111,7 @@ _RULES = (
     redact_flags,
     redact_word_then_token,
     redact_pairs,
+    redact_glued_values,
 )
 
 

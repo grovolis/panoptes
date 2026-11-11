@@ -614,6 +614,9 @@ PATHOLOGICAL = {
     "unclosed elements with padded values": _repeat("<password>a=="),
     "unclosed elements with ordinary words": _repeat("<password>basic "),
     "an unclosed element before a long run of padding": "<password>" + "=" * SIZE,
+    "an unclosed element before many joined pieces": "<password>" + _repeat("a,"),
+    "unclosed elements named in an attribute": _repeat('<entry key="password">x '),
+    "unclosed elements before flags": _repeat("<password>--p "),
 }
 
 
@@ -1652,11 +1655,26 @@ PADDED_VALUE = "QmFzZTY0" + "cGFkZGVkZg=="
             f"ERROR could not parse <password>{REDACTED}",
         ),
         (f"<token>{SHORT_6} x", f"<token>{REDACTED} x"),
-        (f"<password>basic {SHORT_6} x", f"<password>{REDACTED} x"),
-        (f"<password>basic {PADDED_VALUE}", f"<password>{REDACTED}"),
-        (f"<password>refused {SHORT_6}", f"<password>{REDACTED}"),
+        # What another rule reads after the tag is read by it first: a pair glued to the tag,
+        # a scheme and its credential, a key with its value after a blank.
+        (
+            f'WARN <entry key="password">secret="{SHORT_6}"/>',
+            f'WARN <entry key="{REDACTED}">secret="{REDACTED}"/>',
+        ),
+        (f'<password>{{"password"= "{SHORT_6}"}}', f'<password>{{"password"= "{REDACTED}"}}'),
+        (f"<password>AUTH PLAIN {SHORT_6}", f"<password>{REDACTED} {REDACTED} {REDACTED}"),
+        (f"<password>AUTH LOGIN {SHORT_6}", f"<password>{REDACTED} {REDACTED} {REDACTED}"),
+        (f"<password>api_key: {SHORT_6}", f"<password>api_key: {REDACTED}"),
+        (f"<password>{SHORT_6}=7xLm9", f"<password>{REDACTED}"),
+        # A separator with no marker after it is padding or text, not a key another rule read.
+        (f"<SMTP_PASSWORD>{SHORT_6}= =", f"<SMTP_PASSWORD>{REDACTED} ="),
+        (f"<passwd>{SHORT_6}: -v -v", f"<passwd>{REDACTED} -v -v"),
+        (f"<password>{SHORT_6},2xLm9", f"<password>{REDACTED},{REDACTED}"),
+        (f"<password>basic {SHORT_6} x", f"<password>{REDACTED} {REDACTED} x"),
+        (f"<password>basic {PADDED_VALUE}", f"<password>{REDACTED} {REDACTED}"),
+        (f"<password>refused {SHORT_6}", f"<password>{REDACTED} {REDACTED}"),
         (f"<password>Token --api-key {SHORT_6}", f"<password>{REDACTED} --api-key {REDACTED}"),
-        (f"<secret>{PADDED_VALUE},x=1", f"<secret>{REDACTED},x=1"),
+        (f"<secret>{PADDED_VALUE},x=1", f"<secret>{REDACTED},{REDACTED}"),
         (f"<secret>'{PADDED_VALUE}' more", f"<secret>{REDACTED} more"),
         ("<password>null</ok>", "<password>null</ok>"),
         ("<password>", "<password>"),

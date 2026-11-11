@@ -9,6 +9,7 @@ import re
 
 from panoptes.pipeline.redaction.text import (
     BLANK,
+    MARKER,
     REDACTED,
     Edit,
     apply,
@@ -47,38 +48,9 @@ _ATTRIBUTES = re.compile(
 )
 
 
-# A word glued to a tag, which stops at a blank, the next tag, or what joins or separates pairs:
-# what follows such a mark may be a pair of its own, which the pair rule reads. Base64 padding
-# at its end is part of it.
-_PADDING = r"(?:=++(?=[\s<,;&|\"'`)\]}]|$))?"
-_GLUED = re.compile(rf"[^\s<,;&|:=]*+{_PADDING}")
-# The word after an ordinary one, unless it begins a reading of its own: a flag, or a key.
-_NEXT_WORD = re.compile(rf"{BLANK}++[^\s<\-=][^\s<,;&|:=]*+{_PADDING}")
-_SEPARATOR_AFTER = re.compile(rf"{BLANK}*+(?:=>|:=|[:=])")
 # The rest of a tag's line, blank or one word, then the line break. The word stops at a `<`, so
 # that a line of many tags is read once and not again from each of them.
 _ONTO_NEXT_LINE = re.compile(rf"{BLANK}*+[^\s<]*+{BLANK}*+\n")
-
-
-def _glued_value_end(text: str, position: int, kind: int) -> int:
-    """Where the value glued to an open tag on a single line ends, or `position` for none.
-
-    A word with a separator after it is the key of a pair, which the pair rule reads. An
-    ordinary word may announce the value after it (`<password>basic x`), so that word goes with
-    it, unless it begins a reading of its own: a flag (`<password>Token --api-key x`) or a key.
-    """
-    glued = _GLUED.match(text, position)
-    if glued is None or not glued.group() or _SEPARATOR_AFTER.match(text, glued.end()):
-        return position
-    word = glued.group()
-    if _keeps(kind, word):
-        return position
-    end = glued.end()
-    if is_ordinary(word):
-        following = _NEXT_WORD.match(text, end)
-        if following is not None and _SEPARATOR_AFTER.match(text, following.end()) is None:
-            end = following.end()
-    return end
 
 
 def _opens_onto_lines(text: str, position: int, attributes: str) -> bool:
@@ -139,12 +111,8 @@ def _redact_elements(text: str) -> str:
             # Never closed: the event may have ended inside the element, because the joiner
             # ended it at the unindented closing tag, so what follows the tag is its text.
             if not _opens_onto_lines(text, position, attributes):
-                # Its text is not taken from the lines after it, but a value glued to the tag
-                # is its value: `<password>x more` loses `x`. A placeholder (`<password>
-                # [options]`, `Vec<Token>`) has nothing glued to it and stays.
-                end = _glued_value_end(text, position, kind)
-                if end > position:
-                    edits.append(Edit(position, end, REDACTED))
+                # On one line only the value glued to the tag goes, and that is left to
+                # `redact_glued_values`, after every other rule has read the line.
                 continue
             if not _keeps(kind, text[position:].strip()):
                 edits.append(Edit(position, len(text), REDACTED))
@@ -180,3 +148,105 @@ def _tag(found: re.Match[str]) -> str:
 
 def redact_markup(text: str) -> str:
     return _TAG.sub(_tag, _redact_elements(text))
+
+
+# --- the value glued to an open tag on one line ----------------------------------------------
+
+# What is glued to a tag: up to a blank or the next tag.
+_GLUED = re.compile(r"[^\s<]*+")
+# The pieces of it: a marker another rule left, a mark that joins pairs, or the text between.
+_PIECE = re.compile(rf"(?P<marker>{MARKER})|(?P<joiner>[,;&|])|(?P<text>(?:(?!{MARKER})[^,;&|])++)")
+# A piece that is the key of a pair: it ends in a separator, which is not padding.
+_KEY = re.compile(r"[^=\s][=:][\"'`]?$")
+_ALNUM = re.compile(r"[A-Za-z0-9]", re.ASCII)
+# The marker opens with a bracket, so a bracket before it is only one that is not the marker's.
+_MARKED_VALUE = re.compile(rf"{BLANK}*+(?:[\"'`{{(]|\[(?!{re.escape(REDACTED[1:])}))*+{MARKER}")
+_NEXT_WORD = re.compile(rf"{BLANK}++([^\s<]++)")
+
+
+def _is_key(piece: str, text: str, end: int) -> bool:
+    """Whether a piece is the key of a pair that another rule has read: it ends in a separator,
+    and the value after it is a marker, after any blank, quote or bracket. A key whose value
+    nothing redacted protects nothing, and a separator with no marker after it may be base64
+    padding, so such a piece goes."""
+    return _KEY.search(piece) is not None and _MARKED_VALUE.match(text, end) is not None
+
+
+def redact_glued_values(text: str) -> str:
+    """Redact the value glued to a sensitive tag that is never closed and stays on its line.
+
+    This runs after every other rule, so it only ever adds markers to what they left: what any
+    of them reads (a pair glued to the tag, a scheme and its credential, a flag) has been read
+    already, and every span they redact stays redacted. Of what is glued to the tag, each piece
+    between markers and joining marks goes, except a piece that is the key of a pair and one
+    without a letter or digit. A placeholder (`<password> [options]`, `Vec<Token>`) has nothing
+    glued to it and stays.
+    """
+    if "<" not in text:
+        return text
+    edits: list[Edit] = []
+    position = 0
+    closing: re.Match[str] | None = None
+    searched = False
+    while (opening := _OPENING.search(text, position)) is not None:
+        position = opening.end()
+        name, attributes = opening.group(1), opening.group(2)
+        if attributes.endswith("/"):
+            continue
+        kind = classify(name.rpartition(":")[2]).kind
+        if kind == NOT_SENSITIVE:
+            kind = _named_kind(attributes)
+        if kind == NOT_SENSITIVE and _named_by_a_marker(attributes):
+            # The pair rule has already taken the name it was given (`key="password"`).
+            kind = SECRET
+        if kind == NOT_SENSITIVE:
+            continue
+        if not searched or (closing is not None and closing.start() < position):
+            closing, searched = _CLOSING.search(text, position), True
+        if closing is not None or _opens_onto_lines(text, position, attributes):
+            continue
+        glued = _GLUED.match(text, position)
+        if glued is None or _keeps(kind, glued.group()):
+            continue
+        for piece in _PIECE.finditer(text, position, glued.end()):
+            content = piece.group("text")
+            if (
+                content is not None
+                and _ALNUM.search(content) is not None
+                and not _is_key(content, text, piece.end())
+            ):
+                edits.append(Edit(piece.start(), piece.end(), REDACTED))
+        if glued.group() and _announces(glued.group()):
+            # A word may announce the value after it: an ordinary word (`<password>refused x`),
+            # a flag or a sensitive word (`<password>--password x`).
+            following = _NEXT_WORD.match(text, glued.end())
+            if following is not None and _takes(following.group(1), text, following.end()):
+                edits.append(Edit(following.start(1), following.end(), REDACTED))
+        position = max(position, glued.end())
+    return apply(text, edits)
+
+
+def _named_by_a_marker(attributes: str) -> bool:
+    return any(
+        lower_ascii(name) in _NAMING_ATTRIBUTES and is_marked(value[1:-1])
+        for name, value in _ATTRIBUTE.findall(attributes)
+    )
+
+
+def _announces(word: str) -> bool:
+    return (
+        is_ordinary(word)
+        or word.startswith("-")
+        or classify(word.lstrip("-")).kind != NOT_SENSITIVE
+    )
+
+
+def _takes(word: str, text: str, end: int) -> bool:
+    """Whether the word after an ordinary one glued to a tag is taken as its value: not a flag,
+    not something another rule has redacted or kept, and not the key of a pair."""
+    return (
+        not word.startswith("-")
+        and REDACTED not in word
+        and _ALNUM.search(word) is not None
+        and not _is_key(word, text, end)
+    )
