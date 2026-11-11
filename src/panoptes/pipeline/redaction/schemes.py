@@ -29,6 +29,7 @@ from panoptes.pipeline.redaction.values import (
     Redaction,
     and_what_it_names,
     delimited_value,
+    flag_keeps,
     is_flag,
     one_value,
     quoted_value,
@@ -39,6 +40,7 @@ from panoptes.pipeline.redaction.words import (
     NOT_SENSITIVE,
     SASL_MECHANISMS,
     SCHEME_DESCRIPTORS,
+    SECRET,
     classify,
     is_ordinary,
     looks_random,
@@ -75,10 +77,10 @@ def _names_a_credential(token: str) -> bool:
 
 
 def _flag_before_its_value(text: str, token: str, end: int) -> bool:
-    """Whether a token is a sensitive flag whose value follows it and is not a key.
+    """Whether a token is a sensitive flag with a value after it that the flag rule redacts.
 
-    Such a flag announces a credential, and is the flag rule's to read with it. A key after it
-    has a value of its own, which a later rule reads with the key.
+    Not when that value is itself a sensitive name: its own value comes after it, and the rule
+    that reads the name reads that value with it.
     """
     if not is_flag(token):
         return False
@@ -86,7 +88,23 @@ def _flag_before_its_value(text: str, token: str, end: int) -> bool:
     if after == end or after >= len(text) or text[after] == "\n":
         return False
     following = text[after : end_of(_CREDENTIAL, text, after)]
-    return _SEPARATOR.match(text, end) is None and classify(following).kind == NOT_SENSITIVE
+    return (
+        _SEPARATOR.match(text, end) is None
+        and not flag_keeps(token, following)
+        and not _has_a_value_of_its_own(text, following, after + len(following))
+    )
+
+
+def _has_a_value_of_its_own(text: str, token: str, end: int) -> bool:
+    """Whether a sensitive name is followed by its own value, which the rule for it reads: after
+    a separator (`api_key=> x`, `authorization : x`) or as the next word (`api_key x`)."""
+    if classify(token).kind == NOT_SENSITIVE:
+        return False
+    if token.endswith(("=", ":", "=>")) or _SEPARATOR.match(text, end) is not None:
+        return True
+    after = skip_blanks(text, end)
+    following = text[after : end_of(_CREDENTIAL, text, after)]
+    return after > end and bool(following) and not is_ordinary(plain(following))
 
 
 def _credential(text: str, start: int, end: int) -> tuple[int, list[Edit], bool]:
@@ -127,13 +145,15 @@ def _credential(text: str, start: int, end: int) -> tuple[int, list[Edit], bool]
         return end, edits, _names_a_credential(text[start:end])
     resume, value = one_value(text, value_at, announce=False)
     named = text[value_at:resume]
-    more = _names_a_credential(named) or _flag_before_its_value(text, named, resume)
-    return resume, edits + value, more
+    return resume, edits + value, _names_a_credential(named) or is_flag(named)
 
 
 def _after_scheme(text: str, position: int) -> Redaction:
     """What to redact after a scheme word that ends at `position`, and where to resume."""
     edits: list[Edit] = []
+    # The sensitive flag just read as a credential, whose value is the next token: it goes as
+    # the flag rule would take it, ordinary word or not.
+    flag = ""
     position = skip_blanks(text, position)
     if text.startswith(":", position) and not text.startswith(("::", ":/", ":="), position):
         position = skip_blanks(text, position + 1)
@@ -153,7 +173,9 @@ def _after_scheme(text: str, position: int) -> Redaction:
             # of a credential, and the value after it goes as it would after any such key.
             resume, value = one_value(text, separator.end(), announce=False)
             edits += value
-            if not _names_a_credential(text[separator.end() : resume]):
+            named = text[separator.end() : resume]
+            flag = named if is_flag(named) else ""
+            if not flag and not _names_a_credential(named):
                 return resume, edits
             position = skip_blanks(text, resume)
             continue
@@ -165,15 +187,19 @@ def _after_scheme(text: str, position: int) -> Redaction:
         challenge = _CHALLENGE.match(token)
         if challenge is not None and lower_ascii(challenge.group(1)) in CHALLENGE_PARAMETERS:
             return end, edits
-        if lower_ascii(word) in SCHEME_DESCRIPTORS:
+        if flag:
+            if flag_keeps(flag, token):
+                return end, edits
+            if _has_a_value_of_its_own(text, token, end):
+                return position, edits
+        elif lower_ascii(word) in SCHEME_DESCRIPTORS:
             position = skip_blanks(text, end)
             continue
-        if is_ordinary(word) or _REDACTED_PAIR.fullmatch(token):
+        elif is_ordinary(word) or _REDACTED_PAIR.fullmatch(token):
             return end, edits
         resume, found, more = _credential(text, position, end)
-        # A sensitive flag taken for the credential names the word after it, unless that word
-        # is a key, whose own value a later rule reads with it.
-        more = more or (resume == end and _flag_before_its_value(text, token, end))
+        flag = token if resume == end and is_flag(token) else ""
+        more = more or bool(flag)
         edits += found
         if not more:
             return resume, edits
@@ -205,12 +231,9 @@ _SMTP_AUTH = re.compile(
 )
 
 
-# A word that ends where another SMTP `AUTH` begins (`;AUTH`), which this rule reads next.
-_ENDS_IN_AUTH = re.compile(r"(?<![\w-])AUTH$", re.IGNORECASE | re.ASCII)
-
-
-def _ends_in_auth(word: str) -> bool:
-    return _ENDS_IN_AUTH.search(word) is not None
+def _ends_in_auth(text: str, start: int, end: int) -> bool:
+    """Whether a word ends where another SMTP `AUTH` begins (`;AUTH PLAIN`), read next here."""
+    return end - start >= 4 and _SMTP_AUTH.match(text, end - 4) is not None
 
 
 def redact_smtp_auth(text: str) -> str:
@@ -227,8 +250,9 @@ def redact_smtp_auth(text: str) -> str:
             continue
         if word.split("-")[0] in SASL_MECHANISMS:
             continue
-        # `AUTH PLAIN --password x`: the flag is the flag rule's, with its value.
-        if _flag_before_its_value(text, token, end):
+        # `AUTH PLAIN --password x`: the flag is the flag rule's, which redacts its value. Only a
+        # secret flag before a value it never keeps is handed over; anything else is read here.
+        if classify(token).kind == SECRET and _flag_before_its_value(text, token, end):
             continue
         position, found_edits = and_what_it_names(
             text, start, (end, [Edit(start, end, REDACTED)]), _ends_in_auth

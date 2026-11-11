@@ -625,5 +625,12 @@ GLUED_CASES: list[tuple[str, list[str]]] = [
     (f"AUTH PLAIN xBearer ok AUTH PLAIN {SHORT_7}", [SHORT_7]),
     # A separator on its own is never the value.
     (f"--api-key ]Bearer name PASSWORD := {SHORT_7}", [SHORT_7]),
+    # A value after a flag that another rule reached goes even when it is an ordinary word,
+    # and `auth` or `identified` is a value unless SMTP or SQL reads it there.
+    ("AUTH PLAIN x,--password refused", ["refused"]),
+    ("Bearer --password refused", ["refused"]),
+    ("AUTH PLAIN --token refused", ["refused"]),
+    (f"exec: {CURL} -u a:b,token: identified secret", ["identified"]),
+    (f"exec: {CURL} -u a:b,password = auth more", ["auth"]),
 ]
 CASES += GLUED_CASES

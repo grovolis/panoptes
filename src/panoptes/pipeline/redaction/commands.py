@@ -196,7 +196,7 @@ def _tool_edits(text: str, tool: re.Match[str]) -> tuple[int, list[Edit]]:
                     text,
                     edit.start,
                     (edit.end, []),
-                    lambda word: _ends_arguments(word, name, flags),
+                    lambda line, start, end: _ends_arguments(line[start:end], name, flags),
                 )
                 edits += named
                 position = max(position, resume)

@@ -24,7 +24,15 @@ from panoptes.pipeline.redaction.text import (
     read_quoted,
     skip_blanks,
 )
-from panoptes.pipeline.redaction.words import NOT_SENSITIVE, classify, is_null, is_ordinary
+from panoptes.pipeline.redaction.words import (
+    COUNT,
+    IF_RANDOM,
+    NOT_SENSITIVE,
+    classify,
+    is_null,
+    is_ordinary,
+    looks_random,
+)
 
 # Where a value ended, and the edits that redact it.
 Redaction = tuple[int, list[Edit]]
@@ -40,6 +48,14 @@ _SCHEMES = ("bearer", "basic")
 # A flag as the flag rule reads it with the value after it. No digits: a secret glued to a flag
 # (`--passwordX7k2`) is a value.
 _FLAG = re.compile(r"-{1,2}[A-Za-z][A-Za-z_.-]*+")
+# SMTP `AUTH` and SQL `IDENTIFIED BY` where their rules read them, which a value never is.
+_AUTH_HERE = re.compile(
+    rf"auth{BLANK}++(?:plain|login|xoauth2|oauthbearer){BLANK}++\S", re.IGNORECASE | re.ASCII
+)
+_IDENTIFIED_HERE = re.compile(
+    rf"identified{BLANK}++(?:with{BLANK}++\w++{BLANK}++)?by{BLANK}++[\"']",
+    re.IGNORECASE | re.ASCII,
+)
 # A scheme word as the key of a pair: `Basic:=`, `bearer=`.
 _SCHEME_KEY = re.compile(r"(?:bearer|basic)(?:=>|:=|[:=])", re.IGNORECASE | re.ASCII)
 # A separator standing on its own between blanks is never a value: the value comes after it.
@@ -143,11 +159,14 @@ def _ends_in_scheme(key: str) -> bool:
     return lower_ascii(key[-6:]).endswith(_SCHEMES)
 
 
-def _named_value(text: str, start: int, end: int, announce: bool = True) -> tuple[int, bool] | None:
+def _named_value(
+    text: str, start: int, end: int, announce: bool = True
+) -> tuple[int, str | None] | None:
     """Where the value starts of a sensitive key that `text[start:end]` ends in, if it does.
 
-    Also says whether a scheme word or a flag announced the value rather than a key, in which
-    case an ordinary word after it is a sentence going on, not the value.
+    Also says what announced the value when a key did not: `""` for a scheme word, after which
+    an ordinary word is a sentence going on, or the flag itself, after which the value is read
+    as the flag rule reads one. None for a key.
 
     Either the separator is in it too (`x,token:`), or the key is all that runs on from a
     closing quote and its own quote and separator follow: in `"x, "token":"y"` the first
@@ -158,19 +177,21 @@ def _named_value(text: str, start: int, end: int, announce: bool = True) -> tupl
     if key_end < end:
         if key_end > start and text[key_end - 1] in QUOTES:
             key_end -= 1
-        return (skip_blanks(text, end), False) if _is_sensitive_key(text, start, key_end) else None
+        return (skip_blanks(text, end), None) if _is_sensitive_key(text, start, key_end) else None
     separator = _AFTER_QUOTED_KEY.match(text, end)
     if separator is not None and _is_sensitive_key(text, start, end):
-        return separator.end(), False
+        return separator.end(), None
     separator = _SPACED_SEPARATOR.match(text, end)
     if separator is not None:
         # The key may be quoted: `x,"password" = y`.
         key_end = end - 1 if end > start and text[end - 1] in QUOTES else end
         key = _key_before(text, start, key_end)
         if classify(key).kind != NOT_SENSITIVE or _ends_in_scheme(key):
-            return separator.end(), False
-    announced = announce and _announces_a_value(text, start, end)
-    return (skip_blanks(text, end), True) if announced else None
+            return separator.end(), None
+    if not announce or not _announces_a_value(text, start, end):
+        return None
+    key = _key_before(text, start, end)
+    return skip_blanks(text, end), ("" if _ends_in_scheme(key) else key)
 
 
 def is_flag(word: str) -> bool:
@@ -189,13 +210,17 @@ def _starts_a_reading(text: str, start: int, end: int) -> bool:
     if not is_blank(text[end : end + 1]) or skip_blanks(text, end) >= len(text):
         return False
     lowered = lower_ascii(word)
-    if lowered in _SCHEMES or lowered in ("auth", "identified") or _SCHEME_KEY.fullmatch(word):
+    if lowered in _SCHEMES or _SCHEME_KEY.fullmatch(word):
         return True
+    if lowered in ("auth", "identified"):
+        return (_AUTH_HERE if lowered == "auth" else _IDENTIFIED_HERE).match(
+            text, start
+        ) is not None
     # Only a name and nothing else: a value that merely holds one (`:x9api_key`, or a secret
     # glued to a flag) is a value.
     if word.startswith("-"):
         return is_flag(word)
-    if not _is_key_name(word):
+    if not is_key_name(word):
         return False
     # A key before a separator, or SQL's `PASSWORD 'x'`.
     following = skip_blanks(text, end)
@@ -208,7 +233,7 @@ def and_what_it_names(
     text: str,
     start: int,
     redaction: Redaction,
-    stops: Callable[[str], bool] | None = None,
+    stops: Callable[[str, int, int], bool] | None = None,
     *,
     announce: bool = True,
 ) -> Redaction:
@@ -238,9 +263,10 @@ def and_what_it_names(
             if end == start or is_marked(word):
                 return end, edits
             if (
-                (stops is not None and stops(word))
-                or _starts_a_reading(text, start, end)
-                or (announced and is_ordinary(plain(word)))
+                (stops is not None and stops(text, start, end))
+                or (_starts_a_reading(text, start, end) and not _flag_takes(announced, word))
+                or (announced == "" and is_ordinary(plain(word)))
+                or (announced and flag_keeps(announced, word))
             ):
                 # Resume before the blanks, so that the caller reads the word as it would
                 # have if nothing had been read here.
@@ -256,11 +282,28 @@ def and_what_it_names(
     return end, edits
 
 
+def _flag_takes(announced: str | None, word: str) -> bool:
+    """Whether a flag takes a scheme word as its value (`--password Basic`), as the flag rule
+    does: there the word is the secret, not the start of a credential."""
+    return bool(announced) and (
+        lower_ascii(word) in _SCHEMES or _SCHEME_KEY.fullmatch(word) is not None
+    )
+
+
+def flag_keeps(flag: str, value: str) -> bool:
+    """Whether a sensitive flag's value is one the flag rule keeps: nothing, a count, or, for a
+    flag that is sensitive only if its value looks random, a value that does not."""
+    key = classify(flag)
+    if is_null(value) or (key.counts and COUNT.fullmatch(value)):
+        return True
+    return key.kind == IF_RANDOM and REDACTED not in value and not looks_random(value)
+
+
 def _names_the_next(text: str, word: str, end: int) -> bool:
-    return is_blank(text[end : end + 1]) and _is_key_name(word)
+    return is_blank(text[end : end + 1]) and is_key_name(word)
 
 
-def _is_key_name(word: str) -> bool:
+def is_key_name(word: str) -> bool:
     """Whether a word is a sensitive name and nothing else: `DB_PASSWORD`, `--api-key`."""
     return (
         bool(word)

@@ -759,6 +759,47 @@ def test_a_second_password_flag_of_the_same_tool_is_still_read() -> None:
     _report(failures, total)
 
 
+# A sensitive flag reached by another rule (glued into a value, after a scheme word, after SMTP
+# `AUTH`): its value goes as the flag rule takes it, even an ordinary word or one that also
+# begins a reading somewhere else.
+FLAG_LEADS = (
+    "AUTH PLAIN x,{flag}",
+    "{curl} -u a:b,{flag}",
+    "mysql -px,{flag}",
+    "Bearer {flag}",
+    "Basic: {flag}",
+    "Bearer x {flag}",
+    "AUTH PLAIN {flag}",
+    "x,password = {flag}",
+)
+SENSITIVE_FLAGS = ("--password", "--api-key", "--client-secret", "--token")
+FLAG_VALUES = (MIXED, WORD, "auth", "identified", "Basic")
+
+
+def _flag_value_cases() -> Iterator[tuple[str, str, str]]:
+    for lead, flag, value, after in itertools.product(
+        FLAG_LEADS, SENSITIVE_FLAGS, FLAG_VALUES, ("", " user=bob", " AUTH PLAIN")
+    ):
+        # Excluded: after a scheme word, a sensitive name with a word after it (`--password auth
+        # user=bob`) is read as that name and its value, which is where its secret would be.
+        if lead.startswith(("Bearer", "Basic")) and value == "auth" and after == " user=bob":
+            continue
+        line = lead.format(flag=flag, curl=CURL) + f" {value}{after}"
+        yield f"flag value: {lead.format(flag=flag, curl=CURL)}", line, value
+
+
+def test_the_value_of_a_sensitive_flag_another_rule_reached_is_redacted() -> None:
+    failures: list[tuple[str, str, str]] = []
+    total = 0
+    for kind, line, value in _flag_value_cases():
+        total += 1
+        out = REDACTOR.redact(line)
+        lead = line[: line.rindex(value)]
+        if value in out[len(REDACTOR.redact(lead.rstrip())) :] or REDACTED not in out:
+            failures.append((kind, line, out))
+    _report(failures, total)
+
+
 def test_every_tool_with_every_way_of_writing_its_flag() -> None:
     failures: list[tuple[str, str, str]] = []
     total = 0
