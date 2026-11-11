@@ -115,3 +115,25 @@ test("the foot leaves out what the hub could not give", async () => {
   expect(within(side).queryByText(/Interval/)).not.toBeInTheDocument();
   expect(within(side).queryByText(/Model/)).not.toBeInTheDocument();
 });
+
+test("the foot says when the hub cannot read its database", async () => {
+  stubApi({
+    "GET /api/health": {
+      status: 503,
+      body: {
+        status: "degraded",
+        version: "0.1.0.dev0",
+        checks: { database: "error" },
+      },
+    },
+    "GET /api/settings/pipeline": { status: 500 },
+  });
+  render(
+    <Shell current="dashboard">
+      <h1>Dashboard</h1>
+    </Shell>,
+  );
+  const side = screen.getByRole("complementary", { name: "Panoptes" });
+  expect(await within(side).findByText("0.1.0.dev0")).toBeInTheDocument();
+  expect(within(side).getByText("Database unavailable")).toBeInTheDocument();
+});

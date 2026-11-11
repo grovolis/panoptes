@@ -1,0 +1,560 @@
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/preact";
+import { afterEach, expect, test, vi } from "vitest";
+
+import { App } from "../app";
+import { authState, healthy, stubApi, type Reply } from "../test-helpers";
+
+const MIN = 60_000;
+const H = 60 * MIN;
+
+type Body = Record<string, unknown>;
+
+function stream(overrides: Body = {}): Body {
+  return {
+    id: 11,
+    name: "app",
+    key: "app",
+    state: "reading",
+    events_per_hour: 312,
+    last_event_ms: Date.now() - 2_000,
+    open_issues: 0,
+    no_logs: null,
+    ...overrides,
+  };
+}
+
+function source(overrides: Body = {}): Body {
+  return {
+    id: 1,
+    name: "nas",
+    kind: "docker_local",
+    enabled: true,
+    state: "healthy",
+    error: null,
+    events_per_hour: 312,
+    last_read_ms: Date.now() - 2 * MIN,
+    open_issues: 0,
+    learning_until_ms: Date.now() - 86_400_000,
+    streams: [stream()],
+    ...overrides,
+  };
+}
+
+function need(overrides: Body = {}): Body {
+  return {
+    reason: "new",
+    title: "ERROR one",
+    issue_id: 42,
+    source: { id: 1, name: "nas" },
+    stream: { id: 11, name: "app" },
+    since_ms: Date.now() - 52 * MIN,
+    count: 5,
+    level: 40,
+    error: null,
+    muted: false,
+    ...overrides,
+  };
+}
+
+function dashboard(
+  overrides: {
+    verdict?: Body;
+    needs?: Body[];
+    needs_more?: number;
+    kpis?: Body;
+    pipeline?: Body;
+    sources?: Body[];
+    activity?: Body[];
+    interval_seconds?: number;
+  } = {},
+): Body {
+  const now = Date.now();
+  return {
+    verdict: {
+      state: "quiet",
+      needs: 0,
+      streams: 1,
+      sources: 1,
+      last_run_ms: now - 30_000,
+      next_run_ms: now + 270_000,
+      learning: [],
+      ...overrides.verdict,
+    },
+    needs: overrides.needs ?? [],
+    needs_more: overrides.needs_more ?? 0,
+    kpis: {
+      streams_watched: 1,
+      streams_total: 1,
+      open_issues: 0,
+      events_today: 184302,
+      patterns_today: 47,
+      ...overrides.kpis,
+    },
+    pipeline: {
+      events_read: 184302,
+      candidates: 2911,
+      patterns: 47,
+      known_or_ignored: 43,
+      new_issues: 0,
+      runs: 12,
+      ...overrides.pipeline,
+    },
+    sources: overrides.sources ?? [source()],
+    activity: overrides.activity ?? [],
+    interval_seconds: overrides.interval_seconds ?? 300,
+  };
+}
+
+function open(body: Body | Reply[], extra: Parameters<typeof stubApi>[0] = {}) {
+  const fetched = stubApi({
+    "GET /api/health": healthy,
+    "GET /api/auth/state": authState({ signed_in: true }),
+    "GET /api/settings/pipeline": {
+      body: { values: { interval_seconds: 300 } },
+    },
+    "GET /api/dashboard": Array.isArray(body) ? body : { body },
+    ...extra,
+  });
+  render(<App />);
+  return fetched;
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+test("asks for today from the browser's midnight", async () => {
+  const fetched = open(dashboard());
+  await screen.findByText("Nothing needs your attention");
+  const [call] = fetched.to("GET /api/dashboard");
+  const midnight = new Date();
+  midnight.setHours(0, 0, 0, 0);
+  expect(call?.path).toBe(
+    `/api/dashboard?day_start_ms=${String(midnight.getTime())}`,
+  );
+});
+
+test("each verdict state shows its sentence and badge", async () => {
+  const cases: [Body, Body[], string, string, string][] = [
+    [{ state: "quiet" }, [], "Nothing needs your attention", "All quiet", "ok"],
+    [
+      { state: "attention", needs: 1 },
+      [need()],
+      "1 issue needs your attention",
+      "Attention",
+      "att",
+    ],
+    [
+      { state: "attention", needs: 3 },
+      [need(), need({ issue_id: 43 }), need({ issue_id: 44 })],
+      "3 issues need your attention",
+      "Attention",
+      "att",
+    ],
+    [
+      {
+        state: "learning",
+        learning: [
+          {
+            source_id: 1,
+            name: "nas",
+            until_ms: new Date(2026, 10, 12, 9, 30).getTime(),
+          },
+        ],
+      },
+      [],
+      "Learning what normal looks like",
+      "Learning",
+      "neu",
+    ],
+    [
+      { state: "reading", last_run_ms: null, next_run_ms: null },
+      [],
+      "Reading your sources…",
+      "Reading",
+      "neu",
+    ],
+    [
+      {
+        state: "empty",
+        sources: 0,
+        streams: 0,
+        last_run_ms: null,
+        next_run_ms: null,
+      },
+      [],
+      "Not watching anything yet",
+      "Not watching",
+      "neu",
+    ],
+  ];
+  for (const [verdict, needs, sentence, word, tone] of cases) {
+    open(dashboard({ verdict, needs }));
+    const heading = await screen.findByRole("heading", {
+      level: 2,
+      name: sentence,
+    });
+    const region = heading.closest("section");
+    expect(region).not.toBeNull();
+    expect(within(region as HTMLElement).getByText(word)).toHaveClass(
+      "badge",
+      tone,
+    );
+    if (verdict.state === "learning") {
+      expect(within(region as HTMLElement).getByText(/nas/)).toHaveTextContent(
+        /nas.*12 Nov 09:30/,
+      );
+    }
+    if (verdict.state === "empty") {
+      expect(
+        within(region as HTMLElement).getByRole("link", { name: "Settings" }),
+      ).toHaveAttribute("href", "/settings");
+    }
+    // The verdict is read fresh each time, so no stale note.
+    expect(
+      screen.queryByText(/could not be refreshed|more than two intervals/),
+    ).toBeNull();
+    await act(() => {
+      document.body.innerHTML = "";
+    });
+  }
+});
+
+test("the figures and the sidebar count come from the dashboard", async () => {
+  open(
+    dashboard({
+      verdict: { state: "attention", needs: 1 },
+      needs: [need()],
+      kpis: { streams_watched: 20, streams_total: 24, open_issues: 3 },
+    }),
+  );
+  await screen.findByText("1 issue needs your attention");
+  const figures = screen.getByRole("list", { name: "Today in figures" });
+  expect(
+    within(figures).getByText("Streams watched").nextSibling,
+  ).toHaveTextContent("20 of 24");
+  const open_ = within(figures).getByText("Open issues")
+    .nextSibling as HTMLElement;
+  expect(open_).toHaveTextContent("3");
+  expect(open_).toHaveClass("att");
+  expect(
+    within(figures).getByText("Events today").nextSibling,
+  ).toHaveTextContent("184,302");
+  expect(
+    within(figures).getByText("Patterns today").nextSibling,
+  ).toHaveTextContent("47");
+  const side = screen.getByRole("complementary", { name: "Panoptes" });
+  expect(within(side).getByRole("link", { name: /Issues/ })).toHaveTextContent(
+    "Issues3",
+  );
+});
+
+test("needs rows link to their issue and say how long", async () => {
+  open(
+    dashboard({
+      verdict: { state: "attention", needs: 24 },
+      needs: [
+        need({
+          reason: "unreachable",
+          title: "The source cannot be reached",
+          issue_id: null,
+          stream: null,
+          since_ms: Date.now() - 14 * MIN - 5_000,
+          count: 1,
+          level: null,
+          error: "Cannot connect to the Docker daemon.",
+          muted: true,
+        }),
+        need({ reason: "worse", since_ms: Date.now() - 52 * MIN - 5_000 }),
+        need({
+          reason: "silent",
+          title: "No logs for 26 hours",
+          issue_id: 44,
+          since_ms: Date.now() - 26 * H - 5_000,
+          count: 1,
+        }),
+      ],
+      needs_more: 21,
+    }),
+  );
+  const panel = await screen.findByRole("region", { name: "Needs attention" });
+  const rows = within(panel).getAllByRole("row").slice(1);
+  expect(rows).toHaveLength(3);
+
+  const [down, worse, silent] = rows as [HTMLElement, HTMLElement, HTMLElement];
+  expect(within(down).getByText("Unreachable")).toHaveClass("badge", "ser");
+  expect(within(down).getByText("Muted")).toHaveClass("badge", "neu");
+  expect(within(down).queryByRole("link")).toBeNull();
+  expect(
+    within(down).getByText("The source cannot be reached"),
+  ).toBeInTheDocument();
+  expect(
+    within(down).getByText("Cannot connect to the Docker daemon."),
+  ).toBeInTheDocument();
+  expect(within(down).getByText("docker · nas")).toBeInTheDocument();
+  expect(within(down).getByText("14 min")).toBeInTheDocument();
+
+  expect(within(worse).getByText("Worse")).toHaveClass("badge", "att");
+  expect(within(worse).queryByText("Muted")).toBeNull();
+  expect(
+    within(worse).getByRole("link", { name: "ERROR one" }),
+  ).toHaveAttribute("href", "/issues/42");
+  expect(within(worse).getByText("Seen 5 times")).toBeInTheDocument();
+  expect(within(worse).getByText("app · docker · nas")).toBeInTheDocument();
+  expect(within(worse).getByText("52 min")).toBeInTheDocument();
+
+  expect(within(silent).getByText("Silent")).toHaveClass("badge", "neu");
+  expect(within(silent).getByText("26 h")).toBeInTheDocument();
+
+  expect(
+    within(panel).getByRole("link", { name: "and 21 more" }),
+  ).toHaveAttribute("href", "/issues");
+});
+
+test("a source with a problem opens its streams", async () => {
+  open(
+    dashboard({
+      verdict: { state: "attention", needs: 1 },
+      needs: [need()],
+      sources: [
+        source({
+          id: 1,
+          name: "quiet-host",
+          streams: [stream({ id: 1, name: "web" })],
+        }),
+        source({
+          id: 2,
+          name: "busy-host",
+          state: "attention",
+          open_issues: 1,
+          streams: [
+            stream({
+              id: 2,
+              name: "worker",
+              state: "attention",
+              open_issues: 1,
+            }),
+            stream({
+              id: 3,
+              name: "relay",
+              state: "no_logs",
+              no_logs:
+                "logs unavailable: the none log driver cannot be read back",
+            }),
+          ],
+        }),
+      ],
+    }),
+  );
+  const panel = await screen.findByRole("region", { name: "Sources" });
+  expect(within(panel).getByText("2 sources · 3 streams")).toBeInTheDocument();
+  const quiet = within(panel).getByRole("button", { name: /quiet-host/ });
+  const busy = within(panel).getByRole("button", { name: /busy-host/ });
+  expect(quiet).toHaveAttribute("aria-expanded", "false");
+  expect(busy).toHaveAttribute("aria-expanded", "true");
+  expect(within(panel).queryByRole("link", { name: "web" })).toBeNull();
+  const worker = within(panel).getByRole("link", { name: "worker" });
+  expect(worker).toHaveAttribute("href", "/logs?stream=2");
+  expect(within(panel).getByText(/none log driver/)).toBeInTheDocument();
+  expect(within(panel).getByText("No logs")).toHaveClass("badge", "neu");
+
+  fireEvent.click(quiet);
+  expect(quiet).toHaveAttribute("aria-expanded", "true");
+  expect(within(panel).getByRole("link", { name: "web" })).toBeInTheDocument();
+  fireEvent.click(busy);
+  expect(within(panel).queryByRole("link", { name: "worker" })).toBeNull();
+});
+
+test("an unreachable source opens and says why", async () => {
+  open(
+    dashboard({
+      verdict: { state: "attention", needs: 1 },
+      sources: [
+        source({
+          state: "unreachable",
+          error: "Cannot connect to the Docker daemon.",
+        }),
+      ],
+    }),
+  );
+  const panel = await screen.findByRole("region", { name: "Sources" });
+  expect(within(panel).getByRole("button", { name: /nas/ })).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+  expect(within(panel).getByText("Unreachable")).toHaveClass("badge", "ser");
+  expect(
+    within(panel).getByText("Cannot connect to the Docker daemon."),
+  ).toBeInTheDocument();
+});
+
+test("pipeline bars use a log scale and show the counts as text", async () => {
+  open(
+    dashboard({
+      pipeline: {
+        events_read: 99999,
+        candidates: 999,
+        patterns: 9,
+        known_or_ignored: 0,
+        new_issues: 1,
+        runs: 12,
+      },
+    }),
+  );
+  const panel = await screen.findByRole("region", { name: "Today's pipeline" });
+  const stages = within(panel).getAllByRole("listitem");
+  const read = stages.map((item) => [
+    item.querySelector(".name")?.textContent,
+    item.querySelector(".val")?.textContent,
+    item.querySelector<HTMLElement>(".fill")?.style.width,
+  ]);
+  expect(read).toEqual([
+    ["Events read", "99,999", "100%"],
+    ["Warnings or errors", "999", "60%"],
+    ["Distinct patterns", "9", "20%"],
+    ["Known or ignored", "0", "0%"],
+    // log10(2) / 5 is about 6 %, still visible.
+    ["New issues", "1", "6.0206%"],
+  ]);
+  expect(within(panel).getByText("since midnight")).toBeInTheDocument();
+  expect(within(panel).getByText(/12 runs/)).toBeInTheDocument();
+  expect(
+    within(panel).getByText(/model .* arrives in a later version/),
+  ).toBeInTheDocument();
+});
+
+test("recent activity shows its text and links to an issue", async () => {
+  open(
+    dashboard({
+      activity: [
+        {
+          at_ms: new Date().setHours(0, 5, 0, 0),
+          kind: "issue",
+          text: 'app: "ERROR one" appeared',
+          issue_id: 42,
+        },
+        {
+          at_ms: Date.now() - 2 * MIN,
+          kind: "change",
+          text: "app image changed",
+          issue_id: null,
+        },
+      ],
+    }),
+  );
+  const panel = await screen.findByRole("region", { name: "Recent activity" });
+  expect(
+    within(panel).getByRole("link", { name: 'app: "ERROR one" appeared' }),
+  ).toHaveAttribute("href", "/issues/42");
+  expect(within(panel).getByText("00:05")).toBeInTheDocument();
+  expect(within(panel).getByText("app image changed")).toBeInTheDocument();
+});
+
+test("no model, spend or alert figures appear anywhere", async () => {
+  open(
+    dashboard({
+      verdict: { state: "attention", needs: 1 },
+      needs: [need()],
+    }),
+  );
+  await screen.findByText("1 issue needs your attention");
+  const text = document.body.textContent;
+  expect(text).not.toMatch(/spend|\$|alerts? today|alert sent|digest|cap\b/i);
+  // The one mention of the model says it comes later.
+  const mentions = text.match(/model/gi) ?? [];
+  expect(mentions).toHaveLength(1);
+  expect(
+    screen.getByText(/model .* arrives in a later version/),
+  ).toBeInTheDocument();
+});
+
+test("hostile text from the API renders as text and wraps", async () => {
+  const hostile = "<script>alert(1)</script>";
+  open(
+    dashboard({
+      verdict: { state: "attention", needs: 1 },
+      needs: [need({ title: hostile, stream: { id: 11, name: hostile } })],
+      sources: [
+        source({
+          name: hostile,
+          state: "attention",
+          streams: [stream({ name: hostile, state: "attention" })],
+        }),
+      ],
+      activity: [
+        { at_ms: Date.now(), kind: "change", text: hostile, issue_id: null },
+      ],
+    }),
+  );
+  await screen.findByText("1 issue needs your attention");
+  expect(document.querySelector("script")).toBeNull();
+  expect(
+    screen.getAllByText(hostile, { exact: false }).length,
+  ).toBeGreaterThanOrEqual(4);
+});
+
+test("refreshes every interval and on focus, and says when it is stale", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const fetched = open([
+    { body: dashboard({ interval_seconds: 60 }) },
+    { body: dashboard({ interval_seconds: 60, kpis: { events_today: 7 } }) },
+    { body: dashboard({ interval_seconds: 60, kpis: { events_today: 8 } }) },
+    { status: 502 },
+  ]);
+  await screen.findByText("Nothing needs your attention");
+  expect(fetched.to("GET /api/dashboard")).toHaveLength(1);
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(60_000);
+  });
+  expect(fetched.to("GET /api/dashboard")).toHaveLength(2);
+  expect(await screen.findByText("7")).toBeInTheDocument();
+
+  await act(() => {
+    fireEvent.focus(window);
+  });
+  expect(fetched.to("GET /api/dashboard")).toHaveLength(3);
+  expect(await screen.findByText("8")).toBeInTheDocument();
+
+  // The hub stops answering: the verdict stays, but says how old it is.
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(3 * 60_000);
+  });
+  expect(screen.getByText("Nothing needs your attention")).toBeInTheDocument();
+  expect(screen.getByText(/could not be refreshed/)).toBeInTheDocument();
+});
+
+test("a verdict from a run more than two intervals old says so", async () => {
+  open(
+    dashboard({
+      verdict: {
+        last_run_ms: Date.now() - 11 * MIN,
+        next_run_ms: Date.now() - 6 * MIN,
+      },
+    }),
+  );
+  await screen.findByText("Nothing needs your attention");
+  expect(
+    screen.getByText(/last run finished .* more than two intervals ago/i),
+  ).toBeInTheDocument();
+});
+
+test("a dashboard the hub refuses says so and can be read again", async () => {
+  open([
+    { status: 500, body: { detail: "The database is busy." } },
+    { body: dashboard() },
+  ]);
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The database is busy.",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(
+    await screen.findByText("Nothing needs your attention"),
+  ).toBeInTheDocument();
+});

@@ -51,3 +51,47 @@ export function every(seconds: number): string {
   if (seconds >= 60 && seconds % 60 === 0) return `${String(seconds / 60)} min`;
   return `${String(seconds)} s`;
 }
+
+// How long something has lasted, as the "Since" column shows it.
+export function lasting(ms: number, now: number): string {
+  const seconds = Math.max(0, Math.floor((now - ms) / 1000));
+  if (seconds < 60) return `${String(seconds)} s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${String(minutes)} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `${String(hours)} h`;
+  return `${String(Math.floor(hours / 24))} d`;
+}
+
+// A usual rate, given per hour, in the unit that keeps it a whole number.
+export function rate(perHour: number | null): string {
+  if (perHour === null) return "not known yet";
+  if (perHour <= 0) return "none";
+  if (perHour >= 1) return `about ${count(Math.round(perHour))} an hour`;
+  const perDay = Math.round(perHour * 24);
+  if (perDay < 1) return "less than 1 a day";
+  return `about ${count(perDay)} a day`;
+}
+
+export function times(n: number): string {
+  return n === 1 ? "once" : `${count(n)} times`;
+}
+
+// The browser's own midnight, which is where its "today" starts.
+export function midnight(now: number): number {
+  const day = new Date(now);
+  day.setHours(0, 0, 0, 0);
+  return day.getTime();
+}
+
+export function plural(n: number, one: string, many = `${one}s`): string {
+  return `${count(n)} ${n === 1 ? one : many}`;
+}
+
+const KINDS: Record<string, string> = { docker_local: "docker" };
+
+// As the hub names a source in its own sentences: "docker · nas".
+export function sourceLabel(kind: string | undefined, name: string): string {
+  if (kind === undefined) return name;
+  return `${KINDS[kind] ?? kind} · ${name}`;
+}

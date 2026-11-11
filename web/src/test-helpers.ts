@@ -34,9 +34,10 @@ export const healthy: Reply = {
 };
 
 /**
- * Stands in for fetch, one entry per "METHOD /path". A list of replies is
- * answered in turn, the last one repeating. A request nothing answers fails
- * the test by rejecting, and is recorded.
+ * Stands in for fetch, one entry per "METHOD /path". A path with a query is
+ * answered by its own entry, or else by the entry for the path without it. A
+ * list of replies is answered in turn, the last one repeating. A request
+ * nothing answers fails the test by rejecting, and is recorded.
  */
 export function stubApi(routes: Record<string, Route>) {
   const calls: Call[] = [];
@@ -55,7 +56,7 @@ export function stubApi(routes: Record<string, Route>) {
         headers: new Headers(init?.headers),
       };
       calls.push(call);
-      const route = routes[key];
+      const route = routes[key] ?? routes[key.split("?")[0] ?? key];
       if (route === undefined) {
         unanswered.push(key);
         return Promise.reject(new TypeError(`nothing stubbed for ${key}`));
@@ -87,7 +88,11 @@ export function stubApi(routes: Record<string, Route>) {
     calls,
     unanswered,
     to(key: string): Call[] {
-      return calls.filter((c) => `${c.method} ${c.path}` === key);
+      return calls.filter(
+        (c) =>
+          `${c.method} ${c.path}` === key ||
+          `${c.method} ${c.path.split("?")[0] ?? ""}` === key,
+      );
     },
   };
 }

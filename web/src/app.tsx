@@ -3,13 +3,15 @@ import { useEffect, useRef, useState } from "preact/hooks";
 
 import { api, onSignedOut } from "./api";
 import { SignIn } from "./auth/sign-in";
-import { describeHealth, Home, useHealth } from "./home";
+import { Dashboard } from "./dashboard/dashboard";
+import { describeHealth, useHealth } from "./health";
+import { Issue } from "./issues/issue";
 import { Link, match, usePath } from "./router";
 import { AccountSettings } from "./settings/account";
 import { Watching } from "./settings/watching";
 import { Wizard } from "./setup/wizard";
 import { Bare, type Section, Shell } from "./shell";
-import { Button, useTitle } from "./ui";
+import { Button, PageHead, useTitle } from "./ui";
 
 type AuthState = {
   account: boolean;
@@ -54,16 +56,6 @@ function Unavailable(props: { onRetry: () => void }) {
   );
 }
 
-function PageHead(props: { title: string; children?: ComponentChildren }) {
-  useTitle(props.title);
-  return (
-    <div class="page-head">
-      {props.children}
-      <h1>{props.title}</h1>
-    </div>
-  );
-}
-
 function Later(props: { title: string }) {
   return (
     <>
@@ -90,23 +82,28 @@ function pageFor(
   path: string,
   recoveryCodesLeft: number | null,
   onLeave: () => void,
+  onOpenIssues: (n: number) => void,
 ): Page {
   if (match("/", path) !== null) {
     return {
       current: "dashboard",
       body: (
-        <>
-          <PageHead title="Dashboard" />
-          <Home recoveryCodesLeft={recoveryCodesLeft} />
-        </>
+        <Dashboard
+          recoveryCodesLeft={recoveryCodesLeft}
+          onOpenIssues={onOpenIssues}
+        />
       ),
     };
   }
   if (match("/issues", path) !== null) {
     return { current: "issues", body: <Later title="Issues" /> };
   }
-  if (match("/issues/:id", path) !== null) {
-    return { current: "issues", body: <Later title="Issue" /> };
+  const issue = match("/issues/:id", path);
+  if (issue !== null) {
+    return {
+      current: "issues",
+      body: <Issue key={issue.id} id={issue.id ?? ""} />,
+    };
   }
   if (match("/logs", path) !== null) {
     return { current: "logs", body: <Later title="Logs" /> };
@@ -189,6 +186,8 @@ export function App() {
   const [recoveryCodesLeft, setRecoveryCodesLeft] = useState<number | null>(
     null,
   );
+  // Known once the dashboard has been read.
+  const [issueCount, setIssueCount] = useState<number | undefined>(undefined);
   const path = usePath();
   // Several requests refused at once would each ask for the state again.
   const loading = useRef(false);
@@ -267,8 +266,12 @@ export function App() {
         />
       );
     case "home": {
-      const page = pageFor(path, recoveryCodesLeft, leave);
-      return <Shell current={page.current}>{page.body}</Shell>;
+      const page = pageFor(path, recoveryCodesLeft, leave, setIssueCount);
+      return (
+        <Shell current={page.current} issueCount={issueCount}>
+          {page.body}
+        </Shell>
+      );
     }
   }
 }

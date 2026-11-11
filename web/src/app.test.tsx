@@ -123,7 +123,6 @@ function signedInAt(path: string) {
 test("each page the app knows opens inside the shell", async () => {
   for (const [path, title] of [
     ["/issues", "Issues"],
-    ["/issues/42", "Issue"],
     ["/logs", "Logs"],
     ["/ignore-rules", "Ignore rules"],
     ["/learning", "Learning"],
