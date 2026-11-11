@@ -760,13 +760,56 @@ def _lease_holder() -> Any:
 
 # --- the local source --------------------------------------------------------------------------
 
+LOCAL_KIND = "docker_local"
+
+
+@dataclass(frozen=True)
+class LocalSource:
+    id: int
+    name: str
+    enabled: bool
+    last_ok_ms: int | None
+    unreachable_since_ms: int | None
+    last_error: str | None
+    containers: int
+
+
+async def get_local_source(conn: AsyncConnection) -> LocalSource | None:
+    """The local Docker source as the last pass left it, with its containers not gone."""
+    containers = (
+        select(func.count())
+        .where(streams.c.source_id == sources.c.id, ~streams.c.gone)
+        .scalar_subquery()
+    )
+    row = (
+        await conn.execute(
+            select(
+                sources.c.id,
+                sources.c.name,
+                sources.c.enabled,
+                sources.c.last_ok_ms,
+                sources.c.unreachable_since_ms,
+                sources.c.last_error,
+                containers,
+            )
+            .where(sources.c.kind == LOCAL_KIND)
+            .order_by(sources.c.id)
+            .limit(1)
+        )
+    ).first()
+    return None if row is None else LocalSource(*row)
+
+
+async def set_source_enabled(conn: AsyncConnection, source_id: int, enabled: bool) -> None:
+    await conn.execute(update(sources).where(sources.c.id == source_id).values(enabled=enabled))
+
 
 async def ensure_local_source(
     conn: AsyncConnection, name: str | None, now_ms: int, learning_until_ms: int
 ) -> int:
     """The id of the local Docker source, created if there is none. `name` is the Docker host's
     own name, or None to leave an existing name as it is (and call a new source `local`)."""
-    kind = "docker_local"
+    kind = LOCAL_KIND
     # One statement, so that the hub and the run-once command starting together make one row.
     values = select(
         literal(kind),
