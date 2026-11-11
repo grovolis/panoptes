@@ -1,0 +1,106 @@
+"""Rows written straight into a migrated database, for the tests of what the dashboard and the
+issue pages read. Every name and value is synthetic."""
+
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from panoptes.db import schema
+
+MIN = 60_000
+H = 60 * MIN
+DAY = 24 * H
+
+
+class Seed:
+    def __init__(self, engine: AsyncEngine, now_ms: int) -> None:
+        self.engine = engine
+        self.now_ms = now_ms
+
+    async def insert(self, table: sa.Table, **values: Any) -> int:
+        async with self.engine.begin() as conn:
+            result = await conn.execute(sa.insert(table).values(**values).returning(table.c[0]))
+            return int(result.scalar_one())
+
+    async def update(self, table: sa.Table, row_id: int, **values: Any) -> None:
+        async with self.engine.begin() as conn:
+            await conn.execute(sa.update(table).where(table.c.id == row_id).values(**values))
+
+    async def source(self, name: str = "nas", **values: Any) -> int:
+        row: dict[str, Any] = {
+            "kind": "docker_local",
+            "name": name,
+            "config": {},
+            "created_ms": self.now_ms - 10 * DAY,
+            "learning_until_ms": self.now_ms - 7 * DAY,
+            "last_ok_ms": self.now_ms - MIN,
+        }
+        return await self.insert(schema.sources, **(row | values))
+
+    async def stream(self, source_id: int, name: str, **values: Any) -> int:
+        row: dict[str, Any] = {
+            "source_id": source_id,
+            "key": f"name:{name}",
+            "name": name,
+            "container_id": "0" * 64,
+            "image": "example/app:1.0",
+            "image_id": "sha256:" + "ab" * 32,
+            "created_ms": self.now_ms - 9 * DAY,
+            "log_driver": "json-file",
+            "logs_available": True,
+            "status": "running",
+            "restart_count": 0,
+            "restart_samples": [],
+            "first_seen_ms": self.now_ms - 9 * DAY,
+            "last_listed_ms": self.now_ms - MIN,
+            "last_event_ms": self.now_ms - 2 * MIN,
+            "checkpoint": "{}",
+        }
+        return await self.insert(schema.streams, **(row | values))
+
+    async def issue(self, source_id: int, stream_id: int | None, title: str, **values: Any) -> int:
+        seen = values.pop("last_seen_ms", self.now_ms - 5 * MIN)
+        row: dict[str, Any] = {
+            "source_id": source_id,
+            "stream_id": stream_id,
+            "kind": "log",
+            "key": f"log:{title}",
+            "title": title,
+            "level": 40,
+            "status": "untriaged",
+            "first_seen_ms": seen - H,
+            "last_seen_ms": seen,
+            "count": 1,
+            "episode_started_ms": seen - H,
+            "returns": [],
+        }
+        return await self.insert(schema.issues, **(row | values))
+
+    async def observation(
+        self, source_id: int, stream_id: int | None, key: str, **values: Any
+    ) -> int:
+        row = {"kind": "observation", "key": f"obs:{key}", "level": None}
+        title = values.pop("title", f"observation {key}")
+        return await self.issue(source_id, stream_id, title, **(row | values))
+
+    async def run(self, started_ms: int, **values: Any) -> int:
+        row: dict[str, Any] = {
+            "started_ms": started_ms,
+            "finished_ms": started_ms + 2_000,
+            "events_read": 0,
+            "candidates": 0,
+            "patterns": 0,
+            "known_or_ignored": 0,
+            "new_issues": 0,
+            "truncated_streams": 0,
+        }
+        return await self.insert(schema.runs, **(row | values))
+
+    async def hours(self, stream_id: int, hour_ms: int, events: int, candidates: int = 0) -> None:
+        async with self.engine.begin() as conn:
+            await conn.execute(
+                sa.insert(schema.stream_hours).values(
+                    stream_id=stream_id, hour_ms=hour_ms, events=events, candidates=candidates
+                )
+            )
