@@ -184,14 +184,6 @@ else
     fail "started as root, the hub should be healthy as uid 10001, got '$status' and: $uids"
     docker logs --tail 40 "$as_root" >&2 || true
     health_log "$as_root"
-    # DIAGNOSTIC: how long the health check takes as root and as 10001, and what it reports.
-    for who in root 10001; do
-        start=$(date +%s%N)
-        out=$(docker exec -u "$who" "$as_root" sh -c 'panoptes healthcheck; echo "exit $?"' 2>&1 || true)
-        echo "diag: healthcheck as $who took $((($(date +%s%N) - start) / 1000000)) ms: $out" >&2
-        out=$(docker exec -u "$who" "$as_root" sh -c 'id; echo HOME=$HOME; python3 -X importtime -c "import panoptes.cli" 2>&1 | sort -t"|" -k2 -n | tail -5; grep -E "^(Cap|NoNew)" /proc/self/status' 2>&1 || true)
-        echo "diag: as $who: $out" >&2
-    done
 fi
 
 if [ "$failures" -ne 0 ]; then

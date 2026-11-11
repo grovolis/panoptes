@@ -126,3 +126,13 @@ def test_drop_privileges_checks_where_it_ended_up(
     monkeypatch.setattr(fake_os, "setgid", lambda gid: None)
     with pytest.raises(StartupError):
         drop_privileges(socket_path=None)
+
+
+def test_drop_privileges_checks_the_groups_it_ended_up_with(
+    fake_os: FakeOS, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_os.socket_gid = 998
+    # A setgroups that reports success and leaves the root group in place.
+    monkeypatch.setattr(fake_os, "setgroups", lambda groups: setattr(fake_os, "groups", [0]))
+    with pytest.raises(StartupError):
+        drop_privileges(socket_path=Path("/var/run/docker.sock"))

@@ -152,7 +152,7 @@ Home Assistant OS only. Configured with a URL and a long-lived access token from
 
 ## 6. The pipeline
 
-A run happens every interval (five minutes on the default preset). One run at a time; a run that overruns skips the next tick. As built, one run at a time holds across processes too (the hub's schedule and the `run-once` command): a run takes a lease stored in the `settings` table, renewed after each stream and released at the end, and a run that finds it held does nothing; a lease not renewed for 15 minutes is taken over. The interval is at least 30 seconds.
+A run happens every interval (five minutes on the default preset). One run at a time; a run that overruns skips the next tick. As built, one run at a time holds across processes too (the hub's schedule and the `run-once` command): a run takes a lease stored in the `settings` table, renewed after each stream and released at the end, and a run that finds it held does nothing; a lease not renewed for 15 minutes is taken over, and a starting hub takes back a lease whose holder on the same host has ended (it records hostname, process id and start time). Stopping the hub gives a run five seconds, then cancels it. The interval is at least 30 seconds.
 
 ### 6.1 Collect and normalise
 

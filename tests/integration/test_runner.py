@@ -10,11 +10,12 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from fakes.docker import FakeContainer, FakeDocker, TransportFailure, client_for, docker_ts
+from panoptes import process
 from panoptes.config import Settings
 from panoptes.db import schema
 from panoptes.db.engine import create_engine
 from panoptes.pipeline.fingerprint import fingerprint, template
-from panoptes.pipeline.runner import RunSummary, run_once
+from panoptes.pipeline.runner import RunSummary, reclaim_predecessor_lease, run_once
 from panoptes.sources.base import LogBatch, Source, StreamInfo
 from panoptes.sources.docker import DockerSource
 from panoptes.store import pipeline as store
@@ -956,3 +957,51 @@ async def test_one_issue_behind_the_clock_is_one_issue(env: Env) -> None:
     s = await env.run(T0 - 10 * MIN)
     [error] = s.errors
     assert "1 issue was last seen" in error
+
+
+@pytest.mark.parametrize(
+    ("owner", "reclaimed"),
+    [
+        ({"host": "this-host", "pid": "dead"}, True),
+        ({"host": "this-host", "pid": "alive"}, False),
+        ({"host": "other-host", "pid": "dead"}, False),
+        ({"pid": "dead"}, False),
+    ],
+)
+async def test_only_a_lease_whose_holder_on_this_host_has_ended_is_reclaimed(
+    env: Env, monkeypatch: pytest.MonkeyPatch, owner: dict[str, object], reclaimed: bool
+) -> None:
+    monkeypatch.setattr(process, "identity", lambda: {"host": "this-host", "pid": 1})
+    monkeypatch.setattr(process, "has_gone", lambda value: value.get("pid") == "dead")
+    lease = {**owner, "holder": "old", "expires_ms": T0 + 15 * MIN}
+    await env.setting("lease.run", lease)
+    assert await reclaim_predecessor_lease(env.engine) is reclaimed
+    assert await env.lease() == (None if reclaimed else lease)
+
+
+@pytest.mark.parametrize("value", ["not a lease", ["host"], None])
+async def test_a_lease_that_makes_no_sense_is_not_reclaimed(env: Env, value: object) -> None:
+    await env.setting("lease.run", value)
+    assert not await reclaim_predecessor_lease(env.engine)
+
+
+async def test_reclaiming_with_no_lease_does_nothing(env: Env) -> None:
+    assert not await reclaim_predecessor_lease(env.engine)
+
+
+async def test_the_lease_says_which_process_holds_it(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env.fake.add("app", lines=[err("job 4 failed")])
+    seen: list[object] = []
+    record = store.record_change
+
+    async def watch(*args: Any, **kwargs: Any) -> None:
+        seen.append(await env.lease())
+        await record(*args, **kwargs)
+
+    monkeypatch.setattr(store, "record_change", watch)
+    await env.run(T0)
+    [lease] = seen
+    assert isinstance(lease, dict)
+    assert {k: lease[k] for k in ("host", "pid", "started")} == process.identity()

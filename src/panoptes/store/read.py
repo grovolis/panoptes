@@ -151,7 +151,7 @@ async def _streams(conn: AsyncConnection, now_ms: int) -> list[StreamStatus]:
         health = f" ({row.health})" if row.health else ""
         state = "gone" if row.gone else f"{row.status}{health}"
         if row.ignored:
-            no_logs: str | None = "ignored (labelled panoptes.ignore=true, or Panoptes itself)"
+            no_logs: str | None = "ignored (labelled panoptes.ignore=true)"
         elif not row.logs_available:
             no_logs = f"logs unavailable: the {row.log_driver} log driver cannot be read back"
         else:

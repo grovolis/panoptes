@@ -36,7 +36,8 @@ def drop_privileges(*, uid: int = 10001, gid: int = 10001, socket_path: Path | N
         regained = False
     else:
         regained = True
-    if regained or (os.getuid(), os.geteuid(), os.getgid(), os.getegid()) != (uid, uid, gid, gid):
+    ids = (os.getuid(), os.geteuid(), os.getgid(), os.getegid())
+    if regained or ids != (uid, uid, gid, gid) or sorted(os.getgroups()) != sorted(groups):
         raise StartupError(
             f"Panoptes switched from root to uid {uid} but could still act as root, so it refuses "
             "to run."

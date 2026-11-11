@@ -1,6 +1,8 @@
 import asyncio
 import json
 import logging
+import socket
+import sys
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
@@ -12,14 +14,17 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from fakes.docker import FakeContainer, FakeDocker, client_for
+from panoptes import process
 from panoptes.api.app import create_app
 from panoptes.cli import main
 from panoptes.config import Settings
 from panoptes.db import schema
+from panoptes.pipeline import scheduler as scheduler_module
 from panoptes.pipeline.runner import RunSummary
 from panoptes.pipeline.scheduler import Scheduler
-from panoptes.sources.base import Source
+from panoptes.sources.base import LogBatch, Source, StreamInfo
 from panoptes.sources.docker import DockerSource
+from panoptes.store.pipeline import ensure_local_source
 from panoptes.store.settings import set_setting
 
 
@@ -248,3 +253,103 @@ async def test_hub_names_the_local_source_after_the_docker_host_and_starts_it_le
     assert (source.kind, source.name, stream.key) == ("docker_local", "dockerhost", "app")
     days = (source.learning_until_ms - source.created_ms) / 86_400_000
     assert days == 5 and source.created_ms >= before
+
+
+class HangingSource:
+    """A source whose Docker accepts the request and never answers."""
+
+    async def list_streams(self) -> list[StreamInfo]:
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+    async def fetch_logs(self, stream: StreamInfo, **kwargs: Any) -> LogBatch:
+        raise AssertionError("never listed, so never read")
+
+    async def aclose(self) -> None:
+        pass
+
+
+async def lease_row(engine: AsyncEngine) -> Any:
+    async with engine.connect() as conn:
+        key = schema.settings.c.key
+        return (await conn.execute(sa.select(schema.settings).where(key == "lease.run"))).first()
+
+
+async def test_stop_cuts_short_a_run_that_never_returns_and_gives_up_its_lease(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(scheduler_module, "STOP_GRACE_SECONDS", 0.2)
+    async with engine.begin() as conn:
+        source_id = await ensure_local_source(conn, None, 0, 0)
+    s = Scheduler(engine, {source_id: HangingSource()}, interval_seconds=60)
+    await s.start()
+    deadline = time.monotonic() + 5
+    while await lease_row(engine) is None:
+        assert time.monotonic() < deadline, "the run never took its lease"
+        await asyncio.sleep(0.01)
+    started = time.monotonic()
+    await asyncio.wait_for(s.stop(), 5)
+    assert time.monotonic() - started < 2
+    assert await lease_row(engine) is None and "cut short" in caplog.text
+
+
+async def test_hub_serves_at_once_and_stops_promptly_when_docker_never_answers(
+    settings: Settings, engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(scheduler_module, "STOP_GRACE_SECONDS", 0.2)
+    held: list[asyncio.StreamWriter] = []
+
+    async def never_answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        held.append(writer)
+
+    server = await asyncio.start_server(never_answer, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    app = create_app(settings.model_copy(update={"docker_host": f"tcp://127.0.0.1:{port}"}), engine)
+    started = time.monotonic()
+    try:
+        async with (
+            app.router.lifespan_context(app),
+            AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+        ):
+            assert (await client.get("/api/health")).status_code == 200
+            assert time.monotonic() - started < 2
+            await asyncio.sleep(0.2)
+            stopping = time.monotonic()
+        assert time.monotonic() - stopping < 2
+    finally:
+        for writer in held:
+            writer.close()
+        server.close()
+        await server.wait_closed()
+    async with engine.connect() as conn:
+        [source] = list(await conn.execute(sa.select(schema.sources)))
+    assert source.name == "local" and await lease_row(engine) is None
+
+
+async def test_a_starting_hub_takes_back_the_lease_of_the_hub_it_replaces(
+    settings: Settings, engine: AsyncEngine
+) -> None:
+    child = await asyncio.create_subprocess_exec(sys.executable, "-c", "pass")
+    await child.wait()
+    predecessor = {"host": socket.gethostname(), "pid": child.pid, "started": None}
+    far = time.time_ns() // 1_000_000 + 600_000
+    async with engine.begin() as conn:
+        await set_setting(conn, "lease.run", {**predecessor, "holder": "old", "expires_ms": far})
+    app = create_app(settings, engine)
+    async with app.router.lifespan_context(app):
+        await wait_for_a_run(engine)
+    assert await lease_row(engine) is None
+
+
+async def test_a_starting_hub_leaves_a_live_holders_lease_alone(
+    settings: Settings, engine: AsyncEngine
+) -> None:
+    far = time.time_ns() // 1_000_000 + 600_000
+    lease = {**process.identity(), "holder": "run-once", "expires_ms": far}
+    async with engine.begin() as conn:
+        await set_setting(conn, "lease.run", lease)
+    app = create_app(settings, engine)
+    async with app.router.lifespan_context(app):
+        await settle()
+    row = await lease_row(engine)
+    assert row is not None and row.value == lease

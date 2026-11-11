@@ -28,6 +28,7 @@ from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from panoptes import process
 from panoptes.pipeline.fingerprint import fingerprint, template
 from panoptes.pipeline.lifecycle import Policy, Transition, baseline, observe, quiet
 from panoptes.pipeline.lifecycle import settle_without_model as settle
@@ -120,6 +121,7 @@ class _Lease:
     holder: str
     started_ms: int
     clock: float
+    owner: Mapping[str, object]
 
     def expiry(self) -> int:
         return self.started_ms + int((time.monotonic() - self.clock) * 1000) + _LEASE_MS
@@ -163,11 +165,13 @@ async def run_once(
 ) -> RunSummary:
     started_ms = now_ms if now_ms is not None else time.time_ns() // 1_000_000
     clock = time.monotonic()
-    lease = _Lease(uuid.uuid4().hex, started_ms, clock)
+    lease = _Lease(uuid.uuid4().hex, started_ms, clock, process.identity())
     tally = _Tally()
     try:
         async with engine.begin() as conn:
-            taken = await store.take_lease(conn, lease.holder, started_ms, lease.expiry())
+            taken = await store.take_lease(
+                conn, lease.holder, started_ms, lease.expiry(), lease.owner
+            )
     except Exception as exc:
         tally.errors.append(f"The run could not start. {_sentence(exc, 'the run lease')}")
         return _summary(None, started_ms, started_ms, tally)
@@ -196,7 +200,22 @@ async def _release(engine: AsyncEngine, lease: _Lease) -> None:
             await store.release_lease(conn, lease.holder)
     except Exception as exc:
         # The lease runs out on its own; until then the next run reports one in progress.
-        _sentence(exc, "the run lease")
+        logger.warning(
+            "The run lease could not be given up (%s); runs wait until it runs out in %d minutes.",
+            type(exc).__name__,
+            _LEASE_MS // _MINUTE_MS,
+        )
+
+
+async def reclaim_predecessor_lease(engine: AsyncEngine) -> bool:
+    """Free a lease held by a process on this host that has ended, such as the hub this one
+    replaces after it was killed, so that runs need not wait for it to run out."""
+    host = str(process.identity()["host"])
+    async with engine.begin() as conn:
+        reclaimed = await store.reclaim_lease(conn, host, process.has_gone)
+    if reclaimed:
+        logger.warning("The run lease of a process that has ended was taken back.")
+    return reclaimed
 
 
 def _summary(run_id: int | None, started_ms: int, finished_ms: int, tally: _Tally) -> RunSummary:
@@ -300,7 +319,9 @@ async def _run_source(run: _Run, source: StoredSource, src: Source, tally: _Tall
 
 async def _renew(run: _Run) -> None:
     async with run.engine.begin() as conn:
-        renewed = await store.renew_lease(conn, run.lease.holder, run.lease.expiry())
+        renewed = await store.renew_lease(
+            conn, run.lease.holder, run.lease.expiry(), run.lease.owner
+        )
     if not renewed:
         raise _TakenOver
 

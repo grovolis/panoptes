@@ -29,6 +29,7 @@ volume="${run_id}-data"
 blind_volume="${run_id}-blind-data"
 failures=0
 watchdog=
+pulled=
 
 cleanup() {
     if [ -n "$watchdog" ]; then
@@ -36,6 +37,10 @@ cleanup() {
     fi
     docker rm -f -v "$crasher" "$hub" "$blind" >/dev/null 2>&1 || true
     docker volume rm -f "$volume" "$blind_volume" >/dev/null 2>&1 || true
+    # Only an image this run pulled; one that was here before stays.
+    if [ -n "$pulled" ]; then
+        docker image rm "$CRASHER_IMAGE" >/dev/null 2>&1 || true
+    fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -79,6 +84,18 @@ wait_healthy() {
 # Answers a question about `panoptes status --json`, asked in Python inside the hub's container,
 # so that the host needs nothing but Docker. The program reads the status from standard input and
 # finds the crasher's name in the environment.
+# One pass. run-once exits 1 when no pass happened, which here can only be the hub's own scheduled
+# pass holding the lease, so it is tried again for a while.
+run_once() {
+    for _ in $(seq 1 10); do
+        if docker exec "$hub" panoptes run-once >/dev/null 2>&1; then
+            return 0
+        fi
+        sleep 3
+    done
+    return 1
+}
+
 ask() {
     docker exec -e CRASHER="$crasher" -e HUB="$hub" "$1" \
         sh -c 'panoptes status --json | python3 -c "$0"' "$2"
@@ -90,7 +107,10 @@ docker run -d --name "$hub" ${platform:+--platform="$platform"} "${compose_style
 wait_healthy "$hub"
 
 # The crasher runs natively whatever platform the image under test is for.
-docker pull --quiet "$CRASHER_IMAGE" >/dev/null
+if ! docker image inspect "$CRASHER_IMAGE" >/dev/null 2>&1; then
+    pulled=yes
+    docker pull --quiet "$CRASHER_IMAGE" >/dev/null
+fi
 # Started after the hub, so that every restart it counts happens while it watches.
 docker run -d --name "$crasher" --restart=always \
     "$CRASHER_IMAGE" sh -c "echo '$CRASHER_LINE'; exit 1" >/dev/null
@@ -105,7 +125,7 @@ else
 fi
 
 # 2. Two passes, 15 s apart, both succeed.
-if docker exec "$hub" panoptes run-once >/dev/null && sleep 15 && docker exec "$hub" panoptes run-once >/dev/null; then
+if run_once && sleep 15 && run_once; then
     pass "run-once, a 15 s wait and run-once again exit 0"
 else
     fail "run-once did not exit 0"
@@ -152,7 +172,7 @@ for _ in 1 2 3 4 5 6; do
         break
     fi
     sleep 5
-    docker exec "$hub" panoptes run-once >/dev/null || true
+    run_once || true
     answer=$(ask "$hub" "$restart_loop" 2>&1 || true)
 done
 first_count=$(ask "$hub" "$log_issue" 2>&1 | sed -n '1s/^1 //p' || true)
@@ -171,7 +191,7 @@ before=$(ask "$hub" "$count_issues" 2>&1 || true)
 second_count=$first_count
 for _ in $(seq 1 9); do
     sleep 10
-    docker exec "$hub" panoptes run-once >/dev/null || true
+    run_once || true
     second_count=$(ask "$hub" "$log_issue" 2>&1 | sed -n '1s/^1 //p' || true)
     if [ "${second_count:-0}" -gt "${first_count:-0}" ]; then
         break

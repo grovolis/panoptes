@@ -7,10 +7,15 @@ from collections.abc import Awaitable, Callable, Mapping
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from panoptes.display import shown
 from panoptes.pipeline.runner import RunSummary, run_once
 from panoptes.sources.base import Source
 
 logger = logging.getLogger(__name__)
+
+# How long stop gives a pass in progress before cancelling it: well inside the ten seconds Docker
+# waits after asking a container to stop.
+STOP_GRACE_SECONDS = 5.0
 
 RunFunction = Callable[[AsyncEngine, Mapping[int, Source]], Awaitable[RunSummary]]
 SleepFunction = Callable[[float], Awaitable[None]]
@@ -42,10 +47,20 @@ class Scheduler:
             self._ticker.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._ticker
-        # A run that is cut off keeps its streams consistent, but it would hold the run lease
-        # until it expired; letting it finish costs at most one stream's time.
-        if self._current is not None:
-            await self._current
+        current = self._current
+        if current is None:
+            return
+        # A pass cut off keeps its streams consistent, since each is one transaction, and run_once
+        # gives up its lease as the cancellation passes through it.
+        await asyncio.wait({current}, timeout=STOP_GRACE_SECONDS)
+        if not current.done():
+            logger.warning(
+                "The run in progress did not finish within %g s of stopping, so it was cut short.",
+                STOP_GRACE_SECONDS,
+            )
+            current.cancel()
+        # Waits for the cancellation to finish without taking it on as the caller's own.
+        await asyncio.wait({current})
 
     async def _tick(self) -> None:
         while True:
@@ -80,4 +95,5 @@ def _report(summary: RunSummary) -> None:
     )
     # Each error is a plain sentence that the run wrote without log text.
     for error in summary.errors:
-        logger.warning("%s", error)
+        # They may name a container, or the Docker host as Docker calls itself.
+        logger.warning("%s", shown(error))

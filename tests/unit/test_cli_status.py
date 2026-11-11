@@ -260,7 +260,7 @@ async def test_run_once_reports_another_run_in_progress(
             )
         )
     capsys.readouterr()
-    assert await cli("run-once") == 0
+    assert await cli("run-once") == 1
     out = capsys.readouterr().out
     assert "not recorded" in out and "Another run is in progress" in out
 

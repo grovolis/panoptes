@@ -1,12 +1,13 @@
 """What a run reads from and writes to the database. Every function takes an open connection, so
 the caller decides what one transaction holds."""
 
+import json
 import logging
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import and_, case, delete, func, literal, or_, select, update
+from sqlalchemy import Text, and_, case, cast, delete, func, literal, or_, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
@@ -616,11 +617,21 @@ def _lease_expiry() -> Any:
     )
 
 
-async def take_lease(conn: AsyncConnection, holder: str, now_ms: int, expires_ms: int) -> bool:
+def _lease_value(holder: str, expires_ms: int, owner: Mapping[str, object]) -> dict[str, object]:
+    return {**owner, "holder": holder, "expires_ms": expires_ms}
+
+
+async def take_lease(
+    conn: AsyncConnection,
+    holder: str,
+    now_ms: int,
+    expires_ms: int,
+    owner: Mapping[str, object] | None = None,
+) -> bool:
     """Take the run lease if no one holds it, or its holder's has expired. An expiry twice as far
     ahead as a lease is given means the clock went back, and counts as expired too."""
     statement = insert(settings).values(
-        key=LEASE_KEY, value={"holder": holder, "expires_ms": expires_ms}
+        key=LEASE_KEY, value=_lease_value(holder, expires_ms, owner or {})
     )
     expiry = _lease_expiry()
     result = await conn.execute(
@@ -633,11 +644,16 @@ async def take_lease(conn: AsyncConnection, holder: str, now_ms: int, expires_ms
     return result.first() is not None
 
 
-async def renew_lease(conn: AsyncConnection, holder: str, expires_ms: int) -> bool:
+async def renew_lease(
+    conn: AsyncConnection,
+    holder: str,
+    expires_ms: int,
+    owner: Mapping[str, object] | None = None,
+) -> bool:
     result = await conn.execute(
         update(settings)
         .where(settings.c.key == LEASE_KEY, _lease_holder() == holder)
-        .values(value={"holder": holder, "expires_ms": expires_ms})
+        .values(value=_lease_value(holder, expires_ms, owner or {}))
         .returning(settings.c.key)
     )
     return result.first() is not None
@@ -647,6 +663,31 @@ async def release_lease(conn: AsyncConnection, holder: str) -> None:
     await conn.execute(
         delete(settings).where(settings.c.key == LEASE_KEY, _lease_holder() == holder)
     )
+
+
+async def reclaim_lease(
+    conn: AsyncConnection, host: str, has_gone: Callable[[Mapping[str, object]], bool]
+) -> bool:
+    """Remove the lease if a process on `host` holds it and `has_gone` says that process has
+    ended; never any other lease."""
+    raw = (
+        await conn.execute(select(cast(settings.c.value, Text)).where(settings.c.key == LEASE_KEY))
+    ).scalar()
+    if raw is None:
+        return False
+    try:
+        value = json.loads(raw)
+    except ValueError, RecursionError:
+        return False
+    if not isinstance(value, dict) or value.get("host") != host or not has_gone(value):
+        return False
+    # Only the lease as it was read: a run that took it meanwhile keeps it.
+    result = await conn.execute(
+        delete(settings)
+        .where(settings.c.key == LEASE_KEY, cast(settings.c.value, Text) == raw)
+        .returning(settings.c.key)
+    )
+    return result.first() is not None
 
 
 def _lease_holder() -> Any:
@@ -661,7 +702,7 @@ async def ensure_local_source(
     conn: AsyncConnection, name: str | None, now_ms: int, learning_until_ms: int
 ) -> int:
     """The id of the local Docker source, created if there is none. `name` is the Docker host's
-    own name, or None when Docker could not say, which leaves an existing name as it is."""
+    own name, or None to leave an existing name as it is (and call a new source `local`)."""
     kind = "docker_local"
     # One statement, so that the hub and the run-once command starting together make one row.
     values = select(
@@ -686,3 +727,7 @@ async def ensure_local_source(
     if name is not None:
         await conn.execute(update(sources).where(sources.c.id == source_id).values(name=name))
     return source_id
+
+
+async def rename_source(conn: AsyncConnection, source_id: int, name: str) -> None:
+    await conn.execute(update(sources).where(sources.c.id == source_id).values(name=name))
