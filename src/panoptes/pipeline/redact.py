@@ -28,7 +28,8 @@ it is applied:
    it (`{"name": "DB_PASSWORD", "value": …}`) is the value of that name. A value that is an
    object, a list or a YAML block loses every scalar in it. A secret key that ends its line
    heads a YAML block wherever it stands on the line, since the first line of a real event
-   starts with the logger's own prefix.
+   starts with the logger's own prefix, and so does a token name (`refresh_token`, a cookie
+   header), though a bare prose word (`could not read token:`) ends a sentence instead.
 7. Last, the value glued to a sensitive tag left open on its line. It runs only once every
    other rule has settled, and adds markers to what they left, so nothing they read or redact
    is lost; then the others run again over what it added.

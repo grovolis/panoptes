@@ -688,3 +688,40 @@ REALISTIC_CASES += [
         f"Bearer --api-key {NEW_SECRET} --region eu",
     )
 ]
+
+# A token-class key that is a name and ends its line takes the indented lines after it, as a
+# secret key does. A word of a sentence that ends in a colon does not: what follows it is a
+# stack trace.
+TOKEN_BLOCK_CASES: list[tuple[str, list[str]]] = [
+    (f"refresh_token:\n  {SHORT_6}", [SHORT_6]),
+    (f"access_token:\n  {SHORT_6}", [SHORT_6]),
+    (f"session_id:\n    {SHORT_6}\nnext: 1", [SHORT_6]),
+    (f"sessionId:\n  - {SHORT_6}\n  - {SHORT_7}", [SHORT_6, SHORT_7]),
+    (f"X-Auth-Token:\n\t{SHORT_6}", [SHORT_6]),
+    (f"Cookie:\n  {SHORT_6}", [SHORT_6]),
+    (f"Set-Cookie:\n  {SHORT_6}", [SHORT_6]),
+    (f"oauth_token :\n  value: {SHORT_6}", [SHORT_6]),
+    (f"ERROR failed to renew refresh_token:\n  {SHORT_6}", [SHORT_6]),
+    (f"ERROR invalid settings: access_token:\n  {SHORT_6}", [SHORT_6]),
+    (f"2026-11-10 10:00:00 WARN [auth] Cookie:\n  {SHORT_6}", [SHORT_6]),
+]
+TOKEN_BLOCK_KEEP: list[str] = [
+    'could not read session:\n  File "app.py", line 3, in main',
+    'ERROR could not read auth:\n  File "app.py", line 3, in main',
+    'ERROR failed to load key:\n  File "app.py", line 3, in main',
+    'ERROR could not read refresh_token: connection refused\n  File "app.py", line 3',
+]
+
+# A value in CDATA under a secret tag that is closed on its line, which is read as it always was.
+CDATA_CASES: list[tuple[str, list[str]]] = [
+    (f"<password><![CDATA[{SHORT_6}]]></password>", [SHORT_6]),
+    (f"ERROR could not parse <secret><![CDATA[{SHORT_6}]]></secret>", [SHORT_6]),
+    (f'<entry key="password"><![CDATA[{SHORT_6}]]></entry>', [SHORT_6]),
+]
+CDATA_KEEP: list[str] = [
+    "<password><![CDATA[]]></password>",
+    "<name><![CDATA[Vec<Token>]]></name>",
+    "expected <password><![CDATA[",
+]
+CASES += [*TOKEN_BLOCK_CASES, *CDATA_CASES]
+KEEP += [*TOKEN_BLOCK_KEEP, *CDATA_KEEP]

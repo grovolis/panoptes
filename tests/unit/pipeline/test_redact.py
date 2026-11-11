@@ -551,6 +551,12 @@ PATHOLOGICAL = {
     "sensitive elements and one close": _repeat("<password>") + "</a>",
     "elements named by attributes": _repeat('<p name="password">x'),
     "cdata sections": _repeat("<password><![CDATA[x]]>"),
+    "cdata openers with no end": _repeat("<password><![CDATA["),
+    "cdata openers and one end": _repeat("<password><![CDATA[") + "]]>",
+    "cdata openers over lines, one end": _repeat("<password><![CDATA[\n") + "]]></password>",
+    "cdata openers and a close": _repeat("<password><![CDATA[") + "</a>",
+    "token names ending a line": _repeat("access_token:\n"),
+    "token names and deeper lines": _repeat("ERROR access_token:\n  a:\n"),
     "name and value pairs": _repeat('{"name": "password", "value": "x"}, '),
     "value keys": _repeat("value: "),
     "value keys and quotes": _repeat('value: "'),
@@ -1598,6 +1604,25 @@ def test_a_container_under_a_sensitive_key_spans_lines(line: str, expected: str)
 
 
 PADDED_VALUE = "QmFzZTY0" + "cGFkZGVkZg=="
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        f"<password><![CDATA[\n  {SHORT_6}",
+        f"ERROR could not parse <password><![CDATA[\n  {SHORT_6}",
+        f"<password><![CDATA[  \n  {SHORT_6}\n  {SHORT_7}",
+    ],
+)
+def test_a_cdata_opener_with_its_value_on_the_lines_below_is_a_known_gap(line: str) -> None:
+    # Parked, and listed in the development guide: with nothing after the opener, the rules for
+    # text over lines see no value there.
+    assert Redactor().redact(line) == line
+
+
+def test_a_cdata_opener_with_its_value_below_is_redacted_where_a_close_follows() -> None:
+    line = f"<password><![CDATA[\n  {SHORT_6}\n</password>"
+    assert Redactor().redact(line) == f"<password>{REDACTED}</password>"
 
 
 @pytest.mark.parametrize(
