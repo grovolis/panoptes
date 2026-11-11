@@ -9,8 +9,10 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 import panoptes
-from panoptes.api import auth, health
+from panoptes.api import auth, health, setup
+from panoptes.api import settings as settings_routes
 from panoptes.api.guard import Guard
+from panoptes.api.setup import PendingSetups, announce_setup
 from panoptes.api.static import mount_web
 from panoptes.auth.codes import new_setup_code
 from panoptes.auth.passwords import verify_password
@@ -39,10 +41,11 @@ def create_app(
     setup_code: str | None = None,
 ) -> FastAPI:
     @asynccontextmanager
-    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(started: FastAPI) -> AsyncIterator[None]:
         # The first sign-in with an unknown user name would otherwise also make the reference
         # hash, and take noticeably longer than one with the right name.
         await verify_password(None, "")
+        await announce_setup(engine, started.state.setup_code)
         await reclaim_predecessor_lease(engine)
         sources = await open_local_sources(engine, settings.docker_host)
         try:
@@ -71,6 +74,7 @@ def create_app(
     # Every decision about sessions and lockouts reads this clock, in milliseconds.
     app.state.clock = clock or _wall_clock_ms
     app.state.setup_code = setup_code or new_setup_code()
+    app.state.pending_setups = PendingSetups()
     app.state.global_limit = GlobalLimit()
     app.state.known_addresses = KnownAddresses()
     # Each check of an address's lockout and the failure it may record happen under its lock, so
@@ -82,6 +86,8 @@ def create_app(
     app.add_exception_handler(RequestValidationError, _invalid_request)
     app.include_router(health.router)
     app.include_router(auth.router)
+    app.include_router(setup.router)
+    app.include_router(settings_routes.router)
     if settings.web_dir is not None:
         mount_web(app, settings.web_dir)
     return app
