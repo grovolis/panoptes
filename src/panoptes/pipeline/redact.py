@@ -36,7 +36,10 @@ A kept value takes up only itself: the pair glued to it (`"password":null,"token
 read as a pair. And no rule reads past a pair without reading it: where a value that ran to
 the next blank ends in a key and its separator (`password=x,token: y`), in a key with a blank
 before its separator (`x,token = y`), or in a word that announces a value of its own (a scheme
-word, `x,Bearer y`, or a sensitive flag), the value after it goes too.
+word, `x,Bearer y`, or a sensitive flag), the value after it goes too. What is read there
+never swallows a word that begins a reading of its own (a tool's next password flag, a scheme
+word, a sensitive flag, `AUTH`, a key before its separator): the rule for that word reads it
+and its value, so the value is not left behind.
 No value is kept because of how it looks: shape is only ever a reason to redact (a provider
 token, a long token after a sensitive word, a random-looking value after a bare `key`). And no
 rule declines a secret because of the character that follows it.

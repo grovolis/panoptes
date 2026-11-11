@@ -192,12 +192,22 @@ def _tool_edits(text: str, tool: re.Match[str]) -> tuple[int, list[Edit]]:
             edits.append(edit)
             if is_blank(text[edit.end : edit.end + 1]):
                 # The value may end in a key (`-px,token: y`), whose value is not an argument.
-                resume, named = and_what_it_names(text, edit.start, (edit.end, []))
+                resume, named = and_what_it_names(
+                    text,
+                    edit.start,
+                    (edit.end, []),
+                    lambda word: _ends_arguments(word, name, flags),
+                )
                 edits += named
                 position = max(position, resume)
         if cut is not None:
             break
     return position, edits
+
+
+def _ends_arguments(word: str, tool: str, flags: dict[str, int]) -> bool:
+    """Whether a word is one of the tool's own password flags, or the name of the next tool."""
+    return _flag_of(word, tool, flags) is not None or _TOOL.fullmatch(word) is not None
 
 
 def redact_tool_flags(text: str) -> str:

@@ -29,6 +29,7 @@ from panoptes.pipeline.redaction.values import (
     Redaction,
     and_what_it_names,
     delimited_value,
+    is_flag,
     one_value,
     quoted_value,
 )
@@ -69,14 +70,23 @@ _CHALLENGE = re.compile(r"([A-Za-z_]++)=[\"']", re.ASCII)
 
 
 def _names_a_credential(token: str) -> bool:
-    """Whether a token ends in a word that announces a credential: `password=Bearer`.
+    """Whether a token ends in a word that announces a credential: `password=Bearer`."""
+    return lower_ascii(_LAST_WORD.split(token)[-1]) in SCHEME_DESCRIPTORS
 
-    A sensitive flag announces one too: in `Bearer --password x` the flag was read as the
-    credential, and `x` is its value.
+
+def _flag_before_its_value(text: str, token: str, end: int) -> bool:
+    """Whether a token is a sensitive flag whose value follows it and is not a key.
+
+    Such a flag announces a credential, and is the flag rule's to read with it. A key after it
+    has a value of its own, which a later rule reads with the key.
     """
-    if lower_ascii(_LAST_WORD.split(token)[-1]) in SCHEME_DESCRIPTORS:
-        return True
-    return token.startswith("-") and classify(token).kind != NOT_SENSITIVE
+    if not is_flag(token):
+        return False
+    after = skip_blanks(text, end)
+    if after == end or after >= len(text) or text[after] == "\n":
+        return False
+    following = text[after : end_of(_CREDENTIAL, text, after)]
+    return _SEPARATOR.match(text, end) is None and classify(following).kind == NOT_SENSITIVE
 
 
 def _credential(text: str, start: int, end: int) -> tuple[int, list[Edit], bool]:
@@ -115,8 +125,10 @@ def _credential(text: str, start: int, end: int) -> tuple[int, list[Edit], bool]
     edits = [] if is_marked(text[start:end]) or end == start else [Edit(start, end, REDACTED)]
     if value_at < 0:
         return end, edits, _names_a_credential(text[start:end])
-    resume, value = one_value(text, value_at)
-    return resume, edits + value, _names_a_credential(text[value_at:resume])
+    resume, value = one_value(text, value_at, announce=False)
+    named = text[value_at:resume]
+    more = _names_a_credential(named) or _flag_before_its_value(text, named, resume)
+    return resume, edits + value, more
 
 
 def _after_scheme(text: str, position: int) -> Redaction:
@@ -133,13 +145,13 @@ def _after_scheme(text: str, position: int) -> Redaction:
             continue
         delimited = delimited_value(text, position)
         if delimited is not None:
-            resume, value = and_what_it_names(text, position, delimited)
+            resume, value = and_what_it_names(text, position, delimited, announce=False)
             return resume, edits + value
         separator = _SEPARATOR.match(text, position)
         if separator is not None:
             # `bearer = x`: the scheme word is the key of a pair. The separator is never part
             # of a credential, and the value after it goes as it would after any such key.
-            resume, value = one_value(text, separator.end())
+            resume, value = one_value(text, separator.end(), announce=False)
             edits += value
             if not _names_a_credential(text[separator.end() : resume]):
                 return resume, edits
@@ -159,6 +171,9 @@ def _after_scheme(text: str, position: int) -> Redaction:
         if is_ordinary(word) or _REDACTED_PAIR.fullmatch(token):
             return end, edits
         resume, found, more = _credential(text, position, end)
+        # A sensitive flag taken for the credential names the word after it, unless that word
+        # is a key, whose own value a later rule reads with it.
+        more = more or (resume == end and _flag_before_its_value(text, token, end))
         edits += found
         if not more:
             return resume, edits
@@ -190,6 +205,14 @@ _SMTP_AUTH = re.compile(
 )
 
 
+# A word that ends where another SMTP `AUTH` begins (`;AUTH`), which this rule reads next.
+_ENDS_IN_AUTH = re.compile(r"(?<![\w-])AUTH$", re.IGNORECASE | re.ASCII)
+
+
+def _ends_in_auth(word: str) -> bool:
+    return _ENDS_IN_AUTH.search(word) is not None
+
+
 def redact_smtp_auth(text: str) -> str:
     edits: list[Edit] = []
     position = 0
@@ -204,7 +227,12 @@ def redact_smtp_auth(text: str) -> str:
             continue
         if word.split("-")[0] in SASL_MECHANISMS:
             continue
-        position, found_edits = and_what_it_names(text, start, (end, [Edit(start, end, REDACTED)]))
+        # `AUTH PLAIN --password x`: the flag is the flag rule's, with its value.
+        if _flag_before_its_value(text, token, end):
+            continue
+        position, found_edits = and_what_it_names(
+            text, start, (end, [Edit(start, end, REDACTED)]), _ends_in_auth
+        )
         edits += found_edits
     return apply(text, edits)
 

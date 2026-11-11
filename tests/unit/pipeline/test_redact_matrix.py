@@ -713,6 +713,52 @@ def _tool_cases() -> Iterator[tuple[str, str]]:
                 yield f"tool: {tool} in a list", f"Command '[{listed}]' returned 1"
 
 
+# What a first value of a tool's password flag may end in that makes a rule read on past it: a
+# scheme word, glued or not, a flag, or a key with its separator, glued on or after a blank.
+GLUED_ENDINGS = (
+    "basic",
+    "Basic",
+    "xbasic",
+    "xBearer",
+    "b,Bearer",
+    "b,--password",
+    "b,--api-key",
+    "b,password:",
+    "b,token:",
+    "b,password =",
+    "b,token =",
+    'b,"password" =',
+    "b,bearer =",
+    "pw1",
+)
+# What may stand between that value and the second password flag of the same tool.
+BETWEEN_FLAGS = ("", " ok", " -h h", " db", " ok ok")
+
+
+def _second_flag_cases() -> Iterator[tuple[str, str]]:
+    for tool, flags in TOOL_FLAGS.items():
+        for (flag, shape), (second, second_shape), ending, between in itertools.product(
+            flags, flags, GLUED_ENDINGS, BETWEEN_FLAGS
+        ):
+            first = shape.format(s=ending)
+            value = second_shape.format(s=MIXED)
+            line = f"{tool} {flag} {first}{between} {second} {value} extra"
+            yield f"second flag: {tool} {second} after {ending!r}", line
+
+
+def test_a_second_password_flag_of_the_same_tool_is_still_read() -> None:
+    # A value that a rule reads on past must not take the tool's next password flag for the
+    # word it names: the flag's own value is the secret.
+    failures: list[tuple[str, str, str]] = []
+    total = 0
+    for kind, line in _second_flag_cases():
+        total += 1
+        out = REDACTOR.redact(line)
+        if _survives(MIXED, out) or "extra" not in out:
+            failures.append((kind, line, out))
+    _report(failures, total)
+
+
 def test_every_tool_with_every_way_of_writing_its_flag() -> None:
     failures: list[tuple[str, str, str]] = []
     total = 0
@@ -736,7 +782,8 @@ def test_the_matrix_is_as_big_as_it_claims() -> None:
     tokens = len(SHAPED_TOKENS) ** 2 * len(JOINERS)
     schemes = len(SCHEMES) * len(LEADS) * len(SCHEME_FORMS) * 4
     tools = sum(1 for _ in _tool_cases())
+    second_flags = sum(1 for _ in _second_flag_cases())
     after_pairs = sum(1 for _ in _pair_after_pair_cases())
     after_credentials = sum(1 for _ in _pair_after_credential_cases())
     assert pairs > 40_000 and tokens > 15_000 and schemes > 9_000 and tools > 900
-    assert after_pairs > 200_000 and after_credentials > 4_000
+    assert after_pairs > 200_000 and after_credentials > 4_000 and second_flags > 1_500

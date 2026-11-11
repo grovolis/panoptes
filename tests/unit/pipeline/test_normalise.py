@@ -367,6 +367,14 @@ def test_a_line_that_is_no_exception_class_line_does_not_join(text: str) -> None
     assert line_counts(lines) == [1, 2]
 
 
+def test_an_exception_class_line_after_a_blank_or_another_exception_does_not_join() -> None:
+    # A blank line is an event of its own, and so is an exception line with no frames.
+    frame = "\tat a.B.c(B.java:1)"
+    assert line_counts(raw("INFO a", "", "some.pkg.FooError: bad", frame)) == [1, 1, 2]
+    lines = raw("ERROR x", "java.io.IOException: a", "java.io.IOException: b", frame)
+    assert line_counts(lines) == [1, 1, 2]
+
+
 def test_an_exception_class_line_after_a_trace_starts_a_new_event() -> None:
     lines = raw(*LOGBACK_TRACE, *LOGBACK_TRACE[1:])
     assert line_counts(lines) == [4, 3]
@@ -405,6 +413,20 @@ GO_DEADLOCK = [
     "fatal error: all goroutines are asleep - deadlock!",
     "",
     "goroutine 1 [chan receive]:",
+    "main.main()",
+    "\t/app/main.go:9 +0x2c",
+]
+
+GO_RUNTIME = [
+    "fatal error: runtime: out of memory",
+    "",
+    "runtime stack:",
+    "runtime.throw({0x4a2b3c?, 0x5c1a20?})",
+    "\t/usr/local/go/src/runtime/panic.go:1023 +0x5c",
+    "runtime.sysMap(0xc000400000, 0x4000000, 0x5c1a20?)",
+    "\t/usr/local/go/src/runtime/mem_linux.go:187 +0x11b",
+    "",
+    "goroutine 1 [running]:",
     "main.main()",
     "\t/app/main.go:9 +0x2c",
 ]
@@ -449,7 +471,8 @@ NODE_UNHANDLED = [
         (NODE_CRASH, Level.ERROR),
         (NODE_UNHANDLED, Level.ERROR),
         (NODE_CRASH[:-2], Level.ERROR),
-        (GO_DEADLOCK, Level.ERROR),
+        (GO_DEADLOCK, Level.CRITICAL),
+        (GO_RUNTIME, Level.CRITICAL),
     ],
 )
 def test_a_crash_banner_is_one_event(banner: list[str], level: Level) -> None:

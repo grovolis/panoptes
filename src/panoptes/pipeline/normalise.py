@@ -75,6 +75,8 @@ _GOROUTINE = re.compile(r"goroutine \d+ \[[^\]\n]*\]:$")
 # pattern that also read the arguments would read them again from every parenthesis.
 _GO_CALL = re.compile(r"(?:[\w$.*/\[\]-]|\(\*[\w$.\[\]-]+\))+\(", re.ASCII)
 _GO_CREATED = "created by "
+# The runtime's own stack, which a `fatal error:` prints before the goroutines.
+_GO_RUNTIME_STACK = "runtime stack:"
 _GO_EXIT = re.compile(r"exit status \d+$")
 
 # The banner Node prints when an exception is not caught: where it was thrown, that line of
@@ -114,7 +116,7 @@ def _kind(text: str) -> int:
 
 
 def _go_joins(state: int, text: str) -> bool:
-    if _GOROUTINE.match(text):
+    if _GOROUTINE.match(text) or text == _GO_RUNTIME_STACK:
         return True
     if state == _GO_HEADER:
         return text.startswith(_GO_SIGNAL)
@@ -157,7 +159,7 @@ def _joins(kind: int, state: int, text: str) -> bool:
 
 def _advance(kind: int, state: int, traceback: bool, text: str) -> tuple[int, bool]:
     if state in _GO:
-        if _GOROUTINE.match(text):
+        if _GOROUTINE.match(text) or text == _GO_RUNTIME_STACK:
             return _GO_STACKS, True
         return (_OUTSIDE if _GO_EXIT.match(text) else state), traceback
     if state in _NODE:
@@ -235,6 +237,9 @@ def _group(lines: Iterable[RawLine], max_lines: int) -> Iterator[tuple[RawLine, 
             and state == _OUTSIDE
             and not traceback
             and not held
+            # After a log line: not after a blank, nor after an exception line that had no frames.
+            and texts[-1]
+            and _EXCEPTION_LINE.match(texts[0]) is None
             # Room for this line and the frame that has to follow it.
             and len(texts) + 2 <= max_lines
             and _EXCEPTION_LINE.match(line.text)
@@ -352,14 +357,15 @@ _LOGFMT_PAIR = re.compile(r'(?<!\S)([^\s="]+)=(?:"((?:[^"\\]|\\.)*)"|(\S*))')
 _SYSLOG_PRIORITY = re.compile(r"<(\d{1,3})>")
 
 _WORDS = "TRACE|DEBUG|INFO|NOTICE|WARNING|WARN|ERROR|ERR|CRITICAL|CRIT|FATAL|PANIC|EMERG|ALERT"
-# Three letters, as Traefik and zerolog write them. Only as a word of their own or in brackets,
-# never at the start before a colon, where `inf:` is more likely a word than a level.
+# Three letters, as Traefik and zerolog write them: in brackets, or in the place those loggers
+# give them (`_SHORT_AT_START`). Anywhere else `INF` or `PNC` is as likely a word, and as the
+# earliest match it would hide a later `ERROR`.
 _SHORT_WORDS = "TRC|DBG|INF|WRN|FTL|PNC"
 # A level word stands alone: after the start, a space or an opening bracket or bar, and before
 # the end, a space, a closing bracket, a bar, a slash (Celery writes `ERROR/MainProcess`) or a
 # punctuation mark. That keeps out `ERRORS`, `ERROR_CODE`, `status=ERROR`, `/var/log/ERROR.log`
 # and a word inside quotes.
-_UPPER_WORD = re.compile(rf"(?<![^\s\[(<|])({_WORDS}|{_SHORT_WORDS})(?![^\s\])>|:,;/])")
+_UPPER_WORD = re.compile(rf"(?<![^\s\[(<|])({_WORDS})(?![^\s\])>|:,;/])")
 # A word at the start of the line, in lower case or capitalised (`error:`, `Error:`), directly
 # before a colon. After one short bracketed prefix, such as a timestamp, still counts as the
 # start. An upper-case word is left to the rule above, and anything else, such as `eRROR:`, is
@@ -406,6 +412,15 @@ _KLOG = re.compile(
     r"(?:\.\d{1,9})?(?=[ \t])"
 )
 _KLOG_LEVELS = {"I": Level.INFO, "W": Level.WARNING, "E": Level.ERROR, "F": Level.CRITICAL}
+# Traefik and zerolog: the first token, or the token after a leading timestamp of one or two
+# tokens that hold a digit and a colon or a dash (`2026-01-02T03:04:05Z WRN`, `3:04PM INF`).
+# `FTL` and `PNC` are also names (`PNC Bank`), so they count only after a timestamp.
+_LEADING_TIME = r"(?=[^ \t]{0,40}?\d)(?=[^ \t]{0,40}?[:-])[^ \t]{4,40}[ \t]{1,4}"
+_SHORT_AT_START = re.compile(
+    rf"(?:(?:{_LEADING_TIME}){{1,2}}({_SHORT_WORDS})|(TRC|DBG|INF|WRN))(?=[ \t]|$)", re.ASCII
+)
+# Go's runtime, for a failure that no program can recover from. Exact case.
+_GO_FATAL = "fatal error: "
 # The .NET console logger's words that no other rule reads (`warn:`, `info:` and `crit:` are
 # ordinary level words at the start).
 _DOTNET = re.compile(r"(fail|dbug|trce):[ \t]")
@@ -508,6 +523,12 @@ def _format_at_start(text: str) -> tuple[int, Level] | None:
         level = None if found is None else _level_word(found.group(1))
         if found is not None and level is not None:
             return found.start(1), level
+    found = _SHORT_AT_START.match(text, 0, _LEVEL_WINDOW)
+    if found is not None:
+        group = 1 if found.group(1) else 2
+        return found.start(group), _BY_ABBREVIATION[found.group(group).lower()]
+    if text.startswith(_GO_FATAL):
+        return 0, Level.CRITICAL
     found = _KLOG.match(text, 0, _LEVEL_WINDOW)
     return None if found is None else (0, _KLOG_LEVELS[found.group(1)])
 

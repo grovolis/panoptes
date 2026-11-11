@@ -327,6 +327,10 @@ CASES: list[tuple[str, Level | None]] = [
     ("app[]:[ERROR] no process id", None),
     ("app[12a]:[ERROR] not a process id", None),
     ("x=app[1]:[error] the tag does not start a token", None),
+    # --- Go's runtime ---------------------------------------------------------------------------
+    ("fatal error: all goroutines are asleep - deadlock!", CRT),
+    ("fatal error: runtime: out of memory", CRT),
+    ("Fatal error: not Go's case", CRT),
     # --- logrus text -----------------------------------------------------------------------------
     ("ERRO[0005] failed to connect to the broker", ERR),
     ("WARN[0001] config file not found, using defaults", WRN),
@@ -357,6 +361,21 @@ CASES: list[tuple[str, Level | None]] = [
     ("2026-01-02 xINF glued", None),
     ("the INFO_DBG flag", None),
     ("inf lower case is a word", None),
+    # Only in brackets, as the first token, or directly after a leading timestamp: elsewhere
+    # three letters are as likely a word as a level, and must not hide a later one.
+    ("INF Starting provider", INF),
+    ("WRN no timestamp", WRN),
+    ("2026-01-02 03:04:05 INF two timestamp tokens", INF),
+    ("threshold INF reached, ERROR disk full", ERR),
+    ("Received INF from sensor; ERROR at step 3", ERR),
+    ("computed ratio = INF ERROR overflow in stats", ERR),
+    ("Paid with PNC card ERROR declined", ERR),
+    ("PNC Bank import finished", None),
+    ("FTL template rendered", None),
+    ("Loading FTL engine", None),
+    ("-INF to INF range", None),
+    ("value is INF", None),
+    ("2026-01-02T03:04:05Z PNC Bank import finished", CRT),
     # --- Laravel -------------------------------------------------------------------------------
     ("[2026-01-02 03:04:05] production.ERROR: SQLSTATE[HY000] [2002] Connection refused", ERR),
     ("[2026-01-02 03:04:05] local.WARNING: Undefined index: id", WRN),

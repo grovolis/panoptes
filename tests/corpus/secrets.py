@@ -613,5 +613,17 @@ GLUED_CASES: list[tuple[str, list[str]]] = [
     # A header written over two lines: the scheme word starts a line of its own.
     (f"authorization=\nBearer {SHORT_7}", [SHORT_7]),
     (f"Authorization: \nBearer {SHORT_7}", [SHORT_7]),
+    # The next password flag of the same tool is a flag, not the word a value names.
+    (f"{CURL} -s -u admin:basic -u bob:{SHORT_7} http://h", [SHORT_7]),
+    (f"{CURL} -u admin:basic --proxy-user bob:{SHORT_7} http://h", [SHORT_7]),
+    (f"{CURL} -u a:b,Bearer ok -u c:{SHORT_7}", [SHORT_7]),
+    (f"{CURL} -u a:b,password = -u c:{SHORT_7}", [SHORT_7]),
+    (f"{CURL} -u a:b,--password -u c:{SHORT_7}", [SHORT_7]),
+    (f"{CURL} -u a:b,password: ok -u c:{SHORT_7}", [SHORT_7]),
+    (f"redis-cli -a xbearer host -a {SHORT_7}", [SHORT_7]),
+    (f"mysql -pxbasic redis-cli -a {SHORT_7}", [SHORT_7]),
+    (f"AUTH PLAIN xBearer ok AUTH PLAIN {SHORT_7}", [SHORT_7]),
+    # A separator on its own is never the value.
+    (f"--api-key ]Bearer name PASSWORD := {SHORT_7}", [SHORT_7]),
 ]
 CASES += GLUED_CASES
