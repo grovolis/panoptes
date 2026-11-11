@@ -200,6 +200,8 @@ What remains goes to the model, **one request per stream** (section 7.2), each r
 
 **User overrides** beat the model: a user can pin an issue or a stream to always alert, always digest, or ignore.
 
+As built, the owner can also mute an issue for 1 minute to 365 days or until unmuted, resolve it by hand (seen again, it returns as after any resolution), and ignore a log issue's pattern, which adds a fingerprint rule for that issue's stream and resolves the issue; an observation can be muted but not ignored. Ignore rules by pattern are regular expressions of at most 300 characters, refused if they match every line, and matched against the first 4 096 characters of each redacted event with a limit of 50 ms: a pattern that runs out of time is passed over for the rest of the run and its rule is marked with the problem, so that one pattern that backtracks without end cannot stall a run.
+
 ### 6.6 Learning period
 
 **Default.** On first install Panoptes watches for a few days (three by default; adjustable, and skippable) without calling the model or sending log-based alerts. The dashboard is fully live. At the end it shows the most frequent patterns and offers them for the ignore list, shows what triaging the rest would cost, then triages that baseline once. Baseline issues appear in the first digest as existing, not as alerts.

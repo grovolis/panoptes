@@ -74,10 +74,16 @@ class StoredIssue:
 
 
 @dataclass(frozen=True)
+class RegexRule:
+    id: int
+    pattern: str
+
+
+@dataclass(frozen=True)
 class IgnoreRules:
     fingerprints: frozenset[str]
     whole_stream: bool
-    regexes: tuple[str, ...]
+    regexes: tuple[RegexRule, ...]
 
 
 @dataclass(frozen=True)
@@ -382,20 +388,27 @@ async def get_ignore_rules(conn: AsyncConnection, stream_id: int | None) -> Igno
     ones."""
     c = ignore_rules.c
     rows = await conn.execute(
-        select(c.kind, c.stream_id, c.value)
+        select(c.id, c.kind, c.stream_id, c.value)
         .where(or_(c.stream_id == stream_id, c.stream_id.is_(None)))
         .order_by(c.id)
         .limit(MAX_RULES)
     )
     fingerprints, regexes, whole_stream = set(), [], False
-    for kind, rule_stream, value in rows:
+    for rule_id, kind, rule_stream, value in rows:
         if kind == "fingerprint":
             fingerprints.add(value)
         elif kind == "stream":
             whole_stream = whole_stream or (stream_id is not None and rule_stream == stream_id)
         elif kind == "regex":
-            regexes.append(value)
+            regexes.append(RegexRule(rule_id, value))
     return IgnoreRules(frozenset(fingerprints), whole_stream, tuple(regexes))
+
+
+async def set_rule_problem(conn: AsyncConnection, rule_id: int, problem: str) -> None:
+    # The owner may have deleted the rule meanwhile, which leaves nothing to mark.
+    await conn.execute(
+        update(ignore_rules).where(ignore_rules.c.id == rule_id).values(problem=problem)
+    )
 
 
 # --- issues ------------------------------------------------------------------------------------
@@ -484,6 +497,11 @@ def _capped(rows: list[StoredIssue]) -> list[StoredIssue]:
             MAX_OPEN_ISSUES,
         )
     return rows
+
+
+async def get_issue(conn: AsyncConnection, issue_id: int) -> StoredIssue | None:
+    row = (await conn.execute(select(*_ISSUE_COLUMNS).where(issues.c.id == issue_id))).first()
+    return None if row is None else _stored(row)
 
 
 async def unresolved_issues(

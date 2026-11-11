@@ -1,6 +1,7 @@
 import asyncio
 import itertools
 import time
+from collections import Counter
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -18,6 +19,7 @@ from panoptes import process
 from panoptes.config import Settings
 from panoptes.db import schema
 from panoptes.db.engine import create_engine
+from panoptes.pipeline import patterns
 from panoptes.pipeline.fingerprint import fingerprint, template
 from panoptes.pipeline.runner import RunSummary, reclaim_predecessor_lease, run_once
 from panoptes.sources.base import LogBatch, Source, StreamInfo
@@ -354,6 +356,40 @@ async def test_a_regex_rule_reads_only_the_start_of_a_long_event(env: Env) -> No
     env.fake.log(app, [err("x" * 4100 + " needle"), err("needle early")])
     s = await env.run(T0 + 5 * MIN)
     assert (s.candidates, s.known_or_ignored, s.new_issues) == (2, 1, 1)
+
+
+async def test_catastrophic_rule_is_marked_and_the_run_finishes(
+    env: Env, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    app = env.fake.add("app")
+    other = env.fake.add("other")
+    await env.run(T0)
+    slow = await env.insert(schema.ignore_rules, kind="regex", value="(a+)+$", created_ms=T0)
+    await env.insert(schema.ignore_rules, kind="regex", value="(?i)deprecated", created_ms=T0)
+    calls: Counter[str] = Counter()
+    real = patterns.search
+
+    def counted(compiled: Any, text: str) -> bool:
+        calls[compiled.pattern] += 1
+        return real(compiled, text)
+
+    monkeypatch.setattr(patterns, "search", counted)
+    hostile = "a" * 3000 + "!"
+    env.fake.log(app, [err(hostile), warn("call to deprecated api v2"), err("job 4 failed")])
+    env.fake.log(other, [err(hostile), warn("call to Deprecated api v3")])
+    started = time.monotonic()
+    s = await env.run(T0 + 5 * MIN)
+    assert time.monotonic() - started < 5
+    assert s.errors == ()
+    # The deprecation warnings are still ignored; the line that timed out is not.
+    assert (s.candidates, s.known_or_ignored, s.new_issues) == (5, 2, 3)
+    # Tried once, on the first line, and passed over for the rest of the run, other streams too.
+    assert calls["(a+)+$"] == 1
+    [rule] = await env.rows(schema.ignore_rules, schema.ignore_rules.c.id == slow)
+    assert rule.problem == "This pattern took too long on a log line and was passed over."
+    said = [r.getMessage() for r in caplog.records if "too long" in r.getMessage()]
+    assert len(said) == 1
+    assert "(a+)" not in said[0] and "aaa" not in said[0]
 
 
 async def test_recreated_container_is_the_same_stream_and_records_a_change(env: Env) -> None:
