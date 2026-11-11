@@ -11,10 +11,12 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import NullPool
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from fakes.docker import FakeDocker, client_for
 from panoptes.api.app import create_app
 from panoptes.config import Settings, load_settings
 from panoptes.db.engine import create_engine
 from panoptes.db.migrate import upgrade_to_head
+from panoptes.sources.docker import DockerSource
 
 
 @pytest.fixture
@@ -94,3 +96,12 @@ def running_hub(
     server.should_exit = True
     thread.join(timeout=10)
     assert not thread.is_alive()
+
+
+@pytest.fixture
+async def docker() -> AsyncIterator[tuple[FakeDocker, DockerSource]]:
+    """A fake Docker Engine API, and a Docker source that reads it."""
+    fake = FakeDocker()
+    source = DockerSource(client_for(fake))
+    yield fake, source
+    await source.aclose()

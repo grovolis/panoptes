@@ -22,7 +22,7 @@ def set_revision(db: Path, revision: str) -> None:
 def test_creates_database_at_head(tmp_path: Path) -> None:
     db = tmp_path / "panoptes.db"
     upgrade_to_head(db)
-    assert current_revision(db) == "0002"
+    assert current_revision(db) == "0003"
 
 
 def test_is_idempotent(tmp_path: Path) -> None:

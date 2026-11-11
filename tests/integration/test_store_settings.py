@@ -33,6 +33,7 @@ def test_defaults_are_the_documented_ones() -> None:
         "first_read_hours": 24,
         "max_events_per_stream": 50_000,
         "max_line_bytes": 16_384,
+        "max_batch_bytes": 33_554_432,
         "samples_first": 3,
         "samples_recent": 3,
         "escalation_multiple": 5.0,
@@ -50,6 +51,7 @@ def test_defaults_are_the_documented_ones() -> None:
 async def test_every_field_can_be_overridden(engine: AsyncEngine) -> None:
     overrides: dict[str, object] = {field.name: 7 for field in dataclasses.fields(PipelineSettings)}
     overrides["escalation_multiple"] = 2.5
+    overrides["max_batch_bytes"] = 2_097_152
     overrides["min_level"] = Level.ERROR
     async with engine.begin() as c:
         for name, value in overrides.items():
@@ -107,6 +109,8 @@ BAD_VALUES = [
     ("pipeline.interval_seconds", -60),
     ("pipeline.max_events_per_stream", 0),
     ("pipeline.max_line_bytes", -1),
+    ("pipeline.max_batch_bytes", 7),
+    ("pipeline.max_batch_bytes", 33_554_432.0),
     ("pipeline.samples_first", 0),
     ("pipeline.restart_loop_count", -3),
     ("pipeline.min_level", "WARNING"),

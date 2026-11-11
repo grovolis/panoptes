@@ -28,6 +28,8 @@ class PipelineSettings:
     first_read_hours: int = 24
     max_events_per_stream: int = 50_000
     max_line_bytes: int = 16_384
+    # The cleaned text one stream may hand the pipeline in a run, whatever its line count.
+    max_batch_bytes: int = 33_554_432
     samples_first: int = 3
     samples_recent: int = 3
     escalation_multiple: float = 5.0
@@ -50,6 +52,7 @@ _BOUNDS: dict[str, tuple[int, int]] = {
     "first_read_hours": (1, 8_760),
     "max_events_per_stream": (1, 1_000_000),
     "max_line_bytes": (1, 1_048_576),
+    "max_batch_bytes": (1_048_576, 268_435_456),
     "samples_first": (1, 100),
     "samples_recent": (1, 100),
     "escalation_multiple": (1, 1_000),
