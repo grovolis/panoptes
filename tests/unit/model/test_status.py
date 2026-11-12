@@ -31,7 +31,7 @@ async def configure(
     engine: AsyncEngine, box: SecretBox, *, key: bool = True, **changes: Any
 ) -> None:
     async with engine.begin() as conn:
-        await set_model_settings(conn, {"triage": {"preset": "anthropic"}} | changes)
+        await set_model_settings(conn, {"triage": {"preset": "anthropic"}} | changes, box=box)
         if key:
             await put_secret(conn, box, key_name("anthropic"), KEY, 0)
 
@@ -195,7 +195,7 @@ async def test_a_busy_spend_record_is_failing_in_its_own_words(
 
 async def test_a_preset_chosen_without_a_model_says_so(engine: AsyncEngine, box: SecretBox) -> None:
     async with engine.begin() as conn:
-        await set_model_settings(conn, {"triage": {"preset": "ollama"}})
+        await set_model_settings(conn, {"triage": {"preset": "ollama"}}, box=box)
     s = await status(engine, box)
     assert (s.state, s.reason, s.preset, s.model) == ("off", "no_provider", "ollama", None)
     assert s.sentence == NO_MODEL

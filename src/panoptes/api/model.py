@@ -110,7 +110,7 @@ async def change_model(request: Request) -> JSONResponse:
         raise HTTPException(status_code=422, detail=INVALID_REQUEST)
     try:
         async with request.app.state.engine.begin() as conn:
-            changed = await set_model_settings(conn, changes)
+            changed = await set_model_settings(conn, changes, box=request.app.state.box)
     except InvalidSettings as error:
         # The names are the caller's own, so they are echoed cut short.
         fields = {name[:MAX_KEY_ECHOED]: reason for name, reason in error.fields.items()}

@@ -132,7 +132,9 @@ class World:
 
     async def configure(self, *, key: bool = True, **changes: Any) -> None:
         async with self.engine.begin() as conn:
-            await set_model_settings(conn, {"triage": {"preset": "anthropic"}} | changes)
+            await set_model_settings(
+                conn, {"triage": {"preset": "anthropic"}} | changes, box=self.box
+            )
             if key:
                 await put_secret(conn, self.box, key_name("anthropic"), KEY, 0)
 

@@ -33,7 +33,7 @@ def seed(engine: AsyncEngine, clock: Clock) -> Seed:
 
 async def configure(engine: AsyncEngine, box: SecretBox, preset: str, **changes: Any) -> None:
     async with engine.begin() as conn:
-        await set_model_settings(conn, {"triage": {"preset": preset}} | changes)
+        await set_model_settings(conn, {"triage": {"preset": preset}} | changes, box=box)
         await put_secret(conn, box, key_name(preset), KEY, 0)
 
 

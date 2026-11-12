@@ -7,7 +7,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from accounts import Clock, Owner, sign_in
+from accounts import BOX, Clock, Owner, sign_in
 from panoptes.db import schema
 from panoptes.model.base import Usage
 from panoptes.model.presets import PRESETS
@@ -33,7 +33,7 @@ def seed(engine: AsyncEngine, clock: Clock) -> Seed:
 
 async def configure(engine: AsyncEngine, **triage: Any) -> None:
     async with engine.begin() as conn:
-        await set_model_settings(conn, {"triage": triage})
+        await set_model_settings(conn, {"triage": triage}, box=BOX)
 
 
 async def preview(client: AsyncClient) -> dict[str, Any]:

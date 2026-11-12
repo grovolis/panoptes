@@ -9,7 +9,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from accounts import Clock
+from accounts import BOX, Clock
 from panoptes.crypto import SecretBox
 from panoptes.db import schema
 from panoptes.model.base import Usage
@@ -33,7 +33,7 @@ DOLLAR = 1_000_000
 
 async def configure(engine: AsyncEngine, **changes: Any) -> None:
     async with engine.begin() as conn:
-        await set_model_settings(conn, {"triage": {"preset": "anthropic"}} | changes)
+        await set_model_settings(conn, {"triage": {"preset": "anthropic"}} | changes, box=BOX)
 
 
 async def add_key(engine: AsyncEngine, box: SecretBox, preset: str = "anthropic") -> None:

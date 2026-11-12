@@ -591,3 +591,80 @@ async def test_the_routes_need_a_session_and_the_csrf_token(
     assert (await signed_in.get("/api/settings/model")).json()["triage"]["key_set"] is False
     r = await signed_in.delete("/api/settings/model/keys/anthropic")
     assert r.status_code == 403
+
+
+LOOKS_LIKE_A_KEY = "This looks like a key or a secret, so it was not saved. Enter the model's name."
+NOTES_HOLD_A_KEY = (
+    "These notes hold what looks like a key or a secret, so they were not saved. Remove it first."
+)
+# Shaped like a provider's key, so that the redactor's rules find it on their own.
+KEY_SHAPED = "sk-test-key-not-real-at-all"
+
+
+async def test_a_key_shaped_model_name_is_refused_without_its_value(
+    signed_in: AsyncClient, engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.DEBUG):
+        for job in ("triage", "digest"):
+            r = await patch(signed_in, {job: {"preset": "openai", "model": KEY_SHAPED}})
+            assert r.status_code == 422
+            assert r.json()["fields"] == {f"{job}.model": LOOKS_LIKE_A_KEY}
+            assert KEY_SHAPED not in r.text
+    assert await stored_model(engine) is None
+    assert all(KEY_SHAPED not in record.getMessage() for record in caplog.records)
+
+
+async def test_a_secret_in_the_notes_is_refused_without_its_value(signed_in: AsyncClient) -> None:
+    r = await patch(signed_in, {"about_setup": "The provider wants password=hunter2 here."})
+    assert r.status_code == 422
+    assert r.json()["fields"] == {"about_setup": NOTES_HOLD_A_KEY}
+    assert "hunter2" not in r.text
+
+
+async def test_a_stored_key_pasted_elsewhere_is_refused(signed_in: AsyncClient) -> None:
+    pasted = "test-key-not-real"
+    assert (await put_key(signed_in, "openai", {"key": pasted})).status_code == 200
+    r = await patch(signed_in, {"about_setup": f"My key is {pasted}, for reference."})
+    assert r.status_code == 422
+    assert r.json()["fields"] == {"about_setup": NOTES_HOLD_A_KEY}
+    assert pasted not in r.text
+    r = await patch(signed_in, {"triage": {"preset": "openrouter", "model": pasted}})
+    assert r.status_code == 422
+    assert r.json()["fields"] == {"triage.model": LOOKS_LIKE_A_KEY}
+    assert pasted not in r.text
+
+
+async def test_a_short_stored_key_does_not_refuse_ordinary_words(signed_in: AsyncClient) -> None:
+    assert (await put_key(signed_in, "custom", {"key": "none"})).status_code == 200
+    r = await patch(signed_in, {"about_setup": "None of the containers are critical."})
+    assert r.status_code == 200
+
+
+async def test_a_key_that_cannot_be_opened_is_skipped(
+    signed_in: AsyncClient, engine: AsyncEngine
+) -> None:
+    assert (await put_key(signed_in, "openai", {"key": KEY})).status_code == 200
+    async with engine.begin() as conn:
+        await conn.exec_driver_sql(
+            "UPDATE secrets SET value = 'v1.not-sealed' WHERE name = 'provider_key.openai'"
+        )
+    assert (await patch(signed_in, {"about_setup": "Ordinary notes."})).status_code == 200
+
+
+async def test_ordinary_notes_and_every_presets_model_names_pass(signed_in: AsyncClient) -> None:
+    notes = (
+        "Docker on a small server with a dozen containers, and Home Assistant beside it.\n"
+        "The backup job at 192.0.2.10 warns every night; that is expected."
+    )
+    assert (await patch(signed_in, {"about_setup": notes})).status_code == 200
+    for preset in PRESETS.values():
+        names = {preset.triage_model, preset.digest_model, *preset.prices} - {None}
+        for name in names:
+            body: dict[str, object] = {"preset": preset.id, "model": name}
+            if preset.base_url is None:
+                body["base_url"] = "https://models.example.org/v1"
+            r = await patch(signed_in, {"triage": body})
+            assert r.status_code == 200, (preset.id, name, r.text)
+    for name in ("llama3.1:8b", "meta-llama/Llama-3.3-70B-Instruct-Turbo", "openai/gpt-5-mini"):
+        r = await patch(signed_in, {"triage": {"preset": "openrouter", "model": name}})
+        assert r.status_code == 200, name
