@@ -2105,3 +2105,70 @@ td.act {
     animation: none !important;
   }
 }
+
+/* Spending: this month's figures and how far each cap is along. */
+.figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--s4);
+  margin: 0;
+}
+
+.figures dt {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.figures dd {
+  margin: var(--s1) 0 0;
+  font-size: 22px;
+  font-weight: 650;
+}
+
+.meter {
+  display: grid;
+  gap: var(--s2);
+}
+
+.meter-label {
+  font-size: 13px;
+}
+
+.meter .track {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--neu-bg);
+}
+
+.meter .fill {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--bar);
+}
+
+.meter .fill.lit {
+  background: var(--att);
+}
+
+/* Diagnostics: a run's own sentences sit under its row, not in a row of their own. */
+.runs tr.has-errors td {
+  border-bottom: 0;
+}
+
+.runs .run-errors td {
+  padding-top: 0;
+  font-size: 13px;
+}
+
+@media (max-width: 719px) {
+  .runs tr.has-errors {
+    border-bottom: 0;
+  }
+
+  .runs .run-errors {
+    padding-top: 0;
+  }
+}

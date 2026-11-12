@@ -1,6 +1,5 @@
 import { Link } from "../router";
 
-// Only the pages that exist; each one adds its row when it arrives.
 const PAGES: { title: string; href: string; sentence: string }[] = [
   {
     title: "Model providers",
@@ -14,9 +13,24 @@ const PAGES: { title: string; href: string; sentence: string }[] = [
     sentence: "How much is sent to the model, and what is hidden from it.",
   },
   {
+    title: "Spending",
+    href: "/settings/spending",
+    sentence: "This month's spend and the caps.",
+  },
+  {
+    title: "Dry run",
+    href: "/settings/dry-run",
+    sentence: "See what would be sent to the model without sending it.",
+  },
+  {
     title: "Watching",
     href: "/settings/watching",
     sentence: "How logs are read and when a problem becomes an issue.",
+  },
+  {
+    title: "Diagnostics",
+    href: "/settings/diagnostics",
+    sentence: "Recent runs and the provider's last error.",
   },
   {
     title: "Account and security",

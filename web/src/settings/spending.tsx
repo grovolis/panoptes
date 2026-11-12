@@ -1,0 +1,241 @@
+import { useEffect, useState } from "preact/hooks";
+
+import { ApiError, api } from "../api";
+import { count, usd } from "../format";
+import { ModelLine, type ModelStatus } from "../model-status";
+import {
+  Badge,
+  Button,
+  ErrorAlert,
+  Panel,
+  TextField,
+  messageOf,
+  useAction,
+} from "../ui";
+
+type SpendState = "ok" | "warning" | "capped";
+
+type Spend = {
+  cap_usd: string | null;
+  token_cap: number | null;
+  spent_usd: string;
+  tokens: number;
+  month: string;
+  state: SpendState;
+  gate: string | null;
+  priced: boolean;
+  model: ModelStatus;
+};
+
+const MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
+// The hub's month is "YYYY-MM" in UTC.
+function monthName(month: string): string {
+  const [year, number] = month.split("-");
+  const name = MONTHS[Number(number) - 1];
+  return name === undefined ? month : `${name} ${year ?? ""}`;
+}
+
+function StateBadge(props: { spend: Spend }) {
+  const { spend } = props;
+  if (spend.state === "capped") return <Badge tone="att">Cap reached</Badge>;
+  if (spend.state === "warning") return <Badge tone="att">Near a cap</Badge>;
+  if (spend.cap_usd === null && spend.token_cap === null) {
+    return <Badge tone="neu">No cap set</Badge>;
+  }
+  return <Badge tone="ok">Within the caps</Badge>;
+}
+
+// Drawn only: the hub decides the state, this shows how far along the cap is.
+function Meter(props: {
+  used: number;
+  cap: number;
+  label: string;
+  lit: boolean;
+}) {
+  const share =
+    props.cap > 0 ? Math.min(1, Math.max(0, props.used / props.cap)) : 0;
+  return (
+    <div class="meter">
+      <p class="meter-label">{props.label}</p>
+      <div class="track" aria-hidden="true">
+        <span
+          class={props.lit ? "fill lit" : "fill"}
+          style={{ width: `${String(Math.round(share * 100))}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
+function capText(cap: string | null): string {
+  return cap ?? "";
+}
+
+function tokenBody(text: string): number | string | null {
+  const typed = text.trim();
+  if (typed === "") return null;
+  // A figure that is not a whole number goes as typed, for the hub to refuse
+  // in its own words.
+  return /^\d+$/.test(typed) ? Number(typed) : typed;
+}
+
+export function Spending() {
+  const [spend, setSpend] = useState<Spend | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [dollars, setDollars] = useState("");
+  const [tokens, setTokens] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [saved, setSaved] = useState<string | null>(null);
+  const { busy, error, setError, run } = useAction();
+
+  function show(body: Spend) {
+    setSpend(body);
+    setDollars(capText(body.cap_usd));
+    setTokens(body.token_cap === null ? "" : String(body.token_cap));
+  }
+
+  useEffect(() => {
+    api<Spend>("GET", "/api/settings/spend").then(show, (failed: unknown) => {
+      setLoadError(messageOf(failed));
+    });
+  }, []);
+
+  if (spend === null) {
+    return (
+      <Panel title="This month">
+        <div class="body">
+          {loadError === null && (
+            <p role="status" class="muted">
+              Loading the spend.
+            </p>
+          )}
+          <ErrorAlert message={loadError} />
+        </div>
+      </Panel>
+    );
+  }
+
+  function submit(event: Event) {
+    event.preventDefault();
+    setSaved(null);
+    setFieldErrors({});
+    const typed = dollars.trim();
+    void run(async () => {
+      try {
+        await api("PATCH", "/api/settings/model", {
+          monthly_cap_usd: typed === "" ? null : typed,
+          monthly_token_cap: tokenBody(tokens),
+        });
+        // The state is the hub's to say, so it is read again, not worked out.
+        show(await api<Spend>("GET", "/api/settings/spend"));
+        setSaved("Caps saved.");
+      } catch (refused) {
+        if (refused instanceof ApiError && refused.fields !== undefined) {
+          setFieldErrors(refused.fields);
+        }
+        setError(messageOf(refused));
+      }
+    });
+  }
+
+  const lit = spend.state !== "ok";
+  return (
+    <div class="stack">
+      <Panel
+        title={monthName(spend.month)}
+        aside={<StateBadge spend={spend} />}
+      >
+        <div class="body stack">
+          <dl class="figures">
+            <div>
+              <dt>Spent this month</dt>
+              <dd>{usd(spend.spent_usd)}</dd>
+            </div>
+            <div>
+              <dt>Tokens this month</dt>
+              <dd>{count(spend.tokens)}</dd>
+            </div>
+          </dl>
+          {spend.cap_usd !== null && (
+            <Meter
+              used={Number(spend.spent_usd)}
+              cap={Number(spend.cap_usd)}
+              label={`${usd(spend.spent_usd)} of ${usd(spend.cap_usd)}`}
+              lit={lit}
+            />
+          )}
+          {spend.token_cap !== null && (
+            <Meter
+              used={spend.tokens}
+              cap={spend.token_cap}
+              label={`${count(spend.tokens)} of ${count(spend.token_cap)} tokens`}
+              lit={lit}
+            />
+          )}
+          <ModelLine status={spend.model} />
+        </div>
+      </Panel>
+      <Panel title="Caps">
+        <form onSubmit={submit} noValidate>
+          <div class="body stack">
+            <p class="muted">
+              Leave a cap empty for none. Once either is reached, Panoptes runs
+              without the model until the month ends or the cap is raised.
+            </p>
+            {spend.model.model !== null && !spend.priced && (
+              <p class="notice">
+                This model has no known price, so a cap in dollars needs its
+                price (in Model providers) or a cap in tokens.
+              </p>
+            )}
+            <div class="fields">
+              <TextField
+                label="Monthly cap in dollars"
+                inputmode="decimal"
+                value={dollars}
+                hint="From 0.01 to 100000, in US dollars over the calendar month (UTC)."
+                error={fieldErrors.monthly_cap_usd}
+                onInput={setDollars}
+              />
+              <TextField
+                label="Monthly cap in tokens"
+                inputmode="numeric"
+                value={tokens}
+                hint="From 1000 to 10000000000."
+                error={fieldErrors.monthly_token_cap}
+                onInput={setTokens}
+              />
+            </div>
+            <p class="hint">
+              A notice at 80 % and at the cap arrives with notifications in a
+              later version.
+            </p>
+            <ErrorAlert message={error} />
+            <p role="status" aria-live="polite" class="result notice ok">
+              {saved}
+            </p>
+          </div>
+          <div class="panel-actions">
+            <Button type="submit" primary disabled={busy}>
+              Save
+            </Button>
+          </div>
+        </form>
+      </Panel>
+    </div>
+  );
+}
