@@ -34,6 +34,7 @@ from panoptes.pipeline.redact import Redactor
 from panoptes.pipeline.select import BAD_PATTERNS
 from panoptes.pipeline.types import Level
 from panoptes.store import triage as store
+from panoptes.store.model import LAST_ERROR, clear_last_error
 from panoptes.store.settings import PipelineSettings, set_setting
 from panoptes.store.triage import PendingIssue, Verdict
 from panoptes.triage.privacy import Placeholders, TooManyPlaceholders, prepare_placeholders
@@ -65,7 +66,6 @@ MAX_IN_FLIGHT = 4
 REQUEST_BYTES = 200_000
 # The changes of a stream that go with its request, the latest ones.
 CHANGES_PER_STREAM = 10
-LAST_ERROR = "model.last_error"
 FALLBACK_NOTE = "Triage failed, so this was put in the digest."
 PINNED_NOTE = "It is pinned to ignore, so it was not sent to the model."
 BELOW_LEVEL_NOTE = "Its level is below the one sent to the model, so it was put in the digest."
@@ -742,14 +742,19 @@ async def _send_all(
     slots = asyncio.Semaphore(MAX_IN_FLIGHT)
     unsent: list[_Request] = []
     failed: list[_Request] = []
+    answered = 0
 
     async def one(request: _Request) -> None:
+        nonlocal answered
         async with slots:
             outcome = await _send(sender, request, samples)
         if outcome is _Outcome.UNSENT:
             unsent.append(request)
         elif outcome is _Outcome.FAILED:
             failed.append(request)
+        # A failed request is one the provider answered, if not with verdicts.
+        if outcome in (_Outcome.ANSWERED, _Outcome.FAILED):
+            answered += 1
 
     try:
         await asyncio.gather(*(one(request) for request in requests))
@@ -760,6 +765,11 @@ async def _send_all(
     if sender.last_error is not None:
         async with engine.begin() as conn:
             await set_setting(conn, LAST_ERROR, {"kind": sender.last_error, "at_ms": now_ms})
+    elif answered:
+        # Only a provider that answered shows the trouble is over; a pass that sent nothing
+        # knows no more than the last one did.
+        async with engine.begin() as conn:
+            await clear_last_error(conn)
     return sender.left
 
 

@@ -54,6 +54,10 @@ _SENTENCES: Mapping[ErrorKind, str] = {
 }
 
 
+def error_sentence(kind: ErrorKind) -> str:
+    return _SENTENCES[kind]
+
+
 class ProviderError(Exception):
     """A request that did not get a reply. Its text is a fixed sentence for its kind, never the
     provider's own message, which can quote the request, the address or the key."""

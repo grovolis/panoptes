@@ -1,7 +1,7 @@
 """The model provider's settings, the presets to choose from and the write-only provider keys."""
 
+import dataclasses
 import json
-from decimal import Decimal
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
@@ -15,11 +15,13 @@ from panoptes.api.settings import (
     read_body,
 )
 from panoptes.model.presets import PRESETS, Preset, Price
-from panoptes.model.spend import spend_state, triage_gate
+from panoptes.model.spend import spend_state, triage_gate, usd_text
+from panoptes.model.status import status_of
 from panoptes.store.model import (
     ModelSettings,
     get_model_settings,
     key_name,
+    read_last_error,
     set_model_settings,
 )
 from panoptes.store.secrets import delete_secret, has_secret, put_secret
@@ -124,16 +126,19 @@ async def read_spend(request: Request) -> JSONResponse:
         # The settings the gate read, so that the caps and the state agree.
         settings = gate.settings
         spend = await spend_state(conn, settings, now_ms)
+        status = status_of(gate, await read_last_error(conn))
     cap = settings.monthly_cap_usd
     return JSONResponse(
         {
             "cap_usd": None if cap is None else str(cap),
             "token_cap": settings.monthly_token_cap,
-            "spent_usd": f"{Decimal(spend.spent_micro).scaleb(-6):.6f}",
+            "spent_usd": usd_text(spend.spent_micro),
             "tokens": spend.tokens,
             "month": spend.month,
             "state": spend.state,
             "gate": gate.reason,
+            "priced": gate.price is not None,
+            "model": dataclasses.asdict(status),
         }
     )
 

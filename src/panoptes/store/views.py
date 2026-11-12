@@ -18,6 +18,7 @@ from panoptes.db.schema import (
     stream_hours,
     streams,
 )
+from panoptes.model.spend import usd_text
 from panoptes.pipeline.lifecycle import Status
 from panoptes.store.pipeline import OVERFLOW, hour_counts
 from panoptes.store.read import (
@@ -126,6 +127,10 @@ class PipelineCounts:
     known_or_ignored: int
     new_issues: int
     runs: int
+    triaged: int
+    model_cost_usd: str
+    digest_items: int
+    alerts: int
 
 
 @dataclass(frozen=True)
@@ -674,7 +679,16 @@ async def _pipeline(
     conn: AsyncConnection, day_start_ms: int, patterns_today: int
 ) -> PipelineCounts:
     c = runs.c
-    columns = (c.events_read, c.candidates, c.known_or_ignored, c.new_issues)
+    columns = (
+        c.events_read,
+        c.candidates,
+        c.known_or_ignored,
+        c.new_issues,
+        c.triaged,
+        c.model_cost_micro,
+        c.digest_items,
+        c.alerts,
+    )
     row = (
         await conn.execute(
             select(*(func.coalesce(func.sum(col), 0) for col in columns), func.count()).where(
@@ -682,10 +696,29 @@ async def _pipeline(
             )
         )
     ).one()
-    events_read, candidates, known_or_ignored, new_issues, count = (int(v) for v in row)
+    (
+        events_read,
+        candidates,
+        known_or_ignored,
+        new_issues,
+        triaged,
+        cost_micro,
+        digest_items,
+        alerts,
+        count,
+    ) = (int(v) for v in row)
     # Each run counts the patterns it saw, so a sum would count a pattern once for every run.
     return PipelineCounts(
-        events_read, candidates, patterns_today, known_or_ignored, new_issues, count
+        events_read,
+        candidates,
+        patterns_today,
+        known_or_ignored,
+        new_issues,
+        count,
+        triaged,
+        usd_text(cost_micro),
+        digest_items,
+        alerts,
     )
 
 

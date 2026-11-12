@@ -1276,3 +1276,65 @@ async def test_a_stale_ignore_does_not_hide_an_issue_that_came_back(world: World
         await actions.set_pin(conn, issue.id, None, T0 + 7 * MIN)
     assert (await world.issue(issue.key)).severity is None
     assert [n.issue_id for n in await needs(world, T0 + 8 * MIN)] == [issue.id]
+
+
+async def last_error(world: World) -> Any:
+    rows = await world.rows(schema.settings, schema.settings.c.key == "model.last_error")
+    return rows[0].value if rows else None
+
+
+async def test_successful_pass_clears_last_error(world: World) -> None:
+    await world.configure()
+    await world.setting("model.last_error", {"kind": "timeout", "at_ms": 5})
+    world.add("app", [err("app cannot reach its database")])
+    s = await world.run(T0)
+    assert s.errors == () and len(world.model.requests) == 1
+    assert await last_error(world) is None
+
+
+async def test_an_unusable_answer_still_clears_last_error(world: World) -> None:
+    # The provider answered, twice, though not with verdicts: it is reachable and takes the key.
+    await world.configure()
+    await world.setting("model.last_error", {"kind": "timeout", "at_ms": 5})
+    world.add("app", [err("app cannot reach its database")])
+    world.model.script(RawText("not json"), RawText("not json"))
+    await world.run(T0)
+    assert len(world.model.requests) == 2
+    assert await last_error(world) is None
+
+
+async def test_failed_pass_keeps_last_error(world: World) -> None:
+    await world.configure()
+    await world.setting("model.last_error", {"kind": "timeout", "at_ms": 5})
+    world.add("app", [err("app cannot reach its database")])
+    world.model.script(Status(503))
+    await world.run(T0)
+    assert (await last_error(world))["at_ms"] == T0
+
+
+async def test_answered_and_failed_requests_in_one_pass_keep_the_new_error(world: World) -> None:
+    await world.configure()
+    await world.setting("model.last_error", {"kind": "timeout", "at_ms": 5})
+    world.add("app", [err("app cannot reach its database")])
+    world.add("web", [err("web cannot reach its database")])
+    world.model.script(Verdicts([verdict("g1", "digest")]), Delay(0.1, Status(500)))
+    await world.run(T0)
+    assert len(world.model.requests) == 2
+    assert await last_error(world) == {"kind": "unreachable", "at_ms": T0}
+
+
+async def test_pass_with_nothing_to_send_keeps_last_error(world: World) -> None:
+    await world.configure()
+    await world.setting("model.last_error", {"kind": "timeout", "at_ms": 5})
+    s = await world.run(T0)
+    assert s.errors == () and world.model.requests == []
+    assert await last_error(world) == {"kind": "timeout", "at_ms": 5}
+
+
+async def test_dry_run_keeps_last_error(world: World) -> None:
+    await world.configure(dry_run=True)
+    await world.setting("model.last_error", {"kind": "timeout", "at_ms": 5})
+    world.add("app", [err("app cannot reach its database")])
+    await world.run(T0, sink=True)
+    assert world.model.requests == [] and len(world.built) == 1
+    assert await last_error(world) == {"kind": "timeout", "at_ms": 5}

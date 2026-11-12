@@ -61,6 +61,16 @@ async def test_spend_route_with_nothing_set(signed_in: AsyncClient) -> None:
         "month": "2027-01",
         "state": "ok",
         "gate": "no_provider",
+        "priced": False,
+        "model": {
+            "state": "off",
+            "reason": "no_provider",
+            "sentence": "No model provider is set up, so Panoptes runs without the model.",
+            "preset": None,
+            "model": None,
+            "priced": False,
+            "last_error": None,
+        },
     }
 
 
@@ -85,6 +95,16 @@ async def test_spend_route(
         "month": "2027-01",
         "state": "ok",
         "gate": None,
+        "priced": True,
+        "model": {
+            "state": "on",
+            "reason": None,
+            "sentence": None,
+            "preset": "anthropic",
+            "model": "claude-haiku-5-5",
+            "priced": True,
+            "last_error": None,
+        },
     }
 
     await spend(engine, box, clock.now_ms, "0.30")
