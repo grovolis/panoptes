@@ -144,7 +144,7 @@ test("shows the issue as the design lays it out", async () => {
 
   const assessment = screen.getByRole("region", { name: "Assessment" });
   expect(assessment).toHaveTextContent(
-    "Not assessed yet. The next run assesses it once a model provider is set up in Settings.",
+    "Not assessed yet. It is assessed when a run uses the model. See Settings.",
   );
 
   const occurrences = screen.getByRole("region", { name: "Occurrences" });
@@ -461,7 +461,7 @@ test("says not assessed yet and links to model settings", async () => {
   open(detail({ severity: null }));
   const panel = await screen.findByRole("region", { name: "Assessment" });
   expect(panel).toHaveTextContent(
-    "Not assessed yet. The next run assesses it once a model provider is set up in Settings.",
+    "Not assessed yet. It is assessed when a run uses the model. See Settings.",
   );
   expect(within(panel).getByRole("link", { name: "Settings" })).toHaveAttribute(
     "href",
@@ -494,6 +494,26 @@ test("pins the issue and reloads it", async () => {
     expect(fetched.to("GET /api/issues/42")).toHaveLength(2);
   });
   expect(screen.getByLabelText("Pin")).toHaveValue("alert");
+});
+
+test("a pin chosen while another is being sent is not shown", async () => {
+  const fetched = open(detail(), {
+    "POST /api/issues/42/pin": { hang: true },
+  });
+  await screen.findByRole("heading", {
+    level: 1,
+    name: "Device not responding",
+  });
+  const pin = screen.getByLabelText("Pin");
+  fireEvent.change(pin, { target: { value: "alert" } });
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/42/pin")).toHaveLength(1);
+  });
+  fireEvent.change(screen.getByLabelText("Pin"), {
+    target: { value: "digest" },
+  });
+  expect(screen.getByLabelText("Pin")).toHaveValue("");
+  expect(fetched.to("POST /api/issues/42/pin")).toHaveLength(1);
 });
 
 test("removing the pin sends null and says so", async () => {

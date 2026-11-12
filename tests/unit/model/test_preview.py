@@ -5,7 +5,7 @@ from math import ceil
 from panoptes.model.base import Usage
 from panoptes.model.presets import PRESETS, Price
 from panoptes.model.preview import Sending, estimate, triage_price
-from panoptes.model.spend import cost_micro
+from panoptes.model.spend import cost_micro, triage_choice
 from panoptes.store.model import JobSettings, ModelSettings
 from panoptes.store.settings import VOLUME_PRESETS
 from panoptes.triage.prompt import FIXED
@@ -134,3 +134,20 @@ def test_triage_price() -> None:
     assert triage_price(settings(preset="anthropic")) == (expected, None)
     free, unknown = triage_price(settings(preset="ollama", model="local-model"))
     assert unknown is None and free is not None and free.input == 0 and free.output == 0
+
+
+def test_triage_choice_is_what_the_gate_and_the_preview_read() -> None:
+    assert triage_choice(ModelSettings()) == (None, None, None)
+    assert triage_choice(settings(preset="ollama")) == (PRESETS["ollama"], None, None)
+    anthropic = PRESETS["anthropic"]
+    model = anthropic.triage_model or ""
+    assert triage_choice(settings(preset="anthropic")) == (
+        anthropic,
+        model,
+        anthropic.prices[model],
+    )
+    assert triage_choice(settings(preset="openai", model="custom-model")) == (
+        PRESETS["openai"],
+        "custom-model",
+        None,
+    )

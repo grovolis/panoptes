@@ -229,10 +229,15 @@ test("a preset that needs an address sends it with the preset", async () => {
   const triage = panel("Triage");
   choose(triage.getByLabelText("Provider"), "azure");
   fill("Address", "https://resource.example.org");
+  fill("Model", "deployment-name");
   press("Save");
   await screen.findByText("Saved.");
   expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
-    triage: { preset: "azure", base_url: "https://resource.example.org" },
+    triage: {
+      preset: "azure",
+      model: "deployment-name",
+      base_url: "https://resource.example.org",
+    },
   });
 });
 
@@ -251,6 +256,7 @@ test("shows a field's refusal under it", async () => {
   });
   const triage = panel("Triage");
   choose(triage.getByLabelText("Provider"), "azure");
+  fill("Model", "deployment-name");
   press("Save");
   const message = await screen.findByText(
     "Needed for this preset, which has no address of its own.",
@@ -525,4 +531,100 @@ test("a compact job lists the refusals of the fields it leaves out", () => {
     ),
   ).toBeInTheDocument();
   expect(screen.queryByText(/^triage\.preset:/)).not.toBeInTheDocument();
+});
+
+test("a preset with no default model needs one before it is saved", async () => {
+  const fetched = await openModel({
+    "PATCH /api/settings/model": {
+      body: settings({
+        triage: job({ preset: "ollama", model: "local-model" }),
+      }),
+    },
+  });
+  const triage = panel("Triage");
+  choose(triage.getByLabelText("Provider"), "ollama");
+  expect(
+    triage.getByText("This preset has no default model, so enter one."),
+  ).toBeInTheDocument();
+  press("Save");
+  expect(
+    await triage.findByText("Enter the model's name."),
+  ).toBeInTheDocument();
+  expect(fetched.to("PATCH /api/settings/model")).toHaveLength(0);
+  expect(screen.queryByText("Saved.")).not.toBeInTheDocument();
+  fill("Model", "local-model");
+  press("Save");
+  await screen.findByText("Saved.");
+  expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
+    triage: { preset: "ollama", model: "local-model" },
+  });
+});
+
+test("a local preset's address says what localhost is in the container", async () => {
+  await openModel();
+  const triage = panel("Triage");
+  choose(triage.getByLabelText("Provider"), "ollama");
+  expect(
+    triage.getByText(
+      "Inside the Panoptes container, localhost is the container itself. Use the address of the machine that runs the model.",
+    ),
+  ).toBeInTheDocument();
+});
+
+test("Save saves a key typed but not yet saved, before the settings", async () => {
+  const fetched = await openModel(
+    {
+      "PUT /api/settings/model/keys/anthropic": { body: { key_set: true } },
+      "PATCH /api/settings/model": {
+        body: settings({
+          triage: job({ preset: "anthropic", model: "x", key_set: true }),
+        }),
+      },
+    },
+    settings({ triage: job({ preset: "anthropic", key_set: false }) }),
+  );
+  fill("Key", KEY);
+  fill("Model", "x");
+  press("Save");
+  expect(await screen.findByText("Saved.")).toBeInTheDocument();
+  const order = fetched.calls
+    .map((c) => `${c.method} ${c.path}`)
+    .filter((c) => c.startsWith("PUT") || c.startsWith("PATCH"));
+  expect(order).toEqual([
+    "PUT /api/settings/model/keys/anthropic",
+    "PATCH /api/settings/model",
+  ]);
+  expect(fetched.to("PUT /api/settings/model/keys/anthropic")[0]?.body).toEqual(
+    { key: KEY },
+  );
+  expect(screen.getByText("A key is set.")).toBeInTheDocument();
+  expect(document.body.innerHTML).not.toContain(KEY);
+});
+
+test("a refused key typed before Save stops the settings being saved", async () => {
+  const fetched = await openModel(
+    {
+      "PUT /api/settings/model/keys/anthropic": {
+        status: 422,
+        body: {
+          detail: "Some settings are not valid.",
+          fields: {
+            key: "Must be 1 to 500 ASCII letters, digits or symbols, with no spaces.",
+          },
+        },
+      },
+    },
+    settings({ triage: job({ preset: "anthropic", key_set: false }) }),
+  );
+  fill("Key", KEY);
+  fill("Model", "x");
+  press("Save");
+  expect(
+    await screen.findByText(
+      "Must be 1 to 500 ASCII letters, digits or symbols, with no spaces.",
+    ),
+  ).toBeInTheDocument();
+  expect(fetched.to("PATCH /api/settings/model")).toHaveLength(0);
+  expect(screen.queryByText("Saved.")).not.toBeInTheDocument();
+  expect(document.body.innerHTML).not.toContain(KEY);
 });

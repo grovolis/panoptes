@@ -21,6 +21,7 @@ from panoptes.store.model import (
     ModelSettings,
     get_model_settings,
     key_name,
+    month_cost_known,
     read_last_error,
     set_model_settings,
 )
@@ -110,7 +111,7 @@ async def change_model(request: Request) -> JSONResponse:
         raise HTTPException(status_code=422, detail=INVALID_REQUEST)
     try:
         async with request.app.state.engine.begin() as conn:
-            changed = await set_model_settings(conn, changes)
+            changed = await set_model_settings(conn, changes, box=request.app.state.box)
     except InvalidSettings as error:
         # The names are the caller's own, so they are echoed cut short.
         fields = {name[:MAX_KEY_ECHOED]: reason for name, reason in error.fields.items()}
@@ -126,6 +127,7 @@ async def read_spend(request: Request) -> JSONResponse:
         # The settings the gate read, so that the caps and the state agree.
         settings = gate.settings
         spend = await spend_state(conn, settings, now_ms)
+        spent_known = await month_cost_known(conn, now_ms)
         status = status_of(gate, await read_last_error(conn))
     cap = settings.monthly_cap_usd
     return JSONResponse(
@@ -133,6 +135,7 @@ async def read_spend(request: Request) -> JSONResponse:
             "cap_usd": None if cap is None else str(cap),
             "token_cap": settings.monthly_token_cap,
             "spent_usd": usd_text(spend.spent_micro),
+            "spent_known": spent_known,
             "tokens": spend.tokens,
             "month": spend.month,
             "state": spend.state,

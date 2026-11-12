@@ -15,11 +15,20 @@ from typing import Any, Literal
 from sqlalchemy import LargeBinary, and_, cast, func, literal, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from panoptes.db.schema import issue_events, issue_samples, issues, patterns, runs, sources, streams
+from panoptes.db.schema import (
+    issue_events,
+    issue_samples,
+    issues,
+    model_calls,
+    patterns,
+    runs,
+    sources,
+    streams,
+)
 from panoptes.model.base import Usage
-from panoptes.model.presets import PRESETS, Price, price_for
-from panoptes.model.spend import cost_micro, usd_text
-from panoptes.store.model import ModelSettings
+from panoptes.model.presets import Price
+from panoptes.model.spend import cost_micro, triage_choice, usd_text
+from panoptes.store.model import ModelSettings, unpriced_call
 from panoptes.store.pipeline import OVERFLOW
 from panoptes.store.settings import VOLUME_PRESETS, PipelineSettings
 from panoptes.store.views import learned_filter
@@ -63,12 +72,9 @@ class Estimate:
 
 
 def triage_price(settings: ModelSettings) -> tuple[Price | None, CostUnknown | None]:
-    job = settings.triage
-    preset = None if job.preset is None else PRESETS[job.preset]
-    model = None if preset is None else job.model or preset.triage_model
+    preset, model, price = triage_choice(settings)
     if preset is None or model is None:
         return None, "no_provider"
-    price = price_for(preset, model, job.price)
     return (None, "unpriced") if price is None else (price, None)
 
 
@@ -244,13 +250,15 @@ async def volume_preview(
         return _body(estimate(sendings, values, price, window_start_ms=since_ms))
 
     r = runs.c
+    in_window = (r.started_ms >= since_ms, r.started_ms <= now_ms)
     recorded = (
         await conn.execute(
             select(
                 func.count(),
                 func.coalesce(func.sum(r.triaged), literal(0)),
                 func.coalesce(func.sum(r.model_cost_micro), literal(0)),
-            ).where(r.started_ms >= since_ms, r.started_ms <= now_ms)
+                unpriced_call(model_calls.c.run_id.in_(select(r.id).where(*in_window))),
+            ).where(*in_window)
         )
     ).one()
     return {
@@ -259,6 +267,7 @@ async def volume_preview(
             "runs": int(recorded[0]),
             "triaged": int(recorded[1]),
             "cost_usd": usd_text(int(recorded[2])),
+            "cost_known": not recorded[3],
         },
         "current": body(_current_values(pipeline)),
         "presets": {name: body(values) for name, values in VOLUME_PRESETS.items()},
@@ -270,13 +279,25 @@ async def baseline_estimate(
     conn: AsyncConnection, settings: ModelSettings, pipeline: PipelineSettings, now_ms: int
 ) -> dict[str, Any]:
     """What triaging the patterns the sources learned and triage has not yet settled would cost,
-    as one pass without a limit on groups."""
+    as one pass without a limit on groups, leaving out what a pass settles without the model."""
     c = issues.c
-    waiting = (*learned_filter(), c.triaged_ms.is_(None))
-    sizes = _sample_sizes(select(c.id).where(*waiting))
+    pin = func.coalesce(c.pin, streams.c.pin)
+    waiting = (
+        *learned_filter(),
+        c.triaged_ms.is_(None),
+        # What a pass settles without the model, as the volume preview leaves it out.
+        or_(c.muted_until_ms.is_(None), c.muted_until_ms <= now_ms),
+        or_(pin.is_(None), pin != _IGNORE),
+        or_(c.hard_rule, c.level.is_(None), c.level >= pipeline.triage_min_level),
+    )
+    sizes = _sample_sizes(
+        select(c.id).outerjoin(streams, streams.c.id == c.stream_id).where(*waiting)
+    )
     rows = (
         await conn.execute(
             select(c.stream_id, c.source_id, sizes.c.bytes)
+            .select_from(issues)
+            .outerjoin(streams, streams.c.id == c.stream_id)
             .outerjoin(sizes, sizes.c.issue_id == c.id)
             .where(*waiting)
         )

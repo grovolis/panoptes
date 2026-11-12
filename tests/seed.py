@@ -97,6 +97,26 @@ class Seed:
         }
         return await self.insert(schema.runs, **(row | values))
 
+    async def call(
+        self, at_ms: int, run_id: int | None, cost_source: str, cost_micro: int = 0
+    ) -> int:
+        """A settled request to a model, with what its cost is known from."""
+        return await self.insert(
+            schema.model_calls,
+            at_ms=at_ms,
+            job="triage",
+            preset="openai",
+            model="test-model",
+            run_id=run_id,
+            outcome="ok",
+            input_tokens=100,
+            output_tokens=10,
+            cache_read_tokens=0,
+            cache_write_tokens=0,
+            cost_micro=cost_micro,
+            cost_source=cost_source,
+        )
+
     async def hours(self, stream_id: int, hour_ms: int, events: int, candidates: int = 0) -> None:
         async with self.engine.begin() as conn:
             await conn.execute(

@@ -7,7 +7,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from accounts import Clock, Owner, sign_in
+from accounts import BOX, Clock, Owner, sign_in
 from panoptes.db import schema
 from panoptes.model.base import Usage
 from panoptes.model.presets import PRESETS
@@ -33,7 +33,7 @@ def seed(engine: AsyncEngine, clock: Clock) -> Seed:
 
 async def configure(engine: AsyncEngine, **triage: Any) -> None:
     async with engine.begin() as conn:
-        await set_model_settings(conn, {"triage": triage})
+        await set_model_settings(conn, {"triage": triage}, box=BOX)
 
 
 async def preview(client: AsyncClient) -> dict[str, Any]:
@@ -127,7 +127,23 @@ async def test_preview_recorded_from_runs(signed_in: AsyncClient, seed: Seed) ->
     await seed.run(seed.now_ms - H, triaged=4, model_cost_micro=2_500)
     await seed.run(seed.now_ms - 2 * DAY, triaged=9, model_cost_micro=9_000)
     body = await preview(signed_in)
-    assert body["recorded"] == {"runs": 1, "triaged": 4, "cost_usd": "0.002500"}
+    assert body["recorded"] == {
+        "runs": 1,
+        "triaged": 4,
+        "cost_usd": "0.002500",
+        "cost_known": True,
+    }
+
+
+async def test_preview_recorded_cost_unknown_with_an_unpriced_call(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    old = await seed.run(seed.now_ms - 2 * DAY, triaged=1)
+    await seed.call(seed.now_ms - 2 * DAY, old, "unpriced")
+    assert (await preview(signed_in))["recorded"]["cost_known"] is True
+    run = await seed.run(seed.now_ms - H, triaged=1)
+    await seed.call(seed.now_ms - H, run, "unpriced")
+    assert (await preview(signed_in))["recorded"]["cost_known"] is False
 
 
 async def test_preview_counts_escalations_returns_and_observations(

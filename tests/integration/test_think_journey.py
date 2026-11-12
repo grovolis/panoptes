@@ -361,7 +361,9 @@ async def test_the_hub_logs_each_request_a_dry_run_would_send(
     async with engine.begin() as conn:
         await store.ensure_local_source(conn, None, now_ms, now_ms)
         await put_secret(conn, BOX, key_name("anthropic"), KEY, now_ms)
-        await set_model_settings(conn, {"triage": {"preset": "anthropic"}, "dry_run": True})
+        await set_model_settings(
+            conn, {"triage": {"preset": "anthropic"}, "dry_run": True}, box=BOX
+        )
     app = create_app(
         settings.model_copy(update={"docker_host": "unix:///fake.sock"}), engine, box=BOX
     )
@@ -393,7 +395,7 @@ async def run_once_world(
     async with engine.begin() as conn:
         source_id = await store.ensure_local_source(conn, None, now_ms, now_ms)
         await put_secret(conn, box, key_name("anthropic"), KEY, now_ms)
-        await set_model_settings(conn, {"triage": {"preset": "anthropic"}})
+        await set_model_settings(conn, {"triage": {"preset": "anthropic"}}, box=box)
 
     async def open_sources(engine_: AsyncEngine, docker_host: str | None) -> dict[int, Any]:
         return {source_id: DockerSource(client_for(fake))}

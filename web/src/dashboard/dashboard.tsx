@@ -5,6 +5,7 @@ import { api } from "../api";
 import {
   ago,
   clock,
+  costText,
   count,
   every,
   lasting,
@@ -12,7 +13,6 @@ import {
   plural,
   sourceLabel,
   times,
-  usd,
 } from "../format";
 import { ChevronRightIcon } from "../icons";
 import { ModelLine, type ModelStatus } from "../model-status";
@@ -100,6 +100,7 @@ export type DashboardBody = {
     runs: number;
     triaged: number;
     model_cost_usd: string;
+    model_cost_known: boolean;
     digest_items: number;
     alerts: number;
   };
@@ -601,7 +602,9 @@ export function barWidth(value: number, largest: number): string {
 
 type Stage = { name: string; value: number; lit: boolean; cost?: string };
 
-// The model's stages join the funnel once it is used, or has been today.
+// The model's stages join the funnel once it is used, or has been today. A
+// digest item or an alert alone does not count: rules and templates make
+// those without the model.
 function stagesOf(p: DashboardBody["pipeline"], model: ModelStatus): Stage[] {
   const funnel: Stage[] = [
     { name: "Events read", value: p.events_read, lit: false },
@@ -610,8 +613,7 @@ function stagesOf(p: DashboardBody["pipeline"], model: ModelStatus): Stage[] {
     { name: "Known or ignored", value: p.known_or_ignored, lit: false },
     { name: "New issues", value: p.new_issues, lit: false },
   ];
-  const worked = p.triaged > 0 || p.digest_items > 0 || p.alerts > 0;
-  if (model.state !== "on" && !worked) {
+  if (model.state !== "on" && p.triaged === 0) {
     const last = funnel[funnel.length - 1];
     if (last !== undefined) last.lit = true;
     return funnel;
@@ -622,7 +624,7 @@ function stagesOf(p: DashboardBody["pipeline"], model: ModelStatus): Stage[] {
       name: "Sent to the model",
       value: p.triaged,
       lit: true,
-      cost: usd(p.model_cost_usd),
+      cost: costText(p.model_cost_usd, p.model_cost_known),
     },
     { name: "Digest items", value: p.digest_items, lit: false },
     { name: "Alerts", value: p.alerts, lit: true },

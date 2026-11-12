@@ -19,6 +19,7 @@ type Spend = {
   cap_usd: string | null;
   token_cap: number | null;
   spent_usd: string;
+  spent_known: boolean;
   tokens: number;
   month: string;
   state: SpendState;
@@ -170,7 +171,11 @@ export function Spending() {
           <dl class="figures">
             <div>
               <dt>Spent this month</dt>
-              <dd>{usd(spend.spent_usd)}</dd>
+              <dd>
+                {spend.spent_known
+                  ? usd(spend.spent_usd)
+                  : `cost unknown for some calls (${usd(spend.spent_usd)} known)`}
+              </dd>
             </div>
             <div>
               <dt>Tokens this month</dt>
@@ -181,7 +186,7 @@ export function Spending() {
             <Meter
               used={Number(spend.spent_usd)}
               cap={Number(spend.cap_usd)}
-              label={`${usd(spend.spent_usd)} of ${usd(spend.cap_usd)}`}
+              label={`${usd(spend.spent_usd)}${spend.spent_known ? "" : " known"} of ${usd(spend.cap_usd)}`}
               lit={lit}
             />
           )}

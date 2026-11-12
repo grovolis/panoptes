@@ -107,6 +107,12 @@ export function usd(text: string): string {
   return `$${dollars.toFixed(2)}`;
 }
 
+// A sum the hub says holds a call of unknown cost would read as a bill of
+// less than it was, or of nothing.
+export function costText(text: string, known: boolean): string {
+  return known ? usd(text) : "cost unknown";
+}
+
 export function times(n: number): string {
   return n === 1 ? "once" : `${count(n)} times`;
 }

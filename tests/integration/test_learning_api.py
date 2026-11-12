@@ -12,6 +12,7 @@ from panoptes.db import schema
 from panoptes.pipeline.runner import run_once
 from panoptes.sources.docker import DockerSource
 from panoptes.store.model import set_model_settings
+from panoptes.store.settings import VOLUME_PRESETS, set_pipeline_settings
 from seed import DAY, MIN, H, Seed
 
 
@@ -107,7 +108,7 @@ async def test_review_leaves_out_what_was_not_learned(signed_in: AsyncClient, se
 
 async def test_learning_review_prices_the_rest(signed_in: AsyncClient, seed: Seed) -> None:
     async with seed.engine.begin() as conn:
-        await set_model_settings(conn, {"triage": {"preset": "anthropic"}})
+        await set_model_settings(conn, {"triage": {"preset": "anthropic"}}, box=BOX)
     nas = await learning_source(seed)
     app = await seed.stream(nas, "app")
     db = await seed.stream(nas, "db")
@@ -135,11 +136,33 @@ async def test_learning_review_prices_the_rest(signed_in: AsyncClient, seed: See
     assert est["cost_unknown"] is None
 
 
+async def test_learning_estimate_leaves_out_what_a_pass_would_not_send(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    async with seed.engine.begin() as conn:
+        await set_model_settings(conn, {"triage": {"preset": "anthropic"}}, box=BOX)
+        await set_pipeline_settings(conn, VOLUME_PRESETS["frugal"])
+    nas = await learning_source(seed)
+    app = await seed.stream(nas, "app")
+    quiet = await seed.stream(nas, "quiet", pin="ignore")
+    await seed.issue(nas, app, "ERROR sent", during_learning=True)
+    await seed.issue(nas, app, "WARN below", level=30, during_learning=True)
+    await seed.issue(nas, app, "WARN hard", level=30, hard_rule=True, during_learning=True)
+    await seed.issue(nas, app, "ERROR pinned", pin="ignore", during_learning=True)
+    await seed.issue(nas, quiet, "ERROR stream pinned", during_learning=True)
+    await seed.issue(nas, app, "ERROR muted", muted_until_ms=seed.now_ms + H, during_learning=True)
+    await seed.issue(
+        nas, app, "ERROR was muted", muted_until_ms=seed.now_ms - H, during_learning=True
+    )
+    est = (await review(signed_in))["triage_estimate"]
+    assert (est["groups"], est["requests"]) == (3, 1)
+
+
 async def test_learning_review_says_when_the_cost_is_unknown(
     signed_in: AsyncClient, seed: Seed
 ) -> None:
     async with seed.engine.begin() as conn:
-        await set_model_settings(conn, {"triage": {"preset": "openai"}})
+        await set_model_settings(conn, {"triage": {"preset": "openai"}}, box=BOX)
     nas = await learning_source(seed)
     app = await seed.stream(nas, "app")
     await seed.issue(nas, app, "ERROR one", during_learning=True)

@@ -29,9 +29,12 @@ from sqlalchemy import Text, cast, delete, func, insert, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from panoptes.crypto import SecretBox, SecretUnreadable
 from panoptes.db.schema import model_calls, settings
 from panoptes.db.schema import spend_events as spend_events_table
 from panoptes.model.presets import PRESETS, Capability, Price
+from panoptes.pipeline.redact import Redactor
+from panoptes.store.secrets import get_secret
 from panoptes.store.settings import InvalidSettings, set_setting, warn_once
 
 ROW = "model"
@@ -233,6 +236,15 @@ _NEEDS_ADDRESS = "Needed for this preset, which has no address of its own."
 _FIXED_ADDRESS = "This preset uses its own address, so leave this empty."
 _NEEDS_HTTPS = "Must be an https address for this preset."
 _NOT_A_SETTING = "Not a setting."
+_MODEL_HOLDS_A_KEY = (
+    "This looks like a key or a secret, so it was not saved. Enter the model's name."
+)
+_NOTES_HOLD_A_KEY = (
+    "These notes hold what looks like a key or a secret, so they were not saved. Remove it first."
+)
+# A stored key shorter than this is a placeholder some servers take, such as `none`, and
+# searching for it would refuse ordinary words.
+_MIN_KEY_SEARCHED = 8
 
 
 def _problems(error: ValidationError) -> dict[str, str]:
@@ -269,10 +281,50 @@ async def get_model_settings(conn: AsyncConnection) -> ModelSettings:
         return ModelSettings()
 
 
-async def set_model_settings(conn: AsyncConnection, changes: Mapping[str, object]) -> ModelSettings:
+async def _stored_keys(conn: AsyncConnection, box: SecretBox) -> list[str]:
+    found = []
+    for preset_id in PRESETS:
+        try:
+            key = await get_secret(conn, box, key_name(preset_id))
+        except SecretUnreadable:
+            continue
+        if key is not None and len(key) >= _MIN_KEY_SEARCHED:
+            found.append(key)
+    return found
+
+
+async def _keys_in_the_wrong_place(
+    conn: AsyncConnection, box: SecretBox, checked: ModelSettings
+) -> dict[str, str]:
+    """The model names and notes are stored unsealed, shown on pages and sent to providers, so a
+    key pasted into one of them by mistake is refused, never echoed."""
+    texts = {
+        "triage.model": (checked.triage.model, _MODEL_HOLDS_A_KEY),
+        "digest.model": (checked.digest.model, _MODEL_HOLDS_A_KEY),
+        "about_setup": (checked.about_setup, _NOTES_HOLD_A_KEY),
+    }
+    redactor = Redactor()
+    keys: list[str] | None = None
+    found: dict[str, str] = {}
+    for name, (text, sentence) in texts.items():
+        if not text:
+            continue
+        if redactor.redact(text) != text:
+            found[name] = sentence
+            continue
+        if keys is None:
+            keys = await _stored_keys(conn, box)
+        if any(key in text for key in keys):
+            found[name] = sentence
+    return found
+
+
+async def set_model_settings(
+    conn: AsyncConnection, changes: Mapping[str, object], *, box: SecretBox
+) -> ModelSettings:
     """Change some of the settings, all or none. A job changes field by field; naming a different
     preset for it starts the job again from that preset, since its model, address and price
-    belonged to the old one."""
+    belonged to the old one. `box` opens the stored keys, which no other field may hold."""
     merged: dict[str, Any] = (await get_model_settings(conn)).model_dump(mode="json")
     problems: dict[str, str] = {}
     for name, value in changes.items():
@@ -296,6 +348,9 @@ async def set_model_settings(conn: AsyncConnection, changes: Mapping[str, object
         checked = ModelSettings.model_validate(merged)
     except ValidationError as error:
         raise InvalidSettings(_problems(error)) from None
+    misplaced = await _keys_in_the_wrong_place(conn, box, checked)
+    if misplaced:
+        raise InvalidSettings(misplaced)
     await set_setting(conn, ROW, checked.model_dump(mode="json"))
     return checked
 
@@ -400,6 +455,23 @@ async def month_spend(conn: AsyncConnection, now_ms: int) -> tuple[int, int]:
         )
     ).one()
     return int(row[0]), int(row[1])
+
+
+UNPRICED = "unpriced"
+
+
+def unpriced_call(*where: Any) -> Any:
+    """Whether a call matching `where` was recorded at nothing because its cost is not known, so
+    that a sum over it is not taken for a bill of that amount."""
+    c = model_calls.c
+    return select(c.id).where(c.cost_source == UNPRICED, *where).exists()
+
+
+async def month_cost_known(conn: AsyncConnection, now_ms: int) -> bool:
+    start, end = _month_range(now_ms)
+    c = model_calls.c
+    unpriced = unpriced_call(c.at_ms >= start, c.at_ms < end)
+    return not (await conn.execute(select(unpriced))).scalar_one()
 
 
 async def record_spend_event(

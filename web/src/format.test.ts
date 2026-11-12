@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 
 import {
+  costText,
   ago,
   clock,
   count,
@@ -103,4 +104,11 @@ test("localInput writes a time as a datetime-local field reads it", () => {
   const at = new Date(2026, 1, 3, 4, 5, 6, 700).getTime();
   expect(localInput(at)).toBe("2026-02-03T04:05:06");
   expect(new Date(localInput(at)).getTime()).toBe(at - 700);
+});
+
+test("costText never writes an unknown cost as a figure", () => {
+  expect(costText("0.004213", true)).toBe("$0.0042");
+  expect(costText("0.000000", true)).toBe("$0.00");
+  expect(costText("0.000000", false)).toBe("cost unknown");
+  expect(costText("0.004213", false)).toBe("cost unknown");
 });

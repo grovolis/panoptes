@@ -49,3 +49,20 @@ test("shows the hub's sentence as text", () => {
   ).toBeInTheDocument();
   expect(document.querySelector("b")).toBeNull();
 });
+
+test("links a refused reservation to Spending", () => {
+  render(
+    <ModelLine
+      status={status({
+        state: "failing",
+        reason: null,
+        sentence: "The next request would have passed this month's cap.",
+        last_error: { kind: "capped", sentence: "Capped.", at_ms: 1 },
+      })}
+    />,
+  );
+  expect(screen.getByRole("link", { name: "Spending" })).toHaveAttribute(
+    "href",
+    "/settings/spending",
+  );
+});

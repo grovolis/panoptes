@@ -47,6 +47,8 @@ const presets = [
     adapter: "anthropic",
     base_url: "https://api.anthropic.com",
     auth: "x_api_key",
+    triage_model: "small-model",
+    digest_model: "large-model",
     tested: true,
   }),
   preset({
@@ -64,6 +66,12 @@ const presets = [
     base_url: null,
     key_required: false,
     capability: "prompt_only",
+  }),
+  preset({
+    id: "router",
+    name: "Router",
+    key_required: false,
+    digest_model: "router-digest-model",
   }),
 ];
 
@@ -103,7 +111,7 @@ const pipeline = {
 
 const preview = {
   window_hours: 24,
-  recorded: { runs: 0, triaged: 0, cost_usd: "0" },
+  recorded: { runs: 0, triaged: 0, cost_usd: "0", cost_known: true },
   current: { groups: 0, requests: 0, cost_usd: null },
   presets: {
     frugal: { groups: 3, requests: 2, cost_usd: null },
@@ -667,11 +675,24 @@ test("a provider without a key needs none to go on", async () => {
     "placeholder",
     "http://localhost:11434/v1",
   );
-  press("Continue");
+  expect(
+    screen.getByText(
+      "Inside the Panoptes container, localhost is the container itself. Use the address of the machine that runs the model.",
+    ),
+  ).toBeInTheDocument();
+  // Ollama has no model of its own, so one must be named.
+  const next = screen.getByRole("button", { name: "Continue" });
+  expect(next).toHaveAttribute("aria-disabled", "true");
+  expect(
+    screen.getByText("This preset has no default model, so enter one."),
+  ).toBeInTheDocument();
+  fill("Model", "local-model");
+  expect(next).not.toHaveAttribute("aria-disabled");
+  fireEvent.click(next);
   await screen.findByRole("heading", { name: "Choose volume and privacy" });
   expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
-    triage: { preset: "ollama" },
-    digest: { preset: "ollama" },
+    triage: { preset: "ollama", model: "local-model" },
+    digest: { preset: "ollama", model: "local-model" },
   });
 });
 
@@ -691,12 +712,21 @@ test("needs an address for custom", async () => {
     screen.getByText("Custom needs the address of the server."),
   ).toBeInTheDocument();
   fill("Address", "https://llm.example.org");
+  fill("Model", "custom-model");
   expect(next).not.toHaveAttribute("aria-disabled");
   fireEvent.click(next);
   await screen.findByRole("heading", { name: "Choose volume and privacy" });
   expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
-    triage: { preset: "custom", base_url: "https://llm.example.org" },
-    digest: { preset: "custom", base_url: "https://llm.example.org" },
+    triage: {
+      preset: "custom",
+      model: "custom-model",
+      base_url: "https://llm.example.org",
+    },
+    digest: {
+      preset: "custom",
+      model: "custom-model",
+      base_url: "https://llm.example.org",
+    },
   });
 });
 
@@ -715,6 +745,7 @@ test("shows the hub's refusal of the address and stays", async () => {
   });
   chooseProvider("custom");
   fill("Address", "llm.example.org");
+  fill("Model", "custom-model");
   press("Continue");
   expect(
     await screen.findByText("The address must start with http:// or https://."),
@@ -723,6 +754,78 @@ test("shows the hub's refusal of the address and stays", async () => {
     "aria-invalid",
     "true",
   );
+  expect(
+    screen.getByRole("heading", { name: "Choose a model provider" }),
+  ).toBeInTheDocument();
+});
+
+test("the digest keeps the preset's own model when it has one", async () => {
+  const fetched = await reachModel({
+    "PATCH /api/settings/model": { body: model() },
+  });
+  chooseProvider("router");
+  fill("Model", "router-model");
+  press("Continue");
+  await screen.findByRole("heading", { name: "Choose volume and privacy" });
+  expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
+    triage: { preset: "router", model: "router-model" },
+    digest: { preset: "router" },
+  });
+});
+
+test("a preset with its own model shows no model field", async () => {
+  await reachModel();
+  chooseProvider("anthropic");
+  expect(screen.queryByLabelText("Model")).not.toBeInTheDocument();
+});
+
+test("continue saves an optional key typed but not saved", async () => {
+  const fetched = await reachModel({
+    "PUT /api/settings/model/keys/custom": { body: { key_set: true } },
+    "PATCH /api/settings/model": { body: model() },
+  });
+  chooseProvider("custom");
+  fill("Address", "https://llm.example.org");
+  fill("Model", "custom-model");
+  fill("Key", KEY);
+  press("Continue");
+  await screen.findByRole("heading", { name: "Choose volume and privacy" });
+  const order = fetched.calls
+    .map((c) => `${c.method} ${c.path}`)
+    .filter((c) => c.startsWith("PUT") || c.startsWith("PATCH"));
+  expect(order).toEqual([
+    "PUT /api/settings/model/keys/custom",
+    "PATCH /api/settings/model",
+  ]);
+  expect(fetched.to("PUT /api/settings/model/keys/custom")[0]?.body).toEqual({
+    key: KEY,
+  });
+  expect(document.body.innerHTML).not.toContain(KEY);
+});
+
+test("a refused optional key stays on the step", async () => {
+  const fetched = await reachModel({
+    "PUT /api/settings/model/keys/custom": {
+      status: 422,
+      body: {
+        detail: "Some settings are not valid.",
+        fields: {
+          key: "Must be 1 to 500 ASCII letters, digits or symbols, with no spaces.",
+        },
+      },
+    },
+  });
+  chooseProvider("custom");
+  fill("Address", "https://llm.example.org");
+  fill("Model", "custom-model");
+  fill("Key", KEY);
+  press("Continue");
+  expect(
+    await screen.findByText(
+      "Must be 1 to 500 ASCII letters, digits or symbols, with no spaces.",
+    ),
+  ).toBeInTheDocument();
+  expect(fetched.to("PATCH /api/settings/model")).toHaveLength(0);
   expect(
     screen.getByRole("heading", { name: "Choose a model provider" }),
   ).toBeInTheDocument();
@@ -782,11 +885,13 @@ test("chooses volume and privacy and finishes", async () => {
     screen.queryByRole("radio", { name: "Custom" }),
   ).not.toBeInTheDocument();
   const frugal = screen.getByRole("radio", { name: "Frugal" });
-  expect(frugal).toHaveAccessibleDescription(
-    expect.stringContaining(
-      "Last 24 hours: about 3 sent in 2 requests, cost unknown: no model provider is set up.",
-    ) as string,
-  );
+  // A hub that has just started has no runs to estimate from.
+  expect(
+    screen.getByText(
+      "Nothing recorded yet to estimate from; the estimate appears after the first runs.",
+    ),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/Last 24 hours/)).toBeNull();
   fireEvent.click(frugal);
   expect(
     await screen.findByText(

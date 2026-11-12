@@ -5,8 +5,9 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from panoptes.db.schema import runs
+from panoptes.db.schema import model_calls, runs
 from panoptes.model.spend import usd_text
+from panoptes.store.model import unpriced_call
 
 
 @dataclass(frozen=True)
@@ -19,6 +20,7 @@ class RunRow:
     new_issues: int
     triaged: int
     cost_usd: str
+    cost_known: bool
     digest_items: int
     alerts: int
     errors: list[str]
@@ -37,6 +39,7 @@ async def recent_runs(conn: AsyncConnection, limit: int = 50) -> list[RunRow]:
             c.new_issues,
             c.triaged,
             c.model_cost_micro,
+            unpriced_call(model_calls.c.run_id == c.id).label("unpriced"),
             c.digest_items,
             c.alerts,
             c.error,
@@ -54,6 +57,7 @@ async def recent_runs(conn: AsyncConnection, limit: int = 50) -> list[RunRow]:
             new_issues=row.new_issues,
             triaged=row.triaged,
             cost_usd=usd_text(row.model_cost_micro),
+            cost_known=not row.unpriced,
             digest_items=row.digest_items,
             alerts=row.alerts,
             # A run's error column is its sentences, one to a line.

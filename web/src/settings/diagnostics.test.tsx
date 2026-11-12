@@ -29,6 +29,7 @@ function run(overrides: Record<string, unknown> = {}) {
     new_issues: 2,
     triaged: 2,
     cost_usd: "0.004213",
+    cost_known: true,
     digest_items: 3,
     alerts: 1,
     errors: [],
@@ -170,4 +171,13 @@ test("shows the provider's last error", async () => {
   expect(
     panel("Provider").queryByText(/No provider error since/),
   ).not.toBeInTheDocument();
+});
+
+test("writes an unknown cost as words, not a figure", async () => {
+  await openDiagnostics({
+    runs: [run({ cost_usd: "0.000000", cost_known: false })],
+  });
+  const table = panel("Recent runs").getByRole("table");
+  expect(within(table).getByText("cost unknown")).toBeInTheDocument();
+  expect(within(table).queryByText("$0.00")).toBeNull();
 });

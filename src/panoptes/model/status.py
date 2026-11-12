@@ -33,6 +33,7 @@ GATE_SENTENCES: Mapping[GateReason, str] = {
     ),
     "dry_run": "Dry run is on: requests are written to the hub's log instead of being sent.",
 }
+NO_MODEL = "The provider is chosen but no model is set, so Panoptes runs without the model."
 _BUSY = "The record of spending was busy."
 _CAPPED = "The next request would have passed this month's cap, so it was not sent."
 _UNKNOWN = "The provider failed."
@@ -85,6 +86,8 @@ def status_of(gate: Gate, found: LastError | None) -> ModelStatus:
     state: ModelState
     if gate.reason == "dry_run":
         state, sentence = "dry_run", GATE_SENTENCES["dry_run"]
+    elif gate.reason == "no_provider" and gate.preset is not None:
+        state, sentence = "off", NO_MODEL
     elif gate.reason is not None:
         state, sentence = "off", GATE_SENTENCES[gate.reason]
     elif trouble is not None:
