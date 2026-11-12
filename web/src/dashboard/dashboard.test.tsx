@@ -73,6 +73,7 @@ function dashboard(
     needs_more?: number;
     kpis?: Body;
     pipeline?: Body;
+    model?: Body;
     sources?: Body[];
     activity?: Body[];
     interval_seconds?: number;
@@ -107,7 +108,21 @@ function dashboard(
       known_or_ignored: 43,
       new_issues: 0,
       runs: 12,
+      triaged: 0,
+      model_cost_usd: "0.000000",
+      digest_items: 0,
+      alerts: 0,
       ...overrides.pipeline,
+    },
+    model: {
+      state: "off",
+      reason: "no_provider",
+      sentence: "No model provider is set up, so issues are judged by rules.",
+      preset: null,
+      model: null,
+      priced: false,
+      last_error: null,
+      ...overrides.model,
     },
     sources: overrides.sources ?? [source()],
     activity: overrides.activity ?? [],
@@ -470,9 +485,6 @@ test("pipeline bars use a log scale and show the counts as text", async () => {
   ]);
   expect(within(panel).getByText("since midnight")).toBeInTheDocument();
   expect(within(panel).getByText(/12 runs/)).toBeInTheDocument();
-  expect(
-    within(panel).getByText(/model .* arrives in a later version/),
-  ).toBeInTheDocument();
 });
 
 test("recent activity shows its text and links to an issue", async () => {
@@ -502,22 +514,136 @@ test("recent activity shows its text and links to an issue", async () => {
   expect(within(panel).getByText("app image changed")).toBeInTheDocument();
 });
 
-test("no model, spend or alert figures appear anywhere", async () => {
+test("shows the model stages and today's cost", async () => {
+  open(
+    dashboard({
+      model: { state: "on", reason: null, sentence: null },
+      pipeline: {
+        new_issues: 5,
+        triaged: 4,
+        model_cost_usd: "0.004213",
+        digest_items: 1,
+        alerts: 0,
+      },
+    }),
+  );
+  const panel = await screen.findByRole("region", { name: "Today's pipeline" });
+  const stages = within(panel).getAllByRole("listitem");
+  const read = stages.map((item) => [
+    item.querySelector(".name")?.textContent,
+    item.querySelector(".val")?.textContent,
+    item.classList.contains("lit"),
+  ]);
+  expect(read.slice(4)).toEqual([
+    ["New issues", "5", false],
+    ["Sent to the model", "4 $0.0042", true],
+    ["Digest items", "1", false],
+    ["Alerts", "0", true],
+  ]);
+  expect(
+    within(panel).getByText(/12 runs since midnight\./),
+  ).toBeInTheDocument();
+  expect(within(panel).queryByRole("link")).toBeNull();
+});
+
+test("keeps the model stages once it has worked today, even if it is off now", async () => {
+  open(
+    dashboard({
+      model: { state: "off", reason: "capped" },
+      pipeline: { triaged: 2, model_cost_usd: "0.100000" },
+    }),
+  );
+  const panel = await screen.findByRole("region", { name: "Today's pipeline" });
+  expect(within(panel).getByText("Sent to the model")).toBeInTheDocument();
+  expect(within(panel).getByText("$0.10")).toBeInTheDocument();
+});
+
+test("stops at new issues without the model", async () => {
+  open(dashboard());
+  const panel = await screen.findByRole("region", { name: "Today's pipeline" });
+  expect(within(panel).getAllByRole("listitem")).toHaveLength(5);
+  expect(within(panel).queryByText("Sent to the model")).toBeNull();
+  expect(within(panel).queryByText(/later version/)).toBeNull();
+});
+
+test("says it runs without the model and links to the fix", async () => {
+  open(
+    dashboard({
+      model: {
+        state: "off",
+        reason: "capped",
+        sentence: "The monthly cap is reached, so issues are judged by rules.",
+      },
+    }),
+  );
+  const panel = await screen.findByRole("region", { name: "Today's pipeline" });
+  expect(
+    within(panel).getByText(/The monthly cap is reached/),
+  ).toBeInTheDocument();
+  expect(within(panel).getByRole("link", { name: "Spending" })).toHaveAttribute(
+    "href",
+    "/settings/spending",
+  );
+  const banner = screen.getByRole("region", {
+    name: "Nothing needs your attention",
+  });
+  expect(
+    within(banner).getByText(/The monthly cap is reached/),
+  ).toBeInTheDocument();
+});
+
+test("says the provider failed", async () => {
+  open(
+    dashboard({
+      model: {
+        state: "failing",
+        reason: null,
+        sentence: "The provider did not answer, so issues are judged by rules.",
+      },
+    }),
+  );
+  const panel = await screen.findByRole("region", { name: "Today's pipeline" });
+  expect(within(panel).getByText(/did not answer/)).toBeInTheDocument();
+  expect(
+    within(panel).getByRole("link", { name: "Model providers" }),
+  ).toHaveAttribute("href", "/settings/model");
+});
+
+test("says nothing about the model in the banner when it is on", async () => {
+  open(dashboard({ model: { state: "on", reason: null, sentence: null } }));
+  const banner = await screen.findByRole("region", {
+    name: "Nothing needs your attention",
+  });
+  expect(within(banner).queryByRole("link")).toBeNull();
+});
+
+test("leaves the model out of the banner when nothing is watched", async () => {
+  open(
+    dashboard({
+      verdict: { state: "empty", streams: 0, sources: 0 },
+      model: { state: "off", reason: "no_provider", sentence: "Rules only." },
+    }),
+  );
+  const banner = await screen.findByRole("region", {
+    name: "Not watching anything yet",
+  });
+  expect(within(banner).queryByText(/Rules only/)).toBeNull();
+});
+
+test("labels an urgent need", async () => {
   open(
     dashboard({
       verdict: { state: "attention", needs: 1 },
-      needs: [need()],
+      needs: [need({ reason: "urgent" })],
     }),
   );
-  await screen.findByText("1 issue needs your attention");
-  const text = document.body.textContent;
-  expect(text).not.toMatch(/spend|\$|alerts? today|alert sent|digest|cap\b/i);
-  // The one mention of the model says it comes later.
-  const mentions = text.match(/model/gi) ?? [];
-  expect(mentions).toHaveLength(1);
-  expect(
-    screen.getByText(/model .* arrives in a later version/),
-  ).toBeInTheDocument();
+  const row = (await screen.findByRole("link", { name: "ERROR one" })).closest(
+    "tr",
+  ) as HTMLElement;
+  expect(within(row).getByText("Urgent")).toHaveClass("badge", "att");
+  expect(within(row).getByText("The model judged this urgent.")).toHaveClass(
+    "sub",
+  );
 });
 
 test("hostile text from the API renders as text and wraps", async () => {
