@@ -91,7 +91,7 @@ def _validated(name: str, value: object) -> int | float | Level:
     return float(value) if wants_float else value
 
 
-def _warn_once(key: str, reason: str) -> None:
+def warn_once(key: str, reason: str) -> None:
     if key in _warned_keys:
         return
     _warned_keys.add(key)
@@ -119,12 +119,12 @@ async def get_pipeline_settings(conn: AsyncConnection) -> PipelineSettings:
     for key, raw in rows:
         name = key[len(PREFIX) :]
         if name not in _BOUNDS:
-            _warn_once(key, "which is not a pipeline setting")
+            warn_once(key, "which is not a pipeline setting")
             continue
         try:
             chosen[name] = _validated(name, json.loads(raw))
         except TypeError, ValueError, RecursionError:
-            _warn_once(key, "whose value is not valid for it")
+            warn_once(key, "whose value is not valid for it")
     return PipelineSettings(**chosen)
 
 

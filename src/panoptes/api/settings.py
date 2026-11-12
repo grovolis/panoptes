@@ -29,7 +29,7 @@ AFTER_RESTART = ["interval_seconds"]
 router = APIRouter()
 
 
-async def _body(request: Request) -> bytes:
+async def read_body(request: Request) -> bytes:
     declared = request.headers.get("content-length", "")
     # `isdigit` alone also takes digits that `int` cannot read, such as a superscript two.
     if declared.isascii() and declared.isdigit() and int(declared) > MAX_BODY_BYTES:
@@ -69,7 +69,7 @@ async def read_pipeline(request: Request) -> JSONResponse:
 @router.patch("/api/settings/pipeline")
 async def change_pipeline(request: Request) -> JSONResponse:
     try:
-        changes: Any = json.loads(await _body(request))
+        changes: Any = json.loads(await read_body(request))
     except ValueError, RecursionError:
         raise HTTPException(status_code=422, detail=INVALID_REQUEST) from None
     if not isinstance(changes, dict) or len(changes) > MAX_FIELDS:

@@ -1,0 +1,157 @@
+"""The model provider's settings, the presets to choose from and the write-only provider keys."""
+
+import json
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
+
+from panoptes.api.settings import (
+    INVALID_REQUEST,
+    INVALID_SETTINGS,
+    MAX_FIELDS,
+    MAX_KEY_ECHOED,
+    read_body,
+)
+from panoptes.model.presets import PRESETS, Preset, Price
+from panoptes.store.model import (
+    ModelSettings,
+    get_model_settings,
+    key_name,
+    set_model_settings,
+)
+from panoptes.store.secrets import delete_secret, has_secret, put_secret
+from panoptes.store.settings import InvalidSettings
+
+NO_SUCH_PRESET = "No such preset."
+NO_KEY_USED = "This preset does not use a key."
+KEY_REQUIREMENT = "Must be 1 to 500 ASCII letters, digits or symbols, with no spaces."
+MAX_KEY_CHARACTERS = 500
+
+router = APIRouter()
+
+
+def _price(price: Price) -> dict[str, str | None]:
+    def text(amount: object) -> str | None:
+        return None if amount is None else str(amount)
+
+    return {
+        "input": text(price.input),
+        "output": text(price.output),
+        "cache_read": text(price.cache_read),
+        "cache_write": text(price.cache_write),
+    }
+
+
+def _preset(preset: Preset) -> dict[str, Any]:
+    return {
+        "id": preset.id,
+        "name": preset.name,
+        "adapter": preset.adapter,
+        "base_url": preset.base_url,
+        "auth": preset.auth,
+        "key_required": preset.key_required,
+        "triage_model": preset.triage_model,
+        "digest_model": preset.digest_model,
+        "capability": preset.capability,
+        # A local model costs nothing, so there is no price to show for it.
+        "prices": {} if preset.local else {m: _price(p) for m, p in preset.prices.items()},
+        "local": preset.local,
+        "tested": preset.tested,
+    }
+
+
+async def _settings_body(request: Request, current: ModelSettings | None = None) -> JSONResponse:
+    async with request.app.state.engine.connect() as conn:
+        settings = current or await get_model_settings(conn)
+        body = settings.model_dump(mode="json")
+        for job in ("triage", "digest"):
+            preset = body[job]["preset"]
+            # Whether a key is stored, never the key.
+            body[job]["key_set"] = preset is not None and await has_secret(conn, key_name(preset))
+    return JSONResponse(body)
+
+
+async def _json_object(request: Request) -> dict[str, Any]:
+    try:
+        parsed: Any = json.loads(await read_body(request))
+    except ValueError, RecursionError:
+        raise HTTPException(status_code=422, detail=INVALID_REQUEST) from None
+    if not isinstance(parsed, dict):
+        raise HTTPException(status_code=422, detail=INVALID_REQUEST)
+    return parsed
+
+
+def _known_preset(preset_id: str) -> Preset:
+    found = PRESETS.get(preset_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail=NO_SUCH_PRESET)
+    return found
+
+
+@router.get("/api/settings/presets")
+async def read_presets() -> JSONResponse:
+    return JSONResponse({"presets": [_preset(preset) for preset in PRESETS.values()]})
+
+
+@router.get("/api/settings/model")
+async def read_model(request: Request) -> JSONResponse:
+    return await _settings_body(request)
+
+
+@router.patch("/api/settings/model")
+async def change_model(request: Request) -> JSONResponse:
+    changes = await _json_object(request)
+    if len(changes) > MAX_FIELDS:
+        raise HTTPException(status_code=422, detail=INVALID_REQUEST)
+    try:
+        async with request.app.state.engine.begin() as conn:
+            changed = await set_model_settings(conn, changes)
+    except InvalidSettings as error:
+        # The names are the caller's own, so they are echoed cut short.
+        fields = {name[:MAX_KEY_ECHOED]: reason for name, reason in error.fields.items()}
+        return JSONResponse(status_code=422, content={"detail": INVALID_SETTINGS, "fields": fields})
+    return await _settings_body(request, changed)
+
+
+def _checked_key(body: dict[str, Any]) -> str | None:
+    """The key, trimmed of what a paste leaves around it, or None when it is not one. A key goes
+    into a header, so it is printable ASCII without spaces."""
+    value = body.get("key")
+    if set(body) != {"key"} or not isinstance(value, str):
+        return None
+    value = value.strip()
+    if not 0 < len(value) <= MAX_KEY_CHARACTERS:
+        return None
+    if not (value.isascii() and value.isprintable() and " " not in value):
+        return None
+    return value
+
+
+@router.put("/api/settings/model/keys/{preset_id}")
+async def set_key(preset_id: str, request: Request) -> JSONResponse:
+    preset = _known_preset(preset_id)
+    # Read before the preset is judged, so that the body is always consumed the same way.
+    body = await _json_object(request)
+    if preset.auth == "none":
+        raise HTTPException(status_code=422, detail=NO_KEY_USED)
+    key = _checked_key(body)
+    if key is None:
+        # Never the value, which may be a real key typed into the wrong place.
+        return JSONResponse(
+            status_code=422,
+            content={"detail": INVALID_SETTINGS, "fields": {"key": KEY_REQUIREMENT}},
+        )
+    async with request.app.state.engine.begin() as conn:
+        await put_secret(
+            conn, request.app.state.box, key_name(preset.id), key, request.app.state.clock()
+        )
+    return JSONResponse({"key_set": True})
+
+
+@router.delete("/api/settings/model/keys/{preset_id}")
+async def delete_key(preset_id: str, request: Request) -> JSONResponse:
+    preset = _known_preset(preset_id)
+    async with request.app.state.engine.begin() as conn:
+        await delete_secret(conn, key_name(preset.id))
+    return JSONResponse({"key_set": False})

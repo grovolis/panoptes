@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 import panoptes
-from panoptes.api import auth, dashboard, health, issues, learning, logs, setup, streams
+from panoptes.api import auth, dashboard, health, issues, learning, logs, model, setup, streams
 from panoptes.api import settings as settings_routes
 from panoptes.api.guard import Guard
 from panoptes.api.setup import PendingSetups, announce_setup
@@ -109,6 +109,7 @@ def create_app(
     app.include_router(auth.router)
     app.include_router(setup.router)
     app.include_router(settings_routes.router)
+    app.include_router(model.router)
     app.include_router(dashboard.router)
     app.include_router(issues.router)
     app.include_router(learning.router)
