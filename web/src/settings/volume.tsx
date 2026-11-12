@@ -419,7 +419,9 @@ function CustomValues(props: {
   );
 }
 
-export function VolumePrivacy() {
+// What the settings page and the setup wizard share: the volume, the
+// pipeline it sets, the privacy level and the preview, and choosing each.
+export function useVolumePrivacy() {
   const [volume, setVolume] = useState<Volume | null>(null);
   const [pipeline, setPipeline] = useState<Pipeline | null>(null);
   const [privacy, setPrivacy] = useState<Privacy | null>(null);
@@ -428,7 +430,7 @@ export function VolumePrivacy() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [chosen, setChosen] = useState<string | null>(null);
   const [privacySaved, setPrivacySaved] = useState<string | null>(null);
-  // A preset rewrites the values, so the form below starts again from them.
+  // A preset rewrites the values, so a form of them starts again from them.
   const [chosenCount, setChosenCount] = useState(0);
   const choosing = useAction();
   const protecting = useAction();
@@ -456,24 +458,9 @@ export function VolumePrivacy() {
     );
   }, []);
 
-  if (volume === null || pipeline === null || privacy === null) {
-    return (
-      <Panel title="Volume">
-        <div class="body">
-          {loadError === null && (
-            <p role="status" class="muted">
-              Loading the settings.
-            </p>
-          )}
-          <ErrorAlert message={loadError} />
-        </div>
-      </Panel>
-    );
-  }
-  const current = pipeline;
-
   function choose(preset: Preset) {
-    if (choosing.busy) return;
+    if (choosing.busy || pipeline === null) return;
+    const before = pipeline;
     setChosen(null);
     void choosing.run(async () => {
       const answer = await api<Pipeline & VolumeBody>(
@@ -484,7 +471,7 @@ export function VolumePrivacy() {
       setPipeline(answer);
       setVolume(answer.preset);
       setChosenCount((n) => n + 1);
-      setChosen(`${TITLES[preset]} is set.${restartNote(current, answer)}`);
+      setChosen(`${TITLES[preset]} is set.${restartNote(before, answer)}`);
     });
   }
 
@@ -502,12 +489,49 @@ export function VolumePrivacy() {
     });
   }
 
-  async function saved(answer: Pipeline) {
+  async function valuesSaved(answer: Pipeline) {
     setPipeline(answer);
     setChosen(null);
     // The hub decides which preset the values now match, if any.
     const read = await api<VolumeBody>("GET", "/api/settings/volume");
     setVolume(read.preset);
+  }
+
+  return {
+    volume,
+    pipeline,
+    privacy,
+    preview,
+    previewError,
+    loadError,
+    chosen,
+    privacySaved,
+    chosenCount,
+    choose,
+    protect,
+    valuesSaved,
+    choosing: { busy: choosing.busy, error: choosing.error },
+    protecting: { busy: protecting.busy, error: protecting.error },
+  };
+}
+
+export function VolumePrivacy() {
+  const v = useVolumePrivacy();
+  const { volume, pipeline, privacy, preview } = v;
+
+  if (volume === null || pipeline === null || privacy === null) {
+    return (
+      <Panel title="Volume">
+        <div class="body">
+          {v.loadError === null && (
+            <p role="status" class="muted">
+              Loading the settings.
+            </p>
+          )}
+          <ErrorAlert message={v.loadError} />
+        </div>
+      </Panel>
+    );
   }
 
   return (
@@ -519,28 +543,32 @@ export function VolumePrivacy() {
           </p>
           <VolumeChoice
             value={volume}
-            onChoose={choose}
+            onChoose={v.choose}
             preview={preview}
             allowCustom
           />
-          {preview === null && previewError !== null && (
+          {preview === null && v.previewError !== null && (
             <p class="muted">
-              The last 24 hours could not be estimated. {previewError}
+              The last 24 hours could not be estimated. {v.previewError}
             </p>
           )}
-          <ErrorAlert message={choosing.error} />
+          <ErrorAlert message={v.choosing.error} />
           <p role="status" aria-live="polite" class="result notice ok">
-            {chosen}
+            {v.chosen}
           </p>
         </div>
       </Panel>
-      <CustomValues key={chosenCount} pipeline={pipeline} onSaved={saved} />
+      <CustomValues
+        key={v.chosenCount}
+        pipeline={pipeline}
+        onSaved={v.valuesSaved}
+      />
       <Panel title="Privacy">
         <div class="body stack">
-          <PrivacyChoice value={privacy} onChoose={protect} />
-          <ErrorAlert message={protecting.error} />
+          <PrivacyChoice value={privacy} onChoose={v.protect} />
+          <ErrorAlert message={v.protecting.error} />
           <p role="status" aria-live="polite" class="result notice ok">
-            {privacySaved}
+            {v.privacySaved}
           </p>
           <StrictDoesNotHide />
         </div>

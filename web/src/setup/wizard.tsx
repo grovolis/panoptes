@@ -5,6 +5,24 @@ import { ApiError, api } from "../api";
 import { CheckIcon } from "../icons";
 import { RecoveryCodes } from "../recovery-codes";
 import { Link } from "../router";
+import {
+  type JobValue,
+  JobFields,
+  KeyField,
+  type ModelSettings,
+  OtherErrors,
+  type Preset,
+  addressHint,
+  needsAddress,
+  shownFields,
+  takesAddress,
+} from "../settings/model";
+import {
+  PrivacyChoice,
+  StrictDoesNotHide,
+  VolumeChoice,
+  useVolumePrivacy,
+} from "../settings/volume";
 import { Bare } from "../shell";
 import {
   Badge,
@@ -34,14 +52,11 @@ const STEPS = [
   "Second factor",
   "Recovery codes",
   "Docker host",
-];
-
-const LATER_STEPS = [
-  "Home Assistant",
   "Model provider",
   "Volume and privacy",
-  "Notifications",
 ];
+
+const LATER_STEPS = ["Home Assistant", "Notifications"];
 
 function Steps({ now }: { now: number }) {
   const laterId = useId();
@@ -354,10 +369,9 @@ function Choice(props: {
   );
 }
 
-function DockerHost(props: { resumed: boolean; onDone: () => void }) {
+function DockerHost(props: { resumed: boolean; onContinue: () => void }) {
   const [docker, setDocker] = useState<Docker | null>(null);
   const { busy, error, run } = useAction();
-  const finishing = useAction();
   const id = useId();
 
   function load() {
@@ -442,7 +456,6 @@ function DockerHost(props: { resumed: boolean; onDone: () => void }) {
           </>
         )}
         <ErrorAlert message={error} />
-        <ErrorAlert message={finishing.error} />
       </div>
       <footer>
         <Button
@@ -453,9 +466,231 @@ function DockerHost(props: { resumed: boolean; onDone: () => void }) {
         >
           Check again
         </Button>
+        <Button primary onClick={props.onContinue}>
+          Continue
+        </Button>
+      </footer>
+    </section>
+  );
+}
+
+const NO_JOB: JobValue = {
+  preset: null,
+  model: null,
+  base_url: null,
+  capability: null,
+  price: null,
+};
+
+function ModelProvider(props: { onContinue: () => void }) {
+  const [presets, setPresets] = useState<Preset[] | null>(null);
+  const [value, setValue] = useState<JobValue>(NO_JOB);
+  const [keys, setKeys] = useState<Record<string, boolean>>({});
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const { busy, error, setError, run } = useAction();
+  const id = useId();
+
+  useEffect(() => {
+    Promise.all([
+      api<{ presets: Preset[] }>("GET", "/api/settings/presets"),
+      api<ModelSettings>("GET", "/api/settings/model"),
+    ]).then(
+      ([listed, saved]) => {
+        setPresets(listed.presets);
+        setValue({
+          ...NO_JOB,
+          preset: saved.triage.preset,
+          base_url: saved.triage.base_url,
+        });
+        // The hub says whether a key is set only for the presets in use.
+        const known: Record<string, boolean> = {};
+        for (const job of [saved.digest, saved.triage]) {
+          if (job.preset !== null) known[job.preset] = job.key_set;
+        }
+        setKeys(known);
+      },
+      (failed: unknown) => {
+        setLoadError(messageOf(failed));
+      },
+    );
+  }, []);
+
+  const preset = presets?.find((p) => p.id === value.preset);
+  const blocked =
+    presets === null ||
+    (preset !== undefined &&
+      ((preset.key_required && keys[preset.id] !== true) ||
+        (needsAddress(preset) && value.base_url === null)));
+
+  function submit(event: Event) {
+    event.preventDefault();
+    if (blocked) return;
+    setErrors({});
+    // One choice serves both jobs, so the digest needs no step of its own.
+    const job =
+      value.base_url === null
+        ? { preset: value.preset }
+        : { preset: value.preset, base_url: value.base_url };
+    void run(async () => {
+      try {
+        await api("PATCH", "/api/settings/model", { triage: job, digest: job });
+        props.onContinue();
+      } catch (refused) {
+        if (refused instanceof ApiError && refused.fields !== undefined) {
+          setErrors(refused.fields);
+        }
+        setError(messageOf(refused));
+      }
+    });
+  }
+
+  const addressShown = preset !== undefined && takesAddress(preset);
+  return (
+    <form class="card" aria-labelledby={id} onSubmit={submit} noValidate>
+      <CardHead
+        id={id}
+        title="Choose a model provider"
+        lead="Panoptes sends what is left after its filters to this model to decide what matters. You can change it later in Settings."
+      />
+      <div class="content">
+        {presets === null && loadError === null && (
+          <p role="status" class="muted">
+            Loading the providers.
+          </p>
+        )}
+        {presets !== null && (
+          <>
+            <JobFields
+              job="triage"
+              presets={presets}
+              value={value}
+              errors={errors}
+              compact
+              onChange={setValue}
+            />
+            {preset !== undefined && addressShown && (
+              <div class="fields">
+                <TextField
+                  label="Address"
+                  value={value.base_url ?? ""}
+                  required={needsAddress(preset)}
+                  placeholder={preset.base_url ?? undefined}
+                  hint={needsAddress(preset) ? addressHint(preset) : undefined}
+                  error={errors["triage.base_url"] ?? errors["digest.base_url"]}
+                  onInput={(text) => {
+                    setValue({
+                      ...value,
+                      base_url: text.trim() === "" ? null : text,
+                    });
+                  }}
+                />
+              </div>
+            )}
+            {preset !== undefined && (
+              <KeyField
+                key={preset.id}
+                preset={preset}
+                keySet={keys[preset.id] ?? false}
+                usedBy={["triage", "digest"]}
+                onChanged={(keySet) => {
+                  setKeys((was) => ({ ...was, [preset.id]: keySet }));
+                }}
+              />
+            )}
+            <OtherErrors
+              errors={errors}
+              shown={[
+                ...shownFields("triage", presets, value, true),
+                "triage.base_url",
+                "digest.base_url",
+              ]}
+            />
+          </>
+        )}
+        <ErrorAlert message={loadError} />
+        <ErrorAlert message={error} />
+      </div>
+      <footer>
+        <span class="left">
+          Without a model, hard rules still alert and every issue is listed.
+        </span>
+        <Button disabled={busy} onClick={props.onContinue}>
+          Skip, run without a model
+        </Button>
+        <Button type="submit" primary disabled={busy || blocked}>
+          Continue
+        </Button>
+      </footer>
+    </form>
+  );
+}
+
+function VolumeAndPrivacy(props: { onDone: () => void }) {
+  const v = useVolumePrivacy();
+  const { volume, privacy, preview } = v;
+  const finishing = useAction();
+  const id = useId();
+  const volumeId = useId();
+  const privacyId = useId();
+  const saving = v.choosing.busy || v.protecting.busy;
+
+  return (
+    <section class="card" aria-labelledby={id}>
+      <CardHead
+        id={id}
+        title="Choose volume and privacy"
+        lead="How much is sent to the model, and what is hidden from it."
+      />
+      <div class="content">
+        {(volume === null || privacy === null) && v.loadError === null && (
+          <p role="status" class="muted">
+            Loading the settings.
+          </p>
+        )}
+        {volume !== null && privacy !== null && (
+          <>
+            <section class="card-group" aria-labelledby={volumeId}>
+              <h3 id={volumeId}>Volume</h3>
+              {volume === "custom" && (
+                <p class="notice">
+                  You have custom values; choosing a preset replaces them.
+                </p>
+              )}
+              <VolumeChoice
+                value={volume}
+                onChoose={v.choose}
+                preview={preview}
+                allowCustom={false}
+              />
+              {preview === null && v.previewError !== null && (
+                <p class="muted">
+                  The last 24 hours could not be estimated. {v.previewError}
+                </p>
+              )}
+              <ErrorAlert message={v.choosing.error} />
+              <p role="status" aria-live="polite" class="result notice ok">
+                {v.chosen}
+              </p>
+            </section>
+            <section class="card-group" aria-labelledby={privacyId}>
+              <h3 id={privacyId}>Privacy</h3>
+              <PrivacyChoice value={privacy} onChoose={v.protect} />
+              <ErrorAlert message={v.protecting.error} />
+              <p role="status" aria-live="polite" class="result notice ok">
+                {v.privacySaved}
+              </p>
+              <StrictDoesNotHide />
+            </section>
+          </>
+        )}
+        <ErrorAlert message={v.loadError} />
+        <ErrorAlert message={finishing.error} />
+      </div>
+      <footer>
         <Button
           primary
-          disabled={finishing.busy}
+          disabled={finishing.busy || saving}
           onClick={() => {
             void finishing.run(async () => {
               await api("POST", "/api/setup/finish");
@@ -474,13 +709,17 @@ type Step =
   | { kind: "account" }
   | { kind: "second-factor"; pending: Pending }
   | { kind: "codes"; codes: string[] }
-  | { kind: "docker" };
+  | { kind: "docker" }
+  | { kind: "model" }
+  | { kind: "volume" };
 
 const NOW: Record<Step["kind"], number> = {
   account: 1,
   "second-factor": 2,
   codes: 3,
   docker: 4,
+  model: 5,
+  volume: 6,
 };
 
 export function Wizard(props: { from: 1 | 4; onDone: () => void }) {
@@ -524,7 +763,26 @@ export function Wizard(props: { from: 1 | 4; onDone: () => void }) {
     case "docker":
       // Opened from the start, the owner saw the codes a moment ago; opened
       // after a reload or a sign-in, they may never have saved them.
-      card = <DockerHost resumed={props.from === 4} onDone={props.onDone} />;
+      card = (
+        <DockerHost
+          resumed={props.from === 4}
+          onContinue={() => {
+            setStep({ kind: "model" });
+          }}
+        />
+      );
+      break;
+    case "model":
+      card = (
+        <ModelProvider
+          onContinue={() => {
+            setStep({ kind: "volume" });
+          }}
+        />
+      );
+      break;
+    case "volume":
+      card = <VolumeAndPrivacy onDone={props.onDone} />;
       break;
   }
   return <SetupLayout now={NOW[step.kind]}>{card}</SetupLayout>;

@@ -1003,6 +1003,18 @@ textarea.input {
   }
 }
 
+/* A step with more than one choice, such as volume and privacy. */
+.card-group {
+  display: grid;
+  min-width: 0;
+  gap: var(--s3);
+}
+
+.card-group h3 {
+  font-size: 14px;
+  font-weight: 600;
+}
+
 .two {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

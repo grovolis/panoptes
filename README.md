@@ -74,7 +74,7 @@ On first start, and at every start until an account exists, the hub writes a new
 docker compose logs panoptes
 ```
 
-Look for the line `Panoptes is not set up yet. Open the web app and enter the setup code …`. The wizard then makes the account with a password and an authenticator app, shows ten one-time recovery codes to keep somewhere safe, and asks whether to watch the Docker host the hub runs on. Nothing is saved until the authenticator's code is confirmed, so a setup left halfway starts again. Open <http://localhost:7266> and the web app shows the wizard on first start, and after that a sign-in with the password and a code from the authenticator, or a recovery code. Once signed in you can change the password, make new recovery codes, sign out, and change how often Panoptes reads and what it treats as a problem.
+Look for the line `Panoptes is not set up yet. Open the web app and enter the setup code …`. The wizard then makes the account with a password and an authenticator app, shows ten one-time recovery codes to keep somewhere safe, asks whether to watch the Docker host the hub runs on, then which model provider to use, if any, and how much to send it and what to hide from it. Nothing is saved until the authenticator's code is confirmed, so a setup left halfway starts again. Open <http://localhost:7266> and the web app shows the wizard on first start, and after that a sign-in with the password and a code from the authenticator, or a recovery code. Once signed in you can change the password, make new recovery codes, sign out, and change how often Panoptes reads and what it treats as a problem.
 
 To see what it has found:
 
