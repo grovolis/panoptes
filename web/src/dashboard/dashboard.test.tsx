@@ -110,6 +110,7 @@ function dashboard(
       runs: 12,
       triaged: 0,
       model_cost_usd: "0.000000",
+      model_cost_known: true,
       digest_items: 0,
       alerts: 0,
       ...overrides.pipeline,
@@ -767,4 +768,16 @@ test("times on the page move on between reads", async () => {
     await vi.advanceTimersByTimeAsync(61_000);
   });
   expect(within(panel).getByText("3 min ago")).toBeInTheDocument();
+});
+
+test("writes today's cost as unknown when a call had no known cost", async () => {
+  open(
+    dashboard({
+      model: { state: "on", reason: null, sentence: null },
+      pipeline: { triaged: 4, model_cost_known: false },
+    }),
+  );
+  const panel = await screen.findByRole("region", { name: "Today's pipeline" });
+  expect(within(panel).getByText("cost unknown")).toBeInTheDocument();
+  expect(within(panel).queryByText("$0.00")).toBeNull();
 });

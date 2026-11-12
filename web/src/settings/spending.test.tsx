@@ -22,6 +22,7 @@ function spend(overrides: Record<string, unknown> = {}) {
     cap_usd: null,
     token_cap: null,
     spent_usd: "0.004213",
+    spent_known: true,
     tokens: 12345,
     month: "2026-11",
     state: "ok",
@@ -212,4 +213,14 @@ test("keeps saying the caps are saved when the spend cannot be read again", asyn
     "The hub is busy.",
   );
   expect(screen.getByRole("status")).toHaveTextContent("Caps saved.");
+});
+
+test("says when some of the month's calls have no known cost", async () => {
+  await openSpending(
+    spend({ spent_known: false, cap_usd: "5.000000", state: "ok" }),
+  );
+  expect(
+    screen.getByText("cost unknown for some calls ($0.0042 known)"),
+  ).toBeInTheDocument();
+  expect(screen.getByText("$0.0042 known of $5.00")).toBeInTheDocument();
 });

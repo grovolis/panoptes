@@ -1,7 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 
 import { api } from "../api";
-import { clock, count, lasting, usd } from "../format";
+import { clock, costText, count, lasting } from "../format";
 import { ModelLine, type ModelStatus } from "../model-status";
 import { ErrorAlert, Panel, messageOf } from "../ui";
 
@@ -14,6 +14,7 @@ type Run = {
   new_issues: number;
   triaged: number;
   cost_usd: string;
+  cost_known: boolean;
   digest_items: number;
   alerts: number;
   errors: string[];
@@ -100,7 +101,7 @@ function Runs(props: { runs: Run[] }) {
                   {count(run.triaged)}
                 </td>
                 <td class="num" data-label="Cost">
-                  {usd(run.cost_usd)}
+                  {costText(run.cost_usd, run.cost_known)}
                 </td>
                 <td class="num" data-label="Digest items">
                   {count(run.digest_items)}

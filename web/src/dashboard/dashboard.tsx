@@ -5,6 +5,7 @@ import { api } from "../api";
 import {
   ago,
   clock,
+  costText,
   count,
   every,
   lasting,
@@ -12,7 +13,6 @@ import {
   plural,
   sourceLabel,
   times,
-  usd,
 } from "../format";
 import { ChevronRightIcon } from "../icons";
 import { ModelLine, type ModelStatus } from "../model-status";
@@ -100,6 +100,7 @@ export type DashboardBody = {
     runs: number;
     triaged: number;
     model_cost_usd: string;
+    model_cost_known: boolean;
     digest_items: number;
     alerts: number;
   };
@@ -622,7 +623,7 @@ function stagesOf(p: DashboardBody["pipeline"], model: ModelStatus): Stage[] {
       name: "Sent to the model",
       value: p.triaged,
       lit: true,
-      cost: usd(p.model_cost_usd),
+      cost: costText(p.model_cost_usd, p.model_cost_known),
     },
     { name: "Digest items", value: p.digest_items, lit: false },
     { name: "Alerts", value: p.alerts, lit: true },
