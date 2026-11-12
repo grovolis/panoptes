@@ -47,6 +47,9 @@ def values(text: str) -> list[tuple[str, str]]:
         ("192.0.2.10ms", ["ip"]),
         ("x192.0.2.10", ["ip"]),
         ("192.0.2.10.443 > 192.0.2.20.51234", ["ip", "ip"]),
+        ("192.0.2.10.80 > 192.0.2.20.22: Flags", ["ip", "ip"]),
+        ("1.2.3.4.5", ["ip"]),
+        ("1.2.3.4.5.6.7.8", ["ip", "ip"]),
         ("192.0.2.010", ["ip"]),
         ("192.168.001.010", ["ip"]),
         ("ip_2001:db8::1", ["ip"]),
@@ -73,11 +76,8 @@ def test_finds(text: str, found: list[str]) -> None:
         "notes.md",
         "self.name",
         "v1.2.3",
-        "1.2.3.4.5",
-        "1.2.3.4.100",
-        "1.2.3.4.99999",
-        "1.2.3.4.5.6",
         "1.2.3.4567",
+        "1.2.3",
         "256.1.1.1",
         "sda1",
         "image example/app:1.0",
@@ -120,10 +120,12 @@ def test_a_zero_padded_address_is_unpadded() -> None:
 
 
 def test_a_port_after_an_address_is_left_in_place() -> None:
-    text = "192.0.2.10.443 > 192.0.2.20.51234"
+    text = "192.0.2.10.443 > 192.0.2.20.51234 and 192.0.2.30.80 and 192.0.2.40.22"
     assert [text[start:end] for *_, start, end in find_private(text)] == [
         "192.0.2.10",
         "192.0.2.20",
+        "192.0.2.30",
+        "192.0.2.40",
     ]
 
 

@@ -47,12 +47,11 @@ _SUFFIXES = _PUBLIC_SUFFIXES | _PRIVATE_SUFFIXES
 # Up to three digits, so that a zero-padded octet (`010`) is one too; the value is unpadded.
 _OCTET = r"(?:25[0-5]|2[0-4]\d|[01]?\d?\d)"
 _IPV4_ADDRESS = rf"{_OCTET}(?:\.{_OCTET}){{3}}"
-# Not inside a longer dotted number (`1.2.3.4.5`), but glued to letters or an underscore is
-# still an address (`conn_192.0.2.10:5432`, `192.0.2.10ms`). A fifth number that can only be a
-# port (`192.0.2.10.443`, as tcpdump and netstat write it) leaves the address to be found.
-_IPV4 = re.compile(
-    rf"(?<!\d)(?<!\d\.)({_IPV4_ADDRESS})(?!\d)(?:(?!\.\d)|(?=(\.\d{{3,5}})(?!\d|\.\d)))"
-)
+# Glued to letters or an underscore is still an address (`conn_192.0.2.10:5432`, `192.0.2.10ms`),
+# and so is one followed by more dotted numbers (`192.0.2.10.443`, `192.0.2.10.80`, as tcpdump and
+# netstat write a port): the four numbers are hidden and the rest is left. A version of four
+# numbers or more is hidden too, which costs the model less than an address sent in clear.
+_IPV4 = re.compile(rf"(?<!\d)({_IPV4_ADDRESS})(?!\d)")
 
 # What can be an IPv6 address; `ipaddress` decides whether it is one, so that a time such as
 # `12:30:45` is not. A trailing colon is allowed, since `fe80::1: refused` is common. Only a
@@ -117,10 +116,6 @@ def _url_host(match: re.Match[str]) -> Found | None:
 
 
 def _ipv4(match: re.Match[str]) -> Found | None:
-    port = match.group(2)
-    # Four numbers and a fifth that is no port (`1.2.3.4.100`) are a version or a count.
-    if port is not None and not 256 <= int(port[1:]) <= 65535:
-        return None
     value = ".".join(str(int(octet)) for octet in match.group(1).split("."))
     return "ip", value, match.start(1), match.end(1)
 

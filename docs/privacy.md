@@ -25,7 +25,7 @@ Each request also carries a fixed part, the same for every request, that holds P
 | Kind | Placeholder | What is found |
 |---|---|---|
 | Hostname | `host-1` | The host of any URL, and any dotted name of two or more labels (letters of any script) whose last label is a public suffix from a short built-in list (`com`, `org`, `net`, `io`, `dev` and so on) or one of `local`, `lan`, `home`, `internal`, `arpa` and `localdomain`. File names such as `config.yaml` and `app.py` are not hostnames. |
-| IP address | `ip-1` | IPv4 addresses of four numbers, with or without zero padding (`192.0.2.010`), and IPv6 addresses in any of their written forms. They are found next to letters, underscores and punctuation (`conn_192.0.2.10:5432`, `192.0.2.10ms`, `[2001:db8::1]:8080`, `192.0.2.0/24`), and in the form `192.0.2.10.443` that tcpdump and netstat write, where the port is left as it is. |
+| IP address | `ip-1` | IPv4 addresses of four numbers, with or without zero padding (`192.0.2.010`), and IPv6 addresses in any of their written forms. They are found next to letters, underscores and punctuation (`conn_192.0.2.10:5432`, `192.0.2.10ms`, `[2001:db8::1]:8080`, `192.0.2.0/24`), and in the form `192.0.2.10.443` that tcpdump and netstat write, where the port is left as it is. Four dotted numbers that are an address are hidden wherever they are, so a version of four numbers or more (`1.2.3.4`, `1.2.3.4.5`) is hidden too. |
 | Email address | `email-1` | Addresses of the form `name@domain.tld`. |
 | MAC address | `mac-1` | Six pairs of hexadecimal digits separated by `:` or `-`. |
 
@@ -50,13 +50,13 @@ Strict hides what looks like an address or a hostname, and nothing else. In part
 - file paths and directory names;
 - a hostname that is a single word and not in a URL (`nas`, `proxmox01`), since nothing separates it from any other word;
 - a hostname under a public suffix that is not in the built-in list, or written in non-Latin letters outside a URL;
-- a string of five dotted numbers whose last is 255 or less (`192.0.2.10.80`), which cannot be told from a version or a count, and an IPv6 or MAC address written straight after a hexadecimal digit or a colon (`dead2001:db8::1`);
+- an IPv6 or MAC address written straight after a hexadecimal digit or a colon (`dead2001:db8::1`), and an IPv4 address written straight after a digit (`1192.0.2.10`);
 - a MAC address written as `aabb.ccdd.eeff` (the Cisco form) or without separators (`aabbccddeeff`);
 - an address spelled into a name with dashes (`ip-192-0-2-10`), and a hostname that is encoded (`xn--` forms) or whose last label has a hyphen;
 - an email address with an apostrophe in the part before the `@` (`o'brien@example.org` is found from `brien@` on, so the first part stays), or whose domain holds anything but ASCII letters, digits and hyphens;
 - an IPv6 address next to a letter when it holds no digit at all (`dead::beef`), which is read as a word.
 
-Strict also hides a few things that are not addresses: a four-number version (`1.2.3.4`) is read as an IPv4 address, `com.example.app` as a hostname, and `a::b` as an IPv6 address. The model then sees a placeholder where it would have seen the text, which costs a little in how well it reads that line and nothing else.
+Strict also hides a few things that are not addresses: a version of four numbers or more (`1.2.3.4`) is read as an IPv4 address, `com.example.app` as a hostname, and `a::b` as an IPv6 address. The model then sees a placeholder where it would have seen the text, which costs a little in how well it reads that line and nothing else.
 
 If a name matters to you, do not put it in your notes about the setup, and name containers and services so that they say nothing you would not send. A model that only sees placeholders for addresses will still see these names, and so will its provider.
 
