@@ -22,7 +22,6 @@ from panoptes.store.model import (
     ModelSettings,
     finish_call,
     get_model_settings,
-    has_spend_event,
     insert_call,
     key_name,
     month_of,
@@ -110,18 +109,16 @@ def cap_micro(settings: ModelSettings) -> int | None:
 
 
 async def spend_state(conn: AsyncConnection, settings: ModelSettings, now_ms: int) -> Spend:
-    """This month's spend against the caps. A month is capped once it reached a cap or a
-    reservation was refused under it, until the month ends or the cap changes."""
+    """This month's spend, reservations included, against the caps as they are now. A refused
+    reservation counts for nothing here, so that one large request does not close the month to
+    the smaller ones that still fit."""
     month = month_of(now_ms)
     spent, tokens = await month_spend(conn, now_ms)
     state: SpendState = "ok"
-    for kind, used, cap in (
-        ("cap", spent, cap_micro(settings)),
-        ("token_cap", tokens, settings.monthly_token_cap),
-    ):
+    for used, cap in ((spent, cap_micro(settings)), (tokens, settings.monthly_token_cap)):
         if cap is None:
             continue
-        if used >= cap or await has_spend_event(conn, month, kind, cap):
+        if used >= cap:
             return Spend(month, spent, tokens, "capped")
         if used * 5 >= cap * 4:
             state = "warning"
@@ -175,7 +172,6 @@ async def _record_events(
     conn: AsyncConnection,
     settings: ModelSettings,
     now_ms: int,
-    refused: frozenset[str] = frozenset(),
 ) -> None:
     month = month_of(now_ms)
     spent, tokens = await month_spend(conn, now_ms)
@@ -188,7 +184,7 @@ async def _record_events(
         kinds = []
         if used * 5 >= cap * 4:
             kinds.append(f"{prefix}warning")
-        if used >= cap or f"{prefix}cap" in refused:
+        if used >= cap:
             kinds.append(f"{prefix}cap")
         for kind in kinds:
             await record_spend_event(
@@ -216,7 +212,10 @@ class Budget:
         now_ms: int,
     ) -> int | None:
         """The call's id in `model_calls`, or None when the call could pass a cap. `conn` must
-        have no transaction open: the reservation commits in a transaction of its own."""
+        have no transaction open: the reservation commits in a transaction of its own. It waits
+        up to the busy timeout for SQLite's writer lock, then raises `OperationalError`, which
+        is best treated as a refusal; holding a write transaction on another connection of the
+        same task while reserving would stall it every time."""
         if not gate.available or gate.preset is None or gate.model is None:
             raise ValueError("The gate is closed.")
         reserved = reservation_micro(request_bytes, max_tokens, gate.price)
@@ -224,22 +223,14 @@ class Budget:
         async with _write_locked(conn):
             # The caps as they are now, so that a cap lowered during the pass holds at once.
             settings = await get_model_settings(conn)
-            month = month_of(now_ms)
             spent, tokens = await month_spend(conn, now_ms)
-            refused = set()
-            for kind, used, adding, cap in (
-                ("cap", spent, reserved, cap_micro(settings)),
-                ("token_cap", tokens, estimated, settings.monthly_token_cap),
+            for used, adding, cap in (
+                (spent, reserved, cap_micro(settings)),
+                (tokens, estimated, settings.monthly_token_cap),
             ):
-                if cap is not None and (
-                    used >= cap
-                    or used + adding > cap
-                    or await has_spend_event(conn, month, kind, cap)
-                ):
-                    refused.add(kind)
-            if refused:
-                await _record_events(conn, settings, now_ms, frozenset(refused))
-                return None
+                # Refused without an event: only spend that is counted reaches a cap.
+                if cap is not None and (used >= cap or used + adding > cap):
+                    return None
             call_id = await insert_call(
                 conn,
                 at_ms=now_ms,
@@ -265,10 +256,12 @@ class Budget:
         body: str | None,
     ) -> None:
         """Replace a reservation with what the call cost. Without usage, as after a time-out,
-        the reservation stays as the cost, since the provider may have billed for it anyway."""
+        the reservation stays as the cost, since the provider may have billed for it anyway.
+        Like `reserve`, it can raise `OperationalError` after the busy timeout, and the call can
+        then be settled again."""
         if call_id not in self._prices:
             raise ValueError("Not a call this budget reserved.")
-        price, reserved_ms = self._prices.pop(call_id)
+        price, reserved_ms = self._prices[call_id]
         async with _write_locked(conn):
             settings = await get_model_settings(conn)
             await finish_call(
@@ -288,3 +281,4 @@ class Budget:
             )
             # Counted in the month the call was reserved in, as its row is.
             await _record_events(conn, settings, reserved_ms)
+        del self._prices[call_id]

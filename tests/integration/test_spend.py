@@ -187,14 +187,44 @@ async def test_reservation_refused_past_the_cap(
     budget = Budget()
     # 40 000 output tokens at $0.50 per million: $0.02.
     assert await reserve(engine, budget, g, now, max_tokens=40_000) is None
-    assert await reserve(engine, budget, g, now, max_tokens=40_000) is None
-    assert await events(engine) == [
-        ("2027-01", "warning", DOLLAR, 990_000),
-        ("2027-01", "cap", DOLLAR, 990_000),
-    ]
+    # The warning is from the spend; a refusal records nothing and leaves the gate open.
+    assert await events(engine) == [("2027-01", "warning", DOLLAR, 990_000)]
     assert await spent(engine, now) == (990_000, 2)
-    # Refused once, the month stays capped at this cap.
-    assert (await gate(engine, box, now)).reason == "capped"
+    assert (await gate(engine, box, now)).available
+    assert await reserve(engine, budget, g, now, max_tokens=20_000) is not None
+    assert (await spent(engine, now))[0] == DOLLAR
+
+
+async def test_an_oversized_request_far_below_the_cap_leaves_the_month_open(
+    engine: AsyncEngine, box: SecretBox, clock: Clock
+) -> None:
+    now = clock.now_ms
+    await configure(engine, monthly_cap_usd="1.00")
+    await add_key(engine, box)
+    await spend(engine, box, now, "0.10")
+    g = await gate(engine, box, now)
+    budget = Budget()
+    # A worst case of $1.00 on its own.
+    assert await reserve(engine, budget, g, now, max_tokens=2_000_000) is None
+    assert await events(engine) == []
+    after = await gate(engine, box, now)
+    assert after.available
+    assert await reserve(engine, budget, after, now, max_tokens=1_000) is not None
+
+
+async def test_cap_moved_away_and_back_with_spend_below_it_stays_open(
+    engine: AsyncEngine, box: SecretBox, clock: Clock
+) -> None:
+    now = clock.now_ms
+    await configure(engine, monthly_cap_usd="1.00")
+    await add_key(engine, box)
+    await spend(engine, box, now, "0.10")
+    g = await gate(engine, box, now)
+    assert await reserve(engine, Budget(), g, now, max_tokens=2_000_000) is None
+    await configure(engine, monthly_cap_usd="2.00")
+    await configure(engine, monthly_cap_usd="1.00")
+    assert (await gate(engine, box, now)).available
+    assert await events(engine) == []
 
 
 async def test_a_reservation_that_fits_is_granted_up_to_the_cap(
@@ -205,8 +235,15 @@ async def test_a_reservation_that_fits_is_granted_up_to_the_cap(
     await add_key(engine, box)
     await spend(engine, box, now, "0.98")
     g = await gate(engine, box, now)
-    assert await reserve(engine, Budget(), g, now, max_tokens=40_000) is not None
+    budget = Budget()
+    call_id = await reserve(engine, budget, g, now, max_tokens=40_000)
+    assert call_id is not None
     assert (await spent(engine, now))[0] == DOLLAR
+    assert (await gate(engine, box, now)).reason == "capped"
+    # The worst case was far above what the call cost, so the month opens again.
+    await settle(engine, budget, call_id, usage=Usage(1_000, 1_000))
+    assert (await spent(engine, now))[0] == 980_000 + 100 + 500
+    assert (await gate(engine, box, now)).available
 
 
 async def test_concurrent_reservations_cannot_together_pass_the_cap(
@@ -321,7 +358,7 @@ async def test_warning_at_80_percent_once_per_month_and_cap(
     ]
 
 
-async def test_the_token_cap_counts_reservations_and_closes_the_gate(
+async def test_the_token_cap_counts_reservations(
     engine: AsyncEngine, box: SecretBox, clock: Clock
 ) -> None:
     now = clock.now_ms
@@ -333,8 +370,27 @@ async def test_the_token_cap_counts_reservations_and_closes_the_gate(
     assert first is not None
     assert await events(engine) == []
     assert await reserve(engine, budget, g, now, request_bytes=2_000, max_tokens=1_001) is None
-    assert await events(engine) == [("2027-01", "token_cap", 10_000, 7_000)]
+    assert await events(engine) == []
+    assert (await gate(engine, box, now)).available
+    assert await reserve(engine, budget, g, now, request_bytes=2_000, max_tokens=1_000) is not None
+    assert await events(engine) == [
+        ("2027-01", "token_warning", 10_000, 10_000),
+        ("2027-01", "token_cap", 10_000, 10_000),
+    ]
     assert (await gate(engine, box, now)).reason == "capped"
+
+
+async def test_a_refusal_under_the_token_cap_at_no_use_leaves_the_month_open(
+    engine: AsyncEngine, box: SecretBox, clock: Clock
+) -> None:
+    now = clock.now_ms
+    await configure(engine, monthly_token_cap=5_000)
+    await add_key(engine, box)
+    g = await gate(engine, box, now)
+    assert await reserve(engine, Budget(), g, now, request_bytes=4_000, max_tokens=2_000) is None
+    assert await events(engine) == []
+    assert (await gate(engine, box, now)).available
+    assert await spent(engine, now) == (0, 0)
 
 
 async def test_the_token_cap_warns_at_80_percent(
@@ -459,3 +515,51 @@ async def test_absurd_token_counts_are_stored(
     assert call_id is not None
     await settle(engine, budget, call_id, usage=Usage(10**30, 0, reported_cost_usd=Decimal(0)))
     assert (await call_row(engine, call_id)).input_tokens == 10**15
+
+
+async def test_a_reservation_that_cannot_take_the_lock_leaves_nothing_behind(
+    engine: AsyncEngine, box: SecretBox, clock: Clock
+) -> None:
+    now = clock.now_ms
+    await configure(engine)
+    await add_key(engine, box)
+    budget = Budget()
+    g = await gate(engine, box, now)
+    async with engine.connect() as holder, engine.connect() as conn:
+        await conn.exec_driver_sql("PRAGMA busy_timeout=50")
+        await conn.commit()
+        await holder.exec_driver_sql("BEGIN IMMEDIATE")
+        with pytest.raises(sa.exc.OperationalError):
+            await budget.reserve(
+                conn,
+                job="triage",
+                gate=g,
+                request_bytes=0,
+                max_tokens=1_000,
+                stream_id=None,
+                run_id=None,
+                now_ms=now,
+            )
+        assert not conn.in_transaction()
+        await holder.rollback()
+    assert await spent(engine, now) == (0, 0)
+
+
+async def test_a_settlement_that_cannot_take_the_lock_can_be_made_again(
+    engine: AsyncEngine, box: SecretBox, clock: Clock
+) -> None:
+    now = clock.now_ms
+    await configure(engine)
+    await add_key(engine, box)
+    budget = Budget()
+    call_id = await reserve(engine, budget, await gate(engine, box, now), now, max_tokens=2_000)
+    assert call_id is not None
+    async with engine.connect() as holder, engine.connect() as conn:
+        await conn.exec_driver_sql("PRAGMA busy_timeout=50")
+        await conn.commit()
+        await holder.exec_driver_sql("BEGIN IMMEDIATE")
+        with pytest.raises(sa.exc.OperationalError):
+            await budget.settle(conn, call_id, outcome="ok", usage=Usage(10, 10), body=None)
+        await holder.rollback()
+    await settle(engine, budget, call_id, usage=Usage(10, 10))
+    assert (await call_row(engine, call_id)).outcome == "ok"

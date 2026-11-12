@@ -400,14 +400,6 @@ async def month_spend(conn: AsyncConnection, now_ms: int) -> tuple[int, int]:
     return int(row[0]), int(row[1])
 
 
-async def has_spend_event(conn: AsyncConnection, month: str, kind: str, cap: int) -> bool:
-    e = spend_events_table.c
-    found = await conn.execute(
-        select(e.id).where(e.month == month, e.kind == kind, e.cap_micro == cap)
-    )
-    return found.first() is not None
-
-
 async def record_spend_event(
     conn: AsyncConnection, *, month: str, kind: str, cap: int, at_ms: int, spent: int
 ) -> None:
