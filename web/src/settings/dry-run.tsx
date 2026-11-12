@@ -1,12 +1,14 @@
 import { useEffect, useState } from "preact/hooks";
 
 import { api } from "../api";
+import { ModelLine, type ModelStatus } from "../model-status";
 import { Panel, ErrorAlert, messageOf, useAction } from "../ui";
 
 type Answer = { dry_run: boolean };
 
 export function DryRun() {
   const [on, setOn] = useState<boolean | null>(null);
+  const [status, setStatus] = useState<ModelStatus | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const { busy, error, run } = useAction();
@@ -19,6 +21,14 @@ export function DryRun() {
       (failed: unknown) => {
         setLoadError(messageOf(failed));
       },
+    );
+    // Only for the hub's sentence when there is nothing to dry run with, so
+    // a failure here leaves the page as it is.
+    api<{ model: ModelStatus }>("GET", "/api/settings/spend").then(
+      (body) => {
+        setStatus(body.model);
+      },
+      () => undefined,
     );
   }, []);
 
@@ -68,6 +78,7 @@ export function DryRun() {
               Dry run
             </label>
           </div>
+          {status?.reason === "no_provider" && <ModelLine status={status} />}
           <ErrorAlert message={error} />
           <p role="status" aria-live="polite" class="result notice ok">
             {saved}
@@ -80,7 +91,7 @@ export function DryRun() {
             Each run builds the requests it would send to the model, after
             redaction and with the privacy level applied, and writes them to the
             hub's log instead of sending them. It needs no key and spends
-            nothing.
+            nothing. A provider and a model must be chosen first.
           </p>
         </div>
       </Panel>

@@ -4,9 +4,28 @@ import { expect, test } from "vitest";
 import { App } from "../app";
 import { signedInRoutes, stubApi } from "../test-helpers";
 
-async function openDryRun(dryRun: boolean) {
+const ON = {
+  state: "on",
+  reason: null,
+  sentence: null,
+  preset: "anthropic",
+  model: "test-model",
+  priced: true,
+  last_error: null,
+};
+const NO_PROVIDER = {
+  ...ON,
+  state: "off",
+  reason: "no_provider",
+  sentence: "No model provider is set up, so Panoptes runs without the model.",
+  preset: null,
+  model: null,
+};
+
+async function openDryRun(dryRun: boolean, model: object = ON) {
   const fetched = stubApi(
     signedInRoutes({
+      "GET /api/settings/spend": { body: { model } },
       "GET /api/settings/model": { body: { dry_run: dryRun } },
       "PATCH /api/settings/model": (call) => ({
         body: { dry_run: (call.body as { dry_run: boolean }).dry_run },
@@ -47,7 +66,7 @@ test("says what it does and does not do", async () => {
   await openDryRun(false);
   expect(
     screen.getByText(
-      "Each run builds the requests it would send to the model, after redaction and with the privacy level applied, and writes them to the hub's log instead of sending them. It needs no key and spends nothing.",
+      "Each run builds the requests it would send to the model, after redaction and with the privacy level applied, and writes them to the hub's log instead of sending them. It needs no key and spends nothing. A provider and a model must be chosen first.",
     ),
   ).toBeInTheDocument();
   expect(
@@ -65,6 +84,7 @@ test("says what it does and does not do", async () => {
 test("shows the hub's refusal and leaves the box as it was", async () => {
   stubApi(
     signedInRoutes({
+      "GET /api/settings/spend": { body: { model: ON } },
       "GET /api/settings/model": { body: { dry_run: false } },
       "PATCH /api/settings/model": {
         status: 422,
@@ -79,4 +99,22 @@ test("shows the hub's refusal and leaves the box as it was", async () => {
     "Those settings are not valid.",
   );
   expect(screen.getByLabelText("Dry run")).not.toBeChecked();
+});
+
+test("says in the hub's words when no provider or model is chosen", async () => {
+  await openDryRun(true, NO_PROVIDER);
+  expect(
+    await screen.findByText(
+      /No model provider is set up, so Panoptes runs without the model\./,
+    ),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Model providers" })).toHaveAttribute(
+    "href",
+    "/settings/model",
+  );
+});
+
+test("says nothing more when a provider and model are chosen", async () => {
+  await openDryRun(true);
+  expect(screen.queryByRole("link", { name: "Model providers" })).toBeNull();
 });
