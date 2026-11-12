@@ -2,8 +2,10 @@
 
 Everything that comes from a log or from the systems watched is untrusted, so each string that
 goes into the data section is redacted again here, whatever stage it passed before, and then
-hidden by the privacy level; the fixed part carries none of it. The strings that are Panoptes's
-own words (a group's kind and reason, a change's kind and the names of its details) are not."""
+hidden by the privacy level; the fixed part carries none of it. That includes the names of a
+change's details, and the context lines of a sample, which are redacted together since a secret can
+span lines. The strings that are Panoptes's own words (a group's kind and reason, a change's
+kind) are not."""
 
 import json
 import math
@@ -81,10 +83,20 @@ def build_request(
     if not groups:
         raise ValueError("A triage request needs at least one group.")
 
+    def clean(value: str) -> str:
+        # Redaction first, so that the hiding sees no secret.
+        return hide(redactor.redact(_encodable(value)))
+
     def text(value: str, limit: int = SAMPLE_BYTES) -> str:
-        # Redaction first, so that the hiding sees no secret, and the cut last, so that the limit
-        # holds for what is actually sent.
-        return _cut(hide(redactor.redact(_encodable(value))), limit)
+        # The cut comes last, so that the limit holds for what is actually sent.
+        return _cut(clean(value), limit)
+
+    def lines(values: Sequence[str]) -> list[str]:
+        # The rules read across lines (a key block, a key whose value is on the next line), so
+        # lines that belong together are redacted together and only then told apart again.
+        if not values:
+            return []
+        return [_cut(line, SAMPLE_BYTES) for line in clean("\n".join(values)).split("\n")]
 
     def optional(value: str | None) -> str | None:
         return None if value is None else text(value)
@@ -99,7 +111,7 @@ def build_request(
         "image": optional(stream.image),
     }
     data["groups"] = [
-        _group(label, group, text, optional) for label, group in zip(ids, groups, strict=True)
+        _group(label, group, text, lines) for label, group in zip(ids, groups, strict=True)
     ]
     return BuiltRequest(
         ModelRequest(
@@ -118,7 +130,7 @@ def _group(
     label: str,
     group: TriageGroup,
     text: Callable[[str], str],
-    optional: Callable[[str | None], str | None],
+    lines: Callable[[Sequence[str]], list[str]],
 ) -> dict[str, Any]:
     rate = group.rate_vs_baseline
     return {
@@ -135,7 +147,7 @@ def _group(
             {
                 "at": _iso(sample.at_ms),
                 "text": text(sample.text),
-                "context": [text(line) for line in sample.context],
+                "context": lines(sample.context),
             }
             for sample in group.samples
         ],
@@ -143,11 +155,21 @@ def _group(
             {
                 "at": _iso(change.at_ms),
                 "kind": change.kind,
-                "detail": {name: text(value) for name, value in change.detail.items()},
+                "detail": _detail(change.detail, text),
             }
             for change in group.changes
         ],
     }
+
+
+def _detail(detail: Mapping[str, str], text: Callable[[str], str]) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for name, value in detail.items():
+        # A name is text from outside like a value, and two that redact to the same name must
+        # not drop one another's value.
+        key = text(name)
+        result[key] = f"{result[key]}; {text(value)}" if key in result else text(value)
+    return result
 
 
 def _iso(ms: int) -> str:

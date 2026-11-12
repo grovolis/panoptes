@@ -190,7 +190,7 @@ def test_hide_runs_after_redaction_on_every_string() -> None:
         first["title"],
         first["samples"][0]["text"],
         first["samples"][0]["context"][0],
-        first["changes"][0]["detail"]["to"],
+        *next(iter(first["changes"][0]["detail"].items())),
     ]
     assert all(text.startswith("<") and text.endswith(">") for text in strings)
     assert len(seen) == len(strings)
@@ -245,3 +245,81 @@ def test_group_labels_are_the_only_group_like_words_the_data_adds() -> None:
 
     data = build(*(group(n) for n in range(1, 4))).request.data
     assert re.findall(r"\bg\d+\b", data) == ["g1", "g2", "g3"]
+
+
+def test_change_detail_names_are_redacted_and_hidden_too() -> None:
+    leaky = group(changes=[Change(MS, "image_changed", {"password=hunter2key": "value"})])
+    assert "hunter2key" not in build(leaky).request.data
+    seen: list[str] = []
+
+    def hide(text: str) -> str:
+        seen.append(text)
+        return f"<{text}>"
+
+    data = json.loads(
+        build(
+            group(changes=[Change(MS, "image_changed", {"to": "web:1.4"})]), hide=hide
+        ).request.data
+    )
+    assert data["groups"][0]["changes"][0]["detail"] == {"<to>": "<web:1.4>"}
+    assert "to" in seen
+
+
+def test_two_detail_names_that_become_the_same_keep_both_values() -> None:
+    leaky = group(
+        changes=[Change(MS, "x", {"password=hunter2one": "first", "password=hunter2two": "second"})]
+    )
+    detail = data_of(leaky)["groups"][0]["changes"][0]["detail"]
+    assert len(detail) == 1
+    assert "first" in next(iter(detail.values())) and "second" in next(iter(detail.values()))
+
+
+def test_a_secret_across_context_lines_is_redacted() -> None:
+    block = (
+        "-----BEGIN PRIVATE KEY-----",
+        "aGVsbG8gd29ybGQgdGhpcyBpcyBub3QgYSByZWFsIGtleQ",
+        "c2Vjb25kIGxpbmUgb2YgdGhlIHBsYWluIGZpeHR1cmU",
+        "-----END PRIVATE KEY-----",
+        "password:",
+        "  hunter2value",
+        "an ordinary line",
+    )
+    data = data_of(group(samples=[Sample(MS, "failed", context=block)]))
+    sent = data["groups"][0]["samples"][0]["context"]
+    joined = "\n".join(sent)
+    assert "aGVsbG8" not in joined
+    assert "c2Vjb25kIGxpbmU" not in joined
+    assert "hunter2value" not in joined
+    assert sent[-1] == "an ordinary line"
+
+
+def test_context_lines_are_hidden_after_redaction_and_still_separate_lines() -> None:
+    seen: list[str] = []
+
+    def hide(text: str) -> str:
+        seen.append(text)
+        return text.upper()
+
+    data = json.loads(
+        build(
+            group(samples=[Sample(MS, "s", context=("before password=hunter2", "after"))]),
+            hide=hide,
+        ).request.data
+    )
+    assert data["groups"][0]["samples"][0]["context"] == ["BEFORE PASSWORD=[REDACTED]", "AFTER"]
+    assert not any("hunter2" in text for text in seen)
+
+
+def test_context_lines_stay_capped_and_an_empty_context_stays_empty() -> None:
+    data = data_of(
+        group(
+            samples=[
+                Sample(MS, "a", context=("x" * 9_000, "short")),
+                Sample(MS, "b"),
+            ]
+        )
+    )
+    first, second = data["groups"][0]["samples"]
+    assert all(len(line.encode()) <= 2_048 for line in first["context"])
+    assert first["context"][-1] == "short"
+    assert second["context"] == []
