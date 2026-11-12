@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from panoptes.crypto import SecretBox
     from panoptes.pipeline.runner import RunSummary
     from panoptes.store.read import Overview
+    from panoptes.triage.dryrun import DryRunReport
 
 
 def _watcher_settings() -> Settings:
@@ -122,16 +123,28 @@ def run_once_command(arguments: argparse.Namespace) -> int:
     settings = _watcher_settings()
     prepare_data_dir(settings.data_dir)
     box = _open_database(settings)
-    summary = asyncio.run(_one_pass(settings, box))
+    report = None
+    if arguments.dry_run:
+        from panoptes.triage.dryrun import DryRunReport
+
+        report = DryRunReport()
+    summary = asyncio.run(_one_pass(settings, box, report))
     if arguments.json:
-        print(json.dumps(asdict(summary)))
+        found = asdict(summary)
+        if report is not None:
+            found["dry_run"] = report.as_json()
+        print(json.dumps(found))
     else:
+        if report is not None:
+            print(report.text())
         print(_summary_text(summary), end="")
     # A pass that did not happen, or was not recorded, is not a success for a script to build on.
     return 0 if summary.run_id is not None else 1
 
 
-async def _one_pass(settings: Settings, box: SecretBox) -> RunSummary:
+async def _one_pass(
+    settings: Settings, box: SecretBox, report: DryRunReport | None = None
+) -> RunSummary:
     from panoptes.db.engine import create_engine
     from panoptes.sources.local import LocalRuns, close_sources, open_local_sources
 
@@ -139,7 +152,8 @@ async def _one_pass(settings: Settings, box: SecretBox) -> RunSummary:
     try:
         sources = await open_local_sources(engine, settings.docker_host)
         try:
-            return await LocalRuns(box)(engine, sources)
+            # A dry run for this pass alone: the stored setting stays as the owner left it.
+            return await LocalRuns(box, report, dry_run=report is not None)(engine, sources)
         finally:
             await close_sources(sources)
     finally:

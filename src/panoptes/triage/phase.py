@@ -215,11 +215,14 @@ async def triage_pass(
     settings: PipelineSettings,
     redactor: Redactor,
     dry_run_sink: DryRunSink | None = None,
+    dry_run: bool = False,
     renew: Renew | None = None,
 ) -> TriageTally:
     count = _Count()
     try:
-        await _triage(engine, box, now_ms, run_id, settings, redactor, dry_run_sink, renew, count)
+        await _triage(
+            engine, box, now_ms, run_id, settings, redactor, dry_run_sink, dry_run, renew, count
+        )
     except Exception as exc:
         count.errors.append(f"The issues found could not be settled. {_unexpected(exc, 'triage')}")
     return count.tally()
@@ -233,11 +236,12 @@ async def _triage(
     settings: PipelineSettings,
     redactor: Redactor,
     sink: DryRunSink | None,
+    force_dry_run: bool,
     renew: Renew | None,
     count: _Count,
 ) -> None:
     async with engine.connect() as conn:
-        gate = await triage_gate(conn, box, now_ms)
+        gate = await triage_gate(conn, box, now_ms, dry_run=force_dry_run)
         pending = await store.pending_issues(conn, now_ms - now_ms % _HOUR_MS)
         reads_badly = await _reads_badly(conn, pending, settings)
     if not pending:

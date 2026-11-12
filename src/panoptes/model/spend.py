@@ -125,7 +125,11 @@ async def spend_state(conn: AsyncConnection, settings: ModelSettings, now_ms: in
     return Spend(month, spent, tokens, state)
 
 
-async def triage_gate(conn: AsyncConnection, box: SecretBox, now_ms: int) -> Gate:
+async def triage_gate(
+    conn: AsyncConnection, box: SecretBox, now_ms: int, *, dry_run: bool = False
+) -> Gate:
+    """`dry_run` is a caller asking for one without the setting, as `run-once --dry-run` does for
+    its one pass, so that the owner's own setting is never touched."""
     settings = await get_model_settings(conn)
     job = settings.triage
     preset = None if job.preset is None else PRESETS[job.preset]
@@ -138,7 +142,7 @@ async def triage_gate(conn: AsyncConnection, box: SecretBox, now_ms: int) -> Gat
         return closed("no_provider")
     price = price_for(preset, model, job.price)
     # A dry run calls nothing and spends nothing, so it needs neither a key nor room under a cap.
-    if settings.dry_run:
+    if settings.dry_run or dry_run:
         return closed("dry_run", price)
     key = None
     if preset.auth != "none":

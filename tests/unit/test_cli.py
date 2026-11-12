@@ -328,3 +328,28 @@ def test_the_recovery_commands_import_what_they_need_only_when_they_run() -> Non
         [sys.executable, "-c", script], capture_output=True, text=True, check=True, timeout=60
     )
     assert result.stdout.splitlines()[-1] == "imported:"
+
+
+@pytest.mark.parametrize(("flags", "dry_run"), [([], False), (["--dry-run"], True)])
+def test_run_once_takes_a_dry_run_flag(
+    monkeypatch: pytest.MonkeyPatch, flags: list[str], dry_run: bool
+) -> None:
+    from panoptes import commands
+
+    seen: list[Any] = []
+
+    def record(arguments: Any) -> int:
+        seen.append(arguments)
+        return 0
+
+    monkeypatch.setattr(commands, "run_once_command", record)
+    assert main(["run-once", *flags, "--json"]) == 0
+    [arguments] = seen
+    assert arguments.dry_run is dry_run and arguments.json is True
+
+
+def test_only_run_once_takes_a_dry_run_flag(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        main(["status", "--dry-run"])
+    assert stopped.value.code == 2
+    assert "--dry-run" in capsys.readouterr().err

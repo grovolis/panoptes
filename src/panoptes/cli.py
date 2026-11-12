@@ -93,6 +93,11 @@ def _parsed(argv: list[str]) -> int:
         "hub", help="run the hub: migrate the database, serve the web app and watch"
     )
     run_once = commands.add_parser("run-once", help="watch once now and print what the run found")
+    run_once.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="print what would be sent to the model instead of sending it, for this run only",
+    )
     status = commands.add_parser("status", help="print the sources, streams, last run and issues")
     for command in (run_once, status):
         command.add_argument("--json", action="store_true", help="print one JSON object")

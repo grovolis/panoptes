@@ -25,6 +25,7 @@ from panoptes.pipeline.scheduler import Scheduler
 from panoptes.sources.base import Source
 from panoptes.sources.local import LocalRuns, close_sources, open_local_sources
 from panoptes.store.settings import get_pipeline_settings
+from panoptes.triage.dryrun import DryRunLog
 
 
 def _wall_clock_ms() -> int:
@@ -62,7 +63,9 @@ def create_app(
             # What the dashboard counts the next run from, since a changed setting waits for a
             # restart.
             started.state.interval_seconds = interval
-            scheduler = Scheduler(engine, opened, interval_seconds=interval, run=LocalRuns(box))
+            scheduler = Scheduler(
+                engine, opened, interval_seconds=interval, run=LocalRuns(box, DryRunLog())
+            )
             await scheduler.start()
             try:
                 yield
