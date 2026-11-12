@@ -10,6 +10,7 @@ import {
   JobFields,
   KeyField,
   type ModelSettings,
+  NO_DEFAULT_MODEL,
   OtherErrors,
   type Preset,
   addressHint,
@@ -501,6 +502,7 @@ function ModelProvider(props: { onContinue: () => void }) {
         setValue({
           ...NO_JOB,
           preset: saved.triage.preset,
+          model: saved.triage.model,
           base_url: saved.triage.base_url,
         });
         // The hub says whether a key is set only for the presets in use.
@@ -517,24 +519,28 @@ function ModelProvider(props: { onContinue: () => void }) {
   }, []);
 
   const preset = presets?.find((p) => p.id === value.preset);
+  // A preset with no model of its own needs one named, or the hub would run
+  // without the model.
+  const modelShown = preset !== undefined && preset.triage_model === null;
   const blocked =
     presets === null ||
     (preset !== undefined &&
       ((preset.key_required && keys[preset.id] !== true) ||
-        (needsAddress(preset) && value.base_url === null)));
+        (needsAddress(preset) && value.base_url === null) ||
+        (modelShown && value.model === null)));
 
   function submit(event: Event) {
     event.preventDefault();
     if (blocked) return;
     setErrors({});
     // One choice serves both jobs, so the digest needs no step of its own.
-    const job =
-      value.base_url === null
-        ? { preset: value.preset }
-        : { preset: value.preset, base_url: value.base_url };
+    const job: Partial<JobValue> = { preset: value.preset };
+    if (value.base_url !== null) job.base_url = value.base_url;
+    const triage = modelShown ? { ...job, model: value.model } : job;
+    const digest = modelShown && preset.digest_model === null ? triage : job;
     void run(async () => {
       try {
-        await api("PATCH", "/api/settings/model", { triage: job, digest: job });
+        await api("PATCH", "/api/settings/model", { triage, digest });
         props.onContinue();
       } catch (refused) {
         if (refused instanceof ApiError && refused.fields !== undefined) {
@@ -569,6 +575,23 @@ function ModelProvider(props: { onContinue: () => void }) {
               compact
               onChange={setValue}
             />
+            {modelShown && (
+              <div class="fields">
+                <TextField
+                  label="Model"
+                  value={value.model ?? ""}
+                  required
+                  hint={NO_DEFAULT_MODEL}
+                  error={errors["triage.model"] ?? errors["digest.model"]}
+                  onInput={(text) => {
+                    setValue({
+                      ...value,
+                      model: text.trim() === "" ? null : text,
+                    });
+                  }}
+                />
+              </div>
+            )}
             {preset !== undefined && addressShown && (
               <div class="fields">
                 <TextField
@@ -604,6 +627,7 @@ function ModelProvider(props: { onContinue: () => void }) {
                 ...shownFields("triage", presets, value, true),
                 "triage.base_url",
                 "digest.base_url",
+                ...(modelShown ? ["triage.model", "digest.model"] : []),
               ]}
             />
           </>

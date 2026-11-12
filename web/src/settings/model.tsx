@@ -68,6 +68,9 @@ export type ModelSettings = {
 const MAX_ABOUT_SETUP = 2000;
 const NO_PRICE =
   "No known price for this model. Enter one to use a cap in dollars.";
+export const NO_DEFAULT_MODEL =
+  "This preset has no default model, so enter one.";
+export const MODEL_NEEDED = "Enter the model's name.";
 const LOCALHOST =
   "Inside the Panoptes container, localhost is the container itself. Use the address of the machine that runs the model.";
 
@@ -81,6 +84,26 @@ export function needsAddress(p: Preset): boolean {
 
 function defaultModel(preset: Preset, job: Job): string | null {
   return job === "triage" ? preset.triage_model : preset.digest_model;
+}
+
+// The jobs whose chosen preset has no model of its own and none typed, which
+// the hub would accept and then run without the model.
+export function missingModels(
+  presets: Preset[],
+  jobs: Partial<Record<Job, JobValue>>,
+): Record<string, string> {
+  const missing: Record<string, string> = {};
+  for (const [job, value] of Object.entries(jobs) as [Job, JobValue][]) {
+    const preset = presets.find((p) => p.id === value.preset);
+    if (
+      preset !== undefined &&
+      value.model === null &&
+      defaultModel(preset, job) === null
+    ) {
+      missing[`${job}.model`] = MODEL_NEEDED;
+    }
+  }
+  return missing;
 }
 
 // A blank field leaves the choice to the preset.
@@ -327,9 +350,12 @@ export function JobFields(props: {
           <TextField
             label="Model"
             value={value.model ?? ""}
+            required={fallback === null}
             placeholder={fallback ?? undefined}
             hint={
-              fallback === null ? undefined : `Leave empty for ${fallback}.`
+              fallback === null
+                ? NO_DEFAULT_MODEL
+                : `Leave empty for ${fallback}.`
             }
             error={error("model")}
             onInput={(text) => {
@@ -727,9 +753,14 @@ export function ModelProviders() {
 
   function submit(event: Event) {
     event.preventDefault();
-    if (form === null || saved === null) return;
+    if (form === null || saved === null || presets === null) return;
     setDone(false);
-    setErrors({});
+    const missing = missingModels(presets, {
+      triage: form.triage,
+      digest: form.digest,
+    });
+    setErrors(missing);
+    if (Object.keys(missing).length > 0) return;
     const body = changesOf(saved, form);
     void run(async () => {
       try {

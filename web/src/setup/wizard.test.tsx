@@ -47,6 +47,8 @@ const presets = [
     adapter: "anthropic",
     base_url: "https://api.anthropic.com",
     auth: "x_api_key",
+    triage_model: "small-model",
+    digest_model: "large-model",
     tested: true,
   }),
   preset({
@@ -64,6 +66,12 @@ const presets = [
     base_url: null,
     key_required: false,
     capability: "prompt_only",
+  }),
+  preset({
+    id: "router",
+    name: "Router",
+    key_required: false,
+    digest_model: "router-digest-model",
   }),
 ];
 
@@ -672,11 +680,19 @@ test("a provider without a key needs none to go on", async () => {
       "Inside the Panoptes container, localhost is the container itself. Use the address of the machine that runs the model.",
     ),
   ).toBeInTheDocument();
-  press("Continue");
+  // Ollama has no model of its own, so one must be named.
+  const next = screen.getByRole("button", { name: "Continue" });
+  expect(next).toHaveAttribute("aria-disabled", "true");
+  expect(
+    screen.getByText("This preset has no default model, so enter one."),
+  ).toBeInTheDocument();
+  fill("Model", "local-model");
+  expect(next).not.toHaveAttribute("aria-disabled");
+  fireEvent.click(next);
   await screen.findByRole("heading", { name: "Choose volume and privacy" });
   expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
-    triage: { preset: "ollama" },
-    digest: { preset: "ollama" },
+    triage: { preset: "ollama", model: "local-model" },
+    digest: { preset: "ollama", model: "local-model" },
   });
 });
 
@@ -696,12 +712,21 @@ test("needs an address for custom", async () => {
     screen.getByText("Custom needs the address of the server."),
   ).toBeInTheDocument();
   fill("Address", "https://llm.example.org");
+  fill("Model", "custom-model");
   expect(next).not.toHaveAttribute("aria-disabled");
   fireEvent.click(next);
   await screen.findByRole("heading", { name: "Choose volume and privacy" });
   expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
-    triage: { preset: "custom", base_url: "https://llm.example.org" },
-    digest: { preset: "custom", base_url: "https://llm.example.org" },
+    triage: {
+      preset: "custom",
+      model: "custom-model",
+      base_url: "https://llm.example.org",
+    },
+    digest: {
+      preset: "custom",
+      model: "custom-model",
+      base_url: "https://llm.example.org",
+    },
   });
 });
 
@@ -720,6 +745,7 @@ test("shows the hub's refusal of the address and stays", async () => {
   });
   chooseProvider("custom");
   fill("Address", "llm.example.org");
+  fill("Model", "custom-model");
   press("Continue");
   expect(
     await screen.findByText("The address must start with http:// or https://."),
@@ -731,6 +757,26 @@ test("shows the hub's refusal of the address and stays", async () => {
   expect(
     screen.getByRole("heading", { name: "Choose a model provider" }),
   ).toBeInTheDocument();
+});
+
+test("the digest keeps the preset's own model when it has one", async () => {
+  const fetched = await reachModel({
+    "PATCH /api/settings/model": { body: model() },
+  });
+  chooseProvider("router");
+  fill("Model", "router-model");
+  press("Continue");
+  await screen.findByRole("heading", { name: "Choose volume and privacy" });
+  expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
+    triage: { preset: "router", model: "router-model" },
+    digest: { preset: "router" },
+  });
+});
+
+test("a preset with its own model shows no model field", async () => {
+  await reachModel();
+  chooseProvider("anthropic");
+  expect(screen.queryByLabelText("Model")).not.toBeInTheDocument();
 });
 
 test("skips without a model", async () => {

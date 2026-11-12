@@ -229,10 +229,15 @@ test("a preset that needs an address sends it with the preset", async () => {
   const triage = panel("Triage");
   choose(triage.getByLabelText("Provider"), "azure");
   fill("Address", "https://resource.example.org");
+  fill("Model", "deployment-name");
   press("Save");
   await screen.findByText("Saved.");
   expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
-    triage: { preset: "azure", base_url: "https://resource.example.org" },
+    triage: {
+      preset: "azure",
+      model: "deployment-name",
+      base_url: "https://resource.example.org",
+    },
   });
 });
 
@@ -251,6 +256,7 @@ test("shows a field's refusal under it", async () => {
   });
   const triage = panel("Triage");
   choose(triage.getByLabelText("Provider"), "azure");
+  fill("Model", "deployment-name");
   press("Save");
   const message = await screen.findByText(
     "Needed for this preset, which has no address of its own.",
@@ -525,6 +531,33 @@ test("a compact job lists the refusals of the fields it leaves out", () => {
     ),
   ).toBeInTheDocument();
   expect(screen.queryByText(/^triage\.preset:/)).not.toBeInTheDocument();
+});
+
+test("a preset with no default model needs one before it is saved", async () => {
+  const fetched = await openModel({
+    "PATCH /api/settings/model": {
+      body: settings({
+        triage: job({ preset: "ollama", model: "local-model" }),
+      }),
+    },
+  });
+  const triage = panel("Triage");
+  choose(triage.getByLabelText("Provider"), "ollama");
+  expect(
+    triage.getByText("This preset has no default model, so enter one."),
+  ).toBeInTheDocument();
+  press("Save");
+  expect(
+    await triage.findByText("Enter the model's name."),
+  ).toBeInTheDocument();
+  expect(fetched.to("PATCH /api/settings/model")).toHaveLength(0);
+  expect(screen.queryByText("Saved.")).not.toBeInTheDocument();
+  fill("Model", "local-model");
+  press("Save");
+  await screen.findByText("Saved.");
+  expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
+    triage: { preset: "ollama", model: "local-model" },
+  });
 });
 
 test("a local preset's address says what localhost is in the container", async () => {
