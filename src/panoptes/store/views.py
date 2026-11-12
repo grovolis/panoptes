@@ -267,8 +267,15 @@ def _rank() -> Any:
         (c.status == str(Status.WORSE), _WORSE_RANK),
         (c.status == str(Status.RETURNED), _RETURNED_RANK),
         (c.status.in_(_NEW), _NEW_RANK),
-        # Only the model's own alert is urgent; one the owner pinned keeps its episode's reason.
-        (and_(alert, func.json_extract(c.verdict, "$.by") == "model"), _URGENT_RANK),
+        # Urgent is an alert the model itself gave; one a pin raised keeps its episode's reason.
+        (
+            and_(
+                alert,
+                func.json_extract(c.verdict, "$.by") == "model",
+                func.json_extract(c.verdict, "$.base") == "alert",
+            ),
+            _URGENT_RANK,
+        ),
         (and_(alert, c.escalated_ms >= c.episode_started_ms), _WORSE_RANK),
         (and_(alert, c.episode_started_ms > c.first_seen_ms), _RETURNED_RANK),
         (alert, _NEW_RANK),
