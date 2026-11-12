@@ -97,8 +97,8 @@ src/panoptes/           the hub
                         model.py, the model provider's settings, the presets and the write-only
                         provider keys, the health endpoint and static file serving
   db/                   the SQLite engine, the tables in schema.py and the Alembic migrations
-  model/                the provider presets, as data (see providers.md), and the adapters
-                        that call Anthropic and OpenAI-compatible APIs
+  model/                the provider presets, as data (see providers.md), the adapters
+                        that call Anthropic and OpenAI-compatible APIs, and spend and the caps
   auth/                 credentials: password rules and Argon2id hashing, the bundled list of common
                         passwords, TOTP, recovery and setup codes, sign-in throttling and session tokens
   store/                what the watcher reads and writes in the database, and the account,

@@ -63,6 +63,18 @@ Where a page did not settle a value, the preset takes the cautious one and says 
 
 Spend is worked out from each response's token counts and a price per million tokens. Only Anthropic's prices are built in, because only Anthropic's own pages stated them for the models Panoptes suggests: `claude-haiku-5-5` at $0.10 for input, $0.50 for output, $0.01 for cache reads and $0.125 for cache writes, and `claude-sonnet-5-5` at $2, $10, $0.10 and $2.50. For any other provider or model you enter the price yourself when you want a spending cap, from the provider's pricing page. Local presets cost nothing, whatever price is entered.
 
+## Spending
+
+You can set a monthly cap in US dollars, from $0.01 to $100 000, and a monthly cap in tokens, from 1 000 to 10 000 000 000, either or both. A month is the calendar month in UTC. Each call to a model is counted at what it cost: the provider's own figure when it reports one, otherwise its tokens at the price per million, with input, output, cache reads and cache writes each at their own price. A model whose price has no cache prices has its cache tokens counted at the input price. Spend is kept in whole millionths of a dollar, rounded up.
+
+A dollar cap needs a price for the model triage uses, or a token cap beside it, because without a price Panoptes cannot tell what a call costs. Until it has one, triage runs without the model. Local presets cost nothing, so a cap never stops them, though a token cap still does.
+
+Before a call is sent it is written down at the most it could cost: every byte of the request counted as a token at the dearer of the input and cache-write prices, and the whole reply the request allows at the output price. Against the token cap it counts as its bytes plus the reply's limit. A call that could take the month past either cap is not sent. When the reply arrives the reservation is replaced by what the call cost. A call that times out, or is cut short when Panoptes stops, keeps its reservation, since the provider may bill for it anyway. Reservations are made one at a time under the database's write lock, so calls made together cannot between them pass a cap.
+
+A provider that reports a cost above the reservation is taken at its word, so a single call can go past the cap by that difference. The cap then blocks every call after it, which is the bound on how far spend can go over.
+
+At 80 % of a cap, and when a cap is reached or a call is refused under it, Panoptes records the event once for that month and that cap. Once a cap is reached, triage runs without the model: hard rules still alert, issues are still tracked, and the digest is a plain list. It uses the model again at the start of the next month, or as soon as you raise the cap or remove it. `GET /api/settings/spend` shows the month's spend and tokens, the caps, the state (`ok`, `warning` or `capped`) and, when triage cannot use the model, why.
+
 ## Addresses from inside a container
 
 `localhost` inside the Panoptes container is the container, not your machine. The local presets start with `localhost` because that is where the servers listen by default, but when Panoptes runs in Docker you will usually change the address to one the container can reach:

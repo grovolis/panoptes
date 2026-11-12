@@ -389,9 +389,9 @@ async def test_values_are_checked_for_type_and_range(signed_in: AsyncClient) -> 
         assert list(await refused(signed_in, {"monthly_cap_usd": value})) == ["monthly_cap_usd"]
     for value in (-1, "5", 1.5, True, 10**16):
         assert list(await refused(signed_in, {"monthly_token_cap": value})) == ["monthly_token_cap"]
-    ok = await patch(signed_in, {"monthly_cap_usd": None, "monthly_token_cap": 0})
+    ok = await patch(signed_in, {"monthly_cap_usd": None, "monthly_token_cap": 1_000})
     assert ok.status_code == 200
-    assert ok.json()["monthly_cap_usd"] is None and ok.json()["monthly_token_cap"] == 0
+    assert ok.json()["monthly_cap_usd"] is None and ok.json()["monthly_token_cap"] == 1_000
 
 
 async def test_a_refused_change_writes_nothing(signed_in: AsyncClient, engine: AsyncEngine) -> None:
