@@ -46,6 +46,7 @@ async def test_every_api_route_needs_a_session_except_the_public_ones(
         "/api/streams/{stream_id}/logs",
         "/api/settings/model",
         "/api/settings/presets",
+        "/api/settings/spend",
     ):
         assert ("GET", route) in protected
     assert ("PATCH", "/api/settings/model") in protected

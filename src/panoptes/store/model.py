@@ -5,6 +5,8 @@ Provider keys are not part of it: they are sealed secrets, named by `key_name`.
 
 import json
 from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
@@ -23,10 +25,12 @@ from pydantic import (
     model_validator,
 )
 from pydantic_core import PydanticCustomError
-from sqlalchemy import Text, cast, select
+from sqlalchemy import Text, cast, func, insert, select, update
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from panoptes.db.schema import settings
+from panoptes.db.schema import model_calls, settings
+from panoptes.db.schema import spend_events as spend_events_table
 from panoptes.model.presets import PRESETS, Capability, Price
 from panoptes.store.settings import InvalidSettings, set_setting, warn_once
 
@@ -38,7 +42,8 @@ MAX_BASE_URL = 500
 MIN_TIMEOUT, MAX_TIMEOUT = 5, 300
 # Dollars, far above any bill or price, so that arithmetic on them stays small.
 _MAX_MONEY = Decimal(1_000_000_000)
-_MAX_TOKENS = 10**15
+MIN_CAP_USD, MAX_CAP_USD = Decimal("0.01"), Decimal(100_000)
+MIN_TOKEN_CAP, MAX_TOKEN_CAP = 1_000, 10_000_000_000
 _MAX_NAME_ECHOED = 80
 
 
@@ -59,6 +64,12 @@ Money = Annotated[
     Field(ge=0, le=_MAX_MONEY, decimal_places=6, allow_inf_nan=False),
 ]
 _MONEY: TypeAdapter[Decimal] = TypeAdapter(Money)
+# At most six decimals, since spend is counted in whole micro-dollars.
+CapUsd = Annotated[
+    Decimal,
+    BeforeValidator(_not_bool),
+    Field(ge=MIN_CAP_USD, le=MAX_CAP_USD, decimal_places=6, allow_inf_nan=False),
+]
 _PRICE_FIELDS = ("input", "output", "cache_read", "cache_write")
 
 
@@ -176,9 +187,8 @@ class ModelSettings(BaseModel):
     dry_run: StrictBool = False
     keep_request_bodies: StrictBool = False
     timeout_seconds: StrictInt = Field(default=60, ge=MIN_TIMEOUT, le=MAX_TIMEOUT)
-    # Simple bounds for now; the spending cap adds the rules it needs.
-    monthly_cap_usd: Money | None = None
-    monthly_token_cap: StrictInt | None = Field(default=None, ge=0, le=_MAX_TOKENS)
+    monthly_cap_usd: CapUsd | None = None
+    monthly_token_cap: StrictInt | None = Field(default=None, ge=MIN_TOKEN_CAP, le=MAX_TOKEN_CAP)
 
     @field_validator("about_setup")
     @classmethod
@@ -208,8 +218,12 @@ _SENTENCES = {
     "dry_run": "Must be true or false.",
     "keep_request_bodies": "Must be true or false.",
     "timeout_seconds": f"Must be a whole number from {MIN_TIMEOUT} to {MAX_TIMEOUT}.",
-    "monthly_cap_usd": "Must be an amount of dollars from 0 to 1000000000, or null.",
-    "monthly_token_cap": f"Must be a whole number from 0 to {_MAX_TOKENS}, or null.",
+    "monthly_cap_usd": (
+        f"Must be an amount of dollars from {MIN_CAP_USD} to {MAX_CAP_USD}, or null."
+    ),
+    "monthly_token_cap": (
+        f"Must be a whole number from {MIN_TOKEN_CAP} to {MAX_TOKEN_CAP}, or null."
+    ),
     "triage": "Must be an object.",
     "digest": "Must be an object.",
 }
@@ -282,3 +296,126 @@ async def set_model_settings(conn: AsyncConnection, changes: Mapping[str, object
         raise InvalidSettings(_problems(error)) from None
     await set_setting(conn, ROW, checked.model_dump(mode="json"))
     return checked
+
+
+def month_of(now_ms: int) -> str:
+    """The UTC calendar month a time falls in, as `2026-11`, which is the month a cap covers."""
+    return datetime.fromtimestamp(now_ms / 1000, UTC).strftime("%Y-%m")
+
+
+def _month_range(now_ms: int) -> tuple[int, int]:
+    moment = datetime.fromtimestamp(now_ms / 1000, UTC)
+    start = moment.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    end = (
+        start.replace(year=start.year + 1, month=1)
+        if start.month == 12
+        else start.replace(month=start.month + 1)
+    )
+    return int(start.timestamp() * 1000), int(end.timestamp() * 1000)
+
+
+@dataclass(frozen=True)
+class SpendEvent:
+    id: int
+    month: str
+    # `warning` and `cap` for the cap in dollars, `token_warning` and `token_cap` for tokens.
+    kind: str
+    # The cap the event is for, in micro-dollars or in tokens.
+    cap_micro: int
+    at_ms: int
+    spent_micro: int
+
+
+async def insert_call(
+    conn: AsyncConnection,
+    *,
+    at_ms: int,
+    job: str,
+    preset: str,
+    model: str,
+    run_id: int | None,
+    stream_id: int | None,
+    estimated_tokens: tuple[int, int],
+    reserved_micro: int,
+) -> int:
+    result = await conn.execute(
+        insert(model_calls)
+        .returning(model_calls.c.id)
+        .values(
+            at_ms=at_ms,
+            job=job,
+            preset=preset,
+            model=model,
+            run_id=run_id,
+            stream_id=stream_id,
+            outcome="reserved",
+            input_tokens=estimated_tokens[0],
+            output_tokens=estimated_tokens[1],
+            cache_read_tokens=0,
+            cache_write_tokens=0,
+            cost_micro=reserved_micro,
+            cost_source="reservation",
+        )
+    )
+    return int(result.scalar_one())
+
+
+async def finish_call(
+    conn: AsyncConnection,
+    call_id: int,
+    *,
+    outcome: str,
+    tokens: tuple[int, int, int, int] | None,
+    cost: tuple[int, str] | None,
+    body: str | None,
+) -> None:
+    """Record how a call ended. Without tokens or a cost the reservation's figures stay."""
+    values: dict[str, object] = {"outcome": outcome, "request_body": body}
+    if tokens is not None:
+        values |= dict(
+            zip(
+                ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens"),
+                tokens,
+                strict=True,
+            )
+        )
+    if cost is not None:
+        values |= {"cost_micro": cost[0], "cost_source": cost[1]}
+    await conn.execute(update(model_calls).where(model_calls.c.id == call_id).values(**values))
+
+
+async def month_spend(conn: AsyncConnection, now_ms: int) -> tuple[int, int]:
+    """What this UTC month's calls cost in micro-dollars, and their tokens, reservations
+    included."""
+    start, end = _month_range(now_ms)
+    c = model_calls.c
+    tokens = c.input_tokens + c.output_tokens + c.cache_read_tokens + c.cache_write_tokens
+    row = (
+        await conn.execute(
+            select(func.coalesce(func.sum(c.cost_micro), 0), func.coalesce(func.sum(tokens), 0))
+            .where(c.at_ms >= start)
+            .where(c.at_ms < end)
+        )
+    ).one()
+    return int(row[0]), int(row[1])
+
+
+async def record_spend_event(
+    conn: AsyncConnection, *, month: str, kind: str, cap: int, at_ms: int, spent: int
+) -> None:
+    """Once for each month, kind and cap; a second time is ignored."""
+    await conn.execute(
+        sqlite_insert(spend_events_table)
+        .values(month=month, kind=kind, cap_micro=cap, at_ms=at_ms, spent_micro=spent)
+        .on_conflict_do_nothing()
+    )
+
+
+async def spend_events(conn: AsyncConnection, since_ms: int) -> list[SpendEvent]:
+    e = spend_events_table.c
+    rows = await conn.execute(
+        select(e.id, e.month, e.kind, e.cap_micro, e.at_ms, e.spent_micro)
+        .where(e.at_ms >= since_ms)
+        .order_by(e.id)
+    )
+    return [SpendEvent(*row) for row in rows]

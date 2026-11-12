@@ -1,6 +1,7 @@
 """The model provider's settings, the presets to choose from and the write-only provider keys."""
 
 import json
+from decimal import Decimal
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
@@ -14,6 +15,7 @@ from panoptes.api.settings import (
     read_body,
 )
 from panoptes.model.presets import PRESETS, Preset, Price
+from panoptes.model.spend import spend_state, triage_gate
 from panoptes.store.model import (
     ModelSettings,
     get_model_settings,
@@ -112,6 +114,28 @@ async def change_model(request: Request) -> JSONResponse:
         fields = {name[:MAX_KEY_ECHOED]: reason for name, reason in error.fields.items()}
         return JSONResponse(status_code=422, content={"detail": INVALID_SETTINGS, "fields": fields})
     return await _settings_body(request, changed)
+
+
+@router.get("/api/settings/spend")
+async def read_spend(request: Request) -> JSONResponse:
+    now_ms = request.app.state.clock()
+    async with request.app.state.engine.connect() as conn:
+        gate = await triage_gate(conn, request.app.state.box, now_ms)
+        # The settings the gate read, so that the caps and the state agree.
+        settings = gate.settings
+        spend = await spend_state(conn, settings, now_ms)
+    cap = settings.monthly_cap_usd
+    return JSONResponse(
+        {
+            "cap_usd": None if cap is None else str(cap),
+            "token_cap": settings.monthly_token_cap,
+            "spent_usd": f"{Decimal(spend.spent_micro).scaleb(-6):.6f}",
+            "tokens": spend.tokens,
+            "month": spend.month,
+            "state": spend.state,
+            "gate": gate.reason,
+        }
+    )
 
 
 def _checked_key(body: dict[str, Any]) -> str | None:
