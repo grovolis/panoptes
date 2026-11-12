@@ -1757,3 +1757,49 @@ async def test_every_kept_sample_has_its_own_context(env: Env) -> None:
     assert await env.samples(issue.id, "first") == ["ERROR job 1 failed"]
     assert await env.samples(issue.id, "recent") == ["ERROR job 3 failed"]
     assert await contexts(env, issue.id) == [["INFO a", "INFO b"], ["INFO c", "INFO d"]]
+
+
+def long_key_block(lines: int = 300) -> tuple[list[str], list[str]]:
+    """A key block logged a line at a time, longer than a block is joined into one event, and
+    its body lines."""
+    body = [(f"FakeKeyLine{n:03d}Q" + secret_corpus.KEY_BODY[0])[:64] for n in range(lines)]
+    begin, end = f"{DASHES}BEGIN RSA PRIVATE KEY{DASHES}", f"{DASHES}END RSA PRIVATE KEY{DASHES}"
+    return [begin, *body, end], body
+
+
+async def stored_context(env: Env) -> str:
+    rows = await env.rows(schema.issue_samples)
+    return "\n".join(line for row in rows for line in row.context or [])
+
+
+async def test_a_long_key_block_after_a_sample_never_reaches_its_context(env: Env) -> None:
+    await env.setting("pipeline.triage_context_lines", 2)
+    block, body = long_key_block()
+    block[0] = err(f"loading key {block[0]}")
+    env.fake.add("app", lines=[info("starting"), *block, info("started")])
+    await env.run(T0)
+    assert await env.issues() != []
+    kept = await stored_context(env)
+    assert not any(line in kept for line in body)
+
+
+async def test_a_long_key_block_before_a_sample_never_reaches_its_context(env: Env) -> None:
+    await env.setting("pipeline.triage_context_lines", 2)
+    block, body = long_key_block()
+    env.fake.add("app", lines=[info("starting"), *block, err("job 4 failed"), info("done")])
+    await env.run(T0)
+    assert len(await env.issues()) == 1
+    kept = await stored_context(env)
+    assert not any(line in kept for line in body)
+    assert kept.endswith("INFO done")
+
+
+async def test_context_is_left_out_when_what_comes_before_cannot_be_placed(env: Env) -> None:
+    # The batch starts inside lines with no level, which may be the end of a block whose start
+    # was read in an earlier pass.
+    await env.setting("pipeline.triage_context_lines", 2)
+    _, body = long_key_block(80)
+    env.fake.add("app", lines=[*body, err("job 4 failed"), info("done")])
+    await env.run(T0)
+    [issue] = await env.issues()
+    assert await contexts(env, issue.id) == [None]

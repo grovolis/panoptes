@@ -15,14 +15,14 @@ import functools
 import json
 import logging
 import traceback
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from pathlib import Path
 from typing import Literal
 
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.crypto import SecretBox
 from panoptes.model.base import ModelReply, Provider, ProviderError, Usage
@@ -239,9 +239,10 @@ async def _triage(
     async with engine.connect() as conn:
         gate = await triage_gate(conn, box, now_ms)
         pending = await store.pending_issues(conn, now_ms - now_ms % _HOUR_MS)
+        reads_badly = await _reads_badly(conn, pending, settings)
     if not pending:
         return
-    plan = _plan(pending, now_ms, settings)
+    plan = _plan(pending, now_ms, settings, reads_badly)
     sending = gate.available
     dry_run = gate.reason == "dry_run" and sink is not None
     if not sending and not dry_run:
@@ -286,7 +287,12 @@ async def _triage(
         count.errors.append(TAKEN_OVER_AFTER)
 
 
-def _plan(pending: Sequence[PendingIssue], now_ms: int, settings: PipelineSettings) -> _Plan:
+def _plan(
+    pending: Sequence[PendingIssue],
+    now_ms: int,
+    settings: PipelineSettings,
+    reads_badly: Collection[int] = frozenset(),
+) -> _Plan:
     plan = _Plan()
     limit = settings.triage_max_groups
     ranked: list[tuple[_Class, PendingIssue]] = []
@@ -303,7 +309,7 @@ def _plan(pending: Sequence[PendingIssue], now_ms: int, settings: PipelineSettin
             plan.writes.append(_Write(issue, _verdict(issue, "template"), False))
         elif learning:
             plan.settle.append(issue.id)
-        elif _below_level(issue, settings):
+        elif _below_level(issue, settings) and issue.id not in reads_badly:
             verdict = _verdict(issue, "rule", note=BELOW_LEVEL_NOTE, below_level=True)
             plan.writes.append(_Write(issue, verdict, _of_baseline(issue)))
         elif issue.hard_rule:
@@ -321,6 +327,26 @@ def _plan(pending: Sequence[PendingIssue], now_ms: int, settings: PipelineSettin
         if kind is _Class.BASELINE:
             plan.baseline.add(issue.id)
     return plan
+
+
+# More than an issue keeps, so that every stored sample is read.
+_EVERY_SAMPLE = 1_000
+
+
+async def _reads_badly(
+    conn: AsyncConnection, pending: Sequence[PendingIssue], settings: PipelineSettings
+) -> set[int]:
+    """The issues below the triage level whose samples read badly. The title is cut short, so
+    the words that made an event a candidate may be only in its text."""
+    below = [issue.id for issue in pending if _below_level(issue, settings)]
+    if not below:
+        return set()
+    found = await store.recent_samples(conn, below, _EVERY_SAMPLE)
+    return {
+        issue_id
+        for issue_id, samples in found.items()
+        if any(BAD_PATTERNS.search(sample.text) for sample in samples)
+    }
 
 
 def _of_baseline(issue: PendingIssue) -> bool:

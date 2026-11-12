@@ -987,3 +987,15 @@ async def test_max_groups_per_run_is_applied(world: World) -> None:
     assert {(await world.issue(f"ERROR {n} cannot start")).status for n in names[10:]} == {
         "untriaged"
     }
+
+
+async def test_a_long_line_that_reads_badly_past_its_title_is_still_sent(world: World) -> None:
+    await world.setting("pipeline.min_level", 20)
+    await world.configure()
+    line = info("upstream " + "retrying " * 40 + "and then connection refused")
+    world.add("app", [line])
+    s = await world.run(T0)
+    assert s.errors == () and len(world.model.requests) == 1
+    [issue] = await world.issues()
+    assert "connection refused" not in issue.title
+    assert issue.verdict["by"] == "model"

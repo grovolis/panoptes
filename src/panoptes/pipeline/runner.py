@@ -72,11 +72,10 @@ _TITLE_CHARS = 300
 # more than anyone reads or a model should be sent.
 _SAMPLE_BYTES = 8_192
 _CONTEXT_LINE_BYTES = 1_024
-# The lines before a sample are redacted together with more of what came before them, so that a
-# secret written over several lines, such as a key block whose first line is further back, is
-# recognised whole before the last few lines are kept.
-_CONTEXT_LOOKBACK_EVENTS = 64
-_CONTEXT_LOOKBACK_CHARS = 16_384
+# How far back the window of a sample's context may reach for the start of the lines with no
+# level before it, such as a key block of a few hundred lines logged a line at a time.
+_CONTEXT_LOOKBACK_EVENTS = 1_024
+_CONTEXT_LOOKBACK_CHARS = 262_144
 _NEW = frozenset({Transition.CREATED, Transition.RETURNED})
 TOO_SLOW = "This pattern took too long on a log line and was passed over."
 UNUSABLE = "This pattern cannot be used and is passed over."
@@ -790,19 +789,40 @@ def _first_sighting(known: frozenset[str] | None, fp: str, level: Level | None) 
 def _context(
     redactor: Redactor, events: Sequence[LogEvent], position: int, lines: int
 ) -> tuple[str, ...]:
-    """The `lines` lines on either side of an event, redacted, each cut to a kibibyte."""
-    behind: list[str] = []
-    size = 0
-    for event in reversed(events[max(position - _CONTEXT_LOOKBACK_EVENTS, 0) : position]):
-        if len(behind) >= lines and size + len(event.text) > _CONTEXT_LOOKBACK_CHARS:
-            break
-        behind.append(event.text)
-        size += len(event.text)
-    ahead = [event.text for event in events[position + 1 : position + 1 + lines]]
-    # Each side is redacted as one text, since a secret can span lines, and only then split.
-    before = redactor.redact("\n".join(reversed(behind))).split("\n")[-lines:] if behind else []
-    after = redactor.redact("\n".join(ahead)).split("\n")[:lines] if ahead else []
+    """The `lines` lines on either side of an event, redacted, each cut to a kibibyte, or none
+    when they cannot be shown to be free of a secret that spans lines."""
+    start = _context_start(events, position, lines)
+    if start is None:
+        return ()
+    behind = "\n".join(event.text for event in events[start:position])
+    ahead = "\n".join(event.text for event in events[position + 1 : position + 1 + lines])
+    parts = [behind, events[position].text, ahead]
+    alone = [redactor.redact(part) if part else "" for part in parts]
+    # The window is redacted as one text, so that a secret that spans lines is recognised
+    # whatever side of the sample it starts on. Its lines can be told apart again only if no
+    # redaction crossed from one part into the next, which is when the parts redacted alone
+    # come to the same text.
+    present = [i for i, part in enumerate(parts) if part]
+    together = redactor.redact("\n".join(parts[i] for i in present))
+    if together != "\n".join(alone[i] for i in present):
+        return ()
+    before = alone[0].split("\n")[-lines:] if behind else []
+    after = alone[2].split("\n")[:lines] if ahead else []
     return tuple(_cut(line, _CONTEXT_LINE_BYTES) for line in before + after)
+
+
+def _context_start(events: Sequence[LogEvent], position: int, lines: int) -> int | None:
+    """Where the window of a sample's context starts: `lines` events back, and further back
+    across any lines with no level, to the event with a level before them. A run of such lines
+    is most often a block logged a line at a time, whose first line redaction needs to see.
+    None when no such event is within reach, since what came before cannot then be placed."""
+    start, size = position, 0
+    while start > 0 and (position - start < lines or events[start].level is None):
+        if position - start >= _CONTEXT_LOOKBACK_EVENTS or size > _CONTEXT_LOOKBACK_CHARS:
+            return None
+        start -= 1
+        size += len(events[start].text)
+    return start if events[start].level is not None else None
 
 
 def _cut(text: str, limit: int) -> str:
