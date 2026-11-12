@@ -30,7 +30,7 @@ from panoptes.sources.base import Source
 from panoptes.sources.docker import DockerSource
 from panoptes.store import actions, views
 from panoptes.store.model import key_name, month_spend, set_model_settings
-from panoptes.store.secrets import put_secret
+from panoptes.store.secrets import delete_secret, put_secret
 from panoptes.store.settings import VOLUME_PRESETS, set_pipeline_settings, set_setting
 from panoptes.triage import phase
 from panoptes.triage.privacy import TooManyPlaceholders
@@ -1249,3 +1249,26 @@ async def test_a_dry_run_shows_first_sightings_and_puts_them_in_the_digest(world
     assert len(json.loads(built.request.data)["groups"]) == 6
     assert {(i.status, i.verdict["by"]) for i in await world.issues()} == {("open", "rule")}
     assert await needs(world, T0 + 5 * MIN) == []
+
+
+async def test_a_stale_ignore_does_not_hide_an_issue_that_came_back(world: World) -> None:
+    await world.configure()
+    app = world.add("app", [err("app cannot reach its database")])
+    world.model.script(Verdicts([verdict("g1", "ignore")]))
+    await world.run(T0)
+    [issue] = await world.issues()
+    assert issue.severity == "ignore"
+    async with world.engine.begin() as conn:
+        assert await actions.resolve(conn, issue.id, T0 + MIN)
+        await delete_secret(conn, key_name("anthropic"))
+    world.log(app, [err("app cannot reach its database")], at_ms=T0 + 2 * MIN)
+    await world.run(T0 + 5 * MIN)
+    returned = await world.issue(issue.key)
+    assert (returned.status, returned.severity) == ("untriaged", None)
+    assert [n.issue_id for n in await needs(world, T0 + 5 * MIN)] == [issue.id]
+    # A pin set and taken off again does not bring the old verdict's severity back.
+    async with world.engine.begin() as conn:
+        await actions.set_pin(conn, issue.id, "digest", T0 + 6 * MIN)
+        await actions.set_pin(conn, issue.id, None, T0 + 7 * MIN)
+    assert (await world.issue(issue.key)).severity is None
+    assert [n.issue_id for n in await needs(world, T0 + 8 * MIN)] == [issue.id]

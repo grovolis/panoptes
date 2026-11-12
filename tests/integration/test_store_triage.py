@@ -9,7 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from accounts import Clock
 from panoptes.db import schema
+from panoptes.pipeline.lifecycle import IssueState, Status
 from panoptes.store import actions
+from panoptes.store.pipeline import update_issue
 from panoptes.store.triage import (
     Verdict,
     Written,
@@ -177,3 +179,33 @@ async def test_pinning_an_issue_refreshes_its_severity(seed: Seed) -> None:
     async with seed.engine.begin() as conn:
         assert await actions.set_pin(conn, issue, None, seed.now_ms + MIN)
     assert (await row(seed.engine, issue)).severity == "alert"
+
+
+@pytest.mark.parametrize("status", [Status.WORSE, Status.RETURNED])
+async def test_an_issue_that_got_worse_or_came_back_loses_its_old_severity(
+    seed: Seed, status: Status
+) -> None:
+    source = await seed.source()
+    issue_id = await seed.issue(source, None, "ERROR queue refused", status="new")
+    assert await write(seed.engine, issue_id, "new", verdict(Severity.IGNORE)) is not None
+    state = IssueState(
+        status=status, first_seen_ms=0, last_seen_ms=1, count=2, episode_started_ms=0
+    )
+    async with seed.engine.begin() as conn:
+        await update_issue(conn, issue_id, state)
+        await refresh_severity(conn, [issue_id])
+    found = await row(seed.engine, issue_id)
+    assert (found.status, found.severity) == (str(status), None)
+    assert found.verdict["base"] == "ignore"
+
+
+async def test_an_issue_that_stays_open_keeps_its_severity(seed: Seed) -> None:
+    source = await seed.source()
+    issue_id = await seed.issue(source, None, "ERROR queue refused", status="new")
+    await write(seed.engine, issue_id, "new", verdict(Severity.DIGEST))
+    state = IssueState(
+        status=Status.OPEN, first_seen_ms=0, last_seen_ms=1, count=2, episode_started_ms=0
+    )
+    async with seed.engine.begin() as conn:
+        await update_issue(conn, issue_id, state)
+    assert (await row(seed.engine, issue_id)).severity == "digest"
