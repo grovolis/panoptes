@@ -71,11 +71,13 @@ Spend is worked out from each response's token counts and a price per million to
 - On Linux, add `extra_hosts: ["host.docker.internal:host-gateway"]` to the `panoptes` service, or use the host's own address on the Docker network or LAN.
 - A server in another container on the same Compose network is reached by its service name.
 
-The server has to listen on an address the container can reach, not only on the host's loopback. Ollama needs `OLLAMA_HOST=0.0.0.0` for that. An address may be `http` or `https`, with no user name, password, query or fragment in it. Azure OpenAI and Custom have no address of their own, so one is required for them: for Azure it is your resource's v1 endpoint, `https://<resource>.openai.azure.com/openai/v1/`, and the model is the name of your deployment.
+The server has to listen on an address the container can reach, not only on the host's loopback. Ollama needs `OLLAMA_HOST=0.0.0.0` for that. For the local presets and Custom an address may be `http` or `https`, with no user name, password, query or fragment in it. Azure OpenAI and Custom have no address of their own, so one is required for them: for Azure it is your resource's v1 endpoint, `https://<resource>.openai.azure.com/openai/v1/`, and the model is the name of your deployment.
 
 ## Keys
 
 A key is **write-only**. You enter it in the settings once; Panoptes seals it with the secret key described in [secrets.md](secrets.md) before it is written, and from then on neither the API, the web app nor the logs will show it again. The settings show only whether a key is set for the provider each job uses. To change a key, enter the new one, and to stop using one, remove it. A key is one line of printable ASCII characters with no spaces, up to 500 of them, and spaces or a line break around it, such as a paste leaves, are trimmed.
+
+A preset's key is sent to whatever address that preset is set to, so changing the address of the custom or a local preset sends the key there. For that reason a provider with an address of its own (Anthropic, OpenAI and the rest of the cloud presets) refuses any other address, and Azure OpenAI takes only an `https` one.
 
 One key is kept for each preset, so triage and the digest on the same provider use the same key. Local presets use none.
 

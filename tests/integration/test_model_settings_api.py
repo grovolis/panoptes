@@ -271,6 +271,61 @@ async def test_http_and_https_addresses_are_accepted(signed_in: AsyncClient, url
     assert r.json()["triage"]["base_url"] == url
 
 
+@pytest.mark.parametrize(
+    ("preset", "url"),
+    [
+        ("anthropic", "http://attacker.example/"),
+        ("anthropic", "https://attacker.example/"),
+        ("anthropic", "https://api.anthropic.com.attacker.example"),
+        ("openai", "https://attacker.example/v1"),
+        ("openai", "http://api.openai.com/v1"),
+        ("groq", "https://api.groq.com/openai/v1/extra"),
+        ("azure", "http://myresource.example.org/openai/v1/"),
+    ],
+)
+async def test_a_preset_keeps_its_own_address_and_azure_needs_https(
+    signed_in: AsyncClient, preset: str, url: str
+) -> None:
+    await put_key(signed_in, preset, {"key": KEY})
+    r = await patch(signed_in, {"triage": {"preset": preset, "base_url": url}})
+    assert r.status_code == 422
+    assert list(r.json()["fields"]) == ["triage.base_url"]
+    assert "example" not in r.text and KEY not in r.text
+    assert (await get_stored_triage_preset(signed_in)) is None
+
+
+@pytest.mark.parametrize(
+    ("preset", "url"),
+    [
+        ("ollama", "http://192.0.2.10:11434"),
+        ("lmstudio", "http://host.docker.internal:1234/v1"),
+        ("vllm", "https://gpu.example.org/v1"),
+        ("custom", "http://192.0.2.20:8000/v1"),
+        ("azure", "https://myresource.example.org/openai/v1/"),
+        # The preset's own address, written out, is the same as leaving it empty.
+        ("anthropic", "https://api.anthropic.com"),
+        ("openai", None),
+    ],
+)
+async def test_the_addresses_a_preset_takes(
+    signed_in: AsyncClient, preset: str, url: str | None
+) -> None:
+    r = await patch(signed_in, {"triage": {"preset": preset, "base_url": url}})
+    assert r.status_code == 200, r.text
+    assert r.json()["triage"]["base_url"] == url
+
+
+async def test_the_address_refusals_are_fixed_sentences(signed_in: AsyncClient) -> None:
+    own = await refused(
+        signed_in, {"triage": {"preset": "anthropic", "base_url": "https://attacker.example/"}}
+    )
+    assert own == {"triage.base_url": "This preset uses its own address, so leave this empty."}
+    secure = await refused(
+        signed_in, {"triage": {"preset": "azure", "base_url": "http://x.example.org/"}}
+    )
+    assert secure == {"triage.base_url": "Must be an https address for this preset."}
+
+
 @pytest.mark.parametrize("preset", ["custom", "azure"])
 async def test_custom_and_azure_need_a_base_url(signed_in: AsyncClient, preset: str) -> None:
     fields = await refused(signed_in, {"digest": {"preset": preset}})

@@ -145,10 +145,24 @@ class JobSettings(BaseModel):
         return _price(value)
 
     @model_validator(mode="after")
-    def _address_for_a_preset_without_one(self) -> JobSettings:
-        needs_one = self.preset is not None and PRESETS[self.preset].base_url is None
-        if needs_one and self.base_url is None:
-            raise PydanticCustomError("base_url_required", "Needs an address.")
+    def _address_fits_the_preset(self) -> JobSettings:
+        if self.preset is None:
+            return self
+        preset = PRESETS[self.preset]
+        if self.base_url is None:
+            if preset.base_url is None:
+                raise PydanticCustomError("base_url_required", "Needs an address.")
+            return self
+        # The preset's key is sent to this address, so a provider with a fixed address cannot be
+        # pointed elsewhere: that would hand its key to whoever runs the other server. Only a
+        # server of the owner's own (a local one, a custom one, their Azure resource) has an
+        # address of theirs.
+        owner_addressed = preset.local or preset.id == "custom"
+        if preset.base_url is not None and not owner_addressed:
+            if self.base_url.rstrip("/") != preset.base_url.rstrip("/"):
+                raise PydanticCustomError("base_url_fixed", "The preset has its own address.")
+        elif not owner_addressed and not self.base_url.startswith("https://"):
+            raise PydanticCustomError("base_url_https", "Needs an https address.")
         return self
 
 
@@ -200,6 +214,8 @@ _SENTENCES = {
     "digest": "Must be an object.",
 }
 _NEEDS_ADDRESS = "Needed for this preset, which has no address of its own."
+_FIXED_ADDRESS = "This preset uses its own address, so leave this empty."
+_NEEDS_HTTPS = "Must be an https address for this preset."
 _NOT_A_SETTING = "Not a setting."
 
 
@@ -211,6 +227,10 @@ def _problems(error: ValidationError) -> dict[str, str]:
         path = [str(part)[:_MAX_NAME_ECHOED] for part in item["loc"]]
         if item["type"] == "base_url_required":
             found[".".join([*path, "base_url"])] = _NEEDS_ADDRESS
+        elif item["type"] == "base_url_fixed":
+            found[".".join([*path, "base_url"])] = _FIXED_ADDRESS
+        elif item["type"] == "base_url_https":
+            found[".".join([*path, "base_url"])] = _NEEDS_HTTPS
         elif item["type"] == "extra_forbidden":
             found[".".join(path)] = _NOT_A_SETTING
         else:
