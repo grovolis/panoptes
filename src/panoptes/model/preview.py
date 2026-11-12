@@ -140,10 +140,16 @@ def estimate(
     return Estimate(len(kept), requests, cost)
 
 
-def _sample_sizes() -> Any:
+def _sample_sizes(issue_ids: Any) -> Any:
+    """The mean size of each issue's stored samples, as a request cuts them, for `issue_ids`."""
     s = issue_samples.c
     size = func.min(func.length(cast(s.text, LargeBinary)), SAMPLE_BYTES)
-    return select(s.issue_id, func.avg(size).label("bytes")).group_by(s.issue_id).subquery("sizes")
+    return (
+        select(s.issue_id, func.avg(size).label("bytes"))
+        .where(s.issue_id.in_(issue_ids))
+        .group_by(s.issue_id)
+        .subquery("sizes")
+    )
 
 
 def _stream_label(stream_id: int | None, source_id: int) -> str:
@@ -156,7 +162,8 @@ def _bytes(average: float | None) -> int | None:
 
 async def sendings_since(conn: AsyncConnection, since_ms: int, now_ms: int) -> list[Sending]:
     c, e = issues.c, issue_events.c
-    sizes = _sample_sizes()
+    in_window = (e.type.in_(_SENT_TYPES), e.at_ms >= since_ms, e.at_ms <= now_ms)
+    sizes = _sample_sizes(select(e.issue_id).where(*in_window))
     pin = func.coalesce(c.pin, streams.c.pin)
     rows = await conn.execute(
         select(
@@ -173,9 +180,9 @@ async def sendings_since(conn: AsyncConnection, since_ms: int, now_ms: int) -> l
         .outerjoin(streams, streams.c.id == c.stream_id)
         .outerjoin(sizes, sizes.c.issue_id == c.id)
         .where(
-            e.type.in_(_SENT_TYPES),
-            e.at_ms >= since_ms,
-            e.at_ms <= now_ms,
+            *in_window,
+            # A pass settles what is muted without the model; forever is a far-off time.
+            or_(c.muted_until_ms.is_(None), c.muted_until_ms <= now_ms),
             not_(and_(c.kind == "observation", c.key == _SILENT)),
             not_(and_(c.kind == "log", c.during_learning)),
             or_(pin.is_(None), pin != _IGNORE),
@@ -262,15 +269,16 @@ async def volume_preview(
 async def baseline_estimate(
     conn: AsyncConnection, settings: ModelSettings, pipeline: PipelineSettings, now_ms: int
 ) -> dict[str, Any]:
-    """What triaging every pattern the sources learned would cost, as one pass without a limit
-    on groups."""
+    """What triaging the patterns the sources learned and triage has not yet settled would cost,
+    as one pass without a limit on groups."""
     c = issues.c
-    sizes = _sample_sizes()
+    waiting = (*learned_filter(), c.triaged_ms.is_(None))
+    sizes = _sample_sizes(select(c.id).where(*waiting))
     rows = (
         await conn.execute(
             select(c.stream_id, c.source_id, sizes.c.bytes)
             .outerjoin(sizes, sizes.c.issue_id == c.id)
-            .where(*learned_filter())
+            .where(*waiting)
         )
     ).all()
     requests = len({_stream_label(row.stream_id, row.source_id) for row in rows})

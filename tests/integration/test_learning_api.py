@@ -116,8 +116,20 @@ async def test_learning_review_prices_the_rest(signed_in: AsyncClient, seed: See
     await seed.issue(nas, db, "ERROR three", during_learning=True)
     await seed.issue(nas, db, "ERROR resolved", during_learning=True, status="resolved")
     await seed.issue(nas, db, "ERROR later", during_learning=False)
+    # Triaged already, so not part of the rest.
+    await seed.issue(
+        nas,
+        db,
+        "ERROR triaged",
+        during_learning=True,
+        status="open",
+        triaged_ms=seed.now_ms - MIN,
+        verdict={"by": "model"},
+    )
 
-    est = (await review(signed_in))["triage_estimate"]
+    body = await review(signed_in)
+    assert body["total"] == 4
+    est = body["triage_estimate"]
     assert est["groups"] == 3 and est["requests"] == 2
     assert est["cost_usd"] is not None and float(est["cost_usd"]) > 0
     assert est["cost_unknown"] is None

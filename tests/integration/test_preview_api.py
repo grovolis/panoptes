@@ -1,5 +1,6 @@
 """The 24-hour preview of what each volume preset would have sent to the model and cost."""
 
+from math import ceil
 from typing import Any
 
 import pytest
@@ -8,8 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from accounts import Clock, Owner, sign_in
 from panoptes.db import schema
+from panoptes.model.base import Usage
+from panoptes.model.presets import PRESETS
+from panoptes.model.spend import cost_micro, usd_text
 from panoptes.store.model import set_model_settings
 from panoptes.store.settings import VOLUME_PRESETS, set_pipeline_settings
+from panoptes.triage.prompt import FIXED
 from seed import DAY, MIN, H, Seed
 
 PATH = "/api/settings/volume/preview"
@@ -165,6 +170,19 @@ async def test_preview_ignores_older_and_learning_and_ignored(
     assert body["presets"]["balanced"]["groups"] == 1
 
 
+async def test_preview_leaves_out_what_is_muted_now(signed_in: AsyncClient, seed: Seed) -> None:
+    nas = await seed.source()
+    app = await seed.stream(nas, "app")
+    for title, until in (
+        ("ERROR muted", seed.now_ms + H),
+        ("ERROR forever", 2**63 - 1),
+        ("ERROR was muted", seed.now_ms - MIN),
+    ):
+        issue = await seed.issue(nas, app, title, level=40, muted_until_ms=until)
+        await created(seed, issue, seed.now_ms - H)
+    assert (await preview(signed_in))["presets"]["balanced"]["groups"] == 1
+
+
 async def test_preview_first_sightings(signed_in: AsyncClient, seed: Seed) -> None:
     nas = await seed.source()
     app = await seed.stream(nas, "app")
@@ -206,3 +224,22 @@ async def test_preview_uses_the_stored_sample_sizes(
     await sample(seed, issue, "x" * 4_000)
     large = (await preview(signed_in))["presets"]["thorough"]["cost_usd"]
     assert float(large) > float(small)
+
+
+async def test_preview_cuts_each_sample_at_the_request_cap(
+    signed_in: AsyncClient, engine: AsyncEngine, seed: Seed
+) -> None:
+    await configure(engine, preset="anthropic")
+    nas = await seed.source()
+    app = await seed.stream(nas, "app")
+    capped = await seed.issue(nas, app, "ERROR capped", level=40)
+    await created(seed, capped, seed.now_ms - H)
+    await sample(seed, capped, "x" * 10_000)
+    body = await preview(signed_in)
+    anthropic = PRESETS["anthropic"]
+    price = anthropic.prices[anthropic.triage_model or ""]
+    values = VOLUME_PRESETS["balanced"]
+    tokens_in = ceil((400 + int(values["triage_samples"]) * 2_048) / 4)
+    fixed = ceil(len(FIXED.encode()) / 4)
+    expected = cost_micro(Usage(tokens_in, 120, fixed, 0), price)[0]
+    assert body["presets"]["balanced"]["cost_usd"] == usd_text(expected)
