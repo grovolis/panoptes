@@ -11,6 +11,7 @@ from fakes.docker import FakeContainer, FakeDocker
 from panoptes.db import schema
 from panoptes.pipeline.runner import run_once
 from panoptes.sources.docker import DockerSource
+from panoptes.store.model import set_model_settings
 from seed import DAY, MIN, H, Seed
 
 
@@ -67,7 +68,7 @@ async def test_review_lists_learning_patterns_by_count(signed_in: AsyncClient, s
     mid = await seed.issue(nas, db, "WARN mid", count=7, level=30, during_learning=True)
 
     body = await review(signed_in)
-    assert set(body) == {"sources", "patterns", "total"}
+    assert set(body) == {"sources", "patterns", "total", "triage_estimate"}
     assert body["sources"] == [
         {
             "id": nas,
@@ -104,6 +105,48 @@ async def test_review_leaves_out_what_was_not_learned(signed_in: AsyncClient, se
     assert body["total"] == 1
 
 
+async def test_learning_review_prices_the_rest(signed_in: AsyncClient, seed: Seed) -> None:
+    async with seed.engine.begin() as conn:
+        await set_model_settings(conn, {"triage": {"preset": "anthropic"}})
+    nas = await learning_source(seed)
+    app = await seed.stream(nas, "app")
+    db = await seed.stream(nas, "db")
+    await seed.issue(nas, app, "ERROR one", during_learning=True)
+    await seed.issue(nas, app, "WARN two", level=30, during_learning=True)
+    await seed.issue(nas, db, "ERROR three", during_learning=True)
+    await seed.issue(nas, db, "ERROR resolved", during_learning=True, status="resolved")
+    await seed.issue(nas, db, "ERROR later", during_learning=False)
+    # Triaged already, so not part of the rest.
+    await seed.issue(
+        nas,
+        db,
+        "ERROR triaged",
+        during_learning=True,
+        status="open",
+        triaged_ms=seed.now_ms - MIN,
+        verdict={"by": "model"},
+    )
+
+    body = await review(signed_in)
+    assert body["total"] == 4
+    est = body["triage_estimate"]
+    assert est["groups"] == 3 and est["requests"] == 2
+    assert est["cost_usd"] is not None and float(est["cost_usd"]) > 0
+    assert est["cost_unknown"] is None
+
+
+async def test_learning_review_says_when_the_cost_is_unknown(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    async with seed.engine.begin() as conn:
+        await set_model_settings(conn, {"triage": {"preset": "openai"}})
+    nas = await learning_source(seed)
+    app = await seed.stream(nas, "app")
+    await seed.issue(nas, app, "ERROR one", during_learning=True)
+    est = (await review(signed_in))["triage_estimate"]
+    assert est == {"groups": 1, "requests": 1, "cost_usd": None, "cost_unknown": "unpriced"}
+
+
 async def test_review_is_bounded_and_counts_them_all(signed_in: AsyncClient, seed: Seed) -> None:
     nas = await learning_source(seed)
     stream = await seed.stream(nas, "app")
@@ -135,7 +178,17 @@ async def test_review_is_bounded_and_counts_them_all(signed_in: AsyncClient, see
 
 
 async def test_review_with_nothing_learned(signed_in: AsyncClient, seed: Seed) -> None:
-    assert await review(signed_in) == {"sources": [], "patterns": [], "total": 0}
+    assert await review(signed_in) == {
+        "sources": [],
+        "patterns": [],
+        "total": 0,
+        "triage_estimate": {
+            "groups": 0,
+            "requests": 0,
+            "cost_usd": None,
+            "cost_unknown": "no_provider",
+        },
+    }
     nas = await seed.source()
     body = await review(signed_in)
     assert body["patterns"] == []

@@ -1049,10 +1049,16 @@ async def source_learning(
     return _learning_entry(found[0], now_ms) if found else None
 
 
+def learned_filter() -> tuple[Any, ...]:
+    """The issues a source learned and that are not yet resolved. Only log issues: an
+    observation is a fact, not a baseline."""
+    c = issues.c
+    return (c.kind == "log", c.during_learning, c.status != _RESOLVED)
+
+
 async def read_learning(conn: AsyncConnection, *, now_ms: int) -> LearningReview:
     c = issues.c
-    # Only log issues are what a source learned; an observation is a fact, not a baseline.
-    learned = (c.kind == "log", c.during_learning, c.status != _RESOLVED)
+    learned = learned_filter()
     rows = await conn.execute(
         select(
             c.id,

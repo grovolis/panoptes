@@ -6,7 +6,10 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from panoptes.api.params import path_id
+from panoptes.model.preview import baseline_estimate
 from panoptes.store import actions
+from panoptes.store.model import get_model_settings
+from panoptes.store.settings import get_pipeline_settings
 from panoptes.store.views import read_learning, source_learning
 
 NO_SUCH_SOURCE = "No such source."
@@ -16,9 +19,13 @@ router = APIRouter()
 
 @router.get("/api/learning")
 async def learning(request: Request) -> JSONResponse:
+    now_ms: int = request.app.state.clock()
     async with request.app.state.engine.connect() as conn:
-        found = await read_learning(conn, now_ms=request.app.state.clock())
-    return JSONResponse(dataclasses.asdict(found))
+        found = await read_learning(conn, now_ms=now_ms)
+        estimate = await baseline_estimate(
+            conn, await get_model_settings(conn), await get_pipeline_settings(conn), now_ms
+        )
+    return JSONResponse(dataclasses.asdict(found) | {"triage_estimate": estimate})
 
 
 @router.post("/api/learning/{source_id}/end")

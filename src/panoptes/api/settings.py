@@ -7,7 +7,9 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from panoptes.model.preview import volume_preview
 from panoptes.pipeline.types import Level
+from panoptes.store.model import get_model_settings
 from panoptes.store.settings import (
     VOLUME_PRESETS,
     InvalidSettings,
@@ -99,6 +101,17 @@ async def read_volume(request: Request) -> JSONResponse:
             "presets": {name: dict(values) for name, values in VOLUME_PRESETS.items()},
         }
     )
+
+
+@router.get("/api/settings/volume/preview")
+async def preview_volume(request: Request) -> JSONResponse:
+    """What each preset would have sent to the model in the last 24 hours, and its cost."""
+    now_ms: int = request.app.state.clock()
+    async with request.app.state.engine.connect() as conn:
+        body = await volume_preview(
+            conn, await get_model_settings(conn), await get_pipeline_settings(conn), now_ms
+        )
+    return JSONResponse(body)
 
 
 @router.put("/api/settings/volume")
