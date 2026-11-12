@@ -1133,3 +1133,67 @@ async def test_a_reply_without_usage_costs_its_reservation(
     [call] = await world.rows(schema.model_calls)
     assert call.outcome == "ok" and call.cost_micro > 0
     assert (await month_spent(world))[0] == call.cost_micro == s.model_cost_micro
+
+
+# --- the size of a request ---------------------------------------------------------------------
+
+WORDS = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "kilo"]
+PARTS = ["queue", "cache", "store", "index", "mailer"]
+
+
+def busy_stream_lines() -> list[str]:
+    """Fifty problems a crash-looping app writes again and again, each with long lines around
+    it, as a stack trace would be."""
+    lines = []
+    for round_ in range(10):
+        for word in WORDS:
+            for part in PARTS:
+                lines += [
+                    info(f"{word} {part} trace " + "frame " * 300),
+                    err(f"{word} {part} worker crashed " + "detail " * 300),
+                    info(f"{word} {part} after round {round_} " + "frame " * 300),
+                ]
+    return lines
+
+
+@pytest.mark.parametrize("privacy", ["standard", "strict"])
+async def test_a_busy_stream_is_split_into_requests_the_provider_takes(
+    world: World, privacy: str
+) -> None:
+    await world.volume("thorough")
+    await world.configure(privacy=privacy)
+    world.add("app", busy_stream_lines())
+    s = await world.run(T0)
+    assert s.errors == ()
+    sizes = [len(world.model.data_of(body).encode()) for body in world.bodies()]
+    assert len(sizes) > 1 and max(sizes) <= phase.REQUEST_BYTES
+    sent = [g["title"] for i in range(len(sizes)) for g in world.data(i)["groups"]]
+    assert len(sent) == len(set(sent)) == 50
+    assert all(len(g["samples"]) == 10 for i in range(len(sizes)) for g in world.data(i)["groups"])
+    issues = await world.issues()
+    assert len(issues) == 50
+    assert {(i.status, i.verdict["by"]) for i in issues} == {("open", "model")}
+
+
+async def test_a_problem_too_large_alone_is_sent_lean_or_left_for_later(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await world.volume("thorough")
+    await world.configure()
+    world.add("app", busy_stream_lines()[:30])
+    # Room for one sample of one problem without the lines around it.
+    monkeypatch.setattr(phase, "REQUEST_BYTES", 4_000)
+    s = await world.run(T0)
+    assert s.errors == ()
+    for index in range(len(world.bodies())):
+        [group] = world.data(index)["groups"]
+        assert len(group["samples"]) == 1 and group["samples"][0]["context"] == []
+    assert {i.verdict["by"] for i in await world.issues()} == {"model"}
+    monkeypatch.setattr(phase, "REQUEST_BYTES", 100)
+    world.add("other", [err("other " + "detail " * 300)])
+    oom(world)
+    s = await world.run(T0 + 5 * MIN)
+    assert s.errors == (phase.TOO_LARGE,)
+    assert (await world.issue("obs:oom_killed")).verdict["by"] == "template"
+    [other] = [i for i in await world.issues() if i.title.startswith("ERROR other")]
+    assert (other.status, other.verdict) == ("untriaged", None)

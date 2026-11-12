@@ -79,6 +79,12 @@ class BuiltRequest:
     request: ModelRequest
     # Group label to issue id, which is how the answer finds its issues again.
     ids: Mapping[str, int]
+    # The encoded size of each group's part of the data, so that a request can be split.
+    group_bytes: Sequence[int] = ()
+
+    @property
+    def data_bytes(self) -> int:
+        return len(self.request.data.encode("utf-8"))
 
 
 def build_request(
@@ -124,17 +130,23 @@ def build_request(
     data["groups"] = [
         _group(label, group, text, lines) for label, group in zip(ids, groups, strict=True)
     ]
+    sizes = tuple(len(_json(group).encode("utf-8")) for group in data["groups"])
     return BuiltRequest(
         ModelRequest(
             model=model,
             fixed=FIXED,
-            data=json.dumps(data, ensure_ascii=False, allow_nan=False),
+            data=_json(data),
             schema=SCHEMA,
             max_tokens=min(_MAX_TOKENS, _BASE_TOKENS + _TOKENS_PER_GROUP * len(groups)),
             timeout_s=timeout_s,
         ),
         ids,
+        sizes,
     )
+
+
+def _json(value: object) -> str:
+    return json.dumps(value, ensure_ascii=False, allow_nan=False)
 
 
 def _group(

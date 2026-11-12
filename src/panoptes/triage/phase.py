@@ -4,7 +4,8 @@ for each stream or, where no model may be asked, as milestone 2 settled it.
 What decides without a model goes first: a mute, a pin to ignore, the silent observation, and a
 source still learning. Hard rules alert whatever happens, with a template's words when no model
 writes them. The rest is sent in order of how much it matters, within the pass's limit on groups,
-one request per stream so that one stream's text cannot sway the verdict on another's.
+one request per stream so that one stream's text cannot sway the verdict on another's, or more
+than one when a stream's would be larger than a provider takes.
 
 Like the rest of a pass, the step never raises: each failure is a sentence in its errors. Those
 sentences are Panoptes's own, never a provider's message, a key or text from a log.
@@ -59,6 +60,9 @@ from panoptes.triage.templates import hard_rule_summary
 logger = logging.getLogger(__name__)
 
 MAX_IN_FLIGHT = 4
+# The most a request's data section may hold, about 50 000 tokens: a stream with more is split
+# across requests, well within what a provider takes in one.
+REQUEST_BYTES = 200_000
 # The changes of a stream that go with its request, the latest ones.
 CHANGES_PER_STREAM = 10
 LAST_ERROR = "model.last_error"
@@ -70,6 +74,10 @@ BUSY = "The record of spending was busy, so this run went on without the model."
 TOO_MANY_PLACEHOLDERS = (
     "There were too many addresses and hostnames to hide, so one stream's problems were not sent "
     "to the model and were left untriaged."
+)
+TOO_LARGE = (
+    "One problem was too large to send to the model even with a single sample, so it was left "
+    "untriaged."
 )
 TAKEN_OVER = "Another run took over, so this run sent nothing to the model."
 TAKEN_OVER_AFTER = "Another run took over while this run was triaging."
@@ -150,6 +158,9 @@ class _Request:
     baseline: set[int]
     built: BuiltRequest | None = None
     placeholders: Placeholders | None = None
+    # Each group with its newest sample alone and no lines around it, for a group that does not
+    # fit in a request otherwise.
+    lean: bool = False
 
 
 @dataclass
@@ -513,6 +524,12 @@ def _rate(issue: PendingIssue) -> float | None:
 def _groups(
     request: _Request, samples: dict[int, list[Sample]], changes: dict[int, list[Change]]
 ) -> list[TriageGroup]:
+    def kept(issue: PendingIssue) -> list[Sample]:
+        found = samples.get(issue.id, [])
+        if request.lean:
+            return [Sample(sample.at_ms, sample.text) for sample in found[-1:]]
+        return found
+
     return [
         TriageGroup(
             issue_id=issue.id,
@@ -524,7 +541,7 @@ def _groups(
             last_seen_ms=issue.last_seen_ms,
             rate_vs_baseline=_rate(issue),
             reason=_reason(issue, issue.id in request.baseline),
-            samples=samples.get(issue.id, []),
+            samples=kept(issue),
             changes=[] if issue.stream_id is None else changes.get(issue.stream_id, []),
         )
         for issue in request.issues
@@ -553,40 +570,43 @@ async def _build(
     count: _Count,
     dry_run: bool,
 ) -> list[_Request]:
-    """The requests of the pass, built before any is sent. Under Strict the private values of
-    each are numbered first, in a transaction of its own, so that one request past the limit on
-    placeholders costs only itself."""
+    """The requests of the pass, built before any is sent, each within `REQUEST_BYTES`. Under
+    Strict the private values of each are numbered first, in a transaction of its own, so that
+    one request past the limit on placeholders costs only itself."""
     settings = gate.settings
     if gate.model is None:
         raise ValueError("The gate names no model.")
-    requests = _requests(plan)
-    unbuilt = False
-    for request in requests:
+    model = gate.model
+
+    async def make(request: _Request) -> None:
         build = functools.partial(
             build_request,
             request.stream,
             _groups(request, samples, changes),
             about=settings.about_setup,
-            model=gate.model,
+            model=model,
             timeout_s=float(settings.timeout_seconds),
             redactor=redactor,
         )
         if settings.privacy != "strict":
-            try:
-                request.built = build()
-            except Exception as exc:
-                count.errors.append(
-                    f"One stream could not be triaged. {_unexpected(exc, 'a triage request')}"
-                )
-            continue
+            request.built = build()
+            return
         # A first build only gathers what is to be hidden, and is never sent.
         seen = _Seen()
+        build(hide=seen)
+        async with engine.begin() as conn:
+            placeholders = await prepare_placeholders(conn, seen.texts)
+        request.placeholders = placeholders
+        request.built = build(hide=placeholders.hide)
+
+    built: list[_Request] = []
+    unsent: list[_Request] = []
+    unbuilt = too_large = False
+    waiting = _requests(plan)
+    while waiting:
+        request = waiting.pop(0)
         try:
-            build(hide=seen)
-            async with engine.begin() as conn:
-                placeholders = await prepare_placeholders(conn, seen.texts)
-            request.placeholders = placeholders
-            request.built = build(hide=placeholders.hide)
+            await make(request)
         except TooManyPlaceholders:
             unbuilt = True
         except Exception as exc:
@@ -594,12 +614,51 @@ async def _build(
             count.errors.append(
                 f"One stream could not be triaged. {_unexpected(exc, 'a triage request')}"
             )
+        made = request.built
+        if made is None:
+            unsent.append(request)
+            continue
+        if made.data_bytes <= REQUEST_BYTES:
+            built.append(request)
+            continue
+        request.built = request.placeholders = None
+        if len(request.issues) > 1:
+            waiting[:0] = _split(request, made)
+        elif not request.lean:
+            request.lean = True
+            waiting.insert(0, request)
+        else:
+            too_large = True
+            unsent.append(request)
     if unbuilt:
         count.errors.append(TOO_MANY_PLACEHOLDERS)
-    unsent = [r for r in requests if r.built is None]
+    if too_large:
+        count.errors.append(TOO_LARGE)
     if unsent:
         await _settle_unsent(engine, unsent, plan.baseline, samples, now_ms, count)
-    return [r for r in requests if r.built is not None]
+    return built
+
+
+def _split(request: _Request, made: BuiltRequest) -> list[_Request]:
+    """A stream's request too large to send, as requests that each fit, by the size of each
+    group in it."""
+    # A list's items are apart by a comma and a space.
+    room = REQUEST_BYTES - (
+        made.data_bytes - sum(made.group_bytes) - 2 * (len(made.group_bytes) - 1)
+    )
+    parts: list[list[PendingIssue]] = []
+    used = 0
+    for issue, size in zip(request.issues, made.group_bytes, strict=True):
+        if parts and used + 2 + size <= room:
+            parts[-1].append(issue)
+            used += 2 + size
+        else:
+            parts.append([issue])
+            used = size
+    if len(parts) == 1:
+        half = len(request.issues) // 2
+        parts = [request.issues[:half], request.issues[half:]]
+    return [_Request(request.stream, part, request.baseline, lean=request.lean) for part in parts]
 
 
 class _Seen:
