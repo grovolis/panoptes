@@ -41,6 +41,21 @@ def values(text: str) -> list[tuple[str, str]]:
         ("*.example.org", ["host"]),
         ("registry.example.org/team/app:1.0", ["host"]),
         ("a 192.0.2.1 b nas.example.org c ops@example.org", ["ip", "host", "email"]),
+        ("conn_192.0.2.10:5432", ["ip"]),
+        ("backup_192.0.2.10_2026", ["ip"]),
+        ("ip192.0.2.10x", ["ip"]),
+        ("192.0.2.10ms", ["ip"]),
+        ("x192.0.2.10", ["ip"]),
+        ("192.0.2.10.443 > 192.0.2.20.51234", ["ip", "ip"]),
+        ("192.0.2.010", ["ip"]),
+        ("192.168.001.010", ["ip"]),
+        ("ip_2001:db8::1", ["ip"]),
+        ("2001:db8::1x", ["ip"]),
+        ("ip2001:db8::1ms", ["ip"]),
+        ("host_aa:bb:cc:dd:ee:ff", ["mac"]),
+        ("aa:bb:cc:dd:ee:ffx", ["mac"]),
+        ("münchen.example.org", ["host"]),
+        ("日本.example.org", ["host"]),
     ],
 )
 def test_finds(text: str, found: list[str]) -> None:
@@ -59,13 +74,18 @@ def test_finds(text: str, found: list[str]) -> None:
         "self.name",
         "v1.2.3",
         "1.2.3.4.5",
+        "1.2.3.4.100",
+        "1.2.3.4.99999",
+        "1.2.3.4.5.6",
+        "1.2.3.4567",
         "256.1.1.1",
         "sda1",
         "image example/app:1.0",
         "12:30:45",
         "[12:30:45.123]",
         "00:11:22:33:44:55:66:77",
-        "std::string and Foo::bar",
+        "std::string and Foo::bar and Foo::barn",
+        "ns::vector<int>",
         "::",
         "package@1.2.3",
         "app@sha256:0123",
@@ -93,6 +113,22 @@ def test_url_host_wins_over_the_address_inside_it() -> None:
 
 def test_email_wins_over_its_domain() -> None:
     assert values("ops@nas.example.org") == [("email", "ops@nas.example.org")]
+
+
+def test_a_zero_padded_address_is_unpadded() -> None:
+    assert values("192.168.001.010") == [("ip", "192.168.1.10")]
+
+
+def test_a_port_after_an_address_is_left_in_place() -> None:
+    text = "192.0.2.10.443 > 192.0.2.20.51234"
+    assert [text[start:end] for *_, start, end in find_private(text)] == [
+        "192.0.2.10",
+        "192.0.2.20",
+    ]
+
+
+def test_a_name_with_non_ascii_labels_is_found_whole() -> None:
+    assert values("münchen.example.org") == [("host", "münchen.example.org")]
 
 
 def test_a_url_with_an_address_is_an_address() -> None:
@@ -136,6 +172,50 @@ def test_a_long_line_is_found_in_linear_time(text: str) -> None:
 
 def test_a_name_before_an_at_sign_is_not_a_host() -> None:
     assert find_private("http://ops@[redacted]") == []
+
+
+ADDRESSES = ["192.0.2.10", "192.0.2.010", "2001:db8::1", "::1", "fe80::1", "aa:bb:cc:dd:ee:ff"]
+BEFORE = ["", "x", "ip", "conn_", "_", "(", "=", "[", "/", "host-", " ", '"', "'", "<", "@"]
+AFTER = ["", "x", "ms", "_8080", "_", ")", ",", ".", ";", '"', "'", "]", ">", "-rc1", "/24"]
+NAMES = [
+    ("nas.example.org", "nas.example.org"),
+    ("ops@example.org", "ops@example.org"),
+    ("http://queue/x", "queue"),
+    ("münchen.example.org", "münchen"),
+]
+NAME_BEFORE = ["", "(", "=", "/", " ", '"', "<"]
+NAME_AFTER = ["", ")", ",", ".", ";", '"', ">", "/x", ":8080"]
+
+
+def hidden(text: str) -> str:
+    numbers = {(kind, value): n for n, (kind, value, *_) in enumerate(find_private(text), 1)}
+    return Placeholders(numbers).hide(text)
+
+
+def test_no_address_survives_hiding_whatever_touches_it() -> None:
+    leaked = []
+    for address in ADDRESSES:
+        for before in BEFORE:
+            for after in AFTER:
+                text = f"{before}{address}{after}"
+                out = hidden(text)
+                if address in out or find_private(out):
+                    leaked.append(text)
+    assert leaked == []
+
+
+def test_no_name_survives_hiding_whatever_touches_it() -> None:
+    leaked = []
+    for name, original in NAMES:
+        for before in NAME_BEFORE:
+            for after in NAME_AFTER:
+                text = f"{before}{name}{after}"
+                out = hidden(text)
+                # A placeholder in the place of a URL's host is a URL's host again, so only the
+                # original is looked for there.
+                if original in out or ("://" not in name and find_private(out)):
+                    leaked.append(text)
+    assert leaked == []
 
 
 def numbered() -> Placeholders:

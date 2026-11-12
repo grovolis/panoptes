@@ -12,7 +12,7 @@ Once a provider is set up, a pass of the pipeline sends one request for each str
 - the stream's source, name and image;
 - for each problem, its kind, title, level, counts, times, and a few sample lines with the lines around them, and the changes recorded on the stream, such as a new image.
 
-It goes to the address of the provider you chose and nowhere else. With a local provider (Ollama, LM Studio, llama.cpp or vLLM on your own network) it never leaves your network. With a cloud provider it goes over HTTPS to that provider, who will handle it under its own terms. The daily digest is written by the model you set for it and is subject to the same level.
+It goes to the address of the provider you chose and nowhere else. With a local provider (Ollama, LM Studio, llama.cpp or vLLM on your own network) it never leaves your network. With a cloud provider it goes over HTTPS to that provider, who will handle it under its own terms. The daily digest is written by the model you set for it and is subject to the same level. This describes what Panoptes does once its model layer is complete: until then nothing is sent, and the limit on placeholders described below is not yet acted on by a pass.
 
 Each request also carries a fixed part, the same for every request, that holds Panoptes's instructions and none of your data.
 
@@ -24,12 +24,12 @@ Each request also carries a fixed part, the same for every request, that holds P
 
 | Kind | Placeholder | What is found |
 |---|---|---|
-| Hostname | `host-1` | The host of any URL, and any dotted name of two or more words whose last word is a public suffix from a short built-in list (`com`, `org`, `net`, `io`, `dev` and so on) or one of `local`, `lan`, `home`, `internal`, `arpa` and `localdomain`. File names such as `config.yaml` and `app.py` are not hostnames. |
-| IP address | `ip-1` | IPv4 and IPv6 addresses, whatever follows them (a port, a prefix length). |
+| Hostname | `host-1` | The host of any URL, and any dotted name of two or more labels (letters of any script) whose last label is a public suffix from a short built-in list (`com`, `org`, `net`, `io`, `dev` and so on) or one of `local`, `lan`, `home`, `internal`, `arpa` and `localdomain`. File names such as `config.yaml` and `app.py` are not hostnames. |
+| IP address | `ip-1` | IPv4 addresses of four numbers, with or without zero padding (`192.0.2.010`), and IPv6 addresses in any of their written forms. They are found next to letters, underscores and punctuation (`conn_192.0.2.10:5432`, `192.0.2.10ms`, `[2001:db8::1]:8080`, `192.0.2.0/24`), and in the form `192.0.2.10.443` that tcpdump and netstat write, where the port is left as it is. |
 | Email address | `email-1` | Addresses of the form `name@domain.tld`. |
 | MAC address | `mac-1` | Six pairs of hexadecimal digits separated by `:` or `-`. |
 
-Each kind is numbered from 1, and a value keeps its number across requests and passes, so the model can still see that two lines are about the same machine and that a problem has come back. The model is told nothing about what a placeholder stands for. Case is ignored for hostnames, emails and MAC addresses, so `NAS.example.org` and `nas.example.org` are one value.
+Each kind is numbered from 1, and a value keeps its number across requests and passes, so the model can still see that two lines are about the same machine and that a problem has come back. The model is told nothing about what a placeholder stands for. Case is ignored for hostnames, emails and MAC addresses, so `NAS.example.org` and `nas.example.org` are one value. A value is kept in one normal form (lower case, a MAC address with colons, an IPv6 address in its shortest form, an IPv4 address without zero padding), so when the model's answer is mapped back it reads in that form, which can differ from how the log wrote it.
 
 When the model answers, Panoptes puts the values back into its words before they are stored and shown, so an issue reads `192.0.2.10 refused the connection` and not `ip-1 refused the connection`. Only the placeholders that the request used are put back, and only whole ones (`host-1` is not read inside `host-10`).
 
@@ -50,7 +50,13 @@ Strict hides what looks like an address or a hostname, and nothing else. In part
 - file paths and directory names;
 - a hostname that is a single word and not in a URL (`nas`, `proxmox01`), since nothing separates it from any other word;
 - a hostname under a public suffix that is not in the built-in list, or written in non-Latin letters outside a URL;
-- an IP address written in a form other than four dotted numbers or the usual IPv6 forms.
+- a string of five dotted numbers whose last is 255 or less (`192.0.2.10.80`), which cannot be told from a version or a count, and an IPv6 or MAC address written straight after a hexadecimal digit or a colon (`dead2001:db8::1`);
+- a MAC address written as `aabb.ccdd.eeff` (the Cisco form) or without separators (`aabbccddeeff`);
+- an address spelled into a name with dashes (`ip-192-0-2-10`), and a hostname that is encoded (`xn--` forms) or whose last label has a hyphen;
+- an email address with an apostrophe in the part before the `@` (`o'brien@example.org` is found from `brien@` on, so the first part stays), or whose domain holds anything but ASCII letters, digits and hyphens;
+- an IPv6 address next to a letter when it holds no digit at all (`dead::beef`), which is read as a word.
+
+Strict also hides a few things that are not addresses: a four-number version (`1.2.3.4`) is read as an IPv4 address, `com.example.app` as a hostname, and `a::b` as an IPv6 address. The model then sees a placeholder where it would have seen the text, which costs a little in how well it reads that line and nothing else.
 
 If a name matters to you, do not put it in your notes about the setup, and name containers and services so that they say nothing you would not send. A model that only sees placeholders for addresses will still see these names, and so will its provider.
 

@@ -44,24 +44,31 @@ _PUBLIC_SUFFIXES = frozenset(
 _PRIVATE_SUFFIXES = frozenset(("local", "lan", "home", "internal", "arpa", "localdomain"))
 _SUFFIXES = _PUBLIC_SUFFIXES | _PRIVATE_SUFFIXES
 
-_OCTET = r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
+# Up to three digits, so that a zero-padded octet (`010`) is one too; the value is unpadded.
+_OCTET = r"(?:25[0-5]|2[0-4]\d|[01]?\d?\d)"
 _IPV4_ADDRESS = rf"{_OCTET}(?:\.{_OCTET}){{3}}"
-# Not inside a longer dotted number (`1.2.3.4.5`), a version or a word.
-_IPV4 = re.compile(rf"(?<![\w.])({_IPV4_ADDRESS})(?!\w|\.?\d)")
+# Not inside a longer dotted number (`1.2.3.4.5`), but glued to letters or an underscore is
+# still an address (`conn_192.0.2.10:5432`, `192.0.2.10ms`). A fifth number that can only be a
+# port (`192.0.2.10.443`, as tcpdump and netstat write it) leaves the address to be found.
+_IPV4 = re.compile(
+    rf"(?<!\d)(?<!\d\.)({_IPV4_ADDRESS})(?!\d)(?:(?!\.\d)|(?=(\.\d{{3,5}})(?!\d|\.\d)))"
+)
 
 # What can be an IPv6 address; `ipaddress` decides whether it is one, so that a time such as
-# `12:30:45` is not. A trailing colon is allowed, since `fe80::1: refused` is common.
+# `12:30:45` is not. A trailing colon is allowed, since `fe80::1: refused` is common. Only a
+# hexadecimal digit, a colon or a dot guards it, so that `ip_2001:db8::1` is found; `_ipv6`
+# then asks more of one that touches a letter.
 _IPV6 = re.compile(
-    rf"(?<![\w:.])((?:[0-9a-f]{{0,4}}:){{2,7}}(?:{_IPV4_ADDRESS}|[0-9a-f]{{1,4}})?)(?![\w:]|\.\d)",
+    rf"(?<![0-9a-f:.])((?:[0-9a-f]{{0,4}}:){{2,7}}(?:{_IPV4_ADDRESS}|[0-9a-f]{{1,4}})?)(?![0-9a-f:]|\.\d)",
     re.IGNORECASE,
 )
 
 # Six pairs, written with one separator throughout, and not part of a longer run of pairs (an
 # EUI-64, or a string of eight two-digit groups that is no IPv6 address either).
 _MAC = re.compile(
-    r"(?<![0-9A-Za-z_])(?<![0-9A-Fa-f][:-])"
+    r"(?<![0-9A-Fa-f])(?<![0-9A-Fa-f][:-])"
     r"[0-9A-Fa-f]{2}([:-])(?:[0-9A-Fa-f]{2}\1){4}[0-9A-Fa-f]{2}"
-    r"(?![0-9A-Za-z_]|[:-][0-9A-Fa-f])"
+    r"(?![0-9A-Fa-f]|[:-][0-9A-Fa-f])"
 )
 
 # Possessive runs, so that a long line without a dot or an `@` costs one pass and not one for
@@ -69,7 +76,8 @@ _MAC = re.compile(
 _EMAIL = re.compile(
     r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]++@([A-Za-z0-9-]++(?:\.[A-Za-z0-9-]++)+)"
 )
-_DOTTED = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]++(?:\.[A-Za-z0-9_-]++)+")
+# Whole labels, letters of any script included, so that no part of a name is left behind.
+_DOTTED = re.compile(r"(?<![\w-])[\w-]++(?:\.[\w-]++)+")
 # The host of a URL, after its scheme and any credentials (the password is redacted by now,
 # but the name before it is not). A host that is an address is left to the address patterns.
 _URL_HOST = re.compile(
@@ -109,7 +117,12 @@ def _url_host(match: re.Match[str]) -> Found | None:
 
 
 def _ipv4(match: re.Match[str]) -> Found | None:
-    return "ip", match.group(1), match.start(1), match.end(1)
+    port = match.group(2)
+    # Four numbers and a fifth that is no port (`1.2.3.4.100`) are a version or a count.
+    if port is not None and not 256 <= int(port[1:]) <= 65535:
+        return None
+    value = ".".join(str(int(octet)) for octet in match.group(1).split("."))
+    return "ip", value, match.start(1), match.end(1)
 
 
 def _ipv6(match: re.Match[str]) -> Found | None:
@@ -127,6 +140,14 @@ def _ipv6(match: re.Match[str]) -> Found | None:
     try:
         address = ipaddress.IPv6Address(candidate)
     except ValueError:
+        return None
+    text = match.string
+    touches_letter = (match.start(1) > 0 and text[match.start(1) - 1].isalpha()) or (
+        end < len(text) and text[end].isalpha()
+    )
+    # `std::string` and `Foo::bar` read as `d::` and `::ba` once letters may touch the match,
+    # and no real address is made of letters alone.
+    if touches_letter and not any(char.isdigit() for char in candidate):
         return None
     return "ip", str(address), match.start(1), end
 
