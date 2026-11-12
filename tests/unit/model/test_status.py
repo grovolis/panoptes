@@ -68,6 +68,9 @@ def test_trouble_sentences() -> None:
     assert trouble_sentence("timeout") == error_sentence("timeout")
     assert trouble_sentence("auth") == "The provider refused the key."
     assert trouble_sentence("busy") == "The record of spending was busy."
+    assert trouble_sentence("capped") == (
+        "The next request would have passed this month's cap, so it was not sent."
+    )
     assert trouble_sentence("something else") == "The provider failed."
 
 
@@ -163,3 +166,27 @@ async def test_a_row_that_is_not_json_reads_as_none(engine: AsyncEngine) -> None
             "INSERT INTO settings (key, value) VALUES ('model.last_error', 'not json')"
         )
         assert await read_last_error(conn) is None
+
+
+async def test_a_refused_reservation_is_failing_in_its_own_words(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    await configure(engine, box)
+    await last_error(engine, {"kind": "capped", "at_ms": 11})
+    s = await status(engine, box)
+    sentence = "The next request would have passed this month's cap, so it was not sent."
+    assert (s.state, s.reason) == ("failing", None)
+    assert s.last_error == ProviderTrouble("capped", sentence, 11)
+    assert s.sentence == sentence + " The last run went on without the model."
+
+
+async def test_a_busy_spend_record_is_failing_in_its_own_words(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    await configure(engine, box)
+    await last_error(engine, {"kind": "busy", "at_ms": 12})
+    s = await status(engine, box)
+    sentence = "The record of spending was busy."
+    assert (s.state, s.reason) == ("failing", None)
+    assert s.last_error == ProviderTrouble("busy", sentence, 12)
+    assert s.sentence == sentence + " The last run went on without the model."

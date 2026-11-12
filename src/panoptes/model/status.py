@@ -34,6 +34,7 @@ GATE_SENTENCES: Mapping[GateReason, str] = {
     "dry_run": "Dry run is on: requests are written to the hub's log instead of being sent.",
 }
 _BUSY = "The record of spending was busy."
+_CAPPED = "The next request would have passed this month's cap, so it was not sent."
 _UNKNOWN = "The provider failed."
 _WENT_ON = " The last run went on without the model."
 _KINDS: frozenset[str] = frozenset(get_args(ErrorKind))
@@ -64,6 +65,8 @@ def trouble_sentence(kind: str) -> str:
         return error_sentence(cast(ErrorKind, kind))
     if kind == "busy":
         return _BUSY
+    if kind == "capped":
+        return _CAPPED
     return _UNKNOWN
 
 
