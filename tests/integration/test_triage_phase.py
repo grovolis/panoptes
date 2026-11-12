@@ -24,6 +24,7 @@ from panoptes.model.anthropic_api import AnthropicProvider
 from panoptes.model.base import ModelReply, ModelRequest, Provider, Usage
 from panoptes.model.presets import PRESETS
 from panoptes.model.spend import Budget, cost_micro
+from panoptes.pipeline import runner
 from panoptes.pipeline.runner import RunSummary, run_once
 from panoptes.sources.base import Source
 from panoptes.sources.docker import DockerSource
@@ -367,7 +368,8 @@ async def test_requests_in_flight_finish_and_no_more_are_sent_after_a_failure(
     await world.configure()
     for n in range(6):
         world.add(f"app{n}", [err(f"service {n} cannot start")])
-    world.model.script(Status(500), Delay(0.3), Delay(0.3), Delay(0.3))
+    # The failure arrives while the other three are in flight.
+    world.model.script(Delay(0.2, Status(500)), Delay(0.4), Delay(0.4), Delay(0.4))
     s = await world.run(T0)
     assert len(s.errors) == 1 and len(world.model.requests) == 4
     statuses = sorted(i.status for i in await world.issues())
@@ -738,3 +740,88 @@ async def test_a_provider_that_cannot_be_set_up_leaves_the_issues_untriaged(
     [error] = s.errors
     assert error.startswith("The model provider could not be set up.") and KEY not in error
     assert (await world.issue("ERROR app cannot reach its database")).status == "untriaged"
+
+
+async def test_a_mute_during_the_request_keeps_the_verdict_quiet(world: World) -> None:
+    await world.configure()
+    world.add("app", [err("app cannot reach its database")])
+    world.model.script(Delay(0.5, Verdicts([verdict("g1", "alert")])))
+    task = asyncio.create_task(world.run(T0))
+    await asyncio.wait_for(world.sending.wait(), 5)
+    [issue] = await world.issues()
+    async with world.engine.begin() as conn:
+        assert await actions.set_mute(conn, issue.id, T0 + DAY)
+    s = await task
+    assert s.errors == () and (s.alerts, s.triaged) == (0, 1)
+    kept = await world.issue(issue.key)
+    assert (kept.status, kept.severity) == ("open", "alert")
+    [event] = await world.verdict_events(issue.id)
+    assert (event["severity"], event["alert"]) == ("alert", False)
+    [recorded] = await world.rows(schema.runs)
+    assert recorded.alerts == 0
+
+
+async def test_a_pin_to_ignore_during_the_request_wins(world: World) -> None:
+    await world.configure()
+    world.add("app", [err("app cannot reach its database")])
+    world.model.script(Delay(0.5, Verdicts([verdict("g1", "alert")])))
+    task = asyncio.create_task(world.run(T0))
+    await asyncio.wait_for(world.sending.wait(), 5)
+    [issue] = await world.issues()
+    async with world.engine.begin() as conn:
+        assert await actions.set_pin(conn, issue.id, "ignore", T0)
+    s = await task
+    assert s.errors == () and (s.alerts, s.digest_items) == (0, 0)
+    kept = await world.issue(issue.key)
+    assert (kept.severity, kept.verdict["base"]) == ("ignore", "alert")
+    [event] = await world.verdict_events(issue.id)
+    assert (event["severity"], event["alert"]) == ("ignore", False)
+
+
+async def test_a_muted_worse_issue_stays_worse(world: World) -> None:
+    await world.configure()
+    world.add("app", [err("app cannot reach its database")])
+    await world.run(T0)
+    [issue] = await world.issues()
+    async with world.engine.begin() as conn:
+        await conn.execute(
+            sa.update(schema.issues).where(schema.issues.c.id == issue.id).values(status="worse")
+        )
+        assert await actions.set_mute(conn, issue.id, T0 + DAY)
+    s = await world.run(T0 + 5 * MIN)
+    assert s.errors == () and len(world.model.requests) == 1
+    assert (await world.issue(issue.key)).status == "worse"
+
+
+async def test_a_lease_lost_before_sending_leaves_the_issues_for_its_holder(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await world.configure()
+    world.add("app", [err("app cannot reach its database")])
+
+    async def lost(run: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(runner, "_still_held", lost)
+    s = await world.run(T0)
+    assert s.errors == (phase.TAKEN_OVER,) and world.model.requests == []
+    assert [i.status for i in await world.issues()] == ["new"]
+
+
+async def test_a_lease_lost_while_sending_sends_nothing_more(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await world.configure()
+    world.add("app", [err("app cannot reach its database")])
+    renewals: list[bool] = []
+
+    async def once(run: Any) -> bool:
+        renewals.append(not renewals)
+        return renewals[-1]
+
+    monkeypatch.setattr(runner, "_still_held", once)
+    s = await world.run(T0)
+    assert s.errors == (phase.TAKEN_OVER_AFTER,) and world.model.requests == []
+    assert renewals == [True, False]
+    assert [i.status for i in await world.issues()] == ["new"]
+    assert await world.rows(schema.settings, schema.settings.c.key == "model.last_error") == []

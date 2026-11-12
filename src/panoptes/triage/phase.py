@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Literal
 
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from panoptes.crypto import SecretBox
 from panoptes.model.base import ModelReply, Provider, ProviderError, Usage
@@ -165,6 +165,8 @@ class _Outcome(Enum):
     ANSWERED = auto()
     FAILED = auto()
     UNSENT = auto()
+    # The pass lost its lease: the issues stay as they are for the pass that holds it.
+    LEFT = auto()
 
 
 @dataclass
@@ -178,15 +180,27 @@ class _Sender:
     run_id: int | None
     now_ms: int
     count: _Count
+    renew: Renew | None = None
     budget: Budget = field(default_factory=Budget)
     stopped: bool = False
+    left: bool = False
+    last_error: str | None = None
 
-    def stop(self, kind: str, sentence: str) -> None:
+    def stop(self, kind: str | None, sentence: str) -> None:
+        """Send nothing more. `kind` is what `model.last_error` records, None when the model is
+        not at fault."""
         if self.stopped:
             return
         self.stopped = True
         self.count.errors.append(sentence)
-        self.last_error: str = kind
+        self.last_error = kind
+
+    async def still_held(self) -> bool:
+        # Renewed before each send, since a pass of slow requests can outlast one lease.
+        if self.renew is not None and not self.left and not await self.renew():
+            self.left = True
+            self.stop(None, TAKEN_OVER_AFTER)
+        return not self.left
 
 
 async def triage_pass(
@@ -263,7 +277,8 @@ async def _triage(
     if renew is not None and not await renew():
         count.errors.append(TAKEN_OVER)
         return
-    await _send_all(engine, gate, requests, samples, run_id, now_ms, count)
+    if await _send_all(engine, gate, requests, samples, run_id, now_ms, count, renew):
+        return
     if renew is not None and not await renew():
         count.errors.append(TAKEN_OVER_AFTER)
 
@@ -391,37 +406,25 @@ async def _settle(
             await store.settle_untriaged(conn, settle)
         kept = []
         for write in writes:
-            if await _write(conn, write, now_ms):
-                kept.append(write)
-    for write in kept:
-        _counted(count, write)
-
-
-async def _write(conn: AsyncConnection, write: _Write, now_ms: int) -> bool:
-    return await store.write_verdict(
-        conn,
-        write.issue.id,
-        str(write.issue.status),
-        write.verdict,
-        reason=str(write.issue.status),
-        baseline=write.baseline,
-        alert=_alerts(write),
-        now_ms=now_ms,
-    )
-
-
-def _alerts(write: _Write) -> bool:
-    # Muted issues never reach a verdict here, so only the baseline is left to keep quiet.
-    return write.verdict.severity is Severity.ALERT and not write.baseline
-
-
-def _counted(count: _Count, write: _Write) -> None:
-    if write.verdict.by == "model":
-        count.triaged += 1
-    if write.verdict.severity is Severity.DIGEST:
-        count.digest_items += 1
-    if _alerts(write):
-        count.alerts += 1
+            written = await store.write_verdict(
+                conn,
+                write.issue.id,
+                str(write.issue.status),
+                write.verdict,
+                reason=str(write.issue.status),
+                baseline=write.baseline,
+                now_ms=now_ms,
+            )
+            if written is not None:
+                kept.append((write, written))
+    # Counted from what was written, which reads the pins and the mute as they are then.
+    for write, written in kept:
+        if write.verdict.by == "model":
+            count.triaged += 1
+        if written.severity is Severity.DIGEST:
+            count.digest_items += 1
+        if written.alert:
+            count.alerts += 1
 
 
 # --- requests ----------------------------------------------------------------------------------
@@ -512,22 +515,32 @@ async def _build(
             redactor=redactor,
         )
         if settings.privacy != "strict":
-            request.built = build()
+            try:
+                request.built = build()
+            except Exception as exc:
+                count.errors.append(
+                    f"One stream could not be triaged. {_unexpected(exc, 'a triage request')}"
+                )
             continue
         # A first build only gathers what is to be hidden, and is never sent.
         seen = _Seen()
-        build(hide=seen)
         try:
+            build(hide=seen)
             async with engine.begin() as conn:
                 placeholders = await prepare_placeholders(conn, seen.texts)
+            request.placeholders = placeholders
+            request.built = build(hide=placeholders.hide)
         except TooManyPlaceholders:
             unbuilt = True
-            continue
-        request.placeholders = placeholders
-        request.built = build(hide=placeholders.hide)
+        except Exception as exc:
+            # One stream's request costs only itself.
+            count.errors.append(
+                f"One stream could not be triaged. {_unexpected(exc, 'a triage request')}"
+            )
     if unbuilt:
         count.errors.append(TOO_MANY_PLACEHOLDERS)
-        unsent = [r for r in requests if r.built is None]
+    unsent = [r for r in requests if r.built is None]
+    if unsent:
         await _settle_unsent(engine, unsent, plan.baseline, samples, now_ms, count)
     return [r for r in requests if r.built is not None]
 
@@ -569,10 +582,14 @@ async def _send_all(
     run_id: int | None,
     now_ms: int,
     count: _Count,
-) -> None:
+    renew: Renew | None,
+) -> bool:
+    """Send the requests and settle what they come to; whether the pass lost its lease."""
     if gate.preset is None or gate.job is None:
         raise ValueError("The gate names no provider.")
-    baseline = requests[0].baseline if requests else set()
+    if not requests:
+        return False
+    baseline = requests[0].baseline
     try:
         provider = build_provider(gate.preset, gate.job, gate.key)
     except Exception as exc:
@@ -580,8 +597,8 @@ async def _send_all(
             f"The model provider could not be set up. {_unexpected(exc, 'the provider')}"
         )
         await _settle_unsent(engine, requests, baseline, samples, now_ms, count)
-        return
-    sender = _Sender(engine, gate, provider, run_id, now_ms, count)
+        return False
+    sender = _Sender(engine, gate, provider, run_id, now_ms, count, renew)
     slots = asyncio.Semaphore(MAX_IN_FLIGHT)
     unsent: list[_Request] = []
     failed: list[_Request] = []
@@ -600,9 +617,10 @@ async def _send_all(
         await provider.aclose()
     await _settle_unsent(engine, unsent, baseline, samples, now_ms, count)
     await _settle_unsent(engine, failed, baseline, samples, now_ms, count, fallback=True)
-    if sender.stopped:
+    if sender.last_error is not None:
         async with engine.begin() as conn:
             await set_setting(conn, LAST_ERROR, {"kind": sender.last_error, "at_ms": now_ms})
+    return sender.left
 
 
 async def _send(sender: _Sender, request: _Request, samples: dict[int, list[Sample]]) -> _Outcome:
@@ -610,6 +628,10 @@ async def _send(sender: _Sender, request: _Request, samples: dict[int, list[Samp
     verdicts. Whatever goes wrong here is this request's alone."""
     try:
         for _ in range(2):
+            if not sender.stopped:
+                await sender.still_held()
+            if sender.left:
+                return _Outcome.LEFT
             if sender.stopped:
                 return _Outcome.UNSENT
             try:

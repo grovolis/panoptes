@@ -50,7 +50,7 @@ async def triage(seed: Seed, issue_id: int, base: Severity) -> None:
     )
     async with seed.engine.begin() as conn:
         assert await write_verdict(
-            conn, issue_id, "new", v, reason="new", baseline=False, alert=False, now_ms=seed.now_ms
+            conn, issue_id, "new", v, reason="new", baseline=False, now_ms=seed.now_ms
         )
 
 

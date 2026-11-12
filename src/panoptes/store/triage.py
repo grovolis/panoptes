@@ -189,6 +189,14 @@ class Verdict:
     base: Severity
 
 
+@dataclass(frozen=True)
+class Written:
+    """What a kept verdict came to: the severity stored and whether it alerts."""
+
+    severity: Severity
+    alert: bool
+
+
 def _effective(base: object) -> object:
     """The issue's pin, else its stream's, else `base`, as SQL over the row being updated."""
     stream_pin = select(streams.c.pin).where(streams.c.id == issues.c.stream_id).scalar_subquery()
@@ -227,11 +235,11 @@ async def write_verdict(
     *,
     reason: str,
     baseline: bool,
-    alert: bool,
     now_ms: int,
-) -> bool:
-    """Keep a verdict, only if the issue's status is still the one triage read; whether it was
-    kept. A pending issue becomes open."""
+) -> Written | None:
+    """Keep a verdict, only if the issue's status is still the one triage read, and say what was
+    kept, or None if it was not. A pending issue becomes open. Whether it alerts is decided from
+    the issue as the write finds it: its severity under the pins as they are now, and its mute."""
     status = Status(read_status)
     settled = Status.OPEN if status in AWAITING_VERDICT else status
     body = {
@@ -255,13 +263,18 @@ async def write_verdict(
             severity=_effective(str(verdict.base)),
             triaged_ms=now_ms,
         )
-        .returning(issues.c.severity)
+        .returning(issues.c.severity, issues.c.muted_until_ms)
     )
-    severity = result.scalar()
-    if severity is None:
-        return False
+    row = result.first()
+    if row is None:
+        return None
+    severity = Severity(row.severity)
+    muted = (row.muted_until_ms or 0) > now_ms
+    # The baseline was there before anyone was watching, and a mute set during the request is
+    # the owner's last word.
+    alert = severity is Severity.ALERT and not baseline and not muted
     detail = {
-        "severity": severity,
+        "severity": str(severity),
         "by": verdict.by,
         "reason": reason,
         "baseline": baseline,
@@ -270,7 +283,7 @@ async def write_verdict(
     await conn.execute(
         insert(issue_events).values(issue_id=issue_id, at_ms=now_ms, type="verdict", detail=detail)
     )
-    return True
+    return Written(severity, alert)
 
 
 async def refresh_severity(conn: AsyncConnection, issue_ids: Collection[int]) -> None:
