@@ -779,6 +779,58 @@ test("a preset with its own model shows no model field", async () => {
   expect(screen.queryByLabelText("Model")).not.toBeInTheDocument();
 });
 
+test("continue saves an optional key typed but not saved", async () => {
+  const fetched = await reachModel({
+    "PUT /api/settings/model/keys/custom": { body: { key_set: true } },
+    "PATCH /api/settings/model": { body: model() },
+  });
+  chooseProvider("custom");
+  fill("Address", "https://llm.example.org");
+  fill("Model", "custom-model");
+  fill("Key", KEY);
+  press("Continue");
+  await screen.findByRole("heading", { name: "Choose volume and privacy" });
+  const order = fetched.calls
+    .map((c) => `${c.method} ${c.path}`)
+    .filter((c) => c.startsWith("PUT") || c.startsWith("PATCH"));
+  expect(order).toEqual([
+    "PUT /api/settings/model/keys/custom",
+    "PATCH /api/settings/model",
+  ]);
+  expect(fetched.to("PUT /api/settings/model/keys/custom")[0]?.body).toEqual({
+    key: KEY,
+  });
+  expect(document.body.innerHTML).not.toContain(KEY);
+});
+
+test("a refused optional key stays on the step", async () => {
+  const fetched = await reachModel({
+    "PUT /api/settings/model/keys/custom": {
+      status: 422,
+      body: {
+        detail: "Some settings are not valid.",
+        fields: {
+          key: "Must be 1 to 500 ASCII letters, digits or symbols, with no spaces.",
+        },
+      },
+    },
+  });
+  chooseProvider("custom");
+  fill("Address", "https://llm.example.org");
+  fill("Model", "custom-model");
+  fill("Key", KEY);
+  press("Continue");
+  expect(
+    await screen.findByText(
+      "Must be 1 to 500 ASCII letters, digits or symbols, with no spaces.",
+    ),
+  ).toBeInTheDocument();
+  expect(fetched.to("PATCH /api/settings/model")).toHaveLength(0);
+  expect(
+    screen.getByRole("heading", { name: "Choose a model provider" }),
+  ).toBeInTheDocument();
+});
+
 test("skips without a model", async () => {
   const fetched = await reachModel();
   chooseProvider("anthropic");

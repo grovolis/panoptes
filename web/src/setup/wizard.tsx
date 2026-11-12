@@ -1,5 +1,5 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useId, useState } from "preact/hooks";
+import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { ApiError, api } from "../api";
 import { CheckIcon } from "../icons";
@@ -15,6 +15,7 @@ import {
   type Preset,
   addressHint,
   needsAddress,
+  savePendingKeys,
   shownFields,
   takesAddress,
 } from "../settings/model";
@@ -491,6 +492,7 @@ function ModelProvider(props: { onContinue: () => void }) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const { busy, error, setError, run } = useAction();
   const id = useId();
+  const pendingKey = useRef<(() => Promise<boolean>) | null>(null);
 
   useEffect(() => {
     Promise.all([
@@ -539,6 +541,7 @@ function ModelProvider(props: { onContinue: () => void }) {
     const triage = modelShown ? { ...job, model: value.model } : job;
     const digest = modelShown && preset.digest_model === null ? triage : job;
     void run(async () => {
+      if (!(await savePendingKeys([pendingKey]))) return;
       try {
         await api("PATCH", "/api/settings/model", { triage, digest });
         props.onContinue();
@@ -615,6 +618,7 @@ function ModelProvider(props: { onContinue: () => void }) {
                 key={preset.id}
                 preset={preset}
                 keySet={keys[preset.id] ?? false}
+                pending={pendingKey}
                 usedBy={["triage", "digest"]}
                 onChanged={(keySet) => {
                   setKeys((was) => ({ ...was, [preset.id]: keySet }));

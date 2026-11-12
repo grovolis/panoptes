@@ -1,5 +1,5 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useId, useState } from "preact/hooks";
+import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { ApiError, api } from "../api";
 import {
@@ -73,6 +73,7 @@ export const NO_DEFAULT_MODEL =
 export const MODEL_NEEDED = "Enter the model's name.";
 const LOCALHOST =
   "Inside the Panoptes container, localhost is the container itself. Use the address of the machine that runs the model.";
+const KEY_NOT_SAVED = "The key was not saved, so nothing else was.";
 
 export function takesAddress(p: Preset): boolean {
   return p.local || p.id === "custom" || p.base_url === null;
@@ -411,12 +412,25 @@ export function JobFields(props: {
   );
 }
 
+// A key typed and not yet saved, which the form around the field saves with
+// its own Save, so that it is not lost when the page or the step moves on.
+export type PendingKey = { current: (() => Promise<boolean>) | null };
+
+export async function savePendingKeys(pending: PendingKey[]): Promise<boolean> {
+  for (const key of pending) {
+    const send = key.current;
+    if (send !== null && !(await send())) return false;
+  }
+  return true;
+}
+
 export function KeyField(props: {
   preset: Preset;
   keySet: boolean;
   onChanged: (keySet: boolean) => void;
   // The jobs whose saved preset this is, which removing the key stops.
   usedBy?: Job[];
+  pending?: PendingKey;
 }) {
   const [key, setKey] = useState("");
   const [replacing, setReplacing] = useState(false);
@@ -426,29 +440,45 @@ export function KeyField(props: {
   const confirmId = useId();
   const path = `/api/settings/model/keys/${encodeURIComponent(props.preset.id)}`;
 
+  async function send(): Promise<boolean> {
+    // Out of the page's state before the request goes, whatever comes back.
+    const sent = key;
+    setKey("");
+    setRefusal(undefined);
+    setError(null);
+    try {
+      const answer = await api<{ key_set: boolean }>("PUT", path, {
+        key: sent,
+      });
+      setReplacing(false);
+      props.onChanged(answer.key_set);
+      return true;
+    } catch (refused) {
+      const reason =
+        refused instanceof ApiError ? refused.fields?.key : undefined;
+      if (reason === undefined) setError(messageOf(refused));
+      else setRefusal(reason);
+      return false;
+    }
+  }
+
+  const { pending } = props;
+  useEffect(() => {
+    if (pending === undefined) return undefined;
+    pending.current = key === "" ? null : send;
+    return () => {
+      pending.current = null;
+    };
+  });
+
   if (props.preset.auth === "none") {
     return <p class="muted">This provider takes no key.</p>;
   }
 
   function save() {
     if (busy) return;
-    // Out of the page's state before the request goes, whatever comes back.
-    const sent = key;
-    setKey("");
-    setRefusal(undefined);
     void run(async () => {
-      try {
-        const answer = await api<{ key_set: boolean }>("PUT", path, {
-          key: sent,
-        });
-        setReplacing(false);
-        props.onChanged(answer.key_set);
-      } catch (refused) {
-        const reason =
-          refused instanceof ApiError ? refused.fields?.key : undefined;
-        if (reason === undefined) setError(messageOf(refused));
-        else setRefusal(reason);
-      }
+      await send();
     });
   }
 
@@ -708,6 +738,8 @@ export function ModelProviders() {
   const [done, setDone] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const { busy, error, setError, run } = useAction();
+  const triageKey = useRef<(() => Promise<boolean>) | null>(null);
+  const digestKey = useRef<(() => Promise<boolean>) | null>(null);
 
   useEffect(() => {
     Promise.all([
@@ -763,6 +795,10 @@ export function ModelProviders() {
     if (Object.keys(missing).length > 0) return;
     const body = changesOf(saved, form);
     void run(async () => {
+      if (!(await savePendingKeys([triageKey, digestKey]))) {
+        setError(KEY_NOT_SAVED);
+        return;
+      }
       try {
         const answer =
           Object.keys(body).length === 0
@@ -806,6 +842,7 @@ export function ModelProviders() {
         key={preset.id}
         preset={preset}
         keySet={keys[preset.id] ?? false}
+        pending={job === "triage" ? triageKey : digestKey}
         usedBy={(["triage", "digest"] as const).filter(
           (j) => saved[j].preset === preset.id,
         )}

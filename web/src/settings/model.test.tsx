@@ -570,3 +570,61 @@ test("a local preset's address says what localhost is in the container", async (
     ),
   ).toBeInTheDocument();
 });
+
+test("Save saves a key typed but not yet saved, before the settings", async () => {
+  const fetched = await openModel(
+    {
+      "PUT /api/settings/model/keys/anthropic": { body: { key_set: true } },
+      "PATCH /api/settings/model": {
+        body: settings({
+          triage: job({ preset: "anthropic", model: "x", key_set: true }),
+        }),
+      },
+    },
+    settings({ triage: job({ preset: "anthropic", key_set: false }) }),
+  );
+  fill("Key", KEY);
+  fill("Model", "x");
+  press("Save");
+  expect(await screen.findByText("Saved.")).toBeInTheDocument();
+  const order = fetched.calls
+    .map((c) => `${c.method} ${c.path}`)
+    .filter((c) => c.startsWith("PUT") || c.startsWith("PATCH"));
+  expect(order).toEqual([
+    "PUT /api/settings/model/keys/anthropic",
+    "PATCH /api/settings/model",
+  ]);
+  expect(fetched.to("PUT /api/settings/model/keys/anthropic")[0]?.body).toEqual(
+    { key: KEY },
+  );
+  expect(screen.getByText("A key is set.")).toBeInTheDocument();
+  expect(document.body.innerHTML).not.toContain(KEY);
+});
+
+test("a refused key typed before Save stops the settings being saved", async () => {
+  const fetched = await openModel(
+    {
+      "PUT /api/settings/model/keys/anthropic": {
+        status: 422,
+        body: {
+          detail: "Some settings are not valid.",
+          fields: {
+            key: "Must be 1 to 500 ASCII letters, digits or symbols, with no spaces.",
+          },
+        },
+      },
+    },
+    settings({ triage: job({ preset: "anthropic", key_set: false }) }),
+  );
+  fill("Key", KEY);
+  fill("Model", "x");
+  press("Save");
+  expect(
+    await screen.findByText(
+      "Must be 1 to 500 ASCII letters, digits or symbols, with no spaces.",
+    ),
+  ).toBeInTheDocument();
+  expect(fetched.to("PATCH /api/settings/model")).toHaveLength(0);
+  expect(screen.queryByText("Saved.")).not.toBeInTheDocument();
+  expect(document.body.innerHTML).not.toContain(KEY);
+});
