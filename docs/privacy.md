@@ -10,7 +10,10 @@ Once a provider is set up, a pass of the pipeline sends one request for each str
 
 - the notes you wrote about your setup, if any;
 - the stream's source, name and image;
-- for each problem, its kind, title, level, counts, times, and a few sample lines with the lines around them, and the changes recorded on the stream, such as a new image.
+- for each problem, its kind, title, level, counts, times, and a few sample lines, and the changes recorded on the stream, such as a new image;
+- under the thorough volume preset, the lines either side of each sample, whatever their level, and problems the stream has never logged before, whatever their level.
+
+The volume preset decides which problems are sent: what it puts below the level it sends is counted in the digest and not sent, nor is a problem you ignore or one found while its source is still learning.
 
 It goes to the address of the provider you chose and nowhere else. With a local provider (Ollama, LM Studio, llama.cpp or vLLM on your own network) it never leaves your network. With a cloud provider it goes over HTTPS to that provider, who will handle it under its own terms. The daily digest is written by the model you set for it and is subject to the same level. Triage sends these requests from this version on; the digest is not written by a model yet.
 
@@ -18,11 +21,17 @@ Each request also carries a fixed part, the same for every request, that holds P
 
 ## Seeing what would be sent
 
-`panoptes run-once --dry-run` runs one pass and prints, instead of sending, each request triage would have made: the fixed instructions once, then each stream's data section as it would have left, after redaction and with the privacy level applied. It reads no key and calls nothing, and it does not change the dry-run setting, which is the owner's. Add `--json` for one object with the same in it. With the setting on, the hub does the same in every pass and writes each request to its log at `INFO`, so what the log holds then is what a provider would have been sent. The issues a dry run finds wait for a real run, except a hard rule, which alerts in Panoptes's own words. If it prints that no request would be sent, nothing is waiting for the model or no provider is chosen. If another run is in progress the dry run does nothing, prints no report (`dry_run` is `null` with `--json`) and exits with 1.
+`panoptes run-once --dry-run` runs one pass and prints, instead of sending, each request triage would have made: the fixed instructions once, then each stream's data section as it would have left, after redaction and with the privacy level applied. It reads no key and calls nothing, and it does not change the dry-run setting, which is the owner's. Add `--json` for one object with the same in it. With the setting on, the hub does the same in every pass and writes each request to its log at `INFO`, so what the log holds then is what a provider would have been sent. Apart from not calling the model, a dry run is a real pass: it reads the logs from where the last pass stopped, so a later pass does not read them again, and it records and settles the issues it finds. They wait for a real run as untriaged, except a hard rule, which alerts in Panoptes's own words, and a problem below the level that is sent only because it is new, which goes in the digest. If it prints that no request would be sent, nothing is waiting for the model or no provider is chosen. If another run is in progress the dry run does nothing, prints no report (`dry_run` is `null` with `--json`) and exits with 1.
+
+## Kept requests and the dry-run log
+
+Two switches in the model settings keep copies of what is sent, for when you want to check it. **Keep request bodies** stores each request's data section in Panoptes's database beside the call's cost, after redaction and with the privacy level applied, exactly as it was sent. Nothing prunes these rows yet, so turn it off once you have seen what you wanted to. The **dry-run** setting builds every request without sending it and writes its data section to the hub's log at `INFO` in every pass, and a dry run leaves its problems waiting, so the same requests are written again each pass until it is turned off. Under Standard that data holds your addresses and hostnames, so the container's log then holds them too.
 
 ## The levels
 
-**Standard** sends the text as Panoptes has it after redaction. Secrets are always removed before anything is stored or sent, at every level: bearer tokens, credentials in URLs, the values of keys such as `password`, `token`, `secret` and `api_key`, JWTs, cloud provider keys and private key blocks. A removed value is shown as `[redacted]`. Everything else is sent as it is, including addresses and hostnames.
+**Standard** sends the text as Panoptes has it after redaction. Redaction runs before anything is stored or sent, at every level, and removes the secrets it recognises: bearer and basic credentials, credentials in URLs, the values of keys such as `password`, `token`, `secret` and `api_key`, JWTs, the tokens of common providers, password flags on command lines and private key blocks. A removed value is shown as `[redacted]`. Everything else is sent as it is, including addresses and hostnames.
+
+Redaction recognises a secret by its shape or by the key in front of it, within one log event, so it cannot see one that a logger splits across events. When a logger puts its own level on every line, each line is an event of its own: a key on one line and its value on the next (`ERROR password:`, then `ERROR   hunter2`) are two events, and the value is stored and sent as it is. A private key block logged that way is one event a line too. Before a request is sent, any run of 40 or more base64 characters that holds upper case, lower case and a digit is removed as well, so the lines of such a block do not leave in a request, but they can be stored and shown in Panoptes as they were logged.
 
 **Strict** does what Standard does and then replaces what looks like an address or a hostname with a placeholder, the same one every time:
 

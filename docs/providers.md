@@ -91,7 +91,7 @@ The server has to listen on an address the container can reach, not only on the 
 
 A key is **write-only**. You enter it in the settings once; Panoptes seals it with the secret key described in [secrets.md](secrets.md) before it is written, and from then on neither the API, the web app nor the logs will show it again. The settings show only whether a key is set for the provider each job uses. To change a key, enter the new one, and to stop using one, remove it. A key is one line of printable ASCII characters with no spaces, up to 500 of them, and spaces or a line break around it, such as a paste leaves, are trimmed.
 
-A preset's key is sent to whatever address that preset is set to, so changing the address of the custom or a local preset sends the key there. For that reason a provider with an address of its own (Anthropic, OpenAI and the rest of the cloud presets) refuses any other address, and Azure OpenAI takes only an `https` one.
+A preset's key is sent to whatever address that preset is set to, so changing the address of the Custom preset sends its key there; the local presets take no key. For that reason a provider with an address of its own (Anthropic, OpenAI and the rest of the cloud presets) refuses any other address, and Azure OpenAI takes only an `https` one.
 
 One key is kept for each preset, so triage and the digest on the same provider use the same key. Local presets use none.
 
