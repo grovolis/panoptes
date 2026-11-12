@@ -16,6 +16,8 @@ import {
   useTitle,
 } from "../ui";
 
+export type Pin = "alert" | "digest" | "ignore";
+
 export type IssueRow = {
   id: number;
   title: string;
@@ -31,8 +33,23 @@ export type IssueRow = {
   muted_until_ms: number | null;
   muted: boolean;
   pin: string | null;
+  severity: Pin | null;
+  stream_pin: Pin | null;
   flapping: boolean;
   during_learning: boolean;
+};
+
+// Every key can be null: the hub passes on what the stored verdict holds.
+export type Assessment = {
+  summary: string | null;
+  cause: string | null;
+  next_step: string | null;
+  by: string | null;
+  model: string | null;
+  note: string | null;
+  at_ms: number | null;
+  model_severity: Pin | null;
+  base: Pin | null;
 };
 
 type Sample = { at_ms: number; slot: string; text: string };
@@ -50,7 +67,7 @@ export type IssueDetail = IssueRow & {
   baseline_per_hour: number | null;
   events: Happening[];
   changes: Change[];
-  assessment: null;
+  assessment: Assessment | null;
 };
 
 type Shown =
@@ -78,6 +95,19 @@ export const LEVELS: Record<number, string> = {
   50: "Critical",
 };
 
+const SEVERITIES: Record<Pin, [Tone, string]> = {
+  alert: ["att", "Alert"],
+  digest: ["neu", "Digest"],
+  ignore: ["neu", "Ignore"],
+};
+
+const PINS: [string, string][] = [
+  ["", "No pin"],
+  ["alert", "Always alert"],
+  ["digest", "Always digest"],
+  ["ignore", "Ignore"],
+];
+
 const MUTES: [string, number | null][] = [
   ["1 hour", 60],
   ["1 day", 1440],
@@ -96,6 +126,16 @@ const AROUND_MS = 5 * 60_000;
 
 export function statusWord(status: string): [Tone, string] {
   return STATUSES[status] ?? ["neu", status];
+}
+
+export function severityWord(severity: Pin): [Tone, string] {
+  return SEVERITIES[severity];
+}
+
+function pinned(pin: Pin | null): string {
+  if (pin === null) return "Pin removed.";
+  const label = (PINS.find(([value]) => value === pin) ?? ["", pin])[1];
+  return `Pinned to ${label.charAt(0).toLowerCase()}${label.slice(1)}.`;
 }
 
 function mutedWord(issue: IssueRow): string {
@@ -187,6 +227,46 @@ function surrounding(issue: IssueDetail): string | null {
     to: String(newest + AROUND_MS),
   });
   return `/logs?${query.toString()}`;
+}
+
+function PinSelect(props: {
+  label: string;
+  value: Pin | null;
+  busy?: boolean;
+  hint?: string;
+  onChange: (pin: Pin | null) => void;
+}) {
+  const id = useId();
+  const hintId = useId();
+  return (
+    <div class="field pin">
+      <label for={id}>{props.label}</label>
+      <select
+        id={id}
+        class="input"
+        value={props.value ?? ""}
+        aria-disabled={props.busy === true ? "true" : undefined}
+        aria-describedby={props.hint === undefined ? undefined : hintId}
+        onChange={(event) => {
+          // Left enabled so that it keeps the focus; the change is not taken.
+          if (props.busy === true) return;
+          const chosen = event.currentTarget.value;
+          props.onChange(chosen === "" ? null : (chosen as Pin));
+        }}
+      >
+        {PINS.map(([value, label]) => (
+          <option key={value} value={value}>
+            {label}
+          </option>
+        ))}
+      </select>
+      {props.hint !== undefined && (
+        <p id={hintId} class="hint">
+          {props.hint}
+        </p>
+      )}
+    </div>
+  );
 }
 
 function Actions(props: {
@@ -385,9 +465,114 @@ function Actions(props: {
             Surrounding logs
           </Link>
         )}
+        <PinSelect
+          label="Pin"
+          value={issue.pin as Pin | null}
+          busy={action.busy}
+          onChange={(pin) => {
+            post("pin", () => pinned(pin), { pin });
+          }}
+        />
       </div>
       <ErrorAlert message={action.error} />
     </div>
+  );
+}
+
+function when(at: number | null): string {
+  return at === null ? "" : ` ${clock(at)}.`;
+}
+
+// Who decided the verdict and when, then any note the hub kept with it.
+function provenance(verdict: Assessment): string[] {
+  const { note } = verdict;
+  const lines: string[] = [];
+  switch (verdict.by) {
+    case "model":
+      lines.push(
+        `Assessed by ${verdict.model ?? "the model"}${when(verdict.at_ms) || "."}`,
+      );
+      break;
+    case "template":
+      lines.push(
+        `Written by Panoptes from a fixed template, since the model was not asked.${when(verdict.at_ms)}`,
+      );
+      break;
+    case "rule":
+      lines.push(
+        note === null ? "Decided by a rule." : `Decided by a rule. ${note}`,
+      );
+      return lines;
+    case "owner":
+      lines.push(`Decided by your pin.${when(verdict.at_ms)}`);
+      break;
+    case "fallback":
+      lines.push(note ?? "Triage failed, so this was put in the digest.");
+      return lines;
+  }
+  if (note !== null) lines.push(note);
+  return lines;
+}
+
+function Terms(props: { verdict: Assessment }) {
+  const { summary, cause, next_step: next } = props.verdict;
+  return (
+    <dl class="body assess">
+      {summary !== null && (
+        <div>
+          <dt>What happened</dt>
+          <dd>{summary}</dd>
+        </div>
+      )}
+      {cause !== null && (
+        <div>
+          <dt>Likely cause</dt>
+          <dd>{cause}</dd>
+        </div>
+      )}
+      {next !== null && (
+        <div class="next">
+          <dt>Next step</dt>
+          <dd>{next}</dd>
+        </div>
+      )}
+    </dl>
+  );
+}
+
+function AssessmentPanel(props: { issue: IssueDetail }) {
+  const { severity, assessment: verdict } = props.issue;
+  if (verdict === null) {
+    return (
+      <Panel title="Assessment">
+        <p class="body">
+          Not assessed yet. The next run assesses it once a model provider is
+          set up in <Link href="/settings/model">Settings</Link>.
+        </p>
+      </Panel>
+    );
+  }
+  const badge = severity === null ? undefined : severityWord(severity);
+  const lines = provenance(verdict);
+  return (
+    <Panel
+      title="Assessment"
+      aside={badge && <Badge tone={badge[0]}>{badge[1]}</Badge>}
+    >
+      {severity === null && (
+        <p class="notice assess-stale">
+          It changed since this assessment, which the next run will make again.
+        </p>
+      )}
+      <Terms verdict={verdict} />
+      {lines.length > 0 && (
+        <div class="provenance">
+          {lines.map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+        </div>
+      )}
+    </Panel>
   );
 }
 
@@ -465,9 +650,14 @@ function Samples(props: { issue: IssueDetail }) {
   );
 }
 
-function Details(props: { issue: IssueDetail }) {
+function Details(props: {
+  issue: IssueDetail;
+  onStart: () => void;
+  onPinned: (pin: Pin | null) => void;
+}) {
   const { issue } = props;
   const [, word] = statusWord(issue.status);
+  const action = useAction();
   return (
     <Panel title="Details">
       <dl class="facts">
@@ -506,6 +696,28 @@ function Details(props: { issue: IssueDetail }) {
         <dt>Source</dt>
         <dd>{issue.source.name}</dd>
       </dl>
+      {issue.stream !== null && (
+        <div class="pin-stream">
+          <PinSelect
+            label="Stream pin"
+            value={issue.stream_pin}
+            busy={action.busy}
+            hint={`Applies to every issue on ${issue.stream.name}. A pin on the issue beats it.`}
+            onChange={(pin) => {
+              const stream = issue.stream;
+              if (stream === null) return;
+              props.onStart();
+              void action.run(async () => {
+                await api("POST", `/api/streams/${String(stream.id)}/pin`, {
+                  pin,
+                });
+                props.onPinned(pin);
+              });
+            }}
+          />
+          <ErrorAlert message={action.error} />
+        </div>
+      )}
     </Panel>
   );
 }
@@ -579,6 +791,7 @@ function Loaded(props: {
   issue: IssueDetail;
   onStart: () => void;
   onDone: (row: IssueRow, text: string) => void;
+  onStreamPinned: (pin: Pin | null) => void;
   result: string | null;
 }) {
   const { issue } = props;
@@ -601,17 +814,16 @@ function Loaded(props: {
       </div>
       <div class="columns">
         <div class="col">
-          <Panel title="Assessment">
-            <p class="body">
-              Not assessed. Panoptes assesses issues once a model is set up, in
-              a later version.
-            </p>
-          </Panel>
+          <AssessmentPanel issue={issue} />
           {issue.kind === "log" && <Occurrences issue={issue} />}
           <Samples issue={issue} />
         </div>
         <div class="col">
-          <Details issue={issue} />
+          <Details
+            issue={issue}
+            onStart={props.onStart}
+            onPinned={props.onStreamPinned}
+          />
           {issue.stream !== null && <Changes changes={issue.changes} />}
           <History events={issue.events} />
         </div>
@@ -707,6 +919,14 @@ export function Issue(props: { id: string }) {
           result={result}
           onStart={() => {
             setResult(null);
+          }}
+          onStreamPinned={(pin) => {
+            setShown({
+              kind: "shown",
+              issue: { ...shown.issue, stream_pin: pin },
+            });
+            setResult(pinned(pin));
+            void load(true);
           }}
           onDone={(row, text) => {
             setShown({ kind: "shown", issue: { ...shown.issue, ...row } });

@@ -95,6 +95,18 @@ export function rate(perHour: number | null): string {
   return `about ${count(perDay)} a day`;
 }
 
+// The API's six-decimal dollar string. Under a cent the leading zeros would
+// hide the figure, so it keeps two significant digits.
+export function usd(text: string): string {
+  const dollars = Number(text);
+  if (!Number.isFinite(dollars) || dollars <= 0) return "$0.00";
+  if (dollars < 0.0001) return "<$0.0001";
+  if (dollars < 0.01) {
+    return `$${dollars.toFixed(Math.ceil(-Math.log10(dollars)) + 1)}`;
+  }
+  return `$${dollars.toFixed(2)}`;
+}
+
 export function times(n: number): string {
   return n === 1 ? "once" : `${count(n)} times`;
 }

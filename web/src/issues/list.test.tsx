@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, within } from "@testing-library/preact";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/preact";
 import { expect, test, vi } from "vitest";
 
 import { App } from "../app";
@@ -31,6 +37,8 @@ function row(overrides: Body = {}): Body {
     muted_until_ms: null,
     muted: false,
     pin: null,
+    severity: null,
+    stream_pin: null,
     flapping: false,
     during_learning: false,
     ...overrides,
@@ -215,4 +223,53 @@ test("a page asked for under old filters never lands under new ones", async () =
   expect(screen.queryByRole("link", { name: "Disk almost full" })).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+});
+
+test("filters the list by severity and shows each row's word", async () => {
+  const fetched = open(() => ({
+    body: {
+      issues: [
+        row({ severity: "digest" }),
+        row({ id: 43, title: "Disk almost full", severity: "alert" }),
+        row({ id: 44, title: "Not assessed", severity: null }),
+      ],
+      next: null,
+    },
+  }));
+  await screen.findByRole("link", { name: "Device not responding" });
+  const severity = screen.getByLabelText("Severity");
+  expect(
+    within(severity)
+      .getAllByRole("option")
+      .map((o) => o.textContent),
+  ).toEqual(["Any", "Alert", "Digest", "Ignore"]);
+  const rows = screen.getAllByRole("row");
+  expect(within(rows[1] as HTMLElement).getByText("Digest")).toHaveClass("tag");
+  expect(within(rows[2] as HTMLElement).getByText("Alert")).toHaveClass("tag");
+  expect(
+    within(rows[3] as HTMLElement).queryByText(/^(Alert|Digest|Ignore)$/),
+  ).toBeNull();
+
+  fireEvent.change(severity, { target: { value: "digest" } });
+  expect(window.location.search).toBe("?severity=digest");
+  await waitFor(() => {
+    const calls = fetched.to("GET /api/issues");
+    expect(query(calls[calls.length - 1] as Call)).toEqual({
+      status: "open",
+      severity: "digest",
+      limit: "50",
+    });
+  });
+});
+
+test("a severity in the address the hub would refuse is no filter", async () => {
+  const fetched = open(
+    () => ({ body: { issues: [], next: null } }),
+    "/issues?severity=loud",
+  );
+  await screen.findByText("No open issues.");
+  expect(
+    query(fetched.to("GET /api/issues")[0] as Call).severity,
+  ).toBeUndefined();
+  expect(screen.getByLabelText("Severity")).toHaveValue("");
 });
