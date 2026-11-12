@@ -2,7 +2,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from accounts import Clock, Owner, sign_in
+from accounts import Clock, Owner, csrf_headers, sign_in
 from panoptes.db import schema
 from panoptes.store.views import MUTED_FOREVER
 from seed import DAY, MIN, H, Seed
@@ -77,6 +77,8 @@ async def test_issue_row_has_every_field(signed_in: AsyncClient, seed: Seed) -> 
         "pin": "digest",
         "flapping": True,
         "during_learning": False,
+        "severity": None,
+        "stream_pin": None,
     }
     first = body["issues"][0]
     assert (first["id"], first["stream"], first["hard_rule"], first["level"]) == (
@@ -92,6 +94,7 @@ async def test_issue_row_has_every_field(signed_in: AsyncClient, seed: Seed) -> 
     [
         ({"status": "closed"}, "status must be open, resolved or all."),
         ({"kind": "metric"}, "kind must be log or observation."),
+        ({"severity": "loud"}, "severity must be alert, digest or ignore."),
         ({"limit": 0}, "limit must be a whole number from 1 to 200."),
         ({"limit": 201}, "limit must be a whole number from 1 to 200."),
         ({"limit": "ten"}, "limit must be a whole number from 1 to 200."),
@@ -172,3 +175,78 @@ async def test_routes_need_a_session(client: AsyncClient, seed: Seed) -> None:
         r = await client.get(path)
         assert r.status_code == 401
         assert r.json() == {"detail": "Sign in first."}
+
+
+VERDICT = {
+    "summary": "Disk full",
+    "cause": "Logs fill /var",
+    "next_step": "Rotate logs",
+    "by": "model",
+    "model": "claude-haiku-5-5",
+    "note": None,
+    "at_ms": 1_000,
+    "model_severity": "alert",
+    "base": "alert",
+}
+
+
+async def test_detail_carries_the_verdict(signed_in: AsyncClient, seed: Seed) -> None:
+    source = await seed.source()
+    issue = await seed.issue(
+        source, None, "ERROR x", status="open", severity="alert", verdict=VERDICT
+    )
+    body = (await signed_in.get(f"/api/issues/{issue}")).json()
+    assert body["severity"] == "alert"
+    assert body["assessment"] == VERDICT
+    assert "verdict" not in body
+
+
+async def test_a_verdict_missing_keys_reads_them_as_null(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    issue = await seed.issue(
+        source, None, "ERROR x", status="open", severity="digest", verdict={"summary": "Rare"}
+    )
+    body = (await signed_in.get(f"/api/issues/{issue}")).json()
+    assert body["assessment"] == dict.fromkeys(VERDICT) | {"summary": "Rare"}
+
+
+async def test_a_verdict_that_is_not_an_object_reads_as_none(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    issue = await seed.issue(source, None, "ERROR x", status="open", verdict=["odd"])
+    assert (await signed_in.get(f"/api/issues/{issue}")).json()["assessment"] is None
+
+
+async def test_detail_without_a_verdict_has_no_assessment(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    issue = await seed.issue(source, None, "ERROR x")
+    body = (await signed_in.get(f"/api/issues/{issue}")).json()
+    assert body["assessment"] is None and body["severity"] is None
+
+
+async def test_list_filters_by_severity(signed_in: AsyncClient, seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    await seed.issue(source, stream, "ERROR a", status="open", severity="alert")
+    digest = await seed.issue(source, stream, "ERROR b", status="open", severity="digest")
+    ignored = await seed.issue(source, stream, "ERROR c", status="open", severity="ignore")
+    await seed.issue(source, stream, "ERROR d")
+    assert await ids(signed_in, severity="digest", status="all") == ([digest], None)
+    assert await ids(signed_in, severity="ignore") == ([ignored], None)
+
+
+async def test_row_carries_the_stream_pin(signed_in: AsyncClient, seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    issue = await seed.issue(source, stream, "ERROR x")
+    r = await signed_in.post(
+        f"/api/streams/{stream}/pin", json={"pin": "digest"}, headers=await csrf_headers(signed_in)
+    )
+    assert r.status_code == 200, r.text
+    row = (await signed_in.get("/api/issues")).json()["issues"][0]
+    assert (row["id"], row["stream_pin"], row["pin"]) == (issue, "digest", None)

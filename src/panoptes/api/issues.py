@@ -33,11 +33,30 @@ DEFAULT_LIMIT = 50
 MAX_LEVEL = 50
 _MINUTE_MS = 60_000
 
+ASSESSMENT_KEYS = (
+    "summary",
+    "cause",
+    "next_step",
+    "by",
+    "model",
+    "note",
+    "at_ms",
+    "model_severity",
+    "base",
+)
+
 router = APIRouter()
 
 
 def issue_body(row: IssueRow) -> dict[str, Any]:
     return dataclasses.asdict(row)
+
+
+def assessment_body(verdict: Any) -> dict[str, Any] | None:
+    """The stored verdict with exactly the keys a page reads, each null if the row lacks it."""
+    if not isinstance(verdict, dict):
+        return None
+    return {key: verdict.get(key) for key in ASSESSMENT_KEYS}
 
 
 def parse_issue_id(raw: str) -> int:
@@ -52,6 +71,12 @@ async def issues(request: Request) -> JSONResponse:
         request, "status", ("open", "resolved", "all"), "status must be open, resolved or all."
     )
     kind = choice(request, "kind", ("log", "observation"), "kind must be log or observation.")
+    severity = choice(
+        request,
+        "severity",
+        ("alert", "digest", "ignore"),
+        "severity must be alert, digest or ignore.",
+    )
     limit = whole_number(
         request, "limit", 1, MAX_LIST, f"limit must be a whole number from 1 to {MAX_LIST}."
     )
@@ -72,6 +97,7 @@ async def issues(request: Request) -> JSONResponse:
             source_id=source_id,
             min_level=min_level,
             kind=kind,
+            severity=severity,
             limit=DEFAULT_LIMIT if limit is None else limit,
             before_id=before_id,
         )
@@ -92,8 +118,7 @@ async def issue(request: Request, issue_id: str) -> JSONResponse:
         baseline_per_hour=found.baseline_per_hour,
         events=[dataclasses.asdict(e) for e in found.events],
         changes=[dataclasses.asdict(c) for c in found.changes],
-        # The model's verdict arrives with the model.
-        assessment=None,
+        assessment=assessment_body(found.verdict),
     )
     return JSONResponse(body)
 

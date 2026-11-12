@@ -46,10 +46,12 @@ _HOUR_MS = 3_600_000
 _RESOLVED = str(Status.RESOLVED)
 _NEW = (str(Status.NEW), str(Status.UNTRIAGED))
 # The needs list's groups, in the order they are shown.
-_REASONS = {1: "hard_rule", 2: "worse", 3: "returned", 4: "new", 5: "silent"}
-_SILENT_RANK = 5
-_NEW_RANK = 4
-_WORSE_RANK = 2
+_REASONS = {1: "hard_rule", 2: "urgent", 3: "worse", 4: "returned", 5: "new", 6: "silent"}
+_SILENT_RANK = 6
+_NEW_RANK = 5
+_WORSE_RANK = 3
+_RETURNED_RANK = 4
+_URGENT_RANK = 2
 
 _KIND_LABELS = {"docker_local": "docker"}
 _ISSUE_VERBS = {
@@ -194,6 +196,8 @@ class IssueRow:
     pin: str | None
     flapping: bool
     during_learning: bool
+    severity: str | None
+    stream_pin: str | None
 
 
 @dataclass(frozen=True)
@@ -238,6 +242,8 @@ class IssueDetail:
     baseline_per_hour: float | None
     events: list[IssueEvent]
     changes: list[StreamChange]
+    # Exactly as stored; only the detail reads it, and the API shapes it.
+    verdict: Any
 
 
 def source_label(kind: str, name: str) -> str:
@@ -259,10 +265,12 @@ def _rank() -> Any:
         (c.hard_rule, 1),
         (and_(c.kind == "observation", c.key == SILENT_KEY), _SILENT_RANK),
         (c.status == str(Status.WORSE), _WORSE_RANK),
-        (c.status == str(Status.RETURNED), 3),
+        (c.status == str(Status.RETURNED), _RETURNED_RANK),
         (c.status.in_(_NEW), _NEW_RANK),
+        # Only the model's own alert is urgent; one the owner pinned keeps its episode's reason.
+        (and_(alert, func.json_extract(c.verdict, "$.by") == "model"), _URGENT_RANK),
         (and_(alert, c.escalated_ms >= c.episode_started_ms), _WORSE_RANK),
-        (and_(alert, c.episode_started_ms > c.first_seen_ms), 3),
+        (and_(alert, c.episode_started_ms > c.first_seen_ms), _RETURNED_RANK),
         (alert, _NEW_RANK),
         else_=None,
     )
@@ -824,6 +832,8 @@ def _row_query() -> Any:
             c.pin,
             c.flapping,
             c.during_learning,
+            c.severity,
+            streams.c.pin.label("stream_pin"),
             c.baseline_per_hour,
         )
         .join(sources, sources.c.id == c.source_id)
@@ -850,6 +860,8 @@ def _issue_row(row: Any, now_ms: int) -> IssueRow:
         pin=row.pin,
         flapping=row.flapping,
         during_learning=row.during_learning,
+        severity=row.severity,
+        stream_pin=row.stream_pin,
     )
 
 
@@ -861,6 +873,7 @@ async def list_issues(
     source_id: int | None = None,
     min_level: int | None = None,
     kind: str | None = None,
+    severity: str | None = None,
     limit: int = 50,
     before_id: int | None = None,
 ) -> IssuePage:
@@ -877,6 +890,8 @@ async def list_issues(
         query = query.where(or_(c.level >= min_level, c.kind == "observation"))
     if kind is not None:
         query = query.where(c.kind == kind)
+    if severity is not None:
+        query = query.where(c.severity == severity)
     if before_id is not None:
         query = query.where(c.id < before_id)
     limit = max(1, min(limit, MAX_LIST))
@@ -891,7 +906,8 @@ async def issue_row(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> Iss
 
 
 async def issue_detail(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> IssueDetail | None:
-    row = (await conn.execute(_row_query().where(issues.c.id == issue_id))).first()
+    query = _row_query().add_columns(issues.c.verdict).where(issues.c.id == issue_id)
+    row = (await conn.execute(query)).first()
     if row is None:
         return None
     s = issue_samples.c
@@ -942,6 +958,7 @@ async def issue_detail(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> 
         baseline_per_hour=row.baseline_per_hour,
         events=events,
         changes=changes,
+        verdict=row.verdict,
     )
 
 
