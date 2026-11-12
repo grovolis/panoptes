@@ -49,6 +49,7 @@ _NEW = (str(Status.NEW), str(Status.UNTRIAGED))
 _REASONS = {1: "hard_rule", 2: "worse", 3: "returned", 4: "new", 5: "silent"}
 _SILENT_RANK = 5
 _NEW_RANK = 4
+_WORSE_RANK = 2
 
 _KIND_LABELS = {"docker_local": "docker"}
 _ISSUE_VERBS = {
@@ -59,6 +60,7 @@ _ISSUE_VERBS = {
     "flapping": "keeps coming back",
     "pinned": "was pinned",
     "ignored": "was ignored",
+    "verdict": "was assessed",
 }
 _CHANGE_TEXTS = {
     "created": "{} was started as a new container",
@@ -251,12 +253,17 @@ def is_muted(muted_until_ms: int | None, now_ms: int) -> bool:
 
 def _rank() -> Any:
     c = issues.c
+    # An open issue that triage settled as an alert keeps the reason of the episode it is in.
+    alert = and_(c.severity == "alert", c.status == str(Status.OPEN))
     return case(
         (c.hard_rule, 1),
         (and_(c.kind == "observation", c.key == SILENT_KEY), _SILENT_RANK),
-        (c.status == str(Status.WORSE), 2),
+        (c.status == str(Status.WORSE), _WORSE_RANK),
         (c.status == str(Status.RETURNED), 3),
         (c.status.in_(_NEW), _NEW_RANK),
+        (and_(alert, c.escalated_ms >= c.episode_started_ms), _WORSE_RANK),
+        (and_(alert, c.episode_started_ms > c.first_seen_ms), 3),
+        (alert, _NEW_RANK),
         else_=None,
     )
 
@@ -267,6 +274,9 @@ def _needs_filter(now_ms: int) -> list[Any]:
         c.status != _RESOLVED,
         or_(c.muted_until_ms.is_(None), c.muted_until_ms <= now_ms),
         or_(c.pin.is_(None), c.pin != "ignore"),
+        or_(c.severity.is_(None), c.severity != "ignore"),
+        # A stream pinned to ignore takes its issues with it, except those with a pin of their own.
+        or_(c.pin.is_not(None), streams.c.pin.is_(None), streams.c.pin != "ignore"),
         # A source turned off is not watched, so what it found last is not news.
         sources.c.enabled,
         # Log issues wait for the learning period; hard rules and observations do not.
@@ -322,7 +332,8 @@ async def _issue_needs(conn: AsyncConnection, now_ms: int, limit: int) -> list[N
     found = []
     for row in rows:
         since = row.episode_started_ms
-        if row.status == str(Status.WORSE) and row.escalated_ms is not None:
+        worse = row.status == str(Status.WORSE) or row.rank == _WORSE_RANK
+        if worse and row.escalated_ms is not None:
             since = row.escalated_ms
         found.append(
             Need(

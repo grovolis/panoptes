@@ -105,6 +105,11 @@ class RunCounts:
     new_issues: int
     truncated_streams: int
     error: str | None
+    triaged: int = 0
+    # Millionths of a dollar.
+    model_cost_micro: int = 0
+    digest_items: int = 0
+    alerts: int = 0
 
 
 # --- sources -----------------------------------------------------------------------------------
@@ -675,6 +680,10 @@ async def insert_run(conn: AsyncConnection, counts: RunCounts) -> int:
             new_issues=counts.new_issues,
             truncated_streams=counts.truncated_streams,
             error=counts.error,
+            triaged=counts.triaged,
+            model_cost_micro=counts.model_cost_micro,
+            digest_items=counts.digest_items,
+            alerts=counts.alerts,
         )
         .returning(runs.c.id)
     )

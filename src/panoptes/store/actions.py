@@ -1,4 +1,5 @@
-"""What the owner changes by hand: an issue's mute, pin and status, and the ignore rules.
+"""What the owner changes by hand: an issue's mute, pin and status, a stream's pin, and the ignore
+rules.
 
 Each function that reads an issue before it writes takes the write lock first, so that a run
 committing between the read and the write can neither be undone by the action nor undo it.
@@ -14,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from panoptes.db.schema import ignore_rules, issue_events, issues, sources, streams
 from panoptes.pipeline.lifecycle import resolve_by_owner
 from panoptes.store import pipeline as store
+from panoptes.store.triage import refresh_severity
 from panoptes.store.views import Ref
 
 MAX_LISTED_RULES = 500
@@ -76,6 +78,20 @@ async def set_pin(conn: AsyncConnection, issue_id: int, pin: str | None, now_ms:
     if current != pin:
         await conn.execute(update(issues).where(issues.c.id == issue_id).values(pin=pin))
         await _event(conn, issue_id, now_ms, "pinned", {"pin": pin})
+        await refresh_severity(conn, [issue_id])
+    return True
+
+
+async def set_stream_pin(conn: AsyncConnection, stream_id: int, pin: str | None) -> bool:
+    """Pin every issue of a stream, unless the issue has a pin of its own; whether the stream
+    exists."""
+    found = await conn.execute(update(streams).where(streams.c.id == stream_id).values(pin=pin))
+    if found.rowcount == 0:
+        return False
+    triaged = await conn.execute(
+        select(issues.c.id).where(issues.c.stream_id == stream_id, issues.c.verdict.is_not(None))
+    )
+    await refresh_severity(conn, list(triaged.scalars()))
     return True
 
 

@@ -35,6 +35,9 @@ TABLES = [
     "sessions",
     "sign_in_failures",
     "secrets",
+    "model_calls",
+    "spend_events",
+    "placeholders",
 ]
 
 
@@ -231,7 +234,7 @@ def test_migration_creates_exactly_the_declared_schema(tmp_path: Path) -> None:
     upgrade_to_head(db, KEY)
     assert sorted(schema.metadata.tables) == sorted(TABLES)
     assert differences(db, schema.metadata) == []
-    assert current_revision(db) == "0007"
+    assert current_revision(db) == "0008"
 
 
 @pytest.mark.parametrize(
@@ -352,7 +355,7 @@ def test_upgrades_a_milestone_1_database(tmp_path: Path) -> None:
     upgrade_to(db, "0001")
     assert current_revision(db) == "0001"
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0007"
+    assert current_revision(db) == "0008"
     assert differences(db, schema.metadata) == []
 
 
@@ -554,14 +557,50 @@ async def _seed_source(engine: AsyncEngine, name: str) -> dict[str, int]:
         new_issues=0,
         truncated_streams=0,
     )
+    await _insert(engine, schema.model_calls, **_model_call(stream))
+    await _insert(
+        engine,
+        schema.spend_events,
+        month=f"2026-{name}",
+        kind="warning",
+        cap_micro=1_000_000,
+        at_ms=1,
+        spent_micro=800_000,
+    )
     return {"source": source, "stream": stream, "issue": issue}
+
+
+def _model_call(stream_id: int | None) -> dict[str, Any]:
+    return {
+        "at_ms": 1,
+        "job": "triage",
+        "preset": "balanced",
+        "model": "example-model",
+        "stream_id": stream_id,
+        "outcome": "ok",
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "cost_micro": 12,
+        "cost_source": "price_table",
+    }
 
 
 SIGN_IN_TABLES = ("account", "recovery_codes", "sessions", "sign_in_failures")
 SEEDED = [
     t
     for t in (getattr(schema, name) for name in TABLES)
-    if t.name not in ("runs", "settings", "secrets", *SIGN_IN_TABLES)
+    if t.name
+    not in (
+        "runs",
+        "settings",
+        "secrets",
+        "model_calls",
+        "spend_events",
+        "placeholders",
+        *SIGN_IN_TABLES,
+    )
 ]
 
 
@@ -601,6 +640,10 @@ async def test_cascade_removes_a_streams_rows_but_not_its_sources(engine: AsyncE
         assert await _count(engine, table) == 0, table.name
     assert await _count(engine, schema.ignore_rules) == 0
     assert await _count(engine, schema.sources) == 1
+    # What a model call cost is kept after its stream has gone.
+    async with engine.connect() as conn:
+        calls = (await conn.execute(sa.select(schema.model_calls.c.stream_id))).scalars().all()
+    assert calls == [None]
     async with engine.connect() as conn:
         remaining = (await conn.execute(sa.select(schema.issues.c.id))).scalars().all()
     assert remaining == [source_level]
@@ -629,6 +672,8 @@ def test_every_table_with_an_id_has_one_and_it_is_autoincrement() -> None:
         "runs",
         "ignore_rules",
         "recovery_codes",
+        "model_calls",
+        "spend_events",
     }
     for table in KEYED_BY_ID:
         assert table.kwargs.get("sqlite_autoincrement") is True, table.name
@@ -670,7 +715,7 @@ def test_upgrades_a_0004_database(tmp_path: Path) -> None:
     with closing(sqlite3.connect(db)) as conn, conn:
         conn.execute("INSERT INTO settings (key, value) VALUES ('pipeline.learning_days', '5')")
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0007"
+    assert current_revision(db) == "0008"
     assert differences(db, schema.metadata) == []
     with closing(sqlite3.connect(db)) as conn:
         # The setting it had, and the key check the upgrade wrote.
@@ -715,7 +760,7 @@ def test_upgrades_a_0005_database_and_keeps_its_rules(tmp_path: Path) -> None:
             "INSERT INTO ignore_rules (kind, value, created_ms) VALUES ('regex', 'job', 1)"
         )
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0007"
+    assert current_revision(db) == "0008"
     assert differences(db, schema.metadata) == []
     with closing(sqlite3.connect(db)) as conn:
         assert conn.execute("SELECT value, problem FROM ignore_rules").fetchall() == [("job", None)]
@@ -724,3 +769,45 @@ def test_upgrades_a_0005_database_and_keeps_its_rules(tmp_path: Path) -> None:
         columns = {row[1] for row in conn.execute("PRAGMA table_info(ignore_rules)")}
         assert "problem" not in columns
         assert conn.execute("SELECT value FROM ignore_rules").fetchall() == [("job",)]
+
+
+def test_upgrades_a_0007_database_and_its_runs_start_with_nothing_triaged(tmp_path: Path) -> None:
+    db = tmp_path / "p.db"
+    upgrade_to(db, "0007")
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute(
+            "INSERT INTO runs (started_ms, finished_ms, events_read, candidates, patterns, "
+            "known_or_ignored, new_issues, truncated_streams) VALUES (1, 2, 3, 4, 5, 6, 7, 8)"
+        )
+    upgrade_to_head(db, KEY)
+    assert differences(db, schema.metadata) == []
+    with closing(sqlite3.connect(db)) as conn:
+        assert conn.execute(
+            "SELECT events_read, triaged, model_cost_micro, digest_items, alerts FROM runs"
+        ).fetchall() == [(3, 0, 0, 0, 0)]
+    downgrade_to(db, "0007")
+    with closing(sqlite3.connect(db)) as conn:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(runs)")}
+        tables = {
+            row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        }
+        assert conn.execute("SELECT events_read FROM runs").fetchall() == [(3,)]
+    assert "triaged" not in columns
+    assert tables.isdisjoint({"model_calls", "spend_events", "placeholders"})
+    upgrade_to_head(db, KEY)
+    assert differences(db, schema.metadata) == []
+
+
+async def test_a_spend_event_and_a_placeholder_are_kept_once(engine: AsyncEngine) -> None:
+    event = {"month": "2026-11", "kind": "cap", "cap_micro": 5, "at_ms": 1, "spent_micro": 5}
+    await _insert(engine, schema.spend_events, **event)
+    with pytest.raises(sa.exc.IntegrityError):
+        await _insert(engine, schema.spend_events, **event)
+    async with engine.begin() as conn:
+        await conn.execute(
+            sa.insert(schema.placeholders).values(kind="host", value="a.example.org", number=1)
+        )
+    for clash in ({"value": "a.example.org", "number": 2}, {"value": "b.example.org", "number": 1}):
+        with pytest.raises(sa.exc.IntegrityError):
+            async with engine.begin() as conn:
+                await conn.execute(sa.insert(schema.placeholders).values(kind="host", **clash))

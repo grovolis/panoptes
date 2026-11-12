@@ -33,7 +33,6 @@ from panoptes import process
 from panoptes.pipeline import patterns
 from panoptes.pipeline.fingerprint import fingerprint, template
 from panoptes.pipeline.lifecycle import Policy, Status, Transition, baseline, observe, quiet
-from panoptes.pipeline.lifecycle import settle_without_model as settle
 from panoptes.pipeline.normalise import TRUNCATED, batch_events
 from panoptes.pipeline.observations import Observation, docker_observations, stream_changes
 from panoptes.pipeline.redact import Redactor
@@ -48,6 +47,7 @@ from panoptes.sources.base import (
     StreamInfo,
 )
 from panoptes.store import pipeline as store
+from panoptes.store import triage as verdicts
 from panoptes.store.pipeline import IgnoreRules, IssueKey, PatternCount, StoredSource
 from panoptes.store.settings import PipelineSettings, get_pipeline_settings
 
@@ -221,6 +221,8 @@ async def run_once(
             tally.errors.append(_TAKEN_OVER)
         except Exception as exc:
             tally.errors.append(f"The run stopped early. {_sentence(exc, 'the run')}")
+        else:
+            await _settle(engine, tally)
         if tally.clock_behind:
             tally.errors.append(_clock_sentence(tally.clock_behind))
         finished_ms = started_ms + int((time.monotonic() - clock) * 1000)
@@ -228,6 +230,18 @@ async def run_once(
     finally:
         await _release(engine, lease)
     return _summary(run_id, started_ms, finished_ms, tally)
+
+
+async def _settle(engine: AsyncEngine, tally: _Tally) -> None:
+    """Settle what the pass found once it has read every stream. A pass cut short, by an error
+    or by losing its lease, leaves its issues new for the next pass to settle."""
+    try:
+        async with engine.begin() as conn:
+            await verdicts.settle_untriaged(conn)
+    except Exception as exc:
+        tally.errors.append(
+            f"The issues found could not be settled. {_sentence(exc, 'settling the issues')}"
+        )
 
 
 async def _release(engine: AsyncEngine, lease: _Lease) -> None:
@@ -835,7 +849,7 @@ async def _observe_issue(
         last_hour_count=this_hour,
         policy=run.policy,
     )
-    observed = settle(replace(observed, baseline_per_hour=rate))
+    observed = replace(observed, baseline_per_hour=rate)
     if stored is None:
         issue_id = await store.create_issue(
             conn,
@@ -873,7 +887,6 @@ async def _quiet(conn: AsyncConnection, run: _Run, issue: store.StoredIssue, tal
         is_observation=issue.kind == "observation",
         policy=run.policy,
     )
-    quieted = settle(quieted)
     if quieted != issue.state:
         await store.update_issue(conn, issue.id, quieted)
     await store.add_transitions(conn, issue.id, run.now_ms, transitions)

@@ -26,6 +26,7 @@ from panoptes.sources.base import LogBatch, LogRead, Source, StreamInfo
 from panoptes.sources.docker import DockerSource
 from panoptes.store import actions
 from panoptes.store import pipeline as store
+from panoptes.store import triage as verdicts
 from panoptes.store.settings import set_setting
 
 MIN = 60_000
@@ -1491,3 +1492,96 @@ async def test_the_lease_says_which_process_holds_it(
     mine = process.identity()
     assert set(mine) == {"host", "pid", "started", "boot", "pid_ns"}
     assert {k: lease[k] for k in mine} == mine
+
+
+async def test_a_pass_settles_new_issues_to_untriaged_at_its_end(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env.fake.add("app", lines=[err("job 4 failed")])
+    env.fake.add("db", lines=[err("disk almost full")])
+    seen: list[list[str]] = []
+    settle = verdicts.settle_untriaged
+
+    async def watch(*args: Any, **kwargs: Any) -> int:
+        seen.append([i.status for i in await env.issues()])
+        return await settle(*args, **kwargs)
+
+    monkeypatch.setattr(verdicts, "settle_untriaged", watch)
+    s = await env.run(T0)
+    # Every stream was read, and recorded its issues as new, before any was settled.
+    assert seen == [["new", "new"]]
+    assert (s.errors, s.new_issues) == ((), 2)
+    assert [i.status for i in await env.issues()] == ["untriaged", "untriaged"]
+
+
+async def test_a_crash_between_recording_and_settling_leaves_issues_new_for_the_next_pass(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = env.fake.add("app", lines=[err("job 4 failed")])
+    settle = verdicts.settle_untriaged
+
+    async def crash(*args: Any, **kwargs: Any) -> int:
+        raise RuntimeError("settling failed")
+
+    monkeypatch.setattr(verdicts, "settle_untriaged", crash)
+    s = await env.run(T0)
+    [issue] = await env.issues()
+    assert issue.status == "new"
+    [error] = s.errors
+    assert error.startswith("The issues found could not be settled.")
+    assert "settling failed" not in error
+    [recorded] = await env.rows(schema.runs)
+    assert recorded.error == error
+    monkeypatch.setattr(verdicts, "settle_untriaged", settle)
+    env.fake.log(app, [err("job 5 failed")], at_ms=T0 + MIN)
+    s = await env.run(T0 + 5 * MIN)
+    [issue] = await env.issues()
+    assert (issue.status, issue.count, s.errors) == ("untriaged", 2, ())
+    assert await env.events(issue.id) == ["created"]
+
+
+async def test_a_pass_taken_over_does_not_settle(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    env.fake.add("app", lines=[err("job 4 failed")])
+    renew = store.renew_lease
+
+    async def lost(*args: Any, **kwargs: Any) -> bool:
+        await renew(*args, **kwargs)
+        return False
+
+    monkeypatch.setattr(store, "renew_lease", lost)
+    s = await env.run(T0)
+    assert "Another run took over, so this run stopped early." in s.errors
+    assert [i.status for i in await env.issues()] == ["new"]
+
+
+async def test_a_run_row_starts_with_nothing_triaged(env: Env) -> None:
+    env.fake.add("app", lines=[err("job 4 failed")])
+    s = await env.run(T0)
+    [recorded] = await env.rows(schema.runs, schema.runs.c.id == s.run_id)
+    assert (
+        recorded.triaged,
+        recorded.model_cost_micro,
+        recorded.digest_items,
+        recorded.alerts,
+    ) == (0, 0, 0, 0)
+
+
+async def test_a_pass_that_stops_early_leaves_its_issues_new_for_the_next_pass(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = env.fake.add("app", lines=[err("job 4 failed")])
+    renew = store.renew_lease
+
+    async def broken(*args: Any, **kwargs: Any) -> bool:
+        raise RuntimeError("the renewal broke")
+
+    monkeypatch.setattr(store, "renew_lease", broken)
+    s = await env.run(T0)
+    [error] = s.errors
+    assert error.startswith("The run stopped early.")
+    assert [i.status for i in await env.issues()] == ["new"]
+    monkeypatch.setattr(store, "renew_lease", renew)
+    env.fake.log(app, [err("job 5 failed")], at_ms=T0 + MIN)
+    s = await env.run(T0 + 5 * MIN)
+    [issue] = await env.issues()
+    assert (issue.status, issue.count, s.errors) == ("untriaged", 2, ())

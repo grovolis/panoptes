@@ -13,6 +13,7 @@ from panoptes.pipeline.lifecycle import (
     observe,
     quiet,
     resolve_by_owner,
+    settle_after_triage,
     settle_without_model,
 )
 
@@ -57,6 +58,18 @@ def test_settle_leaves_other_statuses_alone(status: Status) -> None:
 
 def test_settle_turns_a_return_into_untriaged() -> None:
     assert settle_without_model(state(Status.RETURNED)).status == Status.UNTRIAGED
+
+
+@pytest.mark.parametrize(
+    "status", [Status.NEW, Status.RETURNED, Status.WORSE, Status.UNTRIAGED, Status.OPEN]
+)
+def test_settle_after_triage_opens_pending_states(status: Status) -> None:
+    s = state(status, escalated_ms=T0 - H)
+    assert settle_after_triage(s) == replace(s, status=Status.OPEN)
+
+
+def test_settle_after_triage_leaves_a_resolved_issue_resolved() -> None:
+    assert settle_after_triage(resolved) == resolved
 
 
 def test_repeats_do_not_change_status() -> None:

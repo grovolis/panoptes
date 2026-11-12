@@ -1,0 +1,64 @@
+"""How much an issue matters, decided in a fixed order in which the first rung that applies wins:
+the issue's pin, its stream's pin, a hard rule, a silent stream, flapping, a level below the one
+sent to triage, the model's verdict, and a digest when there is none.
+
+The order is split in two so that a pin can change without the issue being triaged again: the
+base is everything below the pins, and is kept with the verdict."""
+
+from enum import StrEnum
+
+
+class Severity(StrEnum):
+    IGNORE = "ignore"
+    DIGEST = "digest"
+    ALERT = "alert"
+
+
+def base_severity(
+    *,
+    model: Severity | None,
+    hard_rule: bool,
+    silent: bool,
+    flapping: bool,
+    below_triage_level: bool,
+) -> Severity:
+    # The model cannot suppress a hard rule, which bounds what a crafted log line can achieve.
+    if hard_rule:
+        return Severity.ALERT
+    if silent:
+        return Severity.DIGEST
+    found = Severity.DIGEST if below_triage_level or model is None else model
+    # An issue that keeps coming back is reported in the digest only, never louder.
+    if flapping and found is Severity.ALERT:
+        return Severity.DIGEST
+    return found
+
+
+def pinned(issue_pin: str | None, stream_pin: str | None, base: Severity) -> Severity:
+    for pin in (issue_pin, stream_pin):
+        if pin is not None:
+            try:
+                return Severity(pin)
+            except ValueError:
+                raise ValueError(f"A pin must be alert, digest or ignore, not {pin!r}") from None
+    return base
+
+
+def effective_severity(
+    *,
+    model: Severity | None,
+    hard_rule: bool,
+    issue_pin: str | None,
+    stream_pin: str | None,
+    silent: bool,
+    flapping: bool,
+    below_triage_level: bool,
+) -> Severity:
+    base = base_severity(
+        model=model,
+        hard_rule=hard_rule,
+        silent=silent,
+        flapping=flapping,
+        below_triage_level=below_triage_level,
+    )
+    return pinned(issue_pin, stream_pin, base)

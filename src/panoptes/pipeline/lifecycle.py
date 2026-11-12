@@ -83,6 +83,8 @@ class IssueState:
 _MIN_BASELINE_HOURS = 3
 
 _ESCALATABLE = frozenset({Status.NEW, Status.UNTRIAGED, Status.OPEN, Status.RETURNED, Status.WORSE})
+# A resolved issue is no longer occurring, so a verdict that arrives late leaves it resolved.
+AWAITING_VERDICT = frozenset({Status.NEW, Status.UNTRIAGED, Status.RETURNED, Status.WORSE})
 
 
 def baseline(hourly_counts: Sequence[int]) -> float | None:
@@ -198,4 +200,10 @@ def resolve_by_owner(state: IssueState, *, now_ms: int) -> tuple[IssueState, lis
 def settle_without_model(state: IssueState) -> IssueState:
     if state.status in (Status.NEW, Status.RETURNED):
         return replace(state, status=Status.UNTRIAGED)
+    return state
+
+
+def settle_after_triage(state: IssueState) -> IssueState:
+    if state.status in AWAITING_VERDICT:
+        return replace(state, status=Status.OPEN)
     return state

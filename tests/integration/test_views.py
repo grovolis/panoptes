@@ -543,3 +543,94 @@ async def test_one_issue_row_by_id(seed: Seed) -> None:
         missing = await issue_row(conn, issue + 1, now_ms=seed.now_ms)
     assert row is not None and (row.id, row.title, row.stream) == (issue, "ERROR x", None)
     assert missing is None
+
+
+async def test_open_alert_issue_is_in_needs_with_its_episode_reason(seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    t = seed.now_ms - H
+    alert: dict[str, object] = {"status": "open", "severity": "alert"}
+    first = await seed.issue(source, stream, "ERROR first", **alert)
+    back = await seed.issue(
+        source,
+        stream,
+        "ERROR back",
+        first_seen_ms=t - DAY,
+        episode_started_ms=t,
+        last_seen_ms=t + MIN,
+        **alert,
+    )
+    escalated = await seed.issue(
+        source,
+        stream,
+        "ERROR escalated",
+        first_seen_ms=t - DAY,
+        episode_started_ms=t,
+        escalated_ms=t + 10 * MIN,
+        last_seen_ms=t + 20 * MIN,
+        **alert,
+    )
+    # An escalation from before this episode is not this episode's.
+    earlier = await seed.issue(
+        source,
+        stream,
+        "ERROR earlier",
+        first_seen_ms=t - DAY,
+        episode_started_ms=t,
+        escalated_ms=t - MIN,
+        **alert,
+    )
+    await seed.run(seed.now_ms - MIN)
+    needs = {n.issue_id: n for n in (await dashboard(seed)).needs}
+    assert {i: needs[i].reason for i in needs} == {
+        first: "new",
+        back: "returned",
+        escalated: "worse",
+        earlier: "returned",
+    }
+    assert needs[escalated].since_ms == t + 10 * MIN
+    assert needs[back].since_ms == t
+
+
+async def test_open_digest_issue_is_not_in_needs(seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    await seed.issue(source, stream, "ERROR digest", status="open", severity="digest")
+    await seed.issue(source, stream, "ERROR open", status="open")
+    await seed.run(seed.now_ms - MIN)
+    assert (await dashboard(seed)).needs == []
+
+
+async def test_an_issue_settled_to_ignore_is_not_in_needs(seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    await seed.issue(source, stream, "ERROR x", status="worse", severity="ignore")
+    await seed.run(seed.now_ms - MIN)
+    assert (await dashboard(seed)).needs == []
+
+
+async def test_stream_pinned_to_ignore_drops_its_issues_from_needs(seed: Seed) -> None:
+    source = await seed.source()
+    quiet = await seed.stream(source, "noisy", pin="ignore")
+    loud = await seed.stream(source, "app", pin="alert")
+    await seed.issue(source, quiet, "ERROR untriaged")
+    await seed.observation(source, quiet, "unhealthy", hard_rule=True)
+    # The issue's own pin beats its stream's.
+    kept = await seed.issue(source, quiet, "ERROR pinned", pin="alert")
+    other = await seed.issue(source, loud, "ERROR elsewhere")
+    whole = await seed.issue(source, None, "ERROR on the source")
+    await seed.run(seed.now_ms - MIN)
+    d = await dashboard(seed)
+    assert {n.issue_id for n in d.needs} == {kept, other, whole}
+    assert len(d.needs) == 3
+
+
+async def test_a_hard_rule_that_got_worse_is_needed_since_it_got_worse(seed: Seed) -> None:
+    source = await seed.source()
+    escalated = seed.now_ms - 7 * MIN
+    await seed.observation(
+        source, None, "restart_loop", hard_rule=True, status="worse", escalated_ms=escalated
+    )
+    await seed.run(seed.now_ms - MIN)
+    [row] = (await dashboard(seed)).needs
+    assert (row.reason, row.since_ms) == ("hard_rule", escalated)
