@@ -144,7 +144,7 @@ test("shows the issue as the design lays it out", async () => {
 
   const assessment = screen.getByRole("region", { name: "Assessment" });
   expect(assessment).toHaveTextContent(
-    "Not assessed yet. The next run assesses it once a model provider is set up in Settings.",
+    "Not assessed yet. It is assessed when a run uses the model. See Settings.",
   );
 
   const occurrences = screen.getByRole("region", { name: "Occurrences" });
@@ -461,7 +461,7 @@ test("says not assessed yet and links to model settings", async () => {
   open(detail({ severity: null }));
   const panel = await screen.findByRole("region", { name: "Assessment" });
   expect(panel).toHaveTextContent(
-    "Not assessed yet. The next run assesses it once a model provider is set up in Settings.",
+    "Not assessed yet. It is assessed when a run uses the model. See Settings.",
   );
   expect(within(panel).getByRole("link", { name: "Settings" })).toHaveAttribute(
     "href",

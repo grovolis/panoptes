@@ -550,8 +550,8 @@ function AssessmentPanel(props: { issue: IssueDetail }) {
     return (
       <Panel title="Assessment">
         <p class="body">
-          Not assessed yet. The next run assesses it once a model provider is
-          set up in <Link href="/settings/model">Settings</Link>.
+          Not assessed yet. It is assessed when a run uses the model. See{" "}
+          <Link href="/settings/model">Settings</Link>.
         </p>
       </Panel>
     );
