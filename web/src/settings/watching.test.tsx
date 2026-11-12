@@ -22,7 +22,7 @@ async function openWatching(extra: Parameters<typeof stubApi>[0] = {}) {
     "GET /api/settings/pipeline": { body: pipeline },
     ...extra,
   });
-  window.history.replaceState(null, "", "/settings");
+  window.history.replaceState(null, "", "/settings/watching");
   render(<App />);
   await screen.findByLabelText("Seconds between runs");
   return fetched;

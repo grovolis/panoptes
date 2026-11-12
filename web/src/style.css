@@ -661,6 +661,95 @@ a.hint {
   accent-color: var(--accent);
 }
 
+textarea.input {
+  min-height: 96px;
+  padding: var(--s2) var(--s3);
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.count {
+  justify-self: end;
+}
+
+/* The four prices sit in one row where there is room, two by two on a phone. */
+.price {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.price legend {
+  margin-bottom: 6px;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.price-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s3);
+}
+
+.price-fields .field label {
+  font-weight: 500;
+}
+
+@media (min-width: 720px) {
+  .price-fields {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.fields > .price {
+  grid-column: 1 / -1;
+}
+
+.other-errors {
+  display: grid;
+  gap: var(--s1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.key-field {
+  gap: var(--s3);
+  max-width: 480px;
+  padding-top: var(--s4);
+  border-top: 1px solid var(--border);
+}
+
+/* Settings index: one row per page, the title a link and the sentence under it. */
+.settings-index {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-index li {
+  display: grid;
+  gap: 2px;
+  padding: var(--s3) var(--s4);
+}
+
+.settings-index li + li {
+  border-top: 1px solid var(--border);
+}
+
+.settings-index a {
+  justify-self: start;
+  font-weight: 600;
+}
+
+.settings-index p {
+  font-size: 13px;
+}
+
 /* Notices: ochre for what must be read, slate for information, green for done. */
 .notice {
   padding: var(--s3) var(--s4);
@@ -775,7 +864,9 @@ a.hint {
   }
 
   .card > footer .btn,
-  .panel-actions .btn {
+  .panel-actions .btn,
+  .key-field .actions .btn,
+  .form-actions .btn {
     flex: 1;
   }
 
@@ -1961,6 +2052,12 @@ td.act {
   }
 
   .side nav a {
+    min-height: 44px;
+  }
+
+  .settings-index a {
+    display: inline-flex;
+    align-items: center;
     min-height: 44px;
   }
 
