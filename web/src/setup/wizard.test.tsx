@@ -629,6 +629,27 @@ test("sets one provider for both jobs and a key", async () => {
     digest: { preset: "anthropic" },
   });
   expect(document.body.innerHTML).not.toContain(KEY);
+  expect(screen.queryByLabelText("Key")).not.toBeInTheDocument();
+});
+
+test("none and continue runs both jobs without a model", async () => {
+  const fetched = await reachModel({
+    "GET /api/settings/model": {
+      body: model({
+        triage: job({ preset: "ollama" }),
+        digest: job({ preset: "ollama" }),
+      }),
+    },
+    "PATCH /api/settings/model": { body: model() },
+  });
+  expect(screen.getByLabelText("Provider")).toHaveValue("ollama");
+  chooseProvider("");
+  press("Continue");
+  await screen.findByRole("heading", { name: "Choose volume and privacy" });
+  expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
+    triage: { preset: null },
+    digest: { preset: null },
+  });
 });
 
 test("a provider without a key needs none to go on", async () => {
@@ -783,6 +804,7 @@ test("chooses volume and privacy and finishes", async () => {
     privacy: "strict",
   });
   expect(strict).toBeChecked();
+  expect(screen.getByText("Strict does not hide:")).toBeInTheDocument();
   press("Finish setup");
   expect(
     await screen.findByRole("heading", { level: 1, name: "Dashboard" }),
@@ -793,4 +815,66 @@ test("chooses volume and privacy and finishes", async () => {
 test("shows step 5 of 6 on a phone", async () => {
   await reachModel();
   expect(screen.getByText("Step 5 of 6: Model provider")).toBeInTheDocument();
+});
+
+async function reachVolume(extra: Parameters<typeof stubApi>[0] = {}) {
+  const fetched = await reachModel(extra);
+  press("Skip, run without a model");
+  await screen.findByRole("heading", { name: "Choose volume and privacy" });
+  await screen.findByRole("radio", { name: "Frugal" });
+  return fetched;
+}
+
+test("finish waits for a volume save in flight", async () => {
+  const fetched = await reachVolume({
+    "PUT /api/settings/volume": { hang: true },
+    "POST /api/setup/finish": { status: 204 },
+  });
+  const finish = screen.getByRole("button", { name: "Finish setup" });
+  expect(finish).not.toHaveAttribute("aria-disabled");
+  fireEvent.click(screen.getByRole("radio", { name: "Frugal" }));
+  await vi.waitFor(() => {
+    expect(finish).toHaveAttribute("aria-disabled", "true");
+  });
+  fireEvent.click(finish);
+  expect(fetched.to("POST /api/setup/finish")).toHaveLength(0);
+});
+
+test("finish waits for a privacy save in flight", async () => {
+  const fetched = await reachVolume({
+    "PATCH /api/settings/model": { hang: true },
+    "POST /api/setup/finish": { status: 204 },
+  });
+  const finish = screen.getByRole("button", { name: "Finish setup" });
+  fireEvent.click(screen.getByRole("radio", { name: "Strict" }));
+  await vi.waitFor(() => {
+    expect(finish).toHaveAttribute("aria-disabled", "true");
+  });
+  fireEvent.click(finish);
+  expect(fetched.to("POST /api/setup/finish")).toHaveLength(0);
+});
+
+test("custom values are named and no preset is checked", async () => {
+  await reachVolume({
+    "GET /api/settings/volume": { body: { preset: "custom" } },
+  });
+  expect(
+    screen.getByText(
+      "You have custom values; choosing a preset replaces them.",
+    ),
+  ).toBeInTheDocument();
+  for (const radio of screen.getAllByRole("radio", {
+    name: /Frugal|Balanced|Thorough/,
+  })) {
+    expect(radio).not.toBeChecked();
+  }
+});
+
+test("a preset is not called custom", async () => {
+  await reachVolume();
+  expect(
+    screen.queryByText(
+      "You have custom values; choosing a preset replaces them.",
+    ),
+  ).not.toBeInTheDocument();
 });

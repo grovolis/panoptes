@@ -18,17 +18,11 @@ import {
   takesAddress,
 } from "../settings/model";
 import {
-  type Preset as VolumePreset,
-  type PreviewBody,
-  type Privacy,
   PrivacyChoice,
-  TITLES,
-  type Volume,
-  type VolumeBody,
+  StrictDoesNotHide,
   VolumeChoice,
-  restartNote,
+  useVolumePrivacy,
 } from "../settings/volume";
-import type { Pipeline } from "../settings/watching";
 import { Bare } from "../shell";
 import {
   Badge,
@@ -633,75 +627,14 @@ function ModelProvider(props: { onContinue: () => void }) {
 }
 
 function VolumeAndPrivacy(props: { onDone: () => void }) {
-  const [volume, setVolume] = useState<Volume | null>(null);
-  const [pipeline, setPipeline] = useState<Pipeline | null>(null);
-  const [privacy, setPrivacy] = useState<Privacy | null>(null);
-  const [preview, setPreview] = useState<PreviewBody | null>(null);
-  const [previewError, setPreviewError] = useState<string | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [chosen, setChosen] = useState<string | null>(null);
-  const [privacySaved, setPrivacySaved] = useState<string | null>(null);
-  const choosing = useAction();
-  const protecting = useAction();
+  const v = useVolumePrivacy();
+  const { volume, privacy, preview } = v;
   const finishing = useAction();
   const id = useId();
   const volumeId = useId();
   const privacyId = useId();
+  const saving = v.choosing.busy || v.protecting.busy;
 
-  useEffect(() => {
-    Promise.all([
-      api<VolumeBody>("GET", "/api/settings/volume"),
-      api<Pipeline>("GET", "/api/settings/pipeline"),
-      api<ModelSettings>("GET", "/api/settings/model"),
-    ]).then(
-      ([v, p, m]) => {
-        setVolume(v.preset);
-        setPipeline(p);
-        setPrivacy(m.privacy);
-      },
-      (failed: unknown) => {
-        setLoadError(messageOf(failed));
-      },
-    );
-    api<PreviewBody>("GET", "/api/settings/volume/preview").then(
-      setPreview,
-      (failed: unknown) => {
-        setPreviewError(messageOf(failed));
-      },
-    );
-  }, []);
-
-  function choose(preset: VolumePreset) {
-    if (choosing.busy || pipeline === null) return;
-    const before = pipeline;
-    setChosen(null);
-    void choosing.run(async () => {
-      const answer = await api<Pipeline & VolumeBody>(
-        "PUT",
-        "/api/settings/volume",
-        { preset },
-      );
-      setPipeline(answer);
-      setVolume(answer.preset);
-      setChosen(`${TITLES[preset]} is set.${restartNote(before, answer)}`);
-    });
-  }
-
-  function protect(level: Privacy) {
-    if (protecting.busy) return;
-    setPrivacySaved(null);
-    void protecting.run(async () => {
-      const answer = await api<ModelSettings>("PATCH", "/api/settings/model", {
-        privacy: level,
-      });
-      setPrivacy(answer.privacy);
-      setPrivacySaved(
-        answer.privacy === "strict" ? "Strict is set." : "Standard is set.",
-      );
-    });
-  }
-
-  const loaded = volume !== null && pipeline !== null && privacy !== null;
   return (
     <section class="card" aria-labelledby={id}>
       <CardHead
@@ -710,48 +643,54 @@ function VolumeAndPrivacy(props: { onDone: () => void }) {
         lead="How much is sent to the model, and what is hidden from it."
       />
       <div class="content">
-        {!loaded && loadError === null && (
+        {(volume === null || privacy === null) && v.loadError === null && (
           <p role="status" class="muted">
             Loading the settings.
           </p>
         )}
-        {loaded && (
+        {volume !== null && privacy !== null && (
           <>
             <section class="card-group" aria-labelledby={volumeId}>
               <h3 id={volumeId}>Volume</h3>
+              {volume === "custom" && (
+                <p class="notice">
+                  You have custom values; choosing a preset replaces them.
+                </p>
+              )}
               <VolumeChoice
                 value={volume}
-                onChoose={choose}
+                onChoose={v.choose}
                 preview={preview}
                 allowCustom={false}
               />
-              {preview === null && previewError !== null && (
+              {preview === null && v.previewError !== null && (
                 <p class="muted">
-                  The last 24 hours could not be estimated. {previewError}
+                  The last 24 hours could not be estimated. {v.previewError}
                 </p>
               )}
-              <ErrorAlert message={choosing.error} />
+              <ErrorAlert message={v.choosing.error} />
               <p role="status" aria-live="polite" class="result notice ok">
-                {chosen}
+                {v.chosen}
               </p>
             </section>
             <section class="card-group" aria-labelledby={privacyId}>
               <h3 id={privacyId}>Privacy</h3>
-              <PrivacyChoice value={privacy} onChoose={protect} />
-              <ErrorAlert message={protecting.error} />
+              <PrivacyChoice value={privacy} onChoose={v.protect} />
+              <ErrorAlert message={v.protecting.error} />
               <p role="status" aria-live="polite" class="result notice ok">
-                {privacySaved}
+                {v.privacySaved}
               </p>
+              <StrictDoesNotHide />
             </section>
           </>
         )}
-        <ErrorAlert message={loadError} />
+        <ErrorAlert message={v.loadError} />
         <ErrorAlert message={finishing.error} />
       </div>
       <footer>
         <Button
           primary
-          disabled={finishing.busy}
+          disabled={finishing.busy || saving}
           onClick={() => {
             void finishing.run(async () => {
               await api("POST", "/api/setup/finish");
