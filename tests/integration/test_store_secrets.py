@@ -12,6 +12,7 @@ from panoptes.db.schema import settings as settings_table
 from panoptes.errors import StartupError
 from panoptes.store.auth import create_account, get_account, get_username
 from panoptes.store.secrets import (
+    delete_all_secrets,
     delete_secret,
     delete_secrets_like,
     get_secret,
@@ -186,3 +187,11 @@ async def test_the_authenticator_secret_is_stored_sealed(
         (stored,) = raw.execute("SELECT totp_secret FROM account").fetchone()
     assert stored.startswith("v1.") and VALUE not in stored
     assert box.open(stored, purpose="account.totp_secret") == VALUE
+
+
+async def test_delete_all_secrets(engine: AsyncEngine, box: SecretBox) -> None:
+    async with engine.begin() as conn:
+        await put_secret(conn, box, "provider_key.a", VALUE, 1)
+        await put_secret(conn, box, "notify.url", VALUE, 1)
+        assert await delete_all_secrets(conn) == 2
+        assert not await has_secret(conn, "notify.url")

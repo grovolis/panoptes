@@ -48,6 +48,8 @@ def _open_database(settings: Settings, *, check: bool = True) -> SecretBox:
     from panoptes.db.migrate import upgrade_to_head
 
     key = load_secret_key(settings)
+    # Migrating runs before the check, which lives in the schema the migrations make, so a later
+    # migration that seals or opens data must check the key itself before it touches any.
     upgrade_to_head(settings.database_path, key)
     box = SecretBox(key)
     if check:

@@ -1,4 +1,5 @@
 import base64
+import os
 import stat
 from pathlib import Path
 
@@ -96,3 +97,51 @@ def test_a_damaged_key_file_is_one_plain_sentence(tmp_path: Path, content: str) 
     assert "reset-2fa" in message
     if content:
         assert content not in message
+
+
+def test_a_second_load_during_creation_reads_the_same_whole_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = load_settings({"PANOPTES_DATA_DIR": str(tmp_path)})
+    path = tmp_path / "secret.key"
+    real_link = os.link
+    seen: list[bytes] = []
+
+    def link(source: str, target: str) -> None:
+        # Another process starting in the moment before the first key is in place: the key's
+        # name does not exist yet, rather than existing empty.
+        if not seen:
+            assert not path.exists()
+            seen.append(b"")
+            seen.append(load_secret_key(settings))
+        real_link(source, target)
+
+    monkeypatch.setattr(os, "link", link)
+    first = load_secret_key(settings)
+    assert first == seen[1] and len(first) == 32
+    assert base64.urlsafe_b64decode(path.read_text().strip()) == first
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert [entry.name for entry in tmp_path.iterdir()] == ["secret.key"]
+
+
+def test_an_existing_key_is_never_replaced(tmp_path: Path) -> None:
+    settings = load_settings({"PANOPTES_DATA_DIR": str(tmp_path)})
+    original = base64.urlsafe_b64encode(bytes(range(32))).decode() + "\n"
+    (tmp_path / "secret.key").write_text(original)
+    assert load_secret_key(settings) == bytes(range(32))
+    assert (tmp_path / "secret.key").read_text() == original
+
+
+def test_creating_the_key_flushes_the_file_and_its_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    synced: list[int] = []
+    real_fsync = os.fsync
+
+    def fsync(descriptor: int) -> None:
+        synced.append(descriptor)
+        real_fsync(descriptor)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    load_secret_key(load_settings({"PANOPTES_DATA_DIR": str(tmp_path)}))
+    assert len(synced) == 2

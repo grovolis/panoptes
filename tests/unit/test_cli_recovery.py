@@ -309,7 +309,7 @@ async def test_every_other_command_refuses_a_changed_key(
     assert OTHER_KEY not in err and SECRET_KEY not in err
 
 
-async def test_reset_2fa_after_a_key_change_reseals_and_clears_unreadable_keys(
+async def test_reset_2fa_after_a_key_change_reseals_and_clears_every_unreadable_secret(
     cli_env: Path,
     account: Owner,
     engine: AsyncEngine,
@@ -320,6 +320,7 @@ async def test_reset_2fa_after_a_key_change_reseals_and_clears_unreadable_keys(
     async with engine.begin() as conn:
         await put_secret(conn, box, "provider_key.anthropic", "a synthetic provider key", 1)
         await put_secret(conn, box, "provider_key.openai", "another synthetic key", 1)
+        await put_secret(conn, box, "notify.url", "a synthetic notification address", 1)
     monkeypatch.setenv("PANOPTES_SECRET_KEY", OTHER_KEY)
     type_codes(monkeypatch, pyotp.TOTP(NEW_SECRET).now())
     assert await cli("reset-2fa") == 0
@@ -330,6 +331,7 @@ async def test_reset_2fa_after_a_key_change_reseals_and_clears_unreadable_keys(
         stored = await get_account(conn, changed)
         assert not await has_secret(conn, "provider_key.anthropic")
         assert not await has_secret(conn, "provider_key.openai")
+        assert not await has_secret(conn, "notify.url")
     assert stored is not None and stored.totp_secret == NEW_SECRET
     # The other commands run again under the new key.
     monkeypatch.setattr("sys.stdin", io.StringIO(NEW_PASSWORD + "\n"))
@@ -356,7 +358,7 @@ async def test_reset_2fa_with_a_wrong_code_after_a_key_change_changes_nothing(
     assert stored is not None and stored.totp_secret == account.secret
 
 
-async def test_reset_2fa_under_the_same_key_keeps_the_provider_keys(
+async def test_reset_2fa_under_the_same_key_keeps_the_secrets(
     cli_env: Path,
     account: Owner,
     engine: AsyncEngine,
@@ -365,8 +367,10 @@ async def test_reset_2fa_under_the_same_key_keeps_the_provider_keys(
 ) -> None:
     async with engine.begin() as conn:
         await put_secret(conn, box, "provider_key.anthropic", "a synthetic provider key", 1)
+        await put_secret(conn, box, "notify.url", "a synthetic notification address", 1)
     type_codes(monkeypatch, pyotp.TOTP(NEW_SECRET).now())
     assert await cli("reset-2fa") == 0
     async with engine.begin() as conn:
         await check_key(conn, box)
         assert await has_secret(conn, "provider_key.anthropic")
+        assert await has_secret(conn, "notify.url")

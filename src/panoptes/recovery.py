@@ -7,7 +7,7 @@ a lockout they brought on while trying to remember.
 
 Resetting the authenticator is also the way back after the secret key is lost or changed, so it
 runs without the key check: it reads only the user name, makes the check the current key's, and
-deletes the provider keys that no longer open.
+deletes the secrets that no longer open.
 """
 
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -25,10 +25,8 @@ from panoptes.store.auth import (
     set_password,
     set_second_factor,
 )
-from panoptes.store.secrets import delete_secrets_like
+from panoptes.store.secrets import delete_all_secrets
 
-# Sealed under a key that is gone when the check does not open, so they go and are entered again.
-PROVIDER_KEYS = "provider_key."
 NO_ACCOUNT = "There is no account yet. Open Panoptes in a browser to set it up."
 
 
@@ -71,7 +69,9 @@ async def reset_second_factor(
     codes = new_recovery_codes()
     async with engine.begin() as conn:
         if await key_matches(conn, box) is False:
-            await delete_secrets_like(conn, PROVIDER_KEYS)
+            # Every secret was sealed under the key that is gone, so none of them opens any more,
+            # and each is entered again.
+            await delete_all_secrets(conn)
         await reset_key_check(conn, box)
         await set_second_factor(conn, box, secret, step)
         await replace_recovery_codes(conn, [code_hash(c) for c in codes], now_ms)

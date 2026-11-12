@@ -39,3 +39,7 @@ async def delete_secrets_like(conn: AsyncConnection, prefix: str) -> int:
     # case would not count.
     statement = delete(secrets).where(func.substr(secrets.c.name, 1, len(prefix)) == prefix)
     return (await conn.execute(statement)).rowcount
+
+
+async def delete_all_secrets(conn: AsyncConnection) -> int:
+    return (await conn.execute(delete(secrets))).rowcount
