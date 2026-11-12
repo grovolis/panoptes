@@ -781,3 +781,10 @@ test("writes today's cost as unknown when a call had no known cost", async () =>
   expect(within(panel).getByText("cost unknown")).toBeInTheDocument();
   expect(within(panel).queryByText("$0.00")).toBeNull();
 });
+
+test("stops at new issues when only rules and templates worked today", async () => {
+  open(dashboard({ pipeline: { triaged: 0, digest_items: 2, alerts: 1 } }));
+  const panel = await screen.findByRole("region", { name: "Today's pipeline" });
+  expect(within(panel).getAllByRole("listitem")).toHaveLength(5);
+  expect(within(panel).queryByText("Sent to the model")).toBeNull();
+});
