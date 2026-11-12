@@ -248,8 +248,12 @@ function PinSelect(props: {
         aria-disabled={props.busy === true ? "true" : undefined}
         aria-describedby={props.hint === undefined ? undefined : hintId}
         onChange={(event) => {
-          // Left enabled so that it keeps the focus; the change is not taken.
-          if (props.busy === true) return;
+          // Left enabled so that it keeps the focus; the change is not taken,
+          // and the select goes back to the pin as it is.
+          if (props.busy === true) {
+            event.currentTarget.value = props.value ?? "";
+            return;
+          }
           const chosen = event.currentTarget.value;
           props.onChange(chosen === "" ? null : (chosen as Pin));
         }}

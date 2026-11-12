@@ -496,6 +496,26 @@ test("pins the issue and reloads it", async () => {
   expect(screen.getByLabelText("Pin")).toHaveValue("alert");
 });
 
+test("a pin chosen while another is being sent is not shown", async () => {
+  const fetched = open(detail(), {
+    "POST /api/issues/42/pin": { hang: true },
+  });
+  await screen.findByRole("heading", {
+    level: 1,
+    name: "Device not responding",
+  });
+  const pin = screen.getByLabelText("Pin");
+  fireEvent.change(pin, { target: { value: "alert" } });
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/42/pin")).toHaveLength(1);
+  });
+  fireEvent.change(screen.getByLabelText("Pin"), {
+    target: { value: "digest" },
+  });
+  expect(screen.getByLabelText("Pin")).toHaveValue("");
+  expect(fetched.to("POST /api/issues/42/pin")).toHaveLength(1);
+});
+
 test("removing the pin sends null and says so", async () => {
   const fetched = open(detail({ pin: "digest" }), {
     "POST /api/issues/42/pin": { body: row({ pin: null }) },
