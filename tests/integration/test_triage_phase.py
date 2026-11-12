@@ -28,7 +28,7 @@ from panoptes.pipeline import runner
 from panoptes.pipeline.runner import RunSummary, run_once
 from panoptes.sources.base import Source
 from panoptes.sources.docker import DockerSource
-from panoptes.store import actions
+from panoptes.store import actions, views
 from panoptes.store.model import key_name, month_spend, set_model_settings
 from panoptes.store.secrets import put_secret
 from panoptes.store.settings import VOLUME_PRESETS, set_pipeline_settings, set_setting
@@ -1197,3 +1197,55 @@ async def test_a_problem_too_large_alone_is_sent_lean_or_left_for_later(
     assert (await world.issue("obs:oom_killed")).verdict["by"] == "template"
     [other] = [i for i in await world.issues() if i.title.startswith("ERROR other")]
     assert (other.status, other.verdict) == ("untriaged", None)
+
+
+# --- first sightings when no model can be asked ------------------------------------------------
+
+
+async def needs(world: World, now_ms: int) -> list[Any]:
+    async with world.engine.connect() as conn:
+        found = await views.read_dashboard(
+            conn, now_ms=now_ms, day_start_ms=now_ms - H, interval_seconds=300
+        )
+    return [n for n in found.needs if n.issue_id is not None]
+
+
+SIGHTINGS = [info(f"{word} cache warmed") for word in WORDS[:6]]
+
+
+@pytest.mark.parametrize("closed", ["no_provider", "no_key", "capped", "provider_down"])
+async def test_first_sightings_go_to_the_digest_when_no_model_can_be_asked(
+    world: World, closed: str
+) -> None:
+    await world.volume("thorough")
+    if closed == "no_key":
+        await world.configure(key=False)
+    elif closed == "capped":
+        await world.configure(monthly_token_cap=1_000)
+    elif closed == "provider_down":
+        await world.configure()
+        world.model.script(Status(503))
+    app = world.add("app", [info("request served")])
+    await world.run(T0)
+    world.log(app, SIGHTINGS, at_ms=T0 + MIN)
+    await world.run(T0 + 5 * MIN)
+    assert len(world.model.requests) == (closed == "provider_down")
+    issues = await world.issues()
+    assert len(issues) == 6
+    for issue in issues:
+        assert (issue.status, issue.severity, issue.verdict["by"]) == ("open", "digest", "rule")
+        assert issue.verdict["note"] == BELOW_LEVEL_NOTE
+    assert await needs(world, T0 + 5 * MIN) == []
+
+
+async def test_a_dry_run_shows_first_sightings_and_puts_them_in_the_digest(world: World) -> None:
+    await world.volume("thorough")
+    await world.configure(dry_run=True)
+    app = world.add("app", [info("request served")])
+    await world.run(T0, sink=True)
+    world.log(app, SIGHTINGS, at_ms=T0 + MIN)
+    await world.run(T0 + 5 * MIN, sink=True)
+    [(_, built)] = world.built
+    assert len(json.loads(built.request.data)["groups"]) == 6
+    assert {(i.status, i.verdict["by"]) for i in await world.issues()} == {("open", "rule")}
+    assert await needs(world, T0 + 5 * MIN) == []

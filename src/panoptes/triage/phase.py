@@ -156,6 +156,7 @@ class _Request:
     stream: StreamRef
     issues: list[PendingIssue]
     baseline: set[int]
+    sighted: set[int] = field(default_factory=set)
     built: BuiltRequest | None = None
     placeholders: Placeholders | None = None
     # Each group with its newest sample alone and no lines around it, for a group that does not
@@ -173,6 +174,9 @@ class _Plan:
     # Grouped into requests once chosen, in the order the limit took them.
     chosen: list[PendingIssue] = field(default_factory=list)
     baseline: set[int] = field(default_factory=set)
+    # Below the triage level and chosen only as first sightings, so that a pass that does not
+    # send them puts them in the digest as it does every other issue below the level.
+    sighted: set[int] = field(default_factory=set)
 
 
 class _Outcome(Enum):
@@ -257,9 +261,9 @@ async def _triage(
         reads_badly = await _reads_badly(conn, pending, settings)
     if not pending:
         return
-    plan = _plan(pending, now_ms, settings, reads_badly)
     sending = gate.available
     dry_run = gate.reason == "dry_run" and sink is not None
+    plan = _plan(pending, now_ms, settings, reads_badly, asking=sending or dry_run)
     if not sending and not dry_run:
         # As milestone 2 did, but a hard rule still alerts.
         for issue in plan.chosen:
@@ -307,7 +311,11 @@ def _plan(
     now_ms: int,
     settings: PipelineSettings,
     reads_badly: Collection[int] = frozenset(),
+    *,
+    asking: bool = True,
 ) -> _Plan:
+    """`asking` is whether the model may be asked, without which a first sighting is judged by
+    its level like any other issue."""
     plan = _Plan()
     limit = settings.triage_max_groups
     ranked: list[tuple[_Class, PendingIssue]] = []
@@ -324,9 +332,8 @@ def _plan(
             plan.writes.append(_Write(issue, _verdict(issue, "template"), False))
         elif learning:
             plan.settle.append(issue.id)
-        elif _below_level(issue, settings) and issue.id not in reads_badly:
-            verdict = _verdict(issue, "rule", note=BELOW_LEVEL_NOTE, below_level=True)
-            plan.writes.append(_Write(issue, verdict, _of_baseline(issue)))
+        elif _below_level(issue, settings, sightings=asking) and issue.id not in reads_badly:
+            plan.writes.append(_below_level_write(issue))
         elif issue.hard_rule:
             ranked.append((_Class.HARD_RULE, issue))
         elif _of_baseline(issue):
@@ -341,7 +348,14 @@ def _plan(
         plan.chosen.append(issue)
         if kind is _Class.BASELINE:
             plan.baseline.add(issue.id)
+        if _below_level(issue, settings, sightings=False) and issue.id not in reads_badly:
+            plan.sighted.add(issue.id)
     return plan
+
+
+def _below_level_write(issue: PendingIssue) -> _Write:
+    verdict = _verdict(issue, "rule", note=BELOW_LEVEL_NOTE, below_level=True)
+    return _Write(issue, verdict, _of_baseline(issue))
 
 
 # More than an issue keeps, so that every stored sample is read.
@@ -353,7 +367,7 @@ async def _reads_badly(
 ) -> set[int]:
     """The issues below the triage level whose samples read badly. The title is cut short, so
     the words that made an event a candidate may be only in its text."""
-    below = [issue.id for issue in pending if _below_level(issue, settings)]
+    below = [issue.id for issue in pending if _below_level(issue, settings, sightings=False)]
     if not below:
         return set()
     found = await store.recent_samples(conn, below, _EVERY_SAMPLE)
@@ -368,7 +382,9 @@ def _of_baseline(issue: PendingIssue) -> bool:
     return issue.status is Status.UNTRIAGED and issue.during_learning
 
 
-def _below_level(issue: PendingIssue, settings: PipelineSettings) -> bool:
+def _below_level(
+    issue: PendingIssue, settings: PipelineSettings, *, sightings: bool = True
+) -> bool:
     """Whether a log issue is counted in the digest without being sent. An observation is never
     below the level, nor is an issue with no level or one that reads badly whatever its level
     says, both of which were made issues by their words."""
@@ -381,7 +397,7 @@ def _below_level(issue: PendingIssue, settings: PipelineSettings) -> bool:
     # Under first sightings a new pattern is sent whatever its level, and so is one left waiting
     # past the limit on groups.
     first_sighting = issue.status in (Status.NEW, Status.UNTRIAGED) and not issue.during_learning
-    return not (settings.triage_first_sightings and first_sighting)
+    return not (sightings and settings.triage_first_sightings and first_sighting)
 
 
 def _pinned_ignore(issue: PendingIssue) -> bool:
@@ -554,7 +570,7 @@ def _requests(plan: _Plan) -> list[_Request]:
         where = (issue.source_id, issue.stream_id)
         if where not in by_stream:
             stream = StreamRef(issue.source_name, issue.stream_name, issue.image)
-            by_stream[where] = _Request(stream, [], plan.baseline)
+            by_stream[where] = _Request(stream, [], plan.baseline, plan.sighted)
         by_stream[where].issues.append(issue)
     return list(by_stream.values())
 
@@ -658,7 +674,10 @@ def _split(request: _Request, made: BuiltRequest) -> list[_Request]:
     if len(parts) == 1:
         half = len(request.issues) // 2
         parts = [request.issues[:half], request.issues[half:]]
-    return [_Request(request.stream, part, request.baseline, lean=request.lean) for part in parts]
+    return [
+        _Request(request.stream, part, request.baseline, request.sighted, lean=request.lean)
+        for part in parts
+    ]
 
 
 class _Seen:
@@ -683,7 +702,10 @@ async def _settle_unsent(
     plan = _Plan(baseline=baseline)
     for request in requests:
         for issue in request.issues:
-            _fall_back(plan, issue, fallback=fallback)
+            if issue.id in request.sighted and not fallback:
+                plan.writes.append(_below_level_write(issue))
+            else:
+                _fall_back(plan, issue, fallback=fallback)
     await _settle(engine, plan.settle, [_worded(w, samples) for w in plan.writes], now_ms, count)
 
 
