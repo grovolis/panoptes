@@ -7,13 +7,16 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.auth.sessions import IDLE_MS, LIFETIME_MS
 from panoptes.auth.throttle import FORGET_AFTER_MS, Failures
+from panoptes.crypto import KEY_MISMATCH, SecretBox, SecretUnreadable
 from panoptes.db.schema import account, recovery_codes, sessions, settings, sign_in_failures
+from panoptes.errors import StartupError
 
 MAX_SESSIONS = 100
 MAX_FAILURE_ROWS = 10_000
 SETUP_COMPLETED_KEY = "setup.completed_ms"
 # The account is one row, and the table's own CHECK keeps it so.
 _ACCOUNT_ID = 1
+TOTP_PURPOSE = "account.totp_secret"
 
 
 @dataclass(frozen=True)
@@ -32,7 +35,12 @@ class StoredSession:
     last_seen_ms: int
 
 
-async def get_account(conn: AsyncConnection) -> Account | None:
+async def get_username(conn: AsyncConnection) -> str | None:
+    """The owner's user name, which opens without the key, as reset-2fa needs after a key change."""
+    return (await conn.execute(select(account.c.username))).scalar()
+
+
+async def get_account(conn: AsyncConnection, box: SecretBox) -> Account | None:
     row = (
         await conn.execute(
             select(
@@ -43,11 +51,20 @@ async def get_account(conn: AsyncConnection) -> Account | None:
             )
         )
     ).first()
-    return None if row is None else Account(*row)
+    if row is None:
+        return None
+    username, password_hash, sealed, last_step = row
+    try:
+        totp_secret = box.open(sealed, purpose=TOTP_PURPOSE)
+    except SecretUnreadable:
+        # The key was checked at start, so this is a database changed under a running hub.
+        raise StartupError(KEY_MISMATCH) from None
+    return Account(username, password_hash, totp_secret, last_step)
 
 
 async def create_account(
     conn: AsyncConnection,
+    box: SecretBox,
     *,
     username: str,
     password_hash: str,
@@ -61,7 +78,7 @@ async def create_account(
             id=_ACCOUNT_ID,
             username=username,
             password_hash=password_hash,
-            totp_secret=totp_secret,
+            totp_secret=box.seal(totp_secret, purpose=TOTP_PURPOSE),
             totp_last_step=totp_step,
             created_ms=now_ms,
             password_changed_ms=now_ms,
@@ -82,10 +99,13 @@ async def replace_password_hash(conn: AsyncConnection, password_hash: str) -> No
     await conn.execute(update(account).values(password_hash=password_hash))
 
 
-async def set_second_factor(conn: AsyncConnection, totp_secret: str, totp_step: int) -> None:
+async def set_second_factor(
+    conn: AsyncConnection, box: SecretBox, totp_secret: str, totp_step: int
+) -> None:
     # The step is set, not claimed forward: a new secret counts its own steps, and the code that
     # confirmed it must not be accepted again.
-    await conn.execute(update(account).values(totp_secret=totp_secret, totp_last_step=totp_step))
+    sealed = box.seal(totp_secret, purpose=TOTP_PURPOSE)
+    await conn.execute(update(account).values(totp_secret=sealed, totp_last_step=totp_step))
 
 
 async def claim_totp_step(conn: AsyncConnection, step: int) -> bool:

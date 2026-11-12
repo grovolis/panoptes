@@ -12,6 +12,7 @@ import sqlalchemy as sa
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from accounts import BOX
 from fakes.docker import FakeContainer, FakeDocker, client_for
 from panoptes import process
 from panoptes.api.app import create_app
@@ -202,7 +203,9 @@ async def test_hub_starts_and_stays_healthy_when_docker_is_unreachable(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     missing = tmp_path / "missing.sock"
-    app = create_app(settings.model_copy(update={"docker_host": f"unix://{missing}"}), engine)
+    app = create_app(
+        settings.model_copy(update={"docker_host": f"unix://{missing}"}), engine, box=BOX
+    )
     async with (
         app.router.lifespan_context(app),
         AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
@@ -221,7 +224,7 @@ async def test_hub_starts_and_stays_healthy_when_docker_is_unreachable(
 async def test_docker_host_none_turns_the_source_off(
     settings: Settings, engine: AsyncEngine
 ) -> None:
-    app = create_app(settings.model_copy(update={"docker_host": None}), engine)
+    app = create_app(settings.model_copy(update={"docker_host": None}), engine, box=BOX)
     async with app.router.lifespan_context(app):
         await wait_for_a_run(engine)
     async with engine.connect() as conn:
@@ -241,7 +244,9 @@ async def test_hub_names_the_local_source_after_the_docker_host_and_starts_it_le
     async with engine.begin() as conn:
         await set_setting(conn, "pipeline.learning_days", 5)
     before = time.time_ns() // 1_000_000
-    app = create_app(settings.model_copy(update={"docker_host": "unix:///fake.sock"}), engine)
+    app = create_app(
+        settings.model_copy(update={"docker_host": "unix:///fake.sock"}), engine, box=BOX
+    )
     async with app.router.lifespan_context(app):
         await wait_for_a_run(engine)
     async with app.router.lifespan_context(app):
@@ -306,7 +311,9 @@ async def test_hub_serves_at_once_and_stops_promptly_when_docker_never_answers(
 
     server = await asyncio.start_server(never_answer, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
-    app = create_app(settings.model_copy(update={"docker_host": f"tcp://127.0.0.1:{port}"}), engine)
+    app = create_app(
+        settings.model_copy(update={"docker_host": f"tcp://127.0.0.1:{port}"}), engine, box=BOX
+    )
     started = time.monotonic()
     try:
         async with (
@@ -337,7 +344,7 @@ async def test_a_starting_hub_takes_back_the_lease_of_the_hub_it_replaces(
     far = time.time_ns() // 1_000_000 + 600_000
     async with engine.begin() as conn:
         await set_setting(conn, "lease.run", {**predecessor, "holder": "old", "expires_ms": far})
-    app = create_app(settings, engine)
+    app = create_app(settings, engine, box=BOX)
     async with app.router.lifespan_context(app):
         await wait_for_a_run(engine)
     assert await lease_row(engine) is None
@@ -350,7 +357,7 @@ async def test_a_starting_hub_leaves_a_live_holders_lease_alone(
     lease = {**process.identity(), "holder": "run-once", "expires_ms": far}
     async with engine.begin() as conn:
         await set_setting(conn, "lease.run", lease)
-    app = create_app(settings, engine)
+    app = create_app(settings, engine, box=BOX)
     async with app.router.lifespan_context(app):
         await settle()
     row = await lease_row(engine)

@@ -14,7 +14,7 @@ from fastapi.routing import iter_route_contexts
 from httpx import ASGITransport, AsyncClient, Response
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from accounts import Clock, csrf_headers
+from accounts import BOX, Clock, csrf_headers
 from fakes.docker import FakeContainer, FakeDocker
 from panoptes.api.app import create_app
 from panoptes.api.guard import PUBLIC
@@ -75,7 +75,7 @@ async def journey(
     fake.add(FakeContainer(id="cd" * 32, name="db"))
     # An address to watch, which nothing connects to: the fake is read by run_once directly.
     watching = settings.model_copy(update={"docker_host": "unix:///nonexistent/docker.sock"})
-    app = create_app(watching, engine, clock=clock)
+    app = create_app(watching, engine, box=BOX, clock=clock)
     # What the hub's start does for the local Docker host.
     async with engine.begin() as conn:
         source_id = await store.ensure_local_source(conn, None, clock.now_ms, clock.now_ms)

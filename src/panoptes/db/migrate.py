@@ -12,11 +12,13 @@ from panoptes.errors import StartupError
 _MIGRATIONS = Path(__file__).parent / "migrations"
 
 
-def _config(database_path: Path) -> Config:
+def _config(database_path: Path, secret_key: bytes) -> Config:
     config = Config()
     # The value passes through ConfigParser, where a percent sign starts an interpolation.
     config.set_main_option("script_location", str(_MIGRATIONS).replace("%", "%%"))
     config.attributes["url"] = URL.create("sqlite", database=str(database_path))
+    # For the migrations that seal or open a secret.
+    config.attributes["secret_key"] = secret_key
     return config
 
 
@@ -34,8 +36,8 @@ def _stored_revision(database_path: Path) -> str | None:
     return None if row is None else str(row[0])
 
 
-def upgrade_to_head(database_path: Path) -> None:
-    config = _config(database_path)
+def upgrade_to_head(database_path: Path, secret_key: bytes) -> None:
+    config = _config(database_path, secret_key)
     try:
         stored = _stored_revision(database_path)
         known = {script.revision for script in ScriptDirectory.from_config(config).walk_revisions()}

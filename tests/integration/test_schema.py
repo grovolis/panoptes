@@ -11,6 +11,7 @@ from sqlalchemy.dialects import sqlite
 from sqlalchemy.ext.asyncio import AsyncEngine
 from test_migrate import current_revision
 
+from accounts import KEY
 from panoptes.db import schema
 from panoptes.db.migrate import _config, upgrade_to_head
 
@@ -33,15 +34,16 @@ TABLES = [
     "recovery_codes",
     "sessions",
     "sign_in_failures",
+    "secrets",
 ]
 
 
 def upgrade_to(db: Path, revision: str) -> None:
-    command.upgrade(_config(db), revision)
+    command.upgrade(_config(db, KEY), revision)
 
 
 def downgrade_to(db: Path, revision: str) -> None:
-    command.downgrade(_config(db), revision)
+    command.downgrade(_config(db, KEY), revision)
 
 
 def affinity(type_name: str) -> str:
@@ -226,10 +228,10 @@ def differences(db: Path, metadata: sa.MetaData) -> list[str]:
 
 def test_migration_creates_exactly_the_declared_schema(tmp_path: Path) -> None:
     db = tmp_path / "p.db"
-    upgrade_to_head(db)
+    upgrade_to_head(db, KEY)
     assert sorted(schema.metadata.tables) == sorted(TABLES)
     assert differences(db, schema.metadata) == []
-    assert current_revision(db) == "0006"
+    assert current_revision(db) == "0007"
 
 
 @pytest.mark.parametrize(
@@ -255,7 +257,7 @@ def test_comparison_fails_when_the_migrated_database_drifts(
     tmp_path: Path, statement: str, expected: str
 ) -> None:
     db = tmp_path / "p.db"
-    upgrade_to_head(db)
+    upgrade_to_head(db, KEY)
     with closing(sqlite3.connect(db)) as conn, conn:
         conn.executescript(statement)
     assert any(expected in line for line in differences(db, schema.metadata))
@@ -263,7 +265,7 @@ def test_comparison_fails_when_the_migrated_database_drifts(
 
 def test_comparison_fails_when_the_migrated_table_lacks_autoincrement(tmp_path: Path) -> None:
     db = tmp_path / "p.db"
-    upgrade_to_head(db)
+    upgrade_to_head(db, KEY)
     with closing(sqlite3.connect(db)) as conn, conn:
         conn.execute("PRAGMA writable_schema = ON")
         conn.execute(
@@ -337,7 +339,7 @@ def test_comparison_fails_when_the_declared_metadata_drifts(
     tmp_path: Path, mutate: Callable[[sa.MetaData], None], expected: str
 ) -> None:
     db = tmp_path / "p.db"
-    upgrade_to_head(db)
+    upgrade_to_head(db, KEY)
     changed = sa.MetaData()
     for table in schema.metadata.tables.values():
         table.to_metadata(changed)
@@ -349,14 +351,14 @@ def test_upgrades_a_milestone_1_database(tmp_path: Path) -> None:
     db = tmp_path / "p.db"
     upgrade_to(db, "0001")
     assert current_revision(db) == "0001"
-    upgrade_to_head(db)
-    assert current_revision(db) == "0006"
+    upgrade_to_head(db, KEY)
+    assert current_revision(db) == "0007"
     assert differences(db, schema.metadata) == []
 
 
 def test_downgrade_removes_the_tables_and_upgrade_restores_them(tmp_path: Path) -> None:
     db = tmp_path / "p.db"
-    upgrade_to_head(db)
+    upgrade_to_head(db, KEY)
     downgrade_to(db, "0001")
     assert current_revision(db) == "0001"
     with closing(sqlite3.connect(db)) as conn:
@@ -365,7 +367,7 @@ def test_downgrade_removes_the_tables_and_upgrade_restores_them(tmp_path: Path) 
         }
     # SQLite keeps its own sequence table once any AUTOINCREMENT table has existed.
     assert names - {"sqlite_sequence"} == {"alembic_version"}
-    upgrade_to_head(db)
+    upgrade_to_head(db, KEY)
     assert differences(db, schema.metadata) == []
 
 
@@ -378,13 +380,13 @@ def test_the_stream_checkpoint_becomes_text(tmp_path: Path) -> None:
     db = tmp_path / "p.db"
     upgrade_to(db, "0002")
     assert _stream_columns(db)["checkpoint_ns"] == "BIGINT"
-    upgrade_to_head(db)
+    upgrade_to_head(db, KEY)
     columns = _stream_columns(db)
     assert columns["checkpoint"] == "TEXT" and "checkpoint_ns" not in columns
     downgrade_to(db, "0002")
     columns = _stream_columns(db)
     assert columns["checkpoint_ns"] == "BIGINT" and "checkpoint" not in columns
-    upgrade_to_head(db)
+    upgrade_to_head(db, KEY)
     assert differences(db, schema.metadata) == []
 
 
@@ -432,7 +434,7 @@ def _issue_keys(db: Path) -> list[tuple[int, int | None, str, str]]:
 def test_an_issue_key_becomes_unique_and_older_duplicates_keep_theirs(tmp_path: Path) -> None:
     db = tmp_path / "p.db"
     _rows_at_0003(db)
-    upgrade_to_head(db)
+    upgrade_to_head(db, KEY)
     assert differences(db, schema.metadata) == []
     # The oldest issue of a key keeps it, as find_issues always chose; a later one keeps its
     # rows under a key that no fingerprint can take.
@@ -559,7 +561,7 @@ SIGN_IN_TABLES = ("account", "recovery_codes", "sessions", "sign_in_failures")
 SEEDED = [
     t
     for t in (getattr(schema, name) for name in TABLES)
-    if t.name not in ("runs", "settings", *SIGN_IN_TABLES)
+    if t.name not in ("runs", "settings", "secrets", *SIGN_IN_TABLES)
 ]
 
 
@@ -667,16 +669,20 @@ def test_upgrades_a_0004_database(tmp_path: Path) -> None:
     assert current_revision(db) == "0004"
     with closing(sqlite3.connect(db)) as conn, conn:
         conn.execute("INSERT INTO settings (key, value) VALUES ('pipeline.learning_days', '5')")
-    upgrade_to_head(db)
-    assert current_revision(db) == "0006"
+    upgrade_to_head(db, KEY)
+    assert current_revision(db) == "0007"
     assert differences(db, schema.metadata) == []
     with closing(sqlite3.connect(db)) as conn:
-        assert conn.execute("SELECT count(*) FROM settings").fetchone() == (1,)
+        # The setting it had, and the key check the upgrade wrote.
+        assert conn.execute("SELECT key FROM settings ORDER BY key").fetchall() == [
+            ("pipeline.learning_days",),
+            ("secrets.check",),
+        ]
 
 
 def test_downgrade_from_0005_drops_only_the_sign_in_tables(tmp_path: Path) -> None:
     db = tmp_path / "p.db"
-    upgrade_to_head(db)
+    upgrade_to_head(db, KEY)
     downgrade_to(db, "0004")
     with closing(sqlite3.connect(db)) as conn:
         names = {
@@ -684,13 +690,13 @@ def test_downgrade_from_0005_drops_only_the_sign_in_tables(tmp_path: Path) -> No
         }
     assert names.isdisjoint(SIGN_IN_TABLES)
     assert {"sources", "settings"} <= names
-    upgrade_to_head(db)
+    upgrade_to_head(db, KEY)
     assert differences(db, schema.metadata) == []
 
 
 def test_the_database_refuses_a_second_account_row(tmp_path: Path) -> None:
     db = tmp_path / "p.db"
-    upgrade_to_head(db)
+    upgrade_to_head(db, KEY)
     insert = (
         "INSERT INTO account (id, username, password_hash, totp_secret, created_ms, "
         "password_changed_ms) VALUES (?, 'owner', 'h', 'S', 1, 1)"
@@ -708,8 +714,8 @@ def test_upgrades_a_0005_database_and_keeps_its_rules(tmp_path: Path) -> None:
         conn.execute(
             "INSERT INTO ignore_rules (kind, value, created_ms) VALUES ('regex', 'job', 1)"
         )
-    upgrade_to_head(db)
-    assert current_revision(db) == "0006"
+    upgrade_to_head(db, KEY)
+    assert current_revision(db) == "0007"
     assert differences(db, schema.metadata) == []
     with closing(sqlite3.connect(db)) as conn:
         assert conn.execute("SELECT value, problem FROM ignore_rules").fetchall() == [("job", None)]

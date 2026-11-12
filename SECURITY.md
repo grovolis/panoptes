@@ -35,6 +35,10 @@ The example `compose.yaml` mounts the Docker socket. Access to the socket is acc
 
 The container starts as root with only the `SETUID` and `SETGID` capabilities, joins the socket's group, switches to uid 10001 and refuses to run if it could become root again. A way for it to keep or regain root after that is a vulnerability too.
 
+## Secrets at rest
+
+The authenticator's secret, and the keys of the model providers once they can be set, are sealed with AES-256-GCM under a key from `PANOPTES_SECRET_KEY` or, without it, a key generated into the data directory. The generated key protects a copy of the database file on its own, not a copy of the whole data directory; a key kept outside the volume protects a backup of it too. If the key changes, the hub refuses to start rather than read anything as plain text, and `panoptes reset-2fa` starts again under the new key. [docs/secrets.md](docs/secrets.md) has the details. A way to read a sealed secret without the key, or to make the hub accept a key other than its own, is a vulnerability.
+
 ## Signing in
 
 Every route under `/api/` needs a session except the health check, the sign-in state, sign-in itself and the two steps of the first-start setup. A path under `/api/` that matches no route is refused in the same way, so that a signed-out client cannot tell which routes exist. WebSocket connections under `/api/` are refused for now. A way to reach any other route without a session is a vulnerability.

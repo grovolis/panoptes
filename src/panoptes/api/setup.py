@@ -34,8 +34,8 @@ from panoptes.auth.throttle import locked_for_ms
 from panoptes.auth.totp import new_secret, provisioning_uri, qr_data_uri, verify_code
 from panoptes.store.auth import (
     create_account,
-    get_account,
     get_failures,
+    get_username,
     mark_setup_completed,
     replace_recovery_codes,
 )
@@ -102,7 +102,7 @@ class PendingSetups:
 async def announce_setup(engine: AsyncEngine, setup_code: str) -> None:
     """Log the setup code while there is no account: whoever can read the hub's log owns it."""
     async with engine.connect() as conn:
-        if await get_account(conn) is not None:
+        if await get_username(conn) is not None:
             return
     # Never below the level the log shows, so that the code is printed however quiet it is set.
     logger.log(
@@ -115,7 +115,7 @@ async def announce_setup(engine: AsyncEngine, setup_code: str) -> None:
 async def _not_set_up(request: Request) -> None:
     # A dependency rather than a check in the route, so that it runs before the body is validated.
     async with request.app.state.engine.connect() as conn:
-        if await get_account(conn) is not None:
+        if await get_username(conn) is not None:
             raise HTTPException(status_code=409, detail=ALREADY_SET_UP)
 
 
@@ -224,6 +224,7 @@ async def setup_second_factor(body: SecondFactor, request: Request) -> JSONRespo
     async with state.engine.begin() as conn:
         created = await create_account(
             conn,
+            state.box,
             username=pending.username,
             password_hash=pending.password_hash,
             totp_secret=pending.totp_secret,

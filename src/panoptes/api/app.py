@@ -19,6 +19,7 @@ from panoptes.auth.codes import new_setup_code
 from panoptes.auth.passwords import verify_password
 from panoptes.auth.throttle import GlobalLimit, KnownAddresses
 from panoptes.config import Settings
+from panoptes.crypto import SecretBox
 from panoptes.pipeline.runner import reclaim_predecessor_lease
 from panoptes.pipeline.scheduler import Scheduler
 from panoptes.sources.base import Source
@@ -39,6 +40,7 @@ def create_app(
     settings: Settings,
     engine: AsyncEngine,
     *,
+    box: SecretBox,
     clock: Callable[[], int] | None = None,
     setup_code: str | None = None,
     sources: Mapping[int, Source] | None = None,
@@ -82,6 +84,9 @@ def create_app(
         lifespan=lifespan,
     )
     app.state.engine = engine
+    # Opens the secrets the database holds; the key was checked against them before the app
+    # was made.
+    app.state.box = box
     # Every decision about sessions and lockouts reads this clock, in milliseconds.
     app.state.clock = clock or _wall_clock_ms
     app.state.setup_code = setup_code or new_setup_code()

@@ -154,3 +154,21 @@ def test_trusting_every_address_is_refused(value: str) -> None:
     with pytest.raises(StartupError) as e:
         load_settings({"PANOPTES_TRUSTED_PROXIES": value})
     assert "PANOPTES_TRUSTED_PROXIES must be IP addresses or networks" in str(e.value)
+
+
+def test_secret_key_is_unset_by_default() -> None:
+    assert load_settings({}).secret_key is None
+
+
+def test_env_key_shorter_than_32_characters_is_refused_without_echo() -> None:
+    value = "s" * 31
+    with pytest.raises(StartupError) as error:
+        load_settings({"PANOPTES_SECRET_KEY": value})
+    assert "PANOPTES_SECRET_KEY" in str(error.value) and value not in str(error.value)
+    assert error.value.__cause__ is None
+
+
+def test_env_key_is_kept_out_of_the_settings_repr() -> None:
+    value = "k" * 40
+    settings = load_settings({"PANOPTES_SECRET_KEY": value})
+    assert value not in repr(settings) and value not in str(settings)

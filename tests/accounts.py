@@ -6,10 +6,16 @@ from dataclasses import dataclass
 import pyotp
 from httpx import AsyncClient, Response
 
+from panoptes.crypto import SecretBox, derive_key
+
 USERNAME = "owner"
 PASSWORD = "a synthetic passphrase for tests"  # noqa: S105  (made up for the tests)
 # Built rather than written out, so that no committed line looks like a secret to a scanner.
 SECRET = base64.b32encode(bytes(range(20))).decode()
+# What PANOPTES_SECRET_KEY holds in the tests, and the key it gives.
+SECRET_KEY = "a synthetic secret key for the tests only"  # noqa: S105  (made up for the tests)
+KEY = derive_key(SECRET_KEY)
+BOX = SecretBox(KEY)
 
 
 class Clock:
