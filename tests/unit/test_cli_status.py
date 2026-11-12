@@ -265,6 +265,13 @@ async def test_run_once_reports_another_run_in_progress(
     assert await cli("run-once") == 1
     out = capsys.readouterr().out
     assert "not recorded" in out and "Another run is in progress" in out
+    # A dry run that did not happen has no report of what it would have sent.
+    assert await cli("run-once", "--dry-run") == 1
+    out = capsys.readouterr().out
+    assert "Another run is in progress" in out and "request" not in out.lower()
+    assert await cli("run-once", "--dry-run", "--json") == 1
+    found = json.loads(capsys.readouterr().out)
+    assert found["run_id"] is None and found["dry_run"] is None
 
 
 # The commands that read the database must not slow down the health check, which shares the
