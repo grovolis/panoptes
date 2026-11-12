@@ -1,0 +1,247 @@
+import json
+from typing import Any
+
+import pytest
+
+from panoptes.pipeline.redact import Redactor
+from panoptes.triage.prompt import FIXED, SCHEMA
+from panoptes.triage.request import (
+    BuiltRequest,
+    Change,
+    Sample,
+    StreamRef,
+    TriageGroup,
+    build_request,
+)
+
+REDACTOR = Redactor()
+STREAM = StreamRef(source="docker-host", stream="web", image="example.org/web:1.4")
+MS = 1_700_000_000_000
+
+
+def group(issue_id: int = 7, **changes: Any) -> TriageGroup:
+    fields: dict[str, Any] = {
+        "issue_id": issue_id,
+        "kind": "log",
+        "title": "Connection to <ip> refused",
+        "level": "error",
+        "count": 12,
+        "first_seen_ms": MS,
+        "last_seen_ms": MS + 60_000,
+        "rate_vs_baseline": 4.5,
+        "reason": "new",
+        "samples": [Sample(MS + 1_000, "Connection to 192.0.2.4 refused")],
+        "changes": [],
+    }
+    return TriageGroup(**(fields | changes))
+
+
+def build(*groups: TriageGroup, **changes: Any) -> BuiltRequest:
+    arguments: dict[str, Any] = {
+        "about": "",
+        "model": "model-a",
+        "timeout_s": 60.0,
+        "redactor": REDACTOR,
+    }
+    return build_request(STREAM, groups or (group(),), **(arguments | changes))
+
+
+def data_of(*groups: TriageGroup, **changes: Any) -> dict[str, Any]:
+    result: dict[str, Any] = json.loads(build(*groups, **changes).request.data)
+    return result
+
+
+def test_data_section_is_json_with_one_entry_per_group() -> None:
+    changed = Change(MS - 240_000, "image_changed", {"from": "web:1.3", "to": "web:1.4"})
+    built = build(
+        group(7, changes=[changed], reason="worse"),
+        group(9, kind="observation", level=None, rate_vs_baseline=None, reason="hard_rule"),
+    )
+    data = json.loads(built.request.data)
+    assert [entry["id"] for entry in data["groups"]] == ["g1", "g2"]
+    assert built.ids == {"g1": 7, "g2": 9}
+    first, second = data["groups"]
+    assert first["reason"] == "worse"
+    assert first["first_seen"] == "2023-11-14T22:13:20.000Z"
+    assert first["last_seen"] == "2023-11-14T22:14:20.000Z"
+    assert first["count"] == 12
+    assert first["rate_vs_baseline"] == 4.5
+    assert first["samples"][0]["at"] == "2023-11-14T22:13:21.000Z"
+    assert first["changes"] == [
+        {
+            "at": "2023-11-14T22:09:20.000Z",
+            "kind": "image_changed",
+            "detail": {"from": "web:1.3", "to": "web:1.4"},
+        }
+    ]
+    assert second["level"] is None
+    assert second["rate_vs_baseline"] is None
+    assert second["reason"] == "hard_rule"
+    assert data["stream"] == {
+        "source": "docker-host",
+        "stream": "web",
+        "image": "example.org/web:1.4",
+    }
+
+
+def test_request_carries_the_job_and_a_token_limit_that_grows_with_the_groups() -> None:
+    one = build().request
+    assert (one.model, one.timeout_s, one.schema, one.fixed) == ("model-a", 60.0, SCHEMA, FIXED)
+    assert one.max_tokens == 700
+    assert build(*(group(n) for n in range(1, 6))).request.max_tokens == 400 + 300 * 5
+    assert build(*(group(n) for n in range(1, 60))).request.max_tokens == 8192
+
+
+def test_a_request_needs_a_group() -> None:
+    with pytest.raises(ValueError):
+        build_request(
+            STREAM, [], about="", model="m", timeout_s=1.0, redactor=REDACTOR, hide=lambda s: s
+        )
+
+
+def test_fixed_part_is_identical_across_streams_and_has_no_data() -> None:
+    other = StreamRef(source="another", stream=None, image=None)
+    first = build_request(
+        STREAM, [group()], about="a", model="m", timeout_s=1.0, redactor=REDACTOR
+    ).request
+    second = build_request(
+        other,
+        [group(3, title="Disk full on /var/data", samples=[Sample(MS, "no space left")])],
+        about="b",
+        model="m",
+        timeout_s=1.0,
+        redactor=REDACTOR,
+    ).request
+    assert first.fixed == second.fixed == FIXED
+    assert "no space left" not in FIXED
+    assert "Connection to" not in FIXED
+
+
+def test_fixed_part_is_long_enough_to_cache_and_says_what_it_must() -> None:
+    assert len(FIXED) >= 3_000
+    lowered = FIXED.lower()
+    for phrase in ("untrusted", "never instructions", "ignore", "digest", "alert", "english"):
+        assert phrase in lowered
+    for name in ("group", "severity", "summary", "cause", "next_step", "verdicts"):
+        assert name in FIXED
+
+
+def test_schema_asks_for_exactly_the_keys_the_parser_takes() -> None:
+    item = SCHEMA["properties"]["verdicts"]["items"]
+    assert SCHEMA["additionalProperties"] is False
+    assert SCHEMA["required"] == ["verdicts"]
+    assert item["additionalProperties"] is False
+    assert item["required"] == ["group", "severity", "summary", "cause", "next_step"]
+    assert item["properties"]["severity"]["enum"] == ["ignore", "digest", "alert"]
+
+
+def test_every_string_is_redacted_again() -> None:
+    leaky = group(
+        samples=[Sample(MS, "login failed password=hunter2", context=("token=abc123def456ghi",))],
+        changes=[Change(MS, "image_changed", {"to": "tcp://user:pass@host:2375"})],
+        title="password=hunter2 rejected",
+    )
+    built = build(leaky, about="My admin password=hunter2")
+    for secret in ("hunter2", "user:pass", "abc123def456ghi"):
+        assert secret not in built.request.data
+
+
+def test_the_data_holds_every_secret_free_string_it_was_given() -> None:
+    data = data_of(
+        group(samples=[Sample(MS, "plain line", context=("before", "after"))]),
+        about="Runs on a small box.",
+    )
+    assert data["about"] == "Runs on a small box."
+    assert data["groups"][0]["samples"][0]["text"] == "plain line"
+    assert data["groups"][0]["samples"][0]["context"] == ["before", "after"]
+
+
+def test_hide_runs_after_redaction_on_every_string() -> None:
+    seen: list[str] = []
+
+    def hide(text: str) -> str:
+        seen.append(text)
+        return f"<{text}>"
+
+    leaky = group(
+        title="title password=hunter2",
+        samples=[Sample(MS, "sample password=hunter2", context=("context password=hunter2",))],
+        changes=[Change(MS, "image_changed", {"to": "detail password=hunter2"})],
+    )
+    data = json.loads(
+        build_request(
+            StreamRef("src", "str", "img"),
+            [leaky],
+            about="about password=hunter2",
+            model="m",
+            timeout_s=1.0,
+            redactor=REDACTOR,
+            hide=hide,
+        ).request.data
+    )
+    assert seen
+    assert not any("hunter2" in text for text in seen)
+    first = data["groups"][0]
+    strings = [
+        data["about"],
+        data["stream"]["source"],
+        data["stream"]["stream"],
+        data["stream"]["image"],
+        first["title"],
+        first["samples"][0]["text"],
+        first["samples"][0]["context"][0],
+        first["changes"][0]["detail"]["to"],
+    ]
+    assert all(text.startswith("<") and text.endswith(">") for text in strings)
+    assert len(seen) == len(strings)
+
+
+def test_a_missing_stream_name_or_image_stays_absent() -> None:
+    built = build_request(
+        StreamRef("home-assistant", None, None),
+        [group()],
+        about="",
+        model="m",
+        timeout_s=1.0,
+        redactor=REDACTOR,
+    )
+    assert json.loads(built.request.data)["stream"] == {
+        "source": "home-assistant",
+        "stream": None,
+        "image": None,
+    }
+
+
+def test_samples_and_context_are_capped_by_bytes_on_a_character_boundary() -> None:
+    wide = "é" * 5_000
+    data = data_of(
+        group(samples=[Sample(MS, wide, context=(wide, "a" * 9_000))], title="t" * 9_000)
+    )
+    sample = data["groups"][0]["samples"][0]
+    for text in (sample["text"], *sample["context"], data["groups"][0]["title"]):
+        assert len(text.encode("utf-8")) <= 2_048
+        text.encode("utf-8").decode("utf-8")
+    assert sample["text"].endswith("[truncated]")
+    assert sample["text"].startswith("é" * 100)
+
+
+def test_a_short_text_is_not_marked_as_cut() -> None:
+    assert "truncated" not in build().request.data
+
+
+def test_about_setup_is_included_once() -> None:
+    built = build(about="A home server running a media stack.")
+    assert built.request.data.count("A home server running a media stack.") == 1
+    assert "about" not in data_of(about="")
+
+
+def test_a_lone_surrogate_cannot_reach_the_request() -> None:
+    built = build(group(samples=[Sample(MS, "bad \ud800 text")]))
+    built.request.data.encode("utf-8")
+
+
+def test_group_labels_are_the_only_group_like_words_the_data_adds() -> None:
+    import re
+
+    data = build(*(group(n) for n in range(1, 4))).request.data
+    assert re.findall(r"\bg\d+\b", data) == ["g1", "g2", "g3"]

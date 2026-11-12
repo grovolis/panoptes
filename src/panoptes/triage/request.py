@@ -1,0 +1,168 @@
+"""Build the request for one stream's problems.
+
+Everything that comes from a log or from the systems watched is untrusted, so each string that
+goes into the data section is redacted again here, whatever stage it passed before, and then
+hidden by the privacy level; the fixed part carries none of it. The strings that are Panoptes's
+own words (a group's kind and reason, a change's kind and the names of its details) are not."""
+
+import json
+import math
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any, Literal
+
+from panoptes.model.base import ModelRequest
+from panoptes.pipeline.normalise import TRUNCATED
+from panoptes.pipeline.redact import Redactor
+from panoptes.triage.prompt import FIXED, SCHEMA
+
+SAMPLE_BYTES = 2_048
+_ABOUT_BYTES = 8_192
+_BASE_TOKENS = 400
+_TOKENS_PER_GROUP = 300
+_MAX_TOKENS = 8_192
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+@dataclass(frozen=True)
+class Sample:
+    at_ms: int
+    text: str
+    context: Sequence[str] = ()
+
+
+@dataclass(frozen=True)
+class Change:
+    at_ms: int
+    kind: str
+    detail: Mapping[str, str]
+
+
+@dataclass(frozen=True)
+class TriageGroup:
+    issue_id: int
+    kind: str
+    title: str
+    level: str | None
+    count: int
+    first_seen_ms: int
+    last_seen_ms: int
+    rate_vs_baseline: float | None
+    reason: Literal["new", "worse", "returned", "untriaged", "baseline", "hard_rule"]
+    samples: Sequence[Sample]
+    changes: Sequence[Change]
+
+
+@dataclass(frozen=True)
+class StreamRef:
+    source: str
+    stream: str | None
+    image: str | None
+
+
+@dataclass(frozen=True)
+class BuiltRequest:
+    request: ModelRequest
+    # Group label to issue id, which is how the answer finds its issues again.
+    ids: Mapping[str, int]
+
+
+def build_request(
+    stream: StreamRef,
+    groups: Sequence[TriageGroup],
+    *,
+    about: str,
+    model: str,
+    timeout_s: float,
+    redactor: Redactor,
+    hide: Callable[[str], str] = lambda text: text,
+) -> BuiltRequest:
+    if not groups:
+        raise ValueError("A triage request needs at least one group.")
+
+    def text(value: str, limit: int = SAMPLE_BYTES) -> str:
+        # Redaction first, so that the hiding sees no secret, and the cut last, so that the limit
+        # holds for what is actually sent.
+        return _cut(hide(redactor.redact(_encodable(value))), limit)
+
+    def optional(value: str | None) -> str | None:
+        return None if value is None else text(value)
+
+    ids = {f"g{number}": group.issue_id for number, group in enumerate(groups, start=1)}
+    data: dict[str, Any] = {}
+    if about:
+        data["about"] = text(about, _ABOUT_BYTES)
+    data["stream"] = {
+        "source": text(stream.source),
+        "stream": optional(stream.stream),
+        "image": optional(stream.image),
+    }
+    data["groups"] = [
+        _group(label, group, text, optional) for label, group in zip(ids, groups, strict=True)
+    ]
+    return BuiltRequest(
+        ModelRequest(
+            model=model,
+            fixed=FIXED,
+            data=json.dumps(data, ensure_ascii=False, allow_nan=False),
+            schema=SCHEMA,
+            max_tokens=min(_MAX_TOKENS, _BASE_TOKENS + _TOKENS_PER_GROUP * len(groups)),
+            timeout_s=timeout_s,
+        ),
+        ids,
+    )
+
+
+def _group(
+    label: str,
+    group: TriageGroup,
+    text: Callable[[str], str],
+    optional: Callable[[str | None], str | None],
+) -> dict[str, Any]:
+    rate = group.rate_vs_baseline
+    return {
+        "id": label,
+        "kind": group.kind,
+        "title": text(group.title),
+        "level": group.level,
+        "count": group.count,
+        "first_seen": _iso(group.first_seen_ms),
+        "last_seen": _iso(group.last_seen_ms),
+        "rate_vs_baseline": None if rate is None or not math.isfinite(rate) else round(rate, 2),
+        "reason": group.reason,
+        "samples": [
+            {
+                "at": _iso(sample.at_ms),
+                "text": text(sample.text),
+                "context": [text(line) for line in sample.context],
+            }
+            for sample in group.samples
+        ],
+        "changes": [
+            {
+                "at": _iso(change.at_ms),
+                "kind": change.kind,
+                "detail": {name: text(value) for name, value in change.detail.items()},
+            }
+            for change in group.changes
+        ],
+    }
+
+
+def _iso(ms: int) -> str:
+    moment = _EPOCH + timedelta(milliseconds=ms)
+    return moment.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _encodable(value: str) -> str:
+    # A lone surrogate cannot be encoded, and would fail the request after it was built.
+    return value.encode("utf-8", "replace").decode("utf-8")
+
+
+def _cut(value: str, limit: int) -> str:
+    raw = value.encode("utf-8")
+    if len(raw) <= limit:
+        return value
+    room = limit - len(TRUNCATED.encode("utf-8"))
+    return raw[:room].decode("utf-8", "ignore") + TRUNCATED
