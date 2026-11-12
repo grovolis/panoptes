@@ -5,10 +5,15 @@ goes into the data section is redacted again here, whatever stage it passed befo
 hidden by the privacy level; the fixed part carries none of it. That includes the names of a
 change's details, and the context lines of a sample, which are redacted together since a secret can
 span lines. The strings that are Panoptes's own words (a group's kind and reason, a change's
-kind) are not."""
+kind) are not.
+
+One more rule runs here than in the redactor: a long run of base64 with upper case, lower case
+and a digit in it goes. A key block logged by a logger that puts its own level on every line
+becomes one event a line, and a line of its body alone has nothing redaction knows it by."""
 
 import json
 import math
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -16,7 +21,7 @@ from typing import Any, Literal
 
 from panoptes.model.base import ModelRequest
 from panoptes.pipeline.normalise import TRUNCATED
-from panoptes.pipeline.redact import Redactor
+from panoptes.pipeline.redact import REDACTED, Redactor
 from panoptes.triage.prompt import FIXED, SCHEMA
 
 SAMPLE_BYTES = 2_048
@@ -25,6 +30,12 @@ _BASE_TOKENS = 400
 _TOKENS_PER_GROUP = 300
 _MAX_TOKENS = 8_192
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+# A run rather than a whole word, since a title's masks can split a line of a key. Hex digests
+# and container ids have no upper case, and are kept.
+_BASE64_RUN = re.compile(r"[A-Za-z0-9+/]{40,}+={0,2}+")
+_UPPER = re.compile(r"[A-Z]")
+_LOWER = re.compile(r"[a-z]")
+_DIGIT = re.compile(r"[0-9]")
 
 
 @dataclass(frozen=True)
@@ -85,7 +96,7 @@ def build_request(
 
     def clean(value: str) -> str:
         # Redaction first, so that the hiding sees no secret.
-        return hide(redactor.redact(_encodable(value)))
+        return hide(_without_key_lines(redactor.redact(_encodable(value))))
 
     def text(value: str, limit: int = SAMPLE_BYTES) -> str:
         # The cut comes last, so that the limit holds for what is actually sent.
@@ -175,6 +186,17 @@ def _detail(detail: Mapping[str, str], text: Callable[[str], str]) -> dict[str, 
 def _iso(ms: int) -> str:
     moment = _EPOCH + timedelta(milliseconds=ms)
     return moment.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _without_key_lines(text: str) -> str:
+    return _BASE64_RUN.sub(_key_line, text)
+
+
+def _key_line(found: re.Match[str]) -> str:
+    run = found.group()
+    if _UPPER.search(run) and _LOWER.search(run) and _DIGIT.search(run):
+        return REDACTED
+    return run
 
 
 def _encodable(value: str) -> str:

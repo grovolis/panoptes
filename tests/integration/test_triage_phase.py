@@ -999,3 +999,72 @@ async def test_a_long_line_that_reads_badly_past_its_title_is_still_sent(world: 
     [issue] = await world.issues()
     assert "connection refused" not in issue.title
     assert issue.verdict["by"] == "model"
+
+
+# --- a key block logged a line at a time -------------------------------------------------------
+
+
+def levelled_key_block(lines: int) -> list[str]:
+    """A private key logged by a logger that puts a level on every line, its body lines made
+    from the corpus's, each turned so that every line is a pattern of its own."""
+    dashes = "-" * 5
+    body = []
+    for n in range(lines):
+        line = secret_corpus.KEY_BODY[n % 3]
+        turn = n // 3 % len(line)
+        body.append(err(line[turn:] + line[:turn]))
+    return [
+        err(f"{dashes}BEGIN RSA PRIVATE KEY{dashes}"),
+        *body,
+        err(f"{dashes}END RSA PRIVATE KEY{dashes}"),
+    ]
+
+
+def assert_no_key_line_sent(world: World) -> None:
+    for request in world.model.requests:
+        assert "FakeKeyLine" not in world.model.data_of(request.json)
+    for _, built in world.built:
+        assert "FakeKeyLine" not in built.request.data
+
+
+@pytest.mark.parametrize("volume", ["balanced", "thorough"])
+async def test_a_levelled_key_block_longer_than_a_join_sends_no_line_of_it(
+    world: World, volume: str
+) -> None:
+    await world.volume(volume)
+    await world.configure()
+    app = world.add("app", [info("request served")])
+    await world.run(T0)
+    world.log(app, levelled_key_block(200), at_ms=T0 + MIN)
+    for n in range(1, 4):
+        s = await world.run(T0 + n * 5 * MIN)
+        assert s.errors == ()
+    assert world.model.requests
+    assert_no_key_line_sent(world)
+
+
+@pytest.mark.parametrize("volume", ["balanced", "thorough"])
+async def test_a_levelled_key_block_split_across_reads_sends_no_line_of_it(
+    world: World, volume: str
+) -> None:
+    await world.volume(volume)
+    await world.configure()
+    app = world.add("app", [info("request served")])
+    await world.run(T0)
+    block = levelled_key_block(60)
+    world.log(app, block[:40], at_ms=T0 + MIN)
+    await world.run(T0 + 5 * MIN)
+    world.log(app, block[40:], at_ms=T0 + 6 * MIN)
+    for n in range(2, 5):
+        s = await world.run(T0 + n * 5 * MIN)
+        assert s.errors == ()
+    assert world.model.requests
+    assert_no_key_line_sent(world)
+
+
+async def test_a_dry_run_keeps_no_line_of_a_levelled_key_block(world: World) -> None:
+    await world.configure(dry_run=True)
+    world.add("app", levelled_key_block(200))
+    await world.run(T0, sink=True)
+    assert world.built
+    assert_no_key_line_sent(world)

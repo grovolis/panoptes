@@ -325,3 +325,46 @@ def test_context_lines_stay_capped_and_an_empty_context_stays_empty() -> None:
     assert all(len(line.encode()) <= 2_048 for line in first["context"])
     assert first["context"][-1] == "short"
     assert second["context"] == []
+
+
+def test_a_line_of_a_key_block_on_its_own_is_redacted_wherever_it_is_sent() -> None:
+    body = list(KEY_BODY)
+    leaky = group(
+        title=f"ERROR {body[0]}",
+        samples=[Sample(MS, f"ERROR {body[1]}", context=(f"ERROR {body[2]}", "an ordinary line"))],
+        changes=[Change(MS, "image_changed", {"to": body[2]})],
+    )
+    data = build(leaky).request.data
+    assert "FakeKeyLine" not in data
+    first = json.loads(data)["groups"][0]
+    assert first["title"] == "ERROR [redacted]"
+    assert first["samples"][0]["context"] == ["ERROR [redacted]", "an ordinary line"]
+
+
+def test_a_run_split_by_masks_is_redacted_where_it_is_long_enough() -> None:
+    line = KEY_BODY[0]
+    data = data_of(group(title=f"{line[:20]}<n>{line[20:]}"))
+    assert data["groups"][0]["title"] == f"{line[:20]}<n>[redacted]"
+
+
+def test_digests_ids_paths_and_short_tokens_are_kept() -> None:
+    kept = [
+        "sha256:" + "0f" * 32,
+        "container " + "ab12" * 16,
+        "/var/lib/docker/volumes/app_data/_data/uploads/2024",
+        "Aa1" * 13,
+        "plainwordswithoutanydigitsorcapitalsatalllongerthanforty",
+    ]
+    data = data_of(group(samples=[Sample(MS, text) for text in kept]))
+    assert [s["text"] for s in data["groups"][0]["samples"]] == kept
+
+
+def test_hide_sees_a_key_line_only_once_it_is_redacted() -> None:
+    seen: list[str] = []
+
+    def hide(text: str) -> str:
+        seen.append(text)
+        return text
+
+    build(group(title=KEY_BODY[0], samples=[Sample(MS, KEY_BODY[1])]), hide=hide)
+    assert not any("FakeKeyLine" in text for text in seen)
