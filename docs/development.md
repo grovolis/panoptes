@@ -94,8 +94,10 @@ src/panoptes/           the hub
                         password and recovery codes, setup.py, the first-start wizard, settings.py,
                         the pipeline settings, dashboard.py and issues.py, what the pages read
                         and the owner's actions, logs.py, a stream's logs read when asked,
-                        the health endpoint and static file serving
+                        model.py, the model provider's settings, the presets and the write-only
+                        provider keys, the health endpoint and static file serving
   db/                   the SQLite engine, the tables in schema.py and the Alembic migrations
+  model/                the provider presets, as data (see providers.md)
   auth/                 credentials: password rules and Argon2id hashing, the bundled list of common
                         passwords, TOTP, recovery and setup codes, sign-in throttling and session tokens
   store/                what the watcher reads and writes in the database, and the account,

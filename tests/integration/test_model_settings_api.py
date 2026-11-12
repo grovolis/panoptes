@@ -1,0 +1,538 @@
+import json
+import logging
+import sqlite3
+from collections.abc import Iterator
+from contextlib import closing
+from typing import Any
+
+import pytest
+from httpx import AsyncClient, Response
+from sqlalchemy import Text, cast, select
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from accounts import Owner, csrf_headers, sign_in
+from panoptes.config import Settings
+from panoptes.db.schema import settings as settings_table
+from panoptes.model.presets import PRESETS
+from panoptes.store import settings as settings_store
+from panoptes.store.model import ModelSettings, get_model_settings, key_name
+from panoptes.store.secrets import get_secret
+
+INVALID = "Some settings are not valid."
+# Made up for the tests, and long enough to be found by a search of any body or log line.
+KEY = "synthetic-provider-key-0123456789abcdef"
+PASSWORD_IN_URL = "hunter2-not-a-real-password"  # noqa: S105
+
+
+@pytest.fixture(autouse=True)
+def forget_warned_keys() -> Iterator[None]:
+    settings_store._warned_keys.clear()
+    yield
+    settings_store._warned_keys.clear()
+
+
+@pytest.fixture
+async def signed_in(account: Owner, client: AsyncClient) -> AsyncClient:
+    assert (await sign_in(client, account)).status_code == 200
+    return client
+
+
+async def patch(client: AsyncClient, body: object) -> Response:
+    return await client.patch("/api/settings/model", json=body, headers=await csrf_headers(client))
+
+
+async def put_key(client: AsyncClient, preset: str, body: object) -> Response:
+    return await client.put(
+        f"/api/settings/model/keys/{preset}", json=body, headers=await csrf_headers(client)
+    )
+
+
+async def delete_key(client: AsyncClient, preset: str) -> Response:
+    return await client.delete(
+        f"/api/settings/model/keys/{preset}", headers=await csrf_headers(client)
+    )
+
+
+async def refused(client: AsyncClient, body: object) -> dict[str, str]:
+    r = await patch(client, body)
+    assert r.status_code == 422
+    assert r.json()["detail"] == INVALID
+    fields: dict[str, str] = r.json()["fields"]
+    return fields
+
+
+async def stored_model(engine: AsyncEngine) -> Any:
+    async with engine.connect() as conn:
+        raw = (
+            await conn.execute(
+                select(cast(settings_table.c.value, Text)).where(settings_table.c.key == "model")
+            )
+        ).scalar()
+    return None if raw is None else json.loads(raw)
+
+
+EMPTY_JOB = {
+    "preset": None,
+    "model": None,
+    "base_url": None,
+    "capability": None,
+    "price": None,
+    "key_set": False,
+}
+
+
+async def test_defaults(signed_in: AsyncClient) -> None:
+    r = await signed_in.get("/api/settings/model")
+    assert r.status_code == 200
+    assert r.json() == {
+        "triage": EMPTY_JOB,
+        "digest": EMPTY_JOB,
+        "privacy": "standard",
+        "about_setup": "",
+        "dry_run": False,
+        "keep_request_bodies": False,
+        "timeout_seconds": 60,
+        "monthly_cap_usd": None,
+        "monthly_token_cap": None,
+    }
+
+
+async def test_the_presets_list(signed_in: AsyncClient) -> None:
+    r = await signed_in.get("/api/settings/presets")
+    assert r.status_code == 200
+    presets = {p["id"]: p for p in r.json()["presets"]}
+    assert set(presets) == set(PRESETS)
+    anthropic = presets["anthropic"]
+    assert anthropic["triage_model"] == "claude-haiku-5-5"
+    assert anthropic["tested"] is True and anthropic["local"] is False
+    assert anthropic["prices"]["claude-haiku-5-5"] == {
+        "input": "0.10",
+        "output": "0.50",
+        "cache_read": "0.01",
+        "cache_write": "0.125",
+    }
+    assert presets["ollama"]["prices"] == {} and presets["ollama"]["local"] is True
+    assert presets["azure"]["base_url"] is None
+    # Ids are listed in the order the preset data gives them.
+    assert [p["id"] for p in r.json()["presets"]] == list(PRESETS)
+
+
+async def test_settings_round_trip(signed_in: AsyncClient, engine: AsyncEngine) -> None:
+    r = await patch(
+        signed_in,
+        {
+            "triage": {"preset": "anthropic", "model": "claude-haiku-5-5"},
+            "digest": {"preset": "anthropic"},
+            "privacy": "strict",
+            "about_setup": "Two hosts, one of them a media server.",
+            "dry_run": True,
+            "keep_request_bodies": True,
+            "timeout_seconds": 120,
+            "monthly_cap_usd": "12.50",
+            "monthly_token_cap": 5_000_000,
+        },
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["triage"]["preset"] == "anthropic" and body["triage"]["model"] == "claude-haiku-5-5"
+    assert body["privacy"] == "strict" and body["timeout_seconds"] == 120
+    assert body["monthly_cap_usd"] == "12.50" and body["monthly_token_cap"] == 5_000_000
+    assert (await signed_in.get("/api/settings/model")).json() == body
+    saved = await stored_model(engine)
+    assert saved["privacy"] == "strict" and saved["monthly_cap_usd"] == "12.50"
+    assert "key_set" not in saved["triage"]
+
+
+async def test_a_change_to_one_field_leaves_the_others(signed_in: AsyncClient) -> None:
+    await patch(
+        signed_in,
+        {"triage": {"preset": "openai", "model": "gpt-6-luna"}, "about_setup": "notes"},
+    )
+    r = await patch(signed_in, {"triage": {"model": "gpt-6.1-terra"}, "dry_run": True})
+    body = r.json()
+    assert (body["triage"]["preset"], body["triage"]["model"]) == ("openai", "gpt-6.1-terra")
+    assert body["about_setup"] == "notes" and body["dry_run"] is True
+
+
+async def test_changing_a_jobs_preset_clears_what_belonged_to_the_old_one(
+    signed_in: AsyncClient,
+) -> None:
+    await patch(
+        signed_in,
+        {
+            "triage": {
+                "preset": "custom",
+                "model": "m",
+                "base_url": "http://192.0.2.7:8000/v1",
+                "capability": "json_object",
+                "price": {"input": "1", "output": "2"},
+            }
+        },
+    )
+    r = await patch(signed_in, {"triage": {"preset": "anthropic"}})
+    assert r.json()["triage"] == {**EMPTY_JOB, "preset": "anthropic"}
+    # Naming the same preset again keeps what was set.
+    await patch(signed_in, {"triage": {"model": "claude-haiku-5-5"}})
+    r = await patch(signed_in, {"triage": {"preset": "anthropic"}})
+    assert r.json()["triage"]["model"] == "claude-haiku-5-5"
+    # null clears one field.
+    r = await patch(signed_in, {"triage": {"model": None}})
+    assert r.json()["triage"]["model"] is None
+
+
+async def test_a_price_round_trips_as_strings(signed_in: AsyncClient) -> None:
+    r = await patch(
+        signed_in,
+        {
+            "digest": {
+                "preset": "openai",
+                "price": {"input": "0.15", "output": 0.6, "cache_read": None},
+            }
+        },
+    )
+    assert r.status_code == 200
+    assert r.json()["digest"]["price"] == {
+        "input": "0.15",
+        "output": "0.6",
+        "cache_read": None,
+        "cache_write": None,
+    }
+
+
+@pytest.mark.parametrize(
+    "price",
+    [
+        {"input": "-1", "output": "1"},
+        {"input": "1"},
+        {"input": "NaN", "output": "1"},
+        {"input": "Infinity", "output": "1"},
+        {"input": True, "output": "1"},
+        {"input": "abc", "output": "1"},
+        {"input": "1", "output": "1", "extra": "1"},
+        {"input": "1000000001", "output": "1"},
+        "free",
+        5,
+    ],
+)
+async def test_a_bad_price_is_refused(signed_in: AsyncClient, price: object) -> None:
+    fields = await refused(signed_in, {"triage": {"preset": "openai", "price": price}})
+    assert list(fields) == ["triage.price"]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"https://user:{PASSWORD_IN_URL}@example.org/v1",
+        f"https://:{PASSWORD_IN_URL}@example.org/v1",
+        "https://user@example.org/v1",
+        "ftp://example.org/v1",
+        "example.org/v1",
+        "https:///v1",
+        "javascript:alert(1)",
+        "https://example.org/v1 ",
+        "https://exa mple.org/v1",
+        "https://example.org/v1\n",
+        "https://example.org/v1?key=" + PASSWORD_IN_URL,
+        "https://example.org/v1#" + PASSWORD_IN_URL,
+        "https://[::1/v1",
+        "https://example.org:99999/v1",
+        "https://example.org/" + "a" * 500,
+        "",
+        5,
+    ],
+)
+async def test_base_url_with_credentials_or_other_scheme_is_refused(
+    signed_in: AsyncClient, url: object
+) -> None:
+    r = await patch(signed_in, {"triage": {"preset": "custom", "base_url": url}})
+    assert r.status_code == 422
+    assert list(r.json()["fields"]) == ["triage.base_url"]
+    assert PASSWORD_IN_URL not in r.text and "example.org" not in r.text
+    assert (await get_stored_triage_preset(signed_in)) is None
+
+
+async def get_stored_triage_preset(client: AsyncClient) -> str | None:
+    preset: str | None = (await client.get("/api/settings/model")).json()["triage"]["preset"]
+    return preset
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://llm.example.org/v1",
+        "http://192.0.2.10:11434/v1",
+        "http://[2001:db8::1]:8000/v1",
+        "http://host.docker.internal:11434/v1/",
+    ],
+)
+async def test_http_and_https_addresses_are_accepted(signed_in: AsyncClient, url: str) -> None:
+    r = await patch(signed_in, {"triage": {"preset": "custom", "base_url": url}})
+    assert r.status_code == 200
+    assert r.json()["triage"]["base_url"] == url
+
+
+@pytest.mark.parametrize("preset", ["custom", "azure"])
+async def test_custom_and_azure_need_a_base_url(signed_in: AsyncClient, preset: str) -> None:
+    fields = await refused(signed_in, {"digest": {"preset": preset}})
+    assert list(fields) == ["digest.base_url"]
+    r = await patch(
+        signed_in, {"digest": {"preset": preset, "base_url": "https://llm.example.org/v1"}}
+    )
+    assert r.status_code == 200
+    # Clearing it again is refused while the preset needs it.
+    fields = await refused(signed_in, {"digest": {"base_url": None}})
+    assert list(fields) == ["digest.base_url"]
+
+
+async def test_about_setup_over_2000_characters_is_refused(signed_in: AsyncClient) -> None:
+    assert (await patch(signed_in, {"about_setup": "é" * 2000})).status_code == 200
+    r = await patch(signed_in, {"about_setup": "x" * 2001})
+    assert r.status_code == 422
+    assert r.json()["fields"] == {"about_setup": "Must be text of at most 2000 characters."}
+    assert "xxxx" not in r.text
+    for bad in ("a\x00b", "a\x1b[31mb", 5, None):
+        assert list(await refused(signed_in, {"about_setup": bad})) == ["about_setup"]
+    # Line breaks and tabs are ordinary text.
+    assert (await patch(signed_in, {"about_setup": "one\r\n\ttwo"})).status_code == 200
+
+
+async def test_unknown_preset_or_job_is_refused(signed_in: AsyncClient) -> None:
+    assert await refused(signed_in, {"triage": {"preset": "nonesuch"}}) == {
+        "triage.preset": "Must be one of the presets."
+    }
+    assert await refused(signed_in, {"summary": {"preset": "anthropic"}}) == {
+        "summary": "Not a setting."
+    }
+    assert await refused(signed_in, {"triage": {"colour": "red"}}) == {
+        "triage.colour": "Not a setting."
+    }
+    assert await refused(signed_in, {"triage": "anthropic"}) == {"triage": "Must be an object."}
+    assert list(await refused(signed_in, {"triage": {"preset": 5}})) == ["triage.preset"]
+    assert list(await refused(signed_in, {"triage": {"capability": "xml"}})) == [
+        "triage.capability"
+    ]
+    assert list(await refused(signed_in, {"triage": {"model": "has space"}})) == ["triage.model"]
+    assert list(await refused(signed_in, {"triage": {"model": ""}})) == ["triage.model"]
+    assert list(await refused(signed_in, {"triage": {"model": "m" * 201}})) == ["triage.model"]
+    # Those are the pipeline's settings and the run lease's, not this route's.
+    assert await refused(signed_in, {"lease.run": {}, "interval_seconds": 60}) == {
+        "lease.run": "Not a setting.",
+        "interval_seconds": "Not a setting.",
+    }
+
+
+async def test_values_are_checked_for_type_and_range(signed_in: AsyncClient) -> None:
+    for value in (4, 301, "60", True, None, 60.5):
+        assert await refused(signed_in, {"timeout_seconds": value}) == {
+            "timeout_seconds": "Must be a whole number from 5 to 300."
+        }
+    for name in ("dry_run", "keep_request_bodies"):
+        for value in (1, "true", None):
+            assert await refused(signed_in, {name: value}) == {name: "Must be true or false."}
+    assert list(await refused(signed_in, {"privacy": "paranoid"})) == ["privacy"]
+    for value in ("-1", -1, "abc", "NaN", "Infinity", True, "1e30", 1_000_000_000_000):
+        assert list(await refused(signed_in, {"monthly_cap_usd": value})) == ["monthly_cap_usd"]
+    for value in (-1, "5", 1.5, True, 10**16):
+        assert list(await refused(signed_in, {"monthly_token_cap": value})) == ["monthly_token_cap"]
+    ok = await patch(signed_in, {"monthly_cap_usd": None, "monthly_token_cap": 0})
+    assert ok.status_code == 200
+    assert ok.json()["monthly_cap_usd"] is None and ok.json()["monthly_token_cap"] == 0
+
+
+async def test_a_refused_change_writes_nothing(signed_in: AsyncClient, engine: AsyncEngine) -> None:
+    fields = await refused(signed_in, {"dry_run": True, "timeout_seconds": 1, "privacy": "strict"})
+    assert list(fields) == ["timeout_seconds"]
+    assert await stored_model(engine) is None
+    assert (await signed_in.get("/api/settings/model")).json()["dry_run"] is False
+
+
+async def test_a_body_that_is_not_an_object_is_refused(signed_in: AsyncClient) -> None:
+    headers = await csrf_headers(signed_in)
+    for content in (b"not json", b"[1]", b'"x"', b"null", b"{" * 5000):
+        r = await signed_in.patch(
+            "/api/settings/model",
+            content=content,
+            headers={**headers, "Content-Type": "application/json"},
+        )
+        assert r.status_code == 422, content
+    r = await signed_in.patch(
+        "/api/settings/model",
+        content=b'{"about_setup": "' + b"x" * 20_000 + b'"}',
+        headers={**headers, "Content-Type": "application/json"},
+    )
+    assert r.status_code == 413
+
+
+async def test_an_invalid_stored_row_gives_the_defaults_and_one_warning(
+    signed_in: AsyncClient, engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    async with engine.begin() as conn:
+        await settings_store.set_setting(conn, "model", {"timeout_seconds": 9999, "dry_run": True})
+    with caplog.at_level(logging.WARNING):
+        for _ in range(3):
+            r = await signed_in.get("/api/settings/model")
+            assert r.json()["timeout_seconds"] == 60 and r.json()["dry_run"] is False
+    warnings = [m for m in caplog.messages if "model" in m]
+    assert len(warnings) == 1
+    assert "9999" not in warnings[0]
+    # Not valid JSON of an object, and a row from a later version with a field of its own.
+    async with engine.begin() as conn:
+        await settings_store.set_setting(conn, "model", "a string")
+    assert (await get_defaults(engine)) == ModelSettings()
+    async with engine.begin() as conn:
+        await settings_store.set_setting(conn, "model", {"from_the_future": 1})
+    assert (await get_defaults(engine)) == ModelSettings()
+
+
+async def get_defaults(engine: AsyncEngine) -> ModelSettings:
+    async with engine.connect() as conn:
+        return await get_model_settings(conn)
+
+
+async def test_key_is_write_only(signed_in: AsyncClient, caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.DEBUG):
+        r = await put_key(signed_in, "anthropic", {"key": KEY})
+        assert r.status_code == 200 and r.json() == {"key_set": True}
+        await patch(signed_in, {"triage": {"preset": "anthropic"}})
+        bodies = [
+            r.text,
+            (await signed_in.get("/api/settings/model")).text,
+            (await signed_in.get("/api/settings/presets")).text,
+            (await patch(signed_in, {"digest": {"preset": "anthropic"}})).text,
+        ]
+    assert all(KEY not in body for body in bodies)
+    assert all(KEY not in record.getMessage() for record in caplog.records)
+    assert all(KEY not in str(record.__dict__) for record in caplog.records)
+    after = (await signed_in.get("/api/settings/model")).json()
+    assert after["triage"]["key_set"] is True and after["digest"]["key_set"] is True
+    # A job on another preset has no key.
+    other = (await patch(signed_in, {"triage": {"preset": "openai"}})).json()
+    assert other["triage"]["key_set"] is False
+
+
+async def test_key_is_stored_sealed(
+    signed_in: AsyncClient, settings: Settings, engine: AsyncEngine
+) -> None:
+    await put_key(signed_in, "openai", {"key": KEY})
+    with closing(sqlite3.connect(settings.database_path)) as raw:
+        rows = raw.execute(
+            "SELECT name, value FROM secrets WHERE name = ?", (key_name("openai"),)
+        ).fetchall()
+        everything = " ".join(str(row) for row in raw.execute("SELECT * FROM secrets"))
+        settings_rows = " ".join(str(row) for row in raw.execute("SELECT * FROM settings"))
+    assert len(rows) == 1 and rows[0][1].startswith("v1.") and KEY not in rows[0][1]
+    assert KEY not in everything and KEY not in settings_rows
+    assert key_name("openai") == "provider_key.openai"
+
+
+async def test_replacing_and_deleting_a_key(signed_in: AsyncClient, app: Any) -> None:
+    await put_key(signed_in, "groq", {"key": KEY})
+    second = KEY + "-2"
+    assert (await put_key(signed_in, "groq", {"key": second})).json() == {"key_set": True}
+    async with app.state.engine.connect() as conn:
+        assert await get_secret(conn, app.state.box, "provider_key.groq") == second
+    r = await delete_key(signed_in, "groq")
+    assert r.status_code == 200 and r.json() == {"key_set": False}
+    async with app.state.engine.connect() as conn:
+        assert await get_secret(conn, app.state.box, "provider_key.groq") is None
+    # Deleting what is not there is not an error.
+    r = await delete_key(signed_in, "groq")
+    assert r.status_code == 200 and r.json() == {"key_set": False}
+
+
+async def test_surrounding_space_is_trimmed_from_a_key(signed_in: AsyncClient, app: Any) -> None:
+    assert (await put_key(signed_in, "xai", {"key": f"  {KEY}\n"})).status_code == 200
+    async with app.state.engine.connect() as conn:
+        assert await get_secret(conn, app.state.box, "provider_key.xai") == KEY
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"key": ""},
+        {"key": "   "},
+        {"key": "x" * 501},
+        {"key": "two words"},
+        {"key": "tab\tinside"},
+        {"key": "line\nbreak"},
+        {"key": "nul\x00byte"},
+        {"key": "café-key"},
+        {"key": 12345},
+        {"key": None},
+        {"key": ["a"]},
+        {},
+        {"key": KEY, "extra": 1},
+        [KEY],
+        KEY,
+    ],
+)
+async def test_a_bad_key_is_refused_without_repeating_it(
+    signed_in: AsyncClient, body: object, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.DEBUG):
+        r = await put_key(signed_in, "anthropic", body)
+    assert r.status_code == 422
+    assert KEY not in r.text
+    assert "two words" not in r.text and "inside" not in r.text and "xxxx" not in r.text
+    assert KEY not in caplog.text
+    assert (await signed_in.get("/api/settings/model")).json()["triage"]["key_set"] is False
+
+
+async def test_a_malformed_key_body_is_refused_without_repeating_it(
+    signed_in: AsyncClient,
+) -> None:
+    headers = {**await csrf_headers(signed_in), "Content-Type": "application/json"}
+    r = await signed_in.put(
+        "/api/settings/model/keys/anthropic", content=f'{{"key": "{KEY}'.encode(), headers=headers
+    )
+    assert r.status_code == 422 and KEY not in r.text
+    r = await signed_in.put(
+        "/api/settings/model/keys/anthropic",
+        content=b'{"key": "' + b"k" * 20_000 + b'"}',
+        headers=headers,
+    )
+    assert r.status_code == 413
+
+
+async def test_keys_have_a_sentence_for_the_field(signed_in: AsyncClient) -> None:
+    r = await put_key(signed_in, "anthropic", {"key": "two words"})
+    assert r.json() == {
+        "detail": INVALID,
+        "fields": {"key": "Must be 1 to 500 ASCII letters, digits or symbols, with no spaces."},
+    }
+
+
+async def test_keys_only_for_known_presets_that_use_one(signed_in: AsyncClient) -> None:
+    headers = await csrf_headers(signed_in)
+    for method in ("PUT", "DELETE"):
+        r = await signed_in.request(
+            method, "/api/settings/model/keys/nonesuch", json={"key": KEY}, headers=headers
+        )
+        assert r.status_code == 404 and r.json() == {"detail": "No such preset."}
+    r = await put_key(signed_in, "ollama", {"key": KEY})
+    assert r.status_code == 422 and KEY not in r.text
+    assert r.json() == {"detail": "This preset does not use a key."}
+    # A custom address may or may not be behind a key.
+    assert (await put_key(signed_in, "custom", {"key": KEY})).status_code == 200
+
+
+async def test_the_routes_need_a_session_and_the_csrf_token(
+    signed_in: AsyncClient, other_client: AsyncClient
+) -> None:
+    for method, path in (
+        ("GET", "/api/settings/model"),
+        ("GET", "/api/settings/presets"),
+        ("PATCH", "/api/settings/model"),
+        ("PUT", "/api/settings/model/keys/anthropic"),
+        ("DELETE", "/api/settings/model/keys/anthropic"),
+    ):
+        r = await other_client.request(method, path, json={})
+        assert r.status_code in (401, 403), (method, path)
+        assert KEY not in r.text
+    r = await signed_in.patch("/api/settings/model", json={"dry_run": True})
+    assert r.status_code == 403
+    r = await signed_in.put("/api/settings/model/keys/anthropic", json={"key": KEY})
+    assert r.status_code == 403
+    assert (await signed_in.get("/api/settings/model")).json()["triage"]["key_set"] is False
+    r = await signed_in.delete("/api/settings/model/keys/anthropic")
+    assert r.status_code == 403
