@@ -35,8 +35,13 @@ class Usage:
 @dataclass(frozen=True)
 class ModelReply:
     text: str
-    usage: Usage
+    # None when the provider reported none, and the reservation then stays as the call's cost.
+    usage: Usage | None
     stop: Stop
+
+
+# What a provider bills for a request it answered with an error status: nothing.
+UNBILLED = Usage(input_tokens=0, output_tokens=0)
 
 
 _SENTENCES: Mapping[ErrorKind, str] = {
@@ -84,6 +89,14 @@ def kind_for_status(code: int) -> ErrorKind:
     # A bad model name, a schema the provider will not take, a body too large: asking again the
     # same way will not help, and the owner has to change something.
     return "refused_request"
+
+
+def billed_for_status(code: int) -> Usage | None:
+    """What a provider billed for an answer with this error status. A time-out, the provider's
+    own or a gateway's, may have left a model working on the request, so it is not known."""
+    if code in (408, 504):
+        return None
+    return UNBILLED
 
 
 def token_count(value: object) -> int:

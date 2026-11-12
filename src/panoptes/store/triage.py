@@ -288,11 +288,16 @@ async def write_verdict(
 
 async def refresh_severity(conn: AsyncConnection, issue_ids: Collection[int]) -> None:
     """Derive the severity again from each verdict's base and the pins as they are now. An issue
-    with no verdict keeps none."""
+    with no verdict keeps none, and so does one that got worse or came back since its verdict,
+    which waits for a new one."""
     base = issues.c.verdict["base"].as_string()
     for chunk in _chunks(issue_ids):
         await conn.execute(
             update(issues)
-            .where(issues.c.id.in_(chunk), issues.c.verdict.is_not(None))
+            .where(
+                issues.c.id.in_(chunk),
+                issues.c.verdict.is_not(None),
+                issues.c.severity.is_not(None),
+            )
             .values(severity=_effective(base))
         )

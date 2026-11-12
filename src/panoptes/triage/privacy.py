@@ -3,9 +3,11 @@ is sent, and mapped back in the answer here and nowhere else.
 
 What is found is what looks like an address or a hostname: an email address, an IPv4 or IPv6
 address, a MAC address, a hostname that is the host of a URL, and a dotted name that ends in a
-public suffix from a short list (or in `local`, `lan`, `home`, `internal`, `arpa` or
-`localdomain`). Anything else, such as a container's name, a user name, a path or a hostname of
-a single word outside a URL, is not found and is sent as it is; `docs/privacy.md` says so.
+public suffix from a short list (or in one of the suffixes of a home or office network, such as
+`local`, `lan` or `box`). Anything else, such as a container's name, a user name, a path or a
+hostname of a single word outside a URL, is not found and is sent as it is; `docs/privacy.md`
+says so. The one exception is the name of the source a request is about, usually the Docker
+host's own single-word name, which is hidden whole as a hostname whatever its shape.
 
 The text given to `find_private` is already redacted, and the marker and the masks of the
 fingerprint (`[redacted]`, `<ip>`) hold no character that any pattern here reads, so they pass
@@ -41,7 +43,13 @@ _PUBLIC_SUFFIXES = frozenset(
         "online",
     }
 )
-_PRIVATE_SUFFIXES = frozenset(("local", "lan", "home", "internal", "arpa", "localdomain"))
+_PRIVATE_SUFFIXES = frozenset(
+    {
+        *("local", "lan", "home", "internal", "arpa", "localdomain"),
+        # A FRITZ!Box names its network `fritz.box`; the rest are common in offices and labs.
+        *("box", "corp", "intranet", "test"),
+    }
+)
 _SUFFIXES = _PUBLIC_SUFFIXES | _PRIVATE_SUFFIXES
 
 # Up to three digits, so that a zero-padded octet (`010`) is one too; the value is unpadded.
@@ -221,6 +229,18 @@ class Placeholders:
         parts.append(text[position:])
         return "".join(parts)
 
+    def hide_name(self, name: str) -> str:
+        """The placeholder of a name hidden whole as a hostname, whatever it looks like."""
+        if not name:
+            return name
+        value = name.lower()
+        number = self._numbers.get(("host", value))
+        if number is None:
+            raise UnpreparedValue
+        token = f"host-{number}"
+        self._used[token] = ("host", value)
+        return token
+
     def reveal(self, text: str) -> str:
         """`text` with each placeholder this request handed out replaced by its value. Whole
         tokens only (`host-1` is not read in `host-10`), and the value is not read again."""
@@ -237,13 +257,17 @@ class Placeholders:
         return dict(self._used)
 
 
-async def prepare_placeholders(conn: AsyncConnection, texts: Iterable[str]) -> Placeholders:
+async def prepare_placeholders(
+    conn: AsyncConnection, texts: Iterable[str], names: Iterable[str] = ()
+) -> Placeholders:
     """Give a number to every private value in `texts`, which are the strings of the request as
-    they will be hidden (already redacted), and return the `Placeholders` that hide them. The
+    they will be hidden (already redacted), and to each of `names`, which are hidden whole, and
+    return the `Placeholders` that hide them. The
     numbers are written in the caller's transaction, so they are kept only if it commits; past
     the limit on how many there are, `TooManyPlaceholders` is raised and the request must not be
     sent."""
-    wanted: dict[tuple[str, str], None] = {}
+    # The names first, as the source comes first in a request.
+    wanted: dict[tuple[str, str], None] = {("host", name.lower()): None for name in names if name}
     for text in texts:
         for kind, value, _, _ in find_private(text):
             wanted[(kind, value)] = None

@@ -28,9 +28,9 @@ from panoptes.pipeline import runner
 from panoptes.pipeline.runner import RunSummary, run_once
 from panoptes.sources.base import Source
 from panoptes.sources.docker import DockerSource
-from panoptes.store import actions
-from panoptes.store.model import key_name, set_model_settings
-from panoptes.store.secrets import put_secret
+from panoptes.store import actions, views
+from panoptes.store.model import key_name, month_spend, set_model_settings
+from panoptes.store.secrets import delete_secret, put_secret
 from panoptes.store.settings import VOLUME_PRESETS, set_pipeline_settings, set_setting
 from panoptes.triage import phase
 from panoptes.triage.privacy import TooManyPlaceholders
@@ -595,16 +595,20 @@ async def test_no_secret_or_key_in_any_request_body_or_log(
 async def test_strict_hides_addresses_and_reveals_them_in_the_verdict(world: World) -> None:
     await world.configure(privacy="strict", keep_request_bodies=True)
     world.add("app", [err("upstream 192.0.2.10 refused nas.example.org")])
-    world.model.script(Verdicts([verdict("g1", "alert", "ip-1 and host-1 refused the call.")]))
+    world.model.script(
+        Verdicts([verdict("g1", "alert", "ip-1 and host-2 refused the call from host-1.")])
+    )
     s = await world.run(T0)
     assert s.errors == ()
     sent = json.dumps(world.bodies())
     assert "192.0.2.10" not in sent and "nas.example.org" not in sent
-    assert "ip-1" in sent and "host-1" in sent
+    assert "ip-1" in sent and "host-2" in sent
+    # The source is named after the Docker host, a single word Strict would not otherwise find.
+    assert world.data()["stream"]["source"] == "host-1"
     [call] = await world.rows(schema.model_calls)
     assert call.request_body == world.model.data_of(world.bodies()[0])
     [issue] = await world.issues()
-    assert issue.verdict["summary"] == "192.0.2.10 and nas.example.org refused the call."
+    assert issue.verdict["summary"] == "192.0.2.10 and nas.example.org refused the call from local."
 
 
 async def test_model_text_is_stored_as_validated_text(world: World) -> None:
@@ -999,3 +1003,276 @@ async def test_a_long_line_that_reads_badly_past_its_title_is_still_sent(world: 
     [issue] = await world.issues()
     assert "connection refused" not in issue.title
     assert issue.verdict["by"] == "model"
+
+
+# --- a key block logged a line at a time -------------------------------------------------------
+
+
+def levelled_key_block(lines: int) -> list[str]:
+    """A private key logged by a logger that puts a level on every line, its body lines made
+    from the corpus's, each turned so that every line is a pattern of its own."""
+    dashes = "-" * 5
+    body = []
+    for n in range(lines):
+        line = secret_corpus.KEY_BODY[n % 3]
+        turn = n // 3 % len(line)
+        body.append(err(line[turn:] + line[:turn]))
+    return [
+        err(f"{dashes}BEGIN RSA PRIVATE KEY{dashes}"),
+        *body,
+        err(f"{dashes}END RSA PRIVATE KEY{dashes}"),
+    ]
+
+
+def assert_no_key_line_sent(world: World) -> None:
+    for request in world.model.requests:
+        assert "FakeKeyLine" not in world.model.data_of(request.json)
+    for _, built in world.built:
+        assert "FakeKeyLine" not in built.request.data
+
+
+@pytest.mark.parametrize("volume", ["balanced", "thorough"])
+async def test_a_levelled_key_block_longer_than_a_join_sends_no_line_of_it(
+    world: World, volume: str
+) -> None:
+    await world.volume(volume)
+    await world.configure()
+    app = world.add("app", [info("request served")])
+    await world.run(T0)
+    world.log(app, levelled_key_block(200), at_ms=T0 + MIN)
+    for n in range(1, 4):
+        s = await world.run(T0 + n * 5 * MIN)
+        assert s.errors == ()
+    assert world.model.requests
+    assert_no_key_line_sent(world)
+
+
+@pytest.mark.parametrize("volume", ["balanced", "thorough"])
+async def test_a_levelled_key_block_split_across_reads_sends_no_line_of_it(
+    world: World, volume: str
+) -> None:
+    await world.volume(volume)
+    await world.configure()
+    app = world.add("app", [info("request served")])
+    await world.run(T0)
+    block = levelled_key_block(60)
+    world.log(app, block[:40], at_ms=T0 + MIN)
+    await world.run(T0 + 5 * MIN)
+    world.log(app, block[40:], at_ms=T0 + 6 * MIN)
+    for n in range(2, 5):
+        s = await world.run(T0 + n * 5 * MIN)
+        assert s.errors == ()
+    assert world.model.requests
+    assert_no_key_line_sent(world)
+
+
+async def test_a_dry_run_keeps_no_line_of_a_levelled_key_block(world: World) -> None:
+    await world.configure(dry_run=True)
+    world.add("app", levelled_key_block(200))
+    await world.run(T0, sink=True)
+    assert world.built
+    assert_no_key_line_sent(world)
+
+
+# --- what a failed call costs ------------------------------------------------------------------
+
+
+async def month_spent(world: World) -> tuple[int, int]:
+    async with world.engine.connect() as conn:
+        return await month_spend(conn, T0)
+
+
+@pytest.mark.parametrize("code", [400, 401, 429, 503])
+async def test_calls_the_provider_refused_cost_nothing_and_never_reach_the_cap(
+    world: World, code: int
+) -> None:
+    await world.configure(monthly_cap_usd="0.02")
+    world.add("app", [err("app cannot reach its database")])
+    for n in range(40):
+        world.model.script(Status(code))
+        s = await world.run(T0 + n * 5 * MIN)
+        assert phase.CAPPED not in s.errors
+        assert len(s.errors) == 1 and s.model_cost_micro == 0
+    assert len(world.model.requests) == 40
+    assert await month_spent(world) == (0, 0)
+    calls = await world.rows(schema.model_calls)
+    assert {c.cost_micro for c in calls} == {0}
+
+
+@pytest.mark.parametrize(("code", "outcome"), [(408, "timeout"), (504, "unreachable")])
+async def test_a_timed_out_call_keeps_its_reservation(
+    world: World, code: int, outcome: str
+) -> None:
+    await world.configure()
+    world.add("app", [err("app cannot reach its database")])
+    world.model.script(Status(code))
+    s = await world.run(T0)
+    [call] = await world.rows(schema.model_calls)
+    assert call.outcome == outcome and call.cost_micro > 0
+    assert s.model_cost_micro == call.cost_micro
+
+
+async def test_a_reply_without_usage_costs_its_reservation(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await world.configure()
+    world.add("app", [err("app cannot reach its database")])
+    # The fixture's provider, which stands in for the factory's.
+    built = phase.build_provider  # type: ignore[attr-defined]
+
+    class Unmetered:
+        def __init__(self, inner: Provider) -> None:
+            self._inner = inner
+
+        async def complete(self, request: ModelRequest) -> ModelReply:
+            reply = await self._inner.complete(request)
+            return ModelReply(reply.text, None, reply.stop)
+
+        async def aclose(self) -> None:
+            await self._inner.aclose()
+
+    monkeypatch.setattr(phase, "build_provider", lambda *a: Unmetered(built(*a)))
+    s = await world.run(T0)
+    assert s.errors == ()
+    [call] = await world.rows(schema.model_calls)
+    assert call.outcome == "ok" and call.cost_micro > 0
+    assert (await month_spent(world))[0] == call.cost_micro == s.model_cost_micro
+
+
+# --- the size of a request ---------------------------------------------------------------------
+
+WORDS = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "kilo"]
+PARTS = ["queue", "cache", "store", "index", "mailer"]
+
+
+def busy_stream_lines() -> list[str]:
+    """Fifty problems a crash-looping app writes again and again, each with long lines around
+    it, as a stack trace would be."""
+    lines = []
+    for round_ in range(10):
+        for word in WORDS:
+            for part in PARTS:
+                lines += [
+                    info(f"{word} {part} trace " + "frame " * 300),
+                    err(f"{word} {part} worker crashed " + "detail " * 300),
+                    info(f"{word} {part} after round {round_} " + "frame " * 300),
+                ]
+    return lines
+
+
+@pytest.mark.parametrize("privacy", ["standard", "strict"])
+async def test_a_busy_stream_is_split_into_requests_the_provider_takes(
+    world: World, privacy: str
+) -> None:
+    await world.volume("thorough")
+    await world.configure(privacy=privacy)
+    world.add("app", busy_stream_lines())
+    s = await world.run(T0)
+    assert s.errors == ()
+    sizes = [len(world.model.data_of(body).encode()) for body in world.bodies()]
+    assert len(sizes) > 1 and max(sizes) <= phase.REQUEST_BYTES
+    sent = [g["title"] for i in range(len(sizes)) for g in world.data(i)["groups"]]
+    assert len(sent) == len(set(sent)) == 50
+    assert all(len(g["samples"]) == 10 for i in range(len(sizes)) for g in world.data(i)["groups"])
+    issues = await world.issues()
+    assert len(issues) == 50
+    assert {(i.status, i.verdict["by"]) for i in issues} == {("open", "model")}
+
+
+async def test_a_problem_too_large_alone_is_sent_lean_or_left_for_later(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await world.volume("thorough")
+    await world.configure()
+    world.add("app", busy_stream_lines()[:30])
+    # Room for one sample of one problem without the lines around it.
+    monkeypatch.setattr(phase, "REQUEST_BYTES", 4_000)
+    s = await world.run(T0)
+    assert s.errors == ()
+    for index in range(len(world.bodies())):
+        [group] = world.data(index)["groups"]
+        assert len(group["samples"]) == 1 and group["samples"][0]["context"] == []
+    assert {i.verdict["by"] for i in await world.issues()} == {"model"}
+    monkeypatch.setattr(phase, "REQUEST_BYTES", 100)
+    world.add("other", [err("other " + "detail " * 300)])
+    oom(world)
+    s = await world.run(T0 + 5 * MIN)
+    assert s.errors == (phase.TOO_LARGE,)
+    assert (await world.issue("obs:oom_killed")).verdict["by"] == "template"
+    [other] = [i for i in await world.issues() if i.title.startswith("ERROR other")]
+    assert (other.status, other.verdict) == ("untriaged", None)
+
+
+# --- first sightings when no model can be asked ------------------------------------------------
+
+
+async def needs(world: World, now_ms: int) -> list[Any]:
+    async with world.engine.connect() as conn:
+        found = await views.read_dashboard(
+            conn, now_ms=now_ms, day_start_ms=now_ms - H, interval_seconds=300
+        )
+    return [n for n in found.needs if n.issue_id is not None]
+
+
+SIGHTINGS = [info(f"{word} cache warmed") for word in WORDS[:6]]
+
+
+@pytest.mark.parametrize("closed", ["no_provider", "no_key", "capped", "provider_down"])
+async def test_first_sightings_go_to_the_digest_when_no_model_can_be_asked(
+    world: World, closed: str
+) -> None:
+    await world.volume("thorough")
+    if closed == "no_key":
+        await world.configure(key=False)
+    elif closed == "capped":
+        await world.configure(monthly_token_cap=1_000)
+    elif closed == "provider_down":
+        await world.configure()
+        world.model.script(Status(503))
+    app = world.add("app", [info("request served")])
+    await world.run(T0)
+    world.log(app, SIGHTINGS, at_ms=T0 + MIN)
+    await world.run(T0 + 5 * MIN)
+    assert len(world.model.requests) == (closed == "provider_down")
+    issues = await world.issues()
+    assert len(issues) == 6
+    for issue in issues:
+        assert (issue.status, issue.severity, issue.verdict["by"]) == ("open", "digest", "rule")
+        assert issue.verdict["note"] == BELOW_LEVEL_NOTE
+    assert await needs(world, T0 + 5 * MIN) == []
+
+
+async def test_a_dry_run_shows_first_sightings_and_puts_them_in_the_digest(world: World) -> None:
+    await world.volume("thorough")
+    await world.configure(dry_run=True)
+    app = world.add("app", [info("request served")])
+    await world.run(T0, sink=True)
+    world.log(app, SIGHTINGS, at_ms=T0 + MIN)
+    await world.run(T0 + 5 * MIN, sink=True)
+    [(_, built)] = world.built
+    assert len(json.loads(built.request.data)["groups"]) == 6
+    assert {(i.status, i.verdict["by"]) for i in await world.issues()} == {("open", "rule")}
+    assert await needs(world, T0 + 5 * MIN) == []
+
+
+async def test_a_stale_ignore_does_not_hide_an_issue_that_came_back(world: World) -> None:
+    await world.configure()
+    app = world.add("app", [err("app cannot reach its database")])
+    world.model.script(Verdicts([verdict("g1", "ignore")]))
+    await world.run(T0)
+    [issue] = await world.issues()
+    assert issue.severity == "ignore"
+    async with world.engine.begin() as conn:
+        assert await actions.resolve(conn, issue.id, T0 + MIN)
+        await delete_secret(conn, key_name("anthropic"))
+    world.log(app, [err("app cannot reach its database")], at_ms=T0 + 2 * MIN)
+    await world.run(T0 + 5 * MIN)
+    returned = await world.issue(issue.key)
+    assert (returned.status, returned.severity) == ("untriaged", None)
+    assert [n.issue_id for n in await needs(world, T0 + 5 * MIN)] == [issue.id]
+    # A pin set and taken off again does not bring the old verdict's severity back.
+    async with world.engine.begin() as conn:
+        await actions.set_pin(conn, issue.id, "digest", T0 + 6 * MIN)
+        await actions.set_pin(conn, issue.id, None, T0 + 7 * MIN)
+    assert (await world.issue(issue.key)).severity is None
+    assert [n.issue_id for n in await needs(world, T0 + 8 * MIN)] == [issue.id]

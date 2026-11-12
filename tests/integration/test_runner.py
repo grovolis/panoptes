@@ -1613,7 +1613,9 @@ async def test_first_sightings_make_issues_of_new_patterns_on_a_known_stream(env
     s = await env.run(T0 + 5 * MIN)
     assert (s.events_read, s.candidates, s.new_issues) == (2, 1, 1)
     [issue] = await env.issues()
-    assert (issue.title, issue.level, issue.status) == ("INFO cache warmed in <n>", 20, "untriaged")
+    assert (issue.title, issue.level) == ("INFO cache warmed in <n>", 20)
+    # No model is set up, so it is put in the digest as an issue below the level is.
+    assert (issue.status, issue.severity, issue.verdict["by"]) == ("open", "digest", "rule")
     env.fake.log(app, [info("cache warmed in 5s")], at_ms=T0 + 6 * MIN)
     s = await env.run(T0 + 10 * MIN)
     assert (s.candidates, s.new_issues) == (0, 0)

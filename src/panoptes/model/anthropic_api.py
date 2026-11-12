@@ -20,6 +20,7 @@ from panoptes.model.base import (
     ProviderError,
     Stop,
     Usage,
+    billed_for_status,
     kind_for_status,
     token_count,
 )
@@ -62,6 +63,7 @@ class AnthropicProvider:
             "effort": _EFFORT,
         }
         kind: ErrorKind | None = None
+        billed: Usage | None = None
         try:
             # The client's time-out applies to each read; the owner's is for the whole request.
             async with asyncio.timeout(request.timeout_s):
@@ -76,6 +78,7 @@ class AnthropicProvider:
                 )
         except anthropic.APIStatusError as error:
             kind = kind_for_status(error.status_code)
+            billed = billed_for_status(error.status_code)
         except anthropic.APITimeoutError, TimeoutError:
             kind = "timeout"
         except anthropic.APIConnectionError:
@@ -85,7 +88,7 @@ class AnthropicProvider:
         # Raised outside the handlers, so that the SDK's exception is not its context: its message
         # can quote the body, and the request it holds carries the key.
         if kind is not None:
-            raise ProviderError(kind)
+            raise ProviderError(kind, usage=billed)
         return _reply(message)
 
     async def aclose(self) -> None:

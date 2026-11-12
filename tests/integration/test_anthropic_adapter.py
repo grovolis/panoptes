@@ -123,7 +123,7 @@ async def test_anthropic_refusal_and_truncation_are_reported_as_stops(
         await provider.aclose()
     assert refused.stop == "refused"
     assert truncated.stop == "truncated"
-    assert truncated.usage.output_tokens == 40
+    assert truncated.usage is not None and truncated.usage.output_tokens == 40
 
 
 async def test_anthropic_without_a_key_is_an_auth_failure(fake_anthropic: FakeAnthropic) -> None:
@@ -299,3 +299,30 @@ async def test_a_redirect_is_not_followed(adapter: str, header: str) -> None:
     assert caught.value.kind == "refused_request"
     assert [sent.headers[header] for sent in first.requests] == [KEY]
     assert elsewhere.requests == []
+
+
+@ADAPTERS
+@pytest.mark.parametrize(
+    ("reply", "billed"),
+    [
+        (Status(400), Usage(0, 0)),
+        (Status(401), Usage(0, 0)),
+        (Status(429), Usage(0, 0)),
+        (Status(500), Usage(0, 0)),
+        (Status(503), Usage(0, 0)),
+        (Status(529), Usage(0, 0)),
+        # A time-out may have reached a model that went on and billed for it.
+        (Status(408), None),
+        (Status(504), None),
+        (Delay(2), None),
+        (Status(200, "<html><body>unreadable</body></html>"), None),
+    ],
+)
+async def test_an_error_status_says_nothing_was_billed(
+    adapter: str, reply: Any, billed: Usage | None
+) -> None:
+    async with provider_and_fake(adapter) as (provider, fake):
+        fake.script(reply)
+        with pytest.raises(ProviderError) as caught:
+            await provider.complete(model_request(timeout_s=0.5))
+    assert caught.value.usage == billed

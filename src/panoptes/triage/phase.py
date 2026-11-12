@@ -4,7 +4,8 @@ for each stream or, where no model may be asked, as milestone 2 settled it.
 What decides without a model goes first: a mute, a pin to ignore, the silent observation, and a
 source still learning. Hard rules alert whatever happens, with a template's words when no model
 writes them. The rest is sent in order of how much it matters, within the pass's limit on groups,
-one request per stream so that one stream's text cannot sway the verdict on another's.
+one request per stream so that one stream's text cannot sway the verdict on another's, or more
+than one when a stream's would be larger than a provider takes.
 
 Like the rest of a pass, the step never raises: each failure is a sentence in its errors. Those
 sentences are Panoptes's own, never a provider's message, a key or text from a log.
@@ -59,6 +60,9 @@ from panoptes.triage.templates import hard_rule_summary
 logger = logging.getLogger(__name__)
 
 MAX_IN_FLIGHT = 4
+# The most a request's data section may hold, about 50 000 tokens: a stream with more is split
+# across requests, well within what a provider takes in one.
+REQUEST_BYTES = 200_000
 # The changes of a stream that go with its request, the latest ones.
 CHANGES_PER_STREAM = 10
 LAST_ERROR = "model.last_error"
@@ -70,6 +74,10 @@ BUSY = "The record of spending was busy, so this run went on without the model."
 TOO_MANY_PLACEHOLDERS = (
     "There were too many addresses and hostnames to hide, so one stream's problems were not sent "
     "to the model and were left untriaged."
+)
+TOO_LARGE = (
+    "One problem was too large to send to the model even with a single sample, so it was left "
+    "untriaged."
 )
 TAKEN_OVER = "Another run took over, so this run sent nothing to the model."
 TAKEN_OVER_AFTER = "Another run took over while this run was triaging."
@@ -148,8 +156,12 @@ class _Request:
     stream: StreamRef
     issues: list[PendingIssue]
     baseline: set[int]
+    sighted: set[int] = field(default_factory=set)
     built: BuiltRequest | None = None
     placeholders: Placeholders | None = None
+    # Each group with its newest sample alone and no lines around it, for a group that does not
+    # fit in a request otherwise.
+    lean: bool = False
 
 
 @dataclass
@@ -162,6 +174,9 @@ class _Plan:
     # Grouped into requests once chosen, in the order the limit took them.
     chosen: list[PendingIssue] = field(default_factory=list)
     baseline: set[int] = field(default_factory=set)
+    # Below the triage level and chosen only as first sightings, so that a pass that does not
+    # send them puts them in the digest as it does every other issue below the level.
+    sighted: set[int] = field(default_factory=set)
 
 
 class _Outcome(Enum):
@@ -246,9 +261,9 @@ async def _triage(
         reads_badly = await _reads_badly(conn, pending, settings)
     if not pending:
         return
-    plan = _plan(pending, now_ms, settings, reads_badly)
     sending = gate.available
     dry_run = gate.reason == "dry_run" and sink is not None
+    plan = _plan(pending, now_ms, settings, reads_badly, asking=sending or dry_run)
     if not sending and not dry_run:
         # As milestone 2 did, but a hard rule still alerts.
         for issue in plan.chosen:
@@ -296,7 +311,11 @@ def _plan(
     now_ms: int,
     settings: PipelineSettings,
     reads_badly: Collection[int] = frozenset(),
+    *,
+    asking: bool = True,
 ) -> _Plan:
+    """`asking` is whether the model may be asked, without which a first sighting is judged by
+    its level like any other issue."""
     plan = _Plan()
     limit = settings.triage_max_groups
     ranked: list[tuple[_Class, PendingIssue]] = []
@@ -313,9 +332,8 @@ def _plan(
             plan.writes.append(_Write(issue, _verdict(issue, "template"), False))
         elif learning:
             plan.settle.append(issue.id)
-        elif _below_level(issue, settings) and issue.id not in reads_badly:
-            verdict = _verdict(issue, "rule", note=BELOW_LEVEL_NOTE, below_level=True)
-            plan.writes.append(_Write(issue, verdict, _of_baseline(issue)))
+        elif _below_level(issue, settings, sightings=asking) and issue.id not in reads_badly:
+            plan.writes.append(_below_level_write(issue))
         elif issue.hard_rule:
             ranked.append((_Class.HARD_RULE, issue))
         elif _of_baseline(issue):
@@ -330,7 +348,14 @@ def _plan(
         plan.chosen.append(issue)
         if kind is _Class.BASELINE:
             plan.baseline.add(issue.id)
+        if _below_level(issue, settings, sightings=False) and issue.id not in reads_badly:
+            plan.sighted.add(issue.id)
     return plan
+
+
+def _below_level_write(issue: PendingIssue) -> _Write:
+    verdict = _verdict(issue, "rule", note=BELOW_LEVEL_NOTE, below_level=True)
+    return _Write(issue, verdict, _of_baseline(issue))
 
 
 # More than an issue keeps, so that every stored sample is read.
@@ -342,7 +367,7 @@ async def _reads_badly(
 ) -> set[int]:
     """The issues below the triage level whose samples read badly. The title is cut short, so
     the words that made an event a candidate may be only in its text."""
-    below = [issue.id for issue in pending if _below_level(issue, settings)]
+    below = [issue.id for issue in pending if _below_level(issue, settings, sightings=False)]
     if not below:
         return set()
     found = await store.recent_samples(conn, below, _EVERY_SAMPLE)
@@ -357,7 +382,9 @@ def _of_baseline(issue: PendingIssue) -> bool:
     return issue.status is Status.UNTRIAGED and issue.during_learning
 
 
-def _below_level(issue: PendingIssue, settings: PipelineSettings) -> bool:
+def _below_level(
+    issue: PendingIssue, settings: PipelineSettings, *, sightings: bool = True
+) -> bool:
     """Whether a log issue is counted in the digest without being sent. An observation is never
     below the level, nor is an issue with no level or one that reads badly whatever its level
     says, both of which were made issues by their words."""
@@ -370,7 +397,7 @@ def _below_level(issue: PendingIssue, settings: PipelineSettings) -> bool:
     # Under first sightings a new pattern is sent whatever its level, and so is one left waiting
     # past the limit on groups.
     first_sighting = issue.status in (Status.NEW, Status.UNTRIAGED) and not issue.during_learning
-    return not (settings.triage_first_sightings and first_sighting)
+    return not (sightings and settings.triage_first_sightings and first_sighting)
 
 
 def _pinned_ignore(issue: PendingIssue) -> bool:
@@ -513,6 +540,12 @@ def _rate(issue: PendingIssue) -> float | None:
 def _groups(
     request: _Request, samples: dict[int, list[Sample]], changes: dict[int, list[Change]]
 ) -> list[TriageGroup]:
+    def kept(issue: PendingIssue) -> list[Sample]:
+        found = samples.get(issue.id, [])
+        if request.lean:
+            return [Sample(sample.at_ms, sample.text) for sample in found[-1:]]
+        return found
+
     return [
         TriageGroup(
             issue_id=issue.id,
@@ -524,7 +557,7 @@ def _groups(
             last_seen_ms=issue.last_seen_ms,
             rate_vs_baseline=_rate(issue),
             reason=_reason(issue, issue.id in request.baseline),
-            samples=samples.get(issue.id, []),
+            samples=kept(issue),
             changes=[] if issue.stream_id is None else changes.get(issue.stream_id, []),
         )
         for issue in request.issues
@@ -537,7 +570,7 @@ def _requests(plan: _Plan) -> list[_Request]:
         where = (issue.source_id, issue.stream_id)
         if where not in by_stream:
             stream = StreamRef(issue.source_name, issue.stream_name, issue.image)
-            by_stream[where] = _Request(stream, [], plan.baseline)
+            by_stream[where] = _Request(stream, [], plan.baseline, plan.sighted)
         by_stream[where].issues.append(issue)
     return list(by_stream.values())
 
@@ -553,40 +586,43 @@ async def _build(
     count: _Count,
     dry_run: bool,
 ) -> list[_Request]:
-    """The requests of the pass, built before any is sent. Under Strict the private values of
-    each are numbered first, in a transaction of its own, so that one request past the limit on
-    placeholders costs only itself."""
+    """The requests of the pass, built before any is sent, each within `REQUEST_BYTES`. Under
+    Strict the private values of each are numbered first, in a transaction of its own, so that
+    one request past the limit on placeholders costs only itself."""
     settings = gate.settings
     if gate.model is None:
         raise ValueError("The gate names no model.")
-    requests = _requests(plan)
-    unbuilt = False
-    for request in requests:
+    model = gate.model
+
+    async def make(request: _Request) -> None:
         build = functools.partial(
             build_request,
             request.stream,
             _groups(request, samples, changes),
             about=settings.about_setup,
-            model=gate.model,
+            model=model,
             timeout_s=float(settings.timeout_seconds),
             redactor=redactor,
         )
         if settings.privacy != "strict":
-            try:
-                request.built = build()
-            except Exception as exc:
-                count.errors.append(
-                    f"One stream could not be triaged. {_unexpected(exc, 'a triage request')}"
-                )
-            continue
+            request.built = build()
+            return
         # A first build only gathers what is to be hidden, and is never sent.
         seen = _Seen()
+        build(hide=seen, hide_name=seen.name)
+        async with engine.begin() as conn:
+            placeholders = await prepare_placeholders(conn, seen.texts, seen.names)
+        request.placeholders = placeholders
+        request.built = build(hide=placeholders.hide, hide_name=placeholders.hide_name)
+
+    built: list[_Request] = []
+    unsent: list[_Request] = []
+    unbuilt = too_large = False
+    waiting = _requests(plan)
+    while waiting:
+        request = waiting.pop(0)
         try:
-            build(hide=seen)
-            async with engine.begin() as conn:
-                placeholders = await prepare_placeholders(conn, seen.texts)
-            request.placeholders = placeholders
-            request.built = build(hide=placeholders.hide)
+            await make(request)
         except TooManyPlaceholders:
             unbuilt = True
         except Exception as exc:
@@ -594,20 +630,64 @@ async def _build(
             count.errors.append(
                 f"One stream could not be triaged. {_unexpected(exc, 'a triage request')}"
             )
+        made = request.built
+        if made is None:
+            unsent.append(request)
+            continue
+        if made.data_bytes <= REQUEST_BYTES:
+            built.append(request)
+            continue
+        request.built = request.placeholders = None
+        if len(request.issues) > 1:
+            waiting[:0] = _split(request, made)
+        elif not request.lean:
+            request.lean = True
+            waiting.insert(0, request)
+        else:
+            too_large = True
+            unsent.append(request)
     if unbuilt:
         count.errors.append(TOO_MANY_PLACEHOLDERS)
-    unsent = [r for r in requests if r.built is None]
+    if too_large:
+        count.errors.append(TOO_LARGE)
     if unsent:
         await _settle_unsent(engine, unsent, plan.baseline, samples, now_ms, count)
-    return [r for r in requests if r.built is not None]
+    return built
+
+
+def _split(request: _Request, made: BuiltRequest) -> list[_Request]:
+    """A stream's request too large to send, as requests that each fit, by the size of each
+    group in it."""
+    # A list's items are apart by a comma and a space.
+    room = REQUEST_BYTES - (
+        made.data_bytes - sum(made.group_bytes) - 2 * (len(made.group_bytes) - 1)
+    )
+    parts: list[list[PendingIssue]] = []
+    used = 0
+    for issue, size in zip(request.issues, made.group_bytes, strict=True):
+        if parts and used + 2 + size <= room:
+            parts[-1].append(issue)
+            used += 2 + size
+        else:
+            parts.append([issue])
+            used = size
+    return [
+        _Request(request.stream, part, request.baseline, request.sighted, lean=request.lean)
+        for part in parts
+    ]
 
 
 class _Seen:
     def __init__(self) -> None:
         self.texts: list[str] = []
+        self.names: list[str] = []
 
     def __call__(self, text: str) -> str:
         self.texts.append(text)
+        return text
+
+    def name(self, text: str) -> str:
+        self.names.append(text)
         return text
 
 
@@ -624,7 +704,10 @@ async def _settle_unsent(
     plan = _Plan(baseline=baseline)
     for request in requests:
         for issue in request.issues:
-            _fall_back(plan, issue, fallback=fallback)
+            if issue.id in request.sighted and not fallback:
+                plan.writes.append(_below_level_write(issue))
+            else:
+                _fall_back(plan, issue, fallback=fallback)
     await _settle(engine, plan.settle, [_worded(w, samples) for w in plan.writes], now_ms, count)
 
 

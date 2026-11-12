@@ -5,10 +5,15 @@ goes into the data section is redacted again here, whatever stage it passed befo
 hidden by the privacy level; the fixed part carries none of it. That includes the names of a
 change's details, and the context lines of a sample, which are redacted together since a secret can
 span lines. The strings that are Panoptes's own words (a group's kind and reason, a change's
-kind) are not."""
+kind) are not.
+
+One more rule runs here than in the redactor: a long run of base64 with upper case, lower case
+and a digit in it goes. A key block logged by a logger that puts its own level on every line
+becomes one event a line, and a line of its body alone has nothing redaction knows it by."""
 
 import json
 import math
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -16,7 +21,7 @@ from typing import Any, Literal
 
 from panoptes.model.base import ModelRequest
 from panoptes.pipeline.normalise import TRUNCATED
-from panoptes.pipeline.redact import Redactor
+from panoptes.pipeline.redact import REDACTED, Redactor
 from panoptes.triage.prompt import FIXED, SCHEMA
 
 SAMPLE_BYTES = 2_048
@@ -25,6 +30,19 @@ _BASE_TOKENS = 400
 _TOKENS_PER_GROUP = 300
 _MAX_TOKENS = 8_192
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+# A run rather than a whole word, since a title's masks can split a line of a key. Hex digests
+# and container ids have no upper case, and are kept.
+# The masks a title's template writes for digits and hex runs are read as part of the run, since
+# a key line masked that way would otherwise reach the request in pieces too short to match.
+_BASE64_RUN = re.compile(r"(?:[A-Za-z0-9+/]|<n>|<hex>){12,}+={0,2}+")
+# A run of a key on its own is long; one cut by a mask can leave a tail of a few characters, so
+# a masked run is read as a key from a shorter length.
+_KEY_RUN = 40
+_MASKED_KEY_RUN = 16
+_MASKED_DIGITS = ("<n>", "<hex>")
+_UPPER = re.compile(r"[A-Z]")
+_LOWER = re.compile(r"[a-z]")
+_DIGIT = re.compile(r"[0-9]")
 
 
 @dataclass(frozen=True)
@@ -68,6 +86,12 @@ class BuiltRequest:
     request: ModelRequest
     # Group label to issue id, which is how the answer finds its issues again.
     ids: Mapping[str, int]
+    # The encoded size of each group's part of the data, so that a request can be split.
+    group_bytes: Sequence[int] = ()
+
+    @property
+    def data_bytes(self) -> int:
+        return len(self.request.data.encode("utf-8"))
 
 
 def build_request(
@@ -79,13 +103,18 @@ def build_request(
     timeout_s: float,
     redactor: Redactor,
     hide: Callable[[str], str] = lambda text: text,
+    hide_name: Callable[[str], str] | None = None,
 ) -> BuiltRequest:
+    """`hide_name`, when given, hides the source's name whole in place of `hide`."""
     if not groups:
         raise ValueError("A triage request needs at least one group.")
 
+    def redacted(value: str) -> str:
+        return _without_key_lines(redactor.redact(_encodable(value)))
+
     def clean(value: str) -> str:
         # Redaction first, so that the hiding sees no secret.
-        return hide(redactor.redact(_encodable(value)))
+        return hide(redacted(value))
 
     def text(value: str, limit: int = SAMPLE_BYTES) -> str:
         # The cut comes last, so that the limit holds for what is actually sent.
@@ -106,24 +135,32 @@ def build_request(
     if about:
         data["about"] = text(about, _ABOUT_BYTES)
     data["stream"] = {
-        "source": text(stream.source),
+        "source": text(stream.source)
+        if hide_name is None
+        else _cut(hide_name(redacted(stream.source)), SAMPLE_BYTES),
         "stream": optional(stream.stream),
         "image": optional(stream.image),
     }
     data["groups"] = [
         _group(label, group, text, lines) for label, group in zip(ids, groups, strict=True)
     ]
+    sizes = tuple(len(_json(group).encode("utf-8")) for group in data["groups"])
     return BuiltRequest(
         ModelRequest(
             model=model,
             fixed=FIXED,
-            data=json.dumps(data, ensure_ascii=False, allow_nan=False),
+            data=_json(data),
             schema=SCHEMA,
             max_tokens=min(_MAX_TOKENS, _BASE_TOKENS + _TOKENS_PER_GROUP * len(groups)),
             timeout_s=timeout_s,
         ),
         ids,
+        sizes,
     )
+
+
+def _json(value: object) -> str:
+    return json.dumps(value, ensure_ascii=False, allow_nan=False)
 
 
 def _group(
@@ -175,6 +212,20 @@ def _detail(detail: Mapping[str, str], text: Callable[[str], str]) -> dict[str, 
 def _iso(ms: int) -> str:
     moment = _EPOCH + timedelta(milliseconds=ms)
     return moment.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _without_key_lines(text: str) -> str:
+    return _BASE64_RUN.sub(_key_line, text)
+
+
+def _key_line(found: re.Match[str]) -> str:
+    run = found.group()
+    masked = any(mask in run for mask in _MASKED_DIGITS)
+    if len(run) < (_MASKED_KEY_RUN if masked else _KEY_RUN):
+        return run
+    if _UPPER.search(run) and _LOWER.search(run) and (masked or _DIGIT.search(run)):
+        return REDACTED
+    return run
 
 
 def _encodable(value: str) -> str:

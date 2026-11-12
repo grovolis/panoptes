@@ -129,13 +129,15 @@ def run_once_command(arguments: argparse.Namespace) -> int:
 
         report = DryRunReport()
     summary = asyncio.run(_one_pass(settings, box, report))
+    # A pass that did not run, as when another holds the lease, has nothing to report.
+    ran = summary.run_id is not None
     if arguments.json:
         found = asdict(summary)
         if report is not None:
-            found["dry_run"] = report.as_json()
+            found["dry_run"] = report.as_json() if ran else None
         print(json.dumps(found))
     else:
-        if report is not None:
+        if report is not None and ran:
             print(report.text())
         print(_summary_text(summary), end="")
     # A pass that did not happen, or was not recorded, is not a success for a script to build on.

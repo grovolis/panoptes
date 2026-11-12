@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from fakes.openai import FakeOpenAI
-from fakes.server import Filtered, Refusal, Truncated, WithUsage
+from fakes.server import Filtered, Refusal, Status, Truncated, WithUsage
 from panoptes.model.base import ModelRequest, Usage
 from panoptes.model.openai_api import OpenAIProvider
 from panoptes.model.presets import AuthStyle, Capability
@@ -155,3 +155,18 @@ async def test_a_filtered_answer_is_a_refusal(fake_openai: FakeOpenAI) -> None:
     fake_openai.script(Filtered())
     reply = await complete(fake_openai)
     assert reply.stop == "refused"
+
+
+async def test_a_reply_without_usage_says_so(fake_openai: FakeOpenAI) -> None:
+    body = {
+        "id": "chatcmpl-synthetic",
+        "object": "chat.completion",
+        "created": 0,
+        "model": "gpt-6-luna",
+        "choices": [
+            {"index": 0, "message": {"role": "assistant", "content": "{}"}, "finish_reason": "stop"}
+        ],
+    }
+    fake_openai.script(Status(200, json.dumps(body)))
+    reply = await complete(fake_openai)
+    assert (reply.text, reply.usage) == ("{}", None)

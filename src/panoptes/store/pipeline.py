@@ -579,6 +579,10 @@ async def update_issue(
     conn: AsyncConnection, issue_id: int, state: IssueState, *, level: int | None = None
 ) -> None:
     values = _state_values(state)
+    if state.status in (Status.WORSE, Status.RETURNED):
+        # The last verdict was on what the issue was, so its severity no longer holds; until a
+        # new verdict the issue has none, as a new one has none, and the needs list shows it.
+        values["severity"] = None
     if level is not None:
         values["level"] = func.max(func.coalesce(issues.c.level, level), level)
     await conn.execute(update(issues).where(issues.c.id == issue_id).values(**values))
