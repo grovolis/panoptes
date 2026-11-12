@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.types import ASGIApp
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-from accounts import Clock, Owner, csrf_headers, sign_in
+from accounts import BOX, Clock, Owner, csrf_headers, sign_in
 from panoptes.api import auth as auth_routes
 from panoptes.api.app import create_app
 from panoptes.auth import passwords
@@ -276,7 +276,9 @@ async def test_hub_trusts_no_proxy_by_default(
     from panoptes.commands import server_options
 
     # Uvicorn trusts 127.0.0.1 unless told otherwise; the hub tells it to trust no one.
-    config = uvicorn.Config(create_app(settings, engine, clock=clock), **server_options(settings))
+    config = uvicorn.Config(
+        create_app(settings, engine, box=BOX, clock=clock), **server_options(settings)
+    )
     config.load()
     transport = ASGITransport(app=config.loaded_app, client=("127.0.0.1", 50000))
     async with AsyncClient(transport=transport, base_url="http://test") as client:
@@ -543,7 +545,7 @@ async def test_sign_in_rehashes_a_password_hashed_with_old_parameters(
     )
     assert (await sign_in(client, account)).status_code == 200
     async with engine.connect() as conn:
-        stored = await get_account(conn)
+        stored = await get_account(conn, BOX)
     assert stored is not None and ",t=2," in stored.password_hash
     assert not passwords.needs_rehash(stored.password_hash)
 

@@ -1,10 +1,19 @@
+import json
 import sqlite3
 from contextlib import closing
 from pathlib import Path
 
 import pytest
+from alembic import command
+from httpx import ASGITransport, AsyncClient
 
-from panoptes.db.migrate import upgrade_to_head
+from accounts import KEY, PASSWORD, SECRET, USERNAME, Clock, Owner, sign_in
+from panoptes.api.app import create_app
+from panoptes.auth import passwords
+from panoptes.config import load_settings
+from panoptes.crypto import SecretBox
+from panoptes.db.engine import create_engine
+from panoptes.db.migrate import _config, upgrade_to_head
 from panoptes.errors import StartupError
 
 
@@ -21,26 +30,26 @@ def set_revision(db: Path, revision: str) -> None:
 
 def test_creates_database_at_head(tmp_path: Path) -> None:
     db = tmp_path / "panoptes.db"
-    upgrade_to_head(db)
-    assert current_revision(db) == "0006"
+    upgrade_to_head(db, KEY)
+    assert current_revision(db) == "0007"
 
 
 def test_is_idempotent(tmp_path: Path) -> None:
     db = tmp_path / "panoptes.db"
-    upgrade_to_head(db)
-    upgrade_to_head(db)
+    upgrade_to_head(db, KEY)
+    upgrade_to_head(db, KEY)
 
 
 def test_refuses_database_from_newer_version(tmp_path: Path) -> None:
     db = tmp_path / "panoptes.db"
-    upgrade_to_head(db)
+    upgrade_to_head(db, KEY)
     # The hub's own connections use WAL, where even opening a database can write to it.
     with closing(sqlite3.connect(db)) as conn:
         assert conn.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
     set_revision(db, "9999")
     before = db.read_bytes()
     with pytest.raises(StartupError) as e:
-        upgrade_to_head(db)
+        upgrade_to_head(db, KEY)
     assert "newer" in str(e.value) and "9999" in str(e.value)
     assert db.read_bytes() == before
 
@@ -49,5 +58,92 @@ def test_file_that_is_not_a_database_is_one_plain_sentence(tmp_path: Path) -> No
     db = tmp_path / "panoptes.db"
     db.write_text("this is not a database, and it is long enough to be mistaken for a header" * 4)
     with pytest.raises(StartupError) as e:
-        upgrade_to_head(db)
+        upgrade_to_head(db, KEY)
     assert str(db) in str(e.value) and "\n" not in str(e.value)
+
+
+def files_holding(directory: Path, text: bytes) -> list[str]:
+    return [path.name for path in directory.iterdir() if text in path.read_bytes()]
+
+
+def upgrade_to(db: Path, revision: str) -> None:
+    command.upgrade(_config(db, KEY), revision)
+
+
+async def test_upgrade_from_0006_seals_the_totp_secret(tmp_path: Path) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0006")
+    clock = Clock(1_800_000_000_000)
+    password_hash = await passwords.hash_password(PASSWORD)
+    with closing(sqlite3.connect(db)) as conn, conn:
+        # As the hub leaves it.
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute(
+            "INSERT INTO account (id, username, password_hash, totp_secret, totp_last_step, "
+            "created_ms, password_changed_ms) VALUES (1, ?, ?, ?, 0, 1, 1)",
+            (USERNAME, password_hash, SECRET),
+        )
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('setup.completed_ms', '1')",
+        )
+    upgrade_to_head(db, KEY)
+    assert current_revision(db) == "0007"
+    with closing(sqlite3.connect(db)) as conn:
+        (stored,) = conn.execute("SELECT totp_secret FROM account").fetchone()
+        (check,) = conn.execute("SELECT value FROM settings WHERE key = 'secrets.check'").fetchone()
+    assert stored.startswith("v1.") and SECRET not in stored
+    # The format the migration froze is the one the hub reads.
+    box = SecretBox(KEY)
+    assert box.open(stored, purpose="account.totp_secret") == SECRET
+    assert box.open(json.loads(check), purpose="check") == "panoptes"
+    # Nothing of the plaintext is left in the files, not even in a freed page.
+    assert files_holding(tmp_path, SECRET.encode()) == []
+    engine = create_engine(db)
+    try:
+        app = create_app(load_settings(_env(tmp_path)), engine, box=box, clock=clock)
+        owner = Owner(USERNAME, PASSWORD, SECRET, [], clock)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            assert (await sign_in(client, owner)).status_code == 200
+    finally:
+        await engine.dispose()
+
+
+def _env(data_dir: Path) -> dict[str, str]:
+    return {"PANOPTES_DATA_DIR": str(data_dir), "PANOPTES_DOCKER_HOST": "none"}
+
+
+def test_a_new_database_has_a_check_and_no_secrets(tmp_path: Path) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to_head(db, KEY)
+    with closing(sqlite3.connect(db)) as conn:
+        (check,) = conn.execute("SELECT value FROM settings WHERE key = 'secrets.check'").fetchone()
+        assert conn.execute("SELECT count(*) FROM secrets").fetchone() == (0,)
+    assert SecretBox(KEY).open(json.loads(check), purpose="check") == "panoptes"
+
+
+def test_downgrade_from_0007_opens_the_totp_secret_back(tmp_path: Path) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0006")
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute(
+            "INSERT INTO account (id, username, password_hash, totp_secret, created_ms, "
+            "password_changed_ms) VALUES (1, 'owner', 'h', ?, 1, 1)",
+            (SECRET,),
+        )
+    upgrade_to_head(db, KEY)
+    command.downgrade(_config(db, KEY), "0006")
+    with closing(sqlite3.connect(db)) as conn:
+        assert conn.execute("SELECT totp_secret FROM account").fetchone() == (SECRET,)
+        assert conn.execute("SELECT count(*) FROM settings").fetchone() == (0,)
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
+    assert "secrets" not in tables
+
+
+def test_the_migration_needs_the_key(tmp_path: Path) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0006")
+    config = _config(db, KEY)
+    del config.attributes["secret_key"]
+    with pytest.raises(RuntimeError, match="secret key"):
+        command.upgrade(config, "head")
+    assert current_revision(db) == "0006"

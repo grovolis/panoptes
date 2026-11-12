@@ -6,6 +6,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from panoptes.crypto import CHECK_KEY
 from panoptes.db import schema
 from panoptes.pipeline.types import Level
 from panoptes.store import settings as store
@@ -19,6 +20,9 @@ from panoptes.store.settings import (
     set_pipeline_settings,
     set_setting,
 )
+
+# Every row but the secret key's check, which every migrated database holds.
+OURS = schema.settings.c.key != CHECK_KEY
 
 
 @pytest.fixture(autouse=True)
@@ -77,7 +81,7 @@ async def test_set_setting_replaces_an_existing_value(engine: AsyncEngine) -> No
         await set_setting(c, "pipeline.learning_days", 5)
         await set_setting(c, "pipeline.learning_days", 1)
         assert (await get_pipeline_settings(c)).learning_days == 1
-        rows = (await c.execute(sa.select(schema.settings.c.key))).scalars().all()
+        rows = (await c.execute(sa.select(schema.settings.c.key).where(OURS))).scalars().all()
     assert rows == ["pipeline.learning_days"]
 
 
@@ -298,7 +302,7 @@ async def test_set_pipeline_settings_writes_valid_values(engine: AsyncEngine) ->
     async with engine.begin() as c:
         await set_pipeline_settings(c, {"interval_seconds": 600, "min_level": 40})
         result = await get_pipeline_settings(c)
-        keys = (await c.execute(sa.select(schema.settings.c.key))).scalars().all()
+        keys = (await c.execute(sa.select(schema.settings.c.key).where(OURS))).scalars().all()
     assert (result.interval_seconds, result.min_level) == (600, Level.ERROR)
     assert sorted(keys) == ["pipeline.interval_seconds", "pipeline.min_level"]
 
@@ -358,7 +362,7 @@ async def test_set_pipeline_settings_refuses_and_writes_nothing(
         assert field in refused.value.fields
         assert (await get_pipeline_settings(c)).samples_first == 3
         assert (
-            await c.execute(sa.select(sa.func.count()).select_from(schema.settings))
+            await c.execute(sa.select(sa.func.count()).select_from(schema.settings).where(OURS))
         ).scalar_one() == 0
 
 

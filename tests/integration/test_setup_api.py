@@ -9,7 +9,7 @@ from httpx import ASGITransport, AsyncClient, Response
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from accounts import PASSWORD, SECRET, Clock, Owner, csrf_headers, sign_in
+from accounts import BOX, PASSWORD, SECRET, Clock, Owner, csrf_headers, sign_in
 from fakes.docker import FakeContainer, FakeDocker
 from panoptes.api.app import create_app
 from panoptes.api.setup import MAX_PENDING, PENDING_MS, PendingSetup, PendingSetups, announce_setup
@@ -48,7 +48,7 @@ DOCKER_HOST = "unix:///nonexistent/docker.sock"
 @pytest.fixture
 def app(settings: Settings, engine: AsyncEngine, clock: Clock) -> FastAPI:
     watching = settings.model_copy(update={"docker_host": DOCKER_HOST})
-    return create_app(watching, engine, clock=clock, setup_code=SETUP_CODE)
+    return create_app(watching, engine, box=BOX, clock=clock, setup_code=SETUP_CODE)
 
 
 async def post(client: AsyncClient, path: str, body: object = None) -> Response:
@@ -134,7 +134,7 @@ async def test_the_setup_code_is_not_announced_once_there_is_an_account(
 async def test_the_hub_announces_the_setup_code_when_it_starts(
     settings: Settings, engine: AsyncEngine, caplog: pytest.LogCaptureFixture
 ) -> None:
-    app = create_app(settings, engine, setup_code=SETUP_CODE)
+    app = create_app(settings, engine, box=BOX, setup_code=SETUP_CODE)
     with caplog.at_level(logging.WARNING, logger="panoptes"):
         async with app.router.lifespan_context(app):
             pass
@@ -145,8 +145,8 @@ async def test_the_hub_announces_the_setup_code_when_it_starts(
 
 
 async def test_each_hub_makes_its_own_setup_code(settings: Settings, engine: AsyncEngine) -> None:
-    first = create_app(settings, engine).state.setup_code
-    second = create_app(settings, engine).state.setup_code
+    first = create_app(settings, engine, box=BOX).state.setup_code
+    second = create_app(settings, engine, box=BOX).state.setup_code
     assert first != second
 
 
@@ -169,7 +169,7 @@ async def test_setup_creates_nothing_until_the_second_factor_is_confirmed(
     assert "httponly" in header and "samesite=strict" in header and "path=/" in header
     assert "max-age=1800" in header and "secure" not in header
     async with engine.connect() as conn:
-        assert await get_account(conn) is None
+        assert await get_account(conn, BOX) is None
     state = (await client.get("/api/auth/state")).json()
     assert state["account"] is False and state["signed_in"] is False
 
@@ -196,7 +196,7 @@ async def test_setup_strips_the_user_name(
     assert r.status_code == 200
     assert (await confirm(client, totp(r.json()["secret"], clock))).status_code == 200
     async with engine.connect() as conn:
-        account = await get_account(conn)
+        account = await get_account(conn, BOX)
     assert account is not None and account.username == "x" * 64
 
 
@@ -277,7 +277,7 @@ async def test_setup_ends_signed_in_with_recovery_codes(
         "csrf": body["csrf"],
     }
     async with engine.connect() as conn:
-        account = await get_account(conn)
+        account = await get_account(conn, BOX)
         assert await recovery_codes_left(conn) == 10
     assert account is not None and account.totp_secret == secret
     # The code that confirmed the secret is spent: it cannot also sign in.
@@ -298,7 +298,7 @@ async def test_setup_cookie_is_needed_for_step_two(
     other_client.cookies.set("panoptes_setup", "made-up")
     assert (await confirm(other_client, totp(secret, clock))).status_code == 410
     async with engine.connect() as conn:
-        assert await get_account(conn) is None
+        assert await get_account(conn, BOX) is None
     # The owner's own browser still finishes.
     assert (await confirm(client, totp(secret, clock))).status_code == 200
 
@@ -323,7 +323,7 @@ async def test_five_wrong_codes_discard_the_setup(
     # Gone for good: the right code no longer finishes it.
     assert (await confirm(client, totp(secret, clock))).status_code == 410
     async with engine.connect() as conn:
-        assert await get_account(conn) is None
+        assert await get_account(conn, BOX) is None
         failures = await get_failures(conn, "127.0.0.1")
     # Each wrong code was a failure for the address, as at sign-in.
     assert failures is not None and failures.count == 5
@@ -352,7 +352,7 @@ async def test_abandoned_setup_starts_again_and_stops_completing_once_another_co
     r = await confirm(client, totp(abandoned, clock))
     assert r.status_code == 409 and r.json() == ALREADY
     async with engine.connect() as conn:
-        account = await get_account(conn)
+        account = await get_account(conn, BOX)
     assert account is not None and account.username == "second" and account.totp_secret == secret
 
 
@@ -360,7 +360,7 @@ async def test_a_restarted_hub_forgets_a_setup_half_done(
     settings: Settings, engine: AsyncEngine, clock: Clock, client: AsyncClient
 ) -> None:
     secret = (await start(client)).json()["secret"]
-    restarted = create_app(settings, engine, clock=clock)
+    restarted = create_app(settings, engine, box=BOX, clock=clock)
     async with AsyncClient(
         transport=ASGITransport(app=restarted), base_url="http://test", cookies=client.cookies
     ) as again:
@@ -370,7 +370,7 @@ async def test_a_restarted_hub_forgets_a_setup_half_done(
         r = await start(again, setup_code=restarted.state.setup_code)
         assert r.status_code == 200
     async with engine.connect() as conn:
-        assert await get_account(conn) is None
+        assert await get_account(conn, BOX) is None
 
 
 async def test_setup_is_closed_once_an_account_exists(
@@ -385,7 +385,7 @@ async def test_setup_is_closed_once_an_account_exists(
     assert r.status_code == 409 and r.json() == ALREADY
     async with engine.connect() as conn:
         assert await get_failures(conn, "127.0.0.1") is None
-        stored = await get_account(conn)
+        stored = await get_account(conn, BOX)
     assert stored is not None and stored.username == account.username
 
 
@@ -397,6 +397,7 @@ async def test_an_account_made_meanwhile_closes_step_two(
     async with engine.begin() as conn:
         await create_account(
             conn,
+            BOX,
             username="someone",
             password_hash=await hash_password(PASSWORD),
             totp_secret=SECRET,
@@ -413,7 +414,7 @@ async def test_a_racing_setup_reports_its_loss(
     # The account check at the top passes, and the insert then finds the row already there.
     secret = (await start(client)).json()["secret"]
 
-    async def lost(conn: Any, **values: Any) -> bool:
+    async def lost(conn: Any, *args: Any, **values: Any) -> bool:
         return False
 
     monkeypatch.setattr("panoptes.api.setup.create_account", lost)
@@ -451,7 +452,7 @@ async def test_setup_without_csrf_or_from_another_site_is_refused(
     r = await client.post("/api/setup/second-factor", json=code)
     assert r.status_code == 403
     async with engine.connect() as conn:
-        assert await get_account(conn) is None
+        assert await get_account(conn, BOX) is None
         # A refused request is no attempt at the code: nothing counts against the address.
         assert await get_failures(conn, "127.0.0.1") is None
 
@@ -607,7 +608,7 @@ async def test_docker_step_follows_the_setting_not_a_row_from_an_earlier_start(
     # PANOPTES_DOCKER_HOST=none now, though an earlier start left the local source's row.
     async with engine.begin() as conn:
         await store.ensure_local_source(conn, "dockerhost", 0, 0)
-    app = create_app(settings, engine, clock=clock)
+    app = create_app(settings, engine, box=BOX, clock=clock)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         assert (await sign_in(client, account)).status_code == 200
         assert (await client.get("/api/setup/docker")).json() == {

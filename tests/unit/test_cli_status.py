@@ -11,6 +11,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from accounts import SECRET_KEY
 from panoptes.cli import main
 from panoptes.config import Settings
 from panoptes.db import schema
@@ -70,6 +71,7 @@ def data_dir(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("PANOPTES_DATA_DIR", str(settings.data_dir))
     # Never the Docker of the machine running the tests.
     monkeypatch.setenv("PANOPTES_DOCKER_HOST", "none")
+    monkeypatch.setenv("PANOPTES_SECRET_KEY", SECRET_KEY)
     return settings.data_dir
 
 

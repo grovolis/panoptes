@@ -11,7 +11,9 @@ its source reads, since each kind of source keeps its place in its own way. Dele
 removes everything that hangs off it.
 
 The owner's account is one row, and the database refuses a second. A session's id is the hash of
-its token, so that a copy of the database cannot be used to sign in.
+its token, so that a copy of the database cannot be used to sign in. The authenticator's secret and
+every value in `secrets` are sealed under the hub's key (see crypto.py), so that a copy of the
+database alone gives neither away.
 """
 
 from sqlalchemy import (
@@ -293,4 +295,12 @@ sign_in_failures = Table(
     Column("last_failure_ms", BigInteger, nullable=False),
     Column("locked_until_ms", BigInteger, nullable=False),
     Index("ix_sign_in_failures_last_failure_ms", "last_failure_ms"),
+)
+
+secrets = Table(
+    "secrets",
+    metadata,
+    Column("name", Text, primary_key=True),
+    Column("value", Text, nullable=False),
+    Column("updated_ms", BigInteger, nullable=False),
 )

@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient, Response
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from accounts import Clock, Owner, sign_in
+from accounts import BOX, Clock, Owner, sign_in
 from fakes.docker import FakeContainer, FakeDocker, client_for
 from panoptes.api.app import create_app
 from panoptes.config import Settings
@@ -63,7 +63,7 @@ async def hub(
     source_id = await seed.source()
     stream_id = await seed.stream(source_id, "app", container_id=CONTAINER)
     source = DockerSource(client_for(fake))
-    app = create_app(settings, engine, clock=clock, sources={source_id: source})
+    app = create_app(settings, engine, box=BOX, clock=clock, sources={source_id: source})
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         assert (await sign_in(client, account)).status_code == 200
         yield Hub(client, fake, seed, source_id, stream_id, clock.now_ms, app)
@@ -250,7 +250,7 @@ async def test_a_source_turned_off_is_not_read(hub: Hub) -> None:
 async def test_logs_need_a_session(
     settings: Settings, engine: AsyncEngine, clock: Clock, hub: Hub
 ) -> None:
-    app: FastAPI = create_app(settings, engine, clock=clock)
+    app: FastAPI = create_app(settings, engine, box=BOX, clock=clock)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         r = await client.get(f"/api/streams/{hub.stream_id}/logs")
     assert r.status_code == 401

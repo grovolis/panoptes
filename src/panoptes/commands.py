@@ -17,6 +17,7 @@ from panoptes.preflight import check_port_free, check_web_dir, prepare_data_dir
 
 if TYPE_CHECKING:
     from panoptes.config import Settings
+    from panoptes.crypto import SecretBox
     from panoptes.pipeline.runner import RunSummary
     from panoptes.store.read import Overview
 
@@ -37,6 +38,35 @@ def _watcher_settings() -> Settings:
     return settings
 
 
+def _open_database(settings: Settings, *, check: bool = True) -> SecretBox:
+    """Bring the database up to date under the secret key, and refuse a key its secrets were not
+    sealed with. Every command that writes to the database opens it this way, once the data
+    directory is known to be usable."""
+    import asyncio
+
+    from panoptes.crypto import SecretBox, load_secret_key
+    from panoptes.db.migrate import upgrade_to_head
+
+    key = load_secret_key(settings)
+    upgrade_to_head(settings.database_path, key)
+    box = SecretBox(key)
+    if check:
+        asyncio.run(_check_key(settings, box))
+    return box
+
+
+async def _check_key(settings: Settings, box: SecretBox) -> None:
+    from panoptes.crypto import check_key
+    from panoptes.db.engine import create_engine
+
+    engine = create_engine(settings.database_path)
+    try:
+        async with engine.begin() as conn:
+            await check_key(conn, box)
+    finally:
+        await engine.dispose()
+
+
 def _configure_logging(level: str) -> None:
     import logging
 
@@ -54,16 +84,15 @@ def hub(arguments: argparse.Namespace) -> int:
 
     from panoptes.api.app import create_app
     from panoptes.db.engine import create_engine
-    from panoptes.db.migrate import upgrade_to_head
 
     settings = _watcher_settings()
     if settings.web_dir is not None:
         check_web_dir(settings.web_dir)
     prepare_data_dir(settings.data_dir)
     check_port_free(settings.host, settings.port)
-    upgrade_to_head(settings.database_path)
+    box = _open_database(settings)
     _configure_logging(settings.log_level)
-    app = create_app(settings, create_engine(settings.database_path))
+    app = create_app(settings, create_engine(settings.database_path), box=box)
     uvicorn.run(app, **server_options(settings))
     return 0
 
@@ -88,11 +117,9 @@ def run_once_command(arguments: argparse.Namespace) -> int:
     import asyncio
     from dataclasses import asdict
 
-    from panoptes.db.migrate import upgrade_to_head
-
     settings = _watcher_settings()
     prepare_data_dir(settings.data_dir)
-    upgrade_to_head(settings.database_path)
+    _open_database(settings)
     summary = asyncio.run(_one_pass(settings))
     if arguments.json:
         print(json.dumps(asdict(summary)))
@@ -256,11 +283,9 @@ def _overview_text(overview: Overview, now_ms: int) -> str:
 def reset_password(arguments: argparse.Namespace) -> int:
     import asyncio
 
-    from panoptes.db.migrate import upgrade_to_head
-
     settings = _watcher_settings()
     prepare_data_dir(settings.data_dir)
-    upgrade_to_head(settings.database_path)
+    _open_database(settings)
     asyncio.run(_reset_password(settings, from_stdin=arguments.stdin))
     print("Password changed. Every session has been signed out.")
     return 0
@@ -299,24 +324,23 @@ def _new_password(from_stdin: bool) -> str:
 def reset_2fa(arguments: argparse.Namespace) -> int:
     import asyncio
 
-    from panoptes.db.migrate import upgrade_to_head
-
     # The secret and the codes are printed, and a pipe could be logged.
     if not sys.stdin.isatty():
         raise StartupError(
             "Run this in a terminal: docker compose exec -it panoptes panoptes reset-2fa"
         )
     settings = _watcher_settings()
+    # The way back from a lost or changed key, so the only command that skips the check.
     prepare_data_dir(settings.data_dir)
-    upgrade_to_head(settings.database_path)
-    asyncio.run(_reset_2fa(settings))
+    box = _open_database(settings, check=False)
+    asyncio.run(_reset_2fa(settings, box))
     return 0
 
 
 _CODE_ATTEMPTS = 3
 
 
-async def _reset_2fa(settings: Settings) -> None:
+async def _reset_2fa(settings: Settings, box: SecretBox) -> None:
     import segno
 
     from panoptes.auth.totp import new_secret, provisioning_uri
@@ -336,7 +360,7 @@ async def _reset_2fa(settings: Settings) -> None:
             code = _typed("Code from your authenticator: ")
             try:
                 codes = await reset_second_factor(
-                    engine, secret, code, now_ms=time.time_ns() // 1_000_000
+                    engine, box, secret, code, now_ms=time.time_ns() // 1_000_000
                 )
             except WrongCode as wrong:
                 print(wrong, file=sys.stderr)

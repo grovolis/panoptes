@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 import panoptes
+from accounts import KEY
 from panoptes.cli import main
 from panoptes.config import load_settings
 from panoptes.db.migrate import upgrade_to_head
@@ -49,7 +50,7 @@ def test_hub_reports_unwritable_data_dir_plainly(
 def test_hub_refuses_newer_database_plainly(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
-    upgrade_to_head(tmp_path / "panoptes.db")
+    upgrade_to_head(tmp_path / "panoptes.db", KEY)
     with closing(sqlite3.connect(tmp_path / "panoptes.db")) as conn, conn:
         conn.execute("UPDATE alembic_version SET version_num = '9999'")
     monkeypatch.setenv("PANOPTES_DATA_DIR", str(tmp_path))

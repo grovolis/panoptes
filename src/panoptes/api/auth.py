@@ -32,6 +32,7 @@ from panoptes.store.auth import (
     delete_sessions,
     get_account,
     get_failures,
+    get_username,
     recovery_codes_left,
     replace_password_hash,
     replace_recovery_codes,
@@ -164,13 +165,13 @@ async def _spend(request: Request, account: Account, code: str, now_ms: int) -> 
 async def auth_state(request: Request) -> JSONResponse:
     session: StoredSession | None = request.state.session
     async with request.app.state.engine.connect() as conn:
-        account = await get_account(conn)
+        has_account = await get_username(conn) is not None
         complete = await setup_completed(conn)
     cookie = request.cookies.get(CSRF_COOKIE)
     csrf = session.csrf if session is not None else cookie or new_token()
     response = JSONResponse(
         {
-            "account": account is not None,
+            "account": has_account,
             "signed_in": session is not None,
             "setup_complete": complete,
             "csrf": csrf,
@@ -189,7 +190,7 @@ async def sign_in(body: SignIn, request: Request) -> JSONResponse:
     async with serialised(request, address):
         now_ms: int = state.clock()
         async with state.engine.connect() as conn:
-            account = await get_account(conn)
+            account = await get_account(conn, state.box)
             failures = await get_failures(conn, address)
         if account is None:
             raise HTTPException(status_code=409, detail=NOT_SET_UP)
@@ -309,7 +310,7 @@ async def _confirm_password(request: Request, password: str) -> tuple[Account, i
     async with serialised(request, address):
         now_ms: int = state.clock()
         async with state.engine.connect() as conn:
-            account = await get_account(conn)
+            account = await get_account(conn, state.box)
             failures = await get_failures(conn, address)
         if account is None:
             raise HTTPException(status_code=409, detail=NOT_SET_UP)

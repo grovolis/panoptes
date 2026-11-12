@@ -1,6 +1,7 @@
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from accounts import BOX
 from panoptes.auth.sessions import IDLE_MS, LIFETIME_MS
 from panoptes.auth.throttle import Failures
 from panoptes.db import schema
@@ -38,7 +39,7 @@ async def _owner(
     c: AsyncConnection, *, name: str = "owner", hashed: str = "h", factor: str = "S", step: int = 1
 ) -> bool:
     return await create_account(
-        c, username=name, password_hash=hashed, totp_secret=factor, totp_step=step, now_ms=T
+        c, BOX, username=name, password_hash=hashed, totp_secret=factor, totp_step=step, now_ms=T
     )
 
 
@@ -49,21 +50,21 @@ async def _count(engine: AsyncEngine, table: sa.Table) -> int:
 
 async def test_there_is_no_account_at_first(engine: AsyncEngine) -> None:
     async with engine.begin() as c:
-        assert await get_account(c) is None
+        assert await get_account(c, BOX) is None
 
 
 async def test_only_one_account_can_exist(engine: AsyncEngine) -> None:
     async with engine.begin() as c:
         assert await _owner(c)
         assert not await _owner(c, name="other", hashed="h2", factor="S2", step=2)
-        assert await get_account(c) == Account(*("owner", "h", "S", 1))
+        assert await get_account(c, BOX) == Account(*("owner", "h", "S", 1))
 
 
 async def test_the_password_changes_and_the_time_is_kept(engine: AsyncEngine) -> None:
     async with engine.begin() as c:
         await _owner(c, hashed="old")
         await set_password(c, "new", T + 5)
-        account = await get_account(c)
+        account = await get_account(c, BOX)
         row = (await c.execute(sa.select(schema.account))).one()
     assert account == Account(*("owner", "new", "S", 1))
     assert (row.created_ms, row.password_changed_ms) == (T, T + 5)
@@ -74,8 +75,8 @@ async def test_a_new_second_factor_starts_from_its_own_step(engine: AsyncEngine)
         await _owner(c, step=50)
         # Not a forward claim: the new secret has a clock of its own, and the code just used to
         # confirm it must not be accepted a second time.
-        await set_second_factor(c, "S2", 7)
-        account = await get_account(c)
+        await set_second_factor(c, BOX, "S2", 7)
+        account = await get_account(c, BOX)
         assert account is not None
         assert (account.totp_secret, account.totp_last_step) == ("S2", 7)
         assert not await claim_totp_step(c, 7)
@@ -286,7 +287,7 @@ async def test_a_rehash_keeps_the_time_the_password_was_changed(engine: AsyncEng
         await _owner(c, hashed="old")
         await set_password(c, "changed", T + 5)
         await replace_password_hash(c, "rehashed")
-        account = await get_account(c)
+        account = await get_account(c, BOX)
         row = (await c.execute(sa.select(schema.account))).one()
     assert account == Account(*("owner", "rehashed", "S", 1))
     assert row.password_changed_ms == T + 5

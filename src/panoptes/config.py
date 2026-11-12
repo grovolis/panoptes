@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from pydantic import BeforeValidator, ValidationError
+from pydantic import BeforeValidator, SecretStr, ValidationError
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -57,6 +57,16 @@ def _parse_trusted_proxies(value: object) -> object:
     return ",".join(entries)
 
 
+_KEY_LENGTH_RULE = "at least 32 characters long"
+_SECRET_KEY_LENGTH = 32
+
+
+def _check_secret_key(value: object) -> object:
+    if isinstance(value, str) and len(value) < _SECRET_KEY_LENGTH:
+        raise ValueError(_KEY_LENGTH_RULE)
+    return value
+
+
 # Plain-language rules for the message shown when a value is rejected. Pydantic's own wording
 # names types and parsing internals, which means nothing to someone editing a compose file.
 _RULES = {
@@ -82,6 +92,8 @@ class Settings(BaseSettings):
     # Passed to Uvicorn, which takes the client address and scheme from X-Forwarded-For and
     # X-Forwarded-Proto only on connections from these. Empty trusts no one.
     trusted_proxies: Annotated[str, BeforeValidator(_parse_trusted_proxies)] = ""
+    # Seals the secrets the database holds. None keeps a generated key in the data directory.
+    secret_key: Annotated[SecretStr | None, BeforeValidator(_check_secret_key)] = None
 
     @property
     def database_path(self) -> Path:
@@ -128,5 +140,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         if name == "docker_host":
             # The value is not repeated: an address can hold a user name and password.
             raise StartupError(f"{_PREFIX}DOCKER_HOST must be {_DOCKER_HOST_RULE}.") from None
+        if name == "secret_key":
+            raise StartupError(f"{_PREFIX}SECRET_KEY must be {_KEY_LENGTH_RULE}.") from None
         rule = _RULES.get(name, problem["msg"].removeprefix("Input should be "))
         raise invalid_setting(_PREFIX + name.upper(), rule, problem["input"]) from None

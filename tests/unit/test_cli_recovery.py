@@ -7,11 +7,13 @@ import pyotp
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from accounts import Clock, Owner
+from accounts import SECRET_KEY, Clock, Owner
 from panoptes.auth.passwords import verify_password
 from panoptes.cli import main
 from panoptes.config import Settings
+from panoptes.crypto import SecretBox, check_key, derive_key
 from panoptes.store.auth import create_session, get_account, get_session, recovery_codes_left
+from panoptes.store.secrets import has_secret, put_secret
 
 NEW_PASSWORD = "another synthetic passphrase"  # noqa: S105  (made up for the tests)
 # Built rather than written out, so that no committed line looks like a secret to a scanner.
@@ -32,6 +34,7 @@ def cli_env(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("PANOPTES_DATA_DIR", str(settings.data_dir))
     # Never the Docker of the machine running the tests.
     monkeypatch.setenv("PANOPTES_DOCKER_HOST", "none")
+    monkeypatch.setenv("PANOPTES_SECRET_KEY", SECRET_KEY)
     monkeypatch.setattr("panoptes.auth.totp.new_secret", lambda: NEW_SECRET)
     return settings.data_dir
 
@@ -68,7 +71,7 @@ def type_codes(monkeypatch: pytest.MonkeyPatch, *answers: str) -> list[str]:
 
 async def stored_hash(engine: AsyncEngine) -> str:
     async with engine.connect() as conn:
-        stored = await get_account(conn)
+        stored = await get_account(conn, SecretBox(derive_key(SECRET_KEY)))
     assert stored is not None
     return stored.password_hash
 
@@ -213,6 +216,7 @@ async def test_reset_2fa_shows_the_secret_once_and_the_codes_after_a_right_code(
     cli_env: Path,
     account: Owner,
     engine: AsyncEngine,
+    box: SecretBox,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -229,7 +233,7 @@ async def test_reset_2fa_shows_the_secret_once_and_the_codes_after_a_right_code(
     assert any(block in out for block in "▀▄█")
     assert "Keep these somewhere safe. Each works once." in out
     async with engine.connect() as conn:
-        stored = await get_account(conn)
+        stored = await get_account(conn, box)
         assert await recovery_codes_left(conn) == 10
     assert stored is not None and stored.totp_secret == NEW_SECRET
     shown = out.split("Each works once.")[1].split()
@@ -240,11 +244,12 @@ async def test_reset_2fa_gives_up_after_three_wrong_codes(
     cli_env: Path,
     account: Owner,
     engine: AsyncEngine,
+    box: SecretBox,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     async with engine.connect() as conn:
-        before = await get_account(conn)
+        before = await get_account(conn, box)
     wrong = f"{(int(pyotp.TOTP(NEW_SECRET).now()) + 1) % 1_000_000:06d}"
     prompts = type_codes(monkeypatch, wrong, wrong, wrong, wrong)
     assert await cli("reset-2fa") == 1
@@ -254,18 +259,19 @@ async def test_reset_2fa_gives_up_after_three_wrong_codes(
     assert err.rstrip().endswith("Nothing has been changed.")
     assert "Keep these somewhere safe" not in out
     async with engine.connect() as conn:
-        assert await get_account(conn) == before
+        assert await get_account(conn, box) == before
 
 
 async def test_reset_2fa_stops_when_the_input_ends(
     cli_env: Path,
     account: Owner,
     engine: AsyncEngine,
+    box: SecretBox,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     async with engine.connect() as conn:
-        before = await get_account(conn)
+        before = await get_account(conn, box)
 
     def end(prompt: str = "") -> str:
         raise EOFError
@@ -275,4 +281,92 @@ async def test_reset_2fa_stops_when_the_input_ends(
     assert await cli("reset-2fa") == 1
     assert capsys.readouterr().err.rstrip().endswith("Nothing has been changed.")
     async with engine.connect() as conn:
-        assert await get_account(conn) == before
+        assert await get_account(conn, box) == before
+
+
+OTHER_KEY = "another synthetic secret key, as if it were changed"
+KEY_CHANGED = "PANOPTES_SECRET_KEY"
+
+
+@pytest.mark.parametrize("command", [["reset-password", "--stdin"], ["run-once"], ["hub"]])
+async def test_every_other_command_refuses_a_changed_key(
+    command: list[str],
+    cli_env: Path,
+    account: Owner,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    served: list[object] = []
+    monkeypatch.setattr("uvicorn.run", lambda app, **options: served.append(app))
+    monkeypatch.setattr("panoptes.commands.check_port_free", lambda host, port: None)
+    monkeypatch.setenv("PANOPTES_SECRET_KEY", OTHER_KEY)
+    monkeypatch.setattr("sys.stdin", io.StringIO(NEW_PASSWORD + "\n"))
+    assert await cli(*command) == 1
+    out, err = capsys.readouterr()
+    assert out == "" and served == []
+    assert err.startswith("panoptes: error: ") and err.count("\n") == 1
+    assert KEY_CHANGED in err and "panoptes reset-2fa" in err
+    assert OTHER_KEY not in err and SECRET_KEY not in err
+
+
+async def test_reset_2fa_after_a_key_change_reseals_and_clears_unreadable_keys(
+    cli_env: Path,
+    account: Owner,
+    engine: AsyncEngine,
+    box: SecretBox,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    async with engine.begin() as conn:
+        await put_secret(conn, box, "provider_key.anthropic", "a synthetic provider key", 1)
+        await put_secret(conn, box, "provider_key.openai", "another synthetic key", 1)
+    monkeypatch.setenv("PANOPTES_SECRET_KEY", OTHER_KEY)
+    type_codes(monkeypatch, pyotp.TOTP(NEW_SECRET).now())
+    assert await cli("reset-2fa") == 0
+    assert "Keep these somewhere safe." in capsys.readouterr().out
+    changed = SecretBox(derive_key(OTHER_KEY))
+    async with engine.begin() as conn:
+        await check_key(conn, changed)
+        stored = await get_account(conn, changed)
+        assert not await has_secret(conn, "provider_key.anthropic")
+        assert not await has_secret(conn, "provider_key.openai")
+    assert stored is not None and stored.totp_secret == NEW_SECRET
+    # The other commands run again under the new key.
+    monkeypatch.setattr("sys.stdin", io.StringIO(NEW_PASSWORD + "\n"))
+    assert await cli("reset-password", "--stdin") == 0
+
+
+async def test_reset_2fa_with_a_wrong_code_after_a_key_change_changes_nothing(
+    cli_env: Path,
+    account: Owner,
+    engine: AsyncEngine,
+    box: SecretBox,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with engine.begin() as conn:
+        await put_secret(conn, box, "provider_key.anthropic", "a synthetic provider key", 1)
+    monkeypatch.setenv("PANOPTES_SECRET_KEY", OTHER_KEY)
+    wrong = f"{(int(pyotp.TOTP(NEW_SECRET).now()) + 1) % 1_000_000:06d}"
+    type_codes(monkeypatch, wrong, wrong, wrong)
+    assert await cli("reset-2fa") == 1
+    async with engine.begin() as conn:
+        await check_key(conn, box)
+        assert await has_secret(conn, "provider_key.anthropic")
+        stored = await get_account(conn, box)
+    assert stored is not None and stored.totp_secret == account.secret
+
+
+async def test_reset_2fa_under_the_same_key_keeps_the_provider_keys(
+    cli_env: Path,
+    account: Owner,
+    engine: AsyncEngine,
+    box: SecretBox,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with engine.begin() as conn:
+        await put_secret(conn, box, "provider_key.anthropic", "a synthetic provider key", 1)
+    type_codes(monkeypatch, pyotp.TOTP(NEW_SECRET).now())
+    assert await cli("reset-2fa") == 0
+    async with engine.begin() as conn:
+        await check_key(conn, box)
+        assert await has_secret(conn, "provider_key.anthropic")

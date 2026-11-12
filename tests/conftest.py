@@ -14,12 +14,13 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import NullPool
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from accounts import PASSWORD, SECRET, USERNAME, Clock, Owner
+from accounts import KEY, PASSWORD, SECRET, SECRET_KEY, USERNAME, Clock, Owner
 from fakes.docker import FakeDocker, client_for
 from panoptes.api.app import create_app
 from panoptes.auth import passwords
 from panoptes.auth.codes import code_hash, new_recovery_codes
 from panoptes.config import Settings, load_settings
+from panoptes.crypto import SecretBox
 from panoptes.db.engine import create_engine
 from panoptes.db.migrate import upgrade_to_head
 from panoptes.sources.docker import DockerSource
@@ -47,7 +48,19 @@ def _cheap_password_hasher(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
     # Never the Docker of the machine running the tests.
-    return load_settings({"PANOPTES_DATA_DIR": str(tmp_path), "PANOPTES_DOCKER_HOST": "none"})
+    return load_settings(
+        {
+            "PANOPTES_DATA_DIR": str(tmp_path),
+            "PANOPTES_DOCKER_HOST": "none",
+            "PANOPTES_SECRET_KEY": SECRET_KEY,
+        }
+    )
+
+
+@pytest.fixture
+def box() -> SecretBox:
+    """What the hub seals with under the tests' PANOPTES_SECRET_KEY."""
+    return SecretBox(KEY)
 
 
 @pytest.fixture
@@ -61,7 +74,7 @@ def web_dir(tmp_path: Path) -> Path:
 
 @pytest.fixture
 async def engine(settings: Settings) -> AsyncIterator[AsyncEngine]:
-    upgrade_to_head(settings.database_path)
+    upgrade_to_head(settings.database_path, KEY)
     engine = create_engine(settings.database_path)
     yield engine
     await engine.dispose()
@@ -87,8 +100,8 @@ def clock() -> Clock:
 
 
 @pytest.fixture
-def app(settings: Settings, engine: AsyncEngine, clock: Clock) -> FastAPI:
-    return create_app(settings, engine, clock=clock)
+def app(settings: Settings, engine: AsyncEngine, box: SecretBox, clock: Clock) -> FastAPI:
+    return create_app(settings, engine, box=box, clock=clock)
 
 
 @pytest.fixture
@@ -105,13 +118,14 @@ async def other_client(app: FastAPI) -> AsyncIterator[AsyncClient]:
 
 
 @pytest.fixture
-async def account(engine: AsyncEngine, clock: Clock) -> Owner:
+async def account(engine: AsyncEngine, box: SecretBox, clock: Clock) -> Owner:
     """The owner's account, made through the store as the setup wizard would leave it."""
     codes = new_recovery_codes()
     password_hash = await passwords.hash_password(PASSWORD)
     async with engine.begin() as conn:
         await create_account(
             conn,
+            box,
             username=USERNAME,
             password_hash=password_hash,
             totp_secret=SECRET,
@@ -126,9 +140,9 @@ async def account(engine: AsyncEngine, clock: Clock) -> Owner:
 
 @pytest.fixture
 async def client_with_web(
-    settings: Settings, engine: AsyncEngine, web_dir: Path, clock: Clock
+    settings: Settings, engine: AsyncEngine, box: SecretBox, web_dir: Path, clock: Clock
 ) -> AsyncIterator[AsyncClient]:
-    app = create_app(settings.model_copy(update={"web_dir": web_dir}), engine, clock=clock)
+    app = create_app(settings.model_copy(update={"web_dir": web_dir}), engine, box=box, clock=clock)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         yield client
 
@@ -137,13 +151,14 @@ async def client_with_web(
 def running_hub(
     settings: Settings,
     engine: AsyncEngine,
+    box: SecretBox,
     unused_tcp_port: int,
     monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[int]:
     """A hub serving on a free local port, in a thread, with PANOPTES_PORT pointing at it."""
     monkeypatch.setenv("PANOPTES_PORT", str(unused_tcp_port))
     config = uvicorn.Config(
-        create_app(settings, engine),
+        create_app(settings, engine, box=box),
         host="127.0.0.1",
         port=unused_tcp_port,
         log_level="warning",

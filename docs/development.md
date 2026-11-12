@@ -50,7 +50,7 @@ An emulated platform is several times slower. `SMOKE_SLOWDOWN`, a whole number a
 
 ## Running the hub and the web app
 
-The hub serves the API and, when `PANOPTES_WEB_DIR` points at a build, the web app. Its settings come from environment variables with the `PANOPTES_` prefix: `PANOPTES_DATA_DIR` (default `/data`), `PANOPTES_HOST` (default `0.0.0.0`), `PANOPTES_PORT` (default `7266`), `PANOPTES_LOG_LEVEL` (default `info`), `PANOPTES_WEB_DIR`, `PANOPTES_DOCKER_HOST` (default `unix:///var/run/docker.sock`; a `tcp://` address for a socket proxy, or `none` to watch no Docker) and `PANOPTES_TRUSTED_PROXIES` (unset by default: the IP addresses or networks of reverse proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` are believed, separated by commas). Behind a proxy that serves HTTPS it is required, since without it the page's `https://` origin does not match the hub's `http://` and every change is refused, and the proxy must pass on the original `Host` and send `X-Forwarded-Proto` and `X-Forwarded-For` (Caddy does all three by default; nginx needs `proxy_set_header Host $host;`, `proxy_set_header X-Forwarded-Proto $scheme;` and `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`). List the proxy's own address rather than a whole network where you can; see [SECURITY.md](../SECURITY.md). A variable that is set must have a value: the hub refuses to start on one that is empty or only whitespace, rather than fall back to the working directory or a default, and strips whitespace around any other value. When `PANOPTES_WEB_DIR` is set, it must be a directory containing `index.html`.
+The hub serves the API and, when `PANOPTES_WEB_DIR` points at a build, the web app. Its settings come from environment variables with the `PANOPTES_` prefix: `PANOPTES_DATA_DIR` (default `/data`), `PANOPTES_HOST` (default `0.0.0.0`), `PANOPTES_PORT` (default `7266`), `PANOPTES_LOG_LEVEL` (default `info`), `PANOPTES_WEB_DIR`, `PANOPTES_DOCKER_HOST` (default `unix:///var/run/docker.sock`; a `tcp://` address for a socket proxy, or `none` to watch no Docker) `PANOPTES_SECRET_KEY` (unset by default, when a key is generated into `secret.key` in the data directory; at least 32 characters, never echoed; see [secrets.md](secrets.md)) and `PANOPTES_TRUSTED_PROXIES` (unset by default: the IP addresses or networks of reverse proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` are believed, separated by commas). Behind a proxy that serves HTTPS it is required, since without it the page's `https://` origin does not match the hub's `http://` and every change is refused, and the proxy must pass on the original `Host` and send `X-Forwarded-Proto` and `X-Forwarded-For` (Caddy does all three by default; nginx needs `proxy_set_header Host $host;`, `proxy_set_header X-Forwarded-Proto $scheme;` and `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`). List the proxy's own address rather than a whole network where you can; see [SECURITY.md](../SECURITY.md). A variable that is set must have a value: the hub refuses to start on one that is empty or only whitespace, rather than fall back to the working directory or a default, and strips whitespace around any other value. When `PANOPTES_WEB_DIR` is set, it must be a directory containing `index.html`.
 
 The hub watches the Docker it can reach from the start. To run it on this machine without reading your own containers, add `PANOPTES_DOCKER_HOST=none`. With the same `PANOPTES_DATA_DIR`, `uv run panoptes status` prints what the hub has found and `uv run panoptes run-once` runs a pass now; both are safe beside a running hub, since only one pass runs at a time and `status` only reads.
 
@@ -86,6 +86,7 @@ src/panoptes/           the hub
   recovery.py           what the two reset commands change in the database, tested without a terminal
   privileges.py         leaving root for uid 10001, joining the Docker socket's group on the way
   config.py             settings from PANOPTES_ environment variables
+  crypto.py             the secret key, and secrets sealed under it
   ports.py              the rule for PANOPTES_PORT, shared with the health check, which cannot afford the settings library
   preflight.py          checks run before the hub starts: data directory, port
   api/                  the FastAPI app: guard.py, the middleware every /api/ request passes (session,
@@ -98,7 +99,8 @@ src/panoptes/           the hub
   auth/                 credentials: password rules and Argon2id hashing, the bundled list of common
                         passwords, TOTP, recovery and setup codes, sign-in throttling and session tokens
   store/                what the watcher reads and writes in the database, and the account,
-                        sessions and failed sign-ins in auth.py; read.py is what
+                        sessions and failed sign-ins in auth.py, the sealed secrets in
+                        secrets.py; read.py is what
                         the status command reads
   pipeline/             the pure stages that turn log lines into events: cleaning, joining, levels,
                         redaction (its rules are in pipeline/redaction/), fingerprints,
