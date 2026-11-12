@@ -6,7 +6,7 @@ import sqlalchemy as sa
 from httpx import AsyncClient, Response
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from accounts import Clock, Owner, csrf_headers, sign_in
+from accounts import BOX, Clock, Owner, csrf_headers, sign_in
 from fakes.docker import FakeContainer, FakeDocker
 from panoptes.db import schema
 from panoptes.pipeline.runner import run_once
@@ -153,7 +153,7 @@ async def test_ending_learning_moves_the_verdict_and_new_issues_are_not_learning
         for n, text in enumerate(texts):
             at_ns = (clock.now_ms - MIN) * 1_000_000 + n * 1_000
             app.lines.append((at_ns, False, text.encode()))
-        summary = await run_once(seed.engine, {nas: docker_source}, now_ms=clock.now_ms)
+        summary = await run_once(seed.engine, {nas: docker_source}, now_ms=clock.now_ms, box=BOX)
         assert summary.errors == ()
 
     await read("ERROR job 4 failed")

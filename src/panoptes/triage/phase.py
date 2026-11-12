@@ -1,0 +1,769 @@
+"""The triage step of a pass: every issue waiting for a verdict is settled, by one model request
+for each stream or, where no model may be asked, as milestone 2 settled it.
+
+What decides without a model goes first: a mute, a pin to ignore, the silent observation, and a
+source still learning. Hard rules alert whatever happens, with a template's words when no model
+writes them. The rest is sent in order of how much it matters, within the pass's limit on groups,
+one request per stream so that one stream's text cannot sway the verdict on another's.
+
+Like the rest of a pass, the step never raises: each failure is a sentence in its errors. Those
+sentences are Panoptes's own, never a provider's message, a key or text from a log.
+"""
+
+import asyncio
+import functools
+import json
+import logging
+import traceback
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass, field
+from enum import Enum, auto
+from pathlib import Path
+from typing import Literal
+
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from panoptes.crypto import SecretBox
+from panoptes.model.base import ModelReply, Provider, ProviderError, Usage
+from panoptes.model.factory import build_provider
+from panoptes.model.spend import Budget, Gate, cost_micro, reservation_micro, triage_gate
+from panoptes.pipeline.lifecycle import Status
+from panoptes.pipeline.redact import Redactor
+from panoptes.store import triage as store
+from panoptes.store.settings import PipelineSettings, set_setting
+from panoptes.store.triage import PendingIssue, Verdict
+from panoptes.triage.privacy import Placeholders, TooManyPlaceholders, prepare_placeholders
+from panoptes.triage.request import (
+    BuiltRequest,
+    Change,
+    Sample,
+    StreamRef,
+    TriageGroup,
+    build_request,
+)
+from panoptes.triage.response import (
+    CAUSE_LIMIT,
+    NEXT_STEP_LIMIT,
+    SUMMARY_LIMIT,
+    GroupVerdict,
+    InvalidVerdicts,
+    parse_verdicts,
+    tidy,
+)
+from panoptes.triage.severity import Severity, base_severity, pinned
+from panoptes.triage.templates import hard_rule_summary
+
+logger = logging.getLogger(__name__)
+
+MAX_IN_FLIGHT = 4
+# The changes of a stream that go with its request, the latest ones.
+CHANGES_PER_STREAM = 10
+LAST_ERROR = "model.last_error"
+FALLBACK_NOTE = "Triage failed, so this was put in the digest."
+PINNED_NOTE = "It is pinned to ignore, so it was not sent to the model."
+CAPPED = "The monthly spending cap was reached, so this run went on without the model."
+BUSY = "The record of spending was busy, so this run went on without the model."
+TOO_MANY_PLACEHOLDERS = (
+    "There were too many addresses and hostnames to hide, so one stream's problems were not sent "
+    "to the model and were left untriaged."
+)
+TAKEN_OVER = "Another run took over, so this run sent nothing to the model."
+TAKEN_OVER_AFTER = "Another run took over while this run was triaging."
+_HOUR_MS = 3_600_000
+_SILENT = "obs:silent"
+
+Reason = Literal["new", "worse", "returned", "untriaged", "baseline", "hard_rule"]
+DryRunSink = Callable[[StreamRef, BuiltRequest], None]
+# Renew the pass's lease; whether it is still the pass's own.
+Renew = Callable[[], Awaitable[bool]]
+
+
+def provider_sentence(kind: str) -> str:
+    return f"The model provider could not be reached ({kind}), so this run went on without it."
+
+
+@dataclass(frozen=True)
+class TriageTally:
+    triaged: int
+    digest_items: int
+    alerts: int
+    cost_micro: int
+    errors: tuple[str, ...]
+    # The calls made, so that the run can be named on them once its row is written.
+    calls: tuple[int, ...] = ()
+
+
+@dataclass
+class _Count:
+    triaged: int = 0
+    digest_items: int = 0
+    alerts: int = 0
+    cost_micro: int = 0
+    errors: list[str] = field(default_factory=list)
+    calls: list[int] = field(default_factory=list)
+
+    def tally(self) -> TriageTally:
+        return TriageTally(
+            self.triaged,
+            self.digest_items,
+            self.alerts,
+            self.cost_micro,
+            tuple(self.errors),
+            tuple(self.calls),
+        )
+
+
+class _Class(Enum):
+    """Why an issue is sent, in the order in which the limit on groups takes them."""
+
+    HARD_RULE = auto()
+    WORSE = auto()
+    RETURNED = auto()
+    NEW = auto()
+    UNTRIAGED = auto()
+    BASELINE = auto()
+
+
+_BY_STATUS = {
+    Status.WORSE: _Class.WORSE,
+    Status.RETURNED: _Class.RETURNED,
+    Status.NEW: _Class.NEW,
+    Status.UNTRIAGED: _Class.UNTRIAGED,
+}
+
+
+@dataclass(frozen=True)
+class _Write:
+    issue: PendingIssue
+    verdict: Verdict
+    baseline: bool
+
+
+@dataclass
+class _Request:
+    stream: StreamRef
+    issues: list[PendingIssue]
+    baseline: set[int]
+    built: BuiltRequest | None = None
+    placeholders: Placeholders | None = None
+
+
+@dataclass
+class _Plan:
+    """What the pass does with each pending issue."""
+
+    # Settled as untriaged, as in milestone 2: new and returned ones become untriaged.
+    settle: list[int] = field(default_factory=list)
+    writes: list[_Write] = field(default_factory=list)
+    # Grouped into requests once chosen, in the order the limit took them.
+    chosen: list[PendingIssue] = field(default_factory=list)
+    baseline: set[int] = field(default_factory=set)
+
+
+class _Outcome(Enum):
+    ANSWERED = auto()
+    FAILED = auto()
+    UNSENT = auto()
+    # The pass lost its lease: the issues stay as they are for the pass that holds it.
+    LEFT = auto()
+
+
+@dataclass
+class _Sender:
+    """The requests of one pass on their way to the model. The first provider error or refused
+    reservation stops the sending; what is already in flight finishes."""
+
+    engine: AsyncEngine
+    gate: Gate
+    provider: Provider
+    run_id: int | None
+    now_ms: int
+    count: _Count
+    renew: Renew | None = None
+    budget: Budget = field(default_factory=Budget)
+    stopped: bool = False
+    left: bool = False
+    last_error: str | None = None
+
+    def stop(self, kind: str | None, sentence: str) -> None:
+        """Send nothing more. `kind` is what `model.last_error` records, None when the model is
+        not at fault."""
+        if self.stopped:
+            return
+        self.stopped = True
+        self.count.errors.append(sentence)
+        self.last_error = kind
+
+    async def still_held(self) -> bool:
+        # Renewed before each send, since a pass of slow requests can outlast one lease.
+        if self.renew is not None and not self.left and not await self.renew():
+            self.left = True
+            self.stop(None, TAKEN_OVER_AFTER)
+        return not self.left
+
+
+async def triage_pass(
+    engine: AsyncEngine,
+    box: SecretBox,
+    *,
+    now_ms: int,
+    run_id: int | None,
+    settings: PipelineSettings,
+    redactor: Redactor,
+    dry_run_sink: DryRunSink | None = None,
+    renew: Renew | None = None,
+) -> TriageTally:
+    count = _Count()
+    try:
+        await _triage(engine, box, now_ms, run_id, settings, redactor, dry_run_sink, renew, count)
+    except Exception as exc:
+        count.errors.append(f"The issues found could not be settled. {_unexpected(exc, 'triage')}")
+    return count.tally()
+
+
+async def _triage(
+    engine: AsyncEngine,
+    box: SecretBox,
+    now_ms: int,
+    run_id: int | None,
+    settings: PipelineSettings,
+    redactor: Redactor,
+    sink: DryRunSink | None,
+    renew: Renew | None,
+    count: _Count,
+) -> None:
+    async with engine.connect() as conn:
+        gate = await triage_gate(conn, box, now_ms)
+        pending = await store.pending_issues(conn, now_ms - now_ms % _HOUR_MS)
+    if not pending:
+        return
+    plan = _plan(pending, now_ms, settings.triage_max_groups)
+    sending = gate.available
+    dry_run = gate.reason == "dry_run" and sink is not None
+    if not sending and not dry_run:
+        # As milestone 2 did, but a hard rule still alerts.
+        for issue in plan.chosen:
+            _fall_back(plan, issue, fallback=False)
+        plan.chosen = []
+    async with engine.connect() as conn:
+        samples = await store.recent_samples(
+            conn,
+            [w.issue.id for w in plan.writes] + [i.id for i in plan.chosen],
+            settings.triage_samples,
+        )
+        changes = await store.recent_changes(
+            conn,
+            {i.stream_id for i in plan.chosen if i.stream_id is not None},
+            CHANGES_PER_STREAM,
+        )
+    writes = [_worded(w, samples) for w in plan.writes]
+    await _settle(engine, plan.settle, writes, now_ms, count)
+    if not plan.chosen:
+        return
+    requests = await _build(engine, gate, plan, samples, changes, redactor, now_ms, count, dry_run)
+    if dry_run:
+        for request in requests:
+            if request.built is not None and sink is not None:
+                try:
+                    sink(request.stream, request.built)
+                except Exception as exc:
+                    count.errors.append(
+                        f"A dry run's request could not be kept. {_unexpected(exc, 'a dry run')}"
+                    )
+        # Settled as when no model may be asked: nothing was.
+        await _settle_unsent(engine, requests, plan.baseline, samples, now_ms, count)
+        return
+    if renew is not None and not await renew():
+        count.errors.append(TAKEN_OVER)
+        return
+    if await _send_all(engine, gate, requests, samples, run_id, now_ms, count, renew):
+        return
+    if renew is not None and not await renew():
+        count.errors.append(TAKEN_OVER_AFTER)
+
+
+def _plan(pending: Sequence[PendingIssue], now_ms: int, limit: int) -> _Plan:
+    plan = _Plan()
+    ranked: list[tuple[_Class, PendingIssue]] = []
+    for issue in pending:
+        learning = issue.source_learning_until_ms > now_ms
+        if (issue.muted_until_ms or 0) > now_ms:
+            # A muted worse issue stays worse, so that it is triaged once it is unmuted.
+            plan.settle.append(issue.id)
+        elif _pinned_ignore(issue):
+            plan.writes.append(_Write(issue, _verdict(issue, "owner", note=PINNED_NOTE), False))
+        elif issue.kind == "observation" and issue.key == _SILENT:
+            plan.writes.append(_Write(issue, _verdict(issue, "rule"), False))
+        elif learning and issue.hard_rule:
+            plan.writes.append(_Write(issue, _verdict(issue, "template"), False))
+        elif learning:
+            plan.settle.append(issue.id)
+        elif issue.hard_rule:
+            ranked.append((_Class.HARD_RULE, issue))
+        elif issue.status is Status.UNTRIAGED and issue.during_learning:
+            ranked.append((_Class.BASELINE, issue))
+        else:
+            ranked.append((_BY_STATUS[issue.status], issue))
+    ranked.sort(key=lambda pair: (pair[0].value, pair[1].first_seen_ms, pair[1].id))
+    for place, (kind, issue) in enumerate(ranked):
+        if place >= limit:
+            _fall_back(plan, issue, fallback=False)
+            continue
+        plan.chosen.append(issue)
+        if kind is _Class.BASELINE:
+            plan.baseline.add(issue.id)
+    return plan
+
+
+def _pinned_ignore(issue: PendingIssue) -> bool:
+    # The issue's own pin beats its stream's.
+    return (issue.pin or issue.stream_pin) == Severity.IGNORE
+
+
+def _fall_back(plan: _Plan, issue: PendingIssue, *, fallback: bool) -> None:
+    if fallback:
+        verdict = _verdict(issue, "fallback", note=FALLBACK_NOTE)
+        plan.writes.append(_Write(issue, verdict, issue.id in plan.baseline))
+    elif issue.hard_rule:
+        plan.writes.append(_Write(issue, _verdict(issue, "template"), issue.id in plan.baseline))
+    else:
+        plan.settle.append(issue.id)
+
+
+def _base(issue: PendingIssue, model: Severity | None) -> Severity:
+    return base_severity(
+        model=model,
+        hard_rule=issue.hard_rule,
+        silent=issue.kind == "observation" and issue.key == _SILENT,
+        flapping=issue.flapping,
+        # Task 9 sends only what is at or above the triage level; until then everything is.
+        below_triage_level=False,
+    )
+
+
+def _verdict(
+    issue: PendingIssue,
+    by: str,
+    *,
+    note: str | None = None,
+    answer: GroupVerdict | None = None,
+    model: str | None = None,
+) -> Verdict:
+    """A verdict whose words are filled in later, from the samples, unless a model wrote them."""
+    model_severity = None if answer is None else answer.severity
+    base = _base(issue, model_severity)
+    return Verdict(
+        severity=pinned(issue.pin, issue.stream_pin, base),
+        model_severity=model_severity,
+        summary="" if answer is None else answer.summary,
+        cause="" if answer is None else answer.cause,
+        next_step="" if answer is None else answer.next_step,
+        by=by,
+        note=note,
+        model=model,
+        base=base,
+    )
+
+
+def _worded(write: _Write, samples: dict[int, list[Sample]]) -> _Write:
+    """A verdict no model wrote, in Panoptes's own words."""
+    if write.verdict.summary:
+        return write
+    issue = write.issue
+    if issue.kind == "observation":
+        found = samples.get(issue.id, [])
+        detail = found[-1].text if found else ""
+        summary, cause, next_step = hard_rule_summary(issue.key, issue.title, detail)
+    else:
+        summary, cause, next_step = tidy(issue.title, SUMMARY_LIMIT), "", ""
+    verdict = write.verdict
+    worded = Verdict(
+        severity=verdict.severity,
+        model_severity=verdict.model_severity,
+        summary=summary,
+        cause=cause,
+        next_step=next_step,
+        by=verdict.by,
+        note=verdict.note,
+        model=verdict.model,
+        base=verdict.base,
+    )
+    return _Write(issue, worded, write.baseline)
+
+
+async def _settle(
+    engine: AsyncEngine,
+    settle: Sequence[int],
+    writes: Sequence[_Write],
+    now_ms: int,
+    count: _Count,
+) -> None:
+    if not settle and not writes:
+        return
+    async with engine.begin() as conn:
+        if settle:
+            await store.settle_untriaged(conn, settle)
+        kept = []
+        for write in writes:
+            written = await store.write_verdict(
+                conn,
+                write.issue.id,
+                str(write.issue.status),
+                write.verdict,
+                reason=str(write.issue.status),
+                baseline=write.baseline,
+                now_ms=now_ms,
+            )
+            if written is not None:
+                kept.append((write, written))
+    # Counted from what was written, which reads the pins and the mute as they are then.
+    for write, written in kept:
+        if write.verdict.by == "model":
+            count.triaged += 1
+        if written.severity is Severity.DIGEST:
+            count.digest_items += 1
+        if written.alert:
+            count.alerts += 1
+
+
+# --- requests ----------------------------------------------------------------------------------
+
+
+_REASONS: dict[Status, Reason] = {
+    Status.NEW: "new",
+    Status.WORSE: "worse",
+    Status.RETURNED: "returned",
+    Status.UNTRIAGED: "untriaged",
+}
+
+
+def _reason(issue: PendingIssue, baseline: bool) -> Reason:
+    if issue.hard_rule:
+        return "hard_rule"
+    if baseline:
+        return "baseline"
+    return _REASONS[issue.status]
+
+
+def _rate(issue: PendingIssue) -> float | None:
+    usual = issue.baseline_per_hour
+    if usual is None or usual <= 0:
+        return None
+    return issue.this_hour / usual
+
+
+def _groups(
+    request: _Request, samples: dict[int, list[Sample]], changes: dict[int, list[Change]]
+) -> list[TriageGroup]:
+    return [
+        TriageGroup(
+            issue_id=issue.id,
+            kind=issue.kind,
+            title=issue.title,
+            level=issue.level,
+            count=issue.count,
+            first_seen_ms=issue.first_seen_ms,
+            last_seen_ms=issue.last_seen_ms,
+            rate_vs_baseline=_rate(issue),
+            reason=_reason(issue, issue.id in request.baseline),
+            samples=samples.get(issue.id, []),
+            changes=[] if issue.stream_id is None else changes.get(issue.stream_id, []),
+        )
+        for issue in request.issues
+    ]
+
+
+def _requests(plan: _Plan) -> list[_Request]:
+    by_stream: dict[tuple[int, int | None], _Request] = {}
+    for issue in plan.chosen:
+        where = (issue.source_id, issue.stream_id)
+        if where not in by_stream:
+            stream = StreamRef(issue.source_name, issue.stream_name, issue.image)
+            by_stream[where] = _Request(stream, [], plan.baseline)
+        by_stream[where].issues.append(issue)
+    return list(by_stream.values())
+
+
+async def _build(
+    engine: AsyncEngine,
+    gate: Gate,
+    plan: _Plan,
+    samples: dict[int, list[Sample]],
+    changes: dict[int, list[Change]],
+    redactor: Redactor,
+    now_ms: int,
+    count: _Count,
+    dry_run: bool,
+) -> list[_Request]:
+    """The requests of the pass, built before any is sent. Under Strict the private values of
+    each are numbered first, in a transaction of its own, so that one request past the limit on
+    placeholders costs only itself."""
+    settings = gate.settings
+    if gate.model is None:
+        raise ValueError("The gate names no model.")
+    requests = _requests(plan)
+    unbuilt = False
+    for request in requests:
+        build = functools.partial(
+            build_request,
+            request.stream,
+            _groups(request, samples, changes),
+            about=settings.about_setup,
+            model=gate.model,
+            timeout_s=float(settings.timeout_seconds),
+            redactor=redactor,
+        )
+        if settings.privacy != "strict":
+            try:
+                request.built = build()
+            except Exception as exc:
+                count.errors.append(
+                    f"One stream could not be triaged. {_unexpected(exc, 'a triage request')}"
+                )
+            continue
+        # A first build only gathers what is to be hidden, and is never sent.
+        seen = _Seen()
+        try:
+            build(hide=seen)
+            async with engine.begin() as conn:
+                placeholders = await prepare_placeholders(conn, seen.texts)
+            request.placeholders = placeholders
+            request.built = build(hide=placeholders.hide)
+        except TooManyPlaceholders:
+            unbuilt = True
+        except Exception as exc:
+            # One stream's request costs only itself.
+            count.errors.append(
+                f"One stream could not be triaged. {_unexpected(exc, 'a triage request')}"
+            )
+    if unbuilt:
+        count.errors.append(TOO_MANY_PLACEHOLDERS)
+    unsent = [r for r in requests if r.built is None]
+    if unsent:
+        await _settle_unsent(engine, unsent, plan.baseline, samples, now_ms, count)
+    return [r for r in requests if r.built is not None]
+
+
+class _Seen:
+    def __init__(self) -> None:
+        self.texts: list[str] = []
+
+    def __call__(self, text: str) -> str:
+        self.texts.append(text)
+        return text
+
+
+async def _settle_unsent(
+    engine: AsyncEngine,
+    requests: Sequence[_Request],
+    baseline: set[int],
+    samples: dict[int, list[Sample]],
+    now_ms: int,
+    count: _Count,
+    *,
+    fallback: bool = False,
+) -> None:
+    plan = _Plan(baseline=baseline)
+    for request in requests:
+        for issue in request.issues:
+            _fall_back(plan, issue, fallback=fallback)
+    await _settle(engine, plan.settle, [_worded(w, samples) for w in plan.writes], now_ms, count)
+
+
+# --- sending -----------------------------------------------------------------------------------
+
+
+async def _send_all(
+    engine: AsyncEngine,
+    gate: Gate,
+    requests: Sequence[_Request],
+    samples: dict[int, list[Sample]],
+    run_id: int | None,
+    now_ms: int,
+    count: _Count,
+    renew: Renew | None,
+) -> bool:
+    """Send the requests and settle what they come to; whether the pass lost its lease."""
+    if gate.preset is None or gate.job is None:
+        raise ValueError("The gate names no provider.")
+    if not requests:
+        return False
+    baseline = requests[0].baseline
+    try:
+        provider = build_provider(gate.preset, gate.job, gate.key)
+    except Exception as exc:
+        count.errors.append(
+            f"The model provider could not be set up. {_unexpected(exc, 'the provider')}"
+        )
+        await _settle_unsent(engine, requests, baseline, samples, now_ms, count)
+        return False
+    sender = _Sender(engine, gate, provider, run_id, now_ms, count, renew)
+    slots = asyncio.Semaphore(MAX_IN_FLIGHT)
+    unsent: list[_Request] = []
+    failed: list[_Request] = []
+
+    async def one(request: _Request) -> None:
+        async with slots:
+            outcome = await _send(sender, request, samples)
+        if outcome is _Outcome.UNSENT:
+            unsent.append(request)
+        elif outcome is _Outcome.FAILED:
+            failed.append(request)
+
+    try:
+        await asyncio.gather(*(one(request) for request in requests))
+    finally:
+        await provider.aclose()
+    await _settle_unsent(engine, unsent, baseline, samples, now_ms, count)
+    await _settle_unsent(engine, failed, baseline, samples, now_ms, count, fallback=True)
+    if sender.last_error is not None:
+        async with engine.begin() as conn:
+            await set_setting(conn, LAST_ERROR, {"kind": sender.last_error, "at_ms": now_ms})
+    return sender.left
+
+
+async def _send(sender: _Sender, request: _Request, samples: dict[int, list[Sample]]) -> _Outcome:
+    """Send one stream's request, and again once if its answer cannot be used, and keep its
+    verdicts. Whatever goes wrong here is this request's alone."""
+    try:
+        for _ in range(2):
+            if not sender.stopped:
+                await sender.still_held()
+            if sender.left:
+                return _Outcome.LEFT
+            if sender.stopped:
+                return _Outcome.UNSENT
+            try:
+                answer = await _attempt(sender, request)
+            except _Unusable:
+                continue
+            if answer is None:
+                return _Outcome.UNSENT
+            await _keep(sender, request, answer)
+            return _Outcome.ANSWERED
+        return _Outcome.FAILED
+    except Exception as exc:
+        sender.count.errors.append(
+            f"One stream could not be triaged. {_unexpected(exc, 'a triage request')}"
+        )
+        return _Outcome.UNSENT
+
+
+class _Unusable(Exception):
+    """The answer is not a valid set of verdicts, or the model stopped before giving one."""
+
+
+async def _attempt(sender: _Sender, request: _Request) -> dict[int, GroupVerdict] | None:
+    """The verdicts, or None when nothing more is to be sent. Raises `_Unusable` for an answer
+    that cannot be used."""
+    built = request.built
+    if built is None:
+        raise ValueError("The request was not built.")
+    sent = built.request
+    request_bytes = (
+        len(sent.fixed.encode()) + len(sent.data.encode()) + len(json.dumps(sent.schema).encode())
+    )
+    gate = sender.gate
+    stream_id = request.issues[0].stream_id
+    try:
+        async with sender.engine.connect() as conn:
+            call_id = await sender.budget.reserve(
+                conn,
+                job="triage",
+                gate=gate,
+                request_bytes=request_bytes,
+                max_tokens=sent.max_tokens,
+                stream_id=stream_id,
+                run_id=sender.run_id,
+                now_ms=sender.now_ms,
+            )
+    except OperationalError:
+        sender.stop("busy", BUSY)
+        return None
+    if call_id is None:
+        sender.stop("capped", CAPPED)
+        return None
+    sender.count.calls.append(call_id)
+    reserved = reservation_micro(request_bytes, sent.max_tokens, gate.price)
+    body = sent.data if gate.settings.keep_request_bodies else None
+    try:
+        reply = await sender.provider.complete(sent)
+    except ProviderError as error:
+        await _settle_call(sender, call_id, error.kind, error.usage, body, reserved)
+        sender.stop(error.kind, provider_sentence(error.kind))
+        return None
+    except Exception:
+        await _settle_call(sender, call_id, "error", None, body, reserved)
+        raise
+    answer = _read(reply, built)
+    outcome = reply.stop if reply.stop != "done" else ("ok" if answer is not None else "invalid")
+    await _settle_call(sender, call_id, outcome, reply.usage, body, reserved)
+    if answer is None:
+        raise _Unusable
+    return answer
+
+
+def _read(reply: ModelReply, built: BuiltRequest) -> dict[int, GroupVerdict] | None:
+    if reply.stop != "done":
+        return None
+    try:
+        return parse_verdicts(reply.text, built.ids)
+    except InvalidVerdicts:
+        return None
+
+
+async def _settle_call(
+    sender: _Sender,
+    call_id: int,
+    outcome: str,
+    usage: Usage | None,
+    body: str | None,
+    reserved: int,
+) -> None:
+    for attempt in range(2):
+        try:
+            async with sender.engine.connect() as conn:
+                await sender.budget.settle(conn, call_id, outcome=outcome, usage=usage, body=body)
+        except OperationalError:
+            if attempt == 0:
+                continue
+            # The reservation stays as the call's cost, which is never less than it was.
+            logger.warning("A call to the model could not be settled; its reservation stays.")
+            sender.count.cost_micro += reserved
+            return
+        break
+    if usage is None:
+        sender.count.cost_micro += reserved
+    else:
+        sender.count.cost_micro += cost_micro(usage, sender.gate.price)[0]
+
+
+async def _keep(sender: _Sender, request: _Request, answers: dict[int, GroupVerdict]) -> None:
+    """Write one stream's verdicts in one transaction, with the private values put back."""
+    reveal = request.placeholders.reveal if request.placeholders is not None else None
+    writes = []
+    for issue in request.issues:
+        answer = answers[issue.id]
+        if reveal is not None:
+            answer = GroupVerdict(
+                answer.severity,
+                tidy(reveal(answer.summary), SUMMARY_LIMIT),
+                tidy(reveal(answer.cause), CAUSE_LIMIT),
+                tidy(reveal(answer.next_step), NEXT_STEP_LIMIT),
+            )
+        verdict = _verdict(issue, "model", answer=answer, model=sender.gate.model)
+        writes.append(_Write(issue, verdict, issue.id in request.baseline))
+    await _settle(sender.engine, [], writes, sender.now_ms, sender.count)
+
+
+def _unexpected(exc: Exception, where: str) -> str:
+    # Any message might quote a log line, a reply or an address, so only the type and the place
+    # are kept.
+    frames = traceback.extract_tb(exc.__traceback__)
+    place = " < ".join(f"{Path(f.filename).name}:{f.lineno}" for f in reversed(frames))
+    logger.error("Working on %s failed with %s at %s.", where, type(exc).__name__, place)
+    return (
+        f"An unexpected error ({type(exc).__name__}) stopped it; it is tried again on the next "
+        "run, and the hub's log says where it happened."
+    )

@@ -10,7 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from accounts import Clock
 from panoptes.db import schema
 from panoptes.store import actions
-from panoptes.store.triage import Verdict, refresh_severity, settle_untriaged, write_verdict
+from panoptes.store.triage import (
+    Verdict,
+    Written,
+    refresh_severity,
+    settle_untriaged,
+    write_verdict,
+)
 from panoptes.triage.severity import Severity
 from seed import MIN, Seed
 
@@ -53,8 +59,8 @@ async def events(engine: AsyncEngine, issue_id: int) -> list[tuple[str, dict[str
 
 async def write(
     engine: AsyncEngine, issue_id: int, read_status: str, v: Verdict, **kw: Any
-) -> bool:
-    args: dict[str, Any] = {"reason": "new", "baseline": False, "alert": True, "now_ms": 1_000}
+) -> Written | None:
+    args: dict[str, Any] = {"reason": "new", "baseline": False, "now_ms": 1_000}
     async with engine.begin() as conn:
         return await write_verdict(conn, issue_id, read_status, v, **(args | kw))
 
@@ -125,6 +131,22 @@ async def test_a_verdict_takes_the_pins_as_they_are_when_written(seed: Seed) -> 
     assert (await row(seed.engine, by_issue)).severity == "ignore"
     [(_, detail)] = await events(seed.engine, by_stream)
     assert detail["severity"] == "digest"
+
+
+async def test_a_verdict_alerts_only_when_the_issue_is_not_muted_or_baseline(seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    plain = await seed.issue(source, stream, "ERROR a", status="new")
+    muted = await seed.issue(source, stream, "ERROR b", status="new", muted_until_ms=2_000)
+    learned = await seed.issue(source, stream, "ERROR c", status="untriaged")
+    pinned = await seed.issue(source, stream, "ERROR d", status="new", pin="digest")
+    assert await write(seed.engine, plain, "new", verdict()) == Written(Severity.ALERT, True)
+    assert await write(seed.engine, muted, "new", verdict()) == Written(Severity.ALERT, False)
+    written = await write(seed.engine, learned, "untriaged", verdict(), baseline=True)
+    assert written == Written(Severity.ALERT, False)
+    assert await write(seed.engine, pinned, "new", verdict()) == Written(Severity.DIGEST, False)
+    [(_, detail)] = await events(seed.engine, muted)
+    assert detail["alert"] is False
 
 
 async def test_refresh_follows_the_pins_and_leaves_an_issue_without_a_verdict(seed: Seed) -> None:

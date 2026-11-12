@@ -47,6 +47,9 @@ class PipelineSettings:
     # What one run may add for one stream: new issues, and rows in the pattern index.
     max_new_issues_per_stream_run: int = 50
     max_patterns_per_stream: int = 5_000
+    # What one pass may send to the model: problems in all, and samples of each.
+    triage_max_groups: int = 25
+    triage_samples: int = 3
 
 
 # The lowest and highest value accepted for each setting, inclusive. A stored value outside them
@@ -72,6 +75,8 @@ _BOUNDS: dict[str, tuple[int, int]] = {
     "silence_after_hours": (1, 8_760),
     "max_new_issues_per_stream_run": (1, 1_000),
     "max_patterns_per_stream": (100, 100_000),
+    "triage_max_groups": (1, 200),
+    "triage_samples": (1, 20),
 }
 _DEFAULTS = PipelineSettings()
 

@@ -30,6 +30,7 @@ import regex
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes import process
+from panoptes.crypto import SecretBox
 from panoptes.pipeline import patterns
 from panoptes.pipeline.fingerprint import fingerprint, template
 from panoptes.pipeline.lifecycle import Policy, Status, Transition, baseline, observe, quiet
@@ -47,9 +48,10 @@ from panoptes.sources.base import (
     StreamInfo,
 )
 from panoptes.store import pipeline as store
-from panoptes.store import triage as verdicts
+from panoptes.store.model import link_calls
 from panoptes.store.pipeline import IgnoreRules, IssueKey, PatternCount, StoredSource
 from panoptes.store.settings import PipelineSettings, get_pipeline_settings
+from panoptes.triage.phase import DryRunSink, TriageTally, triage_pass
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +96,12 @@ class RunSummary:
     errors: tuple[str, ...]
     # Distinct problems past a stream's cap on new issues, counted but not made issues.
     problems_not_recorded: int = 0
+    # What triage did: issues the model gave a verdict, what it cost in millionths of a dollar,
+    # and the digest items and alerts the verdicts made.
+    triaged: int = 0
+    model_cost_micro: int = 0
+    digest_items: int = 0
+    alerts: int = 0
 
 
 @dataclass
@@ -108,6 +116,7 @@ class _Tally:
     clock_behind: int = 0
     problems_not_recorded: int = 0
     errors: list[str] = field(default_factory=list)
+    triage: TriageTally | None = None
 
     def add(self, other: _Tally) -> None:
         self.events_read += other.events_read
@@ -194,11 +203,14 @@ async def run_once(
     engine: AsyncEngine,
     sources: Mapping[int, Source],
     *,
+    box: SecretBox,
     now_ms: int | None = None,
     on_listed: ListedHook | None = None,
+    dry_run_sink: DryRunSink | None = None,
 ) -> RunSummary:
     """One pass. `on_listed` runs for each source whose streams it listed, inside the pass's
-    guard: whatever it raises is one of the pass's errors."""
+    guard: whatever it raises is one of the pass's errors. `box` opens the provider's key, and
+    `dry_run_sink` is handed each request a dry run would have sent."""
     started_ms = now_ms if now_ms is not None else time.time_ns() // 1_000_000
     clock = time.monotonic()
     lease = _Lease(uuid.uuid4().hex, started_ms, clock, process.identity())
@@ -215,14 +227,28 @@ async def run_once(
         tally.errors.append(_IN_PROGRESS)
         return _summary(None, started_ms, started_ms, tally)
     try:
+        run = None
         try:
-            await _run_sources(engine, sources, lease, tally, on_listed)
+            run = await _run_sources(engine, sources, lease, tally, on_listed)
         except _TakenOver:
             tally.errors.append(_TAKEN_OVER)
         except Exception as exc:
             tally.errors.append(f"The run stopped early. {_sentence(exc, 'the run')}")
-        else:
-            await _settle(engine, tally)
+        if run is not None:
+            # A pass cut short, by an error or by losing its lease, leaves its issues new for the
+            # next pass to settle.
+            tally.triage = await triage_pass(
+                engine,
+                box,
+                now_ms=started_ms,
+                # The run's row is written after, so that it counts what triage did.
+                run_id=None,
+                settings=run.settings,
+                redactor=run.redactor,
+                dry_run_sink=dry_run_sink,
+                renew=functools.partial(_still_held, run),
+            )
+            tally.errors += tally.triage.errors
         if tally.clock_behind:
             tally.errors.append(_clock_sentence(tally.clock_behind))
         finished_ms = started_ms + int((time.monotonic() - clock) * 1000)
@@ -232,16 +258,12 @@ async def run_once(
     return _summary(run_id, started_ms, finished_ms, tally)
 
 
-async def _settle(engine: AsyncEngine, tally: _Tally) -> None:
-    """Settle what the pass found once it has read every stream. A pass cut short, by an error
-    or by losing its lease, leaves its issues new for the next pass to settle."""
+async def _still_held(run: _Run) -> bool:
     try:
-        async with engine.begin() as conn:
-            await verdicts.settle_untriaged(conn)
-    except Exception as exc:
-        tally.errors.append(
-            f"The issues found could not be settled. {_sentence(exc, 'settling the issues')}"
-        )
+        await _renew(run)
+    except _TakenOver:
+        return False
+    return True
 
 
 async def _release(engine: AsyncEngine, lease: _Lease) -> None:
@@ -272,6 +294,7 @@ async def reclaim_predecessor_lease(engine: AsyncEngine) -> bool:
 
 
 def _summary(run_id: int | None, started_ms: int, finished_ms: int, tally: _Tally) -> RunSummary:
+    triaged = tally.triage
     return RunSummary(
         run_id=run_id,
         started_ms=started_ms,
@@ -284,6 +307,10 @@ def _summary(run_id: int | None, started_ms: int, finished_ms: int, tally: _Tall
         truncated_streams=tally.truncated_streams,
         errors=tuple(tally.errors),
         problems_not_recorded=tally.problems_not_recorded,
+        triaged=0 if triaged is None else triaged.triaged,
+        model_cost_micro=0 if triaged is None else triaged.cost_micro,
+        digest_items=0 if triaged is None else triaged.digest_items,
+        alerts=0 if triaged is None else triaged.alerts,
     )
 
 
@@ -301,7 +328,7 @@ async def _run_sources(
     lease: _Lease,
     tally: _Tally,
     on_listed: ListedHook | None,
-) -> None:
+) -> _Run:
     async with engine.connect() as conn:
         settings = await get_pipeline_settings(conn)
         stored = await store.enabled_sources(conn, sources.keys())
@@ -313,6 +340,7 @@ async def _run_sources(
     run = _Run(engine, settings, policy, Redactor(), lease.started_ms, lease, on_listed)
     for source in stored:
         await _run_source(run, source, sources[source.id], tally)
+    return run
 
 
 async def _record_run(
@@ -329,9 +357,21 @@ async def _record_run(
         truncated_streams=tally.truncated_streams,
         error="\n".join(tally.errors) or None,
     )
+    triaged = tally.triage
+    if triaged is not None:
+        counts = replace(
+            counts,
+            triaged=triaged.triaged,
+            model_cost_micro=triaged.cost_micro,
+            digest_items=triaged.digest_items,
+            alerts=triaged.alerts,
+        )
     try:
         async with engine.begin() as conn:
-            return await store.insert_run(conn, counts)
+            run_id = await store.insert_run(conn, counts)
+            if triaged is not None and triaged.calls:
+                await link_calls(conn, triaged.calls, run_id)
+            return run_id
     except Exception as exc:
         tally.errors.append(f"This run could not be recorded. {_sentence(exc, 'the run row')}")
         return None

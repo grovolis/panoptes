@@ -6,11 +6,13 @@ from collections.abc import Mapping
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from panoptes.crypto import SecretBox
 from panoptes.pipeline.runner import RunSummary, run_once
 from panoptes.sources.base import Source
 from panoptes.sources.docker import DockerSource
 from panoptes.store import pipeline as store
 from panoptes.store.settings import get_pipeline_settings
+from panoptes.triage.phase import DryRunSink
 
 _DAY_MS = 24 * 60 * 60 * 1000
 # Docker's own name for itself is shown to users; it is cut, since it comes from the daemon.
@@ -44,8 +46,10 @@ class LocalRuns:
     costs no extra time-out, and only until it has been given once since the hub started.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, box: SecretBox, dry_run_sink: DryRunSink | None = None) -> None:
         self._named: set[int] = set()
+        self._box = box
+        self._dry_run_sink = dry_run_sink
 
     async def __call__(self, engine: AsyncEngine, sources: Mapping[int, Source]) -> RunSummary:
         async def name(source_id: int, source: Source) -> None:
@@ -56,7 +60,9 @@ class LocalRuns:
                 await store.rename_source(conn, source_id, host)
             self._named.add(source_id)
 
-        return await run_once(engine, sources, on_listed=name)
+        return await run_once(
+            engine, sources, box=self._box, on_listed=name, dry_run_sink=self._dry_run_sink
+        )
 
 
 async def close_sources(sources: Mapping[int, Source]) -> None:

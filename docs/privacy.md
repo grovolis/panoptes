@@ -12,7 +12,7 @@ Once a provider is set up, a pass of the pipeline sends one request for each str
 - the stream's source, name and image;
 - for each problem, its kind, title, level, counts, times, and a few sample lines with the lines around them, and the changes recorded on the stream, such as a new image.
 
-It goes to the address of the provider you chose and nowhere else. With a local provider (Ollama, LM Studio, llama.cpp or vLLM on your own network) it never leaves your network. With a cloud provider it goes over HTTPS to that provider, who will handle it under its own terms. The daily digest is written by the model you set for it and is subject to the same level. This describes what Panoptes does once its model layer is complete: until then nothing is sent, and the limit on placeholders described below is not yet acted on by a pass.
+It goes to the address of the provider you chose and nowhere else. With a local provider (Ollama, LM Studio, llama.cpp or vLLM on your own network) it never leaves your network. With a cloud provider it goes over HTTPS to that provider, who will handle it under its own terms. The daily digest is written by the model you set for it and is subject to the same level. Triage sends these requests from this version on; the digest is not written by a model yet.
 
 Each request also carries a fixed part, the same for every request, that holds Panoptes's instructions and none of your data.
 

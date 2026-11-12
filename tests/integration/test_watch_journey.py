@@ -9,7 +9,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from accounts import Clock, Owner, sign_in
+from accounts import BOX, Clock, Owner, sign_in
 from fakes.docker import FakeContainer, FakeDocker
 from panoptes.pipeline.runner import run_once
 from panoptes.sources.docker import DockerSource
@@ -63,7 +63,7 @@ async def test_watching_a_host_with_a_crashing_container(
             stamp(containers[name], clock.now_ms, f"INFO {name} served a request")
 
     async def run() -> None:
-        await run_once(engine, {source_id: source}, now_ms=clock.now_ms)
+        await run_once(engine, {source_id: source}, now_ms=clock.now_ms, box=BOX)
 
     async def dashboard() -> dict[str, Any]:
         r = await client.get("/api/dashboard")

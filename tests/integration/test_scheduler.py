@@ -24,6 +24,7 @@ from panoptes.pipeline.runner import RunSummary
 from panoptes.pipeline.scheduler import Scheduler
 from panoptes.sources.base import LogBatch, LogRead, Source, StreamInfo
 from panoptes.sources.docker import DockerSource
+from panoptes.sources.local import LocalRuns
 from panoptes.store.pipeline import ensure_local_source
 from panoptes.store.settings import set_setting
 
@@ -288,7 +289,7 @@ async def test_stop_cuts_short_a_run_that_never_returns_and_gives_up_its_lease(
     monkeypatch.setattr(scheduler_module, "STOP_GRACE_SECONDS", 0.2)
     async with engine.begin() as conn:
         source_id = await ensure_local_source(conn, None, 0, 0)
-    s = Scheduler(engine, {source_id: HangingSource()}, interval_seconds=60)
+    s = Scheduler(engine, {source_id: HangingSource()}, interval_seconds=60, run=LocalRuns(BOX))
     await s.start()
     deadline = time.monotonic() + 5
     while await lease_row(engine) is None:

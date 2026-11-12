@@ -111,7 +111,8 @@ src/panoptes/           the hub
                         from a container's state; runner.py takes one pass through them all,
                         and scheduler.py runs a pass at start and then on an interval
   triage/               what becomes of a problem once found: the severity, the request to the model,
-                        the reading of its verdicts and the Strict privacy level (see privacy.md)
+                        the reading of its verdicts, the Strict privacy level (see privacy.md)
+                        and phase.py, the triage step of a pass
   sources/              what the watcher reads: the contract every source meets, Docker, and
                         local.py, which sets up the Docker the hub runs on
 tests/unit/             tests of single modules

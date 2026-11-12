@@ -60,6 +60,8 @@ def test_defaults_are_the_documented_ones() -> None:
         "silence_after_hours": 3,
         "max_new_issues_per_stream_run": 50,
         "max_patterns_per_stream": 5000,
+        "triage_max_groups": 25,
+        "triage_samples": 3,
     }
 
 

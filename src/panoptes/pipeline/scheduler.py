@@ -8,7 +8,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from panoptes.display import shown
-from panoptes.pipeline.runner import RunSummary, run_once
+from panoptes.pipeline.runner import RunSummary
 from panoptes.sources.base import Source
 
 logger = logging.getLogger(__name__)
@@ -28,7 +28,7 @@ class Scheduler:
         sources: Mapping[int, Source],
         *,
         interval_seconds: int,
-        run: RunFunction = run_once,
+        run: RunFunction,
         sleep: SleepFunction = asyncio.sleep,
     ) -> None:
         self._engine = engine
