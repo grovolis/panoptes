@@ -37,7 +37,7 @@ One image runs in two modes. The hub is the whole product: scheduler, pipeline, 
 
 ## What it will send off your network
 
-Panoptes will make outbound calls only to the sources, the model provider and the notification channels you configure, with no telemetry and no update check. Secrets such as tokens, passwords and keys are stripped from log lines before anything is stored or sent to the model, and the Strict privacy level also replaces IP addresses, hostnames, email addresses and MAC addresses with stable placeholders that are mapped back locally. Strict does not hide container names or Home Assistant entity names.
+Panoptes will make outbound calls only to the sources, the model provider and the notification channels you configure, with no telemetry and no update check. Secrets such as tokens, passwords and keys are stripped from log lines before anything is stored or sent to the model, and the Strict privacy level also replaces IP addresses, hostnames, email addresses and MAC addresses with stable placeholders that are mapped back locally. Strict does not hide container names or Home Assistant entity names; [docs/privacy.md](docs/privacy.md) says what each level sends and what Strict leaves in.
 
 ## Roadmap
 

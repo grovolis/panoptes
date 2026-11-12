@@ -103,13 +103,15 @@ src/panoptes/           the hub
                         passwords, TOTP, recovery and setup codes, sign-in throttling and session tokens
   store/                what the watcher reads and writes in the database, and the account,
                         sessions and failed sign-ins in auth.py, the sealed secrets in
-                        secrets.py; read.py is what
-                        the status command reads
+                        secrets.py, the numbers of the Strict placeholders in placeholders.py;
+                        read.py is what the status command reads
   pipeline/             the pure stages that turn log lines into events: cleaning, joining, levels,
                         redaction (its rules are in pipeline/redaction/), fingerprints,
                         the choice of candidates, the issue lifecycle and the observations
                         from a container's state; runner.py takes one pass through them all,
                         and scheduler.py runs a pass at start and then on an interval
+  triage/               what becomes of a problem once found: the severity, the request to the model,
+                        the reading of its verdicts and the Strict privacy level (see privacy.md)
   sources/              what the watcher reads: the contract every source meets, Docker, and
                         local.py, which sets up the Docker the hub runs on
 tests/unit/             tests of single modules
@@ -121,6 +123,7 @@ web/                    the web app: TypeScript, Preact and Vite, with its tests
 scripts/smoke.sh        runs a built image under the documented restrictions and checks it
 scripts/e2e.sh          runs a built image beside a crashing container and checks the issues
 docs/specs/             the design for the first release
+docs/privacy.md         what each privacy level sends, and what Strict does not hide
 .github/workflows/      CI, CodeQL and dependency review
 Dockerfile              the image
 compose.yaml            the quick-start file users copy

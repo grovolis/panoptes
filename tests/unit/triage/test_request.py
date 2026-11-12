@@ -3,6 +3,7 @@ from typing import Any
 
 import pytest
 
+from corpus.secrets import KEY_BODY
 from panoptes.pipeline.redact import Redactor
 from panoptes.triage.prompt import FIXED, SCHEMA
 from panoptes.triage.request import (
@@ -274,12 +275,14 @@ def test_two_detail_names_that_become_the_same_keep_both_values() -> None:
     assert "first" in next(iter(detail.values())) and "second" in next(iter(detail.values()))
 
 
+DASHES = "-" * 5  # split, so that the source holds no key block for secret scanners
+
+
 def test_a_secret_across_context_lines_is_redacted() -> None:
     block = (
-        "-----BEGIN PRIVATE KEY-----",
-        "aGVsbG8gd29ybGQgdGhpcyBpcyBub3QgYSByZWFsIGtleQ",
-        "c2Vjb25kIGxpbmUgb2YgdGhlIHBsYWluIGZpeHR1cmU",
-        "-----END PRIVATE KEY-----",
+        f"{DASHES}BEGIN PRIVATE KEY{DASHES}",
+        *KEY_BODY,
+        f"{DASHES}END PRIVATE KEY{DASHES}",
         "password:",
         "  hunter2value",
         "an ordinary line",
@@ -287,8 +290,7 @@ def test_a_secret_across_context_lines_is_redacted() -> None:
     data = data_of(group(samples=[Sample(MS, "failed", context=block)]))
     sent = data["groups"][0]["samples"][0]["context"]
     joined = "\n".join(sent)
-    assert "aGVsbG8" not in joined
-    assert "c2Vjb25kIGxpbmU" not in joined
+    assert not any(line in joined for line in KEY_BODY)
     assert "hunter2value" not in joined
     assert sent[-1] == "an ordinary line"
 
