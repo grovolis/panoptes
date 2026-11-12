@@ -1564,3 +1564,24 @@ async def test_a_run_row_starts_with_nothing_triaged(env: Env) -> None:
         recorded.digest_items,
         recorded.alerts,
     ) == (0, 0, 0, 0)
+
+
+async def test_a_pass_that_stops_early_leaves_its_issues_new_for_the_next_pass(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = env.fake.add("app", lines=[err("job 4 failed")])
+    renew = store.renew_lease
+
+    async def broken(*args: Any, **kwargs: Any) -> bool:
+        raise RuntimeError("the renewal broke")
+
+    monkeypatch.setattr(store, "renew_lease", broken)
+    s = await env.run(T0)
+    [error] = s.errors
+    assert error.startswith("The run stopped early.")
+    assert [i.status for i in await env.issues()] == ["new"]
+    monkeypatch.setattr(store, "renew_lease", renew)
+    env.fake.log(app, [err("job 5 failed")], at_ms=T0 + MIN)
+    s = await env.run(T0 + 5 * MIN)
+    [issue] = await env.issues()
+    assert (issue.status, issue.count, s.errors) == ("untriaged", 2, ())

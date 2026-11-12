@@ -221,7 +221,6 @@ async def run_once(
             tally.errors.append(_TAKEN_OVER)
         except Exception as exc:
             tally.errors.append(f"The run stopped early. {_sentence(exc, 'the run')}")
-            await _settle(engine, tally)
         else:
             await _settle(engine, tally)
         if tally.clock_behind:
@@ -234,8 +233,8 @@ async def run_once(
 
 
 async def _settle(engine: AsyncEngine, tally: _Tally) -> None:
-    """Settle what the pass found once it has read every stream it could. A pass that lost its
-    lease leaves its issues new, for the pass that holds the lease to settle."""
+    """Settle what the pass found once it has read every stream. A pass cut short, by an error
+    or by losing its lease, leaves its issues new for the next pass to settle."""
     try:
         async with engine.begin() as conn:
             await verdicts.settle_untriaged(conn)
