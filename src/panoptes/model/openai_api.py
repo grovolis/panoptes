@@ -17,6 +17,7 @@ from panoptes.model.base import (
     ProviderError,
     Stop,
     Usage,
+    billed_for_status,
     kind_for_status,
     token_count,
 )
@@ -63,6 +64,7 @@ class OpenAIProvider:
         elif self.capability == "json_object":
             extra["response_format"] = {"type": "json_object"}
         kind: ErrorKind | None = None
+        billed: Usage | None = None
         try:
             # The client's time-out applies to each read; the owner's is for the whole request.
             async with asyncio.timeout(request.timeout_s):
@@ -79,6 +81,7 @@ class OpenAIProvider:
                 )
         except openai.APIStatusError as error:
             kind = kind_for_status(error.status_code)
+            billed = billed_for_status(error.status_code)
         except openai.APITimeoutError, TimeoutError:
             kind = "timeout"
         except openai.APIConnectionError:
@@ -88,7 +91,7 @@ class OpenAIProvider:
         # Raised outside the handlers, so that the SDK's exception is not its context: its message
         # can quote the body, and the request it holds carries the key.
         if kind is not None:
-            raise ProviderError(kind)
+            raise ProviderError(kind, usage=billed)
         return _reply(completion)
 
     async def aclose(self) -> None:
@@ -105,9 +108,11 @@ def _cost(value: object) -> Decimal | None:
     return Decimal(str(value))
 
 
-def _usage(raw: Any) -> Usage:
+def _usage(raw: Any) -> Usage | None:
+    # A server that reports no usage leaves the reservation as the cost, so that a cap still
+    # binds.
     if raw is None:
-        return Usage(input_tokens=0, output_tokens=0)
+        return None
     details = getattr(raw, "prompt_tokens_details", None)
     cached = token_count(getattr(details, "cached_tokens", None))
     prompt = token_count(getattr(raw, "prompt_tokens", None))
