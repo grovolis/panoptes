@@ -2164,6 +2164,16 @@ td.act {
 }
 
 @media (max-width: 719px) {
+  /* Each run is a tbody of its own, so the stacked rows' last-row rule would
+     strip the separator of every run. */
+  .runs tbody {
+    border-bottom: 1px solid var(--border);
+  }
+
+  .runs tbody:last-child {
+    border-bottom: 0;
+  }
+
   .runs tr.has-errors {
     border-bottom: 0;
   }

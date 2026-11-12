@@ -81,8 +81,10 @@ function Meter(props: {
   );
 }
 
+// The hub's six decimals, without the zeros past the cents.
 function capText(cap: string | null): string {
-  return cap ?? "";
+  if (cap === null) return "";
+  return cap.includes(".") ? cap.replace(/\.?0+$/, "") : cap;
 }
 
 function tokenBody(text: string): number | string | null {
@@ -140,14 +142,19 @@ export function Spending() {
           monthly_cap_usd: typed === "" ? null : typed,
           monthly_token_cap: tokenBody(tokens),
         });
-        // The state is the hub's to say, so it is read again, not worked out.
-        show(await api<Spend>("GET", "/api/settings/spend"));
-        setSaved("Caps saved.");
       } catch (refused) {
         if (refused instanceof ApiError && refused.fields !== undefined) {
           setFieldErrors(refused.fields);
         }
         setError(messageOf(refused));
+        return;
+      }
+      setSaved("Caps saved.");
+      try {
+        // The state is the hub's to say, so it is read again, not worked out.
+        show(await api<Spend>("GET", "/api/settings/spend"));
+      } catch (failed) {
+        setError(messageOf(failed));
       }
     });
   }

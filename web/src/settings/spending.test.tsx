@@ -187,3 +187,29 @@ test("shows the gate's reason", async () => {
     screen.getByText(/This month's cap is reached, so Panoptes runs/),
   ).toBeInTheDocument();
 });
+
+test("shows the caps without the zeros past the cents", async () => {
+  await openSpending(spend({ cap_usd: "0.500000", token_cap: 15000 }));
+  expect(screen.getByLabelText("Monthly cap in dollars")).toHaveValue("0.5");
+});
+
+test("shows a whole cap without its decimals", async () => {
+  await openSpending(spend({ cap_usd: "5.000000" }));
+  expect(screen.getByLabelText("Monthly cap in dollars")).toHaveValue("5");
+});
+
+test("keeps saying the caps are saved when the spend cannot be read again", async () => {
+  await openSpending(spend(), {
+    "PATCH /api/settings/model": { body: {} },
+    "GET /api/settings/spend": [
+      { body: spend() },
+      { status: 503, body: { detail: "The hub is busy." } },
+    ],
+  });
+  fill("Monthly cap in tokens", "20000");
+  press("Save");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The hub is busy.",
+  );
+  expect(screen.getByRole("status")).toHaveTextContent("Caps saved.");
+});
