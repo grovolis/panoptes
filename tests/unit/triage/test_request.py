@@ -137,12 +137,12 @@ def test_schema_asks_for_exactly_the_keys_the_parser_takes() -> None:
 
 def test_every_string_is_redacted_again() -> None:
     leaky = group(
-        samples=[Sample(MS, "login failed password=hunter2", context=("token=abc123def456ghi",))],
+        samples=[Sample(MS, "login failed password=hunter2", context=("token=hunter3",))],
         changes=[Change(MS, "image_changed", {"to": "tcp://user:pass@host:2375"})],
         title="password=hunter2 rejected",
     )
     built = build(leaky, about="My admin password=hunter2")
-    for secret in ("hunter2", "user:pass", "abc123def456ghi"):
+    for secret in ("hunter2", "user:pass", "hunter3"):
         assert secret not in built.request.data
 
 
