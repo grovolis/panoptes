@@ -634,3 +634,71 @@ async def test_a_hard_rule_that_got_worse_is_needed_since_it_got_worse(seed: See
     await seed.run(seed.now_ms - MIN)
     [row] = (await dashboard(seed)).needs
     assert (row.reason, row.since_ms) == ("hard_rule", escalated)
+
+
+async def test_model_alert_needs_attention_as_urgent(seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    await seed.issue(
+        source,
+        stream,
+        "ERROR x",
+        status="open",
+        severity="alert",
+        verdict={"by": "model", "base": "alert"},
+    )
+    await seed.run(seed.now_ms - MIN)
+    assert [n.reason for n in (await dashboard(seed)).needs] == ["urgent"]
+
+
+async def test_a_model_digest_raised_by_a_pin_keeps_its_episode_reason(seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app", pin="alert")
+    await seed.issue(
+        source,
+        stream,
+        "ERROR x",
+        status="open",
+        severity="alert",
+        verdict={"by": "model", "base": "digest"},
+    )
+    await seed.run(seed.now_ms - MIN)
+    assert [n.reason for n in (await dashboard(seed)).needs] == ["new"]
+
+
+async def test_pinned_alert_keeps_its_episode_reason(seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    await seed.issue(
+        source, stream, "ERROR x", status="open", severity="alert", verdict={"by": "owner"}
+    )
+    await seed.run(seed.now_ms - MIN)
+    assert [n.reason for n in (await dashboard(seed)).needs] == ["new"]
+
+
+async def test_urgent_sorts_after_hard_rule_and_before_worse(seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    t = seed.now_ms - 10 * MIN
+    model: dict[str, object] = {
+        "status": "open",
+        "severity": "alert",
+        "verdict": {"by": "model", "base": "alert"},
+    }
+    silent = await seed.observation(source, stream, "silent", last_seen_ms=t + 9 * MIN)
+    new = await seed.issue(source, stream, "ERROR a", level=40, last_seen_ms=t + MIN)
+    returned = await seed.issue(source, stream, "ERROR b", status="returned", last_seen_ms=t)
+    worse = await seed.issue(source, stream, "ERROR c", status="worse", last_seen_ms=t)
+    urgent = await seed.issue(source, stream, "ERROR d", **model)
+    hard = await seed.observation(source, stream, "unhealthy", hard_rule=True, status="open")
+    await seed.run(seed.now_ms - MIN)
+    d = await dashboard(seed)
+    assert [n.issue_id for n in d.needs] == [hard, urgent, worse, returned, new, silent]
+    assert [n.reason for n in d.needs] == [
+        "hard_rule",
+        "urgent",
+        "worse",
+        "returned",
+        "new",
+        "silent",
+    ]
