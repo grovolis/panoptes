@@ -16,6 +16,10 @@ It goes to the address of the provider you chose and nowhere else. With a local 
 
 Each request also carries a fixed part, the same for every request, that holds Panoptes's instructions and none of your data.
 
+## Seeing what would be sent
+
+`panoptes run-once --dry-run` runs one pass and prints, instead of sending, each request triage would have made: the fixed instructions once, then each stream's data section as it would have left, after redaction and with the privacy level applied. It reads no key and calls nothing, and it does not change the dry-run setting, which is the owner's. Add `--json` for one object with the same in it. With the setting on, the hub does the same in every pass and writes each request to its log at `INFO`, so what the log holds then is what a provider would have been sent. The issues a dry run finds wait for a real run, except a hard rule, which alerts in Panoptes's own words. If it prints that no request would be sent, nothing is waiting for the model or no provider is chosen.
+
 ## The levels
 
 **Standard** sends the text as Panoptes has it after redaction. Secrets are always removed before anything is stored or sent, at every level: bearer tokens, credentials in URLs, the values of keys such as `password`, `token`, `secret` and `api_key`, JWTs, cloud provider keys and private key blocks. A removed value is shown as `[redacted]`. Everything else is sent as it is, including addresses and hostnames.

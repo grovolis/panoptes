@@ -230,10 +230,12 @@ async def run_once(
     now_ms: int | None = None,
     on_listed: ListedHook | None = None,
     dry_run_sink: DryRunSink | None = None,
+    dry_run: bool = False,
 ) -> RunSummary:
     """One pass. `on_listed` runs for each source whose streams it listed, inside the pass's
-    guard: whatever it raises is one of the pass's errors. `box` opens the provider's key, and
-    `dry_run_sink` is handed each request a dry run would have sent."""
+    guard: whatever it raises is one of the pass's errors. `box` opens the provider's key,
+    `dry_run_sink` is handed each request a dry run would have sent, and `dry_run` makes this pass
+    one whatever the stored setting says."""
     started_ms = now_ms if now_ms is not None else time.time_ns() // 1_000_000
     clock = time.monotonic()
     lease = _Lease(uuid.uuid4().hex, started_ms, clock, process.identity())
@@ -269,6 +271,7 @@ async def run_once(
                 settings=run.settings,
                 redactor=run.redactor,
                 dry_run_sink=dry_run_sink,
+                dry_run=dry_run,
                 renew=functools.partial(_still_held, run),
             )
             tally.errors += tally.triage.errors

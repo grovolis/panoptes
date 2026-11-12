@@ -5,7 +5,7 @@
 A self-hosted log watcher for small setups. It will read the logs and health of your Docker hosts and Home Assistant, and tell you when something needs your attention.
 
 > [!IMPORTANT]
-> **Status.** Pre-release: the hub watches the Docker host it runs on and remembers the problems it finds, and the web app has the first-start setup, sign-in, the dashboard, the issues, the logs, ignore rules, learning and settings, but it sends no alert or digest yet. Not yet useful to run beyond trying it.
+> **Status.** Pre-release: the hub watches the Docker host it runs on and remembers the problems it finds, and once a model provider is set up through its API it has a model judge what its filters leave, within a monthly spending cap. The web app has the first-start setup, sign-in, the dashboard, the issues, the logs, ignore rules, learning and the watching settings, but no page for the provider yet, and the hub sends no alert or digest yet. Not yet useful to run beyond trying it.
 
 ## What Panoptes will do
 
@@ -18,7 +18,7 @@ A quiet day produces no alerts, and the same problem is not reported twice unles
 
 ## How it works
 
-This is the design. Of the parts below, the hub, its database, the local Docker source, the pipeline up to issue memory and the web app's pages for setup, sign-in, the dashboard, issues, logs, ignore rules, learning and settings exist today.
+This is the design. Of the parts below, the hub, its database, the local Docker source, the pipeline through issue memory and triage, the model providers and the spending cap, and the web app's pages for setup, sign-in, the dashboard, issues, logs, ignore rules, learning and settings exist today.
 
 ```
             ┌────────────────────── hub (one container) ──────────────────────┐
@@ -35,9 +35,19 @@ This is the design. Of the parts below, the hub, its database, the local Docker 
 
 One image runs in two modes. The hub is the whole product: scheduler, pipeline, database and web app. An agent is a small read-only relay for each further Docker host.
 
-## What it will send off your network
+## What it sends off your network
 
-Panoptes will make outbound calls only to the sources, the model provider and the notification channels you configure, with no telemetry and no update check. Secrets such as tokens, passwords and keys are stripped from log lines before anything is stored or sent to the model, and the Strict privacy level also replaces IP addresses, hostnames, email addresses and MAC addresses with stable placeholders that are mapped back locally. Strict does not hide container names or Home Assistant entity names; [docs/privacy.md](docs/privacy.md) says what each level sends and what Strict leaves in.
+Panoptes makes outbound calls only to the sources, the model provider and the notification channels you configure, with no telemetry and no update check. A fresh install sends nothing: no request goes to a model until you choose a provider for triage and, if it needs one, give it a key.
+
+**When.** Once a provider is set up, each pass sends one request for each stream that has something to judge, at most four at a time. A request holds your notes about the setup if you wrote any, the stream's source, name and image, and for each problem its title, level, counts, times and a few sample lines with the lines around them. Panoptes's own instructions go with it and hold none of your data. What its filters drop (the lines below the level you set, problems you ignore, anything still in the learning period) is never sent. [docs/privacy.md](docs/privacy.md) lists exactly what is in a request.
+
+**Where.** To the address of the provider you chose and nowhere else. With a local provider (Ollama, LM Studio, llama.cpp or vLLM on your own network) it never leaves your network. With a cloud provider it goes over HTTPS to that provider, who handles it under its own terms. [docs/providers.md](docs/providers.md) lists the 18 presets, which are tested and which are community presets, and where each value came from.
+
+**What is held back.** Secrets such as tokens, passwords and keys are stripped from log lines before anything is stored or sent, at every level. The Strict privacy level also replaces IP addresses, hostnames, email addresses and MAC addresses with stable placeholders that are mapped back locally. Strict does not hide container names or Home Assistant entity names; [docs/privacy.md](docs/privacy.md) says what each level sends and what Strict leaves in.
+
+**What it costs.** You pay your provider, per token, and what a pass costs depends on the model's price and on how much it finds. A volume preset (frugal, balanced, which is the default, or thorough) sets how often Panoptes reads and how much it sends, and a monthly cap in dollars, in tokens or both stops the model once the month's spend reaches it. Panoptes then carries on without the model: hard rules still alert, issues are still tracked, and what was left waiting is sent once the cap is raised or the month turns. Local providers cost nothing. Only Anthropic's prices are built in; for any other provider you enter the price yourself when you want a dollar cap. [docs/providers.md](docs/providers.md) explains how spend is counted.
+
+**Seeing it first.** `panoptes run-once --dry-run` runs one pass and prints what it would have sent to the model, the instructions once and then each request's data, redacted and with the privacy level applied, without calling the model, using a key or changing your settings. The dry-run setting does the same for every pass of the hub, which logs each request at `INFO` instead of sending it.
 
 ## Roadmap
 
@@ -50,7 +60,7 @@ Panoptes will make outbound calls only to the sources, the model provider and th
 
 ## Running the current build
 
-The current build watches the Docker host it runs on. Every five minutes it reads the new log lines and the state of each container, and remembers what looks like a problem: errors and warnings grouped into one issue per kind of message, containers that keep restarting, turn unhealthy, run out of memory or exit with an error, and Docker itself when it cannot be reached. It sends nothing anywhere. Its API needs an account and a sign-in with a second factor, and the web app has the pages for both. The web app's dashboard shows what needs attention, every source and stream, the day's counts and the latest changes, and each issue has its own page with its samples, its last 24 hours and its history, where it can be muted, resolved or, for a log pattern, ignored. The issues can be listed by status, source, level and kind; a stream's logs can be read over a range or followed live, redacted and never stored; ignore rules can be listed, added and deleted; and the learning review shows what each source took as normal, to ignore the noisy patterns before learning ends. Do not expose it beyond a network you trust.
+The current build watches the Docker host it runs on. Every five minutes it reads the new log lines and the state of each container, and remembers what looks like a problem: errors and warnings grouped into one issue per kind of message, containers that keep restarting, turn unhealthy, run out of memory or exit with an error, and Docker itself when it cannot be reached. Until you choose a model provider it sends nothing anywhere. Its API needs an account and a sign-in with a second factor, and the web app has the pages for both. The web app's dashboard shows what needs attention, every source and stream, the day's counts and the latest changes, and each issue has its own page with its samples, its last 24 hours and its history, where it can be muted, resolved or, for a log pattern, ignored. The issues can be listed by status, source, level and kind; a stream's logs can be read over a range or followed live, redacted and never stored; ignore rules can be listed, added and deleted; and the learning review shows what each source took as normal, to ignore the noisy patterns before learning ends. Do not expose it beyond a network you trust.
 
 From a clone of this repository:
 
@@ -72,7 +82,7 @@ To see what it has found:
 docker compose exec panoptes panoptes status
 ```
 
-`panoptes status --json` prints the same as JSON, and `panoptes run-once` reads everything once now instead of waiting for the next run. Open <http://localhost:7266> for the dashboard; the version of the hub is at the foot of the sidebar, with a warning when its database is unavailable.
+`panoptes status --json` prints the same as JSON, and `panoptes run-once` reads everything once now instead of waiting for the next run (add `--dry-run` to see what it would send to a model without sending it). Open <http://localhost:7266> for the dashboard; the version of the hub is at the foot of the sidebar, with a warning when its database is unavailable.
 
 If you lose your password or your authenticator, run one of these inside the container, from a terminal on the host that runs Panoptes:
 

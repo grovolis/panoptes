@@ -46,10 +46,13 @@ class LocalRuns:
     costs no extra time-out, and only until it has been given once since the hub started.
     """
 
-    def __init__(self, box: SecretBox, dry_run_sink: DryRunSink | None = None) -> None:
+    def __init__(
+        self, box: SecretBox, dry_run_sink: DryRunSink | None = None, *, dry_run: bool = False
+    ) -> None:
         self._named: set[int] = set()
         self._box = box
         self._dry_run_sink = dry_run_sink
+        self._dry_run = dry_run
 
     async def __call__(self, engine: AsyncEngine, sources: Mapping[int, Source]) -> RunSummary:
         async def name(source_id: int, source: Source) -> None:
@@ -61,7 +64,12 @@ class LocalRuns:
             self._named.add(source_id)
 
         return await run_once(
-            engine, sources, box=self._box, on_listed=name, dry_run_sink=self._dry_run_sink
+            engine,
+            sources,
+            box=self._box,
+            on_listed=name,
+            dry_run_sink=self._dry_run_sink,
+            dry_run=self._dry_run,
         )
 
 

@@ -16,6 +16,7 @@ from panoptes.model.base import Usage
 from panoptes.model.presets import PRESETS
 from panoptes.model.spend import Budget, Gate, triage_gate
 from panoptes.store.model import (
+    get_model_settings,
     key_name,
     month_spend,
     set_model_settings,
@@ -40,9 +41,9 @@ async def add_key(engine: AsyncEngine, box: SecretBox, preset: str = "anthropic"
         await put_secret(conn, box, key_name(preset), KEY, 0)
 
 
-async def gate(engine: AsyncEngine, box: SecretBox, now_ms: int) -> Gate:
+async def gate(engine: AsyncEngine, box: SecretBox, now_ms: int, *, dry_run: bool = False) -> Gate:
     async with engine.connect() as conn:
-        return await triage_gate(conn, box, now_ms)
+        return await triage_gate(conn, box, now_ms, dry_run=dry_run)
 
 
 async def spent(engine: AsyncEngine, now_ms: int) -> tuple[int, int]:
@@ -139,6 +140,19 @@ async def test_dry_run_needs_no_key_and_still_names_the_model(
     g = await gate(engine, box, clock.now_ms)
     assert (g.available, g.reason, g.key) == (False, "dry_run", None)
     assert g.preset == PRESETS["anthropic"] and g.model == "claude-haiku-5-5"
+
+
+async def test_a_dry_run_asked_for_by_the_caller_closes_the_gate_without_the_setting(
+    engine: AsyncEngine, box: SecretBox, clock: Clock
+) -> None:
+    await configure(engine)
+    await add_key(engine, box)
+    assert (await gate(engine, box, clock.now_ms)).available
+    g = await gate(engine, box, clock.now_ms, dry_run=True)
+    assert (g.available, g.reason, g.key) == (False, "dry_run", None)
+    assert g.preset == PRESETS["anthropic"] and g.model == "claude-haiku-5-5"
+    async with engine.connect() as conn:
+        assert (await get_model_settings(conn)).dry_run is False
 
 
 async def test_a_key_that_will_not_open_closes_the_gate(engine: AsyncEngine, clock: Clock) -> None:
