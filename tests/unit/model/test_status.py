@@ -6,6 +6,7 @@ from panoptes.crypto import SecretBox
 from panoptes.model.base import error_sentence
 from panoptes.model.status import (
     GATE_SENTENCES,
+    NO_MODEL,
     ModelStatus,
     ProviderTrouble,
     model_status,
@@ -190,3 +191,14 @@ async def test_a_busy_spend_record_is_failing_in_its_own_words(
     assert (s.state, s.reason) == ("failing", None)
     assert s.last_error == ProviderTrouble("busy", sentence, 12)
     assert s.sentence == sentence + " The last run went on without the model."
+
+
+async def test_a_preset_chosen_without_a_model_says_so(engine: AsyncEngine, box: SecretBox) -> None:
+    async with engine.begin() as conn:
+        await set_model_settings(conn, {"triage": {"preset": "ollama"}})
+    s = await status(engine, box)
+    assert (s.state, s.reason, s.preset, s.model) == ("off", "no_provider", "ollama", None)
+    assert s.sentence == NO_MODEL
+    assert NO_MODEL == (
+        "The provider is chosen but no model is set, so Panoptes runs without the model."
+    )
