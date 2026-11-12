@@ -709,6 +709,14 @@ textarea.input {
   grid-column: 1 / -1;
 }
 
+.other-errors {
+  display: grid;
+  gap: var(--s1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .key-field {
   gap: var(--s3);
   max-width: 480px;

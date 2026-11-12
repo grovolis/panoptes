@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import { App } from "../app";
+import { JobFields, OtherErrors, type Preset, shownFields } from "./model";
 import { fill, press, signedInRoutes, stubApi } from "../test-helpers";
 
 const KEY = "test-key-not-real";
@@ -434,4 +435,94 @@ test("Enter in the key field saves the key, not the page", async () => {
   expect(await screen.findByText("A key is set.")).toBeInTheDocument();
   expect(fetched.to("PUT /api/settings/model/keys/anthropic")).toHaveLength(1);
   expect(fetched.to("PATCH /api/settings/model")).toHaveLength(0);
+});
+
+test("the removal names the jobs that use the key", async () => {
+  await openModel(
+    {},
+    settings({
+      triage: job({ preset: "openai" }),
+      digest: job({ preset: "anthropic", key_set: true }),
+    }),
+  );
+  press("Remove key");
+  expect(
+    screen.getByText(
+      "Remove the key? The digest stops using the model until a key is set again.",
+    ),
+  ).toBeInTheDocument();
+});
+
+test("the removal of a key both jobs use names both", async () => {
+  await openModel(
+    {},
+    settings({
+      triage: job({ preset: "anthropic", key_set: true }),
+      digest: job({ preset: "anthropic", key_set: true }),
+    }),
+  );
+  press("Remove key");
+  expect(
+    screen.getByText(
+      "Remove the key? Triage and the digest stop using the model until a key is set again.",
+    ),
+  ).toBeInTheDocument();
+});
+
+test("a refusal for a field the page does not show is listed with the error", async () => {
+  await openModel({
+    "PATCH /api/settings/model": {
+      status: 422,
+      body: {
+        detail: "Some settings are not valid.",
+        fields: { triage: "Must be an object.", "<b>x</b>": "Not a setting." },
+      },
+    },
+  });
+  fill("Model", "x");
+  press("Save");
+  expect(
+    await screen.findByText("triage: Must be an object."),
+  ).toBeInTheDocument();
+  expect(screen.getByText("<b>x</b>: Not a setting.")).toBeInTheDocument();
+});
+
+test("a compact job lists the refusals of the fields it leaves out", () => {
+  const errors = {
+    "triage.preset": "Must be one of the presets.",
+    "triage.model":
+      "Must be a model name of 1 to 200 characters, without spaces.",
+  };
+  const value = {
+    preset: "anthropic",
+    model: "bad name",
+    base_url: null,
+    capability: null,
+    price: null,
+  };
+  const list = presets as Preset[];
+  render(
+    <>
+      <JobFields
+        job="triage"
+        presets={list}
+        value={value}
+        errors={errors}
+        compact
+        onChange={() => undefined}
+      />
+      <OtherErrors
+        errors={errors}
+        shown={shownFields("triage", list, value, true)}
+      />
+    </>,
+  );
+  expect(screen.queryByLabelText("Model")).not.toBeInTheDocument();
+  expect(screen.getByText("Must be one of the presets.")).toBeInTheDocument();
+  expect(
+    screen.getByText(
+      "triage.model: Must be a model name of 1 to 200 characters, without spaces.",
+    ),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/^triage\.preset:/)).not.toBeInTheDocument();
 });

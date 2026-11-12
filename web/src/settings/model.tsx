@@ -222,6 +222,52 @@ function addressHint(preset: Preset): string {
     : "Custom needs the address of the server.";
 }
 
+// The keys of the hub's field errors that a job's fields show, so that the
+// rest can be listed with the form's error rather than lost.
+export function shownFields(
+  job: Job,
+  presets: Preset[],
+  value: JobValue,
+  compact = false,
+): string[] {
+  const shown = [`${job}.preset`];
+  const preset = presets.find((p) => p.id === value.preset);
+  if (preset === undefined || compact) return shown;
+  shown.push(`${job}.model`, `${job}.capability`);
+  if (takesAddress(preset)) shown.push(`${job}.base_url`);
+  if (!preset.local) shown.push(`${job}.price`);
+  return shown;
+}
+
+export function OtherErrors(props: {
+  errors: Record<string, string>;
+  shown: string[];
+}) {
+  const rest = Object.entries(props.errors).filter(
+    ([field]) => !props.shown.includes(field),
+  );
+  if (rest.length === 0) return null;
+  return (
+    <ul class="other-errors">
+      {rest.map(([field, sentence]) => (
+        <li key={field} class="field-error">
+          {field}: {sentence}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function stopsSentence(usedBy: Job[]): string {
+  if (usedBy.includes("triage") && usedBy.includes("digest")) {
+    return "Triage and the digest stop using the model until a key is set again.";
+  }
+  if (usedBy.includes("digest")) {
+    return "The digest stops using the model until a key is set again.";
+  }
+  return "Triage stops using the model until a key is set again.";
+}
+
 export function JobFields(props: {
   job: Job;
   presets: Preset[];
@@ -339,6 +385,8 @@ export function KeyField(props: {
   preset: Preset;
   keySet: boolean;
   onChanged: (keySet: boolean) => void;
+  // The jobs whose saved preset this is, which removing the key stops.
+  usedBy?: Job[];
 }) {
   const [key, setKey] = useState("");
   const [replacing, setReplacing] = useState(false);
@@ -389,8 +437,7 @@ export function KeyField(props: {
         {confirming ? (
           <div class="confirm" role="group" aria-labelledby={confirmId}>
             <p id={confirmId}>
-              Remove the key? Triage stops using the model until a key is set
-              again.
+              Remove the key? {stopsSentence(props.usedBy ?? ["triage"])}
             </p>
             <div class="actions">
               <Button primary disabled={busy} onClick={remove}>
@@ -688,7 +735,7 @@ export function ModelProviders() {
             : await api<ModelSettings>("PATCH", "/api/settings/model", body);
         setSaved(answer);
         setForm(formOf(answer));
-        setKeys({ ...keys, ...keysOf(answer) });
+        setKeys((was) => ({ ...was, ...keysOf(answer) }));
         setDone(true);
       } catch (refused) {
         if (refused instanceof ApiError && refused.fields !== undefined) {
@@ -724,6 +771,9 @@ export function ModelProviders() {
         key={preset.id}
         preset={preset}
         keySet={keys[preset.id] ?? false}
+        usedBy={(["triage", "digest"] as const).filter(
+          (j) => saved[j].preset === preset.id,
+        )}
         onChanged={(keySet) => {
           setKeys((was) => ({ ...was, [preset.id]: keySet }));
         }}
@@ -802,6 +852,16 @@ export function ModelProviders() {
         </div>
       </Panel>
       <ErrorAlert message={error} />
+      <OtherErrors
+        errors={errors}
+        shown={[
+          ...shownFields("triage", presets, form.triage),
+          ...shownFields("digest", presets, form.digest),
+          "about_setup",
+          "timeout_seconds",
+          "keep_request_bodies",
+        ]}
+      />
       {done && (
         <p role="status" class="notice ok">
           Saved.
