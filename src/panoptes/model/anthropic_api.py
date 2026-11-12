@@ -1,5 +1,6 @@
 """Anthropic's Messages API through its SDK, with structured output and the fixed part cached."""
 
+import asyncio
 from typing import Any, Literal
 
 import anthropic
@@ -13,6 +14,7 @@ from anthropic.types import (
 )
 
 from panoptes.model.base import (
+    ErrorKind,
     ModelReply,
     ModelRequest,
     ProviderError,
@@ -40,6 +42,9 @@ class AnthropicProvider:
             base_url=base_url,
             max_retries=0,
             default_headers={"x-api-key": key} if key else None,
+            # A redirect would take the key and the body to another address: the SDK's own
+            # client follows one, and strips only `Authorization` when the origin changes.
+            http_client=anthropic.DefaultAsyncHttpxClient(follow_redirects=False),
         )
         self._headers: dict[str, Any] = {"Authorization": Omit()}
 
@@ -56,25 +61,31 @@ class AnthropicProvider:
             "format": {"type": "json_schema", "schema": dict(request.schema)},
             "effort": _EFFORT,
         }
+        kind: ErrorKind | None = None
         try:
-            message = await self._client.messages.create(
-                model=request.model,
-                max_tokens=request.max_tokens,
-                system=[system],
-                messages=[user],
-                output_config=output,
-                timeout=request.timeout_s,
-                extra_headers=self._headers,
-            )
-        # From None throughout: the SDK's messages can quote the response body.
+            # The client's time-out applies to each read; the owner's is for the whole request.
+            async with asyncio.timeout(request.timeout_s):
+                message = await self._client.messages.create(
+                    model=request.model,
+                    max_tokens=request.max_tokens,
+                    system=[system],
+                    messages=[user],
+                    output_config=output,
+                    timeout=request.timeout_s,
+                    extra_headers=self._headers,
+                )
         except anthropic.APIStatusError as error:
-            raise ProviderError(kind_for_status(error.status_code)) from None
-        except anthropic.APITimeoutError:
-            raise ProviderError("timeout") from None
+            kind = kind_for_status(error.status_code)
+        except anthropic.APITimeoutError, TimeoutError:
+            kind = "timeout"
         except anthropic.APIConnectionError:
-            raise ProviderError("unreachable") from None
+            kind = "unreachable"
         except anthropic.AnthropicError, ValueError, TypeError:
-            raise ProviderError("bad_response") from None
+            kind = "bad_response"
+        # Raised outside the handlers, so that the SDK's exception is not its context: its message
+        # can quote the body, and the request it holds carries the key.
+        if kind is not None:
+            raise ProviderError(kind)
         return _reply(message)
 
     async def aclose(self) -> None:

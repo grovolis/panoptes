@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from fakes.openai import FakeOpenAI
-from fakes.server import Refusal, Truncated, WithUsage
+from fakes.server import Filtered, Refusal, Truncated, WithUsage
 from panoptes.model.base import ModelRequest, Usage
 from panoptes.model.openai_api import OpenAIProvider
 from panoptes.model.presets import AuthStyle, Capability
@@ -149,3 +149,9 @@ async def test_openai_refusal_and_truncation_are_reported_as_stops(
     truncated = await complete(fake_openai)
     assert refused.stop == "refused"
     assert truncated.stop == "truncated"
+
+
+async def test_a_filtered_answer_is_a_refusal(fake_openai: FakeOpenAI) -> None:
+    fake_openai.script(Filtered())
+    reply = await complete(fake_openai)
+    assert reply.stop == "refused"

@@ -69,7 +69,38 @@ class Truncated:
     pass
 
 
-type Reply = Verdicts | RawText | Status | Delay | WithUsage | Refusal | Truncated
+@dataclass(frozen=True)
+class Filtered:
+    """An answer the provider's content filter stopped."""
+
+
+@dataclass(frozen=True)
+class Redirect:
+    """A 307 to this address."""
+
+    location: str
+
+
+@dataclass(frozen=True)
+class Trickle:
+    """The reply's body a byte at a time, this long apart, so that no single read waits long."""
+
+    interval: float
+    reply: Reply | None = None
+
+
+type Reply = (
+    Verdicts
+    | RawText
+    | Status
+    | Delay
+    | WithUsage
+    | Refusal
+    | Truncated
+    | Filtered
+    | Redirect
+    | Trickle
+)
 
 
 @dataclass(frozen=True)
@@ -91,6 +122,8 @@ class Answer:
     status: int = 200
     body: bytes | None = None
     content_type: str = "application/json"
+    headers: list[tuple[bytes, bytes]] = field(default_factory=list)
+    trickle: float = 0
 
 
 # Task 5 builds the data section; until then a group is anything labelled `g<N>`, which is what
@@ -198,10 +231,23 @@ class FakeProvider:
             {
                 "type": "http.response.start",
                 "status": answer.status,
-                "headers": [(b"content-type", answer.content_type.encode())],
+                "headers": [(b"content-type", answer.content_type.encode()), *answer.headers],
             }
         )
-        await send({"type": "http.response.body", "body": payload})
+        if not answer.trickle:
+            await send({"type": "http.response.body", "body": payload})
+            return
+        gone = asyncio.create_task(_disconnected(receive))
+        try:
+            for index in range(len(payload)):
+                if gone.done():
+                    return
+                piece = payload[index : index + 1]
+                await send({"type": "http.response.body", "body": piece, "more_body": True})
+                await asyncio.sleep(answer.trickle)
+            await send({"type": "http.response.body", "body": b""})
+        finally:
+            gone.cancel()
 
     async def _answer(self, reply: Reply | None, body: Any, receive: Receive) -> Answer | None:
         match reply:
@@ -229,6 +275,15 @@ class FakeProvider:
                 return Answer(text="", stop="refused")
             case Truncated():
                 return Answer(text='{"verdicts": [{"group": "g', stop="truncated")
+            case Filtered():
+                return Answer(text="", stop="filtered")
+            case Redirect(location):
+                return Answer(status=307, body=b"", headers=[(b"location", location.encode())])
+            case Trickle(interval, inner):
+                answer = await self._answer(inner, body, receive)
+                assert answer is not None
+                answer.trickle = interval
+                return answer
         raise AssertionError(reply)
 
 

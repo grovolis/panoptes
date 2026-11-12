@@ -5,7 +5,12 @@ from typing import Any
 
 from fakes.server import Answer, FakeProvider
 
-_STOPS = {"done": "end_turn", "truncated": "max_tokens", "refused": "refusal"}
+_STOPS = {
+    "done": "end_turn",
+    "truncated": "max_tokens",
+    "refused": "refusal",
+    "filtered": "refusal",
+}
 _ERRORS = {
     400: "invalid_request_error",
     401: "authentication_error",

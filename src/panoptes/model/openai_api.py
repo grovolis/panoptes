@@ -1,6 +1,7 @@
 """Any OpenAI-compatible Chat Completions API through OpenAI's SDK, asking for structured output
 as strictly as the job's capability allows."""
 
+import asyncio
 import math
 from decimal import Decimal
 from typing import Any
@@ -10,6 +11,7 @@ from openai import Omit
 from openai.types.chat import ChatCompletion
 
 from panoptes.model.base import (
+    ErrorKind,
     ModelReply,
     ModelRequest,
     ProviderError,
@@ -41,6 +43,9 @@ class OpenAIProvider:
             max_retries=0,
             # Set apart from the per-request headers, which the SDK logs at debug level.
             default_headers=default_headers,
+            # A redirect would take the key and the body to another address: the SDK's own
+            # client follows one, and strips only `Authorization` when the origin changes.
+            http_client=openai.DefaultAsyncHttpxClient(follow_redirects=False),
         )
         # Nothing the SDK reads from the environment (an organisation, a project) is meant for
         # whichever server this is.
@@ -57,27 +62,33 @@ class OpenAIProvider:
             }
         elif self.capability == "json_object":
             extra["response_format"] = {"type": "json_object"}
+        kind: ErrorKind | None = None
         try:
-            completion = await self._client.chat.completions.create(
-                model=request.model,
-                messages=[
-                    {"role": "system", "content": request.fixed},
-                    {"role": "user", "content": request.data},
-                ],
-                max_completion_tokens=request.max_tokens,
-                timeout=request.timeout_s,
-                extra_headers=self._headers,
-                **extra,
-            )
-        # From None throughout: the SDK's messages can quote the response body.
+            # The client's time-out applies to each read; the owner's is for the whole request.
+            async with asyncio.timeout(request.timeout_s):
+                completion = await self._client.chat.completions.create(
+                    model=request.model,
+                    messages=[
+                        {"role": "system", "content": request.fixed},
+                        {"role": "user", "content": request.data},
+                    ],
+                    max_completion_tokens=request.max_tokens,
+                    timeout=request.timeout_s,
+                    extra_headers=self._headers,
+                    **extra,
+                )
         except openai.APIStatusError as error:
-            raise ProviderError(kind_for_status(error.status_code)) from None
-        except openai.APITimeoutError:
-            raise ProviderError("timeout") from None
+            kind = kind_for_status(error.status_code)
+        except openai.APITimeoutError, TimeoutError:
+            kind = "timeout"
         except openai.APIConnectionError:
-            raise ProviderError("unreachable") from None
+            kind = "unreachable"
         except openai.OpenAIError, ValueError, TypeError:
-            raise ProviderError("bad_response") from None
+            kind = "bad_response"
+        # Raised outside the handlers, so that the SDK's exception is not its context: its message
+        # can quote the body, and the request it holds carries the key.
+        if kind is not None:
+            raise ProviderError(kind)
         return _reply(completion)
 
     async def aclose(self) -> None:
@@ -120,7 +131,8 @@ def _reply(completion: object) -> ModelReply:
     message = getattr(choice, "message", None)
     refusal = getattr(message, "refusal", None)
     content = getattr(message, "content", None)
-    if refusal:
+    # A content filter stopping the answer is the provider declining it too.
+    if refusal or getattr(choice, "finish_reason", None) == "content_filter":
         return ModelReply(text="", usage=usage, stop="refused")
     if not isinstance(content, str | None):
         raise ProviderError("bad_response", usage=usage)

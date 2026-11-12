@@ -5,7 +5,7 @@ from typing import Any
 
 from fakes.server import Answer, FakeProvider
 
-_FINISH = {"done": "stop", "truncated": "length", "refused": "stop"}
+_FINISH = {"done": "stop", "truncated": "length", "refused": "stop", "filtered": "content_filter"}
 
 
 class FakeOpenAI(FakeProvider):

@@ -79,6 +79,8 @@ def kind_for_status(code: int) -> ErrorKind:
         return "rate_limited"
     if code >= 500:
         return "unreachable"
+    # A redirect is not followed, since it would take the key elsewhere, so the address set for
+    # the job is the one to change, as for the other refusals below.
     # A bad model name, a schema the provider will not take, a body too large: asking again the
     # same way will not help, and the owner has to change something.
     return "refused_request"

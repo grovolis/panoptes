@@ -2,14 +2,26 @@ import contextlib
 import json
 import logging
 import socket
+import time
 from collections.abc import AsyncIterator
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 
 from fakes.anthropic import FakeAnthropic
 from fakes.openai import FakeOpenAI
-from fakes.server import Delay, FakeProvider, Refusal, Status, Truncated, Verdicts, WithUsage
+from fakes.server import (
+    Delay,
+    FakeProvider,
+    Redirect,
+    Refusal,
+    Status,
+    Trickle,
+    Truncated,
+    Verdicts,
+    WithUsage,
+)
 from panoptes.model.anthropic_api import AnthropicProvider
 from panoptes.model.base import ModelRequest, Provider, ProviderError, Usage
 from panoptes.model.openai_api import OpenAIProvider
@@ -163,6 +175,8 @@ ADAPTERS = pytest.mark.parametrize("adapter", ["anthropic", "openai"])
         (Status(200, "<html><body>" + KEY + "</body></html>"), "bad_response"),
         (Status(400), "refused_request"),
         (Status(404), "refused_request"),
+        (Status(408), "timeout"),
+        (Status(422), "refused_request"),
     ],
 )
 async def test_failures_map_to_kinds_without_the_key(
@@ -178,9 +192,10 @@ async def test_failures_map_to_kinds_without_the_key(
             await provider.complete(model_request(timeout_s=0.5))
     error = caught.value
     assert error.kind == kind
-    # Nothing of the SDK's own exception, which can quote the body, travels with it.
+    # Nothing of the SDK's own exception travels with it: its message can quote the body, and
+    # the request it holds carries the key.
     assert error.__cause__ is None
-    assert error.__context__ is None or error.__suppress_context__
+    assert error.__context__ is None
     for text in (str(error), repr(error), caplog.text):
         assert KEY not in text
     assert "synthetic error" not in str(error)
@@ -239,3 +254,48 @@ async def test_closed_port_is_unreachable(adapter: str) -> None:
     finally:
         await provider.aclose()
     assert caught.value.kind == "unreachable"
+
+
+@ADAPTERS
+async def test_the_time_out_bounds_the_whole_request(adapter: str) -> None:
+    async with provider_and_fake(adapter) as (provider, fake):
+        # Each byte comes well within the time-out; the whole answer does not.
+        fake.script(Trickle(0.05))
+        started = time.monotonic()
+        with pytest.raises(ProviderError) as caught:
+            await provider.complete(model_request(timeout_s=0.5))
+        assert caught.value.kind == "timeout"
+        assert caught.value.__context__ is None
+        assert time.monotonic() - started < 2
+
+
+@pytest.mark.parametrize(("adapter", "header"), [("anthropic", "x-api-key"), ("openai", "api-key")])
+async def test_a_redirect_is_not_followed(adapter: str, header: str) -> None:
+    elsewhere: FakeProvider = FakeAnthropic() if adapter == "anthropic" else FakeOpenAI()
+    await elsewhere.start()
+    try:
+        provider: Provider
+        if adapter == "anthropic":
+            first: FakeProvider = FakeAnthropic()
+            await first.start()
+            provider = AnthropicProvider(base_url=first.base_url, key=KEY)
+            path = "/v1/messages"
+        else:
+            first = FakeOpenAI()
+            await first.start()
+            provider = OpenAIProvider(
+                base_url=first.base_url, key=KEY, auth="api_key_header", capability="json_schema"
+            )
+            path = "/v1/chat/completions"
+        first.script(Redirect(f"http://localhost:{urlsplit(elsewhere.base_url).port}{path}"))
+        try:
+            with pytest.raises(ProviderError) as caught:
+                await provider.complete(model_request())
+        finally:
+            await provider.aclose()
+            await first.stop()
+    finally:
+        await elsewhere.stop()
+    assert caught.value.kind == "refused_request"
+    assert [sent.headers[header] for sent in first.requests] == [KEY]
+    assert elsewhere.requests == []
