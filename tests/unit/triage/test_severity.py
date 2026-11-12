@@ -1,0 +1,86 @@
+from typing import Any
+
+import pytest
+
+from panoptes.triage.severity import Severity, base_severity, effective_severity, pinned
+
+ALERT, DIGEST, IGNORE = Severity.ALERT, Severity.DIGEST, Severity.IGNORE
+
+PLAIN: dict[str, Any] = {
+    "model": None,
+    "hard_rule": False,
+    "issue_pin": None,
+    "stream_pin": None,
+    "silent": False,
+    "flapping": False,
+    "below_triage_level": False,
+}
+
+
+def severity(**changes: Any) -> Severity:
+    return effective_severity(**(PLAIN | changes))
+
+
+@pytest.mark.parametrize(
+    ("changes", "expected"),
+    [
+        # Each rung beats every rung below it.
+        ({"issue_pin": "digest", "stream_pin": "alert", "hard_rule": True}, DIGEST),
+        ({"stream_pin": "ignore", "hard_rule": True, "model": ALERT}, IGNORE),
+        ({"hard_rule": True, "silent": True, "flapping": True, "model": IGNORE}, ALERT),
+        ({"silent": True, "model": ALERT}, DIGEST),
+        ({"silent": True, "model": IGNORE}, DIGEST),
+        ({"flapping": True, "model": ALERT}, DIGEST),
+        ({"below_triage_level": True, "model": ALERT}, DIGEST),
+        ({"below_triage_level": True, "model": IGNORE}, DIGEST),
+        ({"model": ALERT}, ALERT),
+        ({"model": IGNORE}, IGNORE),
+        ({}, DIGEST),
+    ],
+)
+def test_the_order_of_the_rungs(changes: dict[str, Any], expected: Severity) -> None:
+    assert severity(**changes) is expected
+
+
+def test_hard_rule_beats_the_model() -> None:
+    assert severity(model=IGNORE, hard_rule=True) is ALERT
+
+
+def test_issue_pin_beats_a_hard_rule() -> None:
+    assert severity(issue_pin="ignore", hard_rule=True) is IGNORE
+
+
+def test_issue_pin_beats_a_stream_pin() -> None:
+    assert severity(issue_pin="alert", stream_pin="ignore") is ALERT
+
+
+def test_a_stream_pin_beats_a_silent_observation() -> None:
+    assert severity(stream_pin="alert", silent=True) is ALERT
+
+
+def test_flapping_caps_a_model_alert_at_digest() -> None:
+    assert severity(model=ALERT, flapping=True) is DIGEST
+
+
+@pytest.mark.parametrize("model", [IGNORE, DIGEST])
+def test_flapping_leaves_a_lower_verdict_as_it_is(model: Severity) -> None:
+    assert severity(model=model, flapping=True) is model
+
+
+def test_a_triage_without_a_verdict_is_a_digest() -> None:
+    assert severity(model=None) is DIGEST
+
+
+def test_the_effective_severity_is_the_pins_over_the_base() -> None:
+    base = base_severity(
+        model=ALERT, hard_rule=False, silent=False, flapping=False, below_triage_level=False
+    )
+    assert base is ALERT
+    assert pinned(None, None, base) is ALERT
+    assert pinned(None, "digest", base) is DIGEST
+    assert pinned("ignore", "digest", base) is IGNORE
+
+
+def test_an_unknown_pin_is_refused() -> None:
+    with pytest.raises(ValueError, match="pin"):
+        pinned("loud", None, DIGEST)

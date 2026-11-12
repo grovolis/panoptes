@@ -92,6 +92,8 @@ streams = Table(
     Column("last_error", Text),
     # Where the next read of the stream starts, as its source wrote it.
     Column("checkpoint", Text),
+    # The owner's `alert`, `digest` or `ignore` for every issue of the stream.
+    Column("pin", Text),
     UniqueConstraint("source_id", "key", name="uq_streams_source_id_key"),
     sqlite_autoincrement=True,
 )
@@ -156,6 +158,12 @@ issues = Table(
     Column("returns", JSON, nullable=False),
     Column("muted_until_ms", BigInteger),
     Column("pin", Text),
+    # `ignore`, `digest` or `alert`: the pins over the verdict's base. Null until a verdict.
+    Column("severity", Text),
+    # summary, cause, next_step, by, model_severity, note, model, at_ms, and base: the severity
+    # before any pin, so that a pin can change without the issue being triaged again.
+    Column("verdict", JSON),
+    Column("triaged_ms", BigInteger),
     Index("ix_issues_source_id_stream_id_key", "source_id", "stream_id", "key"),
     # One issue for each key of a stream, and of a source as a whole, which has no stream.
     Index(
@@ -197,6 +205,8 @@ issue_samples = Table(
     # `first` or `recent`.
     Column("slot", Text, nullable=False),
     Column("text", Text, nullable=False),
+    # The redacted lines around the sample, a list of strings.
+    Column("context", JSON),
     Index("ix_issue_samples_issue_id", "issue_id"),
     sqlite_autoincrement=True,
 )
@@ -226,7 +236,60 @@ runs = Table(
     Column("new_issues", Integer, nullable=False),
     Column("truncated_streams", Integer, nullable=False),
     Column("error", Text),
+    Column("triaged", Integer, nullable=False, server_default="0"),
+    Column("model_cost_micro", Integer, nullable=False, server_default="0"),
+    Column("digest_items", Integer, nullable=False, server_default="0"),
+    Column("alerts", Integer, nullable=False, server_default="0"),
     sqlite_autoincrement=True,
+)
+
+# One row for each request to a model. Costs are in millionths of a dollar.
+model_calls = Table(
+    "model_calls",
+    metadata,
+    _id(),
+    Column("at_ms", BigInteger, nullable=False),
+    Column("job", Text, nullable=False),
+    Column("preset", Text, nullable=False),
+    Column("model", Text, nullable=False),
+    Column("run_id", Integer),
+    Column("stream_id", Integer, ForeignKey("streams.id", ondelete="SET NULL")),
+    Column("outcome", Text, nullable=False),
+    Column("input_tokens", Integer, nullable=False),
+    Column("output_tokens", Integer, nullable=False),
+    Column("cache_read_tokens", Integer, nullable=False),
+    Column("cache_write_tokens", Integer, nullable=False),
+    Column("cost_micro", Integer, nullable=False),
+    Column("cost_source", Text, nullable=False),
+    # Kept only while the owner has turned on keeping request bodies.
+    Column("request_body", Text),
+    Index("ix_model_calls_at_ms", "at_ms"),
+    Index("ix_model_calls_stream_id", "stream_id"),
+    sqlite_autoincrement=True,
+)
+
+# Each spending cap a month has reached, once.
+spend_events = Table(
+    "spend_events",
+    metadata,
+    _id(),
+    Column("month", Text, nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("cap_micro", Integer, nullable=False),
+    Column("at_ms", BigInteger, nullable=False),
+    Column("spent_micro", Integer, nullable=False),
+    UniqueConstraint("month", "kind", "cap_micro", name="uq_spend_events_month_kind_cap_micro"),
+    sqlite_autoincrement=True,
+)
+
+# The number that stands for a value in what is sent to a model, the same in every request.
+placeholders = Table(
+    "placeholders",
+    metadata,
+    Column("kind", Text, primary_key=True),
+    Column("value", Text, primary_key=True),
+    Column("number", Integer, nullable=False),
+    UniqueConstraint("kind", "number", name="uq_placeholders_kind_number"),
 )
 
 ignore_rules = Table(

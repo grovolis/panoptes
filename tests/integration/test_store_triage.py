@@ -1,0 +1,157 @@
+"""Verdicts in the store: settling issues without a model, writing a verdict, and keeping the
+effective severity in step with the pins."""
+
+from typing import Any
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from accounts import Clock
+from panoptes.db import schema
+from panoptes.store import actions
+from panoptes.store.triage import Verdict, refresh_severity, settle_untriaged, write_verdict
+from panoptes.triage.severity import Severity
+from seed import MIN, Seed
+
+
+@pytest.fixture
+def seed(engine: AsyncEngine, clock: Clock) -> Seed:
+    return Seed(engine, clock.now_ms)
+
+
+def verdict(base: Severity = Severity.ALERT, **changes: Any) -> Verdict:
+    values: dict[str, Any] = {
+        "severity": base,
+        "model_severity": Severity.ALERT,
+        "summary": "The job runner cannot reach its queue.",
+        "cause": "The queue host refused the connection.",
+        "next_step": "Check that the queue container is running.",
+        "by": "model",
+        "note": None,
+        "model": "example-model",
+        "base": base,
+    }
+    return Verdict(**(values | changes))
+
+
+async def row(engine: AsyncEngine, issue_id: int) -> Any:
+    async with engine.connect() as conn:
+        return (
+            await conn.execute(sa.select(schema.issues).where(schema.issues.c.id == issue_id))
+        ).one()
+
+
+async def events(engine: AsyncEngine, issue_id: int) -> list[tuple[str, dict[str, Any]]]:
+    e = schema.issue_events.c
+    async with engine.connect() as conn:
+        rows = await conn.execute(
+            sa.select(e.type, e.detail).where(e.issue_id == issue_id).order_by(e.id)
+        )
+        return [(t, dict(d)) for t, d in rows]
+
+
+async def write(
+    engine: AsyncEngine, issue_id: int, read_status: str, v: Verdict, **kw: Any
+) -> bool:
+    args: dict[str, Any] = {"reason": "new", "baseline": False, "alert": True, "now_ms": 1_000}
+    async with engine.begin() as conn:
+        return await write_verdict(conn, issue_id, read_status, v, **(args | kw))
+
+
+async def test_settle_untriaged_moves_new_and_returned_issues(seed: Seed) -> None:
+    source = await seed.source()
+    statuses = ["new", "returned", "worse", "open", "resolved", "untriaged"]
+    ids = [await seed.issue(source, None, f"ERROR {s}", status=s) for s in statuses]
+    async with seed.engine.begin() as conn:
+        assert await settle_untriaged(conn) == 2
+    after = [(await row(seed.engine, i)).status for i in ids]
+    assert after == ["untriaged", "untriaged", "worse", "open", "resolved", "untriaged"]
+
+
+async def test_settle_untriaged_can_be_kept_to_some_issues(seed: Seed) -> None:
+    source = await seed.source()
+    one = await seed.issue(source, None, "ERROR one", status="new")
+    two = await seed.issue(source, None, "ERROR two", status="new")
+    async with seed.engine.begin() as conn:
+        assert await settle_untriaged(conn, [two]) == 1
+        assert await settle_untriaged(conn, []) == 0
+    assert [(await row(seed.engine, i)).status for i in (one, two)] == ["new", "untriaged"]
+
+
+async def test_a_verdict_opens_the_issue_and_is_kept(seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    issue = await seed.issue(source, stream, "ERROR x", status="new")
+    assert await write(seed.engine, issue, "new", verdict(), now_ms=seed.now_ms)
+    stored = await row(seed.engine, issue)
+    assert (stored.status, stored.severity, stored.triaged_ms) == ("open", "alert", seed.now_ms)
+    assert stored.verdict == {
+        "summary": "The job runner cannot reach its queue.",
+        "cause": "The queue host refused the connection.",
+        "next_step": "Check that the queue container is running.",
+        "by": "model",
+        "model_severity": "alert",
+        "note": None,
+        "model": "example-model",
+        "at_ms": seed.now_ms,
+        "base": "alert",
+    }
+    assert await events(seed.engine, issue) == [
+        (
+            "verdict",
+            {"severity": "alert", "by": "model", "reason": "new", "baseline": False, "alert": True},
+        )
+    ]
+
+
+async def test_a_verdict_is_not_written_over_a_status_that_moved_on(seed: Seed) -> None:
+    source = await seed.source()
+    issue = await seed.issue(source, None, "ERROR x", status="resolved")
+    before = await row(seed.engine, issue)
+    assert not await write(seed.engine, issue, "untriaged", verdict())
+    assert await row(seed.engine, issue) == before
+    assert await events(seed.engine, issue) == []
+
+
+async def test_a_verdict_takes_the_pins_as_they_are_when_written(seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app", pin="digest")
+    by_stream = await seed.issue(source, stream, "ERROR a", status="untriaged")
+    by_issue = await seed.issue(source, stream, "ERROR b", status="worse", pin="ignore")
+    assert await write(seed.engine, by_stream, "untriaged", verdict())
+    assert await write(seed.engine, by_issue, "worse", verdict(model_severity=None, by="fallback"))
+    assert (await row(seed.engine, by_stream)).severity == "digest"
+    assert (await row(seed.engine, by_issue)).severity == "ignore"
+    [(_, detail)] = await events(seed.engine, by_stream)
+    assert detail["severity"] == "digest"
+
+
+async def test_refresh_follows_the_pins_and_leaves_an_issue_without_a_verdict(seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    triaged = await seed.issue(source, stream, "ERROR a", status="new")
+    untriaged = await seed.issue(source, stream, "ERROR b", status="untriaged")
+    assert await write(seed.engine, triaged, "new", verdict(Severity.DIGEST))
+    await seed.update(schema.streams, stream, pin="alert")
+    await seed.update(schema.issues, untriaged, pin="alert")
+    async with seed.engine.begin() as conn:
+        await refresh_severity(conn, [triaged, untriaged])
+    assert (await row(seed.engine, triaged)).severity == "alert"
+    assert (await row(seed.engine, untriaged)).severity is None
+    await seed.update(schema.streams, stream, pin=None)
+    async with seed.engine.begin() as conn:
+        await refresh_severity(conn, [triaged])
+    assert (await row(seed.engine, triaged)).severity == "digest"
+
+
+async def test_pinning_an_issue_refreshes_its_severity(seed: Seed) -> None:
+    source = await seed.source()
+    issue = await seed.issue(source, None, "ERROR a", status="new")
+    assert await write(seed.engine, issue, "new", verdict(Severity.ALERT))
+    async with seed.engine.begin() as conn:
+        assert await actions.set_pin(conn, issue, "ignore", seed.now_ms)
+    assert (await row(seed.engine, issue)).severity == "ignore"
+    async with seed.engine.begin() as conn:
+        assert await actions.set_pin(conn, issue, None, seed.now_ms + MIN)
+    assert (await row(seed.engine, issue)).severity == "alert"

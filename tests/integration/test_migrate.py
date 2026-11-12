@@ -31,7 +31,7 @@ def set_revision(db: Path, revision: str) -> None:
 def test_creates_database_at_head(tmp_path: Path) -> None:
     db = tmp_path / "panoptes.db"
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0007"
+    assert current_revision(db) == "0008"
 
 
 def test_is_idempotent(tmp_path: Path) -> None:
@@ -87,7 +87,7 @@ async def test_upgrade_from_0006_seals_the_totp_secret(tmp_path: Path) -> None:
             "INSERT INTO settings (key, value) VALUES ('setup.completed_ms', '1')",
         )
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0007"
+    assert current_revision(db) == "0008"
     with closing(sqlite3.connect(db)) as conn:
         (stored,) = conn.execute("SELECT totp_secret FROM account").fetchone()
         (check,) = conn.execute("SELECT value FROM settings WHERE key = 'secrets.check'").fetchone()

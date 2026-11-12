@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 import panoptes
-from panoptes.api import auth, dashboard, health, issues, learning, logs, setup
+from panoptes.api import auth, dashboard, health, issues, learning, logs, setup, streams
 from panoptes.api import settings as settings_routes
 from panoptes.api.guard import Guard
 from panoptes.api.setup import PendingSetups, announce_setup
@@ -113,6 +113,7 @@ def create_app(
     app.include_router(issues.router)
     app.include_router(learning.router)
     app.include_router(logs.router)
+    app.include_router(streams.router)
     if settings.web_dir is not None:
         mount_web(app, settings.web_dir)
     return app
