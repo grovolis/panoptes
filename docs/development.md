@@ -97,7 +97,8 @@ src/panoptes/           the hub
                         model.py, the model provider's settings, the presets and the write-only
                         provider keys, the health endpoint and static file serving
   db/                   the SQLite engine, the tables in schema.py and the Alembic migrations
-  model/                the provider presets, as data (see providers.md)
+  model/                the provider presets, as data (see providers.md), and the adapters
+                        that call Anthropic and OpenAI-compatible APIs
   auth/                 credentials: password rules and Argon2id hashing, the bundled list of common
                         passwords, TOTP, recovery and setup codes, sign-in throttling and session tokens
   store/                what the watcher reads and writes in the database, and the account,
@@ -114,7 +115,8 @@ src/panoptes/           the hub
 tests/unit/             tests of single modules
 tests/integration/      tests against a real SQLite database and the HTTP app
 tests/corpus/           synthetic log lines, with the answer each should get
-tests/fakes/            fake APIs of the systems Panoptes reads, starting with Docker's
+tests/fakes/            fake APIs of the systems Panoptes reads (Docker's) and of the model
+                        providers it calls
 web/                    the web app: TypeScript, Preact and Vite, with its tests in web/src
 scripts/smoke.sh        runs a built image under the documented restrictions and checks it
 scripts/e2e.sh          runs a built image beside a crashing container and checks the issues
@@ -194,4 +196,4 @@ What is tested today:
 
 Coverage of the Python package must stay at 90 % or above.
 
-The design's test plan (section 14 of the [design](specs/2026-11-10-panoptes-design.md)) adds suites as the features arrive. The corpora for level detection, redaction and fingerprinting are here, and so is the issue lifecycle as a state machine, in `tests/unit/pipeline/test_lifecycle.py`, which runs seeded random sequences of observations, quiet runs and triage against it. Still to come are cost accounting, provider adapters against recorded responses, and a fake Home Assistant API for its source. The build uses fakes only and needs no real credentials. Every fixture is synthetic: never paste real log lines, hostnames, addresses or tokens into a test.
+The design's test plan (section 14 of the [design](specs/2026-11-10-panoptes-design.md)) adds suites as the features arrive. The corpora for level detection, redaction and fingerprinting are here, and so is the issue lifecycle as a state machine, in `tests/unit/pipeline/test_lifecycle.py`, which runs seeded random sequences of observations, quiet runs and triage against it. The provider adapters are tested in `tests/integration/test_anthropic_adapter.py` and `test_openai_adapter.py` against fake Anthropic and OpenAI-compatible APIs (`tests/fakes/anthropic.py` and `openai.py`), served on a free local port so that each SDK reaches them over HTTP: the shape of each request for every structured-output capability and way of sending a key, the usage and reported cost read back, refusals and truncation, and every failure mapped to its kind without the key in its text or the logs. Still to come are cost accounting and a fake Home Assistant API for its source. The build uses fakes only and needs no real credentials. Every fixture is synthetic: never paste real log lines, hostnames, addresses or tokens into a test.
