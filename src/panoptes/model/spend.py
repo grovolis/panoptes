@@ -130,6 +130,17 @@ async def spend_state(conn: AsyncConnection, settings: ModelSettings, now_ms: in
     return Spend(month, spent, tokens, state)
 
 
+def triage_choice(settings: ModelSettings) -> tuple[Preset | None, str | None, Price | None]:
+    """The preset, model and price triage uses, which the gate and the cost preview share so
+    that an estimate is always of what a pass would call."""
+    job = settings.triage
+    preset = None if job.preset is None else PRESETS[job.preset]
+    model = None if preset is None else job.model or preset.triage_model
+    if preset is None or model is None:
+        return preset, model, None
+    return preset, model, price_for(preset, model, job.price)
+
+
 async def triage_gate(
     conn: AsyncConnection, box: SecretBox, now_ms: int, *, dry_run: bool = False
 ) -> Gate:
@@ -137,15 +148,13 @@ async def triage_gate(
     its one pass, so that the owner's own setting is never touched."""
     settings = await get_model_settings(conn)
     job = settings.triage
-    preset = None if job.preset is None else PRESETS[job.preset]
-    model = None if preset is None else job.model or preset.triage_model
+    preset, model, price = triage_choice(settings)
 
     def closed(reason: GateReason, price: Price | None = None) -> Gate:
         return Gate(False, reason, preset, model, None, price, job, settings)
 
     if preset is None or model is None:
         return closed("no_provider")
-    price = price_for(preset, model, job.price)
     # A dry run calls nothing and spends nothing, so it needs neither a key nor room under a cap.
     if settings.dry_run or dry_run:
         return closed("dry_run", price)

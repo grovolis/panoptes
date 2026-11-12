@@ -17,8 +17,8 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.db.schema import issue_events, issue_samples, issues, patterns, runs, sources, streams
 from panoptes.model.base import Usage
-from panoptes.model.presets import PRESETS, Price, price_for
-from panoptes.model.spend import cost_micro, usd_text
+from panoptes.model.presets import Price
+from panoptes.model.spend import cost_micro, triage_choice, usd_text
 from panoptes.store.model import ModelSettings
 from panoptes.store.pipeline import OVERFLOW
 from panoptes.store.settings import VOLUME_PRESETS, PipelineSettings
@@ -63,12 +63,9 @@ class Estimate:
 
 
 def triage_price(settings: ModelSettings) -> tuple[Price | None, CostUnknown | None]:
-    job = settings.triage
-    preset = None if job.preset is None else PRESETS[job.preset]
-    model = None if preset is None else job.model or preset.triage_model
+    preset, model, price = triage_choice(settings)
     if preset is None or model is None:
         return None, "no_provider"
-    price = price_for(preset, model, job.price)
     return (None, "unpriced") if price is None else (price, None)
 
 
