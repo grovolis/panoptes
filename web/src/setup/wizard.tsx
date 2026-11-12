@@ -576,7 +576,7 @@ function ModelProvider(props: { onContinue: () => void }) {
                   value={value.base_url ?? ""}
                   required={needsAddress(preset)}
                   placeholder={preset.base_url ?? undefined}
-                  hint={needsAddress(preset) ? addressHint(preset) : undefined}
+                  hint={addressHint(preset)}
                   error={errors["triage.base_url"] ?? errors["digest.base_url"]}
                   onInput={(text) => {
                     setValue({

@@ -68,6 +68,8 @@ export type ModelSettings = {
 const MAX_ABOUT_SETUP = 2000;
 const NO_PRICE =
   "No known price for this model. Enter one to use a cap in dollars.";
+const LOCALHOST =
+  "Inside the Panoptes container, localhost is the container itself. Use the address of the machine that runs the model.";
 
 export function takesAddress(p: Preset): boolean {
   return p.local || p.id === "custom" || p.base_url === null;
@@ -216,7 +218,9 @@ function capabilityName(capability: Capability): string {
   }
 }
 
-export function addressHint(preset: Preset): string {
+export function addressHint(preset: Preset): string | undefined {
+  if (preset.local) return LOCALHOST;
+  if (!needsAddress(preset)) return undefined;
   return preset.id === "azure"
     ? "Azure OpenAI needs your resource's https address."
     : "Custom needs the address of the server.";
@@ -338,7 +342,7 @@ export function JobFields(props: {
               value={value.base_url ?? ""}
               required={needsAddress(preset)}
               placeholder={preset.base_url ?? undefined}
-              hint={needsAddress(preset) ? addressHint(preset) : undefined}
+              hint={addressHint(preset)}
               error={error("base_url")}
               onInput={(text) => {
                 props.onChange({ ...value, base_url: orNull(text) });

@@ -526,3 +526,14 @@ test("a compact job lists the refusals of the fields it leaves out", () => {
   ).toBeInTheDocument();
   expect(screen.queryByText(/^triage\.preset:/)).not.toBeInTheDocument();
 });
+
+test("a local preset's address says what localhost is in the container", async () => {
+  await openModel();
+  const triage = panel("Triage");
+  choose(triage.getByLabelText("Provider"), "ollama");
+  expect(
+    triage.getByText(
+      "Inside the Panoptes container, localhost is the container itself. Use the address of the machine that runs the model.",
+    ),
+  ).toBeInTheDocument();
+});

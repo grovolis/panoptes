@@ -667,6 +667,11 @@ test("a provider without a key needs none to go on", async () => {
     "placeholder",
     "http://localhost:11434/v1",
   );
+  expect(
+    screen.getByText(
+      "Inside the Panoptes container, localhost is the container itself. Use the address of the machine that runs the model.",
+    ),
+  ).toBeInTheDocument();
   press("Continue");
   await screen.findByRole("heading", { name: "Choose volume and privacy" });
   expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
