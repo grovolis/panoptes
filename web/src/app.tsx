@@ -12,6 +12,8 @@ import { Logs } from "./logs/logs";
 import { Link, match, usePath } from "./router";
 import { IgnoreRules } from "./rules/rules";
 import { AccountSettings } from "./settings/account";
+import { SettingsIndex } from "./settings/index";
+import { ModelProviders } from "./settings/model";
 import { Watching } from "./settings/watching";
 import { Wizard } from "./setup/wizard";
 import { Bare, type Section, Shell } from "./shell";
@@ -113,14 +115,32 @@ function pageFor(
       body: (
         <>
           <PageHead title="Settings" />
-          <section class="panel" aria-label="Account and security">
-            <div class="body row">
-              <span>
-                Change the password, make new recovery codes or sign out.
-              </span>
-              <Link href={ACCOUNT_PATH}>Account and security</Link>
-            </div>
-          </section>
+          <SettingsIndex />
+        </>
+      ),
+    };
+  }
+  if (match("/settings/model", path) !== null) {
+    return {
+      current: "settings",
+      body: (
+        <>
+          <PageHead title="Model providers">
+            <Crumbs />
+          </PageHead>
+          <ModelProviders />
+        </>
+      ),
+    };
+  }
+  if (match("/settings/watching", path) !== null) {
+    return {
+      current: "settings",
+      body: (
+        <>
+          <PageHead title="Watching">
+            <Crumbs />
+          </PageHead>
           <Watching />
         </>
       ),
@@ -140,7 +160,8 @@ function pageFor(
     };
   }
   return {
-    current: null,
+    // An address under Settings that names no page is still in Settings.
+    current: path.startsWith("/settings/") ? "settings" : null,
     body: (
       <>
         <PageHead title="No such page" />

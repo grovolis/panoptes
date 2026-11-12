@@ -1,0 +1,817 @@
+import type { ComponentChildren } from "preact";
+import { useEffect, useId, useState } from "preact/hooks";
+
+import { ApiError, api } from "../api";
+import {
+  Badge,
+  Button,
+  ErrorAlert,
+  Panel,
+  TextField,
+  messageOf,
+  useAction,
+} from "../ui";
+
+type Capability = "json_schema" | "json_object" | "prompt_only";
+
+type PresetPrice = {
+  input: string | null;
+  output: string | null;
+  cache_read: string | null;
+  cache_write: string | null;
+};
+
+export type Preset = {
+  id: string;
+  name: string;
+  adapter: string;
+  base_url: string | null;
+  auth: "x_api_key" | "bearer" | "api_key_header" | "none";
+  key_required: boolean;
+  triage_model: string | null;
+  digest_model: string | null;
+  capability: Capability;
+  prices: Record<string, PresetPrice>;
+  local: boolean;
+  tested: boolean;
+};
+
+type Job = "triage" | "digest";
+
+type JobPrice = {
+  input: string;
+  output: string;
+  cache_read: string | null;
+  cache_write: string | null;
+};
+
+export type JobValue = {
+  preset: string | null;
+  model: string | null;
+  base_url: string | null;
+  capability: string | null;
+  price: JobPrice | null;
+};
+
+export type ModelSettings = {
+  triage: JobValue & { key_set: boolean };
+  digest: JobValue & { key_set: boolean };
+  privacy: "standard" | "strict";
+  about_setup: string;
+  dry_run: boolean;
+  keep_request_bodies: boolean;
+  timeout_seconds: number;
+  monthly_cap_usd: string | null;
+  monthly_token_cap: number | null;
+};
+
+const MAX_ABOUT_SETUP = 2000;
+const NO_PRICE =
+  "No known price for this model. Enter one to use a cap in dollars.";
+
+export function takesAddress(p: Preset): boolean {
+  return p.local || p.id === "custom" || p.base_url === null;
+}
+
+export function needsAddress(p: Preset): boolean {
+  return p.base_url === null;
+}
+
+function defaultModel(preset: Preset, job: Job): string | null {
+  return job === "triage" ? preset.triage_model : preset.digest_model;
+}
+
+// A blank field leaves the choice to the preset.
+function orNull(text: string): string | null {
+  return text.trim() === "" ? null : text;
+}
+
+function FieldError(props: { id: string; message: string | undefined }) {
+  if (props.message === undefined) return null;
+  return (
+    <p id={props.id} class="field-error">
+      {props.message}
+    </p>
+  );
+}
+
+function SelectField(props: {
+  label: string;
+  value: string;
+  options: [string, string][];
+  onChange: (value: string) => void;
+  hint?: string;
+  error?: string;
+  children?: ComponentChildren;
+}) {
+  const id = useId();
+  const described = [
+    props.hint === undefined ? "" : `${id}-hint`,
+    props.error === undefined ? "" : `${id}-error`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return (
+    <div class="field">
+      <label for={id}>{props.label}</label>
+      <select
+        id={id}
+        class="input"
+        value={props.value}
+        aria-invalid={props.error === undefined ? undefined : true}
+        aria-describedby={described === "" ? undefined : described}
+        onChange={(event) => {
+          props.onChange(event.currentTarget.value);
+        }}
+      >
+        {props.options.map(([value, text]) => (
+          <option key={value} value={value}>
+            {text}
+          </option>
+        ))}
+      </select>
+      {props.children}
+      {props.hint !== undefined && (
+        <p id={`${id}-hint`} class="hint">
+          {props.hint}
+        </p>
+      )}
+      <FieldError id={`${id}-error`} message={props.error} />
+    </div>
+  );
+}
+
+const PRICE_FIELDS: [keyof JobPrice, string][] = [
+  ["input", "Input"],
+  ["output", "Output"],
+  ["cache_read", "Cache read"],
+  ["cache_write", "Cache write"],
+];
+
+function PriceFields(props: {
+  known: PresetPrice | undefined;
+  value: JobPrice | null;
+  onChange: (price: JobPrice | null) => void;
+  error: string | undefined;
+}) {
+  const id = useId();
+  function change(name: keyof JobPrice, text: string) {
+    const was = props.value ?? {
+      input: "",
+      output: "",
+      cache_read: null,
+      cache_write: null,
+    };
+    const next: JobPrice =
+      name === "input" || name === "output"
+        ? { ...was, [name]: text.trim() }
+        : { ...was, [name]: orNull(text.trim()) };
+    const empty =
+      next.input === "" &&
+      next.output === "" &&
+      next.cache_read === null &&
+      next.cache_write === null;
+    props.onChange(empty ? null : next);
+  }
+  return (
+    <fieldset
+      class="price"
+      aria-describedby={
+        props.error === undefined ? `${id}-hint` : `${id}-hint ${id}-error`
+      }
+    >
+      <legend>Price, in dollars per million tokens</legend>
+      <div class="price-fields">
+        {PRICE_FIELDS.map(([name, label]) => (
+          <TextField
+            key={name}
+            label={label}
+            inputmode="decimal"
+            value={props.value?.[name] ?? ""}
+            placeholder={props.known?.[name] ?? undefined}
+            onInput={(text) => {
+              change(name, text);
+            }}
+          />
+        ))}
+      </div>
+      <p id={`${id}-hint`} class="hint">
+        {props.known === undefined
+          ? NO_PRICE
+          : "Leave empty for the preset's price."}
+      </p>
+      <FieldError id={`${id}-error`} message={props.error} />
+    </fieldset>
+  );
+}
+
+function capabilityName(capability: Capability): string {
+  switch (capability) {
+    case "json_schema":
+      return "JSON schema";
+    case "json_object":
+      return "JSON object";
+    case "prompt_only":
+      return "Prompt only";
+  }
+}
+
+function addressHint(preset: Preset): string {
+  return preset.id === "azure"
+    ? "Azure OpenAI needs your resource's https address."
+    : "Custom needs the address of the server.";
+}
+
+export function JobFields(props: {
+  job: Job;
+  presets: Preset[];
+  value: JobValue;
+  onChange: (v: JobValue) => void;
+  errors: Record<string, string>;
+  compact?: boolean;
+}) {
+  const { job, value } = props;
+  const preset = props.presets.find((p) => p.id === value.preset);
+  const ordered = [
+    ...props.presets.filter((p) => p.tested),
+    ...props.presets.filter((p) => !p.tested),
+  ];
+  const error = (field: string) => props.errors[`${job}.${field}`];
+  const fallback = preset === undefined ? null : defaultModel(preset, job);
+  const priceModel = value.model ?? fallback;
+
+  return (
+    <div class="fields">
+      <SelectField
+        label="Provider"
+        value={value.preset ?? ""}
+        options={[
+          ["", "None (run without a model)"],
+          ...ordered.map((p): [string, string] => [p.id, p.name]),
+        ]}
+        error={error("preset")}
+        onChange={(id) => {
+          // The hub starts a job again when its preset changes, so the form does too.
+          props.onChange({
+            preset: id === "" ? null : id,
+            model: null,
+            base_url: null,
+            capability: null,
+            price: null,
+          });
+        }}
+      >
+        {preset !== undefined && (
+          <div class="badges">
+            {preset.tested ? (
+              <Badge tone="ok">Tested</Badge>
+            ) : (
+              <Badge tone="neu">Community</Badge>
+            )}
+            {preset.local && <Badge tone="neu">Local</Badge>}
+          </div>
+        )}
+      </SelectField>
+      {preset !== undefined && props.compact !== true && (
+        <>
+          <TextField
+            label="Model"
+            value={value.model ?? ""}
+            placeholder={fallback ?? undefined}
+            hint={
+              fallback === null ? undefined : `Leave empty for ${fallback}.`
+            }
+            error={error("model")}
+            onInput={(text) => {
+              props.onChange({ ...value, model: orNull(text) });
+            }}
+          />
+          {takesAddress(preset) && (
+            <TextField
+              label="Address"
+              value={value.base_url ?? ""}
+              required={needsAddress(preset)}
+              placeholder={preset.base_url ?? undefined}
+              hint={needsAddress(preset) ? addressHint(preset) : undefined}
+              error={error("base_url")}
+              onInput={(text) => {
+                props.onChange({ ...value, base_url: orNull(text) });
+              }}
+            />
+          )}
+          <SelectField
+            label="Capability"
+            value={value.capability ?? ""}
+            options={[
+              ["", `Preset's choice (${capabilityName(preset.capability)})`],
+              ["json_schema", "JSON schema"],
+              ["json_object", "JSON object"],
+              ["prompt_only", "Prompt only"],
+            ]}
+            hint="Lower it only if the provider refuses requests."
+            error={error("capability")}
+            onChange={(capability) => {
+              props.onChange({
+                ...value,
+                capability: capability === "" ? null : capability,
+              });
+            }}
+          />
+          {!preset.local && (
+            <PriceFields
+              known={
+                priceModel === null ? undefined : preset.prices[priceModel]
+              }
+              value={value.price}
+              error={error("price")}
+              onChange={(price) => {
+                props.onChange({ ...value, price });
+              }}
+            />
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+export function KeyField(props: {
+  preset: Preset;
+  keySet: boolean;
+  onChanged: (keySet: boolean) => void;
+}) {
+  const [key, setKey] = useState("");
+  const [replacing, setReplacing] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [refusal, setRefusal] = useState<string | undefined>(undefined);
+  const { busy, error, setError, run } = useAction();
+  const confirmId = useId();
+  const path = `/api/settings/model/keys/${encodeURIComponent(props.preset.id)}`;
+
+  if (props.preset.auth === "none") {
+    return <p class="muted">This provider takes no key.</p>;
+  }
+
+  function save() {
+    if (busy) return;
+    // Out of the page's state before the request goes, whatever comes back.
+    const sent = key;
+    setKey("");
+    setRefusal(undefined);
+    void run(async () => {
+      try {
+        const answer = await api<{ key_set: boolean }>("PUT", path, {
+          key: sent,
+        });
+        setReplacing(false);
+        props.onChanged(answer.key_set);
+      } catch (refused) {
+        const reason =
+          refused instanceof ApiError ? refused.fields?.key : undefined;
+        if (reason === undefined) setError(messageOf(refused));
+        else setRefusal(reason);
+      }
+    });
+  }
+
+  function remove() {
+    void run(async () => {
+      const answer = await api<{ key_set: boolean }>("DELETE", path);
+      setConfirming(false);
+      props.onChanged(answer.key_set);
+    });
+  }
+
+  if (props.keySet && !replacing) {
+    return (
+      <div class="key-field stack">
+        <p>A key is set.</p>
+        {confirming ? (
+          <div class="confirm" role="group" aria-labelledby={confirmId}>
+            <p id={confirmId}>
+              Remove the key? Triage stops using the model until a key is set
+              again.
+            </p>
+            <div class="actions">
+              <Button primary disabled={busy} onClick={remove}>
+                Remove
+              </Button>
+              <Button
+                onClick={() => {
+                  setConfirming(false);
+                }}
+              >
+                Keep
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div class="actions">
+            <Button
+              onClick={() => {
+                setError(null);
+                setReplacing(true);
+              }}
+            >
+              Replace key
+            </Button>
+            <Button
+              onClick={() => {
+                setError(null);
+                setConfirming(true);
+              }}
+            >
+              Remove key
+            </Button>
+          </div>
+        )}
+        <ErrorAlert message={error} />
+      </div>
+    );
+  }
+
+  return (
+    // No form of its own: it sits inside the page's form, so Enter is caught here.
+    <div
+      class="key-field stack"
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
+          event.preventDefault();
+          save();
+        }
+      }}
+    >
+      <TextField
+        label="Key"
+        type="password"
+        autocomplete="off"
+        value={key}
+        error={refusal}
+        onInput={setKey}
+      />
+      <div class="actions">
+        <Button primary disabled={busy} onClick={save}>
+          Save key
+        </Button>
+        {replacing && (
+          <Button
+            onClick={() => {
+              setKey("");
+              setRefusal(undefined);
+              setReplacing(false);
+            }}
+          >
+            Keep
+          </Button>
+        )}
+      </div>
+      <ErrorAlert message={error} />
+    </div>
+  );
+}
+
+type Form = {
+  triage: JobValue;
+  digest: JobValue;
+  about_setup: string;
+  timeout_seconds: string;
+  keep_request_bodies: boolean;
+};
+
+function jobValue(job: JobValue): JobValue {
+  return {
+    preset: job.preset,
+    model: job.model,
+    base_url: job.base_url,
+    capability: job.capability,
+    price: job.price,
+  };
+}
+
+function formOf(settings: ModelSettings): Form {
+  return {
+    triage: jobValue(settings.triage),
+    digest: jobValue(settings.digest),
+    about_setup: settings.about_setup,
+    timeout_seconds: String(settings.timeout_seconds),
+    keep_request_bodies: settings.keep_request_bodies,
+  };
+}
+
+function keysOf(settings: ModelSettings): Record<string, boolean> {
+  const keys: Record<string, boolean> = {};
+  for (const job of [settings.digest, settings.triage]) {
+    if (job.preset !== null) keys[job.preset] = job.key_set;
+  }
+  return keys;
+}
+
+const JOB_FIELDS = ["model", "base_url", "capability", "price"] as const;
+
+function jobChanges(
+  before: JobValue,
+  after: JobValue,
+): Partial<JobValue> | null {
+  const changed: Partial<JobValue> = {};
+  if (after.preset !== before.preset) {
+    // The hub drops the rest of the job for a new preset; only what was typed
+    // since, an address the preset needs, say, goes with it.
+    changed.preset = after.preset;
+    for (const field of JOB_FIELDS) {
+      if (after[field] !== null)
+        Object.assign(changed, { [field]: after[field] });
+    }
+    return changed;
+  }
+  for (const field of JOB_FIELDS) {
+    if (JSON.stringify(after[field]) !== JSON.stringify(before[field])) {
+      Object.assign(changed, { [field]: after[field] });
+    }
+  }
+  return Object.keys(changed).length === 0 ? null : changed;
+}
+
+function changesOf(saved: ModelSettings, form: Form): Record<string, unknown> {
+  const body: Record<string, unknown> = {};
+  for (const job of ["triage", "digest"] as const) {
+    const changed = jobChanges(jobValue(saved[job]), form[job]);
+    if (changed !== null) body[job] = changed;
+  }
+  if (form.about_setup !== saved.about_setup) {
+    body.about_setup = form.about_setup;
+  }
+  if (form.timeout_seconds !== String(saved.timeout_seconds)) {
+    // Empty goes as null, which the hub refuses by name.
+    const text = form.timeout_seconds.trim();
+    body.timeout_seconds = text === "" ? null : Number(text);
+  }
+  if (form.keep_request_bodies !== saved.keep_request_bodies) {
+    body.keep_request_bodies = form.keep_request_bodies;
+  }
+  return body;
+}
+
+// Characters as the hub counts them, so that an emoji is one, not two.
+function length(text: string): number {
+  return Array.from(text).length;
+}
+
+function Notes(props: {
+  value: string;
+  error: string | undefined;
+  onInput: (value: string) => void;
+}) {
+  const id = useId();
+  return (
+    <div class="field">
+      <label for={id}>About my setup</label>
+      <textarea
+        id={id}
+        class="input"
+        rows={4}
+        value={props.value}
+        aria-invalid={props.error === undefined ? undefined : true}
+        aria-describedby={
+          props.error === undefined
+            ? `${id}-count ${id}-hint`
+            : `${id}-count ${id}-hint ${id}-error`
+        }
+        onInput={(event) => {
+          props.onInput(event.currentTarget.value);
+        }}
+      />
+      <p id={`${id}-count`} class="hint count">
+        {length(props.value)} / {MAX_ABOUT_SETUP}
+      </p>
+      <p id={`${id}-hint`} class="hint">
+        Sent to the provider with every request. Do not put secrets here.
+      </p>
+      <FieldError id={`${id}-error`} message={props.error} />
+    </div>
+  );
+}
+
+function CheckField(props: {
+  label: string;
+  hint: string;
+  checked: boolean;
+  error: string | undefined;
+  onChange: (checked: boolean) => void;
+}) {
+  const id = useId();
+  return (
+    <div class="field">
+      <label class="check">
+        <input
+          type="checkbox"
+          checked={props.checked}
+          aria-describedby={
+            props.error === undefined ? `${id}-hint` : `${id}-hint ${id}-error`
+          }
+          onChange={(event) => {
+            props.onChange(event.currentTarget.checked);
+          }}
+        />
+        {props.label}
+      </label>
+      <p id={`${id}-hint`} class="hint">
+        {props.hint}
+      </p>
+      <FieldError id={`${id}-error`} message={props.error} />
+    </div>
+  );
+}
+
+export function ModelProviders() {
+  const [presets, setPresets] = useState<Preset[] | null>(null);
+  const [saved, setSaved] = useState<ModelSettings | null>(null);
+  const [form, setForm] = useState<Form | null>(null);
+  const [keys, setKeys] = useState<Record<string, boolean>>({});
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [done, setDone] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const { busy, error, setError, run } = useAction();
+
+  useEffect(() => {
+    Promise.all([
+      api<{ presets: Preset[] }>("GET", "/api/settings/presets"),
+      api<ModelSettings>("GET", "/api/settings/model"),
+    ]).then(
+      ([listed, loaded]) => {
+        setPresets(listed.presets);
+        setSaved(loaded);
+        setForm(formOf(loaded));
+        setKeys(keysOf(loaded));
+      },
+      (failed: unknown) => {
+        setLoadError(messageOf(failed));
+      },
+    );
+  }, []);
+
+  if (presets === null || saved === null || form === null) {
+    return (
+      <Panel title="Triage">
+        <div class="body">
+          {loadError === null && (
+            <p role="status" class="muted">
+              Loading the settings.
+            </p>
+          )}
+          <ErrorAlert message={loadError} />
+        </div>
+      </Panel>
+    );
+  }
+
+  function setJob(job: Job, next: JobValue) {
+    if (form === null || saved === null) return;
+    // Back on the saved preset, its saved fields come back with it.
+    const restored =
+      next.preset !== form[job].preset && next.preset === saved[job].preset
+        ? jobValue(saved[job])
+        : next;
+    setForm({ ...form, [job]: restored });
+  }
+
+  function submit(event: Event) {
+    event.preventDefault();
+    if (form === null || saved === null) return;
+    setDone(false);
+    setErrors({});
+    const body = changesOf(saved, form);
+    void run(async () => {
+      try {
+        const answer =
+          Object.keys(body).length === 0
+            ? saved
+            : await api<ModelSettings>("PATCH", "/api/settings/model", body);
+        setSaved(answer);
+        setForm(formOf(answer));
+        setKeys({ ...keys, ...keysOf(answer) });
+        setDone(true);
+      } catch (refused) {
+        if (refused instanceof ApiError && refused.fields !== undefined) {
+          setErrors(refused.fields);
+        }
+        setError(messageOf(refused));
+      }
+    });
+  }
+
+  // The key goes with the saved preset: until a new one is saved, the key
+  // shown would belong to another provider.
+  function keyFor(job: Job) {
+    if (form === null || saved === null || presets === null) return null;
+    const chosen = form[job].preset;
+    const preset = presets.find((p) => p.id === chosen);
+    if (preset === undefined) return null;
+    if (chosen !== saved[job].preset) {
+      if (preset.auth === "none") return null;
+      return (
+        <p class="muted">
+          The key for {preset.name} can be set once this change is saved.
+        </p>
+      );
+    }
+    const triageShowsIt =
+      job === "digest" &&
+      form.triage.preset === chosen &&
+      saved.triage.preset === chosen;
+    if (triageShowsIt) return null;
+    return (
+      <KeyField
+        key={preset.id}
+        preset={preset}
+        keySet={keys[preset.id] ?? false}
+        onChanged={(keySet) => {
+          setKeys((was) => ({ ...was, [preset.id]: keySet }));
+        }}
+      />
+    );
+  }
+
+  return (
+    <form class="stack" onSubmit={submit} noValidate>
+      <Panel title="Triage">
+        <div class="body stack">
+          <JobFields
+            job="triage"
+            presets={presets}
+            value={form.triage}
+            errors={errors}
+            onChange={(next) => {
+              setJob("triage", next);
+            }}
+          />
+          {keyFor("triage")}
+        </div>
+      </Panel>
+      <Panel title="Digest">
+        <div class="body stack">
+          <p class="muted">
+            The digest is written from a later version on; you can choose its
+            model now.
+          </p>
+          <JobFields
+            job="digest"
+            presets={presets}
+            value={form.digest}
+            errors={errors}
+            onChange={(next) => {
+              setJob("digest", next);
+            }}
+          />
+          {keyFor("digest")}
+        </div>
+      </Panel>
+      <Panel title="Requests">
+        <div class="body stack">
+          <Notes
+            value={form.about_setup}
+            error={errors.about_setup}
+            onInput={(about_setup) => {
+              setForm({ ...form, about_setup });
+            }}
+          />
+          <div class="fields">
+            <TextField
+              label="Request time-out, in seconds"
+              type="number"
+              inputmode="numeric"
+              min={5}
+              max={300}
+              step={1}
+              value={form.timeout_seconds}
+              hint="Default 60. From 5 to 300."
+              error={errors.timeout_seconds}
+              onInput={(timeout_seconds) => {
+                setForm({ ...form, timeout_seconds });
+              }}
+            />
+          </div>
+          <CheckField
+            label="Keep request bodies"
+            hint="Stores each request as it was sent, redacted, for checking. Nothing prunes them yet, so turn it off when done."
+            checked={form.keep_request_bodies}
+            error={errors.keep_request_bodies}
+            onChange={(keep_request_bodies) => {
+              setForm({ ...form, keep_request_bodies });
+            }}
+          />
+        </div>
+      </Panel>
+      <ErrorAlert message={error} />
+      {done && (
+        <p role="status" class="notice ok">
+          Saved.
+        </p>
+      )}
+      <div class="actions form-actions">
+        <Button type="submit" primary disabled={busy}>
+          Save
+        </Button>
+      </div>
+    </form>
+  );
+}

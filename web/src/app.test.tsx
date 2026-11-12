@@ -225,7 +225,7 @@ test("a sign-in after sign-out sends the new CSRF token", async () => {
 });
 
 test("several refusals at once read the sign-in state only once more", async () => {
-  window.history.replaceState(null, "", "/settings");
+  window.history.replaceState(null, "", "/settings/watching");
   const fetched = stubApi({
     "GET /api/health": healthy,
     "GET /api/auth/state": [

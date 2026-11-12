@@ -70,6 +70,7 @@ type TextFieldProps = {
   inputmode?: "numeric" | "decimal" | "text";
   hint?: string;
   error?: string;
+  placeholder?: string;
   min?: number;
   max?: number;
   step?: number | "any";
@@ -92,6 +93,7 @@ export function TextField(props: TextFieldProps) {
     id,
     class: props.code === true ? "input code-input" : "input",
     value: props.value,
+    placeholder: props.placeholder,
     required: props.required ?? false,
     autocomplete: props.autocomplete,
     inputmode: props.inputmode,
