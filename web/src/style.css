@@ -1588,6 +1588,74 @@ a.btn.quiet:hover {
   color: var(--neu);
 }
 
+/* The assessment: what happened, why, what to do. */
+.assess {
+  display: grid;
+  gap: var(--s4);
+  margin: 0;
+}
+
+.assess dt {
+  margin-bottom: var(--s1);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.assess dd {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.assess .next {
+  padding: var(--s3) var(--s4);
+  border-radius: var(--r);
+  background: var(--accent-bg);
+}
+
+.assess .next dd {
+  font-weight: 500;
+}
+
+.assess-stale {
+  margin: var(--s4) var(--s4) 0;
+}
+
+.provenance {
+  display: grid;
+  gap: var(--s1);
+  padding: var(--s3) var(--s4);
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+/* A pin sits in the actions row and in the details, beside or under its label. */
+.field.pin {
+  min-width: 0;
+}
+
+.actions .field.pin {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.actions .field.pin .input {
+  width: auto;
+}
+
+.pin-stream {
+  display: grid;
+  gap: var(--s2);
+  padding: 0 var(--s4) var(--s4);
+}
+
 .facts {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

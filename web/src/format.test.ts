@@ -13,6 +13,7 @@ import {
   rate,
   sourceLabel,
   times,
+  usd,
 } from "./format";
 
 test("ago and clock format as the design shows", () => {
@@ -64,6 +65,16 @@ test("lasting, rate, times and midnight", () => {
   expect(times(1200)).toBe("1,200 times");
 
   expect(midnight(now)).toBe(new Date(2026, 10, 11).getTime());
+});
+
+test("usd keeps two significant digits under a cent", () => {
+  expect(usd("0.000000")).toBe("$0.00");
+  expect(usd("0.000040")).toBe("<$0.0001");
+  expect(usd("0.004213")).toBe("$0.0042");
+  expect(usd("0.000123")).toBe("$0.00012");
+  expect(usd("0.010000")).toBe("$0.01");
+  expect(usd("1.234567")).toBe("$1.23");
+  expect(usd("12.000000")).toBe("$12.00");
 });
 
 test("plural and source labels", () => {

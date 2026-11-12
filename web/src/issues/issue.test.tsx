@@ -144,7 +144,7 @@ test("shows the issue as the design lays it out", async () => {
 
   const assessment = screen.getByRole("region", { name: "Assessment" });
   expect(assessment).toHaveTextContent(
-    "Not assessed. Panoptes assesses issues once a model is set up, in a later version.",
+    "Not assessed yet. The next run assesses it once a model provider is set up in Settings.",
   );
 
   const occurrences = screen.getByRole("region", { name: "Occurrences" });
@@ -340,6 +340,232 @@ test("an observation has no pattern to ignore and no chart", async () => {
   ).toBeInTheDocument();
 });
 
+const VERDICT = {
+  summary: "The hallway sensor stopped answering five times.",
+  cause: "The image changed shortly before.",
+  next_step: "Check the sensor's battery.",
+  by: "model",
+  model: "claude-haiku-5-5",
+  note: null,
+  at_ms: new Date(2026, 10, 3, 9, 30).getTime(),
+  model_severity: "alert",
+  base: "digest",
+};
+
+function assessed(overrides: Body = {}, issue: Body = {}) {
+  return detail({
+    severity: "alert",
+    assessment: { ...VERDICT, ...overrides },
+    ...issue,
+  });
+}
+
+test("shows the verdict and who decided it", async () => {
+  open(assessed());
+  const panel = await screen.findByRole("region", { name: "Assessment" });
+  expect(within(panel).getByText("Alert")).toHaveClass("badge", "att");
+  expect(
+    within(panel).getByText("What happened").nextSibling,
+  ).toHaveTextContent("The hallway sensor stopped answering five times.");
+  expect(within(panel).getByText("Likely cause").nextSibling).toHaveTextContent(
+    "The image changed shortly before.",
+  );
+  const next = within(panel).getByText("Next step");
+  expect(next.nextSibling).toHaveTextContent("Check the sensor's battery.");
+  expect(next.closest("div")).toHaveClass("next");
+  expect(panel).toHaveTextContent(
+    `Assessed by claude-haiku-5-5 ${clock(VERDICT.at_ms)}.`,
+  );
+  expect(panel).not.toHaveTextContent("Not assessed yet");
+  expect(panel).not.toHaveTextContent("It changed since");
+});
+
+test("a digest or ignore verdict is a neutral badge", async () => {
+  open(assessed({}, { severity: "digest" }));
+  const panel = await screen.findByRole("region", { name: "Assessment" });
+  expect(within(panel).getByText("Digest")).toHaveClass("badge", "neu");
+});
+
+test("renders verdict as text", async () => {
+  const hostile = "<img src=x onerror=alert(1)>";
+  open(assessed({ summary: hostile, cause: hostile, note: hostile }));
+  const panel = await screen.findByRole("region", { name: "Assessment" });
+  expect(within(panel).getAllByText(hostile).length).toBeGreaterThan(0);
+  expect(document.querySelector("img")).toBeNull();
+});
+
+test("says a template wrote it", async () => {
+  open(
+    assessed({
+      by: "template",
+      model: null,
+      cause: null,
+      next_step: null,
+      note: null,
+    }),
+  );
+  const panel = await screen.findByRole("region", { name: "Assessment" });
+  expect(panel).toHaveTextContent(
+    `Written by Panoptes from a fixed template, since the model was not asked. ${clock(VERDICT.at_ms)}.`,
+  );
+  expect(within(panel).queryByText("Likely cause")).toBeNull();
+  expect(within(panel).queryByText("Next step")).toBeNull();
+});
+
+test("says a rule decided it, with its note", async () => {
+  open(assessed({ by: "rule", model: null, note: "A hard rule applies." }));
+  const panel = await screen.findByRole("region", { name: "Assessment" });
+  expect(panel).toHaveTextContent("Decided by a rule. A hard rule applies.");
+});
+
+test("says the owner's pin decided it", async () => {
+  open(assessed({ by: "owner", model: null }, { pin: "alert" }));
+  const panel = await screen.findByRole("region", { name: "Assessment" });
+  expect(panel).toHaveTextContent(
+    `Decided by your pin. ${clock(VERDICT.at_ms)}.`,
+  );
+});
+
+test("shows the fallback note", async () => {
+  open(
+    assessed({
+      by: "fallback",
+      model: null,
+      note: "Triage failed, so this was put in the digest.",
+    }),
+  );
+  const panel = await screen.findByRole("region", { name: "Assessment" });
+  expect(panel).toHaveTextContent(
+    "Triage failed, so this was put in the digest.",
+  );
+  expect(panel.textContent.match(/Triage failed/g)).toHaveLength(1);
+});
+
+test("a note follows a model verdict as its own line", async () => {
+  open(assessed({ note: "The reply was cut short." }));
+  const panel = await screen.findByRole("region", { name: "Assessment" });
+  expect(panel).toHaveTextContent("The reply was cut short.");
+});
+
+test("says it changed since the assessment", async () => {
+  open(assessed({}, { severity: null, status: "returned" }));
+  const panel = await screen.findByRole("region", { name: "Assessment" });
+  expect(panel).toHaveTextContent(
+    "It changed since this assessment, which the next run will make again.",
+  );
+  expect(within(panel).getByText("What happened")).toBeInTheDocument();
+  expect(within(panel).queryByText("Alert")).toBeNull();
+});
+
+test("says not assessed yet and links to model settings", async () => {
+  open(detail({ severity: null }));
+  const panel = await screen.findByRole("region", { name: "Assessment" });
+  expect(panel).toHaveTextContent(
+    "Not assessed yet. The next run assesses it once a model provider is set up in Settings.",
+  );
+  expect(within(panel).getByRole("link", { name: "Settings" })).toHaveAttribute(
+    "href",
+    "/settings/model",
+  );
+});
+
+test("pins the issue and reloads it", async () => {
+  const fetched = open(
+    [{ body: detail() }, { body: assessed({ by: "owner" }, { pin: "alert" }) }],
+    { "POST /api/issues/42/pin": { body: row({ pin: "alert" }) } },
+  );
+  await screen.findByRole("heading", {
+    level: 1,
+    name: "Device not responding",
+  });
+  const pin = screen.getByLabelText("Pin");
+  expect(
+    within(pin)
+      .getAllByRole("option")
+      .map((o) => o.textContent),
+  ).toEqual(["No pin", "Always alert", "Always digest", "Ignore"]);
+  expect(pin).toHaveValue("");
+  fireEvent.change(pin, { target: { value: "alert" } });
+  await result("Pinned to always alert.");
+  const [call] = fetched.to("POST /api/issues/42/pin");
+  expect(call?.body).toEqual({ pin: "alert" });
+  expect(call?.headers.get("X-CSRF-Token")).toBe("token-session");
+  await waitFor(() => {
+    expect(fetched.to("GET /api/issues/42")).toHaveLength(2);
+  });
+  expect(screen.getByLabelText("Pin")).toHaveValue("alert");
+});
+
+test("removing the pin sends null and says so", async () => {
+  const fetched = open(detail({ pin: "digest" }), {
+    "POST /api/issues/42/pin": { body: row({ pin: null }) },
+  });
+  await screen.findByRole("heading", {
+    level: 1,
+    name: "Device not responding",
+  });
+  const pin = screen.getByLabelText("Pin");
+  expect(pin).toHaveValue("digest");
+  fireEvent.change(pin, { target: { value: "" } });
+  await result("Pin removed.");
+  expect(fetched.to("POST /api/issues/42/pin")[0]?.body).toEqual({ pin: null });
+});
+
+test("pins the stream", async () => {
+  const fetched = open(
+    [{ body: detail() }, { body: detail({ stream_pin: "ignore" }) }],
+    { "POST /api/streams/11/pin": { body: { id: 11, pin: "ignore" } } },
+  );
+  await screen.findByRole("heading", {
+    level: 1,
+    name: "Device not responding",
+  });
+  const details = screen.getByRole("region", { name: "Details" });
+  expect(details).toHaveTextContent(
+    "Applies to every issue on app. A pin on the issue beats it.",
+  );
+  fireEvent.change(within(details).getByLabelText("Stream pin"), {
+    target: { value: "ignore" },
+  });
+  await result("Pinned to ignore.");
+  expect(fetched.to("POST /api/streams/11/pin")[0]?.body).toEqual({
+    pin: "ignore",
+  });
+  await waitFor(() => {
+    expect(fetched.to("GET /api/issues/42")).toHaveLength(2);
+  });
+  expect(within(details).getByLabelText("Stream pin")).toHaveValue("ignore");
+});
+
+test("an issue without a stream has no stream pin", async () => {
+  open(detail({ stream: null, kind: "observation" }));
+  await screen.findByRole("heading", {
+    level: 1,
+    name: "Device not responding",
+  });
+  expect(screen.queryByLabelText("Stream pin")).toBeNull();
+  expect(screen.getByLabelText("Pin")).toBeInTheDocument();
+});
+
+test("a pin the hub refuses shows its sentence", async () => {
+  open(detail(), {
+    "POST /api/issues/42/pin": {
+      status: 500,
+      body: { detail: "The database is busy." },
+    },
+  });
+  await screen.findByRole("heading", {
+    level: 1,
+    name: "Device not responding",
+  });
+  fireEvent.change(screen.getByLabelText("Pin"), {
+    target: { value: "ignore" },
+  });
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The database is busy.",
+  );
+});
+
 test("pins, flapping and learning show as words", async () => {
   open(detail({ pin: "ignore", flapping: true, during_learning: true }));
   expect(await screen.findByText("Pinned to ignore")).toHaveClass(
@@ -357,8 +583,7 @@ test("no model, spend or alert figures appear anywhere", async () => {
     name: "Device not responding",
   });
   const text = document.body.textContent;
-  expect(text).not.toMatch(/spend|\$|alert sent|digest|written by/i);
-  expect(text.match(/model/gi) ?? []).toHaveLength(1);
+  expect(text).not.toMatch(/spend|\$|alert sent/i);
 });
 
 test("hostile text from the API renders as text and wraps", async () => {

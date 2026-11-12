@@ -13,7 +13,7 @@ import {
   Panel,
   useAction,
 } from "../ui";
-import { type IssueRow, LEVELS, statusWord } from "./issue";
+import { type IssueRow, LEVELS, severityWord, statusWord } from "./issue";
 
 type Status = "open" | "resolved" | "all";
 
@@ -22,6 +22,7 @@ type Filters = {
   source: string;
   level: string;
   kind: string;
+  severity: string;
 };
 
 type Page = { issues: IssueRow[]; next: number | null };
@@ -49,6 +50,13 @@ const KINDS: [string, string][] = [
   ["observation", "Observations"],
 ];
 
+const SEVERITIES: [string, string][] = [
+  ["", "Any"],
+  ["alert", "Alert"],
+  ["digest", "Digest"],
+  ["ignore", "Ignore"],
+];
+
 const PAGE_SIZE = 50;
 
 const NOUNS: Record<Status, string> = {
@@ -70,6 +78,7 @@ function filtersOf(query: URLSearchParams): Filters {
     source: /^[1-9]\d{0,15}$/.test(source) ? source : "",
     level: oneOf(query.get("level"), MIN_LEVELS),
     kind: oneOf(query.get("kind"), KINDS),
+    severity: oneOf(query.get("severity"), SEVERITIES),
   };
 }
 
@@ -79,6 +88,7 @@ function address(filters: Filters): string {
   if (filters.source !== "") query.set("source", filters.source);
   if (filters.level !== "") query.set("level", filters.level);
   if (filters.kind !== "") query.set("kind", filters.kind);
+  if (filters.severity !== "") query.set("severity", filters.severity);
   const search = query.toString();
   return search === "" ? "/issues" : `/issues?${search}`;
 }
@@ -88,13 +98,19 @@ function request(filters: Filters, before: number | null): string {
   if (filters.source !== "") query.set("source_id", filters.source);
   if (filters.level !== "") query.set("min_level", filters.level);
   if (filters.kind !== "") query.set("kind", filters.kind);
+  if (filters.severity !== "") query.set("severity", filters.severity);
   query.set("limit", String(PAGE_SIZE));
   if (before !== null) query.set("before_id", String(before));
   return `/api/issues?${query.toString()}`;
 }
 
 function narrowed(filters: Filters): boolean {
-  return filters.source !== "" || filters.level !== "" || filters.kind !== "";
+  return (
+    filters.source !== "" ||
+    filters.level !== "" ||
+    filters.kind !== "" ||
+    filters.severity !== ""
+  );
 }
 
 function Select(props: {
@@ -134,7 +150,15 @@ function Empty(props: { filters: Filters }) {
   return (
     <p class="body muted">
       No {noun} match these filters.{" "}
-      <Link href={address({ ...filters, source: "", level: "", kind: "" })}>
+      <Link
+        href={address({
+          ...filters,
+          source: "",
+          level: "",
+          kind: "",
+          severity: "",
+        })}
+      >
         Clear the filters
       </Link>
     </p>
@@ -177,6 +201,9 @@ function Rows(props: { issues: IssueRow[]; kinds: Map<number, string> }) {
                   <Badge tone={tone}>{word}</Badge>
                   {issue.hard_rule && <Badge tone="ser">Serious</Badge>}
                   {issue.muted && <Badge tone="neu">Muted</Badge>}
+                  {issue.severity !== null && (
+                    <span class="tag">{severityWord(issue.severity)[1]}</span>
+                  )}
                 </span>
               </td>
               <td class="title">
@@ -332,6 +359,14 @@ export function IssueList() {
           options={MIN_LEVELS}
           onChange={(level) => {
             choose({ level });
+          }}
+        />
+        <Select
+          label="Severity"
+          value={filters.severity}
+          options={SEVERITIES}
+          onChange={(severity) => {
+            choose({ severity });
           }}
         />
         <Select
