@@ -5,7 +5,7 @@
 A self-hosted log watcher for small setups. It will read the logs and health of your Docker hosts and Home Assistant, and tell you when something needs your attention.
 
 > [!IMPORTANT]
-> **Status.** Pre-release: the hub watches the Docker host it runs on and remembers the problems it finds, and once a model provider is set up through its API it has a model judge what its filters leave, within a monthly spending cap. The web app has the first-start setup, sign-in, the dashboard, the issues, the logs, ignore rules, learning, the watching settings and the model provider and its key, and the hub sends no alert or digest yet. Not yet useful to run beyond trying it.
+> **Status.** Pre-release: the hub watches the Docker host it runs on and remembers the problems it finds, and once a model provider is set up, in the web app's setup or its settings, it has a model judge what its filters leave, within a monthly spending cap. The web app has the first-start setup, sign-in, the dashboard, the issues with the model's verdicts, the logs, ignore rules, learning and the settings (the model provider and its key, volume and privacy, spending, the dry-run switch, watching and diagnostics), and the hub sends no alert or digest yet. Not yet useful to run beyond trying it.
 
 ## What Panoptes will do
 
@@ -74,7 +74,7 @@ On first start, and at every start until an account exists, the hub writes a new
 docker compose logs panoptes
 ```
 
-Look for the line `Panoptes is not set up yet. Open the web app and enter the setup code …`. The wizard then makes the account with a password and an authenticator app, shows ten one-time recovery codes to keep somewhere safe, asks whether to watch the Docker host the hub runs on, then which model provider to use, if any, and how much to send it and what to hide from it. Nothing is saved until the authenticator's code is confirmed, so a setup left halfway starts again. Open <http://localhost:7266> and the web app shows the wizard on first start, and after that a sign-in with the password and a code from the authenticator, or a recovery code. Once signed in you can change the password, make new recovery codes, sign out, and change how often Panoptes reads and what it treats as a problem.
+Look for the line `Panoptes is not set up yet. Open the web app and enter the setup code …`. The wizard then makes the account with a password and an authenticator app, shows ten one-time recovery codes to keep somewhere safe, asks whether to watch the Docker host the hub runs on, then which model provider to use, if any, and how much to send it and what to hide from it. Nothing is saved until the authenticator's code is confirmed, so a setup left halfway starts again. Open <http://localhost:7266> and the web app shows the wizard on first start, and after that a sign-in with the password and a code from the authenticator, or a recovery code. Once signed in you can change the password, make new recovery codes, sign out, choose the model provider and its key, set how much is sent to the model and what is hidden from it, cap the month's spending, try a dry run, and change how often Panoptes reads and what it treats as a problem.
 
 To see what it has found:
 
