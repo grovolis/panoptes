@@ -22,9 +22,11 @@ import time
 import traceback
 import uuid
 from collections import Counter, deque
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from itertools import chain
 from pathlib import Path
+from typing import NamedTuple
 
 import regex
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
@@ -49,9 +51,10 @@ from panoptes.sources.base import (
 )
 from panoptes.store import pipeline as store
 from panoptes.store.model import link_calls
-from panoptes.store.pipeline import IgnoreRules, IssueKey, PatternCount, StoredSource
+from panoptes.store.pipeline import OVERFLOW, IgnoreRules, IssueKey, PatternCount, StoredSource
 from panoptes.store.settings import PipelineSettings, get_pipeline_settings
 from panoptes.triage.phase import DryRunSink, TriageTally, triage_pass
+from panoptes.triage.request import Sample
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +71,11 @@ _TITLE_CHARS = 300
 # What one stored sample may hold. An event is up to fifty lines of the line limit, which is far
 # more than anyone reads or a model should be sent.
 _SAMPLE_BYTES = 8_192
+_CONTEXT_LINE_BYTES = 1_024
+# How far back the window of a sample's context may reach for the start of the lines with no
+# level before it, such as a key block of a few hundred lines logged a line at a time.
+_CONTEXT_LOOKBACK_EVENTS = 1_024
+_CONTEXT_LOOKBACK_CHARS = 262_144
 _NEW = frozenset({Transition.CREATED, Transition.RETURNED})
 TOO_SLOW = "This pattern took too long on a log line and was passed over."
 UNUSABLE = "This pattern cannot be used and is passed over."
@@ -164,27 +172,42 @@ class _Lease:
         return self.started_ms + int((time.monotonic() - self.clock) * 1000) + _LEASE_MS
 
 
+class _Pick(NamedTuple):
+    at_ms: int
+    text: str
+    # The event's place in its batch, which its context lines are read around.
+    position: int = -1
+
+
 @dataclass
 class _Group:
     """The candidates of one fingerprint in one batch, holding only the samples it may keep."""
 
     title: str
-    first: list[tuple[int, str]]
-    recent: deque[tuple[int, str]]
+    first: list[_Pick]
+    recent: deque[_Pick]
     level: Level | None = None
     count: int = 0
     latest_ms: int = 0
     hours: Counter[int] = field(default_factory=Counter)
+    # The context lines of the kept samples, by their place in the batch.
+    context: dict[int, tuple[str, ...]] = field(default_factory=dict)
 
-    def add(self, at_ms: int, text: str, level: Level | None, keep_first: int) -> None:
+    def add(self, pick: _Pick, level: Level | None, keep_first: int) -> None:
         self.count += 1
-        self.latest_ms = max(self.latest_ms, at_ms)
-        self.hours[_hour(at_ms)] += 1
+        self.latest_ms = max(self.latest_ms, pick.at_ms)
+        self.hours[_hour(pick.at_ms)] += 1
         if level is not None and (self.level is None or level > self.level):
             self.level = level
         if len(self.first) < keep_first:
-            self.first.append((at_ms, text))
-        self.recent.append((at_ms, text))
+            self.first.append(pick)
+        self.recent.append(pick)
+
+    def samples(self) -> tuple[list[Sample], list[Sample]]:
+        def kept(pick: _Pick) -> Sample:
+            return Sample(pick.at_ms, pick.text, self.context.get(pick.position, ()))
+
+        return [kept(p) for p in self.first], [kept(p) for p in self.recent]
 
 
 class _AlreadyRead(Exception):
@@ -478,13 +501,14 @@ async def _run_stream(
         async with run.engine.connect() as conn:
             stored = await store.get_stream(conn, source.id, info.key)
             rules = await store.get_ignore_rules(conn, None if stored is None else stored.id)
+            known = await _known(conn, run, source, stored)
         batch, reset = await _read(run, src, info, stored)
         # The work on the text runs in a thread, and before the write transaction opens, so that
         # the event loop serving HTTP and the database's writers wait for neither.
         sorted_ = (
             None
             if batch is None
-            else await asyncio.to_thread(_sort, run, source.id, info.key, batch, rules)
+            else await asyncio.to_thread(_sort, run, source.id, info.key, batch, rules, known)
         )
         async with run.engine.begin() as conn:
             counted = await _record_stream(conn, run, source, info, stored, batch, sorted_, reset)
@@ -498,6 +522,26 @@ async def _run_stream(
         return sentence if isinstance(exc, ConnectionLost) else None
     tally.add(counted)
     return None
+
+
+async def _known(
+    conn: AsyncConnection, run: _Run, source: StoredSource, stored: store.StoredStream | None
+) -> frozenset[str] | None:
+    """The fingerprints a first sighting is told from, or None when there are no first sightings
+    to look for on this stream in this pass."""
+    settings = run.settings
+    # A stream read for the first time, or a source still learning, would make every pattern a
+    # first sighting.
+    if not settings.triage_first_sightings or stored is None:
+        return None
+    if source.learning_until_ms > run.now_ms:
+        return None
+    known = await store.known_fingerprints(conn, stored.id)
+    # Past the cap on patterns, a pattern the index never held cannot be told from one it had no
+    # room for.
+    if not known or OVERFLOW in known or len(known) >= settings.max_patterns_per_stream:
+        return None
+    return known
 
 
 async def _read(
@@ -688,18 +732,28 @@ class _Sorted:
 
 
 def _sort(
-    run: _Run, source_id: int, stream_key: str, batch: LogBatch, rules: IgnoreRules
+    run: _Run,
+    source_id: int,
+    stream_key: str,
+    batch: LogBatch,
+    rules: IgnoreRules,
+    known: frozenset[str] | None = None,
 ) -> _Sorted:
+    """Count a batch's events and group its candidates. `known` is the stream's pattern index
+    when an event of a pattern it never held is to be a candidate too."""
     settings = run.settings
     out = _Sorted()
-    for event in batch_events(batch.lines, settings.max_line_bytes):
+    read: Iterable[LogEvent] = batch_events(batch.lines, settings.max_line_bytes)
+    # Held whole only when the lines around a sample are wanted.
+    in_order = list(read) if settings.triage_context_lines else []
+    for position, event in enumerate(in_order or read):
         text = run.redactor.redact(event.text)
         at_ms = event.ts_ns // 1_000_000
         shape = template(text)
         fp = fingerprint(source_id, stream_key, shape)
         candidate = is_candidate(
             LogEvent(event.ts_ns, text, event.level, event.lines), settings.min_level
-        )
+        ) or _first_sighting(known, fp, event.level)
         out.events += 1
         out.latest_ms = at_ms if out.latest_ms is None else max(out.latest_ms, at_ms)
         out.patterns[fp] = _counted(out.patterns.get(fp), event.level, at_ms)
@@ -714,8 +768,70 @@ def _sort(
         group = out.groups.get(fp)
         if group is None:
             group = out.groups[fp] = _Group(shape, [], deque(maxlen=settings.samples_recent))
-        group.add(at_ms, _sample(text), event.level, settings.samples_first)
+        group.add(_Pick(at_ms, _sample(text), position), event.level, settings.samples_first)
+    if in_order:
+        # Only for the samples kept, which are known once the whole batch is sorted.
+        for group in out.groups.values():
+            for pick in chain(group.first, group.recent):
+                if pick.position not in group.context:
+                    group.context[pick.position] = _context(
+                        run.redactor, in_order, pick.position, settings.triage_context_lines
+                    )
     return out
+
+
+def _first_sighting(known: frozenset[str] | None, fp: str, level: Level | None) -> bool:
+    # A line with no level is most often a piece of something longer, such as a key block
+    # written a line at a time, which redaction recognises only whole; alone it may be a secret.
+    return known is not None and level is not None and fp not in known
+
+
+def _context(
+    redactor: Redactor, events: Sequence[LogEvent], position: int, lines: int
+) -> tuple[str, ...]:
+    """The `lines` lines on either side of an event, redacted, each cut to a kibibyte, or none
+    when they cannot be shown to be free of a secret that spans lines."""
+    start = _context_start(events, position, lines)
+    if start is None:
+        return ()
+    behind = "\n".join(event.text for event in events[start:position])
+    ahead = "\n".join(event.text for event in events[position + 1 : position + 1 + lines])
+    parts = [behind, events[position].text, ahead]
+    alone = [redactor.redact(part) if part else "" for part in parts]
+    # The window is redacted as one text, so that a secret that spans lines is recognised
+    # whatever side of the sample it starts on. Its lines can be told apart again only if no
+    # redaction crossed from one part into the next, which is when the parts redacted alone
+    # come to the same text.
+    present = [i for i, part in enumerate(parts) if part]
+    together = redactor.redact("\n".join(parts[i] for i in present))
+    if together != "\n".join(alone[i] for i in present):
+        return ()
+    before = alone[0].split("\n")[-lines:] if behind else []
+    after = alone[2].split("\n")[:lines] if ahead else []
+    return tuple(_cut(line, _CONTEXT_LINE_BYTES) for line in before + after)
+
+
+def _context_start(events: Sequence[LogEvent], position: int, lines: int) -> int | None:
+    """Where the window of a sample's context starts: `lines` events back, and further back
+    across any lines with no level, to the event with a level before them. A run of such lines
+    is most often a block logged a line at a time, whose first line redaction needs to see.
+    None when no such event is within reach, since what came before cannot then be placed."""
+    start, size = position, 0
+    while start > 0 and (position - start < lines or events[start].level is None):
+        if position - start >= _CONTEXT_LOOKBACK_EVENTS or size > _CONTEXT_LOOKBACK_CHARS:
+            return None
+        start -= 1
+        size += len(events[start].text)
+    return start if events[start].level is not None else None
+
+
+def _cut(text: str, limit: int) -> str:
+    """At most `limit` bytes, the marker of a cut included."""
+    encoded = text.encode("utf-8")
+    if len(encoded) <= limit:
+        return text
+    room = limit - len(TRUNCATED.encode("utf-8"))
+    return encoded[:room].decode("utf-8", errors="ignore") + TRUNCATED
 
 
 def _sample(text: str) -> str:
@@ -905,11 +1021,12 @@ async def _observe_issue(
         await store.update_issue(conn, issue_id, observed, level=group.level)
     if key.kind == "log":
         await store.add_issue_hours(conn, issue_id, group.hours)
+    first, recent = group.samples()
     await store.add_samples(
         conn,
         issue_id,
-        first=group.first,
-        recent=list(group.recent),
+        first=first,
+        recent=recent,
         keep_first=run.settings.samples_first,
         keep_recent=run.settings.samples_recent,
     )
@@ -940,7 +1057,7 @@ async def _raise_observation(
     observation: Observation,
     tally: _Tally,
 ) -> None:
-    sample = (run.now_ms, observation.detail)
+    sample = _Pick(run.now_ms, observation.detail)
     group = _Group(observation.title, [sample], deque([sample]), count=1)
     key = IssueKey(source.id, stream_id, "observation", f"obs:{observation.key}")
     found = await store.find_issues(conn, source.id, stream_id, key.kind, [key.key])

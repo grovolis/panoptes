@@ -7,17 +7,21 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from panoptes.pipeline.types import Level
 from panoptes.store.settings import (
+    VOLUME_PRESETS,
     InvalidSettings,
     get_pipeline_settings,
     pipeline_bounds,
     pipeline_defaults,
     set_pipeline_settings,
+    volume_of,
 )
 
 INVALID_REQUEST = "The request is not valid."
 INVALID_SETTINGS = "Some settings are not valid."
 TOO_LARGE = "The request is too large."
+NOT_A_PRESET = "Must be frugal, balanced or thorough."
 
 # Far above a body that changes every setting, so that a huge one is refused before it is parsed.
 MAX_BODY_BYTES = 16_384
@@ -42,17 +46,18 @@ async def read_body(request: Request) -> bytes:
     return bytes(received)
 
 
-async def _pipeline(request: Request) -> JSONResponse:
+async def _pipeline(request: Request, **extra: object) -> JSONResponse:
     async with request.app.state.engine.connect() as conn:
         current = await get_pipeline_settings(conn)
     # A level is sent as its number, which is what is stored and what a client sends back.
     values = {
-        name: int(value) if isinstance(value, int) else value
+        name: int(value) if isinstance(value, Level) else value
         for name, value in dataclasses.asdict(current).items()
     }
     bounds = {name: [int(low), int(high)] for name, (low, high) in pipeline_bounds().items()}
     return JSONResponse(
         {
+            **extra,
             "values": values,
             "defaults": pipeline_defaults(),
             "bounds": bounds,
@@ -82,3 +87,35 @@ async def change_pipeline(request: Request) -> JSONResponse:
         fields = {name[:MAX_KEY_ECHOED]: reason for name, reason in error.fields.items()}
         return JSONResponse(status_code=422, content={"detail": INVALID_SETTINGS, "fields": fields})
     return await _pipeline(request)
+
+
+@router.get("/api/settings/volume")
+async def read_volume(request: Request) -> JSONResponse:
+    async with request.app.state.engine.connect() as conn:
+        current = await get_pipeline_settings(conn)
+    return JSONResponse(
+        {
+            "preset": volume_of(current),
+            "presets": {name: dict(values) for name, values in VOLUME_PRESETS.items()},
+        }
+    )
+
+
+@router.put("/api/settings/volume")
+async def choose_volume(request: Request) -> JSONResponse:
+    """Fill the settings a preset sets; custom is what editing any of them by hand makes."""
+    try:
+        chosen: Any = json.loads(await read_body(request))
+    except ValueError, RecursionError:
+        raise HTTPException(status_code=422, detail=INVALID_REQUEST) from None
+    if not isinstance(chosen, dict) or set(chosen) != {"preset"}:
+        raise HTTPException(status_code=422, detail=INVALID_REQUEST)
+    preset = chosen["preset"]
+    if not isinstance(preset, str) or preset not in VOLUME_PRESETS:
+        return JSONResponse(
+            status_code=422,
+            content={"detail": INVALID_SETTINGS, "fields": {"preset": NOT_A_PRESET}},
+        )
+    async with request.app.state.engine.begin() as conn:
+        await set_pipeline_settings(conn, VOLUME_PRESETS[preset])
+    return await _pipeline(request, preset=preset)

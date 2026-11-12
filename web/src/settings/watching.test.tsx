@@ -117,6 +117,39 @@ test("an empty field is sent as missing so that the server names it", async () =
   ).toBeNull();
 });
 
+test("the triage level is a choice of levels and a switch is left out of the form", async () => {
+  const fetched = await openWatching({
+    "GET /api/settings/pipeline": {
+      body: {
+        values: {
+          ...pipeline.values,
+          triage_min_level: 30,
+          triage_first_sightings: false,
+        },
+        defaults: {
+          ...pipeline.defaults,
+          triage_min_level: 30,
+          triage_first_sightings: false,
+        },
+        bounds: { ...pipeline.bounds, triage_min_level: [10, 50] },
+        after_restart: ["interval_seconds"],
+      },
+    },
+    "PATCH /api/settings/pipeline": { body: pipeline },
+  });
+  const level = screen.getByLabelText("Lowest log level sent to the model");
+  expect(level.tagName).toBe("SELECT");
+  expect(level).toHaveValue("30");
+  press("Save settings");
+  expect(await screen.findByText("Settings saved.")).toBeInTheDocument();
+  expect(fetched.to("PATCH /api/settings/pipeline")[0]?.body).toEqual({
+    interval_seconds: 300,
+    min_level: 30,
+    escalation_multiple: 5,
+    triage_min_level: 30,
+  });
+});
+
 function fireSelect(label: string, value: string) {
   const select = screen.getByLabelText(label);
   (select as HTMLSelectElement).value = value;

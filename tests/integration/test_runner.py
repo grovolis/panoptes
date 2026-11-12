@@ -1590,3 +1590,216 @@ async def test_a_pass_that_stops_early_leaves_its_issues_new_for_the_next_pass(
     s = await env.run(T0 + 5 * MIN)
     [issue] = await env.issues()
     assert (issue.status, issue.count, s.errors) == ("untriaged", 2, ())
+
+
+# --- volume: first sightings and context lines --------------------------------------------------
+
+DASHES = "-" * 5  # split, so that the source holds no key block for secret scanners
+KEY_LINE = secret_corpus.KEY_BODY[0]
+
+
+async def contexts(env: Env, issue_id: int) -> list[list[str] | None]:
+    table = schema.issue_samples
+    rows = await env.rows(table, table.c.issue_id == issue_id)
+    return [r.context for r in sorted(rows, key=lambda r: (r.at_ms, r.id))]
+
+
+async def test_first_sightings_make_issues_of_new_patterns_on_a_known_stream(env: Env) -> None:
+    await env.setting("pipeline.triage_first_sightings", True)
+    app = env.fake.add("app", lines=[info("request served")])
+    s = await env.run(T0)
+    assert (s.candidates, s.new_issues) == (0, 0)
+    env.fake.log(app, [info("request served"), info("cache warmed in 3s")], at_ms=T0 + MIN)
+    s = await env.run(T0 + 5 * MIN)
+    assert (s.events_read, s.candidates, s.new_issues) == (2, 1, 1)
+    [issue] = await env.issues()
+    assert (issue.title, issue.level, issue.status) == ("INFO cache warmed in <n>", 20, "untriaged")
+    env.fake.log(app, [info("cache warmed in 5s")], at_ms=T0 + 6 * MIN)
+    s = await env.run(T0 + 10 * MIN)
+    assert (s.candidates, s.new_issues) == (0, 0)
+    assert (await env.issue(issue.key)).count == 1
+
+
+async def test_first_sightings_are_off_by_default(env: Env) -> None:
+    app = env.fake.add("app", lines=[info("request served")])
+    await env.run(T0)
+    env.fake.log(app, [info("cache warmed in 3s")], at_ms=T0 + MIN)
+    s = await env.run(T0 + 5 * MIN)
+    assert s.candidates == 0 and await env.issues() == []
+
+
+async def test_first_sightings_skip_a_brand_new_stream(env: Env) -> None:
+    await env.setting("pipeline.triage_first_sightings", True)
+    app = env.fake.add("app", lines=[info("request served")])
+    await env.run(T0)
+    env.fake.add("web", lines=[info("page rendered")])
+    env.fake.log(app, [info("cache warmed in 3s")], at_ms=T0 + MIN)
+    s = await env.run(T0 + 5 * MIN)
+    assert s.new_issues == 1
+    [issue] = await env.issues()
+    assert issue.stream_id == (await env.stream("app")).id
+
+
+async def test_first_sightings_skip_a_source_still_learning(env: Env) -> None:
+    await env.setting("pipeline.triage_first_sightings", True)
+    async with env.engine.begin() as conn:
+        await conn.execute(
+            sa.update(schema.sources)
+            .where(schema.sources.c.id == env.source_id)
+            .values(learning_until_ms=T0 + DAY)
+        )
+    app = env.fake.add("app", lines=[info("request served")])
+    await env.run(T0)
+    env.fake.log(app, [info("cache warmed in 3s")], at_ms=T0 + MIN)
+    assert (await env.run(T0 + 5 * MIN)).new_issues == 0
+
+
+async def test_a_first_sighting_needs_a_level(env: Env) -> None:
+    # A line with no level word is most often a piece of something longer, such as a key block
+    # written a line at a time, which redaction can only recognise whole.
+    await env.setting("pipeline.triage_first_sightings", True)
+    app = env.fake.add("app", lines=[info("request served")])
+    await env.run(T0)
+    env.fake.log(app, [KEY_LINE, "plain words of output"], at_ms=T0 + MIN)
+    s = await env.run(T0 + 5 * MIN)
+    assert (s.events_read, s.candidates) == (2, 0)
+
+
+async def test_first_sightings_stop_once_the_pattern_index_is_full(env: Env) -> None:
+    await env.setting("pipeline.triage_first_sightings", True)
+    await env.setting("pipeline.max_patterns_per_stream", 100)
+    words = [a + b for a in "ghjkmpqrstvwxyz" for b in "ghjkmpqrstvwxyz"][:101]
+    app = env.fake.add("app", lines=[info(f"step {w} done") for w in words])
+    await env.run(T0)
+    async with env.engine.connect() as conn:
+        known = await store.known_fingerprints(conn, (await env.stream("app")).id)
+    assert store.OVERFLOW in known and len(known) == 101
+    env.fake.log(app, [info("cache warmed in 3s")], at_ms=T0 + MIN)
+    assert (await env.run(T0 + 5 * MIN)).new_issues == 0
+
+
+async def test_known_fingerprints_are_the_streams_own(env: Env) -> None:
+    env.fake.add("app", lines=[info("request served"), err("job 4 failed")])
+    env.fake.add("web", lines=[info("page rendered")])
+    await env.run(T0)
+    stream_id = (await env.stream("app")).id
+    rows = await env.rows(schema.patterns, schema.patterns.c.stream_id == stream_id)
+    async with env.engine.connect() as conn:
+        assert await store.known_fingerprints(conn, stream_id) == {r.fingerprint for r in rows}
+        assert await store.known_fingerprints(conn, 999) == frozenset()
+
+
+async def test_context_lines_are_kept_redacted_around_each_sample(env: Env) -> None:
+    await env.setting("pipeline.triage_context_lines", 2)
+    env.fake.add(
+        "app",
+        lines=[
+            info("far before"),
+            info("near before"),
+            f"{DASHES}BEGIN PRIVATE KEY{DASHES}",
+            KEY_LINE,
+            f"{DASHES}END PRIVATE KEY{DASHES}",
+            err("job 4 failed"),
+            info("login with password=hunter2value"),
+            info("x" * 5_000),
+            info("far after"),
+        ],
+    )
+    await env.run(T0)
+    [issue] = await env.issues()
+    [context] = await contexts(env, issue.id)
+    assert context is not None and len(context) == 4
+    joined = "\n".join(context)
+    assert KEY_LINE not in joined and "hunter2value" not in joined
+    assert "far before" not in joined and "far after" not in joined
+    assert context[0] == "INFO near before" and "[redacted]" in context[1]
+    assert context[2] == "INFO login with password=[redacted]"
+    assert context[3].startswith("INFO xxx") and context[3].endswith("…[truncated]")
+    assert all(len(line.encode()) <= 1_024 for line in context)
+
+
+async def test_context_lines_are_cut_at_the_edges_of_the_batch(env: Env) -> None:
+    await env.setting("pipeline.triage_context_lines", 2)
+    env.fake.add("app", lines=[err("job 4 failed"), info("after one")])
+    await env.run(T0)
+    [issue] = await env.issues()
+    assert await contexts(env, issue.id) == [["INFO after one"]]
+
+
+async def test_without_context_lines_none_are_stored(env: Env) -> None:
+    env.fake.add("app", lines=[info("before"), err("job 4 failed"), info("after")])
+    await env.run(T0)
+    [issue] = await env.issues()
+    assert await contexts(env, issue.id) == [None]
+    async with env.engine.connect() as conn:
+        kinds = await conn.execute(sa.text("SELECT typeof(context) FROM issue_samples"))
+        assert list(kinds.scalars()) == ["null"]
+
+
+async def test_every_kept_sample_has_its_own_context(env: Env) -> None:
+    await env.setting("pipeline.triage_context_lines", 1)
+    await env.setting("pipeline.samples_first", 1)
+    await env.setting("pipeline.samples_recent", 1)
+    env.fake.add(
+        "app",
+        lines=[
+            info("a"),
+            err("job 1 failed"),
+            info("b"),
+            err("job 2 failed"),
+            info("c"),
+            err("job 3 failed"),
+            info("d"),
+        ],
+    )
+    await env.run(T0)
+    [issue] = await env.issues()
+    assert await env.samples(issue.id, "first") == ["ERROR job 1 failed"]
+    assert await env.samples(issue.id, "recent") == ["ERROR job 3 failed"]
+    assert await contexts(env, issue.id) == [["INFO a", "INFO b"], ["INFO c", "INFO d"]]
+
+
+def long_key_block(lines: int = 300) -> tuple[list[str], list[str]]:
+    """A key block logged a line at a time, longer than a block is joined into one event, and
+    its body lines."""
+    body = [(f"FakeKeyLine{n:03d}Q" + secret_corpus.KEY_BODY[0])[:64] for n in range(lines)]
+    begin, end = f"{DASHES}BEGIN RSA PRIVATE KEY{DASHES}", f"{DASHES}END RSA PRIVATE KEY{DASHES}"
+    return [begin, *body, end], body
+
+
+async def stored_context(env: Env) -> str:
+    rows = await env.rows(schema.issue_samples)
+    return "\n".join(line for row in rows for line in row.context or [])
+
+
+async def test_a_long_key_block_after_a_sample_never_reaches_its_context(env: Env) -> None:
+    await env.setting("pipeline.triage_context_lines", 2)
+    block, body = long_key_block()
+    block[0] = err(f"loading key {block[0]}")
+    env.fake.add("app", lines=[info("starting"), *block, info("started")])
+    await env.run(T0)
+    assert await env.issues() != []
+    kept = await stored_context(env)
+    assert not any(line in kept for line in body)
+
+
+async def test_a_long_key_block_before_a_sample_never_reaches_its_context(env: Env) -> None:
+    await env.setting("pipeline.triage_context_lines", 2)
+    block, body = long_key_block()
+    env.fake.add("app", lines=[info("starting"), *block, err("job 4 failed"), info("done")])
+    await env.run(T0)
+    assert len(await env.issues()) == 1
+    kept = await stored_context(env)
+    assert not any(line in kept for line in body)
+    assert kept.endswith("INFO done")
+
+
+async def test_context_is_left_out_when_what_comes_before_cannot_be_placed(env: Env) -> None:
+    # The batch starts inside lines with no level, which may be the end of a block whose start
+    # was read in an earlier pass.
+    await env.setting("pipeline.triage_context_lines", 2)
+    _, body = long_key_block(80)
+    env.fake.add("app", lines=[*body, err("job 4 failed"), info("done")])
+    await env.run(T0)
+    [issue] = await env.issues()
+    assert await contexts(env, issue.id) == [None]

@@ -10,9 +10,10 @@ import {
   useAction,
 } from "../ui";
 
+// A switch has no bounds, so the form, which shows what has bounds, leaves it out.
 type Pipeline = {
-  values: Record<string, number>;
-  defaults: Record<string, number>;
+  values: Record<string, number | boolean>;
+  defaults: Record<string, number | boolean>;
   bounds: Record<string, [number, number]>;
   after_restart: string[];
 };
@@ -38,7 +39,13 @@ const LABELS: Record<string, string> = {
   silence_after_hours: "Hours of silence before a steady stream is reported",
   max_new_issues_per_stream_run: "Most new issues from one stream in a run",
   max_patterns_per_stream: "Most message patterns remembered for a stream",
+  triage_max_groups: "Most problems sent to the model in a run",
+  triage_samples: "Sample lines sent with each problem",
+  triage_min_level: "Lowest log level sent to the model",
+  triage_context_lines: "Lines sent from either side of each sample",
 };
+
+const LEVEL_FIELDS = new Set(["min_level", "triage_min_level"]);
 
 const LEVELS: [number, string][] = [
   [10, "Debug"],
@@ -55,9 +62,13 @@ function labelOf(name: string): string {
   return LABELS[name] ?? name.replaceAll("_", " ");
 }
 
-function asText(values: Record<string, number>): Record<string, string> {
+function asText(
+  values: Record<string, number | boolean>,
+): Record<string, string> {
   return Object.fromEntries(
-    Object.entries(values).map(([name, value]) => [name, String(value)]),
+    Object.entries(values)
+      .filter(([, value]) => typeof value === "number")
+      .map(([name, value]) => [name, String(value)]),
   );
 }
 
@@ -188,11 +199,11 @@ export function Watching() {
                 ? " A change applies after the hub restarts."
                 : "";
               const hint =
-                (name === "min_level"
+                (LEVEL_FIELDS.has(name)
                   ? `Default ${LEVELS.find(([level]) => level === fallback)?.[1] ?? String(fallback)}.`
                   : `Default ${String(fallback)}. From ${String(low)} to ${String(high)}.`) +
                 restart;
-              return name === "min_level" ? (
+              return LEVEL_FIELDS.has(name) ? (
                 <LevelField
                   key={name}
                   id={id}

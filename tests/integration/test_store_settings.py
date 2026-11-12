@@ -62,6 +62,9 @@ def test_defaults_are_the_documented_ones() -> None:
         "max_patterns_per_stream": 5000,
         "triage_max_groups": 25,
         "triage_samples": 3,
+        "triage_min_level": Level.WARNING,
+        "triage_first_sightings": False,
+        "triage_context_lines": 0,
     }
 
 
@@ -72,6 +75,9 @@ async def test_every_field_can_be_overridden(engine: AsyncEngine) -> None:
     overrides["max_batch_bytes"] = 2_097_152
     overrides["min_level"] = Level.ERROR
     overrides["max_patterns_per_stream"] = 700
+    overrides["triage_min_level"] = Level.ERROR
+    overrides["triage_first_sightings"] = True
+    overrides["triage_context_lines"] = 4
     async with engine.begin() as c:
         for name, value in overrides.items():
             await set_setting(c, f"pipeline.{name}", value)
@@ -237,7 +243,8 @@ async def test_the_prefix_is_matched_exactly_not_without_regard_to_case(
 
 def test_every_setting_has_bounds_and_its_default_lies_within_them() -> None:
     names = {field.name for field in dataclasses.fields(PipelineSettings)}
-    assert set(store._BOUNDS) == names
+    assert set(store._BOUNDS) == names - store._BOOLEANS
+    assert frozenset({"triage_first_sightings"}) == store._BOOLEANS
     for name, (low, high) in store._BOUNDS.items():
         assert low <= getattr(PipelineSettings(), name) <= high, name
 
@@ -288,7 +295,9 @@ def test_a_whole_number_too_large_for_a_float_is_out_of_range_not_an_error() -> 
 
 
 def test_the_bounds_and_defaults_cover_the_same_names_and_are_copies() -> None:
-    assert pipeline_bounds().keys() == pipeline_defaults().keys()
+    assert pipeline_bounds().keys() == pipeline_defaults().keys() - {"triage_first_sightings"}
+    assert pipeline_defaults()["triage_first_sightings"] is False
+    assert type(pipeline_defaults()["triage_min_level"]) is int
     assert pipeline_bounds()["interval_seconds"] == (30, 86_400)
     assert pipeline_defaults()["interval_seconds"] == 300
     assert pipeline_defaults()["min_level"] == 30
@@ -353,6 +362,13 @@ async def test_an_empty_write_is_fine(engine: AsyncEngine) -> None:
         ({"escalation_multiple": "5"}, "escalation_multiple"),
         ({"escalation_multiple": float("nan")}, "escalation_multiple"),
         ({"max_batch_bytes": 10**40}, "max_batch_bytes"),
+        ({"triage_first_sightings": 1}, "triage_first_sightings"),
+        ({"triage_first_sightings": "true"}, "triage_first_sightings"),
+        ({"triage_first_sightings": None}, "triage_first_sightings"),
+        ({"triage_context_lines": True}, "triage_context_lines"),
+        ({"triage_context_lines": 6}, "triage_context_lines"),
+        ({"triage_min_level": 25}, "triage_min_level"),
+        ({"triage_samples": False}, "triage_samples"),
     ],
 )
 async def test_set_pipeline_settings_refuses_and_writes_nothing(
@@ -382,6 +398,15 @@ async def test_set_pipeline_settings_refuses_and_writes_nothing(
         ),
         ({"min_level": 35}, {"min_level": "Must be one of 10, 20, 30, 40 or 50."}),
         ({"min_level": 60}, {"min_level": "Must be one of 10, 20, 30, 40 or 50."}),
+        (
+            {"triage_min_level": 35},
+            {"triage_min_level": "Must be one of 10, 20, 30, 40 or 50."},
+        ),
+        ({"triage_first_sightings": 1}, {"triage_first_sightings": "Must be true or false."}),
+        (
+            {"triage_context_lines": True},
+            {"triage_context_lines": "Must be a whole number from 0 to 5."},
+        ),
     ],
 )
 async def test_each_refusal_is_one_sentence(
@@ -391,6 +416,29 @@ async def test_each_refusal_is_one_sentence(
         with pytest.raises(InvalidSettings) as refused:
             await set_pipeline_settings(c, values)
     assert refused.value.fields == sentences
+
+
+async def test_booleans_are_validated(
+    engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    async with engine.begin() as c:
+        await set_pipeline_settings(c, {"triage_first_sightings": True, "triage_context_lines": 5})
+        result = await get_pipeline_settings(c)
+        assert result.triage_first_sightings is True and result.triage_context_lines == 5
+        await set_pipeline_settings(c, {"triage_first_sightings": False})
+        assert (await get_pipeline_settings(c)).triage_first_sightings is False
+        # A stored number is not read as a boolean, nor a stored boolean as a count.
+        await set_setting(c, "pipeline.triage_first_sightings", 1)
+        await set_setting(c, "pipeline.triage_context_lines", True)
+        assert await get_pipeline_settings(c) == PipelineSettings()
+    assert len(caplog.records) == 2
+
+
+@pytest.mark.parametrize("level", list(Level))
+async def test_triage_min_level_is_returned_as_a_level(engine: AsyncEngine, level: Level) -> None:
+    async with engine.begin() as c:
+        await set_setting(c, "pipeline.triage_min_level", int(level))
+        assert (await get_pipeline_settings(c)).triage_min_level is level
 
 
 async def test_every_bad_field_is_named_at_once(engine: AsyncEngine) -> None:

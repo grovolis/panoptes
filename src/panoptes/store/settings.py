@@ -4,7 +4,8 @@ import logging
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
+from types import MappingProxyType
+from typing import Any, Literal
 
 from sqlalchemy import Text, cast, select
 from sqlalchemy.dialects.sqlite import insert
@@ -50,6 +51,12 @@ class PipelineSettings:
     # What one pass may send to the model: problems in all, and samples of each.
     triage_max_groups: int = 25
     triage_samples: int = 3
+    # Problems below this level are counted in the digest without being sent.
+    triage_min_level: Level = Level.WARNING
+    # Whether an event of a pattern its stream has never logged is sent, whatever its level.
+    triage_first_sightings: bool = False
+    # The lines kept on either side of each sample, sent with it.
+    triage_context_lines: int = 0
 
 
 # The lowest and highest value accepted for each setting, inclusive. A stored value outside them
@@ -77,11 +84,82 @@ _BOUNDS: dict[str, tuple[int, int]] = {
     "max_patterns_per_stream": (100, 100_000),
     "triage_max_groups": (1, 200),
     "triage_samples": (1, 20),
+    "triage_min_level": (Level.DEBUG, Level.CRITICAL),
+    "triage_context_lines": (0, 5),
 }
+_BOOLEANS = frozenset({"triage_first_sightings"})
+_LEVELS = frozenset({"min_level", "triage_min_level"})
 _DEFAULTS = PipelineSettings()
 
+Volume = Literal["frugal", "balanced", "thorough", "custom"]
 
-def _validated(name: str, value: object) -> int | float | Level:
+
+def _preset(**values: int | float | bool) -> Mapping[str, int | float | bool]:
+    return MappingProxyType(values)
+
+
+# What each volume preset sets; every other setting is left as it is.
+VOLUME_PRESETS: Mapping[str, Mapping[str, int | float | bool]] = MappingProxyType(
+    {
+        "frugal": _preset(
+            interval_seconds=900,
+            triage_min_level=int(Level.ERROR),
+            triage_samples=1,
+            samples_first=3,
+            samples_recent=3,
+            escalation_multiple=10.0,
+            triage_max_groups=10,
+            triage_first_sightings=False,
+            triage_context_lines=0,
+        ),
+        "balanced": _preset(
+            interval_seconds=300,
+            triage_min_level=int(Level.WARNING),
+            triage_samples=3,
+            samples_first=3,
+            samples_recent=3,
+            escalation_multiple=5.0,
+            triage_max_groups=25,
+            triage_first_sightings=False,
+            triage_context_lines=0,
+        ),
+        "thorough": _preset(
+            interval_seconds=300,
+            triage_min_level=int(Level.WARNING),
+            triage_samples=10,
+            samples_first=5,
+            samples_recent=5,
+            escalation_multiple=3.0,
+            triage_max_groups=50,
+            triage_first_sightings=True,
+            triage_context_lines=2,
+        ),
+    }
+)
+
+
+_PRESET_NAMES: tuple[Volume, ...] = ("frugal", "balanced", "thorough")
+
+
+def volume_of(settings: PipelineSettings) -> Volume:
+    """The preset whose every value the settings hold, or custom."""
+    for name in _PRESET_NAMES:
+        values = VOLUME_PRESETS[name]
+        if all(_same(getattr(settings, key), value) for key, value in values.items()):
+            return name
+    return "custom"
+
+
+def _same(held: object, wanted: object) -> bool:
+    # False equals 0 in Python, which must not make a count look like a switch.
+    return isinstance(held, bool) is isinstance(wanted, bool) and held == wanted
+
+
+def _validated(name: str, value: object) -> int | float | bool | Level:
+    if name in _BOOLEANS:
+        if not isinstance(value, bool):
+            raise ValueError
+        return value
     low, high = _BOUNDS[name]
     wants_float = isinstance(getattr(_DEFAULTS, name), float)
     # bool is an int in Python, and JSON `true` must not pass for 1.
@@ -90,7 +168,7 @@ def _validated(name: str, value: object) -> int | float | Level:
     # The range first: an integer too large for a float would make isfinite raise OverflowError.
     if not low <= value <= high or not math.isfinite(value):
         raise ValueError
-    if name == "min_level":
+    if name in _LEVELS:
         # Raises ValueError for a number between two levels, which is as good as out of range.
         return Level(value)
     return float(value) if wants_float else value
@@ -123,7 +201,7 @@ async def get_pipeline_settings(conn: AsyncConnection) -> PipelineSettings:
     chosen: dict[str, Any] = {}
     for key, raw in rows:
         name = key[len(PREFIX) :]
-        if name not in _BOUNDS:
+        if not _is_setting(name):
             warn_once(key, "which is not a pipeline setting")
             continue
         try:
@@ -131,6 +209,10 @@ async def get_pipeline_settings(conn: AsyncConnection) -> PipelineSettings:
         except TypeError, ValueError, RecursionError:
             warn_once(key, "whose value is not valid for it")
     return PipelineSettings(**chosen)
+
+
+def _is_setting(name: str) -> bool:
+    return name in _BOUNDS or name in _BOOLEANS
 
 
 async def set_setting(conn: AsyncConnection, key: str, value: object) -> None:
@@ -155,10 +237,11 @@ class InvalidSettings(ValueError):
 
 
 def pipeline_bounds() -> dict[str, tuple[int, int]]:
+    """The numbers' bounds; a switch has none."""
     return dict(_BOUNDS)
 
 
-def pipeline_defaults() -> dict[str, int | float]:
+def pipeline_defaults() -> dict[str, int | float | bool]:
     # A level as its number, which is what is stored and what a client sends back.
     return {
         name: int(value) if isinstance(value, Level) else value
@@ -167,7 +250,9 @@ def pipeline_defaults() -> dict[str, int | float]:
 
 
 def _requirement(name: str) -> str:
-    if name == "min_level":
+    if name in _BOOLEANS:
+        return "Must be true or false."
+    if name in _LEVELS:
         numbers = [str(int(level)) for level in Level]
         return f"Must be one of {', '.join(numbers[:-1])} or {numbers[-1]}."
     low, high = _BOUNDS[name]
@@ -176,12 +261,13 @@ def _requirement(name: str) -> str:
 
 
 async def set_pipeline_settings(conn: AsyncConnection, values: Mapping[str, object]) -> None:
-    """Write pipeline settings, all or none. Only names that `_BOUNDS` lists are accepted, which
-    is what keeps every other row of the table, the run lease among them, out of reach."""
+    """Write pipeline settings, all or none. Only names that `_BOUNDS` or `_BOOLEANS` list are
+    accepted, which is what keeps every other row of the table, the run lease among them, out of
+    reach."""
     problems: dict[str, str] = {}
-    checked: dict[str, int | float] = {}
+    checked: dict[str, int | float | bool] = {}
     for name, value in values.items():
-        if name not in _BOUNDS:
+        if not _is_setting(name):
             problems[name] = "Not a setting."
             continue
         try:
