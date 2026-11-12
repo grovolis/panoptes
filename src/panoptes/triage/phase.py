@@ -609,11 +609,11 @@ async def _build(
             return
         # A first build only gathers what is to be hidden, and is never sent.
         seen = _Seen()
-        build(hide=seen)
+        build(hide=seen, hide_name=seen.name)
         async with engine.begin() as conn:
-            placeholders = await prepare_placeholders(conn, seen.texts)
+            placeholders = await prepare_placeholders(conn, seen.texts, seen.names)
         request.placeholders = placeholders
-        request.built = build(hide=placeholders.hide)
+        request.built = build(hide=placeholders.hide, hide_name=placeholders.hide_name)
 
     built: list[_Request] = []
     unsent: list[_Request] = []
@@ -683,9 +683,14 @@ def _split(request: _Request, made: BuiltRequest) -> list[_Request]:
 class _Seen:
     def __init__(self) -> None:
         self.texts: list[str] = []
+        self.names: list[str] = []
 
     def __call__(self, text: str) -> str:
         self.texts.append(text)
+        return text
+
+    def name(self, text: str) -> str:
+        self.names.append(text)
         return text
 
 

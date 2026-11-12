@@ -96,13 +96,18 @@ def build_request(
     timeout_s: float,
     redactor: Redactor,
     hide: Callable[[str], str] = lambda text: text,
+    hide_name: Callable[[str], str] | None = None,
 ) -> BuiltRequest:
+    """`hide_name`, when given, hides the source's name whole in place of `hide`."""
     if not groups:
         raise ValueError("A triage request needs at least one group.")
 
+    def redacted(value: str) -> str:
+        return _without_key_lines(redactor.redact(_encodable(value)))
+
     def clean(value: str) -> str:
         # Redaction first, so that the hiding sees no secret.
-        return hide(_without_key_lines(redactor.redact(_encodable(value))))
+        return hide(redacted(value))
 
     def text(value: str, limit: int = SAMPLE_BYTES) -> str:
         # The cut comes last, so that the limit holds for what is actually sent.
@@ -123,7 +128,9 @@ def build_request(
     if about:
         data["about"] = text(about, _ABOUT_BYTES)
     data["stream"] = {
-        "source": text(stream.source),
+        "source": text(stream.source)
+        if hide_name is None
+        else _cut(hide_name(redacted(stream.source)), SAMPLE_BYTES),
         "stream": optional(stream.stream),
         "image": optional(stream.image),
     }

@@ -595,16 +595,20 @@ async def test_no_secret_or_key_in_any_request_body_or_log(
 async def test_strict_hides_addresses_and_reveals_them_in_the_verdict(world: World) -> None:
     await world.configure(privacy="strict", keep_request_bodies=True)
     world.add("app", [err("upstream 192.0.2.10 refused nas.example.org")])
-    world.model.script(Verdicts([verdict("g1", "alert", "ip-1 and host-1 refused the call.")]))
+    world.model.script(
+        Verdicts([verdict("g1", "alert", "ip-1 and host-2 refused the call from host-1.")])
+    )
     s = await world.run(T0)
     assert s.errors == ()
     sent = json.dumps(world.bodies())
     assert "192.0.2.10" not in sent and "nas.example.org" not in sent
-    assert "ip-1" in sent and "host-1" in sent
+    assert "ip-1" in sent and "host-2" in sent
+    # The source is named after the Docker host, a single word Strict would not otherwise find.
+    assert world.data()["stream"]["source"] == "host-1"
     [call] = await world.rows(schema.model_calls)
     assert call.request_body == world.model.data_of(world.bodies()[0])
     [issue] = await world.issues()
-    assert issue.verdict["summary"] == "192.0.2.10 and nas.example.org refused the call."
+    assert issue.verdict["summary"] == "192.0.2.10 and nas.example.org refused the call from local."
 
 
 async def test_model_text_is_stored_as_validated_text(world: World) -> None:

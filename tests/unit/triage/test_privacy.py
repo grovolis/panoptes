@@ -36,6 +36,10 @@ def values(text: str) -> list[tuple[str, str]]:
         ("http://user:[redacted]@queue/path", ["host"]),
         ("db.internal", ["host"]),
         ("printer.local", ["host"]),
+        ("fritz.box", ["host"]),
+        ("dc1.corp", ["host"]),
+        ("wiki.intranet", ["host"]),
+        ("app.test", ["host"]),
         ("1.0.168.192.in-addr.arpa", ["host"]),
         ("see www.example.org.", ["host"]),
         ("*.example.org", ["host"]),
@@ -281,3 +285,13 @@ def test_reveal_does_not_read_what_it_wrote() -> None:
     placeholders = Placeholders({("host", "ip-2.example.org"): 1, ("ip", "192.0.2.1"): 2})
     placeholders.hide("ip-2.example.org 192.0.2.1")
     assert placeholders.reveal("host-1 ip-2") == "ip-2.example.org 192.0.2.1"
+
+
+def test_hide_name_hides_a_whole_name_whatever_its_shape() -> None:
+    placeholders = Placeholders({("host", "nas"): 4, ("host", "nas.example.org"): 1})
+    assert placeholders.hide_name("NAS") == "host-4"
+    assert placeholders.hide_name("nas.example.org") == "host-1"
+    assert placeholders.hide_name("") == ""
+    assert placeholders.reveal("host-4 is down") == "nas is down"
+    with pytest.raises(UnpreparedValue):
+        placeholders.hide_name("proxmox01")

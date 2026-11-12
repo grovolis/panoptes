@@ -237,3 +237,11 @@ async def test_mapping_never_leaves_the_database(
     assert placeholders.reveal(verdict["cause"]) == "ops@example.org owns it."
     assert placeholders.reveal(verdict["next_step"]) == "Check aa:bb:cc:dd:ee:ff."
     assert (await stored(engine))[("mac", "aa:bb:cc:dd:ee:ff")] == 1
+
+
+async def test_names_are_numbered_as_hosts_whatever_their_shape(engine: AsyncEngine) -> None:
+    async with engine.begin() as conn:
+        placeholders = await prepare_placeholders(conn, ["from nas.example.org"], names=["NAS"])
+    assert placeholders.hide_name("nas") == placeholders.hide_name("NAS")
+    assert placeholders.hide_name("nas").startswith("host-")
+    assert placeholders.hide("from nas.example.org") != placeholders.hide_name("nas")

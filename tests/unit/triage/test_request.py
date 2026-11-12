@@ -368,3 +368,15 @@ def test_hide_sees_a_key_line_only_once_it_is_redacted() -> None:
 
     build(group(title=KEY_BODY[0], samples=[Sample(MS, KEY_BODY[1])]), hide=hide)
     assert not any("FakeKeyLine" in text for text in seen)
+
+
+def test_hide_name_takes_the_source_name_and_nothing_else() -> None:
+    names: list[str] = []
+
+    def hide_name(text: str) -> str:
+        names.append(text)
+        return "host-9"
+
+    data = json.loads(build(group(), hide_name=hide_name).request.data)
+    assert names == ["docker-host"]
+    assert data["stream"] == {"source": "host-9", "stream": "web", "image": "example.org/web:1.4"}

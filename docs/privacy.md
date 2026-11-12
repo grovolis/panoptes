@@ -28,7 +28,7 @@ Each request also carries a fixed part, the same for every request, that holds P
 
 | Kind | Placeholder | What is found |
 |---|---|---|
-| Hostname | `host-1` | The host of any URL, and any dotted name of two or more labels (letters of any script) whose last label is a public suffix from a short built-in list (`com`, `org`, `net`, `io`, `dev` and so on) or one of `local`, `lan`, `home`, `internal`, `arpa` and `localdomain`. File names such as `config.yaml` and `app.py` are not hostnames. |
+| Hostname | `host-1` | The host of any URL, and any dotted name of two or more labels (letters of any script) whose last label is a public suffix from a short built-in list (`com`, `org`, `net`, `io`, `dev` and so on) or one of `local`, `lan`, `home`, `internal`, `arpa`, `localdomain`, `box`, `corp`, `intranet` and `test`. File names such as `config.yaml` and `app.py` are not hostnames. The name of the source a request is about, which for the local Docker is the Docker host's own name and usually a single word, is always hidden whole as a hostname, whatever it looks like. |
 | IP address | `ip-1` | IPv4 addresses of four numbers, with or without zero padding (`192.0.2.010`), and IPv6 addresses in any of their written forms. They are found next to letters, underscores and punctuation (`conn_192.0.2.10:5432`, `192.0.2.10ms`, `[2001:db8::1]:8080`, `192.0.2.0/24`), and in the form `192.0.2.10.443` that tcpdump and netstat write, where the port is left as it is. Four dotted numbers that are an address are hidden wherever they are, so a version of four numbers or more (`1.2.3.4`, `1.2.3.4.5`) is hidden too. |
 | Email address | `email-1` | Addresses of the form `name@domain.tld`. |
 | MAC address | `mac-1` | Six pairs of hexadecimal digits separated by `:` or `-`. |
@@ -52,7 +52,7 @@ Strict hides what looks like an address or a hostname, and nothing else. In part
 - Home Assistant entity names, areas and device names;
 - user names, names of people, and anything in the text of a log message that is not shaped like an address;
 - file paths and directory names;
-- a hostname that is a single word and not in a URL (`nas`, `proxmox01`), since nothing separates it from any other word;
+- a hostname that is a single word and not in a URL (`nas`, `proxmox01`), since nothing separates it from any other word, except where it is the source's name: the Docker host's name is hidden in the request's source field, but not where a log line or a container's name spells it out;
 - a hostname under a public suffix that is not in the built-in list, or written in non-Latin letters outside a URL;
 - an IPv6 or MAC address written straight after a hexadecimal digit or a colon (`dead2001:db8::1`), and an IPv4 address written straight after a digit (`1192.0.2.10`);
 - a MAC address written as `aabb.ccdd.eeff` (the Cisco form) or without separators (`aabbccddeeff`);
