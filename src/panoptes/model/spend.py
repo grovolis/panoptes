@@ -40,6 +40,11 @@ _MICRO = Decimal(1_000_000)
 MAX_PER_CALL = 10**15
 
 
+def usd_text(micro: int) -> str:
+    """Micro-dollars as dollars with all six decimals, as every body gives them."""
+    return f"{Decimal(micro).scaleb(-6):.6f}"
+
+
 def _micro(amount: Decimal) -> int:
     # Up, so that rounding never lets spend creep past a cap.
     return min(max(0, math.ceil(amount)), MAX_PER_CALL)

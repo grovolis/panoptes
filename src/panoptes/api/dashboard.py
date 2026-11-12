@@ -7,6 +7,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from panoptes.api.params import whole_number
+from panoptes.model.status import model_status
 from panoptes.store.settings import get_pipeline_settings
 from panoptes.store.views import read_dashboard
 
@@ -34,4 +35,5 @@ async def dashboard(request: Request) -> JSONResponse:
         found = await read_dashboard(
             conn, now_ms=now_ms, day_start_ms=day_start_ms, interval_seconds=interval
         )
-    return JSONResponse(dataclasses.asdict(found))
+        status = await model_status(conn, request.app.state.box, now_ms)
+    return JSONResponse(dataclasses.asdict(found) | {"model": dataclasses.asdict(status)})

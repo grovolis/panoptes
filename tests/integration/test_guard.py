@@ -40,6 +40,7 @@ async def test_every_api_route_needs_a_session_except_the_public_ones(
     assert ("POST", "/api/auth/sign-out") in protected
     for route in (
         "/api/dashboard",
+        "/api/diagnostics",
         "/api/issues",
         "/api/issues/{issue_id}",
         "/api/learning",

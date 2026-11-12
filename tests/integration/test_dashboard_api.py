@@ -45,7 +45,9 @@ async def test_dashboard_body_has_every_part(signed_in: AsyncClient, seed: Seed)
         "sources",
         "activity",
         "interval_seconds",
+        "model",
     }
+    assert body["model"]["state"] == "off" and body["model"]["reason"] == "no_provider"
     assert body["interval_seconds"] == 300
     assert body["verdict"] | {"last_run_ms": 0, "next_run_ms": 0} == {
         "state": "attention",

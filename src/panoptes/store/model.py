@@ -25,7 +25,7 @@ from pydantic import (
     model_validator,
 )
 from pydantic_core import PydanticCustomError
-from sqlalchemy import Text, cast, func, insert, select, update
+from sqlalchemy import Text, cast, delete, func, insert, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
@@ -35,6 +35,8 @@ from panoptes.model.presets import PRESETS, Capability, Price
 from panoptes.store.settings import InvalidSettings, set_setting, warn_once
 
 ROW = "model"
+# The kind of the last failure that made a pass go on without the model, and when.
+LAST_ERROR = "model.last_error"
 
 MAX_ABOUT_SETUP = 2_000
 MAX_MODEL_NAME = 200
@@ -428,3 +430,32 @@ async def link_calls(conn: AsyncConnection, call_ids: Sequence[int], run_id: int
         await conn.execute(
             update(model_calls).where(model_calls.c.id.in_(chunk)).values(run_id=run_id)
         )
+
+
+@dataclass(frozen=True)
+class LastError:
+    kind: str
+    at_ms: int
+
+
+async def read_last_error(conn: AsyncConnection) -> LastError | None:
+    """None when there is none, or when the row is not one Panoptes wrote."""
+    # As text, as the model settings are read, so that a row which is not JSON reads as none.
+    raw = (
+        await conn.execute(select(cast(settings.c.value, Text)).where(settings.c.key == LAST_ERROR))
+    ).scalar()
+    try:
+        value = None if raw is None else json.loads(raw)
+    except ValueError, RecursionError:
+        return None
+    if not isinstance(value, dict) or set(value) != {"kind", "at_ms"}:
+        return None
+    kind, at_ms = value["kind"], value["at_ms"]
+    # A bool is an int to Python, but not a time.
+    if not isinstance(kind, str) or type(at_ms) is not int:
+        return None
+    return LastError(kind, at_ms)
+
+
+async def clear_last_error(conn: AsyncConnection) -> None:
+    await conn.execute(delete(settings).where(settings.c.key == LAST_ERROR))
