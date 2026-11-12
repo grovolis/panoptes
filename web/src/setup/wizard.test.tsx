@@ -103,7 +103,7 @@ const pipeline = {
 
 const preview = {
   window_hours: 24,
-  recorded: { runs: 0, triaged: 0, cost_usd: "0" },
+  recorded: { runs: 0, triaged: 0, cost_usd: "0", cost_known: true },
   current: { groups: 0, requests: 0, cost_usd: null },
   presets: {
     frugal: { groups: 3, requests: 2, cost_usd: null },
@@ -782,11 +782,13 @@ test("chooses volume and privacy and finishes", async () => {
     screen.queryByRole("radio", { name: "Custom" }),
   ).not.toBeInTheDocument();
   const frugal = screen.getByRole("radio", { name: "Frugal" });
-  expect(frugal).toHaveAccessibleDescription(
-    expect.stringContaining(
-      "Last 24 hours: about 3 sent in 2 requests, cost unknown: no model provider is set up.",
-    ) as string,
-  );
+  // A hub that has just started has no runs to estimate from.
+  expect(
+    screen.getByText(
+      "Nothing recorded yet to estimate from; the estimate appears after the first runs.",
+    ),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/Last 24 hours/)).toBeNull();
   fireEvent.click(frugal);
   expect(
     await screen.findByText(

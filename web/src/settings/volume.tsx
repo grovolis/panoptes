@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from "preact/hooks";
 
 import { ApiError, api } from "../api";
-import { count, plural, usd } from "../format";
+import { costText, count, plural, usd } from "../format";
 import type { ModelSettings } from "./model";
 import {
   DECIMAL,
@@ -33,7 +33,12 @@ type Estimate = { groups: number; requests: number; cost_usd: string | null };
 
 export type PreviewBody = {
   window_hours: number;
-  recorded: { runs: number; triaged: number; cost_usd: string };
+  recorded: {
+    runs: number;
+    triaged: number;
+    cost_usd: string;
+    cost_known: boolean;
+  };
   current: Estimate;
   presets: Record<Preset, Estimate>;
   cost_unknown: CostUnknown | null;
@@ -83,6 +88,13 @@ function previewOf(estimate: Estimate, unknown: CostUnknown | null): string {
   return `Last 24 hours: about ${count(estimate.groups)} sent in ${plural(estimate.requests, "request")}, ${costOf(estimate, unknown)}.`;
 }
 
+function recordedOf(recorded: PreviewBody["recorded"]): string {
+  const cost = recorded.cost_known
+    ? `for ${usd(recorded.cost_usd)}`
+    : costText(recorded.cost_usd, false);
+  return `As set now, the last 24 hours sent ${count(recorded.triaged)} to the model in ${plural(recorded.runs, "run")}, ${cost}.`;
+}
+
 function Choice(props: {
   name: string;
   title: string;
@@ -128,20 +140,26 @@ export function VolumeChoice(props: {
   allowCustom: boolean;
 }) {
   const name = useId();
-  const { preview } = props;
+  // With no runs to go on every estimate is nothing, which would make each
+  // preset look as cheap as the next.
+  const preview =
+    props.preview !== null && props.preview.recorded.runs > 0
+      ? props.preview
+      : null;
+  const empty = props.preview !== null && preview === null;
   return (
     <div class="stack">
-      {preview !== null && (
-        <p>
-          {`As set now, the last 24 hours sent ${count(preview.recorded.triaged)} to the model in ${plural(preview.recorded.runs, "run")}, for ${usd(preview.recorded.cost_usd)}.`}
-        </p>
-      )}
+      {preview !== null && <p>{recordedOf(preview.recorded)}</p>}
       <fieldset class="choice">
         <legend class="sr">Volume</legend>
         {VOLUMES.filter((v) => props.allowCustom || v.value !== "custom").map(
           (v) => {
             const estimate =
-              v.value === "custom" ? undefined : preview?.presets[v.value];
+              v.value === "custom"
+                ? props.value === "custom"
+                  ? preview?.current
+                  : undefined
+                : preview?.presets[v.value];
             const lines =
               estimate === undefined || preview === null
                 ? [v.detail]
@@ -166,6 +184,12 @@ export function VolumeChoice(props: {
       </fieldset>
       {preview !== null && (
         <p class="hint">An estimate from what the last 24 hours recorded.</p>
+      )}
+      {empty && (
+        <p class="hint">
+          Nothing recorded yet to estimate from; the estimate appears after the
+          first runs.
+        </p>
       )}
     </div>
   );

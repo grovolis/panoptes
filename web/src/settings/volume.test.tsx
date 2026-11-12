@@ -40,7 +40,12 @@ function preview(overrides: Record<string, unknown> = {}) {
   return {
     body: {
       window_hours: 24,
-      recorded: { runs: 288, triaged: 4, cost_usd: "0.012000" },
+      recorded: {
+        runs: 288,
+        triaged: 4,
+        cost_usd: "0.012000",
+        cost_known: true,
+      },
       current: { groups: 6, requests: 4, cost_usd: "0.000900" },
       presets: {
         frugal: { groups: 3, requests: 2, cost_usd: "0.000420" },
@@ -303,4 +308,63 @@ test("watching leaves out the preset settings", async () => {
   expect(
     screen.getByRole("link", { name: "Volume and privacy" }),
   ).toHaveAttribute("href", "/settings/volume");
+});
+
+test("says the recorded cost is unknown rather than a figure", async () => {
+  await open({
+    "GET /api/settings/volume/preview": preview({
+      recorded: {
+        runs: 288,
+        triaged: 4,
+        cost_usd: "0.000000",
+        cost_known: false,
+      },
+    }),
+  });
+  expect(
+    screen.getByText(
+      "As set now, the last 24 hours sent 4 to the model in 288 runs, cost unknown.",
+    ),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/\$0\.00\./)).toBeNull();
+});
+
+test("says there is nothing to estimate from before the first runs", async () => {
+  await open({
+    "GET /api/settings/volume/preview": preview({
+      recorded: { runs: 0, triaged: 0, cost_usd: "0.000000", cost_known: true },
+      current: { groups: 0, requests: 0, cost_usd: "0.000000" },
+      presets: {
+        frugal: { groups: 0, requests: 0, cost_usd: "0.000000" },
+        balanced: { groups: 0, requests: 0, cost_usd: "0.000000" },
+        thorough: { groups: 0, requests: 0, cost_usd: "0.000000" },
+      },
+    }),
+  });
+  expect(
+    screen.getByText(
+      "Nothing recorded yet to estimate from; the estimate appears after the first runs.",
+    ),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/Last 24 hours/)).toBeNull();
+  expect(screen.queryByText(/As set now/)).toBeNull();
+  expect(
+    screen.queryByText("An estimate from what the last 24 hours recorded."),
+  ).toBeNull();
+});
+
+test("shows the estimate for the settings as they are on Custom", async () => {
+  await open({
+    "GET /api/settings/volume": { body: { preset: "custom" } },
+    "GET /api/settings/volume/preview": preview({
+      current: { groups: 9, requests: 5, cost_usd: "0.002000" },
+    }),
+  });
+  expect(
+    screen.getByRole("radio", { name: "Custom" }),
+  ).toHaveAccessibleDescription(
+    expect.stringContaining(
+      "Last 24 hours: about 9 sent in 5 requests, about $0.0020.",
+    ) as string,
+  );
 });
