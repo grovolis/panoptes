@@ -1,0 +1,215 @@
+import { render, screen } from "@testing-library/preact";
+import { expect, test } from "vitest";
+
+import { App } from "../app";
+import { fill, press, signedInRoutes, stubApi } from "../test-helpers";
+
+function model(overrides: Record<string, unknown> = {}) {
+  return {
+    state: "on",
+    reason: null,
+    sentence: null,
+    preset: "anthropic",
+    model: "small-model",
+    priced: true,
+    last_error: null,
+    ...overrides,
+  };
+}
+
+function spend(overrides: Record<string, unknown> = {}) {
+  return {
+    cap_usd: null,
+    token_cap: null,
+    spent_usd: "0.004213",
+    tokens: 12345,
+    month: "2026-11",
+    state: "ok",
+    gate: null,
+    priced: true,
+    model: model(),
+    ...overrides,
+  };
+}
+
+async function openSpending(
+  body: unknown = spend(),
+  extra: Parameters<typeof stubApi>[0] = {},
+) {
+  const fetched = stubApi(
+    signedInRoutes({ "GET /api/settings/spend": { body }, ...extra }),
+  );
+  window.history.replaceState(null, "", "/settings/spending");
+  render(<App />);
+  await screen.findByRole("heading", { level: 1, name: "Spending" });
+  await screen.findByText("Spent this month");
+  return fetched;
+}
+
+test("shows the month's spend and state from the hub", async () => {
+  await openSpending(
+    spend({ cap_usd: "5.000000", token_cap: 15000, state: "warning" }),
+  );
+  expect(screen.getByText("November 2026")).toBeInTheDocument();
+  expect(screen.getByText("$0.0042")).toBeInTheDocument();
+  expect(screen.getByText("12,345")).toBeInTheDocument();
+  expect(screen.getByText("Near a cap")).toHaveClass("att");
+  expect(screen.getByText("$0.0042 of $5.00")).toBeInTheDocument();
+  expect(screen.getByText("12,345 of 15,000 tokens")).toBeInTheDocument();
+});
+
+test.each([
+  ["ok", "Within the caps", "ok"],
+  ["capped", "Cap reached", "att"],
+] as const)("words the %s state", async (state, word, tone) => {
+  await openSpending(spend({ cap_usd: "5", state }));
+  expect(screen.getByText(word)).toHaveClass(tone);
+});
+
+test("says when no cap is set", async () => {
+  await openSpending();
+  expect(screen.getByText("No cap set")).toHaveClass("neu");
+  expect(screen.queryByText(/ of \$/)).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Monthly cap in dollars")).toHaveValue("");
+  expect(screen.getByLabelText("Monthly cap in tokens")).toHaveValue("");
+  expect(
+    screen.getByText(
+      "From 0.01 to 100000, in US dollars over the calendar month (UTC).",
+    ),
+  ).toBeInTheDocument();
+  expect(screen.getByText("From 1000 to 10000000000.")).toBeInTheDocument();
+  expect(
+    screen.getByText(
+      "A notice at 80 % and at the cap arrives with notifications in a later version.",
+    ),
+  ).toBeInTheDocument();
+});
+
+test("says a price or a token cap is needed", async () => {
+  await openSpending(
+    spend({
+      priced: false,
+      model: model({ preset: "openai", model: "openai-model", priced: false }),
+    }),
+  );
+  expect(
+    screen.getByText(
+      "This model has no known price, so a cap in dollars needs its price (in Model providers) or a cap in tokens.",
+    ),
+  ).toBeInTheDocument();
+});
+
+test("does not say it when no model is set", async () => {
+  await openSpending(
+    spend({
+      priced: false,
+      model: model({
+        state: "off",
+        reason: "no_provider",
+        sentence:
+          "No model provider is set up, so Panoptes runs without the model.",
+        preset: null,
+        model: null,
+        priced: false,
+      }),
+    }),
+  );
+  expect(screen.queryByText(/no known price/)).not.toBeInTheDocument();
+});
+
+test("saves the caps, empty as none, and reads the spend again", async () => {
+  const fetched = await openSpending(spend(), {
+    "PATCH /api/settings/model": { body: {} },
+    "GET /api/settings/spend": [
+      { body: spend() },
+      { body: spend({ cap_usd: "5.000000", state: "warning" }) },
+    ],
+  });
+  fill("Monthly cap in dollars", "5");
+  press("Save");
+  expect(await screen.findByText("Near a cap")).toBeInTheDocument();
+  expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
+    monthly_cap_usd: "5",
+    monthly_token_cap: null,
+  });
+  expect(fetched.to("GET /api/settings/spend")).toHaveLength(2);
+  expect(screen.getByRole("status")).toHaveTextContent("Caps saved.");
+});
+
+test("sends a token cap as a number", async () => {
+  const fetched = await openSpending(spend(), {
+    "PATCH /api/settings/model": { body: {} },
+  });
+  fill("Monthly cap in tokens", "20000");
+  press("Save");
+  expect(await screen.findByText("Caps saved.")).toBeInTheDocument();
+  expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
+    monthly_cap_usd: null,
+    monthly_token_cap: 20000,
+  });
+});
+
+test("shows the hub's refusal beside the field", async () => {
+  await openSpending(spend(), {
+    "PATCH /api/settings/model": {
+      status: 422,
+      body: {
+        detail: "Those settings are not valid.",
+        fields: { monthly_cap_usd: "Must be an amount of dollars." },
+      },
+    },
+  });
+  fill("Monthly cap in dollars", "lots");
+  press("Save");
+  expect(
+    await screen.findByText("Must be an amount of dollars."),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Those settings are not valid.",
+  );
+});
+
+test("shows the gate's reason", async () => {
+  await openSpending(
+    spend({
+      cap_usd: "0.01",
+      state: "capped",
+      gate: "capped",
+      model: model({
+        state: "off",
+        reason: "capped",
+        sentence:
+          "This month's cap is reached, so Panoptes runs without the model until the month ends or the cap is raised.",
+      }),
+    }),
+  );
+  expect(
+    screen.getByText(/This month's cap is reached, so Panoptes runs/),
+  ).toBeInTheDocument();
+});
+
+test("shows the caps without the zeros past the cents", async () => {
+  await openSpending(spend({ cap_usd: "0.500000", token_cap: 15000 }));
+  expect(screen.getByLabelText("Monthly cap in dollars")).toHaveValue("0.5");
+});
+
+test("shows a whole cap without its decimals", async () => {
+  await openSpending(spend({ cap_usd: "5.000000" }));
+  expect(screen.getByLabelText("Monthly cap in dollars")).toHaveValue("5");
+});
+
+test("keeps saying the caps are saved when the spend cannot be read again", async () => {
+  await openSpending(spend(), {
+    "PATCH /api/settings/model": { body: {} },
+    "GET /api/settings/spend": [
+      { body: spend() },
+      { status: 503, body: { detail: "The hub is busy." } },
+    ],
+  });
+  fill("Monthly cap in tokens", "20000");
+  press("Save");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The hub is busy.",
+  );
+  expect(screen.getByRole("status")).toHaveTextContent("Caps saved.");
+});

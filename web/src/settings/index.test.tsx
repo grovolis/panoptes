@@ -14,7 +14,10 @@ test("lists the settings pages", async () => {
   expect(links.map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
     ["Model providers", "/settings/model"],
     ["Volume and privacy", "/settings/volume"],
+    ["Spending", "/settings/spending"],
+    ["Dry run", "/settings/dry-run"],
     ["Watching", "/settings/watching"],
+    ["Diagnostics", "/settings/diagnostics"],
     ["Account and security", "/settings/account"],
   ]);
   expect(
@@ -26,6 +29,17 @@ test("lists the settings pages", async () => {
     within(pages).getByText(
       "How much is sent to the model, and what is hidden from it.",
     ),
+  ).toBeInTheDocument();
+  expect(
+    within(pages).getByText("This month's spend and the caps."),
+  ).toBeInTheDocument();
+  expect(
+    within(pages).getByText(
+      "See what would be sent to the model without sending it.",
+    ),
+  ).toBeInTheDocument();
+  expect(
+    within(pages).getByText("Recent runs and the provider's last error."),
   ).toBeInTheDocument();
   expect(
     within(pages).getByText(

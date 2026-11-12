@@ -14,6 +14,9 @@ import { IgnoreRules } from "./rules/rules";
 import { AccountSettings } from "./settings/account";
 import { SettingsIndex } from "./settings/index";
 import { ModelProviders } from "./settings/model";
+import { Diagnostics } from "./settings/diagnostics";
+import { DryRun } from "./settings/dry-run";
+import { Spending } from "./settings/spending";
 import { VolumePrivacy } from "./settings/volume";
 import { Watching } from "./settings/watching";
 import { Wizard } from "./setup/wizard";
@@ -147,6 +150,32 @@ function pageFor(
       ),
     };
   }
+  if (match("/settings/spending", path) !== null) {
+    return {
+      current: "settings",
+      body: (
+        <>
+          <PageHead title="Spending">
+            <Crumbs />
+          </PageHead>
+          <Spending />
+        </>
+      ),
+    };
+  }
+  if (match("/settings/dry-run", path) !== null) {
+    return {
+      current: "settings",
+      body: (
+        <>
+          <PageHead title="Dry run">
+            <Crumbs />
+          </PageHead>
+          <DryRun />
+        </>
+      ),
+    };
+  }
   if (match("/settings/watching", path) !== null) {
     return {
       current: "settings",
@@ -156,6 +185,19 @@ function pageFor(
             <Crumbs />
           </PageHead>
           <Watching />
+        </>
+      ),
+    };
+  }
+  if (match("/settings/diagnostics", path) !== null) {
+    return {
+      current: "settings",
+      body: (
+        <>
+          <PageHead title="Diagnostics">
+            <Crumbs />
+          </PageHead>
+          <Diagnostics />
         </>
       ),
     };
