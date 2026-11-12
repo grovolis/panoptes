@@ -153,6 +153,7 @@ async def test_recent_runs_newest_first_with_errors(signed_in: AsyncClient, seed
         "new_issues": 2,
         "triaged": 3,
         "cost_usd": "0.004200",
+        "cost_known": True,
         "digest_items": 2,
         "alerts": 1,
         "errors": ["A", "B"],
@@ -180,6 +181,7 @@ async def test_dashboard_counts_model_work_today(signed_in: AsyncClient, seed: S
     await seed.run(seed.now_ms - MIN, finished_ms=None, triaged=7, alerts=7)
     p = (await body(signed_in, "/api/dashboard"))["pipeline"]
     assert p["triaged"] == 3 and p["model_cost_usd"] == "0.004200"
+    assert p["model_cost_known"] is True
     assert p["digest_items"] == 2 and p["alerts"] == 1
 
 
@@ -191,3 +193,34 @@ async def test_no_body_holds_the_key(
         r = await signed_in.get(path)
         assert r.status_code == 200
         assert KEY not in r.text
+
+
+async def test_a_run_with_an_unpriced_call_has_no_known_cost(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    priced = await seed.run(seed.now_ms - 3 * MIN, triaged=1, model_cost_micro=300)
+    await seed.call(seed.now_ms - 3 * MIN, priced, "price_table", 300)
+    # A provider's own figure is known though the model has no price.
+    reported = await seed.run(seed.now_ms - 2 * MIN, triaged=1, model_cost_micro=100)
+    await seed.call(seed.now_ms - 2 * MIN, reported, "provider", 100)
+    unpriced = await seed.run(seed.now_ms - MIN, triaged=2)
+    await seed.call(seed.now_ms - MIN, unpriced, "price_table", 0)
+    await seed.call(seed.now_ms - MIN, unpriced, "unpriced", 0)
+    runs = {r["id"]: r for r in (await body(signed_in, "/api/diagnostics"))["runs"]}
+    assert runs[priced]["cost_known"] is True
+    assert runs[reported]["cost_known"] is True
+    assert runs[unpriced]["cost_known"] is False
+
+
+async def test_todays_cost_is_unknown_when_any_call_was_unpriced(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    run = await seed.run(seed.now_ms - 2 * MIN, triaged=1, model_cost_micro=300)
+    await seed.call(seed.now_ms - 2 * MIN, run, "price_table", 300)
+    old = await seed.run(seed.now_ms - DAY - MIN, triaged=1)
+    await seed.call(seed.now_ms - DAY - MIN, old, "unpriced")
+    assert (await body(signed_in, "/api/dashboard"))["pipeline"]["model_cost_known"] is True
+    today = await seed.run(seed.now_ms - MIN, triaged=1)
+    await seed.call(seed.now_ms - MIN, today, "unpriced")
+    p = (await body(signed_in, "/api/dashboard"))["pipeline"]
+    assert (p["model_cost_usd"], p["model_cost_known"]) == ("0.000300", False)

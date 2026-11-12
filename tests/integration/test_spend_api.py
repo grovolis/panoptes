@@ -10,6 +10,7 @@ from panoptes.model.base import Usage
 from panoptes.model.spend import Budget, triage_gate
 from panoptes.store.model import key_name
 from panoptes.store.secrets import put_secret
+from seed import DAY, Seed
 
 INVALID = "Some settings are not valid."
 KEY = "synthetic-provider-key-0123456789abcdef"
@@ -57,6 +58,7 @@ async def test_spend_route_with_nothing_set(signed_in: AsyncClient) -> None:
         "cap_usd": None,
         "token_cap": None,
         "spent_usd": "0.000000",
+        "spent_known": True,
         "tokens": 0,
         "month": "2027-01",
         "state": "ok",
@@ -91,6 +93,7 @@ async def test_spend_route(
         "cap_usd": "1.00",
         "token_cap": 5_000,
         "spent_usd": "0.500000",
+        "spent_known": True,
         "tokens": 500,
         "month": "2027-01",
         "state": "ok",
@@ -141,3 +144,15 @@ async def test_the_caps_are_bounded(signed_in: AsyncClient) -> None:
         r = await patch(signed_in, {"monthly_cap_usd": cap, "monthly_token_cap": tokens})
         assert r["status"] == 200
         assert (r["monthly_cap_usd"], r["monthly_token_cap"]) == (cap, tokens)
+
+
+async def test_spend_is_not_known_with_an_unpriced_call_this_month(
+    signed_in: AsyncClient, engine: AsyncEngine, clock: Clock
+) -> None:
+    seed = Seed(engine, clock.now_ms)
+    await seed.call(clock.now_ms - 40 * DAY, None, "unpriced")
+    await seed.call(clock.now_ms, None, "provider", 2_000)
+    assert (await signed_in.get("/api/settings/spend")).json()["spent_known"] is True
+    await seed.call(clock.now_ms, None, "unpriced")
+    body = (await signed_in.get("/api/settings/spend")).json()
+    assert (body["spent_usd"], body["spent_known"]) == ("0.002000", False)

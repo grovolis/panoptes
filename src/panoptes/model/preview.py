@@ -15,11 +15,20 @@ from typing import Any, Literal
 from sqlalchemy import LargeBinary, and_, cast, func, literal, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from panoptes.db.schema import issue_events, issue_samples, issues, patterns, runs, sources, streams
+from panoptes.db.schema import (
+    issue_events,
+    issue_samples,
+    issues,
+    model_calls,
+    patterns,
+    runs,
+    sources,
+    streams,
+)
 from panoptes.model.base import Usage
 from panoptes.model.presets import Price
 from panoptes.model.spend import cost_micro, triage_choice, usd_text
-from panoptes.store.model import ModelSettings
+from panoptes.store.model import ModelSettings, unpriced_call
 from panoptes.store.pipeline import OVERFLOW
 from panoptes.store.settings import VOLUME_PRESETS, PipelineSettings
 from panoptes.store.views import learned_filter
@@ -241,13 +250,15 @@ async def volume_preview(
         return _body(estimate(sendings, values, price, window_start_ms=since_ms))
 
     r = runs.c
+    in_window = (r.started_ms >= since_ms, r.started_ms <= now_ms)
     recorded = (
         await conn.execute(
             select(
                 func.count(),
                 func.coalesce(func.sum(r.triaged), literal(0)),
                 func.coalesce(func.sum(r.model_cost_micro), literal(0)),
-            ).where(r.started_ms >= since_ms, r.started_ms <= now_ms)
+                unpriced_call(model_calls.c.run_id.in_(select(r.id).where(*in_window))),
+            ).where(*in_window)
         )
     ).one()
     return {
@@ -256,6 +267,7 @@ async def volume_preview(
             "runs": int(recorded[0]),
             "triaged": int(recorded[1]),
             "cost_usd": usd_text(int(recorded[2])),
+            "cost_known": not recorded[3],
         },
         "current": body(_current_values(pipeline)),
         "presets": {name: body(values) for name, values in VOLUME_PRESETS.items()},

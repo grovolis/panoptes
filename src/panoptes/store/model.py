@@ -457,6 +457,23 @@ async def month_spend(conn: AsyncConnection, now_ms: int) -> tuple[int, int]:
     return int(row[0]), int(row[1])
 
 
+UNPRICED = "unpriced"
+
+
+def unpriced_call(*where: Any) -> Any:
+    """Whether a call matching `where` was recorded at nothing because its cost is not known, so
+    that a sum over it is not taken for a bill of that amount."""
+    c = model_calls.c
+    return select(c.id).where(c.cost_source == UNPRICED, *where).exists()
+
+
+async def month_cost_known(conn: AsyncConnection, now_ms: int) -> bool:
+    start, end = _month_range(now_ms)
+    c = model_calls.c
+    unpriced = unpriced_call(c.at_ms >= start, c.at_ms < end)
+    return not (await conn.execute(select(unpriced))).scalar_one()
+
+
 async def record_spend_event(
     conn: AsyncConnection, *, month: str, kind: str, cap: int, at_ms: int, spent: int
 ) -> None:

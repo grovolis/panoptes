@@ -11,6 +11,7 @@ from panoptes.db.schema import (
     issue_events,
     issue_samples,
     issues,
+    model_calls,
     patterns,
     runs,
     sources,
@@ -20,6 +21,7 @@ from panoptes.db.schema import (
 )
 from panoptes.model.spend import usd_text
 from panoptes.pipeline.lifecycle import Status
+from panoptes.store.model import unpriced_call
 from panoptes.store.pipeline import OVERFLOW, hour_counts
 from panoptes.store.read import (
     MAX_SOURCES,
@@ -129,6 +131,7 @@ class PipelineCounts:
     runs: int
     triaged: int
     model_cost_usd: str
+    model_cost_known: bool
     digest_items: int
     alerts: int
 
@@ -689,13 +692,16 @@ async def _pipeline(
         c.digest_items,
         c.alerts,
     )
+    counted = (c.started_ms >= day_start_ms, c.finished_ms.is_not(None))
     row = (
         await conn.execute(
             select(*(func.coalesce(func.sum(col), 0) for col in columns), func.count()).where(
-                c.started_ms >= day_start_ms, c.finished_ms.is_not(None)
+                *counted
             )
         )
     ).one()
+    unpriced = unpriced_call(model_calls.c.run_id.in_(select(c.id).where(*counted)))
+    cost_known = not (await conn.execute(select(unpriced))).scalar_one()
     (
         events_read,
         candidates,
@@ -717,6 +723,7 @@ async def _pipeline(
         count,
         triaged,
         usd_text(cost_micro),
+        cost_known,
         digest_items,
         alerts,
     )
