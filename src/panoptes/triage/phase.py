@@ -30,6 +30,8 @@ from panoptes.model.factory import build_provider
 from panoptes.model.spend import Budget, Gate, cost_micro, reservation_micro, triage_gate
 from panoptes.pipeline.lifecycle import Status
 from panoptes.pipeline.redact import Redactor
+from panoptes.pipeline.select import BAD_PATTERNS
+from panoptes.pipeline.types import Level
 from panoptes.store import triage as store
 from panoptes.store.settings import PipelineSettings, set_setting
 from panoptes.store.triage import PendingIssue, Verdict
@@ -62,6 +64,7 @@ CHANGES_PER_STREAM = 10
 LAST_ERROR = "model.last_error"
 FALLBACK_NOTE = "Triage failed, so this was put in the digest."
 PINNED_NOTE = "It is pinned to ignore, so it was not sent to the model."
+BELOW_LEVEL_NOTE = "Its level is below the one sent to the model, so it was put in the digest."
 CAPPED = "The monthly spending cap was reached, so this run went on without the model."
 BUSY = "The record of spending was busy, so this run went on without the model."
 TOO_MANY_PLACEHOLDERS = (
@@ -238,7 +241,7 @@ async def _triage(
         pending = await store.pending_issues(conn, now_ms - now_ms % _HOUR_MS)
     if not pending:
         return
-    plan = _plan(pending, now_ms, settings.triage_max_groups)
+    plan = _plan(pending, now_ms, settings)
     sending = gate.available
     dry_run = gate.reason == "dry_run" and sink is not None
     if not sending and not dry_run:
@@ -283,8 +286,9 @@ async def _triage(
         count.errors.append(TAKEN_OVER_AFTER)
 
 
-def _plan(pending: Sequence[PendingIssue], now_ms: int, limit: int) -> _Plan:
+def _plan(pending: Sequence[PendingIssue], now_ms: int, settings: PipelineSettings) -> _Plan:
     plan = _Plan()
+    limit = settings.triage_max_groups
     ranked: list[tuple[_Class, PendingIssue]] = []
     for issue in pending:
         learning = issue.source_learning_until_ms > now_ms
@@ -299,9 +303,12 @@ def _plan(pending: Sequence[PendingIssue], now_ms: int, limit: int) -> _Plan:
             plan.writes.append(_Write(issue, _verdict(issue, "template"), False))
         elif learning:
             plan.settle.append(issue.id)
+        elif _below_level(issue, settings):
+            verdict = _verdict(issue, "rule", note=BELOW_LEVEL_NOTE, below_level=True)
+            plan.writes.append(_Write(issue, verdict, _of_baseline(issue)))
         elif issue.hard_rule:
             ranked.append((_Class.HARD_RULE, issue))
-        elif issue.status is Status.UNTRIAGED and issue.during_learning:
+        elif _of_baseline(issue):
             ranked.append((_Class.BASELINE, issue))
         else:
             ranked.append((_BY_STATUS[issue.status], issue))
@@ -314,6 +321,26 @@ def _plan(pending: Sequence[PendingIssue], now_ms: int, limit: int) -> _Plan:
         if kind is _Class.BASELINE:
             plan.baseline.add(issue.id)
     return plan
+
+
+def _of_baseline(issue: PendingIssue) -> bool:
+    return issue.status is Status.UNTRIAGED and issue.during_learning
+
+
+def _below_level(issue: PendingIssue, settings: PipelineSettings) -> bool:
+    """Whether a log issue is counted in the digest without being sent. An observation is never
+    below the level, nor is an issue with no level or one that reads badly whatever its level
+    says, both of which were made issues by their words."""
+    if issue.kind != "log" or issue.level is None:
+        return False
+    if Level[issue.level.upper()] >= settings.triage_min_level:
+        return False
+    if BAD_PATTERNS.search(issue.title):
+        return False
+    # Under first sightings a new pattern is sent whatever its level, and so is one left waiting
+    # past the limit on groups.
+    first_sighting = issue.status in (Status.NEW, Status.UNTRIAGED) and not issue.during_learning
+    return not (settings.triage_first_sightings and first_sighting)
 
 
 def _pinned_ignore(issue: PendingIssue) -> bool:
@@ -331,14 +358,13 @@ def _fall_back(plan: _Plan, issue: PendingIssue, *, fallback: bool) -> None:
         plan.settle.append(issue.id)
 
 
-def _base(issue: PendingIssue, model: Severity | None) -> Severity:
+def _base(issue: PendingIssue, model: Severity | None, below_level: bool) -> Severity:
     return base_severity(
         model=model,
         hard_rule=issue.hard_rule,
         silent=issue.kind == "observation" and issue.key == _SILENT,
         flapping=issue.flapping,
-        # Task 9 sends only what is at or above the triage level; until then everything is.
-        below_triage_level=False,
+        below_triage_level=below_level,
     )
 
 
@@ -349,10 +375,11 @@ def _verdict(
     note: str | None = None,
     answer: GroupVerdict | None = None,
     model: str | None = None,
+    below_level: bool = False,
 ) -> Verdict:
     """A verdict whose words are filled in later, from the samples, unless a model wrote them."""
     model_severity = None if answer is None else answer.severity
-    base = _base(issue, model_severity)
+    base = _base(issue, model_severity, below_level)
     return Verdict(
         severity=pinned(issue.pin, issue.stream_pin, base),
         model_severity=model_severity,

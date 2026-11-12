@@ -28,6 +28,7 @@ from panoptes.db.schema import (
 from panoptes.pipeline.lifecycle import IssueState, Status, Transition
 from panoptes.pipeline.observations import StreamSnapshot
 from panoptes.sources.base import StreamInfo
+from panoptes.triage.request import Sample
 
 # Bounds on what one query hands back, far above what a small setup holds.
 MAX_RULES = 1_000
@@ -317,6 +318,14 @@ def merged_count(previous: PatternCount | None, more: PatternCount) -> PatternCo
         min(previous.first_seen_ms, more.first_seen_ms),
         max(previous.last_seen_ms, more.last_seen_ms),
     )
+
+
+async def known_fingerprints(conn: AsyncConnection, stream_id: int) -> frozenset[str]:
+    """Every fingerprint the stream's pattern index holds, the overflow row's included, which is
+    at most the cap on patterns and one more."""
+    c = patterns.c
+    rows = await conn.execute(select(c.fingerprint).where(c.stream_id == stream_id))
+    return frozenset(rows.scalars())
 
 
 async def _known_patterns(
@@ -612,8 +621,8 @@ async def add_samples(
     conn: AsyncConnection,
     issue_id: int,
     *,
-    first: Sequence[tuple[int, str]],
-    recent: Sequence[tuple[int, str]],
+    first: Sequence[Sample],
+    recent: Sequence[Sample],
     keep_first: int,
     keep_recent: int,
 ) -> None:
@@ -626,9 +635,15 @@ async def add_samples(
     # A line kept as one of the first is not kept again as a recent one.
     recent = [sample for sample in recent if sample not in chosen_first]
     rows = [
-        {"issue_id": issue_id, "at_ms": at_ms, "slot": slot, "text": text}
+        {
+            "issue_id": issue_id,
+            "at_ms": sample.at_ms,
+            "slot": slot,
+            "text": sample.text,
+            "context": list(sample.context) or None,
+        }
         for slot, chosen in (("first", chosen_first), ("recent", recent))
-        for at_ms, text in chosen
+        for sample in chosen
     ]
     if not rows:
         return

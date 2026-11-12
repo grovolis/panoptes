@@ -39,7 +39,8 @@ async def test_settings_round_trip_and_bounds(client_signed_in: AsyncClient) -> 
     assert set(body) == {"values", "defaults", "bounds", "after_restart"}
     assert body["values"] == body["defaults"] == pipeline_defaults()
     assert body["bounds"] == {name: [low, high] for name, (low, high) in pipeline_bounds().items()}
-    assert set(body["bounds"]) == set(body["values"])
+    assert set(body["bounds"]) == set(body["values"]) - {"triage_first_sightings"}
+    assert body["values"]["triage_first_sightings"] is False
     assert body["after_restart"] == ["interval_seconds"]
     assert body["values"]["min_level"] == 30
 

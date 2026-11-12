@@ -92,7 +92,7 @@ src/panoptes/           the hub
   api/                  the FastAPI app: guard.py, the middleware every /api/ request passes (session,
                         origin, CSRF token, sign-in), auth.py, signing in and out and the account's
                         password and recovery codes, setup.py, the first-start wizard, settings.py,
-                        the pipeline settings, dashboard.py and issues.py, what the pages read
+                        the pipeline settings and the volume presets, dashboard.py and issues.py, what the pages read
                         and the owner's actions, logs.py, a stream's logs read when asked,
                         model.py, the model provider's settings, the presets and the write-only
                         provider keys, the health endpoint and static file serving

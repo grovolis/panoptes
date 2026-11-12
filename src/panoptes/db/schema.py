@@ -205,8 +205,8 @@ issue_samples = Table(
     # `first` or `recent`.
     Column("slot", Text, nullable=False),
     Column("text", Text, nullable=False),
-    # The redacted lines around the sample, a list of strings.
-    Column("context", JSON),
+    # The redacted lines around the sample, a list of strings; SQL NULL when there are none.
+    Column("context", JSON(none_as_null=True)),
     Index("ix_issue_samples_issue_id", "issue_id"),
     sqlite_autoincrement=True,
 )
