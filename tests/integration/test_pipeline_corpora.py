@@ -15,6 +15,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from accounts import BOX
 from corpus import secrets as secret_corpus
 from corpus.fingerprints import GROUPS
 from fakes.docker import FakeContainer, FakeDocker, client_for
@@ -46,7 +47,7 @@ class Host:
         return self.docker.add(container)
 
     async def run(self, now_ms: int = T0) -> RunSummary:
-        return await run_once(self.engine, {self.source_id: self.source}, now_ms=now_ms)
+        return await run_once(self.engine, {self.source_id: self.source}, now_ms=now_ms, box=BOX)
 
     async def setting(self, name: str, value: object) -> None:
         async with self.engine.begin() as conn:

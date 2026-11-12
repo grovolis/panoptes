@@ -62,7 +62,7 @@ def create_app(
             # What the dashboard counts the next run from, since a changed setting waits for a
             # restart.
             started.state.interval_seconds = interval
-            scheduler = Scheduler(engine, opened, interval_seconds=interval, run=LocalRuns())
+            scheduler = Scheduler(engine, opened, interval_seconds=interval, run=LocalRuns(box))
             await scheduler.start()
             try:
                 yield

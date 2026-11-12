@@ -121,8 +121,8 @@ def run_once_command(arguments: argparse.Namespace) -> int:
 
     settings = _watcher_settings()
     prepare_data_dir(settings.data_dir)
-    _open_database(settings)
-    summary = asyncio.run(_one_pass(settings))
+    box = _open_database(settings)
+    summary = asyncio.run(_one_pass(settings, box))
     if arguments.json:
         print(json.dumps(asdict(summary)))
     else:
@@ -131,7 +131,7 @@ def run_once_command(arguments: argparse.Namespace) -> int:
     return 0 if summary.run_id is not None else 1
 
 
-async def _one_pass(settings: Settings) -> RunSummary:
+async def _one_pass(settings: Settings, box: SecretBox) -> RunSummary:
     from panoptes.db.engine import create_engine
     from panoptes.sources.local import LocalRuns, close_sources, open_local_sources
 
@@ -139,7 +139,7 @@ async def _one_pass(settings: Settings) -> RunSummary:
     try:
         sources = await open_local_sources(engine, settings.docker_host)
         try:
-            return await LocalRuns()(engine, sources)
+            return await LocalRuns(box)(engine, sources)
         finally:
             await close_sources(sources)
     finally:

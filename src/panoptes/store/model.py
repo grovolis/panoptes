@@ -4,7 +4,7 @@ Provider keys are not part of it: they are sealed secrets, named by `key_name`.
 """
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -419,3 +419,12 @@ async def spend_events(conn: AsyncConnection, since_ms: int) -> list[SpendEvent]
         .order_by(e.id)
     )
     return [SpendEvent(*row) for row in rows]
+
+
+async def link_calls(conn: AsyncConnection, call_ids: Sequence[int], run_id: int) -> None:
+    """Name the run that made these calls, once its row exists."""
+    for start in range(0, len(call_ids), 500):
+        chunk = list(call_ids[start : start + 500])
+        await conn.execute(
+            update(model_calls).where(model_calls.c.id.in_(chunk)).values(run_id=run_id)
+        )

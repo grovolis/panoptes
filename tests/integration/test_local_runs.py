@@ -4,6 +4,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from accounts import BOX
 from fakes.docker import FakeContainer, FakeDocker, client_for
 from panoptes.db import schema
 from panoptes.sources.docker import DockerSource
@@ -37,7 +38,7 @@ async def test_the_first_pass_that_lists_containers_names_the_source(
 ) -> None:
     fake, source = docker
     source_id, _ = await _source(engine)
-    runs = LocalRuns()
+    runs = LocalRuns(BOX)
     s = await runs(engine, {source_id: source})
     assert s.errors == () and (await _source(engine))[1] == "dockerhost"
     # Named once since the hub started: later passes do not ask again.
@@ -53,7 +54,7 @@ async def test_no_name_is_asked_for_while_docker_cannot_be_reached(
     fake, source = docker
     source_id, _ = await _source(engine)
     fake.transport_failure = "refuse"
-    runs = LocalRuns()
+    runs = LocalRuns(BOX)
     s = await runs(engine, {source_id: source})
     assert len(s.errors) == 1 and ("GET", "/info") not in fake.requests
     assert (await _source(engine))[1] == "local"
@@ -72,7 +73,7 @@ async def test_a_name_that_cannot_be_stored_is_one_of_the_passes_errors(
         raise RuntimeError("database is locked")
 
     monkeypatch.setattr(store, "rename_source", fails)
-    s = await LocalRuns()(engine, {source_id: source})
+    s = await LocalRuns(BOX)(engine, {source_id: source})
     [error] = s.errors
     assert "RuntimeError" in error and "locked" not in error
     assert s.run_id is not None and s.events_read == 0

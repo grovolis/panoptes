@@ -7,7 +7,7 @@ import sqlalchemy as sa
 from httpx import AsyncClient, Response
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from accounts import Clock, Owner, csrf_headers, sign_in
+from accounts import BOX, Clock, Owner, csrf_headers, sign_in
 from fakes.docker import FakeContainer, FakeDocker
 from panoptes.db import schema
 from panoptes.pipeline.runner import RunSummary, run_once
@@ -208,7 +208,9 @@ class Watched:
             self.app.lines.append((at_ns, False, text.encode()))
 
     async def run(self, source: DockerSource) -> RunSummary:
-        summary = await run_once(self.engine, {self.source_id: source}, now_ms=self.clock.now_ms)
+        summary = await run_once(
+            self.engine, {self.source_id: source}, now_ms=self.clock.now_ms, box=BOX
+        )
         assert summary.errors == ()
         return summary
 

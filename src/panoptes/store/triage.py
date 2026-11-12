@@ -1,5 +1,5 @@
-"""Verdicts in the database: settling the issues a pass found, writing what triage decided, and
-keeping each issue's effective severity in step with the owner's pins."""
+"""Verdicts in the database: the issues waiting for one, settling them, writing what triage
+decided, and keeping each issue's effective severity in step with the owner's pins."""
 
 from collections.abc import Collection
 from dataclasses import dataclass
@@ -7,13 +7,170 @@ from dataclasses import dataclass
 from sqlalchemy import func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from panoptes.db.schema import issue_events, issues, streams
+from panoptes.db.schema import issue_events, issue_hours, issue_samples, issues, sources, streams
+from panoptes.db.schema import stream_changes as stream_changes_table
 from panoptes.pipeline.lifecycle import AWAITING_VERDICT, Status
+from panoptes.pipeline.types import Level
+from panoptes.triage.request import Change, Sample
 from panoptes.triage.severity import Severity
 
 # Well inside SQLite's limit on the parameters of one statement.
 _CHUNK = 500
 _UNSETTLED = (str(Status.NEW), str(Status.RETURNED))
+_PENDING = tuple(str(status) for status in AWAITING_VERDICT)
+# Far above what a small setup has waiting; the rest wait for a later pass.
+MAX_PENDING = 10_000
+# Panoptes's own bookkeeping, which says nothing about why something broke.
+_UNTOLD_CHANGES = ("checkpoint_reset",)
+
+
+@dataclass(frozen=True)
+class PendingIssue:
+    id: int
+    source_id: int
+    source_name: str
+    source_learning_until_ms: int
+    # None for an observation about the source as a whole.
+    stream_id: int | None
+    stream_name: str | None
+    image: str | None
+    stream_pin: str | None
+    kind: str
+    key: str
+    title: str
+    level: str | None
+    hard_rule: bool
+    status: Status
+    flapping: bool
+    during_learning: bool
+    first_seen_ms: int
+    last_seen_ms: int
+    count: int
+    baseline_per_hour: float | None
+    muted_until_ms: int | None
+    pin: str | None
+    # Occurrences in the hour the pass runs in.
+    this_hour: int
+
+
+def _level(value: int | None) -> str | None:
+    try:
+        return None if value is None else Level(value).name.lower()
+    except ValueError:
+        return None
+
+
+async def pending_issues(conn: AsyncConnection, hour_ms: int) -> list[PendingIssue]:
+    """The issues waiting for a verdict (new, returned, worse and untriaged), hard rules first and
+    then the oldest, at most `MAX_PENDING`, with what triage needs to decide about them."""
+    i = issues.c
+    this_hour = (
+        select(issue_hours.c.count)
+        .where(issue_hours.c.issue_id == i.id, issue_hours.c.hour_ms == hour_ms)
+        .scalar_subquery()
+    )
+    rows = await conn.execute(
+        select(
+            i.id,
+            i.source_id,
+            sources.c.name.label("source_name"),
+            sources.c.learning_until_ms,
+            i.stream_id,
+            streams.c.name.label("stream_name"),
+            streams.c.image,
+            streams.c.pin.label("stream_pin"),
+            i.kind,
+            i.key,
+            i.title,
+            i.level,
+            i.hard_rule,
+            i.status,
+            i.flapping,
+            i.during_learning,
+            i.first_seen_ms,
+            i.last_seen_ms,
+            i.count.label("occurrences"),
+            i.baseline_per_hour,
+            i.muted_until_ms,
+            i.pin,
+            func.coalesce(this_hour, 0).label("this_hour"),
+        )
+        .join(sources, sources.c.id == i.source_id)
+        .outerjoin(streams, streams.c.id == i.stream_id)
+        .where(i.status.in_(_PENDING))
+        .order_by(i.hard_rule.desc(), i.first_seen_ms, i.id)
+        .limit(MAX_PENDING)
+    )
+    return [
+        PendingIssue(
+            id=row.id,
+            source_id=row.source_id,
+            source_name=row.source_name,
+            source_learning_until_ms=row.learning_until_ms,
+            stream_id=row.stream_id,
+            stream_name=row.stream_name,
+            image=row.image,
+            stream_pin=row.stream_pin,
+            kind=row.kind,
+            key=row.key,
+            title=row.title,
+            level=_level(row.level),
+            hard_rule=row.hard_rule,
+            status=Status(row.status),
+            flapping=row.flapping,
+            during_learning=row.during_learning,
+            first_seen_ms=row.first_seen_ms,
+            last_seen_ms=row.last_seen_ms,
+            count=row.occurrences,
+            baseline_per_hour=row.baseline_per_hour,
+            muted_until_ms=row.muted_until_ms,
+            pin=row.pin,
+            this_hour=row.this_hour,
+        )
+        for row in rows
+    ]
+
+
+async def recent_samples(
+    conn: AsyncConnection, issue_ids: Collection[int], per_issue: int
+) -> dict[int, list[Sample]]:
+    """Each issue's newest `per_issue` samples, oldest first."""
+    c = issue_samples.c
+    found: dict[int, list[Sample]] = {}
+    for chunk in _chunks(issue_ids):
+        rows = await conn.execute(
+            select(c.issue_id, c.at_ms, c.text, c.context)
+            .where(c.issue_id.in_(chunk))
+            .order_by(c.issue_id, c.at_ms.desc(), c.id.desc())
+        )
+        for row in rows:
+            kept = found.setdefault(row.issue_id, [])
+            if len(kept) < per_issue:
+                context = row.context if isinstance(row.context, list) else []
+                kept.append(Sample(row.at_ms, row.text, [str(line) for line in context]))
+    return {issue_id: kept[::-1] for issue_id, kept in found.items()}
+
+
+async def recent_changes(
+    conn: AsyncConnection, stream_ids: Collection[int], per_stream: int
+) -> dict[int, list[Change]]:
+    """Each stream's newest `per_stream` changes, oldest first."""
+    c = stream_changes_table.c
+    found: dict[int, list[Change]] = {}
+    for chunk in _chunks(stream_ids):
+        rows = await conn.execute(
+            select(c.stream_id, c.at_ms, c.kind, c.detail)
+            .where(c.stream_id.in_(chunk), c.kind.not_in(_UNTOLD_CHANGES))
+            .order_by(c.stream_id, c.at_ms.desc(), c.id.desc())
+        )
+        for row in rows:
+            kept = found.setdefault(row.stream_id, [])
+            if len(kept) < per_stream:
+                detail = row.detail if isinstance(row.detail, dict) else {}
+                kept.append(
+                    Change(row.at_ms, row.kind, {str(k): str(v) for k, v in detail.items()})
+                )
+    return {stream_id: kept[::-1] for stream_id, kept in found.items()}
 
 
 @dataclass(frozen=True)

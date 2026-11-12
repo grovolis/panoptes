@@ -47,7 +47,9 @@ class Journey:
         return await self.post("/api/auth/sign-in", body)
 
     async def run(self) -> None:
-        await run_once(self.engine, {self.source_id: self.source}, now_ms=self.clock.now_ms)
+        await run_once(
+            self.engine, {self.source_id: self.source}, now_ms=self.clock.now_ms, box=BOX
+        )
 
     async def state(self) -> dict[str, Any]:
         body: dict[str, Any] = (await self.client.get("/api/auth/state")).json()

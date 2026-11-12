@@ -13,6 +13,7 @@ import sqlalchemy as sa
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from accounts import BOX
 from corpus import secrets as secret_corpus
 from fakes.docker import FakeContainer, FakeDocker, TransportFailure, client_for, docker_ts
 from panoptes import process
@@ -139,7 +140,7 @@ class Env:
         return rows[0].value if rows else None
 
     async def run(self, now_ms: int) -> RunSummary:
-        return await run_once(self.engine, self.sources, now_ms=now_ms)
+        return await run_once(self.engine, self.sources, now_ms=now_ms, box=BOX)
 
 
 @pytest.fixture
@@ -177,7 +178,7 @@ async def test_first_run_creates_one_issue_per_problem(env: Env) -> None:
             warn("cache miss ratio 91%"),
         ],
     )
-    s = await run_once(env.engine, env.sources, now_ms=T0)
+    s = await run_once(env.engine, env.sources, now_ms=T0, box=BOX)
     assert (s.events_read, s.candidates, s.patterns, s.new_issues) == (4, 3, 2, 2)
     issues = await env.issues()
     assert sorted(i.count for i in issues) == [1, 2]
@@ -231,7 +232,7 @@ async def test_no_secret_reaches_the_database_file(env: Env) -> None:
     for number, (text, _) in enumerate(cases):
         first, *rest = text.split("\n")
         env.fake.add(f"case{number}", lines=[err(first), *rest])
-    s = await run_once(env.engine, env.sources, now_ms=T0)
+    s = await run_once(env.engine, env.sources, now_ms=T0, box=BOX)
     assert s.errors == () and s.candidates >= len(cases)
     assert len(await env.issues()) > len(cases) // 2
     stored = await _stored_text_by_stream(env)
@@ -570,16 +571,18 @@ async def test_restart_loop_is_a_hard_rule_observation_and_clears_after_two_runs
     assert (loop.kind, loop.hard_rule, loop.status, s.new_issues) == (
         "observation",
         True,
-        "untriaged",
+        # A hard rule alerts with its template's words when no model is set up.
+        "open",
         1,
     )
+    assert (loop.severity, loop.verdict["by"]) == ("alert", "template")
     assert loop.stream_id == (await env.stream("app")).id
     await env.run(T0 + 10 * MIN)
-    assert (await env.issue("obs:restart_loop")).status == "untriaged"
+    assert (await env.issue("obs:restart_loop")).status == "open"
     await env.run(T0 + 15 * MIN)
     cleared = await env.issue("obs:restart_loop")
     assert cleared.status == "resolved"
-    assert await env.events(cleared.id) == ["created", "resolved"]
+    assert await env.events(cleared.id) == ["created", "verdict", "resolved"]
 
 
 async def test_unhealthy_only_after_five_minutes(env: Env) -> None:
@@ -589,7 +592,7 @@ async def test_unhealthy_only_after_five_minutes(env: Env) -> None:
         assert "obs:unhealthy" not in await env.issue_keys()
     await env.run(T0 + 5 * MIN)
     unhealthy = await env.issue("obs:unhealthy")
-    assert (unhealthy.hard_rule, unhealthy.status) == (True, "untriaged")
+    assert (unhealthy.hard_rule, unhealthy.status) == (True, "open")
 
 
 async def test_exit_code_and_oom_observations(env: Env) -> None:
@@ -620,10 +623,10 @@ async def test_exit_code_and_oom_observations(env: Env) -> None:
 
 async def test_flood_is_truncated_bounded_and_observed(env: Env) -> None:
     env.fake.add("chatty", lines=[info(f"tick {i}") for i in range(120_000)])
-    s = await run_once(env.engine, env.sources, now_ms=T0)
+    s = await run_once(env.engine, env.sources, now_ms=T0, box=BOX)
     assert s.truncated_streams == 1 and s.events_read == 50_000
     assert "obs:flood" in await env.issue_keys()
-    s2 = await run_once(env.engine, env.sources, now_ms=T0 + 300_000)
+    s2 = await run_once(env.engine, env.sources, now_ms=T0 + 300_000, box=BOX)
     assert s2.events_read == 50_000
     [served] = await env.rows(schema.patterns)
     assert served.count == 100_000
@@ -782,7 +785,7 @@ async def test_a_connection_lost_mid_pass_stops_the_source_and_marks_it_unreacha
     inner = env.sources[env.source_id]
     assert isinstance(inner, DockerSource)
     source = FailsAfterListing(inner, env.fake, failure)
-    s = await run_once(env.engine, {env.source_id: source}, now_ms=T0)
+    s = await run_once(env.engine, {env.source_id: source}, now_ms=T0, box=BOX)
     assert source.fetched == 1
     [error] = s.errors
     [row] = await env.rows(schema.sources)
@@ -836,7 +839,7 @@ async def test_one_stream_that_cannot_be_read_leaves_the_others_read_on_every_pa
             for name in ("web", "db"):
                 container = next(c for c in env.fake.docker.containers.values() if c.name == name)
                 env.fake.log(container, [err(f"job failed on {name}")], at_ms=T0 + k * 5 * MIN)
-        s = await run_once(env.engine, {env.source_id: source}, now_ms=T0 + k * 5 * MIN)
+        s = await run_once(env.engine, {env.source_id: source}, now_ms=T0 + k * 5 * MIN, box=BOX)
         assert source.read == ["slow", "web", "db"]
         assert s.events_read == 2
         [stream_error] = s.errors
@@ -876,7 +879,7 @@ async def test_unreachable_source_is_recorded_then_observed_then_recovers_withou
     [source] = await env.rows(schema.sources)
     assert (source.unreachable_since_ms, source.last_error) == (None, None)
     assert source.last_ok_ms == T0 + DAY + 5 * MIN
-    assert (await env.issue("obs:unreachable")).status == "untriaged"
+    assert (await env.issue("obs:unreachable")).status == "open"
     s = await env.run(T0 + DAY + 10 * MIN)
     assert s.events_read == 0
     assert (await env.issue("obs:unreachable")).status == "resolved"
@@ -911,7 +914,7 @@ async def test_one_failing_stream_does_not_stop_the_others(env: Env) -> None:
     inner = env.sources[env.source_id]
     assert isinstance(inner, DockerSource)
     sources: Mapping[int, Source] = {env.source_id: BrokenStream(inner, "bad")}
-    s = await run_once(env.engine, sources, now_ms=T0)
+    s = await run_once(env.engine, sources, now_ms=T0, box=BOX)
     assert (s.events_read, s.new_issues) == (1, 1)
     [error] = s.errors
     assert "bad" in error and "hunter2" not in error
@@ -924,7 +927,7 @@ async def test_one_failing_stream_does_not_stop_the_others(env: Env) -> None:
     recovered = await env.stream("bad")
     assert recovered.last_error is None and recovered.checkpoint is not None
     # A stream already known keeps its place when it fails again, and reads nothing twice.
-    s = await run_once(env.engine, sources, now_ms=T0 + 10 * MIN)
+    s = await run_once(env.engine, sources, now_ms=T0 + 10 * MIN, box=BOX)
     failed = await env.stream("bad")
     assert (failed.checkpoint, len(s.errors)) == (recovered.checkpoint, 1)
     assert failed.last_error == bad.last_error
@@ -972,7 +975,7 @@ async def test_run_row_matches_the_summary(env: Env) -> None:
     await env.setting("pipeline.max_events_per_stream", 20)
     inner = env.sources[env.source_id]
     assert isinstance(inner, DockerSource)
-    s = await run_once(env.engine, {env.source_id: BrokenStream(inner, "app")}, now_ms=T0)
+    s = await run_once(env.engine, {env.source_id: BrokenStream(inner, "app")}, now_ms=T0, box=BOX)
     [run] = await env.rows(schema.runs)
     assert (run.id, run.started_ms, run.finished_ms) == (s.run_id, s.started_ms, s.finished_ms)
     assert s.started_ms == T0 and s.finished_ms >= T0
@@ -1004,7 +1007,9 @@ async def test_a_disabled_or_unknown_source_is_not_read(env: Env) -> None:
     async with env.engine.begin() as conn:
         await conn.execute(sa.update(schema.sources).values(enabled=False))
     inner = env.sources[env.source_id]
-    s = await run_once(env.engine, {env.source_id: inner, env.source_id + 1: inner}, now_ms=T0)
+    s = await run_once(
+        env.engine, {env.source_id: inner, env.source_id + 1: inner}, now_ms=T0, box=BOX
+    )
     assert counts(s) == (0, 0, 0, 0, 0) and s.errors == ()
     assert await env.streams() == []
 
@@ -1147,7 +1152,7 @@ async def test_an_unexpected_error_is_logged_by_type_and_place_only(
     env.fake.add("bad", lines=[err("job 4 failed")])
     inner = env.sources[env.source_id]
     assert isinstance(inner, DockerSource)
-    await run_once(env.engine, {env.source_id: BrokenStream(inner, "bad")}, now_ms=T0)
+    await run_once(env.engine, {env.source_id: BrokenStream(inner, "bad")}, now_ms=T0, box=BOX)
     [record] = [r for r in caplog.records if r.name == "panoptes.pipeline.runner"]
     message = record.getMessage()
     assert "RuntimeError" in message and "test_runner.py:" in message
@@ -1189,7 +1194,7 @@ async def test_a_run_that_finds_another_in_progress_touches_nothing(env: Env) ->
     try:
         first = asyncio.create_task(env.run(T0))
         await until_leased(env)
-        second = await run_once(second_engine, {env.source_id: second_source}, now_ms=T0)
+        second = await run_once(second_engine, {env.source_id: second_source}, now_ms=T0, box=BOX)
         summaries = [await first, second]
     finally:
         await second_source.aclose()
@@ -1279,7 +1284,7 @@ async def test_overlapping_runs_without_the_lease_still_count_each_line_once(
     second_source = DockerSource(client_for(env.fake.docker))
     try:
         summaries = await asyncio.gather(
-            env.run(T0), run_once(second_engine, {env.source_id: second_source}, now_ms=T0)
+            env.run(T0), run_once(second_engine, {env.source_id: second_source}, now_ms=T0, box=BOX)
         )
     finally:
         await second_source.aclose()
@@ -1420,7 +1425,7 @@ async def test_a_value_error_from_the_source_keeps_the_checkpoint(env: Env) -> N
     env.fake.log(app, [err("job 99 failed")])
     inner = env.sources[env.source_id]
     assert isinstance(inner, DockerSource)
-    s = await run_once(env.engine, {env.source_id: FlakyFetch(inner)}, now_ms=T0 + 5 * MIN)
+    s = await run_once(env.engine, {env.source_id: FlakyFetch(inner)}, now_ms=T0 + 5 * MIN, box=BOX)
     assert (s.events_read, len(s.errors)) == (0, 1)
     assert (await env.stream("app")).checkpoint == before
     assert [c.kind for c in await env.changes()] == ["created"]

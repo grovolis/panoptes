@@ -505,7 +505,7 @@ async def env_with_fake_docker(
         source_id = await store.ensure_local_source(conn, None, clock.now_ms, clock.now_ms)
 
     async def run() -> None:
-        await run_once(engine, {source_id: source}, now_ms=clock.now_ms)
+        await run_once(engine, {source_id: source}, now_ms=clock.now_ms, box=BOX)
 
     yield client_signed_in, fake, run
 
