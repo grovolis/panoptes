@@ -1,0 +1,306 @@
+import { fireEvent, render, screen, within } from "@testing-library/preact";
+import { expect, test } from "vitest";
+
+import { App } from "../app";
+import { fill, press, signedInRoutes, stubApi } from "../test-helpers";
+
+type Routes = Parameters<typeof stubApi>[0];
+
+const VALUES = {
+  interval_seconds: 300,
+  triage_min_level: 30,
+  triage_samples: 3,
+  samples_first: 3,
+  samples_recent: 3,
+  escalation_multiple: 5,
+  triage_max_groups: 25,
+  triage_first_sightings: false,
+  triage_context_lines: 0,
+  min_level: 30,
+};
+
+const pipeline = {
+  values: VALUES,
+  defaults: VALUES,
+  bounds: {
+    interval_seconds: [30, 86400],
+    triage_min_level: [10, 50],
+    triage_samples: [1, 20],
+    samples_first: [1, 20],
+    samples_recent: [1, 20],
+    escalation_multiple: [1, 1000],
+    triage_max_groups: [1, 500],
+    triage_context_lines: [0, 5],
+    min_level: [10, 50],
+  },
+  after_restart: ["interval_seconds"],
+};
+
+function preview(overrides: Record<string, unknown> = {}) {
+  return {
+    body: {
+      window_hours: 24,
+      recorded: { runs: 288, triaged: 4, cost_usd: "0.012000" },
+      current: { groups: 6, requests: 4, cost_usd: "0.000900" },
+      presets: {
+        frugal: { groups: 3, requests: 2, cost_usd: "0.000420" },
+        balanced: { groups: 6, requests: 4, cost_usd: "0.000900" },
+        thorough: { groups: 12, requests: 6, cost_usd: "0.004000" },
+      },
+      cost_unknown: null,
+      ...overrides,
+    },
+  };
+}
+
+function model(privacy: "standard" | "strict" = "standard") {
+  return { body: { privacy } };
+}
+
+async function open(routes: Routes = {}) {
+  const fetched = stubApi(
+    signedInRoutes({
+      "GET /api/settings/volume": { body: { preset: "balanced" } },
+      "GET /api/settings/pipeline": { body: pipeline },
+      "GET /api/settings/model": model(),
+      "GET /api/settings/volume/preview": preview(),
+      ...routes,
+    }),
+  );
+  window.history.replaceState(null, "", "/settings/volume");
+  render(<App />);
+  await screen.findByRole("heading", { level: 1, name: "Volume and privacy" });
+  await screen.findByRole("radio", { name: "Frugal" });
+  return fetched;
+}
+
+test("shows the four choices with the current one selected", async () => {
+  await open({ "GET /api/settings/volume": { body: { preset: "custom" } } });
+  const names = screen
+    .getAllByRole("radio")
+    .slice(0, 4)
+    .map((r) => r.getAttribute("aria-labelledby"))
+    .map((id) => document.getElementById(id ?? "")?.textContent);
+  expect(names).toEqual(["Frugal", "Balanced (default)", "Thorough", "Custom"]);
+  expect(screen.getByRole("radio", { name: "Custom" })).toBeChecked();
+  expect(screen.getByRole("radio", { name: "Frugal" })).not.toBeChecked();
+  expect(
+    screen.getByRole("radio", { name: "Frugal" }),
+  ).toHaveAccessibleDescription(
+    expect.stringContaining(
+      "Errors and health problems, every 15 minutes. Warnings are counted in the digest only.",
+    ) as string,
+  );
+  expect(screen.getByText("Your own values, below.")).toBeInTheDocument();
+});
+
+test("chooses a preset", async () => {
+  const fetched = await open({
+    "PUT /api/settings/volume": {
+      body: {
+        ...pipeline,
+        preset: "frugal",
+        values: { ...VALUES, interval_seconds: 900 },
+      },
+    },
+  });
+  fireEvent.click(screen.getByRole("radio", { name: "Frugal" }));
+  expect(
+    await screen.findByText(
+      "Frugal is set. The change to seconds between runs applies after the hub restarts.",
+    ),
+  ).toBeInTheDocument();
+  expect(fetched.to("PUT /api/settings/volume")[0]?.body).toEqual({
+    preset: "frugal",
+  });
+  expect(screen.getByRole("radio", { name: "Frugal" })).toBeChecked();
+  expect(screen.getByLabelText("Seconds between runs")).toHaveValue(900);
+});
+
+test("shows the preview for each preset", async () => {
+  await open();
+  expect(
+    screen.getByText(
+      "As set now, the last 24 hours sent 4 to the model in 288 runs, for $0.01.",
+    ),
+  ).toBeInTheDocument();
+  const frugal = screen.getByRole("radio", { name: "Frugal" });
+  expect(frugal).toHaveAccessibleDescription(
+    expect.stringContaining(
+      "Last 24 hours: about 3 sent in 2 requests, about $0.00042.",
+    ) as string,
+  );
+  expect(
+    screen.getByText(
+      "Last 24 hours: about 12 sent in 6 requests, about $0.0040.",
+    ),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText("An estimate from what the last 24 hours recorded."),
+  ).toBeInTheDocument();
+});
+
+test("says the cost is unknown and why", async () => {
+  await open({
+    "GET /api/settings/volume/preview": preview({
+      cost_unknown: "unpriced",
+      presets: {
+        frugal: { groups: 3, requests: 2, cost_usd: null },
+        balanced: { groups: 6, requests: 4, cost_usd: null },
+        thorough: { groups: 12, requests: 6, cost_usd: null },
+      },
+    }),
+  });
+  expect(
+    await screen.findByText(
+      "Last 24 hours: about 3 sent in 2 requests, cost unknown: the model has no known price.",
+    ),
+  ).toBeInTheDocument();
+});
+
+test("says when no provider is set up", async () => {
+  await open({
+    "GET /api/settings/volume/preview": preview({
+      cost_unknown: "no_provider",
+      presets: {
+        frugal: { groups: 1, requests: 1, cost_usd: null },
+        balanced: { groups: 1, requests: 1, cost_usd: null },
+        thorough: { groups: 1, requests: 1, cost_usd: null },
+      },
+    }),
+  });
+  expect(
+    screen.getAllByText(
+      "Last 24 hours: about 1 sent in 1 request, cost unknown: no model provider is set up.",
+    ),
+  ).toHaveLength(3);
+});
+
+test("a local model's estimate is free", async () => {
+  await open({
+    "GET /api/settings/volume/preview": preview({
+      presets: {
+        frugal: { groups: 3, requests: 2, cost_usd: "0.000000" },
+        balanced: { groups: 6, requests: 4, cost_usd: "0.000000" },
+        thorough: { groups: 12, requests: 6, cost_usd: "0.000000" },
+      },
+    }),
+  });
+  expect(
+    screen.getByText("Last 24 hours: about 3 sent in 2 requests, free."),
+  ).toBeInTheDocument();
+});
+
+test("edits custom values through the pipeline route", async () => {
+  const fetched = await open({
+    "PATCH /api/settings/pipeline": {
+      body: { ...pipeline, values: { ...VALUES, triage_samples: 5 } },
+    },
+    "GET /api/settings/volume": [
+      { body: { preset: "balanced" } },
+      { body: { preset: "custom" } },
+    ],
+  });
+  fill("Sample lines sent with each problem", "5");
+  press("Save values");
+  expect(await screen.findByText("Settings saved.")).toBeInTheDocument();
+  expect(fetched.to("PATCH /api/settings/pipeline")[0]?.body).toEqual({
+    triage_samples: 5,
+  });
+  expect(fetched.to("GET /api/settings/volume")).toHaveLength(2);
+  expect(screen.getByRole("radio", { name: "Custom" })).toBeChecked();
+});
+
+test("shows the hub's sentence under a custom field it refused", async () => {
+  await open({
+    "PATCH /api/settings/pipeline": {
+      status: 422,
+      body: {
+        detail: "Some settings are not valid.",
+        fields: { triage_samples: "Must be a whole number from 1 to 20." },
+      },
+    },
+  });
+  fill("Sample lines sent with each problem", "50");
+  press("Save values");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Some settings are not valid.",
+  );
+  expect(
+    screen.getByLabelText("Sample lines sent with each problem"),
+  ).toHaveAttribute("aria-invalid", "true");
+});
+
+test("has a control for first sightings", async () => {
+  const fetched = await open({
+    "PATCH /api/settings/pipeline": {
+      body: {
+        ...pipeline,
+        values: { ...VALUES, triage_first_sightings: true },
+      },
+    },
+  });
+  const box = screen.getByRole("checkbox", {
+    name: "Also send anything a stream has never logged before",
+  });
+  expect(box).not.toBeChecked();
+  fireEvent.click(box);
+  press("Save values");
+  expect(await screen.findByText("Settings saved.")).toBeInTheDocument();
+  expect(fetched.to("PATCH /api/settings/pipeline")[0]?.body).toEqual({
+    triage_first_sightings: true,
+  });
+});
+
+test("sets privacy and lists what strict does not hide", async () => {
+  const fetched = await open({
+    "PATCH /api/settings/model": model("strict"),
+  });
+  const privacy = screen.getByRole("group", { name: "Privacy" });
+  expect(
+    within(privacy).getByRole("radio", { name: "Standard" }),
+  ).toBeChecked();
+  expect(
+    within(privacy).getByRole("radio", { name: "Strict" }),
+  ).toHaveAccessibleDescription(
+    "Secrets are removed, and addresses, hostnames, email addresses and MAC addresses are replaced with placeholders such as host-3 before a request is sent, and put back in the answer here.",
+  );
+  fireEvent.click(within(privacy).getByRole("radio", { name: "Strict" }));
+  expect(await screen.findByText("Strict is set.")).toBeInTheDocument();
+  expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
+    privacy: "strict",
+  });
+  expect(within(privacy).getByRole("radio", { name: "Strict" })).toBeChecked();
+  expect(screen.getByText("Strict does not hide:")).toBeInTheDocument();
+  expect(screen.getByText(/container and image names/).textContent).toBe(
+    "container and image names (web, nextcloud/server:29), except a registry host in an image's name, which is a hostname;",
+  );
+  expect(
+    screen.getByText("Compose project and service names;"),
+  ).toBeInTheDocument();
+});
+
+test("custom cannot be chosen, only made by editing", async () => {
+  const fetched = await open();
+  const custom = screen.getByRole("radio", { name: "Custom" });
+  expect(custom).toHaveAttribute("aria-disabled", "true");
+  fireEvent.click(custom);
+  expect(custom).not.toBeChecked();
+  expect(fetched.to("PUT /api/settings/volume")).toHaveLength(0);
+});
+
+test("watching leaves out the preset settings", async () => {
+  stubApi(signedInRoutes({ "GET /api/settings/pipeline": { body: pipeline } }));
+  window.history.replaceState(null, "", "/settings/watching");
+  render(<App />);
+  await screen.findByLabelText("Lowest log level to look at");
+  expect(
+    screen.queryByLabelText("Sample lines sent with each problem"),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByLabelText("Seconds between runs"),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.getByRole("link", { name: "Volume and privacy" }),
+  ).toHaveAttribute("href", "/settings/volume");
+});

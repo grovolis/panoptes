@@ -13,12 +13,18 @@ test("lists the settings pages", async () => {
   const links = within(pages).getAllByRole("link");
   expect(links.map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
     ["Model providers", "/settings/model"],
+    ["Volume and privacy", "/settings/volume"],
     ["Watching", "/settings/watching"],
     ["Account and security", "/settings/account"],
   ]);
   expect(
     within(pages).getByText(
       "The model that assesses issues and writes the digest, and its key.",
+    ),
+  ).toBeInTheDocument();
+  expect(
+    within(pages).getByText(
+      "How much is sent to the model, and what is hidden from it.",
     ),
   ).toBeInTheDocument();
   expect(

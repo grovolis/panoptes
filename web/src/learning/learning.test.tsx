@@ -50,6 +50,12 @@ function review(overrides: Body = {}): Reply {
         pattern({ issue_id: 43, title: "ERROR <i>retry</i>", count: 3 }),
       ],
       total: 7,
+      triage_estimate: {
+        groups: 7,
+        requests: 2,
+        cost_usd: "0.031000",
+        cost_unknown: null,
+      },
       ...overrides,
     },
   };
@@ -227,4 +233,64 @@ test("with nothing learned the review says so", async () => {
     await screen.findByText("No patterns were seen while learning."),
   ).toBeInTheDocument();
   expect(screen.getByText("No sources yet.")).toBeInTheDocument();
+});
+
+test("learning shows what triaging the rest would cost", async () => {
+  open({ "GET /api/learning": review() });
+  expect(
+    await screen.findByText(
+      "Triaging the rest would cost about $0.03 in 2 requests.",
+    ),
+  ).toBeInTheDocument();
+});
+
+test("learning says why the cost is unknown", async () => {
+  open({
+    "GET /api/learning": review({
+      triage_estimate: {
+        groups: 7,
+        requests: 2,
+        cost_usd: null,
+        cost_unknown: "unpriced",
+      },
+    }),
+  });
+  expect(
+    await screen.findByText(
+      "Triaging the rest: cost unknown, the model has no known price.",
+    ),
+  ).toBeInTheDocument();
+});
+
+test("learning says triage costs nothing with a local model", async () => {
+  open({
+    "GET /api/learning": review({
+      triage_estimate: {
+        groups: 7,
+        requests: 2,
+        cost_usd: "0.000000",
+        cost_unknown: null,
+      },
+    }),
+  });
+  expect(
+    await screen.findByText(
+      "Triaging the rest costs nothing with a local model.",
+    ),
+  ).toBeInTheDocument();
+});
+
+test("learning says nothing of cost when nothing is left to triage", async () => {
+  open({
+    "GET /api/learning": review({
+      triage_estimate: {
+        groups: 0,
+        requests: 0,
+        cost_usd: null,
+        cost_unknown: "no_provider",
+      },
+    }),
+  });
+  await screen.findByRole("table", { name: "Sources" });
+  expect(screen.queryByText(/Triaging the rest/)).not.toBeInTheDocument();
 });

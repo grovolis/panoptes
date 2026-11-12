@@ -1,6 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 
 import { ApiError, api } from "../api";
+import { Link } from "../router";
 import {
   Button,
   ErrorAlert,
@@ -9,76 +10,26 @@ import {
   messageOf,
   useAction,
 } from "../ui";
+import {
+  DECIMAL,
+  LEVEL_FIELDS,
+  LEVELS,
+  PRESET_SETTINGS,
+  asNumber,
+  asText,
+  hintOf,
+  labelOf,
+} from "./labels";
 
 // A switch has no bounds, so the form, which shows what has bounds, leaves it out.
-type Pipeline = {
+export type Pipeline = {
   values: Record<string, number | boolean>;
   defaults: Record<string, number | boolean>;
   bounds: Record<string, [number, number]>;
   after_restart: string[];
 };
 
-const LABELS: Record<string, string> = {
-  interval_seconds: "Seconds between runs",
-  min_level: "Lowest log level to look at",
-  first_read_hours: "Hours of log to read the first time",
-  max_events_per_stream: "Most events to read from one stream in a run",
-  max_line_bytes: "Longest log line to keep, in bytes",
-  max_batch_bytes: "Most log text to read from one stream in a run, in bytes",
-  samples_first: "Samples kept from an issue's first events",
-  samples_recent: "Samples kept from an issue's latest events",
-  escalation_multiple:
-    "Rate, as a multiple of normal, at which an issue gets worse",
-  escalation_min_count: "Fewest events before an issue can get worse",
-  resolve_after_hours: "Hours without an event before an issue is resolved",
-  learning_days: "Days of learning after a source is added",
-  unhealthy_after_minutes: "Minutes unhealthy before it is reported",
-  restart_loop_count: "Restarts that make a restart loop",
-  restart_loop_minutes: "Minutes in which those restarts are counted",
-  unreachable_after_minutes: "Minutes unreachable before it is reported",
-  silence_after_hours: "Hours of silence before a steady stream is reported",
-  max_new_issues_per_stream_run: "Most new issues from one stream in a run",
-  max_patterns_per_stream: "Most message patterns remembered for a stream",
-  triage_max_groups: "Most problems sent to the model in a run",
-  triage_samples: "Sample lines sent with each problem",
-  triage_min_level: "Lowest log level sent to the model",
-  triage_context_lines: "Lines sent from either side of each sample",
-};
-
-const LEVEL_FIELDS = new Set(["min_level", "triage_min_level"]);
-
-const LEVELS: [number, string][] = [
-  [10, "Debug"],
-  [20, "Info"],
-  [30, "Warning"],
-  [40, "Error"],
-  [50, "Critical"],
-];
-
-// The one setting that is a fraction; the rest are whole numbers.
-const DECIMAL = new Set(["escalation_multiple"]);
-
-function labelOf(name: string): string {
-  return LABELS[name] ?? name.replaceAll("_", " ");
-}
-
-function asText(
-  values: Record<string, number | boolean>,
-): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(values)
-      .filter(([, value]) => typeof value === "number")
-      .map(([name, value]) => [name, String(value)]),
-  );
-}
-
-// An empty field goes as null, which the hub refuses by name, rather than
-// as 0, which it might accept.
-function asNumber(text: string): number | null {
-  return text.trim() === "" ? null : Number(text);
-}
-
-function LevelField(props: {
+export function LevelField(props: {
   id: string;
   name: string;
   value: string;
@@ -121,6 +72,13 @@ function LevelField(props: {
   );
 }
 
+// Those a volume preset fills are set on their own page.
+function shownNames(pipeline: Pipeline): string[] {
+  return Object.keys(pipeline.bounds).filter(
+    (name) => !PRESET_SETTINGS.includes(name),
+  );
+}
+
 export function Watching() {
   const [pipeline, setPipeline] = useState<Pipeline | null>(null);
   const [form, setForm] = useState<Record<string, string>>({});
@@ -133,7 +91,7 @@ export function Watching() {
     api<Pipeline>("GET", "/api/settings/pipeline").then(
       (loaded) => {
         setPipeline(loaded);
-        setForm(asText(loaded.values));
+        setForm(asText(loaded.values, shownNames(loaded)));
       },
       (failed: unknown) => {
         setLoadError(messageOf(failed));
@@ -143,7 +101,7 @@ export function Watching() {
 
   if (pipeline === null) {
     return (
-      <Panel title="Watching">
+      <Panel title="Reading and issues">
         <div class="body">
           {loadError === null ? (
             <p role="status" class="muted">
@@ -171,7 +129,7 @@ export function Watching() {
           body,
         );
         setPipeline(answer);
-        setForm(asText(answer.values));
+        setForm(asText(answer.values, shownNames(answer)));
         setSaved(true);
       } catch (refused) {
         if (refused instanceof ApiError && refused.fields !== undefined) {
@@ -183,26 +141,28 @@ export function Watching() {
   }
 
   return (
-    <Panel title="Watching">
+    <Panel title="Reading and issues">
       {/* The hub's sentence for a value out of range is the one to show, under its field, not the browser's bubble. */}
       <form onSubmit={submit} noValidate>
         <div class="body stack">
           <p class="muted">
-            How often Panoptes reads and how it decides what matters. Each
-            setting shows the range it accepts and its default.
+            How Panoptes reads and when a problem becomes an issue. Each setting
+            shows the range it accepts and its default.
+          </p>
+          <p class="muted">
+            The settings a volume preset sets are on{" "}
+            <Link href="/settings/volume">Volume and privacy</Link>.
           </p>
           <div class="fields">
-            {Object.entries(pipeline.bounds).map(([name, [low, high]]) => {
+            {shownNames(pipeline).map((name) => {
+              const [low, high] = pipeline.bounds[name] ?? [0, 0];
               const id = `setting-${name}`;
-              const fallback = pipeline.defaults[name];
-              const restart = pipeline.after_restart.includes(name)
-                ? " A change applies after the hub restarts."
-                : "";
-              const hint =
-                (LEVEL_FIELDS.has(name)
-                  ? `Default ${LEVELS.find(([level]) => level === fallback)?.[1] ?? String(fallback)}.`
-                  : `Default ${String(fallback)}. From ${String(low)} to ${String(high)}.`) +
-                restart;
+              const hint = hintOf(
+                name,
+                pipeline.defaults[name],
+                [low, high],
+                pipeline.after_restart,
+              );
               return LEVEL_FIELDS.has(name) ? (
                 <LevelField
                   key={name}

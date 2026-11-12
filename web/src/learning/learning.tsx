@@ -9,9 +9,10 @@ import {
 
 import { api } from "../api";
 import type { Ref } from "../dashboard/dashboard";
-import { ago, clock, count } from "../format";
+import { ago, clock, count, plural, usd } from "../format";
 import { LEVELS } from "../issues/issue";
 import { Link } from "../router";
+import { COST_UNKNOWN } from "../settings/volume";
 import {
   Badge,
   Button,
@@ -41,7 +42,19 @@ type Pattern = {
   stream: Ref | null;
 };
 
-type Review = { sources: Entry[]; patterns: Pattern[]; total: number };
+type TriageEstimate = {
+  groups: number;
+  requests: number;
+  cost_usd: string | null;
+  cost_unknown: keyof typeof COST_UNKNOWN | null;
+};
+
+type Review = {
+  sources: Entry[];
+  patterns: Pattern[];
+  total: number;
+  triage_estimate: TriageEstimate;
+};
 
 type Shown =
   | { kind: "loading" }
@@ -50,6 +63,24 @@ type Shown =
 
 const WHAT_ENDING_DOES =
   "The patterns learned so far become issues that need your attention. Ignore the noisy ones first.";
+
+// A priced model always costs something for a group, so nothing is a local
+// model's.
+function triageCost(estimate: TriageEstimate): string | null {
+  if (estimate.groups === 0) return null;
+  if (estimate.cost_unknown !== null || estimate.cost_usd === null) {
+    return `Triaging the rest: cost unknown, ${COST_UNKNOWN[estimate.cost_unknown ?? "no_provider"]}.`;
+  }
+  if (Number(estimate.cost_usd) === 0) {
+    return "Triaging the rest costs nothing with a local model.";
+  }
+  return `Triaging the rest would cost about ${usd(estimate.cost_usd)} in ${plural(estimate.requests, "request")}.`;
+}
+
+function TriageCost(props: { estimate: TriageEstimate }) {
+  const text = triageCost(props.estimate);
+  return text === null ? null : <p class="body muted">{text}</p>;
+}
 
 function Confirm(props: {
   entry: Entry;
@@ -416,6 +447,7 @@ export function Learning() {
                 : `${count(shown.review.patterns.length)} of ${count(shown.review.total)}`
             }
           >
+            <TriageCost estimate={shown.review.triage_estimate} />
             <Patterns
               patterns={shown.review.patterns}
               onIgnored={(pattern) => {

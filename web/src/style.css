@@ -1126,8 +1126,38 @@ textarea.input {
 }
 
 .choice small {
+  display: block;
   color: var(--muted);
   font-size: 12.5px;
+}
+
+/* A preset's estimate sits under its description, apart from it. */
+.choice small + small {
+  margin-top: var(--s1);
+  color: var(--ink);
+}
+
+.strict-limits {
+  font-size: 13px;
+}
+
+.strict-limits p {
+  margin: 0 0 var(--s2);
+  font-weight: 600;
+}
+
+.strict-limits ul {
+  margin: 0;
+  padding-left: var(--s5);
+  color: var(--muted);
+}
+
+.strict-limits li + li {
+  margin-top: var(--s1);
+}
+
+.strict-limits code {
+  overflow-wrap: anywhere;
 }
 
 /* Dashboard and issue pages: a main column and a side column from 1180 px.

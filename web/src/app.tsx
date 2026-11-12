@@ -14,6 +14,7 @@ import { IgnoreRules } from "./rules/rules";
 import { AccountSettings } from "./settings/account";
 import { SettingsIndex } from "./settings/index";
 import { ModelProviders } from "./settings/model";
+import { VolumePrivacy } from "./settings/volume";
 import { Watching } from "./settings/watching";
 import { Wizard } from "./setup/wizard";
 import { Bare, type Section, Shell } from "./shell";
@@ -129,6 +130,19 @@ function pageFor(
             <Crumbs />
           </PageHead>
           <ModelProviders />
+        </>
+      ),
+    };
+  }
+  if (match("/settings/volume", path) !== null) {
+    return {
+      current: "settings",
+      body: (
+        <>
+          <PageHead title="Volume and privacy">
+            <Crumbs />
+          </PageHead>
+          <VolumePrivacy />
         </>
       ),
     };
