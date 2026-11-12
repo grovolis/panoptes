@@ -32,7 +32,14 @@ _MAX_TOKENS = 8_192
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 # A run rather than a whole word, since a title's masks can split a line of a key. Hex digests
 # and container ids have no upper case, and are kept.
-_BASE64_RUN = re.compile(r"[A-Za-z0-9+/]{40,}+={0,2}+")
+# The masks a title's template writes for digits and hex runs are read as part of the run, since
+# a key line masked that way would otherwise reach the request in pieces too short to match.
+_BASE64_RUN = re.compile(r"(?:[A-Za-z0-9+/]|<n>|<hex>){12,}+={0,2}+")
+# A run of a key on its own is long; one cut by a mask can leave a tail of a few characters, so
+# a masked run is read as a key from a shorter length.
+_KEY_RUN = 40
+_MASKED_KEY_RUN = 16
+_MASKED_DIGITS = ("<n>", "<hex>")
 _UPPER = re.compile(r"[A-Z]")
 _LOWER = re.compile(r"[a-z]")
 _DIGIT = re.compile(r"[0-9]")
@@ -213,7 +220,10 @@ def _without_key_lines(text: str) -> str:
 
 def _key_line(found: re.Match[str]) -> str:
     run = found.group()
-    if _UPPER.search(run) and _LOWER.search(run) and _DIGIT.search(run):
+    masked = any(mask in run for mask in _MASKED_DIGITS)
+    if len(run) < (_MASKED_KEY_RUN if masked else _KEY_RUN):
+        return run
+    if _UPPER.search(run) and _LOWER.search(run) and (masked or _DIGIT.search(run)):
         return REDACTED
     return run
 

@@ -1,9 +1,12 @@
 import json
+import random
+import string
 from typing import Any
 
 import pytest
 
 from corpus.secrets import KEY_BODY
+from panoptes.pipeline.fingerprint import template
 from panoptes.pipeline.redact import Redactor
 from panoptes.triage.prompt import FIXED, SCHEMA
 from panoptes.triage.request import (
@@ -344,7 +347,7 @@ def test_a_line_of_a_key_block_on_its_own_is_redacted_wherever_it_is_sent() -> N
 def test_a_run_split_by_masks_is_redacted_where_it_is_long_enough() -> None:
     line = KEY_BODY[0]
     data = data_of(group(title=f"{line[:20]}<n>{line[20:]}"))
-    assert data["groups"][0]["title"] == f"{line[:20]}<n>[redacted]"
+    assert data["groups"][0]["title"] == "[redacted]"
 
 
 def test_digests_ids_paths_and_short_tokens_are_kept() -> None:
@@ -380,3 +383,15 @@ def test_hide_name_takes_the_source_name_and_nothing_else() -> None:
     data = json.loads(build(group(), hide_name=hide_name).request.data)
     assert names == ["docker-host"]
     assert data["stream"] == {"source": "host-9", "stream": "web", "image": "example.org/web:1.4"}
+
+
+def test_a_key_line_masked_into_a_title_is_not_sent_in_pieces() -> None:
+    # A title is the event's template, which masks digit-led runs and hex runs, so a key line
+    # logged on its own reaches the request cut by masks; no piece of it may survive.
+    alphabet = string.ascii_letters + string.digits + "+/"
+    chooser = random.Random(3)  # noqa: S311 -- a fixed seed, so that the lines are the same every run
+    for _ in range(400):
+        line = "".join(chooser.choice(alphabet) for _ in range(64))
+        sent = json.dumps(data_of(group(title=template(line))))
+        pieces = {line[i : i + 12] for i in range(len(line) - 11)}
+        assert not any(piece in sent for piece in pieces), line
