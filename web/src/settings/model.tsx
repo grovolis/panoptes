@@ -216,7 +216,7 @@ function capabilityName(capability: Capability): string {
   }
 }
 
-function addressHint(preset: Preset): string {
+export function addressHint(preset: Preset): string {
   return preset.id === "azure"
     ? "Azure OpenAI needs your resource's https address."
     : "Custom needs the address of the server.";

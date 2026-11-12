@@ -24,9 +24,9 @@ import {
 
 export { PRESET_SETTINGS };
 
-type Preset = "frugal" | "balanced" | "thorough";
-type Volume = Preset | "custom";
-type Privacy = "standard" | "strict";
+export type Preset = "frugal" | "balanced" | "thorough";
+export type Volume = Preset | "custom";
+export type Privacy = "standard" | "strict";
 type CostUnknown = "no_provider" | "unpriced";
 
 type Estimate = { groups: number; requests: number; cost_usd: string | null };
@@ -39,7 +39,7 @@ export type PreviewBody = {
   cost_unknown: CostUnknown | null;
 };
 
-type VolumeBody = { preset: Volume };
+export type VolumeBody = { preset: Volume };
 
 export const COST_UNKNOWN: Record<CostUnknown, string> = {
   no_provider: "no model provider is set up",
@@ -267,13 +267,13 @@ export function StrictDoesNotHide() {
   );
 }
 
-const TITLES: Record<Preset, string> = {
+export const TITLES: Record<Preset, string> = {
   frugal: "Frugal",
   balanced: "Balanced",
   thorough: "Thorough",
 };
 
-function restartNote(before: Pipeline, after: Pipeline): string {
+export function restartNote(before: Pipeline, after: Pipeline): string {
   const changed = after.after_restart.filter(
     (name) => before.values[name] !== after.values[name],
   );

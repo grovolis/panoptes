@@ -22,6 +22,126 @@ const docker = {
   error: null,
 };
 
+const KEY = "test-key-not-real";
+
+function preset(overrides: Record<string, unknown>) {
+  return {
+    adapter: "openai",
+    base_url: "https://api.example.org/v1",
+    auth: "bearer",
+    key_required: true,
+    triage_model: null,
+    digest_model: null,
+    capability: "json_schema",
+    prices: {},
+    local: false,
+    tested: false,
+    ...overrides,
+  };
+}
+
+const presets = [
+  preset({
+    id: "anthropic",
+    name: "Anthropic",
+    adapter: "anthropic",
+    base_url: "https://api.anthropic.com",
+    auth: "x_api_key",
+    tested: true,
+  }),
+  preset({
+    id: "ollama",
+    name: "Ollama",
+    base_url: "http://localhost:11434/v1",
+    auth: "none",
+    key_required: false,
+    local: true,
+    tested: true,
+  }),
+  preset({
+    id: "custom",
+    name: "Custom",
+    base_url: null,
+    key_required: false,
+    capability: "prompt_only",
+  }),
+];
+
+function job(overrides: Record<string, unknown> = {}) {
+  return {
+    preset: null,
+    model: null,
+    base_url: null,
+    capability: null,
+    price: null,
+    key_set: false,
+    ...overrides,
+  };
+}
+
+function model(overrides: Record<string, unknown> = {}) {
+  return {
+    triage: job(),
+    digest: job(),
+    privacy: "standard",
+    about_setup: "",
+    dry_run: false,
+    keep_request_bodies: false,
+    timeout_seconds: 60,
+    monthly_cap_usd: null,
+    monthly_token_cap: null,
+    ...overrides,
+  };
+}
+
+const pipeline = {
+  values: { interval_seconds: 300, min_level: 30 },
+  defaults: { interval_seconds: 300, min_level: 30 },
+  bounds: { interval_seconds: [30, 86400], min_level: [10, 50] },
+  after_restart: ["interval_seconds"],
+};
+
+const preview = {
+  window_hours: 24,
+  recorded: { runs: 0, triaged: 0, cost_usd: "0" },
+  current: { groups: 0, requests: 0, cost_usd: null },
+  presets: {
+    frugal: { groups: 3, requests: 2, cost_usd: null },
+    balanced: { groups: 6, requests: 4, cost_usd: null },
+    thorough: { groups: 12, requests: 6, cost_usd: null },
+  },
+  cost_unknown: "no_provider",
+};
+
+async function reachModel(extra: Parameters<typeof stubApi>[0] = {}) {
+  const fetched = stubApi({
+    "GET /api/health": healthy,
+    "GET /api/auth/state": authState({
+      signed_in: true,
+      setup_complete: false,
+    }),
+    "GET /api/setup/docker": { body: docker },
+    "GET /api/settings/presets": { body: { presets } },
+    "GET /api/settings/model": { body: model() },
+    "GET /api/settings/volume": { body: { preset: "balanced" } },
+    "GET /api/settings/pipeline": { body: pipeline },
+    "GET /api/settings/volume/preview": { body: preview },
+    ...extra,
+  });
+  render(<App />);
+  await screen.findByRole("heading", { name: "Confirm the Docker host" });
+  press("Continue");
+  await screen.findByRole("heading", { name: "Choose a model provider" });
+  await screen.findByLabelText("Provider");
+  return fetched;
+}
+
+function chooseProvider(id: string) {
+  fireEvent.change(screen.getByLabelText("Provider"), {
+    target: { value: id },
+  });
+}
+
 async function reachSecondFactor(extra: Parameters<typeof stubApi>[0] = {}) {
   const fetched = stubApi({
     "GET /api/health": healthy,
@@ -278,16 +398,17 @@ test("docker step shows the unreachable sentence and can check again", async () 
   expect(screen.getByText("test-host")).toBeInTheDocument();
 });
 
-test("the owner chooses whether to watch the Docker host, then finishes", async () => {
+test("the owner chooses whether to watch the Docker host, then goes on", async () => {
   const fetched = stubApi({
     "GET /api/health": healthy,
-    "GET /api/auth/state": [
-      authState({ signed_in: true, setup_complete: false }),
-      authState({ signed_in: true, setup_complete: true }),
-    ],
+    "GET /api/auth/state": authState({
+      signed_in: true,
+      setup_complete: false,
+    }),
     "GET /api/setup/docker": { body: docker },
     "POST /api/setup/docker": { body: { ...docker, watching: false } },
-    "POST /api/setup/finish": { status: 204 },
+    "GET /api/settings/presets": { body: { presets } },
+    "GET /api/settings/model": { body: model() },
   });
   render(<App />);
   await screen.findByRole("heading", { name: "Confirm the Docker host" });
@@ -307,14 +428,14 @@ test("the owner chooses whether to watch the Docker host, then finishes", async 
   expect(fetched.to("POST /api/setup/docker")[1]?.body).toEqual({
     watch: true,
   });
-  press("Finish setup");
+  press("Continue");
   expect(
-    await screen.findByRole("heading", { level: 1, name: "Dashboard" }),
+    await screen.findByRole("heading", { name: "Choose a model provider" }),
   ).toBeInTheDocument();
-  expect(fetched.to("POST /api/setup/finish")).toHaveLength(1);
+  expect(fetched.to("POST /api/setup/finish")).toHaveLength(0);
 });
 
-test("with no local Docker host the step says so and lets the owner finish", async () => {
+test("with no local Docker host the step says so and lets the owner go on", async () => {
   stubApi({
     "GET /api/auth/state": authState({
       signed_in: true,
@@ -339,12 +460,12 @@ test("with no local Docker host the step says so and lets the owner finish", asy
   expect(
     screen.queryByRole("radio", { name: "Watch this Docker host" }),
   ).not.toBeInTheDocument();
-  expect(
-    screen.getByRole("button", { name: "Finish setup" }),
-  ).not.toHaveAttribute("aria-disabled");
+  expect(screen.getByRole("button", { name: "Continue" })).not.toHaveAttribute(
+    "aria-disabled",
+  );
 });
 
-test("later steps are listed as coming later and are not forms", async () => {
+test("lists the model and volume steps and only Home Assistant and Notifications as later", async () => {
   stubApi({
     "GET /api/auth/state": authState({
       signed_in: true,
@@ -364,6 +485,8 @@ test("later steps are listed as coming later and are not forms", async () => {
     "Second factor (done)",
     "Recovery codes (done)",
     "4Docker host",
+    "5Model provider",
+    "6Volume and privacy",
   ]);
   expect(within(steps).getAllByRole("listitem")[3]).toHaveAttribute(
     "aria-current",
@@ -374,15 +497,10 @@ test("later steps are listed as coming later and are not forms", async () => {
     within(later)
       .getAllByRole("listitem")
       .map((item) => item.textContent),
-  ).toEqual([
-    "Home Assistant",
-    "Model provider",
-    "Volume and privacy",
-    "Notifications",
-  ]);
+  ).toEqual(["Home Assistant", "Notifications"]);
   expect(within(later).queryAllByRole("textbox")).toHaveLength(0);
   expect(within(later).queryAllByRole("button")).toHaveLength(0);
-  expect(screen.getByText("Step 4 of 4: Docker host")).toBeInTheDocument();
+  expect(screen.getByText("Step 4 of 6: Docker host")).toBeInTheDocument();
 });
 
 test("text from the API is rendered as text", async () => {
@@ -454,4 +572,225 @@ test("the wizard reached step by step does not point to new recovery codes", asy
   expect(
     screen.queryByText(/If you did not save your recovery codes/),
   ).not.toBeInTheDocument();
+});
+
+test("goes from Docker to the model step", async () => {
+  await reachModel();
+  expect(
+    screen.getByText(
+      "Panoptes sends what is left after its filters to this model to decide what matters. You can change it later in Settings.",
+    ),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(
+      "Without a model, hard rules still alert and every issue is listed.",
+    ),
+  ).toBeInTheDocument();
+  // Compact: the provider alone, no model, capability or price.
+  expect(screen.queryByLabelText("Model")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("Capability")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("Input")).not.toBeInTheDocument();
+  const steps = screen.getByRole("list", { name: "Steps" });
+  expect(within(steps).getAllByRole("listitem")[4]).toHaveAttribute(
+    "aria-current",
+    "step",
+  );
+});
+
+test("sets one provider for both jobs and a key", async () => {
+  const fetched = await reachModel({
+    "PUT /api/settings/model/keys/anthropic": { body: { key_set: true } },
+    "PATCH /api/settings/model": {
+      body: model({
+        triage: job({ preset: "anthropic", key_set: true }),
+        digest: job({ preset: "anthropic", key_set: true }),
+      }),
+    },
+  });
+  chooseProvider("anthropic");
+  const next = screen.getByRole("button", { name: "Continue" });
+  // A key is required and none is set yet.
+  expect(next).toHaveAttribute("aria-disabled", "true");
+  fireEvent.click(next);
+  expect(fetched.to("PATCH /api/settings/model")).toHaveLength(0);
+  fill("Key", KEY);
+  press("Save key");
+  expect(await screen.findByText("A key is set.")).toBeInTheDocument();
+  expect(fetched.to("PUT /api/settings/model/keys/anthropic")[0]?.body).toEqual(
+    { key: KEY },
+  );
+  expect(next).not.toHaveAttribute("aria-disabled");
+  fireEvent.click(next);
+  expect(
+    await screen.findByRole("heading", { name: "Choose volume and privacy" }),
+  ).toBeInTheDocument();
+  expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
+    triage: { preset: "anthropic" },
+    digest: { preset: "anthropic" },
+  });
+  expect(document.body.innerHTML).not.toContain(KEY);
+});
+
+test("a provider without a key needs none to go on", async () => {
+  const fetched = await reachModel({
+    "PATCH /api/settings/model": {
+      body: model({
+        triage: job({ preset: "ollama" }),
+        digest: job({ preset: "ollama" }),
+      }),
+    },
+  });
+  chooseProvider("ollama");
+  expect(screen.getByText("This provider takes no key.")).toBeInTheDocument();
+  expect(screen.getByLabelText("Address")).toHaveAttribute(
+    "placeholder",
+    "http://localhost:11434/v1",
+  );
+  press("Continue");
+  await screen.findByRole("heading", { name: "Choose volume and privacy" });
+  expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
+    triage: { preset: "ollama" },
+    digest: { preset: "ollama" },
+  });
+});
+
+test("needs an address for custom", async () => {
+  const fetched = await reachModel({
+    "PATCH /api/settings/model": {
+      body: model({
+        triage: job({ preset: "custom", base_url: "https://llm.example.org" }),
+        digest: job({ preset: "custom", base_url: "https://llm.example.org" }),
+      }),
+    },
+  });
+  chooseProvider("custom");
+  const next = screen.getByRole("button", { name: "Continue" });
+  expect(next).toHaveAttribute("aria-disabled", "true");
+  expect(
+    screen.getByText("Custom needs the address of the server."),
+  ).toBeInTheDocument();
+  fill("Address", "https://llm.example.org");
+  expect(next).not.toHaveAttribute("aria-disabled");
+  fireEvent.click(next);
+  await screen.findByRole("heading", { name: "Choose volume and privacy" });
+  expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
+    triage: { preset: "custom", base_url: "https://llm.example.org" },
+    digest: { preset: "custom", base_url: "https://llm.example.org" },
+  });
+});
+
+test("shows the hub's refusal of the address and stays", async () => {
+  await reachModel({
+    "PATCH /api/settings/model": {
+      status: 422,
+      body: {
+        detail: "Some settings are not valid.",
+        fields: {
+          "triage.base_url": "The address must start with http:// or https://.",
+          "digest.base_url": "The address must start with http:// or https://.",
+        },
+      },
+    },
+  });
+  chooseProvider("custom");
+  fill("Address", "llm.example.org");
+  press("Continue");
+  expect(
+    await screen.findByText("The address must start with http:// or https://."),
+  ).toBeInTheDocument();
+  expect(screen.getByLabelText("Address")).toHaveAttribute(
+    "aria-invalid",
+    "true",
+  );
+  expect(
+    screen.getByRole("heading", { name: "Choose a model provider" }),
+  ).toBeInTheDocument();
+});
+
+test("skips without a model", async () => {
+  const fetched = await reachModel();
+  chooseProvider("anthropic");
+  press("Skip, run without a model");
+  expect(
+    await screen.findByRole("heading", { name: "Choose volume and privacy" }),
+  ).toBeInTheDocument();
+  expect(fetched.to("PATCH /api/settings/model")).toHaveLength(0);
+  expect(fetched.to("PUT /api/settings/model/keys/anthropic")).toHaveLength(0);
+});
+
+test("chooses volume and privacy and finishes", async () => {
+  const fetched = stubApi({
+    "GET /api/health": healthy,
+    "GET /api/auth/state": [
+      authState({ signed_in: true, setup_complete: false }),
+      authState({ signed_in: true, setup_complete: true }),
+    ],
+    "GET /api/setup/docker": { body: docker },
+    "GET /api/settings/presets": { body: { presets } },
+    "GET /api/settings/model": { body: model() },
+    "GET /api/settings/volume": { body: { preset: "balanced" } },
+    "GET /api/settings/pipeline": { body: pipeline },
+    "GET /api/settings/volume/preview": { body: preview },
+    "PUT /api/settings/volume": {
+      body: {
+        ...pipeline,
+        values: { interval_seconds: 900, min_level: 40 },
+        preset: "frugal",
+      },
+    },
+    "PATCH /api/settings/model": { body: model({ privacy: "strict" }) },
+    "POST /api/setup/finish": { status: 204 },
+  });
+  render(<App />);
+  await screen.findByRole("heading", { name: "Confirm the Docker host" });
+  press("Continue");
+  await screen.findByRole("heading", { name: "Choose a model provider" });
+  press("Skip, run without a model");
+  await screen.findByRole("heading", { name: "Choose volume and privacy" });
+  expect(
+    screen.getByText(
+      "How much is sent to the model, and what is hidden from it.",
+    ),
+  ).toBeInTheDocument();
+  const balanced = await screen.findByRole("radio", {
+    name: "Balanced (default)",
+  });
+  expect(balanced).toBeChecked();
+  // The wizard offers the presets only.
+  expect(
+    screen.queryByRole("radio", { name: "Custom" }),
+  ).not.toBeInTheDocument();
+  const frugal = screen.getByRole("radio", { name: "Frugal" });
+  expect(frugal).toHaveAccessibleDescription(
+    expect.stringContaining(
+      "Last 24 hours: about 3 sent in 2 requests, cost unknown: no model provider is set up.",
+    ) as string,
+  );
+  fireEvent.click(frugal);
+  expect(
+    await screen.findByText(
+      "Frugal is set. The change to seconds between runs applies after the hub restarts.",
+    ),
+  ).toBeInTheDocument();
+  expect(fetched.to("PUT /api/settings/volume")[0]?.body).toEqual({
+    preset: "frugal",
+  });
+  expect(frugal).toBeChecked();
+  const strict = screen.getByRole("radio", { name: "Strict" });
+  fireEvent.click(strict);
+  expect(await screen.findByText("Strict is set.")).toBeInTheDocument();
+  expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
+    privacy: "strict",
+  });
+  expect(strict).toBeChecked();
+  press("Finish setup");
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "Dashboard" }),
+  ).toBeInTheDocument();
+  expect(fetched.to("POST /api/setup/finish")).toHaveLength(1);
+});
+
+test("shows step 5 of 6 on a phone", async () => {
+  await reachModel();
+  expect(screen.getByText("Step 5 of 6: Model provider")).toBeInTheDocument();
 });
