@@ -12,8 +12,10 @@ import {
   plural,
   sourceLabel,
   times,
+  usd,
 } from "../format";
 import { ChevronRightIcon } from "../icons";
+import { ModelLine, type ModelStatus } from "../model-status";
 import { Link } from "../router";
 import { Badge, Button, ErrorAlert, messageOf, PageHead, Panel } from "../ui";
 
@@ -96,7 +98,12 @@ export type DashboardBody = {
     known_or_ignored: number;
     new_issues: number;
     runs: number;
+    triaged: number;
+    model_cost_usd: string;
+    digest_items: number;
+    alerts: number;
   };
+  model: ModelStatus;
   sources: SourceView[];
   activity: Activity[];
   interval_seconds: number;
@@ -116,6 +123,7 @@ const NEED_BADGES: Record<string, [Tone, string]> = {
   unreachable: ["ser", "Unreachable"],
   unread: ["att", "Not read"],
   hard_rule: ["ser", "Serious"],
+  urgent: ["att", "Urgent"],
   worse: ["att", "Worse"],
   returned: ["att", "Returned"],
   new: ["att", "New"],
@@ -347,7 +355,7 @@ function Figure(props: {
 
 function Banner(props: { loaded: Loaded; error: string | null; now: number }) {
   const id = useId();
-  const { verdict, kpis, needs } = props.loaded.body;
+  const { verdict, kpis, needs, model } = props.loaded.body;
   const [tone, word] = VERDICT_BADGES[verdict.state];
   return (
     <section class="panel status" aria-labelledby={id}>
@@ -356,6 +364,7 @@ function Banner(props: { loaded: Loaded; error: string | null; now: number }) {
         <div class="status-text">
           <h2 id={id}>{sentence(verdict)}</h2>
           <Explanation verdict={verdict} needs={needs} now={props.now} />
+          {verdict.state !== "empty" && <ModelLine status={model} />}
           <Stale loaded={props.loaded} error={props.error} now={props.now} />
         </div>
       </div>
@@ -384,6 +393,7 @@ function subLine(need: Need): string | null {
     return need.error;
   }
   if (need.reason === "silent") return null;
+  if (need.reason === "urgent") return "The model judged this urgent.";
   return `Seen ${times(need.count)}`;
 }
 
@@ -589,33 +599,68 @@ export function barWidth(value: number, largest: number): string {
   return `${String(Number(Math.max(2, share).toFixed(4)))}%`;
 }
 
-function Pipeline(props: { pipeline: DashboardBody["pipeline"] }) {
-  const p = props.pipeline;
-  const stages: [string, number][] = [
-    ["Events read", p.events_read],
-    ["Warnings or errors", p.candidates],
-    ["Distinct patterns", p.patterns],
-    ["Known or ignored", p.known_or_ignored],
-    ["New issues", p.new_issues],
+type Stage = { name: string; value: number; lit: boolean; cost?: string };
+
+// The model's stages join the funnel once it is used, or has been today.
+function stagesOf(p: DashboardBody["pipeline"], model: ModelStatus): Stage[] {
+  const funnel: Stage[] = [
+    { name: "Events read", value: p.events_read, lit: false },
+    { name: "Warnings or errors", value: p.candidates, lit: false },
+    { name: "Distinct patterns", value: p.patterns, lit: false },
+    { name: "Known or ignored", value: p.known_or_ignored, lit: false },
+    { name: "New issues", value: p.new_issues, lit: false },
   ];
-  const largest = Math.max(...stages.map(([, value]) => value));
+  const worked = p.triaged > 0 || p.digest_items > 0 || p.alerts > 0;
+  if (model.state !== "on" && !worked) {
+    const last = funnel[funnel.length - 1];
+    if (last !== undefined) last.lit = true;
+    return funnel;
+  }
+  return [
+    ...funnel,
+    {
+      name: "Sent to the model",
+      value: p.triaged,
+      lit: true,
+      cost: usd(p.model_cost_usd),
+    },
+    { name: "Digest items", value: p.digest_items, lit: false },
+    { name: "Alerts", value: p.alerts, lit: true },
+  ];
+}
+
+function Pipeline(props: {
+  pipeline: DashboardBody["pipeline"];
+  model: ModelStatus;
+}) {
+  const p = props.pipeline;
+  const stages = stagesOf(p, props.model);
+  const largest = Math.max(...stages.map((stage) => stage.value));
   return (
     <Panel title="Today's pipeline" aside="since midnight">
       <ol class="pipe">
-        {stages.map(([name, value], index) => (
-          <li key={name} class={index === stages.length - 1 ? "last" : ""}>
-            <span class="name">{name}</span>
-            <span class="val">{count(value)}</span>
+        {stages.map((stage) => (
+          <li key={stage.name} class={stage.lit ? "lit" : ""}>
+            <span class="name">{stage.name}</span>
+            <span class="val">
+              {count(stage.value)}
+              {stage.cost !== undefined && (
+                <small class="cost"> {stage.cost}</small>
+              )}
+            </span>
             <span class="track" aria-hidden="true">
-              <span class="fill" style={{ width: barWidth(value, largest) }} />
+              <span
+                class="fill"
+                style={{ width: barWidth(stage.value, largest) }}
+              />
             </span>
           </li>
         ))}
       </ol>
-      <p class="panel-foot">
-        {plural(p.runs, "run")} since midnight. The model that assesses new
-        issues arrives in a later version.
-      </p>
+      <div class="panel-foot">
+        <p>{plural(p.runs, "run")} since midnight.</p>
+        <ModelLine status={props.model} />
+      </div>
     </Panel>
   );
 }
@@ -722,7 +767,10 @@ export function Dashboard(props: {
               <Sources sources={loaded.body.sources} now={now} />
             </div>
             <div class="col">
-              <Pipeline pipeline={loaded.body.pipeline} />
+              <Pipeline
+                pipeline={loaded.body.pipeline}
+                model={loaded.body.model}
+              />
               <Feed activity={loaded.body.activity} now={now} />
             </div>
           </div>

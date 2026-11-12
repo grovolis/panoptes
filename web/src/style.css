@@ -424,6 +424,10 @@ pre,
   font-size: 13px;
 }
 
+.panel-foot > * + * {
+  margin-top: var(--s1);
+}
+
 .panel-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1373,6 +1377,12 @@ td.title a {
   font-weight: 620;
 }
 
+.pipe .cost {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
 .pipe .track {
   grid-column: 1 / -1;
   height: 6px;
@@ -1388,7 +1398,7 @@ td.title a {
   background: var(--bar);
 }
 
-.pipe li.last .fill {
+.pipe li.lit .fill {
   background: var(--accent);
 }
 
