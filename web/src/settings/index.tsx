@@ -9,6 +9,11 @@ const PAGES: { title: string; href: string; sentence: string }[] = [
       "The model that assesses issues and writes the digest, and its key.",
   },
   {
+    title: "Volume and privacy",
+    href: "/settings/volume",
+    sentence: "How much is sent to the model, and what is hidden from it.",
+  },
+  {
     title: "Watching",
     href: "/settings/watching",
     sentence: "How logs are read and when a problem becomes an issue.",
