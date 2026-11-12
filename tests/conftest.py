@@ -15,7 +15,9 @@ from sqlalchemy import NullPool
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from accounts import KEY, PASSWORD, SECRET, SECRET_KEY, USERNAME, Clock, Owner
+from fakes.anthropic import FakeAnthropic
 from fakes.docker import FakeDocker, client_for
+from fakes.openai import FakeOpenAI
 from panoptes.api.app import create_app
 from panoptes.auth import passwords
 from panoptes.auth.codes import code_hash, new_recovery_codes
@@ -183,3 +185,21 @@ async def docker() -> AsyncIterator[tuple[FakeDocker, DockerSource]]:
     source = DockerSource(client_for(fake))
     yield fake, source
     await source.aclose()
+
+
+@pytest.fixture
+async def fake_anthropic() -> AsyncIterator[FakeAnthropic]:
+    """A fake Anthropic API on a free local port."""
+    fake = FakeAnthropic()
+    await fake.start()
+    yield fake
+    await fake.stop()
+
+
+@pytest.fixture
+async def fake_openai() -> AsyncIterator[FakeOpenAI]:
+    """A fake OpenAI-compatible API on a free local port."""
+    fake = FakeOpenAI()
+    await fake.start()
+    yield fake
+    await fake.stop()

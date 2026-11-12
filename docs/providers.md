@@ -29,7 +29,7 @@ The **tested** presets are exercised by the maintainer before each release. The 
 | Azure OpenAI | community | yours | `api-key` header | JSON schema | your deployments |
 | Custom | community | yours | bearer, if you set a key | prompt only | your choice |
 
-Panoptes asks for the strictest structured output a provider offers: a JSON schema the provider enforces, then a JSON object, then a prompt that asks for JSON. Whatever comes back is validated against the schema before anything is stored, whichever mode was used. You can change the capability for a job if your provider or model behaves differently from its preset.
+Panoptes asks for the strictest structured output a provider offers: a JSON schema the provider enforces, then a JSON object, then a prompt that asks for JSON. Whatever comes back is validated against the schema before anything is stored, whichever mode was used. You can change the capability for a job if your provider or model behaves differently from its preset. Panoptes does not lower it by itself: a provider that refuses the mode it was asked for is reported as having refused the request, and the capability is yours to change.
 
 A "your choice" model means that the provider's models change often and its documentation names no default, so you enter the model you want. Model names move faster than this page, so check the provider's own list if a suggested name is refused.
 
