@@ -671,9 +671,6 @@ def _split(request: _Request, made: BuiltRequest) -> list[_Request]:
         else:
             parts.append([issue])
             used = size
-    if len(parts) == 1:
-        half = len(request.issues) // 2
-        parts = [request.issues[:half], request.issues[half:]]
     return [
         _Request(request.stream, part, request.baseline, request.sighted, lean=request.lean)
         for part in parts
