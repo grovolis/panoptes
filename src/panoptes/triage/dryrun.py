@@ -1,4 +1,5 @@
-"""What a dry run says about the requests it would have sent.
+"""What a dry run says about the requests it would have sent, and, for `run-once`, the
+notifications.
 
 Every request here has been through the redactor and the privacy level already, so what is shown
 is what would have left the machine; a key is never read for a dry run, so it cannot be shown.
@@ -55,33 +56,45 @@ class DryRunLog:
 
 
 class DryRunReport:
-    """The command's sink: keeps the requests of one pass to print once it ends."""
+    """The command's sink: keeps the requests of one pass, and the notifications that were due
+    after it, to print once it ends."""
 
     def __init__(self) -> None:
         self.requests: list[tuple[StreamRef, BuiltRequest]] = []
+        # The channel's name and the message as plain text.
+        self.notifications: list[tuple[str, str]] = []
 
     def __call__(self, stream: StreamRef, built: BuiltRequest) -> None:
         self.requests.append((stream, built))
 
+    def notification(self, channel: str, text: str) -> None:
+        self.notifications.append((channel, text))
+
     def text(self) -> str:
-        lines = ["Dry run. Nothing was sent to the model, and no key was used."]
+        lines = [
+            "Dry run. Nothing was sent to the model or to a notification channel, "
+            "and no key was used."
+        ]
         if not self.requests:
-            return (
-                "\n".join(
-                    [
-                        *lines,
-                        "No request would be sent: nothing is waiting for the model, "
-                        "or no provider is chosen.",
-                    ]
-                )
-                + "\n"
+            lines.append(
+                "No request would be sent: nothing is waiting for the model, "
+                "or no provider is chosen."
             )
-        lines += ["", "Every request begins with this, which is the same each time.", ""]
-        lines += _lines(self.requests[0][1].request.fixed)
-        for number, (stream, built) in enumerate(self.requests, start=1):
-            lines += ["", _heading(number, stream, built), *_lines(built.request.data)]
-        count = len(self.requests)
-        lines += ["", f"{count} request{'' if count == 1 else 's'} would have been sent."]
+        else:
+            lines += ["", "Every request begins with this, which is the same each time.", ""]
+            lines += _lines(self.requests[0][1].request.fixed)
+            for number, (stream, built) in enumerate(self.requests, start=1):
+                lines += ["", _heading(number, stream, built), *_lines(built.request.data)]
+            count = len(self.requests)
+            lines += ["", f"{count} request{'' if count == 1 else 's'} would have been sent."]
+        lines.append("")
+        if not self.notifications:
+            lines.append("No notification would be sent.")
+        for channel, text in self.notifications:
+            lines += [f"Notification to {shown(channel)}, not sent:", *_lines(text), ""]
+        if self.notifications:
+            count = len(self.notifications)
+            lines.append(f"{count} notification{'' if count == 1 else 's'} would have been sent.")
         return "\n".join(lines) + "\n"
 
     def as_json(self) -> dict[str, Any]:
@@ -96,5 +109,8 @@ class DryRunReport:
                     "data": built.request.data,
                 }
                 for stream, built in self.requests
+            ],
+            "notifications": [
+                {"channel": channel, "text": text} for channel, text in self.notifications
             ],
         }

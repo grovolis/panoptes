@@ -1,0 +1,150 @@
+import asyncio
+import logging
+import threading
+import warnings
+
+import pytest
+from urllib3.exceptions import InsecureRequestWarning
+
+from fakes.notify import FakeSmtp, FakeWebhook
+from panoptes.notify import send as send_module
+from panoptes.notify.message import Message, Section
+from panoptes.notify.send import SENTENCES, SendResult, send
+
+PASSWORD = "not-a-real-password"  # noqa: S105  (made up for the tests)
+HOSTILE = "<img src=x onerror=alert(1)> **now** @everyone"
+
+
+def message() -> Message:
+    return Message(
+        "Disk full on web",
+        (Section("Summary", HOSTILE, True), Section(None, "Sent by Panoptes.", False)),
+        None,
+    )
+
+
+async def test_sends_to_json_webhook(fake_webhook: FakeWebhook) -> None:
+    result = await send(fake_webhook.url(), message())
+    assert result == SendResult(True, None)
+    [posted] = fake_webhook.posts
+    assert posted.path == "/hook"
+    assert posted.body["title"] == "Disk full on web"
+    # Plain text: unchanged except the broken mention.
+    assert "<img src=x" in posted.body["message"]
+    assert "@\u200beveryone" in posted.body["message"]
+
+
+async def test_sends_to_form_webhook(fake_webhook: FakeWebhook) -> None:
+    assert await send(fake_webhook.url("form"), message()) == SendResult(True, None)
+    [posted] = fake_webhook.posts
+    assert posted.body["title"] == "Disk full on web"
+
+
+async def test_a_message_is_never_split(fake_webhook: FakeWebhook) -> None:
+    long = Message("T", (Section(None, "x" * 7_000, True),), None)
+    # Cut rather than sent in pieces, whatever the address asks for.
+    assert await send(fake_webhook.url() + "?overflow=split", long) == SendResult(True, None)
+    assert len(fake_webhook.posts) == 1
+
+
+async def test_sends_email(fake_smtp: FakeSmtp) -> None:
+    result = await send(fake_smtp.url(), message())
+    assert result == SendResult(True, None)
+    [mail] = fake_smtp.messages
+    assert mail["Subject"] == "Disk full on web"
+    html_part = mail.get_body(("html",))
+    assert html_part is not None
+    content = html_part.get_content()
+    assert "<img" not in content and "&lt;img src=x" in content
+    assert "<p><b>Summary</b><br>" in content
+
+
+async def test_failed_send_never_shows_the_address(
+    fake_webhook: FakeWebhook, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake_webhook.answer(500)
+    url = fake_webhook.url(login=f"owner:{PASSWORD}@")
+    caplog.set_level(logging.DEBUG)
+    result = await send(url, message())
+    assert result == SendResult(False, "refused")
+    assert len(fake_webhook.posts) == 1
+    assert PASSWORD not in caplog.text and "127.0.0.1" not in caplog.text
+
+
+async def test_refused_email_never_shows_the_address(
+    fake_smtp: FakeSmtp, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake_smtp.refuse = True
+    caplog.set_level(logging.DEBUG)
+    result = await send(fake_smtp.url(), message())
+    assert result == SendResult(False, "refused")
+    assert "127.0.0.1" not in caplog.text and "example.org" not in caplog.text
+
+
+async def test_an_email_login_the_server_refuses_never_shows_the_address(
+    fake_smtp: FakeSmtp, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    # The server offers no login over plain text, so Apprise's login fails.
+    result = await send(fake_smtp.url(login=f"owner:{PASSWORD}@"), message())
+    assert not result.ok and result.error in ("refused", "failed")
+    assert fake_smtp.messages == []
+    captured = capsys.readouterr()
+    for text in (caplog.text, captured.out, captured.err):
+        assert PASSWORD not in text and "127.0.0.1" not in text
+
+
+async def test_an_address_apprise_cannot_use(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG)
+    assert await send(f"nope://owner:{PASSWORD}@example.org", message()) == SendResult(
+        False, "address"
+    )
+    assert PASSWORD not in caplog.text
+
+
+async def test_an_exception_is_a_fixed_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    def explode(url: str, message: Message) -> SendResult:
+        raise RuntimeError(f"failed for {url}")
+
+    monkeypatch.setattr(send_module, "_send_now", explode)
+    assert await send(f"json://owner:{PASSWORD}@example.org", message()) == SendResult(
+        False, "failed"
+    )
+
+
+async def test_a_send_that_hangs_times_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    release = threading.Event()
+
+    def hang(url: str, message: Message) -> SendResult:
+        release.wait(5)
+        return SendResult(True, None)
+
+    monkeypatch.setattr(send_module, "_send_now", hang)
+    monkeypatch.setattr(send_module, "SEND_TIMEOUT_SECONDS", 0.05)
+    try:
+        assert await send("json://example.org", message()) == SendResult(False, "timeout")
+    finally:
+        release.set()
+        # Lets the worker thread end before the loop closes.
+        await asyncio.sleep(0.01)
+
+
+def test_every_error_has_a_sentence() -> None:
+    assert SENTENCES == {
+        "refused": "The channel did not accept the message.",
+        "address": "The channel's address is not one Panoptes can use.",
+        "timeout": "The channel did not answer in time.",
+        "failed": "Sending to the channel failed.",
+        "removed": "The channel was removed before the message was sent.",
+        "unreadable": (
+            "The channel's address cannot be opened with this hub's secret key. Enter it again."
+        ),
+    }
+
+
+async def test_the_unverified_tls_warning_is_silenced(fake_webhook: FakeWebhook) -> None:
+    # urllib3 names the host in it, through the warnings module rather than a logger.
+    await send(fake_webhook.url(), message())
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.warn("Unverified HTTPS request to host 192.0.2.7", InsecureRequestWarning, 1)
+    assert caught == []

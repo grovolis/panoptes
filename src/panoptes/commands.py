@@ -148,16 +148,31 @@ async def _one_pass(
     settings: Settings, box: SecretBox, report: DryRunReport | None = None
 ) -> RunSummary:
     from panoptes.db.engine import create_engine
+    from panoptes.notify.courier import deliver_due
     from panoptes.sources.local import LocalRuns, close_sources, open_local_sources
 
     engine = create_engine(settings.database_path)
+    started_ms = time.time_ns() // 1_000_000
     try:
         sources = await open_local_sources(engine, settings.docker_host)
         try:
             # A dry run for this pass alone: the stored setting stays as the owner left it.
-            return await LocalRuns(box, report, dry_run=report is not None)(engine, sources)
+            summary = await LocalRuns(box, report, dry_run=report is not None)(engine, sources)
         finally:
             await close_sources(sources)
+        # Whatever is due, the pass's own notifications among it, since there may be no hub to
+        # send them; a hub sending at the same time never sends the same delivery. A dry run
+        # forced for this pass takes only what the pass made, and leaves older deliveries for
+        # the hub to send as the stored setting says.
+        await deliver_due(
+            engine,
+            box,
+            time.time_ns() // 1_000_000,
+            dry_run=True if report is not None else None,
+            report=report.notification if report is not None else None,
+            created_from_ms=started_ms if report is not None else None,
+        )
+        return summary
     finally:
         await engine.dispose()
 

@@ -1,0 +1,58 @@
+# Notifications
+
+Panoptes sends what needs attention through [Apprise](https://github.com/caronc/apprise), to the channels you add under Settings, Notifications. This page says what a channel is, how a message is written for it, how it is sent and retried, and what a dry run does instead.
+
+## Channels
+
+A channel is one place messages go, added in one of three ways.
+
+- **Email**, from the SMTP server, its port, the security (STARTTLS, SSL or none), the user name and password if the server needs a login, the sender and the recipient. A password without a user name is refused, since the address could not carry it.
+- **Pushover**, from the user key, the application token, an optional device and the priority (-2 to 2).
+- **Any other service** as an Apprise URL, such as `ntfy://`, `discord://` or `json://` for a webhook. Apprise's documentation lists them.
+
+Each channel is assigned to alerts, the digest, system notices, or several, and can be turned off, which keeps it from new notifications; deliveries already waiting for it are still sent. The address of a channel is a secret: it holds whatever lets Panoptes send to it, so it is sealed at rest and never shown, logged or repeated, as [secrets.md](secrets.md) explains. Apprise and the HTTP library under it log addresses and the answers they get, so their logs are switched off in the hub.
+
+**Send test** sends a short message to the channel at once, with one attempt, and says whether it was sent or why not.
+
+## How a message is written
+
+Each service takes text in one or more formats, and Apprise says which it prefers. Panoptes writes the message in that format and tells Apprise so, so that Apprise converts nothing:
+
+- email gets HTML, with a plain-text part beside it;
+- Telegram gets HTML, and Slack gets Markdown;
+- Pushover, ntfy, Discord, webhooks and most others get plain text.
+
+The title is sent as plain text in the place the service has for it, such as an email's subject. A service with no place for a title gets it at the head of the message, escaped like the rest.
+
+Text that comes from the logs, the systems watched or the model is untrusted, and is treated so before it is sent:
+
+- it is tidied: terminal colour codes, control characters and the marks that reverse the direction of text are removed, and line breaks become spaces;
+- an `@` before a letter, a digit or `_` has a zero-width space put after it, so that `@everyone` or `@here` cannot notify a whole room;
+- in plain text, a zero-width space goes between `]` and `(`, since services such as Discord render a Markdown link `[text](address)` even from plain text, and it could otherwise disguise where a link goes;
+- it is escaped for the format: in HTML with the usual entities, each section a paragraph with its label in bold, and in Markdown with a backslash before each of ``\ ` * _ { } [ ] ( ) # + - . ! | < > ~``, so that it cannot make a link, an image or a heading;
+- it is bounded: the title at 120 characters and the whole message at 8 000, cut with `…` and never in the middle of an escape. A service that takes less, such as Pushover with 1 024, has the message cut to fit rather than sent in pieces.
+
+When the hub's address is set in the notification settings, an alert links to the issue, as `{base_url}/issues/{id}`.
+
+## Sending and retrying
+
+Each notification has one delivery for each channel it goes to. Every 30 seconds the hub sends the deliveries that are due, at most four at once, and gives each send at most 30 seconds. `panoptes run-once` sends what is due at the end of its pass, since there may be no hub running. A delivery is claimed before it is sent, so the hub and `run-once` never send the same one twice, and a claim left by a process that stopped mid-send runs out after two minutes, when the delivery is due again. Delivery is at least once: a send cut off by the 30-second bound may still arrive, and is then tried again, so a message can occasionally arrive twice.
+
+A delivery that fails is tried again 1, 5, 15 and 60 minutes and 4 hours after the attempt before, six attempts over about 5 hours and 21 minutes. After the sixth failure it has failed for good: it is logged at `WARNING` with the channel's number and the reason, and stays in the list of deliveries with the reason. A delivery to a channel removed before it was sent ends at once. The message itself stays readable in the web app.
+
+The reason is always one of these sentences, never the service's own answer, which could repeat the address:
+
+| Reason | Sentence |
+|---|---|
+| The service answered with an error | The channel did not accept the message. |
+| Apprise cannot use the address | The channel's address is not one Panoptes can use. |
+| No answer within 30 seconds | The channel did not answer in time. |
+| Anything else went wrong | Sending to the channel failed. |
+| The channel was removed | The channel was removed before the message was sent. |
+| The address does not open with this hub's key, or was deleted by `reset-2fa` | The channel's address cannot be opened with this hub's secret key. Enter it again. |
+
+`GET /api/settings/notifications/deliveries` lists the 50 latest deliveries, newest first, with the notification's kind and title, the channel, the status (`pending`, `sending`, `sent`, `failed` or `logged`), the attempts, when it was sent and the reason it failed.
+
+## Dry run
+
+The dry-run setting covers notifications as well as the model. With it on, nothing is sent: each delivery that comes due is written to the hub's log at `INFO`, as the plain text it would have carried and with the channel's name, and ends as `logged`, so it is never sent later. A test send is logged the same way. `panoptes run-once --dry-run` prints the deliveries of the notifications its own pass made, under the requests it would have sent to the model, and marks them `logged` too, leaving every older delivery for the hub to send as the setting says; with `--json` they are `notifications` in the `dry_run` object, each with its channel and text.

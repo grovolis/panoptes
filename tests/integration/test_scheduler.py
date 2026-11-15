@@ -14,17 +14,21 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from accounts import BOX
 from fakes.docker import FakeContainer, FakeDocker, client_for
+from fakes.notify import FakeWebhook
 from panoptes import process
 from panoptes.api.app import create_app
 from panoptes.cli import main
 from panoptes.config import Settings
 from panoptes.db import schema
+from panoptes.notify.message import Message, Section
+from panoptes.notify.notifier import Notifier
 from panoptes.pipeline import scheduler as scheduler_module
 from panoptes.pipeline.runner import RunSummary
 from panoptes.pipeline.scheduler import Scheduler
 from panoptes.sources.base import LogBatch, LogRead, Source, StreamInfo
 from panoptes.sources.docker import DockerSource
 from panoptes.sources.local import LocalRuns
+from panoptes.store.notify import Assignment, add_channel, create_notification
 from panoptes.store.pipeline import ensure_local_source
 from panoptes.store.settings import set_setting
 
@@ -363,3 +367,29 @@ async def test_a_starting_hub_leaves_a_live_holders_lease_alone(
         await settle()
     row = await lease_row(engine)
     assert row is not None and row.value == lease
+
+
+async def test_the_hub_sends_due_notifications(
+    settings: Settings, engine: AsyncEngine, fake_webhook: FakeWebhook
+) -> None:
+    async with engine.begin() as conn:
+        found = await add_channel(
+            conn,
+            BOX,
+            name="Phone",
+            kind="apprise",
+            assignment=Assignment(True, False, False),
+            url=fake_webhook.url(),
+            now_ms=0,
+        )
+        message = Message("Disk full", (Section(None, "No space left.", False),), None)
+        await create_notification(conn, "alert", message, now_ms=0, channels=[found.id])
+    app = create_app(settings, engine, box=BOX)
+    async with app.router.lifespan_context(app):
+        assert isinstance(app.state.notifier, Notifier)
+        for _ in range(500):
+            if fake_webhook.posts:
+                break
+            await asyncio.sleep(0.01)
+    [posted] = fake_webhook.posts
+    assert posted.body["title"] == "Disk full"

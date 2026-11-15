@@ -8,7 +8,8 @@ import pytest
 from httpx import AsyncClient, Response
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from accounts import Owner, csrf_headers, sign_in
+from accounts import Clock, Owner, csrf_headers, sign_in
+from fakes.notify import FakeWebhook
 from panoptes.config import Settings
 from panoptes.crypto import SecretBox
 from panoptes.notify.addresses import ADDRESS
@@ -283,7 +284,9 @@ async def test_an_email_form_is_refused_field_by_field(signed_in: AsyncClient) -
         ({"kind": None}, {"kind": "Must be email, pushover or apprise."}),
         ({"name": None}, {"name": "Must be 1 to 60 printable characters."}),
         ({"alerts": None}, {"alerts": "Must be true or false."}),
-        ({"loud": True}, {"loud": "Not a setting."}),
+        # Never named, since a pasted address could arrive as a key.
+        ({"loud": True}, {"unknown": "Holds a field that is not used here."}),
+        ({"enabled": "yes"}, {"enabled": "Must be true or false."}),
     ],
 )
 async def test_a_channel_request_is_refused_field_by_field(
@@ -356,7 +359,31 @@ async def test_replace_an_address_must_fit_the_kind(
         stored = await channel_url(conn, box, body["id"])
     assert stored is not None and "phone" in stored
     fields = refusal(await send(signed_in, "PUT", path, {"pushover": PUSHOVER, "name": "x"}))
-    assert fields == {"name": "Not a setting."}
+    assert fields == {"unknown": "Holds a field that is not used here."}
+
+
+async def test_unknown_keys_of_an_address_route_are_never_named(signed_in: AsyncClient) -> None:
+    pasted = f"json://owner:{PASSWORD}@example.org"
+    r = await send(signed_in, "POST", CHANNELS, channel() | {pasted: True})
+    assert refusal(r) == {"unknown": "Holds a field that is not used here."}
+    assert PASSWORD not in r.text
+    body = await add(signed_in)
+    r = await send(signed_in, "PUT", f"{CHANNELS}/{body['id']}/address", {"url": URL, pasted: 1})
+    assert refusal(r) == {"unknown": "Holds a field that is not used here."}
+    assert PASSWORD not in r.text
+
+
+async def test_add_a_channel_turned_off(signed_in: AsyncClient) -> None:
+    body = await add(signed_in, enabled=False)
+    assert body["enabled"] is False
+    assert (await signed_in.get(SETTINGS)).json()["channels"][0]["enabled"] is False
+
+
+async def test_an_email_password_without_a_user_name_is_refused(signed_in: AsyncClient) -> None:
+    form = EMAIL | {"username": ""}
+    r = await send(signed_in, "POST", CHANNELS, channel(kind="email", url=OMIT, email=form))
+    assert refusal(r) == {"email.password": "A password needs a user name."}
+    assert PASSWORD not in r.text
 
 
 async def test_delete_a_channel(signed_in: AsyncClient, settings: Settings) -> None:
@@ -381,3 +408,59 @@ async def test_a_missing_channel_is_404(signed_in: AsyncClient, channel_id: str)
         r = await send(signed_in, method, target, body)
         assert r.status_code == 404, (method, target)
         assert r.json() == {"detail": "No such channel."}
+
+
+async def test_test_route(
+    signed_in: AsyncClient, fake_webhook: FakeWebhook, caplog: pytest.LogCaptureFixture
+) -> None:
+    body = await add(signed_in, url=fake_webhook.url(login=f"owner:{PASSWORD}@"))
+    path = f"{CHANNELS}/{body['id']}/test"
+    caplog.set_level(logging.DEBUG)
+    r = await send(signed_in, "POST", path)
+    assert r.status_code == 200
+    assert r.json() == {"outcome": "sent", "sentence": None}
+    assert fake_webhook.posts[0].body["title"] == "Test from Panoptes"
+    fake_webhook.answer(500)
+    r = await send(signed_in, "POST", path)
+    assert r.json() == {"outcome": "failed", "sentence": "The channel did not accept the message."}
+    listed = await signed_in.get(f"{SETTINGS}/deliveries")
+    for found in (r, listed):
+        assert PASSWORD not in found.text and "127.0.0.1" not in found.text
+    assert PASSWORD not in caplog.text and "127.0.0.1" not in caplog.text
+
+
+async def test_test_route_under_dry_run(signed_in: AsyncClient, fake_webhook: FakeWebhook) -> None:
+    body = await add(signed_in, url=fake_webhook.url())
+    await send(signed_in, "PATCH", "/api/settings/model", {"dry_run": True})
+    r = await send(signed_in, "POST", f"{CHANNELS}/{body['id']}/test")
+    assert r.json() == {"outcome": "logged", "sentence": None}
+    assert fake_webhook.posts == []
+
+
+@pytest.mark.parametrize("channel_id", ["99", "x"])
+async def test_test_route_for_a_missing_channel(signed_in: AsyncClient, channel_id: str) -> None:
+    r = await send(signed_in, "POST", f"{CHANNELS}/{channel_id}/test")
+    assert r.status_code == 404 and r.json() == {"detail": "No such channel."}
+
+
+async def test_deliveries_route_lists_failures(
+    signed_in: AsyncClient, fake_webhook: FakeWebhook, clock: Clock
+) -> None:
+    assert (await signed_in.get(f"{SETTINGS}/deliveries")).json() == {"deliveries": []}
+    body = await add(signed_in, url=fake_webhook.url())
+    fake_webhook.answer(500)
+    await send(signed_in, "POST", f"{CHANNELS}/{body['id']}/test")
+    r = await signed_in.get(f"{SETTINGS}/deliveries")
+    assert r.status_code == 200
+    [row] = r.json()["deliveries"]
+    assert row == {
+        "id": row["id"],
+        "created_ms": clock.now_ms,
+        "kind": "test",
+        "title": "Test from Panoptes",
+        "channel": "Phone",
+        "status": "failed",
+        "attempts": 1,
+        "sent_ms": None,
+        "error": "The channel did not accept the message.",
+    }

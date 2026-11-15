@@ -123,6 +123,15 @@ def test_email_form_refuses(field: str, value: object) -> None:
     assert [error["loc"][0] for error in caught.value.errors()] == [field]
 
 
+def test_email_form_refuses_a_password_without_a_user_name() -> None:
+    # Apprise would drop the password without a user name, and the owner would never know.
+    with pytest.raises(ValidationError) as caught:
+        email(username="")
+    assert [(error["loc"][0], error["type"]) for error in caught.value.errors()] == [
+        ("password", "password_without_username")
+    ]
+
+
 def test_email_form_refuses_unknown_fields() -> None:
     with pytest.raises(ValidationError):
         email(extra="x")

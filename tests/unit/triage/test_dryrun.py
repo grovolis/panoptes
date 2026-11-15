@@ -25,7 +25,8 @@ def built(data: str = '{"groups": []}') -> BuiltRequest:
 def test_a_report_with_no_request_says_so() -> None:
     report = DryRunReport()
     assert "No request would be sent" in report.text()
-    assert report.as_json() == {"fixed": None, "requests": []}
+    assert "No notification would be sent." in report.text()
+    assert report.as_json() == {"fixed": None, "requests": [], "notifications": []}
 
 
 def test_a_report_tells_the_instructions_once_and_each_request() -> None:
@@ -36,15 +37,29 @@ def test_a_report_tells_the_instructions_once_and_each_request() -> None:
     assert text.count("First line of the instructions.") == 1
     assert "Request 1, local / app, model synthetic-model" in text
     assert "Request 2, local, model synthetic-model" in text
-    assert text.endswith("2 requests would have been sent.\n")
+    assert "2 requests would have been sent.\n" in text
     found = report.as_json()
     assert [r["stream"] for r in found["requests"]] == ["app", None]
     assert found["fixed"].startswith("First line")
 
 
+def test_a_report_tells_each_notification() -> None:
+    report = DryRunReport()
+    report.notification("Phone", "Disk full\nSummary")
+    report.notification("Mail", "Digest")
+    text = report.text()
+    assert "Notification to Phone, not sent:\nDisk full\nSummary\n" in text
+    assert text.endswith("2 notifications would have been sent.\n")
+    assert report.as_json()["notifications"] == [
+        {"channel": "Phone", "text": "Disk full\nSummary"},
+        {"channel": "Mail", "text": "Digest"},
+    ]
+
+
 def test_what_a_report_prints_cannot_move_a_terminal() -> None:
     report = DryRunReport()
     report(StreamRef("local", f"app{ESCAPE}", None), built(f'{{"text": "{ESCAPE}"}}'))
+    report.notification(f"Phone{ESCAPE}", f"text{ESCAPE}")
     assert ESCAPE not in report.text() and "\\x1b" in report.text()
 
 

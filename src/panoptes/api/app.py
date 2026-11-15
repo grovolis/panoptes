@@ -32,6 +32,8 @@ from panoptes.auth.passwords import verify_password
 from panoptes.auth.throttle import GlobalLimit, KnownAddresses
 from panoptes.config import Settings
 from panoptes.crypto import SecretBox
+from panoptes.notify.courier import deliver_due
+from panoptes.notify.notifier import Notifier
 from panoptes.pipeline.runner import reclaim_predecessor_lease
 from panoptes.pipeline.scheduler import Scheduler
 from panoptes.sources.base import Source
@@ -79,9 +81,17 @@ def create_app(
                 engine, opened, interval_seconds=interval, run=LocalRuns(box, DryRunLog())
             )
             await scheduler.start()
+
+            async def deliver(now_ms: int) -> None:
+                await deliver_due(engine, box, now_ms, clock=started.state.clock)
+
+            notifier = Notifier(engine, box, clock=started.state.clock, steps=[deliver])
+            started.state.notifier = notifier
+            await notifier.start()
             try:
                 yield
             finally:
+                await notifier.stop()
                 await scheduler.stop()
         finally:
             if sources is None:
