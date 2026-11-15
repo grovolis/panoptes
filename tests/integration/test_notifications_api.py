@@ -283,7 +283,9 @@ async def test_an_email_form_is_refused_field_by_field(signed_in: AsyncClient) -
         ({"kind": None}, {"kind": "Must be email, pushover or apprise."}),
         ({"name": None}, {"name": "Must be 1 to 60 printable characters."}),
         ({"alerts": None}, {"alerts": "Must be true or false."}),
-        ({"loud": True}, {"loud": "Not a setting."}),
+        # Never named, since a pasted address could arrive as a key.
+        ({"loud": True}, {"unknown": "Holds a field that is not used here."}),
+        ({"enabled": "yes"}, {"enabled": "Must be true or false."}),
     ],
 )
 async def test_a_channel_request_is_refused_field_by_field(
@@ -356,7 +358,31 @@ async def test_replace_an_address_must_fit_the_kind(
         stored = await channel_url(conn, box, body["id"])
     assert stored is not None and "phone" in stored
     fields = refusal(await send(signed_in, "PUT", path, {"pushover": PUSHOVER, "name": "x"}))
-    assert fields == {"name": "Not a setting."}
+    assert fields == {"unknown": "Holds a field that is not used here."}
+
+
+async def test_unknown_keys_of_an_address_route_are_never_named(signed_in: AsyncClient) -> None:
+    pasted = f"json://owner:{PASSWORD}@example.org"
+    r = await send(signed_in, "POST", CHANNELS, channel() | {pasted: True})
+    assert refusal(r) == {"unknown": "Holds a field that is not used here."}
+    assert PASSWORD not in r.text
+    body = await add(signed_in)
+    r = await send(signed_in, "PUT", f"{CHANNELS}/{body['id']}/address", {"url": URL, pasted: 1})
+    assert refusal(r) == {"unknown": "Holds a field that is not used here."}
+    assert PASSWORD not in r.text
+
+
+async def test_add_a_channel_turned_off(signed_in: AsyncClient) -> None:
+    body = await add(signed_in, enabled=False)
+    assert body["enabled"] is False
+    assert (await signed_in.get(SETTINGS)).json()["channels"][0]["enabled"] is False
+
+
+async def test_an_email_password_without_a_user_name_is_refused(signed_in: AsyncClient) -> None:
+    form = EMAIL | {"username": ""}
+    r = await send(signed_in, "POST", CHANNELS, channel(kind="email", url=OMIT, email=form))
+    assert refusal(r) == {"email.password": "A password needs a user name."}
+    assert PASSWORD not in r.text
 
 
 async def test_delete_a_channel(signed_in: AsyncClient, settings: Settings) -> None:

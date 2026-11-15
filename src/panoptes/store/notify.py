@@ -256,6 +256,7 @@ async def add_channel(
     assignment: Assignment,
     url: str,
     now_ms: int,
+    enabled: bool = True,
 ) -> Channel:
     """Add a channel and seal its address. The address must have passed `check_url`."""
     fields = {
@@ -264,6 +265,7 @@ async def add_channel(
         "alerts": assignment.alerts,
         "digest": assignment.digest,
         "notices": assignment.notices,
+        "enabled": enabled,
     }
     problems = channel_problems(fields)
     if problems:
@@ -281,7 +283,7 @@ async def add_channel(
                 alerts=assignment.alerts,
                 digest=assignment.digest,
                 notices=assignment.notices,
-                enabled=True,
+                enabled=enabled,
                 created_ms=now_ms,
             )
         )
@@ -297,7 +299,7 @@ async def add_channel(
         assignment.alerts,
         assignment.digest,
         assignment.notices,
-        True,
+        enabled,
         now_ms,
     )
 

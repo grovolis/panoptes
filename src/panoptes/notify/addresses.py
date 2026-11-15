@@ -11,7 +11,7 @@ from urllib.parse import quote
 
 import apprise
 from apprise import AppriseAsset, PersistentStoreMode
-from pydantic import ConfigDict, Field, StrictInt, StrictStr, field_validator
+from pydantic import ConfigDict, Field, StrictInt, StrictStr, ValidationInfo, field_validator
 from pydantic.dataclasses import dataclass
 from pydantic_core import PydanticCustomError
 
@@ -52,7 +52,8 @@ class EmailForm:
     host: StrictStr
     port: Annotated[StrictInt, Field(ge=1, le=65_535)]
     security: Literal["starttls", "ssl", "none"]
-    # Both empty for a server that takes mail without signing in.
+    # Both empty for a server that takes mail without signing in; a password alone is refused,
+    # since an address cannot carry one without a user name.
     username: StrictStr
     password: StrictStr
     sender: StrictStr
@@ -78,9 +79,12 @@ class EmailForm:
 
     @field_validator("password")
     @classmethod
-    def _password(cls, value: str) -> str:
+    def _password(cls, value: str, info: ValidationInfo) -> str:
         if len(value) > MAX_PASSWORD or not _printable(value):
             raise PydanticCustomError("password", "Not a password.")
+        # Only when the user name itself passed, so that one mistake is reported once.
+        if value and info.data.get("username") == "":
+            raise PydanticCustomError("password_without_username", "No user name.")
         return value
 
     @field_validator("sender", "recipient")

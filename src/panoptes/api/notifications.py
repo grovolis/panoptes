@@ -37,7 +37,6 @@ from panoptes.store.notify import (
     KIND,
     KINDS,
     NAME,
-    NOT_A_SETTING,
     SWITCH,
     Assignment,
     Channel,
@@ -62,9 +61,15 @@ NEEDED = "Needed for this kind of channel."
 NOT_USED = "Not used for this kind of channel."
 AN_OBJECT = "Must be an object."
 NOT_IN_THE_FORM = "Holds a field that is not part of the form."
+# The key a refusal names for fields a route does not take, which are never named themselves,
+# since an address pasted in the wrong place could arrive as a key.
+UNKNOWN = "unknown"
+NOT_USED_HERE = "Holds a field that is not used here."
+PASSWORD_WITHOUT_USERNAME = "A password needs a user name."  # noqa: S105  (a sentence)
 # The field that carries each kind's address.
 ADDRESS_FIELD = {"email": "email", "pushover": "pushover", "apprise": "url"}
 _REQUIRED = {"name": NAME, "kind": KIND, "alerts": SWITCH, "digest": SWITCH, "notices": SWITCH}
+_OPTIONAL = ("enabled",)
 _TOKEN = f"Must be 1 to {MAX_PUSHOVER} letters, digits or symbols, with no spaces."
 _FORM_SENTENCES = {
     "email": {
@@ -140,6 +145,8 @@ def _form_problems(field: str, error: ValidationError) -> dict[str, str]:
         name = str(item["loc"][0]) if item["loc"] else ""
         if item["type"] == "extra_forbidden" or name not in _FORM_SENTENCES[field]:
             found[field] = NOT_IN_THE_FORM
+        elif item["type"] == "password_without_username":
+            found[f"{field}.{name}"] = PASSWORD_WITHOUT_USERNAME
         else:
             found[f"{field}.{name}"] = _FORM_SENTENCES[field][name]
     return found
@@ -200,8 +207,11 @@ async def change_notifications(request: Request) -> JSONResponse:
 @router.post("/api/settings/notifications/channels")
 async def create_channel(request: Request) -> JSONResponse:
     body = await _json_object(request)
-    plain = {name: value for name, value in body.items() if name not in ADDRESS_FIELD.values()}
+    known = (*_REQUIRED, *_OPTIONAL)
+    plain = {name: value for name, value in body.items() if name in known}
     problems = {name: sentence for name, sentence in _REQUIRED.items() if name not in plain}
+    if any(name not in known and name not in ADDRESS_FIELD.values() for name in body):
+        problems[UNKNOWN] = NOT_USED_HERE
     problems |= channel_problems(plain)
     kind = body.get("kind")
     url: str | None = None
@@ -220,6 +230,7 @@ async def create_channel(request: Request) -> JSONResponse:
                 assignment=Assignment(plain["alerts"], plain["digest"], plain["notices"]),
                 url=url,
                 now_ms=request.app.state.clock(),
+                enabled=plain.get("enabled", True),
             )
     except InvalidSettings as error:
         return _refused(error.fields)
@@ -250,9 +261,9 @@ async def set_address(channel_id: str, request: Request) -> Response:
         found = await get_channel(conn, found_id)
     if found is None:
         raise HTTPException(status_code=404, detail=NO_SUCH_CHANNEL)
-    problems = {
-        name[:MAX_KEY_ECHOED]: NOT_A_SETTING for name in body if name not in ADDRESS_FIELD.values()
-    }
+    problems: dict[str, str] = {}
+    if any(name not in ADDRESS_FIELD.values() for name in body):
+        problems[UNKNOWN] = NOT_USED_HERE
     url, address_problems = await _address(body, found.kind)
     problems |= address_problems
     if problems or url is None:
