@@ -5,6 +5,7 @@ import asyncio
 import itertools
 import json
 import logging
+import time
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -1449,3 +1450,50 @@ async def test_a_lease_that_cannot_be_read_plans_no_alerts(
     [sentence] = s.errors
     assert sentence.startswith("Alerts were not planned. An unexpected error (OperationalError)")
     assert await alert_rows(world) == [] and len(await world.rows(schema.alert_queue)) == 1
+
+
+async def test_a_return_after_learning_left_untriaged_still_alerts(world: World) -> None:
+    await world.configure()
+    await world.setting("pipeline.triage_max_groups", 1)
+    await world.learning_until(T0 + DAY)
+    app = world.add("app", [err("app cannot reach its database")])
+    await world.run(T0)
+    [issue] = await world.issues()
+    async with world.engine.begin() as conn:
+        assert await actions.end_learning(conn, world.source_id, T0 + MIN)
+        assert await actions.resolve(conn, issue.id, T0 + 2 * MIN)
+    world.log(app, [err("app cannot reach its database")], at_ms=T0 + 3 * MIN)
+    # A hard rule takes the pass's one group, so the return waits as untriaged.
+    oom(world)
+    world.model.script(Verdicts([verdict("g1", "alert")]))
+    s = await world.run(T0 + 5 * MIN)
+    assert s.errors == ()
+    assert (await world.issue(issue.key)).status == "untriaged"
+    world.model.script(Verdicts([verdict("g1", "alert")]))
+    s = await world.run(T0 + 10 * MIN)
+    assert s.errors == ()
+    event = (await world.verdict_events(issue.id))[-1]
+    assert (event["baseline"], event["alert"], event["reason"]) == (False, True, "untriaged")
+
+
+async def test_alerts_are_planned_at_the_time_of_planning(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    oom(world)
+    ticks = itertools.count()
+
+    class SlowClock:
+        """A pass in which each reading of the monotonic clock is a minute after the last."""
+
+        @staticmethod
+        def monotonic() -> float:
+            return 60.0 * next(ticks)
+
+        perf_counter = staticmethod(time.perf_counter)
+        time_ns = staticmethod(time.time_ns)
+
+    monkeypatch.setattr(runner, "time", SlowClock)
+    s = await world.run(T0)
+    assert s.errors == ()
+    [message] = await alert_rows(world)
+    assert T0 < message.created_ms < s.finished_ms

@@ -279,7 +279,10 @@ async def run_once(
                 renew=functools.partial(_still_held, run),
             )
             tally.errors += tally.triage.errors
-            await _plan_alerts(engine, run, started_ms, tally)
+            # The time of planning, so that an alert's time, the cool-down and the hourly cap
+            # stay true after a long pass.
+            planned_ms = started_ms + int((time.monotonic() - clock) * 1000)
+            await _plan_alerts(engine, run, planned_ms, tally)
         if tally.clock_behind:
             tally.errors.append(_clock_sentence(tally.clock_behind))
         finished_ms = started_ms + int((time.monotonic() - clock) * 1000)

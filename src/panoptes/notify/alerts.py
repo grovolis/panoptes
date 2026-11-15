@@ -14,9 +14,8 @@ from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
-from sqlalchemy import and_, delete, func, select, update
+from sqlalchemy import ColumnElement, and_, delete, func, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
@@ -141,7 +140,7 @@ class _Place:
     held: bool = False
 
     @property
-    def where(self) -> Any:
+    def where(self) -> ColumnElement[bool]:
         """The issues of this place, as SQL."""
         if self.stream_id is not None:
             return issues.c.stream_id == self.stream_id
@@ -218,8 +217,11 @@ async def _plan(conn: AsyncConnection, now_ms: int) -> AlertTally:
             messages += 1
             room -= 1
         else:
-            await _hold(conn, place.ids(), now_ms)
             held.append(place)
+    # Every issue of a place left held is marked, a newcomer to a place held before included, so
+    # that the place stays held if its earlier issues are dropped.
+    for place in held:
+        await _hold(conn, place.ids(), now_ms)
     return AlertTally(messages, cool_down, len(held), len(dropped))
 
 

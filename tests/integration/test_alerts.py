@@ -469,3 +469,23 @@ async def test_errors_are_sentences(
     [sentence] = tally.errors
     assert sentence.startswith("Alerts could not be planned.")
     assert tally.messages == 0
+
+
+async def test_a_newcomer_to_a_held_place_is_held_too(engine: AsyncEngine, place: Place) -> None:
+    await settings(engine, alerts_per_hour=1)
+    a, b = await place.stream("a"), await place.stream("b")
+    await place.alerting(a, "ERROR a")
+    first = await place.alerting(b, "ERROR b")
+    assert (await plan(engine)).held == 1
+    later = await place.alerting(b, "ERROR b again", at_ms=T + 10 * MIN)
+    assert (await plan(engine, T + 10 * MIN)).held == 1
+    queue = {r.issue_id: r.held_since_ms for r in await rows(engine, schema.alert_queue)}
+    assert queue == {first: T, later: T + 10 * MIN}
+    # With its first issue muted, the place is still held, and goes out in a roll-up.
+    async with engine.begin() as conn:
+        assert await actions.set_mute(conn, first, T + 2 * H)
+    tally = await plan(engine, T + 61 * MIN)
+    assert (tally.messages, tally.dropped, tally.held) == (1, 1, 0)
+    rollup = (await alerts(engine))[-1]
+    assert rollup.title == "1 more problem in the last hour"
+    assert await covered(engine, rollup.id) == {later: "sent"}
