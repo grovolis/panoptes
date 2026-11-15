@@ -19,6 +19,7 @@ from panoptes.api import (
     learning,
     logs,
     model,
+    notifications,
     setup,
     streams,
 )
@@ -124,6 +125,7 @@ def create_app(
     app.include_router(setup.router)
     app.include_router(settings_routes.router)
     app.include_router(model.router)
+    app.include_router(notifications.router)
     app.include_router(dashboard.router)
     app.include_router(diagnostics.router)
     app.include_router(issues.router)
