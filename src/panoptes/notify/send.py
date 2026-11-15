@@ -1,0 +1,80 @@
+"""Sending one message to one channel. The only module that has Apprise send anything.
+
+An address holds credentials, and Apprise and the HTTP library under it log addresses and the
+answers they get, so their loggers are silenced, and every failure is reduced to one of a few
+fixed sentences that never carry an exception's text.
+"""
+
+import asyncio
+import logging
+from dataclasses import dataclass
+from typing import Literal
+
+import apprise
+from apprise import NotifyFormat, OverflowMode
+
+import panoptes.notify  # noqa: F401  (silences Apprise's logger before it is used)
+from panoptes.notify.addresses import ASSET
+from panoptes.notify.message import Format, Message, render
+
+# urllib3 logs each connection with its host and port; in the hub only Apprise uses it.
+_urllib3_log = logging.getLogger("urllib3")
+_urllib3_log.addHandler(logging.NullHandler())
+_urllib3_log.propagate = False
+_urllib3_log.setLevel(logging.CRITICAL + 1)
+
+type DeliveryError = Literal["refused", "address", "timeout", "failed", "removed", "unreadable"]
+
+SENTENCES: dict[DeliveryError, str] = {
+    "refused": "The channel did not accept the message.",
+    "address": "The channel's address is not one Panoptes can use.",
+    "timeout": "The channel did not answer in time.",
+    "failed": "Sending to the channel failed.",
+    "removed": "The channel was removed before the message was sent.",
+    "unreadable": (
+        "The channel's address cannot be opened with this hub's secret key. Enter it again."
+    ),
+}
+SEND_TIMEOUT_SECONDS = 30.0
+_FORMATS: dict[NotifyFormat, Format] = {
+    NotifyFormat.HTML: "html",
+    NotifyFormat.MARKDOWN: "markdown",
+    NotifyFormat.TEXT: "text",
+}
+
+
+@dataclass(frozen=True)
+class SendResult:
+    ok: bool
+    # `removed` and `unreadable` are the courier's, for a delivery it could not send at all.
+    error: DeliveryError | None = None
+
+
+async def send(url: str, message: Message) -> SendResult:
+    """Send the message to the channel at this address, once, in at most 30 s."""
+    try:
+        async with asyncio.timeout(SEND_TIMEOUT_SECONDS):
+            # Apprise blocks; a send cut off by the time-out runs on in its thread until
+            # Apprise's own socket time-outs end it.
+            return await asyncio.to_thread(_send_now, url, message)
+    except TimeoutError:
+        return SendResult(False, "timeout")
+    except Exception:
+        # Its text may quote the address or the channel's answer.
+        return SendResult(False, "failed")
+
+
+def _send_now(url: str, message: Message) -> SendResult:
+    try:
+        plugin = apprise.Apprise.instantiate(url, asset=ASSET)
+    except Exception:
+        return SendResult(False, "address")
+    if plugin is None:
+        return SendResult(False, "address")
+    # The format the channel takes, rendered here and named to Apprise, so that it converts
+    # nothing; a channel without a place for a title gets it in the body, escaped.
+    fmt = _FORMATS.get(plugin.resolve_format(None), "text")
+    title, body = render(message, fmt, title_in_body=plugin.title_maxlen <= 0)
+    plugin.overflow_mode = OverflowMode.TRUNCATE
+    sent = plugin.notify(title=title, body=body, body_format=NotifyFormat(fmt))
+    return SendResult(True) if sent else SendResult(False, "refused")

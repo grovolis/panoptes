@@ -1,4 +1,5 @@
-"""The notification settings, in one `settings` row, and the channels notifications go to.
+"""The notification settings, in one `settings` row, the channels notifications go to, and the
+notification log with each notification's deliveries.
 
 A channel's address is a secret: it is sealed under `channel_url.<id>` and only ever opened to
 send. The channel's row holds what may be shown.
@@ -7,9 +8,9 @@ send. The channel's row holds what may be shown.
 import functools
 import json
 import zoneinfo
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from pydantic import (
@@ -23,15 +24,37 @@ from pydantic import (
     field_validator,
 )
 from pydantic_core import PydanticCustomError
-from sqlalchemy import Text, cast, delete, func, insert, select, update
+from sqlalchemy import (
+    ColumnElement,
+    Text,
+    and_,
+    cast,
+    delete,
+    func,
+    insert,
+    or_,
+    select,
+    update,
+)
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.crypto import SecretBox
-from panoptes.db.schema import channels, secrets, settings
+from panoptes.db.schema import (
+    channels,
+    deliveries,
+    notification_issues,
+    notifications,
+    secrets,
+    settings,
+)
+from panoptes.notify.message import MAX_TITLE, Message
+from panoptes.notify.send import SENTENCES, SendResult
 from panoptes.pipeline.redact import Redactor
 from panoptes.store.secrets import delete_secret, get_secret, put_secret
 from panoptes.store.settings import InvalidSettings, set_setting, warn_once
+from panoptes.triage.response import tidy
 
 ROW = "notifications"
 KINDS = ("email", "pushover", "apprise")
@@ -375,3 +398,264 @@ async def channels_with_address(conn: AsyncConnection) -> set[int]:
         if rest.isascii() and rest.isdigit():
             found.add(int(rest))
     return found
+
+
+type NotificationKind = Literal["alert", "digest", "notice", "test"]
+# The wait after each failed attempt, by its number; the sixth failure is final.
+RETRY_DELAYS_MS = {1: 60_000, 2: 300_000, 3: 900_000, 4: 3_600_000, 5: 14_400_000}
+MAX_ATTEMPTS = 6
+# Long enough for a batch of sends of at most 30 s each; a sender that dies mid-send leaves its
+# claim to run out, and the delivery is due again.
+CLAIM_MS = 120_000
+_ASSIGNED = {"alert": channels.c.alerts, "digest": channels.c.digest, "notice": channels.c.notices}
+
+
+async def channels_for(conn: AsyncConnection, kind: NotificationKind) -> list[int]:
+    """The channels in use that take this kind of notification."""
+    query = (
+        select(channels.c.id)
+        .where(channels.c.enabled.is_(True), _ASSIGNED[kind].is_(True))
+        .order_by(channels.c.id)
+    )
+    return list((await conn.execute(query)).scalars())
+
+
+async def create_notification(
+    conn: AsyncConnection,
+    kind: NotificationKind,
+    message: Message,
+    *,
+    now_ms: int,
+    channels: Sequence[int],
+    dedupe_key: str | None = None,
+    source_id: int | None = None,
+    stream_id: int | None = None,
+    digest_id: int | None = None,
+    issues: Mapping[int, str] | None = None,
+) -> int | None:
+    """Record the notification with a delivery due now for each channel. None, recording
+    nothing, when one with the same `dedupe_key` exists. `issues` maps each issue it covers to
+    its role."""
+    statement = (
+        sqlite_insert(notifications)
+        .values(
+            kind=kind,
+            created_ms=now_ms,
+            # What the web app lists; the message keeps the title as it was given.
+            title=tidy(message.title, MAX_TITLE),
+            message=message.to_json(),
+            dedupe_key=dedupe_key,
+            source_id=source_id,
+            stream_id=stream_id,
+            digest_id=digest_id,
+        )
+        .on_conflict_do_nothing()
+        .returning(notifications.c.id)
+    )
+    notification_id = (await conn.execute(statement)).scalar()
+    if notification_id is None:
+        return None
+    if issues:
+        await conn.execute(
+            insert(notification_issues),
+            [
+                {"notification_id": notification_id, "issue_id": issue_id, "role": role}
+                for issue_id, role in issues.items()
+            ],
+        )
+    if channels:
+        await conn.execute(
+            insert(deliveries),
+            [
+                {
+                    "notification_id": notification_id,
+                    "channel_id": channel_id,
+                    "status": "pending",
+                    "attempts": 0,
+                    "next_attempt_ms": now_ms,
+                }
+                for channel_id in channels
+            ],
+        )
+    return int(notification_id)
+
+
+@dataclass(frozen=True)
+class Claimed:
+    delivery_id: int
+    notification_id: int
+    kind: NotificationKind
+    # None once the channel is removed.
+    channel_id: int | None
+    channel_name: str | None
+    # None for a stored message that does not read as one.
+    message: Message | None
+    attempts: int
+
+
+def _due(now_ms: int) -> ColumnElement[bool]:
+    return or_(
+        and_(deliveries.c.status == "pending", deliveries.c.next_attempt_ms <= now_ms),
+        # A claim that ran out: its sender died or gave up mid-send.
+        and_(deliveries.c.status == "sending", deliveries.c.claimed_until_ms <= now_ms),
+    )
+
+
+async def claim_due(conn: AsyncConnection, now_ms: int, limit: int) -> list[Claimed]:
+    """Claim up to `limit` deliveries that are due, for this sender alone until the claim runs
+    out. The claim is one statement, so two senders never claim the same delivery."""
+    return await _claim(conn, now_ms, _due(now_ms), limit)
+
+
+async def claim_notification(
+    conn: AsyncConnection, notification_id: int, now_ms: int
+) -> list[Claimed]:
+    """Claim the pending deliveries of one notification, as a test send does at once."""
+    condition = and_(
+        deliveries.c.notification_id == notification_id, deliveries.c.status == "pending"
+    )
+    return await _claim(conn, now_ms, condition, None)
+
+
+async def _claim(
+    conn: AsyncConnection, now_ms: int, condition: ColumnElement[bool], limit: int | None
+) -> list[Claimed]:
+    wanted = (
+        select(deliveries.c.id)
+        .where(condition)
+        .order_by(deliveries.c.next_attempt_ms, deliveries.c.id)
+        .limit(limit)
+    )
+    claimed = await conn.execute(
+        update(deliveries)
+        .where(deliveries.c.id.in_(wanted.scalar_subquery()), condition)
+        .values(status="sending", claimed_until_ms=now_ms + CLAIM_MS)
+        .returning(deliveries.c.id)
+    )
+    ids = list(claimed.scalars())
+    if not ids:
+        return []
+    rows = await conn.execute(
+        select(
+            deliveries.c.id,
+            deliveries.c.notification_id,
+            notifications.c.kind,
+            deliveries.c.channel_id,
+            channels.c.name,
+            notifications.c.message,
+            deliveries.c.attempts,
+        )
+        .select_from(
+            deliveries.join(notifications).outerjoin(
+                channels, channels.c.id == deliveries.c.channel_id
+            )
+        )
+        .where(deliveries.c.id.in_(ids))
+        .order_by(deliveries.c.next_attempt_ms, deliveries.c.id)
+    )
+    return [
+        Claimed(delivery_id, notification_id, kind, channel_id, name, _message(raw), attempts)
+        for delivery_id, notification_id, kind, channel_id, name, raw, attempts in rows
+    ]
+
+
+def _message(raw: object) -> Message | None:
+    try:
+        return Message.from_json(raw)
+    except ValueError:
+        return None
+
+
+@dataclass(frozen=True)
+class Settled:
+    status: Literal["sent", "retry", "failed"]
+    next_attempt_ms: int | None = None
+
+
+async def record_attempt(
+    conn: AsyncConnection, delivery_id: int, now_ms: int, result: SendResult
+) -> Settled:
+    """Record one attempt of a claimed delivery: sent, due again after the next wait of the
+    schedule, or failed for good after the sixth attempt, after the only attempt of a test, or
+    when its channel is gone."""
+    attempts, kind = (
+        await conn.execute(
+            select(deliveries.c.attempts, notifications.c.kind)
+            .select_from(deliveries.join(notifications))
+            .where(deliveries.c.id == delivery_id)
+        )
+    ).one()
+    attempts += 1
+    values: dict[str, object] = {
+        "attempts": attempts,
+        "last_attempt_ms": now_ms,
+        "claimed_until_ms": None,
+        "next_attempt_ms": None,
+    }
+    if result.ok:
+        settled = Settled("sent")
+        values |= {"status": "sent", "sent_ms": now_ms, "error": None}
+    else:
+        values["error"] = SENTENCES[result.error or "failed"]
+        if result.error == "removed" or kind == "test" or attempts >= MAX_ATTEMPTS:
+            settled = Settled("failed")
+            values["status"] = "failed"
+        else:
+            settled = Settled("retry", now_ms + RETRY_DELAYS_MS[attempts])
+            values |= {"status": "pending", "next_attempt_ms": settled.next_attempt_ms}
+    await conn.execute(
+        update(deliveries)
+        .where(deliveries.c.id == delivery_id, deliveries.c.status == "sending")
+        .values(**values)
+    )
+    return settled
+
+
+async def mark_logged(conn: AsyncConnection, delivery_id: int, now_ms: int) -> None:
+    """End a claimed delivery as logged by a dry run, which sent nothing."""
+    await conn.execute(
+        update(deliveries)
+        .where(deliveries.c.id == delivery_id, deliveries.c.status == "sending")
+        .values(
+            status="logged", last_attempt_ms=now_ms, claimed_until_ms=None, next_attempt_ms=None
+        )
+    )
+
+
+@dataclass(frozen=True)
+class DeliveryRow:
+    id: int
+    created_ms: int
+    kind: str
+    title: str
+    # None once the channel is removed.
+    channel: str | None
+    status: str
+    attempts: int
+    sent_ms: int | None
+    error: str | None
+
+
+async def recent_deliveries(conn: AsyncConnection, limit: int = 50) -> list[DeliveryRow]:
+    """The latest deliveries, newest first."""
+    rows = await conn.execute(
+        select(
+            deliveries.c.id,
+            notifications.c.created_ms,
+            notifications.c.kind,
+            notifications.c.title,
+            channels.c.name,
+            deliveries.c.status,
+            deliveries.c.attempts,
+            deliveries.c.sent_ms,
+            deliveries.c.error,
+        )
+        .select_from(
+            deliveries.join(notifications).outerjoin(
+                channels, channels.c.id == deliveries.c.channel_id
+            )
+        )
+        .order_by(deliveries.c.id.desc())
+        .limit(limit)
+    )
+    return [DeliveryRow(*row) for row in rows]

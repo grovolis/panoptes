@@ -11,10 +11,18 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from accounts import SECRET_KEY
+from accounts import BOX, SECRET_KEY
+from fakes.notify import FakeWebhook
 from panoptes.cli import main
 from panoptes.config import Settings
 from panoptes.db import schema
+from panoptes.notify.message import Message, Section
+from panoptes.store.notify import (
+    Assignment,
+    add_channel,
+    create_notification,
+    recent_deliveries,
+)
 
 H = 3_600_000
 
@@ -293,3 +301,65 @@ def test_status_and_run_once_import_lazily() -> None:
         timeout=60,
     )
     assert result.stdout.splitlines()[-1] == "imported:"
+
+
+async def channel_with_a_notification(engine: AsyncEngine, url: str) -> None:
+    async with engine.begin() as conn:
+        found = await add_channel(
+            conn,
+            BOX,
+            name="Phone",
+            kind="apprise",
+            assignment=Assignment(True, False, False),
+            url=url,
+            now_ms=now_ms(),
+        )
+        message = Message("Disk full on web", (Section("Summary", "No space @here", True),), None)
+        await create_notification(conn, "alert", message, now_ms=now_ms(), channels=[found.id])
+
+
+async def test_run_once_delivers_what_is_due(
+    data_dir: Path,
+    engine: AsyncEngine,
+    fake_webhook: FakeWebhook,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    await channel_with_a_notification(engine, fake_webhook.url())
+    assert await cli("run-once") == 0
+    [posted] = fake_webhook.posts
+    assert posted.body["title"] == "Disk full on web"
+
+
+async def test_run_once_dry_run_prints_notifications(
+    data_dir: Path,
+    engine: AsyncEngine,
+    fake_webhook: FakeWebhook,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    await channel_with_a_notification(engine, fake_webhook.url())
+    capsys.readouterr()
+    assert await cli("run-once", "--dry-run") == 0
+    out = capsys.readouterr().out
+    assert "Notification to Phone, not sent:" in out
+    assert "Disk full on web\nSummary\nNo space @\\u200bhere" in out
+    assert "1 notification would have been sent." in out
+    assert fake_webhook.posts == []
+    async with engine.connect() as conn:
+        [row] = await recent_deliveries(conn)
+    assert row.status == "logged"
+
+
+async def test_run_once_dry_run_json_holds_the_notifications(
+    data_dir: Path,
+    engine: AsyncEngine,
+    fake_webhook: FakeWebhook,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    await channel_with_a_notification(engine, fake_webhook.url())
+    capsys.readouterr()
+    assert await cli("run-once", "--dry-run", "--json") == 0
+    found = json.loads(capsys.readouterr().out)
+    assert found["dry_run"]["notifications"] == [
+        {"channel": "Phone", "text": "Disk full on web\nSummary\nNo space @\u200bhere"}
+    ]
+    assert fake_webhook.posts == []

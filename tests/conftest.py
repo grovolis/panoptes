@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from accounts import KEY, PASSWORD, SECRET, SECRET_KEY, USERNAME, Clock, Owner
 from fakes.anthropic import FakeAnthropic
 from fakes.docker import FakeDocker, client_for
+from fakes.notify import FakeSmtp, FakeWebhook
 from fakes.openai import FakeOpenAI
 from panoptes.api.app import create_app
 from panoptes.auth import passwords
@@ -203,3 +204,21 @@ async def fake_openai() -> AsyncIterator[FakeOpenAI]:
     await fake.start()
     yield fake
     await fake.stop()
+
+
+@pytest.fixture
+async def fake_webhook() -> AsyncIterator[FakeWebhook]:
+    """A webhook on a free local port, for Apprise's json:// and form://."""
+    fake = FakeWebhook()
+    await fake.start()
+    yield fake
+    await fake.stop()
+
+
+@pytest.fixture
+def fake_smtp() -> Iterator[FakeSmtp]:
+    """An SMTP server on a free local port, for Apprise's mailto://."""
+    fake = FakeSmtp()
+    fake.start()
+    yield fake
+    fake.stop()

@@ -32,6 +32,7 @@ from panoptes.notify.addresses import (
     email_url,
     pushover_url,
 )
+from panoptes.notify.courier import send_test
 from panoptes.store.model import get_model_settings
 from panoptes.store.notify import (
     KIND,
@@ -47,6 +48,7 @@ from panoptes.store.notify import (
     get_channel,
     get_notification_settings,
     list_channels,
+    recent_deliveries,
     remove_channel,
     replace_address,
     secret_name,
@@ -285,3 +287,37 @@ async def delete_channel(channel_id: str, request: Request) -> Response:
     if not removed:
         raise HTTPException(status_code=404, detail=NO_SUCH_CHANNEL)
     return Response(status_code=204)
+
+
+@router.post("/api/settings/notifications/channels/{channel_id}/test")
+async def test_channel(channel_id: str, request: Request) -> JSONResponse:
+    found_id = _channel_id(channel_id)
+    state = request.app.state
+    outcome = await send_test(state.engine, state.box, found_id, state.clock())
+    if outcome is None:
+        raise HTTPException(status_code=404, detail=NO_SUCH_CHANNEL)
+    return JSONResponse({"outcome": outcome.outcome, "sentence": outcome.sentence})
+
+
+@router.get("/api/settings/notifications/deliveries")
+async def read_deliveries(request: Request) -> JSONResponse:
+    async with request.app.state.engine.connect() as conn:
+        rows = await recent_deliveries(conn)
+    return JSONResponse(
+        {
+            "deliveries": [
+                {
+                    "id": row.id,
+                    "created_ms": row.created_ms,
+                    "kind": row.kind,
+                    "title": row.title,
+                    "channel": row.channel,
+                    "status": row.status,
+                    "attempts": row.attempts,
+                    "sent_ms": row.sent_ms,
+                    "error": row.error,
+                }
+                for row in rows
+            ]
+        }
+    )

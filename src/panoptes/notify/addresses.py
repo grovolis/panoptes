@@ -25,7 +25,7 @@ MAX_EMAIL = 254
 MAX_PUSHOVER = 100
 
 # Kept in memory: the root filesystem is read-only, and nothing is written outside /data.
-_ASSET = AppriseAsset(storage_mode=PersistentStoreMode.MEMORY)
+ASSET = AppriseAsset(storage_mode=PersistentStoreMode.MEMORY)
 _LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
 _HOSTNAME = re.compile(rf"{_LABEL}(?:\.{_LABEL})*\.?")
 _EMAIL = re.compile(r"[^@\s]+@[^@\s]+")
@@ -147,7 +147,7 @@ def check_url(url: str) -> str | None:
     if not 0 < len(url) <= MAX_URL or any(ch.isspace() or not ch.isprintable() for ch in url):
         return ADDRESS
     try:
-        found = apprise.Apprise.instantiate(url, asset=_ASSET)
+        found = apprise.Apprise.instantiate(url, asset=ASSET)
     except Exception:
         # Whatever it was, its text may quote the address.
         return ADDRESS

@@ -8,7 +8,8 @@ import pytest
 from httpx import AsyncClient, Response
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from accounts import Owner, csrf_headers, sign_in
+from accounts import Clock, Owner, csrf_headers, sign_in
+from fakes.notify import FakeWebhook
 from panoptes.config import Settings
 from panoptes.crypto import SecretBox
 from panoptes.notify.addresses import ADDRESS
@@ -407,3 +408,59 @@ async def test_a_missing_channel_is_404(signed_in: AsyncClient, channel_id: str)
         r = await send(signed_in, method, target, body)
         assert r.status_code == 404, (method, target)
         assert r.json() == {"detail": "No such channel."}
+
+
+async def test_test_route(
+    signed_in: AsyncClient, fake_webhook: FakeWebhook, caplog: pytest.LogCaptureFixture
+) -> None:
+    body = await add(signed_in, url=fake_webhook.url(login=f"owner:{PASSWORD}@"))
+    path = f"{CHANNELS}/{body['id']}/test"
+    caplog.set_level(logging.DEBUG)
+    r = await send(signed_in, "POST", path)
+    assert r.status_code == 200
+    assert r.json() == {"outcome": "sent", "sentence": None}
+    assert fake_webhook.posts[0].body["title"] == "Test from Panoptes"
+    fake_webhook.answer(500)
+    r = await send(signed_in, "POST", path)
+    assert r.json() == {"outcome": "failed", "sentence": "The channel did not accept the message."}
+    listed = await signed_in.get(f"{SETTINGS}/deliveries")
+    for found in (r, listed):
+        assert PASSWORD not in found.text and "127.0.0.1" not in found.text
+    assert PASSWORD not in caplog.text and "127.0.0.1" not in caplog.text
+
+
+async def test_test_route_under_dry_run(signed_in: AsyncClient, fake_webhook: FakeWebhook) -> None:
+    body = await add(signed_in, url=fake_webhook.url())
+    await send(signed_in, "PATCH", "/api/settings/model", {"dry_run": True})
+    r = await send(signed_in, "POST", f"{CHANNELS}/{body['id']}/test")
+    assert r.json() == {"outcome": "logged", "sentence": None}
+    assert fake_webhook.posts == []
+
+
+@pytest.mark.parametrize("channel_id", ["99", "x"])
+async def test_test_route_for_a_missing_channel(signed_in: AsyncClient, channel_id: str) -> None:
+    r = await send(signed_in, "POST", f"{CHANNELS}/{channel_id}/test")
+    assert r.status_code == 404 and r.json() == {"detail": "No such channel."}
+
+
+async def test_deliveries_route_lists_failures(
+    signed_in: AsyncClient, fake_webhook: FakeWebhook, clock: Clock
+) -> None:
+    assert (await signed_in.get(f"{SETTINGS}/deliveries")).json() == {"deliveries": []}
+    body = await add(signed_in, url=fake_webhook.url())
+    fake_webhook.answer(500)
+    await send(signed_in, "POST", f"{CHANNELS}/{body['id']}/test")
+    r = await signed_in.get(f"{SETTINGS}/deliveries")
+    assert r.status_code == 200
+    [row] = r.json()["deliveries"]
+    assert row == {
+        "id": row["id"],
+        "created_ms": clock.now_ms,
+        "kind": "test",
+        "title": "Test from Panoptes",
+        "channel": "Phone",
+        "status": "failed",
+        "attempts": 1,
+        "sent_ms": None,
+        "error": "The channel did not accept the message.",
+    }
