@@ -33,7 +33,7 @@ Each service takes text in one or more formats, and Apprise says which it prefer
 - Telegram gets HTML, and Slack gets Markdown;
 - Pushover, ntfy, Discord, webhooks and most others get plain text.
 
-The title is sent as plain text in the place the service has for it, such as an email's subject. A service with no place for a title gets it at the head of the message, escaped like the rest.
+The title is sent as plain text in the place the service has for it, such as an email's subject. A service with no place for a title gets it at the head of the message, escaped like the rest. The title holds untrusted text too, a stream's name and the model's summary, so it is tidied, its mentions are broken and, being plain text where it stands alone, so is a Markdown link's `](`.
 
 Text that comes from the logs, the systems watched or the model is untrusted, and is treated so before it is sent:
 
