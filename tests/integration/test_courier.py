@@ -268,6 +268,27 @@ async def test_dry_run_hands_each_to_the_report(
     assert reported == [("Phone", "Disk full on web\nSummary\nNo space left @\u200bhere")]
 
 
+async def test_created_from_takes_only_newer_notifications(
+    engine: AsyncEngine, box: SecretBox, fake_webhook: FakeWebhook
+) -> None:
+    channel_id = await channel(engine, box, fake_webhook.url())
+    await notify(engine, [channel_id], now_ms=T - 1)
+    await notify(engine, [channel_id], kind="digest", now_ms=T)
+    reported: list[tuple[str, str]] = []
+    count = await deliver_due(
+        engine,
+        box,
+        T,
+        dry_run=True,
+        report=lambda name, text: reported.append((name, text)),
+        created_from_ms=T,
+    )
+    assert count == 1 and len(reported) == 1
+    async with engine.connect() as conn:
+        rows = {row.kind: row.status for row in await recent_deliveries(conn)}
+    assert rows == {"digest": "logged", "alert": "pending"}
+
+
 async def test_dry_run_false_sends_whatever_the_setting(
     engine: AsyncEngine, box: SecretBox, fake_webhook: FakeWebhook
 ) -> None:

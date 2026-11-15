@@ -501,10 +501,17 @@ def _due(now_ms: int) -> ColumnElement[bool]:
     )
 
 
-async def claim_due(conn: AsyncConnection, now_ms: int, limit: int) -> list[Claimed]:
+async def claim_due(
+    conn: AsyncConnection, now_ms: int, limit: int, *, created_from_ms: int | None = None
+) -> list[Claimed]:
     """Claim up to `limit` deliveries that are due, for this sender alone until the claim runs
-    out. The claim is one statement, so two senders never claim the same delivery."""
-    return await _claim(conn, now_ms, _due(now_ms), limit)
+    out. The claim is one statement, so two senders never claim the same delivery. With
+    `created_from_ms`, only deliveries of notifications made from then on are claimed."""
+    condition = _due(now_ms)
+    if created_from_ms is not None:
+        made = select(notifications.c.id).where(notifications.c.created_ms >= created_from_ms)
+        condition = and_(condition, deliveries.c.notification_id.in_(made.scalar_subquery()))
+    return await _claim(conn, now_ms, condition, limit)
 
 
 async def claim_notification(

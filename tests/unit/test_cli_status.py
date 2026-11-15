@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from accounts import BOX, SECRET_KEY
 from fakes.notify import FakeWebhook
@@ -303,7 +303,9 @@ def test_status_and_run_once_import_lazily() -> None:
     assert result.stdout.splitlines()[-1] == "imported:"
 
 
-async def channel_with_a_notification(engine: AsyncEngine, url: str) -> None:
+async def channel_with_a_notification(
+    engine: AsyncEngine, url: str, *, made_by_the_pass: bool = False
+) -> None:
     async with engine.begin() as conn:
         found = await add_channel(
             conn,
@@ -314,8 +316,22 @@ async def channel_with_a_notification(engine: AsyncEngine, url: str) -> None:
             url=url,
             now_ms=now_ms(),
         )
-        message = Message("Disk full on web", (Section("Summary", "No space @here", True),), None)
-        await create_notification(conn, "alert", message, now_ms=now_ms(), channels=[found.id])
+        await notification(conn, found.id, "Disk full on web", made_by_the_pass=made_by_the_pass)
+
+
+async def notification(
+    conn: AsyncConnection, channel_id: int, title: str, *, made_by_the_pass: bool
+) -> None:
+    # Until the pass makes notifications of its own, one made during it is one made later than
+    # the command starts, and due by then.
+    made_ms = now_ms() + (60_000 if made_by_the_pass else -60_000)
+    message = Message(title, (Section("Summary", "No space @here", True),), None)
+    found = await create_notification(conn, "alert", message, now_ms=made_ms, channels=[channel_id])
+    await conn.execute(
+        sa.update(schema.deliveries)
+        .where(schema.deliveries.c.notification_id == found)
+        .values(next_attempt_ms=now_ms() - 60_000)
+    )
 
 
 async def test_run_once_delivers_what_is_due(
@@ -336,7 +352,7 @@ async def test_run_once_dry_run_prints_notifications(
     fake_webhook: FakeWebhook,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    await channel_with_a_notification(engine, fake_webhook.url())
+    await channel_with_a_notification(engine, fake_webhook.url(), made_by_the_pass=True)
     capsys.readouterr()
     assert await cli("run-once", "--dry-run") == 0
     out = capsys.readouterr().out
@@ -349,13 +365,33 @@ async def test_run_once_dry_run_prints_notifications(
     assert row.status == "logged"
 
 
-async def test_run_once_dry_run_json_holds_the_notifications(
+async def test_run_once_dry_run_leaves_older_deliveries_for_the_hub(
     data_dir: Path,
     engine: AsyncEngine,
     fake_webhook: FakeWebhook,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     await channel_with_a_notification(engine, fake_webhook.url())
+    async with engine.begin() as conn:
+        await notification(conn, 1, "Made by the pass", made_by_the_pass=True)
+    capsys.readouterr()
+    assert await cli("run-once", "--dry-run") == 0
+    out = capsys.readouterr().out
+    assert "Made by the pass" in out and "Disk full on web" not in out
+    assert "1 notification would have been sent." in out
+    async with engine.connect() as conn:
+        rows = {row.title: row.status for row in await recent_deliveries(conn)}
+    assert rows == {"Made by the pass": "logged", "Disk full on web": "pending"}
+    assert fake_webhook.posts == []
+
+
+async def test_run_once_dry_run_json_holds_the_notifications(
+    data_dir: Path,
+    engine: AsyncEngine,
+    fake_webhook: FakeWebhook,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    await channel_with_a_notification(engine, fake_webhook.url(), made_by_the_pass=True)
     capsys.readouterr()
     assert await cli("run-once", "--dry-run", "--json") == 0
     found = json.loads(capsys.readouterr().out)

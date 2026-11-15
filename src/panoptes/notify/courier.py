@@ -69,13 +69,15 @@ async def deliver_due(
     dry_run: bool | None = None,
     report: Report | None = None,
     on_failed: OnFailed | None = None,
+    created_from_ms: int | None = None,
 ) -> int:
     """Send what is due, at most four at once, and say how many deliveries were dealt with.
 
     `dry_run` None follows the dry-run setting. Under a dry run each delivery goes to the log at
     INFO, or to `report` as the channel's name and the text, and is marked `logged`.
     `on_failed` is told the delivery and its kind after a final failure, except for a channel
-    that was removed.
+    that was removed. With `created_from_ms`, only notifications made from then on are dealt
+    with, so that a dry run forced for one pass leaves older deliveries to the hub.
     """
     if dry_run is None:
         dry_run = await _dry_run_setting(engine)
@@ -83,7 +85,7 @@ async def deliver_due(
     handled = 0
     while time.monotonic() - started < _BATCH_WINDOW_SECONDS:
         async with engine.begin() as conn:
-            batch = await claim_due(conn, now_ms, MAX_IN_FLIGHT)
+            batch = await claim_due(conn, now_ms, MAX_IN_FLIGHT, created_from_ms=created_from_ms)
         if not batch:
             break
         await asyncio.gather(
