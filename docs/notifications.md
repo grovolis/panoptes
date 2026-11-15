@@ -25,6 +25,18 @@ When triage settles a problem as an alert, the problem waits in a queue, and at 
 
 An alert's message is kept in the notification log even when no channel takes alerts. A pass that lost its run to another plans nothing, and the one that took over plans what waits. Under a dry run alerts are planned as usual, so the cool-down and the hourly limit behave as they would, and their deliveries are logged instead of sent. Each problem an alert notified gets an "alert sent" entry in its history when the first channel takes the message.
 
+## System notices
+
+A channel assigned to system notices is told when something about Panoptes itself needs you. Each notice is sent once for each occurrence, however often the hub looks:
+
+- **Spending at 80 % of the cap** and **Spending cap reached**, for the dollar cap and for the token cap, once a month each. Panoptes goes on without the model once a cap is reached.
+- **Source unreachable**, when a source has been out of reach for the time set under Watching (10 minutes by default). A source turned off raises none, and one that comes back and is lost again is a new notice. A channel assigned to alerts as well as notices does not get this one twice, since an unreachable source is also an alert.
+- **A notification was not delivered**, when an alert or the digest has failed for good (see below), sent to the notice channels other than the one that failed. A notice or a test that fails raises nothing.
+- **Digest not sent**, when the day's digest could not be made.
+- **Strict privacy is near its limit** at 90 000 placeholders in use and **at its limit** at 100 000, since past it problems with new addresses or hostnames are not sent to the model.
+
+A notice about something that goes on, such as a source out of reach or the placeholders, waits until a channel is there to receive it, so a channel added later still hears of it. There is no notice for a failing provider: the dashboard says so, and hard rules still alert.
+
 ## How a message is written
 
 Each service takes text in one or more formats, and Apprise says which it prefers. Panoptes writes the message in that format and tells Apprise so, so that Apprise converts nothing:
@@ -49,7 +61,7 @@ When the hub's address is set in the notification settings, an alert links to th
 
 Each notification has one delivery for each channel it goes to. Every 30 seconds the hub sends the deliveries that are due, at most four at once, and gives each send at most 30 seconds. `panoptes run-once` sends what is due at the end of its pass, since there may be no hub running. A delivery is claimed before it is sent, so the hub and `run-once` never send the same one twice, and a claim left by a process that stopped mid-send runs out after two minutes, when the delivery is due again. Delivery is at least once: a send cut off by the 30-second bound may still arrive, and is then tried again, so a message can occasionally arrive twice.
 
-A delivery that fails is tried again 1, 5, 15 and 60 minutes and 4 hours after the attempt before, six attempts over about 5 hours and 21 minutes. After the sixth failure it has failed for good: it is logged at `WARNING` with the channel's number and the reason, and stays in the list of deliveries with the reason. A delivery to a channel removed before it was sent ends at once. The message itself stays readable in the web app.
+A delivery that fails is tried again 1, 5, 15 and 60 minutes and 4 hours after the attempt before, six attempts over about 5 hours and 21 minutes. After the sixth failure it has failed for good: it is logged at `WARNING` with the channel's number and the reason, and stays in the list of deliveries with the reason. When an alert or the digest has failed for good, the notice channels other than the one that failed are told. A delivery to a channel removed before it was sent ends at once, with no notice. The message itself stays readable in the web app.
 
 The reason is always one of these sentences, never the service's own answer, which could repeat the address:
 

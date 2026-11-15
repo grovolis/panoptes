@@ -150,7 +150,14 @@ async def _deliver(
             sentence,
         )
         if on_failed is not None and result.error != "removed":
-            await on_failed(item.delivery_id, item.kind)
+            try:
+                await on_failed(item.delivery_id, item.kind)
+            except Exception as exc:
+                # The hook's own failure must not undo the delivery's outcome or stop the ones
+                # sent beside it; its message is left out as it might quote a name.
+                logger.error(
+                    "The follow-up to a failed delivery failed with %s.", type(exc).__name__
+                )
     return settled.status, sentence
 
 
