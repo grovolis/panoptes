@@ -6,7 +6,13 @@ from pathlib import Path
 import pytest
 
 from panoptes.config import load_settings
-from panoptes.crypto import SecretBox, SecretUnreadable, derive_key, load_secret_key
+from panoptes.crypto import (
+    KEY_MISMATCH,
+    SecretBox,
+    SecretUnreadable,
+    derive_key,
+    load_secret_key,
+)
 from panoptes.errors import StartupError
 
 K = bytes(range(32))
@@ -145,3 +151,7 @@ def test_creating_the_key_flushes_the_file_and_its_directory(
     monkeypatch.setattr(os, "fsync", fsync)
     load_secret_key(load_settings({"PANOPTES_DATA_DIR": str(tmp_path)}))
     assert len(synced) == 2
+
+
+def test_key_mismatch_names_every_secret() -> None:
+    assert "enter any provider keys and notification channel addresses again." in KEY_MISMATCH

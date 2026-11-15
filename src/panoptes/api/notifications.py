@@ -1,0 +1,276 @@
+"""The notification settings and the channels notifications go to.
+
+A channel's address is write-only: it is sealed when it is given and never returned, and the
+routes that take one read their own body, so that a refusal never repeats any part of it.
+"""
+
+import asyncio
+import json
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
+from pydantic import TypeAdapter, ValidationError
+
+from panoptes.api.params import path_id
+from panoptes.api.settings import (
+    INVALID_REQUEST,
+    INVALID_SETTINGS,
+    MAX_FIELDS,
+    MAX_KEY_ECHOED,
+    read_body,
+)
+from panoptes.notify.addresses import (
+    ADDRESS,
+    MAX_EMAIL,
+    MAX_PASSWORD,
+    MAX_PUSHOVER,
+    MAX_USERNAME,
+    EmailForm,
+    PushoverForm,
+    check_url,
+    email_url,
+    pushover_url,
+)
+from panoptes.store.model import get_model_settings
+from panoptes.store.notify import (
+    KIND,
+    KINDS,
+    NAME,
+    NOT_A_SETTING,
+    SWITCH,
+    Assignment,
+    Channel,
+    NotificationSettings,
+    add_channel,
+    channel_problems,
+    channels_with_address,
+    get_channel,
+    get_notification_settings,
+    list_channels,
+    remove_channel,
+    replace_address,
+    secret_name,
+    set_notification_settings,
+    update_channel,
+)
+from panoptes.store.secrets import has_secret
+from panoptes.store.settings import InvalidSettings
+
+NO_SUCH_CHANNEL = "No such channel."
+NEEDED = "Needed for this kind of channel."
+NOT_USED = "Not used for this kind of channel."
+AN_OBJECT = "Must be an object."
+NOT_IN_THE_FORM = "Holds a field that is not part of the form."
+# The field that carries each kind's address.
+ADDRESS_FIELD = {"email": "email", "pushover": "pushover", "apprise": "url"}
+_REQUIRED = {"name": NAME, "kind": KIND, "alerts": SWITCH, "digest": SWITCH, "notices": SWITCH}
+_TOKEN = f"Must be 1 to {MAX_PUSHOVER} letters, digits or symbols, with no spaces."
+_FORM_SENTENCES = {
+    "email": {
+        "host": "Must be a host name or an IP address.",
+        "port": "Must be a whole number from 1 to 65535.",
+        "security": "Must be starttls, ssl or none.",
+        "username": f"Must be at most {MAX_USERNAME} printable characters.",
+        "password": f"Must be at most {MAX_PASSWORD} printable characters.",
+        "sender": f"Must be an email address of at most {MAX_EMAIL} characters.",
+        "recipient": f"Must be an email address of at most {MAX_EMAIL} characters.",
+    },
+    "pushover": {
+        "user_key": _TOKEN,
+        "app_token": _TOKEN,
+        "device": f"{_TOKEN[:-1]}, or null.",
+        "priority": "Must be a whole number from -2 to 2.",
+    },
+}
+_FORMS: dict[str, TypeAdapter[Any]] = {
+    "email": TypeAdapter(EmailForm),
+    "pushover": TypeAdapter(PushoverForm),
+}
+
+router = APIRouter()
+
+
+def _refused(fields: dict[str, str]) -> JSONResponse:
+    return JSONResponse(status_code=422, content={"detail": INVALID_SETTINGS, "fields": fields})
+
+
+async def _json_object(request: Request) -> dict[str, Any]:
+    try:
+        parsed: Any = json.loads(await read_body(request))
+    except ValueError, RecursionError:
+        raise HTTPException(status_code=422, detail=INVALID_REQUEST) from None
+    if not isinstance(parsed, dict) or len(parsed) > MAX_FIELDS:
+        raise HTTPException(status_code=422, detail=INVALID_REQUEST)
+    return parsed
+
+
+def _channel_id(raw: str) -> int:
+    return path_id(raw, NO_SUCH_CHANNEL)
+
+
+def _channel(channel: Channel, address_set: bool) -> dict[str, Any]:
+    return {
+        "id": channel.id,
+        "name": channel.name,
+        "kind": channel.kind,
+        "alerts": channel.alerts,
+        "digest": channel.digest,
+        "notices": channel.notices,
+        "enabled": channel.enabled,
+        # Whether an address is stored, never the address.
+        "address_set": address_set,
+    }
+
+
+async def _body(request: Request, current: NotificationSettings | None = None) -> JSONResponse:
+    async with request.app.state.engine.connect() as conn:
+        found = current or await get_notification_settings(conn)
+        stored = await channels_with_address(conn)
+        listed = [_channel(c, c.id in stored) for c in await list_channels(conn)]
+        dry_run = (await get_model_settings(conn)).dry_run
+    return JSONResponse({"settings": found.model_dump(), "channels": listed, "dry_run": dry_run})
+
+
+def _form_problems(field: str, error: ValidationError) -> dict[str, str]:
+    """A sentence for each field of the form the error names. Neither Pydantic's messages nor an
+    unknown field's name is repeated, since either may carry part of the address."""
+    found: dict[str, str] = {}
+    for item in error.errors():
+        name = str(item["loc"][0]) if item["loc"] else ""
+        if item["type"] == "extra_forbidden" or name not in _FORM_SENTENCES[field]:
+            found[field] = NOT_IN_THE_FORM
+        else:
+            found[f"{field}.{name}"] = _FORM_SENTENCES[field][name]
+    return found
+
+
+async def _address(body: dict[str, Any], kind: str) -> tuple[str | None, dict[str, str]]:
+    """The Apprise URL the body gives for a channel of this kind, or the problems with it."""
+    wanted = ADDRESS_FIELD[kind]
+    problems = {
+        field: NOT_USED for field in ADDRESS_FIELD.values() if field in body and field != wanted
+    }
+    if wanted not in body:
+        problems[wanted] = NEEDED
+        return None, problems
+    value = body[wanted]
+    url: str | None = None
+    if wanted == "url":
+        if isinstance(value, str):
+            # What a paste leaves around it.
+            url = value.strip()
+        else:
+            problems[wanted] = ADDRESS
+    elif not isinstance(value, dict):
+        problems[wanted] = AN_OBJECT
+    else:
+        try:
+            form = _FORMS[wanted].validate_python(value)
+        except ValidationError as error:
+            problems.update(_form_problems(wanted, error))
+        else:
+            url = email_url(form) if wanted == "email" else pushover_url(form)
+    if url is not None:
+        # Apprise loads its plugins the first time, which is too slow for the event loop.
+        refusal = await asyncio.to_thread(check_url, url)
+        if refusal is not None:
+            problems[wanted] = refusal
+            url = None
+    return url, problems
+
+
+@router.get("/api/settings/notifications")
+async def read_notifications(request: Request) -> JSONResponse:
+    return await _body(request)
+
+
+@router.patch("/api/settings/notifications")
+async def change_notifications(request: Request) -> JSONResponse:
+    changes = await _json_object(request)
+    try:
+        async with request.app.state.engine.begin() as conn:
+            changed = await set_notification_settings(conn, changes)
+    except InvalidSettings as error:
+        # The names are the caller's own, so they are echoed cut short.
+        return _refused({name[:MAX_KEY_ECHOED]: reason for name, reason in error.fields.items()})
+    return await _body(request, changed)
+
+
+@router.post("/api/settings/notifications/channels")
+async def create_channel(request: Request) -> JSONResponse:
+    body = await _json_object(request)
+    plain = {name: value for name, value in body.items() if name not in ADDRESS_FIELD.values()}
+    problems = {name: sentence for name, sentence in _REQUIRED.items() if name not in plain}
+    problems |= channel_problems(plain)
+    kind = body.get("kind")
+    url: str | None = None
+    if isinstance(kind, str) and kind in KINDS:
+        url, address_problems = await _address(body, kind)
+        problems |= address_problems
+    if problems or url is None or not isinstance(kind, str):
+        return _refused({name[:MAX_KEY_ECHOED]: reason for name, reason in problems.items()})
+    try:
+        async with request.app.state.engine.begin() as conn:
+            created = await add_channel(
+                conn,
+                request.app.state.box,
+                name=plain["name"],
+                kind=kind,
+                assignment=Assignment(plain["alerts"], plain["digest"], plain["notices"]),
+                url=url,
+                now_ms=request.app.state.clock(),
+            )
+    except InvalidSettings as error:
+        return _refused(error.fields)
+    return JSONResponse(status_code=201, content=_channel(created, True))
+
+
+@router.patch("/api/settings/notifications/channels/{channel_id}")
+async def change_channel(channel_id: str, request: Request) -> JSONResponse:
+    found_id = _channel_id(channel_id)
+    changes = await _json_object(request)
+    try:
+        async with request.app.state.engine.begin() as conn:
+            changed = await update_channel(conn, found_id, changes)
+            address_set = await has_secret(conn, secret_name(found_id))
+    except InvalidSettings as error:
+        return _refused({name[:MAX_KEY_ECHOED]: reason for name, reason in error.fields.items()})
+    if changed is None:
+        raise HTTPException(status_code=404, detail=NO_SUCH_CHANNEL)
+    return JSONResponse(_channel(changed, address_set))
+
+
+@router.put("/api/settings/notifications/channels/{channel_id}/address")
+async def set_address(channel_id: str, request: Request) -> Response:
+    found_id = _channel_id(channel_id)
+    # Read before the channel is looked up, so that the body is always consumed the same way.
+    body = await _json_object(request)
+    async with request.app.state.engine.connect() as conn:
+        found = await get_channel(conn, found_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail=NO_SUCH_CHANNEL)
+    problems = {
+        name[:MAX_KEY_ECHOED]: NOT_A_SETTING for name in body if name not in ADDRESS_FIELD.values()
+    }
+    url, address_problems = await _address(body, found.kind)
+    problems |= address_problems
+    if problems or url is None:
+        return _refused(problems)
+    async with request.app.state.engine.begin() as conn:
+        replaced = await replace_address(
+            conn, request.app.state.box, found_id, url, request.app.state.clock()
+        )
+    if not replaced:
+        raise HTTPException(status_code=404, detail=NO_SUCH_CHANNEL)
+    return Response(status_code=204)
+
+
+@router.delete("/api/settings/notifications/channels/{channel_id}")
+async def delete_channel(channel_id: str, request: Request) -> Response:
+    found_id = _channel_id(channel_id)
+    async with request.app.state.engine.begin() as conn:
+        removed = await remove_channel(conn, found_id)
+    if not removed:
+        raise HTTPException(status_code=404, detail=NO_SUCH_CHANNEL)
+    return Response(status_code=204)

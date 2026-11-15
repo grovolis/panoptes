@@ -367,3 +367,109 @@ secrets = Table(
     Column("value", Text, nullable=False),
     Column("updated_ms", BigInteger, nullable=False),
 )
+
+# Where notifications go. The address is a secret, sealed in `secrets` as `channel_url.<id>`.
+channels = Table(
+    "channels",
+    metadata,
+    _id(),
+    Column("name", Text, nullable=False),
+    # `email`, `pushover` or `apprise`.
+    Column("kind", Text, nullable=False),
+    Column("alerts", Boolean, nullable=False),
+    Column("digest", Boolean, nullable=False),
+    Column("notices", Boolean, nullable=False),
+    Column("enabled", Boolean, nullable=False, server_default=true()),
+    Column("created_ms", BigInteger, nullable=False),
+    UniqueConstraint("name", name="uq_channels_name"),
+    sqlite_autoincrement=True,
+)
+
+# One digest for each period, which ends at a digest time.
+digests = Table(
+    "digests",
+    metadata,
+    _id(),
+    Column("period_start_ms", BigInteger, nullable=False),
+    Column("period_end_ms", BigInteger, nullable=False),
+    Column("created_ms", BigInteger, nullable=False),
+    Column("kind", Text, nullable=False),
+    # Why the digest was made without the model, as a sentence for the owner.
+    Column("reason", Text),
+    Column("summary", JSON),
+    Column("items", JSON, nullable=False),
+    Column("counts", JSON, nullable=False),
+    UniqueConstraint("period_end_ms", name="uq_digests_period_end_ms"),
+    sqlite_autoincrement=True,
+)
+
+# The notification log. A notification is kept after what it was about is gone.
+notifications = Table(
+    "notifications",
+    metadata,
+    _id(),
+    # `alert`, `digest`, `notice` or `test`.
+    Column("kind", Text, nullable=False),
+    Column("created_ms", BigInteger, nullable=False),
+    Column("title", Text, nullable=False),
+    Column("message", JSON, nullable=False),
+    # A notice is raised once for each key.
+    Column("dedupe_key", Text),
+    Column("source_id", Integer, ForeignKey("sources.id", ondelete="SET NULL")),
+    Column("stream_id", Integer, ForeignKey("streams.id", ondelete="SET NULL")),
+    Column("digest_id", Integer, ForeignKey("digests.id", ondelete="SET NULL")),
+    Index(
+        "ux_notifications_dedupe_key",
+        "dedupe_key",
+        unique=True,
+        sqlite_where=text("dedupe_key IS NOT NULL"),
+    ),
+    Index("ix_notifications_kind_created_ms", "kind", "created_ms"),
+    Index("ix_notifications_source_id", "source_id"),
+    Index("ix_notifications_stream_id", "stream_id"),
+    Index("ix_notifications_digest_id", "digest_id"),
+    sqlite_autoincrement=True,
+)
+
+notification_issues = Table(
+    "notification_issues",
+    metadata,
+    Column("notification_id", Integer, _fk("notifications.id"), primary_key=True),
+    Column("issue_id", Integer, _fk("issues.id"), primary_key=True),
+    # `sent`, or `cool_down` for an issue covered by the message without being notified.
+    Column("role", Text, nullable=False),
+    Index("ix_notification_issues_issue_id", "issue_id"),
+)
+
+# A notification's sending to one channel.
+deliveries = Table(
+    "deliveries",
+    metadata,
+    _id(),
+    Column("notification_id", Integer, _fk("notifications.id"), nullable=False),
+    Column("channel_id", Integer, ForeignKey("channels.id", ondelete="SET NULL")),
+    # `pending`, `sending`, `sent`, `failed` or `logged`.
+    Column("status", Text, nullable=False),
+    Column("attempts", Integer, nullable=False, server_default="0"),
+    Column("next_attempt_ms", BigInteger),
+    # A sender holds a `sending` row until then; past it, the row is due again.
+    Column("claimed_until_ms", BigInteger),
+    Column("last_attempt_ms", BigInteger),
+    Column("sent_ms", BigInteger),
+    # A fixed sentence, never the channel's own answer.
+    Column("error", Text),
+    Index("ix_deliveries_status_next_attempt_ms", "status", "next_attempt_ms"),
+    Index("ix_deliveries_notification_id", "notification_id"),
+    Index("ix_deliveries_channel_id", "channel_id"),
+    sqlite_autoincrement=True,
+)
+
+# The issues that are to alert and have not been planned into a message yet.
+alert_queue = Table(
+    "alert_queue",
+    metadata,
+    Column("issue_id", Integer, _fk("issues.id"), primary_key=True),
+    Column("queued_ms", BigInteger, nullable=False),
+    # Since when the hourly cap has held it back.
+    Column("held_since_ms", BigInteger),
+)

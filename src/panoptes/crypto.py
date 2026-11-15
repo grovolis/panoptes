@@ -40,7 +40,8 @@ _CHECK_TEXT = "panoptes"
 KEY_MISMATCH = (
     "The secrets in the database were sealed with another key, so Panoptes will not start: "
     "set PANOPTES_SECRET_KEY (or restore secret.key) to the key they were sealed with, or run "
-    "panoptes reset-2fa to start again with this one and enter any provider keys again."
+    "panoptes reset-2fa to start again with this one and enter any provider keys and "
+    "notification channel addresses again."
 )
 
 

@@ -38,6 +38,12 @@ TABLES = [
     "model_calls",
     "spend_events",
     "placeholders",
+    "channels",
+    "digests",
+    "notifications",
+    "notification_issues",
+    "deliveries",
+    "alert_queue",
 ]
 
 
@@ -234,7 +240,7 @@ def test_migration_creates_exactly_the_declared_schema(tmp_path: Path) -> None:
     upgrade_to_head(db, KEY)
     assert sorted(schema.metadata.tables) == sorted(TABLES)
     assert differences(db, schema.metadata) == []
-    assert current_revision(db) == "0008"
+    assert current_revision(db) == "0009"
 
 
 @pytest.mark.parametrize(
@@ -355,7 +361,7 @@ def test_upgrades_a_milestone_1_database(tmp_path: Path) -> None:
     upgrade_to(db, "0001")
     assert current_revision(db) == "0001"
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0008"
+    assert current_revision(db) == "0009"
     assert differences(db, schema.metadata) == []
 
 
@@ -567,7 +573,64 @@ async def _seed_source(engine: AsyncEngine, name: str) -> dict[str, int]:
         at_ms=1,
         spent_micro=800_000,
     )
-    return {"source": source, "stream": stream, "issue": issue}
+    digest = await _insert(
+        engine,
+        schema.digests,
+        period_start_ms=0,
+        # Unique, and the source's id is too.
+        period_end_ms=source,
+        created_ms=1,
+        kind="template",
+        items=[],
+        counts={},
+    )
+    channel = await _insert(
+        engine,
+        schema.channels,
+        name=name,
+        kind="apprise",
+        alerts=True,
+        digest=False,
+        notices=False,
+        enabled=True,
+        created_ms=1,
+    )
+    notification = await _insert(
+        engine,
+        schema.notifications,
+        kind="alert",
+        created_ms=1,
+        title="t",
+        message={},
+        source_id=source,
+        stream_id=stream,
+        digest_id=digest,
+    )
+    await _insert(
+        engine,
+        schema.notification_issues,
+        notification_id=notification,
+        issue_id=issue,
+        role="sent",
+    )
+    await _insert(
+        engine,
+        schema.deliveries,
+        notification_id=notification,
+        channel_id=channel,
+        status="pending",
+        attempts=0,
+        next_attempt_ms=1,
+    )
+    await _insert(engine, schema.alert_queue, issue_id=issue, queued_ms=1)
+    return {
+        "source": source,
+        "stream": stream,
+        "issue": issue,
+        "digest": digest,
+        "channel": channel,
+        "notification": notification,
+    }
 
 
 def _model_call(stream_id: int | None) -> dict[str, Any]:
@@ -599,6 +662,11 @@ SEEDED = [
         "model_calls",
         "spend_events",
         "placeholders",
+        # A notification outlives what it was about; see the test of what it keeps.
+        "channels",
+        "digests",
+        "notifications",
+        "deliveries",
         *SIGN_IN_TABLES,
     )
 ]
@@ -645,6 +713,9 @@ async def test_cascade_removes_a_streams_rows_but_not_its_sources(engine: AsyncE
         calls = (await conn.execute(sa.select(schema.model_calls.c.stream_id))).scalars().all()
     assert calls == [None]
     async with engine.connect() as conn:
+        sent = (await conn.execute(sa.select(schema.notifications.c.stream_id))).scalars().all()
+    assert sent == [None]
+    async with engine.connect() as conn:
         remaining = (await conn.execute(sa.select(schema.issues.c.id))).scalars().all()
     assert remaining == [source_level]
     assert {
@@ -674,6 +745,10 @@ def test_every_table_with_an_id_has_one_and_it_is_autoincrement() -> None:
         "recovery_codes",
         "model_calls",
         "spend_events",
+        "channels",
+        "digests",
+        "notifications",
+        "deliveries",
     }
     for table in KEYED_BY_ID:
         assert table.kwargs.get("sqlite_autoincrement") is True, table.name
@@ -715,7 +790,7 @@ def test_upgrades_a_0004_database(tmp_path: Path) -> None:
     with closing(sqlite3.connect(db)) as conn, conn:
         conn.execute("INSERT INTO settings (key, value) VALUES ('pipeline.learning_days', '5')")
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0008"
+    assert current_revision(db) == "0009"
     assert differences(db, schema.metadata) == []
     with closing(sqlite3.connect(db)) as conn:
         # The setting it had, and the key check the upgrade wrote.
@@ -760,7 +835,7 @@ def test_upgrades_a_0005_database_and_keeps_its_rules(tmp_path: Path) -> None:
             "INSERT INTO ignore_rules (kind, value, created_ms) VALUES ('regex', 'job', 1)"
         )
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0008"
+    assert current_revision(db) == "0009"
     assert differences(db, schema.metadata) == []
     with closing(sqlite3.connect(db)) as conn:
         assert conn.execute("SELECT value, problem FROM ignore_rules").fetchall() == [("job", None)]
@@ -811,3 +886,64 @@ async def test_a_spend_event_and_a_placeholder_are_kept_once(engine: AsyncEngine
         with pytest.raises(sa.exc.IntegrityError):
             async with engine.begin() as conn:
                 await conn.execute(sa.insert(schema.placeholders).values(kind="host", **clash))
+
+
+async def test_a_notification_outlives_what_it_was_about(engine: AsyncEngine) -> None:
+    seeded = await _seed_source(engine, "alpha")
+    async with engine.begin() as conn:
+        await conn.execute(sa.delete(schema.channels))
+        await conn.execute(sa.delete(schema.digests))
+        await conn.execute(sa.delete(schema.sources))
+    async with engine.connect() as conn:
+        notification = (await conn.execute(sa.select(schema.notifications))).one()
+        delivery = (await conn.execute(sa.select(schema.deliveries))).one()
+    assert notification.id == seeded["notification"]
+    assert (notification.source_id, notification.stream_id, notification.digest_id) == (
+        None,
+        None,
+        None,
+    )
+    assert delivery.channel_id is None
+    assert await _count(engine, schema.notification_issues) == 0
+    assert await _count(engine, schema.alert_queue) == 0
+    async with engine.begin() as conn:
+        await conn.execute(sa.delete(schema.notifications))
+    assert await _count(engine, schema.deliveries) == 0
+
+
+async def test_a_dedupe_key_is_kept_once_and_none_is_no_key(engine: AsyncEngine) -> None:
+    def notice(key: str | None) -> dict[str, Any]:
+        return {"kind": "notice", "created_ms": 1, "title": "t", "message": {}, "dedupe_key": key}
+
+    for key in (None, None, "spend:1"):
+        await _insert(engine, schema.notifications, **notice(key))
+    with pytest.raises(sa.exc.IntegrityError):
+        await _insert(engine, schema.notifications, **notice("spend:1"))
+    period = {"period_start_ms": 0, "period_end_ms": 5, "created_ms": 1, "kind": "template"}
+    await _insert(engine, schema.digests, **period, items=[], counts={})
+    with pytest.raises(sa.exc.IntegrityError):
+        await _insert(engine, schema.digests, **period, items=[], counts={})
+    channel = {"kind": "apprise", "alerts": True, "digest": False, "notices": False}
+    await _insert(engine, schema.channels, name="Phone", **channel, created_ms=1)
+    with pytest.raises(sa.exc.IntegrityError):
+        await _insert(engine, schema.channels, name="Phone", **channel, created_ms=1)
+
+
+def test_upgrades_a_0008_database_and_downgrade_removes_the_notification_tables(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "p.db"
+    upgrade_to(db, "0008")
+    upgrade_to_head(db, KEY)
+    assert differences(db, schema.metadata) == []
+    downgrade_to(db, "0008")
+    with closing(sqlite3.connect(db)) as conn:
+        tables = {
+            row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        }
+    assert tables.isdisjoint(
+        {"channels", "notifications", "notification_issues", "deliveries", "alert_queue", "digests"}
+    )
+    assert "model_calls" in tables
+    upgrade_to_head(db, KEY)
+    assert differences(db, schema.metadata) == []
