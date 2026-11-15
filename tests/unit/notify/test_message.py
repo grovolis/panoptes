@@ -158,3 +158,23 @@ def test_a_masked_link_is_broken_in_plain_text() -> None:
     assert render(m, "text")[1] == f"see [docs]{ZWSP}(http://example.org) ]{ZWSP}(x)"
     ours = Message("T", (Section(None, "[a](b)", False),), None)
     assert render(ours, "text")[1] == "[a](b)"
+
+
+TITLE_HOSTILE = "[x](http://example.org) @everyone <b>y</b>"
+
+
+@pytest.mark.parametrize("fmt", ["text", "markdown", "html"])
+def test_untrusted_text_in_the_title_is_made_safe(fmt: Format) -> None:
+    m = Message(f"worker: {TITLE_HOSTILE}", (), None)
+    title, _ = render(m, fmt)
+    # A title on its own is plain text in every format.
+    assert f"@{ZWSP}everyone" in title and f"]{ZWSP}(" in title
+    assert "<b>y</b>" in title
+    _, body = render(m, fmt, title_in_body=True)
+    assert f"@{ZWSP}everyone" in body
+    if fmt == "html":
+        assert "<b>y</b>" not in body and "&lt;b&gt;y&lt;/b&gt;" in body
+    elif fmt == "markdown":
+        assert r"\[x\]" in body and r"\<b\>" in body
+    else:
+        assert f"]{ZWSP}(" in body

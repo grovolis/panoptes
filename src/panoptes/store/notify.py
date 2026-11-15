@@ -44,6 +44,7 @@ from panoptes.crypto import SecretBox
 from panoptes.db.schema import (
     channels,
     deliveries,
+    issue_events,
     notification_issues,
     notifications,
     secrets,
@@ -599,9 +600,9 @@ async def record_attempt(
     schedule, or failed for good after the sixth attempt, after the only attempt of a test, or
     when its channel is gone. With `claimed_until_ms`, only while the row still holds that claim,
     so that a sender whose claim was taken back cannot overwrite the new holder's outcome."""
-    attempts, kind = (
+    attempts, kind, notification_id = (
         await conn.execute(
-            select(deliveries.c.attempts, notifications.c.kind)
+            select(deliveries.c.attempts, notifications.c.kind, deliveries.c.notification_id)
             .select_from(deliveries.join(notifications))
             .where(deliveries.c.id == delivery_id)
         )
@@ -627,7 +628,44 @@ async def record_attempt(
     written = await conn.execute(
         update(deliveries).where(_held(delivery_id, claimed_until_ms)).values(**values)
     )
-    return settled if written.rowcount else Settled("lost")
+    if not written.rowcount:
+        return Settled("lost")
+    if settled.status == "sent" and kind == "alert":
+        await _alert_sent(conn, notification_id, delivery_id, now_ms)
+    return settled
+
+
+async def _alert_sent(
+    conn: AsyncConnection, notification_id: int, delivery_id: int, now_ms: int
+) -> None:
+    """On an alert's first delivery, mark each issue it notified as alerted, once however many
+    channels it reaches. The update before this holds the writer's lock, so two senders cannot
+    both see theirs as the first."""
+    d = deliveries.c
+    earlier = await conn.execute(
+        select(d.id)
+        .where(d.notification_id == notification_id, d.status == "sent", d.id != delivery_id)
+        .limit(1)
+    )
+    if earlier.first() is not None:
+        return
+    ni = notification_issues.c
+    notified = await conn.execute(
+        select(ni.issue_id)
+        .where(ni.notification_id == notification_id, ni.role == "sent")
+        .order_by(ni.issue_id)
+    )
+    rows = [
+        {
+            "issue_id": issue_id,
+            "at_ms": now_ms,
+            "type": "alert_sent",
+            "detail": {"notification_id": notification_id},
+        }
+        for issue_id in notified.scalars()
+    ]
+    if rows:
+        await conn.execute(insert(issue_events), rows)
 
 
 def _held(delivery_id: int, claimed_until_ms: int | None) -> ColumnElement[bool]:

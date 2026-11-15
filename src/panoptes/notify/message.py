@@ -132,7 +132,9 @@ def _fitted(text: str, fmt: Format, room: int) -> tuple[str, bool]:
 
 
 def _clean_title(title: str) -> str:
-    return break_mentions(tidy(title, MAX_TITLE))[:MAX_TITLE]
+    # A title carries a place's name and the model's summary, so it is untrusted, and on its own
+    # it is plain text in every format: a masked link is broken as in a plain-text body.
+    return break_links(break_mentions(tidy(title, MAX_TITLE)))[:MAX_TITLE]
 
 
 def _clean_text(section: Section, fmt: Format) -> str:

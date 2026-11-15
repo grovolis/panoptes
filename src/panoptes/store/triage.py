@@ -5,9 +5,18 @@ from collections.abc import Collection
 from dataclasses import dataclass
 
 from sqlalchemy import func, insert, select, update
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from panoptes.db.schema import issue_events, issue_hours, issue_samples, issues, sources, streams
+from panoptes.db.schema import (
+    alert_queue,
+    issue_events,
+    issue_hours,
+    issue_samples,
+    issues,
+    sources,
+    streams,
+)
 from panoptes.db.schema import stream_changes as stream_changes_table
 from panoptes.pipeline.lifecycle import AWAITING_VERDICT, Status
 from panoptes.pipeline.types import Level
@@ -51,6 +60,9 @@ class PendingIssue:
     pin: str | None
     # Occurrences in the hour the pass runs in.
     this_hour: int
+    # When the current episode began, and when it last got worse.
+    episode_started_ms: int
+    escalated_ms: int | None
 
 
 def _level(value: int | None) -> str | None:
@@ -94,6 +106,8 @@ async def pending_issues(conn: AsyncConnection, hour_ms: int) -> list[PendingIss
             i.muted_until_ms,
             i.pin,
             func.coalesce(this_hour, 0).label("this_hour"),
+            i.episode_started_ms,
+            i.escalated_ms,
         )
         .join(sources, sources.c.id == i.source_id)
         .outerjoin(streams, streams.c.id == i.stream_id)
@@ -126,6 +140,8 @@ async def pending_issues(conn: AsyncConnection, hour_ms: int) -> list[PendingIss
             muted_until_ms=row.muted_until_ms,
             pin=row.pin,
             this_hour=row.this_hour,
+            episode_started_ms=row.episode_started_ms,
+            escalated_ms=row.escalated_ms,
         )
         for row in rows
     ]
@@ -239,7 +255,8 @@ async def write_verdict(
 ) -> Written | None:
     """Keep a verdict, only if the issue's status is still the one triage read, and say what was
     kept, or None if it was not. A pending issue becomes open. Whether it alerts is decided from
-    the issue as the write finds it: its severity under the pins as they are now, and its mute."""
+    the issue as the write finds it: its severity under the pins as they are now, and its mute;
+    one that alerts waits in the alert queue for the end of the pass."""
     status = Status(read_status)
     settled = Status.OPEN if status in AWAITING_VERDICT else status
     body = {
@@ -283,6 +300,14 @@ async def write_verdict(
     await conn.execute(
         insert(issue_events).values(issue_id=issue_id, at_ms=now_ms, type="verdict", detail=detail)
     )
+    if alert:
+        # Planned into a message at the end of the pass. An issue already waiting keeps its
+        # place in the queue.
+        await conn.execute(
+            sqlite_insert(alert_queue)
+            .values(issue_id=issue_id, queued_ms=now_ms)
+            .on_conflict_do_nothing()
+        )
     return Written(severity, alert)
 
 
