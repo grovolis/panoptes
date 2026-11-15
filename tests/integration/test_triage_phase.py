@@ -840,7 +840,8 @@ async def test_a_lease_lost_while_sending_sends_nothing_more(
     monkeypatch.setattr(runner, "_still_held", once)
     s = await world.run(T0)
     assert s.errors == (phase.TAKEN_OVER_AFTER,) and world.model.requests == []
-    assert renewals == [True, False]
+    # The last is alert planning's, which finds the lease gone too.
+    assert renewals == [True, False, False]
     assert [i.status for i in await world.issues()] == ["new"]
     assert await world.rows(schema.settings, schema.settings.c.key == "model.last_error") == []
 
@@ -1340,3 +1341,111 @@ async def test_dry_run_keeps_last_error(world: World) -> None:
     await world.run(T0, sink=True)
     assert world.model.requests == [] and len(world.built) == 1
     assert await last_error(world) == {"kind": "timeout", "at_ms": 5}
+
+
+async def learned_issue_changed(world: World, **changes: Any) -> Any:
+    """An issue first seen while its source was learning, changed as given once learning ended at
+    T0 + 2 min; the next pass's model calls it an alert."""
+    await world.configure()
+    await world.learning_until(T0 + DAY)
+    world.add("app", [err("app cannot reach its database")])
+    await world.run(T0)
+    [issue] = await world.issues()
+    assert issue.during_learning
+    async with world.engine.begin() as conn:
+        assert await actions.end_learning(conn, world.source_id, T0 + 2 * MIN)
+        await conn.execute(
+            sa.update(schema.issues).where(schema.issues.c.id == issue.id).values(**changes)
+        )
+    world.model.script(Verdicts([verdict("g1", "alert")]))
+    s = await world.run(T0 + 5 * MIN)
+    assert s.errors == ()
+    return (await world.verdict_events(issue.id))[-1]
+
+
+async def test_baseline_worse_during_learning_is_baseline(world: World) -> None:
+    event = await learned_issue_changed(world, status="worse", escalated_ms=T0 + MIN)
+    assert (event["severity"], event["baseline"], event["alert"]) == ("alert", True, False)
+    assert [g["reason"] for g in world.data(0)["groups"]] == ["baseline"]
+
+
+async def test_worse_after_learning_alerts(world: World) -> None:
+    event = await learned_issue_changed(world, status="worse", escalated_ms=T0 + 3 * MIN)
+    assert (event["baseline"], event["alert"], event["reason"]) == (False, True, "worse")
+
+
+async def test_returned_during_learning_is_baseline(world: World) -> None:
+    event = await learned_issue_changed(world, status="returned", episode_started_ms=T0 + MIN)
+    assert (event["baseline"], event["alert"]) == (True, False)
+
+
+async def test_returned_after_learning_alerts(world: World) -> None:
+    event = await learned_issue_changed(world, status="returned", episode_started_ms=T0 + 3 * MIN)
+    assert (event["baseline"], event["alert"], event["reason"]) == (False, True, "returned")
+
+
+async def alert_rows(world: World) -> list[Any]:
+    return await world.rows(schema.notifications, schema.notifications.c.kind == "alert")
+
+
+async def test_a_pass_plans_one_alert_per_stream(world: World) -> None:
+    # Without a model, so that only the hard rules alert, by template.
+    oom(world, "db")
+    oom(world, "web")
+    s = await world.run(T0)
+    assert s.errors == () and s.alerts == 2
+    db, web = await world.stream_id("db"), await world.stream_id("web")
+    found = {m.stream_id: m for m in await alert_rows(world)}
+    assert set(found) == {db, web}
+    for stream_id, message in found.items():
+        covered = await world.rows(
+            schema.notification_issues,
+            schema.notification_issues.c.notification_id == message.id,
+        )
+        killed = [i.id for i in await world.issues() if i.stream_id == stream_id and i.hard_rule]
+        assert [r.issue_id for r in covered] == killed
+    assert await world.rows(schema.alert_queue) == []
+
+
+async def test_lost_lease_plans_nothing(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    await world.learning_until(T0 + DAY)
+    oom(world)
+
+    async def lost(run: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(runner, "_still_held", lost)
+    s = await world.run(T0)
+    assert s.errors == ("Another run took over, so this run planned no alerts.",)
+    assert s.alerts == 1
+    assert await alert_rows(world) == []
+    # Left for the pass that holds the lease.
+    [queued] = await world.rows(schema.alert_queue)
+    assert queued.issue_id == (await world.issue("obs:oom_killed")).id
+    monkeypatch.undo()
+    s = await world.run(T0 + 5 * MIN)
+    assert s.errors == () and len(await alert_rows(world)) == 1
+
+
+async def test_a_dry_run_still_plans_alerts(world: World) -> None:
+    await world.configure(dry_run=True)
+    oom(world)
+    s = await world.run(T0, sink=True)
+    assert s.errors == () and world.model.requests == []
+    assert len(await alert_rows(world)) == 1
+
+
+async def test_a_lease_that_cannot_be_read_plans_no_alerts(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    oom(world)
+
+    async def broken(run: Any) -> bool:
+        raise OperationalError("SELECT", {}, Exception("database is locked"))
+
+    monkeypatch.setattr(runner, "_still_held", broken)
+    with caplog.at_level(logging.ERROR, logger="panoptes.pipeline.runner"):
+        s = await world.run(T0)
+    [sentence] = s.errors
+    assert sentence.startswith("Alerts were not planned. An unexpected error (OperationalError)")
+    assert await alert_rows(world) == [] and len(await world.rows(schema.alert_queue)) == 1

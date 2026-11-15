@@ -379,7 +379,19 @@ async def _reads_badly(
 
 
 def _of_baseline(issue: PendingIssue) -> bool:
-    return issue.status is Status.UNTRIAGED and issue.during_learning
+    """Whether an issue first seen while its source was learning is in its pending status
+    because of something that happened before learning ended. One that got worse or came back
+    after that is a real change; one that did so during learning stays worse, since learning
+    settles only new and returned issues, and would otherwise alert as learning ends."""
+    if not issue.during_learning:
+        return False
+    if issue.status is Status.WORSE:
+        since = issue.escalated_ms
+    elif issue.status is Status.RETURNED:
+        since = issue.episode_started_ms
+    else:
+        since = issue.first_seen_ms
+    return since is not None and since < issue.source_learning_until_ms
 
 
 def _below_level(

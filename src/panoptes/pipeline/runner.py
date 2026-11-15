@@ -33,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes import process
 from panoptes.crypto import SecretBox
+from panoptes.notify.alerts import plan_alerts
 from panoptes.pipeline import patterns
 from panoptes.pipeline.fingerprint import fingerprint, template
 from panoptes.pipeline.lifecycle import Policy, Status, Transition, baseline, observe, quiet
@@ -53,6 +54,8 @@ from panoptes.store import pipeline as store
 from panoptes.store.model import link_calls
 from panoptes.store.pipeline import OVERFLOW, IgnoreRules, IssueKey, PatternCount, StoredSource
 from panoptes.store.settings import PipelineSettings, get_pipeline_settings
+from panoptes.triage.phase import TAKEN_OVER as TRIAGE_TAKEN_OVER
+from panoptes.triage.phase import TAKEN_OVER_AFTER as TRIAGE_TAKEN_OVER_AFTER
 from panoptes.triage.phase import DryRunSink, TriageTally, triage_pass
 from panoptes.triage.request import Sample
 
@@ -82,6 +85,7 @@ UNUSABLE = "This pattern cannot be used and is passed over."
 _ALREADY_READ = "Another run already read this stream, so this run left it alone."
 _IN_PROGRESS = "Another run is in progress."
 _TAKEN_OVER = "Another run took over, so this run stopped early."
+_NO_ALERTS = "Another run took over, so this run planned no alerts."
 # Long enough for the slowest stream; renewed after each one.
 _LEASE_MS = 15 * _MINUTE_MS
 
@@ -275,6 +279,7 @@ async def run_once(
                 renew=functools.partial(_still_held, run),
             )
             tally.errors += tally.triage.errors
+            await _plan_alerts(engine, run, started_ms, tally)
         if tally.clock_behind:
             tally.errors.append(_clock_sentence(tally.clock_behind))
         finished_ms = started_ms + int((time.monotonic() - clock) * 1000)
@@ -282,6 +287,23 @@ async def run_once(
     finally:
         await _release(engine, lease)
     return _summary(run_id, started_ms, finished_ms, tally)
+
+
+async def _plan_alerts(engine: AsyncEngine, run: _Run, now_ms: int, tally: _Tally) -> None:
+    """Plan the pass's alerts, after triage so that one stream's are one message however many
+    requests triage made of it, and only while the pass still holds its lease, since the pass
+    that took it over plans what is queued."""
+    try:
+        held = await _still_held(run)
+    except Exception as exc:
+        tally.errors.append(f"Alerts were not planned. {_sentence(exc, 'the run lease')}")
+        return
+    if not held:
+        told = (TRIAGE_TAKEN_OVER, TRIAGE_TAKEN_OVER_AFTER)
+        if not any(sentence in told for sentence in tally.errors):
+            tally.errors.append(_NO_ALERTS)
+        return
+    tally.errors += (await plan_alerts(engine, now_ms)).errors
 
 
 async def _still_held(run: _Run) -> bool:
