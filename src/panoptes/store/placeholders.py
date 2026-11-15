@@ -53,7 +53,7 @@ async def _highest(conn: AsyncConnection) -> dict[str, int]:
     return {kind: number for kind, number in rows}
 
 
-async def _count(conn: AsyncConnection) -> int:
+async def placeholder_count(conn: AsyncConnection) -> int:
     return (await conn.execute(select(func.count()).select_from(placeholders))).scalar_one()
 
 
@@ -67,7 +67,7 @@ async def assign_placeholders(conn: AsyncConnection, new: Iterable[Key]) -> dict
         missing = [pair for pair in wanted if pair not in result]
         if not missing:
             return result
-        if await _count(conn) + len(missing) > MAX_PLACEHOLDERS:
+        if await placeholder_count(conn) + len(missing) > MAX_PLACEHOLDERS:
             raise TooManyPlaceholders
         highest = await _highest(conn)
         for kind, value in missing:

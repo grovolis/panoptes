@@ -149,6 +149,7 @@ async def _one_pass(
 ) -> RunSummary:
     from panoptes.db.engine import create_engine
     from panoptes.notify.courier import deliver_due
+    from panoptes.notify.notices import report_failures
     from panoptes.sources.local import LocalRuns, close_sources, open_local_sources
 
     engine = create_engine(settings.database_path)
@@ -171,6 +172,7 @@ async def _one_pass(
             dry_run=True if report is not None else None,
             report=report.notification if report is not None else None,
             created_from_ms=started_ms if report is not None else None,
+            on_failed=report_failures(engine, lambda: time.time_ns() // 1_000_000),
         )
         return summary
     finally:

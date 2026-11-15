@@ -33,6 +33,7 @@ from panoptes.auth.throttle import GlobalLimit, KnownAddresses
 from panoptes.config import Settings
 from panoptes.crypto import SecretBox
 from panoptes.notify.courier import deliver_due
+from panoptes.notify.notices import raise_notices, report_failures
 from panoptes.notify.notifier import Notifier
 from panoptes.pipeline.runner import reclaim_predecessor_lease
 from panoptes.pipeline.scheduler import Scheduler
@@ -82,10 +83,20 @@ def create_app(
             )
             await scheduler.start()
 
-            async def deliver(now_ms: int) -> None:
-                await deliver_due(engine, box, now_ms, clock=started.state.clock)
+            async def notices(now_ms: int) -> None:
+                await raise_notices(engine, now_ms)
 
-            notifier = Notifier(engine, box, clock=started.state.clock, steps=[deliver])
+            async def deliver(now_ms: int) -> None:
+                await deliver_due(
+                    engine,
+                    box,
+                    now_ms,
+                    clock=started.state.clock,
+                    on_failed=report_failures(engine, started.state.clock),
+                )
+
+            # Notices first, so that one made on this tick goes out on it.
+            notifier = Notifier(engine, box, clock=started.state.clock, steps=[notices, deliver])
             started.state.notifier = notifier
             await notifier.start()
             try:
