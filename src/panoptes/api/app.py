@@ -83,7 +83,7 @@ def create_app(
             await scheduler.start()
 
             async def deliver(now_ms: int) -> None:
-                await deliver_due(engine, box, now_ms)
+                await deliver_due(engine, box, now_ms, clock=started.state.clock)
 
             notifier = Notifier(engine, box, clock=started.state.clock, steps=[deliver])
             started.state.notifier = notifier

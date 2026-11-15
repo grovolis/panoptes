@@ -7,11 +7,13 @@ fixed sentences that never carry an exception's text.
 
 import asyncio
 import logging
+import warnings
 from dataclasses import dataclass
 from typing import Literal
 
 import apprise
 from apprise import NotifyFormat, OverflowMode
+from urllib3.exceptions import InsecureRequestWarning
 
 import panoptes.notify  # noqa: F401  (silences Apprise's logger before it is used)
 from panoptes.notify.addresses import ASSET
@@ -22,6 +24,15 @@ _urllib3_log = logging.getLogger("urllib3")
 _urllib3_log.addHandler(logging.NullHandler())
 _urllib3_log.propagate = False
 _urllib3_log.setLevel(logging.CRITICAL + 1)
+
+
+def quiet_warnings() -> None:
+    """Stop urllib3's warning about an unverified TLS connection, which names the host and goes
+    to standard error through the warnings module rather than a logger."""
+    warnings.filterwarnings("ignore", category=InsecureRequestWarning)
+
+
+quiet_warnings()
 
 type DeliveryError = Literal["refused", "address", "timeout", "failed", "removed", "unreadable"]
 
@@ -52,6 +63,8 @@ class SendResult:
 
 async def send(url: str, message: Message) -> SendResult:
     """Send the message to the channel at this address, once, in at most 30 s."""
+    # Again here, since anything that resets the warning filters would otherwise undo it.
+    quiet_warnings()
     try:
         async with asyncio.timeout(SEND_TIMEOUT_SECONDS):
             # Apprise blocks; a send cut off by the time-out runs on in its thread until

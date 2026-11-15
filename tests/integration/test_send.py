@@ -1,8 +1,10 @@
 import asyncio
 import logging
 import threading
+import warnings
 
 import pytest
+from urllib3.exceptions import InsecureRequestWarning
 
 from fakes.notify import FakeSmtp, FakeWebhook
 from panoptes.notify import send as send_module
@@ -79,6 +81,19 @@ async def test_refused_email_never_shows_the_address(
     assert "127.0.0.1" not in caplog.text and "example.org" not in caplog.text
 
 
+async def test_an_email_login_the_server_refuses_never_shows_the_address(
+    fake_smtp: FakeSmtp, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    # The server offers no login over plain text, so Apprise's login fails.
+    result = await send(fake_smtp.url(login=f"owner:{PASSWORD}@"), message())
+    assert not result.ok and result.error in ("refused", "failed")
+    assert fake_smtp.messages == []
+    captured = capsys.readouterr()
+    for text in (caplog.text, captured.out, captured.err):
+        assert PASSWORD not in text and "127.0.0.1" not in text
+
+
 async def test_an_address_apprise_cannot_use(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG)
     assert await send(f"nope://owner:{PASSWORD}@example.org", message()) == SendResult(
@@ -125,3 +140,11 @@ def test_every_error_has_a_sentence() -> None:
             "The channel's address cannot be opened with this hub's secret key. Enter it again."
         ),
     }
+
+
+async def test_the_unverified_tls_warning_is_silenced(fake_webhook: FakeWebhook) -> None:
+    # urllib3 names the host in it, through the warnings module rather than a logger.
+    await send(fake_webhook.url(), message())
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.warn("Unverified HTTPS request to host 192.0.2.7", InsecureRequestWarning, 1)
+    assert caught == []

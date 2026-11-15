@@ -293,7 +293,7 @@ async def delete_channel(channel_id: str, request: Request) -> Response:
 async def test_channel(channel_id: str, request: Request) -> JSONResponse:
     found_id = _channel_id(channel_id)
     state = request.app.state
-    outcome = await send_test(state.engine, state.box, found_id, state.clock())
+    outcome = await send_test(state.engine, state.box, found_id, state.clock(), clock=state.clock)
     if outcome is None:
         raise HTTPException(status_code=404, detail=NO_SUCH_CHANNEL)
     return JSONResponse({"outcome": outcome.outcome, "sentence": outcome.sentence})

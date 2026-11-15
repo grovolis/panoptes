@@ -150,3 +150,11 @@ def test_json_round_trip() -> None:
 def test_from_json_refuses_what_is_not_a_message(value: object) -> None:
     with pytest.raises(ValueError, match="not a message"):
         Message.from_json(value)
+
+
+def test_a_masked_link_is_broken_in_plain_text() -> None:
+    # Discord and others render Markdown links even from plain text.
+    m = Message("T", (Section(None, "see [docs](http://example.org) ](x)", True),), None)
+    assert render(m, "text")[1] == f"see [docs]{ZWSP}(http://example.org) ]{ZWSP}(x)"
+    ours = Message("T", (Section(None, "[a](b)", False),), None)
+    assert render(ours, "text")[1] == "[a](b)"

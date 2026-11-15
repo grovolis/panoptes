@@ -28,6 +28,7 @@ Text that comes from the logs, the systems watched or the model is untrusted, an
 
 - it is tidied: terminal colour codes, control characters and the marks that reverse the direction of text are removed, and line breaks become spaces;
 - an `@` before a letter, a digit or `_` has a zero-width space put after it, so that `@everyone` or `@here` cannot notify a whole room;
+- in plain text, a zero-width space goes between `]` and `(`, since services such as Discord render a Markdown link `[text](address)` even from plain text, and it could otherwise disguise where a link goes;
 - it is escaped for the format: in HTML with the usual entities, each section a paragraph with its label in bold, and in Markdown with a backslash before each of ``\ ` * _ { } [ ] ( ) # + - . ! | < > ~``, so that it cannot make a link, an image or a heading;
 - it is bounded: the title at 120 characters and the whole message at 8 000, cut with `…` and never in the middle of an escape. A service that takes less, such as Pushover with 1 024, has the message cut to fit rather than sent in pieces.
 

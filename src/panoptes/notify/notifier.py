@@ -35,7 +35,8 @@ class Notifier:
         self._task: asyncio.Task[None] | None = None
 
     async def start(self) -> None:
-        self._task = asyncio.create_task(self._loop())
+        if self._task is None:
+            self._task = asyncio.create_task(self._loop())
 
     async def stop(self) -> None:
         # A send cut off here leaves its delivery claimed; the claim runs out and the delivery is
@@ -47,11 +48,11 @@ class Notifier:
             self._task = None
 
     async def tick(self) -> None:
-        """Run each step once, at one time. A step that fails does not stop the ones after it."""
-        now_ms = self._clock()
+        """Run each step once. A step that fails does not stop the ones after it."""
         for step in self._steps:
             try:
-                await step(now_ms)
+                # Read for each step, since a step before it may have taken minutes.
+                await step(self._clock())
             except Exception as exc:
                 # The message is left out: it might quote a log line or an address.
                 logger.error(

@@ -23,7 +23,9 @@ from panoptes.store.notify import (
     channels_for,
     claim_due,
     create_notification,
+    mark_logged,
     recent_deliveries,
+    record_attempt,
     remove_channel,
     update_channel,
 )
@@ -63,6 +65,11 @@ async def notify(
     return found
 
 
+async def due(engine: AsyncEngine, box: SecretBox, at: int, **options: Any) -> int:
+    """`deliver_due` at `at`, with a clock that stays there."""
+    return await deliver_due(engine, box, at, clock=lambda: at, **options)
+
+
 async def delivery(engine: AsyncEngine) -> dict[str, Any]:
     async with engine.connect() as conn:
         [row] = (await conn.execute(sa.select(deliveries))).mappings().all()
@@ -78,7 +85,7 @@ async def test_a_due_delivery_is_sent(
     engine: AsyncEngine, box: SecretBox, fake_webhook: FakeWebhook
 ) -> None:
     await notify(engine, [await channel(engine, box, fake_webhook.url())])
-    assert await deliver_due(engine, box, T) == 1
+    assert await due(engine, box, T) == 1
     [posted] = fake_webhook.posts
     assert posted.body["title"] == "Disk full on web"
     assert "@\u200bhere" in posted.body["message"]
@@ -86,7 +93,7 @@ async def test_a_due_delivery_is_sent(
     assert (row["status"], row["attempts"], row["sent_ms"], row["error"]) == ("sent", 1, T, None)
     assert row["claimed_until_ms"] is None
     # Nothing is due again.
-    assert await deliver_due(engine, box, T + 10 * MINUTE) == 0
+    assert await due(engine, box, T + 10 * MINUTE) == 0
     assert len(fake_webhook.posts) == 1
 
 
@@ -97,14 +104,14 @@ async def test_retry_schedule(
     await notify(engine, [await channel(engine, box, fake_webhook.url())])
     attempts = []
     for minutes in (0, 1, 6, 21, 81, 321):
-        assert await deliver_due(engine, box, T + minutes * MINUTE) == 1
+        assert await due(engine, box, T + minutes * MINUTE) == 1
         attempts.append((await delivery(engine))["attempts"])
     assert attempts == [1, 2, 3, 4, 5, 6]
     final = await delivery(engine)
     assert final["status"] == "failed" and final["error"] == REFUSED
     assert final["next_attempt_ms"] is None
     assert len(fake_webhook.posts) == 6
-    assert await deliver_due(engine, box, T + 10_000 * MINUTE) == 0
+    assert await due(engine, box, T + 10_000 * MINUTE) == 0
 
 
 async def test_a_delivery_waiting_to_retry_shows_its_last_error(
@@ -112,7 +119,7 @@ async def test_a_delivery_waiting_to_retry_shows_its_last_error(
 ) -> None:
     fake_webhook.answer(500)
     await notify(engine, [await channel(engine, box, fake_webhook.url())])
-    await deliver_due(engine, box, T)
+    await due(engine, box, T)
     row = await delivery(engine)
     assert (row["status"], row["error"], row["next_attempt_ms"]) == (
         "pending",
@@ -126,15 +133,15 @@ async def test_not_due_is_not_sent(
 ) -> None:
     fake_webhook.answer(500)
     await notify(engine, [await channel(engine, box, fake_webhook.url())])
-    await deliver_due(engine, box, T)
-    assert await deliver_due(engine, box, T + 30_000) == 0
+    await due(engine, box, T)
+    assert await due(engine, box, T + 30_000) == 0
     assert len(fake_webhook.posts) == 1
     assert (await delivery(engine))["attempts"] == 1
 
 
 async def test_claimed_once(engine: AsyncEngine, box: SecretBox, fake_webhook: FakeWebhook) -> None:
     await notify(engine, [await channel(engine, box, fake_webhook.url())])
-    counts = await asyncio.gather(deliver_due(engine, box, T), deliver_due(engine, box, T))
+    counts = await asyncio.gather(due(engine, box, T), due(engine, box, T))
     assert sorted(counts) == [0, 1]
     assert len(fake_webhook.posts) == 1
 
@@ -146,9 +153,9 @@ async def test_stale_claim_taken_back(
     # A sender that claimed it and died.
     async with engine.begin() as conn:
         assert len(await claim_due(conn, T, 4)) == 1
-    assert await deliver_due(engine, box, T + CLAIM_MS - 1) == 0
+    assert await due(engine, box, T + CLAIM_MS - 1) == 0
     assert fake_webhook.posts == []
-    assert await deliver_due(engine, box, T + CLAIM_MS) == 1
+    assert await due(engine, box, T + CLAIM_MS) == 1
     assert len(fake_webhook.posts) == 1
     assert (await delivery(engine))["status"] == "sent"
 
@@ -165,7 +172,7 @@ async def test_removed_channel_ends_its_deliveries(
     async def on_failed(delivery_id: int, kind: NotificationKind) -> None:
         failed.append((delivery_id, kind))
 
-    assert await deliver_due(engine, box, T, on_failed=on_failed) == 1
+    assert await due(engine, box, T, on_failed=on_failed) == 1
     row = await delivery(engine)
     assert row["status"] == "failed"
     assert row["error"] == "The channel was removed before the message was sent."
@@ -188,9 +195,9 @@ async def test_a_final_failure_is_told_to_on_failed_and_logged(
 
     caplog.set_level(logging.DEBUG)
     for minutes in (0, 1, 6, 21, 81):
-        await deliver_due(engine, box, T + minutes * MINUTE, on_failed=on_failed)
+        await due(engine, box, T + minutes * MINUTE, on_failed=on_failed)
     assert failed == []
-    await deliver_due(engine, box, T + 321 * MINUTE, on_failed=on_failed)
+    await due(engine, box, T + 321 * MINUTE, on_failed=on_failed)
     assert failed == [((await delivery(engine))["id"], "digest")]
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert len(warnings) == 1
@@ -213,7 +220,7 @@ async def test_an_address_that_does_not_open(
         # Deleted, as reset-2fa leaves it.
         await delete_secret(conn, f"channel_url.{second}")
     await notify(engine, [first, second])
-    assert await deliver_due(engine, box, T) == 2
+    assert await due(engine, box, T) == 2
     async with engine.connect() as conn:
         rows = (await conn.execute(sa.select(deliveries.c.error))).scalars().all()
     assert rows == [unreadable, unreadable]
@@ -229,7 +236,7 @@ async def test_a_stored_message_that_does_not_read_fails(
             sa.text("UPDATE notifications SET message = '[]' WHERE id = :id"),
             {"id": notification_id},
         )
-    await deliver_due(engine, box, T)
+    await due(engine, box, T)
     row = await delivery(engine)
     assert (row["status"], row["error"]) == ("pending", "Sending to the channel failed.")
     assert fake_webhook.posts == []
@@ -244,7 +251,7 @@ async def test_dry_run_logs_instead(
     await notify(engine, [await channel(engine, box, fake_webhook.url())])
     await dry_run(engine, box)
     caplog.set_level(logging.INFO, logger="panoptes.notify.courier")
-    assert await deliver_due(engine, box, T) == 1
+    assert await due(engine, box, T) == 1
     assert fake_webhook.posts == []
     row = await delivery(engine)
     assert (row["status"], row["attempts"], row["sent_ms"]) == ("logged", 0, None)
@@ -253,7 +260,7 @@ async def test_dry_run_logs_instead(
     assert "Disk full on web" in record.getMessage()
     # The log writes the zero-width space as its escape, like every unprintable character.
     assert "No space left @\\u200bhere" in record.getMessage()
-    assert await deliver_due(engine, box, T + 10 * MINUTE) == 0
+    assert await due(engine, box, T + 10 * MINUTE) == 0
 
 
 async def test_dry_run_hands_each_to_the_report(
@@ -294,7 +301,7 @@ async def test_dry_run_false_sends_whatever_the_setting(
 ) -> None:
     await notify(engine, [await channel(engine, box, fake_webhook.url())])
     await dry_run(engine, box)
-    assert await deliver_due(engine, box, T, dry_run=False) == 1
+    assert await due(engine, box, T, dry_run=False) == 1
     assert len(fake_webhook.posts) == 1
 
 
@@ -315,7 +322,7 @@ async def test_at_most_four_in_flight(
     monkeypatch.setattr(courier, "SEND", slow)
     ids = [await channel(engine, box, f"json://example.org/{n}", name=f"C{n}") for n in range(10)]
     await notify(engine, ids)
-    assert await deliver_due(engine, box, T) == 10
+    assert await due(engine, box, T) == 10
     assert most == 4
 
 
@@ -377,7 +384,7 @@ async def test_recent_deliveries(
     channel_id = await channel(engine, box, fake_webhook.url())
     await notify(engine, [channel_id])
     await notify(engine, [channel_id], kind="digest", now_ms=T + 1)
-    await deliver_due(engine, box, T + 1)
+    await due(engine, box, T + 1)
     async with engine.connect() as conn:
         rows = await recent_deliveries(conn)
     assert [(r.kind, r.title, r.channel, r.status, r.attempts) for r in rows] == [
@@ -415,7 +422,7 @@ async def test_send_test_failure_is_final_after_one_attempt(
     assert await send_test(engine, box, channel_id, T) == courier.TestOutcome("failed", REFUSED)
     row = await delivery(engine)
     assert (row["status"], row["attempts"]) == ("failed", 1)
-    assert await deliver_due(engine, box, T + 10 * MINUTE, on_failed=on_failed) == 0
+    assert await due(engine, box, T + 10 * MINUTE, on_failed=on_failed) == 0
     assert failed == []
 
 
@@ -468,3 +475,95 @@ async def test_notifier_runs_its_steps_at_one_time_and_on_the_tick(
     assert slept == [TICK_SECONDS, TICK_SECONDS] and TICK_SECONDS == 30
     errors = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
     assert errors and all("RuntimeError" in e and PASSWORD not in e for e in errors)
+
+
+async def test_a_claim_runs_from_when_it_is_taken(
+    engine: AsyncEngine, box: SecretBox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await notify(engine, [await channel(engine, box, "json://example.org")])
+    seen: list[int] = []
+
+    async def look(url: str, message: Message) -> SendResult:
+        seen.append((await delivery(engine))["claimed_until_ms"])
+        return SendResult(True)
+
+    monkeypatch.setattr(courier, "SEND", look)
+    # A step before the courier took three minutes, so the tick's time is stale.
+    later = T + 3 * MINUTE
+    assert await deliver_due(engine, box, T, clock=lambda: later) == 1
+    assert seen == [later + CLAIM_MS]
+    row = await delivery(engine)
+    assert (row["sent_ms"], row["last_attempt_ms"]) == (later, later)
+
+
+async def test_a_late_result_does_not_overwrite_the_new_holder(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    await notify(engine, [await channel(engine, box, "json://example.org")])
+    async with engine.begin() as conn:
+        [first] = await claim_due(conn, T, 4)
+        # The first sender stalled past its claim, and another took the delivery back.
+        [second] = await claim_due(conn, T + CLAIM_MS, 4)
+        settled = await record_attempt(
+            conn,
+            second.delivery_id,
+            T + CLAIM_MS,
+            SendResult(True),
+            claimed_until_ms=second.claimed_until_ms,
+        )
+        assert settled.status == "sent"
+        late = await record_attempt(
+            conn,
+            first.delivery_id,
+            T + CLAIM_MS + 1,
+            SendResult(False, "refused"),
+            claimed_until_ms=first.claimed_until_ms,
+        )
+        assert late.status == "lost"
+        assert not await mark_logged(
+            conn, first.delivery_id, T, claimed_until_ms=first.claimed_until_ms
+        )
+    row = await delivery(engine)
+    assert (row["status"], row["attempts"], row["error"]) == ("sent", 1, None)
+
+
+async def test_send_test_waits_for_another_writer(
+    engine: AsyncEngine, box: SecretBox, fake_webhook: FakeWebhook
+) -> None:
+    channel_id = await channel(engine, box, fake_webhook.url())
+
+    async def hold_the_lock() -> None:
+        async with engine.begin() as conn:
+            await conn.execute(sa.text("UPDATE channels SET name = name"))
+            await asyncio.sleep(0.2)
+
+    holder = asyncio.create_task(hold_the_lock())
+    await asyncio.sleep(0.05)
+    assert await send_test(engine, box, channel_id, T) == courier.TestOutcome("sent", None)
+    await holder
+
+
+async def test_the_notifier_reads_the_clock_for_each_step_and_starts_once(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    now = [T]
+    seen: list[int] = []
+    asleep = asyncio.Event()
+
+    async def slow(now_ms: int) -> None:
+        seen.append(now_ms)
+        now[0] += 3 * MINUTE
+
+    async def courier_step(now_ms: int) -> None:
+        seen.append(now_ms)
+
+    async def sleep(seconds: float) -> None:
+        asleep.set()
+        await asyncio.Event().wait()
+
+    notifier = Notifier(engine, box, clock=lambda: now[0], sleep=sleep, steps=[slow, courier_step])
+    await notifier.start()
+    await notifier.start()
+    await asyncio.wait_for(asleep.wait(), 5)
+    await notifier.stop()
+    assert seen == [T, T + 3 * MINUTE]

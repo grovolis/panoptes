@@ -12,6 +12,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Literal
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from panoptes.crypto import SecretBox, SecretUnreadable
@@ -26,7 +27,6 @@ from panoptes.store.notify import (
     claim_due,
     claim_notification,
     create_notification,
-    get_channel,
     mark_logged,
     record_attempt,
 )
@@ -53,6 +53,13 @@ TEST_MESSAGE = Message(
 )
 
 type Report = Callable[[str, str], None]
+type Clock = Callable[[], int]
+
+
+def wall_clock_ms() -> int:
+    return time.time_ns() // 1_000_000
+
+
 type OnFailed = Callable[[int, NotificationKind], Awaitable[None]]
 
 
@@ -70,6 +77,7 @@ async def deliver_due(
     report: Report | None = None,
     on_failed: OnFailed | None = None,
     created_from_ms: int | None = None,
+    clock: Clock | None = None,
 ) -> int:
     """Send what is due, at most four at once, and say how many deliveries were dealt with.
 
@@ -78,18 +86,29 @@ async def deliver_due(
     `on_failed` is told the delivery and its kind after a final failure, except for a channel
     that was removed. With `created_from_ms`, only notifications made from then on are dealt
     with, so that a dry run forced for one pass leaves older deliveries to the hub.
+
+    What was due is judged at `now_ms`; claims, attempts and sent times are stamped from `clock`
+    (the wall clock by default) when each happens, since `now_ms` may be stale by the time a
+    batch is claimed or a send ends.
     """
+    clock = clock or wall_clock_ms
     if dry_run is None:
         dry_run = await _dry_run_setting(engine)
     started = time.monotonic()
     handled = 0
     while time.monotonic() - started < _BATCH_WINDOW_SECONDS:
         async with engine.begin() as conn:
-            batch = await claim_due(conn, now_ms, MAX_IN_FLIGHT, created_from_ms=created_from_ms)
+            batch = await claim_due(
+                conn,
+                now_ms,
+                MAX_IN_FLIGHT,
+                created_from_ms=created_from_ms,
+                claimed_at_ms=clock(),
+            )
         if not batch:
             break
         await asyncio.gather(
-            *(_deliver(engine, box, now_ms, item, dry_run, report, on_failed) for item in batch)
+            *(_deliver(engine, box, clock, item, dry_run, report, on_failed) for item in batch)
         )
         handled += len(batch)
     return handled
@@ -98,27 +117,31 @@ async def deliver_due(
 async def _deliver(
     engine: AsyncEngine,
     box: SecretBox,
-    now_ms: int,
+    clock: Clock,
     item: Claimed,
     dry_run: bool,
     report: Report | None,
     on_failed: OnFailed | None,
 ) -> tuple[str, str | None]:
-    """How the delivery ended or stands: `logged`, `sent`, `retry` or `failed`, with the
-    sentence for a failure."""
+    """How the delivery ended or stands: `logged`, `sent`, `retry`, `failed`, or `lost` when its
+    claim was taken back meanwhile, with the sentence for a failure."""
     if item.channel_id is None:
         result = SendResult(False, "removed")
     elif dry_run and item.message is not None:
         _write_out(item.channel_name or "", item.message, report)
         async with engine.begin() as conn:
-            await mark_logged(conn, item.delivery_id, now_ms)
-        return "logged", None
+            kept = await mark_logged(
+                conn, item.delivery_id, clock(), claimed_until_ms=item.claimed_until_ms
+            )
+        return ("logged" if kept else "lost"), None
     elif item.message is None:
         result = SendResult(False, "failed")
     else:
         result = await _send_to(engine, box, item.channel_id, item.message)
     async with engine.begin() as conn:
-        settled = await record_attempt(conn, item.delivery_id, now_ms, result)
+        settled = await record_attempt(
+            conn, item.delivery_id, clock(), result, claimed_until_ms=item.claimed_until_ms
+        )
     sentence = None if result.ok else SENTENCES[result.error or "failed"]
     if settled.status == "failed":
         logger.warning(
@@ -163,26 +186,36 @@ class TestOutcome:
 
 
 async def send_test(
-    engine: AsyncEngine, box: SecretBox, channel_id: int, now_ms: int
+    engine: AsyncEngine,
+    box: SecretBox,
+    channel_id: int,
+    now_ms: int,
+    *,
+    clock: Clock | None = None,
 ) -> TestOutcome | None:
     """Send the test message to the channel once, now; None when there is no such channel.
 
     The test is in the notification log like any other notification, and under a dry run it is
     logged instead of sent.
     """
-    async with engine.begin() as conn:
-        if await get_channel(conn, channel_id) is None:
-            return None
-        notification_id = await create_notification(
-            conn, "test", TEST_MESSAGE, now_ms=now_ms, channels=[channel_id]
-        )
-        if notification_id is None:
-            # Only a notification with a dedupe key is ever refused.
-            raise RuntimeError("The test message was not recorded.")
-        # Claimed in the transaction that made it, so that no other sender takes it first.
-        [item] = await claim_notification(conn, notification_id, now_ms)
+    try:
+        async with engine.begin() as conn:
+            # Written first, so that the transaction holds the writer's lock from its start and
+            # a writer meanwhile cannot make it fail; a missing channel fails its foreign key.
+            notification_id = await create_notification(
+                conn, "test", TEST_MESSAGE, now_ms=now_ms, channels=[channel_id]
+            )
+            if notification_id is None:
+                # Only a notification with a dedupe key is ever refused.
+                raise RuntimeError("The test message was not recorded.")
+            # Claimed in the transaction that made it, so that no other sender takes it first.
+            [item] = await claim_notification(conn, notification_id, now_ms)
+    except IntegrityError:
+        return None
     dry_run = await _dry_run_setting(engine)
-    status, sentence = await _deliver(engine, box, now_ms, item, dry_run, None, None)
+    status, sentence = await _deliver(
+        engine, box, clock or wall_clock_ms, item, dry_run, None, None
+    )
     if status == "logged":
         return TestOutcome("logged")
     if status == "sent":

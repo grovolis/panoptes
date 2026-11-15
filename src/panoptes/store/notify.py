@@ -491,6 +491,8 @@ class Claimed:
     # None for a stored message that does not read as one.
     message: Message | None
     attempts: int
+    # What this claim set; a sender's writes count only while the row still holds it.
+    claimed_until_ms: int
 
 
 def _due(now_ms: int) -> ColumnElement[bool]:
@@ -502,16 +504,23 @@ def _due(now_ms: int) -> ColumnElement[bool]:
 
 
 async def claim_due(
-    conn: AsyncConnection, now_ms: int, limit: int, *, created_from_ms: int | None = None
+    conn: AsyncConnection,
+    now_ms: int,
+    limit: int,
+    *,
+    created_from_ms: int | None = None,
+    claimed_at_ms: int | None = None,
 ) -> list[Claimed]:
-    """Claim up to `limit` deliveries that are due, for this sender alone until the claim runs
-    out. The claim is one statement, so two senders never claim the same delivery. With
-    `created_from_ms`, only deliveries of notifications made from then on are claimed."""
+    """Claim up to `limit` deliveries that were due at `now_ms`, for this sender alone until the
+    claim runs out, two minutes from `claimed_at_ms` (by default `now_ms`). The claim is one
+    statement, so two senders never claim the same delivery. With `created_from_ms`, only
+    deliveries of notifications made from then on are claimed."""
     condition = _due(now_ms)
     if created_from_ms is not None:
         made = select(notifications.c.id).where(notifications.c.created_ms >= created_from_ms)
         condition = and_(condition, deliveries.c.notification_id.in_(made.scalar_subquery()))
-    return await _claim(conn, now_ms, condition, limit)
+    at = now_ms if claimed_at_ms is None else claimed_at_ms
+    return await _claim(conn, at, condition, limit)
 
 
 async def claim_notification(
@@ -551,6 +560,7 @@ async def _claim(
             channels.c.name,
             notifications.c.message,
             deliveries.c.attempts,
+            deliveries.c.claimed_until_ms,
         )
         .select_from(
             deliveries.join(notifications).outerjoin(
@@ -560,10 +570,7 @@ async def _claim(
         .where(deliveries.c.id.in_(ids))
         .order_by(deliveries.c.next_attempt_ms, deliveries.c.id)
     )
-    return [
-        Claimed(delivery_id, notification_id, kind, channel_id, name, _message(raw), attempts)
-        for delivery_id, notification_id, kind, channel_id, name, raw, attempts in rows
-    ]
+    return [Claimed(*row[:5], _message(row[5]), *row[6:]) for row in rows]
 
 
 def _message(raw: object) -> Message | None:
@@ -575,16 +582,23 @@ def _message(raw: object) -> Message | None:
 
 @dataclass(frozen=True)
 class Settled:
-    status: Literal["sent", "retry", "failed"]
+    # `lost` when the claim was taken back meanwhile, and nothing was written.
+    status: Literal["sent", "retry", "failed", "lost"]
     next_attempt_ms: int | None = None
 
 
 async def record_attempt(
-    conn: AsyncConnection, delivery_id: int, now_ms: int, result: SendResult
+    conn: AsyncConnection,
+    delivery_id: int,
+    now_ms: int,
+    result: SendResult,
+    *,
+    claimed_until_ms: int | None = None,
 ) -> Settled:
     """Record one attempt of a claimed delivery: sent, due again after the next wait of the
     schedule, or failed for good after the sixth attempt, after the only attempt of a test, or
-    when its channel is gone."""
+    when its channel is gone. With `claimed_until_ms`, only while the row still holds that claim,
+    so that a sender whose claim was taken back cannot overwrite the new holder's outcome."""
     attempts, kind = (
         await conn.execute(
             select(deliveries.c.attempts, notifications.c.kind)
@@ -610,23 +624,32 @@ async def record_attempt(
         else:
             settled = Settled("retry", now_ms + RETRY_DELAYS_MS[attempts])
             values |= {"status": "pending", "next_attempt_ms": settled.next_attempt_ms}
-    await conn.execute(
-        update(deliveries)
-        .where(deliveries.c.id == delivery_id, deliveries.c.status == "sending")
-        .values(**values)
+    written = await conn.execute(
+        update(deliveries).where(_held(delivery_id, claimed_until_ms)).values(**values)
     )
-    return settled
+    return settled if written.rowcount else Settled("lost")
 
 
-async def mark_logged(conn: AsyncConnection, delivery_id: int, now_ms: int) -> None:
-    """End a claimed delivery as logged by a dry run, which sent nothing."""
-    await conn.execute(
+def _held(delivery_id: int, claimed_until_ms: int | None) -> ColumnElement[bool]:
+    held = and_(deliveries.c.id == delivery_id, deliveries.c.status == "sending")
+    if claimed_until_ms is not None:
+        held = and_(held, deliveries.c.claimed_until_ms == claimed_until_ms)
+    return held
+
+
+async def mark_logged(
+    conn: AsyncConnection, delivery_id: int, now_ms: int, *, claimed_until_ms: int | None = None
+) -> bool:
+    """End a claimed delivery as logged by a dry run, which sent nothing; False when the claim
+    was taken back meanwhile."""
+    written = await conn.execute(
         update(deliveries)
-        .where(deliveries.c.id == delivery_id, deliveries.c.status == "sending")
+        .where(_held(delivery_id, claimed_until_ms))
         .values(
             status="logged", last_attempt_ms=now_ms, claimed_until_ms=None, next_attempt_ms=None
         )
     )
+    return bool(written.rowcount)
 
 
 @dataclass(frozen=True)

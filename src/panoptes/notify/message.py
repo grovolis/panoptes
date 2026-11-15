@@ -22,6 +22,8 @@ MAX_BODY = 8_000
 LINK_TEXT = "Open in Panoptes"
 _CUT = "…"
 _MENTION = re.compile(r"@(?=\w)")
+# A Markdown link written as text, which services such as Discord render from plain text.
+_MASKED_LINK = re.compile(r"\](?=\()")
 _ZERO_WIDTH_SPACE = "\u200b"
 _MARKDOWN_SPECIAL = frozenset("\\`*_{}[]()#+-.!|<>~")
 # Everything a URL may hold except what could end the markup around it: quotes, angle brackets,
@@ -83,6 +85,10 @@ def break_mentions(text: str) -> str:
     return _MENTION.sub("@" + _ZERO_WIDTH_SPACE, text)
 
 
+def break_links(text: str) -> str:
+    return _MASKED_LINK.sub("]" + _ZERO_WIDTH_SPACE, text)
+
+
 def _plain(char: str) -> str:
     return char
 
@@ -129,10 +135,12 @@ def _clean_title(title: str) -> str:
     return break_mentions(tidy(title, MAX_TITLE))[:MAX_TITLE]
 
 
-def _clean_text(section: Section) -> str:
+def _clean_text(section: Section, fmt: Format) -> str:
     if not section.untrusted:
         return section.text.strip()
-    return break_mentions(tidy(section.text, MAX_BODY))
+    text = break_mentions(tidy(section.text, MAX_BODY))
+    # HTML and Markdown escape the brackets; plain text has only this.
+    return break_links(text) if fmt == "text" else text
 
 
 def _safe_link(link: str) -> str:
@@ -188,7 +196,7 @@ def render(message: Message, fmt: Format, *, title_in_body: bool = False) -> tup
     room = MAX_BODY - len(head) - (len(separator) + len(tail) if tail else 0)
     parts: list[str] = []
     for section in message.sections:
-        text = _clean_text(section)
+        text = _clean_text(section, fmt)
         opening, closing = _open(section.label, fmt), _close(fmt)
         gap = separator if parts else ""
         frame = len(gap) + len(opening) + len(closing)
