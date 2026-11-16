@@ -36,10 +36,10 @@ from panoptes.sources.base import (
 from panoptes.sources.ha_client import _CURSOR, BAD_RESPONSE, HaClient, TextReply
 from panoptes.sources.ha_health import (
     integrations,
-    newest_start_ms,
     offline_devices,
     repairs,
     run_errors,
+    run_names,
 )
 from panoptes.store.settings import PipelineSettings
 
@@ -50,6 +50,9 @@ CHECKS_UNREADABLE = (
     "found last stands."
 )
 _RUN_DOMAINS = ("automation", "script")
+# The failed runs remembered as reported, for each of automations and scripts. Home Assistant
+# keeps five traces of each by default, so this is far more than it lists at once.
+REPORTED_RUNS = 1000
 
 PREVIOUS_BOOT_ENTRIES = 200
 # The journals whose previous boot the Supervisor is known to serve.
@@ -246,8 +249,10 @@ class HomeAssistantSource:
         # stream first seen when the two differ has just come back from a restart.
         self._boot_seen: str | None = None
         self._boot_before: str | None = None
-        # For automations and scripts, the newest start of a run that had ended when the last
-        # checks were read: only an error in a run after it is news.
+        # For automations and scripts, the failed runs already reported, as (start, run id), and
+        # the start a run must be after to be news: one interval before the first pass, raised to
+        # the newest run forgotten when the list is full.
+        self._reported_runs: dict[str, list[tuple[int, str]]] = {}
         self._runs_after_ms: dict[str, int] = {}
 
     async def aclose(self) -> None:
@@ -285,21 +290,38 @@ class HomeAssistantSource:
             *repairs(issues),
             *integrations(entries),
             *offline_devices(
-                devices, entities, states, labels, label=settings.ha_expected_offline_label
+                devices,
+                entities,
+                states,
+                labels,
+                label=settings.ha_expected_offline_label,
+                entries=entries,
             ),
         ]
         # After a restart nothing is remembered, so the runs of the interval before this pass
         # are taken for new: an error reported just before the restart is seen once more, under
         # the same key, which only keeps its issue open.
         since_ms = pass_ns // 1_000_000 - settings.interval_seconds * 1000
-        marks = {}
+        reported_runs, marks = {}, {}
         for domain in _RUN_DOMAINS:
             after_ms = self._runs_after_ms.get(domain, since_ms)
-            found.extend(run_errors(traces[domain], domain=domain, after_ms=after_ms))
-            newest = newest_start_ms(traces[domain], domain=domain)
-            marks[domain] = after_ms if newest is None else max(after_ms, newest)
+            kept = self._reported_runs.get(domain, [])
+            errors, runs = run_errors(
+                traces[domain],
+                domain=domain,
+                after_ms=after_ms,
+                reported={run_id for _, run_id in kept},
+                names=run_names(states, domain=domain),
+            )
+            found.extend(errors)
+            remembered = sorted(kept + runs)
+            if len(remembered) > REPORTED_RUNS:
+                # A run forgotten could be reported again, so nothing as old is news any more.
+                after_ms = max(after_ms, remembered[-REPORTED_RUNS - 1][0])
+                remembered = remembered[-REPORTED_RUNS:]
+            reported_runs[domain], marks[domain] = remembered, after_ms
         # Only once every check has been read, so that checks that fail lose no error.
-        self._runs_after_ms = marks
+        self._reported_runs, self._runs_after_ms = reported_runs, marks
         return found
 
     async def list_streams(self) -> list[StreamInfo]:

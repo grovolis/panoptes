@@ -23,7 +23,7 @@ from fakes.home_assistant import (
     trace,
 )
 from panoptes.pipeline.normalise import clean_text
-from panoptes.sources import ha_client
+from panoptes.sources import ha_client, home_assistant
 from panoptes.sources.base import (
     ChecksUnreadable,
     ConnectionLost,
@@ -263,10 +263,10 @@ async def test_the_checks_are_read_on_a_connection_of_their_own_with_reads_only(
     assert [{k: v for k, v in c.items() if k != "id"} for c in fake.commands[sent:]] == (
         HEALTH_COMMANDS
     )
-    # The fake's own records: two open repairs, two integrations that failed and a thermostat
-    # whose one entity is unavailable. Its error run is older than the interval before the pass.
+    # The fake's own records: two open repairs and two integrations that failed, one of them
+    # the thermostat's, which is left to it. Its error run is older than the interval before the
+    # pass.
     assert sorted(o.key for o in found) == [
-        "device_offline:device0002",
         "integration:entry0002",
         "integration:entry0003",
         "repair:example_integration:example_deprecated_yaml",
@@ -331,6 +331,56 @@ async def test_a_run_still_going_can_still_end_in_an_error_that_is_reported(
     assert "automation_error:example_slow" not in await checks(source)
     running["script_execution"] = "error"
     assert "automation_error:example_slow" in await checks(source)
+
+
+async def test_an_error_ending_a_long_run_is_reported_after_a_later_run_has_ended(
+    source: HomeAssistantSource, fake_home_assistant: FakeHomeAssistant
+) -> None:
+    fake = fake_home_assistant
+    long = trace("automation", "example_long", "run0050", None, timestamp=started_at(PASS_MS - 2))
+    quick = trace(
+        "automation", "example_quick", "run0051", "finished", timestamp=started_at(PASS_MS - 1)
+    )
+    fake.traces = [long, quick]
+    assert not [key for key in await checks(source) if key.startswith("automation_error")]
+    long["script_execution"] = "error"
+    assert "automation_error:example_long" in await checks(source)
+    assert "automation_error:example_long" not in await checks(source)
+
+
+async def test_a_run_is_reported_once_however_many_are_remembered(
+    source: HomeAssistantSource,
+    fake_home_assistant: FakeHomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(home_assistant, "REPORTED_RUNS", 2)
+    fake = fake_home_assistant
+    fake.traces = [
+        trace("automation", f"example_{n}", f"run{n:04d}", "error", timestamp=started_at(at_ms))
+        for n, at_ms in enumerate((PASS_MS - 3, PASS_MS - 2, PASS_MS - 1))
+    ]
+    assert len([k for k in await checks(source) if k.startswith("automation_error")]) == 3
+    # The oldest is forgotten, and nothing as old is news any more.
+    assert not [k for k in await checks(source) if k.startswith("automation_error")]
+
+
+async def test_an_automation_is_named_by_its_friendly_name(
+    source: HomeAssistantSource, fake_home_assistant: FakeHomeAssistant
+) -> None:
+    fake = fake_home_assistant
+    fake.states.append(
+        state(
+            "automation.example_night",
+            "on",
+            attributes={"id": "1700000000001", "friendly_name": "Example night lights"},
+        )
+    )
+    fake.traces = [
+        trace("automation", "1700000000001", "run0060", "error", timestamp=started_at(PASS_MS))
+    ]
+    await source.list_streams()
+    [found] = [o for o in await source.health() if o.key == "automation_error:1700000000001"]
+    assert found.title == "An automation failed in Home Assistant: Example night lights"
 
 
 async def test_the_expected_offline_label_is_read_from_the_settings_of_the_pass(

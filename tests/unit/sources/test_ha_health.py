@@ -6,11 +6,12 @@ import pytest
 from fakes.home_assistant import config_entry, device, entity, label, repair, state, trace
 from panoptes.pipeline.observations import Observation
 from panoptes.sources.ha_health import (
+    GROUP_AFTER,
     integrations,
-    newest_start_ms,
     offline_devices,
     repairs,
     run_errors,
+    run_names,
 )
 
 
@@ -321,11 +322,96 @@ def test_records_that_cannot_be_read_are_left_out(
     assert offline(devices, entities, states) == []
 
 
+# --- devices of a failed or broken integration ---------------------------------------------------
+
+
+def many_offline(count: int, entry_id: str, *, prefix: str = "device") -> tuple[list[Any], ...]:
+    devices = [device(f"{prefix}{n:04d}", f"Example sensor {n}", [entry_id]) for n in range(count)]
+    entities = [entity(f"sensor.{prefix}_{n}", f"{prefix}{n:04d}") for n in range(count)]
+    states = [state(f"sensor.{prefix}_{n}", "unavailable") for n in range(count)]
+    return devices, entities, states
+
+
+def test_the_devices_of_a_failed_integration_are_left_to_its_own_observation() -> None:
+    entries = [config_entry("entry0003", "example_zigbee", "Example coordinator", "setup_retry")]
+    devices, entities, states = many_offline(50, "entry0003")
+    assert keys(integrations(entries)) == ["integration:entry0003"]
+    found = offline_devices(
+        devices, entities, states, LABELS, label="expected_offline", entries=entries
+    )
+    assert found == []
+
+
+def test_a_device_in_a_failed_entry_and_another_is_left_out() -> None:
+    entries = [
+        config_entry("entry0001", "example_bridge", "Bridge"),
+        config_entry("entry0002", "example_cloud", "Cloud", "setup_error"),
+    ]
+    devices = [device("device0001", "Example lamp", ["entry0001", "entry0002"])]
+    entities = [entity("light.a", "device0001")]
+    states = [state("light.a", "unavailable")]
+    assert offline_devices(devices, entities, states, [], label="x", entries=entries) == []
+
+
+def test_more_devices_of_one_entry_offline_than_the_limit_are_one_observation() -> None:
+    entries = [config_entry("entry0001", "example_mqtt", "Example bridge")]
+    devices, entities, states = many_offline(30, "entry0001")
+    [found] = offline_devices(
+        devices, entities, states, LABELS, label="expected_offline", entries=entries
+    )
+    assert found.key == "devices_offline:entry0001"
+    assert found.title == "30 devices of Example bridge are offline"
+    assert not found.hard_rule
+    shown = "; ".join(f"Example sensor {n}" for n in range(GROUP_AFTER))
+    assert found.detail == (
+        f"Every entity in use of each of them is unavailable. Among them: {shown}; and 20 more."
+    )
+
+
+def test_up_to_the_limit_the_devices_of_one_entry_are_each_their_own() -> None:
+    entries = [config_entry("entry0001", "example_mqtt", "Example bridge")]
+    devices, entities, states = many_offline(GROUP_AFTER, "entry0001")
+    found = offline_devices(
+        devices, entities, states, LABELS, label="expected_offline", entries=entries
+    )
+    assert len(found) == GROUP_AFTER
+    assert {o.key.split(":")[0] for o in found} == {"device_offline"}
+    three, entities, states = many_offline(3, "entry0001")
+    assert keys(offline_devices(three, entities, states, [], label="x", entries=entries)) == [
+        "device_offline:device0000",
+        "device_offline:device0001",
+        "device_offline:device0002",
+    ]
+
+
+def test_a_device_in_several_entries_counts_under_its_first() -> None:
+    devices, entities, states = many_offline(12, "entry0001")
+    devices[0]["config_entries"] = ["entry0002", "entry0001"]
+    found = offline_devices(devices, entities, states, [], label="x")
+    assert sorted(keys(found)) == ["device_offline:device0000", "devices_offline:entry0001"]
+    # An entry the registry does not hold is named by its id.
+    assert next(o for o in found if o.key.startswith("devices")).title == (
+        "11 devices of entry0001 are offline"
+    )
+
+
+def test_devices_without_an_entry_are_never_grouped() -> None:
+    devices, entities, states = many_offline(12, "entry0001")
+    for record in devices:
+        record["config_entries"] = []
+    assert len(offline_devices(devices, entities, states, [], label="x")) == 12
+
+
 # --- automation and script errors ----------------------------------------------------------------
 
 
-def test_an_error_run_after_the_last_pass_is_raised() -> None:
-    found = run_errors(
+def errors(traces: list[Any], domain: str = "automation", **kwargs: Any) -> list[Observation]:
+    found, _ = run_errors(traces, domain=domain, **{"after_ms": ms(5), **kwargs})
+    return found
+
+
+def test_an_error_run_after_the_cut_off_is_raised() -> None:
+    found, runs = run_errors(
         [trace("automation", "example_night", "run0002", "error", timestamp=started(6))],
         domain="automation",
         after_ms=ms(5),
@@ -338,32 +424,43 @@ def test_an_error_run_after_the_last_pass_is_raised() -> None:
             hard_rule=False,
         )
     ]
+    assert runs == [(ms(6), "run0002")]
 
 
 def test_a_script_error_has_its_own_key_and_words() -> None:
-    [found] = run_errors(
+    [found] = errors(
         [trace("script", "example_scene", "run0004", "error", timestamp=started(6))],
         domain="script",
-        after_ms=ms(5),
     )
     assert found.key == "script_error:example_scene"
     assert found.title == "A script failed in Home Assistant: example_scene"
 
 
 @pytest.mark.parametrize("at", [ms(6), ms(7)])
-def test_an_error_run_at_or_before_the_last_pass_is_not_raised_again(at: int) -> None:
+def test_an_error_run_at_or_before_the_cut_off_is_not_raised(at: int) -> None:
     traces = [trace("automation", "example_night", "run0002", "error", timestamp=started(6))]
-    assert run_errors(traces, domain="automation", after_ms=at) == []
+    assert errors(traces, after_ms=at) == []
+
+
+def test_a_run_already_reported_is_not_raised_again() -> None:
+    traces = [
+        trace("automation", "example_night", "run0002", "error", timestamp=started(6)),
+        trace("automation", "example_night", "run0003", "error", timestamp=started(7)),
+    ]
+    found, runs = run_errors(traces, domain="automation", after_ms=ms(5), reported={"run0003"})
+    assert runs == [(ms(6), "run0002")]
+    assert found[0].detail.startswith("A run that started at 2026-11-16 06:00:00 UTC")
+    assert errors(traces, reported={"run0002", "run0003"}) == []
 
 
 @pytest.mark.parametrize("execution", ["finished", "failed_conditions", "aborted", None])
 def test_only_an_error_is_a_failure(execution: str | None) -> None:
     traces = [trace("automation", "example_night", "run0002", execution, timestamp=started(6))]
-    assert run_errors(traces, domain="automation", after_ms=ms(5)) == []
+    assert errors(traces) == []
 
 
 def test_several_error_runs_of_one_automation_are_one_observation_about_the_newest() -> None:
-    [found] = run_errors(
+    found, runs = run_errors(
         [
             trace("automation", "example_night", "run0002", "error", timestamp=started(6)),
             trace(
@@ -378,12 +475,14 @@ def test_several_error_runs_of_one_automation_are_one_observation_about_the_newe
         domain="automation",
         after_ms=ms(5),
     )
-    assert found.detail.endswith("07:00:00 UTC stopped with an error: A later error")
+    [one] = found
+    assert one.detail.endswith("07:00:00 UTC stopped with an error: A later error")
+    assert sorted(runs) == [(ms(6), "run0002"), (ms(7), "run0005")]
 
 
 def test_traces_of_the_other_domain_are_left_out() -> None:
     traces = [trace("script", "example_scene", "run0004", "error", timestamp=started(6))]
-    assert run_errors(traces, domain="automation", after_ms=ms(5)) == []
+    assert errors(traces) == []
 
 
 @pytest.mark.parametrize(
@@ -392,18 +491,34 @@ def test_traces_of_the_other_domain_are_left_out() -> None:
 )
 def test_a_run_without_a_readable_start_is_left_out(timestamp: Any) -> None:
     traces = [trace("automation", "example_night", "run0002", "error", timestamp=timestamp)]
-    assert run_errors(traces, domain="automation", after_ms=ms(5)) == []
+    assert errors(traces) == []
 
 
-def test_the_newest_start_counts_only_runs_that_have_ended() -> None:
-    traces = [
-        trace("automation", "a", "run1", "finished", timestamp=started(6)),
-        trace("automation", "b", "run2", "error", timestamp=started(7)),
-        # Still going: an error at its end is still to come, and must stay after the mark.
-        trace("automation", "c", "run3", None, timestamp=started(8)),
-        trace("script", "d", "run4", "finished", timestamp=started(9)),
-        "not a trace",
+def test_a_run_without_a_run_id_is_left_out() -> None:
+    traces = [trace("automation", "example_night", "", "error", timestamp=started(6))]
+    assert errors(traces) == []
+
+
+def test_a_run_is_named_by_its_friendly_name() -> None:
+    states = [
+        state(
+            "automation.night_lights",
+            "on",
+            attributes={"id": "1700000000001", "friendly_name": "Night\nlights"},
+        ),
+        state("automation.other", "on", attributes={"id": "1700000000002"}),
+        state("script.example_scene", "off", attributes={"friendly_name": "Evening scene"}),
+        state("light.lamp", "on", attributes={"id": "1700000000003", "friendly_name": "Lamp"}),
+        "not a state",
     ]
-    assert newest_start_ms(traces, domain="automation") == ms(7)
-    assert newest_start_ms(traces, domain="script") == ms(9)
-    assert newest_start_ms([], domain="script") is None
+    assert run_names(states, domain="automation") == {"1700000000001": "Night lights"}
+    assert run_names(states, domain="script") == {"example_scene": "Evening scene"}
+    traces = [
+        trace("automation", "1700000000001", "run1", "error", timestamp=started(6)),
+        trace("automation", "1700000000002", "run2", "error", timestamp=started(6)),
+    ]
+    names = run_names(states, domain="automation")
+    assert sorted(o.title for o in errors(traces, names=names)) == [
+        "An automation failed in Home Assistant: 1700000000002",
+        "An automation failed in Home Assistant: Night lights",
+    ]

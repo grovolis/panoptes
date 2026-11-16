@@ -363,7 +363,9 @@ async def test_each_check_raises_an_observation_of_the_source_and_clears_once_fi
     fake = world.ha
     healthy(fake)
     fake.repairs = [repair("example_issue", domain="example_domain")]
-    fake.config_entries[0]["state"] = "setup_error"
+    fake.config_entries.append(
+        config_entry("entry0002", "example_heating", "Example heating", "setup_error")
+    )
     fake.states = [state("light.example_lamp", "unavailable")]
     fake.traces = [
         trace("automation", "example_night", "run0001", "error", timestamp=just_now(fake)),
@@ -378,10 +380,10 @@ async def test_each_check_raises_an_observation_of_the_source_and_clears_once_fi
             False,
             "A repair is open in Home Assistant: example_domain, example_issue",
         ),
-        "obs:integration:entry0001": (
+        "obs:integration:entry0002": (
             None,
             False,
-            "An integration is not working in Home Assistant: Example broker",
+            "An integration is not working in Home Assistant: Example heating",
         ),
         "obs:device_offline:device0001": (
             None,
@@ -402,7 +404,7 @@ async def test_each_check_raises_an_observation_of_the_source_and_clears_once_fi
 
     # Each problem put right; the error runs stay in the traces, already told.
     fake.repairs[0]["ignored"] = True
-    fake.config_entries[0]["state"] = "loaded"
+    fake.config_entries[1]["state"] = "loaded"
     fake.states = [state("light.example_lamp", "on")]
     for _ in range(2):
         assert (await world.run()).errors == ()
@@ -411,6 +413,56 @@ async def test_each_check_raises_an_observation_of_the_source_and_clears_once_fi
     )
     source = await world.source_row(world.ha_id)
     assert (source.last_error, source.unreachable_since_ms) == (None, None)
+
+
+def sensors(fake: FakeHomeAssistant, count: int, entry_id: str, value: str) -> None:
+    fake.devices += [device(f"dev{n:04d}", f"Example sensor {n}", [entry_id]) for n in range(count)]
+    fake.entities += [entity(f"sensor.example_{n}", f"dev{n:04d}") for n in range(count)]
+    fake.states += [state(f"sensor.example_{n}", value) for n in range(count)]
+
+
+async def test_a_failed_integration_is_one_observation_not_one_for_each_of_its_devices(
+    world: World,
+) -> None:
+    fake = world.ha
+    healthy(fake)
+    fake.config_entries.append(
+        config_entry("entry0003", "example_zigbee", "Example coordinator", "setup_retry")
+    )
+    sensors(fake, 50, "entry0003", "unavailable")
+    assert (await world.run()).errors == ()
+    assert set(await observations(world)) == {"obs:integration:entry0003"}
+
+
+async def test_a_bridge_down_is_one_observation_of_its_devices_that_clears_as_they_return(
+    world: World,
+) -> None:
+    fake = world.ha
+    healthy(fake)
+    sensors(fake, 30, "entry0001", "unavailable")
+    assert (await world.run()).errors == ()
+    found = await observations(world)
+    assert set(found) == {"obs:devices_offline:entry0001"}
+    assert found["obs:devices_offline:entry0001"].title == (
+        "30 devices of Example broker are offline"
+    )
+    for record in fake.states:
+        record["state"] = "on"
+    for _ in range(2):
+        assert (await world.run()).errors == ()
+    assert [i.status for i in (await observations(world)).values()] == ["resolved"]
+
+
+async def test_a_few_devices_of_one_entry_offline_are_each_their_own(world: World) -> None:
+    fake = world.ha
+    healthy(fake)
+    sensors(fake, 3, "entry0001", "unavailable")
+    await world.run()
+    assert set(await observations(world)) == {
+        "obs:device_offline:dev0000",
+        "obs:device_offline:dev0001",
+        "obs:device_offline:dev0002",
+    }
 
 
 async def test_what_a_check_found_is_redacted_before_it_is_stored(world: World) -> None:
