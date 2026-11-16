@@ -78,6 +78,29 @@ async def test_anthropic_request_shape(fake_anthropic: FakeAnthropic) -> None:
     assert reply.usage == Usage(input_tokens=120, output_tokens=40)
 
 
+async def test_anthropic_sends_the_requests_effort(fake_anthropic: FakeAnthropic) -> None:
+    provider = AnthropicProvider(base_url=fake_anthropic.base_url, key=KEY)
+    try:
+        await provider.complete(model_request(effort="high", max_tokens=4_096))
+    finally:
+        await provider.aclose()
+    [sent] = fake_anthropic.requests
+    assert sent.json["output_config"]["effort"] == "high"
+    assert sent.json["max_tokens"] == 4_096
+
+
+async def test_openai_ignores_the_requests_effort(fake_openai: FakeOpenAI) -> None:
+    provider = OpenAIProvider(
+        base_url=fake_openai.base_url, key=KEY, auth="bearer", capability="json_schema"
+    )
+    try:
+        await provider.complete(model_request(effort="high"))
+    finally:
+        await provider.aclose()
+    [sent] = fake_openai.requests
+    assert "reasoning_effort" not in sent.json and "effort" not in json.dumps(sent.json)
+
+
 async def test_anthropic_returns_the_scripted_text(fake_anthropic: FakeAnthropic) -> None:
     verdict = {"group": "g1", "severity": "alert"}
     fake_anthropic.script(Verdicts([verdict]))

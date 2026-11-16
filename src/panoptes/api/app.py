@@ -14,6 +14,7 @@ from panoptes.api import (
     auth,
     dashboard,
     diagnostics,
+    digests,
     health,
     issues,
     learning,
@@ -32,9 +33,11 @@ from panoptes.auth.passwords import verify_password
 from panoptes.auth.throttle import GlobalLimit, KnownAddresses
 from panoptes.config import Settings
 from panoptes.crypto import SecretBox
+from panoptes.digest.make import make_digest
 from panoptes.notify.courier import deliver_due
 from panoptes.notify.notices import raise_notices, report_failures
 from panoptes.notify.notifier import Notifier
+from panoptes.pipeline.redact import Redactor
 from panoptes.pipeline.runner import reclaim_predecessor_lease
 from panoptes.pipeline.scheduler import Scheduler
 from panoptes.sources.base import Source
@@ -78,10 +81,17 @@ def create_app(
             # What the dashboard counts the next run from, since a changed setting waits for a
             # restart.
             started.state.interval_seconds = interval
+            # One log for the passes and the digest, so that each job's instructions are told
+            # once.
+            dry_run_log = DryRunLog()
             scheduler = Scheduler(
-                engine, opened, interval_seconds=interval, run=LocalRuns(box, DryRunLog())
+                engine, opened, interval_seconds=interval, run=LocalRuns(box, dry_run_log)
             )
             await scheduler.start()
+            redactor = Redactor()
+
+            async def digest(now_ms: int) -> None:
+                await make_digest(engine, box, now_ms, redactor=redactor, dry_run_sink=dry_run_log)
 
             async def notices(now_ms: int) -> None:
                 await raise_notices(engine, now_ms)
@@ -95,8 +105,10 @@ def create_app(
                     on_failed=report_failures(engine, started.state.clock),
                 )
 
-            # Notices first, so that one made on this tick goes out on it.
-            notifier = Notifier(engine, box, clock=started.state.clock, steps=[notices, deliver])
+            # The digest, then notices, so that what they make on this tick goes out on it.
+            notifier = Notifier(
+                engine, box, clock=started.state.clock, steps=[digest, notices, deliver]
+            )
             started.state.notifier = notifier
             await notifier.start()
             try:
@@ -149,6 +161,7 @@ def create_app(
     app.include_router(notifications.router)
     app.include_router(dashboard.router)
     app.include_router(diagnostics.router)
+    app.include_router(digests.router)
     app.include_router(issues.router)
     app.include_router(learning.router)
     app.include_router(logs.router)

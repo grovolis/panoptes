@@ -57,10 +57,10 @@ def tidy(text: str, limit: int) -> str:
 def parse_verdicts(text: str, ids: Mapping[str, int]) -> dict[int, GroupVerdict]:
     if len(text) > _MAX_REPLY:
         raise InvalidVerdicts("The reply is too long to be a set of verdicts.")
-    if _too_deep(text):
+    if too_deep(text, _MAX_DEPTH):
         raise InvalidVerdicts("The reply is nested more deeply than a set of verdicts is.")
     try:
-        document = json.loads(text, object_pairs_hook=_no_duplicates, parse_constant=_no_constant)
+        document = strict_json(text)
     except ValueError, RecursionError:
         raise InvalidVerdicts("The reply is not valid JSON.") from None
     if not isinstance(document, dict) or set(document) != {"verdicts"}:
@@ -103,6 +103,12 @@ def _entry(entry: Any) -> tuple[str, GroupVerdict]:
     )
 
 
+def strict_json(text: str) -> Any:
+    """JSON with no repeated key and no number that JSON lacks, such as NaN; raises ValueError
+    otherwise. Check `too_deep` first, since the parser recurses."""
+    return json.loads(text, object_pairs_hook=_no_duplicates, parse_constant=_no_constant)
+
+
 def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result = dict(pairs)
     if len(result) != len(pairs):
@@ -114,7 +120,8 @@ def _no_constant(_: str) -> Any:
     raise ValueError("not a JSON value")
 
 
-def _too_deep(text: str) -> bool:
+def too_deep(text: str, limit: int) -> bool:
+    """Whether JSON text nests more than `limit` arrays and objects deep, read without parsing."""
     depth = 0
     in_string = False
     escaped = False
@@ -130,7 +137,7 @@ def _too_deep(text: str) -> bool:
             in_string = True
         elif char in "[{":
             depth += 1
-            if depth > _MAX_DEPTH:
+            if depth > limit:
                 return True
         elif char in "]}":
             depth -= 1

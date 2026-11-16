@@ -74,3 +74,50 @@ def test_the_log_tells_the_instructions_once(caplog: pytest.LogCaptureFixture) -
     assert "Request 2, local / web" in messages[2] and json.loads(messages[2].split("\n")[1]) == {
         "two": 2
     }
+
+
+def digest_built() -> BuiltRequest:
+    request = ModelRequest(
+        model="synthetic-digest-model",
+        fixed="You write the digest.",
+        data='{"items": []}',
+        schema={},
+        max_tokens=2_048,
+        timeout_s=60.0,
+        effort="medium",
+    )
+    return BuiltRequest(request, {})
+
+
+def test_a_digest_request_is_headed_the_digest_with_its_own_instructions() -> None:
+    report = DryRunReport()
+    report(StreamRef("local", "app", None), built())
+    report(None, digest_built())
+    text = report.text()
+    assert "Every triage request begins with this" in text
+    assert "Every digest request begins with this" in text
+    assert text.count("You write the digest.") == 1
+    assert "Request 2, the digest, model synthetic-digest-model" in text
+    found = report.as_json()
+    assert found["fixed"].startswith("First line")
+    assert found["requests"][1] == {
+        "source": None,
+        "stream": None,
+        "model": "synthetic-digest-model",
+        "max_tokens": 2_048,
+        "data": '{"items": []}',
+        "job": "digest",
+        "fixed": "You write the digest.",
+    }
+
+
+def test_the_log_tells_the_digests_instructions_too(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO, logger="panoptes.triage.dryrun")
+    sink = DryRunLog()
+    sink(StreamRef("local", "app", None), built())
+    sink(None, digest_built())
+    sink(None, digest_built())
+    messages = [r.getMessage() for r in caplog.records]
+    assert len(messages) == 5
+    assert sum("You write the digest." in m for m in messages) == 1
+    assert "Request 3, the digest" in messages[4]

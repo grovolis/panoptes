@@ -25,6 +25,14 @@ When triage settles a problem as an alert, the problem waits in a queue, and at 
 
 An alert's message is kept in the notification log even when no channel takes alerts. A pass that lost its run to another plans nothing, and the one that took over plans what waits. Under a dry run alerts are planned as usual, so the cool-down and the hourly limit behave as they would, and their deliveries are logged instead of sent. Each problem an alert notified gets an "alert sent" entry in its history when the first channel takes the message.
 
+## The digest
+
+Once a day, at the digest time in the notification settings (08:00 by default, in the time zone set there or the server's own), the hub makes the digest and sends it to the channels assigned to it. It covers the time since the last digest: the problems that were new, got worse, are still open or were fixed in it, those that alert first, with how many of each there are on each source. A problem you muted, or marked to ignore, is counted and not listed, and one that was there when Panoptes was installed is listed as still open and marked so.
+
+With a model set up for the digest, the model writes three short texts, what broke, what is still broken and what can wait; the request is redacted and under your privacy level as triage's is, and its cost counts against the spending caps. Without one, or when it fails or a cap would be passed, the digest is a list instead, a line for each problem (at most 50, then how many more), with a sentence saying why. With nothing to report, a one-line all-clear is sent, unless you turn the all-clear off, when nothing is sent that day. The digest is not subject to the hourly cap or the cool-down, and when the hub's address is set it links to the digest in the web app, as `{base_url}/digests/{id}`.
+
+If the hub was down at the digest time, it makes one digest when it is back, covering everything since the last one, at most a week. On the day the clocks change, the digest comes once, at its time on the clock. If the digest cannot be made at all, the notice channels are told (see below) and the hub tries again shortly. Past digests stay readable in the web app.
+
 ## System notices
 
 A channel assigned to system notices is told when something about Panoptes itself needs you. Each notice is sent once for each occurrence, however often the hub looks:

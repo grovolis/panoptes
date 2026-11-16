@@ -94,6 +94,8 @@ async def test_defaults(signed_in: AsyncClient) -> None:
         "timeout_seconds": 60,
         "monthly_cap_usd": None,
         "monthly_token_cap": None,
+        "digest_effort": "medium",
+        "digest_max_tokens": 2_048,
     }
 
 
@@ -389,6 +391,17 @@ async def test_values_are_checked_for_type_and_range(signed_in: AsyncClient) -> 
         assert list(await refused(signed_in, {"monthly_cap_usd": value})) == ["monthly_cap_usd"]
     for value in (-1, "5", 1.5, True, 10**16):
         assert list(await refused(signed_in, {"monthly_token_cap": value})) == ["monthly_token_cap"]
+    for value in ("none", "max", 1, None):
+        assert await refused(signed_in, {"digest_effort": value}) == {
+            "digest_effort": "Must be low, medium or high."
+        }
+    for value in (511, 8_193, "2048", True, None, 1024.5):
+        assert await refused(signed_in, {"digest_max_tokens": value}) == {
+            "digest_max_tokens": "Must be a whole number from 512 to 8192."
+        }
+    digest = await patch(signed_in, {"digest_effort": "high", "digest_max_tokens": 4_096})
+    assert digest.status_code == 200
+    assert (digest.json()["digest_effort"], digest.json()["digest_max_tokens"]) == ("high", 4_096)
     ok = await patch(signed_in, {"monthly_cap_usd": None, "monthly_token_cap": 1_000})
     assert ok.status_code == 200
     assert ok.json()["monthly_cap_usd"] is None and ok.json()["monthly_token_cap"] == 1_000

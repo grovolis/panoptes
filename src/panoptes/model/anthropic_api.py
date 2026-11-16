@@ -1,7 +1,7 @@
 """Anthropic's Messages API through its SDK, with structured output and the fixed part cached."""
 
 import asyncio
-from typing import Any, Literal
+from typing import Any
 
 import anthropic
 from anthropic import Omit
@@ -25,8 +25,6 @@ from panoptes.model.base import (
     token_count,
 )
 
-# Only triage calls a provider so far, and it needs a short verdict rather than deliberation.
-_EFFORT: Literal["low"] = "low"
 _STOPS: dict[str | None, Stop] = {"max_tokens": "truncated", "refusal": "refused"}
 
 
@@ -60,7 +58,7 @@ class AnthropicProvider:
         user: MessageParam = {"role": "user", "content": request.data}
         output: OutputConfigParam = {
             "format": {"type": "json_schema", "schema": dict(request.schema)},
-            "effort": _EFFORT,
+            "effort": request.effort,
         }
         kind: ErrorKind | None = None
         billed: Usage | None = None

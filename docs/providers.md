@@ -77,6 +77,12 @@ A provider that reports a cost above the reservation is taken at its word, so sp
 
 When the month's spend, reservations included, reaches 80 % of a cap and when it reaches the cap, Panoptes records the event once for that month and that cap. Once the spend reaches a cap, triage runs without the model: hard rules still alert, issues are still tracked, and the digest is a plain list. It uses the model again at the start of the next month, as soon as you raise the cap or remove it, or when a call settles at less than its reservation and the month falls back below the cap. `GET /api/settings/spend` shows the month's spend and tokens, the caps, the state (`ok`, `warning` or `capped`) and, when triage cannot use the model, why.
 
+The digest makes one request a day, written down and counted against the same caps in the same way, and needs a price for its own model, or a token cap, under a dollar cap just as triage does. When its model cannot be used, for any of the reasons triage cannot, or a cap would be passed, the digest is a plain list of the day's problems instead of a written summary, and says why.
+
+## The digest's effort and length
+
+The digest is one request a day that reads everything notable and writes three short texts, so it may take longer over its answer than triage. Two settings shape it: `digest_effort`, `low`, `medium` (the default) or `high`, how much the model thinks before it answers, and `digest_max_tokens`, the most its answer may hold, 2 048 by default and from 512 to 8 192, which is also what its reservation counts for the answer. Effort is sent to Anthropic only: OpenAI-compatible servers refuse a reasoning effort for a model that does not reason, so it is left out for them. Triage always asks at low effort.
+
 ## Addresses from inside a container
 
 `localhost` inside the Panoptes container is the container, not your machine. The local presets start with `localhost` because that is where the servers listen by default, but when Panoptes runs in Docker you will usually change the address to one the container can reach:

@@ -1,0 +1,528 @@
+"""The daily digest: what it holds, the digest model's request and answer, the list it falls back
+to, the all-clear, and how it is stored and sent."""
+
+import asyncio
+import json
+import logging
+from typing import Any
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from fakes.anthropic import FakeAnthropic
+from fakes.notify import FakeWebhook
+from fakes.server import RawText, Status
+from panoptes.api.app import create_app
+from panoptes.config import Settings
+from panoptes.crypto import SecretBox
+from panoptes.db import schema
+from panoptes.digest import make
+from panoptes.digest.content import digest_input
+from panoptes.digest.make import make_digest
+from panoptes.model.anthropic_api import AnthropicProvider
+from panoptes.model.base import Provider
+from panoptes.notify.courier import deliver_due
+from panoptes.notify.message import Message, render
+from panoptes.pipeline.redact import Redactor
+from panoptes.store.model import key_name, set_model_settings
+from panoptes.store.notify import Assignment, add_channel, set_notification_settings
+from panoptes.store.secrets import put_secret
+from panoptes.triage.request import BuiltRequest, StreamRef, TriageGroup, build_request
+from seed import DAY, MIN, H, Seed
+
+# 2027-01-15T08:00:00Z, the default digest time on that day.
+T = 1_800_000_000_000
+NOW = T + 10_000
+START = T - DAY
+KEY = "test-key-not-real"
+REDACTOR = Redactor()
+DIGEST = Assignment(False, True, False)
+SUMMARY = {
+    "broke": "The web server lost its database.",
+    "still_broken": "The backup has failed twice.",
+    "can_wait": "",
+}
+
+
+@pytest.fixture
+def seed(engine: AsyncEngine) -> Seed:
+    return Seed(engine, NOW)
+
+
+@pytest.fixture
+def model(fake_anthropic: FakeAnthropic, monkeypatch: pytest.MonkeyPatch) -> FakeAnthropic:
+    def provider(preset: Any, job: Any, key: str | None) -> Provider:
+        # The Anthropic preset has a fixed address; the fake stands in for it.
+        return AnthropicProvider(base_url=fake_anthropic.base_url, key=key)
+
+    monkeypatch.setattr(make, "build_provider", provider)
+    return fake_anthropic
+
+
+async def configure(
+    engine: AsyncEngine, box: SecretBox, *, key: bool = True, **changes: Any
+) -> None:
+    async with engine.begin() as conn:
+        await set_model_settings(conn, {"digest": {"preset": "anthropic"}} | changes, box=box)
+        if key:
+            await put_secret(conn, box, key_name("anthropic"), KEY, 0)
+
+
+async def notifications(engine: AsyncEngine, **changes: Any) -> None:
+    async with engine.begin() as conn:
+        await set_notification_settings(conn, {"digest_timezone": "UTC"} | changes)
+
+
+async def channel(engine: AsyncEngine, box: SecretBox, url: str = "json://example.org/hook") -> int:
+    async with engine.begin() as conn:
+        added = await add_channel(
+            conn, box, name="Mail", kind="apprise", assignment=DIGEST, url=url, now_ms=0
+        )
+    return added.id
+
+
+async def rows(engine: AsyncEngine, table: sa.Table, *where: Any) -> list[Any]:
+    async with engine.connect() as conn:
+        return list(
+            await conn.execute(sa.select(table).where(*where).order_by(*table.primary_key.columns))
+        )
+
+
+async def one_issue(seed: Seed, title: str = "Database connection refused", **values: Any) -> int:
+    source = await seed.source("nas")
+    stream = await seed.stream(source, "web")
+    return await seed.issue(
+        source,
+        stream,
+        title,
+        status="open",
+        severity="alert",
+        verdict={"summary": "The web server cannot reach its database."},
+        **values,
+    )
+
+
+def text_of(row: Any) -> tuple[str, str]:
+    return render(Message.from_json(row.message), "text")
+
+
+async def test_items_by_category(engine: AsyncEngine, seed: Seed) -> None:
+    source = await seed.source("nas")
+    web = await seed.stream(source, "web")
+    db = await seed.stream(source, "db")
+    learning = await seed.source("pi", learning_until_ms=T + DAY)
+    new = await seed.issue(
+        source, web, "new", status="open", severity="digest", episode_started_ms=T - H
+    )
+    worse = await seed.issue(
+        source,
+        db,
+        "worse",
+        status="worse",
+        severity="alert",
+        first_seen_ms=T - 3 * DAY,
+        episode_started_ms=T - 3 * DAY,
+        escalated_ms=T - 2 * H,
+    )
+    still = await seed.issue(
+        source,
+        web,
+        "still",
+        status="open",
+        first_seen_ms=T - 3 * DAY,
+        episode_started_ms=T - 3 * DAY,
+    )
+    fixed = await seed.issue(
+        source,
+        None,
+        "fixed",
+        status="resolved",
+        severity="digest",
+        first_seen_ms=T - 3 * DAY,
+        episode_started_ms=T - 3 * DAY,
+        resolved_ms=T - 5 * H,
+    )
+    await seed.issue(
+        source,
+        web,
+        "fixed long ago",
+        status="resolved",
+        first_seen_ms=T - 9 * DAY,
+        episode_started_ms=T - 9 * DAY,
+        resolved_ms=T - 2 * DAY,
+    )
+    await seed.issue(source, web, "noise", status="open", severity="ignore")
+    await seed.issue(source, web, "muted", status="open", muted_until_ms=T + DAY)
+    baseline = await seed.issue(
+        learning, None, "baseline", status="open", during_learning=True, episode_started_ms=T - H
+    )
+    async with engine.begin() as conn:
+        await conn.execute(
+            sa.insert(schema.issue_hours),
+            [
+                {"issue_id": new, "hour_ms": T - H, "count": 4},
+                {"issue_id": new, "hour_ms": T - 2 * DAY, "count": 50},
+            ],
+        )
+    async with engine.connect() as conn:
+        found = await digest_input(conn, START, T)
+    by_id = {item.issue_id: item for item in found.items}
+    assert {i: by_id[i].category for i in by_id} == {
+        new: "new",
+        worse: "worse",
+        still: "open",
+        fixed: "fixed",
+        baseline: "open",
+    }
+    # The ones that alert first.
+    assert found.items[0].issue_id == worse
+    assert by_id[baseline].known_since_learning and not by_id[still].known_since_learning
+    assert by_id[new].count == 4 and by_id[new].stream == "web"
+    assert by_id[fixed].stream is None and by_id[fixed].source == "nas"
+    assert (found.muted, found.ignored) == (1, 1)
+    assert found.counts == {
+        "nas": {"web": {"new": 1, "open": 1}, "db": {"worse": 1}, "": {"fixed": 1}},
+        "pi": {"": {"open": 1}},
+    }
+
+
+async def test_a_baseline_issue_that_gets_worse_after_learning_is_worse(
+    engine: AsyncEngine, seed: Seed
+) -> None:
+    source = await seed.source("pi", learning_until_ms=T - 2 * DAY)
+    issue = await seed.issue(
+        source,
+        None,
+        "worse",
+        status="worse",
+        during_learning=True,
+        first_seen_ms=T - 3 * DAY,
+        episode_started_ms=T - 3 * DAY,
+        escalated_ms=T - H,
+    )
+    async with engine.connect() as conn:
+        [item] = (await digest_input(conn, START, T)).items
+    assert (item.issue_id, item.category, item.known_since_learning) == (issue, "worse", True)
+
+
+async def test_not_due_and_never_twice(engine: AsyncEngine, box: SecretBox) -> None:
+    await notifications(engine)
+    made = await make_digest(engine, box, NOW, redactor=REDACTOR)
+    assert made is not None and made.kind == "all_clear"
+    assert await make_digest(engine, box, NOW + MIN, redactor=REDACTOR) is None
+    assert await make_digest(engine, box, T + DAY - 1, redactor=REDACTOR) is None
+    [row] = await rows(engine, schema.digests)
+    assert (row.period_start_ms, row.period_end_ms, row.created_ms) == (START, T, NOW)
+
+
+async def test_digest_with_model(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, model: FakeAnthropic
+) -> None:
+    await notifications(engine, base_url="https://panoptes.example.org")
+    await configure(engine, box)
+    mail = await channel(engine, box)
+    await one_issue(seed)
+    model.script(RawText(json.dumps(SUMMARY)))
+    made = await make_digest(engine, box, NOW, redactor=REDACTOR)
+    assert made is not None and (made.kind, made.reason) == ("summary", None)
+    [sent] = model.requests
+    assert sent.headers["x-api-key"] == KEY
+    body = sent.json
+    assert body["model"] == "claude-sonnet-5-5"
+    assert (body["max_tokens"], body["output_config"]["effort"]) == (2_048, "medium")
+    assert "tools" not in body
+    data = json.loads(model.data_of(body))
+    assert data["items"][0]["title"] == "Database connection refused"
+    [call] = await rows(engine, schema.model_calls)
+    assert (call.job, call.run_id, call.stream_id, call.outcome) == ("digest", None, None, "ok")
+    assert call.cost_source == "price_table" and call.input_tokens == 120
+    [digest] = await rows(engine, schema.digests)
+    assert (digest.kind, digest.reason, digest.summary) == ("summary", None, SUMMARY)
+    [notification] = await rows(engine, schema.notifications)
+    assert (notification.kind, notification.digest_id) == ("digest", digest.id)
+    title, text = text_of(notification)
+    assert title == "Digest for 15 January 2027"
+    assert "What broke\nThe web server lost its database." in text
+    assert "Still broken\nThe backup has failed twice." in text and "Can wait" not in text
+    assert "By source\nnas: 1 new" in text
+    assert text.endswith(f"https://panoptes.example.org/digests/{digest.id}")
+    [delivery] = await rows(engine, schema.deliveries)
+    assert delivery.channel_id == mail
+
+
+async def test_the_digest_counts_against_the_caps_triage_shares(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, model: FakeAnthropic
+) -> None:
+    # A token cap smaller than the request: the reservation is refused and nothing is sent.
+    await configure(engine, box, monthly_token_cap=1_000)
+    await notifications(engine)
+    await one_issue(seed)
+    made = await make_digest(engine, box, NOW, redactor=REDACTOR)
+    assert made is not None and (made.kind, made.reason) == ("list", "capped")
+    assert model.requests == [] and await rows(engine, schema.model_calls) == []
+
+
+async def test_capped_makes_a_list(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, model: FakeAnthropic
+) -> None:
+    await configure(engine, box, monthly_cap_usd="0.01")
+    await notifications(engine)
+    await channel(engine, box)
+    await seed.call(NOW - H, None, "price_table", 10_000)
+    await one_issue(seed)
+    made = await make_digest(engine, box, NOW, redactor=REDACTOR)
+    assert made is not None and (made.kind, made.reason) == ("list", "capped")
+    assert model.requests == []
+    [notification] = await rows(engine, schema.notifications)
+    title, text = text_of(notification)
+    assert title == "Digest for 15 January 2027"
+    assert text.startswith(
+        "The monthly spending cap was reached, so the digest was made as a list.\n\n"
+        "New\nweb: The web server cannot reach its database."
+    )
+
+
+async def test_no_key_makes_a_list(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, model: FakeAnthropic
+) -> None:
+    await configure(engine, box, key=False)
+    await notifications(engine)
+    await one_issue(seed)
+    made = await make_digest(engine, box, NOW, redactor=REDACTOR)
+    assert made is not None and (made.kind, made.reason) == ("list", "no_key")
+    assert model.requests == []
+
+
+async def test_no_provider_makes_a_list(engine: AsyncEngine, box: SecretBox, seed: Seed) -> None:
+    await notifications(engine)
+    await one_issue(seed)
+    made = await make_digest(engine, box, NOW, redactor=REDACTOR)
+    assert made is not None and (made.kind, made.reason) == ("list", "no_provider")
+
+
+async def test_hostile_answer_falls_back(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, model: FakeAnthropic
+) -> None:
+    await configure(engine, box)
+    await notifications(engine)
+    await one_issue(seed)
+    hostile = json.dumps(SUMMARY | {"extra": "<img src=x onerror=alert(1)>"})
+    model.script(RawText(hostile), RawText(hostile))
+    made = await make_digest(engine, box, NOW, redactor=REDACTOR)
+    assert made is not None and (made.kind, made.reason) == ("list", "invalid_answer")
+    assert len(model.requests) == 2
+    calls = await rows(engine, schema.model_calls)
+    assert [(c.job, c.outcome) for c in calls] == [("digest", "invalid"), ("digest", "invalid")]
+    [digest] = await rows(engine, schema.digests)
+    assert digest.summary is None and "onerror" not in json.dumps(digest.items)
+
+
+async def test_a_retry_that_answers_makes_a_summary(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, model: FakeAnthropic
+) -> None:
+    await configure(engine, box)
+    await notifications(engine)
+    await one_issue(seed)
+    model.script(RawText("not json"), RawText(json.dumps(SUMMARY)))
+    made = await make_digest(engine, box, NOW, redactor=REDACTOR)
+    assert made is not None and made.kind == "summary" and len(model.requests) == 2
+
+
+async def test_a_provider_error_makes_a_list_without_a_retry(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, model: FakeAnthropic
+) -> None:
+    await configure(engine, box)
+    await notifications(engine)
+    await one_issue(seed)
+    model.script(Status(500))
+    made = await make_digest(engine, box, NOW, redactor=REDACTOR)
+    assert made is not None and (made.kind, made.reason) == ("list", "provider:unreachable")
+    assert len(model.requests) == 1
+    [call] = await rows(engine, schema.model_calls)
+    assert (call.outcome, call.cost_micro) == ("unreachable", 0)
+
+
+async def test_dry_run_makes_a_list_and_logs_the_request(
+    engine: AsyncEngine,
+    box: SecretBox,
+    seed: Seed,
+    model: FakeAnthropic,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    await configure(engine, box, dry_run=True)
+    await notifications(engine)
+    await channel(engine, box)
+    await one_issue(seed)
+    kept: list[tuple[StreamRef | None, BuiltRequest]] = []
+
+    def sink(stream: StreamRef | None, built: BuiltRequest) -> None:
+        kept.append((stream, built))
+
+    made = await make_digest(engine, box, NOW, redactor=REDACTOR, dry_run_sink=sink)
+    assert made is not None and (made.kind, made.reason) == ("list", "dry_run")
+    assert model.requests == [] and await rows(engine, schema.model_calls) == []
+    [(stream, built)] = kept
+    assert stream is None and built.request.effort == "medium"
+    assert json.loads(built.request.data)["items"][0]["summary"] == (
+        "The web server cannot reach its database."
+    )
+    # The notification is logged, not sent, as every notification is under a dry run.
+    caplog.set_level(logging.INFO, logger="panoptes.notify.courier")
+    assert await deliver_due(engine, box, NOW) == 1
+    [delivery] = await rows(engine, schema.deliveries)
+    assert delivery.status == "logged"
+    assert "Digest for 15 January 2027" in caplog.text
+
+
+async def test_strict_hides_and_maps_back_only_the_three_texts(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, model: FakeAnthropic
+) -> None:
+    await configure(engine, box, privacy="strict")
+    await notifications(engine)
+    await one_issue(seed, "Login from 192.0.2.10 refused")
+    model.script(
+        RawText(json.dumps(SUMMARY | {"broke": "Logins from ip-1 on host-1 were refused."}))
+    )
+    made = await make_digest(engine, box, NOW, redactor=REDACTOR)
+    assert made is not None and made.kind == "summary"
+    data = model.data_of(model.requests[0].json)
+    assert "192.0.2.10" not in data and '"nas"' not in data
+    assert "ip-1" in data and "host-1" in data
+    [digest] = await rows(engine, schema.digests)
+    assert digest.summary["broke"] == "Logins from 192.0.2.10 on nas were refused."
+    # What is stored and listed is the issue as it is, never the hidden text.
+    assert digest.items[0]["title"] == "Login from 192.0.2.10 refused"
+    assert {r.kind for r in await rows(engine, schema.placeholders)} == {"host", "ip"}
+
+
+async def test_all_clear_without_model(
+    engine: AsyncEngine, box: SecretBox, model: FakeAnthropic
+) -> None:
+    await configure(engine, box)
+    await notifications(engine)
+    await channel(engine, box)
+    made = await make_digest(engine, box, NOW, redactor=REDACTOR)
+    assert made is not None and made.kind == "all_clear"
+    assert model.requests == []
+    [notification] = await rows(engine, schema.notifications)
+    assert text_of(notification) == (
+        "All clear for 15 January 2027",
+        "Nothing was new, worse, still open or fixed since the last digest.",
+    )
+
+
+async def test_muted_and_ignored_alone_are_an_all_clear(
+    engine: AsyncEngine, box: SecretBox, seed: Seed
+) -> None:
+    await notifications(engine)
+    await one_issue(seed, muted_until_ms=T + DAY)
+    made = await make_digest(engine, box, NOW, redactor=REDACTOR)
+    assert made is not None and made.kind == "all_clear"
+
+
+async def test_all_clear_off_sends_nothing(engine: AsyncEngine, box: SecretBox) -> None:
+    await notifications(engine, all_clear=False)
+    await channel(engine, box)
+    made = await make_digest(engine, box, NOW, redactor=REDACTOR)
+    assert made is not None and (made.kind, made.notification_id) == ("all_clear", None)
+    assert len(await rows(engine, schema.digests)) == 1
+    assert await rows(engine, schema.notifications) == []
+
+
+async def test_failure_raises_digest_failed(
+    engine: AsyncEngine,
+    box: SecretBox,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    await notifications(engine, digest_timezone="Europe/Athens", digest_time="10:00")
+    await channel(engine, box)
+    notices = await add_notice_channel(engine, box)
+
+    async def broken(*_: Any) -> Any:
+        raise RuntimeError("quoted log line with a secret")
+
+    monkeypatch.setattr(make, "digest_input", broken)
+    made = await make_digest(engine, box, NOW, redactor=REDACTOR)
+    assert made is not None and (made.kind, made.digest_id) == ("failed", None)
+    assert await rows(engine, schema.digests) == []
+    [notice] = await rows(engine, schema.notifications)
+    # 10:00 in Athens is 08:00 UTC.
+    assert notice.dedupe_key == f"digest_failed:{T}"
+    title, text = text_of(notice)
+    assert title == "Digest not sent"
+    assert text.startswith("The digest for 15 January 2027 could not be made. An unexpected error")
+    assert [d.channel_id for d in await rows(engine, schema.deliveries)] == [notices]
+    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert errors and "RuntimeError" in errors[0].getMessage()
+    assert "secret" not in caplog.text
+    # Tried again on the next tick, and told once.
+    assert (await make_digest(engine, box, NOW + MIN, redactor=REDACTOR)) is not None
+    assert len(await rows(engine, schema.notifications)) == 1
+
+
+async def add_notice_channel(engine: AsyncEngine, box: SecretBox) -> int:
+    async with engine.begin() as conn:
+        added = await add_channel(
+            conn,
+            box,
+            name="Phone",
+            kind="apprise",
+            assignment=Assignment(False, False, True),
+            url="json://example.org/other",
+            now_ms=0,
+        )
+    return added.id
+
+
+async def test_effort_and_tokens_reach_anthropic(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, model: FakeAnthropic
+) -> None:
+    await configure(engine, box, digest_effort="high", digest_max_tokens=4_096)
+    await notifications(engine)
+    await one_issue(seed)
+    model.script(RawText(json.dumps(SUMMARY)))
+    await make_digest(engine, box, NOW, redactor=REDACTOR)
+    [sent] = model.requests
+    assert sent.json["output_config"]["effort"] == "high"
+    assert sent.json["max_tokens"] == 4_096
+    triage = build_request(
+        StreamRef("nas", "web", None),
+        [TriageGroup(1, "log", "x", "error", 1, 0, 0, None, "new", [], [])],
+        about="",
+        model="claude-haiku-5-5",
+        timeout_s=60.0,
+        redactor=REDACTOR,
+    )
+    assert triage.request.effort == "low"
+
+
+async def test_a_list_holds_at_most_fifty_items(
+    engine: AsyncEngine, box: SecretBox, seed: Seed
+) -> None:
+    await notifications(engine)
+    await channel(engine, box)
+    source = await seed.source("nas")
+    for n in range(55):
+        await seed.issue(source, None, f"problem {n}", status="open", episode_started_ms=T - H)
+    await make_digest(engine, box, NOW, redactor=REDACTOR)
+    [notification] = await rows(engine, schema.notifications)
+    _, text = text_of(notification)
+    assert text.count("nas: problem") == 50
+    assert "And 5 more." in text and "By source\nnas: 55 new" in text
+
+
+async def test_the_hub_makes_and_sends_the_digest_on_its_first_tick(
+    settings: Settings, engine: AsyncEngine, box: SecretBox, fake_webhook: FakeWebhook
+) -> None:
+    await notifications(engine)
+    await channel(engine, box, fake_webhook.url())
+    app = create_app(settings, engine, box=box, clock=lambda: NOW)
+    async with app.router.lifespan_context(app):
+        for _ in range(500):
+            if fake_webhook.posts:
+                break
+            await asyncio.sleep(0.01)
+    [posted] = fake_webhook.posts
+    assert posted.body["title"] == "All clear for 15 January 2027"
