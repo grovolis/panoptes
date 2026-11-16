@@ -11,10 +11,21 @@ from datetime import UTC, datetime
 import httpx
 import pytest
 
-from fakes.home_assistant import TOKEN, Entry, FakeHomeAssistant
+from fakes.docker import FakeDocker, client_for
+from fakes.home_assistant import (
+    TOKEN,
+    Entry,
+    FakeHomeAssistant,
+    device,
+    entity,
+    label,
+    state,
+    trace,
+)
 from panoptes.pipeline.normalise import clean_text
-from panoptes.sources import ha_client
+from panoptes.sources import ha_client, home_assistant
 from panoptes.sources.base import (
+    ChecksUnreadable,
     ConnectionLost,
     ContainerGone,
     InvalidCheckpoint,
@@ -23,8 +34,13 @@ from panoptes.sources.base import (
     SourceUnreachable,
     StreamInfo,
 )
+from panoptes.sources.docker import DockerSource
 from panoptes.sources.ha_client import AUTH, BAD_RESPONSE, TIMEOUT, UNREACHABLE, HaClient
-from panoptes.sources.home_assistant import PREVIOUS_BOOT_ENTRIES, HomeAssistantSource
+from panoptes.sources.home_assistant import (
+    CHECKS_UNREADABLE,
+    PREVIOUS_BOOT_ENTRIES,
+    HomeAssistantSource,
+)
 from panoptes.store.settings import PipelineSettings
 
 # After everything the fake writes, and within a day of it, so that its lines' times count.
@@ -192,11 +208,229 @@ async def test_an_addon_that_starts_is_listed_and_one_removed_is_not(
     assert keys == ["core", "supervisor", "host", "addon:example_backup"]
 
 
-async def test_a_docker_and_a_home_assistant_source_are_both_sources_and_report_no_health(
+async def test_a_docker_and_a_home_assistant_source_are_both_sources(
     source: HomeAssistantSource,
 ) -> None:
-    sources: list[Source] = [source]
-    assert [await s.health() for s in sources] == [[]]
+    docker = DockerSource(client_for(FakeDocker()))
+    sources: list[Source] = [docker, source]
+    try:
+        await source.list_streams()
+        docker_found, ha_found = [await s.health() for s in sources]
+    finally:
+        await docker.aclose()
+    assert docker_found == []
+    assert ha_found
+
+
+# Health checks
+
+HEALTH_COMMANDS = [
+    {"type": "repairs/list_issues"},
+    {"type": "config_entries/get"},
+    {"type": "config/device_registry/list"},
+    {"type": "config/entity_registry/list"},
+    {"type": "config/label_registry/list"},
+    {"type": "get_states"},
+    {"type": "trace/list", "domain": "automation"},
+    {"type": "trace/list", "domain": "script"},
+]
+PASS_MS = PASS_NS // 1_000_000
+INTERVAL_MS = PipelineSettings().interval_seconds * 1000
+
+
+def started_at(at_ms: int) -> dict[str, str]:
+    moment = datetime.fromtimestamp(at_ms / 1000, UTC).isoformat()
+    return {"start": moment, "finish": moment}
+
+
+async def checks(src: HomeAssistantSource) -> list[str]:
+    await src.list_streams()
+    return sorted(o.key for o in await src.health())
+
+
+def handshakes(fake: FakeHomeAssistant) -> int:
+    return sum(r.path == "/api/websocket" for r in fake.requests)
+
+
+async def test_the_checks_are_read_on_a_connection_of_their_own_with_reads_only(
+    source: HomeAssistantSource, fake_home_assistant: FakeHomeAssistant
+) -> None:
+    fake = fake_home_assistant
+    await source.list_streams()
+    before, sent = handshakes(fake), len(fake.commands)
+    found = await source.health()
+    assert handshakes(fake) == before + 1
+    assert [{k: v for k, v in c.items() if k != "id"} for c in fake.commands[sent:]] == (
+        HEALTH_COMMANDS
+    )
+    # The fake's own records: two open repairs and two integrations that failed, one of them
+    # the thermostat's, which is left to it. Its error run is older than the interval before the
+    # pass.
+    assert sorted(o.key for o in found) == [
+        "integration:entry0002",
+        "integration:entry0003",
+        "repair:example_integration:example_deprecated_yaml",
+        "repair:example_integration:example_integration_failing",
+    ]
+    assert not any(o.hard_rule for o in found)
+    # Closed again: the next pass's listing opens a new one.
+    await source.list_streams()
+    assert handshakes(fake) == before + 2
+
+
+async def test_an_error_run_is_reported_once_and_a_later_one_again(
+    source: HomeAssistantSource, fake_home_assistant: FakeHomeAssistant
+) -> None:
+    fake = fake_home_assistant
+    fake.traces = [
+        trace("automation", "example_night", "run0010", "error", timestamp=started_at(PASS_MS - 1)),
+        trace("script", "example_scene", "run0011", "error", timestamp=started_at(PASS_MS - 2)),
+    ]
+    first = await checks(source)
+    assert {"automation_error:example_night", "script_error:example_scene"} <= set(first)
+    second = await checks(source)
+    assert not any(key.endswith("_error:example_night") for key in second)
+    assert "script_error:example_scene" not in second
+    fake.traces.append(
+        trace("automation", "example_night", "run0012", "error", timestamp=started_at(PASS_MS))
+    )
+    third = await checks(source)
+    assert "automation_error:example_night" in third
+    assert "script_error:example_scene" not in third
+
+
+async def test_after_a_restart_only_errors_of_the_interval_before_the_pass_are_news(
+    source: HomeAssistantSource, fake_home_assistant: FakeHomeAssistant
+) -> None:
+    fake_home_assistant.traces = [
+        trace(
+            "automation",
+            "example_recent",
+            "run0020",
+            "error",
+            timestamp=started_at(PASS_MS - INTERVAL_MS + 1),
+        ),
+        trace(
+            "automation",
+            "example_old",
+            "run0021",
+            "error",
+            timestamp=started_at(PASS_MS - INTERVAL_MS),
+        ),
+    ]
+    found = await checks(source)
+    assert "automation_error:example_recent" in found
+    assert "automation_error:example_old" not in found
+
+
+async def test_a_run_still_going_can_still_end_in_an_error_that_is_reported(
+    source: HomeAssistantSource, fake_home_assistant: FakeHomeAssistant
+) -> None:
+    running = trace("automation", "example_slow", "run0030", None, timestamp=started_at(PASS_MS))
+    fake_home_assistant.traces = [running]
+    assert "automation_error:example_slow" not in await checks(source)
+    running["script_execution"] = "error"
+    assert "automation_error:example_slow" in await checks(source)
+
+
+async def test_an_error_ending_a_long_run_is_reported_after_a_later_run_has_ended(
+    source: HomeAssistantSource, fake_home_assistant: FakeHomeAssistant
+) -> None:
+    fake = fake_home_assistant
+    long = trace("automation", "example_long", "run0050", None, timestamp=started_at(PASS_MS - 2))
+    quick = trace(
+        "automation", "example_quick", "run0051", "finished", timestamp=started_at(PASS_MS - 1)
+    )
+    fake.traces = [long, quick]
+    assert not [key for key in await checks(source) if key.startswith("automation_error")]
+    long["script_execution"] = "error"
+    assert "automation_error:example_long" in await checks(source)
+    assert "automation_error:example_long" not in await checks(source)
+
+
+async def test_a_run_is_reported_once_however_many_are_remembered(
+    source: HomeAssistantSource,
+    fake_home_assistant: FakeHomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(home_assistant, "REPORTED_RUNS", 2)
+    fake = fake_home_assistant
+    fake.traces = [
+        trace("automation", f"example_{n}", f"run{n:04d}", "error", timestamp=started_at(at_ms))
+        for n, at_ms in enumerate((PASS_MS - 3, PASS_MS - 2, PASS_MS - 1))
+    ]
+    assert len([k for k in await checks(source) if k.startswith("automation_error")]) == 3
+    # The oldest is forgotten, and nothing as old is news any more.
+    assert not [k for k in await checks(source) if k.startswith("automation_error")]
+
+
+async def test_an_automation_is_named_by_its_friendly_name(
+    source: HomeAssistantSource, fake_home_assistant: FakeHomeAssistant
+) -> None:
+    fake = fake_home_assistant
+    fake.states.append(
+        state(
+            "automation.example_night",
+            "on",
+            attributes={"id": "1700000000001", "friendly_name": "Example night lights"},
+        )
+    )
+    fake.traces = [
+        trace("automation", "1700000000001", "run0060", "error", timestamp=started_at(PASS_MS))
+    ]
+    await source.list_streams()
+    [found] = [o for o in await source.health() if o.key == "automation_error:1700000000001"]
+    assert found.title == "An automation failed in Home Assistant: Example night lights"
+
+
+async def test_the_expected_offline_label_is_read_from_the_settings_of_the_pass(
+    source: HomeAssistantSource, fake_home_assistant: FakeHomeAssistant
+) -> None:
+    fake = fake_home_assistant
+    fake.devices = [device("device0002", "Example thermostat", [], labels=["example_away"])]
+    fake.entities = [entity("climate.example_thermostat", "device0002")]
+    fake.labels = [label("example_away", "Away for winter")]
+    fake.states = [state("climate.example_thermostat", "unavailable")]
+    assert "device_offline:device0002" in await checks(source)
+    source.use_settings(PipelineSettings(ha_expected_offline_label="away for WINTER"))
+    assert "device_offline:device0002" not in await checks(source)
+
+
+async def test_a_check_refused_while_the_source_answers_is_unreadable_and_loses_no_error(
+    source: HomeAssistantSource, fake_home_assistant: FakeHomeAssistant
+) -> None:
+    fake = fake_home_assistant
+    fake.traces = [
+        trace("automation", "example_night", "run0040", "error", timestamp=started_at(PASS_MS))
+    ]
+    await source.list_streams()
+    fake.failing_commands = {"trace/list"}
+    with pytest.raises(ChecksUnreadable) as failed:
+        await source.health()
+    assert str(failed.value) == CHECKS_UNREADABLE
+    assert not isinstance(failed.value, SourceUnreachable)
+    fake.failing_commands = set()
+    assert "automation_error:example_night" in await checks(source)
+
+
+async def test_an_answer_of_the_wrong_shape_makes_the_checks_unreadable(
+    source: HomeAssistantSource, fake_home_assistant: FakeHomeAssistant
+) -> None:
+    fake_home_assistant.states = {"not": "a list"}  # type: ignore[assignment]
+    await source.list_streams()
+    with pytest.raises(ChecksUnreadable):
+        await source.health()
+
+
+async def test_a_connection_lost_during_the_checks_ends_the_pass(
+    source: HomeAssistantSource, fake_home_assistant: FakeHomeAssistant
+) -> None:
+    await source.list_streams()
+    fake_home_assistant.drop_command = "get_states"
+    with pytest.raises(ConnectionLost) as failed:
+        await source.health()
+    assert str(failed.value) == UNREACHABLE
+    assert await checks(source)
 
 
 # Incremental reads
@@ -807,6 +1041,7 @@ async def test_only_reads_are_sent_and_the_token_is_never_logged(
         await fetch(src, streams[2])
         await src.read_logs("core", since_ns=0, until_ns=None, tail=5, max_line_bytes=99)
         await src.read_logs("core", since_ns=0, until_ns=None, tail=1, max_line_bytes=99)
+        await src.health()
         fake_home_assistant.refuse_token = True
         with pytest.raises(ConnectionLost):
             await src.list_streams()
@@ -820,7 +1055,7 @@ async def test_only_reads_are_sent_and_the_token_is_never_logged(
     ranges = [r.range for r in requests if r.path != "/api/websocket"]
     assert ranges and all(r is not None and ALLOWED_RANGE.fullmatch(r) for r in ranges)
     assert any("/boots/-1" in r.path for r in requests)
-    assert {c["type"] for c in fake_home_assistant.commands} <= COMMANDS
+    assert {c["type"] for c in fake_home_assistant.commands} == COMMANDS
     assert all(
         c.get("method") == "get"
         for c in fake_home_assistant.commands

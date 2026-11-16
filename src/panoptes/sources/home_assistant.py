@@ -23,6 +23,8 @@ from panoptes.pipeline.normalise import clean_text
 from panoptes.pipeline.observations import Observation
 from panoptes.pipeline.types import RawLine
 from panoptes.sources.base import (
+    ChecksUnreadable,
+    ConnectionLost,
     ContainerGone,
     ContainerState,
     InvalidCheckpoint,
@@ -32,9 +34,25 @@ from panoptes.sources.base import (
     StreamInfo,
 )
 from panoptes.sources.ha_client import _CURSOR, BAD_RESPONSE, HaClient, TextReply
+from panoptes.sources.ha_health import (
+    integrations,
+    offline_devices,
+    repairs,
+    run_errors,
+    run_names,
+)
 from panoptes.store.settings import PipelineSettings
 
-__all__ = ["HomeAssistantSource", "line_time", "parse_lines"]
+__all__ = ["CHECKS_UNREADABLE", "HomeAssistantSource", "line_time", "parse_lines"]
+
+CHECKS_UNREADABLE = (
+    "Home Assistant did not answer its health checks in a form Panoptes could read, so what they "
+    "found last stands."
+)
+_RUN_DOMAINS = ("automation", "script")
+# The failed runs remembered as reported, for each of automations and scripts. Home Assistant
+# keeps five traces of each by default, so this is far more than it lists at once.
+REPORTED_RUNS = 1000
 
 PREVIOUS_BOOT_ENTRIES = 200
 # The journals whose previous boot the Supervisor is known to serve.
@@ -231,6 +249,11 @@ class HomeAssistantSource:
         # stream first seen when the two differ has just come back from a restart.
         self._boot_seen: str | None = None
         self._boot_before: str | None = None
+        # For automations and scripts, the failed runs already reported, as (start, run id), and
+        # the start a run must be after to be news: one interval before the first pass, raised to
+        # the newest run forgotten when the list is full.
+        self._reported_runs: dict[str, list[tuple[int, str]]] = {}
+        self._runs_after_ms: dict[str, int] = {}
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -239,7 +262,67 @@ class HomeAssistantSource:
         self.settings = settings
 
     async def health(self) -> list[Observation]:
-        return []
+        pass_ns = self._pass_start_ns if self._pass_start_ns is not None else self._clock()
+        settings = self.settings
+        try:
+            listed = await self._client.ws({"type": "repairs/list_issues"})
+            entries = await self._client.ws({"type": "config_entries/get"})
+            devices = await self._client.ws({"type": "config/device_registry/list"})
+            entities = await self._client.ws({"type": "config/entity_registry/list"})
+            labels = await self._client.ws({"type": "config/label_registry/list"})
+            states = await self._client.ws({"type": "get_states"})
+            traces = {
+                domain: await self._client.ws({"type": "trace/list", "domain": domain})
+                for domain in _RUN_DOMAINS
+            }
+        except ConnectionLost:
+            raise
+        except SourceUnreachable:
+            # One command refused, while the source answers: its logs are still read.
+            raise ChecksUnreadable(CHECKS_UNREADABLE) from None
+        finally:
+            await self._client.close_ws()
+        issues = listed.get("issues") if isinstance(listed, dict) else None
+        lists = (entries, devices, entities, labels, states, *traces.values())
+        if not isinstance(issues, list) or not all(isinstance(value, list) for value in lists):
+            raise ChecksUnreadable(CHECKS_UNREADABLE)
+        found = [
+            *repairs(issues),
+            *integrations(entries),
+            *offline_devices(
+                devices,
+                entities,
+                states,
+                labels,
+                label=settings.ha_expected_offline_label,
+                entries=entries,
+            ),
+        ]
+        # After a restart nothing is remembered, so the runs of the interval before this pass
+        # are taken for new: an error reported just before the restart is seen once more, under
+        # the same key, which only keeps its issue open.
+        since_ms = pass_ns // 1_000_000 - settings.interval_seconds * 1000
+        reported_runs, marks = {}, {}
+        for domain in _RUN_DOMAINS:
+            after_ms = self._runs_after_ms.get(domain, since_ms)
+            kept = self._reported_runs.get(domain, [])
+            errors, runs = run_errors(
+                traces[domain],
+                domain=domain,
+                after_ms=after_ms,
+                reported={run_id for _, run_id in kept},
+                names=run_names(states, domain=domain),
+            )
+            found.extend(errors)
+            remembered = sorted(kept + runs)
+            if len(remembered) > REPORTED_RUNS:
+                # A run forgotten could be reported again, so nothing as old is news any more.
+                after_ms = max(after_ms, remembered[-REPORTED_RUNS - 1][0])
+                remembered = remembered[-REPORTED_RUNS:]
+            reported_runs[domain], marks[domain] = remembered, after_ms
+        # Only once every check has been read, so that checks that fail lose no error.
+        self._reported_runs, self._runs_after_ms = reported_runs, marks
+        return found
 
     async def list_streams(self) -> list[StreamInfo]:
         self._pass_start_ns = self._clock()

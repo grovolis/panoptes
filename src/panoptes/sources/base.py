@@ -22,6 +22,11 @@ class ConnectionLost(SourceUnreachable):
     """The connection to the source failed, so nothing more can be read from it for now."""
 
 
+class ChecksUnreadable(Exception):
+    """The source answered, but its own checks could not be read. The message is one plain
+    sentence; what the checks found last stands until they are read again."""
+
+
 class ContainerGone(Exception):
     """The container asked about does not exist, or no longer does."""
 
@@ -106,6 +111,8 @@ class Source(Protocol):
     ) -> LogRead: ...
 
     # Findings about the source as a whole rather than one of its streams; a Docker host has none.
+    # Called after `list_streams` in the same pass. Raises SourceUnreachable when the source cannot
+    # be reached, and ChecksUnreadable when it answered but not in a form the checks can read.
     async def health(self) -> list[Observation]: ...
 
     async def aclose(self) -> None: ...

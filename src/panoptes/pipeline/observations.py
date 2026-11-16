@@ -48,6 +48,11 @@ def docker_observations(
     if finished_ms is None and previous is not None:
         finished_ms = previous.finished_ms
     first_seen_ms = now_ms if previous is None else previous.first_seen_ms
+    image_id = info.image_id
+    if info.kind != "container" and not image_id and previous is not None:
+        # A version that could not be read this pass is not a new one: the last known stays, so
+        # that the next real update is still told from it.
+        image_id = previous.image_id
     found = [
         *_unhealthy(unhealthy_since, now_ms, settings),
         *_restart_loop(samples, settings),
@@ -60,7 +65,7 @@ def docker_observations(
         unhealthy_since_ms=unhealthy_since,
         finished_ms=finished_ms,
         container_id=info.container_id,
-        image_id=info.image_id,
+        image_id=image_id,
         created_ms=info.created_ms,
         status=state.status,
         first_seen_ms=first_seen_ms,

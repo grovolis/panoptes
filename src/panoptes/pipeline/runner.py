@@ -43,6 +43,7 @@ from panoptes.pipeline.redact import Redactor
 from panoptes.pipeline.select import is_candidate
 from panoptes.pipeline.types import Level, LogEvent
 from panoptes.sources.base import (
+    ChecksUnreadable,
     ConnectionLost,
     InvalidCheckpoint,
     LogBatch,
@@ -473,6 +474,9 @@ async def _run_source(run: _Run, source: StoredSource, src: Source, tally: _Tall
         unreachable = _source_unreachable(run, source, str(exc), tally)
         await _guarded(tally, source.name, where, unreachable)
         return
+    except ChecksUnreadable as exc:
+        tally.errors.append(f"{source.name}: {exc}")
+        found = None
     except Exception as exc:
         tally.errors.append(f"{source.name}: {_sentence(exc, where)}")
         # The source answered, so its logs are still read; the checks found nothing either way.
@@ -1117,8 +1121,10 @@ async def _raise_observation(
     observation: Observation,
     tally: _Tally,
 ) -> None:
-    sample = _Pick(run.now_ms, observation.detail)
-    group = _Group(observation.title, [sample], deque([sample]), count=1)
+    # A source's own findings can name what its owner named, such as a device, in the system it
+    # watches, which is as untrusted as its logs.
+    sample = _Pick(run.now_ms, run.redactor.redact(observation.detail))
+    group = _Group(run.redactor.redact(observation.title), [sample], deque([sample]), count=1)
     key = IssueKey(source.id, stream_id, "observation", f"obs:{observation.key}")
     found = await store.find_issues(conn, source.id, stream_id, key.kind, [key.key])
     seen = await _observe_issue(
