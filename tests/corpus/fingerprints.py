@@ -265,6 +265,28 @@ GROUPS: list[list[str]] = [
         '{"level":"error","time":"2026-02-02T13:14:15Z","message":"cannot open \\"/data/app.db-wal\\": permission denied","pid":402}',
         '{"level":"error","time":"2026-03-09T23:00:00Z","message":"cannot open \\"/var/lib/x/y.db\\": permission denied","pid":9}',
     ],
+    # A proxy's nested request objects differ from line to line (a header present in one, absent
+    # in the next); the problem is told by level, logger and message alone.
+    [
+        '{"level":"error","ts":1767323045.1,"logger":"proxy.upstream","msg":"dial tcp 192.0.2.5:8080: connect: connection refused","request":{"remote_ip":"192.0.2.14","method":"GET","uri":"/api/items/17","headers":{"User-Agent":["curl/8.5.0"],"Accept":["*/*"]}},"duration":0.001,"status":502}',
+        '{"level":"error","ts":1767323999.5,"logger":"proxy.upstream","msg":"dial tcp 192.0.2.6:8081: connect: connection refused","request":{"remote_ip":"198.51.100.8","method":"POST","uri":"/api/orders","proto":"HTTP/2.0","tls":{"resumed":false,"server_name":"example.com"}},"status":502}',
+        '{"level":"error","ts":1767400000.001,"logger":"proxy.upstream","msg":"dial tcp 198.51.100.50:9000: connect: connection refused","request":{"remote_ip":"203.0.113.9","uri":"/","token":"[redacted]"},"duration":1.5}',
+    ],
+    [
+        '{"level":"error","ts":1767323045.1,"logger":"proxy.upstream","msg":"dial tcp 192.0.2.5:8080: i/o timeout","request":{"remote_ip":"192.0.2.14","method":"GET","uri":"/api/items/17","headers":{"Accept":["*/*"]}},"duration":30.001,"status":504}',
+        '{"level":"error","ts":1767323999.5,"logger":"proxy.upstream","msg":"dial tcp 192.0.2.6:8081: i/o timeout","request":{"remote_ip":"198.51.100.8","proto":"HTTP/2.0"},"status":504}',
+        '{"level":"error","ts":1767400000.001,"logger":"proxy.upstream","msg":"dial tcp 198.51.100.50:9000: i/o timeout","request":{"remote_ip":"203.0.113.9","uri":"/","token":"[redacted]"},"duration":30.5}',
+    ],
+    [
+        '{"level":"info","ts":1767323045.1,"logger":"http.log.access.log0","msg":"handled request","request":{"remote_ip":"192.0.2.14","method":"GET","uri":"/api/items/17","headers":{"User-Agent":["curl/8.5.0"]}},"duration":0.004,"status":200}',
+        '{"level":"info","ts":1767323999.5,"logger":"http.log.access.log0","msg":"handled request","request":{"remote_ip":"198.51.100.8","method":"POST","uri":"/api/orders","headers":{"Content-Type":["application/json"],"Accept":["*/*"],"X-Request-Id":["a1"]}},"duration":0.2,"status":201}',
+        '{"level":"info","ts":1767400000.001,"logger":"http.log.access.log0","msg":"handled request","request":{"remote_ip":"203.0.113.9","uri":"/"},"duration":1.5,"status":304}',
+    ],
+    [
+        '{"level":"info","ts":1767323045.1,"logger":"http.log.access.log0","msg":"request rejected","request":{"remote_ip":"192.0.2.14","method":"GET","uri":"/admin","headers":{"User-Agent":["curl/8.5.0"]}},"duration":0.001,"status":403}',
+        '{"level":"info","ts":1767323999.5,"logger":"http.log.access.log0","msg":"request rejected","request":{"remote_ip":"198.51.100.8","uri":"/admin/users"},"status":401}',
+        '{"level":"info","ts":1767400000.001,"logger":"http.log.access.log0","msg":"request rejected","request":{"remote_ip":"203.0.113.9","method":"POST","headers":{}},"duration":0.3,"status":403}',
+    ],
     [
         'ts=2026-01-02T03:04:05.123Z level=error caller=scrape.go:1234 component="scrape manager" msg="Scrape failed" err="Get http://192.0.2.70:9100/metrics: context deadline exceeded"',
         'ts=2026-01-02T05:30:00.001Z level=error caller=scrape.go:1240 component="scrape manager" msg="Scrape failed" err="Get http://192.0.2.71:9100/metrics: context deadline exceeded"',

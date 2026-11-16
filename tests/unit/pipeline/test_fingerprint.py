@@ -285,12 +285,13 @@ def test_numbers(line: str, expected: str) -> None:
 @pytest.mark.parametrize(
     ("line", "expected"),
     [
-        # The message of a JSON or logfmt line, under any of its keys, in any case.
-        ('{"msg":"disk full"}', '{"msg":"disk full"}'),
-        ('{"msg": "disk full"}', '{"msg": "disk full"}'),
-        ('{ "msg" : "disk full" }', '{ "msg" : "disk full" }'),
+        # The message of a JSON or logfmt line, under any of its keys, in any case. A JSON
+        # object alone on its line is a structured line; behind a prefix it is text like the rest.
+        ('app: {"msg":"disk full"}', 'app: {"msg":"disk full"}'),
+        ('app: {"msg": "disk full"}', 'app: {"msg": "disk full"}'),
+        ('app: { "msg" : "disk full" }', 'app: { "msg" : "disk full" }'),
         ('{"MSG":"Disk Full"}', '{"MSG":"Disk Full"}'),
-        ('{"level":"error","message":"x"}', '{"level":"error","message":"x"}'),
+        ('app: {"level":"error","message":"x"}', 'app: {"level":"error","message":"x"}'),
         ('msg="disk full" path="/data"', 'msg="disk full" path=<str>'),
         ('Err="timed out" reason="gone"', 'Err="timed out" reason="gone"'),
         ("msg='disk full'", "msg='disk full'"),
@@ -298,15 +299,21 @@ def test_numbers(line: str, expected: str) -> None:
         # What is inside a kept string is masked like any other text.
         ('msg="open 192.0.2.1:80 in 12ms"', 'msg="open <ip> in <n>"'),
         ('msg="job 3f2a9c1e-7b4d-4e8a-9c3b-1a2b3c4d5e6f took 3s"', 'msg="job <uuid> took <n>"'),
-        (r'{"msg":"cannot open \"/data/x\" now"}', '{"msg":"cannot open <str> now"}'),
+        (r'app: {"msg":"cannot open \"/data/x\" now"}', 'app: {"msg":"cannot open <str> now"}'),
         ("msg=\"it's 'x' here\"", 'msg="it\'s <str> here"'),
         # Any other key holds a value.
-        ('{"msg":"a","path":"/data","host":"db-1"}', '{"msg":"a",<str>:<str>,<str>:<str>}'),
+        (
+            'app: {"msg":"a","path":"/data","host":"db-1"}',
+            'app: {"msg":"a",<str>:<str>,<str>:<str>}',
+        ),
         ('error_message="disk full"', 'error_message="disk full"'),
         ('errorMessage="disk full"', 'errorMessage="disk full"'),
         ('error_msg="disk full"', 'error_msg="disk full"'),
         ('{"exception":"disk full"}', '{"exception":"disk full"}'),
-        ('{"@m":"disk full 3","@mt":"disk {n}"}', '{"@m":"disk full <n>","@mt":"disk {n}"}'),
+        (
+            'app: {"@m":"disk full 3","@mt":"disk {n}"}',
+            'app: {"@m":"disk full <n>","@mt":"disk {n}"}',
+        ),
         ('my_msg="disk full"', "my_msg=<str>"),
         ('x.msg="disk full"', "x.msg=<str>"),
         ('xmsg="disk full"', "xmsg=<str>"),
@@ -734,6 +741,23 @@ def test_a_hostile_event_costs_no_more_than_an_ordinary_one(unit: str) -> None:
     assert best < 0.02, f"{best * 1000:.1f} ms"
 
 
+STRUCTURED_HOSTILE = [
+    '{"level":"error","logger":"a","msg":"' + "x 192.0.2.1 " * 330 + '"}',
+    '{"msg":"m","error":"' + '\\"' * 1500 + '"}',
+    '{"a":' + "[" * 2000 + "1" + "]" * 2000 + ',"msg":"m"}',
+    "{" * 4096,
+    '{"msg":"' + "\\u0041" * 600 + '"}',
+]
+
+
+@pytest.mark.parametrize("line", STRUCTURED_HOSTILE, ids=range(len(STRUCTURED_HOSTILE)))
+def test_a_structured_line_costs_no_more(line: str) -> None:
+    assert len(line) <= 4096
+    template(line)
+    best = min(_time(line) for _ in range(3))
+    assert best < 0.02, f"{best * 1000:.1f} ms"
+
+
 def _time(text: str) -> float:
     started = time.perf_counter()
     template(text)
@@ -745,6 +769,123 @@ def test_a_two_megabyte_event_of_many_lines_is_cheap() -> None:
     started = time.perf_counter()
     assert template(text) == "line <n> <ip> | line <n> <ip>"
     assert time.perf_counter() - started < 0.5
+
+
+# --- structured lines --------------------------------------------------------------------------
+
+PROXY_LINE = (
+    '{"level":"error","ts":1767323045.1,"logger":"http.log.error",'
+    '"msg":"dial tcp 192.0.2.5:8080: connect: connection refused",'
+    '"request":{"remote_ip":"192.0.2.14"}}'
+)
+
+
+def test_structured_title_is_level_logger_and_message() -> None:
+    assert (
+        template(PROXY_LINE) == "error http.log.error: dial tcp <ip>: connect: connection refused"
+    )
+
+
+def test_structured_error_key_is_appended() -> None:
+    line = '{"level":"warn","logger":"app","msg":"request failed","error":"timeout after 30s"}'
+    assert template(line) == "warn app: request failed | timeout after <n>"
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ('{"msg":"disk full","pid":7}', "disk full"),
+        ('{"level":"error","msg":"disk full"}', "error: disk full"),
+        ('{"logger":"app","msg":"disk full"}', "app: disk full"),
+        ('{"level":50,"msg":"disk full"}', "<n>: disk full"),
+        ('{"lvl":"warn","name":"db","message":"slow query"}', "warn db: slow query"),
+        ('{"@l":"Error","@mt":"Failed for {User}","@m":"Failed for bob"}', "Error: Failed for bob"),
+        ('{"severity":"ERROR","component":"c","event":"started"}', "ERROR c: started"),
+        ('{"msg":"m","err":"first","error":"second"}', "m | second"),
+        ('{"msg":"m","exception":"boom","extra":{"error":"nested"}}', "m | boom"),
+        ('{"msg":"m","error":{"code":5}}', "m"),
+        ('{"msg":"m","error":""}', "m"),
+        ('{"level":true,"msg":"m"}', "m"),
+        ('{"level":"","logger":"","msg":"m"}', "m"),
+        ('  {"msg":"padded"}  ', "padded"),
+    ],
+)
+def test_structured_shapes(line: str, expected: str) -> None:
+    assert template(line) == expected
+
+
+def test_structured_message_wins_in_key_order() -> None:
+    assert template('{"message":"b","msg":"a"}') == "a"
+    assert template('{"event":"e","message":"b"}') == "b"
+
+
+def test_structured_keys_other_than_the_four_do_not_tell_lines_apart() -> None:
+    first = '{"level":"info","msg":"m","a":{"x":1},"status":200,"headers":{"h":["1"]}}'
+    second = '{"level":"info","msg":"m","b":[1,2],"status":404}'
+    assert template(first) == template(second)
+
+
+def test_structured_logger_is_cut_to_sixty_characters() -> None:
+    line = '{"logger":"' + "a" * 100 + '","msg":"m"}'
+    assert template(line) == "a" * 60 + ": m"
+
+
+def test_structured_error_is_cut_to_three_hundred_characters() -> None:
+    line = '{"msg":"m","error":"' + "b" * 500 + '"}'
+    # The whole template is cut at 300 characters, which is the tighter bound.
+    assert template(line) == "m | " + "b" * 296
+
+
+def test_structured_near_misses_stay_apart() -> None:
+    base = template(PROXY_LINE)
+    assert template(PROXY_LINE.replace("http.log.error", "http.log.access")) != base
+    assert template(PROXY_LINE.replace("connection refused", "i/o timeout")) != base
+    assert template(PROXY_LINE.replace('"error"', '"warn"')) != base
+
+
+def test_structured_first_line_of_a_multi_line_event_keeps_the_last_line_rule() -> None:
+    text = '{"level":"error","msg":"crashed"}\nTraceback (most recent call last):\nValueError: bad'
+    assert template(text) == "error: crashed | ValueError: bad"
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ('{"level":"error","msg":', '{"level":"error","msg":'),
+        ('[{"msg":"disk full"}]', '[{"msg":"disk full"}]'),
+        (
+            '{"level":"error","logger":"app","status":500}',
+            '{"level":"error",<str>:<str>,"status":<n>}',
+        ),
+        ('{"msg":""}', '{"msg":""}'),
+        ('{"msg":404}', '{"msg":<n>}'),
+        ('{"msg":["a"],"message":null}', '{"msg":[<str>],"message":null}'),
+        ('{"msg":"' + "x" * 4100 + '"}', None),
+    ],
+)
+def test_structured_fallbacks_are_the_masked_text(line: str, expected: str | None) -> None:
+    got = template(line)
+    if expected is None:
+        # Over the line limit: cut, and masked as text.
+        assert got.startswith('{"msg":"xxxx')
+    else:
+        assert got == expected
+
+
+def test_a_deeply_nested_object_without_a_message_is_masked_text() -> None:
+    line = '{"a":' * 600 + "1" + "}" * 600
+    assert len(line) <= 4096
+    assert template(line).startswith("{<str>:{<str>:")
+
+
+def test_a_json_error_that_recurses_too_deep_is_masked_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def too_deep(_: str) -> object:
+        raise RecursionError
+
+    monkeypatch.setattr("panoptes.pipeline.fingerprint.json.loads", too_deep)
+    assert template('{"msg":"disk full"}') == '{"msg":"disk full"}'
 
 
 # --- fingerprint -------------------------------------------------------------------------------

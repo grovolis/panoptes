@@ -15,6 +15,7 @@ holds each pattern to that.
 
 import hashlib
 import ipaddress
+import json
 import re
 from collections.abc import Callable
 
@@ -27,6 +28,8 @@ _LINE_LIMIT = 4096
 # hostile text in up to seven; the limit only ends the loop and is well above that.
 _MAX_PASSES = 16
 _SEPARATOR = " | "
+_LOGGER_LIMIT = 60
+_ERROR_LIMIT = 300
 
 _ASCII = re.ASCII
 _ASCII_I = re.ASCII | re.IGNORECASE
@@ -316,10 +319,71 @@ def _last_line(body: str, first_end: int) -> str | None:
     return closing
 
 
+# A structured line is told by what it says about itself, in these keys and in this order of
+# preference. Every other key, nested objects above all, differs from one line to the next
+# without being a different problem: a proxy's request and headers made one issue per variant.
+_STRUCTURED_MESSAGE = ("msg", "message", "@m", "@mt", "event")
+_STRUCTURED_LEVEL = ("level", "lvl", "severity", "@l")
+_STRUCTURED_LOGGER = ("logger", "name", "component", "module")
+_STRUCTURED_ERROR = ("error", "err", "exception")
+
+
+def _text_of(fields: dict[str, object], keys: tuple[str, ...]) -> str | None:
+    for key in keys:
+        value = fields.get(key)
+        if isinstance(value, str) and value.strip():
+            return value
+    return None
+
+
+def _level_of(fields: dict[str, object]) -> str | None:
+    for key in _STRUCTURED_LEVEL:
+        value = fields.get(key)
+        if isinstance(value, str) and value.strip():
+            return value
+        # A bool is an int to Python and not a level.
+        if isinstance(value, int | float) and not isinstance(value, bool):
+            return str(value)
+    return None
+
+
+def _structured(line: str) -> str | None:
+    """The shape of a JSON log line before masking, or None if the line is not one.
+
+    A line is structured when it is a JSON object of at most `_LINE_LIMIT` characters with a
+    message in one of the message keys. The shape is the level and logger, a colon, the message,
+    and the error if the line has one at its top level; whichever of level and logger is missing
+    is left out, and the colon with them when there are neither.
+    """
+    line = line.strip()
+    if not line.startswith("{") or len(line) > _LINE_LIMIT:
+        return None
+    try:
+        fields = json.loads(line)
+    except ValueError, RecursionError:
+        return None
+    if not isinstance(fields, dict):
+        return None
+    message = _text_of(fields, _STRUCTURED_MESSAGE)
+    if message is None:
+        return None
+    logger = _text_of(fields, _STRUCTURED_LOGGER)
+    head = " ".join(
+        part
+        for part in (_level_of(fields), logger[:_LOGGER_LIMIT] if logger else None)
+        if part is not None
+    )
+    shape = f"{head}: {message}" if head else message
+    error = _text_of(fields, _STRUCTURED_ERROR)
+    if error is not None:
+        shape += _SEPARATOR + error[:_ERROR_LIMIT]
+    return shape
+
+
 def template(text: str) -> str:
     body = text.rstrip().lstrip("\r\n")
     first, newline, _ = body.partition("\n")
-    shape = first[:_LINE_LIMIT]
+    shape = _structured(first) or first[:_LINE_LIMIT]
     if newline:
         last = _last_line(body, len(first))
         if last is not None:
