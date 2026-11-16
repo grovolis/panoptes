@@ -16,6 +16,7 @@ import { SettingsIndex } from "./settings/index";
 import { ModelProviders } from "./settings/model";
 import { Diagnostics } from "./settings/diagnostics";
 import { DryRun } from "./settings/dry-run";
+import { Notifications } from "./settings/notifications";
 import { Spending } from "./settings/spending";
 import { VolumePrivacy } from "./settings/volume";
 import { Watching } from "./settings/watching";
@@ -159,6 +160,19 @@ function pageFor(
             <Crumbs />
           </PageHead>
           <Spending />
+        </>
+      ),
+    };
+  }
+  if (match("/settings/notifications", path) !== null) {
+    return {
+      current: "settings",
+      body: (
+        <>
+          <PageHead title="Notifications">
+            <Crumbs />
+          </PageHead>
+          <Notifications />
         </>
       ),
     };

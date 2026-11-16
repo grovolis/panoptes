@@ -1,0 +1,137 @@
+import { useEffect, useId, useRef, useState } from "preact/hooks";
+
+import { api } from "../api";
+import { clock, count } from "../format";
+import { Badge, ErrorAlert, messageOf } from "../ui";
+import { SETTINGS } from "./channels";
+
+const DELIVERIES = `${SETTINGS}/deliveries`;
+
+type Delivery = {
+  id: number;
+  created_ms: number;
+  kind: "alert" | "digest" | "notice" | "test";
+  title: string;
+  channel: string | null;
+  status: "pending" | "sending" | "sent" | "failed" | "logged";
+  attempts: number;
+  sent_ms: number | null;
+  error: string | null;
+};
+
+const DELIVERY_KINDS: Record<Delivery["kind"], string> = {
+  alert: "Alert",
+  digest: "Digest",
+  notice: "Notice",
+  test: "Test",
+};
+
+function StatusWord(props: { delivery: Delivery }) {
+  const { status, attempts } = props.delivery;
+  if (status === "sent") return <Badge tone="ok">Sent</Badge>;
+  if (status === "failed") return <Badge tone="att">Failed</Badge>;
+  if (status === "logged") return <Badge tone="neu">Logged (dry run)</Badge>;
+  if (status === "sending") return <Badge tone="neu">Sending</Badge>;
+  return attempts > 0 ? (
+    <Badge tone="att">Waiting to retry</Badge>
+  ) : (
+    <Badge tone="neu">Waiting</Badge>
+  );
+}
+
+export function Deliveries(props: {
+  deliveries: Delivery[] | null;
+  error: string | null;
+}) {
+  const heading = useId();
+  const { deliveries } = props;
+  return (
+    <section class="panel" aria-labelledby={heading}>
+      <header>
+        <h2 id={heading}>Recent deliveries</h2>
+      </header>
+      {deliveries === null ? (
+        <div class="body">
+          {props.error === null && (
+            <p role="status" class="muted">
+              Loading the deliveries.
+            </p>
+          )}
+          <ErrorAlert message={props.error} />
+        </div>
+      ) : deliveries.length === 0 ? (
+        <p class="empty">Nothing has been sent yet.</p>
+      ) : (
+        <table class="runs deliveries stack-sm" aria-labelledby={heading}>
+          <thead>
+            <tr>
+              <th scope="col">When</th>
+              <th scope="col">What</th>
+              <th scope="col">Channel</th>
+              <th scope="col">Status</th>
+              <th scope="col" class="num">
+                Attempts
+              </th>
+            </tr>
+          </thead>
+          {deliveries.map((d) => (
+            <tbody key={d.id}>
+              <tr class={d.error === null ? undefined : "has-errors"}>
+                <td class="kind">
+                  <time dateTime={new Date(d.created_ms).toISOString()}>
+                    {clock(d.created_ms)}
+                  </time>
+                </td>
+                <td class="what">
+                  {d.title}
+                  <span class="sub">{DELIVERY_KINDS[d.kind]}</span>
+                </td>
+                <td data-label="Channel">{d.channel ?? "A removed channel"}</td>
+                <td>
+                  <StatusWord delivery={d} />
+                </td>
+                <td class="num" data-label="Attempts">
+                  {count(d.attempts)}
+                </td>
+              </tr>
+              {d.error !== null && (
+                <tr class="run-errors">
+                  <td colSpan={5}>
+                    <p class="muted">{d.error}</p>
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          ))}
+        </table>
+      )}
+    </section>
+  );
+}
+
+export function useDeliveries() {
+  const [deliveries, setDeliveries] = useState<Delivery[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const live = useRef(true);
+
+  async function reload() {
+    try {
+      const found = await api<{ deliveries: Delivery[] }>("GET", DELIVERIES);
+      if (!live.current) return;
+      setDeliveries(found.deliveries);
+      setError(null);
+    } catch (failed) {
+      if (live.current) setError(messageOf(failed));
+    }
+  }
+
+  useEffect(() => {
+    live.current = true;
+    void reload();
+    return () => {
+      live.current = false;
+    };
+  }, []);
+
+  return { deliveries, error, reload };
+}

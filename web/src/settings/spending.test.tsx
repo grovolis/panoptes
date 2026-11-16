@@ -80,10 +80,14 @@ test("says when no cap is set", async () => {
   ).toBeInTheDocument();
   expect(screen.getByText("From 1000 to 10000000000.")).toBeInTheDocument();
   expect(
-    screen.getByText(
-      "A notice at 80 % and at the cap arrives with notifications in a later version.",
-    ),
-  ).toBeInTheDocument();
+    screen.getByText(/A notice at 80 % and at the cap goes to the channels/),
+  ).toHaveTextContent(
+    "A notice at 80 % and at the cap goes to the channels that take system notices, in Notifications.",
+  );
+  expect(screen.getByRole("link", { name: "Notifications" })).toHaveAttribute(
+    "href",
+    "/settings/notifications",
+  );
 });
 
 test("says a price or a token cap is needed", async () => {

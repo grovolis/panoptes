@@ -18,6 +18,11 @@ const PAGES: { title: string; href: string; sentence: string }[] = [
     sentence: "This month's spend and the caps.",
   },
   {
+    title: "Notifications",
+    href: "/settings/notifications",
+    sentence: "Where alerts, the digest and system notices go, and when.",
+  },
+  {
     title: "Dry run",
     href: "/settings/dry-run",
     sentence: "See what would be sent to the model without sending it.",

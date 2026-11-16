@@ -2194,3 +2194,68 @@ td.act {
     padding-top: 0;
   }
 }
+
+/* Notifications: one channel per row, its actions, and an editor that opens
+   under them. */
+.channels {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.channel {
+  display: grid;
+  gap: var(--s2);
+  padding: var(--s3) var(--s4);
+}
+
+.channel + .channel {
+  border-top: 1px solid var(--border);
+}
+
+.channel-head,
+.channel-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+}
+
+.channel-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.channel-meta {
+  column-gap: var(--s3);
+  font-size: 13px;
+}
+
+.channel .actions {
+  margin-top: var(--s1);
+}
+
+.assignment {
+  display: grid;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.assignment legend {
+  margin-bottom: var(--s1);
+  padding: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.deliveries td.what {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 719px) {
+  .channel .actions .btn {
+    flex: 1 1 auto;
+  }
+}
