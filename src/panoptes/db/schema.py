@@ -51,8 +51,11 @@ sources = Table(
     "sources",
     metadata,
     _id(),
+    # `docker_local` or `home_assistant`.
     Column("kind", Text, nullable=False),
     Column("name", Text, nullable=False),
+    # Nothing for the local Docker; Home Assistant's `url`, with its token sealed apart in
+    # `secrets` as `ha_token.<id>`.
     Column("config", JSON, nullable=False),
     Column("enabled", Boolean, nullable=False, server_default=true()),
     Column("created_ms", BigInteger, nullable=False),
@@ -63,6 +66,10 @@ sources = Table(
     sqlite_autoincrement=True,
 )
 
+# A container, or for Home Assistant its core, Supervisor, host or one add-on, in the same columns:
+# `container_id` holds the log target (`core`, `supervisor`, `host` or `addons/<slug>`), `image` a
+# fixed label (`Home Assistant Core`, `Supervisor`, `Home Assistant OS` or the add-on's name),
+# `image_id` the version and `log_driver` `journal`; the restart and health columns stay empty.
 streams = Table(
     "streams",
     metadata,
@@ -113,7 +120,8 @@ stream_changes = Table(
     _id(),
     Column("stream_id", Integer, _fk("streams.id"), nullable=False),
     Column("at_ms", BigInteger, nullable=False),
-    # `created` or `image_changed`.
+    # `created` or `image_changed` for a container, `updated` (with `from` and `to` in the
+    # detail) for a stream that is not one, or `checkpoint_reset`.
     Column("kind", Text, nullable=False),
     Column("detail", JSON, nullable=False),
     Index("ix_stream_changes_stream_id", "stream_id"),

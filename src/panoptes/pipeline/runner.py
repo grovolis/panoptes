@@ -49,6 +49,7 @@ from panoptes.sources.base import (
     Source,
     SourceUnreachable,
     StreamInfo,
+    UsesSettings,
 )
 from panoptes.store import pipeline as store
 from panoptes.store.model import link_calls
@@ -86,6 +87,8 @@ _ALREADY_READ = "Another run already read this stream, so this run left it alone
 _IN_PROGRESS = "Another run is in progress."
 _TAKEN_OVER = "Another run took over, so this run stopped early."
 _NO_ALERTS = "Another run took over, so this run planned no alerts."
+_UNREACHABLE = "unreachable"
+_UNREACHABLE_KEY = f"obs:{_UNREACHABLE}"
 # Long enough for the slowest stream; renewed after each one.
 _LEASE_MS = 15 * _MINUTE_MS
 
@@ -453,6 +456,8 @@ async def _guarded(tally: _Tally, label: str, where: str, step: Awaitable[None])
 
 async def _run_source(run: _Run, source: StoredSource, src: Source, tally: _Tally) -> None:
     where = f"source {source.id}"
+    if isinstance(src, UsesSettings):
+        src.use_settings(run.settings)
     try:
         listed = await src.list_streams()
     except Exception as exc:
@@ -460,7 +465,19 @@ async def _run_source(run: _Run, source: StoredSource, src: Source, tally: _Tall
         tally.errors.append(f"{source.name}: {sentence}")
         await _guarded(tally, source.name, where, _source_unreachable(run, source, sentence, tally))
         return
-    await _guarded(tally, source.name, where, _source_reachable(run, source, listed, tally))
+    found: list[Observation] | None
+    try:
+        found = await src.health()
+    except SourceUnreachable as exc:
+        tally.errors.append(f"{source.name}: {exc}")
+        unreachable = _source_unreachable(run, source, str(exc), tally)
+        await _guarded(tally, source.name, where, unreachable)
+        return
+    except Exception as exc:
+        tally.errors.append(f"{source.name}: {_sentence(exc, where)}")
+        # The source answered, so its logs are still read; the checks found nothing either way.
+        found = None
+    await _guarded(tally, source.name, where, _source_reachable(run, source, listed, found, tally))
     if run.on_listed is not None:
         await _guarded(tally, source.name, where, run.on_listed(source.id, src))
     for info in listed:
@@ -483,12 +500,23 @@ async def _renew(run: _Run) -> None:
 
 
 async def _source_reachable(
-    run: _Run, source: StoredSource, listed: Sequence[StreamInfo], tally: _Tally
+    run: _Run,
+    source: StoredSource,
+    listed: Sequence[StreamInfo],
+    found: Sequence[Observation] | None,
+    tally: _Tally,
 ) -> None:
+    """Record the source as reached, with what its own checks `found`, or None when they failed:
+    then only its being out of reach is over, and every other finding stays as it was."""
     counted = _Tally()
     async with run.engine.begin() as conn:
         await store.mark_reachable(conn, source.id, run.now_ms)
-        await _apply_observations(conn, run, source, None, [], counted)
+        if found is None:
+            for issue in await store.unresolved_issues(conn, source.id, None, "observation"):
+                if issue.key == _UNREACHABLE_KEY:
+                    await _quiet(conn, run, issue, counted)
+        else:
+            await _apply_observations(conn, run, source, None, found, counted)
         await store.mark_gone(conn, source.id, [info.key for info in listed])
         # A removed container says nothing more, so its issues resolve once the quiet day passes.
         for issue in await store.unresolved_issues_of_gone_streams(conn, source.id):
@@ -506,7 +534,7 @@ async def _source_unreachable(
         # Nothing is quieted while the source is out of reach: no news is not good news.
         if run.now_ms - since_ms >= minutes * _MINUTE_MS:
             unreachable = Observation(
-                "unreachable",
+                _UNREACHABLE,
                 "The source cannot be reached",
                 f"It has not been reachable for {minutes} minutes or more. {sentence}",
                 hard_rule=True,

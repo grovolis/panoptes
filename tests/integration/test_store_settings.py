@@ -17,6 +17,7 @@ from panoptes.store.settings import (
     get_pipeline_settings,
     pipeline_bounds,
     pipeline_defaults,
+    pipeline_lengths,
     set_pipeline_settings,
     set_setting,
 )
@@ -65,6 +66,8 @@ def test_defaults_are_the_documented_ones() -> None:
         "triage_min_level": Level.WARNING,
         "triage_first_sightings": False,
         "triage_context_lines": 0,
+        "first_read_entries": 500,
+        "ha_expected_offline_label": "expected_offline",
     }
 
 
@@ -78,6 +81,8 @@ async def test_every_field_can_be_overridden(engine: AsyncEngine) -> None:
     overrides["triage_min_level"] = Level.ERROR
     overrides["triage_first_sightings"] = True
     overrides["triage_context_lines"] = 4
+    overrides["first_read_entries"] = 70
+    overrides["ha_expected_offline_label"] = "away"
     async with engine.begin() as c:
         for name, value in overrides.items():
             await set_setting(c, f"pipeline.{name}", value)
@@ -157,6 +162,14 @@ BAD_VALUES = [
     ("pipeline.escalation_multiple", False),
     ("pipeline.escalation_multiple", float("inf")),
     ("pipeline.escalation_multiple", float("nan")),
+    ("pipeline.first_read_entries", 49),
+    ("pipeline.first_read_entries", 5_001),
+    ("pipeline.ha_expected_offline_label", ""),
+    ("pipeline.ha_expected_offline_label", "   "),
+    ("pipeline.ha_expected_offline_label", "x" * 61),
+    ("pipeline.ha_expected_offline_label", 7),
+    ("pipeline.ha_expected_offline_label", None),
+    ("pipeline.ha_expected_offline_label", "away\nhome"),
     ("pipeline.no_such_field", 5),
     ("pipeline.", 5),
     ("pipeline.interval_seconds.extra", 5),
@@ -243,8 +256,11 @@ async def test_the_prefix_is_matched_exactly_not_without_regard_to_case(
 
 def test_every_setting_has_bounds_and_its_default_lies_within_them() -> None:
     names = {field.name for field in dataclasses.fields(PipelineSettings)}
-    assert set(store._BOUNDS) == names - store._BOOLEANS
+    assert set(store._BOUNDS) == names - store._BOOLEANS - set(store._TEXTS)
     assert frozenset({"triage_first_sightings"}) == store._BOOLEANS
+    assert store._TEXTS == {"ha_expected_offline_label": (1, 60)}
+    for name, (low, high) in store._TEXTS.items():
+        assert low <= len(getattr(PipelineSettings(), name)) <= high, name
     for name, (low, high) in store._BOUNDS.items():
         assert low <= getattr(PipelineSettings(), name) <= high, name
 
@@ -295,7 +311,12 @@ def test_a_whole_number_too_large_for_a_float_is_out_of_range_not_an_error() -> 
 
 
 def test_the_bounds_and_defaults_cover_the_same_names_and_are_copies() -> None:
-    assert pipeline_bounds().keys() == pipeline_defaults().keys() - {"triage_first_sightings"}
+    assert pipeline_bounds().keys() == pipeline_defaults().keys() - {
+        "triage_first_sightings",
+        "ha_expected_offline_label",
+    }
+    assert pipeline_lengths() == {"ha_expected_offline_label": (1, 60)}
+    assert pipeline_defaults()["ha_expected_offline_label"] == "expected_offline"
     assert pipeline_defaults()["triage_first_sightings"] is False
     assert type(pipeline_defaults()["triage_min_level"]) is int
     assert pipeline_bounds()["interval_seconds"] == (30, 86_400)
@@ -369,6 +390,11 @@ async def test_an_empty_write_is_fine(engine: AsyncEngine) -> None:
         ({"triage_context_lines": 6}, "triage_context_lines"),
         ({"triage_min_level": 25}, "triage_min_level"),
         ({"triage_samples": False}, "triage_samples"),
+        ({"first_read_entries": 5_001}, "first_read_entries"),
+        ({"ha_expected_offline_label": ""}, "ha_expected_offline_label"),
+        ({"ha_expected_offline_label": "x" * 61}, "ha_expected_offline_label"),
+        ({"ha_expected_offline_label": 1}, "ha_expected_offline_label"),
+        ({"ha_expected_offline_label": "tab\there"}, "ha_expected_offline_label"),
     ],
 )
 async def test_set_pipeline_settings_refuses_and_writes_nothing(
@@ -407,6 +433,14 @@ async def test_set_pipeline_settings_refuses_and_writes_nothing(
             {"triage_context_lines": True},
             {"triage_context_lines": "Must be a whole number from 0 to 5."},
         ),
+        (
+            {"first_read_entries": 10},
+            {"first_read_entries": "Must be a whole number from 50 to 5000."},
+        ),
+        (
+            {"ha_expected_offline_label": " "},
+            {"ha_expected_offline_label": "Must be text of 1 to 60 characters."},
+        ),
     ],
 )
 async def test_each_refusal_is_one_sentence(
@@ -432,6 +466,14 @@ async def test_booleans_are_validated(
         await set_setting(c, "pipeline.triage_context_lines", True)
         assert await get_pipeline_settings(c) == PipelineSettings()
     assert len(caplog.records) == 2
+
+
+async def test_the_expected_offline_label_is_text(engine: AsyncEngine) -> None:
+    async with engine.begin() as c:
+        await set_pipeline_settings(c, {"ha_expected_offline_label": "Away for the winter"})
+        assert (await get_pipeline_settings(c)).ha_expected_offline_label == "Away for the winter"
+        await set_pipeline_settings(c, {"ha_expected_offline_label": "x" * 60})
+        assert (await get_pipeline_settings(c)).ha_expected_offline_label == "x" * 60
 
 
 @pytest.mark.parametrize("level", list(Level))

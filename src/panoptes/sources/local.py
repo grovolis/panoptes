@@ -1,41 +1,117 @@
-"""The Docker host Panoptes runs on, as a source the hub and the run-once command both read."""
+"""The sources the hub and the run-once command read: the Docker host Panoptes runs on, and every
+Home Assistant instance the owner added."""
 
 import socket
 import time
 from collections.abc import Mapping
 
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from panoptes.crypto import SecretBox
+from panoptes.crypto import SecretBox, SecretUnreadable
+from panoptes.pipeline.observations import Observation
 from panoptes.pipeline.runner import RunSummary, run_once
-from panoptes.sources.base import Source
+from panoptes.sources.base import LogBatch, LogRead, Source, SourceUnreachable, StreamInfo
 from panoptes.sources.docker import DockerSource
+from panoptes.sources.home_assistant import HomeAssistantSource
 from panoptes.store import pipeline as store
-from panoptes.store.settings import get_pipeline_settings
+from panoptes.store.secrets import get_secret
+from panoptes.store.settings import PipelineSettings, get_pipeline_settings
 from panoptes.triage.phase import DryRunSink
 
 _DAY_MS = 24 * 60 * 60 * 1000
 # Docker's own name for itself is shown to users; it is cut, since it comes from the daemon.
 MAX_NAME_CHARS = 200
+TOKEN_UNREADABLE = "The stored Home Assistant token cannot be read; enter it again."  # noqa: S105
+URL_UNUSABLE = "The stored Home Assistant address cannot be used; enter it again."
+# Home Assistant gives its own time zone; this is only for an instance that does not.
+_FALLBACK_ZONE = "UTC"
 
 
-async def open_local_sources(engine: AsyncEngine, docker_host: str | None) -> dict[int, Source]:
-    """The local Docker source by its id, its row created if it is new; empty when it is off.
+class UnopenedSource:
+    """A source that could not be opened: every pass finds it unreachable, for the reason given,
+    rather than the hub failing to start."""
 
-    Only the database is consulted, so that the hub serves at once however Docker is doing. The
-    row is named after the Docker host by the first pass that reaches it (see LocalRuns).
+    def __init__(self, sentence: str) -> None:
+        self._sentence = sentence
+
+    async def list_streams(self) -> list[StreamInfo]:
+        raise SourceUnreachable(self._sentence)
+
+    async def fetch_logs(
+        self,
+        stream: StreamInfo,
+        *,
+        checkpoint: str | None,
+        start_ns: int,
+        limit: int,
+        max_line_bytes: int,
+        max_bytes: int,
+    ) -> LogBatch:
+        raise SourceUnreachable(self._sentence)
+
+    async def read_logs(
+        self,
+        container_id: str,
+        *,
+        since_ns: int,
+        until_ns: int | None,
+        tail: int,
+        max_line_bytes: int,
+    ) -> LogRead:
+        raise SourceUnreachable(self._sentence)
+
+    async def health(self) -> list[Observation]:
+        raise SourceUnreachable(self._sentence)
+
+    async def aclose(self) -> None:
+        return None
+
+
+async def open_sources(
+    engine: AsyncEngine, box: SecretBox, docker_host: str | None
+) -> dict[int, Source]:
+    """Every source to read by its id: the local Docker, its row created if it is new, unless
+    it is off in the configuration, and every Home Assistant source that is turned on.
+
+    Only the database is consulted, so that the hub serves at once however the sources are
+    doing. The local Docker is opened even while it is turned off, since the setup wizard turns
+    it on and off between passes; the runner reads only the sources turned on. The Docker row is
+    named after its host by the first pass that reaches it (see LocalRuns).
     """
-    if docker_host is None:
-        return {}
+    opened: dict[int, Source] = {}
     now_ms = time.time_ns() // 1_000_000
     async with engine.begin() as conn:
-        learning_days = (await get_pipeline_settings(conn)).learning_days
-        source_id = await store.ensure_local_source(
-            conn, None, now_ms, now_ms + learning_days * _DAY_MS
+        settings = await get_pipeline_settings(conn)
+        if docker_host is not None:
+            source_id = await store.ensure_local_source(
+                conn, None, now_ms, now_ms + settings.learning_days * _DAY_MS
+            )
+            # Inside a container the hostname is the start of the container's id, which is how
+            # the source knows to leave Panoptes's own container alone.
+            opened[source_id] = DockerSource.connect(docker_host, own_hostname=socket.gethostname())
+        for config in await store.enabled_ha_sources(conn):
+            opened[config.id] = await _home_assistant(conn, box, config, settings)
+    return opened
+
+
+async def _home_assistant(
+    conn: AsyncConnection, box: SecretBox, config: store.HaSourceConfig, settings: PipelineSettings
+) -> Source:
+    try:
+        token = await get_secret(conn, box, store.ha_token_name(config.id))
+    except SecretUnreadable:
+        token = None
+    if token is None:
+        return UnopenedSource(TOKEN_UNREADABLE)
+    if not isinstance(config.url, str):
+        return UnopenedSource(URL_UNUSABLE)
+    try:
+        return HomeAssistantSource(
+            config.url, token, time_zone_fallback=_FALLBACK_ZONE, settings=settings
         )
-    # Inside a container the hostname is the start of the container's id, which is how the source
-    # knows to leave Panoptes's own container alone.
-    return {source_id: DockerSource.connect(docker_host, own_hostname=socket.gethostname())}
+    except Exception:
+        # The client's own message could repeat the address; the sentence says what to do.
+        return UnopenedSource(URL_UNUSABLE)
 
 
 class LocalRuns:

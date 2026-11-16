@@ -36,7 +36,6 @@ from panoptes.store.settings import PipelineSettings
 
 __all__ = ["HomeAssistantSource", "line_time", "parse_lines"]
 
-FIRST_READ_ENTRIES = 500
 PREVIOUS_BOOT_ENTRIES = 200
 # The journals whose previous boot the Supervisor is known to serve.
 _PREVIOUS_BOOT_TARGETS = frozenset({"core", "supervisor", "host"})
@@ -236,6 +235,9 @@ class HomeAssistantSource:
     async def aclose(self) -> None:
         await self._client.aclose()
 
+    def use_settings(self, settings: PipelineSettings) -> None:
+        self.settings = settings
+
     async def health(self) -> list[Observation]:
         return []
 
@@ -319,7 +321,9 @@ class HomeAssistantSource:
             return LogBatch([], unchanged, False)
         before: list[RawLine] = []
         if position is None:
-            first = await self._client.get_text(path, f"entries=:-{FIRST_READ_ENTRIES}:1")
+            first = await self._client.get_text(
+                path, f"entries=:-{self.settings.first_read_entries}:1"
+            )
             if first.first_cursor is None:
                 return LogBatch([], unchanged, False)
             position, own = _Position(first.first_cursor, read=False), ""

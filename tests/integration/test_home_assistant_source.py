@@ -24,11 +24,7 @@ from panoptes.sources.base import (
     StreamInfo,
 )
 from panoptes.sources.ha_client import AUTH, BAD_RESPONSE, TIMEOUT, UNREACHABLE, HaClient
-from panoptes.sources.home_assistant import (
-    FIRST_READ_ENTRIES,
-    PREVIOUS_BOOT_ENTRIES,
-    HomeAssistantSource,
-)
+from panoptes.sources.home_assistant import PREVIOUS_BOOT_ENTRIES, HomeAssistantSource
 from panoptes.store.settings import PipelineSettings
 
 # After everything the fake writes, and within a day of it, so that its lines' times count.
@@ -37,7 +33,7 @@ LINE_BYTES = 16_384
 BUDGET = 32 * 1024 * 1024
 # A first read is the tail: the entry `first_read_entries` back from the newest, and every one
 # after it.
-TAIL = FIRST_READ_ENTRIES + 1
+TAIL = PipelineSettings().first_read_entries + 1
 COMMANDS = {
     "get_config",
     "supervisor/api",
@@ -216,6 +212,15 @@ async def test_a_first_read_takes_the_tail(
     assert got(batch) == texts(journal.entries[-TAIL:])
     assert not batch.truncated
     assert cursor_of(batch.checkpoint) == journal.entries[-1].cursor
+
+
+async def test_a_first_read_takes_as_many_entries_as_the_settings_of_the_pass_say(
+    source: HomeAssistantSource, fake_home_assistant: FakeHomeAssistant
+) -> None:
+    source.use_settings(PipelineSettings(first_read_entries=50))
+    info = await stream_of(source, "core")
+    batch = await fetch(source, info)
+    assert got(batch) == texts(fake_home_assistant.journal("core").entries[-51:])
 
 
 async def test_a_later_pass_reads_only_what_is_new(

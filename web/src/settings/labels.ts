@@ -37,6 +37,9 @@ const LABELS: Record<string, string> = {
   triage_min_level: "Lowest log level sent to the model",
   triage_first_sightings: "Also send anything a stream has never logged before",
   triage_context_lines: "Lines sent from either side of each sample",
+  first_read_entries: "Home Assistant log entries to read the first time",
+  ha_expected_offline_label:
+    "Home Assistant label of devices expected to be offline",
 };
 
 export const LEVEL_FIELDS = new Set(["min_level", "triage_min_level"]);
@@ -58,7 +61,7 @@ export function labelOf(name: string): string {
 
 export function hintOf(
   name: string,
-  fallback: number | boolean | undefined,
+  fallback: number | boolean | string | undefined,
   [low, high]: [number, number],
   afterRestart: string[],
 ): string {
@@ -71,13 +74,20 @@ export function hintOf(
   return range + restart;
 }
 
+export function textHintOf(
+  fallback: number | boolean | string | undefined,
+  [shortest, longest]: [number, number],
+): string {
+  return `Default ${String(fallback)}. From ${String(shortest)} to ${String(longest)} characters.`;
+}
+
 export function asText(
-  values: Record<string, number | boolean>,
+  values: Record<string, number | boolean | string>,
   names: string[],
 ): Record<string, string> {
   return Object.fromEntries(
     names
-      .filter((name) => typeof values[name] === "number")
+      .filter((name) => ["number", "string"].includes(typeof values[name]))
       .map((name) => [name, String(values[name])]),
   );
 }

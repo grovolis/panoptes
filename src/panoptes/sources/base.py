@@ -4,13 +4,14 @@ A source never writes to the system it reads.
 """
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from panoptes.pipeline.types import RawLine
 
 if TYPE_CHECKING:
     # Observations are about streams, so their module imports this one.
     from panoptes.pipeline.observations import Observation
+    from panoptes.store.settings import PipelineSettings
 
 
 class SourceUnreachable(Exception):
@@ -108,3 +109,11 @@ class Source(Protocol):
     async def health(self) -> list[Observation]: ...
 
     async def aclose(self) -> None: ...
+
+
+@runtime_checkable
+class UsesSettings(Protocol):
+    """A source whose reads depend on the pipeline's settings. It is handed them at the start of
+    each pass, so that a change applies from the next pass without reopening the source."""
+
+    def use_settings(self, settings: PipelineSettings) -> None: ...

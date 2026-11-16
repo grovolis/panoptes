@@ -57,6 +57,10 @@ class PipelineSettings:
     triage_first_sightings: bool = False
     # The lines kept on either side of each sample, sent with it.
     triage_context_lines: int = 0
+    # The journal entries a Home Assistant stream read for the first time starts with.
+    first_read_entries: int = 500
+    # The Home Assistant label, by name or id, of a device that is expected to be offline.
+    ha_expected_offline_label: str = "expected_offline"
 
 
 # The lowest and highest value accepted for each setting, inclusive. A stored value outside them
@@ -86,8 +90,11 @@ _BOUNDS: dict[str, tuple[int, int]] = {
     "triage_samples": (1, 20),
     "triage_min_level": (Level.DEBUG, Level.CRITICAL),
     "triage_context_lines": (0, 5),
+    "first_read_entries": (50, 5_000),
 }
 _BOOLEANS = frozenset({"triage_first_sightings"})
+# The shortest and longest text accepted for each setting that is text, in characters.
+_TEXTS: dict[str, tuple[int, int]] = {"ha_expected_offline_label": (1, 60)}
 _LEVELS = frozenset({"min_level", "triage_min_level"})
 _DEFAULTS = PipelineSettings()
 
@@ -155,9 +162,19 @@ def _same(held: object, wanted: object) -> bool:
     return isinstance(held, bool) is isinstance(wanted, bool) and held == wanted
 
 
-def _validated(name: str, value: object) -> int | float | bool | Level:
+def _validated(name: str, value: object) -> int | float | bool | str | Level:
     if name in _BOOLEANS:
         if not isinstance(value, bool):
+            raise ValueError
+        return value
+    if name in _TEXTS:
+        shortest, longest = _TEXTS[name]
+        if (
+            not isinstance(value, str)
+            or not shortest <= len(value) <= longest
+            or not value.strip()
+            or not value.isprintable()
+        ):
             raise ValueError
         return value
     low, high = _BOUNDS[name]
@@ -212,7 +229,7 @@ async def get_pipeline_settings(conn: AsyncConnection) -> PipelineSettings:
 
 
 def _is_setting(name: str) -> bool:
-    return name in _BOUNDS or name in _BOOLEANS
+    return name in _BOUNDS or name in _BOOLEANS or name in _TEXTS
 
 
 async def set_setting(conn: AsyncConnection, key: str, value: object) -> None:
@@ -241,7 +258,12 @@ def pipeline_bounds() -> dict[str, tuple[int, int]]:
     return dict(_BOUNDS)
 
 
-def pipeline_defaults() -> dict[str, int | float | bool]:
+def pipeline_lengths() -> dict[str, tuple[int, int]]:
+    """The shortest and longest value of each setting that is text."""
+    return dict(_TEXTS)
+
+
+def pipeline_defaults() -> dict[str, int | float | bool | str]:
     # A level as its number, which is what is stored and what a client sends back.
     return {
         name: int(value) if isinstance(value, Level) else value
@@ -252,6 +274,9 @@ def pipeline_defaults() -> dict[str, int | float | bool]:
 def _requirement(name: str) -> str:
     if name in _BOOLEANS:
         return "Must be true or false."
+    if name in _TEXTS:
+        shortest, longest = _TEXTS[name]
+        return f"Must be text of {shortest} to {longest} characters."
     if name in _LEVELS:
         numbers = [str(int(level)) for level in Level]
         return f"Must be one of {', '.join(numbers[:-1])} or {numbers[-1]}."
@@ -261,11 +286,11 @@ def _requirement(name: str) -> str:
 
 
 async def set_pipeline_settings(conn: AsyncConnection, values: Mapping[str, object]) -> None:
-    """Write pipeline settings, all or none. Only names that `_BOUNDS` or `_BOOLEANS` list are
-    accepted, which is what keeps every other row of the table, the run lease among them, out of
-    reach."""
+    """Write pipeline settings, all or none. Only names that `_BOUNDS`, `_BOOLEANS` or `_TEXTS`
+    list are accepted, which is what keeps every other row of the table, the run lease among them,
+    out of reach."""
     problems: dict[str, str] = {}
-    checked: dict[str, int | float | bool] = {}
+    checked: dict[str, int | float | bool | str] = {}
     for name, value in values.items():
         if not _is_setting(name):
             problems[name] = "Not a setting."

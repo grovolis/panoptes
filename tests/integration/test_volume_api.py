@@ -42,7 +42,7 @@ async def test_volume_route(signed_in: AsyncClient) -> None:
     r = await put(signed_in, {"preset": "thorough"})
     assert r.status_code == 200
     body = r.json()
-    assert set(body) == {"preset", "values", "defaults", "bounds", "after_restart"}
+    assert set(body) == {"preset", "values", "defaults", "bounds", "lengths", "after_restart"}
     assert body["preset"] == "thorough" and body["defaults"] == pipeline_defaults()
     assert {name: body["values"][name] for name in VOLUME_PRESETS["thorough"]} == dict(
         VOLUME_PRESETS["thorough"]
