@@ -1,8 +1,9 @@
 """Milestone 3's "done when" for what the owner is told, through the HTTP app, the fake Docker, the
 fake Anthropic API, a fake webhook and a fake SMTP server: a container crashing in a loop makes
-exactly one alert within ten minutes and none for its repeats, the digest arrives at its minute,
-and reaching the spending cap switches the model off and says so once, with neither channel's
-password nor the provider's key in any body or log line."""
+exactly one alert within ten minutes and none for its repeats, inside the cool-down or past it,
+the digest arrives at its minute, and the spending cap, reached by a refused request or by
+lowering it, says so once for each cap and switches the model off, with neither channel's
+password nor the provider's key in any body, log line or message."""
 
 import html
 import json
@@ -10,6 +11,7 @@ import logging
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
+from decimal import Decimal
 from email.message import EmailMessage
 from typing import Any
 
@@ -29,7 +31,7 @@ from panoptes.digest import make
 from panoptes.model.anthropic_api import AnthropicProvider
 from panoptes.model.base import Provider
 from panoptes.notify.notifier import TICK_SECONDS, Notifier
-from panoptes.pipeline.runner import run_once
+from panoptes.pipeline.runner import RunSummary, run_once
 from panoptes.sources.docker import DockerSource
 from panoptes.store import pipeline as store
 from panoptes.triage import phase
@@ -42,6 +44,7 @@ KEY = "test-key-not-real"
 WEBHOOK_PASSWORD = "not-a-real-password"  # noqa: S105  (made up for the tests)
 MAIL_PASSWORD = "also-not-a-real-password"  # noqa: S105  (made up for the tests)
 CRASH = "ERROR cannot open /data/app.db: permission denied"
+QUOTA = "ERROR disk quota exceeded writing /data/app.db"
 EXITED = "The container stopped with an error"
 LOOP = "The container keeps restarting"
 TEST_TITLE = "Test from Panoptes"
@@ -134,17 +137,21 @@ class Journey:
     def at(self, minutes: float) -> None:
         self.clock.now_ms = self.start_ms + int(minutes * MIN)
 
-    async def pass_at(self, minutes: float, crasher: FakeContainer) -> None:
-        """A pass after three more restarts, each logging the error once."""
+    async def pass_at(
+        self, minutes: float, crasher: FakeContainer, line: str = CRASH, *, clean: bool = True
+    ) -> RunSummary:
+        """A pass after three more restarts, each logging the line once."""
         self.at(minutes)
         crasher.restart_count += 3
         for n in range(3, 0, -1):
             at_ns = (self.clock.now_ms - n * 1_000) * 1_000_000
-            crasher.lines.append((at_ns, False, CRASH.encode()))
+            crasher.lines.append((at_ns, False, line.encode()))
         summary = await run_once(
             self.engine, {self.source_id: self.source}, now_ms=self.clock.now_ms, box=BOX
         )
-        assert summary.errors == ()
+        if clean:
+            assert summary.errors == ()
+        return summary
 
     async def tick(self) -> None:
         """The notifier's next tick, which comes at most 30 s after a pass."""
@@ -228,8 +235,8 @@ async def test_the_owner_is_told_of_a_crash_a_digest_and_the_cap(
     fake, _ = docker
 
     # The model for both jobs, with the default volume preset, and its key; the digest at an hour
-    # before the first pass, in UTC. The hub's first tick makes the digest due then, with nobody
-    # to send it to yet.
+    # before the first pass, in UTC. That time is before the hub started, so the first tick
+    # makes no digest for a day nobody watched.
     await journey.send(
         "PATCH",
         "/api/settings/model",
@@ -242,8 +249,7 @@ async def test_the_owner_is_told_of_a_crash_a_digest_and_the_cap(
         "PATCH", "/api/settings/notifications", {"digest_timezone": "UTC", "digest_time": early}
     )
     await journey.notifier.tick()
-    [first] = (await journey.read("/api/digests"))["digests"]
-    assert (first["kind"], first["delivered"]) == ("all_clear", "none")
+    assert (await journey.read("/api/digests"))["digests"] == []
 
     # 1. A webhook for alerts and notices, a mailbox for the digest and notices, and a test of
     #    each.
@@ -324,8 +330,9 @@ async def test_the_owner_is_told_of_a_crash_a_digest_and_the_cap(
         detail = await journey.read(f"/api/issues/{by_title[title]['id']}")
         assert detail["alert_sent_ms"] == delivery["sent_ms"]
 
-    # 3. The same crash, over and over: counted, but neither triaged nor alerted again.
-    for minutes in (10, 15, 20):
+    # 3. The same crash, over and over: counted, but neither triaged nor alerted again, within
+    #    the 30 minutes' cool-down after the alert and past it.
+    for minutes in (10, 15, 20, 40):
         await journey.pass_at(minutes, crasher)
         await journey.tick()
     assert len(alerts_in(fake_webhook.posts)) == 1
@@ -340,14 +347,15 @@ async def test_the_owner_is_told_of_a_crash_a_digest_and_the_cap(
         ).scalar_one()
     assert alerts == 1
     after = {i["title"]: i for i in (await journey.read("/api/issues?status=all"))["issues"]}
-    assert after[CRASH]["count"] == 15 and after[CRASH]["id"] == by_title[CRASH]["id"]
+    assert after[CRASH]["count"] == 18 and after[CRASH]["id"] == by_title[CRASH]["id"]
 
-    # 4. The digest at the next minute: one email with the model's three sections, escaped.
-    due = journey.start_ms + 21 * MIN
+    # 4. The digest at the next minute, the first since the hub started: one email with the
+    #    model's three sections, escaped.
+    due = journey.start_ms + 41 * MIN
     await journey.send("PATCH", "/api/settings/notifications", {"digest_time": hh_mm(due)})
     provider.script(RawText(json.dumps(SUMMARY)))
     # Half a minute before it, nothing; at it, the digest.
-    journey.at(20)
+    journey.at(40)
     await journey.tick()
     assert len(mail.messages) == 1
     clock.now_ms = due
@@ -365,24 +373,40 @@ async def test_the_owner_is_told_of_a_crash_a_digest_and_the_cap(
         assert f"<b>{label}</b>" in body
         if text is not None:
             assert html.escape(text) in body
-    newest, _ = (await journey.read("/api/digests"))["digests"]
+    [newest] = (await journey.read("/api/digests"))["digests"]
     assert (newest["kind"], newest["delivered"]) == ("summary", "sent")
-    assert newest["period_end_ms"] == due
+    assert (newest["period_start_ms"], newest["period_end_ms"]) == (due - DAY, due)
     stored = await journey.read(f"/api/digests/{newest['id']}")
     assert stored["summary"] == SUMMARY and stored["reason_sentence"] is None
 
-    # 5. The cap lowered to what the month has spent: the model is off, and the owner is told
-    #    once.
+    # 5. The cap reached as a real month reaches it: set a little above the spend, so that a
+    #    new error's request would pass it and is refused. Nothing more is counted, but the owner
+    #    is told once that the cap is reached.
     spend = await journey.read("/api/settings/spend")
     assert spend["gate"] is None
+    near = (Decimal(spend["spent_usd"]) * Decimal("1.1")).quantize(Decimal("0.000001"))
+    await journey.send("PATCH", "/api/settings/model", {"monthly_cap_usd": str(near)})
+    refused = await journey.pass_at(45, crasher, QUOTA, clean=False)
+    assert refused.errors == (
+        "The monthly spending cap was reached, so this run went on without the model.",
+    )
+    assert len(provider.requests) == triage_requests + 1
+    for _ in range(3):
+        await journey.tick()
+    assert len(titled(fake_webhook.posts, CAP_TITLE)) == 1
+    assert len([m for m in mail.messages if m["subject"] == CAP_TITLE]) == 1
+
+    #    Then the cap lowered to what the month has spent: the model is off, and the owner is
+    #    told once of this cap too.
+    spend = await journey.read("/api/settings/spend")
     await journey.send("PATCH", "/api/settings/model", {"monthly_cap_usd": spend["spent_usd"]})
-    await journey.pass_at(25, crasher)
+    await journey.pass_at(50, crasher)
     assert (await journey.read("/api/settings/spend"))["gate"] == "capped"
     for _ in range(3):
         await journey.tick()
         journey.clock.advance(30_000)
-    assert len(titled(fake_webhook.posts, CAP_TITLE)) == 1
-    assert len([m for m in mail.messages if m["subject"] == CAP_TITLE]) == 1
+    assert len(titled(fake_webhook.posts, CAP_TITLE)) == 2
+    assert len([m for m in mail.messages if m["subject"] == CAP_TITLE]) == 2
     assert len(alerts_in(fake_webhook.posts)) == 1
 
     # The next day's digest is a list, and says why.
@@ -398,9 +422,15 @@ async def test_the_owner_is_told_of_a_crash_a_digest_and_the_cap(
         "The monthly spending cap was reached, so the digest was made as a list."
     )
 
-    # 6. No password and no key in anything the owner read, or in the hub's log.
+    # 6. No password and no key in anything the owner read, in the hub's log, or in what either
+    #    channel received.
+    for path in ("/api/dashboard", "/api/diagnostics", "/api/settings/notifications"):
+        await journey.read(path)
     logged = caplog.text
+    received = [json.dumps(p.body) for p in fake_webhook.posts]
+    received += [m.as_string() for m in mail.messages]
     for secret in (WEBHOOK_PASSWORD, MAIL_PASSWORD, KEY):
         assert all(secret not in body for body in journey.bodies), secret
+        assert all(secret not in message for message in received), secret
         assert secret not in logged, secret
     assert [r.headers["x-api-key"] for r in provider.requests] == [KEY] * len(provider.requests)
