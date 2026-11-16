@@ -13,6 +13,7 @@ from accounts import BOX, Clock, Owner, csrf_headers, sign_in
 from fakes.home_assistant import TOKEN, FakeHomeAssistant
 from panoptes.api.app import create_app
 from panoptes.api.sources import (
+    ADDRESS_WITHOUT_IT,
     LOCAL_FIXED,
     LOCAL_KEPT,
     NAME,
@@ -25,12 +26,20 @@ from panoptes.api.sources import (
     SWITCH,
     UNKNOWN,
     URL,
+    WITHOUT_AN_ADDRESS,
 )
 from panoptes.api.sources import TOKEN as TOKEN_SENTENCE
 from panoptes.config import Settings
 from panoptes.db import schema
 from panoptes.sources.base import SourceUnreachable
-from panoptes.sources.ha_client import AUTH, BAD_RESPONSE, CONFIG_PART, LOGS_PART, UNREACHABLE
+from panoptes.sources.ha_client import (
+    AUTH,
+    BAD_RESPONSE,
+    CONFIG_PART,
+    LOGS_PART,
+    UNREACHABLE,
+    HaClient,
+)
 from panoptes.sources.home_assistant import HomeAssistantSource
 from panoptes.sources.local import TOKEN_UNREADABLE, URL_UNUSABLE
 from panoptes.store import pipeline as store
@@ -39,7 +48,10 @@ from panoptes.store.secrets import get_secret
 INVALID = "Some settings are not valid."
 SOURCES = "/api/sources"
 ADD = "/api/sources/home-assistant"
+TRY = "/api/sources/home-assistant/test"
 DAY_MS = 86_400_000
+# Labels of the longest length a host allows, 288 characters in all.
+LONG_HOST = ".".join(["a" * 63] * 4 + ["a" * 32])
 OTHER_TOKEN = "test-ha-token-also-not-real"  # noqa: S105  (made up for the tests)
 
 
@@ -86,6 +98,16 @@ async def local_source(engine: AsyncEngine, clock: Clock) -> int:
 
 def seen_token(*texts: str) -> bool:
     return any(TOKEN in text or OTHER_TOKEN in text for text in texts)
+
+
+@pytest.fixture
+async def other_home_assistant() -> AsyncIterator[FakeHomeAssistant]:
+    """A second instance, which takes only its own token."""
+    fake = FakeHomeAssistant()
+    fake.token = OTHER_TOKEN
+    await fake.start()
+    yield fake
+    await fake.stop()
 
 
 # --- listing ------------------------------------------------------------------------------------
@@ -270,7 +292,11 @@ async def test_an_address_nothing_answers_is_unreachable(
         "http://-example.org",
         "http://[2001:db8::zz]:8123",
         "http://example.org:",
-        "http://" + "a" * 290 + ".org",
+        "http://ha..x",
+        "http://a-.b",
+        "http://.example.org",
+        "http://example.org.",
+        f"https://{LONG_HOST}.orgs",
         "",
         8123,
         None,
@@ -292,11 +318,53 @@ async def test_an_address_of_three_hundred_characters_is_taken(
         return None
 
     monkeypatch.setattr("panoptes.api.sources.check_connection", passes)
-    url = "https://" + "a" * 288 + ".org"
+    url = f"https://{LONG_HOST}.org"
     assert len(url) == 300
     r = await send(signed_in, "POST", ADD, {"url": url, "token": TOKEN})
     assert r.status_code == 201, r.text
     assert r.json()["url"] == url
+
+
+@pytest.mark.parametrize(
+    ("typed", "stored", "websocket"),
+    [
+        ("HTTPS://HA.Example.ORG:8123", "https://ha.example.org:8123", "wss://"),
+        ("Https://ha.example.org/", "https://ha.example.org", "wss://"),
+        ("HTTP://[2001:DB8::1]:8123", "http://[2001:db8::1]:8123", "ws://"),
+    ],
+)
+async def test_the_scheme_and_host_are_stored_in_lower_case(
+    signed_in: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    typed: str,
+    stored: str,
+    websocket: str,
+) -> None:
+    tested: list[str] = []
+
+    async def passes(url: str, token: str) -> None:
+        tested.append(url)
+
+    monkeypatch.setattr("panoptes.api.sources.check_connection", passes)
+    r = await send(signed_in, "POST", ADD, {"url": typed, "token": TOKEN})
+    assert r.status_code == 201, r.text
+    assert r.json()["url"] == stored
+    assert tested == [stored]
+    client = HaClient(stored, TOKEN)
+    try:
+        assert client._ws_url.startswith(websocket)
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.parametrize("typed", ["HTTPS://ha.example.org", "Https://ha.example.org:8123"])
+async def test_the_client_takes_an_upper_case_https_for_a_secure_websocket(typed: str) -> None:
+    # An address stored before the routes lower-cased it.
+    client = HaClient(typed, TOKEN)
+    try:
+        assert client._ws_url.startswith("wss://")
+    finally:
+        await client.aclose()
 
 
 @pytest.mark.parametrize(
@@ -351,6 +419,48 @@ async def test_a_body_that_is_not_an_object_is_refused(signed_in: AsyncClient, b
     assert r.json() == {"detail": "The request is not valid."}
 
 
+# --- testing an address and a token before adding them ---------------------------------------
+
+
+async def test_an_address_and_token_are_tested_without_saving_anything(
+    signed_in: AsyncClient, engine: AsyncEngine, fake_home_assistant: FakeHomeAssistant
+) -> None:
+    body = {"url": f"{fake_home_assistant.base_url}/", "token": TOKEN}
+    r = await send(signed_in, "POST", TRY, body)
+    assert r.status_code == 200
+    assert r.json() == {"outcome": "passed", "part": None, "sentence": None}
+    assert [c["type"] for c in fake_home_assistant.commands] == ["get_config"]
+    fake_home_assistant.refuse_token = True
+    r = await send(signed_in, "POST", TRY, body)
+    assert r.json() == {"outcome": "failed", "part": "config", "sentence": f"{CONFIG_PART} {AUTH}"}
+    async with engine.connect() as conn:
+        assert (await conn.execute(sa.select(schema.sources))).first() is None
+        assert (await conn.execute(sa.select(schema.secrets))).first() is None
+    assert not seen_token(r.text)
+
+
+@pytest.mark.parametrize(
+    ("body", "fields"),
+    [
+        ({}, {"url": NEEDED, "token": NEEDED}),
+        ({"url": "http://192.0.2.10/api", "token": TOKEN}, {"url": URL}),
+        ({"url": "http://192.0.2.10", "token": f"{TOKEN} x"}, {"token": TOKEN_SENTENCE}),
+        ({"url": "http://192.0.2.10", "token": TOKEN, "name": "Home"}, {UNKNOWN: NOT_USED_HERE}),
+        ({"url": "http://192.0.2.10", TOKEN: TOKEN}, {UNKNOWN: NOT_USED_HERE, "token": NEEDED}),
+    ],
+)
+async def test_a_trial_outside_its_bounds_is_refused_without_repeating_the_token(
+    signed_in: AsyncClient,
+    fake_home_assistant: FakeHomeAssistant,
+    body: dict[str, object],
+    fields: dict[str, str],
+) -> None:
+    r = await send(signed_in, "POST", TRY, body)
+    assert r.status_code == 422
+    assert r.json() == {"detail": INVALID, "fields": fields}
+    assert not seen_token(r.text)
+
+
 # --- changing -----------------------------------------------------------------------------------
 
 
@@ -362,20 +472,89 @@ async def test_a_home_assistant_source_is_renamed_turned_off_and_given_a_new_add
         signed_in,
         "PATCH",
         f"{SOURCES}/{source_id}",
-        {"name": " Cabin ", "enabled": False, "url": "https://192.0.2.20:8123/"},
+        {"name": " Cabin ", "enabled": False},
     )
     assert r.status_code == 200, r.text
     body = r.json()
     assert (body["name"], body["enabled"], body["url"], body["state"]) == (
         "Cabin",
         False,
-        "https://192.0.2.20:8123",
+        fake_home_assistant.base_url,
         "off",
     )
-    row = await stored_source(engine, source_id)
-    assert row.config == {"url": "https://192.0.2.20:8123"}
-    # The token stays as it was.
+
+
+async def test_a_new_address_needs_the_token_in_the_same_request(
+    signed_in: AsyncClient,
+    engine: AsyncEngine,
+    fake_home_assistant: FakeHomeAssistant,
+    other_home_assistant: FakeHomeAssistant,
+) -> None:
+    source_id = (await add(signed_in, fake_home_assistant))["id"]
+    r = await send(
+        signed_in, "PATCH", f"{SOURCES}/{source_id}", {"url": other_home_assistant.base_url}
+    )
+    assert r.status_code == 422
+    assert r.json() == {"detail": INVALID, "fields": {"token": ADDRESS_WITHOUT_IT}}
+    # The stored token went nowhere new.
+    assert other_home_assistant.requests == []
+    assert (await stored_source(engine, source_id)).config == {"url": fake_home_assistant.base_url}
+    r = await send(signed_in, "PATCH", f"{SOURCES}/{source_id}", {"token": OTHER_TOKEN})
+    assert r.json() == {"detail": INVALID, "fields": {"token": WITHOUT_AN_ADDRESS}}
     assert await stored_token(engine, source_id) == TOKEN
+
+
+async def test_a_new_address_and_token_are_tested_together_before_they_are_saved(
+    signed_in: AsyncClient,
+    engine: AsyncEngine,
+    fake_home_assistant: FakeHomeAssistant,
+    other_home_assistant: FakeHomeAssistant,
+) -> None:
+    source_id = (await add(signed_in, fake_home_assistant))["id"]
+    before = len(fake_home_assistant.requests)
+    # The old token is refused there, so the pair is not saved.
+    r = await send(
+        signed_in,
+        "PATCH",
+        f"{SOURCES}/{source_id}",
+        {"name": "Cabin", "url": other_home_assistant.base_url, "token": TOKEN},
+    )
+    assert r.status_code == 422
+    assert r.json() == {"detail": f"{CONFIG_PART} {AUTH}", "part": "config"}
+    row = await stored_source(engine, source_id)
+    assert (row.name, row.config) == ("Home", {"url": fake_home_assistant.base_url})
+    r = await send(
+        signed_in,
+        "PATCH",
+        f"{SOURCES}/{source_id}",
+        {"name": "Cabin", "url": f"{other_home_assistant.base_url}/", "token": OTHER_TOKEN},
+    )
+    assert r.status_code == 200, r.text
+    assert (r.json()["name"], r.json()["url"]) == ("Cabin", other_home_assistant.base_url)
+    assert await stored_token(engine, source_id) == OTHER_TOKEN
+    assert [c["type"] for c in other_home_assistant.commands] == ["get_config"]
+    # The stored test reads the stored pair, which is now the new one.
+    r = await send(signed_in, "POST", f"{SOURCES}/{source_id}/test")
+    assert r.json()["outcome"] == "passed"
+    assert len(fake_home_assistant.requests) == before
+    assert not seen_token(r.text)
+
+
+async def test_a_new_address_with_a_bad_token_is_refused_without_a_test(
+    signed_in: AsyncClient,
+    fake_home_assistant: FakeHomeAssistant,
+    other_home_assistant: FakeHomeAssistant,
+) -> None:
+    source_id = (await add(signed_in, fake_home_assistant))["id"]
+    r = await send(
+        signed_in,
+        "PATCH",
+        f"{SOURCES}/{source_id}",
+        {"url": other_home_assistant.base_url, "token": f"{OTHER_TOKEN} x"},
+    )
+    assert r.json() == {"detail": INVALID, "fields": {"token": TOKEN_SENTENCE}}
+    assert other_home_assistant.requests == []
+    assert not seen_token(r.text)
 
 
 async def test_the_local_docker_can_be_turned_off_but_keeps_its_name(
@@ -386,10 +565,16 @@ async def test_the_local_docker_can_be_turned_off_but_keeps_its_name(
     assert r.status_code == 200
     assert (r.json()["enabled"], r.json()["state"]) == (False, "off")
     r = await send(
-        signed_in, "PATCH", f"{SOURCES}/{docker_id}", {"name": "nas", "url": "http://192.0.2.1"}
+        signed_in,
+        "PATCH",
+        f"{SOURCES}/{docker_id}",
+        {"name": "nas", "url": "http://192.0.2.1", "token": TOKEN},
     )
     assert r.status_code == 422
-    assert r.json() == {"detail": INVALID, "fields": {"name": LOCAL_FIXED, "url": LOCAL_FIXED}}
+    assert r.json() == {
+        "detail": INVALID,
+        "fields": {"name": LOCAL_FIXED, "url": LOCAL_FIXED, "token": LOCAL_FIXED},
+    }
     assert (await stored_source(engine, docker_id)).name == "local"
 
 
@@ -401,7 +586,13 @@ async def test_a_change_with_a_bad_value_changes_nothing(
         signed_in,
         "PATCH",
         f"{SOURCES}/{source_id}",
-        {"name": "Cabin", "enabled": "no", "url": "http://192.0.2.20/api", TOKEN: 1},
+        {
+            "name": "Cabin",
+            "enabled": "no",
+            "url": "http://192.0.2.20/api",
+            "token": OTHER_TOKEN,
+            TOKEN: 1,
+        },
     )
     assert r.status_code == 422
     assert r.json() == {
@@ -560,7 +751,14 @@ async def test_the_token_is_in_no_body_and_no_log_record(
             ("PUT", f"{SOURCES}/{source_id}/token", {"token": OTHER_TOKEN}),
             ("PUT", f"{SOURCES}/{source_id}/token", {"token": f"{OTHER_TOKEN} x"}),
             ("POST", f"{SOURCES}/{source_id}/test", None),
-            ("PATCH", f"{SOURCES}/{source_id}", {"url": f"http://127.0.0.1:{unused_tcp_port}"}),
+            (
+                "PATCH",
+                f"{SOURCES}/{source_id}",
+                {"url": f"http://127.0.0.1:{unused_tcp_port}", "token": OTHER_TOKEN},
+            ),
+            ("PATCH", f"{SOURCES}/{source_id}", {"url": "http://192.0.2.10:8123"}),
+            ("POST", TRY, {"url": fake_home_assistant.base_url, "token": TOKEN}),
+            ("POST", TRY, {"url": fake_home_assistant.base_url, "token": f"{TOKEN} x"}),
             ("POST", f"{SOURCES}/{source_id}/test", None),
             ("POST", ADD, new_source(fake_home_assistant, url="http://192.0.2.10/x")),
             ("POST", ADD, {"url": f"http://127.0.0.1:{unused_tcp_port}", "token": TOKEN}),
@@ -604,7 +802,10 @@ async def hub_client(hub: FastAPI, account: Owner) -> AsyncIterator[AsyncClient]
 
 
 async def test_each_change_applies_to_the_open_sources_at_once(
-    hub: FastAPI, hub_client: AsyncClient, fake_home_assistant: FakeHomeAssistant
+    hub: FastAPI,
+    hub_client: AsyncClient,
+    fake_home_assistant: FakeHomeAssistant,
+    other_home_assistant: FakeHomeAssistant,
 ) -> None:
     opened = hub.state.sources
     # The schedule reads the same mapping.
@@ -634,10 +835,18 @@ async def test_each_change_applies_to_the_open_sources_at_once(
     assert third is not second and second._client._http.is_closed
     assert third._client._token == OTHER_TOKEN
 
-    await send(hub_client, "PATCH", f"{SOURCES}/{source_id}", {"url": "http://192.0.2.30:8123"})
+    other_home_assistant.token = TOKEN
+    r = await send(
+        hub_client,
+        "PATCH",
+        f"{SOURCES}/{source_id}",
+        {"url": other_home_assistant.base_url, "token": TOKEN},
+    )
+    assert r.status_code == 200, r.text
     fourth = opened[source_id]
     assert isinstance(fourth, HomeAssistantSource)
-    assert fourth is not third and str(fourth._client._http.base_url) == "http://192.0.2.30:8123"
+    assert fourth is not third
+    assert str(fourth._client._http.base_url) == other_home_assistant.base_url
 
     await send(hub_client, "DELETE", f"{SOURCES}/{source_id}")
     assert source_id not in opened

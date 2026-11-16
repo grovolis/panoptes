@@ -185,10 +185,12 @@ class LiveSources:
         self._live = True
 
     async def close(self) -> None:
-        self._live = False
-        self._changed.clear()
-        await close_sources(self.opened)
-        self.opened.clear()
+        # Under the lock, so that a change being applied cannot open a source after this.
+        async with self._lock:
+            self._live = False
+            self._changed.clear()
+            await close_sources(self.opened)
+            self.opened.clear()
 
     def runs(self, run: RunFunction) -> RunFunction:
         """`run`, made to hold back changes to the sources until the pass has ended."""

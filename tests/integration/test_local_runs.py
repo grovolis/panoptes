@@ -216,3 +216,79 @@ async def test_nothing_is_opened_before_start_or_after_close(engine: AsyncEngine
     await live.close()
     await live.changed(source_id)
     assert live.opened == {}
+
+
+async def test_close_waits_for_the_pass_that_is_running(engine: AsyncEngine) -> None:
+    live = LiveSources(engine, BOX, None)
+    await live.start()
+    source_id = await _home_assistant(engine)
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def run(_engine: AsyncEngine, sources: Mapping[int, Source]) -> Any:
+        started.set()
+        await release.wait()
+        return None
+
+    async def one_pass() -> object:
+        return await live.runs(run)(engine, live.opened)
+
+    running = asyncio.create_task(one_pass())
+    await started.wait()
+    await live.changed(source_id)
+    closing = asyncio.create_task(live.close())
+    await asyncio.sleep(0.01)
+    assert not closing.done()
+    release.set()
+    await running
+    await closing
+    # The change the pass applied as it ended was closed with the rest.
+    assert live.opened == {}
+
+
+class RemovedMidPass:
+    """A source whose row is removed once its streams have been listed, as a DELETE made while
+    the pass is reading it would."""
+
+    def __init__(self, inner: DockerSource, engine: AsyncEngine, source_id: int) -> None:
+        self._inner = inner
+        self._engine = engine
+        self._source_id = source_id
+
+    async def list_streams(self) -> Any:
+        streams = await self._inner.list_streams()
+        async with self._engine.begin() as conn:
+            await store.remove_source(conn, self._source_id)
+        return streams
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
+async def test_a_source_removed_during_a_pass_ends_as_a_sentence_in_its_errors(
+    engine: AsyncEngine, docker: tuple[FakeDocker, DockerSource]
+) -> None:
+    fake, source = docker
+    fake.add(FakeContainer(id="cd" * 32, name="db"))
+    source_id = await _home_assistant(engine)
+    removed = RemovedMidPass(source, engine, source_id)
+    summary = await LocalRuns(BOX)(engine, {source_id: removed})
+    assert summary.errors
+    assert all(isinstance(e, str) and e.endswith(".") for e in summary.errors)
+    assert not any(HA_TOKEN in e for e in summary.errors)
+    async with engine.connect() as conn:
+        assert (await conn.execute(sa.select(schema.streams))).first() is None
+        assert (await conn.execute(sa.select(schema.runs.c.id))).first() is not None
+
+
+async def test_a_pass_skips_a_source_not_yet_opened(engine: AsyncEngine) -> None:
+    live = LiveSources(engine, BOX, None)
+    await live.start()
+    try:
+        # Added after the hub opened its sources, and not yet told of.
+        await _home_assistant(engine)
+        summary = await live.runs(LocalRuns(BOX))(engine, live.opened)
+    finally:
+        await live.close()
+    assert summary.errors == ()
+    async with engine.connect() as conn:
+        assert (await conn.execute(sa.select(schema.streams))).first() is None

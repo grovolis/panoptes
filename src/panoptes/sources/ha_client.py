@@ -99,7 +99,9 @@ class HaClient:
             transport=transport,
         )
         scheme, _, rest = base.partition("://")
-        self._ws_url = f"{'wss' if scheme == 'https' else 'ws'}://{rest}/api/websocket"
+        # In any case, so that an address stored in capitals never sends the token unencrypted.
+        secure = scheme.lower() == "https"
+        self._ws_url = f"{'wss' if secure else 'ws'}://{rest}/api/websocket"
         self._token = token
         self._ws: ClientConnection | None = None
         self._next_id = 1

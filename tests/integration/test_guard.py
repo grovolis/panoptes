@@ -65,6 +65,7 @@ async def test_every_api_route_needs_a_session_except_the_public_ones(
     assert ("POST", "/api/streams/{stream_id}/pin") in protected
     assert ("GET", "/api/sources") in protected
     assert ("POST", "/api/sources/home-assistant") in protected
+    assert ("POST", "/api/sources/home-assistant/test") in protected
     assert ("PATCH", "/api/sources/{source_id}") in protected
     assert ("PUT", "/api/sources/{source_id}/token") in protected
     assert ("POST", "/api/sources/{source_id}/test") in protected
