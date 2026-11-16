@@ -223,8 +223,9 @@ async def _failed(engine: AsyncEngine, attempts: _Attempts, exc: Exception, now_
     if attempts.told or not (lasting or attempts.failures >= TELL_AFTER_ATTEMPTS):
         return
     sentence = (
-        f"An unexpected error ({type(exc).__name__}) stopped it; it is tried again every hour, "
-        "and the hub's log says where it happened."
+        f"An unexpected error ({type(exc).__name__}) stopped it; it is tried again 5 and 15 "
+        "minutes after the first failure and then every hour, and the hub's log says where it "
+        "happened."
     )
     try:
         async with engine.begin() as conn:

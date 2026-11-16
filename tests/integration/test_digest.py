@@ -548,7 +548,11 @@ async def test_failure_raises_digest_failed(
     assert notice.dedupe_key == f"digest_failed:{T}"
     title, text = text_of(notice)
     assert title == "Digest not sent"
-    assert text.startswith("The digest for 15 January 2027 could not be made. An unexpected error")
+    assert text == (
+        "The digest for 15 January 2027 could not be made. An unexpected error (RuntimeError) "
+        "stopped it; it is tried again 5 and 15 minutes after the first failure and then every "
+        "hour, and the hub's log says where it happened."
+    )
     assert [d.channel_id for d in await rows(engine, schema.deliveries)] == [notices]
     assert await attempt(NOW + 80 * MIN - 1) is None
     assert (await attempt(NOW + 80 * MIN)) is not None
