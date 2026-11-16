@@ -40,6 +40,14 @@ export function clock(ms: number, now: number = Date.now()): string {
   return `${day} ${String(at.getFullYear())} ${time}`;
 }
 
+// The day alone, always with its date, for what happens once a day.
+export function dateOf(ms: number, now: number = Date.now()): string {
+  const at = new Date(ms);
+  const date = `${String(at.getDate())} ${MONTHS[at.getMonth()] ?? ""}`;
+  if (at.getFullYear() === new Date(now).getFullYear()) return date;
+  return `${date} ${String(at.getFullYear())}`;
+}
+
 function day(at: Date, today: Date): string {
   if (at.toDateString() === today.toDateString()) return "";
   const date = `${String(at.getDate())} ${MONTHS[at.getMonth()] ?? ""}`;

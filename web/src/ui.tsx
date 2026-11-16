@@ -168,11 +168,17 @@ export function Button(props: {
   );
 }
 
+// Plain is a tag for a fact, which has no state's dot.
 export function Badge(props: {
   tone: "ok" | "att" | "ser" | "neu";
   children: string;
+  plain?: boolean;
 }) {
-  return <span class={`badge ${props.tone}`}>{props.children}</span>;
+  return (
+    <span class={`badge ${props.tone}${props.plain === true ? " plain" : ""}`}>
+      {props.children}
+    </span>
+  );
 }
 
 // The body is the caller's: a table runs edge to edge, prose sits in a

@@ -31,7 +31,7 @@ test("the sidebar marks the current page, counts issues and shows the hub", asyn
     within(main)
       .getAllByRole("link")
       .map((link) => link.textContent),
-  ).toEqual(["Dashboard", "Issues3", "Logs"]);
+  ).toEqual(["Dashboard", "Issues3", "Logs", "Digests"]);
   const configure = within(side).getByRole("navigation", { name: "Configure" });
   expect(
     within(configure)
@@ -44,6 +44,35 @@ test("the sidebar marks the current page, counts issues and shows the hub", asyn
   );
   expect(await within(side).findByText("0.1.0.dev0")).toBeInTheDocument();
   expect(await within(side).findByText("5 min")).toBeInTheDocument();
+});
+
+test("sidebar lists Digests after Logs and marks it when it is current", () => {
+  stubApi({
+    "GET /api/health": healthy,
+    "GET /api/settings/pipeline": { body: { values: {} } },
+  });
+  render(
+    <Shell current="digests" issueCount={undefined}>
+      <h1>Digests</h1>
+    </Shell>,
+  );
+  const side = screen.getByRole("complementary", { name: "Panoptes" });
+  const main = within(side).getByRole("navigation", { name: "Main" });
+  const links = within(main).getAllByRole("link");
+  expect(links.map((link) => link.textContent)).toEqual([
+    "Dashboard",
+    "Issues",
+    "Logs",
+    "Digests",
+  ]);
+  expect(within(main).getByRole("link", { name: "Digests" })).toHaveAttribute(
+    "href",
+    "/digests",
+  );
+  expect(within(main).getByRole("link", { name: "Digests" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
 });
 
 test("the phone menu opens, traps focus, closes on Escape and returns focus", async () => {
@@ -65,6 +94,7 @@ test("the phone menu opens, traps focus, closes on Escape and returns focus", as
     "/",
     "/issues",
     "/logs",
+    "/digests",
     "/ignore-rules",
     "/learning",
     "/settings",

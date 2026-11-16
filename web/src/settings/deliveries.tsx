@@ -1,3 +1,4 @@
+import type { ComponentChildren } from "preact";
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
@@ -7,7 +8,7 @@ import { SETTINGS } from "./channels";
 
 const DELIVERIES = `${SETTINGS}/deliveries`;
 
-type Delivery = {
+export type Delivery = {
   id: number;
   created_ms: number;
   kind: "alert" | "digest" | "notice" | "test";
@@ -42,14 +43,18 @@ function StatusWord(props: { delivery: Delivery }) {
 export function Deliveries(props: {
   deliveries: Delivery[] | null;
   error: string | null;
+  // Diagnostics names the panel for what it is about and says first how many failed.
+  heading?: string;
+  lead?: ComponentChildren;
 }) {
   const heading = useId();
   const { deliveries } = props;
   return (
     <section class="panel" aria-labelledby={heading}>
       <header>
-        <h2 id={heading}>Recent deliveries</h2>
+        <h2 id={heading}>{props.heading ?? "Recent deliveries"}</h2>
       </header>
+      {props.lead}
       {deliveries === null ? (
         <div class="body">
           {props.error === null && (

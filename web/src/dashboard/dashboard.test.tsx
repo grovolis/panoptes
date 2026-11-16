@@ -62,6 +62,7 @@ function need(overrides: Body = {}): Body {
     level: 40,
     error: null,
     muted: false,
+    alert_sent_ms: null,
     ...overrides,
   };
 }
@@ -515,6 +516,81 @@ test("recent activity shows its text and links to an issue", async () => {
   expect(within(panel).getByText("app image changed")).toBeInTheDocument();
 });
 
+test('need shows "Alert sent 13:13"', async () => {
+  const sent = new Date().setHours(13, 13, 0, 0);
+  open(
+    dashboard({
+      verdict: { state: "attention", needs: 2 },
+      needs: [
+        need({ alert_sent_ms: sent }),
+        need({ issue_id: 43, title: "ERROR two" }),
+      ],
+    }),
+  );
+  const needs = await screen.findByRole("region", { name: "Needs attention" });
+  const table = within(needs).getByRole("table");
+  const [alerted, quiet] = within(table).getAllByRole("row").slice(1);
+  const tag = within(alerted as HTMLElement).getByText("Alert sent 13:13");
+  // A fact, not a state: a neutral tag without the state's dot.
+  expect(tag).toHaveClass("badge", "neu", "plain");
+  expect(within(quiet as HTMLElement).queryByText(/Alert sent/)).toBeNull();
+});
+
+test("an alert sent on an earlier day names the day", async () => {
+  const sent = new Date(2026, 10, 3, 9, 12).getTime();
+  open(
+    dashboard({
+      verdict: { state: "attention", needs: 1 },
+      needs: [need({ alert_sent_ms: sent })],
+    }),
+  );
+  await screen.findByRole("region", { name: "Needs attention" });
+  expect(screen.getByText(`Alert sent ${clock(sent)}`)).toBeInTheDocument();
+});
+
+test("alert and digest lines in the activity link where they can", async () => {
+  open(
+    dashboard({
+      activity: [
+        {
+          at_ms: Date.now() - MIN,
+          kind: "alert",
+          text: "Alert sent: zigbee2mqtt",
+          issue_id: null,
+          digest_id: null,
+        },
+        {
+          at_ms: Date.now() - 2 * MIN,
+          kind: "digest",
+          text: "Daily digest sent",
+          issue_id: null,
+          digest_id: 7,
+        },
+        {
+          at_ms: Date.now() - 3 * MIN,
+          kind: "delivery",
+          text: "A notification could not be delivered",
+          issue_id: null,
+          digest_id: null,
+        },
+      ],
+    }),
+  );
+  const panel = await screen.findByRole("region", { name: "Recent activity" });
+  expect(
+    within(panel).getByText("Alert sent: zigbee2mqtt"),
+  ).toBeInTheDocument();
+  expect(
+    within(panel).queryByRole("link", { name: "Alert sent: zigbee2mqtt" }),
+  ).toBeNull();
+  expect(
+    within(panel).getByRole("link", { name: "Daily digest sent" }),
+  ).toHaveAttribute("href", "/digests/7");
+  expect(
+    within(panel).getByText("A notification could not be delivered"),
+  ).toBeInTheDocument();
+});
+
 test("shows the model stages and today's cost", async () => {
   open(
     dashboard({
@@ -683,8 +759,10 @@ test("refreshes every interval and on focus, and says when it is stale", async (
   await screen.findByText("Nothing needs your attention");
   expect(fetched.to("GET /api/dashboard")).toHaveLength(1);
 
+  // Preact installs the timer up to 100 ms after the render, so a whole interval
+  // is not always enough.
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.advanceTimersByTimeAsync(61_000);
   });
   expect(fetched.to("GET /api/dashboard")).toHaveLength(2);
   expect(await screen.findByText("7")).toBeInTheDocument();

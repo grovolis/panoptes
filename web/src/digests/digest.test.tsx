@@ -1,0 +1,240 @@
+import { fireEvent, render, screen, within } from "@testing-library/preact";
+import { expect, test } from "vitest";
+
+import { App } from "../app";
+import { dateOf } from "../format";
+import { signedInRoutes, stubApi } from "../test-helpers";
+
+const DAY = 86_400_000;
+const END = new Date(2026, 10, 12, 8, 0).getTime();
+const HOSTILE = "<img src=x onerror=alert(1)> **now** @everyone";
+
+type Body = Record<string, unknown>;
+
+function item(overrides: Body = {}): Body {
+  return {
+    issue_id: 4,
+    title: "Database refused the connection",
+    source: "nas",
+    stream: "web",
+    category: "new",
+    severity: "alert",
+    count: 3,
+    summary: "The web server cannot reach its database.",
+    flapping: false,
+    known_since_learning: false,
+    ...overrides,
+  };
+}
+
+function digest(overrides: Body = {}): Body {
+  return {
+    id: 7,
+    period_start_ms: END - DAY,
+    period_end_ms: END,
+    created_ms: END + 10_000,
+    kind: "summary",
+    delivered: "sent",
+    reason_sentence: null,
+    summary: {
+      broke: "The web server lost its database.",
+      still_broken: "The backup job still fails.",
+      can_wait: "A certificate expires next month.",
+    },
+    items: [item()],
+    counts: { nas: { web: { new: 1 }, "": { open: 2 } } },
+    muted: 0,
+    ignored: 0,
+    ...overrides,
+  };
+}
+
+function open(body: Body | { status: number; body: Body }) {
+  const reply = "status" in body ? body : { body };
+  const fetched = stubApi(signedInRoutes({ "GET /api/digests/7": reply }));
+  window.history.replaceState(null, "", "/digests/7");
+  render(<App />);
+  return fetched;
+}
+
+test("shows the three paragraphs under their headings", async () => {
+  open(digest());
+  await screen.findByRole("heading", {
+    level: 1,
+    name: `Digest for ${dateOf(END)}`,
+  });
+  expect(document.title).toBe(`Digest for ${dateOf(END)} · Panoptes`);
+  const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
+  expect(within(crumbs).getByRole("link", { name: "Digests" })).toHaveAttribute(
+    "href",
+    "/digests",
+  );
+  const summary = screen.getByRole("region", { name: "Summary" });
+  const headings = within(summary)
+    .getAllByRole("heading", { level: 3 })
+    .map((h) => h.textContent);
+  expect(headings).toEqual(["What broke", "Still broken", "Can wait"]);
+  expect(summary).toHaveTextContent("The web server lost its database.");
+  expect(summary).toHaveTextContent("The backup job still fails.");
+  expect(summary).toHaveTextContent("A certificate expires next month.");
+  expect(screen.queryByText(/Written without the model/)).toBeNull();
+});
+
+test("digest renders model text as text", async () => {
+  open(
+    digest({
+      summary: { broke: HOSTILE, still_broken: "", can_wait: "" },
+      items: [item({ title: HOSTILE, summary: HOSTILE })],
+      counts: { [HOSTILE]: { [HOSTILE]: { new: 1 } } },
+    }),
+  );
+  await screen.findByRole("heading", { level: 1, name: /^Digest for/ });
+  const summary = screen.getByRole("region", { name: "Summary" });
+  expect(summary).toHaveTextContent(HOSTILE);
+  expect(document.querySelector("img")).toBeNull();
+  expect(document.body.innerHTML).not.toContain("<img");
+  // A paragraph with nothing in it says so instead of leaving a heading bare.
+  expect(summary).toHaveTextContent("Nothing to say.");
+});
+
+test("list digest shows the reason", async () => {
+  open(
+    digest({
+      kind: "list",
+      summary: null,
+      reason_sentence:
+        "No key is stored for the digest's provider, so it was made as a list.",
+    }),
+  );
+  await screen.findByRole("heading", { level: 1, name: /^Digest for/ });
+  const reason = screen.getByRole("region", {
+    name: "Written without the model",
+  });
+  expect(reason).toHaveTextContent(
+    "No key is stored for the digest's provider, so it was made as a list.",
+  );
+  expect(screen.queryByRole("region", { name: "Summary" })).toBeNull();
+  expect(screen.getByText("List")).toBeInTheDocument();
+});
+
+test("groups the items by category, each linking to its issue", async () => {
+  open(
+    digest({
+      items: [
+        item(),
+        item({
+          issue_id: 5,
+          title: "Backup failed",
+          category: "open",
+          stream: null,
+          flapping: true,
+          known_since_learning: true,
+          severity: "digest",
+          summary: "",
+        }),
+        item({ issue_id: 6, title: "Disk was full", category: "fixed" }),
+      ],
+    }),
+  );
+  await screen.findByRole("heading", { level: 1, name: /^Digest for/ });
+  const news = screen.getByRole("region", { name: "New" });
+  expect(
+    within(news).getByRole("link", {
+      name: "Database refused the connection",
+    }),
+  ).toHaveAttribute("href", "/issues/4");
+  expect(news).toHaveTextContent("web on nas");
+  expect(news).toHaveTextContent("Seen 3 times");
+  expect(news).toHaveTextContent("The web server cannot reach its database.");
+  const open_ = screen.getByRole("region", { name: "Still open" });
+  expect(
+    within(open_).getByRole("link", { name: "Backup failed" }),
+  ).toHaveAttribute("href", "/issues/5");
+  expect(open_).toHaveTextContent("nas");
+  expect(open_).toHaveTextContent("Keeps coming back");
+  expect(open_).toHaveTextContent("There since learning");
+  expect(screen.getByRole("region", { name: "Fixed" })).toHaveTextContent(
+    "Disk was full",
+  );
+  expect(screen.queryByRole("region", { name: "Worse" })).toBeNull();
+});
+
+test("the counts for each source and stream are a table", async () => {
+  open(digest({ muted: 2, ignored: 1 }));
+  await screen.findByRole("heading", { level: 1, name: /^Digest for/ });
+  const counts = screen.getByRole("region", { name: "Counts" });
+  const table = within(counts).getByRole("table");
+  expect(table).toHaveClass("stack-sm");
+  expect(
+    within(table)
+      .getAllByRole("columnheader")
+      .map((h) => h.textContent),
+  ).toEqual(["Source", "Stream", "New", "Worse", "Still open", "Fixed"]);
+  const rows = within(table)
+    .getAllByRole("row")
+    .slice(1)
+    .map((row) =>
+      within(row)
+        .getAllByRole("cell")
+        .map((cell) => cell.textContent),
+    );
+  expect(rows).toEqual([
+    ["nas", "web", "1", "0", "0", "0"],
+    ["nas", "The source as a whole", "0", "0", "2", "0"],
+  ]);
+  expect(counts).toHaveTextContent("2 muted and 1 ignored are not listed.");
+});
+
+test("an all-clear says there was nothing to report", async () => {
+  open(
+    digest({
+      kind: "all_clear",
+      summary: null,
+      items: [],
+      counts: {},
+      muted: 1,
+    }),
+  );
+  await screen.findByRole("heading", { level: 1, name: /^Digest for/ });
+  expect(
+    screen.getByText("Nothing to report for this period."),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText("1 muted and 0 ignored are not listed."),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Counts" })).toBeNull();
+});
+
+test("an unknown digest shows No such digest", async () => {
+  open({ status: 404, body: { detail: "No such digest." } });
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "No such digest" }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("link", { name: "Go to the digests" }),
+  ).toHaveAttribute("href", "/digests");
+});
+
+test("a digest the hub cannot read says so and can be read again", async () => {
+  const fetched = stubApi(
+    signedInRoutes({
+      "GET /api/digests/7": [
+        { status: 500, body: { detail: "The database is busy." } },
+        { body: digest() },
+      ],
+    }),
+  );
+  window.history.replaceState(null, "", "/digests/7");
+  render(<App />);
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The database is busy.",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(
+    await screen.findByRole("heading", {
+      level: 1,
+      name: `Digest for ${dateOf(END)}`,
+    }),
+  ).toBeInTheDocument();
+  expect(fetched.to("GET /api/digests/7")).toHaveLength(2);
+});

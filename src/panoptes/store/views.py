@@ -8,10 +8,13 @@ from sqlalchemy import and_, case, func, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.db.schema import (
+    deliveries,
+    digests,
     issue_events,
     issue_samples,
     issues,
     model_calls,
+    notifications,
     patterns,
     runs,
     sources,
@@ -66,6 +69,7 @@ _ISSUE_VERBS = {
     "pinned": "was pinned",
     "ignored": "was ignored",
     "verdict": "was assessed",
+    "alert_sent": "was alerted",
 }
 _CHANGE_TEXTS = {
     "created": "{} was started as a new container",
@@ -110,6 +114,8 @@ class Need:
     level: int | None
     error: str | None
     muted: bool
+    # When the alert for the issue's current episode was first sent, else None.
+    alert_sent_ms: int | None
 
 
 @dataclass(frozen=True)
@@ -172,6 +178,7 @@ class Activity:
     # Plain words from stored values, already redacted; the page shows it as text.
     text: str
     issue_id: int | None
+    digest_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -206,6 +213,7 @@ class IssueRow:
     during_learning: bool
     severity: str | None
     stream_pin: str | None
+    alert_sent_ms: int | None
 
 
 @dataclass(frozen=True)
@@ -263,6 +271,21 @@ def is_muted(muted_until_ms: int | None, now_ms: int) -> bool:
 
 
 # --- the needs list ----------------------------------------------------------------------------
+
+
+def _alert_sent_ms() -> Any:
+    """The newest `alert_sent` event of the issue's current episode. One from before the episode
+    began belongs to an alert for the last one."""
+    e = issue_events.c
+    return (
+        select(func.max(e.at_ms))
+        .where(
+            e.issue_id == issues.c.id,
+            e.type == "alert_sent",
+            e.at_ms >= issues.c.episode_started_ms,
+        )
+        .scalar_subquery()
+    )
 
 
 def _rank() -> Any:
@@ -330,6 +353,7 @@ def _needs_query(now_ms: int) -> Any:
             c.last_seen_ms,
             c.episode_started_ms,
             c.escalated_ms,
+            _alert_sent_ms().label("alert_sent_ms"),
             _rank().label("rank"),
             sources.c.name.label("source_name"),
             streams.c.name.label("stream_name"),
@@ -371,6 +395,7 @@ async def _issue_needs(conn: AsyncConnection, now_ms: int, limit: int) -> list[N
                 error=None,
                 # Muted issues are left out of the list.
                 muted=False,
+                alert_sent_ms=row.alert_sent_ms,
             )
         )
     return found
@@ -447,7 +472,14 @@ async def _unreachable_needs(
         return []
     c = issues.c
     rows = await conn.execute(
-        select(c.source_id, c.id, c.title, c.count.label("occurrences"), c.muted_until_ms)
+        select(
+            c.source_id,
+            c.id,
+            c.title,
+            c.count.label("occurrences"),
+            c.muted_until_ms,
+            _alert_sent_ms().label("alert_sent_ms"),
+        )
         .where(
             c.source_id.in_([s.id for _, s in down]),
             c.stream_id.is_(None),
@@ -476,6 +508,7 @@ async def _unreachable_needs(
                 level=None,
                 error=s.last_error,
                 muted=issue is not None and is_muted(issue.muted_until_ms, now_ms),
+                alert_sent_ms=None if issue is None else issue.alert_sent_ms,
             )
         )
     return needs
@@ -517,6 +550,7 @@ async def _unread_needs(conn: AsyncConnection) -> list[Need]:
             level=None,
             error=row.last_error,
             muted=False,
+            alert_sent_ms=None,
         )
         for row in rows
     ]
@@ -750,6 +784,65 @@ async def _last_run(conn: AsyncConnection) -> tuple[int, int] | None:
 # --- activity ----------------------------------------------------------------------------------
 
 
+async def _notification_items(conn: AsyncConnection) -> list[Activity]:
+    """What was sent, once for each notification at its first real send (a dry run's logged
+    delivery is not one), and each delivery that failed for good. A test is the owner's own and
+    answers on the spot, so it is not news."""
+    n = notifications.c
+    d = deliveries.c
+    first_sent = func.min(d.sent_ms).label("sent_ms")
+    sent = await conn.execute(
+        select(
+            first_sent,
+            n.kind,
+            n.title,
+            n.digest_id,
+            digests.c.kind.label("digest_kind"),
+            streams.c.name.label("stream_name"),
+            sources.c.kind.label("source_kind"),
+            sources.c.name.label("source_name"),
+        )
+        .select_from(
+            notifications.join(deliveries, d.notification_id == n.id)
+            .outerjoin(digests, digests.c.id == n.digest_id)
+            .outerjoin(streams, streams.c.id == n.stream_id)
+            .outerjoin(sources, sources.c.id == n.source_id)
+        )
+        .where(n.kind.in_(("alert", "digest")), d.status == "sent")
+        .group_by(n.id)
+        .order_by(first_sent.desc(), n.id.desc())
+        .limit(MAX_ACTIVITY)
+    )
+    items = []
+    for row in sent:
+        if row.kind == "digest":
+            text = (
+                "Daily digest sent: all clear"
+                if row.digest_kind == "all_clear"
+                else "Daily digest sent"
+            )
+            items.append(Activity(row.sent_ms, "digest", text, None, row.digest_id))
+            continue
+        if row.stream_name is not None:
+            place = row.stream_name
+        elif row.source_name is not None:
+            place = source_label(row.source_kind, row.source_name)
+        else:
+            # A roll-up of several places is named by its own title.
+            place = row.title
+        items.append(Activity(row.sent_ms, "alert", f"Alert sent: {place}", None))
+    failed = await conn.execute(
+        select(d.last_attempt_ms)
+        .join(notifications, n.id == d.notification_id)
+        .where(d.status == "failed", n.kind != "test", d.last_attempt_ms.is_not(None))
+        .order_by(d.last_attempt_ms.desc(), d.id.desc())
+        .limit(MAX_ACTIVITY)
+    )
+    for (at_ms,) in failed:
+        items.append(Activity(at_ms, "delivery", "A notification could not be delivered", None))
+    return items
+
+
 async def _activity(conn: AsyncConnection, found: list[_Source], now_ms: int) -> list[Activity]:
     e = issue_events.c
     rows = await conn.execute(
@@ -765,6 +858,8 @@ async def _activity(conn: AsyncConnection, found: list[_Source], now_ms: int) ->
         .join(issues, issues.c.id == e.issue_id)
         .join(sources, sources.c.id == issues.c.source_id)
         .outerjoin(streams, streams.c.id == issues.c.stream_id)
+        # An alert is one line however many issues it covered, which `_notification_items` has.
+        .where(e.type != "alert_sent")
         .order_by(e.at_ms.desc(), e.id.desc())
         .limit(MAX_ACTIVITY)
     )
@@ -783,6 +878,7 @@ async def _activity(conn: AsyncConnection, found: list[_Source], now_ms: int) ->
     for at_ms, kind, name in changes:
         text = _CHANGE_TEXTS.get(kind, "{} changed").format(name)
         items.append(Activity(at_ms, "change", text, None))
+    items.extend(await _notification_items(conn))
     for source in found:
         label = source_label(source.kind, source.name)
         if source.unreachable_since_ms is not None:
@@ -882,6 +978,7 @@ def _row_query() -> Any:
             c.severity,
             streams.c.pin.label("stream_pin"),
             c.baseline_per_hour,
+            _alert_sent_ms().label("alert_sent_ms"),
         )
         .join(sources, sources.c.id == c.source_id)
         .outerjoin(streams, streams.c.id == c.stream_id)
@@ -909,6 +1006,7 @@ def _issue_row(row: Any, now_ms: int) -> IssueRow:
         during_learning=row.during_learning,
         severity=row.severity,
         stream_pin=row.stream_pin,
+        alert_sent_ms=row.alert_sent_ms,
     )
 
 

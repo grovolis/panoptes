@@ -41,6 +41,7 @@ from panoptes.store.notify import (
     SWITCH,
     Assignment,
     Channel,
+    DeliveryRow,
     NotificationSettings,
     add_channel,
     channel_problems,
@@ -299,25 +300,22 @@ async def test_channel(channel_id: str, request: Request) -> JSONResponse:
     return JSONResponse({"outcome": outcome.outcome, "sentence": outcome.sentence})
 
 
+def delivery_body(row: DeliveryRow) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "created_ms": row.created_ms,
+        "kind": row.kind,
+        "title": row.title,
+        "channel": row.channel,
+        "status": row.status,
+        "attempts": row.attempts,
+        "sent_ms": row.sent_ms,
+        "error": row.error,
+    }
+
+
 @router.get("/api/settings/notifications/deliveries")
 async def read_deliveries(request: Request) -> JSONResponse:
     async with request.app.state.engine.connect() as conn:
         rows = await recent_deliveries(conn)
-    return JSONResponse(
-        {
-            "deliveries": [
-                {
-                    "id": row.id,
-                    "created_ms": row.created_ms,
-                    "kind": row.kind,
-                    "title": row.title,
-                    "channel": row.channel,
-                    "status": row.status,
-                    "attempts": row.attempts,
-                    "sent_ms": row.sent_ms,
-                    "error": row.error,
-                }
-                for row in rows
-            ]
-        }
-    )
+    return JSONResponse({"deliveries": [delivery_body(row) for row in rows]})

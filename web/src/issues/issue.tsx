@@ -37,6 +37,7 @@ export type IssueRow = {
   stream_pin: Pin | null;
   flapping: boolean;
   during_learning: boolean;
+  alert_sent_ms: number | null;
 };
 
 // Every key can be null: the hub passes on what the stored verdict holds.
@@ -197,6 +198,11 @@ function Tags(props: { issue: IssueRow }) {
       )}
       {issue.flapping && <Badge tone="neu">Keeps coming back</Badge>}
       {issue.during_learning && <Badge tone="neu">Seen while learning</Badge>}
+      {issue.alert_sent_ms !== null && (
+        <Badge tone="neu" plain>
+          {`Alert sent ${clock(issue.alert_sent_ms)}`}
+        </Badge>
+      )}
     </div>
   );
 }
@@ -754,6 +760,12 @@ function Changes(props: { changes: Change[] }) {
   );
 }
 
+// Ochre marks a worsening and indigo an alert Panoptes sent.
+const DOTS: Record<string, string> = {
+  escalated: " att",
+  alert_sent: " acc",
+};
+
 function History(props: { events: Happening[] }) {
   return (
     <Panel title="History">
@@ -763,10 +775,7 @@ function History(props: { events: Happening[] }) {
         <ol class="timeline">
           {props.events.map((event, index) => (
             <li key={`${String(event.at_ms)}-${String(index)}`}>
-              <span
-                class={event.type === "escalated" ? "dot att" : "dot"}
-                aria-hidden="true"
-              />
+              <span class={`dot${DOTS[event.type] ?? ""}`} aria-hidden="true" />
               <span>
                 <span>{happened(event)}</span>
                 <time dateTime={new Date(event.at_ms).toISOString()}>

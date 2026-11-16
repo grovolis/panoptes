@@ -45,6 +45,7 @@ type Need = {
   level: number | null;
   error: string | null;
   muted: boolean;
+  alert_sent_ms: number | null;
 };
 
 export type StreamView = {
@@ -78,6 +79,7 @@ type Activity = {
   kind: string;
   text: string;
   issue_id: number | null;
+  digest_id: number | null;
 };
 
 export type DashboardBody = {
@@ -439,6 +441,11 @@ function Needs(props: { body: DashboardBody; now: number }) {
                   <span class="badges">
                     <Tag badges={NEED_BADGES} state={need.reason} />
                     {need.muted && <Badge tone="neu">Muted</Badge>}
+                    {need.alert_sent_ms !== null && (
+                      <Badge tone="neu" plain>
+                        {`Alert sent ${clock(need.alert_sent_ms, props.now)}`}
+                      </Badge>
+                    )}
                   </span>
                 </td>
                 <td class="title">
@@ -667,6 +674,12 @@ function Pipeline(props: {
   );
 }
 
+function activityLink(item: Activity): string | null {
+  if (item.issue_id !== null) return `/issues/${String(item.issue_id)}`;
+  if (item.digest_id !== null) return `/digests/${String(item.digest_id)}`;
+  return null;
+}
+
 function Feed(props: { activity: Activity[]; now: number }) {
   return (
     <Panel title="Recent activity">
@@ -674,22 +687,23 @@ function Feed(props: { activity: Activity[]; now: number }) {
         <p class="body muted">Nothing has happened yet.</p>
       ) : (
         <ul class="feed">
-          {props.activity.map((item, index) => (
-            <li key={`${String(item.at_ms)}-${String(index)}`}>
-              <time dateTime={new Date(item.at_ms).toISOString()}>
-                {clock(item.at_ms, props.now)}
-              </time>
-              <span class="what">
-                {item.issue_id === null ? (
-                  item.text
-                ) : (
-                  <Link href={`/issues/${String(item.issue_id)}`}>
-                    {item.text}
-                  </Link>
-                )}
-              </span>
-            </li>
-          ))}
+          {props.activity.map((item, index) => {
+            const link = activityLink(item);
+            return (
+              <li key={`${String(item.at_ms)}-${String(index)}`}>
+                <time dateTime={new Date(item.at_ms).toISOString()}>
+                  {clock(item.at_ms, props.now)}
+                </time>
+                <span class="what">
+                  {link === null ? (
+                    item.text
+                  ) : (
+                    <Link href={link}>{item.text}</Link>
+                  )}
+                </span>
+              </li>
+            );
+          })}
         </ul>
       )}
     </Panel>

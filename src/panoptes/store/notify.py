@@ -727,3 +727,13 @@ async def recent_deliveries(conn: AsyncConnection, limit: int = 50) -> list[Deli
         .limit(limit)
     )
     return [DeliveryRow(*row) for row in rows]
+
+
+async def failed_deliveries_since(conn: AsyncConnection, since_ms: int) -> int:
+    """How many deliveries ended as failed, their last attempt at or after `since_ms`."""
+    found = await conn.execute(
+        select(func.count()).where(
+            deliveries.c.status == "failed", deliveries.c.last_attempt_ms >= since_ms
+        )
+    )
+    return int(found.scalar_one())

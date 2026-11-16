@@ -41,6 +41,7 @@ function row(overrides: Body = {}): Body {
     pin: null,
     flapping: false,
     during_learning: false,
+    alert_sent_ms: null,
     ...overrides,
   };
 }
@@ -182,6 +183,41 @@ test("shows the issue as the design lays it out", async () => {
   expect(
     items.map((item) => item.firstChild?.nextSibling?.firstChild?.textContent),
   ).toEqual(["Got worse", "First seen"]);
+});
+
+test("issue history marks alert sent", async () => {
+  const sent = new Date().setHours(13, 13, 0, 0);
+  open(
+    detail({
+      alert_sent_ms: sent,
+      events: [
+        { at_ms: sent, type: "alert_sent", detail: { notification_id: 3 } },
+        { at_ms: Date.now() - 50 * MIN, type: "escalated", detail: {} },
+      ],
+    }),
+  );
+  await screen.findByRole("heading", {
+    level: 1,
+    name: "Device not responding",
+  });
+  // The tag sits with the status, as the design has it, and is no state.
+  const tag = screen.getByText("Alert sent 13:13");
+  expect(tag).toHaveClass("badge", "neu", "plain");
+  const history = screen.getByRole("region", { name: "History" });
+  const [alerted, worse] = within(history).getAllByRole("listitem");
+  expect(alerted).toHaveTextContent("Alert sent");
+  expect(alerted?.querySelector(".dot")).toHaveClass("acc");
+  expect(worse?.querySelector(".dot")).toHaveClass("att");
+  expect(worse?.querySelector(".dot")).not.toHaveClass("acc");
+});
+
+test("an issue without a sent alert has no tag", async () => {
+  open(detail());
+  await screen.findByRole("heading", {
+    level: 1,
+    name: "Device not responding",
+  });
+  expect(screen.queryByText(/Alert sent/)).toBeNull();
 });
 
 test("mute for a day posts for_minutes 1440 and shows Muted until", async () => {
