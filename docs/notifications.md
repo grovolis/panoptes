@@ -6,7 +6,7 @@ Panoptes sends what needs attention through [Apprise](https://github.com/caronc/
 
 A channel is one place messages go, added in one of three ways.
 
-- **Email**, from the SMTP server, its port, the security (STARTTLS, SSL or none), the user name and password if the server needs a login, the sender and the recipient. A password without a user name is refused, since the address could not carry it.
+- **Email**, from the SMTP server, its port, the security (STARTTLS, SSL or none), the user name and password if the server needs a login, the sender, the recipient and an optional sender name. A password without a user name is refused, since the address could not carry it. The sender name is what a mail client shows as who the message is from, so with the name `Panoptes` a message arrives from `Panoptes <notifications@example.org>`; it starts as `Panoptes` for a new channel, and leaving it empty sends from the bare address. It is at most 60 characters, with no line breaks and none of `<`, `>`, `"`, `'`, `:` or a backslash (a name Apprise cannot read, or that could end the name or start a header), and nothing the redactor would change. It is part of the sealed address like the rest of the form, so it is never shown again, and replacing the address starts the form empty, which sends from the bare address until a name is typed. A channel added before the name existed keeps sending from the bare address.
 - **Pushover**, from the user key, the application token, an optional device and the priority (-2 to 2).
 - **Any other service** as an Apprise URL, such as `ntfy://`, `discord://` or `json://` for a webhook. Apprise's documentation lists them.
 

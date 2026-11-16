@@ -56,6 +56,7 @@ export type EmailAddress = {
   password: string;
   sender: string;
   recipient: string;
+  sender_name: string;
 };
 
 export type PushoverAddress = {
@@ -343,6 +344,7 @@ type Plain = {
   username: string;
   sender: string;
   recipient: string;
+  sender_name: string;
   device: string;
   priority: string;
 };
@@ -354,9 +356,14 @@ const EMPTY_PLAIN: Plain = {
   username: "",
   sender: "",
   recipient: "",
+  sender_name: "",
   device: "",
   priority: "0",
 };
+
+// A new channel's mail is from Panoptes unless the owner says otherwise; a replaced address
+// starts empty like every other field, since the name is part of the address.
+const NEW_PLAIN: Plain = { ...EMPTY_PLAIN, sender_name: "Panoptes" };
 
 type Secrets = {
   password: RefObject<HTMLInputElement | null>;
@@ -406,6 +413,7 @@ function takeAddress(kind: Kind, plain: Plain, secrets: Secrets): AddressBody {
         password: take(secrets.password),
         sender: plain.sender.trim(),
         recipient: plain.recipient.trim(),
+        sender_name: plain.sender_name.trim(),
       },
     };
   }
@@ -434,6 +442,7 @@ function addressFields(kind: Kind): string[] {
       "email.password",
       "email.sender",
       "email.recipient",
+      "email.sender_name",
     ];
   }
   if (kind === "pushover") {
@@ -529,6 +538,16 @@ function AddressFields(props: {
           error={errors["email.recipient"]}
           onInput={(recipient) => {
             set({ recipient });
+          }}
+        />
+        <TextField
+          label="Sender name"
+          value={plain.sender_name}
+          placeholder="Panoptes"
+          hint="Shown as who the mail is from. Leave empty to send from the address alone."
+          error={errors["email.sender_name"]}
+          onInput={(sender_name) => {
+            set({ sender_name });
           }}
         />
       </div>
@@ -664,7 +683,7 @@ export function ChannelForm(props: {
   };
   const [name, setName] = useState("");
   const [kind, setKind] = useState<Kind>("email");
-  const [plain, setPlain] = useState<Plain>(EMPTY_PLAIN);
+  const [plain, setPlain] = useState<Plain>(NEW_PLAIN);
   const [assignment, setAssignment] = useState<Assignment>(initial);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const secrets = useSecrets();
@@ -698,7 +717,7 @@ export function ChannelForm(props: {
         throw caught;
       }
       setName("");
-      setPlain(EMPTY_PLAIN);
+      setPlain(NEW_PLAIN);
       setAssignment(initial);
       setAdded(`${created.name} is added.`);
       props.onSaved(created);

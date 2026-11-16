@@ -25,6 +25,7 @@ from panoptes.notify.addresses import (
     MAX_EMAIL,
     MAX_PASSWORD,
     MAX_PUSHOVER,
+    MAX_SENDER_NAME,
     MAX_USERNAME,
     EmailForm,
     PushoverForm,
@@ -83,6 +84,10 @@ _FORM_SENTENCES = {
         "password": f"Must be at most {MAX_PASSWORD} printable characters.",
         "sender": f"Must be an email address of at most {MAX_EMAIL} characters.",
         "recipient": f"Must be an email address of at most {MAX_EMAIL} characters.",
+        "sender_name": (
+            f"Must be at most {MAX_SENDER_NAME} characters, with no line breaks and none of "
+            "< > \" ' : or a backslash, and nothing that looks like a secret."
+        ),
     },
     "pushover": {
         "user_key": _TOKEN,

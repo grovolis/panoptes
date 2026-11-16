@@ -16,6 +16,7 @@ from pydantic.dataclasses import dataclass
 from pydantic_core import PydanticCustomError
 
 import panoptes.notify  # noqa: F401  (silences Apprise's logger before it is used)
+from panoptes.pipeline.redact import Redactor
 
 ADDRESS = "The channel's address is not one Panoptes can use."
 MAX_URL = 2_000
@@ -23,6 +24,10 @@ MAX_USERNAME = 200
 MAX_PASSWORD = 500
 MAX_EMAIL = 254
 MAX_PUSHOVER = 100
+MAX_SENDER_NAME = 60
+# Apprise refuses a name holding `:` or `'` as well as the characters that would end the name
+# or start a header.
+_NOT_IN_A_SENDER_NAME = frozenset("<>\"\\':")
 
 # Kept in memory: the root filesystem is read-only, and nothing is written outside /data.
 ASSET = AppriseAsset(storage_mode=PersistentStoreMode.MEMORY)
@@ -58,6 +63,9 @@ class EmailForm:
     password: StrictStr
     sender: StrictStr
     recipient: StrictStr
+    # Empty sends from the bare address. It travels inside the sealed address, so a channel
+    # added before it has none until its address is replaced.
+    sender_name: StrictStr = ""
 
     @field_validator("host")
     @classmethod
@@ -93,6 +101,21 @@ class EmailForm:
         if len(value) > MAX_EMAIL or not _printable(value) or not _EMAIL.fullmatch(value):
             raise PydanticCustomError("email", "Not an email address.")
         return value
+
+    @field_validator("sender_name")
+    @classmethod
+    def _sender_name(cls, value: str) -> str:
+        name = value.strip()
+        if (
+            len(name) > MAX_SENDER_NAME
+            or not _printable(name)
+            or _NOT_IN_A_SENDER_NAME.intersection(name)
+            # The name is shown in the mail client, so an address or a secret pasted into it
+            # is refused as it is in a channel's name.
+            or Redactor().redact(name) != name
+        ):
+            raise PydanticCustomError("sender_name", "Not a sender name.")
+        return name
 
 
 @dataclass(frozen=True, config=_FORMS)
@@ -130,7 +153,7 @@ def email_url(form: EmailForm) -> str:
         for name, value in (
             ("smtp", form.host),
             ("mode", _SECURITY_MODE[form.security]),
-            ("from", form.sender),
+            ("from", f"{form.sender_name} <{form.sender}>" if form.sender_name else form.sender),
             ("to", form.recipient),
         )
     )
