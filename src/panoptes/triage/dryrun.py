@@ -3,7 +3,8 @@ notifications.
 
 Every request here has been through the redactor and the privacy level already, so what is shown
 is what would have left the machine; a key is never read for a dry run, so it cannot be shown.
-The model's own instructions are the same bytes in every request and are told once.
+The model's own instructions are the same bytes in every request of a job and are told once for
+each job. A request without a stream is the digest's.
 """
 
 import logging
@@ -15,7 +16,9 @@ from panoptes.triage.request import BuiltRequest, StreamRef
 logger = logging.getLogger(__name__)
 
 
-def _where(stream: StreamRef) -> str:
+def _where(stream: StreamRef | None) -> str:
+    if stream is None:
+        return "the digest"
     return stream.source if stream.stream is None else f"{stream.source} / {stream.stream}"
 
 
@@ -24,7 +27,7 @@ def _lines(text: str) -> list[str]:
     return [shown(line) for line in text.splitlines()]
 
 
-def _heading(number: int, stream: StreamRef, built: BuiltRequest) -> str:
+def _heading(number: int, stream: StreamRef | None, built: BuiltRequest) -> str:
     request = built.request
     return (
         f"Request {number}, {shown(_where(stream))}, model {shown(request.model)}, "
@@ -37,15 +40,17 @@ class DryRunLog:
     instructions only the first time."""
 
     def __init__(self) -> None:
-        self._told = False
+        self._told: set[str] = set()
         self._number = 0
 
-    def __call__(self, stream: StreamRef, built: BuiltRequest) -> None:
-        if not self._told:
-            self._told = True
+    def __call__(self, stream: StreamRef | None, built: BuiltRequest) -> None:
+        fixed = built.request.fixed
+        if fixed not in self._told:
+            self._told.add(fixed)
             logger.info(
-                "Dry run: every request begins with this, which is the same each time.\n%s",
-                "\n".join(_lines(built.request.fixed)),
+                "Dry run: every %s request begins with this, which is the same each time.\n%s",
+                "digest" if stream is None else "triage",
+                "\n".join(_lines(fixed)),
             )
         self._number += 1
         logger.info(
@@ -60,11 +65,11 @@ class DryRunReport:
     after it, to print once it ends."""
 
     def __init__(self) -> None:
-        self.requests: list[tuple[StreamRef, BuiltRequest]] = []
+        self.requests: list[tuple[StreamRef | None, BuiltRequest]] = []
         # The channel's name and the message as plain text.
         self.notifications: list[tuple[str, str]] = []
 
-    def __call__(self, stream: StreamRef, built: BuiltRequest) -> None:
+    def __call__(self, stream: StreamRef | None, built: BuiltRequest) -> None:
         self.requests.append((stream, built))
 
     def notification(self, channel: str, text: str) -> None:
@@ -81,9 +86,18 @@ class DryRunReport:
                 "or no provider is chosen."
             )
         else:
-            lines += ["", "Every request begins with this, which is the same each time.", ""]
-            lines += _lines(self.requests[0][1].request.fixed)
+            told: set[str] = set()
             for number, (stream, built) in enumerate(self.requests, start=1):
+                fixed = built.request.fixed
+                if fixed not in told:
+                    told.add(fixed)
+                    job = "digest" if stream is None else "triage"
+                    lines += [
+                        "",
+                        f"Every {job} request begins with this, which is the same each time.",
+                        "",
+                        *_lines(fixed),
+                    ]
                 lines += ["", _heading(number, stream, built), *_lines(built.request.data)]
             count = len(self.requests)
             lines += ["", f"{count} request{'' if count == 1 else 's'} would have been sent."]
@@ -98,19 +112,26 @@ class DryRunReport:
         return "\n".join(lines) + "\n"
 
     def as_json(self) -> dict[str, Any]:
+        triage = [built for stream, built in self.requests if stream is not None]
         return {
-            "fixed": self.requests[0][1].request.fixed if self.requests else None,
-            "requests": [
-                {
-                    "source": stream.source,
-                    "stream": stream.stream,
-                    "model": built.request.model,
-                    "max_tokens": built.request.max_tokens,
-                    "data": built.request.data,
-                }
-                for stream, built in self.requests
-            ],
+            # Triage's instructions; the digest's go with its request.
+            "fixed": triage[0].request.fixed if triage else None,
+            "requests": [_request_json(stream, built) for stream, built in self.requests],
             "notifications": [
                 {"channel": channel, "text": text} for channel, text in self.notifications
             ],
         }
+
+
+def _request_json(stream: StreamRef | None, built: BuiltRequest) -> dict[str, Any]:
+    request = built.request
+    found: dict[str, Any] = {
+        "source": None if stream is None else stream.source,
+        "stream": None if stream is None else stream.stream,
+        "model": request.model,
+        "max_tokens": request.max_tokens,
+        "data": request.data,
+    }
+    if stream is None:
+        found |= {"job": "digest", "fixed": request.fixed}
+    return found

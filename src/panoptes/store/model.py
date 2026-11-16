@@ -32,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from panoptes.crypto import SecretBox, SecretUnreadable
 from panoptes.db.schema import model_calls, settings
 from panoptes.db.schema import spend_events as spend_events_table
+from panoptes.model.base import Effort
 from panoptes.model.presets import PRESETS, Capability, Price
 from panoptes.pipeline.redact import Redactor
 from panoptes.store.secrets import get_secret
@@ -50,6 +51,7 @@ _MAX_MONEY = Decimal(1_000_000_000)
 MIN_CAP_USD, MAX_CAP_USD = Decimal("0.01"), Decimal(100_000)
 MIN_TOKEN_CAP, MAX_TOKEN_CAP = 1_000, 10_000_000_000
 _MAX_NAME_ECHOED = 80
+MIN_DIGEST_TOKENS, MAX_DIGEST_TOKENS = 512, 8_192
 
 
 def key_name(preset_id: str) -> str:
@@ -194,6 +196,10 @@ class ModelSettings(BaseModel):
     timeout_seconds: StrictInt = Field(default=60, ge=MIN_TIMEOUT, le=MAX_TIMEOUT)
     monthly_cap_usd: CapUsd | None = None
     monthly_token_cap: StrictInt | None = Field(default=None, ge=MIN_TOKEN_CAP, le=MAX_TOKEN_CAP)
+    # The digest is one request a day that summarises, so it may think longer than triage, which
+    # keeps a low effort and a token limit by the size of its request.
+    digest_effort: Effort = "medium"
+    digest_max_tokens: StrictInt = Field(default=2_048, ge=MIN_DIGEST_TOKENS, le=MAX_DIGEST_TOKENS)
 
     @field_validator("about_setup")
     @classmethod
@@ -228,6 +234,10 @@ _SENTENCES = {
     ),
     "monthly_token_cap": (
         f"Must be a whole number from {MIN_TOKEN_CAP} to {MAX_TOKEN_CAP}, or null."
+    ),
+    "digest_effort": "Must be low, medium or high.",
+    "digest_max_tokens": (
+        f"Must be a whole number from {MIN_DIGEST_TOKENS} to {MAX_DIGEST_TOKENS}."
     ),
     "triage": "Must be an object.",
     "digest": "Must be an object.",

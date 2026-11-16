@@ -1,0 +1,84 @@
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
+
+from panoptes.digest.schedule import date_text, due_period
+from panoptes.store.notify import NotificationSettings
+
+H = 3_600_000
+DAY = 24 * H
+
+
+def ms(
+    year: int, month: int, day: int, hour: int, minute: int, second: int = 0, zone: str = "UTC"
+) -> int:
+    tz = UTC if zone == "UTC" else ZoneInfo(zone)
+    return int(datetime(year, month, day, hour, minute, second, tzinfo=tz).timestamp() * 1000)
+
+
+def at(time: str = "08:00", zone: str = "UTC") -> NotificationSettings:
+    return NotificationSettings(digest_time=time, digest_timezone=zone)
+
+
+def test_due_at_the_time() -> None:
+    now = ms(2027, 1, 15, 8, 0, 10)
+    yesterday = ms(2027, 1, 14, 8, 0)
+    assert due_period(now, at(), yesterday) == (yesterday, ms(2027, 1, 15, 8, 0))
+
+
+def test_not_due_before_the_time() -> None:
+    yesterday = ms(2027, 1, 14, 8, 0)
+    assert due_period(ms(2027, 1, 15, 7, 59, 59), at(), yesterday) is None
+
+
+def test_the_first_digest_covers_the_day_before_it() -> None:
+    end = ms(2027, 1, 15, 8, 0)
+    assert due_period(end + 1, at(), None) == (end - DAY, end)
+
+
+def test_one_digest_after_downtime() -> None:
+    three_days_ago = ms(2027, 1, 12, 8, 0)
+    end = ms(2027, 1, 15, 8, 0)
+    assert due_period(ms(2027, 1, 15, 13, 0), at(), three_days_ago) == (three_days_ago, end)
+    # Once it is made, nothing more is due that day.
+    assert due_period(ms(2027, 1, 15, 13, 1), at(), end) is None
+
+
+def test_catch_up_capped_at_seven_days() -> None:
+    end = ms(2027, 1, 15, 8, 0)
+    assert due_period(end + H, at(), end - 30 * DAY) == (end - 7 * DAY, end)
+
+
+def test_dst_day() -> None:
+    london = at("01:30", "Europe/London")
+    # The clocks went forward at 01:00 GMT on 28 March 2027, so 01:30 was never shown that day,
+    # and back at 01:00 GMT on 31 October 2027, when 01:30 was shown twice.
+    saturday = ms(2027, 3, 27, 1, 30, zone="Europe/London")
+    spring = due_period(saturday + DAY, london, saturday)
+    assert spring is not None
+    assert spring[1] - spring[0] == 23 * H
+    assert due_period(spring[1] + 2 * H, london, spring[1]) is None
+    monday = due_period(spring[1] + DAY + H, london, spring[1])
+    assert monday is not None and monday[1] - monday[0] == DAY
+
+    saturday = ms(2027, 10, 30, 1, 30, zone="Europe/London")
+    autumn = due_period(saturday + 25 * H, london, saturday)
+    assert autumn is not None
+    assert autumn[1] - autumn[0] == 25 * H
+    # The first 01:30 of that day is passed over, so there is one digest, at the second.
+    assert due_period(saturday + 24 * H + 1, london, saturday) is None
+    assert due_period(autumn[1] + H, london, autumn[1]) is None
+
+
+def test_timezone_change_does_not_repeat() -> None:
+    made = ms(2027, 1, 15, 8, 0)
+    athens = at("08:00", "Europe/Athens")
+    # 08:00 in Athens is 06:00 UTC, before the digest already made today.
+    assert due_period(ms(2027, 1, 15, 9, 0), athens, made) is None
+    assert due_period(ms(2027, 1, 16, 5, 59), athens, made) is None
+    assert due_period(ms(2027, 1, 16, 6, 0), athens, made) == (made, ms(2027, 1, 16, 6, 0))
+
+
+def test_the_date_is_in_the_digests_time_zone() -> None:
+    end = ms(2027, 1, 15, 23, 30)
+    assert date_text(end, "UTC") == "15 January 2027"
+    assert date_text(end, "Europe/Athens") == "16 January 2027"

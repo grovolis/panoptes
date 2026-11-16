@@ -394,7 +394,8 @@ digests = Table(
     Column("period_end_ms", BigInteger, nullable=False),
     Column("created_ms", BigInteger, nullable=False),
     Column("kind", Text, nullable=False),
-    # Why the digest was made without the model, as a sentence for the owner.
+    # Why the digest was made without the model: a gate's reason, `provider:<kind>`, `capped`,
+    # `invalid_answer` and the like, which `digest.make.reason_sentence` reads for the owner.
     Column("reason", Text),
     Column("summary", JSON),
     Column("items", JSON, nullable=False),

@@ -1,4 +1,5 @@
-"""What a call to a model costs, the monthly caps, and whether triage may call a model at all.
+"""What a call to a model costs, the monthly caps, and whether triage or the digest may call a
+model at all.
 
 Spend is counted in whole micro-dollars. Every call is written to `model_calls` at its worst-case
 cost before it is sent and settled at its real cost afterwards, so that a call that times out, a
@@ -6,7 +7,7 @@ pass that is stopped and a hub that dies mid-request all leave their reservation
 """
 
 import math
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -85,7 +86,7 @@ def reservation_micro(request_bytes: int, max_tokens: int, price: Price | None) 
 
 @dataclass(frozen=True)
 class Gate:
-    """Whether triage may call a model in this pass, and with what. One consistent view of the
+    """Whether a job may call a model now, and with what: for triage, one consistent view of the
     settings for the whole pass."""
 
     available: bool
@@ -130,15 +131,25 @@ async def spend_state(conn: AsyncConnection, settings: ModelSettings, now_ms: in
     return Spend(month, spent, tokens, state)
 
 
-def triage_choice(settings: ModelSettings) -> tuple[Preset | None, str | None, Price | None]:
-    """The preset, model and price triage uses, which the gate and the cost preview share so
-    that an estimate is always of what a pass would call."""
-    job = settings.triage
+Choice = tuple[Preset | None, str | None, Price | None]
+
+
+def _choice(job: JobSettings, default_model: Callable[[Preset], str | None]) -> Choice:
     preset = None if job.preset is None else PRESETS[job.preset]
-    model = None if preset is None else job.model or preset.triage_model
+    model = None if preset is None else job.model or default_model(preset)
     if preset is None or model is None:
         return preset, model, None
     return preset, model, price_for(preset, model, job.price)
+
+
+def triage_choice(settings: ModelSettings) -> Choice:
+    """The preset, model and price triage uses, which the gate and the cost preview share so
+    that an estimate is always of what a pass would call."""
+    return _choice(settings.triage, lambda preset: preset.triage_model)
+
+
+def digest_choice(settings: ModelSettings) -> Choice:
+    return _choice(settings.digest, lambda preset: preset.digest_model)
 
 
 async def triage_gate(
@@ -147,8 +158,28 @@ async def triage_gate(
     """`dry_run` is a caller asking for one without the setting, as `run-once --dry-run` does for
     its one pass, so that the owner's own setting is never touched."""
     settings = await get_model_settings(conn)
-    job = settings.triage
-    preset, model, price = triage_choice(settings)
+    return await _gate(conn, box, now_ms, settings, settings.triage, triage_choice, dry_run)
+
+
+async def digest_gate(
+    conn: AsyncConnection, box: SecretBox, now_ms: int, *, dry_run: bool = False
+) -> Gate:
+    """As `triage_gate`, for the digest's own provider and model; the caps and the key of each
+    preset are the same for both jobs."""
+    settings = await get_model_settings(conn)
+    return await _gate(conn, box, now_ms, settings, settings.digest, digest_choice, dry_run)
+
+
+async def _gate(
+    conn: AsyncConnection,
+    box: SecretBox,
+    now_ms: int,
+    settings: ModelSettings,
+    job: JobSettings,
+    choose: Callable[[ModelSettings], Choice],
+    dry_run: bool,
+) -> Gate:
+    preset, model, price = choose(settings)
 
     def closed(reason: GateReason, price: Price | None = None) -> Gate:
         return Gate(False, reason, preset, model, None, price, job, settings)

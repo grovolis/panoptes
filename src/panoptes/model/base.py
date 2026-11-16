@@ -6,6 +6,7 @@ from decimal import Decimal
 from typing import Any, Literal, Protocol
 
 Stop = Literal["done", "truncated", "refused"]
+Effort = Literal["low", "medium", "high"]
 ErrorKind = Literal[
     "unreachable", "timeout", "auth", "rate_limited", "refused_request", "bad_response"
 ]
@@ -20,6 +21,10 @@ class ModelRequest:
     schema: Mapping[str, Any]
     max_tokens: int
     timeout_s: float
+    # How hard the model thinks before it answers, where the provider takes it: only the
+    # Anthropic adapter sends it, since OpenAI-compatible servers refuse a reasoning effort for a
+    # model that does not reason.
+    effort: Effort = "low"
 
 
 @dataclass(frozen=True)

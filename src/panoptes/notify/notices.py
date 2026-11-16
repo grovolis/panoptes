@@ -13,14 +13,14 @@ way, since being told long after the fact is not news.
 
 import logging
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime, tzinfo
+from datetime import UTC, datetime
 from decimal import Decimal
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.db.schema import channels, deliveries, notifications, sources
+from panoptes.digest.schedule import date_text
 from panoptes.notify.courier import OnFailed
 from panoptes.notify.message import Message, Section
 from panoptes.store.model import SpendEvent, spend_events
@@ -39,20 +39,6 @@ _MINUTE_MS = 60_000
 # The count at which the owner is warned that Strict privacy is running out of numbers.
 NEAR_PLACEHOLDERS = 90_000
 _TOKEN_KINDS = frozenset({"token_warning", "token_cap"})
-_MONTHS = (
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-)
 # Only an alert or the digest is news when it cannot be delivered; a notice or a test that fails
 # is on the Notifications page, and a notice about a notice would have no end.
 _REPORTED_KINDS = {"alert": "An alert", "digest": "The digest"}
@@ -233,18 +219,13 @@ async def delivery_failed(conn: AsyncConnection, delivery_id: int, now_ms: int) 
     )
 
 
-def _zone(name: str) -> tzinfo | None:
-    return ZoneInfo(name) if name else None
-
-
 async def digest_failed(
     conn: AsyncConnection, period_end_ms: int, sentence: str, now_ms: int
 ) -> None:
     """Tell the notice channels that the digest ending at `period_end_ms` could not be made, and
     why, once for each period."""
     settings = await get_notification_settings(conn)
-    day = datetime.fromtimestamp(period_end_ms / 1000, _zone(settings.digest_timezone))
-    date = f"{day.day} {_MONTHS[day.month - 1]} {day.year}"
+    date = date_text(period_end_ms, settings.digest_timezone)
     body = f"The digest for {date} could not be made. {sentence}"
     await create_notification(
         conn,

@@ -94,6 +94,20 @@ class BuiltRequest:
         return len(self.request.data.encode("utf-8"))
 
 
+def redact_for_model(value: str, redactor: Redactor) -> str:
+    """Text from outside as it may go to a model: redacted, with key lines taken out."""
+    return _without_key_lines(redactor.redact(_encodable(value)))
+
+
+def cut_bytes(value: str, limit: int) -> str:
+    """At most `limit` bytes of UTF-8, with the mark of a cut when anything was left off."""
+    return _cut(value, limit)
+
+
+def iso_utc(ms: int) -> str:
+    return _iso(ms)
+
+
 def build_request(
     stream: StreamRef,
     groups: Sequence[TriageGroup],
@@ -110,7 +124,7 @@ def build_request(
         raise ValueError("A triage request needs at least one group.")
 
     def redacted(value: str) -> str:
-        return _without_key_lines(redactor.redact(_encodable(value)))
+        return redact_for_model(value, redactor)
 
     def clean(value: str) -> str:
         # Redaction first, so that the hiding sees no secret.

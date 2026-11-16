@@ -16,16 +16,18 @@ through untouched."""
 import ipaddress
 import re
 from bisect import bisect_left
-from collections.abc import Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 
-from sqlalchemy.ext.asyncio import AsyncConnection
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.store.placeholders import TooManyPlaceholders, assign_placeholders, load_placeholders
 
 __all__ = [
+    "Gathered",
     "Placeholders",
     "TooManyPlaceholders",
     "UnpreparedValue",
+    "build_hidden",
     "find_private",
     "prepare_placeholders",
 ]
@@ -278,3 +280,38 @@ async def prepare_placeholders(
     if missing:
         numbers.update(await assign_placeholders(conn, missing))
     return Placeholders(numbers)
+
+
+class Gathered:
+    """A `hide` that hides nothing and keeps what it was given, so that a first build of a
+    request tells what is to be numbered."""
+
+    def __init__(self) -> None:
+        self.texts: list[str] = []
+        self.names: list[str] = []
+
+    def __call__(self, text: str) -> str:
+        self.texts.append(text)
+        return text
+
+    def name(self, text: str) -> str:
+        self.names.append(text)
+        return text
+
+
+type Prepare = Callable[[AsyncConnection, Iterable[str], Iterable[str]], Awaitable[Placeholders]]
+
+
+async def build_hidden[T](
+    engine: AsyncEngine, build: Callable[..., T], prepare: Prepare | None = None
+) -> tuple[T, Placeholders]:
+    """A request built under Strict. `build` takes `hide` and `hide_name`; a first build only
+    gathers what is to be hidden and is never sent, the numbers are committed in a transaction of
+    their own, and the request is then built again with them. Raises `TooManyPlaceholders` past
+    the limit, when the request must not be sent. `prepare` numbers the values, by default
+    `prepare_placeholders`."""
+    seen = Gathered()
+    build(hide=seen, hide_name=seen.name)
+    async with engine.begin() as conn:
+        placeholders = await (prepare or prepare_placeholders)(conn, seen.texts, seen.names)
+    return build(hide=placeholders.hide, hide_name=placeholders.hide_name), placeholders
