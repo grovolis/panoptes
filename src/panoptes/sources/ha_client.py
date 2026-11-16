@@ -113,6 +113,10 @@ class HaClient:
     ) -> TextReply:
         """GET a log as text. A body longer than `max_bytes` is kept up to its last whole line
         within them."""
+        if self._http.is_closed:
+            # A source given a new token or address is closed once the pass ends, while the logs
+            # view may still hold it.
+            raise SourceUnreachable(UNREACHABLE)
         headers = {"Accept": "text/plain", "Range": range_header}
         # A refused token, a lost connection or a failing server ends the source's pass, as the
         # other streams would fail the same way; an odd answer is that read's error alone.
@@ -223,6 +227,54 @@ class HaClient:
                 await socket.close()
         # Every failure to open ends the pass: a refused token is not tried again until the next.
         raise ConnectionLost(failure)
+
+
+CONFIG_PART = "Panoptes could not read Home Assistant's configuration over its WebSocket API."
+LOGS_PART = (
+    "Panoptes could not read Home Assistant's core log through the Supervisor, which needs Home "
+    "Assistant OS and a token of an administrator."
+)
+# Inside the time-outs of each step together, so that the page that waits on it is not left
+# waiting for a minute.
+CHECK_TIMEOUT = 30.0
+# The newest entry of the core log, with a positive count: a range without one can be the whole
+# journal.
+CHECK_RANGE = "entries=:-1:1"
+_CHECK_BYTES = 64 * 1024
+
+
+class ConnectionFailure(NamedTuple):
+    # `config` or `logs`.
+    part: str
+    # The part's sentence and then the client's.
+    sentence: str
+
+
+async def check_connection(
+    url: str, token: str, *, transport: httpx.AsyncBaseTransport | None = None
+) -> ConnectionFailure | None:
+    """Read Home Assistant's configuration over the WebSocket API and the newest entry of the
+    core log over REST, as the source would; None when both answer."""
+    client = HaClient(url, token, transport=transport)
+    part, sentence = "config", BAD_RESPONSE
+    try:
+        async with asyncio.timeout(CHECK_TIMEOUT):
+            config = await client.ws({"type": "get_config"})
+            await client.close_ws()
+            if isinstance(config, dict):
+                part = "logs"
+                reply = await client.get_text(
+                    "/api/hassio/core/logs", CHECK_RANGE, max_bytes=_CHECK_BYTES
+                )
+                if reply.status in (httpx.codes.OK, httpx.codes.PARTIAL_CONTENT):
+                    return None
+    except TimeoutError:
+        sentence = TIMEOUT
+    except SourceUnreachable as exc:
+        sentence = str(exc)
+    finally:
+        await client.aclose()
+    return ConnectionFailure(part, f"{LOGS_PART if part == 'logs' else CONFIG_PART} {sentence}")
 
 
 async def _read_capped(response: httpx.Response, max_bytes: int) -> tuple[bytes, bool]:

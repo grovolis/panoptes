@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from typing import Any
@@ -11,13 +12,17 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from accounts import BOX, PASSWORD, SECRET, Clock, Owner, csrf_headers, sign_in
 from fakes.docker import FakeContainer, FakeDocker
+from fakes.home_assistant import TOKEN as HA_TOKEN
+from fakes.home_assistant import FakeHomeAssistant
 from panoptes.api.app import create_app
 from panoptes.api.setup import MAX_PENDING, PENDING_MS, PendingSetup, PendingSetups, announce_setup
+from panoptes.api.sources import ALREADY_ADDED, URL
 from panoptes.auth.passwords import hash_password
 from panoptes.config import Settings
 from panoptes.db.schema import sources
 from panoptes.pipeline.runner import run_once
 from panoptes.sources.docker import DockerSource
+from panoptes.sources.ha_client import AUTH, CONFIG_PART
 from panoptes.store import pipeline as store
 from panoptes.store.auth import (
     create_account,
@@ -645,6 +650,77 @@ async def test_the_docker_step_and_finish_need_a_session(client: AsyncClient) ->
     assert (await client.get("/api/setup/docker")).status_code == 401
     assert (await post(client, "/api/setup/docker", {"watch": True})).status_code == 401
     assert (await post(client, "/api/setup/finish")).status_code == 401
+
+
+# --- the Home Assistant step --------------------------------------------------------------------
+
+HA_STEP = "/api/setup/home-assistant"
+
+
+async def test_the_home_assistant_step_tests_and_adds_one_instance(
+    client_signed_in: AsyncClient, engine: AsyncEngine, fake_home_assistant: FakeHomeAssistant
+) -> None:
+    body = {"url": fake_home_assistant.base_url, "token": HA_TOKEN}
+    r = await post(client_signed_in, HA_STEP, body)
+    assert r.status_code == 201, r.text
+    added = r.json()
+    assert (added["kind"], added["name"], added["token_set"]) == (
+        "home_assistant",
+        "Home Assistant",
+        True,
+    )
+    assert [c["type"] for c in fake_home_assistant.commands] == ["get_config"]
+    # One instance in the wizard, before any second test is made.
+    r = await post(client_signed_in, HA_STEP, body | {"name": "Cabin"})
+    assert (r.status_code, r.json()) == (409, {"detail": ALREADY_ADDED})
+    assert [c["type"] for c in fake_home_assistant.commands] == ["get_config"]
+    # The API itself takes a second.
+    r = await post(client_signed_in, "/api/sources/home-assistant", body | {"name": "Cabin"})
+    assert r.status_code == 201
+    async with engine.connect() as conn:
+        assert len(await store.ha_source_urls(conn)) == 2
+    assert HA_TOKEN not in r.text
+
+
+async def test_the_home_assistant_step_reports_a_failed_test_and_adds_nothing(
+    client_signed_in: AsyncClient, engine: AsyncEngine, fake_home_assistant: FakeHomeAssistant
+) -> None:
+    fake_home_assistant.refuse_token = True
+    body = {"url": fake_home_assistant.base_url, "token": HA_TOKEN}
+    r = await post(client_signed_in, HA_STEP, body)
+    assert (r.status_code, r.json()) == (422, {"detail": f"{CONFIG_PART} {AUTH}", "part": "config"})
+    r = await post(client_signed_in, HA_STEP, body | {"url": "http://192.0.2.10:8123/api"})
+    assert r.json() == {"detail": "Some settings are not valid.", "fields": {"url": URL}}
+    assert HA_TOKEN not in r.text
+    async with engine.connect() as conn:
+        assert await store.ha_source_urls(conn) == {}
+
+
+async def test_two_home_assistant_steps_at_once_add_one(
+    client_signed_in: AsyncClient, engine: AsyncEngine, fake_home_assistant: FakeHomeAssistant
+) -> None:
+    body = {"url": fake_home_assistant.base_url, "token": HA_TOKEN}
+    answers = await asyncio.gather(
+        post(client_signed_in, HA_STEP, body), post(client_signed_in, HA_STEP, body)
+    )
+    assert sorted(r.status_code for r in answers) == [201, 409]
+    async with engine.connect() as conn:
+        assert len(await store.ha_source_urls(conn)) == 1
+
+
+async def test_skipping_the_home_assistant_step_adds_nothing(
+    client_signed_in: AsyncClient, engine: AsyncEngine
+) -> None:
+    r = await post(client_signed_in, f"{HA_STEP}/skip")
+    assert r.status_code == 204
+    async with engine.connect() as conn:
+        assert await store.ha_source_urls(conn) == {}
+
+
+async def test_the_home_assistant_step_needs_a_session(client: AsyncClient) -> None:
+    body = {"url": "http://192.0.2.10:8123", "token": HA_TOKEN}
+    assert (await post(client, HA_STEP, body)).status_code == 401
+    assert (await post(client, f"{HA_STEP}/skip")).status_code == 401
 
 
 async def test_finish_marks_setup_complete(

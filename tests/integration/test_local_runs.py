@@ -1,4 +1,7 @@
-from collections.abc import AsyncIterator
+import asyncio
+import logging
+from collections.abc import AsyncIterator, Mapping
+from typing import Any
 
 import pytest
 import sqlalchemy as sa
@@ -6,9 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from accounts import BOX
 from fakes.docker import FakeContainer, FakeDocker, client_for
+from fakes.home_assistant import TOKEN as HA_TOKEN
 from panoptes.db import schema
+from panoptes.sources.base import Source
 from panoptes.sources.docker import DockerSource
-from panoptes.sources.local import LocalRuns
+from panoptes.sources.home_assistant import HomeAssistantSource
+from panoptes.sources.local import LiveSources, LocalRuns
 from panoptes.store import pipeline as store
 
 
@@ -77,3 +83,136 @@ async def test_a_name_that_cannot_be_stored_is_one_of_the_passes_errors(
     [error] = s.errors
     assert "RuntimeError" in error and "locked" not in error
     assert s.run_id is not None and s.events_read == 0
+
+
+# --- the open sources follow the database --------------------------------------------------------
+
+
+class Recorded:
+    """A source that only records whether it was closed."""
+
+    closed = False
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
+async def _home_assistant(engine: AsyncEngine, **values: object) -> int:
+    async with engine.begin() as conn:
+        source_id = await store.add_home_assistant_source(
+            conn, BOX, name="Home", url="http://192.0.2.10:8123", token=HA_TOKEN, now_ms=0
+        )
+        if values:
+            await conn.execute(
+                sa.update(schema.sources).where(schema.sources.c.id == source_id).values(**values)
+            )
+    return source_id
+
+
+@pytest.fixture
+async def live(engine: AsyncEngine) -> AsyncIterator[LiveSources]:
+    sources = LiveSources(engine, BOX, None)
+    await sources.start()
+    yield sources
+    await sources.close()
+
+
+async def test_a_change_waits_for_the_pass_that_is_running(
+    engine: AsyncEngine, live: LiveSources
+) -> None:
+    source_id = await _home_assistant(engine)
+    old = Recorded()
+    live.opened[source_id] = old  # type: ignore[assignment]
+    started, release = asyncio.Event(), asyncio.Event()
+    seen: list[object] = []
+
+    async def run(_engine: AsyncEngine, sources: Mapping[int, Source]) -> Any:
+        started.set()
+        await release.wait()
+        # What the pass reads stays as it was until it ends.
+        seen.append(sources.get(source_id))
+        return None
+
+    async def one_pass() -> object:
+        return await live.runs(run)(engine, live.opened)
+
+    running = asyncio.create_task(one_pass())
+    await started.wait()
+    await live.changed(source_id)
+    still: object = live.opened[source_id]
+    assert still is old and not old.closed
+    release.set()
+    await running
+    assert seen == [old]
+    assert old.closed
+    assert isinstance(live.opened[source_id], HomeAssistantSource)
+
+
+async def test_a_change_between_passes_applies_at_once(
+    engine: AsyncEngine, live: LiveSources
+) -> None:
+    source_id = await _home_assistant(engine)
+    await live.changed(source_id)
+    opened = live.opened[source_id]
+    assert isinstance(opened, HomeAssistantSource)
+    async with engine.begin() as conn:
+        await store.set_source_enabled(conn, source_id, False)
+    await live.changed(source_id)
+    assert source_id not in live.opened
+    async with engine.begin() as conn:
+        await store.remove_source(conn, source_id)
+    await live.changed(source_id)
+    assert source_id not in live.opened
+
+
+async def test_the_local_docker_is_never_reopened(engine: AsyncEngine) -> None:
+    live = LiveSources(engine, BOX, "unix:///nonexistent/docker.sock")
+    await live.start()
+    try:
+        [(docker_id, docker)] = live.opened.items()
+        assert isinstance(docker, DockerSource)
+        async with engine.begin() as conn:
+            await store.set_source_enabled(conn, docker_id, False)
+        await live.changed(docker_id)
+        assert live.opened[docker_id] is docker
+    finally:
+        await live.close()
+    assert live.opened == {}
+
+
+async def test_a_change_that_fails_is_tried_again_by_the_next_pass(
+    engine: AsyncEngine,
+    live: LiveSources,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    source_id = await _home_assistant(engine)
+
+    async def broken(conn: Any, source_id: int) -> None:
+        raise RuntimeError(HA_TOKEN)
+
+    monkeypatch.setattr(store, "get_source", broken)
+    with caplog.at_level(logging.DEBUG):
+        await live.changed(source_id)
+    assert source_id not in live.opened
+    assert "could not be opened again (RuntimeError)" in caplog.text
+    assert HA_TOKEN not in caplog.text
+    monkeypatch.undo()
+
+    async def run(_engine: AsyncEngine, sources: Mapping[int, Source]) -> Any:
+        return None
+
+    await live.runs(run)(engine, live.opened)
+    assert isinstance(live.opened[source_id], HomeAssistantSource)
+
+
+async def test_nothing_is_opened_before_start_or_after_close(engine: AsyncEngine) -> None:
+    live = LiveSources(engine, BOX, None)
+    source_id = await _home_assistant(engine)
+    await live.changed(source_id)
+    assert live.opened == {}
+    await live.start()
+    assert source_id in live.opened
+    await live.close()
+    await live.changed(source_id)
+    assert live.opened == {}
