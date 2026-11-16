@@ -15,6 +15,7 @@ holds each pattern to that.
 
 import hashlib
 import ipaddress
+import json
 import re
 from collections.abc import Callable
 
@@ -27,6 +28,8 @@ _LINE_LIMIT = 4096
 # hostile text in up to seven; the limit only ends the loop and is well above that.
 _MAX_PASSES = 16
 _SEPARATOR = " | "
+_LOGGER_LIMIT = 60
+_ERROR_LIMIT = 300
 
 _ASCII = re.ASCII
 _ASCII_I = re.ASCII | re.IGNORECASE
@@ -316,10 +319,96 @@ def _last_line(body: str, first_end: int) -> str | None:
     return closing
 
 
+# A structured line is told by what it says about itself, in these keys and in this order of
+# preference. Every other key, nested objects above all, differs from one line to the next
+# without being a different problem: a proxy's request and headers made one issue per variant.
+_STRUCTURED_MESSAGE = ("msg", "message", "@m", "@mt", "event")
+_STRUCTURED_LEVEL = ("level", "lvl", "severity", "@l")
+_STRUCTURED_LOGGER = ("logger", "name", "component", "module")
+_STRUCTURED_ERROR = ("error", "err", "exception")
+
+
+# The redactor read the line as JSON text, escapes and all, and `json.loads` decodes them again:
+# `\u003d` is `=`, `\/` is `/`, so a secret it could not recognise would come out whole in the
+# title. Only `\"` and `\\` leave the text the redactor saw as it is, so a line with any other
+# escape is not read decoded. Decoded fields must also hold nothing that cleaning removes from
+# text: controls, surrogates and bidirectional controls.
+_UNSAFE = re.compile("[\x00-\x1f\x7f-\x9f\ud800-\udfff\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+
+
+class _Disguised(Exception):
+    pass
+
+
+def _clean(value: str) -> str:
+    if _UNSAFE.search(value):
+        raise _Disguised
+    return value
+
+
+def _text_of(fields: dict[str, object], keys: tuple[str, ...]) -> str | None:
+    for key in keys:
+        value = fields.get(key)
+        if isinstance(value, str) and value.strip():
+            return _clean(value)
+    return None
+
+
+def _level_of(fields: dict[str, object]) -> str | None:
+    for key in _STRUCTURED_LEVEL:
+        value = fields.get(key)
+        if isinstance(value, str) and value.strip():
+            # `Error` and `error` are one problem.
+            return _clean(value).lower()
+        # A bool is an int to Python and not a level.
+        if isinstance(value, int | float) and not isinstance(value, bool):
+            return str(value)
+    return None
+
+
+def _structured(line: str) -> str | None:
+    """The shape of a JSON log line before masking, or None if the line is not one.
+
+    A line is structured when it is a JSON object of at most `_LINE_LIMIT` characters with a
+    message in one of the message keys. The shape is the level and logger, a colon, the message,
+    and the error if the line has one at its top level; whichever of level and logger is missing
+    is left out, and the colon with them when there are neither. A line whose level, logger,
+    message or error is not safe to read decoded is not structured.
+    """
+    line = line.strip()
+    if not line.startswith("{") or len(line) > _LINE_LIMIT:
+        return None
+    if "\\" in line.replace("\\\\", "").replace('\\"', ""):
+        return None
+    try:
+        fields = json.loads(line)
+    except ValueError, RecursionError:
+        return None
+    if not isinstance(fields, dict):
+        return None
+    try:
+        message = _text_of(fields, _STRUCTURED_MESSAGE)
+        if message is None:
+            return None
+        logger = _text_of(fields, _STRUCTURED_LOGGER)
+        head = " ".join(
+            part
+            for part in (_level_of(fields), logger[:_LOGGER_LIMIT] if logger else None)
+            if part is not None
+        )
+        shape = f"{head}: {message}" if head else message
+        error = _text_of(fields, _STRUCTURED_ERROR)
+    except _Disguised:
+        return None
+    if error is not None:
+        shape += _SEPARATOR + error[:_ERROR_LIMIT]
+    return shape
+
+
 def template(text: str) -> str:
     body = text.rstrip().lstrip("\r\n")
     first, newline, _ = body.partition("\n")
-    shape = first[:_LINE_LIMIT]
+    shape = _structured(first) or first[:_LINE_LIMIT]
     if newline:
         last = _last_line(body, len(first))
         if last is not None:
