@@ -514,7 +514,7 @@ async def test_muted_and_pinned_ignore_are_not_sent(world: World) -> None:
     muted = await world.issue("ERROR muted problem")
     pinned = await world.issue("ERROR pinned problem")
     async with world.engine.begin() as conn:
-        assert await actions.set_mute(conn, muted.id, T0 + DAY)
+        assert await actions.set_mute(conn, muted.id, T0 + DAY, now_ms=T0)
         assert await actions.set_pin(conn, pinned.id, "ignore", T0)
         assert await actions.set_stream_pin(conn, await world.stream_id("noisy"), "ignore")
     await world.configure()
@@ -534,7 +534,7 @@ async def test_a_muted_new_issue_settles_untriaged(world: World) -> None:
     [issue] = await world.issues()
     async with world.engine.begin() as conn:
         assert await actions.resolve(conn, issue.id, T0 + MIN)
-        assert await actions.set_mute(conn, issue.id, T0 + DAY)
+        assert await actions.set_mute(conn, issue.id, T0 + DAY, now_ms=T0)
     world.log(app, [err("app cannot reach its database")], at_ms=T0 + 2 * MIN)
     await world.run(T0 + 5 * MIN)
     assert len(world.model.requests) == 1
@@ -769,7 +769,7 @@ async def test_a_mute_during_the_request_keeps_the_verdict_quiet(world: World) -
     await asyncio.wait_for(world.sending.wait(), 5)
     [issue] = await world.issues()
     async with world.engine.begin() as conn:
-        assert await actions.set_mute(conn, issue.id, T0 + DAY)
+        assert await actions.set_mute(conn, issue.id, T0 + DAY, now_ms=T0)
     s = await task
     assert s.errors == () and (s.alerts, s.triaged) == (0, 1)
     kept = await world.issue(issue.key)
@@ -806,7 +806,7 @@ async def test_a_muted_worse_issue_stays_worse(world: World) -> None:
         await conn.execute(
             sa.update(schema.issues).where(schema.issues.c.id == issue.id).values(status="worse")
         )
-        assert await actions.set_mute(conn, issue.id, T0 + DAY)
+        assert await actions.set_mute(conn, issue.id, T0 + DAY, now_ms=T0)
     s = await world.run(T0 + 5 * MIN)
     assert s.errors == () and len(world.model.requests) == 1
     assert (await world.issue(issue.key)).status == "worse"

@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
+import type { SourceView } from "../dashboard/dashboard";
 import { ago, plural, sourceLabel, times } from "../format";
 import { Link, navigate, useQuery } from "../router";
-import { useSources } from "../streams";
+import { StreamOptions, useSources } from "../streams";
 import {
   Badge,
   Button,
@@ -20,6 +21,8 @@ type Status = "open" | "resolved" | "all";
 type Filters = {
   status: Status;
   source: string;
+  stream: string;
+  q: string;
   level: string;
   kind: string;
   severity: string;
@@ -58,6 +61,10 @@ const SEVERITIES: [string, string][] = [
 ];
 
 const PAGE_SIZE = 50;
+// How long the search waits for the owner to stop typing before it reads again.
+const TYPING_MS = 300;
+// The hub refuses a longer search.
+const MAX_SEARCH = 100;
 
 const NOUNS: Record<Status, string> = {
   open: "open issues",
@@ -73,9 +80,13 @@ function oneOf(value: string | null, allowed: [string, string][]): string {
 function filtersOf(query: URLSearchParams): Filters {
   const status = query.get("status");
   const source = query.get("source") ?? "";
+  const stream = query.get("stream") ?? "";
+  const q = query.get("q") ?? "";
   return {
     status: status === "resolved" || status === "all" ? status : "open",
     source: /^[1-9]\d{0,15}$/.test(source) ? source : "",
+    stream: /^[1-9]\d{0,15}$/.test(stream) ? stream : "",
+    q: q.length <= MAX_SEARCH ? q : "",
     level: oneOf(query.get("level"), MIN_LEVELS),
     kind: oneOf(query.get("kind"), KINDS),
     severity: oneOf(query.get("severity"), SEVERITIES),
@@ -86,6 +97,8 @@ function address(filters: Filters): string {
   const query = new URLSearchParams();
   if (filters.status !== "open") query.set("status", filters.status);
   if (filters.source !== "") query.set("source", filters.source);
+  if (filters.stream !== "") query.set("stream", filters.stream);
+  if (filters.q !== "") query.set("q", filters.q);
   if (filters.level !== "") query.set("level", filters.level);
   if (filters.kind !== "") query.set("kind", filters.kind);
   if (filters.severity !== "") query.set("severity", filters.severity);
@@ -96,6 +109,8 @@ function address(filters: Filters): string {
 function request(filters: Filters, before: number | null): string {
   const query = new URLSearchParams({ status: filters.status });
   if (filters.source !== "") query.set("source_id", filters.source);
+  if (filters.stream !== "") query.set("stream_id", filters.stream);
+  if (filters.q !== "") query.set("q", filters.q);
   if (filters.level !== "") query.set("min_level", filters.level);
   if (filters.kind !== "") query.set("kind", filters.kind);
   if (filters.severity !== "") query.set("severity", filters.severity);
@@ -107,6 +122,8 @@ function request(filters: Filters, before: number | null): string {
 function narrowed(filters: Filters): boolean {
   return (
     filters.source !== "" ||
+    filters.stream !== "" ||
+    filters.q !== "" ||
     filters.level !== "" ||
     filters.kind !== "" ||
     filters.severity !== ""
@@ -141,6 +158,78 @@ function Select(props: {
   );
 }
 
+function StreamSelect(props: {
+  value: string;
+  sources: SourceView[] | null;
+  onChange: (value: string) => void;
+}) {
+  const id = useId();
+  const known = (props.sources ?? []).some((source) =>
+    source.streams.some((stream) => String(stream.id) === props.value),
+  );
+  return (
+    <div class="field">
+      <label for={id}>Stream</label>
+      <select
+        id={id}
+        class="input"
+        value={props.value}
+        onChange={(event) => {
+          props.onChange(event.currentTarget.value);
+        }}
+      >
+        <option value="">Every stream</option>
+        {/* A stream in the address that the list does not have yet is still chosen. */}
+        {props.value !== "" && !known && (
+          <option value={props.value}>Stream {props.value}</option>
+        )}
+        {props.sources !== null && <StreamOptions sources={props.sources} />}
+      </select>
+    </div>
+  );
+}
+
+function SearchField(props: {
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const id = useId();
+  const [text, setText] = useState(props.value);
+  // The latest handler, so that a filter chosen while the owner types is not undone.
+  const onChange = useRef(props.onChange);
+  onChange.current = props.onChange;
+  // The address changes it too, when the filters are cleared; what was typed since is kept.
+  useEffect(() => {
+    if (props.value !== text.trim()) setText(props.value);
+  }, [props.value]);
+  useEffect(() => {
+    if (text.trim() === props.value) return;
+    const timer = window.setTimeout(() => {
+      onChange.current(text.trim());
+    }, TYPING_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [text]);
+  return (
+    <div class="field">
+      <label for={id}>Search</label>
+      <input
+        id={id}
+        class="input"
+        type="search"
+        maxLength={MAX_SEARCH}
+        spellcheck={false}
+        autocapitalize="off"
+        value={text}
+        onInput={(event) => {
+          setText(event.currentTarget.value);
+        }}
+      />
+    </div>
+  );
+}
+
 function Empty(props: { filters: Filters }) {
   const { filters } = props;
   const noun = NOUNS[filters.status];
@@ -154,6 +243,8 @@ function Empty(props: { filters: Filters }) {
         href={address({
           ...filters,
           source: "",
+          stream: "",
+          q: "",
           level: "",
           kind: "",
           severity: "",
@@ -351,6 +442,19 @@ export function IssueList() {
           options={sourceOptions}
           onChange={(source) => {
             choose({ source });
+          }}
+        />
+        <StreamSelect
+          value={filters.stream}
+          sources={sources}
+          onChange={(stream) => {
+            choose({ stream });
+          }}
+        />
+        <SearchField
+          value={filters.q}
+          onChange={(q) => {
+            choose({ q });
           }}
         />
         <Select

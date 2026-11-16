@@ -360,3 +360,42 @@ async def test_actions_need_a_session(client: AsyncClient, seed: Seed) -> None:
         r = await act(client, issue, action, body)
         assert r.status_code == 401
     assert (await client.get("/api/ignore-rules")).status_code == 401
+
+
+async def test_mute_and_unmute_are_in_the_history(
+    signed_in: AsyncClient, seed: Seed, clock: Clock
+) -> None:
+    source = await seed.source()
+    issue = await seed.issue(source, await seed.stream(source, "app"), "ERROR x")
+
+    await act(signed_in, issue, "mute", {"for_minutes": 60})
+    until = clock.now_ms + 60 * MIN
+    assert await events(seed.engine, issue) == [("muted", {"by": "owner", "until_ms": until})]
+
+    await act(signed_in, issue, "mute", {"for_minutes": 60})
+    assert len(await events(seed.engine, issue)) == 1
+
+    clock.advance(MIN)
+    await act(signed_in, issue, "mute", {"for_minutes": 60})
+    assert (await events(seed.engine, issue))[-1] == (
+        "muted",
+        {"by": "owner", "until_ms": clock.now_ms + 60 * MIN},
+    )
+
+    await act(signed_in, issue, "unmute")
+    assert (await events(seed.engine, issue))[-1] == ("unmuted", {"by": "owner"})
+    count = len(await events(seed.engine, issue))
+    await act(signed_in, issue, "unmute")
+    assert len(await events(seed.engine, issue)) == count
+
+
+async def test_unmuting_a_mute_that_has_lapsed_writes_nothing(
+    signed_in: AsyncClient, seed: Seed, clock: Clock
+) -> None:
+    source = await seed.source()
+    issue = await seed.issue(source, await seed.stream(source, "app"), "ERROR x")
+    await act(signed_in, issue, "mute", {"for_minutes": 1})
+    clock.advance(2 * MIN)
+    await act(signed_in, issue, "unmute")
+    assert [t for t, _ in await events(seed.engine, issue)] == ["muted"]
+    assert (await row(seed.engine, issue)).muted_until_ms is None

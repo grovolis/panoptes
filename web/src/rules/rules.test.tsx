@@ -127,7 +127,10 @@ test("a rule with a problem shows it", async () => {
 test("adding a regex rule posts it and lists it", async () => {
   const fetched = open({
     "GET /api/ignore-rules": [rules([]), rules([rule({ id: 9 })])],
-    "POST /api/ignore-rules": { status: 201, body: rule({ id: 9 }) },
+    "POST /api/ignore-rules": {
+      status: 201,
+      body: rule({ id: 9, resolved: 0 }),
+    },
   });
   expect(await screen.findByText("No ignore rules yet.")).toBeInTheDocument();
   await screen.findByRole("option", { name: "app" });
@@ -138,9 +141,7 @@ test("adding a regex rule posts it and lists it", async () => {
   fill("Note (optional)", "noisy");
   press("Add the rule");
   await waitFor(() => {
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "The rule is added. Issues already open stay until you resolve them or a quiet day passes.",
-    );
+    expect(screen.getByRole("status")).toHaveTextContent("Added.");
   });
   expect(fetched.to("POST /api/ignore-rules")[0]?.body).toEqual({
     kind: "regex",
@@ -164,7 +165,11 @@ test("a whole-stream rule sends the stream and no pattern", async () => {
     "GET /api/ignore-rules": rules([]),
     "POST /api/ignore-rules": {
       status: 201,
-      body: rule({ kind: "stream", stream: { id: 12, name: "db" } }),
+      body: rule({
+        kind: "stream",
+        stream: { id: 12, name: "db" },
+        resolved: 0,
+      }),
     },
   });
   await screen.findByRole("option", { name: "db" });
@@ -174,9 +179,7 @@ test("a whole-stream rule sends the stream and no pattern", async () => {
     target: { value: "12" },
   });
   press("Add the rule");
-  await screen.findByText(
-    "The rule is added. Issues already open stay until you resolve them or a quiet day passes.",
-  );
+  await screen.findByText("Added.");
   expect(fetched.to("POST /api/ignore-rules")[0]?.body).toEqual({
     kind: "stream",
     stream_id: 12,
@@ -275,4 +278,21 @@ test("a rule already deleted elsewhere leaves the list and says so", async () =>
   expect(screen.queryByText(String.raw`deprecated api v\d`)).toBeNull();
   expect(screen.queryByText("No such rule.")).toBeNull();
   expect(screen.getByText("No ignore rules yet.")).toHaveFocus();
+});
+
+test("a rule says how many open issues it resolved", async () => {
+  open({
+    "GET /api/ignore-rules": rules([]),
+    "POST /api/ignore-rules": [
+      { status: 201, body: rule({ id: 9, resolved: 2 }) },
+      { status: 201, body: rule({ id: 10, resolved: 1 }) },
+    ],
+  });
+  await screen.findByText("No ignore rules yet.");
+  fill("Pattern", "timed out");
+  press("Add the rule");
+  await screen.findByText("Added. It resolved 2 open issues.");
+  fill("Pattern", "refused");
+  press("Add the rule");
+  await screen.findByText("Added. It resolved 1 open issue.");
 });

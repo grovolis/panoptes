@@ -1020,6 +1020,8 @@ async def list_issues(
     now_ms: int,
     status: str = "open",
     source_id: int | None = None,
+    stream_id: int | None = None,
+    q: str | None = None,
     min_level: int | None = None,
     kind: str | None = None,
     severity: str | None = None,
@@ -1034,6 +1036,12 @@ async def list_issues(
         query = query.where(c.status == _RESOLVED)
     if source_id is not None:
         query = query.where(c.source_id == source_id)
+    if stream_id is not None:
+        query = query.where(c.stream_id == stream_id)
+    if q is not None:
+        # The text is the owner's, so its wildcards are escaped and it is matched as typed.
+        escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        query = query.where(c.title.ilike(f"%{escaped}%", escape="\\"))
     if min_level is not None:
         # The level is a log pattern's; an observation has none and is never filtered out by it.
         query = query.where(or_(c.level >= min_level, c.kind == "observation"))

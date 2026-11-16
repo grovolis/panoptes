@@ -273,3 +273,62 @@ test("a severity in the address the hub would refuse is no filter", async () => 
   ).toBeUndefined();
   expect(screen.getByLabelText("Severity")).toHaveValue("");
 });
+
+test("the stream and the text filter are kept in the address and sent to the hub", async () => {
+  const fetched = open(() => ({
+    body: { issues: [row()], next: null },
+  }));
+  await screen.findByRole("link", { name: "Device not responding" });
+  await screen.findByRole("option", { name: "db" });
+
+  fireEvent.change(screen.getByLabelText("Stream"), {
+    target: { value: "12" },
+  });
+  fireEvent.input(screen.getByLabelText("Search"), {
+    target: { value: "timed out" },
+  });
+  await waitFor(() => {
+    expect(window.location.search).toBe("?stream=12&q=timed+out");
+  });
+  await waitFor(() => {
+    const last = fetched.to("GET /api/issues").at(-1) as Call;
+    expect(query(last)).toEqual({
+      status: "open",
+      stream_id: "12",
+      q: "timed out",
+      limit: "50",
+    });
+  });
+});
+
+test("a stream and a search in the address open the list on them, and are cleared with the rest", async () => {
+  const fetched = open(
+    () => ({ body: { issues: [], next: null } }),
+    "/issues?stream=11&q=refused",
+  );
+  expect(
+    await screen.findByText("No open issues match these filters."),
+  ).toBeInTheDocument();
+  expect(screen.getByLabelText("Search")).toHaveValue("refused");
+  await screen.findByRole("option", { name: "app" });
+  expect(screen.getByLabelText("Stream")).toHaveValue("11");
+  expect(query(fetched.to("GET /api/issues")[0] as Call)).toMatchObject({
+    stream_id: "11",
+    q: "refused",
+  });
+  fireEvent.click(screen.getByRole("link", { name: "Clear the filters" }));
+  expect(await screen.findByText("No open issues.")).toBeInTheDocument();
+  expect(window.location.search).toBe("");
+});
+
+test("a stream or a search the hub would refuse is no filter", async () => {
+  const fetched = open(
+    () => ({ body: { issues: [], next: null } }),
+    `/issues?stream=abc&q=${"x".repeat(101)}`,
+  );
+  expect(await screen.findByText("No open issues.")).toBeInTheDocument();
+  expect(query(fetched.to("GET /api/issues")[0] as Call)).toEqual({
+    status: "open",
+    limit: "50",
+  });
+});

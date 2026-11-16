@@ -1,11 +1,14 @@
 from typing import Any
 
 import pytest
+import sqlalchemy as sa
 from httpx import AsyncClient, Response
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from accounts import Clock, Owner, csrf_headers, sign_in
 from panoptes.db import schema
+from panoptes.pipeline import patterns
+from panoptes.store import actions
 from seed import Seed
 
 
@@ -39,6 +42,7 @@ async def test_regex_rule_round_trip_and_delete(signed_in: AsyncClient, clock: C
     r = await add(signed_in, {"kind": "regex", "value": r"(?i)deprecated api v\d", "note": "noisy"})
     assert r.status_code == 201, r.text
     rule = r.json()
+    assert rule.pop("resolved") == 0
     assert rule == {
         "id": rule["id"],
         "kind": "regex",
@@ -143,3 +147,131 @@ async def test_the_list_is_bounded(signed_in: AsyncClient, seed: Seed) -> None:
     found = await rules(signed_in)
     assert len(found) == 500
     assert found[0]["value"] == "job 0"
+
+
+async def sample(seed: Seed, issue: int, text: str, slot: str = "recent") -> None:
+    await seed.insert(schema.issue_samples, issue_id=issue, at_ms=seed.now_ms, slot=slot, text=text)
+
+
+async def state(engine: AsyncEngine, issue: int) -> tuple[str, list[tuple[str, dict[str, Any]]]]:
+    async with engine.connect() as conn:
+        status = (
+            await conn.execute(sa.select(schema.issues.c.status).where(schema.issues.c.id == issue))
+        ).scalar_one()
+        e = schema.issue_events.c
+        rows = await conn.execute(
+            sa.select(e.type, e.detail).where(e.issue_id == issue).order_by(e.id)
+        )
+        return status, [(t, dict(d)) for t, d in rows]
+
+
+async def test_a_stream_rule_resolves_the_streams_open_log_issues(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    other = await seed.stream(source, "worker")
+    first = await seed.issue(source, stream, "ERROR one")
+    second = await seed.issue(source, stream, "ERROR two")
+    done = await seed.issue(source, stream, "ERROR done", status="resolved")
+    down = await seed.observation(source, stream, "unhealthy")
+    elsewhere = await seed.issue(source, other, "ERROR elsewhere")
+
+    r = await add(signed_in, {"kind": "stream", "stream_id": stream})
+    assert (r.status_code, r.json()["resolved"]) == (201, 2)
+
+    for issue in (first, second):
+        status, events = await state(seed.engine, issue)
+        assert (status, events[-1]) == ("resolved", ("ignored", {"by": "owner"}))
+    assert (await state(seed.engine, done))[1] == []
+    assert (await state(seed.engine, down))[0] != "resolved"
+    assert (await state(seed.engine, elsewhere))[0] != "resolved"
+
+
+async def test_a_pattern_rule_resolves_matching_issues_only(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    other = await seed.stream(source, "proxy")
+    by_sample = await seed.issue(source, stream, "WARNING upstream")
+    await sample(seed, by_sample, "no problem here")
+    await sample(seed, by_sample, "upstream timed out (110: Connection timed out)", "first")
+    by_title = await seed.issue(source, other, "WARNING Connection timed out")
+    neither = await seed.issue(source, stream, "ERROR disk full")
+    await sample(seed, neither, "disk full")
+    observation = await seed.observation(source, stream, "Connection timed out")
+
+    r = await add(signed_in, {"kind": "regex", "value": "timed out"})
+    assert (r.status_code, r.json()["resolved"]) == (201, 2)
+
+    assert (await state(seed.engine, by_sample))[0] == "resolved"
+    assert (await state(seed.engine, by_title))[1][-1] == ("ignored", {"by": "owner"})
+    assert (await state(seed.engine, neither))[0] != "resolved"
+    assert (await state(seed.engine, observation))[0] != "resolved"
+
+
+async def test_a_pattern_rule_for_one_stream_leaves_the_others(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    other = await seed.stream(source, "proxy")
+    mine = await seed.issue(source, stream, "WARNING timed out")
+    theirs = await seed.issue(source, other, "WARNING timed out too")
+
+    r = await add(signed_in, {"kind": "regex", "value": "timed out", "stream_id": stream})
+    assert r.json()["resolved"] == 1
+    assert (await state(seed.engine, mine))[0] == "resolved"
+    assert (await state(seed.engine, theirs))[0] != "resolved"
+
+
+async def test_a_pattern_rule_that_times_out_still_adds_the_rule(
+    signed_in: AsyncClient, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    slow = await seed.issue(source, stream, "WARNING slow")
+    await sample(seed, slow, "slow line")
+    fast = await seed.issue(source, stream, "WARNING quick")
+    await sample(seed, fast, "quick line")
+    real = patterns.search
+
+    def search(compiled: Any, text: str) -> bool:
+        if text == "slow line":
+            raise TimeoutError
+        return real(compiled, text)
+
+    monkeypatch.setattr(patterns, "search", search)
+    r = await add(signed_in, {"kind": "regex", "value": "line"})
+    assert (r.status_code, r.json()["resolved"]) == (201, 1)
+    assert (await state(seed.engine, slow))[0] != "resolved"
+    assert (await state(seed.engine, fast))[0] == "resolved"
+    assert len(await rules(signed_in)) == 1
+
+
+async def test_a_pattern_rule_stops_once_its_time_is_spent(
+    signed_in: AsyncClient, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    issues = [await seed.issue(source, stream, f"WARNING timed out {n}") for n in range(3)]
+    monkeypatch.setattr(patterns, "RULE_BUDGET_S", 0.0)
+    r = await add(signed_in, {"kind": "regex", "value": "timed out"})
+    assert (r.status_code, r.json()["resolved"]) == (201, 1)
+    assert [(await state(seed.engine, i))[0] == "resolved" for i in issues] == [True, False, False]
+
+
+async def test_a_pattern_rule_looks_at_a_bounded_number_of_issues(
+    signed_in: AsyncClient, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    issues = [await seed.issue(source, stream, f"WARNING timed out {n}") for n in range(5)]
+    monkeypatch.setattr(actions, "MAX_RULE_ISSUES", 3)
+    monkeypatch.setattr(actions, "RULE_CHUNK", 2)
+    r = await add(signed_in, {"kind": "regex", "value": "timed out"})
+    assert r.json()["resolved"] == 3
+    assert [(await state(seed.engine, i))[0] == "resolved" for i in issues] == [True] * 3 + [
+        False
+    ] * 2

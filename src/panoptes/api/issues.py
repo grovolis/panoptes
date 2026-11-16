@@ -31,6 +31,7 @@ MAX_NOTE_CHARS = 200
 NOTE_TOO_LONG = f"Keep the note to {MAX_NOTE_CHARS} characters."
 DEFAULT_LIMIT = 50
 MAX_LEVEL = 50
+MAX_SEARCH_CHARS = 100
 _MINUTE_MS = 60_000
 
 ASSESSMENT_KEYS = (
@@ -89,12 +90,20 @@ async def issues(request: Request) -> JSONResponse:
     )
     source_id = whole_number(request, "source_id", 1, MAX_ID, positive.format("source_id"))
     before_id = whole_number(request, "before_id", 1, MAX_ID, positive.format("before_id"))
+    stream_id = whole_number(request, "stream_id", 1, MAX_ID, positive.format("stream_id"))
+    q = request.query_params.get("q")
+    if q is not None and not 1 <= len(q) <= MAX_SEARCH_CHARS:
+        raise HTTPException(
+            status_code=422, detail=f"q must be 1 to {MAX_SEARCH_CHARS} characters."
+        )
     async with request.app.state.engine.connect() as conn:
         page = await list_issues(
             conn,
             now_ms=request.app.state.clock(),
             status=status or "open",
             source_id=source_id,
+            stream_id=stream_id,
+            q=q,
             min_level=min_level,
             kind=kind,
             severity=severity,
@@ -163,7 +172,7 @@ async def mute(request: Request, issue_id: str, body: Mute) -> JSONResponse:
     now_ms: int = request.app.state.clock()
     until = MUTED_FOREVER if minutes is None else now_ms + minutes * _MINUTE_MS
     async with request.app.state.engine.begin() as conn:
-        _found(await actions.set_mute(conn, wanted, until))
+        _found(await actions.set_mute(conn, wanted, until, now_ms=now_ms))
     return await _answer(request, wanted)
 
 
@@ -171,7 +180,7 @@ async def mute(request: Request, issue_id: str, body: Mute) -> JSONResponse:
 async def unmute(request: Request, issue_id: str) -> JSONResponse:
     wanted = parse_issue_id(issue_id)
     async with request.app.state.engine.begin() as conn:
-        _found(await actions.set_mute(conn, wanted, None))
+        _found(await actions.set_mute(conn, wanted, None, now_ms=request.app.state.clock()))
     return await _answer(request, wanted)
 
 
@@ -237,7 +246,7 @@ async def add_ignore_rule(request: Request, body: NewRule) -> JSONResponse:
             1 <= body.stream_id <= MAX_ID and await actions.stream_exists(conn, body.stream_id)
         ):
             raise HTTPException(status_code=422, detail=NO_SUCH_STREAM)
-        made = await actions.add_rule(
+        made, resolved = await actions.add_rule(
             conn,
             kind=body.kind,
             stream_id=body.stream_id,
@@ -245,7 +254,7 @@ async def add_ignore_rule(request: Request, body: NewRule) -> JSONResponse:
             note=body.note,
             now_ms=request.app.state.clock(),
         )
-    return JSONResponse(status_code=201, content=dataclasses.asdict(made))
+    return JSONResponse(status_code=201, content=dataclasses.asdict(made) | {"resolved": resolved})
 
 
 @router.delete("/api/ignore-rules/{rule_id}")
