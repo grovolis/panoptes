@@ -11,19 +11,19 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from fakes.anthropic import FakeAnthropic
-from fakes.notify import FakeWebhook
+from fakes.notify import FakeSmtp, FakeWebhook
 from fakes.server import RawText, Status
 from panoptes.api.app import create_app
 from panoptes.config import Settings
 from panoptes.crypto import SecretBox
 from panoptes.db import schema
 from panoptes.digest import make
-from panoptes.digest.content import digest_input
-from panoptes.digest.make import DigestState, make_digest
+from panoptes.digest.content import DigestInput, DigestItem, digest_input
+from panoptes.digest.make import FOOTER, DigestState, digest_message, make_digest
 from panoptes.model.anthropic_api import AnthropicProvider
 from panoptes.model.base import Provider
 from panoptes.notify.courier import deliver_due
-from panoptes.notify.message import Message, render
+from panoptes.notify.message import Item, Message, render
 from panoptes.pipeline.redact import Redactor
 from panoptes.store import digests as digests_store
 from panoptes.store.model import key_name, set_model_settings
@@ -316,7 +316,7 @@ async def test_capped_makes_a_list(
     assert title == "Digest for 15 January 2027"
     assert text.startswith(
         "The monthly spending cap was reached, so the digest was made as a list.\n\n"
-        "New\nweb: The web server cannot reach its database."
+        "New\nweb on nas: The web server cannot reach its database. (Seen 0 times)"
     )
 
 
@@ -668,7 +668,8 @@ async def test_a_list_holds_at_most_fifty_items(
     [notification] = await rows(engine, schema.notifications)
     _, text = text_of(notification)
     assert text.count("nas: problem") == 50
-    assert "And 5 more." in text and "By source\nnas: 55 new" in text
+    assert "By source\nnas: 55 new" in text
+    assert text.endswith("Not listed: 5 past the first 50.")
 
 
 async def test_the_hub_makes_its_first_digest_at_the_first_digest_time_after_it_started(
@@ -692,3 +693,115 @@ async def test_the_hub_makes_its_first_digest_at_the_first_digest_time_after_it_
     assert posted.body["title"] == "All clear for 16 January 2027"
     [digest] = await rows(engine, schema.digests)
     assert (digest.period_start_ms, digest.period_end_ms) == (T, T + DAY)
+
+
+def digest_item(issue_id: int, category: Any, **values: Any) -> DigestItem:
+    fields: dict[str, Any] = {
+        "title": f"title {issue_id}",
+        "source": "nas",
+        "stream": "web",
+        "severity": "digest",
+        "count": 1,
+        "summary": "",
+        "flapping": False,
+        "known_since_learning": False,
+    }
+    return DigestItem(issue_id=issue_id, category=category, **(fields | values))
+
+
+def test_the_digest_message_has_the_layouts_fields() -> None:
+    content = DigestInput(
+        START,
+        T,
+        (
+            digest_item(1, "new", count=1_234, summary="The web server lost its database."),
+            digest_item(2, "new", stream=None, kind="observation", flapping=True),
+            digest_item(3, "open", source="pi", count=1, known_since_learning=True),
+            digest_item(4, "fixed", stream="db", count=0),
+        ),
+        {
+            "nas": {"web": {"new": 1}, "": {"new": 1}, "db": {"fixed": 1}},
+            "pi": {"web": {"open": 1}},
+        },
+        muted=1,
+        ignored=0,
+        learning=2,
+    )
+    base = "https://panoptes.example.org"
+    m = digest_message("list", "15 January 2027", content, None, "no_provider", None, base)
+    assert m.headline == "2 new, 1 still open and 1 fixed"
+    assert m.items == (
+        (
+            "New",
+            (
+                Item(
+                    "The web server lost its database.",
+                    "web on nas",
+                    "Seen 1,234 times",
+                    f"{base}/issues/1",
+                ),
+                # An observation has no count to show.
+                Item("title 2", "nas", "Keeps coming back", f"{base}/issues/2"),
+            ),
+        ),
+        (
+            "Still open",
+            (Item("title 3", "web on pi", "Seen once · There since learning", f"{base}/issues/3"),),
+        ),
+        ("Fixed", (Item("title 4", "db on nas", "Seen 0 times", f"{base}/issues/4"),)),
+    )
+    assert m.counts == (
+        ("Source", "New", "Worse", "Still open", "Fixed"),
+        ("nas", "2", "0", "0", "1"),
+        ("pi", "0", "0", "1", "0"),
+        ("Not listed: 1 muted and 2 found while learning.",),
+    )
+    assert m.footer == FOOTER
+    assert "channel takes the digest" in FOOTER and "Settings, Notifications" in FOOTER
+    # Without the hub's address, nothing links.
+    bare = digest_message("list", "15 January 2027", content, None, "no_provider", None, None)
+    assert all(item.link is None for _, group in bare.items for item in group)
+
+
+async def test_the_digest_by_email(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, fake_smtp: FakeSmtp
+) -> None:
+    await notifications(engine, base_url="https://panoptes.example.org")
+    await channel(engine, box, fake_smtp.url())
+    source = await seed.source("nas")
+    issue = await seed.issue(
+        source,
+        await seed.stream(source, "web"),
+        "Database connection refused",
+        status="open",
+        severity="alert",
+        verdict={"summary": "<b>The web server</b> cannot reach its database @here."},
+    )
+    made = await make_digest(engine, box, NOW, redactor=REDACTOR)
+    assert made is not None and made.digest_id is not None
+    assert await deliver_due(engine, box, NOW) == 1
+    [mail] = fake_smtp.messages
+    assert mail.get_content_type() == "multipart/alternative"
+    html_part, text_part = mail.get_body(("html",)), mail.get_body(("plain",))
+    assert html_part is not None and text_part is not None
+    page = html_part.get_content()
+    assert "max-width:600px" in page and "<style" not in page
+    assert f'href="https://panoptes.example.org/issues/{issue}"' in page
+    assert f'href="https://panoptes.example.org/digests/{made.digest_id}"' in page
+    assert ">1 new</h1>" in page and FOOTER in page
+    assert "<b>The web server</b>" not in page and "@\u200bhere" in page
+    # Apprise writes the plain-text part from the HTML: every line readable, no markup, the
+    # links as their words and the digest's address in words.
+    plain = text_part.get_content()
+    for words in (
+        "Digest for 15 January 2027",
+        "1 new",
+        "No model is set for the digest, so it was made as a list.",
+        "<b>The web server</b> cannot reach its database @\u200bhere.",
+        "web on nas · Seen 0 times",
+        "Open in Panoptes",
+        f"https://panoptes.example.org/digests/{made.digest_id}",
+        FOOTER,
+    ):
+        assert words in plain
+    assert "<" not in plain.replace("<b>The web server</b>", "") and "style=" not in plain

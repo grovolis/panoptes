@@ -370,7 +370,7 @@ async def test_the_owner_is_told_of_a_crash_a_digest_and_the_cap(
         ("Still broken", SUMMARY["still_broken"]),
         ("Can wait", SUMMARY["can_wait"]),
     ):
-        assert f"<b>{label}</b>" in body
+        assert f"{label}</h2>" in body
         if text is not None:
             assert html.escape(text) in body
     [newest] = (await journey.read("/api/digests"))["digests"]

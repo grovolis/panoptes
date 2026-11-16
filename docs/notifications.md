@@ -18,7 +18,7 @@ Each channel is assigned to alerts, the digest, system notices, or several, and 
 
 When triage settles a problem as an alert, the problem waits in a queue, and at the end of the pass Panoptes turns what waits into messages:
 
-- everything on one stream, or on one source for a problem of the source as a whole, is one message, so a crashing container's restart loop, exit and new errors arrive together. It lists each problem's summary, likely cause and next step, at most ten of them and then how many more, with a link to each when the hub's address is set;
+- everything on one stream, or on one source for a problem of the source as a whole, is one message, so a crashing container's restart loop, exit and new errors arrive together. It lists each problem's summary, likely cause and next step, at most ten of them and then how many more, with a link to the problem, or for several a list of them, when the hub's address is set;
 - within the cool-down after a message about a stream (30 minutes by default, 0 to turn it off), a further problem there is added to that message in the notification log and sent nowhere;
 - at most `alerts_per_hour` messages (4 by default) are made in any rolling hour. A stream past that is held, and the first pass with room makes one message, "N more problems in the last hour", listing every held stream, at most 20 of them. It counts as one alert and starts each stream's cool-down;
 - what you did after the verdict counts: a problem you muted, pinned to ignore (or whose stream you pinned so) or resolved before its message is made is not sent.
@@ -29,7 +29,7 @@ An alert's message is kept in the notification log even when no channel takes al
 
 Once a day, at the digest time in the notification settings (08:00 by default, in the time zone set there or the server's own), the hub makes the digest and sends it to the channels assigned to it. It covers the time since the last digest: the problems that were new, got worse, are still open or were fixed in it, those that alert first, with how many of each there are on each source. A problem you muted, or marked to ignore, is counted and not listed. So is a problem in the logs of a source that is still learning, which is not sent to the digest's model either, so a digest with nothing else in it is an all-clear made without the model; its health problems, such as a container that keeps restarting, are listed. Once learning is over, a problem first seen during it is listed as still open and marked so.
 
-With a model set up for the digest, the model writes three short texts, what broke, what is still broken and what can wait; the request is redacted and under your privacy level as triage's is, and its cost counts against the spending caps. Without one, or when it fails or a cap would be passed, the digest is a list instead, a line for each problem (at most 50, then how many more), with a sentence saying why. With nothing to report, a one-line all-clear is sent, unless you turn the all-clear off, when nothing is sent that day. The digest is not subject to the hourly cap or the cool-down, and when the hub's address is set it links to the digest in the web app, as `{base_url}/digests/{id}`.
+With a model set up for the digest, the model writes three short texts, what broke, what is still broken and what can wait; the request is redacted and under your privacy level as triage's is, and its cost counts against the spending caps. Without one, or when it fails or a cap would be passed, the digest is a list instead, with a sentence saying why. Either way it lists the problems, at most 50, each with where it is and how often it was seen, and counts the rest as not listed. With nothing to report, a one-line all-clear is sent, unless you turn the all-clear off, when nothing is sent that day. The digest is not subject to the hourly cap or the cool-down, and when the hub's address is set it links to the digest in the web app, as `{base_url}/digests/{id}`.
 
 The first digest comes at the first digest time after the hub started, and covers the 24 hours before it, so a hub just installed sends nothing about a day it did not watch; a hub that is stopped across that first digest time waits for the next one. After that, if the hub was down at the digest time, it makes one digest when it is back, covering everything since the last one, at most a week. Moving the digest time later on a day whose digest has already come makes one more, short digest at the new time, for the hours between the two. On the day the clocks change, the digest comes once. A digest time that the clocks skip that day, such as 01:30 when they go from 01:00 to 02:00, is taken an hour early, at the offset after the change: the digest comes at what the clock showed as 00:30. A time the clocks show twice is taken at its second showing. If the digest cannot be made, the hub tries again after 5, 15 and then every 60 minutes, keeping what the model wrote so it is not asked twice, and the notice channels are told (see below) once the trouble has lasted an hour or three attempts. Past digests stay readable in the web app.
 
@@ -49,7 +49,7 @@ A notice about something that goes on, such as a source out of reach or the plac
 
 Each service takes text in one or more formats, and Apprise says which it prefers. Panoptes writes the message in that format and tells Apprise so, so that Apprise converts nothing:
 
-- email gets HTML, with a plain-text part beside it;
+- email gets HTML in Panoptes's own layout (below), with a plain-text part beside it;
 - Telegram gets HTML, and Slack gets Markdown;
 - Pushover, ntfy, Discord, webhooks and most others get plain text.
 
@@ -60,10 +60,26 @@ Text that comes from the logs, the systems watched or the model is untrusted, an
 - it is tidied: terminal colour codes, control characters and the marks that reverse the direction of text are removed, and line breaks become spaces;
 - an `@` before a letter, a digit, `_`, `&` or `!` has a zero-width space put after it, so that `@everyone` or `@here` cannot notify a whole room and Discord's `<@&role>` and `<@!user>` cannot notify a role or a person;
 - in plain text, a zero-width space goes between `]` and `(`, since services such as Discord render a Markdown link `[text](address)` even from plain text, and it could otherwise disguise where a link goes;
-- it is escaped for the format: in HTML with the usual entities, each section a paragraph with its label in bold, and in Markdown with a backslash before each of ``\ ` * _ { } [ ] ( ) # + - . ! | < > ~``, so that it cannot make a link, an image or a heading;
+- it is escaped for the format: in HTML with the usual entities, and in Markdown with a backslash before each of ``\ ` * _ { } [ ] ( ) # + - . ! | < > ~``, so that it cannot make a link, an image or a heading;
 - it is bounded: the title at 120 characters and the whole message at 8 000, cut with `…` and never in the middle of an escape. A service that takes less, such as Pushover with 1 024 or Discord with 2 000, has the message cut by Panoptes to that length the same way, before the link to the issue, so the link survives, and never sent in pieces.
 
 When the hub's address is set in the notification settings, an alert links to the issue, as `{base_url}/issues/{id}`.
+
+In plain text and Markdown each section is a paragraph under its label, and a list of problems is a line for each, `where: what (how often)`, followed by its link when the hub's address is set.
+
+### The email layout
+
+HTML, which is what email takes, gets a layout in the web app's look, built from the same message:
+
+- the title, then the state in a few words, such as "2 new and 1 still open" for a digest;
+- each section under its label, with a small marker: brick for what broke and an alert's problems, ochre for what is new, worse or still broken, slate for what can wait or is fixed. The likely next step of an alert sits on a pale indigo block, as on the issue's page;
+- the problems, each with what it is, where it is (the stream on its source), how often it was seen and a link to its page when the hub's address is set;
+- the digest's counts by source as a small table, with what is not listed beneath it;
+- a button to the web app, with its address written out too, and a footer saying why the message came and that it can be changed in Settings, Notifications. The digest's footer names no channel, since one message goes to every channel that takes it.
+
+The layout is tables in a 600 px column with every style inline and the system fonts, with no images, no remote resources and no script, so a mail client that strips styles still shows the message in order. It uses the light theme's colours; a client that darkens mail darkens these. The 8 000-character bound holds: the items that do not fit become one "And N more." line, the counts stay whole or are left out, and nothing is cut inside a tag. In practice a full digest shows about a dozen problems and links to the digest's page for the rest. Under a service's own limit that leaves too little room for the layout, the message is written as plain paragraphs instead. Telegram, which also takes HTML, gets the same layout, which Apprise reduces to the few tags Telegram accepts.
+
+Apprise sends email as `multipart/alternative`, with a plain-text part it writes from the HTML: each heading, paragraph and line of a list on a line of its own, and links as their words, which is why the layout also writes out the web app's address. The counts table comes out one cell to a line.
 
 ## Sending and retrying
 

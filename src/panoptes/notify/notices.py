@@ -36,6 +36,7 @@ from panoptes.store.settings import get_pipeline_settings
 logger = logging.getLogger(__name__)
 
 _MINUTE_MS = 60_000
+FOOTER = "Sent because this channel takes system notices. Change it in Settings, Notifications."
 # The count at which the owner is warned that Strict privacy is running out of numbers.
 NEAR_PLACEHOLDERS = 90_000
 _TOKEN_KINDS = frozenset({"token_warning", "token_cap"})
@@ -66,7 +67,7 @@ def _spend_message(event: SpendEvent) -> Message:
             f"This month's {cap} cap is reached. Panoptes goes on without the model until the "
             "month ends or the cap is raised."
         )
-    return Message(title, (Section(None, body, False),), None)
+    return Message(title, (Section(None, body, False),), None, footer=FOOTER)
 
 
 def _since_previous_month_ms(now_ms: int) -> int:
@@ -123,7 +124,7 @@ async def _unreachable(conn: AsyncConnection, now_ms: int) -> int:
         made = await create_notification(
             conn,
             "notice",
-            Message("Source unreachable", (Section(None, body, True),), None),
+            Message("Source unreachable", (Section(None, body, True),), None, footer=FOOTER),
             now_ms=now_ms,
             channels=recipients,
             dedupe_key=f"unreachable:{source_id}:{since_ms}",
@@ -158,7 +159,7 @@ async def _placeholders(conn: AsyncConnection, now_ms: int) -> int:
     made = await create_notification(
         conn,
         "notice",
-        Message(title, (Section(None, body, False),), None),
+        Message(title, (Section(None, body, False),), None, footer=FOOTER),
         now_ms=now_ms,
         channels=recipients,
         dedupe_key=key,
@@ -212,7 +213,9 @@ async def delivery_failed(conn: AsyncConnection, delivery_id: int, now_ms: int) 
         conn,
         "notice",
         # The channel's name is the owner's, but it goes out in formats that read markup.
-        Message("A notification was not delivered", (Section(None, body, True),), None),
+        Message(
+            "A notification was not delivered", (Section(None, body, True),), None, footer=FOOTER
+        ),
         now_ms=now_ms,
         channels=recipients,
         dedupe_key=f"delivery_failed:{delivery_id}",
@@ -231,7 +234,7 @@ async def digest_failed(
         conn,
         "notice",
         # The sentence is the caller's, so it is escaped like anything not written here.
-        Message("Digest not sent", (Section(None, body, True),), None),
+        Message("Digest not sent", (Section(None, body, True),), None, footer=FOOTER),
         now_ms=now_ms,
         channels=await channels_for(conn, "notice"),
         dedupe_key=f"digest_failed:{period_end_ms}",

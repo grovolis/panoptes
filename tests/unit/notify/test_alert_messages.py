@@ -1,5 +1,5 @@
-from panoptes.notify.alerts import AlertIssue, AlertPlace, alert_message, rollup_message
-from panoptes.notify.message import Message, render
+from panoptes.notify.alerts import FOOTER, AlertIssue, AlertPlace, alert_message, rollup_message
+from panoptes.notify.message import Item, Message, render
 
 BASE = "https://panoptes.example.org"
 
@@ -46,20 +46,39 @@ def test_several_issues_each_with_a_link() -> None:
     m = alert_message("worker", "Docker · nas", [issue(7), issue(8, "It ran out of memory.")], BASE)
     assert m.title == "2 problems on worker"
     assert m.link is None
-    assert labels(m)[:8] == (
+    assert labels(m) == (
         "Summary",
         "Likely cause",
         "Next step",
-        None,
         "Summary",
         "Likely cause",
         "Next step",
         None,
     )
-    assert m.sections[3].text == "https://panoptes.example.org/issues/7"
-    assert not m.sections[3].untrusted
-    assert m.sections[7].text == "https://panoptes.example.org/issues/8"
-    assert m.sections[4].text == "It ran out of memory."
+    assert m.sections[3].text == "It ran out of memory."
+    assert m.items == (
+        (
+            "Problems",
+            (
+                Item(
+                    "The worker keeps restarting.", "worker on Docker · nas", "", f"{BASE}/issues/7"
+                ),
+                Item("It ran out of memory.", "worker on Docker · nas", "", f"{BASE}/issues/8"),
+            ),
+        ),
+    )
+    assert m.footer == FOOTER
+
+
+def test_several_issues_without_base_url_list_nothing_more() -> None:
+    m = alert_message("worker", "Docker · nas", [issue(7), issue(8)], None)
+    assert m.items == () and m.link is None
+
+
+def test_every_alert_says_why_it_came() -> None:
+    assert alert_message("worker", "Docker · nas", [issue(7)], BASE).footer == FOOTER
+    assert rollup_message([AlertPlace("web", "Docker · nas", (issue(1),))], BASE).footer == FOOTER
+    assert FOOTER == "Sent because this channel takes alerts. Change it in Settings, Notifications."
 
 
 def test_past_ten_issues_the_rest_are_counted() -> None:

@@ -1,9 +1,13 @@
+import re
+from dataclasses import replace
+
 import pytest
 
 from panoptes.notify.message import (
     MAX_BODY,
     MAX_TITLE,
     Format,
+    Item,
     Message,
     Section,
     render,
@@ -28,9 +32,11 @@ def test_render_escapes_per_format() -> None:
     assert f"@{ZWSP}everyone" in text_body and "<img src=x" in text_body
 
 
-def test_html_sections_are_paragraphs_with_a_bold_label() -> None:
+def test_html_is_the_email_layout() -> None:
     m = Message("T", (Section("Cause", "a & b", True), Section(None, "Ours.", False)), None)
-    assert render(m, "html")[1] == "<p><b>Cause</b><br>a &amp; b</p><p>Ours.</p>"
+    body = render(m, "html")[1]
+    assert body.startswith("<table") and "max-width:600px" in body
+    assert ">Cause</h2>" in body and ">a &amp; b</div>" in body and ">Ours.</div>" in body
 
 
 def test_text_and_markdown_layout() -> None:
@@ -83,7 +89,7 @@ def test_render_bounds(fmt: Format) -> None:
 def test_a_cut_never_splits_an_escape() -> None:
     m = Message("T", (Section(None, "&" * 9_000, True),), None)
     body = render(m, "html")[1]
-    assert body.endswith("&amp;…</p>")
+    assert len(body) <= MAX_BODY and "&amp;…</div>" in body
 
 
 def test_sections_past_the_bound_are_left_out() -> None:
@@ -104,14 +110,13 @@ def test_render_strips_controls() -> None:
 def test_trusted_text_keeps_its_lines() -> None:
     m = Message("T", (Section(None, "one\ntwo", False),), None)
     assert render(m, "text")[1] == "one\ntwo"
-    assert render(m, "html")[1] == "<p>one<br>two</p>"
+    assert ">one<br>two</div>" in render(m, "html")[1]
 
 
 @pytest.mark.parametrize(
     ("fmt", "expected"),
     [
         ("text", "Body\n\nhttps://example.org/issues/7"),
-        ("html", '<p>Body</p><p><a href="https://example.org/issues/7">Open in Panoptes</a></p>'),
         ("markdown", "Body\n\n[Open in Panoptes](<https://example.org/issues/7>)"),
     ],
 )
@@ -120,10 +125,19 @@ def test_the_link(fmt: Format, expected: str) -> None:
     assert render(m, fmt)[1] == expected
 
 
+def test_the_link_in_html_is_a_button_with_the_address_beside_it() -> None:
+    m = Message("T", (Section(None, "Body", False),), "https://example.org/issues/7")
+    body = render(m, "html")[1]
+    assert re.search(r'<a href="https://example.org/issues/7"[^>]*>Open in Panoptes</a>', body)
+    # For the plain-text part, which keeps a link's words and not its address.
+    assert ">https://example.org/issues/7</div>" in body
+
+
 def test_a_link_cannot_break_out_of_its_markup() -> None:
     link = 'https://example.org/a"><script>x</script> )>'
     html_body = render(Message("T", (), link), "html")[1]
-    assert "<script" not in html_body and html_body.count('"') == 2
+    assert "<script" not in html_body
+    assert 'href="https://example.org/a%22%3E%3Cscript%3Ex%3C/script%3E%20)%3E"' in html_body
     markdown_body = render(Message("T", (), link), "markdown")[1]
     target = markdown_body.split("](<", 1)[1]
     assert target.endswith(">)")
@@ -134,7 +148,6 @@ def test_a_link_cannot_break_out_of_its_markup() -> None:
     ("fmt", "expected"),
     [
         ("text", "Disk <b>full</b>\nBody"),
-        ("html", "<p><b>Disk &lt;b&gt;full&lt;/b&gt;</b></p><p>Body</p>"),
         ("markdown", "**Disk <b>full</b>**\n\nBody".replace("<", "\\<").replace(">", "\\>")),
     ],
 )
@@ -191,3 +204,129 @@ def test_untrusted_text_in_the_title_is_made_safe(fmt: Format) -> None:
         assert r"\[x\]" in body and r"\<b\>" in body
     else:
         assert f"]{ZWSP}(" in body
+
+
+# A message as every caller wrote one before the layout, with what text and Markdown made of it.
+OLD_STYLE = Message(
+    "worker: The worker keeps restarting.",
+    (
+        Section("Summary", "The worker keeps restarting. @here", True),
+        Section("Likely cause", "It runs out of memory [x](http://example.org).", True),
+        Section("Next step", "Raise its limit.", True),
+        Section(None, "On Docker · nas.", True),
+    ),
+    "https://panoptes.example.org/issues/7",
+)
+OLD_TEXT = (
+    "Summary\nThe worker keeps restarting. @\u200bhere\n\n"
+    "Likely cause\nIt runs out of memory [x]\u200b(http://example.org).\n\n"
+    "Next step\nRaise its limit.\n\n"
+    "On Docker · nas.\n\n"
+    "https://panoptes.example.org/issues/7"
+)
+OLD_MARKDOWN = (
+    "**Summary**\nThe worker keeps restarting\\. @\u200bhere\n\n"
+    "**Likely cause**\nIt runs out of memory \\[x\\]\\(http://example\\.org\\)\\.\n\n"
+    "**Next step**\nRaise its limit\\.\n\n"
+    "On Docker · nas\\.\n\n"
+    "[Open in Panoptes](<https://panoptes.example.org/issues/7>)"
+)
+
+
+def test_text_and_markdown_of_an_old_style_message_are_unchanged() -> None:
+    assert render(OLD_STYLE, "text") == ("worker: The worker keeps restarting.", OLD_TEXT)
+    assert render(OLD_STYLE, "markdown")[1] == OLD_MARKDOWN
+    assert render(OLD_STYLE, "text", title_in_body=True) == (
+        "",
+        f"worker: The worker keeps restarting.\n{OLD_TEXT}",
+    )
+
+
+def test_the_headline_and_footer_are_the_layouts_alone() -> None:
+    m = replace(OLD_STYLE, headline="It broke", footer="Sent because this channel takes alerts.")
+    assert render(m, "text") == render(OLD_STYLE, "text")
+    assert render(m, "markdown") == render(OLD_STYLE, "markdown")
+
+
+ITEMS = Message(
+    "Digest for 16 November 2026",
+    (Section(None, "No model is set for the digest.", False),),
+    "https://example.org/digests/4",
+    items=(
+        (
+            "New",
+            (
+                Item(
+                    "web is down @here",
+                    "web on nas",
+                    "Seen 3 times",
+                    "https://example.org/issues/1",
+                ),
+                Item("disk filling", "nas", "", None),
+            ),
+        ),
+        ("Fixed", (Item("db [x](http://x)", "db on nas", "Seen once", None),)),
+    ),
+    counts=(
+        ("Source", "New", "Worse", "Still open", "Fixed"),
+        ("nas", "2", "0", "0", "1"),
+        ("pi", "0", "0", "3", "0"),
+        ("Not listed: 1 muted.",),
+    ),
+)
+
+
+def test_items_and_counts_are_lines_in_text() -> None:
+    assert render(ITEMS, "text")[1] == (
+        "No model is set for the digest.\n\n"
+        "New\nweb on nas: web is down @\u200bhere (Seen 3 times)\n\n"
+        "https://example.org/issues/1\n\n"
+        "nas: disk filling\n\n"
+        "Fixed\ndb on nas: db [x]\u200b(http://x) (Seen once)\n\n"
+        "By source\nnas: 2 new, 1 fixed\n\n"
+        "pi: 3 still open\n\n"
+        "Not listed: 1 muted.\n\n"
+        "https://example.org/digests/4"
+    )
+
+
+def test_items_and_counts_are_lines_in_markdown() -> None:
+    body = render(ITEMS, "markdown")[1]
+    assert "**New**\nweb on nas: web is down @\u200bhere \\(Seen 3 times\\)" in body
+    assert "https://example\\.org/issues/1" in body
+    assert "**Fixed**\ndb on nas: db \\[x\\]\\(http://x\\) \\(Seen once\\)" in body
+    assert "**By source**\nnas: 2 new, 1 fixed\n\npi: 3 still open" in body
+
+
+def test_json_round_trip_with_the_layouts_fields() -> None:
+    m = replace(ITEMS, headline="2 new", footer="Sent because.")
+    assert Message.from_json(m.to_json()) == m
+
+
+def test_a_message_stored_before_the_layout_still_reads() -> None:
+    stored = {
+        "title": "T",
+        "sections": [{"label": None, "text": "b", "untrusted": False}],
+        "link": None,
+    }
+    assert Message.from_json(stored) == Message("T", (Section(None, "b", False),), None)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"headline": 1},
+        {"footer": []},
+        {"items": [["New", [{"title": "t", "where": "w", "seen": "s"}]]]},
+        {"items": [["New", [{"title": 1, "where": "w", "seen": "s", "link": None}]]]},
+        {"items": [[None, []]]},
+        {"items": [["New"]]},
+        {"items": "x"},
+        {"counts": [["a", 1]]},
+        {"counts": "x"},
+    ],
+)
+def test_from_json_refuses_bad_layout_fields(extra: dict[str, object]) -> None:
+    value = Message("T", (), None).to_json() | extra
+    with pytest.raises(ValueError, match="not a message"):
+        Message.from_json(value)

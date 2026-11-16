@@ -11,7 +11,7 @@ from urllib3.exceptions import InsecureRequestWarning
 from fakes.notify import FakeSmtp, FakeWebhook
 from panoptes.notify import send as send_module
 from panoptes.notify.addresses import EmailForm, email_url
-from panoptes.notify.message import Message, Section
+from panoptes.notify.message import Item, Message, Section
 from panoptes.notify.send import SENTENCES, SendResult, send
 
 PASSWORD = "not-a-real-password"  # noqa: S105  (made up for the tests)
@@ -73,7 +73,45 @@ async def test_sends_email(fake_smtp: FakeSmtp) -> None:
     assert html_part is not None
     content = html_part.get_content()
     assert "<img" not in content and "&lt;img src=x" in content
-    assert "<p><b>Summary</b><br>" in content
+    assert "max-width:600px" in content and ">Summary</h2>" in content
+
+
+async def test_email_is_the_layout_with_a_readable_plain_part(fake_smtp: FakeSmtp) -> None:
+    m = Message(
+        "3 problems on worker",
+        (Section("Summary", HOSTILE, True), Section("Next step", "Restart it.", True)),
+        None,
+        items=(
+            (
+                "Problems",
+                (Item(HOSTILE, "worker on nas", "", "https://panoptes.example.org/issues/7"),),
+            ),
+        ),
+        footer="Sent because this channel takes alerts. Change it in Settings, Notifications.",
+    )
+    assert await send(fake_smtp.url(), m) == SendResult(True, None)
+    [mail] = fake_smtp.messages
+    # Apprise sends the HTML with a plain-text part it writes from it.
+    assert mail.get_content_type() == "multipart/alternative"
+    html_part, text_part = mail.get_body(("html",)), mail.get_body(("plain",))
+    assert html_part is not None and text_part is not None
+    page = html_part.get_content()
+    assert page.startswith("<table") and "max-width:600px" in page and "<style" not in page
+    assert '<a href="https://panoptes.example.org/issues/7"' in page
+    assert "<img" not in page and "@\u200beveryone" in page
+    plain = text_part.get_content().splitlines()
+    escaped_back = HOSTILE.replace("@", "@\u200b")
+    assert plain == [
+        "3 problems on worker",
+        "Summary",
+        escaped_back,
+        "Next step",
+        "Restart it.",
+        "Problems",
+        escaped_back,
+        "worker on nas",
+        "Sent because this channel takes alerts. Change it in Settings, Notifications.",
+    ]
 
 
 async def test_email_from_the_form_carries_the_sender_name(fake_smtp: FakeSmtp) -> None:

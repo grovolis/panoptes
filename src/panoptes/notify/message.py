@@ -3,9 +3,11 @@
 Text from logs, the systems watched or the model is untrusted here as everywhere: it is tidied,
 its mentions are broken so that it cannot ping a room, it is escaped for the format, and the whole
 is bounded. The format is the one passed to Apprise as `body_format`, so that Apprise converts
-nothing.
+nothing. HTML, which is mostly email, gets the layout in `email_html.py`; text and Markdown write
+the same message as lines.
 """
 
+import dataclasses
 import html
 import re
 from collections.abc import Callable
@@ -20,7 +22,7 @@ type Format = Literal["text", "html", "markdown"]
 MAX_TITLE = 120
 MAX_BODY = 8_000
 LINK_TEXT = "Open in Panoptes"
-_CUT = "…"
+CUT = "…"
 # Discord writes a role as <@&id> and a user also as <@!id>.
 _MENTION = re.compile(r"@(?=[\w&!])")
 # A Markdown link written as text, which services such as Discord render from plain text.
@@ -41,10 +43,33 @@ class Section:
 
 
 @dataclass(frozen=True)
+class Item:
+    """One problem in a list: what it is, where (both untrusted), how often in Panoptes's words,
+    and its page in the web app."""
+
+    title: str
+    where: str
+    seen: str
+    link: str | None
+
+
+type ItemGroup = tuple[str, tuple[Item, ...]]
+
+
+@dataclass(frozen=True)
 class Message:
     title: str
     sections: tuple[Section, ...]
     link: str | None
+    # The state in a few words, above everything else in the email layout.
+    headline: str | None = None
+    # Problems by the label of their group, after the sections.
+    items: tuple[ItemGroup, ...] = ()
+    # A table of plain, untrusted cells, its first row the header and the first cell of each row
+    # what the row counts; a row of one cell is a note beneath it.
+    counts: tuple[tuple[str, ...], ...] = ()
+    # Why the message came, in the email layout only, since only email has room for it.
+    footer: str | None = None
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -53,20 +78,39 @@ class Message:
                 {"label": s.label, "text": s.text, "untrusted": s.untrusted} for s in self.sections
             ],
             "link": self.link,
+            "headline": self.headline,
+            "items": [
+                [label, [dataclasses.asdict(item) for item in group]] for label, group in self.items
+            ],
+            "counts": [list(row) for row in self.counts],
+            "footer": self.footer,
         }
 
     @classmethod
     def from_json(cls, value: object) -> Message:
+        """A stored message; one stored before the layout has none of its fields."""
         if not isinstance(value, dict):
             raise ValueError("This is not a message.")
         title, sections, link = value.get("title"), value.get("sections"), value.get("link")
+        headline, footer = value.get("headline"), value.get("footer")
+        items, counts = value.get("items", []), value.get("counts", [])
         if (
             not isinstance(title, str)
             or not isinstance(sections, list)
-            or not (link is None or isinstance(link, str))
+            or not all(text is None or isinstance(text, str) for text in (link, headline, footer))
+            or not isinstance(items, list)
+            or not isinstance(counts, list)
         ):
             raise ValueError("This is not a message.")
-        return cls(title, tuple(_section(item) for item in sections), link)
+        return cls(
+            title,
+            tuple(_section(item) for item in sections),
+            link,
+            headline=headline,
+            items=tuple(_group(group) for group in items),
+            counts=tuple(_row(row) for row in counts),
+            footer=footer,
+        )
 
 
 def _section(value: object) -> Section:
@@ -80,6 +124,32 @@ def _section(value: object) -> Section:
     ):
         raise ValueError("This is not a message.")
     return Section(label, text, untrusted)
+
+
+def _group(value: object) -> ItemGroup:
+    if not isinstance(value, list) or len(value) != 2:
+        raise ValueError("This is not a message.")
+    label, items = value
+    if not isinstance(label, str) or not isinstance(items, list):
+        raise ValueError("This is not a message.")
+    return label, tuple(_item(item) for item in items)
+
+
+def _item(value: object) -> Item:
+    if not isinstance(value, dict) or set(value) != {"title", "where", "seen", "link"}:
+        raise ValueError("This is not a message.")
+    title, where, seen, link = value["title"], value["where"], value["seen"], value["link"]
+    if not all(isinstance(text, str) for text in (title, where, seen)) or not (
+        link is None or isinstance(link, str)
+    ):
+        raise ValueError("This is not a message.")
+    return Item(title, where, seen, link)
+
+
+def _row(value: object) -> tuple[str, ...]:
+    if not isinstance(value, list) or not all(isinstance(cell, str) for cell in value):
+        raise ValueError("This is not a message.")
+    return tuple(value)
 
 
 def break_mentions(text: str) -> str:
@@ -109,36 +179,36 @@ _ESCAPE: dict[Format, Callable[[str], str]] = {
 }
 
 
-def _escape(text: str, fmt: Format) -> str:
-    escape = _ESCAPE[fmt]
-    return "".join(escape(char) for char in text)
+def escape(text: str, fmt: Format) -> str:
+    escape_char = _ESCAPE[fmt]
+    return "".join(escape_char(char) for char in text)
 
 
-def _fitted(text: str, fmt: Format, room: int) -> tuple[str, bool]:
+def fitted(text: str, fmt: Format, room: int) -> tuple[str, bool]:
     """The escaped text, or as much of it as fits in `room` with the mark of a cut, never ending
     inside an escape; and whether it was cut."""
-    escaped = _escape(text, fmt)
+    escaped = escape(text, fmt)
     if len(escaped) <= room:
         return escaped, False
-    escape = _ESCAPE[fmt]
+    escape_char = _ESCAPE[fmt]
     kept: list[str] = []
-    used = len(_CUT)
+    used = len(CUT)
     for char in text:
-        piece = escape(char)
+        piece = escape_char(char)
         if used + len(piece) > room:
             break
         kept.append(piece)
         used += len(piece)
-    return "".join(kept).rstrip() + _CUT, True
+    return "".join(kept).rstrip() + CUT, True
 
 
-def _clean_title(title: str) -> str:
+def clean_title(title: str) -> str:
     # A title carries a place's name and the model's summary, so it is untrusted, and on its own
     # it is plain text in every format: a masked link is broken as in a plain-text body.
     return break_links(break_mentions(tidy(title, MAX_TITLE)))[:MAX_TITLE]
 
 
-def _clean_text(section: Section, fmt: Format) -> str:
+def clean_text(section: Section, fmt: Format) -> str:
     if not section.untrusted:
         return section.text.strip()
     text = break_mentions(tidy(section.text, MAX_BODY))
@@ -146,12 +216,12 @@ def _clean_text(section: Section, fmt: Format) -> str:
     return break_links(text) if fmt == "text" else text
 
 
-def _safe_link(link: str) -> str:
+def safe_link(link: str) -> str:
     return quote(link, safe=_LINK_SAFE)
 
 
 def _link_block(link: str, fmt: Format) -> str:
-    safe = _safe_link(link)
+    safe = safe_link(link)
     if fmt == "html":
         return f'<p><a href="{html.escape(safe, quote=True)}">{LINK_TEXT}</a></p>'
     if fmt == "markdown":
@@ -165,10 +235,10 @@ _SEPARATOR: dict[Format, str] = {"text": "\n\n", "markdown": "\n\n", "html": ""}
 
 def _open(label: str | None, fmt: Format) -> str:
     if fmt == "html":
-        return "<p>" if label is None else f"<p><b>{_escape(label, fmt)}</b><br>"
+        return "<p>" if label is None else f"<p><b>{escape(label, fmt)}</b><br>"
     if label is None:
         return ""
-    return f"**{_escape(label, fmt)}**\n" if fmt == "markdown" else f"{label}\n"
+    return f"**{escape(label, fmt)}**\n" if fmt == "markdown" else f"{label}\n"
 
 
 def _close(fmt: Format) -> str:
@@ -177,10 +247,68 @@ def _close(fmt: Format) -> str:
 
 def _title_block(title: str, fmt: Format) -> str:
     if fmt == "html":
-        return f"<p><b>{_escape(title, fmt)}</b></p>"
+        return f"<p><b>{escape(title, fmt)}</b></p>"
     if fmt == "markdown":
-        return f"**{_escape(title, fmt)}**\n\n"
+        return f"**{escape(title, fmt)}**\n\n"
     return f"{title}\n"
+
+
+def _item_line(item: Item) -> str:
+    line = f"{item.where}: {item.title}" if item.where else item.title
+    return f"{line} ({item.seen})" if item.seen else line
+
+
+def _as_lines(message: Message) -> list[Section]:
+    """The items and counts as the sections that write them a line each."""
+    lines: list[Section] = []
+    for label, group in message.items:
+        for n, item in enumerate(group):
+            lines.append(Section(label if n == 0 and label else None, _item_line(item), True))
+            if item.link is not None:
+                lines.append(Section(None, safe_link(item.link), False))
+    if message.counts:
+        header, *rows = message.counts
+        first = True
+        for row in rows:
+            line = row[0]
+            if len(row) > 1:
+                found = [
+                    f"{cell} {name.lower()}"
+                    for cell, name in zip(row[1:], header[1:], strict=False)
+                    if cell not in ("", "0")
+                ]
+                line = f"{row[0]}: {', '.join(found)}"
+            lines.append(Section(f"By {header[0].lower()}" if first else None, line, True))
+            first = False
+    return lines
+
+
+def paragraphs(message: Message, fmt: Format, head_title: str, max_body: int) -> str:
+    """The body as a paragraph or line for each section, item and row of counts, then the link,
+    within `max_body`, with `head_title` (already clean) at its head when it is not empty."""
+    head = _title_block(head_title, fmt) if head_title else ""
+    separator = _SEPARATOR[fmt]
+    tail = ""
+    if message.link is not None:
+        tail = _link_block(message.link, fmt)
+    room = min(max_body, MAX_BODY) - len(head) - (len(separator) + len(tail) if tail else 0)
+    parts: list[str] = []
+    for section in (*message.sections, *_as_lines(message)):
+        text = clean_text(section, fmt)
+        opening, closing = _open(section.label, fmt), _close(fmt)
+        gap = separator if parts else ""
+        frame = len(gap) + len(opening) + len(closing)
+        if room - frame <= len(CUT):
+            break
+        kept, cut = fitted(text, fmt, room - frame)
+        parts.append(gap + opening + kept + closing)
+        room -= frame + len(kept)
+        if cut:
+            break
+    body = "".join(parts)
+    if tail:
+        body = f"{body}{separator}{tail}" if body else tail
+    return head + body
 
 
 def render(
@@ -190,30 +318,16 @@ def render(
 
     The title is plain text, for a channel that shows it on its own; `title_in_body` writes it
     escaped at the head of the body instead, for one that has no place for a title, and the
-    title returned is then empty. `max_body` is a service's own limit when it is below
-    `MAX_BODY`, so that the cut is made here, marked and before the link.
+    title returned is then empty. The email layout always has the title at its head. `max_body`
+    is a service's own limit when it is below `MAX_BODY`, so that the cut is made here, marked
+    and before the link.
     """
-    title = _clean_title(message.title)
-    head = _title_block(title, fmt) if title_in_body and title else ""
-    separator = _SEPARATOR[fmt]
-    tail = ""
-    if message.link is not None:
-        tail = _link_block(message.link, fmt)
-    room = min(max_body, MAX_BODY) - len(head) - (len(separator) + len(tail) if tail else 0)
-    parts: list[str] = []
-    for section in message.sections:
-        text = _clean_text(section, fmt)
-        opening, closing = _open(section.label, fmt), _close(fmt)
-        gap = separator if parts else ""
-        frame = len(gap) + len(opening) + len(closing)
-        if room - frame <= len(_CUT):
-            break
-        fitted, cut = _fitted(text, fmt, room - frame)
-        parts.append(gap + opening + fitted + closing)
-        room -= frame + len(fitted)
-        if cut:
-            break
-    body = "".join(parts)
-    if tail:
-        body = f"{body}{separator}{tail}" if body else tail
-    return ("", head + body) if title_in_body else (title, head + body)
+    title = clean_title(message.title)
+    if fmt == "html":
+        # Imported here because the layout is built from this module's pieces.
+        from panoptes.notify.email_html import render_email_html
+
+        body = render_email_html(message, max_body=max_body)
+    else:
+        body = paragraphs(message, fmt, title if title_in_body else "", max_body)
+    return ("", body) if title_in_body else (title, body)
