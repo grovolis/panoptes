@@ -113,6 +113,7 @@ async def test_items_by_category(engine: AsyncEngine, seed: Seed) -> None:
     web = await seed.stream(source, "web")
     db = await seed.stream(source, "db")
     learning = await seed.source("pi", learning_until_ms=T + DAY)
+    learnt = await seed.source("nuc", learning_until_ms=T - 2 * DAY)
     new = await seed.issue(
         source, web, "new", status="open", severity="digest", episode_started_ms=T - H
     )
@@ -156,7 +157,18 @@ async def test_items_by_category(engine: AsyncEngine, seed: Seed) -> None:
     await seed.issue(source, web, "noise", status="open", severity="ignore")
     await seed.issue(source, web, "muted", status="open", muted_until_ms=T + DAY)
     baseline = await seed.issue(
-        learning, None, "baseline", status="open", during_learning=True, episode_started_ms=T - H
+        learnt,
+        None,
+        "baseline",
+        status="open",
+        during_learning=True,
+        first_seen_ms=T - 3 * DAY,
+        episode_started_ms=T - 3 * DAY,
+    )
+    # A source still learning: its log issues are counted and not listed, its observations are.
+    await seed.issue(learning, None, "learning", status="open", episode_started_ms=T - H)
+    restarts = await seed.observation(
+        learning, None, "restart_loop", status="open", episode_started_ms=T - H
     )
     async with engine.begin() as conn:
         await conn.execute(
@@ -175,17 +187,39 @@ async def test_items_by_category(engine: AsyncEngine, seed: Seed) -> None:
         still: "open",
         fixed: "fixed",
         baseline: "open",
+        restarts: "new",
     }
     # The ones that alert first.
     assert found.items[0].issue_id == worse
     assert by_id[baseline].known_since_learning and not by_id[still].known_since_learning
     assert by_id[new].count == 4 and by_id[new].stream == "web"
     assert by_id[fixed].stream is None and by_id[fixed].source == "nas"
-    assert (found.muted, found.ignored) == (1, 1)
+    assert (found.muted, found.ignored, found.learning) == (1, 1, 1)
     assert found.counts == {
         "nas": {"web": {"new": 1, "open": 1}, "db": {"worse": 1}, "": {"fixed": 1}},
-        "pi": {"": {"open": 1}},
+        "nuc": {"": {"open": 1}},
+        "pi": {"": {"new": 1}},
     }
+
+
+async def test_the_first_digest_after_learning_lists_the_baseline_as_open(
+    engine: AsyncEngine, seed: Seed
+) -> None:
+    source = await seed.source("pi", learning_until_ms=T - H)
+    issue = await seed.issue(
+        source,
+        None,
+        "learned",
+        status="open",
+        during_learning=True,
+        first_seen_ms=T - 2 * DAY,
+        episode_started_ms=T - 2 * DAY,
+    )
+    async with engine.connect() as conn:
+        found = await digest_input(conn, START, T)
+    [item] = found.items
+    assert (item.issue_id, item.category, item.known_since_learning) == (issue, "open", True)
+    assert found.learning == 0
 
 
 async def test_a_baseline_issue_that_gets_worse_after_learning_is_worse(
@@ -423,6 +457,46 @@ async def test_muted_and_ignored_alone_are_an_all_clear(
     assert made is not None and made.kind == "all_clear"
     [notification] = await rows(engine, schema.notifications)
     assert text_of(notification)[1] == "Nothing to report for this period.\n\nNot listed: 1 muted."
+
+
+async def test_a_source_still_learning_asks_the_model_nothing(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, model: FakeAnthropic
+) -> None:
+    await configure(engine, box)
+    await notifications(engine)
+    await channel(engine, box)
+    source = await seed.source("pi", learning_until_ms=T + DAY)
+    for n in range(3):
+        await seed.issue(source, None, f"learned pattern {n}", status="untriaged")
+    made = await make_digest(engine, box, NOW, redactor=REDACTOR)
+    assert made is not None and made.kind == "all_clear"
+    assert model.requests == []
+    [digest] = await rows(engine, schema.digests)
+    assert digest.items == [] and digest.counts["learning"] == 3
+    [notification] = await rows(engine, schema.notifications)
+    assert text_of(notification)[1] == (
+        "Nothing to report for this period.\n\nNot listed: 3 found while learning."
+    )
+
+
+async def test_a_source_still_learning_is_left_out_of_the_request(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, model: FakeAnthropic
+) -> None:
+    await configure(engine, box)
+    await notifications(engine)
+    await channel(engine, box)
+    await one_issue(seed)
+    learning = await seed.source("pi", learning_until_ms=T + DAY)
+    await seed.issue(learning, None, "learned pattern", status="untriaged")
+    model.script(RawText(json.dumps(SUMMARY)))
+    made = await make_digest(engine, box, NOW, redactor=REDACTOR)
+    assert made is not None and made.kind == "summary"
+    [sent] = model.requests
+    data = json.loads(model.data_of(sent.json))
+    assert [item["title"] for item in data["items"]] == ["Database connection refused"]
+    assert "learned pattern" not in json.dumps(sent.json) and "pi" not in data["counts"]
+    [notification] = await rows(engine, schema.notifications)
+    assert "Not listed: 1 found while learning." in text_of(notification)[1]
 
 
 async def test_all_clear_off_sends_nothing(engine: AsyncEngine, box: SecretBox) -> None:

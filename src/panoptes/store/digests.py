@@ -36,6 +36,7 @@ class DigestDetail:
     counts: Mapping[str, Any]
     muted: int
     ignored: int
+    learning: int
 
 
 async def last_period_end(conn: AsyncConnection) -> int | None:
@@ -55,6 +56,7 @@ async def insert_digest(
     counts: Mapping[str, Any],
     muted: int,
     ignored: int,
+    learning: int,
 ) -> int | None:
     """The new digest's id, or None, writing nothing, when one already ends where this does."""
     statement = (
@@ -67,7 +69,12 @@ async def insert_digest(
             reason=reason,
             summary=None if summary is None else dict(summary),
             items=[dict(item) for item in items],
-            counts={"sources": dict(counts), "muted": muted, "ignored": ignored},
+            counts={
+                "sources": dict(counts),
+                "muted": muted,
+                "ignored": ignored,
+                "learning": learning,
+            },
         )
         .on_conflict_do_nothing()
         .returning(digests.c.id)
@@ -155,4 +162,5 @@ async def get_digest(conn: AsyncConnection, digest_id: int) -> DigestDetail | No
         sources if isinstance(sources, dict) else {},
         _count(counts.get("muted")),
         _count(counts.get("ignored")),
+        _count(counts.get("learning")),
     )

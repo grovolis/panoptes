@@ -45,6 +45,7 @@ def digest(*items: DigestItem, **changes: Any) -> DigestInput:
         "counts": {"nas": {"web": {"new": len(items)}}},
         "muted": 1,
         "ignored": 2,
+        "learning": 3,
     }
     return DigestInput(**(fields | changes))
 
@@ -96,6 +97,8 @@ def test_the_request_carries_the_settings_and_the_items() -> None:
     assert data["items"][1]["severity"] is None
     assert data["counts"] == {"nas": {"web": {"new": 2}}}
     assert (data["muted"], data["ignored"]) == (1, 2)
+    # Learning holds back what it counts; the model is told nothing of it.
+    assert "learning" not in data
     assert "more" not in data
 
 

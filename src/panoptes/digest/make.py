@@ -431,6 +431,7 @@ async def _store(
             counts=content.counts,
             muted=content.muted,
             ignored=content.ignored,
+            learning=content.learning,
         )
         if digest_id is None:
             return None
@@ -456,7 +457,7 @@ def _line(item: DigestItem) -> str:
     if item.flapping:
         line += " (keeps coming back)"
     elif item.known_since_learning:
-        line += " (there since Panoptes was installed)"
+        line += " (there since learning)"
     return line
 
 
@@ -474,14 +475,19 @@ def _by_source(content: DigestInput) -> list[Section]:
 
 
 def _not_listed(content: DigestInput) -> list[Section]:
-    hidden = []
-    if content.muted:
-        hidden.append(f"{content.muted} muted")
-    if content.ignored:
-        hidden.append(f"{content.ignored} ignored")
+    hidden = [
+        f"{count} {what}"
+        for count, what in (
+            (content.muted, "muted"),
+            (content.ignored, "ignored"),
+            (content.learning, "found while learning"),
+        )
+        if count
+    ]
     if not hidden:
         return []
-    return [Section(None, f"Not listed: {' and '.join(hidden)}.", False)]
+    listed = hidden[0] if len(hidden) == 1 else f"{', '.join(hidden[:-1])} and {hidden[-1]}"
+    return [Section(None, f"Not listed: {listed}.", False)]
 
 
 def digest_message(
@@ -495,7 +501,8 @@ def digest_message(
     """The digest as a notification. Every title, summary and name in it is untrusted, so each
     goes in a section of its own that is escaped for the channel."""
     if kind == "all_clear":
-        # A muted or ignored problem may still be going on, so the all-clear says it is there.
+        # A problem muted, ignored or found while learning may still be going on, so the
+        # all-clear says it is there.
         quiet = [Section(None, ALL_CLEAR_TEXT, False), *_not_listed(content)]
         return Message(f"All clear for {date}", tuple(quiet), link)
     sections: list[Section] = []

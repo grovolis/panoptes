@@ -28,7 +28,10 @@ type DigestBody = DigestRow & {
   counts: Counts;
   muted: number;
   ignored: number;
+  learning: number;
 };
+
+type Left = Pick<DigestBody, "muted" | "ignored" | "learning">;
 
 const CATEGORIES: [string, string][] = [
   ["new", "New"],
@@ -116,18 +119,23 @@ function Category(props: { title: string; items: Item[] }) {
   );
 }
 
-function LeftOut(props: { muted: number; ignored: number }) {
-  if (props.muted + props.ignored === 0) return null;
-  return (
-    <p class="muted">{`${count(props.muted)} muted and ${count(props.ignored)} ignored are not listed.`}</p>
-  );
+function LeftOut(props: { left: Left }) {
+  const parts = (
+    [
+      [props.left.muted, "muted"],
+      [props.left.ignored, "ignored"],
+      [props.left.learning, "found while learning"],
+    ] as const
+  )
+    .filter(([n]) => n > 0)
+    .map(([n, what]) => `${count(n)} ${what}`);
+  if (parts.length === 0) return null;
+  const last = parts.pop();
+  const listed = parts.length === 0 ? last : `${parts.join(", ")} and ${last}`;
+  return <p class="muted">{`Not listed: ${listed}.`}</p>;
 }
 
-function CountsTable(props: {
-  counts: Counts;
-  muted: number;
-  ignored: number;
-}) {
+function CountsTable(props: { counts: Counts; left: Left }) {
   const heading = useId();
   const rows = Object.entries(props.counts).flatMap(([source, streams]) =>
     Object.entries(streams).map(([stream, found]) => ({
@@ -170,7 +178,7 @@ function CountsTable(props: {
         </tbody>
       </table>
       <div class="panel-foot">
-        <LeftOut muted={props.muted} ignored={props.ignored} />
+        <LeftOut left={props.left} />
       </div>
     </section>
   );
@@ -206,9 +214,7 @@ function Loaded(props: { digest: DigestBody }) {
           <section class="panel" aria-label="All clear">
             <div class="body">
               <p>Nothing to report for this period.</p>
-              {!hasCounts && (
-                <LeftOut muted={digest.muted} ignored={digest.ignored} />
-              )}
+              {!hasCounts && <LeftOut left={digest} />}
             </div>
           </section>
         )}
@@ -218,13 +224,7 @@ function Loaded(props: { digest: DigestBody }) {
             <Category key={key} title={label} items={items} />
           );
         })}
-        {hasCounts && (
-          <CountsTable
-            counts={digest.counts}
-            muted={digest.muted}
-            ignored={digest.ignored}
-          />
-        )}
+        {hasCounts && <CountsTable counts={digest.counts} left={digest} />}
       </div>
     </>
   );
