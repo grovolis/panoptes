@@ -1,0 +1,403 @@
+"""The sources Panoptes reads: the local Docker host, and the Home Assistant instances the owner
+adds, each tested before it is added.
+
+A Home Assistant token is write-only: it is sealed when it is given and never returned, and the
+routes that take one read their own body, so that a refusal never repeats any part of it. A change
+to a source applies to the open sources without a restart (see LiveSources).
+"""
+
+import ipaddress
+import json
+import re
+from typing import Any
+from urllib.parse import urlsplit
+
+from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from panoptes.api.params import path_id
+from panoptes.api.settings import INVALID_REQUEST, INVALID_SETTINGS, MAX_FIELDS, read_body
+from panoptes.crypto import SecretUnreadable
+from panoptes.pipeline.redact import Redactor
+from panoptes.sources.ha_client import check_connection
+from panoptes.sources.local import TOKEN_UNREADABLE, URL_UNUSABLE, LiveSources
+from panoptes.store import pipeline as store
+from panoptes.store.secrets import get_secret, has_secret
+from panoptes.store.views import SourceState, source_states
+
+MAX_NAME = 60
+MAX_URL = 300
+MAX_TOKEN = 1000
+DEFAULT_NAME = "Home Assistant"
+
+NO_SUCH_SOURCE = "No such source."
+NAME = f"Must be 1 to {MAX_NAME} printable characters."
+NAME_LOOKS_PRIVATE = (
+    "This looks like an address or a secret, so it was not saved. Enter a name for the source."
+)
+URL = (
+    f"Must be an http or https address of at most {MAX_URL} characters, with no user name, "
+    "password, path, query or fragment."
+)
+TOKEN = f"Must be 1 to {MAX_TOKEN} ASCII letters, digits or symbols, with no spaces."
+SWITCH = "Must be true or false."
+NEEDED = "Needed."
+NOT_USED_HERE = "Holds a field that is not used here."
+# The key a refusal names for fields a route does not take, which are never named themselves,
+# since a token pasted in the wrong place could arrive as a key.
+UNKNOWN = "unknown"
+LOCAL_FIXED = "Not used for the local Docker host, which is named after the host."
+LOCAL_KEPT = (
+    "The local Docker host is set by the hub's configuration, so it can be turned off but not "
+    "removed."
+)
+NO_TOKEN = "Only a Home Assistant source has a token."  # noqa: S105  (a sentence)
+NO_TEST = "Only a Home Assistant source has a connection test."
+ALREADY_ADDED = "Home Assistant is already added. Change it in Settings, under Sources."
+# Said of the token field.
+ADDRESS_WITHOUT_IT = (
+    "Needed with a new address: the token is sent only to the address it was entered for, and "
+    "the two are tested together before they are saved."
+)
+WITHOUT_AN_ADDRESS = "Taken here only with a new address; replace the token on its own instead."
+
+# A name or an IPv4 address, label by label; an IPv6 address comes in brackets and is checked on
+# its own.
+_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+_HOST = re.compile(rf"{_LABEL}(?:\.{_LABEL})*", flags=re.ASCII)
+
+router = APIRouter()
+
+
+def _refused(fields: dict[str, str]) -> JSONResponse:
+    return JSONResponse(status_code=422, content={"detail": INVALID_SETTINGS, "fields": fields})
+
+
+async def _json_object(request: Request) -> dict[str, Any]:
+    try:
+        parsed: Any = json.loads(await read_body(request))
+    except ValueError, RecursionError:
+        raise HTTPException(status_code=422, detail=INVALID_REQUEST) from None
+    if not isinstance(parsed, dict) or len(parsed) > MAX_FIELDS:
+        raise HTTPException(status_code=422, detail=INVALID_REQUEST)
+    return parsed
+
+
+def _plain(text: str) -> bool:
+    return not any(ch.isspace() or not ch.isprintable() for ch in text)
+
+
+def ha_url(value: object) -> str | None:
+    """The address as it is stored, in lower case and without a trailing slash, or None when it
+    is not a base address. Anything that could carry a credential or a second address is refused
+    rather than trimmed, since the token is sent to it."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    value = value.removesuffix("/")
+    if not (0 < len(value) <= MAX_URL and value.isascii() and _plain(value)):
+        return None
+    try:
+        parts = urlsplit(value)
+        # Reading the port is what raises for one that is not a port.
+        _ = parts.port
+    except ValueError:
+        return None
+    if (
+        parts.scheme not in ("http", "https")
+        or not parts.hostname
+        or "@" in parts.netloc
+        or parts.path
+        or "?" in value
+        or "#" in value
+        or not _good_host(parts.netloc.rpartition(":")[0] if parts.port else parts.netloc)
+    ):
+        return None
+    # The scheme decides whether the WebSocket, which carries the token, is encrypted.
+    return f"{parts.scheme.lower()}://{parts.netloc.lower()}"
+
+
+def _good_host(host: str) -> bool:
+    if host.startswith("[") and host.endswith("]"):
+        try:
+            ipaddress.IPv6Address(host[1:-1])
+        except ValueError:
+            return False
+        return True
+    return _HOST.fullmatch(host) is not None
+
+
+def _token(value: object) -> str | None:
+    """The token, trimmed of what a paste leaves around it, or None when it is not one. It goes
+    into a header, so it is printable ASCII without spaces."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if not 0 < len(value) <= MAX_TOKEN:
+        return None
+    if not (value.isascii() and value.isprintable() and " " not in value):
+        return None
+    return value
+
+
+def _name_problem(value: object) -> str | None:
+    if not isinstance(value, str):
+        return NAME
+    name = value.strip()
+    if not (0 < len(name) <= MAX_NAME and name.isprintable()):
+        return NAME
+    # The name is stored unsealed and shown, so a token or an address pasted into it is refused.
+    if Redactor().redact(name) != name:
+        return NAME_LOOKS_PRIVATE
+    return None
+
+
+def _source_id(raw: str) -> int:
+    return path_id(raw, NO_SUCH_SOURCE)
+
+
+def _live(request: Request) -> LiveSources:
+    live: LiveSources = request.app.state.live_sources
+    return live
+
+
+def _body(state: SourceState, url: object, token_set: bool) -> dict[str, Any]:
+    home_assistant = state.kind == store.HA_KIND
+    return {
+        "id": state.id,
+        "kind": state.kind,
+        "name": state.name,
+        "enabled": state.enabled,
+        "url": url if home_assistant and isinstance(url, str) else None,
+        # Whether a token is stored, never the token.
+        "token_set": token_set if home_assistant else None,
+        "state": state.state,
+        "error": state.error,
+        "learning_until_ms": state.learning_until_ms,
+    }
+
+
+async def _bodies(conn: AsyncConnection, now_ms: int, only: int | None = None) -> list[Any]:
+    urls = await store.ha_source_urls(conn)
+    found = []
+    for state in await source_states(conn, now_ms=now_ms, only=only):
+        token_set = state.kind == store.HA_KIND and await has_secret(
+            conn, store.ha_token_name(state.id)
+        )
+        found.append(_body(state, urls.get(state.id), token_set))
+    return found
+
+
+async def _one(request: Request, source_id: int, status_code: int = 200) -> JSONResponse:
+    async with request.app.state.engine.connect() as conn:
+        found = await _bodies(conn, request.app.state.clock(), source_id)
+    if not found:
+        raise HTTPException(status_code=404, detail=NO_SUCH_SOURCE)
+    return JSONResponse(status_code=status_code, content=found[0])
+
+
+@router.get("/api/sources")
+async def list_sources(request: Request) -> JSONResponse:
+    async with request.app.state.engine.connect() as conn:
+        found = await _bodies(conn, request.app.state.clock())
+    return JSONResponse({"sources": found})
+
+
+def _address_and_token(
+    body: dict[str, Any], problems: dict[str, str]
+) -> tuple[str | None, str | None]:
+    url = ha_url(body.get("url"))
+    if url is None:
+        problems["url"] = NEEDED if "url" not in body else URL
+    token = _token(body.get("token"))
+    if token is None:
+        problems["token"] = NEEDED if "token" not in body else TOKEN
+    return url, token
+
+
+def _failed(part: str, sentence: str) -> JSONResponse:
+    return JSONResponse({"outcome": "failed", "part": part, "sentence": sentence})
+
+
+_PASSED = {"outcome": "passed", "part": None, "sentence": None}
+
+
+@router.post("/api/sources/home-assistant/test")
+async def try_home_assistant(request: Request) -> JSONResponse:
+    """Test an address and a token as the owner types them, saving nothing."""
+    body = await _json_object(request)
+    problems: dict[str, str] = {}
+    if any(name not in ("url", "token") for name in body):
+        problems[UNKNOWN] = NOT_USED_HERE
+    url, token = _address_and_token(body, problems)
+    if problems or url is None or token is None:
+        return _refused(problems)
+    failure = await check_connection(url, token)
+    if failure is not None:
+        return _failed(failure.part, failure.sentence)
+    return JSONResponse(_PASSED)
+
+
+async def add_home_assistant(request: Request, *, sole: bool) -> JSONResponse:
+    """Test the connection the body gives and, when it passes, add the source. With `sole`, as in
+    the setup wizard, only while there is no Home Assistant source yet."""
+    body = await _json_object(request)
+    problems: dict[str, str] = {}
+    if any(name not in ("name", "url", "token") for name in body):
+        problems[UNKNOWN] = NOT_USED_HERE
+    raw_name = body.get("name", DEFAULT_NAME)
+    if (problem := _name_problem(raw_name)) is not None:
+        problems["name"] = problem
+    url, token = _address_and_token(body, problems)
+    if problems or url is None or token is None:
+        return _refused(problems)
+    state = request.app.state
+    if sole:
+        # Before the test, which can take a while, so that the answer is not long in coming.
+        async with state.engine.connect() as conn:
+            if await store.ha_source_urls(conn):
+                raise HTTPException(status_code=409, detail=ALREADY_ADDED)
+    failure = await check_connection(url, token)
+    if failure is not None:
+        return JSONResponse(
+            status_code=422, content={"detail": failure.sentence, "part": failure.part}
+        )
+    add = store.add_sole_home_assistant_source if sole else store.add_home_assistant_source
+    async with state.engine.begin() as conn:
+        source_id = await add(
+            conn, state.box, name=str(raw_name).strip(), url=url, token=token, now_ms=state.clock()
+        )
+    if source_id is None:
+        raise HTTPException(status_code=409, detail=ALREADY_ADDED)
+    await _live(request).changed(source_id)
+    return await _one(request, source_id, status_code=201)
+
+
+@router.post("/api/sources/home-assistant")
+async def create_home_assistant(request: Request) -> JSONResponse:
+    # The API allows several instances; the web app and the wizard offer one.
+    return await add_home_assistant(request, sole=False)
+
+
+@router.patch("/api/sources/{source_id}")
+async def change_source(source_id: str, request: Request) -> JSONResponse:
+    found_id = _source_id(source_id)
+    changes = await _json_object(request)
+    async with request.app.state.engine.connect() as conn:
+        found = await store.get_source(conn, found_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail=NO_SUCH_SOURCE)
+    local = found.kind == store.LOCAL_KIND
+    problems: dict[str, str] = {}
+    url: str | None = None
+    token: str | None = None
+    for name, value in changes.items():
+        if name not in ("name", "enabled", "url", "token"):
+            problems[UNKNOWN] = NOT_USED_HERE
+        elif name == "enabled":
+            if not isinstance(value, bool):
+                problems[name] = SWITCH
+        elif local:
+            problems[name] = LOCAL_FIXED
+        elif name == "name":
+            if (problem := _name_problem(value)) is not None:
+                problems[name] = problem
+        elif name == "url":
+            if (url := ha_url(value)) is None:
+                problems[name] = URL
+        elif (token := _token(value)) is None:
+            problems[name] = TOKEN
+    if not local and "token" not in problems:
+        # The stored token never goes to an address it was not entered for.
+        if "url" in changes and "token" not in changes:
+            problems["token"] = ADDRESS_WITHOUT_IT
+        elif "token" in changes and "url" not in changes:
+            problems["token"] = WITHOUT_AN_ADDRESS
+    if problems:
+        return _refused(problems)
+    state = request.app.state
+    if url is not None and token is not None:
+        failure = await check_connection(url, token)
+        if failure is not None:
+            return JSONResponse(
+                status_code=422, content={"detail": failure.sentence, "part": failure.part}
+            )
+    async with state.engine.begin() as conn:
+        if "name" in changes:
+            await store.rename_source(conn, found_id, changes["name"].strip())
+        if "enabled" in changes:
+            await store.set_source_enabled(conn, found_id, changes["enabled"])
+        if url is not None and token is not None:
+            await store.set_ha_url(conn, found_id, url)
+            await store.replace_ha_token(conn, state.box, found_id, token, state.clock())
+    if "enabled" in changes or url is not None:
+        await _live(request).changed(found_id)
+    return await _one(request, found_id)
+
+
+@router.put("/api/sources/{source_id}/token")
+async def set_token(source_id: str, request: Request) -> JSONResponse:
+    found_id = _source_id(source_id)
+    # Read before the source is looked up, so that the body is always consumed the same way.
+    body = await _json_object(request)
+    async with request.app.state.engine.connect() as conn:
+        found = await store.get_source(conn, found_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail=NO_SUCH_SOURCE)
+    if found.kind != store.HA_KIND:
+        raise HTTPException(status_code=422, detail=NO_TOKEN)
+    token = _token(body.get("token"))
+    if set(body) != {"token"} or token is None:
+        # Never the value, which may be a real token typed into the wrong place.
+        problems = {UNKNOWN: NOT_USED_HERE} if set(body) - {"token"} else {}
+        if token is None:
+            problems["token"] = NEEDED if "token" not in body else TOKEN
+        return _refused(problems)
+    state = request.app.state
+    async with state.engine.begin() as conn:
+        replaced = await store.replace_ha_token(conn, state.box, found_id, token, state.clock())
+    if not replaced:
+        raise HTTPException(status_code=404, detail=NO_SUCH_SOURCE)
+    await _live(request).changed(found_id)
+    return JSONResponse({"token_set": True})
+
+
+@router.post("/api/sources/{source_id}/test")
+async def test_source(source_id: str, request: Request) -> JSONResponse:
+    # Only ever the stored pair: an address and a token are changed together, tested first.
+    found_id = _source_id(source_id)
+    state = request.app.state
+    async with state.engine.connect() as conn:
+        found = await store.get_source(conn, found_id)
+        if found is None:
+            raise HTTPException(status_code=404, detail=NO_SUCH_SOURCE)
+        if found.kind != store.HA_KIND:
+            raise HTTPException(status_code=422, detail=NO_TEST)
+        try:
+            token = await get_secret(conn, state.box, store.ha_token_name(found_id))
+        except SecretUnreadable:
+            token = None
+    if token is None:
+        return _failed("token", TOKEN_UNREADABLE)
+    url = ha_url(found.url)
+    if url is None:
+        return _failed("url", URL_UNUSABLE)
+    failure = await check_connection(url, token)
+    if failure is not None:
+        return _failed(failure.part, failure.sentence)
+    return JSONResponse(_PASSED)
+
+
+@router.delete("/api/sources/{source_id}")
+async def delete_source(source_id: str, request: Request) -> Response:
+    found_id = _source_id(source_id)
+    try:
+        async with request.app.state.engine.begin() as conn:
+            removed = await store.remove_source(conn, found_id)
+    except store.SourceKept:
+        raise HTTPException(status_code=409, detail=LOCAL_KEPT) from None
+    if not removed:
+        raise HTTPException(status_code=404, detail=NO_SUCH_SOURCE)
+    await _live(request).changed(found_id)
+    return Response(status_code=204)

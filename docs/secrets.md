@@ -30,6 +30,6 @@ There are two ways back:
   docker compose exec -it panoptes panoptes reset-2fa
   ```
 
-  It sets up a new authenticator and new recovery codes under the new key, and deletes every secret sealed under the old one, since none of them can be opened any more: the provider keys and the notification channels' addresses now, and in later versions any Home Assistant tokens and agent tokens. The channels themselves stay, each without an address until you enter it again. Enter them again in the settings once you are signed in. Nothing else is lost: issues, history, settings and the password stay as they were.
+  It sets up a new authenticator and new recovery codes under the new key, and deletes every secret sealed under the old one, since none of them can be opened any more: the provider keys, the notification channels' addresses and the Home Assistant tokens now, and in later versions any agent tokens. The channels and Home Assistant sources themselves stay, each without its address or token until you enter it again. Enter them again in the settings once you are signed in. Nothing else is lost: issues, history, settings and the password stay as they were.
 
 To move to a key of your own from a generated one, set `PANOPTES_SECRET_KEY`, run `reset-2fa` as above, and then delete `secret.key`, which is no longer read.

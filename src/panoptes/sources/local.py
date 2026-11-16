@@ -1,9 +1,11 @@
 """The sources the hub and the run-once command read: the Docker host Panoptes runs on, and every
 Home Assistant instance the owner added."""
 
+import asyncio
+import logging
 import socket
 import time
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
@@ -25,6 +27,8 @@ TOKEN_UNREADABLE = "The stored Home Assistant token cannot be read; enter it aga
 URL_UNUSABLE = "The stored Home Assistant address cannot be used; enter it again."
 # Home Assistant gives its own time zone; this is only for an instance that does not.
 _FALLBACK_ZONE = "UTC"
+
+logger = logging.getLogger(__name__)
 
 
 class UnopenedSource:
@@ -152,3 +156,96 @@ class LocalRuns:
 async def close_sources(sources: Mapping[int, Source]) -> None:
     for source in sources.values():
         await source.aclose()
+
+
+RunFunction = Callable[[AsyncEngine, Mapping[int, Source]], Awaitable[RunSummary]]
+
+
+class LiveSources:
+    """The opened sources by id, in the one mapping the schedule and the logs view read, kept in
+    step with the database without a restart.
+
+    A source is opened again, or closed and dropped, only between passes: a change made while a
+    pass is running waits for it to end, so that no pass reads from a source closed under it.
+    """
+
+    def __init__(self, engine: AsyncEngine, box: SecretBox, docker_host: str | None) -> None:
+        self._engine = engine
+        self._box = box
+        self._docker_host = docker_host
+        self.opened: dict[int, Source] = {}
+        # Held for the length of each pass, and of each change between passes.
+        self._lock = asyncio.Lock()
+        self._changed: set[int] = set()
+        self._live = False
+
+    async def start(self) -> None:
+        self.opened.clear()
+        self.opened.update(await open_sources(self._engine, self._box, self._docker_host))
+        self._live = True
+
+    async def close(self) -> None:
+        # Under the lock, so that a change being applied cannot open a source after this.
+        async with self._lock:
+            self._live = False
+            self._changed.clear()
+            await close_sources(self.opened)
+            self.opened.clear()
+
+    def runs(self, run: RunFunction) -> RunFunction:
+        """`run`, made to hold back changes to the sources until the pass has ended."""
+
+        async def guarded(engine: AsyncEngine, sources: Mapping[int, Source]) -> RunSummary:
+            async with self._lock:
+                # Changes a failure left for a later pass are tried again first.
+                await self._apply()
+                try:
+                    return await run(engine, sources)
+                finally:
+                    await self._apply()
+
+        return guarded
+
+    async def changed(self, source_id: int) -> None:
+        """Open the source again as the database now has it, or drop it when it is turned off or
+        removed: at once between passes, or as the pass that is running ends."""
+        if not self._live:
+            return
+        self._changed.add(source_id)
+        if self._lock.locked():
+            return
+        async with self._lock:
+            await self._apply()
+
+    async def _apply(self) -> None:
+        failed: set[int] = set()
+        while self._live and self._changed:
+            source_id = self._changed.pop()
+            try:
+                await self._reopen(source_id)
+            except Exception as exc:
+                # Only the type: the message could carry the address.
+                logger.warning(
+                    "Source %d could not be opened again (%s); the next run tries again.",
+                    source_id,
+                    type(exc).__name__,
+                )
+                failed.add(source_id)
+        self._changed |= failed
+
+    async def _reopen(self, source_id: int) -> None:
+        replacement: Source | None = None
+        async with self._engine.connect() as conn:
+            found = await store.get_source(conn, source_id)
+            # The local Docker stays open whether on or off, and is never removed.
+            if found is not None and found.kind == store.LOCAL_KIND:
+                return
+            if found is not None and found.kind == store.HA_KIND and found.enabled:
+                settings = await get_pipeline_settings(conn)
+                config = store.HaSourceConfig(found.id, found.url)
+                replacement = await _home_assistant(conn, self._box, config, settings)
+        previous = self.opened.pop(source_id, None)
+        if replacement is not None:
+            self.opened[source_id] = replacement
+        if previous is not None:
+            await previous.aclose()

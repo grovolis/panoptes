@@ -916,19 +916,55 @@ async def add_home_assistant_source(
 ) -> int:
     """Add a Home Assistant source with its token sealed. It learns for as long as a new install
     does, so that adding it causes no burst of alerts or spend."""
+    source_id = await _insert_home_assistant(
+        conn, box, name=name, url=url, token=token, now_ms=now_ms, sole=False
+    )
+    if source_id is None:
+        # Only a sole insert can add nothing.
+        raise RuntimeError("The Home Assistant source was not added.")
+    return source_id
+
+
+async def add_sole_home_assistant_source(
+    conn: AsyncConnection, box: SecretBox, *, name: str, url: str, token: str, now_ms: int
+) -> int | None:
+    """As add_home_assistant_source, unless there is a Home Assistant source already, when it
+    adds nothing and gives None."""
+    return await _insert_home_assistant(
+        conn, box, name=name, url=url, token=token, now_ms=now_ms, sole=True
+    )
+
+
+async def _insert_home_assistant(
+    conn: AsyncConnection,
+    box: SecretBox,
+    *,
+    name: str,
+    url: str,
+    token: str,
+    now_ms: int,
+    sole: bool,
+) -> int | None:
     learning_days = (await get_pipeline_settings(conn)).learning_days
+    values = select(
+        literal(HA_KIND),
+        literal(name),
+        literal(json.dumps({"url": url})),
+        literal(now_ms),
+        literal(now_ms + learning_days * _DAY_MS),
+    )
+    if sole:
+        # One statement, so that two requests at once cannot both find there is none.
+        values = values.where(~select(sources.c.id).where(sources.c.kind == HA_KIND).exists())
     result = await conn.execute(
         insert(sources)
-        .values(
-            kind=HA_KIND,
-            name=name,
-            config={"url": url},
-            created_ms=now_ms,
-            learning_until_ms=now_ms + learning_days * _DAY_MS,
-        )
+        .from_select(["kind", "name", "config", "created_ms", "learning_until_ms"], values)
         .returning(sources.c.id)
     )
-    source_id = int(result.scalar_one())
+    found = result.scalar()
+    if found is None:
+        return None
+    source_id = int(found)
     await put_secret(conn, box, ha_token_name(source_id), token, now_ms)
     return source_id
 
@@ -970,3 +1006,42 @@ async def enabled_ha_sources(conn: AsyncConnection) -> list[HaSourceConfig]:
         HaSourceConfig(row.id, row.config.get("url") if isinstance(row.config, dict) else None)
         for row in rows
     ]
+
+
+@dataclass(frozen=True)
+class SourceRecord:
+    id: int
+    kind: str
+    name: str
+    enabled: bool
+    # Home Assistant's address as stored, which the routes that write it check; None for Docker.
+    url: object
+
+
+async def get_source(conn: AsyncConnection, source_id: int) -> SourceRecord | None:
+    row = (
+        await conn.execute(
+            select(
+                sources.c.id, sources.c.kind, sources.c.name, sources.c.enabled, sources.c.config
+            ).where(sources.c.id == source_id)
+        )
+    ).first()
+    if row is None:
+        return None
+    url = row.config.get("url") if row.kind == HA_KIND and isinstance(row.config, dict) else None
+    return SourceRecord(row.id, row.kind, row.name, row.enabled, url)
+
+
+async def ha_source_urls(conn: AsyncConnection) -> dict[int, object]:
+    rows = await conn.execute(
+        select(sources.c.id, sources.c.config).where(sources.c.kind == HA_KIND)
+    )
+    return {row.id: row.config.get("url") if isinstance(row.config, dict) else None for row in rows}
+
+
+async def set_ha_url(conn: AsyncConnection, source_id: int, url: str) -> None:
+    await conn.execute(
+        update(sources)
+        .where(sources.c.id == source_id, sources.c.kind == HA_KIND)
+        .values(config={"url": url})
+    )

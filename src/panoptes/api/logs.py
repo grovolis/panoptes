@@ -194,7 +194,7 @@ async def stream_logs(request: Request, stream_id: str) -> JSONResponse:
     if target.no_logs is not None:
         raise HTTPException(status_code=409, detail=_sentence(target.no_logs))
     source: Source | None = request.app.state.sources.get(target.source_id)
-    # Sources are opened when the hub starts, so one turned off since is still open here.
+    # One turned off during a pass stays open here until the pass ends.
     if source is None or not target.enabled:
         raise HTTPException(status_code=503, detail=NOT_READING)
     slots: asyncio.Semaphore = request.app.state.log_reads

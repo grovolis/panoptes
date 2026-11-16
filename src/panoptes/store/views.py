@@ -683,6 +683,39 @@ async def _source_views(
     ]
 
 
+@dataclass(frozen=True)
+class SourceState:
+    id: int
+    name: str
+    kind: str
+    enabled: bool
+    # As the dashboard reports it.
+    state: str
+    error: str | None
+    learning_until_ms: int
+
+
+async def source_states(
+    conn: AsyncConnection, *, now_ms: int, only: int | None = None
+) -> list[SourceState]:
+    """Every source, or the one named, with its state worked out as the dashboard's."""
+    found = await _sources(conn, only)
+    needs = await _need_counts(conn, now_ms)
+    unread = {need.source.id for need in await _unread_needs(conn)}
+    return [
+        SourceState(
+            id=s.id,
+            name=s.name,
+            kind=s.kind,
+            enabled=s.enabled,
+            state=_source_state(s, needs, unread),
+            error=s.last_error,
+            learning_until_ms=s.learning_until_ms,
+        )
+        for s in found
+    ]
+
+
 # --- counts ------------------------------------------------------------------------------------
 
 

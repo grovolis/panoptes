@@ -25,6 +25,7 @@ from panoptes.api import (
     streams,
 )
 from panoptes.api import settings as settings_routes
+from panoptes.api import sources as source_routes
 from panoptes.api.guard import Guard
 from panoptes.api.setup import PendingSetups, announce_setup
 from panoptes.api.static import mount_web
@@ -41,7 +42,7 @@ from panoptes.pipeline.redact import Redactor
 from panoptes.pipeline.runner import reclaim_predecessor_lease
 from panoptes.pipeline.scheduler import Scheduler
 from panoptes.sources.base import Source
-from panoptes.sources.local import LocalRuns, close_sources, open_sources
+from panoptes.sources.local import LiveSources, LocalRuns
 from panoptes.store.settings import get_pipeline_settings
 from panoptes.triage.dryrun import DryRunLog
 
@@ -105,10 +106,11 @@ def create_app(
         await verify_password(None, "")
         await announce_setup(engine, started.state.setup_code)
         await reclaim_predecessor_lease(engine)
-        opened = await open_sources(engine, box, settings.docker_host)
+        live: LiveSources = started.state.live_sources
+        await live.start()
         if sources is None:
             # The logs view reads through the same open sources as the schedule.
-            started.state.sources = opened
+            started.state.sources = live.opened
         try:
 
             async def interval() -> int:
@@ -119,7 +121,10 @@ def create_app(
             # once.
             dry_run_log = DryRunLog()
             scheduler = Scheduler(
-                engine, opened, interval=interval, run=LocalRuns(box, dry_run_log)
+                engine,
+                live.opened,
+                interval=interval,
+                run=live.runs(LocalRuns(box, dry_run_log)),
             )
             # What the dashboard counts the next run from.
             started.state.scheduler = scheduler
@@ -135,7 +140,7 @@ def create_app(
         finally:
             if sources is None:
                 started.state.sources = {}
-            await close_sources(opened)
+            await live.close()
             await engine.dispose()
 
     # The interface is private to the web app, so there are no public docs to serve.
@@ -159,6 +164,8 @@ def create_app(
     app.state.docker_host = settings.docker_host
     # By source id; filled when the lifespan opens them, unless a test hands its own.
     app.state.sources = dict(sources) if sources is not None else {}
+    # What the routes that change a source tell, so that the change applies without a restart.
+    app.state.live_sources = LiveSources(engine, box, settings.docker_host)
     app.state.log_reads = asyncio.Semaphore(logs.MAX_READS)
     app.state.global_limit = GlobalLimit()
     app.state.known_addresses = KnownAddresses()
@@ -175,6 +182,7 @@ def create_app(
     app.include_router(settings_routes.router)
     app.include_router(model.router)
     app.include_router(notifications.router)
+    app.include_router(source_routes.router)
     app.include_router(dashboard.router)
     app.include_router(diagnostics.router)
     app.include_router(digests.router)

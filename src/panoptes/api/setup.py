@@ -1,4 +1,5 @@
-"""The first-start wizard: the account and its second factor, the local Docker host, and done.
+"""The first-start wizard: the account and its second factor, the local Docker host, Home
+Assistant, and done.
 
 The account is written only once its second factor is confirmed, so that a wizard abandoned after
 the password leaves nothing behind: until then the step is held in memory, under a cookie of its
@@ -27,6 +28,7 @@ from panoptes.api.auth import (
     too_many_attempts,
 )
 from panoptes.api.guard import clear_cookie, set_cookie
+from panoptes.api.sources import add_home_assistant
 from panoptes.auth.codes import code_hash, new_recovery_codes, normalise_code
 from panoptes.auth.passwords import check_password, hash_password
 from panoptes.auth.sessions import SETUP_COOKIE, new_token, token_hash
@@ -288,6 +290,18 @@ async def watch_docker(body: Watch, request: Request) -> JSONResponse:
         await set_source_enabled(conn, source.id, body.watch)
         source = await get_local_source(conn)
     return JSONResponse(_docker_body(source))
+
+
+@router.post("/api/setup/home-assistant")
+async def add_home_assistant_step(request: Request) -> JSONResponse:
+    # One instance, as the spec's audience runs; a second is for the API.
+    return await add_home_assistant(request, sole=True)
+
+
+@router.post("/api/setup/home-assistant/skip", status_code=204)
+async def skip_home_assistant() -> Response:
+    # Nothing is kept: the steps are the web app's, and Settings adds Home Assistant at any time.
+    return Response(status_code=204)
 
 
 @router.post("/api/setup/finish", status_code=204)

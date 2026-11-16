@@ -63,6 +63,15 @@ async def test_every_api_route_needs_a_session_except_the_public_ones(
     assert ("POST", "/api/settings/notifications/channels/{channel_id}/test") in protected
     assert ("POST", "/api/learning/{source_id}/end") in protected
     assert ("POST", "/api/streams/{stream_id}/pin") in protected
+    assert ("GET", "/api/sources") in protected
+    assert ("POST", "/api/sources/home-assistant") in protected
+    assert ("POST", "/api/sources/home-assistant/test") in protected
+    assert ("PATCH", "/api/sources/{source_id}") in protected
+    assert ("PUT", "/api/sources/{source_id}/token") in protected
+    assert ("POST", "/api/sources/{source_id}/test") in protected
+    assert ("DELETE", "/api/sources/{source_id}") in protected
+    assert ("POST", "/api/setup/home-assistant") in protected
+    assert ("POST", "/api/setup/home-assistant/skip") in protected
     assert ("GET", "/api/digests") in protected
     assert ("GET", "/api/digests/{digest_id}") in protected
     assert len(protected) >= 4
