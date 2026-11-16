@@ -21,6 +21,7 @@ from urllib.parse import quote
 import httpx
 
 from panoptes.pipeline.normalise import TRUNCATED, clean_text
+from panoptes.pipeline.observations import Observation
 from panoptes.pipeline.types import RawLine
 from panoptes.sources.base import (
     ConnectionLost,
@@ -439,6 +440,9 @@ class DockerSource:
 
     async def aclose(self) -> None:
         await self.client.aclose()
+
+    async def health(self) -> list[Observation]:
+        return []
 
     async def host_name(self) -> str:
         info = _dict(await self._get_json("/info"))

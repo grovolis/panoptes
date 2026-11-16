@@ -4,9 +4,13 @@ A source never writes to the system it reads.
 """
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from panoptes.pipeline.types import RawLine
+
+if TYPE_CHECKING:
+    # Observations are about streams, so their module imports this one.
+    from panoptes.pipeline.observations import Observation
 
 
 class SourceUnreachable(Exception):
@@ -50,6 +54,9 @@ class StreamInfo:
     # A container with a terminal has one output stream and no framing around its lines.
     tty: bool
     state: ContainerState
+    # What the stream is: `container`, or for Home Assistant `ha_core`, `ha_supervisor`,
+    # `ha_host` or `ha_addon`.
+    kind: str = "container"
 
 
 @dataclass(frozen=True)
@@ -96,5 +103,8 @@ class Source(Protocol):
         tail: int,
         max_line_bytes: int,
     ) -> LogRead: ...
+
+    # Findings about the source as a whole rather than one of its streams; a Docker host has none.
+    async def health(self) -> list[Observation]: ...
 
     async def aclose(self) -> None: ...
