@@ -44,7 +44,13 @@ _PREVIOUS_BOOT_TARGETS = frozenset({"core", "supervisor", "host"})
 _MAX_VIEW_BYTES = 16 * 1024 * 1024
 # A raw body may be this much larger than the cleaned text kept from it: colour codes go.
 _RAW_SLACK = 2
+_DAY_NS = 24 * 3600 * 1_000_000_000
+_EARLIEST_NS = int(datetime(2000, 1, 1, tzinfo=UTC).timestamp()) * 1_000_000_000
+# Each read that the byte budget cuts asks again for at most half as many entries; after this many
+# it asks for one, so that a pass always ends.
+_SHRINKS = 6
 
+_ANSWERED = frozenset({httpx.codes.OK, httpx.codes.PARTIAL_CONTENT})
 _TARGET = re.compile(r"core|supervisor|host|addons/[a-z0-9_]{1,64}", flags=re.ASCII)
 _SLUG = re.compile(r"[a-z0-9_]{1,64}", flags=re.ASCII)
 _STAMP = re.compile(
@@ -68,21 +74,21 @@ def _zone(name: object) -> tzinfo | None:
 
 def line_time(line: str, zone: tzinfo) -> int | None:
     """The time a line starts with, in nanoseconds, or None; a time without a zone is in
-    `zone`."""
+    `zone`. Log text is untrusted: a time that cannot be built is no time, never an error."""
     match = _STAMP.match(line)
     if match is None:
         return None
     day, clock, fraction, offset = match.groups()
     try:
-        moment = datetime.fromisoformat(f"{day}T{clock}")
-    except ValueError:
+        if offset is None:
+            moment = datetime.fromisoformat(f"{day}T{clock}").replace(tzinfo=zone)
+        else:
+            zone_text = "+00:00" if offset == "Z" else offset
+            moment = datetime.fromisoformat(f"{day}T{clock}{zone_text}")
+        seconds = int(moment.timestamp())
+    except ValueError, OverflowError, OSError:
         return None
-    if offset is None:
-        moment = moment.replace(tzinfo=zone)
-    else:
-        moment = datetime.fromisoformat(f"{day}T{clock}{'+00:00' if offset == 'Z' else offset}")
-    nanos = int((fraction or "").ljust(9, "0"))
-    return int(moment.timestamp()) * 1_000_000_000 + nanos
+    return seconds * 1_000_000_000 + int((fraction or "").ljust(9, "0"))
 
 
 def parse_lines(
@@ -90,16 +96,18 @@ def parse_lines(
 ) -> tuple[list[RawLine], bool]:
     """The lines of a log body, each with its own time or the time of the line before it, the
     first with `start_ns` when it has none; and whether `max_bytes` of cleaned text cut them
-    short."""
+    short. A time before 2000, or more than a day after `start_ns`, is taken for no time: one
+    line could otherwise date everything after it to a year that never comes."""
     lines: list[RawLine] = []
     kept_bytes = 0
     last_ns = start_ns
+    latest_ns = start_ns + _DAY_NS
     raw_lines = text.split("\n")
     if raw_lines and raw_lines[-1] == "":
         raw_lines.pop()
     for raw in raw_lines:
         stamped = line_time(raw[:64], zone)
-        if stamped is not None:
+        if stamped is not None and _EARLIEST_NS <= stamped <= latest_ns:
             last_ns = stamped
         cleaned = clean_text(raw, max_line_bytes)
         size = len(cleaned.encode("utf-8"))
@@ -324,38 +332,96 @@ class HomeAssistantSource:
                 and self._boot_before not in (None, boot)
                 and _boot_of(first.first_cursor) == boot
             ):
-                before = await self._previous_boot(stream, path, pass_ns, max_line_bytes)
-        self._note_boot(newest.first_cursor)
+                before = await self._previous_boot(
+                    stream, path, pass_ns, max_line_bytes, max(max_bytes // 2, 1)
+                )
         if position.read and position.cursor == newest.first_cursor:
-            return LogBatch(before, position.token(), False)
-        # Asked for after the newest was fixed and before the read: an entry past the limit now
-        # means the read cannot fall short of it, and the next pass starts there exactly.
-        past = await self._client.get_text(
-            path, f"entries={position.cursor}:{position.skip + limit}:1"
-        )
-        # From the cursor's own entry, so that the answer shows it is about that cursor.
-        read = await self._client.get_text(
-            path, f"entries={position.cursor}:0:{position.skip + limit}", max_bytes=raw_cap
-        )
-        # A cursor already read is dropped from the front by its text, as the first read gave it.
-        done = own if position.read else ""
-        if read.first_cursor != position.cursor or not read.text.startswith(done):
-            raise SourceUnreachable(BAD_RESPONSE)
-        text = read.text[len(done) :]
-        if past.first_cursor is not None:
-            body, after, truncated = text, _Position(past.first_cursor, read=False), True
+            lines: list[RawLine] = []
+            after, truncated = position, False
         else:
-            through = _through_last(text, newest.text)
-            body = text if through is None else through
-            after, truncated = _Position(newest.first_cursor, read=True), read.cut
-        lines, short = parse_lines(
-            body,
-            self._zone,
-            start_ns=pass_ns,
-            max_line_bytes=max_line_bytes,
-            max_bytes=max_bytes,
-        )
-        return LogBatch(before + lines, after.token(), truncated or short)
+            used = sum(len(line.text.encode("utf-8")) for line in before)
+            lines, after, truncated = await self._read_after(
+                path,
+                position,
+                own,
+                (newest.first_cursor, newest.text),
+                limit=limit,
+                raw_cap=raw_cap,
+                budget=max(max_bytes - used, 1),
+                pass_ns=pass_ns,
+                max_line_bytes=max_line_bytes,
+            )
+        # Only once the read has worked: a pass that failed is tried again as it was.
+        self._note_boot(newest.first_cursor)
+        kept = before + lines
+        if checkpoint is None:
+            # A stream read for the first time, or again after a checkpoint the source could
+            # not read, starts after the time it is given, as the contract says.
+            kept = [line for line in kept if line.ts_ns > start_ns]
+        return LogBatch(kept, after.token(), truncated)
+
+    async def _read_after(
+        self,
+        path: str,
+        position: _Position,
+        own: str,
+        newest: tuple[str, str],
+        *,
+        limit: int,
+        raw_cap: int,
+        budget: int,
+        pass_ns: int,
+        max_line_bytes: int,
+    ) -> tuple[list[RawLine], _Position, bool]:
+        """Up to `limit` entries after the position and up to the newest (its cursor and text),
+        within `budget` bytes of cleaned text, with the position after them and whether entries
+        were left. A read the budget cuts is asked again for fewer entries, so that the next pass
+        starts at the first entry not delivered and loses none."""
+        newest_cursor, newest_text = newest
+        count = limit
+        shrinks = 0
+        while True:
+            # Asked for after the newest was fixed and before the read: an entry past the count
+            # now means the read cannot fall short of it, and the next pass starts there.
+            past = await self._client.get_text(
+                path, f"entries={position.cursor}:{position.skip + count}:1"
+            )
+            # From the cursor's own entry, so that the answer shows it is about that cursor.
+            read = await self._client.get_text(
+                path, f"entries={position.cursor}:0:{position.skip + count}", max_bytes=raw_cap
+            )
+            # A cursor already read is dropped from the front by its text, as the first read
+            # gave it.
+            done = own if position.read else ""
+            if (
+                past.status not in _ANSWERED
+                or read.first_cursor != position.cursor
+                or not read.text.startswith(done)
+            ):
+                raise SourceUnreachable(BAD_RESPONSE)
+            text = read.text[len(done) :]
+            if past.first_cursor is not None:
+                body, after, left = text, _Position(past.first_cursor, read=False), True
+            else:
+                # Cut after a whole run of lines equal to the newest entry's text. An entry that
+                # arrived meanwhile and holds such a run after other lines is split there: its
+                # start is read now, and the whole of it on the next pass.
+                through = _through_last(text, newest_text)
+                body = text if through is None else through
+                after, left = _Position(newest_cursor, read=True), False
+            lines, short = parse_lines(
+                body, self._zone, start_ns=pass_ns, max_line_bytes=max_line_bytes, max_bytes=budget
+            )
+            if not (read.cut or short):
+                return lines, after, left
+            if count == 1:
+                # One entry larger than the budget: what fits of it is kept, and the pass moves
+                # past it.
+                return lines, after, True
+            # Every entry holds a line at least, so no more entries than the lines that fitted
+            # can fit.
+            shrinks += 1
+            count = 1 if shrinks >= _SHRINKS else max(1, min(count // 2, len(lines)))
 
     async def _newest(self, path: str, max_bytes: int) -> TextReply:
         """The newest entry, or a reply without a cursor for an empty or missing journal. The
@@ -375,9 +441,10 @@ class HomeAssistantSource:
             self._boot_seen = boot
 
     async def _previous_boot(
-        self, stream: StreamInfo, path: str, pass_ns: int, max_line_bytes: int
+        self, stream: StreamInfo, path: str, pass_ns: int, max_line_bytes: int, max_bytes: int
     ) -> list[RawLine]:
-        """The end of the boot before this one, where the cause of a restart usually is."""
+        """The end of the boot before this one, where the cause of a restart usually is, within
+        `max_bytes` of cleaned text."""
         if stream.container_id not in _PREVIOUS_BOOT_TARGETS:
             return []
         boot_path = f"{path}/boots/-1"
@@ -385,12 +452,18 @@ class HomeAssistantSource:
         if first.first_cursor is None:
             return []
         tail = await self._client.get_text(
-            boot_path, f"entries={first.first_cursor}:0:{PREVIOUS_BOOT_ENTRIES + 1}"
+            boot_path,
+            f"entries={first.first_cursor}:0:{PREVIOUS_BOOT_ENTRIES + 1}",
+            max_bytes=max_bytes * _RAW_SLACK,
         )
         if tail.first_cursor != first.first_cursor:
             return []
         lines, _ = parse_lines(
-            tail.text, self._zone, start_ns=pass_ns, max_line_bytes=max_line_bytes
+            tail.text,
+            self._zone,
+            start_ns=pass_ns,
+            max_line_bytes=max_line_bytes,
+            max_bytes=max_bytes,
         )
         return lines
 

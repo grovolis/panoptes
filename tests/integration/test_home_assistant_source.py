@@ -31,7 +31,8 @@ from panoptes.sources.home_assistant import (
 )
 from panoptes.store.settings import PipelineSettings
 
-PASS_NS = 1_700_000_000_000_000_000
+# After everything the fake writes, and within a day of it, so that its lines' times count.
+PASS_NS = int(datetime(2026, 11, 17, tzinfo=UTC).timestamp()) * 1_000_000_000
 LINE_BYTES = 16_384
 BUDGET = 32 * 1024 * 1024
 # A first read is the tail: the entry `first_read_entries` back from the newest, and every one
@@ -135,6 +136,25 @@ class Hooked(httpx.AsyncBaseTransport):
             self._armed = False
             self._after()
         return response
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
+
+
+class Refusing(httpx.AsyncBaseTransport):
+    """A real transport that answers the first request whose Range matches `pattern` with a
+    400, as a journal does for a cursor it no longer holds."""
+
+    def __init__(self, pattern: str) -> None:
+        self._inner = httpx.AsyncHTTPTransport()
+        self._pattern = re.compile(pattern)
+        self.refused = False
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        if not self.refused and self._pattern.fullmatch(request.headers.get("range", "")):
+            self.refused = True
+            return httpx.Response(400, text="Failed to seek to cursor.")
+        return await self._inner.handle_async_request(request)
 
     async def aclose(self) -> None:
         await self._inner.aclose()
@@ -274,13 +294,42 @@ async def test_a_batch_over_the_limit_is_truncated_and_the_next_pass_goes_on_fro
     assert cursor_of(checkpoint or "") == journal.entries[-1].cursor
 
 
-async def test_a_batch_over_the_byte_cap_is_truncated(
-    source: HomeAssistantSource, fake_home_assistant: FakeHomeAssistant
+@pytest.mark.parametrize("multi_line", [False, True])
+async def test_entries_over_the_byte_cap_are_all_read_across_passes_once(
+    source: HomeAssistantSource, fake_home_assistant: FakeHomeAssistant, multi_line: bool
 ) -> None:
     info = await stream_of(source, "host")
-    batch = await fetch(source, info, max_bytes=1024)
-    assert batch.truncated
-    assert 0 < sum(len(line.text) for line in batch.lines) <= 1024
+    journal = fake_home_assistant.journal("host")
+    checkpoint = (await fetch(source, info)).checkpoint
+    added = journal.append(
+        *(
+            f"entry {n} " + ("x" * 440 + "\n  " + "y" * 440 if multi_line else "x" * 890)
+            for n in range(40)
+        )
+    )
+    read: list[str] = []
+    for _ in range(40):
+        batch = await fetch(source, info, checkpoint, max_bytes=8192)
+        assert sum(len(line.text.encode()) for line in batch.lines) <= 8192
+        read += got(batch)
+        checkpoint = batch.checkpoint
+        if not batch.truncated:
+            break
+    assert read == texts(added)
+    assert cursor_of(checkpoint) == added[-1].cursor
+
+
+async def test_an_entry_larger_than_the_byte_cap_is_cut_and_passed(
+    source: HomeAssistantSource, fake_home_assistant: FakeHomeAssistant
+) -> None:
+    info = await stream_of(source, "core")
+    journal = fake_home_assistant.journal("core")
+    checkpoint = (await fetch(source, info)).checkpoint
+    added = journal.append("\n".join(f"line {n} " + "z" * 100 for n in range(30)), "after it")
+    first = await fetch(source, info, checkpoint, max_bytes=1024)
+    assert first.truncated and got(first) == texts(added[:1])[: len(first.lines)]
+    second = await fetch(source, info, first.checkpoint, max_bytes=1024)
+    assert got(second) == ["after it"]
 
 
 @pytest.mark.parametrize("target", ["supervisor", "core", "host"])
@@ -415,6 +464,56 @@ async def test_lines_take_their_own_time_or_the_one_before_in_the_sources_zone(
     ]
 
 
+@pytest.mark.parametrize(
+    "hostile",
+    [
+        "2026-01-01 00:00:00+99:99 an offset no clock has",
+        "2026-01-01T00:00:00-25 another",
+        "2026-02-30 00:00:00 a day February lacks",
+        "9999-12-31T23:59:59+14:00 the far future",
+        "0001-01-01T00:00:00-14:00 before any epoch",
+        "1999-12-31 23:59:59 before 2000",
+    ],
+)
+async def test_a_line_whose_time_cannot_be_believed_is_dated_by_the_line_before(
+    source: HomeAssistantSource, fake_home_assistant: FakeHomeAssistant, hostile: str
+) -> None:
+    info = await stream_of(source, "core")
+    journal = fake_home_assistant.journal("core")
+    first = await fetch(source, info)
+    added = journal.append(
+        "2026-11-16 12:00:00.000 ERROR (MainThread) [example] before",
+        f"Traceback (most recent call last):\n{hostile}",
+        "after",
+    )
+    second = await fetch(source, info, first.checkpoint)
+    assert got(second) == texts(added)
+    noon = int(datetime(2026, 11, 16, 12, tzinfo=UTC).timestamp()) * 1_000_000_000
+    assert {line.ts_ns for line in second.lines} == {noon}
+    later = journal.append("and the stream reads on")
+    third = await fetch(source, info, second.checkpoint)
+    assert got(third) == texts(later)
+
+
+async def test_a_first_read_starts_after_the_time_it_is_given(
+    source: HomeAssistantSource, fake_home_assistant: FakeHomeAssistant
+) -> None:
+    info = await stream_of(source, "host")
+    journal = fake_home_assistant.journal("host")
+    whole = await fetch(source, info)
+    cut_at = whole.lines[-11].ts_ns
+    batch = await source.fetch_logs(
+        info,
+        checkpoint=None,
+        start_ns=cut_at,
+        limit=100_000,
+        max_line_bytes=LINE_BYTES,
+        max_bytes=BUDGET,
+    )
+    assert got(batch) == texts(journal.entries[-10:])
+    assert batch.checkpoint == whole.checkpoint
+
+
 # The logs view
 
 
@@ -532,16 +631,53 @@ async def test_a_websocket_closed_mid_listing_ends_the_pass_and_the_next_opens_a
     assert len(await source.list_streams()) == 4
 
 
-async def test_an_error_from_home_assistant_is_a_plain_sentence(
+async def test_a_failing_home_assistant_ends_the_pass_with_a_plain_sentence(
     source: HomeAssistantSource, fake_home_assistant: FakeHomeAssistant
 ) -> None:
     info = await stream_of(source, "core")
+    first = await fetch(source, info)
     fake_home_assistant.failing = True
-    for attempt in (source.list_streams(), fetch(source, info)):
+    # A 500 on a log read ends the source's pass, since every other stream would fail alike.
+    with pytest.raises(ConnectionLost) as reading:
+        await fetch(source, info, first.checkpoint)
+    assert str(reading.value) == BAD_RESPONSE
+    # A command answered with an error is a plain failure, which ends the listing all the same.
+    with pytest.raises(SourceUnreachable) as listing:
+        await source.list_streams()
+    assert str(listing.value) == BAD_RESPONSE
+    fake_home_assistant.failing = False
+    added = fake_home_assistant.journal("core").append("after the failure")
+    again = await fetch(source, info, first.checkpoint)
+    assert got(again) == texts(added)
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        # The look past the limit, and the read itself: both after the cursor was checked.
+        r"entries=[^:]+:(?:[2-9]|\d{2,}):1",
+        r"entries=[^:]+:0:(?:[2-9]|\d{2,})",
+    ],
+)
+async def test_a_cursor_refused_after_it_was_checked_reads_nothing_and_keeps_the_checkpoint(
+    fake_home_assistant: FakeHomeAssistant, pattern: str
+) -> None:
+    good = make_source(fake_home_assistant)
+    info = await stream_of(good, "core")
+    first = await fetch(good, info)
+    await good.aclose()
+    fake_home_assistant.journal("core").append("new")
+    refusing = Refusing(pattern)
+    src = make_source(fake_home_assistant, transport=refusing)
+    try:
         with pytest.raises(SourceUnreachable) as failed:
-            await attempt
+            await fetch(src, info, first.checkpoint)
+        assert refusing.refused
         assert str(failed.value) == BAD_RESPONSE
         assert not isinstance(failed.value, ConnectionLost)
+        assert got(await fetch(src, info, first.checkpoint)) == ["new"]
+    finally:
+        await src.aclose()
 
 
 async def test_a_command_that_writes_is_refused_before_it_is_sent(

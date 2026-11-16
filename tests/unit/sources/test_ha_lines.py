@@ -8,12 +8,15 @@ from panoptes.sources.home_assistant import line_time, parse_lines
 
 LONDON = ZoneInfo("Europe/London")
 TOKYO = ZoneInfo("Asia/Tokyo")
-START_NS = 1_000
 
 
 def ns(year: int, month: int, day: int, hour: int, minute: int, second: int, nanos: int = 0) -> int:
     moment = datetime(year, month, day, hour, minute, second, tzinfo=UTC)
     return int(moment.timestamp()) * 1_000_000_000 + nanos
+
+
+# The pass's start: after the lines' times, and within a day of them.
+START_NS = ns(2026, 11, 17, 0, 0, 0)
 
 
 @pytest.mark.parametrize(
@@ -58,6 +61,10 @@ def test_a_time_without_a_zone_is_in_the_sources_zone() -> None:
         "2026-13-16 08:00:01 no thirteenth month",
         "2026-11-16 25:00:01 no twenty-fifth hour",
         "s6-rc: info: service example successfully started",
+        "2026-11-16 08:00:01+24:00 an offset of a whole day",
+        "2026-11-16 08:00:01+99:99 an offset no clock has",
+        "2026-11-16 08:00:01-25 another",
+        "2026-02-30 08:00:01 a day February lacks",
     ],
 )
 def test_a_line_without_a_leading_date_and_time_has_none(line: str) -> None:
@@ -105,3 +112,20 @@ def test_the_byte_cap_keeps_whole_lines_and_always_the_first() -> None:
     lines, cut = parse_lines("a long first line\n", UTC, start_ns=0, max_line_bytes=99, max_bytes=1)
     assert [line.text for line in lines] == ["a long first line"]
     assert not cut
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "1999-12-31T23:59:59Z before 2000",
+        "2026-11-18T00:00:01Z more than a day after the pass",
+        "9999-12-31T23:59:59Z the far future",
+        "0001-01-01T00:00:00+14:00 before the first year begins anywhere",
+    ],
+)
+def test_a_time_out_of_bounds_is_taken_for_no_time(line: str) -> None:
+    start = ns(2026, 11, 17, 0, 0, 0)
+    text = f"2026-11-16T08:00:00Z before\n{line}\n"
+    lines, _ = parse_lines(text, UTC, start_ns=start, max_line_bytes=1024)
+    assert [entry.ts_ns for entry in lines] == [ns(2026, 11, 16, 8, 0, 0)] * 2
+    assert line_time(line, UTC) is not None

@@ -114,7 +114,8 @@ class HaClient:
         """GET a log as text. A body longer than `max_bytes` is kept up to its last whole line
         within them."""
         headers = {"Accept": "text/plain", "Range": range_header}
-        # A refused token or a lost connection ends the source's pass; an odd answer, one read.
+        # A refused token, a lost connection or a failing server ends the source's pass, as the
+        # other streams would fail the same way; an odd answer is that read's error alone.
         failure, lost = BAD_RESPONSE, False
         try:
             async with asyncio.timeout(REQUEST_TIMEOUT):
@@ -123,6 +124,8 @@ class HaClient:
                     cursor = response.headers.get("x-first-cursor")
                     if status in (httpx.codes.UNAUTHORIZED, httpx.codes.FORBIDDEN):
                         failure, lost = AUTH, True
+                    elif status >= httpx.codes.INTERNAL_SERVER_ERROR:
+                        lost = True
                     elif status in (httpx.codes.BAD_REQUEST, httpx.codes.NOT_FOUND):
                         # A cursor the journal does not hold, or a target that has gone: the
                         # caller decides what that means.
@@ -167,6 +170,9 @@ class HaClient:
             failure = UNREACHABLE
         except ValueError, RecursionError, TypeError:
             failure = BAD_RESPONSE
+        except WebSocketException:
+            # The library's own message is not repeated.
+            failure = UNREACHABLE
         if failure is None and (reply.get("type") != "result" or reply.get("success") is not True):
             failure, lost = BAD_RESPONSE, False
         if failure is not None:
