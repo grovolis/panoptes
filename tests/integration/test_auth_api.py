@@ -165,7 +165,11 @@ async def test_sixth_failure_locks_even_correct_details_then_lifts(
     assert (await sign_in(client, account, password=WRONG)).status_code == 401
     r = await sign_in(client, account)
     assert r.status_code == 429 and r.headers["retry-after"] == "60"
-    assert r.json() == {"detail": "Too many failed attempts. Try again in 1 minute."}
+    assert r.json() == {
+        "detail": (
+            "Too many failed attempts. Try again in 1 minute. Attempts before then are not counted."
+        )
+    }
     clock.advance(59_001)
     r = await sign_in(client, account)
     assert r.status_code == 429 and r.headers["retry-after"] == "1"
@@ -186,7 +190,30 @@ async def test_a_longer_lock_is_given_in_minutes_rounded_up(
     clock.advance(1_000)
     r = await sign_in(client, account)
     assert r.status_code == 429 and r.headers["retry-after"] == "239"
-    assert r.json() == {"detail": "Too many failed attempts. Try again in 4 minutes."}
+    assert r.json() == {
+        "detail": (
+            "Too many failed attempts. Try again in 4 minutes. "
+            "Attempts before then are not counted."
+        )
+    }
+
+
+async def test_a_two_minute_lock_says_attempts_meanwhile_are_not_counted(
+    account: Owner, client: AsyncClient, clock: Clock
+) -> None:
+    for _ in range(6):
+        await sign_in(client, account, password=WRONG)
+    clock.advance(60_000)
+    # The seventh failure locks for 120 s.
+    assert (await sign_in(client, account, password=WRONG)).status_code == 401
+    r = await sign_in(client, account)
+    assert r.status_code == 429 and r.headers["retry-after"] == "120"
+    assert r.json() == {
+        "detail": (
+            "Too many failed attempts. Try again in 2 minutes. "
+            "Attempts before then are not counted."
+        )
+    }
 
 
 async def test_a_success_clears_the_failures(

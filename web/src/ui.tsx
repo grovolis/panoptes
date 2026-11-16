@@ -65,7 +65,7 @@ type TextFieldProps = {
   label: string;
   value: string;
   onInput: (value: string) => void;
-  type?: "text" | "password" | "number";
+  type?: "text" | "password" | "number" | "time";
   autocomplete?: string;
   inputmode?: "numeric" | "decimal" | "text";
   hint?: string;
@@ -118,6 +118,9 @@ export function TextField(props: TextFieldProps) {
           max={props.max}
           step={props.step}
         />
+      ) : props.type === "time" ? (
+        // Whole minutes, so that the value is HH:MM and no seconds are offered.
+        <input {...common} type="time" step={60} />
       ) : props.type === "password" ? (
         <input {...common} type="password" />
       ) : (

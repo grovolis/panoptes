@@ -131,6 +131,24 @@ test("issue filters build the query and Load more uses the cursor", async () => 
   expect(screen.getByRole("status")).toHaveTextContent("1 more issue shown.");
 });
 
+test("the where cell keeps the stream and the source whole and wraps only between them", async () => {
+  open(() => ({
+    body: {
+      issues: [row(), row({ id: 7, title: "Probe failed", stream: null })],
+      next: null,
+    },
+  }));
+  await screen.findByRole("link", { name: "Device not responding" });
+  const cells = document.querySelectorAll("td.where");
+  const parts = (cell: Element | undefined) =>
+    Array.from(cell?.querySelectorAll(".where-part") ?? []).map(
+      (part) => part.textContent,
+    );
+  expect(cells[0]).toHaveTextContent("app · docker · nas");
+  expect(parts(cells[0])).toEqual(["app ·", "docker · nas"]);
+  expect(parts(cells[1])).toEqual(["docker · nas"]);
+});
+
 test("filters in the address open the list on them, and an empty list says so per filter", async () => {
   const fetched = open(
     () => ({ body: { issues: [], next: null } }),
@@ -175,7 +193,9 @@ test("a row shows its state in words and a hostile title as text", async () => {
   expect(within(first).getByText("Worse")).toBeInTheDocument();
   expect(within(first).getByText("Serious")).toBeInTheDocument();
   expect(within(first).getByText("Muted")).toBeInTheDocument();
-  expect(within(first).getByText("app · docker · nas")).toBeInTheDocument();
+  expect(first.querySelector("td.where")).toHaveTextContent(
+    "app · docker · nas",
+  );
   expect(within(first).getByText("3 min ago")).toBeInTheDocument();
   const rows = screen.getAllByRole("row");
   expect(

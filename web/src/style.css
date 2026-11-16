@@ -1457,6 +1457,11 @@ td.title a {
   }
 }
 
+/* Each part of the where cell stays whole, so that it wraps only between them. */
+.where-part {
+  white-space: nowrap;
+}
+
 /* Sources: a row per source that opens onto its streams. */
 .sources td:first-child {
   width: 45%;
@@ -1497,6 +1502,18 @@ td.title a {
   font-size: 13px;
 }
 
+.stream-head th {
+  padding-top: 5px;
+  padding-bottom: 5px;
+  background: var(--bg);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.stream-head th:first-child {
+  padding-left: calc(var(--s4) + 24px);
+}
+
 .stream-row td:first-child {
   padding-left: calc(var(--s4) + 24px);
 }
@@ -1524,6 +1541,10 @@ td.title a {
 
 .pipe .val {
   font-weight: 620;
+}
+
+.pipe .stage-hint {
+  grid-column: 1 / -1;
 }
 
 .pipe .cost {

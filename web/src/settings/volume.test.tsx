@@ -145,7 +145,7 @@ test("shows the preview for each preset", async () => {
   await open();
   expect(
     screen.getByText(
-      "As set now, the last 24 hours sent 4 to the model in 288 runs, for $0.01.",
+      "As set now, the last 24 hours sent 4 problems to the model in 288 runs, for $0.01.",
     ),
   ).toBeInTheDocument();
   const frugal = screen.getByRole("radio", { name: "Frugal" });
@@ -160,7 +160,26 @@ test("shows the preview for each preset", async () => {
     ),
   ).toBeInTheDocument();
   expect(
-    screen.getByText("An estimate from what the last 24 hours recorded."),
+    screen.getByText(
+      "An estimate from what the last 24 hours recorded. Estimates leave out the one-off triage of what learning found.",
+    ),
+  ).toBeInTheDocument();
+});
+
+test("writes an estimate under a hundredth of a cent without about", async () => {
+  await open({
+    "GET /api/settings/volume/preview": preview({
+      presets: {
+        frugal: { groups: 1, requests: 1, cost_usd: "0.000040" },
+        balanced: { groups: 6, requests: 4, cost_usd: "0.000900" },
+        thorough: { groups: 12, requests: 6, cost_usd: "0.004000" },
+      },
+    }),
+  });
+  expect(
+    screen.getByText(
+      "Last 24 hours: about 1 sent in 1 request, under $0.0001.",
+    ),
   ).toBeInTheDocument();
 });
 
@@ -342,7 +361,7 @@ test("says the recorded cost is unknown rather than a figure", async () => {
   });
   expect(
     screen.getByText(
-      "As set now, the last 24 hours sent 4 to the model in 288 runs, cost unknown.",
+      "As set now, the last 24 hours sent 4 problems to the model in 288 runs, cost unknown.",
     ),
   ).toBeInTheDocument();
   expect(screen.queryByText(/\$0\.00\./)).toBeNull();
@@ -368,7 +387,7 @@ test("says there is nothing to estimate from before the first runs", async () =>
   expect(screen.queryByText(/Last 24 hours/)).toBeNull();
   expect(screen.queryByText(/As set now/)).toBeNull();
   expect(
-    screen.queryByText("An estimate from what the last 24 hours recorded."),
+    screen.queryByText(/An estimate from what the last 24 hours recorded/),
   ).toBeNull();
 });
 

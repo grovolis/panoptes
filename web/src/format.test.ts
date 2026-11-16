@@ -80,7 +80,7 @@ test("lasting, rate, times and midnight", () => {
 
 test("usd keeps two significant digits under a cent", () => {
   expect(usd("0.000000")).toBe("$0.00");
-  expect(usd("0.000040")).toBe("<$0.0001");
+  expect(usd("0.000040")).toBe("under $0.0001");
   expect(usd("0.004213")).toBe("$0.0042");
   expect(usd("0.000123")).toBe("$0.00012");
   expect(usd("0.010000")).toBe("$0.01");

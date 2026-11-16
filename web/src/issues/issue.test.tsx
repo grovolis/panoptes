@@ -495,6 +495,20 @@ test("says a template wrote it", async () => {
   expect(within(panel).queryByText("Next step")).toBeNull();
 });
 
+test("shows no next step box when the verdict has none", async () => {
+  open(assessed({ next_step: null }));
+  const panel = await screen.findByRole("region", { name: "Assessment" });
+  expect(within(panel).getByText("Likely cause")).toBeInTheDocument();
+  expect(within(panel).queryByText("Next step")).toBeNull();
+  expect(panel.querySelector(".next")).toBeNull();
+});
+
+test("shows no next step box when the next step is only spaces", async () => {
+  open(assessed({ next_step: "  " }));
+  const panel = await screen.findByRole("region", { name: "Assessment" });
+  expect(within(panel).queryByText("Next step")).toBeNull();
+});
+
 test("says a rule decided it, with its note", async () => {
   open(assessed({ by: "rule", model: null, note: "A hard rule applies." }));
   const panel = await screen.findByRole("region", { name: "Assessment" });

@@ -236,7 +236,11 @@ async def test_wrong_setup_codes_lock_the_address_out(
     # Locked: refused before the code is looked at, even the right one.
     r = await start(client)
     assert r.status_code == 429 and r.headers["retry-after"] == "60"
-    assert r.json() == {"detail": "Too many failed attempts. Try again in 1 minute."}
+    assert r.json() == {
+        "detail": (
+            "Too many failed attempts. Try again in 1 minute. Attempts before then are not counted."
+        )
+    }
 
 
 async def test_wrong_setup_codes_from_one_ipv6_network_share_a_lockout(

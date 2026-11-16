@@ -276,6 +276,35 @@ test("the figures and the sidebar count come from the dashboard", async () => {
   );
 });
 
+test("the figures and the pipeline say what they count", async () => {
+  open(dashboard());
+  const figures = await screen.findByRole("list", { name: "Today in figures" });
+  expect(
+    within(figures).getByText("Events today").closest("li"),
+  ).toHaveTextContent("logged since midnight");
+  const panel = screen.getByRole("region", { name: "Today's pipeline" });
+  expect(
+    within(panel).getByText("Events read").closest("li"),
+  ).toHaveTextContent("read by runs since midnight, history included");
+});
+
+test("the streams are headed by their last log line, the source by its last read", async () => {
+  open(dashboard());
+  const panel = await screen.findByRole("region", { name: "Sources" });
+  expect(
+    within(panel)
+      .getAllByRole("columnheader", { hidden: true })
+      .map((th) => th.textContent),
+  ).toEqual([
+    "Source",
+    "Status",
+    "Events",
+    "Last read",
+    "Streams",
+    "Last log line",
+  ]);
+});
+
 test("needs rows link to their issue and say how long", async () => {
   open(
     dashboard({
