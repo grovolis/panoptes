@@ -130,8 +130,9 @@ function LeftOut(props: { left: Left }) {
     .filter(([n]) => n > 0)
     .map(([n, what]) => `${count(n)} ${what}`);
   if (parts.length === 0) return null;
-  const last = parts.pop();
-  const listed = parts.length === 0 ? last : `${parts.join(", ")} and ${last}`;
+  const listed = parts.reduce((joined, part, n) =>
+    n === parts.length - 1 ? `${joined} and ${part}` : `${joined}, ${part}`,
+  );
   return <p class="muted">{`Not listed: ${listed}.`}</p>;
 }
 
