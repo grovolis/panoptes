@@ -63,7 +63,17 @@ export type ModelSettings = {
   timeout_seconds: number;
   monthly_cap_usd: string | null;
   monthly_token_cap: number | null;
+  digest_effort: Effort;
+  digest_max_tokens: number;
 };
+
+type Effort = "low" | "medium" | "high";
+
+const EFFORTS: [Effort, string][] = [
+  ["low", "Low"],
+  ["medium", "Medium"],
+  ["high", "High"],
+];
 
 const MAX_ABOUT_SETUP = 2000;
 const NO_PRICE =
@@ -583,6 +593,8 @@ type Form = {
   about_setup: string;
   timeout_seconds: string;
   keep_request_bodies: boolean;
+  digest_effort: Effort;
+  digest_max_tokens: string;
 };
 
 function jobValue(job: JobValue): JobValue {
@@ -602,6 +614,8 @@ function formOf(settings: ModelSettings): Form {
     about_setup: settings.about_setup,
     timeout_seconds: String(settings.timeout_seconds),
     keep_request_bodies: settings.keep_request_bodies,
+    digest_effort: settings.digest_effort,
+    digest_max_tokens: String(settings.digest_max_tokens),
   };
 }
 
@@ -654,6 +668,14 @@ function changesOf(saved: ModelSettings, form: Form): Record<string, unknown> {
   }
   if (form.keep_request_bodies !== saved.keep_request_bodies) {
     body.keep_request_bodies = form.keep_request_bodies;
+  }
+  if (form.digest_effort !== saved.digest_effort) {
+    body.digest_effort = form.digest_effort;
+  }
+  if (form.digest_max_tokens !== String(saved.digest_max_tokens)) {
+    // Empty goes as null, which the hub refuses by name.
+    const text = form.digest_max_tokens.trim();
+    body.digest_max_tokens = text === "" ? null : Number(text);
   }
   return body;
 }
@@ -871,10 +893,6 @@ export function ModelProviders() {
       </Panel>
       <Panel title="Digest">
         <div class="body stack">
-          <p class="muted">
-            The digest is written from a later version on; you can choose its
-            model now.
-          </p>
           <JobFields
             job="digest"
             presets={presets}
@@ -885,6 +903,32 @@ export function ModelProviders() {
             }}
           />
           {keyFor("digest")}
+          <div class="fields">
+            <SelectField
+              label="Effort"
+              value={form.digest_effort}
+              options={EFFORTS}
+              hint="Only Anthropic uses this."
+              error={errors.digest_effort}
+              onChange={(effort) => {
+                setForm({ ...form, digest_effort: effort as Effort });
+              }}
+            />
+            <TextField
+              label="Longest answer, in tokens"
+              type="number"
+              inputmode="numeric"
+              min={512}
+              max={8192}
+              step={1}
+              value={form.digest_max_tokens}
+              hint="Default 2048. From 512 to 8192."
+              error={errors.digest_max_tokens}
+              onInput={(digest_max_tokens) => {
+                setForm({ ...form, digest_max_tokens });
+              }}
+            />
+          </div>
         </div>
       </Panel>
       <Panel title="Requests">
@@ -932,6 +976,8 @@ export function ModelProviders() {
           "about_setup",
           "timeout_seconds",
           "keep_request_bodies",
+          "digest_effort",
+          "digest_max_tokens",
         ]}
       />
       {done && (

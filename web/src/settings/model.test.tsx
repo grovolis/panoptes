@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/preact";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import { App } from "../app";
 import { JobFields, OtherErrors, type Preset, shownFields } from "./model";
@@ -84,6 +84,8 @@ function settings(overrides: Record<string, unknown> = {}) {
     timeout_seconds: 60,
     monthly_cap_usd: null,
     monthly_token_cap: null,
+    digest_effort: "medium",
+    digest_max_tokens: 2048,
     ...overrides,
   };
 }
@@ -137,10 +139,8 @@ test("shows each job's preset with its label", async () => {
   expect(triage.getByText("Tested")).toBeInTheDocument();
   expect(panel("Digest").getByText("Community")).toBeInTheDocument();
   expect(
-    panel("Digest").getByText(
-      "The digest is written from a later version on; you can choose its model now.",
-    ),
-  ).toBeInTheDocument();
+    panel("Digest").queryByText(/written from a later version/),
+  ).not.toBeInTheDocument();
   choose(select, "ollama");
   expect(triage.getByText("Local")).toBeInTheDocument();
 });
@@ -213,6 +213,61 @@ test("sends a new preset alone", async () => {
   expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
     triage: { preset: "openai" },
   });
+});
+
+test("saves digest effort and longest answer", async () => {
+  const fetched = await openModel({
+    "PATCH /api/settings/model": {
+      body: settings({ digest_effort: "high" }),
+    },
+  });
+  const digest = panel("Digest");
+  const effort = digest.getByLabelText("Effort");
+  expect(effort).toHaveValue("medium");
+  expect(
+    within(effort)
+      .getAllByRole("option")
+      .map((o) => o.textContent),
+  ).toEqual(["Low", "Medium", "High"]);
+  expect(digest.getByText("Only Anthropic uses this.")).toBeInTheDocument();
+  expect(digest.getByLabelText("Longest answer, in tokens")).toHaveValue(2048);
+  choose(effort, "high");
+  press("Save");
+  expect(await screen.findByText("Saved.")).toBeInTheDocument();
+  // Only what changed goes.
+  expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
+    digest_effort: "high",
+  });
+  fill("Longest answer, in tokens", "4096");
+  press("Save");
+  await vi.waitFor(() => {
+    expect(fetched.to("PATCH /api/settings/model")).toHaveLength(2);
+  });
+  expect(fetched.to("PATCH /api/settings/model")[1]?.body).toEqual({
+    digest_max_tokens: 4096,
+  });
+});
+
+test("refuses a longest answer out of bounds with the hub's sentence", async () => {
+  const sentence = "Must be a whole number from 512 to 8192.";
+  await openModel({
+    "PATCH /api/settings/model": {
+      status: 422,
+      body: {
+        detail: "Some settings are not valid.",
+        fields: { digest_max_tokens: sentence },
+      },
+    },
+  });
+  fill("Longest answer, in tokens", "100000");
+  press("Save");
+  const message = await screen.findByText(sentence);
+  const field = panel("Digest").getByLabelText("Longest answer, in tokens");
+  expect(field).toHaveAttribute("aria-invalid", "true");
+  expect(field.getAttribute("aria-describedby")).toContain(message.id);
+  // Listed under the field only, not again among the unplaced refusals.
+  expect(screen.getAllByText(sentence)).toHaveLength(1);
+  expect(screen.queryByText("Saved.")).not.toBeInTheDocument();
 });
 
 test("a preset that needs an address sends it with the preset", async () => {

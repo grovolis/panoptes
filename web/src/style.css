@@ -894,6 +894,17 @@ textarea.input {
   min-width: 0;
 }
 
+/* The channel pieces are the settings page's, made for a panel; in the card
+   the card's own padding does that work. */
+.setup-card .content > .body {
+  padding: 0;
+}
+
+.setup-card .channels {
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+}
+
 .intro h1 {
   margin-bottom: var(--s1);
 }
@@ -2114,6 +2125,13 @@ td.act {
   }
 
   .toggle {
+    min-height: 44px;
+  }
+
+  .digests td.kind a,
+  .digest-items a {
+    display: inline-flex;
+    align-items: center;
     min-height: 44px;
   }
 }

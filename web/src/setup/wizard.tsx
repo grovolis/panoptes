@@ -5,6 +5,7 @@ import { ApiError, api } from "../api";
 import { CheckIcon } from "../icons";
 import { RecoveryCodes } from "../recovery-codes";
 import { Link } from "../router";
+import { ChannelForm, ChannelList, useChannels } from "../settings/channels";
 import {
   type JobValue,
   JobFields,
@@ -56,9 +57,10 @@ const STEPS = [
   "Docker host",
   "Model provider",
   "Volume and privacy",
+  "Notifications",
 ];
 
-const LATER_STEPS = ["Home Assistant", "Notifications"];
+const LATER_STEPS = ["Home Assistant"];
 
 function Steps({ now }: { now: number }) {
   const laterId = useId();
@@ -117,7 +119,7 @@ function SetupLayout(props: { now: number; children: ComponentChildren }) {
           <h1>Set up Panoptes</h1>
           <p>
             About five minutes. Panoptes only reads what it watches, and sends
-            nothing anywhere.
+            something only to the model and the channels you choose.
           </p>
           <Steps now={props.now} />
         </div>
@@ -654,10 +656,9 @@ function ModelProvider(props: { onContinue: () => void }) {
   );
 }
 
-function VolumeAndPrivacy(props: { onDone: () => void }) {
+function VolumeAndPrivacy(props: { onContinue: () => void }) {
   const v = useVolumePrivacy();
   const { volume, privacy, preview } = v;
-  const finishing = useAction();
   const id = useId();
   const volumeId = useId();
   const privacyId = useId();
@@ -713,18 +714,94 @@ function VolumeAndPrivacy(props: { onDone: () => void }) {
           </>
         )}
         <ErrorAlert message={v.loadError} />
+      </div>
+      <footer>
+        <Button primary disabled={saving} onClick={props.onContinue}>
+          Continue
+        </Button>
+      </footer>
+    </section>
+  );
+}
+
+function NotificationChannels(props: { onDone: () => void }) {
+  const channels = useChannels();
+  const finishing = useAction();
+  // Changes in flight, so that Finish setup does not leave before one lands.
+  const [saving, setSaving] = useState(0);
+  const id = useId();
+
+  function tracked<Args extends unknown[], Result>(
+    change: (...args: Args) => Promise<Result>,
+  ): (...args: Args) => Promise<Result> {
+    return async (...args) => {
+      setSaving((n) => n + 1);
+      try {
+        return await change(...args);
+      } finally {
+        setSaving((n) => n - 1);
+      }
+    };
+  }
+
+  function finish() {
+    void finishing.run(async () => {
+      await api("POST", "/api/setup/finish");
+      props.onDone();
+    });
+  }
+
+  const loaded = !channels.loading && channels.error === null;
+  const none = loaded && channels.channels.length === 0;
+  return (
+    <section class="card" aria-labelledby={id}>
+      <CardHead
+        id={id}
+        title="Add a notification channel"
+        lead="Panoptes sends alerts, the daily digest and system notices to the channels you add here. You can add more in Settings."
+      />
+      <div class="content">
+        {channels.loading && (
+          <p role="status" class="muted">
+            Loading the channels.
+          </p>
+        )}
+        <ErrorAlert message={channels.error} />
+        {loaded && (
+          <>
+            <ChannelList
+              channels={channels.channels}
+              onTest={channels.test}
+              onRemove={tracked(channels.remove)}
+              onReplace={tracked(channels.replaceAddress)}
+              onAssign={tracked(channels.update)}
+            />
+            <ChannelForm
+              add={tracked(channels.add)}
+              defaults={{ alerts: true, digest: true, notices: true }}
+              onSaved={() => {
+                // The hook's add has already put it in the list.
+              }}
+            />
+          </>
+        )}
         <ErrorAlert message={finishing.error} />
       </div>
       <footer>
+        {none && (
+          <span class="left">
+            Without a channel nothing is sent. Issues are still listed here.
+          </span>
+        )}
+        {none && (
+          <Button disabled={finishing.busy || saving > 0} onClick={finish}>
+            Skip for now
+          </Button>
+        )}
         <Button
           primary
-          disabled={finishing.busy || saving}
-          onClick={() => {
-            void finishing.run(async () => {
-              await api("POST", "/api/setup/finish");
-              props.onDone();
-            });
-          }}
+          disabled={finishing.busy || saving > 0}
+          onClick={finish}
         >
           Finish setup
         </Button>
@@ -739,7 +816,8 @@ type Step =
   | { kind: "codes"; codes: string[] }
   | { kind: "docker" }
   | { kind: "model" }
-  | { kind: "volume" };
+  | { kind: "volume" }
+  | { kind: "notifications" };
 
 const NOW: Record<Step["kind"], number> = {
   account: 1,
@@ -748,6 +826,7 @@ const NOW: Record<Step["kind"], number> = {
   docker: 4,
   model: 5,
   volume: 6,
+  notifications: 7,
 };
 
 export function Wizard(props: { from: 1 | 4; onDone: () => void }) {
@@ -810,7 +889,16 @@ export function Wizard(props: { from: 1 | 4; onDone: () => void }) {
       );
       break;
     case "volume":
-      card = <VolumeAndPrivacy onDone={props.onDone} />;
+      card = (
+        <VolumeAndPrivacy
+          onContinue={() => {
+            setStep({ kind: "notifications" });
+          }}
+        />
+      );
+      break;
+    case "notifications":
+      card = <NotificationChannels onDone={props.onDone} />;
       break;
   }
   return <SetupLayout now={NOW[step.kind]}>{card}</SetupLayout>;
