@@ -9,7 +9,7 @@ import pytest
 
 from panoptes.notify import email_html
 from panoptes.notify.email_html import render_email_html
-from panoptes.notify.message import MAX_BODY, Item, Message, Section, render
+from panoptes.notify.message import EMAIL_MAX_BODY, MAX_BODY, Item, Message, Section, render
 
 ZWSP = "​"
 BASE = "https://panoptes.example.org"
@@ -131,7 +131,7 @@ def test_the_verdict_comes_first_and_the_footer_last() -> None:
 @pytest.mark.parametrize(
     ("label", "colour"),
     [
-        ("What broke", email_html.BRICK),
+        ("What broke", email_html.OCHRE),
         ("Still broken", email_html.OCHRE),
         ("Can wait", email_html.SLATE),
         ("New", email_html.OCHRE),
@@ -146,11 +146,20 @@ def test_each_section_has_its_marker(label: str, colour: str) -> None:
 
 
 def test_the_marker_colours_are_the_apps_tokens() -> None:
-    assert (email_html.BRICK, email_html.OCHRE, email_html.SLATE) == (
-        "#a3302a",
-        "#c47a00",
-        "#4b5260",
+    assert (email_html.OCHRE, email_html.SLATE) == ("#c47a00", "#4b5260")
+
+
+def test_no_marker_is_brick_which_is_kept_for_hard_rules_and_unreachable_hosts() -> None:
+    assert email_html.MARKS["Problems"] == email_html.OCHRE
+    assert set(email_html.MARKS.values()) == {email_html.OCHRE, email_html.SLATE}
+    m = Message(
+        "2 problems on worker",
+        (Section("Summary", "It broke.", True),),
+        None,
+        items=(("Problems", (Item("It broke.", "worker", "", f"{BASE}/issues/1"),)),),
     )
+    body = render_email_html(m, max_body=EMAIL_MAX_BODY)
+    assert "#a3302a" not in body and f"background:{email_html.OCHRE}" in body
 
 
 def test_each_item_has_its_title_where_seen_and_link() -> None:
@@ -257,14 +266,32 @@ def test_render_writes_html_as_the_layout() -> None:
     m = digest()
     title, body = render(m, "html")
     assert title == "Digest for 16 November 2026"
-    assert body == render_email_html(m, max_body=MAX_BODY)
+    assert body == render_email_html(m, max_body=EMAIL_MAX_BODY)
     # The layout carries the title, so a service without a place for one loses nothing.
     assert render(m, "html", title_in_body=True) == ("", body)
 
 
-def test_counts_that_do_not_fit_are_left_out_whole() -> None:
+def test_counts_that_do_not_fit_are_left_out_whole_and_keep_what_is_not_listed() -> None:
     m = digest(items=0, summary="y" * 2_200)
     body = render_email_html(m, max_body=4_096)
     assert len(body) <= 4_096 and parsed(body).open == []
-    assert "<th" not in body and "Not listed" not in body
-    assert FOOTER in body
+    assert "<th" not in body
+    assert "Not listed: 1 muted." in body and FOOTER in body
+
+
+def test_email_takes_up_to_32_000_characters() -> None:
+    m = digest(items=50)
+    body = render_email_html(m, max_body=10**6)
+    assert 8_000 < len(body) <= EMAIL_MAX_BODY == 32_000
+    assert body.count('href="https://panoptes.example.org/issues/') == 50
+    assert "more." not in body
+    # Through `render`, with Apprise's own 32 768 for email held to the layout's bound.
+    assert render(m, "html", max_body=32_768)[1] == body
+    longer = digest(items=50, summary="y" * 40_000)
+    assert len(render(longer, "html", max_body=32_768)[1]) <= EMAIL_MAX_BODY
+
+
+def test_telegram_keeps_its_own_4_096() -> None:
+    body = render(digest(items=50), "html", max_body=4_096)[1]
+    assert len(body) <= 4_096 and parsed(body).open == []
+    assert "And " in body and "more." in body

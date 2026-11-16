@@ -316,7 +316,7 @@ async def test_capped_makes_a_list(
     assert title == "Digest for 15 January 2027"
     assert text.startswith(
         "The monthly spending cap was reached, so the digest was made as a list.\n\n"
-        "New\nweb on nas: The web server cannot reach its database. (Seen 0 times)"
+        "New\nweb on nas: The web server cannot reach its database.\n\n"
     )
 
 
@@ -748,7 +748,8 @@ def test_the_digest_message_has_the_layouts_fields() -> None:
             "Still open",
             (Item("title 3", "web on pi", "Seen once · There since learning", f"{base}/issues/3"),),
         ),
-        ("Fixed", (Item("title 4", "db on nas", "Seen 0 times", f"{base}/issues/4"),)),
+        # A log issue not seen in the period says nothing of how often.
+        ("Fixed", (Item("title 4", "db on nas", "", f"{base}/issues/4"),)),
     )
     assert m.counts == (
         ("Source", "New", "Worse", "Still open", "Fixed"),
@@ -798,10 +799,12 @@ async def test_the_digest_by_email(
         "1 new",
         "No model is set for the digest, so it was made as a list.",
         "<b>The web server</b> cannot reach its database @\u200bhere.",
-        "web on nas · Seen 0 times",
+        "web on nas",
         "Open in Panoptes",
         f"https://panoptes.example.org/digests/{made.digest_id}",
         FOOTER,
     ):
         assert words in plain
+    # Not seen in the period, so no count.
+    assert "Seen 0" not in plain and "Seen 0" not in page
     assert "<" not in plain.replace("<b>The web server</b>", "") and "style=" not in plain

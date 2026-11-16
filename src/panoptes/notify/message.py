@@ -21,6 +21,8 @@ type Format = Literal["text", "html", "markdown"]
 
 MAX_TITLE = 120
 MAX_BODY = 8_000
+# The email layout spends much of a body on inline styles, and mail takes far more than chat.
+EMAIL_MAX_BODY = 32_000
 LINK_TEXT = "Open in Panoptes"
 CUT = "…"
 # Discord writes a role as <@&id> and a user also as <@!id>.
@@ -258,76 +260,125 @@ def _item_line(item: Item) -> str:
     return f"{line} ({item.seen})" if item.seen else line
 
 
-def _as_lines(message: Message) -> list[Section]:
-    """The items and counts as the sections that write them a line each."""
-    lines: list[Section] = []
+@dataclass(frozen=True)
+class _OwnLink:
+    """A link Panoptes made from the hub's address, never from logs or the model, so it may be
+    written as a link."""
+
+    link: str
+
+
+type _Unit = Section | _OwnLink
+
+
+def _item_units(message: Message) -> list[_Unit]:
+    units: list[_Unit] = []
     for label, group in message.items:
         for n, item in enumerate(group):
-            lines.append(Section(label if n == 0 and label else None, _item_line(item), True))
+            units.append(Section(label if n == 0 and label else None, _item_line(item), True))
             if item.link is not None:
-                lines.append(Section(None, safe_link(item.link), False))
-    if message.counts:
-        header, *rows = message.counts
-        first = True
-        for row in rows:
-            line = row[0]
-            if len(row) > 1:
-                found = [
-                    f"{cell} {name.lower()}"
-                    for cell, name in zip(row[1:], header[1:], strict=False)
-                    if cell not in ("", "0")
-                ]
-                line = f"{row[0]}: {', '.join(found)}"
-            lines.append(Section(f"By {header[0].lower()}" if first else None, line, True))
-            first = False
-    return lines
+                units.append(_OwnLink(item.link))
+    return units
+
+
+def _count_units(message: Message) -> list[_Unit]:
+    if not message.counts:
+        return []
+    header, *rows = message.counts
+    units: list[_Unit] = []
+    for row in rows:
+        line = row[0]
+        if len(row) > 1:
+            found = [
+                f"{cell} {name.lower()}"
+                for cell, name in zip(row[1:], header[1:], strict=False)
+                if cell not in ("", "0")
+            ]
+            line = f"{row[0]}: {', '.join(found)}"
+        units.append(Section(None if units else f"By {header[0].lower()}", line, True))
+    return units
+
+
+def _written(unit: _Unit, fmt: Format, room: int) -> tuple[str, bool] | None:
+    """The unit as written, and whether it was cut to fit `room`; None when it does not fit."""
+    if isinstance(unit, _OwnLink):
+        safe = safe_link(unit.link)
+        piece = safe
+        if fmt == "markdown":
+            # An autolink, which every Markdown service makes clickable.
+            piece = f"<{safe}>"
+        elif fmt == "html":
+            piece = f'<p><a href="{html.escape(safe, quote=True)}">{escape(safe, fmt)}</a></p>'
+        return (piece, False) if len(piece) <= room else None
+    opening, closing = _open(unit.label, fmt), _close(fmt)
+    frame = len(opening) + len(closing)
+    if room - frame <= len(CUT):
+        return None
+    kept, cut = fitted(clean_text(unit, fmt), fmt, room - frame)
+    return opening + kept + closing, cut
+
+
+def _fit(
+    units: list[_Unit], fmt: Format, room: int, *, after_others: bool
+) -> tuple[list[str], int, bool]:
+    """As many units as fit in `room`, each after a separator unless it comes first; the room
+    left; and whether any unit was cut or left out."""
+    separator = _SEPARATOR[fmt]
+    pieces: list[str] = []
+    for unit in units:
+        gap = len(separator) if after_others or pieces else 0
+        written = _written(unit, fmt, room - gap)
+        if written is None:
+            return pieces, room, True
+        piece, cut = written
+        pieces.append(piece)
+        room -= gap + len(piece)
+        if cut:
+            return pieces, room, True
+    return pieces, room, False
 
 
 def paragraphs(message: Message, fmt: Format, head_title: str, max_body: int) -> str:
     """The body as a paragraph or line for each section, item and row of counts, then the link,
-    within `max_body`, with `head_title` (already clean) at its head when it is not empty."""
+    within `max_body`, with `head_title` (already clean) at its head when it is not empty. The
+    counts are fitted before the items, so that a list cut short still says how many there are."""
     head = _title_block(head_title, fmt) if head_title else ""
     separator = _SEPARATOR[fmt]
     tail = ""
     if message.link is not None:
         tail = _link_block(message.link, fmt)
     room = min(max_body, MAX_BODY) - len(head) - (len(separator) + len(tail) if tail else 0)
-    parts: list[str] = []
-    for section in (*message.sections, *_as_lines(message)):
-        text = clean_text(section, fmt)
-        opening, closing = _open(section.label, fmt), _close(fmt)
-        gap = separator if parts else ""
-        frame = len(gap) + len(opening) + len(closing)
-        if room - frame <= len(CUT):
-            break
-        kept, cut = fitted(text, fmt, room - frame)
-        parts.append(gap + opening + kept + closing)
-        room -= frame + len(kept)
-        if cut:
-            break
-    body = "".join(parts)
+    sections, room, stopped = _fit(list(message.sections), fmt, room, after_others=False)
+    counts: list[str] = []
+    items: list[str] = []
+    if not stopped:
+        counts, room, stopped = _fit(_count_units(message), fmt, room, after_others=True)
+    if not stopped:
+        items, room, _ = _fit(_item_units(message), fmt, room, after_others=bool(sections))
+    body = separator.join([*sections, *items, *counts])
     if tail:
         body = f"{body}{separator}{tail}" if body else tail
     return head + body
 
 
 def render(
-    message: Message, fmt: Format, *, title_in_body: bool = False, max_body: int = MAX_BODY
+    message: Message, fmt: Format, *, title_in_body: bool = False, max_body: int | None = None
 ) -> tuple[str, str]:
     """The title and body to send in this format.
 
     The title is plain text, for a channel that shows it on its own; `title_in_body` writes it
     escaped at the head of the body instead, for one that has no place for a title, and the
     title returned is then empty. The email layout always has the title at its head. `max_body`
-    is a service's own limit when it is below `MAX_BODY`, so that the cut is made here, marked
-    and before the link.
+    is a service's own limit, and the body is held to it or to the format's own bound, whichever
+    is smaller (`EMAIL_MAX_BODY` for the email layout, `MAX_BODY` otherwise), so that the cut is
+    made here, marked and before the link.
     """
     title = clean_title(message.title)
     if fmt == "html":
         # Imported here because the layout is built from this module's pieces.
         from panoptes.notify.email_html import render_email_html
 
-        body = render_email_html(message, max_body=max_body)
+        body = render_email_html(message, max_body=max_body or EMAIL_MAX_BODY)
     else:
-        body = paragraphs(message, fmt, title if title_in_body else "", max_body)
+        body = paragraphs(message, fmt, title if title_in_body else "", max_body or MAX_BODY)
     return ("", body) if title_in_body else (title, body)

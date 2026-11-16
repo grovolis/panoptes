@@ -17,8 +17,8 @@ import html
 
 from panoptes.notify.message import (
     CUT,
+    EMAIL_MAX_BODY,
     LINK_TEXT,
-    MAX_BODY,
     Item,
     ItemGroup,
     Message,
@@ -40,17 +40,18 @@ RULE = "#e3e5e8"  # --border
 ACCENT = "#2f4fb5"  # --accent
 ACCENT_BG = "#eef2fc"  # --accent-bg
 ON_ACCENT = "#ffffff"  # --on-accent
-BRICK = "#a3302a"  # --ser
 # --att-bar: the ochre for a mark, where --att is the ochre for text.
 OCHRE = "#c47a00"
 SLATE = "#4b5260"  # --neu
 FONT = "system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif"  # --sans
 
-# The marker before each label Panoptes writes: what alerts in brick, what needs attention in
-# ochre, and what can wait or is over in slate.
+# The marker before each label Panoptes writes: ochre for what needs attention, slate for what
+# can wait or is over. It is keyed on the label because a message carries no tone of its own, and
+# without one a hard-rule alert cannot be told from another, so no label takes brick, which the web
+# app keeps for hard rules and hosts that cannot be read.
 MARKS = {
-    "What broke": BRICK,
-    "Problems": BRICK,
+    "What broke": OCHRE,
+    "Problems": OCHRE,
     "Still broken": OCHRE,
     "New": OCHRE,
     "Worse": OCHRE,
@@ -206,12 +207,16 @@ def _counts(counts: tuple[tuple[str, ...], ...]) -> str:
         + "".join(f"<tr>{cells(row, 'td')}</tr>" for row in rows if len(row) > 1)
         + "</table>"
     )
-    notes = "".join(
+    return _row(table + _notes(counts))
+
+
+def _notes(counts: tuple[tuple[str, ...], ...]) -> str:
+    # A row of one cell, after the header.
+    return "".join(
         f'<div style="{_SMALL};padding-top:8px">{_untrusted(row[0])}</div>'
-        for row in rows
+        for row in counts[1:]
         if len(row) == 1
     )
-    return _row(table + notes)
 
 
 def _link(link: str) -> str:
@@ -233,8 +238,9 @@ def _footer(footer: str) -> str:
 
 
 def render_email_html(message: Message, *, max_body: int) -> str:
-    """The message in the email layout, within `max_body` and never more than `MAX_BODY`."""
-    limit = min(max_body, MAX_BODY)
+    """The message in the email layout, within `max_body` and never more than
+    `EMAIL_MAX_BODY`."""
+    limit = min(max_body, EMAIL_MAX_BODY)
     title = clean_title(message.title)
     head = _OPEN + _head(title, message.headline)
     tail = "" if message.link is None else _link(message.link)
@@ -244,10 +250,15 @@ def render_email_html(message: Message, *, max_body: int) -> str:
     room = limit - len(head) - len(tail) - reserve
     if room < MIN_ROOM:
         return paragraphs(message, "html", title, max_body)
-    sections, room = _sections(message.sections, room)
+    # What was left out is short and says what is missing, so its room is kept before anything
+    # else, and it stays when the table does not fit.
+    notes = _notes(message.counts)
+    notes = _row(notes) if notes else ""
+    sections, room = _sections(message.sections, room - len(notes))
+    room += len(notes)
     counts = _counts(message.counts) if message.counts else ""
     if len(counts) > room:
-        counts = ""
+        counts = notes
     room -= len(counts)
     items = _items(message.items, room + reserve) if total else ""
     return head + sections + items + counts + tail

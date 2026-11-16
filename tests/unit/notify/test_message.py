@@ -4,6 +4,7 @@ from dataclasses import replace
 import pytest
 
 from panoptes.notify.message import (
+    EMAIL_MAX_BODY,
     MAX_BODY,
     MAX_TITLE,
     Format,
@@ -80,7 +81,9 @@ def test_render_bounds(fmt: Format) -> None:
     m = Message("x" * 500, (Section("Summary", "<" * 20_000, True),), "https://example.org/x")
     title, body = render(m, fmt)
     assert len(title) <= MAX_TITLE == 120
-    assert len(body) <= MAX_BODY == 8_000
+    # Email's layout spends much of its body on styles, so it has a larger bound of its own.
+    assert len(body) <= (EMAIL_MAX_BODY if fmt == "html" else MAX_BODY)
+    assert (MAX_BODY, EMAIL_MAX_BODY) == (8_000, 32_000)
     # The link is kept even when the text is cut.
     assert "https://example.org/x" in body
     assert body.count("…") == 1
@@ -88,7 +91,7 @@ def test_render_bounds(fmt: Format) -> None:
 
 def test_a_cut_never_splits_an_escape() -> None:
     m = Message("T", (Section(None, "&" * 9_000, True),), None)
-    body = render(m, "html")[1]
+    body = render(m, "html", max_body=MAX_BODY)[1]
     assert len(body) <= MAX_BODY and "&amp;…</div>" in body
 
 
@@ -293,7 +296,8 @@ def test_items_and_counts_are_lines_in_text() -> None:
 def test_items_and_counts_are_lines_in_markdown() -> None:
     body = render(ITEMS, "markdown")[1]
     assert "**New**\nweb on nas: web is down @\u200bhere \\(Seen 3 times\\)" in body
-    assert "https://example\\.org/issues/1" in body
+    # Panoptes's own link is an autolink, which every Markdown service makes clickable.
+    assert "\n\n<https://example.org/issues/1>\n\n" in body
     assert "**Fixed**\ndb on nas: db \\[x\\]\\(http://x\\) \\(Seen once\\)" in body
     assert "**By source**\nnas: 2 new, 1 fixed\n\npi: 3 still open" in body
 
@@ -330,3 +334,67 @@ def test_from_json_refuses_bad_layout_fields(extra: dict[str, object]) -> None:
     value = Message("T", (), None).to_json() | extra
     with pytest.raises(ValueError, match="not a message"):
         Message.from_json(value)
+
+
+def test_an_address_from_the_logs_is_never_a_link_in_markdown() -> None:
+    m = Message(
+        "T",
+        (Section(None, "see https://evil.example.org/x and <https://evil.example.org/y>", True),),
+        None,
+        items=(
+            ("New", (Item("https://evil.example.org/z", "<https://evil.example.org>", "", None),)),
+        ),
+    )
+    body = render(m, "markdown")[1]
+    assert re.search(r"(?<!\\)<https://evil", body) is None and "](" not in body
+    assert "https://evil\\.example\\.org/x" in body
+
+
+ALERT = Message(
+    "2 problems on worker",
+    (
+        Section("Summary", "The worker keeps restarting.", True),
+        Section("Likely cause", "It runs out of memory.", True),
+        Section("Next step", "Raise its limit.", True),
+    ),
+    None,
+    items=(
+        (
+            "Problems",
+            tuple(
+                Item(
+                    "The worker keeps restarting." + " x" * 40,
+                    "worker on nas",
+                    "",
+                    f"https://panoptes.example.org/issues/{n}",
+                )
+                for n in range(10)
+            ),
+        ),
+    ),
+)
+
+
+@pytest.mark.parametrize("fmt", ["text", "markdown"])
+def test_under_a_small_bound_an_alert_keeps_its_summary_cause_and_step_first(fmt: Format) -> None:
+    body = render(ALERT, fmt, max_body=1_024)[1]
+    assert len(body) <= 1_024
+    assert body.index("Summary") < body.index("Likely cause") < body.index("Next step")
+    assert body.index("Next step") < body.index("Problems")
+    assert "Raise its limit" in body
+
+
+def test_cut_items_leave_the_counts_and_what_is_not_listed() -> None:
+    many = replace(
+        ITEMS,
+        items=(
+            ("New", tuple(Item("y" * 120, "web on nas", "Seen 3 times", None) for _ in range(30))),
+        ),
+    )
+    for fmt in ("text", "markdown"):
+        body = render(many, fmt, max_body=1_024)[1]
+        assert len(body) <= 1_024
+        assert "nas: 2 new, 1 fixed" in body and "pi: 3 still open" in body
+        assert "Not listed: 1 muted" in body
+        assert body.index("y" * 20) < body.index("By source")
+        assert body.endswith("example.org/digests/4>)") or body.endswith("example.org/digests/4")

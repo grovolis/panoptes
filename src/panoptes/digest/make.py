@@ -469,10 +469,12 @@ def _times(count: int) -> str:
 
 
 def _item(item: DigestItem, base_url: str | None) -> Item:
-    """A problem as the web app's digest page shows it: where it is, how often it was seen (an
-    observation has no count) and whether it keeps coming back or was there since learning."""
+    """A problem as the web app's digest page shows it: where it is, how often it was seen (not
+    for an observation, which has no count, or for none in the period) and whether it keeps
+    coming back or was there since learning."""
     where = item.source if item.stream is None else f"{item.stream} on {item.source}"
-    seen = [] if item.kind == "observation" else [f"Seen {_times(item.count)}"]
+    # A log issue still open from before may not have been seen in the period at all.
+    seen = [] if item.kind == "observation" or not item.count else [f"Seen {_times(item.count)}"]
     if item.flapping:
         seen.append("Keeps coming back")
     if item.known_since_learning:
