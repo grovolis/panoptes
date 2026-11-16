@@ -201,12 +201,18 @@ async def test_reservation_refused_past_the_cap(
     budget = Budget()
     # 40 000 output tokens at $0.50 per million: $0.02.
     assert await reserve(engine, budget, g, now, max_tokens=40_000) is None
-    # The warning is from the spend; a refusal records nothing and leaves the gate open.
-    assert await events(engine) == [("2027-01", "warning", DOLLAR, 990_000)]
+    # A refusal at 80 % or more records the cap's event, for its notice, but counts nothing,
+    # so the gate stays open to smaller requests.
+    assert await events(engine) == [
+        ("2027-01", "warning", DOLLAR, 990_000),
+        ("2027-01", "cap", DOLLAR, 990_000),
+    ]
     assert await spent(engine, now) == (990_000, 2)
     assert (await gate(engine, box, now)).available
+    assert await reserve(engine, budget, g, now, max_tokens=40_000) is None
     assert await reserve(engine, budget, g, now, max_tokens=20_000) is not None
     assert (await spent(engine, now))[0] == DOLLAR
+    assert len(await events(engine)) == 2
 
 
 async def test_an_oversized_request_far_below_the_cap_leaves_the_month_open(
@@ -392,6 +398,24 @@ async def test_the_token_cap_counts_reservations(
         ("2027-01", "token_cap", 10_000, 10_000),
     ]
     assert (await gate(engine, box, now)).reason == "capped"
+
+
+async def test_a_refusal_at_80_percent_of_the_token_cap_records_its_cap_once(
+    engine: AsyncEngine, box: SecretBox, clock: Clock
+) -> None:
+    now = clock.now_ms
+    await configure(engine, monthly_token_cap=10_000)
+    await add_key(engine, box)
+    budget = Budget()
+    g = await gate(engine, box, now)
+    assert await reserve(engine, budget, g, now, max_tokens=8_500) is not None
+    assert await reserve(engine, budget, g, now, max_tokens=2_000) is None
+    assert await reserve(engine, budget, g, now, max_tokens=2_000) is None
+    assert await events(engine) == [
+        ("2027-01", "token_warning", 10_000, 8_500),
+        ("2027-01", "token_cap", 10_000, 8_500),
+    ]
+    assert (await gate(engine, box, now)).available
 
 
 async def test_a_refusal_under_the_token_cap_at_no_use_leaves_the_month_open(

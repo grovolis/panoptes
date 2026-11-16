@@ -51,5 +51,6 @@ async def read_digest(digest_id: str, request: Request) -> JSONResponse:
             "counts": found.counts,
             "muted": found.muted,
             "ignored": found.ignored,
+            "learning": found.learning,
         }
     )

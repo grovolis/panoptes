@@ -31,8 +31,8 @@ masked, or the name of a health observation such as a container that keeps resta
 null for a problem of the host as a whole.
 - "count": how many times it occurred in the period, by the hour.
 - "flapping": true for a problem that keeps stopping and coming back.
-- "known_since_learning": true for a problem that was already there when Panoptes was installed \
-and learned what is normal for the setup; it has been going on for days without anyone minding.
+- "known_since_learning": true for a problem that was already there while Panoptes learned what \
+is normal for its source; it has been going on for days without anyone minding.
 "more", when present, is how many further problems were left out to keep the request short. \
 "counts" gives, for each source and stream, how many problems of each category there are (the \
 empty name is the source as a whole). "muted" and "ignored" are how many problems the owner has \
@@ -58,7 +58,7 @@ Name what is affected and say plainly what is wrong with it. Group problems on t
 or with the same likely cause rather than listing each.
 - "still_broken": the problems that are still going on and need the owner at some point, the \
 most serious first. Leave out what is minor, and say when a problem has been there since \
-Panoptes was installed or keeps coming back.
+Panoptes learned its source or keeps coming back.
 - "can_wait": what was fixed in the period, and what is minor enough to be left for later. Say \
 briefly what can be ignored.
 Give an empty string for a text that has nothing to say. Write plain sentences: no markdown, \

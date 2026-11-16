@@ -74,7 +74,7 @@ async def test_digest_routes(signed_in: AsyncClient, engine: AsyncEngine) -> Non
         reason=None,
         summary={"broke": HOSTILE, "still_broken": "", "can_wait": ""},
         items=[item],
-        counts={"sources": {"nas": {"web": {"new": 1}}}, "muted": 2, "ignored": 1},
+        counts={"sources": {"nas": {"web": {"new": 1}}}, "muted": 2, "ignored": 1, "learning": 4},
     )
     await deliveries(engine, newer, "sent", "failed")
     r = await signed_in.get("/api/digests")
@@ -103,8 +103,11 @@ async def test_digest_routes(signed_in: AsyncClient, engine: AsyncEngine) -> Non
     assert detail["summary"] == {"broke": HOSTILE, "still_broken": "", "can_wait": ""}
     assert detail["items"] == [item]
     assert detail["counts"] == {"nas": {"web": {"new": 1}}}
-    assert (detail["muted"], detail["ignored"], detail["reason_sentence"]) == (2, 1, None)
+    assert (detail["muted"], detail["ignored"], detail["learning"]) == (2, 1, 4)
+    assert detail["reason_sentence"] is None
     listed = (await signed_in.get(f"/api/digests/{older}")).json()
+    # A digest stored before the count was kept reads it as none.
+    assert listed["learning"] == 0
     assert listed["reason_sentence"] == (
         "No key is stored for the digest's provider, so it was made as a list."
     )

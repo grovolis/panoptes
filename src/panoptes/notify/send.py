@@ -17,7 +17,7 @@ from urllib3.exceptions import InsecureRequestWarning
 
 import panoptes.notify  # noqa: F401  (silences Apprise's logger before it is used)
 from panoptes.notify.addresses import ASSET
-from panoptes.notify.message import Format, Message, render
+from panoptes.notify.message import MAX_BODY, Format, Message, render
 
 # urllib3 logs each connection with its host and port; in the hub only Apprise uses it.
 _urllib3_log = logging.getLogger("urllib3")
@@ -87,7 +87,9 @@ def _send_now(url: str, message: Message) -> SendResult:
     # The format the channel takes, rendered here and named to Apprise, so that it converts
     # nothing; a channel without a place for a title gets it in the body, escaped.
     fmt = _FORMATS.get(plugin.resolve_format(None), "text")
-    title, body = render(message, fmt, title_in_body=plugin.title_maxlen <= 0)
+    # Apprise would cut a longer body from the end, taking the link with it and leaving no mark.
+    limit = plugin.body_maxlen if plugin.body_maxlen > 0 else MAX_BODY
+    title, body = render(message, fmt, title_in_body=plugin.title_maxlen <= 0, max_body=limit)
     plugin.overflow_mode = OverflowMode.TRUNCATE
     sent = plugin.notify(title=title, body=body, body_format=NotifyFormat(fmt))
     return SendResult(True) if sent else SendResult(False, "refused")

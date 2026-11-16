@@ -45,6 +45,7 @@ function digest(overrides: Body = {}): Body {
     counts: { nas: { web: { new: 1 }, "": { open: 2 } } },
     muted: 0,
     ignored: 0,
+    learning: 0,
     ...overrides,
   };
 }
@@ -160,7 +161,7 @@ test("groups the items by category, each linking to its issue", async () => {
 });
 
 test("the counts for each source and stream are a table", async () => {
-  open(digest({ muted: 2, ignored: 1 }));
+  open(digest({ muted: 2, ignored: 1, learning: 3 }));
   await screen.findByRole("heading", { level: 1, name: /^Digest for/ });
   const counts = screen.getByRole("region", { name: "Counts" });
   const table = within(counts).getByRole("table");
@@ -182,7 +183,9 @@ test("the counts for each source and stream are a table", async () => {
     ["nas", "web", "1", "0", "0", "0"],
     ["nas", "The source as a whole", "0", "0", "2", "0"],
   ]);
-  expect(counts).toHaveTextContent("2 muted and 1 ignored are not listed.");
+  expect(counts).toHaveTextContent(
+    "Not listed: 2 muted, 1 ignored and 3 found while learning.",
+  );
 });
 
 test("an all-clear says there was nothing to report", async () => {
@@ -192,7 +195,7 @@ test("an all-clear says there was nothing to report", async () => {
       summary: null,
       items: [],
       counts: {},
-      muted: 1,
+      learning: 3,
     }),
   );
   await screen.findByRole("heading", { level: 1, name: /^Digest for/ });
@@ -200,7 +203,7 @@ test("an all-clear says there was nothing to report", async () => {
     screen.getByText("Nothing to report for this period."),
   ).toBeInTheDocument();
   expect(
-    screen.getByText("1 muted and 0 ignored are not listed."),
+    screen.getByText("Not listed: 3 found while learning."),
   ).toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "Counts" })).toBeNull();
 });

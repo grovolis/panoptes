@@ -13,6 +13,7 @@ from panoptes.api.app import create_app
 from panoptes.config import Settings
 from panoptes.crypto import SecretBox
 from panoptes.db import schema
+from panoptes.model.spend import Budget, triage_gate
 from panoptes.notify.courier import deliver_due
 from panoptes.notify.message import Message, Section, render
 from panoptes.notify.notices import (
@@ -22,7 +23,7 @@ from panoptes.notify.notices import (
     raise_notices,
     report_failures,
 )
-from panoptes.store.model import record_spend_event
+from panoptes.store.model import key_name, record_spend_event, set_model_settings
 from panoptes.store.notify import (
     Assignment,
     NotificationKind,
@@ -31,6 +32,7 @@ from panoptes.store.notify import (
     set_notification_settings,
 )
 from panoptes.store.placeholders import MAX_PLACEHOLDERS
+from panoptes.store.secrets import put_secret
 from panoptes.store.settings import set_pipeline_settings
 from seed import MIN, Seed
 
@@ -108,6 +110,43 @@ async def test_cap_notice(engine: AsyncEngine, box: SecretBox) -> None:
         "This month's $25.00 cap is reached. Panoptes goes on without the model until the "
         "month ends or the cap is raised."
     )
+
+
+async def test_a_cap_reached_by_refusals_sends_its_notice_once(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    await channel(engine, box, "json://example.org/hook")
+    async with engine.begin() as conn:
+        await set_model_settings(
+            conn, {"triage": {"preset": "anthropic"}, "monthly_token_cap": 10_000}, box=box
+        )
+        await put_secret(conn, box, key_name("anthropic"), "test-key-not-real", T)
+    async with engine.connect() as conn:
+        gate = await triage_gate(conn, box, T)
+    budget = Budget()
+
+    async def reserve(max_tokens: int) -> int | None:
+        async with engine.connect() as conn:
+            return await budget.reserve(
+                conn,
+                job="triage",
+                gate=gate,
+                request_bytes=0,
+                max_tokens=max_tokens,
+                stream_id=None,
+                run_id=None,
+                now_ms=T,
+            )
+
+    assert await reserve(9_000) is not None
+    assert await reserve(2_000) is None
+    assert await raise_notices(engine, T) == 2
+    assert await reserve(2_000) is None
+    assert await raise_notices(engine, T + MIN) == 0
+    assert [text_of(row)[0] for row in await notices(engine)] == [
+        "Spending at 80 % of the cap",
+        "Spending cap reached",
+    ]
 
 
 async def test_token_cap_notice_names_tokens(engine: AsyncEngine, box: SecretBox) -> None:

@@ -21,7 +21,8 @@ MAX_TITLE = 120
 MAX_BODY = 8_000
 LINK_TEXT = "Open in Panoptes"
 _CUT = "…"
-_MENTION = re.compile(r"@(?=\w)")
+# Discord writes a role as <@&id> and a user also as <@!id>.
+_MENTION = re.compile(r"@(?=[\w&!])")
 # A Markdown link written as text, which services such as Discord render from plain text.
 _MASKED_LINK = re.compile(r"\](?=\()")
 _ZERO_WIDTH_SPACE = "\u200b"
@@ -182,12 +183,15 @@ def _title_block(title: str, fmt: Format) -> str:
     return f"{title}\n"
 
 
-def render(message: Message, fmt: Format, *, title_in_body: bool = False) -> tuple[str, str]:
+def render(
+    message: Message, fmt: Format, *, title_in_body: bool = False, max_body: int = MAX_BODY
+) -> tuple[str, str]:
     """The title and body to send in this format.
 
     The title is plain text, for a channel that shows it on its own; `title_in_body` writes it
     escaped at the head of the body instead, for one that has no place for a title, and the
-    title returned is then empty.
+    title returned is then empty. `max_body` is a service's own limit when it is below
+    `MAX_BODY`, so that the cut is made here, marked and before the link.
     """
     title = _clean_title(message.title)
     head = _title_block(title, fmt) if title_in_body and title else ""
@@ -195,7 +199,7 @@ def render(message: Message, fmt: Format, *, title_in_body: bool = False) -> tup
     tail = ""
     if message.link is not None:
         tail = _link_block(message.link, fmt)
-    room = MAX_BODY - len(head) - (len(separator) + len(tail) if tail else 0)
+    room = min(max_body, MAX_BODY) - len(head) - (len(separator) + len(tail) if tail else 0)
     parts: list[str] = []
     for section in message.sections:
         text = _clean_text(section, fmt)

@@ -171,14 +171,18 @@ async def make_digest(
     redactor: Redactor,
     dry_run_sink: DigestSink | None = None,
     state: DigestState | None = None,
+    not_before_ms: int | None = None,
 ) -> DigestOutcome | None:
     """Make the digest due at `now_ms`; None when none is due, when it waits to be tried again
     after a failure, or when another maker stored it first. `state` carries what one failed
-    attempt learned to the next; without it each call starts afresh."""
+    attempt learned to the next; without it each call starts afresh. `not_before_ms`, the time
+    the hub started, holds the first digest ever until a digest time after it."""
     state = state or DigestState()
     async with engine.connect() as conn:
         settings = await get_notification_settings(conn)
-        period = due_period(now_ms, settings, await last_period_end(conn))
+        period = due_period(
+            now_ms, settings, await last_period_end(conn), not_before_ms=not_before_ms
+        )
     if period is None:
         state.clear()
         return None
@@ -219,8 +223,9 @@ async def _failed(engine: AsyncEngine, attempts: _Attempts, exc: Exception, now_
     if attempts.told or not (lasting or attempts.failures >= TELL_AFTER_ATTEMPTS):
         return
     sentence = (
-        f"An unexpected error ({type(exc).__name__}) stopped it; it is tried again every hour, "
-        "and the hub's log says where it happened."
+        f"An unexpected error ({type(exc).__name__}) stopped it; it is tried again 5 and 15 "
+        "minutes after the first failure and then every hour, and the hub's log says where it "
+        "happened."
     )
     try:
         async with engine.begin() as conn:
@@ -431,6 +436,7 @@ async def _store(
             counts=content.counts,
             muted=content.muted,
             ignored=content.ignored,
+            learning=content.learning,
         )
         if digest_id is None:
             return None
@@ -456,7 +462,7 @@ def _line(item: DigestItem) -> str:
     if item.flapping:
         line += " (keeps coming back)"
     elif item.known_since_learning:
-        line += " (there since Panoptes was installed)"
+        line += " (there since learning)"
     return line
 
 
@@ -474,14 +480,19 @@ def _by_source(content: DigestInput) -> list[Section]:
 
 
 def _not_listed(content: DigestInput) -> list[Section]:
-    hidden = []
-    if content.muted:
-        hidden.append(f"{content.muted} muted")
-    if content.ignored:
-        hidden.append(f"{content.ignored} ignored")
+    hidden = [
+        f"{count} {what}"
+        for count, what in (
+            (content.muted, "muted"),
+            (content.ignored, "ignored"),
+            (content.learning, "found while learning"),
+        )
+        if count
+    ]
     if not hidden:
         return []
-    return [Section(None, f"Not listed: {' and '.join(hidden)}.", False)]
+    listed = hidden[0] if len(hidden) == 1 else f"{', '.join(hidden[:-1])} and {hidden[-1]}"
+    return [Section(None, f"Not listed: {listed}.", False)]
 
 
 def digest_message(
@@ -495,7 +506,8 @@ def digest_message(
     """The digest as a notification. Every title, summary and name in it is untrusted, so each
     goes in a section of its own that is escaped for the channel."""
     if kind == "all_clear":
-        # A muted or ignored problem may still be going on, so the all-clear says it is there.
+        # A problem muted, ignored or found while learning may still be going on, so the
+        # all-clear says it is there.
         quiet = [Section(None, ALL_CLEAR_TEXT, False), *_not_listed(content)]
         return Message(f"All clear for {date}", tuple(quiet), link)
     sections: list[Section] = []

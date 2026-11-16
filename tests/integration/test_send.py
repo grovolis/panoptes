@@ -4,6 +4,7 @@ import threading
 import warnings
 
 import pytest
+from apprise.plugins.custom_json import NotifyJSON
 from urllib3.exceptions import InsecureRequestWarning
 
 from fakes.notify import FakeSmtp, FakeWebhook
@@ -45,6 +46,20 @@ async def test_a_message_is_never_split(fake_webhook: FakeWebhook) -> None:
     # Cut rather than sent in pieces, whatever the address asks for.
     assert await send(fake_webhook.url() + "?overflow=split", long) == SendResult(True, None)
     assert len(fake_webhook.posts) == 1
+
+
+async def test_the_cut_is_at_the_services_own_limit(
+    fake_webhook: FakeWebhook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # As Pushover's 1 024 characters: cut by Panoptes, so that the link survives, rather than
+    # by Apprise from the end.
+    monkeypatch.setattr(NotifyJSON, "body_maxlen", 1_024)
+    long = Message("T", (Section(None, "y" * 3_000, True),), "https://example.org/issues/7")
+    assert await send(fake_webhook.url(), long) == SendResult(True, None)
+    [posted] = fake_webhook.posts
+    sent = posted.body["message"]
+    assert len(sent) <= 1_024 and "…" in sent
+    assert sent.endswith("https://example.org/issues/7")
 
 
 async def test_sends_email(fake_smtp: FakeSmtp) -> None:

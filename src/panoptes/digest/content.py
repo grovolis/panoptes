@@ -2,9 +2,11 @@
 period, with counts for each source and stream.
 
 An issue whose severity is `ignore`, or that is muted at the end of the period, is counted and
-not listed. One first seen while its source was learning is of the baseline: it is listed as
-open and marked so, never as new, since learning exists so that its end is not news, unless it
-came back or got worse after learning ended, which is a real change.
+not listed. So is a log issue of a source still learning at the end of the period, as the
+dashboard leaves it out, so that the noise learning holds back is neither sent to the model nor
+mailed; its observations are listed. Once learning is over, an issue first seen during it is of
+the baseline: it is listed as open and marked so, never as new, since learning exists so that its
+end is not news, unless it came back or got worse after learning ended, which is a real change.
 """
 
 from collections.abc import Mapping, Sequence
@@ -66,6 +68,8 @@ class DigestInput:
     counts: Mapping[str, Mapping[str, Mapping[str, int]]]
     muted: int
     ignored: int
+    # Log issues of a source still learning.
+    learning: int
 
     @property
     def empty(self) -> bool:
@@ -111,6 +115,7 @@ async def digest_input(conn: AsyncConnection, start_ms: int, end_ms: int) -> Dig
         select(
             i.id,
             i.title,
+            i.kind,
             sources.c.name.label("source"),
             sources.c.learning_until_ms,
             streams.c.name.label("stream"),
@@ -140,7 +145,7 @@ async def digest_input(conn: AsyncConnection, start_ms: int, end_ms: int) -> Dig
         )
     )
     found: list[tuple[tuple[int, int, int, int], DigestItem]] = []
-    muted = ignored = 0
+    muted = ignored = learning = 0
     for row in rows:
         placed = _category(row, start_ms, end_ms)
         if placed is None:
@@ -150,6 +155,9 @@ async def digest_input(conn: AsyncConnection, start_ms: int, end_ms: int) -> Dig
             continue
         if row.severity == "ignore":
             ignored += 1
+            continue
+        if row.kind == "log" and row.learning_until_ms > end_ms:
+            learning += 1
             continue
         category, baseline = placed
         verdict = row.verdict if isinstance(row.verdict, dict) else {}
@@ -179,4 +187,4 @@ async def digest_input(conn: AsyncConnection, start_ms: int, end_ms: int) -> Dig
     for item in items:
         by_stream = counts.setdefault(item.source, {}).setdefault(item.stream or "", {})
         by_stream[item.category] = by_stream.get(item.category, 0) + 1
-    return DigestInput(start_ms, end_ms, tuple(items), counts, muted, ignored)
+    return DigestInput(start_ms, end_ms, tuple(items), counts, muted, ignored, learning)
