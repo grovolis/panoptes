@@ -23,6 +23,40 @@ const docker = {
 };
 
 const KEY = "test-key-not-real";
+const PASSWORD = "not-a-real-password";
+const USER_KEY = "test-user-not-real";
+const APP_TOKEN = "test-token-not-real";
+
+const NOTIFICATIONS = "/api/settings/notifications";
+
+function channel(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 1,
+    name: "Phone",
+    kind: "pushover",
+    alerts: true,
+    digest: true,
+    notices: true,
+    enabled: true,
+    address_set: true,
+    ...overrides,
+  };
+}
+
+function notifications(channels: unknown[] = []) {
+  return {
+    settings: {
+      base_url: null,
+      alerts_per_hour: 4,
+      cool_down_minutes: 30,
+      digest_time: "08:00",
+      digest_timezone: "",
+      all_clear: true,
+    },
+    channels,
+    dry_run: false,
+  };
+}
 
 function preset(overrides: Record<string, unknown>) {
   return {
@@ -473,7 +507,7 @@ test("with no local Docker host the step says so and lets the owner go on", asyn
   );
 });
 
-test("lists the model and volume steps and only Home Assistant and Notifications as later", async () => {
+test("lists Notifications as a step and Home Assistant as later", async () => {
   stubApi({
     "GET /api/auth/state": authState({
       signed_in: true,
@@ -495,6 +529,7 @@ test("lists the model and volume steps and only Home Assistant and Notifications
     "4Docker host",
     "5Model provider",
     "6Volume and privacy",
+    "7Notifications",
   ]);
   expect(within(steps).getAllByRole("listitem")[3]).toHaveAttribute(
     "aria-current",
@@ -505,10 +540,10 @@ test("lists the model and volume steps and only Home Assistant and Notifications
     within(later)
       .getAllByRole("listitem")
       .map((item) => item.textContent),
-  ).toEqual(["Home Assistant", "Notifications"]);
+  ).toEqual(["Home Assistant"]);
   expect(within(later).queryAllByRole("textbox")).toHaveLength(0);
   expect(within(later).queryAllByRole("button")).toHaveLength(0);
-  expect(screen.getByText("Step 4 of 6: Docker host")).toBeInTheDocument();
+  expect(screen.getByText("Step 4 of 7: Docker host")).toBeInTheDocument();
 });
 
 test("text from the API is rendered as text", async () => {
@@ -842,7 +877,7 @@ test("skips without a model", async () => {
   expect(fetched.to("PUT /api/settings/model/keys/anthropic")).toHaveLength(0);
 });
 
-test("chooses volume and privacy and finishes", async () => {
+test("chooses volume and privacy and goes on to notifications", async () => {
   const fetched = stubApi({
     "GET /api/health": healthy,
     "GET /api/auth/state": [
@@ -863,6 +898,7 @@ test("chooses volume and privacy and finishes", async () => {
       },
     },
     "PATCH /api/settings/model": { body: model({ privacy: "strict" }) },
+    [`GET ${NOTIFICATIONS}`]: { body: notifications() },
     "POST /api/setup/finish": { status: 204 },
   });
   render(<App />);
@@ -910,6 +946,9 @@ test("chooses volume and privacy and finishes", async () => {
   });
   expect(strict).toBeChecked();
   expect(screen.getByText("Strict does not hide:")).toBeInTheDocument();
+  expect(fetched.to("POST /api/setup/finish")).toHaveLength(0);
+  press("Continue");
+  await screen.findByRole("heading", { name: "Add a notification channel" });
   press("Finish setup");
   expect(
     await screen.findByRole("heading", { level: 1, name: "Dashboard" }),
@@ -917,9 +956,9 @@ test("chooses volume and privacy and finishes", async () => {
   expect(fetched.to("POST /api/setup/finish")).toHaveLength(1);
 });
 
-test("shows step 5 of 6 on a phone", async () => {
+test("shows step 5 of 7 on a phone", async () => {
   await reachModel();
-  expect(screen.getByText("Step 5 of 6: Model provider")).toBeInTheDocument();
+  expect(screen.getByText("Step 5 of 7: Model provider")).toBeInTheDocument();
 });
 
 async function reachVolume(extra: Parameters<typeof stubApi>[0] = {}) {
@@ -930,33 +969,37 @@ async function reachVolume(extra: Parameters<typeof stubApi>[0] = {}) {
   return fetched;
 }
 
-test("finish waits for a volume save in flight", async () => {
+test("continue waits for a volume save in flight", async () => {
   const fetched = await reachVolume({
     "PUT /api/settings/volume": { hang: true },
-    "POST /api/setup/finish": { status: 204 },
   });
-  const finish = screen.getByRole("button", { name: "Finish setup" });
-  expect(finish).not.toHaveAttribute("aria-disabled");
+  const next = screen.getByRole("button", { name: "Continue" });
+  expect(next).not.toHaveAttribute("aria-disabled");
   fireEvent.click(screen.getByRole("radio", { name: "Frugal" }));
   await vi.waitFor(() => {
-    expect(finish).toHaveAttribute("aria-disabled", "true");
+    expect(next).toHaveAttribute("aria-disabled", "true");
   });
-  fireEvent.click(finish);
-  expect(fetched.to("POST /api/setup/finish")).toHaveLength(0);
+  fireEvent.click(next);
+  expect(
+    screen.queryByRole("heading", { name: "Add a notification channel" }),
+  ).not.toBeInTheDocument();
+  expect(fetched.to(`GET ${NOTIFICATIONS}`)).toHaveLength(0);
 });
 
-test("finish waits for a privacy save in flight", async () => {
+test("continue waits for a privacy save in flight", async () => {
   const fetched = await reachVolume({
     "PATCH /api/settings/model": { hang: true },
-    "POST /api/setup/finish": { status: 204 },
   });
-  const finish = screen.getByRole("button", { name: "Finish setup" });
+  const next = screen.getByRole("button", { name: "Continue" });
   fireEvent.click(screen.getByRole("radio", { name: "Strict" }));
   await vi.waitFor(() => {
-    expect(finish).toHaveAttribute("aria-disabled", "true");
+    expect(next).toHaveAttribute("aria-disabled", "true");
   });
-  fireEvent.click(finish);
-  expect(fetched.to("POST /api/setup/finish")).toHaveLength(0);
+  fireEvent.click(next);
+  expect(
+    screen.queryByRole("heading", { name: "Add a notification channel" }),
+  ).not.toBeInTheDocument();
+  expect(fetched.to(`GET ${NOTIFICATIONS}`)).toHaveLength(0);
 });
 
 test("custom values are named and no preset is checked", async () => {
@@ -982,4 +1025,178 @@ test("a preset is not called custom", async () => {
       "You have custom values; choosing a preset replaces them.",
     ),
   ).not.toBeInTheDocument();
+});
+
+async function reachNotifications(extra: Parameters<typeof stubApi>[0] = {}) {
+  const fetched = await reachVolume({
+    "GET /api/auth/state": [
+      authState({ signed_in: true, setup_complete: false }),
+      authState({ signed_in: true, setup_complete: true }),
+    ],
+    [`GET ${NOTIFICATIONS}`]: { body: notifications() },
+    "POST /api/setup/finish": { status: 204 },
+    ...extra,
+  });
+  press("Continue");
+  await screen.findByRole("heading", { name: "Add a notification channel" });
+  await screen.findByRole("form", { name: "Add a channel" });
+  return fetched;
+}
+
+function addPushover(name = "Phone") {
+  fireEvent.click(screen.getByLabelText("Pushover"));
+  fill("Name", name);
+  fill("User key", USER_KEY);
+  fill("App token", APP_TOKEN);
+  press("Add channel");
+}
+
+test("the notifications step says what it sends and takes all three kinds by default", async () => {
+  await reachNotifications();
+  expect(
+    screen.getByText(
+      "Panoptes sends alerts, the daily digest and system notices to the channels you add here. You can add more in Settings.",
+    ),
+  ).toBeInTheDocument();
+  expect(screen.getByText("Step 7 of 7: Notifications")).toBeInTheDocument();
+  const steps = screen.getByRole("list", { name: "Steps" });
+  expect(within(steps).getAllByRole("listitem")[6]).toHaveAttribute(
+    "aria-current",
+    "step",
+  );
+  for (const name of ["Alerts", "The digest", "System notices"]) {
+    expect(screen.getByLabelText(name)).toBeChecked();
+  }
+  expect(
+    screen.getByRole("button", { name: "Skip for now" }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Finish setup" }),
+  ).toBeInTheDocument();
+});
+
+test("adds a channel and sends a test", async () => {
+  const fetched = await reachNotifications({
+    [`POST ${NOTIFICATIONS}/channels`]: { status: 201, body: channel() },
+    [`POST ${NOTIFICATIONS}/channels/1/test`]: {
+      body: { outcome: "sent", sentence: null },
+    },
+  });
+  addPushover();
+  expect(await screen.findByText("Phone is added.")).toBeInTheDocument();
+  expect(fetched.to(`POST ${NOTIFICATIONS}/channels`)[0]?.body).toEqual({
+    name: "Phone",
+    kind: "pushover",
+    alerts: true,
+    digest: true,
+    notices: true,
+    pushover: {
+      user_key: USER_KEY,
+      app_token: APP_TOKEN,
+      device: null,
+      priority: 0,
+    },
+  });
+  const list = screen.getByRole("list", { name: "Channels" });
+  expect(within(list).getByText("Phone")).toBeInTheDocument();
+  // The channel joins the list from the add itself.
+  expect(fetched.to(`GET ${NOTIFICATIONS}`)).toHaveLength(1);
+  press("Send test to Phone");
+  expect(await screen.findByText("The test was sent.")).toBeInTheDocument();
+  expect(fetched.to(`POST ${NOTIFICATIONS}/channels/1/test`)).toHaveLength(1);
+  // With a channel there is nothing to skip.
+  expect(
+    screen.queryByRole("button", { name: "Skip for now" }),
+  ).not.toBeInTheDocument();
+  press("Finish setup");
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "Dashboard" }),
+  ).toBeInTheDocument();
+  expect(fetched.to("POST /api/setup/finish")).toHaveLength(1);
+});
+
+test("a test the hub could not send shows its sentence as text", async () => {
+  await reachNotifications({
+    [`GET ${NOTIFICATIONS}`]: { body: notifications([channel()]) },
+    [`POST ${NOTIFICATIONS}/channels/1/test`]: {
+      body: { outcome: "failed", sentence: "<b>x</b>" },
+    },
+  });
+  press("Send test to Phone");
+  expect(await screen.findByText("Not sent: <b>x</b>")).toBeInTheDocument();
+});
+
+test("skip finishes without a channel", async () => {
+  const fetched = await reachNotifications();
+  press("Skip for now");
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "Dashboard" }),
+  ).toBeInTheDocument();
+  expect(fetched.to("POST /api/setup/finish")).toHaveLength(1);
+  expect(fetched.to(`POST ${NOTIFICATIONS}/channels`)).toHaveLength(0);
+});
+
+test("finish waits for a save", async () => {
+  const fetched = await reachNotifications({
+    [`POST ${NOTIFICATIONS}/channels`]: { hang: true },
+  });
+  const finish = screen.getByRole("button", { name: "Finish setup" });
+  expect(finish).not.toHaveAttribute("aria-disabled");
+  addPushover();
+  await vi.waitFor(() => {
+    expect(finish).toHaveAttribute("aria-disabled", "true");
+  });
+  fireEvent.click(finish);
+  expect(fetched.to("POST /api/setup/finish")).toHaveLength(0);
+});
+
+test("a channel's secrets are not left in the page after adding", async () => {
+  const added = channel({ id: 4, name: "Mail", kind: "email" });
+  const fetched = await reachNotifications({
+    [`POST ${NOTIFICATIONS}/channels`]: { status: 201, body: added },
+  });
+  fireEvent.click(screen.getByLabelText("Email"));
+  fill("Name", "Mail");
+  fill("Server", "smtp.example.org");
+  fill("Port", "587");
+  fill("User name", "owner");
+  fill("Password", PASSWORD);
+  fill("Sender", "panoptes@example.org");
+  fill("Recipient", "owner@example.org");
+  expect(screen.getByLabelText("Password")).toHaveAttribute("type", "password");
+  press("Add channel");
+  expect(await screen.findByText("Mail is added.")).toBeInTheDocument();
+  expect(screen.getByLabelText("Password")).toHaveValue("");
+  for (const input of document.querySelectorAll("input")) {
+    expect(input.value).not.toBe(PASSWORD);
+  }
+  expect(document.body.innerHTML).not.toContain(PASSWORD);
+  expect(
+    (
+      fetched.to(`POST ${NOTIFICATIONS}/channels`)[0]?.body as {
+        email: unknown;
+      }
+    ).email,
+  ).toMatchObject({ password: PASSWORD });
+});
+
+test("a refused channel stays on the step with the hub's sentence and no secret", async () => {
+  await reachNotifications({
+    [`POST ${NOTIFICATIONS}/channels`]: {
+      status: 422,
+      body: {
+        detail: "Some settings are not valid.",
+        fields: { name: "A channel with this name exists." },
+      },
+    },
+  });
+  addPushover();
+  expect(
+    await screen.findByText("A channel with this name exists."),
+  ).toBeInTheDocument();
+  expect(screen.getByLabelText("User key")).toHaveValue("");
+  expect(document.body.innerHTML).not.toContain(USER_KEY);
+  expect(
+    screen.getByRole("heading", { name: "Add a notification channel" }),
+  ).toBeInTheDocument();
 });
