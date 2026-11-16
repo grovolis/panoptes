@@ -254,6 +254,8 @@ async def test_watching_home_assistant_beside_docker(
     j, ha = journey, journey.ha
     live = j.app.state.live_sources
     await live.start()
+    # What the app's lifespan does, which the test client does not run.
+    j.app.state.sources = live.opened
     try:
         await watch(j, docker, settings)
     finally:
@@ -330,7 +332,11 @@ async def watch(j: Journey, docker: tuple[FakeDocker, DockerSource], settings: S
 
     # 2. The first pass lists every stream that is running and reads the end of each.
     first = await j.run()
-    assert 0 < first.events_read <= 4 * 2 * FIRST_READ + 1
+    # The Supervisor, the host and the add-on read the newest 501 entries each, one event for
+    # each, and Docker its one line. Core's tracebacks and continued lines join the entry before
+    # them, so it reads fewer events than entries, and the journals' 3 000 are not read.
+    quiet = 3 * (FIRST_READ + 1) + 1
+    assert quiet < first.events_read <= quiet + FIRST_READ + 1
     watched = await j.home_assistant()
     assert {s["name"] for s in watched["streams"]} == STREAMS
     assert all(s["last_event_ms"] is not None for s in watched["streams"])
@@ -340,6 +346,10 @@ async def watch(j: Journey, docker: tuple[FakeDocker, DockerSource], settings: S
         True,
         None,
     )
+    core = next(s for s in watched["streams"] if s["name"] == "Home Assistant Core")
+    viewed = await j.read(f"/api/streams/{core['id']}/logs")
+    assert viewed["events"]
+    assert (await j.read("/api/diagnostics"))["runs"]
     found = await j.findings()
     assert set(found) == CHECKS
     assert {i["stream"] for i in found.values()} == {None}
@@ -360,7 +370,10 @@ async def watch(j: Journey, docker: tuple[FakeDocker, DockerSource], settings: S
     # 4. An add-on that starts is read from its first read; one that keeps on is read as before.
     ha.addons["example_editor"].state = "started"
     j.fail("charlie", "core", "core", "addons/example_mqtt")
-    await j.run()
+    four = await j.run()
+    # The three entries, and the add-on's own first read, which is the newest 501 entries and
+    # not its whole journal.
+    assert four.events_read == 3 + FIRST_READ + 1
     assert {s["name"] for s in (await j.home_assistant())["streams"]} == STREAMS | {
         "Example editor"
     }
@@ -384,11 +397,18 @@ async def watch(j: Journey, docker: tuple[FakeDocker, DockerSource], settings: S
 
     # 6. A restart: what was written before it and was not read comes by the cursor, through
     # the end of the boot that ended, then the new boot's, each once.
+    earlier = {m: await j.counts(m) for m in ("alpha", "charlie", "delta")}
     j.fail("echo", "core", "supervisor", "host", "addons/example_mqtt")
     await ha.restart(entries=10)
     j.fail("foxtrot", "core", "supervisor", "host", "addons/example_mqtt")
     before = len(ha.requests)
-    await j.run()
+    restart = await j.run()
+    # Only what the restart left unread: the entries of echo and foxtrot, and the ten each
+    # journal wrote after the restart. A source that lost its cursor would read its tail again,
+    # and count what it had counted.
+    assert restart.events_read == 52
+    for marker, counts in earlier.items():
+        assert await j.counts(marker) == counts
     assert not [r for r in ha.requests[before:] if "/boots/" in r.path]
     for marker in ("echo", "foxtrot"):
         assert await j.counts(marker) == dict.fromkeys(

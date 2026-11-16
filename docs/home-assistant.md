@@ -47,11 +47,10 @@ The Supervisor serves its journal by cursor. A request names a range of entries,
 
 ### Other reads
 
-Every other read is a read-only WebSocket command, over one connection a pass opens and closes. These are all of them, and Panoptes refuses to send any other.
+Every other read is a read-only WebSocket command. A pass opens two connections and closes each when it is done, one to list the streams and one for the health checks, and signs each in with the token, which is the connection's handshake (`auth`) and not a command. These are all the commands, and Panoptes refuses to send any other.
 
 | Command | Used for |
 |---|---|
-| `auth` | signing the connection in with the token |
 | `get_config` | the version, the time zone, the connection test |
 | `supervisor/api` with `method: get` | the add-ons, and the versions of the Supervisor and the operating system |
 | `repairs/list_issues` | open repairs |
@@ -87,7 +86,7 @@ A bridge or a coordinator that goes down takes all its devices with it. When mor
 
 ### The expected-offline label
 
-Some devices are offline by design, such as a seasonal light or a phone that leaves the house. Give the device, or any of its entities, a label in Home Assistant and Panoptes skips it. The label is matched by its id or by its name, in any case, and is `expected_offline` unless you change it: the setting is "Home Assistant label of devices expected to be offline", under Settings, Watching, of 1 to 60 characters. A change applies from the next pass. The label is a setting of the hub and applies to every Home Assistant source.
+Some devices are offline by design, such as a seasonal light or a phone that leaves the house. Give the device, or any of its entities that is in use (neither disabled nor hidden), a label in Home Assistant and Panoptes skips it. The label is matched by its id or by its name, in any case, and is `expected_offline` unless you change it: the setting is "Home Assistant label of devices expected to be offline", under Settings, Watching, of 1 to 60 characters. A change applies from the next pass. The label is a setting of the hub and applies to every Home Assistant source.
 
 ## Version changes
 
