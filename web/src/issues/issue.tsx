@@ -557,7 +557,7 @@ function Terms(props: { verdict: Assessment }) {
           <dd>{cause}</dd>
         </div>
       )}
-      {next !== null && (
+      {next !== null && next.trim() !== "" && (
         <div class="next">
           <dt>Next step</dt>
           <dd>{next}</dd>

@@ -477,9 +477,12 @@ test("a turned-off channel can be turned on again", async () => {
   });
 });
 
-test("the digest time takes a colon on a phone's keyboard", async () => {
+test("the digest time is a time picker in whole minutes", async () => {
   await openPage();
-  expect(screen.getByLabelText("Digest time")).not.toHaveAttribute("inputmode");
+  const field = screen.getByLabelText("Digest time");
+  expect(field).toHaveAttribute("type", "time");
+  expect(field).toHaveAttribute("step", "60");
+  expect(field).toHaveValue("08:00");
 });
 
 test("cancelling a removal keeps the channel", async () => {

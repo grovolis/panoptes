@@ -22,7 +22,10 @@ test("sign-in sends all three fields with the CSRF header and shows the lockout 
   const fetched = await openSignIn({
     "POST /api/auth/sign-in": {
       status: 429,
-      body: { detail: "Too many failed attempts. Try again in 1 minute." },
+      body: {
+        detail:
+          "Too many failed attempts. Try again in 1 minute. Attempts before then are not counted.",
+      },
     },
   });
   expect(screen.getByLabelText("User name")).toHaveAttribute(
@@ -46,7 +49,7 @@ test("sign-in sends all three fields with the CSRF header and shows the lockout 
   press("Sign in");
 
   expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Too many failed attempts. Try again in 1 minute.",
+    "Too many failed attempts. Try again in 1 minute. Attempts before then are not counted.",
   );
   const [call] = fetched.to("POST /api/auth/sign-in");
   expect(call?.body).toEqual({

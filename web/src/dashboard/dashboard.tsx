@@ -344,6 +344,7 @@ function Stale(props: { loaded: Loaded; error: string | null; now: number }) {
 function Figure(props: {
   term: string;
   children: ComponentChildren;
+  hint?: string;
   att?: boolean;
 }) {
   return (
@@ -352,6 +353,7 @@ function Figure(props: {
       <span class={props.att === true ? "figure att" : "figure"}>
         {props.children}
       </span>
+      {props.hint !== undefined && <span class="hint">{props.hint}</span>}
     </li>
   );
 }
@@ -379,7 +381,9 @@ function Banner(props: { loaded: Loaded; error: string | null; now: number }) {
         <Figure term="Open issues" att={kpis.open_issues > 0}>
           {count(kpis.open_issues)}
         </Figure>
-        <Figure term="Events today">{count(kpis.events_today)}</Figure>
+        <Figure term="Events today" hint="logged since midnight">
+          {count(kpis.events_today)}
+        </Figure>
         <Figure term="Patterns today">{count(kpis.patterns_today)}</Figure>
       </ul>
     </section>
@@ -521,6 +525,16 @@ function SourceRows(props: {
         </tr>
       </tbody>
       <tbody id={id} class="streams" hidden={!props.open}>
+        {source.streams.length > 0 && (
+          <tr class="stream-head">
+            <th scope="col" colSpan={3}>
+              Streams
+            </th>
+            <th scope="col" class="num">
+              Last log line
+            </th>
+          </tr>
+        )}
         {source.streams.map((stream) => (
           <tr key={stream.id} class="stream-row">
             <td>
@@ -607,14 +621,25 @@ export function barWidth(value: number, largest: number): string {
   return `${String(Number(Math.max(2, share).toFixed(4)))}%`;
 }
 
-type Stage = { name: string; value: number; lit: boolean; cost?: string };
+type Stage = {
+  name: string;
+  value: number;
+  lit: boolean;
+  cost?: string;
+  hint?: string;
+};
 
 // The model's stages join the funnel once it is used, or has been today. A
 // digest item or an alert alone does not count: rules and templates make
 // those without the model.
 function stagesOf(p: DashboardBody["pipeline"], model: ModelStatus): Stage[] {
   const funnel: Stage[] = [
-    { name: "Events read", value: p.events_read, lit: false },
+    {
+      name: "Events read",
+      value: p.events_read,
+      lit: false,
+      hint: "read by runs since midnight, history included",
+    },
     { name: "Warnings or errors", value: p.candidates, lit: false },
     { name: "Distinct patterns", value: p.patterns, lit: false },
     { name: "Known or ignored", value: p.known_or_ignored, lit: false },
@@ -657,6 +682,9 @@ function Pipeline(props: {
                 <small class="cost"> {stage.cost}</small>
               )}
             </span>
+            {stage.hint !== undefined && (
+              <span class="hint stage-hint">{stage.hint}</span>
+            )}
             <span class="track" aria-hidden="true">
               <span
                 class="fill"

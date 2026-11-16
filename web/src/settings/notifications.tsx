@@ -225,9 +225,8 @@ function DigestSettings(props: {
           <div class="fields">
             <TextField
               label="Digest time"
+              type="time"
               value={time}
-              placeholder="08:00"
-              hint="24-hour, as HH:MM."
               error={errors.digest_time}
               onInput={setTime}
             />

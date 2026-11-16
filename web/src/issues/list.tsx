@@ -302,9 +302,12 @@ function Rows(props: { issues: IssueRow[]; kinds: Map<number, string> }) {
                 <span class="sub">{sub}</span>
               </td>
               <td class="where">
-                {issue.stream === null
-                  ? source
-                  : `${issue.stream.name} · ${source}`}
+                {issue.stream !== null && (
+                  <>
+                    <span class="where-part">{issue.stream.name} ·</span>{" "}
+                  </>
+                )}
+                <span class="where-part">{source}</span>
               </td>
               <td class="num since">{ago(issue.last_seen_ms, now)}</td>
             </tr>

@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from "preact/hooks";
 
 import { ApiError, api } from "../api";
-import { costText, count, plural, usd } from "../format";
+import { approx, costText, count, plural, usd } from "../format";
 import type { ModelSettings } from "./model";
 import {
   DECIMAL,
@@ -81,7 +81,7 @@ function costOf(estimate: Estimate, unknown: CostUnknown | null): string {
     return `cost unknown: ${COST_UNKNOWN[unknown ?? "no_provider"]}`;
   }
   if (estimate.groups > 0 && Number(estimate.cost_usd) === 0) return "free";
-  return `about ${usd(estimate.cost_usd)}`;
+  return approx(estimate.cost_usd);
 }
 
 function previewOf(estimate: Estimate, unknown: CostUnknown | null): string {
@@ -92,7 +92,7 @@ function recordedOf(recorded: PreviewBody["recorded"]): string {
   const cost = recorded.cost_known
     ? `for ${usd(recorded.cost_usd)}`
     : costText(recorded.cost_usd, false);
-  return `As set now, the last 24 hours sent ${count(recorded.triaged)} to the model in ${plural(recorded.runs, "run")}, ${cost}.`;
+  return `As set now, the last 24 hours sent ${plural(recorded.triaged, "problem")} to the model in ${plural(recorded.runs, "run")}, ${cost}.`;
 }
 
 function Choice(props: {
@@ -183,7 +183,10 @@ export function VolumeChoice(props: {
         )}
       </fieldset>
       {preview !== null && (
-        <p class="hint">An estimate from what the last 24 hours recorded.</p>
+        <p class="hint">
+          An estimate from what the last 24 hours recorded. Estimates leave out
+          the one-off triage of what learning found.
+        </p>
       )}
       {empty && (
         <p class="hint">

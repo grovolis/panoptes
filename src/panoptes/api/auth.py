@@ -96,7 +96,10 @@ def too_many_attempts(wait_ms: int) -> HTTPException:
     unit = "minute" if minutes == 1 else "minutes"
     return HTTPException(
         status_code=429,
-        detail=f"Too many failed attempts. Try again in {minutes} {unit}.",
+        detail=(
+            f"Too many failed attempts. Try again in {minutes} {unit}. "
+            "Attempts before then are not counted."
+        ),
         headers={"Retry-After": str(-(-wait_ms // 1000))},
     )
 
