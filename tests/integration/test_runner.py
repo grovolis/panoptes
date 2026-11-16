@@ -22,6 +22,7 @@ from panoptes.db import schema
 from panoptes.db.engine import create_engine
 from panoptes.pipeline import patterns
 from panoptes.pipeline.fingerprint import fingerprint, template
+from panoptes.pipeline.observations import Observation
 from panoptes.pipeline.runner import RunSummary, reclaim_predecessor_lease, run_once
 from panoptes.sources.base import LogBatch, LogRead, Source, StreamInfo
 from panoptes.sources.docker import DockerSource
@@ -789,6 +790,9 @@ class FailsAfterListing:
         self.fake.fail(self.failure)
         return listed
 
+    async def health(self) -> list[Observation]:
+        return []
+
     async def fetch_logs(self, stream: StreamInfo, **kwargs: Any) -> LogBatch:
         self.fetched += 1
         return await self.inner.fetch_logs(stream, **kwargs)
@@ -826,6 +830,9 @@ class OneStuckStream:
 
     async def list_streams(self) -> list[StreamInfo]:
         return await self.inner.list_streams()
+
+    async def health(self) -> list[Observation]:
+        return []
 
     async def fetch_logs(self, stream: StreamInfo, **kwargs: Any) -> LogBatch:
         self.read.append(stream.key)
@@ -919,6 +926,9 @@ class BrokenStream:
 
     async def list_streams(self) -> list[StreamInfo]:
         return await self.inner.list_streams()
+
+    async def health(self) -> list[Observation]:
+        return []
 
     async def fetch_logs(self, stream: StreamInfo, **kwargs: Any) -> LogBatch:
         if stream.key == self.broken:
@@ -1429,6 +1439,9 @@ class FlakyFetch:
 
     async def list_streams(self) -> list[StreamInfo]:
         return await self.inner.list_streams()
+
+    async def health(self) -> list[Observation]:
+        return []
 
     async def fetch_logs(self, stream: StreamInfo, **kwargs: Any) -> LogBatch:
         if kwargs["checkpoint"] is not None and not self.failed:

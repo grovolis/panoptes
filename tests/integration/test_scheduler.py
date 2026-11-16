@@ -23,6 +23,7 @@ from panoptes.db import schema
 from panoptes.notify.message import Message, Section
 from panoptes.notify.notifier import Notifier
 from panoptes.pipeline import scheduler as scheduler_module
+from panoptes.pipeline.observations import Observation
 from panoptes.pipeline.runner import RunSummary
 from panoptes.pipeline.scheduler import Scheduler
 from panoptes.sources.base import LogBatch, LogRead, Source, StreamInfo
@@ -419,6 +420,9 @@ class HangingSource:
     async def list_streams(self) -> list[StreamInfo]:
         await asyncio.Event().wait()
         raise AssertionError("unreachable")
+
+    async def health(self) -> list[Observation]:
+        return []
 
     async def fetch_logs(self, stream: StreamInfo, **kwargs: Any) -> LogBatch:
         raise AssertionError("never listed, so never read")

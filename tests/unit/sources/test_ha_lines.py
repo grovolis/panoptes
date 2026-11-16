@@ -1,0 +1,107 @@
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from panoptes.pipeline.types import RawLine
+from panoptes.sources.home_assistant import line_time, parse_lines
+
+LONDON = ZoneInfo("Europe/London")
+TOKYO = ZoneInfo("Asia/Tokyo")
+START_NS = 1_000
+
+
+def ns(year: int, month: int, day: int, hour: int, minute: int, second: int, nanos: int = 0) -> int:
+    moment = datetime(year, month, day, hour, minute, second, tzinfo=UTC)
+    return int(moment.timestamp()) * 1_000_000_000 + nanos
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        # The host's journal, with microseconds and an offset.
+        (
+            "2026-11-16T08:00:01.250000+00:00 ha-example systemd[1]: started",
+            ns(2026, 11, 16, 8, 0, 1, nanos=250_000_000),
+        ),
+        # Home Assistant's own format, behind a colour code, with milliseconds and no zone.
+        (
+            "\x1b[31m2026-11-16 08:00:01.500 ERROR (MainThread) [example] failed\x1b[0m",
+            ns(2026, 11, 16, 8, 0, 1, nanos=500_000_000),
+        ),
+        ("2026-11-16T08:00:01Z add-on line", ns(2026, 11, 16, 8, 0, 1)),
+        ("2026-11-16T10:00:01+02:00 add-on line", ns(2026, 11, 16, 8, 0, 1)),
+        ("2026-11-16T10:00:01+0200 add-on line", ns(2026, 11, 16, 8, 0, 1)),
+        (
+            "2026-11-16 08:00:01,123456789 python logging",
+            ns(2026, 11, 16, 8, 0, 1, nanos=123_456_789),
+        ),
+    ],
+)
+def test_a_line_takes_the_time_it_starts_with(line: str, expected: int) -> None:
+    assert line_time(line, LONDON) == expected
+
+
+def test_a_time_without_a_zone_is_in_the_sources_zone() -> None:
+    # British Summer Time, an hour ahead of UTC.
+    assert line_time("2026-07-01 12:00:00 INFO summer", LONDON) == ns(2026, 7, 1, 11, 0, 0)
+    assert line_time("2026-07-01 12:00:00 INFO summer", TOKYO) == ns(2026, 7, 1, 3, 0, 0)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "",
+        "[08:00:01] INFO: an add-on's own clock, without a date",
+        "Traceback (most recent call last):",
+        "  2026-11-16 08:00:01 indented, so not where the line starts",
+        "2026-13-16 08:00:01 no thirteenth month",
+        "2026-11-16 25:00:01 no twenty-fifth hour",
+        "s6-rc: info: service example successfully started",
+    ],
+)
+def test_a_line_without_a_leading_date_and_time_has_none(line: str) -> None:
+    assert line_time(line, LONDON) is None
+
+
+def test_a_line_without_a_time_takes_the_time_of_the_line_before() -> None:
+    text = (
+        "Synthetic warning before any time\n"
+        "\x1b[31m2026-11-16 08:00:01.000 ERROR (MainThread) [example] failed\x1b[0m\n"
+        "Traceback (most recent call last):\n"
+        '  File "/usr/src/example/component.py", line 10, in update\n'
+        "2026-11-16T08:00:05Z next\n"
+        "  continued\n"
+    )
+    lines, cut = parse_lines(text, LONDON, start_ns=START_NS, max_line_bytes=1024)
+    error, later = ns(2026, 11, 16, 8, 0, 1), ns(2026, 11, 16, 8, 0, 5)
+    assert lines == [
+        RawLine(START_NS, "Synthetic warning before any time"),
+        RawLine(error, "2026-11-16 08:00:01.000 ERROR (MainThread) [example] failed"),
+        RawLine(error, "Traceback (most recent call last):"),
+        RawLine(error, '  File "/usr/src/example/component.py", line 10, in update'),
+        RawLine(later, "2026-11-16T08:00:05Z next"),
+        RawLine(later, "  continued"),
+    ]
+    assert not cut
+
+
+def test_an_empty_line_inside_the_body_is_kept_and_the_final_newline_is_not_a_line() -> None:
+    lines, _ = parse_lines("one\n\ntwo\n", UTC, start_ns=START_NS, max_line_bytes=1024)
+    assert [line.text for line in lines] == ["one", "", "two"]
+    assert parse_lines("", UTC, start_ns=START_NS, max_line_bytes=1024) == ([], False)
+
+
+def test_a_long_line_is_cut_to_the_line_cap() -> None:
+    [line], _ = parse_lines("x" * 100 + "\n", UTC, start_ns=START_NS, max_line_bytes=10)
+    assert line.text == "x" * 10 + "…[truncated]"
+
+
+def test_the_byte_cap_keeps_whole_lines_and_always_the_first() -> None:
+    text = "".join(f"line {n}\n" for n in range(10))
+    lines, cut = parse_lines(text, UTC, start_ns=START_NS, max_line_bytes=1024, max_bytes=20)
+    assert [line.text for line in lines] == ["line 0", "line 1", "line 2"]
+    assert cut
+    lines, cut = parse_lines("a long first line\n", UTC, start_ns=0, max_line_bytes=99, max_bytes=1)
+    assert [line.text for line in lines] == ["a long first line"]
+    assert not cut
