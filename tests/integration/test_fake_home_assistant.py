@@ -213,7 +213,9 @@ async def test_minus_one_one_is_the_second_newest(
 async def test_zero_one_returns_the_oldest_entry(
     http: httpx.AsyncClient, fake_home_assistant: FakeHomeAssistant, range_: str
 ) -> None:
-    oldest = fake_home_assistant.journal("core").entries[0]
+    # The journal runs on across boots, so its oldest entry is the previous boot's first.
+    oldest = fake_home_assistant.journal("core").every_entry[0]
+    assert oldest.boot == fake_home_assistant.boots[0]
     response = await logs(http, "core", range_)
     assert response.text == body_of([oldest.text])
     assert response.headers["x-first-cursor"] == oldest.cursor
@@ -222,9 +224,10 @@ async def test_zero_one_returns_the_oldest_entry(
 async def test_minus_zero_open_returns_the_whole_journal(
     http: httpx.AsyncClient, fake_home_assistant: FakeHomeAssistant
 ) -> None:
+    every = fake_home_assistant.journal("core").every_entry
     response = await logs(http, "core", "entries=:-0:")
-    assert response.text == body_of(texts(fake_home_assistant, "core"))
-    assert len(texts(fake_home_assistant, "core")) > DEFAULT_LINES * 10
+    assert response.text == body_of([entry.text for entry in every])
+    assert len(every) > DEFAULT_LINES * 10
 
 
 async def test_a_cursor_counts_entries_from_itself(
@@ -301,6 +304,27 @@ async def test_the_supervisor_answers_a_bogus_cursor_with_its_tail(
     assert response.headers["x-first-cursor"] == every[-DEFAULT_LINES].cursor
 
 
+async def test_the_supervisor_answers_a_range_it_cannot_read_with_its_tail(
+    http: httpx.AsyncClient, fake_home_assistant: FakeHomeAssistant
+) -> None:
+    # A guess that follows the bogus cursor: the probe sent the supervisor no malformed range.
+    response = await logs(http, "supervisor", "entries=:x:1")
+    assert response.status_code == 200
+    every = fake_home_assistant.journal("supervisor").entries
+    assert response.text == body_of([entry.text for entry in every[-DEFAULT_LINES:]])
+
+
+async def test_the_supervisor_answers_past_its_newest_with_nothing(
+    http: httpx.AsyncClient, fake_home_assistant: FakeHomeAssistant
+) -> None:
+    newest = fake_home_assistant.journal("supervisor").entries[-1].cursor
+    response = await logs(http, "supervisor", f"entries={newest}:1:")
+    assert response.status_code == 200
+    assert response.text == ""
+    assert "x-first-cursor" not in response.headers
+
+
+# A guess: the probe sent no malformed range.
 @pytest.mark.parametrize("range_", ["lines=10", "entries=", "entries=:x:1", "entries=::"])
 async def test_a_range_the_journal_cannot_read_answers_400(
     http: httpx.AsyncClient, range_: str
@@ -340,11 +364,34 @@ async def test_the_previous_boot_serves_its_own_journal(
     assert first.headers["x-first-cursor"] == previous[0].cursor
 
 
+# A guess: the probe read only boots/-1.
 @pytest.mark.parametrize("boot", ["-5", "7", "not-a-boot"])
 async def test_a_boot_the_journal_does_not_hold_answers_400(
     http: httpx.AsyncClient, boot: str
 ) -> None:
     assert (await logs(http, "core", "entries=:-1:", suffix=f"/boots/{boot}")).status_code == 400
+
+
+@pytest.mark.parametrize("target", LOG_TARGETS)
+async def test_a_cursor_from_the_previous_boot_reads_on_into_the_current_one(
+    http: httpx.AsyncClient, fake_home_assistant: FakeHomeAssistant, target: str
+) -> None:
+    previous = fake_home_assistant.journal(target).boot_entries(-1)
+    assert previous
+    current = fake_home_assistant.journal(target).entries
+    cursor = previous[-3].cursor
+
+    itself = await logs(http, target, f"entries={cursor}:0:1")
+    assert itself.status_code == 200
+    assert itself.text == body_of([previous[-3].text])
+    assert itself.headers["x-first-cursor"] == cursor
+
+    across = await logs(http, target, f"entries={cursor}:1:5")
+    assert across.text == body_of([entry.text for entry in [*previous[-2:], *current[:3]]])
+    assert across.headers["x-first-cursor"] == previous[-2].cursor
+
+    tail = await logs(http, target, "entries=:-4:")
+    assert tail.text == body_of([entry.text for entry in current[-5:]])
 
 
 async def test_the_hosts_boots_are_listed(
@@ -374,7 +421,9 @@ async def test_a_restart_starts_a_new_boot(
     current = fake_home_assistant.journal("core").entries
     assert len(current) == 5
     assert all(entry.boot == fake_home_assistant.boot for entry in current)
-    assert (await logs(http, "core", f"entries={old[-1].cursor}:1:")).status_code == 400
+    onwards = await logs(http, "core", f"entries={old[-1].cursor}:1:")
+    assert onwards.text == body_of([entry.text for entry in current])
+    assert onwards.headers["x-first-cursor"] == current[0].cursor
     previous = await logs(http, "core", f"entries={old[-1].cursor}:0:1", suffix="/boots/-1")
     assert previous.headers["x-first-cursor"] == old[-1].cursor
     boots = (await http.get("/api/hassio/host/logs/boots")).json()["data"]["boots"]
@@ -418,6 +467,30 @@ async def test_failing_answers_500(
     assert (await logs(http, "core", "entries=:-1:")).status_code == 500
     fake_home_assistant.failing = False
     assert (await http.get("/api/config")).status_code == 200
+
+
+async def test_failing_makes_websocket_commands_fail(
+    fake_home_assistant: FakeHomeAssistant,
+) -> None:
+    async with session(fake_home_assistant) as socket:
+        fake_home_assistant.failing = True
+        answer = await ask(socket, 1, "get_config")
+        assert answer["success"] is False
+        assert answer["error"]["code"] == "unknown_error"
+        fake_home_assistant.failing = False
+        await result(socket, 2, "get_config")
+
+
+async def test_the_websocket_handshake_is_recorded_without_its_authorization(
+    fake_home_assistant: FakeHomeAssistant,
+) -> None:
+    async with connect(fake_home_assistant.ws_url, additional_headers=AUTH):
+        pass
+    handshake = fake_home_assistant.requests[-1]
+    assert handshake.method == "GET"
+    assert handshake.path == "/api/websocket"
+    assert handshake.headers["upgrade"] == "websocket"
+    assert "authorization" not in handshake.headers
 
 
 # WebSocket

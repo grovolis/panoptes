@@ -11,6 +11,7 @@ Every slug, name, address, version and line here is synthetic.
 
 import asyncio
 import contextlib
+import itertools
 import json
 import re
 from collections.abc import Awaitable, Callable, MutableMapping
@@ -123,7 +124,14 @@ class Journal:
 
     @property
     def entries(self) -> list[Entry]:
+        """The current boot's entries."""
         return self._by_boot.setdefault(self._fake.boot, [])
+
+    @property
+    def every_entry(self) -> list[Entry]:
+        """Every boot's entries, oldest first: the one sequence that `…/logs` reads, so that a
+        cursor from an earlier boot is still found and a read from it runs on into the next."""
+        return [entry for boot in self._fake.boots for entry in self._by_boot.get(boot, [])]
 
     def boot_entries(self, offset: int) -> list[Entry] | None:
         """The entries of a boot as the Supervisor numbers them: 0 the current one, -1 the one
@@ -161,7 +169,8 @@ class FakeHomeAssistant:
     def __init__(self) -> None:
         self.token = TOKEN
         self.refuse_token = False
-        # Every HTTP request answers 500 while this is set.
+        # While this is set every HTTP request answers 500 and every WebSocket command a
+        # `result` with `success: false`.
         self.failing = False
         # The next WebSocket command closes its session unanswered.
         self.drop_next_command = False
@@ -216,15 +225,17 @@ class FakeHomeAssistant:
         self.boots: list[str] = []
         self._boot_starts: list[datetime] = []
         self._journals: dict[str, Journal] = {}
+        # Never reused, so that an add-on added after one was removed has a journal of its own.
+        self._numbers = itertools.count(1)
         self._new_boot()
         for target in ("core", "supervisor", "host"):
-            self._journals[target] = Journal(self, target, len(self._journals) + 1)
+            self._journals[target] = Journal(self, target, next(self._numbers))
         for addon in (
             Addon("example_mqtt", "Example MQTT broker"),
             Addon("example_editor", "Example editor", "stopped", "2.0.0", "2.1.0"),
         ):
             self.addons[addon.slug] = addon
-            self._journals[f"addons/{addon.slug}"] = Journal(self, "addon", len(self._journals) + 1)
+            self._journals[f"addons/{addon.slug}"] = Journal(self, "addon", next(self._numbers))
         self._seed(PREVIOUS_BOOT_SIZE)
         self._new_boot()
         self._seed(JOURNAL_SIZE)
@@ -266,7 +277,7 @@ class FakeHomeAssistant:
         version_latest: str = "1.0.0",
     ) -> Journal:
         self.addons[slug] = Addon(slug, name, state, version, version_latest)
-        journal = Journal(self, "addon", len(self._journals) + 1)
+        journal = Journal(self, "addon", next(self._numbers))
         self._journals[f"addons/{slug}"] = journal
         journal.seed(JOURNAL_SIZE)
         return journal
@@ -278,12 +289,14 @@ class FakeHomeAssistant:
     async def restart(self, entries: int = JOURNAL_SIZE) -> None:
         """Reboot the host: a new boot id, the current journals become boot -1, and every
         WebSocket session is closed."""
-        for socket in list(self._sockets):
-            with contextlib.suppress(RuntimeError):
-                await socket.close(code=1012)
+        # The new boot first, so that a client reconnecting the moment its session closes
+        # finds the host already rebooted.
         self.now += _BOOT_GAP
         self._new_boot()
         self._seed(entries)
+        for socket in list(self._sockets):
+            with contextlib.suppress(RuntimeError):
+                await socket.close(code=1012)
 
     def _new_boot(self) -> None:
         self.boots.append(f"b0{len(self.boots) + 1:030x}")
@@ -324,21 +337,22 @@ class FakeHomeAssistant:
             await self._task
 
     async def _app(self, scope: Scope, receive: Receive, send: Send) -> None:
+        headers = {k.decode().lower(): v.decode() for k, v in scope["headers"]}
+        self.requests.append(
+            HttpRequest(
+                # A WebSocket's handshake is a GET too, and is recorded with the rest.
+                method=scope.get("method", "GET"),
+                path=scope["path"],
+                query=scope["query_string"].decode(),
+                headers={k: v for k, v in headers.items() if k != "authorization"},
+            )
+        )
         if scope["type"] == "websocket":
             await self._websocket(WebSocket(scope, receive, send))
             return
         assert scope["type"] == "http"
         while (await receive()).get("more_body"):
             pass
-        headers = {k.decode().lower(): v.decode() for k, v in scope["headers"]}
-        self.requests.append(
-            HttpRequest(
-                method=scope["method"],
-                path=scope["path"],
-                query=scope["query_string"].decode(),
-                headers={k: v for k, v in headers.items() if k != "authorization"},
-            )
-        )
         status, content_type, body, extra = self._respond(scope["method"], scope["path"], headers)
         await send(
             {
@@ -380,18 +394,20 @@ class FakeHomeAssistant:
         if journal is None:
             return _text(404, "404: Not Found")
         if match["boots"] and match["boot"] is None:
+            # Probed for core and supervisor; the add-ons' answer is a guess.
             if target != "host":
                 return _text(401, "401: Unauthorized")
             count = len(self.boots)
             listed = {str(-age): self.boots[count - 1 - age] for age in range(count)}
             return _json({"result": "ok", "data": {"boots": listed}})
-        entries: list[Entry] | None = journal.entries
+        entries: list[Entry] | None = journal.every_entry
         if match["boot"] is not None:
             try:
                 entries = journal.boot_entries(int(match["boot"]))
             except ValueError:
                 entries = None
             if entries is None:
+                # A guess: the probe read only boots/-1.
                 return _text(400, "Invalid boot.")
         assert entries is not None
         chosen = _select(entries, range_)
@@ -439,7 +455,8 @@ class FakeHomeAssistant:
         self._sockets.add(socket)
         try:
             await self._session(socket)
-        except WebSocketDisconnect, ValueError:
+        # KeyError is Starlette's answer to a binary frame where it expects text.
+        except WebSocketDisconnect, ValueError, KeyError:
             pass
         finally:
             self._sockets.discard(socket)
@@ -468,6 +485,9 @@ class FakeHomeAssistant:
                 await socket.close(code=1011)
                 return
             id_ = message.get("id") if isinstance(message, dict) else None
+            if self.failing:
+                await socket.send_json(_error(id_, "unknown_error", "Synthetic failure."))
+                continue
             if not isinstance(id_, int):
                 await socket.send_json(
                     _error(id_, "invalid_format", "Message incorrectly formatted.")
@@ -751,6 +771,7 @@ def _select(entries: list[Entry], range_: str | None) -> list[Entry] | None:
         return entries[-DEFAULT_LINES:]
     match = _RANGE.fullmatch(range_)
     if match is None:
+        # A guess: the probe sent no malformed range, an empty `entries=` among them.
         return None
     skip = int(match["skip"])
     if cursor := match["cursor"]:
@@ -765,6 +786,7 @@ def _select(entries: list[Entry], range_: str | None) -> list[Entry] | None:
     else:
         start = skip
     start = max(start, 0)
+    # A count of 0 reading to the end is a guess; the probe sent none.
     count = int(match["count"] or 0)
     return entries[start : start + count] if count else entries[start:]
 
