@@ -169,12 +169,11 @@ def _validated(name: str, value: object) -> int | float | bool | str | Level:
         return value
     if name in _TEXTS:
         shortest, longest = _TEXTS[name]
-        if (
-            not isinstance(value, str)
-            or not shortest <= len(value) <= longest
-            or not value.strip()
-            or not value.isprintable()
-        ):
+        if not isinstance(value, str):
+            raise ValueError
+        # Spaces around a label's name would match no label.
+        value = value.strip()
+        if not shortest <= len(value) <= longest or not value.isprintable():
             raise ValueError
         return value
     low, high = _BOUNDS[name]

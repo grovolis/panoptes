@@ -70,6 +70,10 @@ def _silent_logger() -> logging.Logger:
     return silent
 
 
+class ReadTimedOut(ConnectionLost):
+    """A log read that Home Assistant did not answer in time: a shorter one may still be."""
+
+
 class _NoRedirects(connect):
     def process_redirect(self, exc: Exception) -> Exception | str:
         return exc
@@ -123,6 +127,7 @@ class HaClient:
         # A refused token, a lost connection or a failing server ends the source's pass, as the
         # other streams would fail the same way; an odd answer is that read's error alone.
         failure, lost = BAD_RESPONSE, False
+        timed_out = False
         try:
             async with asyncio.timeout(REQUEST_TIMEOUT):
                 async with self._http.stream("GET", path, headers=headers) as response:
@@ -143,11 +148,13 @@ class HaClient:
                         text = body.decode("utf-8", errors="replace")
                         return TextReply(status, text, cursor, cut)
         except httpx.TimeoutException, TimeoutError:
-            failure, lost = TIMEOUT, True
+            timed_out = True
         except httpx.TransportError:
             failure, lost = UNREACHABLE, True
         except httpx.HTTPError:
             pass
+        if timed_out:
+            raise ReadTimedOut(TIMEOUT)
         raise (ConnectionLost if lost else SourceUnreachable)(failure)
 
     async def ws(self, command: dict[str, Any]) -> Any:

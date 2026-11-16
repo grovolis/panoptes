@@ -63,11 +63,13 @@ REPAIR = "A repair is open in Home Assistant: example_domain, example_issue"
 INTEGRATION = "An integration is not working in Home Assistant: Example heating"
 DEVICE = "A device is offline in Home Assistant: Example lamp"
 GARDEN = "A device is offline in Home Assistant: Example garden light"
-BRIDGE = "12 devices of Example bridge are offline"
+BRIDGE = "Many devices of an integration are offline in Home Assistant: Example bridge"
 AUTOMATION = "An automation failed in Home Assistant: example_night"
 SCRIPT = "A script failed in Home Assistant: example_scene"
 # What is wrong until it is put right, and what a failed run was, told once.
 STANDING = {REPAIR, INTEGRATION, DEVICE, BRIDGE}
+# A device offline may be rebooting, so it is told once a second pass finds it still offline.
+HELD = {DEVICE, BRIDGE}
 RUNS = {AUTOMATION, SCRIPT}
 CHECKS = STANDING | RUNS
 
@@ -351,7 +353,7 @@ async def watch(j: Journey, docker: tuple[FakeDocker, DockerSource], settings: S
     assert viewed["events"]
     assert (await j.read("/api/diagnostics"))["runs"]
     found = await j.findings()
-    assert set(found) == CHECKS
+    assert set(found) == CHECKS - HELD
     assert {i["stream"] for i in found.values()} == {None}
     assert {i["source"]["name"] for i in found.values()} == {"Home"}
     # The garden light is offline, and labelled as expected to be.
@@ -361,6 +363,8 @@ async def watch(j: Journey, docker: tuple[FakeDocker, DockerSource], settings: S
     j.fail("alpha", "core", "supervisor", "host", "addons/example_mqtt", docker=True)
     second = await j.run()
     assert second.events_read == 5
+    found = await j.findings()
+    assert set(found) == CHECKS
     names = {*STREAMS, "app"}
     assert await j.counts("alpha") == dict.fromkeys(names, 1)
     third = await j.run()
@@ -428,6 +432,8 @@ async def watch(j: Journey, docker: tuple[FakeDocker, DockerSource], settings: S
     # 8. The label that excuses a device is a setting: change it and the garden light is news.
     patch = "/api/settings/pipeline"
     await j.call("PATCH", patch, {"ha_expected_offline_label": "away"})
+    await j.run()
+    assert GARDEN not in await j.findings()
     await j.run()
     assert GARDEN in await j.findings()
     await j.call("PATCH", patch, {"ha_expected_offline_label": "expected_offline"})

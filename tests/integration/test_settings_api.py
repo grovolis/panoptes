@@ -76,6 +76,10 @@ async def test_the_expected_offline_label_is_changed_as_text(
     r = await patch(client_signed_in, {"ha_expected_offline_label": "away"})
     assert r.status_code == 200
     assert r.json()["values"]["ha_expected_offline_label"] == "away"
+    # Spaces around it would match no label, so they are not kept.
+    r = await patch(client_signed_in, {"ha_expected_offline_label": "  away for winter "})
+    assert r.status_code == 200
+    assert r.json()["values"]["ha_expected_offline_label"] == "away for winter"
     r = await patch(client_signed_in, {"ha_expected_offline_label": "x" * 61})
     assert r.status_code == 422
     assert r.json() == {

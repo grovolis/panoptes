@@ -15,6 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, tzinfo
 from typing import Any
+from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
@@ -30,10 +31,11 @@ from panoptes.sources.base import (
     InvalidCheckpoint,
     LogBatch,
     LogRead,
+    PositionLost,
     SourceUnreachable,
     StreamInfo,
 )
-from panoptes.sources.ha_client import _CURSOR, BAD_RESPONSE, HaClient, TextReply
+from panoptes.sources.ha_client import _CURSOR, BAD_RESPONSE, HaClient, ReadTimedOut, TextReply
 from panoptes.sources.ha_health import (
     integrations,
     offline_devices,
@@ -43,12 +45,25 @@ from panoptes.sources.ha_health import (
 )
 from panoptes.store.settings import PipelineSettings
 
-__all__ = ["CHECKS_UNREADABLE", "HomeAssistantSource", "line_time", "parse_lines"]
+__all__ = [
+    "CHECKS_UNREADABLE",
+    "POSITION_LOST",
+    "VIEW_ENTRIES",
+    "HomeAssistantSource",
+    "line_time",
+    "parse_lines",
+]
 
 CHECKS_UNREADABLE = (
     "Home Assistant did not answer its health checks in a form Panoptes could read, so what they "
     "found last stands."
 )
+POSITION_LOST = (
+    "Home Assistant could not read this log on from where Panoptes left off, so it was read again "
+    "from its last event counted."
+)
+# Home Assistant is only done starting, and its devices only connected, once it says it runs.
+_RUNNING = "RUNNING"
 _RUN_DOMAINS = ("automation", "script")
 # The failed runs remembered as reported, for each of automations and scripts. Home Assistant
 # keeps five traces of each by default, so this is far more than it lists at once.
@@ -57,19 +72,23 @@ REPORTED_RUNS = 1000
 PREVIOUS_BOOT_ENTRIES = 200
 # The journals whose previous boot the Supervisor is known to serve.
 _PREVIOUS_BOOT_TARGETS = frozenset({"core", "supervisor", "host"})
-# What the logs view may read in one go.
+# What the logs view may read in one go. The Supervisor parses each entry it serves, so a view
+# asks it for few.
 _MAX_VIEW_BYTES = 16 * 1024 * 1024
+VIEW_ENTRIES = 500
 # A raw body may be this much larger than the cleaned text kept from it: colour codes go.
 _RAW_SLACK = 2
 _DAY_NS = 24 * 3600 * 1_000_000_000
 _EARLIEST_NS = int(datetime(2000, 1, 1, tzinfo=UTC).timestamp()) * 1_000_000_000
-# Each read that the byte budget cuts asks again for at most half as many entries; after this many
-# it asks for one, so that a pass always ends.
+# Each read that the byte budget cuts, or that times out, asks again for at most half as many
+# entries; after this many it asks for one, so that a pass always ends.
 _SHRINKS = 6
 
 _ANSWERED = frozenset({httpx.codes.OK, httpx.codes.PARTIAL_CONTENT})
-_TARGET = re.compile(r"core|supervisor|host|addons/[a-z0-9_]{1,64}", flags=re.ASCII)
-_SLUG = re.compile(r"[a-z0-9_]{1,64}", flags=re.ASCII)
+# The Supervisor's own alphabet for a slug, less `.` and `..`, which would be a step in the path.
+_SLUG_PATTERN = r"(?!\.\.?$)[-_.A-Za-z0-9]{1,64}"
+_TARGET = re.compile(rf"core|supervisor|host|addons/{_SLUG_PATTERN}", flags=re.ASCII)
+_SLUG = re.compile(_SLUG_PATTERN, flags=re.ASCII)
 _STAMP = re.compile(
     r"(?:\x1b\[[0-9;]*m)?(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d:\d\d)(?:[.,](\d{1,9}))?"
     r"(Z|[+-]\d\d(?::?\d\d)?)?",
@@ -109,22 +128,30 @@ def line_time(line: str, zone: tzinfo) -> int | None:
 
 
 def parse_lines(
-    text: str, zone: tzinfo, *, start_ns: int, max_line_bytes: int, max_bytes: int | None = None
+    text: str,
+    zone: tzinfo,
+    *,
+    start_ns: int,
+    max_line_bytes: int,
+    max_bytes: int | None = None,
+    lead_from_first: bool = False,
 ) -> tuple[list[RawLine], bool]:
     """The lines of a log body, each with its own time or the time of the line before it, the
-    first with `start_ns` when it has none; and whether `max_bytes` of cleaned text cut them
-    short. A time before 2000, or more than a day after `start_ns`, is taken for no time: one
-    line could otherwise date everything after it to a year that never comes."""
+    first with `start_ns` when it has none, or with `lead_from_first` the time of the first line
+    that has one; and whether `max_bytes` of cleaned text cut them short. A time before 2000, or
+    more than a day after `start_ns`, is taken for no time: one line could otherwise date
+    everything after it to a year that never comes."""
     lines: list[RawLine] = []
     kept_bytes = 0
-    last_ns = start_ns
     latest_ns = start_ns + _DAY_NS
     raw_lines = text.split("\n")
     if raw_lines and raw_lines[-1] == "":
         raw_lines.pop()
+    times = (_believed(line_time(raw[:64], zone), latest_ns) for raw in raw_lines)
+    last_ns = next((t for t in times if t is not None), start_ns) if lead_from_first else start_ns
     for raw in raw_lines:
-        stamped = line_time(raw[:64], zone)
-        if stamped is not None and _EARLIEST_NS <= stamped <= latest_ns:
+        stamped = _believed(line_time(raw[:64], zone), latest_ns)
+        if stamped is not None:
             last_ns = stamped
         cleaned = clean_text(raw, max_line_bytes)
         size = len(cleaned.encode("utf-8"))
@@ -134,6 +161,25 @@ def parse_lines(
         lines.append(RawLine(last_ns, cleaned))
         kept_bytes += size
     return lines, False
+
+
+def _believed(stamped: int | None, latest_ns: int) -> int | None:
+    return stamped if stamped is not None and _EARLIEST_NS <= stamped <= latest_ns else None
+
+
+def _log_path(target: str) -> str:
+    """The log endpoint of a target `_TARGET` matched, its slug quoted for the path."""
+    kind, _, slug = target.partition("/")
+    return f"/api/hassio/{kind}/{quote(slug, safe='')}/logs" if slug else f"/api/hassio/{kind}/logs"
+
+
+def _read_made(reply: TextReply) -> TextReply:
+    """The reply, unless it shows that the read could not be made. Away from a cursor's own entry,
+    a 400, or text without a cursor, is the Supervisor's connection to the journal failing, never
+    an empty journal."""
+    if reply.status == httpx.codes.BAD_REQUEST or (reply.first_cursor is None and reply.text):
+        raise SourceUnreachable(BAD_RESPONSE)
+    return reply
 
 
 def _boot_of(cursor: str) -> str | None:
@@ -254,6 +300,15 @@ class HomeAssistantSource:
         # the newest run forgotten when the list is full.
         self._reported_runs: dict[str, list[tuple[int, str]]] = {}
         self._runs_after_ms: dict[str, int] = {}
+        # Whether Home Assistant said it was running when the pass listed the streams.
+        self._running = False
+        # The offline devices the last pass's checks found. One is reported only when it is
+        # found on two passes running, so that a device that reboots, or the minute after Home
+        # Assistant starts, raises nothing.
+        self._offline_before: frozenset[str] = frozenset()
+        # For each log a read of which timed out, the most entries one read asks for, doubled
+        # after each read that does not, so that a backlog is not asked for whole on every pass.
+        self._read_counts: dict[str, int] = {}
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -286,17 +341,23 @@ class HomeAssistantSource:
         lists = (entries, devices, entities, labels, states, *traces.values())
         if not isinstance(issues, list) or not all(isinstance(value, list) for value in lists):
             raise ChecksUnreadable(CHECKS_UNREADABLE)
-        found = [
-            *repairs(issues),
-            *integrations(entries),
-            *offline_devices(
+        offline = (
+            offline_devices(
                 devices,
                 entities,
                 states,
                 labels,
                 label=settings.ha_expected_offline_label,
                 entries=entries,
-            ),
+            )
+            if self._running
+            else []
+        )
+        offline_keys = frozenset(o.key for o in offline)
+        found = [
+            *repairs(issues),
+            *integrations(entries),
+            *(o for o in offline if o.key in self._offline_before),
         ]
         # After a restart nothing is remembered, so the runs of the interval before this pass
         # are taken for new: an error reported just before the restart is seen once more, under
@@ -322,6 +383,7 @@ class HomeAssistantSource:
             reported_runs[domain], marks[domain] = remembered, after_ms
         # Only once every check has been read, so that checks that fail lose no error.
         self._reported_runs, self._runs_after_ms = reported_runs, marks
+        self._offline_before = offline_keys
         return found
 
     async def list_streams(self) -> list[StreamInfo]:
@@ -337,6 +399,7 @@ class HomeAssistantSource:
         if not isinstance(config, dict):
             raise SourceUnreachable(BAD_RESPONSE)
         self._zone = _zone(config.get("time_zone")) or self._fallback_zone
+        self._running = config.get("state") == _RUNNING
         streams = [
             _stream("core", "Home Assistant Core", "core", _version(config), "ha_core", "running"),
             _stream(
@@ -380,7 +443,7 @@ class HomeAssistantSource:
     ) -> LogBatch:
         if not _TARGET.fullmatch(stream.container_id):
             return LogBatch([], checkpoint or _EMPTY, False)
-        path = f"/api/hassio/{stream.container_id}/logs"
+        path = _log_path(stream.container_id)
         limit = max(limit, 1)
         position = None if checkpoint is None else _position(checkpoint)
         unchanged = checkpoint or _EMPTY
@@ -388,7 +451,9 @@ class HomeAssistantSource:
         raw_cap = max_bytes * _RAW_SLACK
         # The cursor's own entry, which a journal that holds the cursor returns first. The
         # Supervisor answers a cursor it does not hold with its tail, so a 200 alone proves
-        # nothing.
+        # nothing; and it answers 400 both for a cursor it does not hold and when its connection
+        # to the journal fails, so a 400 proves nothing either. Either way the runner reads on
+        # from the last event it counted, which neither loses an entry nor counts one twice.
         own = ""
         if position is not None:
             found = await self._client.get_text(
@@ -396,16 +461,20 @@ class HomeAssistantSource:
             )
             if found.status == httpx.codes.NOT_FOUND:
                 return LogBatch([], unchanged, False)
-            if found.first_cursor != position.cursor or found.cut:
-                position = None
+            if (
+                found.status == httpx.codes.BAD_REQUEST
+                or found.first_cursor != position.cursor
+                or found.cut
+            ):
+                raise PositionLost(POSITION_LOST)
             own = found.text
         newest = await self._newest(path, raw_cap)
         if newest.first_cursor is None:
             return LogBatch([], unchanged, False)
         before: list[RawLine] = []
         if position is None:
-            first = await self._client.get_text(
-                path, f"entries=:-{self.settings.first_read_entries}:1"
+            first = _read_made(
+                await self._client.get_text(path, f"entries=:-{self.settings.first_read_entries}:1")
             )
             if first.first_cursor is None:
                 return LogBatch([], unchanged, False)
@@ -437,6 +506,10 @@ class HomeAssistantSource:
                 budget=max(max_bytes - used, 1),
                 pass_ns=pass_ns,
                 max_line_bytes=max_line_bytes,
+                # A tail starts wherever the count fell, often inside a traceback: its first
+                # lines are as old as the first that carries a time, and the time filter below
+                # then leaves out what was counted before a checkpoint was lost.
+                lead_from_first=checkpoint is None,
             )
         # Only once the read has worked: a pass that failed is tried again as it was.
         self._note_boot(newest.first_cursor)
@@ -459,14 +532,17 @@ class HomeAssistantSource:
         budget: int,
         pass_ns: int,
         max_line_bytes: int,
+        lead_from_first: bool,
     ) -> tuple[list[RawLine], _Position, bool]:
         """Up to `limit` entries after the position and up to the newest (its cursor and text),
         within `budget` bytes of cleaned text, with the position after them and whether entries
-        were left. A read the budget cuts is asked again for fewer entries, so that the next pass
-        starts at the first entry not delivered and loses none."""
+        were left. A read the budget cuts, or that times out, is asked again for fewer entries,
+        so that the next pass starts at the first entry not delivered and loses none; one of a
+        single entry that times out ends the pass, with the position where it was."""
         newest_cursor, newest_text = newest
-        count = limit
+        count = min(limit, self._read_counts.get(path, limit))
         shrinks = 0
+        timed_out = False
         while True:
             # Asked for after the newest was fixed and before the read: an entry past the count
             # now means the read cannot fall short of it, and the next pass starts there.
@@ -474,9 +550,19 @@ class HomeAssistantSource:
                 path, f"entries={position.cursor}:{position.skip + count}:1"
             )
             # From the cursor's own entry, so that the answer shows it is about that cursor.
-            read = await self._client.get_text(
-                path, f"entries={position.cursor}:0:{position.skip + count}", max_bytes=raw_cap
-            )
+            try:
+                read = await self._client.get_text(
+                    path,
+                    f"entries={position.cursor}:0:{position.skip + count}",
+                    max_bytes=raw_cap,
+                )
+            except ReadTimedOut:
+                if count == 1:
+                    raise
+                shrinks += 1
+                count = 1 if shrinks >= _SHRINKS else count // 2
+                timed_out = True
+                continue
             # A cursor already read is dropped from the front by its text, as the first read
             # gave it.
             done = own if position.read else ""
@@ -497,27 +583,45 @@ class HomeAssistantSource:
                 body = text if through is None else through
                 after, left = _Position(newest_cursor, read=True), False
             lines, short = parse_lines(
-                body, self._zone, start_ns=pass_ns, max_line_bytes=max_line_bytes, max_bytes=budget
+                body,
+                self._zone,
+                start_ns=pass_ns,
+                max_line_bytes=max_line_bytes,
+                max_bytes=budget,
+                lead_from_first=lead_from_first,
             )
             if not (read.cut or short):
+                self._note_count(path, count, limit, timed_out=timed_out)
                 return lines, after, left
             if count == 1:
                 # One entry larger than the budget: what fits of it is kept, and the pass moves
                 # past it.
+                self._note_count(path, count, limit, timed_out=timed_out)
                 return lines, after, True
             # Every entry holds a line at least, so no more entries than the lines that fitted
             # can fit.
             shrinks += 1
             count = 1 if shrinks >= _SHRINKS else max(1, min(count // 2, len(lines)))
 
+    def _note_count(self, path: str, count: int, limit: int, *, timed_out: bool) -> None:
+        if timed_out:
+            self._read_counts[path] = count
+        elif (held := self._read_counts.get(path)) is not None:
+            if held * 2 >= limit:
+                del self._read_counts[path]
+            else:
+                self._read_counts[path] = held * 2
+
     async def _newest(self, path: str, max_bytes: int) -> TextReply:
         """The newest entry, or a reply without a cursor for an empty or missing journal. The
         Supervisor counts back the way journald does: `:-1:1` is the entry before the newest."""
-        before = await self._client.get_text(path, "entries=:-1:1", max_bytes=max_bytes)
+        before = _read_made(await self._client.get_text(path, "entries=:-1:1", max_bytes=max_bytes))
         if before.first_cursor is None:
             return before
-        newest = await self._client.get_text(
-            path, f"entries={before.first_cursor}:1:1", max_bytes=max_bytes
+        newest = _read_made(
+            await self._client.get_text(
+                path, f"entries={before.first_cursor}:1:1", max_bytes=max_bytes
+            )
         )
         # Nothing after it: the journal holds a single entry.
         return before if newest.first_cursor is None else newest
@@ -565,8 +669,8 @@ class HomeAssistantSource:
     ) -> LogRead:
         if not _TARGET.fullmatch(container_id):
             raise ContainerGone
-        path = f"/api/hassio/{container_id}/logs"
-        tail = max(tail, 1)
+        path = _log_path(container_id)
+        tail = min(max(tail, 1), VIEW_ENTRIES)
         if tail == 1:
             read = await self._newest(path, _MAX_VIEW_BYTES)
         else:
@@ -575,8 +679,14 @@ class HomeAssistantSource:
             )
         if read.status == httpx.codes.NOT_FOUND:
             raise ContainerGone
+        # A tail starts wherever the count fell, often inside a traceback whose lines carry no
+        # time: they are as old as the first line that does, not as the read.
         lines, _ = parse_lines(
-            read.text, self._zone, start_ns=self._clock(), max_line_bytes=max_line_bytes
+            read.text,
+            self._zone,
+            start_ns=self._clock(),
+            max_line_bytes=max_line_bytes,
+            lead_from_first=True,
         )
         reached_start = any(line.ts_ns <= since_ns for line in lines)
         kept = [

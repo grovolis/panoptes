@@ -4,7 +4,8 @@ own health findings, and how the sources are opened, added and removed."""
 
 import json
 import logging
-from collections.abc import AsyncIterator
+import re
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
@@ -31,7 +32,8 @@ from panoptes.pipeline.observations import Observation
 from panoptes.pipeline.runner import RunSummary, run_once
 from panoptes.sources.base import ConnectionLost, Source, SourceUnreachable
 from panoptes.sources.docker import DockerSource
-from panoptes.sources.home_assistant import CHECKS_UNREADABLE, HomeAssistantSource
+from panoptes.sources.ha_client import BAD_RESPONSE
+from panoptes.sources.home_assistant import CHECKS_UNREADABLE, POSITION_LOST, HomeAssistantSource
 from panoptes.sources.local import TOKEN_UNREADABLE, URL_UNUSABLE, close_sources, open_sources
 from panoptes.store import pipeline as store
 from panoptes.store.model import set_model_settings
@@ -226,6 +228,74 @@ async def test_a_pass_reads_home_assistant_beside_docker(world: World) -> None:
     assert third.events_read == 0
 
 
+def refuse_once(target: str, pattern: str) -> Callable[[str, str | None], bool]:
+    """A 400 for the first request of `target` whose Range matches `pattern`, as a Supervisor
+    whose connection to the journal is reset for a moment."""
+    wanted = re.compile(pattern)
+    refused: list[str] = []
+
+    def refuse(asked: str, range_: str | None) -> bool:
+        if refused or asked != target or not wanted.fullmatch(range_ or ""):
+            return False
+        refused.append(range_ or "")
+        return True
+
+    return refuse
+
+
+def crash(world: World, n: int) -> str:
+    return core_line(world.ha, "ERROR", "homeassistant.components.example_new", f"Crash {n}")
+
+
+async def test_a_400_on_the_cursor_s_own_entry_reads_on_from_the_last_event_counted(
+    world: World,
+) -> None:
+    assert (await world.run()).errors == ()
+    core = (await world.streams(world.ha_id))["core"]
+    world.ha.journal("core").append(crash(world, 1), crash(world, 2))
+    world.ha.refuse_logs = refuse_once("core", r"entries=[^:]+:0:1")
+    summary = await world.run()
+    assert summary.errors == (f"Home, Home Assistant Core: {POSITION_LOST}",)
+    # The tail is read again, but only what came after the last event counted is counted.
+    assert summary.events_read == 2
+    changes = await world.rows(schema.stream_changes)
+    assert [(c.stream_id, c.kind) for c in changes] == [(core.id, "checkpoint_reset")]
+    world.ha.journal("core").append(crash(world, 3))
+    after = await world.run()
+    assert (after.errors, after.events_read) == ((), 1)
+
+
+async def test_a_journal_that_keeps_refusing_is_the_stream_s_error_and_keeps_its_place(
+    world: World,
+) -> None:
+    await world.run()
+    core = (await world.streams(world.ha_id))["core"]
+    world.ha.journal("core").append(crash(world, 1))
+    world.ha.refuse_logs = lambda target, _: target == "core"
+    for _ in range(2):
+        summary = await world.run()
+        assert f"Home, Home Assistant Core: {BAD_RESPONSE}" in summary.errors
+        stored = (await world.streams(world.ha_id))["core"]
+        assert (stored.checkpoint, stored.last_error) == (core.checkpoint, BAD_RESPONSE)
+    # The other streams are read all the same.
+    assert summary.events_read == 0
+    world.ha.refuse_logs = None
+    cleared = await world.run()
+    assert (cleared.errors, cleared.events_read) == ((), 1)
+
+
+async def test_a_400_after_the_cursor_was_checked_is_an_error_that_clears(world: World) -> None:
+    await world.run()
+    core = (await world.streams(world.ha_id))["core"]
+    world.ha.journal("core").append(crash(world, 1))
+    world.ha.refuse_logs = refuse_once("core", r"entries=:-1:1")
+    summary = await world.run()
+    assert summary.errors == (f"Home, Home Assistant Core: {BAD_RESPONSE}",)
+    assert (await world.streams(world.ha_id))["core"].checkpoint == core.checkpoint
+    again = await world.run()
+    assert (again.errors, again.events_read) == ((), 1)
+
+
 async def test_learning_starts_when_the_source_is_added(world: World) -> None:
     row = await world.source_row(world.ha_id)
     added_ms = row.created_ms
@@ -371,8 +441,9 @@ async def test_each_check_raises_an_observation_of_the_source_and_clears_once_fi
         trace("automation", "example_night", "run0001", "error", timestamp=just_now(fake)),
         trace("script", "example_scene", "run0002", "error", timestamp=just_now(fake)),
     ]
-    summary = await world.run()
-    assert summary.errors == ()
+    # A device offline is reported once two passes running have found it.
+    for _ in range(2):
+        assert (await world.run()).errors == ()
     found = await observations(world)
     assert {key: (i.stream_id, i.hard_rule, i.title) for key, i in found.items()} == {
         "obs:repair:example_domain:example_issue": (
@@ -440,11 +511,12 @@ async def test_a_bridge_down_is_one_observation_of_its_devices_that_clears_as_th
     fake = world.ha
     healthy(fake)
     sensors(fake, 30, "entry0001", "unavailable")
-    assert (await world.run()).errors == ()
+    for _ in range(2):
+        assert (await world.run()).errors == ()
     found = await observations(world)
     assert set(found) == {"obs:devices_offline:entry0001"}
     assert found["obs:devices_offline:entry0001"].title == (
-        "30 devices of Example broker are offline"
+        "Many devices of an integration are offline in Home Assistant: Example broker"
     )
     for record in fake.states:
         record["state"] = "on"
@@ -458,11 +530,47 @@ async def test_a_few_devices_of_one_entry_offline_are_each_their_own(world: Worl
     healthy(fake)
     sensors(fake, 3, "entry0001", "unavailable")
     await world.run()
+    assert set(await observations(world)) == set()
+    await world.run()
     assert set(await observations(world)) == {
         "obs:device_offline:dev0000",
         "obs:device_offline:dev0001",
         "obs:device_offline:dev0002",
     }
+
+
+async def test_many_devices_offline_at_once_are_one_observation_after_two_passes(
+    world: World,
+) -> None:
+    fake = world.ha
+    healthy(fake)
+    for n in range(40):
+        entry_id = f"entry{n + 100:04d}"
+        fake.config_entries.append(config_entry(entry_id, "example_plug", f"Example plug {n}"))
+        fake.devices.append(device(f"plug{n:04d}", f"Example plug {n}", [entry_id]))
+        fake.entities.append(entity(f"switch.example_plug_{n}", f"plug{n:04d}"))
+        fake.states.append(state(f"switch.example_plug_{n}", "unavailable"))
+    assert (await world.run()).errors == ()
+    assert await observations(world) == {}
+    assert (await world.run()).errors == ()
+    found = await observations(world)
+    assert set(found) == {"obs:devices_offline:all"}
+    assert found["obs:devices_offline:all"].title == "Many devices are offline in Home Assistant"
+
+
+async def test_no_device_is_reported_while_home_assistant_is_starting(world: World) -> None:
+    fake = world.ha
+    healthy(fake)
+    fake.states = [state("light.example_lamp", "unavailable")]
+    fake.core_state = "NOT_RUNNING"
+    for _ in range(3):
+        assert (await world.run()).errors == ()
+    assert await observations(world) == {}
+    fake.core_state = "RUNNING"
+    await world.run()
+    assert await observations(world) == {}
+    await world.run()
+    assert set(await observations(world)) == {"obs:device_offline:device0001"}
 
 
 async def test_what_a_check_found_is_redacted_before_it_is_stored(world: World) -> None:
@@ -512,7 +620,8 @@ async def test_a_learning_source_s_findings_are_settled_and_later_ones_go_to_tri
     fake = world.ha
     healthy(fake)
     fake.states = [state("light.example_lamp", "unavailable")]
-    await world.run()
+    for _ in range(2):
+        await world.run()
     [learnt] = (await observations(world)).values()
     assert (learnt.status, learnt.verdict, learnt.during_learning) == ("untriaged", None, True)
     assert await world.rows(schema.alert_queue) == []
@@ -521,6 +630,7 @@ async def test_a_learning_source_s_findings_are_settled_and_later_ones_go_to_tri
     fake.devices.append(device("device0002", "Example heater", []))
     fake.entities.append(entity("climate.example_heater", "device0002"))
     fake.states.append(state("climate.example_heater", "unavailable"))
+    await world.run()
     async with world.engine.begin() as conn:
         await set_model_settings(conn, {"triage": {"preset": "anthropic"}}, box=BOX)
     summary = await world.run(dry_run=True)
@@ -580,6 +690,7 @@ async def test_a_health_check_that_fails_otherwise_keeps_its_findings(
     [error] = summary.errors
     assert error.startswith("Home: An unexpected error (RuntimeError)")
     assert "might quote" not in error
+    assert "might quote" not in caplog.text
     # The logs are read all the same, and the source counts as reached.
     assert summary.events_read == 1
     source = await world.source_row(world.ha_id)

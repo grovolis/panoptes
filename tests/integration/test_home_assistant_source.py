@@ -30,6 +30,7 @@ from panoptes.sources.base import (
     ContainerGone,
     InvalidCheckpoint,
     LogBatch,
+    PositionLost,
     Source,
     SourceUnreachable,
     StreamInfo,
@@ -38,7 +39,9 @@ from panoptes.sources.docker import DockerSource
 from panoptes.sources.ha_client import AUTH, BAD_RESPONSE, TIMEOUT, UNREACHABLE, HaClient
 from panoptes.sources.home_assistant import (
     CHECKS_UNREADABLE,
+    POSITION_LOST,
     PREVIOUS_BOOT_ENTRIES,
+    VIEW_ENTRIES,
     HomeAssistantSource,
 )
 from panoptes.store.settings import PipelineSettings
@@ -206,6 +209,41 @@ async def test_an_addon_that_starts_is_listed_and_one_removed_is_not(
     fake_home_assistant.remove_addon("example_mqtt")
     keys = [s.key for s in await source.list_streams()]
     assert keys == ["core", "supervisor", "host", "addon:example_backup"]
+
+
+SLUGS = ["5c53de3b_example-dev", "local_Example.app", "Example-Beta"]
+
+
+async def test_an_addon_is_listed_and_read_by_any_slug_the_supervisor_allows(
+    source: HomeAssistantSource, fake_home_assistant: FakeHomeAssistant
+) -> None:
+    for slug in SLUGS:
+        fake_home_assistant.add_addon(slug, f"Example {slug}")
+    streams = {s.key: s for s in await source.list_streams()}
+    for slug in SLUGS:
+        info = streams[f"addon:{slug}"]
+        assert info.container_id == f"addons/{slug}"
+        journal = fake_home_assistant.journal(info.container_id)
+        first = await fetch(source, info)
+        assert got(first) == texts(journal.entries[-TAIL:])
+        added = journal.append(f"new in {slug}")
+        assert got(await fetch(source, info, first.checkpoint)) == texts(added)
+        read = await source.read_logs(
+            info.container_id, since_ns=0, until_ns=None, tail=3, max_line_bytes=LINE_BYTES
+        )
+        assert [line.text for line in read.lines] == texts(journal.entries[-3:])
+    assert {r.path for r in fake_home_assistant.requests if r.path.startswith("/api/hassio/")} >= {
+        f"/api/hassio/addons/{slug}/logs" for slug in SLUGS
+    }
+
+
+@pytest.mark.parametrize("slug", [".", "..", "example/core", "example mqtt", "x" * 65, ""])
+async def test_an_addon_whose_slug_could_change_the_path_is_not_listed(
+    source: HomeAssistantSource, fake_home_assistant: FakeHomeAssistant, slug: str
+) -> None:
+    fake_home_assistant.add_addon(slug, "Example odd")
+    keys = [s.key for s in await source.list_streams()]
+    assert keys == ["core", "supervisor", "host", "addon:example_mqtt"]
 
 
 async def test_a_docker_and_a_home_assistant_source_are_both_sources(
@@ -391,9 +429,68 @@ async def test_the_expected_offline_label_is_read_from_the_settings_of_the_pass(
     fake.entities = [entity("climate.example_thermostat", "device0002")]
     fake.labels = [label("example_away", "Away for winter")]
     fake.states = [state("climate.example_thermostat", "unavailable")]
+    await checks(source)
     assert "device_offline:device0002" in await checks(source)
     source.use_settings(PipelineSettings(ha_expected_offline_label="away for WINTER"))
     assert "device_offline:device0002" not in await checks(source)
+
+
+def offline_thermostat(fake: FakeHomeAssistant) -> None:
+    fake.devices = [device("device0002", "Example thermostat", [])]
+    fake.entities = [entity("climate.example_thermostat", "device0002")]
+    fake.states = [state("climate.example_thermostat", "unavailable")]
+
+
+def offline_keys(found: list[str]) -> list[str]:
+    return [key for key in found if key.startswith(("device_offline:", "devices_offline:"))]
+
+
+async def test_a_device_is_reported_offline_only_once_two_passes_running_find_it(
+    source: HomeAssistantSource, fake_home_assistant: FakeHomeAssistant
+) -> None:
+    fake = fake_home_assistant
+    offline_thermostat(fake)
+    # One pass: it may be rebooting.
+    assert offline_keys(await checks(source)) == []
+    assert offline_keys(await checks(source)) == ["device_offline:device0002"]
+    assert offline_keys(await checks(source)) == ["device_offline:device0002"]
+    # Back for one pass, then offline again: it must be seen twice again.
+    fake.states = [state("climate.example_thermostat", "heat")]
+    assert offline_keys(await checks(source)) == []
+    fake.states = [state("climate.example_thermostat", "unavailable")]
+    assert offline_keys(await checks(source)) == []
+    assert offline_keys(await checks(source)) == ["device_offline:device0002"]
+
+
+async def test_checks_that_cannot_be_read_neither_count_nor_forget_a_pass(
+    source: HomeAssistantSource, fake_home_assistant: FakeHomeAssistant
+) -> None:
+    fake = fake_home_assistant
+    offline_thermostat(fake)
+    assert offline_keys(await checks(source)) == []
+    fake.failing_commands = {"get_states"}
+    with pytest.raises(ChecksUnreadable):
+        await checks(source)
+    fake.failing_commands = set()
+    assert offline_keys(await checks(source)) == ["device_offline:device0002"]
+
+
+@pytest.mark.parametrize("core_state", ["NOT_RUNNING", "STARTING", "STOPPING"])
+async def test_no_device_is_checked_while_home_assistant_is_not_running(
+    source: HomeAssistantSource, fake_home_assistant: FakeHomeAssistant, core_state: str
+) -> None:
+    fake = fake_home_assistant
+    offline_thermostat(fake)
+    await checks(source)
+    fake.core_state = core_state
+    found = await checks(source)
+    # The other checks are still made.
+    assert "repair:example_integration:example_deprecated_yaml" in found
+    assert offline_keys(found) == []
+    fake.core_state = "RUNNING"
+    # Started again: a device still offline is seen on two passes before it is reported.
+    assert offline_keys(await checks(source)) == []
+    assert offline_keys(await checks(source)) == ["device_offline:device0002"]
 
 
 async def test_a_check_refused_while_the_source_answers_is_unreadable_and_loses_no_error(
@@ -476,6 +573,68 @@ async def test_a_later_pass_reads_only_what_is_new(
     third = await fetch(source, info, second.checkpoint)
     assert third.lines == [] and third.checkpoint == second.checkpoint
     assert len(fake_home_assistant.requests) - before == 3
+
+
+def slow_over(entries: int, seconds: float) -> Callable[[str | None], float]:
+    """A Supervisor that cannot serve more than `entries` entries from a cursor in time."""
+    pattern = re.compile(r"entries=[^:]+:0:(\d+)")
+
+    def delay(range_: str | None) -> float:
+        match = pattern.fullmatch(range_ or "")
+        return seconds if match is not None and int(match[1]) > entries else 0.0
+
+    return delay
+
+
+async def test_a_backlog_too_slow_to_read_at_once_is_read_across_passes_once(
+    fake_home_assistant: FakeHomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ha_client, "REQUEST_TIMEOUT", 0.2)
+    src = make_source(fake_home_assistant)
+    try:
+        info = await stream_of(src, "host")
+        journal = fake_home_assistant.journal("host")
+        checkpoint = (await fetch(src, info)).checkpoint
+        added = journal.append(*(f"backlog entry {n}" for n in range(1500)))
+        fake_home_assistant.slow_logs = slow_over(400, 0.5)
+        read: list[str] = []
+        for _ in range(10):
+            batch = await fetch(src, info, checkpoint, limit=5000)
+            read += got(batch)
+            checkpoint = batch.checkpoint
+            if not batch.truncated:
+                break
+        assert read == texts(added)
+        assert cursor_of(checkpoint) == added[-1].cursor
+        # The count that worked is kept, so later passes do not wait out a time-out each.
+        slow = [
+            r.range
+            for r in fake_home_assistant.requests
+            if r.range is not None and slow_over(400, 1)(r.range)
+        ]
+        assert len(slow) < 10
+    finally:
+        await src.aclose()
+
+
+async def test_a_read_of_one_entry_that_times_out_ends_the_pass(
+    fake_home_assistant: FakeHomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ha_client, "REQUEST_TIMEOUT", 0.2)
+    src = make_source(fake_home_assistant)
+    try:
+        info = await stream_of(src, "host")
+        first = await fetch(src, info)
+        added = fake_home_assistant.journal("host").append("one", "two")
+        # Past the cursor's own entry, a read of one entry asks for two.
+        fake_home_assistant.slow_logs = slow_over(1, 0.5)
+        with pytest.raises(ConnectionLost) as failed:
+            await fetch(src, info, first.checkpoint, limit=8)
+        assert str(failed.value) == TIMEOUT
+        fake_home_assistant.slow_logs = None
+        assert got(await fetch(src, info, first.checkpoint)) == texts(added)
+    finally:
+        await src.aclose()
 
 
 async def test_a_line_repeated_in_the_new_entries_does_not_cut_the_read_short(
@@ -572,16 +731,88 @@ async def test_an_entry_larger_than_the_byte_cap_is_cut_and_passed(
 
 
 @pytest.mark.parametrize("target", ["supervisor", "core", "host"])
-async def test_a_cursor_the_journal_does_not_hold_falls_back_to_the_tail(
+async def test_a_cursor_the_journal_does_not_hold_is_a_position_lost(
     source: HomeAssistantSource, fake_home_assistant: FakeHomeAssistant, target: str
 ) -> None:
     info = await stream_of(source, target)
-    journal = fake_home_assistant.journal(target)
-    # A cursor of another journal: the Supervisor answers it with its own tail and a 200.
+    # A cursor of another journal: the Supervisor answers it with its own tail and a 200, the
+    # other journals with a 400. The runner then reads on from the last event it counted.
     other = fake_home_assistant.journal("addons/example_mqtt").entries[5].cursor
-    batch = await fetch(source, info, bogus(other))
-    assert got(batch) == texts(journal.entries[-TAIL:])
-    assert cursor_of(batch.checkpoint) == journal.entries[-1].cursor
+    with pytest.raises(PositionLost) as lost:
+        await fetch(source, info, bogus(other))
+    assert str(lost.value) == POSITION_LOST
+    assert lost.value.__context__ is None and lost.value.__cause__ is None
+
+
+async def test_a_400_on_the_cursor_s_own_entry_is_a_position_lost_however_short_it_lasts(
+    fake_home_assistant: FakeHomeAssistant,
+) -> None:
+    good = make_source(fake_home_assistant)
+    info = await stream_of(good, "core")
+    first = await fetch(good, info)
+    await good.aclose()
+    refusing = Refusing(r"entries=[^:]+:0:1")
+    src = make_source(fake_home_assistant, transport=refusing)
+    try:
+        with pytest.raises(PositionLost):
+            await fetch(src, info, first.checkpoint)
+        assert refusing.refused
+        # Cleared: the same checkpoint reads on.
+        added = fake_home_assistant.journal("core").append("after the reset")
+        assert got(await fetch(src, info, first.checkpoint)) == texts(added)
+    finally:
+        await src.aclose()
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        # The newest entry is found by the one before it, then the one after that.
+        r"entries=:-1:1",
+        r"entries=[^:]+:1:1",
+    ],
+)
+async def test_a_400_fixing_the_newest_entry_is_an_error_of_the_read(
+    fake_home_assistant: FakeHomeAssistant, pattern: str
+) -> None:
+    good = make_source(fake_home_assistant)
+    info = await stream_of(good, "core")
+    first = await fetch(good, info)
+    await good.aclose()
+    for checkpoint in (first.checkpoint, None):
+        refusing = Refusing(pattern)
+        src = make_source(fake_home_assistant, transport=refusing)
+        try:
+            with pytest.raises(SourceUnreachable) as failed:
+                await fetch(src, info, checkpoint)
+        finally:
+            await src.aclose()
+        assert refusing.refused
+        assert str(failed.value) == BAD_RESPONSE
+        assert not isinstance(failed.value, ConnectionLost)
+
+
+async def test_text_without_a_cursor_is_an_error_of_the_read_and_an_empty_answer_is_not(
+    fake_home_assistant: FakeHomeAssistant,
+) -> None:
+    good = make_source(fake_home_assistant)
+    info = await stream_of(good, "core")
+    await good.aclose()
+    for body, fails in (("Connection reset by peer.\n", True), ("", False)):
+
+        def answer(_: httpx.Request, body: str = body) -> httpx.Response:
+            return httpx.Response(200, text=body)
+
+        src = make_source(fake_home_assistant, transport=httpx.MockTransport(answer))
+        try:
+            if fails:
+                with pytest.raises(SourceUnreachable) as failed:
+                    await fetch(src, info)
+                assert str(failed.value) == BAD_RESPONSE
+            else:
+                assert (await fetch(src, info)).lines == []
+        finally:
+            await src.aclose()
 
 
 async def test_a_checkpoint_the_source_did_not_write_is_refused(
@@ -771,6 +1002,45 @@ async def test_the_logs_view_reads_the_newest_entries_of_a_target(
     assert one.text == texts(journal.entries[-1:])[0]
 
 
+async def test_the_logs_view_dates_lines_without_a_time_by_the_dated_line_before_or_after(
+    source: HomeAssistantSource, fake_home_assistant: FakeHomeAssistant
+) -> None:
+    await source.list_streams()
+    journal = fake_home_assistant.journal("core")
+    journal.append(
+        "  the end of an old traceback",
+        "RuntimeError: an old failure",
+        "2026-11-16 08:00:00.000 ERROR (MainThread) [example] dated",
+        "  undated after it",
+    )
+    read = await source.read_logs(
+        "core", since_ns=0, until_ns=None, tail=4, max_line_bytes=LINE_BYTES
+    )
+    eight = int(datetime(2026, 11, 16, 8, tzinfo=UTC).timestamp()) * 1_000_000_000
+    # Old lines stay old however often they are read, rather than taking the time of the read.
+    assert [line.ts_ns for line in read.lines] == [eight] * 4
+    addon = fake_home_assistant.add_addon("example_plain", "Example plain")
+    addon.entries.clear()
+    addon.append("no time here", "nor here")
+    read = await source.read_logs(
+        "addons/example_plain", since_ns=0, until_ns=None, tail=4, max_line_bytes=LINE_BYTES
+    )
+    assert [line.ts_ns for line in read.lines] == [PASS_NS, PASS_NS]
+
+
+async def test_the_logs_view_asks_the_supervisor_for_at_most_its_entries(
+    source: HomeAssistantSource, fake_home_assistant: FakeHomeAssistant
+) -> None:
+    journal = fake_home_assistant.journal("host")
+    read = await source.read_logs(
+        "host", since_ns=0, until_ns=None, tail=2000, max_line_bytes=LINE_BYTES
+    )
+    assert [line.text for line in read.lines] == texts(journal.entries[-VIEW_ENTRIES:])
+    assert read.cut
+    ranges = [r.range for r in fake_home_assistant.requests if r.path == "/api/hassio/host/logs"]
+    assert ranges[0] == f"entries=:-{VIEW_ENTRIES - 1}:{VIEW_ENTRIES}"
+
+
 async def test_the_logs_view_keeps_the_lines_inside_the_window(
     source: HomeAssistantSource, fake_home_assistant: FakeHomeAssistant
 ) -> None:
@@ -800,7 +1070,9 @@ async def test_the_logs_view_of_a_short_journal_is_not_cut(
     assert not read.cut
 
 
-@pytest.mark.parametrize("target", ["addons/example_gone", "addons/../core", "nothing", ""])
+@pytest.mark.parametrize(
+    "target", ["addons/example_gone", "addons/../core", "addons/..", "addons/.", "nothing", ""]
+)
 @pytest.mark.parametrize("tail", [1, 10])
 async def test_the_logs_view_of_a_target_that_does_not_exist_is_gone(
     source: HomeAssistantSource, target: str, tail: int
@@ -952,6 +1224,47 @@ async def test_a_redirect_is_not_followed(fake_home_assistant: FakeHomeAssistant
     assert str(failed.value) == BAD_RESPONSE
 
 
+async def test_a_redirect_of_the_websocket_handshake_is_not_followed(
+    fake_home_assistant: FakeHomeAssistant,
+) -> None:
+    # The second address is a Home Assistant that would ask for the token at once.
+    elsewhere: list[bytes] = []
+
+    async def other(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        elsewhere.append(await reader.read(65536))
+        writer.close()
+
+    second = await asyncio.start_server(other, "127.0.0.1", 0)
+    second_port = second.sockets[0].getsockname()[1]
+    received: list[bytes] = []
+
+    async def redirect(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        received.append(await reader.readuntil(b"\r\n\r\n"))
+        location = f"ws://127.0.0.1:{second_port}/api/websocket"
+        writer.write(
+            f"HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\n\r\n".encode()
+        )
+        await writer.drain()
+        writer.close()
+
+    first = await asyncio.start_server(redirect, "127.0.0.1", 0)
+    first_port = first.sockets[0].getsockname()[1]
+    client = HaClient(f"http://127.0.0.1:{first_port}", TOKEN)
+    try:
+        with pytest.raises(ConnectionLost):
+            await client.ws({"type": "get_config"})
+        # Long enough for a connection that was made to have been accepted.
+        await asyncio.sleep(0.1)
+    finally:
+        await client.aclose()
+        for server in (first, second):
+            server.close()
+            await server.wait_closed()
+    assert len(received) == 1
+    assert elsewhere == []
+    assert not any(TOKEN.encode() in sent for sent in received)
+
+
 async def test_a_home_assistant_that_never_answers_times_out(
     fake_home_assistant: FakeHomeAssistant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1035,7 +1348,10 @@ async def test_only_reads_are_sent_and_the_token_is_never_logged(
         for info in streams:
             fake_home_assistant.journal(info.container_id).append("one more")
             await fetch(src, info, checkpoints[info.key], limit=200)
-        await fetch(src, streams[1], bogus(fake_home_assistant.journal("host").entries[0].cursor))
+        with pytest.raises(PositionLost):
+            await fetch(
+                src, streams[1], bogus(fake_home_assistant.journal("host").entries[0].cursor)
+            )
         await fake_home_assistant.restart(entries=TAIL + 10)
         await src.list_streams()
         await fetch(src, streams[2])

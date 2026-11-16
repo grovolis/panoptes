@@ -7,6 +7,7 @@ from fakes.home_assistant import config_entry, device, entity, label, repair, st
 from panoptes.pipeline.observations import Observation
 from panoptes.sources.ha_health import (
     GROUP_AFTER,
+    OFFLINE_CAP,
     integrations,
     offline_devices,
     repairs,
@@ -360,11 +361,15 @@ def test_more_devices_of_one_entry_offline_than_the_limit_are_one_observation() 
         devices, entities, states, LABELS, label="expected_offline", entries=entries
     )
     assert found.key == "devices_offline:entry0001"
-    assert found.title == "30 devices of Example bridge are offline"
+    # The title is kept from the first pass that raises it, so the count is in the detail.
+    assert found.title == (
+        "Many devices of an integration are offline in Home Assistant: Example bridge"
+    )
     assert not found.hard_rule
     shown = "; ".join(f"Example sensor {n}" for n in range(GROUP_AFTER))
     assert found.detail == (
-        f"Every entity in use of each of them is unavailable. Among them: {shown}; and 20 more."
+        "30 of its devices are offline: every entity in use of each of them is unavailable. "
+        f"Among them: {shown}; and 20 more."
     )
 
 
@@ -391,7 +396,7 @@ def test_a_device_in_several_entries_counts_under_its_first() -> None:
     assert sorted(keys(found)) == ["device_offline:device0000", "devices_offline:entry0001"]
     # An entry the registry does not hold is named by its id.
     assert next(o for o in found if o.key.startswith("devices")).title == (
-        "11 devices of entry0001 are offline"
+        "Many devices of an integration are offline in Home Assistant: entry0001"
     )
 
 
@@ -400,6 +405,41 @@ def test_devices_without_an_entry_are_never_grouped() -> None:
     for record in devices:
         record["config_entries"] = []
     assert len(offline_devices(devices, entities, states, [], label="x")) == 12
+
+
+def test_more_offline_observations_than_the_cap_are_one_for_every_device() -> None:
+    devices, entities, states = [], [], []
+    for n in range(40):
+        one, its_entities, its_states = many_offline(1, f"entry{n:04d}", prefix=f"d{n:02d}x")
+        devices += one
+        entities += its_entities
+        states += its_states
+    [found] = offline_devices(devices, entities, states, [], label="x")
+    assert found.key == "devices_offline:all"
+    assert found.title == "Many devices are offline in Home Assistant"
+    assert not found.hard_rule
+    shown = "; ".join("Example sensor 0" for _ in range(10))
+    assert found.detail == (
+        "40 devices are offline: every entity in use of each of them is unavailable. "
+        f"Among them: {shown}; and 30 more."
+    )
+
+
+def test_a_group_counts_once_towards_the_cap_and_all_its_devices_in_the_count() -> None:
+    devices, entities, states = many_offline(30, "entry0001")
+    for n in range(OFFLINE_CAP - 1):
+        one, its_entities, its_states = many_offline(1, f"entry{n + 2:04d}", prefix=f"d{n:02d}x")
+        devices += one
+        entities += its_entities
+        states += its_states
+    found = offline_devices(devices, entities, states, [], label="x")
+    assert len(found) == OFFLINE_CAP
+    one, its_entities, its_states = many_offline(1, "entry0999", prefix="last")
+    [capped] = offline_devices(
+        devices + one, entities + its_entities, states + its_states, [], label="x"
+    )
+    assert capped.key == "devices_offline:all"
+    assert capped.detail.startswith(f"{30 + OFFLINE_CAP} devices are offline:")
 
 
 # --- automation and script errors ----------------------------------------------------------------

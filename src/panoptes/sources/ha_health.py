@@ -4,7 +4,8 @@ stopped with an error.
 
 Pure functions. Everything here comes from the watched system and is untrusted: a record of the
 wrong shape is left out, and a name is made one line of bounded length and kept apart from
-Panoptes's own words, after a colon at the end of the title.
+Panoptes's own words, after a colon at the end of the title. A title is kept from the pass that
+first raises its issue, so a count that changes is in the detail, never the title.
 """
 
 from collections.abc import Collection, Iterable, Iterator, Mapping
@@ -16,6 +17,7 @@ from panoptes.pipeline.observations import Observation
 
 __all__ = [
     "GROUP_AFTER",
+    "OFFLINE_CAP",
     "integrations",
     "offline_devices",
     "repairs",
@@ -29,6 +31,10 @@ _MAX_NAME_BYTES = 200
 _MAX_REASON_BYTES = 500
 # More devices of one config entry offline than this are one observation of the entry.
 GROUP_AFTER = 10
+# More offline observations than this, once grouped by entry, are one for them all: a network
+# blip or a restart should be one issue, not dozens.
+OFFLINE_CAP = 25
+_ALL = "devices_offline:all"
 
 _FAILED_STATES = {
     "setup_error": "It failed to set up",
@@ -170,7 +176,8 @@ def offline_devices(
     A device of an integration that `integrations` reports is left out, since that observation is
     its cause. More than `GROUP_AFTER` devices of one config entry offline at once (a bridge or a
     coordinator down) are one observation of the entry rather than one each; a device in several
-    entries counts under its first."""
+    entries counts under its first. More than `OFFLINE_CAP` observations after that are one of
+    every offline device."""
     entries = list(entries)
     failed = _failed_entries(entries)
     unavailable = {
@@ -225,21 +232,34 @@ def offline_devices(
         if entry_id is None or len(offline) <= GROUP_AFTER:
             found.extend(observation for _, observation in offline)
             continue
-        shown = [name for name, _ in offline[:GROUP_AFTER]]
-        detail = (
-            "Every entity in use of each of them is unavailable. Among them: "
-            + "; ".join(shown)
-            + f"; and {len(offline) - GROUP_AFTER} more."
-        )
         found.append(
             Observation(
                 f"devices_offline:{entry_id}",
-                f"{len(offline)} devices of {names.get(entry_id, entry_id)} are offline",
-                detail,
+                "Many devices of an integration are offline in Home Assistant: "
+                + names.get(entry_id, entry_id),
+                _many(f"{len(offline)} of its devices are", [name for name, _ in offline]),
                 hard_rule=False,
             )
         )
-    return found
+    if len(found) <= OFFLINE_CAP:
+        return found
+    every = [name for offline in by_entry.values() for name, _ in offline]
+    return [
+        Observation(
+            _ALL,
+            "Many devices are offline in Home Assistant",
+            _many(f"{len(every)} devices are", every),
+            hard_rule=False,
+        )
+    ]
+
+
+def _many(counted: str, names: list[str]) -> str:
+    return (
+        f"{counted} offline: every entity in use of each of them is unavailable. Among them: "
+        + "; ".join(names[:GROUP_AFTER])
+        + f"; and {len(names) - GROUP_AFTER} more."
+    )
 
 
 def _start_ms(record: Mapping[str, Any]) -> int | None:
