@@ -15,7 +15,7 @@ from urllib.parse import parse_qsl
 
 import uvicorn
 from aiosmtpd.controller import Controller
-from aiosmtpd.smtp import SMTP, Envelope, Session
+from aiosmtpd.smtp import SMTP, AuthResult, Envelope, LoginPassword, Session
 
 # The server's own log of each conversation, which would bury what a test reads at DEBUG.
 logging.getLogger("mail.log").setLevel(logging.WARNING)
@@ -105,13 +105,28 @@ def free_port() -> int:
 
 
 class FakeSmtp:
-    """An SMTP server that takes mail without signing in, unless told to refuse it."""
+    """An SMTP server that takes mail without signing in, unless told to refuse it. Given a
+    login, it takes mail only after that user signs in with that password, over plain text."""
 
-    def __init__(self) -> None:
+    def __init__(self, login: tuple[str, str] | None = None) -> None:
         self.messages: list[EmailMessage] = []
         self.refuse = False
         self.port = free_port()
-        self._controller = Controller(self, hostname="127.0.0.1", port=self.port)
+        self._login = login
+        auth: dict[str, Any] = {}
+        if login is not None:
+            # Not `auth_required`, which warns on every connection without TLS; a message from
+            # a client that has not signed in is refused in `handle_DATA` instead.
+            auth = {"authenticator": self._authenticate, "auth_require_tls": False}
+        self._controller = Controller(self, hostname="127.0.0.1", port=self.port, **auth)
+
+    def _authenticate(
+        self, server: SMTP, session: Session, envelope: Envelope, mechanism: str, data: Any
+    ) -> AuthResult:
+        given = None
+        if isinstance(data, LoginPassword):
+            given = (data.login.decode(), data.password.decode())
+        return AuthResult(success=given is not None and given == self._login)
 
     def url(self, login: str = "") -> str:
         return (
@@ -128,6 +143,8 @@ class FakeSmtp:
     async def handle_DATA(self, server: SMTP, session: Session, envelope: Envelope) -> str:
         if self.refuse:
             return "554 Synthetic refusal"
+        if self._login is not None and not session.authenticated:
+            return "530 Synthetic refusal: sign in first"
         content = envelope.content
         assert isinstance(content, bytes)
         parsed = message_from_bytes(content, policy=policy.default)

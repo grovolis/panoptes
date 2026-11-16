@@ -55,6 +55,31 @@ async def _invalid_request(_request: Request, _error: Exception) -> JSONResponse
     return JSONResponse(status_code=422, content={"detail": "The request is not valid."})
 
 
+def hub_notifier(
+    engine: AsyncEngine, box: SecretBox, clock: Callable[[], int], dry_run_log: DryRunLog
+) -> Notifier:
+    """The hub's notification loop: the digest, then notices, so that what they make on a tick
+    goes out on it, then the deliveries that are due."""
+    redactor = Redactor()
+    # Kept across ticks, so that a digest whose storing failed is not asked of the model again.
+    digest_state = DigestState()
+
+    async def digest(now_ms: int) -> None:
+        await make_digest(
+            engine, box, now_ms, redactor=redactor, dry_run_sink=dry_run_log, state=digest_state
+        )
+
+    async def notices(now_ms: int) -> None:
+        await raise_notices(engine, now_ms)
+
+    async def deliver(now_ms: int) -> None:
+        await deliver_due(
+            engine, box, now_ms, clock=clock, on_failed=report_failures(engine, clock)
+        )
+
+    return Notifier(engine, box, clock=clock, steps=[digest, notices, deliver])
+
+
 def create_app(
     settings: Settings,
     engine: AsyncEngine,
@@ -88,37 +113,7 @@ def create_app(
                 engine, opened, interval_seconds=interval, run=LocalRuns(box, dry_run_log)
             )
             await scheduler.start()
-            redactor = Redactor()
-            # Kept across ticks, so that a digest whose storing failed is not asked of the model
-            # again.
-            digest_state = DigestState()
-
-            async def digest(now_ms: int) -> None:
-                await make_digest(
-                    engine,
-                    box,
-                    now_ms,
-                    redactor=redactor,
-                    dry_run_sink=dry_run_log,
-                    state=digest_state,
-                )
-
-            async def notices(now_ms: int) -> None:
-                await raise_notices(engine, now_ms)
-
-            async def deliver(now_ms: int) -> None:
-                await deliver_due(
-                    engine,
-                    box,
-                    now_ms,
-                    clock=started.state.clock,
-                    on_failed=report_failures(engine, started.state.clock),
-                )
-
-            # The digest, then notices, so that what they make on this tick goes out on it.
-            notifier = Notifier(
-                engine, box, clock=started.state.clock, steps=[digest, notices, deliver]
-            )
+            notifier = hub_notifier(engine, box, started.state.clock, dry_run_log)
             started.state.notifier = notifier
             await notifier.start()
             try:

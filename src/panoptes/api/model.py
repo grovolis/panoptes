@@ -15,7 +15,7 @@ from panoptes.api.settings import (
     read_body,
 )
 from panoptes.model.presets import PRESETS, Preset, Price
-from panoptes.model.spend import spend_state, triage_gate, usd_text
+from panoptes.model.spend import record_cap_events, spend_state, triage_gate, usd_text
 from panoptes.model.status import status_of
 from panoptes.store.model import (
     ModelSettings,
@@ -112,6 +112,9 @@ async def change_model(request: Request) -> JSONResponse:
     try:
         async with request.app.state.engine.begin() as conn:
             changed = await set_model_settings(conn, changes, box=request.app.state.box)
+            # A cap lowered to what the month has spent is reached now, with no call to count
+            # it, so its events are recorded here for the notices.
+            await record_cap_events(conn, changed, request.app.state.clock())
     except InvalidSettings as error:
         # The names are the caller's own, so they are echoed cut short.
         fields = {name[:MAX_KEY_ECHOED]: reason for name, reason in error.fields.items()}

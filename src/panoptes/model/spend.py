@@ -217,11 +217,13 @@ async def _write_locked(conn: AsyncConnection) -> AsyncIterator[None]:
         yield
 
 
-async def _record_events(
+async def record_cap_events(
     conn: AsyncConnection,
     settings: ModelSettings,
     now_ms: int,
 ) -> None:
+    """Record the warning and cap events the month's counted spend has reached under these caps.
+    Spend reaches a cap when a call is counted or when the cap is lowered to what is spent."""
     month = month_of(now_ms)
     spent, tokens = await month_spend(conn, now_ms)
     for prefix, used, cap in (
@@ -291,7 +293,7 @@ class Budget:
                 estimated_tokens=(request_bytes, max_tokens),
                 reserved_micro=reserved,
             )
-            await _record_events(conn, settings, now_ms)
+            await record_cap_events(conn, settings, now_ms)
         self._prices[call_id] = (gate.price, now_ms)
         return call_id
 
@@ -329,5 +331,5 @@ class Budget:
                 body=body if settings.keep_request_bodies else None,
             )
             # Counted in the month the call was reserved in, as its row is.
-            await _record_events(conn, settings, reserved_ms)
+            await record_cap_events(conn, settings, reserved_ms)
         del self._prices[call_id]

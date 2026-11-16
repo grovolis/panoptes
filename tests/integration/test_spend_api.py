@@ -8,7 +8,7 @@ from accounts import Clock, Owner, csrf_headers, sign_in
 from panoptes.crypto import SecretBox
 from panoptes.model.base import Usage
 from panoptes.model.spend import Budget, triage_gate
-from panoptes.store.model import key_name
+from panoptes.store.model import key_name, spend_events
 from panoptes.store.secrets import put_secret
 from seed import DAY, Seed
 
@@ -130,6 +130,31 @@ async def test_the_token_cap_alone_can_warn(
     await spend(engine, box, clock.now_ms, "0")
     body = (await signed_in.get("/api/settings/spend")).json()
     assert (body["tokens"], body["state"], body["gate"]) == (1_000, "capped", "capped")
+
+
+async def test_a_cap_lowered_to_the_spend_is_reached_at_once(
+    signed_in: AsyncClient, engine: AsyncEngine, box: SecretBox, clock: Clock
+) -> None:
+    async with engine.begin() as conn:
+        await put_secret(conn, box, key_name("anthropic"), KEY, clock.now_ms)
+    await patch(signed_in, {"triage": {"preset": "anthropic"}})
+    await spend(engine, box, clock.now_ms, "0.50")
+    clock.advance(1_000)
+
+    assert (await patch(signed_in, {"monthly_cap_usd": "0.50"}))["status"] == 200
+    async with engine.connect() as conn:
+        events = await spend_events(conn, 0)
+    # Nothing more is spent under this cap, so the change is when the spend reaches it.
+    assert [(e.kind, e.cap_micro, e.spent_micro, e.at_ms) for e in events] == [
+        ("warning", 500_000, 500_000, clock.now_ms),
+        ("cap", 500_000, 500_000, clock.now_ms),
+    ]
+
+    # Raised above the spend, and changed in other ways, the caps record nothing more.
+    assert (await patch(signed_in, {"monthly_cap_usd": "5.00"}))["status"] == 200
+    assert (await patch(signed_in, {"dry_run": True}))["status"] == 200
+    async with engine.connect() as conn:
+        assert len(await spend_events(conn, 0)) == 2
 
 
 async def test_the_caps_are_bounded(signed_in: AsyncClient) -> None:
