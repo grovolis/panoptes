@@ -1,6 +1,8 @@
 from dataclasses import replace
 from typing import Any
 
+import pytest
+
 from panoptes.pipeline.observations import (
     Observation,
     StreamSnapshot,
@@ -242,6 +244,25 @@ def test_a_recreated_container_records_created_at_its_creation_time() -> None:
     assert changes(snapshot, recreated) == [
         (T0 - 2 * MIN, "created", {"container_id": "d" * 64, "image": "example/app:1.0"})
     ]
+
+
+@pytest.mark.parametrize("created_ms", [0, -1, T0 + 1, T0 + 60 * MIN])
+def test_a_recreation_at_an_unreadable_or_future_time_is_recorded_at_the_pass(
+    created_ms: int,
+) -> None:
+    _, snapshot = docker_observations(None, info(), now_ms=T0, settings=S)
+    recreated = info(container_id="d" * 64, created_ms=created_ms)
+    swapped = info(container_id="d" * 64, image_id="sha256:" + "cd" * 32, created_ms=created_ms)
+    assert [at for at, _, _ in changes(snapshot, recreated)] == [T0]
+    assert [at for at, _, _ in changes(snapshot, swapped)] == [T0]
+
+
+def test_first_sighting_of_a_container_made_in_the_future_is_recorded_at_the_pass() -> None:
+    assert [at for at, _, _ in changes(None, info(created_ms=T0 + 5 * MIN))] == [T0]
+
+
+def test_first_sighting_of_a_container_of_unknown_age_records_no_change() -> None:
+    assert changes(None, info(created_ms=0)) == []
 
 
 def test_a_new_image_records_image_changed() -> None:

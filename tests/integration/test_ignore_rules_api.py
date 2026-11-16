@@ -188,6 +188,19 @@ async def test_a_stream_rule_resolves_the_streams_open_log_issues(
     assert (await state(seed.engine, elsewhere))[0] != "resolved"
 
 
+async def test_a_stream_rule_without_a_stream_resolves_nothing(seed: Seed) -> None:
+    # The route refuses it; the store must not read it as every stream.
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    issue = await seed.issue(source, stream, "ERROR one")
+    async with seed.engine.begin() as conn:
+        _, resolved = await actions.add_rule(
+            conn, kind="stream", stream_id=None, value="", note=None, now_ms=seed.now_ms
+        )
+    assert resolved == 0
+    assert (await state(seed.engine, issue))[0] != "resolved"
+
+
 async def test_a_pattern_rule_resolves_matching_issues_only(
     signed_in: AsyncClient, seed: Seed
 ) -> None:

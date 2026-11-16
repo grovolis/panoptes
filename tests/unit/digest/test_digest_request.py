@@ -129,6 +129,18 @@ def test_each_string_is_cut_to_two_kib() -> None:
     assert len(entry["title"].encode()) <= 2_048 and len(entry["stream"].encode()) <= 2_048
 
 
+def test_an_observation_is_sent_without_a_count() -> None:
+    # An observation has no hourly counts; a 0 would read as "seen no times".
+    built = build(digest(item(kind="observation", count=0), item(2, count=3)))
+    observation, log = json.loads(built.request.data)["items"]
+    assert "count" not in observation
+    assert log["count"] == 3
+
+
+def test_the_instructions_say_an_observation_has_no_count() -> None:
+    assert "an observation has none" in FIXED
+
+
 def test_items_past_the_bound_are_counted_as_more() -> None:
     items = [item(n, title=f"{n} " + "y" * 2_000) for n in range(1, 400)]
     built = build(digest(*items))

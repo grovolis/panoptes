@@ -176,15 +176,18 @@ def stream_changes(
     """What changed about the container, each as `(at_ms, kind, detail)` at the container's own
     creation time, which is when it changed."""
     detail = {"container_id": info.container_id, "image": info.image}
+    # Docker gives 0 for a creation time it cannot read, and a clock can be ahead; either would
+    # be told to the model as when the container changed, so the pass's own time stands instead.
+    at_ms = info.created_ms if 0 < info.created_ms <= now_ms else now_ms
     if previous is None:
         # A container that was already running when Panoptes first looked did not start then.
         if now_ms - info.created_ms > settings.first_read_hours * _HOUR_MS:
             return []
-        return [(info.created_ms, "created", detail)]
+        return [(at_ms, "created", detail)]
     # A new image always means a new container, so the image change says both.
     if previous.image_id != info.image_id:
         changed = {**detail, "previous_image_id": previous.image_id, "image_id": info.image_id}
-        return [(info.created_ms, "image_changed", changed)]
+        return [(at_ms, "image_changed", changed)]
     if previous.container_id != info.container_id:
-        return [(info.created_ms, "created", detail)]
+        return [(at_ms, "created", detail)]
     return []

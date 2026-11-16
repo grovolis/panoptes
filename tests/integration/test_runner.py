@@ -494,15 +494,23 @@ async def test_recreated_container_is_the_same_stream_and_records_a_change(env: 
     old = env.fake.add("app", lines=[err("job 4 failed")])
     await env.run(T0)
     env.fake.remove(old)
-    new = env.fake.add("app", image_id="sha256:" + "cd" * 32)
-    env.fake.log(new, [err("job 5 failed")], at_ms=T0 + MIN)
+    new = env.fake.add(
+        "app", image_id="sha256:" + "cd" * 32, created=docker_ts((T0 + 2 * MIN) * 1_000_000)
+    )
+    env.fake.log(new, [err("job 5 failed")], at_ms=T0 + 3 * MIN)
     s = await env.run(T0 + 5 * MIN)
     [stream] = await env.streams()
     assert len(await env.streams()) == 1
-    assert [c.kind for c in await env.changes()] == ["created", "image_changed"]
+    # The first sighting's container says it was made after the pass, so the pass's time stands.
+    assert [(c.kind, c.at_ms) for c in await env.changes()] == [
+        ("created", T0),
+        ("image_changed", T0 + 2 * MIN),
+    ]
     assert (stream.container_id, stream.image_id, stream.gone) == (new.id, new.image_id, False)
     [issue] = await env.issues()
     assert (issue.count, s.new_issues) == (2, 0)
+    await env.run(T0 + 10 * MIN)
+    assert len(await env.changes()) == 2
 
 
 async def test_a_removed_container_is_gone_and_its_issues_resolve_after_the_quiet_day(

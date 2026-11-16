@@ -79,7 +79,7 @@ HTML, which is what email takes, gets a layout in the web app's look, built from
 
 The layout is tables in a 600 px column with every style inline and the system fonts, with no images, no remote resources and no script, so a mail client that strips styles still shows the message in order. It uses the light theme's colours; a client that darkens mail darkens these. Since the inline styles take much of the room, email's bound is 32 000 characters rather than 8 000, which holds a full digest of 50 problems; a service with a smaller limit of its own, such as Telegram's 4 096, keeps that. Within the bound the items that do not fit become one "And N more." line, the counts table stays whole or is left out while what is not listed stays, and nothing is cut inside a tag. Under a service's own limit that leaves too little room for the layout, the message is written as plain paragraphs instead. Telegram, which also takes HTML, gets the same layout, which Apprise reduces to the few tags Telegram accepts.
 
-Apprise sends email as `multipart/alternative`, with a plain-text part it writes from the HTML: each heading, paragraph and line of a list on a line of its own, and links as their words, which is why the layout also writes out the web app's address. The counts table comes out one cell to a line.
+Apprise sends email as `multipart/alternative`, with a plain-text part it writes from the HTML: each heading, paragraph and line of a list on a line of its own, and a link as its words alone, without its address. An item's link is therefore not in the plain-text part at all, only its title, which is why the layout also writes out the web app's address under its button. The counts table comes out one cell to a line.
 
 ## Sending and retrying
 

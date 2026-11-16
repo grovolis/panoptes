@@ -8,7 +8,7 @@ from corpus.fingerprints import GROUPS
 from corpus.levels import CASES
 from panoptes.pipeline.fingerprint import fingerprint, template
 from panoptes.pipeline.normalise import to_events
-from panoptes.pipeline.redact import REDACTED
+from panoptes.pipeline.redact import REDACTED, Redactor
 from panoptes.pipeline.types import RawLine
 
 ALL_LINES = [line for group in GROUPS for line in group]
@@ -747,6 +747,8 @@ STRUCTURED_HOSTILE = [
     '{"a":' + "[" * 2000 + "1" + "]" * 2000 + ',"msg":"m"}',
     "{" * 4096,
     '{"msg":"' + "\\u0041" * 600 + '"}',
+    "{" + '"k":[1,{"a":"b"}],' * 200 + '"msg":"m","x":"broken',
+    "{" + '"k": 1 ,' * 500 + '"msg"',
 ]
 
 
@@ -797,7 +799,9 @@ def test_structured_error_key_is_appended() -> None:
         ('{"msg":"disk full","pid":7}', "disk full"),
         ('{"level":"error","msg":"disk full"}', "error: disk full"),
         ('{"logger":"app","msg":"disk full"}', "app: disk full"),
-        ('{"level":50,"msg":"disk full"}', "<n>: disk full"),
+        ('{"level":50,"msg":"disk full"}', "disk full"),
+        ('{"level":50,"logger":"app","msg":"disk full"}', "app: disk full"),
+        ('{"level":30.5,"msg":"disk full"}', "disk full"),
         ('{"lvl":"warn","name":"db","message":"slow query"}', "warn db: slow query"),
         ('{"@l":"Error","@mt":"Failed for {User}","@m":"Failed for bob"}', "error: Failed for bob"),
         ('{"severity":"ERROR","component":"c","event":"started"}', "error c: started"),
@@ -927,11 +931,98 @@ def test_a_deeply_nested_object_without_a_message_is_masked_text() -> None:
 def test_a_json_error_that_recurses_too_deep_is_masked_text(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def too_deep(_: str) -> object:
+    def too_deep(*_: object) -> object:
         raise RecursionError
 
     monkeypatch.setattr("panoptes.pipeline.fingerprint.json.loads", too_deep)
+    monkeypatch.setattr("panoptes.pipeline.fingerprint._DECODER.raw_decode", too_deep)
     assert template('{"msg":"disk full"}') == '{"msg":"disk full"}'
+
+
+def test_a_string_level_is_cut_to_twenty_characters() -> None:
+    assert template('{"level":"' + "e" * 300 + '","msg":"m"}') == "e" * 20 + ": m"
+
+
+# --- structured lines the redactor broke -------------------------------------------------------
+
+_CADDY_HEADERS = [
+    '"User-Agent":["Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)"],"Accept":["image/*"]',
+    '"Accept":["*/*"],"User-Agent":["curl/8.4.0"]',
+    '"Accept-Encoding":["gzip, br"],"User-Agent":["Mozilla/5.0 (X11; Linux x86_64)"]',
+    '"Cookie":["REDACTED"],"Referer":["https://home.example.com/lovelace/0"]',
+    '"Sec-Fetch-Mode":["no-cors"]',
+]
+_CADDY_QUERIES = [
+    "/api/camera_proxy/camera.door?token=test-token-not-real",
+    "/api/image_proxy/image.door?token=other-token-not-real",
+    "/library/parts/7/file.mkv?X-Plex-Token=plex-token-not-real",
+    "/Videos/12/stream?api_key=test-key-not-real",
+]
+
+
+def _caddy_line(uri: str, headers: str, remote: str) -> str:
+    return (
+        '{"level":"error","ts":1767323045.123,"logger":"http.log.error",'
+        '"msg":"dial tcp 192.0.2.5:8123: connect: connection refused",'
+        f'"request":{{"remote_ip":"{remote}","proto":"HTTP/2.0","method":"GET",'
+        f'"host":"home.example.com","uri":"{uri}","headers":{{{headers}}}}},'
+        '"duration":0.0012,"status":502,"err_id":"abc123","err_trace":"reverseproxy.go:1373"}'
+    )
+
+
+def test_proxy_lines_with_a_secret_in_a_nested_string_are_one_template() -> None:
+    # As the runner does it: the raw line through the real redactor, then the template.
+    redactor = Redactor()
+    lines = [
+        _caddy_line(uri, headers, f"198.51.100.{number}")
+        for number, (uri, headers) in enumerate(
+            (uri, headers) for uri in _CADDY_QUERIES for headers in _CADDY_HEADERS
+        )
+    ]
+    redacted = [redactor.redact(line) for line in lines]
+    for line in redacted:
+        assert "not-real" not in line
+    assert {template(line) for line in redacted} == {
+        "error http.log.error: dial tcp <ip>: connect: connection refused"
+    }
+
+
+def test_a_broken_line_keeps_the_members_before_the_damage() -> None:
+    line = (
+        '{"level":"warn","logger":"app","msg":"upstream slow","error":"timeout",'
+        '"uri":"/x?token=' + REDACTED + ' (X11)"]}},"status":504}'
+    )
+    assert template(line) == "warn app: upstream slow | timeout"
+
+
+def test_a_broken_line_loses_an_error_after_the_damage() -> None:
+    line = '{"msg":"upstream slow","uri":"/x?token=' + REDACTED + ' (X11)"]},"error":"timeout"}'
+    assert template(line) == "upstream slow"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        '{"level":"error","request":{"uri":"/x?token=' + REDACTED + ' (X11)"]}},"msg":"m"}',
+        '{"level":"error","msg" "m","uri":"/x?token=' + REDACTED + '"}',
+        '{"level":"error" "msg":"m"}',
+        '{level:"error","msg":"m"}',
+        '{"msg":"m" "level":"error"}',
+    ],
+)
+def test_a_line_broken_before_its_message_is_masked_text(line: str) -> None:
+    # Masked as text: the line's own brace is still its start.
+    assert template(line).startswith("{")
+
+
+def test_a_broken_line_with_a_disguising_escape_is_masked_text() -> None:
+    line = '{"msg":"login password\\u003dhunter2","uri":"/x?token=' + REDACTED + ' (X11)"]}'
+    assert template(line).startswith("{")
+
+
+def test_a_broken_line_with_an_unclean_field_is_masked_text() -> None:
+    line = '{"msg":"reversed \u202e text","uri":"/x?token=' + REDACTED + ' (X11)"]}'
+    assert template(line).startswith("{")
 
 
 # --- fingerprint -------------------------------------------------------------------------------

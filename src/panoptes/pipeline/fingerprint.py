@@ -30,6 +30,7 @@ _MAX_PASSES = 16
 _SEPARATOR = " | "
 _LOGGER_LIMIT = 60
 _ERROR_LIMIT = 300
+_LEVEL_LIMIT = 20
 
 _ASCII = re.ASCII
 _ASCII_I = re.ASCII | re.IGNORECASE
@@ -357,13 +358,52 @@ def _text_of(fields: dict[str, object], keys: tuple[str, ...]) -> str | None:
 def _level_of(fields: dict[str, object]) -> str | None:
     for key in _STRUCTURED_LEVEL:
         value = fields.get(key)
+        # A number (pino's `50`) is left out: masked, it would be `<n>` in every title.
         if isinstance(value, str) and value.strip():
             # `Error` and `error` are one problem.
-            return _clean(value).lower()
-        # A bool is an int to Python and not a level.
-        if isinstance(value, int | float) and not isinstance(value, bool):
-            return str(value)
+            return _clean(value).lower()[:_LEVEL_LIMIT]
     return None
+
+
+_DECODER = json.JSONDecoder()
+_WHITESPACE = " \t\n\r"
+
+
+def _skip_space(line: str, index: int) -> int:
+    while index < len(line) and line[index] in _WHITESPACE:
+        index += 1
+    return index
+
+
+def _leading_members(line: str) -> dict[str, object]:
+    """The top-level members of a broken JSON object up to the first that cannot be read.
+
+    Redaction runs on the raw line, and a secret in a nested string (`"uri":"/x?token=…"`) takes
+    the redacted value to the next space, quote and all, so the line is no longer JSON. Loggers
+    write the level, logger and message first and the request after them, so what comes before
+    the damage is still the line's shape. Each value is decoded once from where the last ended.
+    """
+    fields: dict[str, object] = {}
+    index = 1
+    while True:
+        index = _skip_space(line, index)
+        if not line.startswith('"', index):
+            return fields
+        try:
+            key, index = _DECODER.raw_decode(line, index)
+            index = _skip_space(line, index)
+            if not line.startswith(":", index):
+                return fields
+            value, index = _DECODER.raw_decode(line, _skip_space(line, index + 1))
+        except ValueError, RecursionError:
+            return fields
+        index = _skip_space(line, index)
+        if index >= len(line) or line[index] not in ",}":
+            return fields
+        fields[key] = value
+        if line[index] == "}":
+            return fields
+        index += 1
 
 
 def _structured(line: str) -> str | None:
@@ -372,8 +412,9 @@ def _structured(line: str) -> str | None:
     A line is structured when it is a JSON object of at most `_LINE_LIMIT` characters with a
     message in one of the message keys. The shape is the level and logger, a colon, the message,
     and the error if the line has one at its top level; whichever of level and logger is missing
-    is left out, and the colon with them when there are neither. A line whose level, logger,
-    message or error is not safe to read decoded is not structured.
+    is left out, and the colon with them when there are neither. A line that is not whole JSON is
+    read for its leading members (`_leading_members`). A line whose level, logger, message or
+    error is not safe to read decoded is not structured.
     """
     line = line.strip()
     if not line.startswith("{") or len(line) > _LINE_LIMIT:
@@ -383,7 +424,7 @@ def _structured(line: str) -> str | None:
     try:
         fields = json.loads(line)
     except ValueError, RecursionError:
-        return None
+        fields = _leading_members(line)
     if not isinstance(fields, dict):
         return None
     try:
