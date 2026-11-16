@@ -275,12 +275,25 @@ class Budget:
             # The caps as they are now, so that a cap lowered during the pass holds at once.
             settings = await get_model_settings(conn)
             spent, tokens = await month_spend(conn, now_ms)
-            for used, adding, cap in (
-                (spent, reserved, cap_micro(settings)),
-                (tokens, estimated, settings.monthly_token_cap),
+            for prefix, used, adding, cap in (
+                ("", spent, reserved, cap_micro(settings)),
+                ("token_", tokens, estimated, settings.monthly_token_cap),
             ):
-                # Refused without an event: only spend that is counted reaches a cap.
                 if cap is not None and (used >= cap or used + adding > cap):
+                    # A refused call is never counted, so spend that climbs in the ordinary
+                    # way stops short of the cap and would never record its event. From 80 %
+                    # a refusal records it for the notice; the state and the gate still come
+                    # from counted spend, so smaller calls go on. Below that it is one
+                    # outsize request, which the run's error names.
+                    if used * 5 >= cap * 4:
+                        await record_spend_event(
+                            conn,
+                            month=month_of(now_ms),
+                            kind=f"{prefix}cap",
+                            cap=cap,
+                            at_ms=now_ms,
+                            spent=used,
+                        )
                     return None
             call_id = await insert_call(
                 conn,

@@ -37,7 +37,7 @@ If the hub was down at the digest time, it makes one digest when it is back, cov
 
 A channel assigned to system notices is told when something about Panoptes itself needs you. Each notice is sent once for each occurrence, however often the hub looks:
 
-- **Spending at 80 % of the cap** and **Spending cap reached**, for the dollar cap and for the token cap, once a month each, whether the spending reached the cap or you lowered the cap to what the month has spent. Panoptes goes on without the model once a cap is reached.
+- **Spending at 80 % of the cap** and **Spending cap reached**, for the dollar cap and for the token cap, once a month each, whether the spending reached the cap, a call was refused because it would have passed the cap once the month was at 80 % of it or more, or you lowered the cap to what the month has spent. Panoptes goes on without the model once a cap is reached.
 - **Source unreachable**, when a source has been out of reach for the time set under Watching (10 minutes by default). A source turned off raises none, and one that comes back and is lost again is a new notice. A channel assigned to alerts as well as notices does not get this one twice, since an unreachable source is also an alert.
 - **A notification was not delivered**, when an alert or the digest has failed for good (see below), sent to the notice channels other than the one that failed. A notice or a test that fails raises nothing.
 - **Digest not sent**, when the day's digest could not be made.
