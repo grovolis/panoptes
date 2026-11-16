@@ -17,6 +17,7 @@ from panoptes.model.spend import Budget, triage_gate
 from panoptes.notify.courier import deliver_due
 from panoptes.notify.message import Message, Section, render
 from panoptes.notify.notices import (
+    FOOTER,
     NEAR_PLACEHOLDERS,
     delivery_failed,
     digest_failed,
@@ -262,6 +263,9 @@ async def test_source_name_escaped(
     content = html_part.get_content()
     assert "<b>x</b>" not in content
     assert "&lt;b&gt;x&lt;/b&gt; @​here" in content
+    # A notice has the layout's footer and nothing listed.
+    assert ">Source unreachable</h1>" in content and FOOTER in content
+    assert "takes system notices" in FOOTER and "Open in Panoptes" not in content
 
 
 async def due(engine: AsyncEngine, box: SecretBox, at: int, **options: Any) -> int:

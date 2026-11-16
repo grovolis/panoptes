@@ -16,7 +16,7 @@ import functools
 import json
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -44,7 +44,7 @@ from panoptes.model.base import (
 )
 from panoptes.model.factory import build_provider
 from panoptes.model.spend import Budget, Gate, digest_gate
-from panoptes.notify.message import Message, Section
+from panoptes.notify.message import Item, Message, Section
 from panoptes.notify.notices import digest_failed
 from panoptes.pipeline.redact import Redactor
 from panoptes.store.digests import DigestKind, insert_digest, last_period_end
@@ -444,7 +444,7 @@ async def _store(
         if notify:
             link = None if settings.base_url is None else f"{settings.base_url}/digests/{digest_id}"
             date = date_text(content.end_ms, settings.digest_timezone)
-            message = digest_message(kind, date, content, summary, reason, link)
+            message = digest_message(kind, date, content, summary, reason, link, settings.base_url)
             notification_id = await create_notification(
                 conn,
                 "digest",
@@ -457,42 +457,68 @@ async def _store(
     return DigestOutcome(kind, digest_id, reason, notification_id)
 
 
-def _line(item: DigestItem) -> str:
-    line = f"{item.stream or item.source}: {item.summary or item.title}"
+FOOTER = "Sent because this channel takes the digest. Change it in Settings, Notifications."
+
+
+def _joined(parts: list[str]) -> str:
+    return parts[0] if len(parts) == 1 else f"{', '.join(parts[:-1])} and {parts[-1]}"
+
+
+def _times(count: int) -> str:
+    return "once" if count == 1 else f"{count:,} times"
+
+
+def _item(item: DigestItem, base_url: str | None) -> Item:
+    """A problem as the web app's digest page shows it: where it is, how often it was seen (not
+    for an observation, which has no count, or for none in the period) and whether it keeps
+    coming back or was there since learning."""
+    where = item.source if item.stream is None else f"{item.stream} on {item.source}"
+    # A log issue still open from before may not have been seen in the period at all.
+    seen = [] if item.kind == "observation" or not item.count else [f"Seen {_times(item.count)}"]
     if item.flapping:
-        line += " (keeps coming back)"
-    elif item.known_since_learning:
-        line += " (there since learning)"
-    return line
+        seen.append("Keeps coming back")
+    if item.known_since_learning:
+        seen.append("There since learning")
+    link = None if base_url is None else f"{base_url}/issues/{item.issue_id}"
+    return Item(item.summary or item.title, where, " · ".join(seen), link)
 
 
-def _by_source(content: DigestInput) -> list[Section]:
-    lines = []
+def _totals(items: Sequence[DigestItem]) -> dict[str, int]:
+    totals: dict[str, int] = dict.fromkeys(CATEGORIES, 0)
+    for item in items:
+        totals[item.category] += 1
+    return totals
+
+
+def _headline(content: DigestInput) -> str:
+    totals = _totals(content.items)
+    return _joined([f"{count:,} {_IN_WORDS[c]}" for c, count in totals.items() if count])
+
+
+def _counts(content: DigestInput) -> tuple[tuple[str, ...], ...]:
+    rows: list[tuple[str, ...]] = [("Source", *(_LABELS[c] for c in CATEGORIES))]
     for source, streams in content.counts.items():
         totals: dict[str, int] = dict.fromkeys(CATEGORIES, 0)
         for by_category in streams.values():
             for category, count in by_category.items():
                 totals[category] = totals.get(category, 0) + count
-        parts = [f"{count} {_IN_WORDS[c]}" for c, count in totals.items() if count]
-        lines.append(f"{source}: {', '.join(parts)}")
-    sections = [Section(None if n else "By source", line, True) for n, line in enumerate(lines)]
-    return sections + _not_listed(content)
+        rows.append((source, *(f"{totals[c]:,}" for c in CATEGORIES)))
+    note = _not_listed(content)
+    return (*rows, (note,)) if note else tuple(rows)
 
 
-def _not_listed(content: DigestInput) -> list[Section]:
+def _not_listed(content: DigestInput) -> str | None:
     hidden = [
-        f"{count} {what}"
+        f"{count:,} {what}"
         for count, what in (
+            (len(content.items) - MAX_LIST_ITEMS, f"past the first {MAX_LIST_ITEMS}"),
             (content.muted, "muted"),
             (content.ignored, "ignored"),
             (content.learning, "found while learning"),
         )
-        if count
+        if count > 0
     ]
-    if not hidden:
-        return []
-    listed = hidden[0] if len(hidden) == 1 else f"{', '.join(hidden[:-1])} and {hidden[-1]}"
-    return [Section(None, f"Not listed: {listed}.", False)]
+    return f"Not listed: {_joined(hidden)}." if hidden else None
 
 
 def digest_message(
@@ -502,14 +528,19 @@ def digest_message(
     summary: DigestSummary | None,
     reason: str | None,
     link: str | None,
+    base_url: str | None,
 ) -> Message:
-    """The digest as a notification. Every title, summary and name in it is untrusted, so each
-    goes in a section of its own that is escaped for the channel."""
+    """The digest as a notification: the state in a few words, the model's three texts or why
+    there are none, the problems by category, linked to their pages when the hub's address is
+    set, and the counts by source. Every title, summary and name in it is untrusted."""
     if kind == "all_clear":
         # A problem muted, ignored or found while learning may still be going on, so the
         # all-clear says it is there.
-        quiet = [Section(None, ALL_CLEAR_TEXT, False), *_not_listed(content)]
-        return Message(f"All clear for {date}", tuple(quiet), link)
+        note = _not_listed(content)
+        quiet = [Section(None, ALL_CLEAR_TEXT, False)]
+        if note:
+            quiet.append(Section(None, note, False))
+        return Message(f"All clear for {date}", tuple(quiet), link, footer=FOOTER)
     sections: list[Section] = []
     if summary is not None:
         for label, text in (
@@ -523,15 +554,18 @@ def digest_message(
         sentence = reason_sentence(reason)
         if sentence is not None:
             sections.append(Section(None, sentence, False))
-        listed = content.items[:MAX_LIST_ITEMS]
-        for category in CATEGORIES:
-            lines = [_line(item) for item in listed if item.category == category]
-            sections += [
-                Section(_LABELS[category] if n == 0 else None, line, True)
-                for n, line in enumerate(lines)
-            ]
-        if len(content.items) > MAX_LIST_ITEMS:
-            more = len(content.items) - MAX_LIST_ITEMS
-            sections.append(Section(None, f"And {more} more.", False))
-    sections += _by_source(content)
-    return Message(f"Digest for {date}", tuple(sections), link)
+    listed = content.items[:MAX_LIST_ITEMS]
+    items = tuple(
+        (_LABELS[category], tuple(_item(item, base_url) for item in group))
+        for category in CATEGORIES
+        if (group := [item for item in listed if item.category == category])
+    )
+    return Message(
+        f"Digest for {date}",
+        tuple(sections),
+        link,
+        headline=_headline(content),
+        items=items,
+        counts=_counts(content),
+        footer=FOOTER,
+    )

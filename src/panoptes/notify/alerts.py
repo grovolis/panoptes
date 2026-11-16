@@ -27,7 +27,7 @@ from panoptes.db.schema import (
     sources,
     streams,
 )
-from panoptes.notify.message import Message, Section
+from panoptes.notify.message import Item, ItemGroup, Message, Section
 from panoptes.pipeline.lifecycle import Status
 from panoptes.store.notify import channels_for, create_notification, get_notification_settings
 from panoptes.store.views import source_label
@@ -44,6 +44,7 @@ MAX_PLACES = 20
 _HOUR_MS = 3_600_000
 _MINUTE_MS = 60_000
 _NO_WORDS = "A problem needs attention."
+FOOTER = "Sent because this channel takes alerts. Change it in Settings, Notifications."
 
 
 @dataclass(frozen=True)
@@ -86,7 +87,7 @@ def alert_message(
     place_name: str, source_name: str, issues: Sequence[AlertIssue], base_url: str | None
 ) -> Message:
     """One place's alert: each issue's summary, likely cause and next step, at most ten of them,
-    and where each is in the web app when the hub's address is known."""
+    and, when the hub's address is known, a link to the issue, or for several a list of them."""
     if len(issues) == 1:
         title = f"{place_name}: {_summary(issues[0])}"
     else:
@@ -99,15 +100,26 @@ def alert_message(
             Section("Likely cause", tidy(issue.cause, MAX_CAUSE), True),
             Section("Next step", tidy(issue.next_step, MAX_NEXT_STEP), True),
         ]
-        link = _issue_link(base_url, issue.id)
-        if link is not None and not single:
-            sections.append(Section(None, link, False))
     if len(issues) > MAX_ISSUES:
         sections.append(Section(None, f"And {len(issues) - MAX_ISSUES} more.", False))
     if place_name != source_name:
         sections.append(Section(None, f"On {source_name}.", True))
-    link = _issue_link(base_url, issues[0].id) if single else None
-    return Message(title, tuple(sections), link)
+    if single:
+        return Message(title, tuple(sections), _issue_link(base_url, issues[0].id), footer=FOOTER)
+    items: tuple[ItemGroup, ...] = ()
+    if base_url is not None:
+        # A link to each problem's page; a single problem's is the message's own link.
+        where = place_name if place_name == source_name else f"{place_name} on {source_name}"
+        items = (
+            (
+                "Problems",
+                tuple(
+                    Item(_summary(issue), where, "", _issue_link(base_url, issue.id))
+                    for issue in issues[:MAX_ISSUES]
+                ),
+            ),
+        )
+    return Message(title, tuple(sections), None, items=items, footer=FOOTER)
 
 
 def rollup_message(places: Sequence[AlertPlace], base_url: str | None) -> Message:
@@ -126,7 +138,9 @@ def rollup_message(places: Sequence[AlertPlace], base_url: str | None) -> Messag
     if len(places) > MAX_PLACES:
         sections.append(Section(None, f"And {len(places) - MAX_PLACES} more streams.", False))
     link = None if base_url is None else f"{base_url}/issues"
-    return Message(f"{count} more {problems} in the last hour", tuple(sections), link)
+    return Message(
+        f"{count} more {problems} in the last hour", tuple(sections), link, footer=FOOTER
+    )
 
 
 @dataclass
