@@ -79,6 +79,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A spending cap lowered to what the month has already spent is now reached at once, with its "Spending cap reached" notice (and the 80 % one, if not yet sent), where before the model stopped and no notice was sent, since only a call's reservation or settlement recorded that a cap was reached.
 - A stream the last pass could not read needs attention on the dashboard: it is listed after the sources out of reach, with the reason, counted in the verdict, and its row says `Not read` and why, where before the dashboard stayed quiet.
 - An issue marked resolved no longer comes straight back when the next run reads lines written before it was resolved; only a line written after it brings it back.
 - The issues list's lowest level is a filter of log patterns, so observations, which have no level, are no longer hidden by it.
