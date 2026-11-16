@@ -25,9 +25,8 @@ MAX_PASSWORD = 500
 MAX_EMAIL = 254
 MAX_PUSHOVER = 100
 MAX_SENDER_NAME = 60
-# Apprise refuses a name holding `:` or `'` as well as the characters that would end the name
-# or start a header.
-_NOT_IN_A_SENDER_NAME = frozenset("<>\"\\':")
+# Without `%` or `+`, Apprise's double unquoting and its trim of a trailing `+` change nothing.
+_SENDER_NAME_PUNCTUATION = frozenset(".,-_()&!/")
 
 # Kept in memory: the root filesystem is read-only, and nothing is written outside /data.
 ASSET = AppriseAsset(storage_mode=PersistentStoreMode.MEMORY)
@@ -105,17 +104,17 @@ class EmailForm:
     @field_validator("sender_name")
     @classmethod
     def _sender_name(cls, value: str) -> str:
-        name = value.strip()
         if (
-            len(name) > MAX_SENDER_NAME
-            or not _printable(name)
-            or _NOT_IN_A_SENDER_NAME.intersection(name)
-            # The name is shown in the mail client, so an address or a secret pasted into it
-            # is refused as it is in a channel's name.
-            or Redactor().redact(name) != name
+            len(value) > MAX_SENDER_NAME
+            or value != value.strip(" ")
+            or "  " in value
+            or not all(ch.isalnum() or ch == " " or ch in _SENDER_NAME_PUNCTUATION for ch in value)
+            # The name is shown in the mail client, so what looks like a secret is refused as it
+            # is in a channel's name.
+            or Redactor().redact(value) != value
         ):
             raise PydanticCustomError("sender_name", "Not a sender name.")
-        return name
+        return value
 
 
 @dataclass(frozen=True, config=_FORMS)

@@ -206,14 +206,15 @@ test("adds an email channel and empties the password field", async () => {
   expect(screen.getByLabelText("Sender name")).toHaveValue("Panoptes");
 });
 
-test("an email address is replaced with its sender name empty until typed", async () => {
+test("an email address is replaced with the default sender name offered", async () => {
   const mail = channel({ name: "Mail", kind: "email" });
   const fetched = await openPage(body({ channels: [mail] }), {
     "PUT /api/settings/notifications/channels/1/address": { status: 204 },
   });
   press("Replace address of Mail");
   const row = channelRow("Mail");
-  expect(within(row).getByLabelText("Sender name")).toHaveValue("");
+  // The stored name is sealed and never shown; Panoptes is the default, not what is stored.
+  expect(within(row).getByLabelText("Sender name")).toHaveValue("Panoptes");
   for (const [label, value] of [
     ["Server", "smtp.example.org"],
     ["Port", "587"],
@@ -237,7 +238,7 @@ test("an email address is replaced with its sender name empty until typed", asyn
       password: "",
       sender: "panoptes@example.org",
       recipient: "owner@example.org",
-      sender_name: "",
+      sender_name: "Panoptes",
     },
   });
 });

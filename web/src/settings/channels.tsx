@@ -361,8 +361,8 @@ const EMPTY_PLAIN: Plain = {
   priority: "0",
 };
 
-// A new channel's mail is from Panoptes unless the owner says otherwise; a replaced address
-// starts empty like every other field, since the name is part of the address.
+// The default name for mail, offered on adding and on replacing an address, since the stored name
+// is sealed with the address and cannot be shown.
 const NEW_PLAIN: Plain = { ...EMPTY_PLAIN, sender_name: "Panoptes" };
 
 type Secrets = {
@@ -544,7 +544,7 @@ function AddressFields(props: {
           label="Sender name"
           value={plain.sender_name}
           placeholder="Panoptes"
-          hint="Shown as who the mail is from. Leave empty to send from the address alone."
+          hint="Shown as who the mail is from, with letters, digits, spaces and . , - _ ( ) & ! / only. Leave empty to send from the address alone."
           error={errors["email.sender_name"]}
           onInput={(sender_name) => {
             set({ sender_name });
@@ -889,7 +889,7 @@ function ChannelRow(props: {
   const [open, setOpen] = useState<Open>(null);
   const [outcome, setOutcome] = useState<TestOutcome | null>(null);
   const [done, setDone] = useState<string | null>(null);
-  const [plain, setPlain] = useState<Plain>(EMPTY_PLAIN);
+  const [plain, setPlain] = useState<Plain>(NEW_PLAIN);
   const [assignment, setAssignment] = useState<Assignment>(
     assignmentOf(channel),
   );
@@ -913,7 +913,7 @@ function ChannelRow(props: {
     setDone(null);
     setErrors({});
     acting.setError(null);
-    setPlain(EMPTY_PLAIN);
+    setPlain(NEW_PLAIN);
     setAssignment(assignmentOf(channel));
     setEnabled(channel.enabled);
   }

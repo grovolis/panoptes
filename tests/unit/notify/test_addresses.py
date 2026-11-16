@@ -43,18 +43,74 @@ def test_email_url_without_a_sender_name_has_the_bare_address() -> None:
     assert tuple(found.from_addr) == (False, "hub@example.org")
 
 
-@pytest.mark.parametrize("name", ["Panoptes", "Smith, John", "Ünï 日本", "A & B? 100%", "x;y (z)"])
+ACCEPTED_NAMES = [
+    "Panoptes",
+    "Panoptes (home)",
+    "Ünïcödé Hub",
+    "Smith, Panoptes",
+    "Hub-1_a.b & c! 24/7",
+    "x" * 60,
+]
+REFUSED_NAMES = [
+    "Evil %3Cceo@bank.com%3E",
+    "A%0D%0ABcc%3A x@evil.org",
+    "=?utf-8?b?SGk=?=",
+    "x@example.org",
+    "C++",
+    "a:b",
+    " Panoptes",
+    "Panoptes ",
+    "Pano  ptes",
+    "x" * 61,
+    "100%",
+    "a=b",
+    "what?",
+    "a;b",
+    "a#b",
+    "it's",
+    'say "hi"',
+    "a<b",
+    "a>b",
+    "a\\b",
+    "a\tb",
+    "a\nb",
+    "a\rb",
+    "a\x00b",
+    "password=hunter2hunter2",
+]
+
+
+@pytest.mark.parametrize("name", ACCEPTED_NAMES)
 def test_email_url_puts_the_sender_name_before_the_address(name: str) -> None:
-    url = email_url(email(sender_name=name))
-    found = parsed(url)
+    found = parsed(email_url(email(sender_name=name)))
     assert found is not None
+    # What Apprise reads back is the name and the address the form was given, and nothing else.
     assert tuple(found.from_addr) == (name, "hub@example.org")
     assert found.targets == [(False, "owner@example.org")]
 
 
-def test_a_sender_name_is_trimmed_and_empty_when_blank() -> None:
-    assert email(sender_name="  Panoptes  ").sender_name == "Panoptes"
-    assert email(sender_name="   ").sender_name == ""
+@pytest.mark.parametrize("name", REFUSED_NAMES)
+def test_a_sender_name_outside_the_allowed_characters_is_refused(name: str) -> None:
+    with pytest.raises(ValidationError) as caught:
+        email(sender_name=name)
+    assert [(error["loc"], error["type"]) for error in caught.value.errors()] == [
+        (("sender_name",), "sender_name")
+    ]
+
+
+def test_every_allowed_character_reads_back_as_typed() -> None:
+    # Apprise unquotes and trims what it is given, so each allowed character is tried in the
+    # middle and at both ends of a name.
+    allowed = [ch for ch in "aZ09é日٣ .,-_()&!/" if ch != " "] + ["ß", "Ω"]
+    for ch in allowed:
+        for name in (f"a{ch}b", f"{ch}b", f"a{ch}", f"a {ch} b"):
+            found = parsed(email_url(email(sender_name=name)))
+            assert found is not None
+            assert tuple(found.from_addr) == (name, "hub@example.org"), name
+
+
+def test_an_empty_sender_name_is_the_bare_address() -> None:
+    assert email(sender_name="").sender_name == ""
 
 
 def test_email_url_quotes_every_part() -> None:
@@ -133,19 +189,6 @@ def test_email_url_with_an_address_for_a_host(host: str) -> None:
         ("password", "pass\x00word"),
         ("sender", "hub"),
         ("sender", "hub@"),
-        ("sender_name", "x" * 61),
-        ("sender_name", "Pano\nptes"),
-        ("sender_name", "Pano\rptes"),
-        ("sender_name", "Pano\x00ptes"),
-        ("sender_name", "Pano <x@example.org>"),
-        ("sender_name", "Pano>"),
-        ("sender_name", 'Say "Panoptes"'),
-        ("sender_name", "Pano\\ptes"),
-        # Apprise cannot read a name with either of these.
-        ("sender_name", "Panoptes: hub"),
-        ("sender_name", "Panoptes' hub"),
-        # What the redactor would change.
-        ("sender_name", "password=hunter2hunter2"),
         ("sender_name", 7),
         ("recipient", "owner@exa mple.org"),
         ("recipient", "a@b@example.org"),

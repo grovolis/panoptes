@@ -85,8 +85,9 @@ _FORM_SENTENCES = {
         "sender": f"Must be an email address of at most {MAX_EMAIL} characters.",
         "recipient": f"Must be an email address of at most {MAX_EMAIL} characters.",
         "sender_name": (
-            f"Must be at most {MAX_SENDER_NAME} characters, with no line breaks and none of "
-            "< > \" ' : or a backslash, and nothing that looks like a secret."
+            f"Must be at most {MAX_SENDER_NAME} letters, digits, spaces and . , - _ ( ) & ! /, "
+            "with no space at the start or end or two in a row, and nothing that looks like a "
+            "secret."
         ),
     },
     "pushover": {

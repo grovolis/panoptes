@@ -214,7 +214,21 @@ async def test_an_email_channel_keeps_its_sender_name_sealed(
 
 @pytest.mark.parametrize(
     "name",
-    ["x" * 61, "Pano\nptes", "Pano<ptes", 'Say "hi"', "password=hunter2hunter2", 5, "a: b"],
+    [
+        "x" * 61,
+        "Pano\nptes",
+        "Pano<ptes",
+        'Say "hi"',
+        "password=hunter2hunter2",
+        5,
+        "a:b",
+        "Evil %3Cceo@bank.com%3E",
+        "A%0D%0ABcc%3A x@evil.org",
+        "=?utf-8?b?SGk=?=",
+        "x@example.org",
+        "C++",
+        " Panoptes",
+    ],
 )
 async def test_a_bad_sender_name_is_named_and_never_repeated(
     signed_in: AsyncClient, name: object, caplog: pytest.LogCaptureFixture
@@ -228,8 +242,8 @@ async def test_a_bad_sender_name_is_named_and_never_repeated(
         put = await send(signed_in, "PUT", f"{CHANNELS}/{mail['id']}/address", {"email": form})
     expected = {
         "email.sender_name": (
-            "Must be at most 60 characters, with no line breaks and none of < > \" ' : or a "
-            "backslash, and nothing that looks like a secret."
+            "Must be at most 60 letters, digits, spaces and . , - _ ( ) & ! /, with no space at "
+            "the start or end or two in a row, and nothing that looks like a secret."
         )
     }
     assert refusal(r) == expected

@@ -91,6 +91,22 @@ async def test_email_from_the_form_carries_the_sender_name(fake_smtp: FakeSmtp) 
     assert with_name["To"].addresses[0].addr_spec == "owner@example.org"
 
 
+async def test_email_from_the_literal_default_name(fake_smtp: FakeSmtp) -> None:
+    form = EmailForm(
+        "127.0.0.1",
+        fake_smtp.port,
+        "none",
+        "",
+        "",
+        "hub@example.org",
+        "owner@example.org",
+        "Panoptes",
+    )
+    assert await send(email_url(form), message()) == SendResult(True, None)
+    [mail] = fake_smtp.messages
+    assert str(mail["From"]) == "Panoptes <hub@example.org>"
+
+
 async def test_failed_send_never_shows_the_address(
     fake_webhook: FakeWebhook, caplog: pytest.LogCaptureFixture
 ) -> None:
