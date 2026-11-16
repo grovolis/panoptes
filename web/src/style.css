@@ -1459,6 +1459,8 @@ td.title a {
 
 /* Each part of the where cell stays whole, so that it wraps only between them. */
 .where-part {
+  min-width: 0;
+  overflow-wrap: anywhere;
   white-space: nowrap;
 }
 

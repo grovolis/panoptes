@@ -305,6 +305,17 @@ test("the streams are headed by their last log line, the source by its last read
   ]);
 });
 
+test("a source with no streams has no streams heading", async () => {
+  open(dashboard({ sources: [source({ streams: [] })] }));
+  const panel = await screen.findByRole("region", { name: "Sources" });
+  expect(
+    within(panel).queryByRole("columnheader", {
+      name: "Last log line",
+      hidden: true,
+    }),
+  ).toBeNull();
+});
+
 test("needs rows link to their issue and say how long", async () => {
   open(
     dashboard({

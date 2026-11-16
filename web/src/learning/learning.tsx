@@ -9,7 +9,7 @@ import {
 
 import { api } from "../api";
 import type { Ref } from "../dashboard/dashboard";
-import { ago, clock, count, plural, usd } from "../format";
+import { ago, approx, clock, count, plural } from "../format";
 import { LEVELS } from "../issues/issue";
 import { Link } from "../router";
 import { COST_UNKNOWN } from "../settings/volume";
@@ -74,7 +74,7 @@ function triageCost(estimate: TriageEstimate): string | null {
   if (Number(estimate.cost_usd) === 0) {
     return "Triaging the rest costs nothing with a local model.";
   }
-  return `Triaging the rest would cost about ${usd(estimate.cost_usd)} in ${plural(estimate.requests, "request")}.`;
+  return `Triaging the rest would cost ${approx(estimate.cost_usd)} in ${plural(estimate.requests, "request")}.`;
 }
 
 function TriageCost(props: { estimate: TriageEstimate }) {

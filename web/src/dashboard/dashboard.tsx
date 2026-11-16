@@ -525,14 +525,16 @@ function SourceRows(props: {
         </tr>
       </tbody>
       <tbody id={id} class="streams" hidden={!props.open}>
-        <tr class="stream-head">
-          <th scope="col" colSpan={3}>
-            Streams
-          </th>
-          <th scope="col" class="num">
-            Last log line
-          </th>
-        </tr>
+        {source.streams.length > 0 && (
+          <tr class="stream-head">
+            <th scope="col" colSpan={3}>
+              Streams
+            </th>
+            <th scope="col" class="num">
+              Last log line
+            </th>
+          </tr>
+        )}
         {source.streams.map((stream) => (
           <tr key={stream.id} class="stream-row">
             <td>

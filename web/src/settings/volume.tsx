@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from "preact/hooks";
 
 import { ApiError, api } from "../api";
-import { costText, count, plural, usd } from "../format";
+import { approx, costText, count, plural, usd } from "../format";
 import type { ModelSettings } from "./model";
 import {
   DECIMAL,
@@ -81,8 +81,7 @@ function costOf(estimate: Estimate, unknown: CostUnknown | null): string {
     return `cost unknown: ${COST_UNKNOWN[unknown ?? "no_provider"]}`;
   }
   if (estimate.groups > 0 && Number(estimate.cost_usd) === 0) return "free";
-  const cost = usd(estimate.cost_usd);
-  return cost.startsWith("under") ? cost : `about ${cost}`;
+  return approx(estimate.cost_usd);
 }
 
 function previewOf(estimate: Estimate, unknown: CostUnknown | null): string {

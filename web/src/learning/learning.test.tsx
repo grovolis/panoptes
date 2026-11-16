@@ -244,6 +244,24 @@ test("learning shows what triaging the rest would cost", async () => {
   ).toBeInTheDocument();
 });
 
+test("learning writes a negligible cost as under, without about", async () => {
+  open({
+    "GET /api/learning": review({
+      triage_estimate: {
+        groups: 7,
+        requests: 2,
+        cost_usd: "0.000040",
+        cost_unknown: null,
+      },
+    }),
+  });
+  expect(
+    await screen.findByText(
+      "Triaging the rest would cost under $0.0001 in 2 requests.",
+    ),
+  ).toBeInTheDocument();
+});
+
 test("learning says why the cost is unknown", async () => {
   open({
     "GET /api/learning": review({

@@ -103,16 +103,26 @@ export function rate(perHour: number | null): string {
   return `about ${count(perDay)} a day`;
 }
 
+// Below this `usd` says "under", which already says it is not exact.
+const NEGLIGIBLE_USD = 0.0001;
+
 // The API's six-decimal dollar string. Under a cent the leading zeros would
 // hide the figure, so it keeps two significant digits.
 export function usd(text: string): string {
   const dollars = Number(text);
   if (!Number.isFinite(dollars) || dollars <= 0) return "$0.00";
-  if (dollars < 0.0001) return "under $0.0001";
+  if (dollars < NEGLIGIBLE_USD) return "under $0.0001";
   if (dollars < 0.01) {
     return `$${dollars.toFixed(Math.ceil(-Math.log10(dollars)) + 1)}`;
   }
   return `$${dollars.toFixed(2)}`;
+}
+
+// An estimate's amount, with "about" unless the amount is already "under".
+export function approx(text: string): string {
+  const dollars = Number(text);
+  const written = usd(text);
+  return dollars > 0 && dollars < NEGLIGIBLE_USD ? written : `about ${written}`;
 }
 
 // A sum the hub says holds a call of unknown cost would read as a bill of

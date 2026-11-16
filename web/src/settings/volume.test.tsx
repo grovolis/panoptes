@@ -348,6 +348,19 @@ test("watching leaves out the preset settings", async () => {
   ).toHaveAttribute("href", "/settings/volume");
 });
 
+test("says one problem in one run in the singular", async () => {
+  await open({
+    "GET /api/settings/volume/preview": preview({
+      recorded: { runs: 1, triaged: 1, cost_usd: "0.012000", cost_known: true },
+    }),
+  });
+  expect(
+    screen.getByText(
+      "As set now, the last 24 hours sent 1 problem to the model in 1 run, for $0.01.",
+    ),
+  ).toBeInTheDocument();
+});
+
 test("says the recorded cost is unknown rather than a figure", async () => {
   await open({
     "GET /api/settings/volume/preview": preview({
