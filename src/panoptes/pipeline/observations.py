@@ -173,12 +173,19 @@ def stream_changes(
     now_ms: int,
     settings: PipelineSettings,
 ) -> list[tuple[int, str, dict[str, str]]]:
-    """What changed about the container, each as `(at_ms, kind, detail)` at the container's own
-    creation time, which is when it changed."""
+    """What changed about the stream, each as `(at_ms, kind, detail)` at the container's own
+    creation time, which is when it changed. A stream that is not a container, such as Home
+    Assistant's core or an add-on, changes only by being updated: its `image_id` is its version."""
     detail = {"container_id": info.container_id, "image": info.image}
     # Docker gives 0 for a creation time it cannot read, and a clock can be ahead; either would
     # be told to the model as when the container changed, so the pass's own time stands instead.
     at_ms = info.created_ms if 0 < info.created_ms <= now_ms else now_ms
+    if info.kind != "container":
+        before = None if previous is None else previous.image_id
+        # A version missing on either side is one that could not be read, not a change.
+        if not before or not info.image_id or before == info.image_id:
+            return []
+        return [(at_ms, "updated", {"from": before, "to": info.image_id})]
     if previous is None:
         # A container that was already running when Panoptes first looked did not start then.
         if now_ms - info.created_ms > settings.first_read_hours * _HOUR_MS:

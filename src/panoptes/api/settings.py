@@ -16,6 +16,7 @@ from panoptes.store.settings import (
     get_pipeline_settings,
     pipeline_bounds,
     pipeline_defaults,
+    pipeline_lengths,
     set_pipeline_settings,
     volume_of,
 )
@@ -58,12 +59,15 @@ async def _pipeline(request: Request, **extra: object) -> JSONResponse:
         for name, value in dataclasses.asdict(current).items()
     }
     bounds = {name: [int(low), int(high)] for name, (low, high) in pipeline_bounds().items()}
+    lengths = {name: [low, high] for name, (low, high) in pipeline_lengths().items()}
     return JSONResponse(
         {
             **extra,
             "values": values,
             "defaults": pipeline_defaults(),
             "bounds": bounds,
+            # The settings that are text, with their shortest and longest value.
+            "lengths": lengths,
             "after_restart": AFTER_RESTART,
         }
     )

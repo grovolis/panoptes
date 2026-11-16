@@ -24,6 +24,7 @@ from fakes.server import Verdicts, WithUsage
 from panoptes.api.app import create_app
 from panoptes.cli import main
 from panoptes.config import Settings
+from panoptes.crypto import SecretBox
 from panoptes.db import schema
 from panoptes.model.anthropic_api import AnthropicProvider
 from panoptes.model.base import Provider
@@ -397,10 +398,12 @@ async def run_once_world(
         await put_secret(conn, box, key_name("anthropic"), KEY, now_ms)
         await set_model_settings(conn, {"triage": {"preset": "anthropic"}}, box=box)
 
-    async def open_sources(engine_: AsyncEngine, docker_host: str | None) -> dict[int, Any]:
+    async def open_sources(
+        engine_: AsyncEngine, box_: SecretBox, docker_host: str | None
+    ) -> dict[int, Any]:
         return {source_id: DockerSource(client_for(fake))}
 
-    monkeypatch.setattr("panoptes.sources.local.open_local_sources", open_sources)
+    monkeypatch.setattr("panoptes.sources.local.open_sources", open_sources)
     yield fake
 
 

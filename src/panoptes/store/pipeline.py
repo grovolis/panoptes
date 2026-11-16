@@ -11,6 +11,7 @@ from sqlalchemy import Text, and_, case, cast, delete, func, literal, or_, selec
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from panoptes.crypto import SecretBox
 from panoptes.db.schema import (
     ignore_rules,
     issue_events,
@@ -28,6 +29,8 @@ from panoptes.db.schema import (
 from panoptes.pipeline.lifecycle import IssueState, Status, Transition
 from panoptes.pipeline.observations import StreamSnapshot
 from panoptes.sources.base import StreamInfo
+from panoptes.store.secrets import delete_secret, put_secret
+from panoptes.store.settings import get_pipeline_settings
 from panoptes.triage.request import Sample
 
 # Bounds on what one query hands back, far above what a small setup holds.
@@ -883,3 +886,87 @@ async def ensure_local_source(
 
 async def rename_source(conn: AsyncConnection, source_id: int, name: str) -> None:
     await conn.execute(update(sources).where(sources.c.id == source_id).values(name=name))
+
+
+# --- Home Assistant sources --------------------------------------------------------------------
+
+HA_KIND = "home_assistant"
+HA_TOKEN_PREFIX = "ha_token."  # noqa: S105  (a name, not a secret)
+_DAY_MS = 24 * 60 * 60 * 1000
+
+
+class SourceKept(ValueError):
+    """The local Docker source is set by the hub's configuration, so it is turned off, never
+    removed."""
+
+
+@dataclass(frozen=True)
+class HaSourceConfig:
+    id: int
+    # As stored, which the routes that write it check.
+    url: object
+
+
+def ha_token_name(source_id: int) -> str:
+    return f"{HA_TOKEN_PREFIX}{source_id}"
+
+
+async def add_home_assistant_source(
+    conn: AsyncConnection, box: SecretBox, *, name: str, url: str, token: str, now_ms: int
+) -> int:
+    """Add a Home Assistant source with its token sealed. It learns for as long as a new install
+    does, so that adding it causes no burst of alerts or spend."""
+    learning_days = (await get_pipeline_settings(conn)).learning_days
+    result = await conn.execute(
+        insert(sources)
+        .values(
+            kind=HA_KIND,
+            name=name,
+            config={"url": url},
+            created_ms=now_ms,
+            learning_until_ms=now_ms + learning_days * _DAY_MS,
+        )
+        .returning(sources.c.id)
+    )
+    source_id = int(result.scalar_one())
+    await put_secret(conn, box, ha_token_name(source_id), token, now_ms)
+    return source_id
+
+
+async def replace_ha_token(
+    conn: AsyncConnection, box: SecretBox, source_id: int, token: str, now_ms: int
+) -> bool:
+    """Seal a new token for the source; False when it is not a Home Assistant source."""
+    found = await conn.execute(
+        select(sources.c.id).where(sources.c.id == source_id, sources.c.kind == HA_KIND)
+    )
+    if found.first() is None:
+        return False
+    await put_secret(conn, box, ha_token_name(source_id), token, now_ms)
+    return True
+
+
+async def remove_source(conn: AsyncConnection, source_id: int) -> bool:
+    """Remove the source with everything recorded about it and its token, in the caller's
+    transaction; False when there is no such source. Raises SourceKept for the local Docker."""
+    kind = (await conn.execute(select(sources.c.kind).where(sources.c.id == source_id))).scalar()
+    if kind is None:
+        return False
+    if kind == LOCAL_KIND:
+        raise SourceKept
+    # Streams, issues and what hangs from them go with the row.
+    await conn.execute(delete(sources).where(sources.c.id == source_id))
+    await delete_secret(conn, ha_token_name(source_id))
+    return True
+
+
+async def enabled_ha_sources(conn: AsyncConnection) -> list[HaSourceConfig]:
+    rows = await conn.execute(
+        select(sources.c.id, sources.c.config)
+        .where(sources.c.kind == HA_KIND, sources.c.enabled)
+        .order_by(sources.c.id)
+    )
+    return [
+        HaSourceConfig(row.id, row.config.get("url") if isinstance(row.config, dict) else None)
+        for row in rows
+    ]

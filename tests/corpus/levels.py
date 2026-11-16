@@ -395,6 +395,38 @@ CASES: list[tuple[str, Level | None]] = [
     ("[2026-01-02 03:04:05] production.Error: wrong case", None),
     ("[2026-01-02 03:04:05] production.ERRORS: plural", None),
     ("see config.ERROR: not at the start", None),
+    # --- Home Assistant: `<date> <time> LEVEL (thread) [logger] message` ---------------------
+    (
+        "2026-11-16 10:00:00.123 DEBUG (MainThread) [homeassistant.loader] Loaded example_sensor",
+        DBG,
+    ),
+    (
+        "2026-11-16 10:00:00.123 CRITICAL (MainThread) [homeassistant.core] Example shutdown",
+        CRT,
+    ),
+    (
+        "2026-11-16 10:00:01.456 ERROR (Recorder) [homeassistant.components.recorder.core] "
+        "Error saving events: synthetic database is locked",
+        ERR,
+    ),
+    (
+        "2026-11-16 10:00:02.789 WARNING (ImportExecutor_0) [homeassistant.util.loop] "
+        "Detected blocking call inside the event loop by custom_components.example_hacs",
+        WRN,
+    ),
+    # Seconds without a fraction, as some of the Supervisor's lines have them.
+    ("2026-11-16 10:00:03 INFO (MainThread) [supervisor.addons.addon] Example add-on started", INF),
+    # The message's own words do not count once the level has been found.
+    (
+        "2026-11-16 10:00:04.000 INFO (MainThread) [homeassistant.setup] Setup of domain "
+        "example_error took 0.2 seconds",
+        INF,
+    ),
+    (
+        "2026-11-16 10:00:05.000 ERROR (SyncWorker_3) [custom_components.example_integration] "
+        "WARNING: a synthetic message with a second level in it",
+        ERR,
+    ),
     # --- Zigbee2MQTT's older prefix ----------------------------------------------------------
     ("Zigbee2MQTT:error 2026-01-02 03:04:05: Failed to ping 'hall_lamp'", ERR),
     ("Zigbee2MQTT:warn  2026-01-02 03:04:05: Device 'hall_lamp' left the network", WRN),

@@ -280,3 +280,33 @@ def test_a_new_image_records_image_changed() -> None:
             },
         )
     ]
+
+
+def home_assistant(version: str) -> StreamInfo:
+    return replace(
+        info(container_id="core", image_id=version, created_ms=0),
+        key="core",
+        name="Home Assistant Core",
+        image="Home Assistant Core",
+        log_driver="journal",
+        kind="ha_core",
+    )
+
+
+def test_a_new_version_of_a_stream_that_is_not_a_container_records_updated() -> None:
+    _, snapshot = docker_observations(None, home_assistant("2026.11.1"), now_ms=T0, settings=S)
+    later = T0 + 5 * MIN
+    assert changes(snapshot, home_assistant("2026.11.2"), later) == [
+        (later, "updated", {"from": "2026.11.1", "to": "2026.11.2"})
+    ]
+    assert changes(snapshot, home_assistant("2026.11.1"), later) == []
+
+
+def test_a_first_sighting_of_a_stream_that_is_not_a_container_records_no_change() -> None:
+    assert changes(None, home_assistant("2026.11.1")) == []
+
+
+@pytest.mark.parametrize(("before", "after"), [("", "2026.11.2"), ("2026.11.1", "")])
+def test_a_version_not_known_on_either_side_is_no_update(before: str, after: str) -> None:
+    _, snapshot = docker_observations(None, home_assistant(before), now_ms=T0, settings=S)
+    assert changes(snapshot, home_assistant(after), T0 + MIN) == []

@@ -150,12 +150,12 @@ async def _one_pass(
     from panoptes.db.engine import create_engine
     from panoptes.notify.courier import deliver_due
     from panoptes.notify.notices import report_failures
-    from panoptes.sources.local import LocalRuns, close_sources, open_local_sources
+    from panoptes.sources.local import LocalRuns, close_sources, open_sources
 
     engine = create_engine(settings.database_path)
     started_ms = time.time_ns() // 1_000_000
     try:
-        sources = await open_local_sources(engine, settings.docker_host)
+        sources = await open_sources(engine, box, settings.docker_host)
         try:
             # A dry run for this pass alone: the stored setting stays as the owner left it.
             summary = await LocalRuns(box, report, dry_run=report is not None)(engine, sources)

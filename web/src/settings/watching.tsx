@@ -19,13 +19,16 @@ import {
   asText,
   hintOf,
   labelOf,
+  textHintOf,
 } from "./labels";
 
-// A switch has no bounds, so the form, which shows what has bounds, leaves it out.
+// A switch has no bounds, so the form, which shows what has bounds or a length, leaves it out.
 export type Pipeline = {
-  values: Record<string, number | boolean>;
-  defaults: Record<string, number | boolean>;
+  values: Record<string, number | boolean | string>;
+  defaults: Record<string, number | boolean | string>;
   bounds: Record<string, [number, number]>;
+  // The settings that are text, with their shortest and longest value.
+  lengths?: Record<string, [number, number]>;
   after_restart: string[];
 };
 
@@ -74,9 +77,10 @@ export function LevelField(props: {
 
 // Those a volume preset fills are set on their own page.
 function shownNames(pipeline: Pipeline): string[] {
-  return Object.keys(pipeline.bounds).filter(
-    (name) => !PRESET_SETTINGS.includes(name),
-  );
+  return [
+    ...Object.keys(pipeline.bounds),
+    ...Object.keys(pipeline.lengths ?? {}),
+  ].filter((name) => !PRESET_SETTINGS.includes(name));
 }
 
 export function Watching() {
@@ -114,13 +118,18 @@ export function Watching() {
     );
   }
 
+  const lengths = pipeline.lengths ?? {};
+
   function submit(event: Event) {
     event.preventDefault();
     setSaved(false);
     setFieldErrors({});
     void run(async () => {
       const body = Object.fromEntries(
-        Object.keys(form).map((name) => [name, asNumber(form[name] ?? "")]),
+        Object.keys(form).map((name) => [
+          name,
+          name in lengths ? (form[name] ?? "") : asNumber(form[name] ?? ""),
+        ]),
       );
       try {
         const answer = await api<Pipeline>(
@@ -155,6 +164,21 @@ export function Watching() {
           </p>
           <div class="fields">
             {shownNames(pipeline).map((name) => {
+              const length = lengths[name];
+              if (length !== undefined) {
+                return (
+                  <TextField
+                    key={name}
+                    label={labelOf(name)}
+                    value={form[name] ?? ""}
+                    hint={textHintOf(pipeline.defaults[name], length)}
+                    error={fieldErrors[name]}
+                    onInput={(value) => {
+                      setForm({ ...form, [name]: value });
+                    }}
+                  />
+                );
+              }
               const [low, high] = pipeline.bounds[name] ?? [0, 0];
               const id = `setting-${name}`;
               const hint = hintOf(

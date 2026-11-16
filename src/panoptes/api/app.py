@@ -41,7 +41,7 @@ from panoptes.pipeline.redact import Redactor
 from panoptes.pipeline.runner import reclaim_predecessor_lease
 from panoptes.pipeline.scheduler import Scheduler
 from panoptes.sources.base import Source
-from panoptes.sources.local import LocalRuns, close_sources, open_local_sources
+from panoptes.sources.local import LocalRuns, close_sources, open_sources
 from panoptes.store.settings import get_pipeline_settings
 from panoptes.triage.dryrun import DryRunLog
 
@@ -105,7 +105,7 @@ def create_app(
         await verify_password(None, "")
         await announce_setup(engine, started.state.setup_code)
         await reclaim_predecessor_lease(engine)
-        opened = await open_local_sources(engine, settings.docker_host)
+        opened = await open_sources(engine, box, settings.docker_host)
         if sources is None:
             # The logs view reads through the same open sources as the schedule.
             started.state.sources = opened

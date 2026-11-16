@@ -167,6 +167,52 @@ test("the settings a volume preset sets are neither shown nor sent", async () =>
   });
 });
 
+test("Home Assistant's settings are shown, the label as text", async () => {
+  const homeAssistant = {
+    values: {
+      ...pipeline.values,
+      first_read_entries: 500,
+      ha_expected_offline_label: "expected_offline",
+    },
+    defaults: {
+      ...pipeline.defaults,
+      first_read_entries: 500,
+      ha_expected_offline_label: "expected_offline",
+    },
+    bounds: { ...pipeline.bounds, first_read_entries: [50, 5000] },
+    lengths: { ha_expected_offline_label: [1, 60] },
+    after_restart: [],
+  };
+  const fetched = await openWatching({
+    "GET /api/settings/pipeline": { body: homeAssistant },
+    "PATCH /api/settings/pipeline": { body: homeAssistant },
+  });
+  const entries = screen.getByLabelText(
+    "Home Assistant log entries to read the first time",
+  );
+  expect(entries).toHaveAttribute("type", "number");
+  expect(entries).toHaveValue(500);
+  const label = screen.getByLabelText(
+    "Home Assistant label of devices expected to be offline",
+  );
+  expect(label).toHaveAttribute("type", "text");
+  expect(label).toHaveValue("expected_offline");
+  expect(
+    screen.getByText("Default expected_offline. From 1 to 60 characters."),
+  ).toBeInTheDocument();
+
+  fill("Home Assistant label of devices expected to be offline", "away");
+  press("Save settings");
+  expect(await screen.findByText("Settings saved.")).toBeInTheDocument();
+  expect(fetched.to("PATCH /api/settings/pipeline")[0]?.body).toEqual({
+    resolve_after_hours: 24,
+    min_level: 30,
+    escalation_min_count: 5,
+    first_read_entries: 500,
+    ha_expected_offline_label: "away",
+  });
+});
+
 function fireSelect(label: string, value: string) {
   const select = screen.getByLabelText(label);
   (select as HTMLSelectElement).value = value;

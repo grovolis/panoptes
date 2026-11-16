@@ -36,10 +36,16 @@ async def test_settings_round_trip_and_bounds(client_signed_in: AsyncClient) -> 
     r = await client_signed_in.get("/api/settings/pipeline")
     assert r.status_code == 200
     body = r.json()
-    assert set(body) == {"values", "defaults", "bounds", "after_restart"}
+    assert set(body) == {"values", "defaults", "bounds", "lengths", "after_restart"}
     assert body["values"] == body["defaults"] == pipeline_defaults()
     assert body["bounds"] == {name: [low, high] for name, (low, high) in pipeline_bounds().items()}
-    assert set(body["bounds"]) == set(body["values"]) - {"triage_first_sightings"}
+    assert body["lengths"] == {"ha_expected_offline_label": [1, 60]}
+    assert set(body["bounds"]) == set(body["values"]) - {
+        "triage_first_sightings",
+        "ha_expected_offline_label",
+    }
+    assert body["values"]["ha_expected_offline_label"] == "expected_offline"
+    assert body["values"]["first_read_entries"] == 500
     assert body["values"]["triage_first_sightings"] is False
     assert body["after_restart"] == []
     assert body["values"]["min_level"] == 30
@@ -62,6 +68,20 @@ async def test_settings_round_trip_and_bounds(client_signed_in: AsyncClient) -> 
             "detail": INVALID,
             "fields": {"interval_seconds": f"Must be a whole number from {low} to {high}."},
         }
+
+
+async def test_the_expected_offline_label_is_changed_as_text(
+    client_signed_in: AsyncClient,
+) -> None:
+    r = await patch(client_signed_in, {"ha_expected_offline_label": "away"})
+    assert r.status_code == 200
+    assert r.json()["values"]["ha_expected_offline_label"] == "away"
+    r = await patch(client_signed_in, {"ha_expected_offline_label": "x" * 61})
+    assert r.status_code == 422
+    assert r.json() == {
+        "detail": INVALID,
+        "fields": {"ha_expected_offline_label": "Must be text of 1 to 60 characters."},
+    }
 
 
 async def test_settings_never_show_or_take_lease_keys(
