@@ -35,6 +35,12 @@ class InvalidCheckpoint(ValueError):
     """A checkpoint the source cannot read, so the stream has to start again from a time."""
 
 
+class PositionLost(InvalidCheckpoint):
+    """A checkpoint the source wrote that the system it reads could not read on from. The message
+    is one plain sentence, which the run's errors show: unlike a checkpoint of the wrong shape, it
+    says something about the system."""
+
+
 @dataclass(frozen=True)
 class ContainerState:
     status: str

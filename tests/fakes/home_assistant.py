@@ -178,6 +178,15 @@ class FakeHomeAssistant:
         self.drop_command: str | None = None
         # WebSocket commands, by type, that answer a `result` with `success: false`.
         self.failing_commands: set[str] = set()
+        # Given a log request's target and Range, whether to answer it 400, as the Supervisor
+        # does when its connection to the journal is reset before the first line.
+        self.refuse_logs: Callable[[str, str | None], bool] | None = None
+        # Given a log request's Range, how many seconds to wait before answering it, as a
+        # Supervisor on small hardware takes to serve a long range.
+        self.slow_logs: Callable[[str | None], float] | None = None
+        # What `get_config` says of Home Assistant: `NOT_RUNNING`, `STARTING`, `RUNNING` or
+        # `STOPPING`.
+        self.core_state = "RUNNING"
 
         self.requests: list[HttpRequest] = []
         # Every WebSocket command after `auth`, as sent.
@@ -357,6 +366,8 @@ class FakeHomeAssistant:
         assert scope["type"] == "http"
         while (await receive()).get("more_body"):
             pass
+        if self.slow_logs is not None and _LOGS.fullmatch(scope["path"]):
+            await asyncio.sleep(self.slow_logs(headers.get("range")))
         status, content_type, body, extra = self._respond(scope["method"], scope["path"], headers)
         await send(
             {
@@ -397,6 +408,8 @@ class FakeHomeAssistant:
         journal = self._journals.get(target)
         if journal is None:
             return _text(404, "404: Not Found")
+        if self.refuse_logs is not None and self.refuse_logs(target, range_):
+            return _text(400, "Connection reset by peer.")
         if match["boots"] and match["boot"] is None:
             # Probed for core and supervisor; the add-ons' answer is a guess.
             if target != "host":
@@ -438,7 +451,7 @@ class FakeHomeAssistant:
             "version": self.ha_version,
             "config_source": "storage",
             "recovery_mode": False,
-            "state": "RUNNING",
+            "state": self.core_state,
             "external_url": None,
             "internal_url": "http://192.0.2.10:8123",
             "currency": "EUR",

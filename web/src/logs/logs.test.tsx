@@ -396,7 +396,7 @@ test("a live read that skipped lines says so in its own words", async () => {
   expect(screen.queryByText(/Choose a shorter range/)).toBeNull();
 });
 
-test("says that Home Assistant's view shows its latest entries", async () => {
+function homeAssistantSources() {
   const home = {
     id: 2,
     name: "Home Assistant",
@@ -422,9 +422,41 @@ test("says that Home Assistant's view shows its latest entries", async () => {
     ],
   };
   const sources = (streamsDashboard().body as { sources: unknown[] }).sources;
+  return [...sources, home];
+}
+
+test("Live is off for a Home Assistant stream, even from the address", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const fetched = stubApi(
+    signedInRoutes({
+      "GET /api/dashboard": { body: { sources: homeAssistantSources() } },
+      "GET /api/streams/21/logs": logs([event(Date.now() - MIN)]),
+    }),
+  );
+  window.history.replaceState(null, "", "/logs?stream=21&live=1");
+  render(<App />);
+  await screen.findByRole("list", { name: "Events" });
+  const live = screen.getByRole("button", { name: "Live" });
+  await waitFor(() => {
+    expect(live).toHaveAttribute("aria-disabled", "true");
+  });
+  expect(live).toHaveAttribute("aria-pressed", "false");
+  expect(live).toHaveAccessibleDescription(
+    expect.stringContaining("Refresh to see newer entries."),
+  );
+  expect(screen.queryByText("Reading every 3 s")).toBeNull();
+  fireEvent.click(live);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10_000);
+  });
+  const reads = fetched.to("GET /api/streams/21/logs");
+  expect(reads.every((call) => query(call).after_ns === undefined)).toBe(true);
+});
+
+test("says that Home Assistant's view shows its latest entries", async () => {
   stubApi(
     signedInRoutes({
-      "GET /api/dashboard": { body: { sources: [...sources, home] } },
+      "GET /api/dashboard": { body: { sources: homeAssistantSources() } },
       "GET /api/streams/11/logs": logs([]),
       "GET /api/streams/21/logs": logs([]),
     }),
@@ -432,9 +464,9 @@ test("says that Home Assistant's view shows its latest entries", async () => {
   window.history.replaceState(null, "", "/logs?stream=21");
   render(<App />);
   const picker = await screen.findByLabelText("Stream");
-  const note = await screen.findByText(/latest entries/);
+  const note = await screen.findByText(/latest 500 entries/);
   expect(note).toHaveTextContent(
-    "Home Assistant's logs show the latest entries only, and some of its lines carry no time of their own, so a range may leave them out.",
+    "Home Assistant's logs show their latest 500 entries, and a line without a time of its own takes the time of the line before it, so Live cannot follow them. Refresh to see newer entries.",
   );
   expect(picker).toHaveAccessibleDescription(note.textContent);
   expect(
@@ -443,6 +475,6 @@ test("says that Home Assistant's view shows its latest entries", async () => {
   // A Docker stream needs no such note.
   fireEvent.change(picker, { target: { value: "11" } });
   await waitFor(() => {
-    expect(screen.queryByText(/latest entries/)).toBeNull();
+    expect(screen.queryByText(/latest 500 entries/)).toBeNull();
   });
 });

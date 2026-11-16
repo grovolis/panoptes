@@ -9,10 +9,14 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from accounts import BOX, Clock, Owner, sign_in
 from fakes.docker import FakeContainer, FakeDocker, client_for
+from fakes.home_assistant import TOKEN, FakeHomeAssistant
 from panoptes.api.app import create_app
+from panoptes.api.logs import NO_LIVE
 from panoptes.config import Settings
 from panoptes.db import schema
 from panoptes.sources.docker import DockerSource
+from panoptes.sources.home_assistant import VIEW_ENTRIES, HomeAssistantSource
+from panoptes.store.settings import PipelineSettings
 from seed import DAY, MIN, Seed
 
 CONTAINER = "c0ffee" + "0" * 58
@@ -419,3 +423,78 @@ async def test_an_overlong_line_from_a_terminal_marks_the_read_cut(hub: Hub) -> 
     body = await hub.logs()
     assert len(texts(body)) == 2 and texts(body)[0].startswith("lorem ipsum")
     assert texts(body)[-1] == "last" and body["truncated"] is True
+
+
+# --- Home Assistant ---------------------------------------------------------------------------
+
+
+@dataclass
+class HaHub:
+    client: AsyncClient
+    fake: FakeHomeAssistant
+    stream_id: int
+    now_ms: int
+    hub_ms: int
+
+
+@pytest.fixture
+async def ha_hub(
+    settings: Settings,
+    engine: AsyncEngine,
+    clock: Clock,
+    account: Owner,
+    fake_home_assistant: FakeHomeAssistant,
+) -> AsyncIterator[HaHub]:
+    fake = fake_home_assistant
+    # The fake's own time, which the hub's clock need not share for a range it is given.
+    now_ms = int(fake.now.timestamp() * 1000) + MIN
+    seed = Seed(engine, clock.now_ms)
+    source_id = await seed.source("Home", kind="home_assistant", config={"url": fake.base_url})
+    stream_id = await seed.stream(
+        source_id, "Home Assistant Core", key="core", container_id="core", log_driver="journal"
+    )
+    source = HomeAssistantSource(
+        fake.base_url,
+        TOKEN,
+        time_zone_fallback="UTC",
+        settings=PipelineSettings(),
+        clock=lambda: now_ms * MS,
+    )
+    await source.list_streams()
+    app = create_app(settings, engine, box=BOX, clock=clock, sources={source_id: source})
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        assert (await sign_in(client, account)).status_code == 200
+        yield HaHub(client, fake, stream_id, now_ms, clock.now_ms)
+    await source.aclose()
+
+
+async def test_a_home_assistant_log_read_twice_shows_the_same_old_lines_as_old(
+    ha_hub: HaHub,
+) -> None:
+    path = f"/api/streams/{ha_hub.stream_id}/logs"
+    params = {"from_ms": ha_hub.now_ms - DAY, "to_ms": ha_hub.now_ms}
+    first = await ha_hub.client.get(path, params=params)
+    assert first.status_code == 200, first.text
+    events = first.json()["events"]
+    assert events
+    # Core's tail begins inside a traceback whose lines carry no time: they are dated by the
+    # entries around them, never by the read.
+    newest_ns = int(ha_hub.fake.now.timestamp()) * 1_000_000_000
+    assert all(int(e["ts_ns"]) <= newest_ns for e in events)
+    second = await ha_hub.client.get(path, params=params)
+    assert second.json()["events"] == events
+    ranges = {
+        r.range for r in ha_hub.fake.requests if r.path == "/api/hassio/core/logs" and r.range
+    }
+    assert f"entries=:-{VIEW_ENTRIES - 1}:{VIEW_ENTRIES}" in ranges
+    counts = [int(r.rsplit(":", 1)[1]) for r in ranges]
+    assert max(counts) <= VIEW_ENTRIES
+
+
+async def test_a_home_assistant_log_cannot_be_followed_live(ha_hub: HaHub) -> None:
+    r = await ha_hub.client.get(
+        f"/api/streams/{ha_hub.stream_id}/logs", params={"after_ns": ha_hub.hub_ms * MS}
+    )
+    assert r.status_code == 422
+    assert r.json() == {"detail": NO_LIVE}
+    assert [x for x in ha_hub.fake.requests if x.path.startswith("/api/hassio/")] == []

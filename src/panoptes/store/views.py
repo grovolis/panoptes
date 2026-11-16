@@ -1280,6 +1280,7 @@ class LogTarget:
     enabled: bool
     # Why the stream's logs are not read, or None when they are.
     no_logs: str | None
+    source_kind: str
 
 
 async def log_target(conn: AsyncConnection, stream_id: int) -> LogTarget | None:
@@ -1295,6 +1296,7 @@ async def log_target(conn: AsyncConnection, stream_id: int) -> LogTarget | None:
                 c.logs_available,
                 c.log_driver,
                 sources.c.enabled,
+                sources.c.kind,
             )
             .join(sources, sources.c.id == c.source_id)
             .where(c.id == stream_id)
@@ -1310,4 +1312,5 @@ async def log_target(conn: AsyncConnection, stream_id: int) -> LogTarget | None:
         no_logs=no_logs_reason(
             ignored=row.ignored, logs_available=row.logs_available, log_driver=row.log_driver
         ),
+        source_kind=row.kind,
     )

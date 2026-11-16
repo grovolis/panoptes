@@ -47,6 +47,7 @@ from panoptes.sources.base import (
     ConnectionLost,
     InvalidCheckpoint,
     LogBatch,
+    PositionLost,
     Source,
     SourceUnreachable,
     StreamInfo,
@@ -562,7 +563,7 @@ async def _run_stream(
             stored = await store.get_stream(conn, source.id, info.key)
             rules = await store.get_ignore_rules(conn, None if stored is None else stored.id)
             known = await _known(conn, run, source, stored)
-        batch, reset = await _read(run, src, info, stored)
+        batch, reset, said = await _read(run, src, info, stored)
         # The work on the text runs in a thread, and before the write transaction opens, so that
         # the event loop serving HTTP and the database's writers wait for neither.
         sorted_ = (
@@ -581,6 +582,8 @@ async def _run_stream(
         await _stream_failed(run, source, info, stored, sentence)
         return sentence if isinstance(exc, ConnectionLost) else None
     tally.add(counted)
+    if said is not None:
+        tally.errors.append(f"{label}: {said}")
     return None
 
 
@@ -606,16 +609,18 @@ async def _known(
 
 async def _read(
     run: _Run, src: Source, info: StreamInfo, stored: store.StoredStream | None
-) -> tuple[LogBatch | None, bool]:
-    """The stream's new lines, if it is read, and whether its checkpoint had to start again."""
+) -> tuple[LogBatch | None, bool, str | None]:
+    """The stream's new lines, if it is read, whether its checkpoint had to start again, and the
+    source's sentence for why, when it has one for the run's errors."""
     if not info.logs_available or info.ignored:
-        return None, False
+        return None, False, None
     checkpoint = None if stored is None else stored.checkpoint
     try:
-        return await _fetch(run, src, info, checkpoint), False
-    except InvalidCheckpoint:
+        return await _fetch(run, src, info, checkpoint), False, None
+    except InvalidCheckpoint as exc:
         if checkpoint is None or stored is None:
             raise
+        said = str(exc) if isinstance(exc, PositionLost) else None
     # A checkpoint the source cannot read would fail the stream on every run. Any other error
     # leaves the checkpoint where it is, so that nothing is read twice. Starting again from the
     # last event counted bounds what is counted twice to the lines of that one millisecond, and
@@ -625,7 +630,7 @@ async def _read(
     after_ms = stored.last_event_ms
     if after_ms is not None and after_ms > run.now_ms:
         after_ms = None
-    return await _fetch(run, src, info, None, after_ms=after_ms), True
+    return await _fetch(run, src, info, None, after_ms=after_ms), True, said
 
 
 async def _fetch(

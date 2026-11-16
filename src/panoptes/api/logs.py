@@ -24,6 +24,13 @@ CONTAINER_GONE = "This stream's container no longer exists."
 NOT_READING = "Panoptes is not reading this stream's source now."
 TOO_SLOW = "Reading these logs took too long. Choose a shorter range."
 TOO_MANY = "Too many log reads at once. Try again in a moment."
+NO_LIVE = (
+    "Home Assistant's logs cannot be followed live, since many of their lines carry no time. "
+    "Refresh to see newer entries."
+)
+# A live tail reads on by time, which a journal whose lines carry no time of their own cannot
+# give: every poll would show its undated lines again.
+_NO_LIVE_KINDS = frozenset({"home_assistant"})
 # Each read streams from Docker and is parsed on the event loop, so a long range of a busy
 # container is bounded in time, and only a few run at once.
 READ_DEADLINE_S = 10.0
@@ -189,6 +196,8 @@ async def stream_logs(request: Request, stream_id: str) -> JSONResponse:
         line_bytes = min((await get_pipeline_settings(conn)).max_line_bytes, MAX_LINE_BYTES)
     if target is None:
         raise HTTPException(status_code=404, detail=NO_SUCH_STREAM)
+    if after_ns is not None and target.source_kind in _NO_LIVE_KINDS:
+        raise HTTPException(status_code=422, detail=NO_LIVE)
     if target.gone:
         raise HTTPException(status_code=404, detail=CONTAINER_GONE)
     if target.no_logs is not None:

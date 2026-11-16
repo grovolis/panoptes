@@ -332,7 +332,15 @@ export function Logs() {
   const choice = choiceOf(query);
   const sources = useSources();
   const hidden = useHidden();
-  const logs = useLogs(choice, hidden);
+  const chosen = sources?.find((s) =>
+    s.streams.some((stream) => String(stream.id) === choice.stream),
+  );
+  const fromHomeAssistant = chosen?.kind === "home_assistant";
+  // Home Assistant's journal cannot be followed by time, since many of its
+  // lines carry none; and until the sources are known, neither can be told.
+  const canFollow = sources !== null && !fromHomeAssistant;
+  const live = choice.live && canFollow;
+  const logs = useLogs({ ...choice, live }, hidden);
   const [filter, setFilter] = useState(choice.q);
   const [from, setFrom] = useState(
     choice.from === null ? "" : localInput(choice.from),
@@ -376,12 +384,8 @@ export function Logs() {
     else navigate(next, { replace: true });
   }
 
-  const chosen = sources?.find((s) =>
-    s.streams.some((stream) => String(stream.id) === choice.stream),
-  );
   const streamName =
     chosen?.streams.find((s) => String(s.id) === choice.stream)?.name ?? null;
-  const fromHomeAssistant = chosen?.kind === "home_assistant";
   const latestOnly = useId();
   const known = streamName !== null;
   const custom = choice.range === "custom";
@@ -492,11 +496,13 @@ export function Logs() {
           <button
             type="button"
             class="btn live"
-            aria-pressed={choice.live ? "true" : "false"}
-            aria-disabled={custom ? "true" : undefined}
-            aria-describedby={custom ? liveHint : undefined}
+            aria-pressed={live ? "true" : "false"}
+            aria-disabled={custom || fromHomeAssistant ? "true" : undefined}
+            aria-describedby={
+              fromHomeAssistant ? latestOnly : custom ? liveHint : undefined
+            }
             onClick={() => {
-              if (!custom) choose({ live: !choice.live });
+              if (!custom && !fromHomeAssistant) choose({ live: !choice.live });
             }}
           >
             Live
@@ -504,11 +510,12 @@ export function Logs() {
         </div>
         {fromHomeAssistant && (
           <p id={latestOnly} class="hint form-note">
-            Home Assistant's logs show the latest entries only, and some of its
-            lines carry no time of their own, so a range may leave them out.
+            Home Assistant's logs show their latest 500 entries, and a line
+            without a time of its own takes the time of the line before it, so
+            Live cannot follow them. Refresh to see newer entries.
           </p>
         )}
-        {custom && (
+        {custom && !fromHomeAssistant && (
           <p id={liveHint} class="hint form-note">
             Live follows a range that ends now.
           </p>
@@ -526,7 +533,7 @@ export function Logs() {
         <Panel
           title={streamName ?? "Logs"}
           aside={
-            choice.live
+            live
               ? hidden
                 ? "Paused while this page is hidden."
                 : "Reading every 3 s"
