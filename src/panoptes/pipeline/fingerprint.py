@@ -330,8 +330,8 @@ _STRUCTURED_ERROR = ("error", "err", "exception")
 
 # The redactor read the line as JSON text, escapes and all, and `json.loads` decodes them again:
 # `\u003d` is `=`, `\/` is `/`, so a secret it could not recognise would come out whole in the
-# title. A decoded string is therefore used only when its canonical escaping is in the line, so
-# that the redactor saw exactly that text, and when it holds nothing that cleaning removes from
+# title. Only `\"` and `\\` leave the text the redactor saw as it is, so a line with any other
+# escape is not read decoded. Decoded fields must also hold nothing that cleaning removes from
 # text: controls, surrogates and bidirectional controls.
 _UNSAFE = re.compile("[\x00-\x1f\x7f-\x9f\ud800-\udfff\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 
@@ -340,26 +340,26 @@ class _Disguised(Exception):
     pass
 
 
-def _seen(value: str, line: str) -> str:
-    if _UNSAFE.search(value) or json.dumps(value, ensure_ascii=False)[1:-1] not in line:
+def _clean(value: str) -> str:
+    if _UNSAFE.search(value):
         raise _Disguised
     return value
 
 
-def _text_of(fields: dict[str, object], keys: tuple[str, ...], line: str) -> str | None:
+def _text_of(fields: dict[str, object], keys: tuple[str, ...]) -> str | None:
     for key in keys:
         value = fields.get(key)
         if isinstance(value, str) and value.strip():
-            return _seen(value, line)
+            return _clean(value)
     return None
 
 
-def _level_of(fields: dict[str, object], line: str) -> str | None:
+def _level_of(fields: dict[str, object]) -> str | None:
     for key in _STRUCTURED_LEVEL:
         value = fields.get(key)
         if isinstance(value, str) and value.strip():
             # `Error` and `error` are one problem.
-            return _seen(value, line).lower()
+            return _clean(value).lower()
         # A bool is an int to Python and not a level.
         if isinstance(value, int | float) and not isinstance(value, bool):
             return str(value)
@@ -378,6 +378,8 @@ def _structured(line: str) -> str | None:
     line = line.strip()
     if not line.startswith("{") or len(line) > _LINE_LIMIT:
         return None
+    if "\\" in line.replace("\\\\", "").replace('\\"', ""):
+        return None
     try:
         fields = json.loads(line)
     except ValueError, RecursionError:
@@ -385,17 +387,17 @@ def _structured(line: str) -> str | None:
     if not isinstance(fields, dict):
         return None
     try:
-        message = _text_of(fields, _STRUCTURED_MESSAGE, line)
+        message = _text_of(fields, _STRUCTURED_MESSAGE)
         if message is None:
             return None
-        logger = _text_of(fields, _STRUCTURED_LOGGER, line)
+        logger = _text_of(fields, _STRUCTURED_LOGGER)
         head = " ".join(
             part
-            for part in (_level_of(fields, line), logger[:_LOGGER_LIMIT] if logger else None)
+            for part in (_level_of(fields), logger[:_LOGGER_LIMIT] if logger else None)
             if part is not None
         )
         shape = f"{head}: {message}" if head else message
-        error = _text_of(fields, _STRUCTURED_ERROR, line)
+        error = _text_of(fields, _STRUCTURED_ERROR)
     except _Disguised:
         return None
     if error is not None:

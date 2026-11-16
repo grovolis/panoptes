@@ -893,6 +893,10 @@ def test_a_secret_disguised_by_escapes_never_reaches_the_template() -> None:
         '{"msg":"plain","logger":"a\\/b"}',
         '{"level":"err\\u006fr","msg":"m"}',
         '{"msg":"tab\\there"}',
+        '{"msg":"line\\nbreak"}',
+        '{"msg":"isolate \\u2066 text"}',
+        '{"msg":"Bearer\\u0020hunter2hunter2xyz","k":"-Bearer hunter2hunter2xyz"}',
+        '{"msg":"Bearer hunter2hunter2xyz\\/","k":"Bearer hunter2hunter2xyz/"}',
         '{"msg":"caf\\u00e9"}',
     ],
 )
