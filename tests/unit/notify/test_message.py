@@ -51,6 +51,19 @@ def test_an_at_sign_before_a_space_is_left_alone() -> None:
     assert render(m, "text")[1] == f"mail me @ home, @{ZWSP}_x, @{ZWSP}9"
 
 
+def test_discord_role_and_user_mentions_are_broken() -> None:
+    m = Message("T", (Section(None, "<@&1234> <@!5678> <@9012>", True),), None)
+    assert render(m, "text")[1] == f"<@{ZWSP}&1234> <@{ZWSP}!5678> <@{ZWSP}9012>"
+
+
+def test_a_smaller_bound_is_the_cut_and_keeps_the_link() -> None:
+    m = Message("T", (Section("Summary", "y" * 3_000, True),), "https://example.org/issues/7")
+    for fmt in ("text", "html", "markdown"):
+        body = render(m, fmt, max_body=1_024)[1]
+        assert len(body) <= 1_024 and body.count("…") == 1
+        assert "https://example.org/issues/7" in body
+
+
 def test_the_title_is_tidied_and_its_mentions_broken() -> None:
     m = Message("Hi\n@channel\x1b[31m red\u202e", (), None)
     assert render(m, "html")[0] == f"Hi @{ZWSP}channel red"
