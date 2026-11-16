@@ -3,6 +3,7 @@ import { useEffect, useState } from "preact/hooks";
 import { ApiError, api } from "../api";
 import { count, usd } from "../format";
 import { ModelLine, type ModelStatus } from "../model-status";
+import { Link } from "../router";
 import {
   Badge,
   Button,
@@ -233,8 +234,9 @@ export function Spending() {
               />
             </div>
             <p class="hint">
-              A notice at 80 % and at the cap arrives with notifications in a
-              later version.
+              A notice at 80 % and at the cap goes to the channels that take
+              system notices, in{" "}
+              <Link href="/settings/notifications">Notifications</Link>.
             </p>
             <ErrorAlert message={error} />
             <p role="status" aria-live="polite" class="result notice ok">

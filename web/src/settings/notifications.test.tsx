@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, within } from "@testing-library/preact";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/preact";
 import { afterEach, expect, test, vi } from "vitest";
 
 import { App } from "../app";
@@ -165,7 +171,10 @@ test("adds an email channel and empties the password field", async () => {
     "off",
   );
   press("Add channel");
-  expect(await screen.findByText("Address set")).toBeInTheDocument();
+  expect(await screen.findByText("Mail is added.")).toBeInTheDocument();
+  expect(screen.getByText("Address set")).toBeInTheDocument();
+  // The created channel joins the list without the page reading it again.
+  expect(fetched.to("GET /api/settings/notifications")).toHaveLength(1);
   expect(
     fetched.to("POST /api/settings/notifications/channels")[0]?.body,
   ).toEqual({
@@ -304,7 +313,9 @@ test("send test shows the hub's sentence as text", async () => {
   press("Send test to Phone");
   const result = await screen.findByText("Not sent: <b>x</b>");
   expect(result).toBeInTheDocument();
-  expect(document.querySelector("b")?.textContent).not.toBe("x");
+  expect(
+    within(channelRow("Phone")).queryByText("x", { selector: "b" }),
+  ).not.toBeInTheDocument();
   // A test makes a delivery, so the table is read again.
   expect(
     fetched.to("GET /api/settings/notifications/deliveries").length,
@@ -407,6 +418,68 @@ test("remove after confirming", async () => {
   expect(
     fetched.to("DELETE /api/settings/notifications/channels/1"),
   ).toHaveLength(1);
+});
+
+test("after a removal the focus goes to the row now in its place", async () => {
+  await openPage(
+    body({ channels: [channel(), channel({ id: 2, name: "Mail" })] }),
+    { "DELETE /api/settings/notifications/channels/1": { status: 204 } },
+  );
+  press("Remove Phone");
+  fireEvent.click(screen.getByRole("button", { name: "Remove the channel" }));
+  await waitFor(() => {
+    expect(
+      screen.getByRole("button", { name: "Send test to Mail" }),
+    ).toHaveFocus();
+  });
+});
+
+test("after the last removal the focus goes to the empty list", async () => {
+  await openPage(body(), {
+    "DELETE /api/settings/notifications/channels/1": { status: 204 },
+  });
+  press("Remove Phone");
+  fireEvent.click(screen.getByRole("button", { name: "Remove the channel" }));
+  await waitFor(() => {
+    expect(screen.getByText("No channel yet. Add one below.")).toHaveFocus();
+  });
+});
+
+test("a turned-off channel can be turned on again", async () => {
+  const fetched = await openPage(
+    body({ channels: [channel({ enabled: false })] }),
+    {
+      "PATCH /api/settings/notifications/channels/1": (call) => ({
+        body: channel({
+          enabled: false,
+          ...(call.body as Record<string, unknown>),
+        }),
+      }),
+    },
+  );
+  const row = channelRow("Phone");
+  expect(within(row).getByText("Turned off")).toBeInTheDocument();
+  press("Change assignment of Phone");
+  const use = within(row).getByLabelText("Use this channel");
+  expect(use).not.toBeChecked();
+  fireEvent.click(use);
+  fireEvent.click(within(row).getByRole("button", { name: "Save assignment" }));
+  await waitFor(() => {
+    expect(within(row).queryByText("Turned off")).not.toBeInTheDocument();
+  });
+  expect(
+    fetched.to("PATCH /api/settings/notifications/channels/1")[0]?.body,
+  ).toEqual({
+    alerts: true,
+    digest: false,
+    notices: true,
+    enabled: true,
+  });
+});
+
+test("the digest time takes a colon on a phone's keyboard", async () => {
+  await openPage();
+  expect(screen.getByLabelText("Digest time")).not.toHaveAttribute("inputmode");
 });
 
 test("cancelling a removal keeps the channel", async () => {
@@ -582,6 +655,21 @@ test("deliveries table shows Failed with its error", async () => {
   expect(within(table).getByText("Waiting to retry")).toBeInTheDocument();
   expect(within(table).getByText("Logged (dry run)")).toBeInTheDocument();
   expect(within(table).getByText("A removed channel")).toBeInTheDocument();
+});
+
+test("a delivery's error is shown as text", async () => {
+  await openPage(body(), {}, [
+    delivery({
+      status: "failed",
+      attempts: 6,
+      error: "<img src=x onerror=alert(1)>",
+    }),
+  ]);
+  const table = await screen.findByRole("table", { name: "Recent deliveries" });
+  expect(
+    within(table).getByText("<img src=x onerror=alert(1)>"),
+  ).toBeInTheDocument();
+  expect(table.querySelector("img")).toBeNull();
 });
 
 test("no deliveries yet says so", async () => {
