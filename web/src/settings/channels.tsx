@@ -251,6 +251,8 @@ export function SecretField(props: {
   inputRef: RefObject<HTMLInputElement | null>;
   hint?: string;
   error?: string;
+  // Told that something was typed, never what.
+  onEdit?: () => void;
 }) {
   const id = useId();
   const described = [
@@ -264,6 +266,7 @@ export function SecretField(props: {
       <label for={id}>{props.label}</label>
       <input
         ref={props.inputRef}
+        onInput={props.onEdit}
         id={id}
         class="input"
         type="password"

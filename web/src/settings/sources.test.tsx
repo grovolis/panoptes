@@ -169,6 +169,23 @@ test("a name typed for the new source goes with it", async () => {
   });
 });
 
+test("a passing test's result goes when the address or the token is edited", async () => {
+  await openPage([], {
+    "POST /api/sources/home-assistant/test": passed(),
+  });
+  fill("Address", URL_);
+  const token = screen.getByLabelText("Access token");
+  fireEvent.input(token, { target: { value: TOKEN } });
+  press("Test");
+  expect(await screen.findByText(/The connection works/)).toBeInTheDocument();
+  fill("Address", "http://ha2.example.org:8123");
+  expect(screen.queryByText(/The connection works/)).toBeNull();
+  press("Test");
+  expect(await screen.findByText(/The connection works/)).toBeInTheDocument();
+  fireEvent.input(token, { target: { value: OTHER_TOKEN } });
+  expect(screen.queryByText(/The connection works/)).toBeNull();
+});
+
 test("a failing test shows the hub's sentence and adds nothing", async () => {
   const fetched = await openPage([], {
     "POST /api/sources/home-assistant/test": {
@@ -253,6 +270,34 @@ test("replaces the token without ever showing it", async () => {
   for (const input of document.querySelectorAll("input")) {
     expect(input.value).not.toBe(OTHER_TOKEN);
   }
+});
+
+test("the row's state is read again after the token is replaced", async () => {
+  await openPage([home({ state: "unreachable", error: "Old failure." })], {
+    "GET /api/sources": [
+      {
+        body: {
+          sources: [home({ state: "unreachable", error: "Old failure." })],
+        },
+      },
+      { body: { sources: [home({ state: "healthy", error: null })] } },
+    ],
+    "PUT /api/sources/2/token": { body: { token_set: true } },
+  });
+  const ha = row("Home Assistant");
+  expect(within(ha).getByText("Old failure.")).toBeInTheDocument();
+  press("Replace token of Home Assistant");
+  fireEvent.input(within(ha).getByLabelText("New access token"), {
+    target: { value: OTHER_TOKEN },
+  });
+  fireEvent.click(within(ha).getByRole("button", { name: "Replace token" }));
+  expect(await screen.findByText("The token is replaced.")).toBeVisible();
+  await waitFor(() => {
+    expect(
+      within(row("Home Assistant")).getByText("Healthy"),
+    ).toBeInTheDocument();
+  });
+  expect(screen.queryByText("Old failure.")).toBeNull();
 });
 
 test("a refused token stays out of the page and the box stays open", async () => {

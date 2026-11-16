@@ -164,6 +164,7 @@ async function reachModel(extra: Parameters<typeof stubApi>[0] = {}) {
     }),
     "GET /api/setup/docker": { body: docker },
     "GET /api/sources": { body: { sources: [] } },
+    "POST /api/setup/home-assistant/skip": { status: 204 },
     "GET /api/settings/presets": { body: { presets } },
     "GET /api/settings/model": { body: model() },
     "GET /api/settings/volume": { body: { preset: "balanced" } },
@@ -453,6 +454,7 @@ test("the owner chooses whether to watch the Docker host, then goes on", async (
     "GET /api/setup/docker": { body: docker },
     "POST /api/setup/docker": { body: { ...docker, watching: false } },
     "GET /api/sources": { body: { sources: [] } },
+    "POST /api/setup/home-assistant/skip": { status: 204 },
     "GET /api/settings/presets": { body: { presets } },
     "GET /api/settings/model": { body: model() },
   });
@@ -644,6 +646,7 @@ async function reachHomeAssistant(extra: Parameters<typeof stubApi>[0] = {}) {
     }),
     "GET /api/setup/docker": { body: docker },
     "GET /api/sources": { body: { sources: [] } },
+    "POST /api/setup/home-assistant/skip": { status: 204 },
     "GET /api/settings/presets": { body: { presets } },
     "GET /api/settings/model": { body: model() },
     ...extra,
@@ -692,14 +695,34 @@ test("the Home Assistant step tests, adds and goes on", async () => {
   ).toBeInTheDocument();
 });
 
-test("the Home Assistant step can be skipped without a request", async () => {
+test("the Home Assistant step is skipped through its route, and goes on", async () => {
   const fetched = await reachHomeAssistant();
   press("Skip for now");
   expect(
     await screen.findByRole("heading", { name: "Choose a model provider" }),
   ).toBeInTheDocument();
+  expect(fetched.to("POST /api/setup/home-assistant/skip")).toHaveLength(1);
   expect(fetched.to("POST /api/setup/home-assistant")).toHaveLength(0);
   expect(fetched.to("POST /api/sources/home-assistant")).toHaveLength(0);
+});
+
+test("a refused skip shows its sentence and stays on the step", async () => {
+  await reachHomeAssistant({
+    "POST /api/setup/home-assistant/skip": {
+      status: 500,
+      body: { detail: "The hub could not skip the step." },
+    },
+  });
+  press("Skip for now");
+  expect(
+    await screen.findByText("The hub could not skip the step."),
+  ).toBeVisible();
+  expect(
+    screen.getByRole("heading", { name: "Add Home Assistant" }),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole("heading", { name: "Choose a model provider" }),
+  ).toBeNull();
 });
 
 test("a refused Home Assistant add shows the hub's sentence and keeps the step", async () => {
@@ -1004,6 +1027,7 @@ test("chooses volume and privacy and goes on to notifications", async () => {
     ],
     "GET /api/setup/docker": { body: docker },
     "GET /api/sources": { body: { sources: [] } },
+    "POST /api/setup/home-assistant/skip": { status: 204 },
     "GET /api/settings/presets": { body: { presets } },
     "GET /api/settings/model": { body: model() },
     "GET /api/settings/volume": { body: { preset: "balanced" } },

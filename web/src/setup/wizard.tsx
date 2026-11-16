@@ -469,7 +469,15 @@ function DockerHost(props: { resumed: boolean; onContinue: () => void }) {
 function HomeAssistant(props: { onContinue: () => void }) {
   const [added, setAdded] = useState<Source | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const skipping = useAction();
   const id = useId();
+
+  function skip() {
+    void skipping.run(async () => {
+      await api("POST", "/api/setup/home-assistant/skip");
+      props.onContinue();
+    });
+  }
 
   // A reload after adding it must not offer to add it again.
   useEffect(() => {
@@ -516,13 +524,16 @@ function HomeAssistant(props: { onContinue: () => void }) {
             onAdded={setAdded}
           />
         )}
+        <ErrorAlert message={skipping.error} />
       </div>
       <footer>
         <span class="left">
           Panoptes only reads Home Assistant, and keeps its token sealed.
         </span>
         {added === null ? (
-          <Button onClick={props.onContinue}>Skip for now</Button>
+          <Button disabled={skipping.busy} onClick={skip}>
+            Skip for now
+          </Button>
         ) : (
           <Button primary onClick={props.onContinue}>
             Continue

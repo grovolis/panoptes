@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { SOURCE_BADGES } from "../dashboard/dashboard";
@@ -95,6 +95,13 @@ export function useSourceList() {
     setSources((list) =>
       (list ?? []).map((s) => (s.id === id ? { ...s, token_set: true } : s)),
     );
+    // The state and error were about the token just replaced.
+    try {
+      const read = await api<{ sources: Source[] }>("GET", SOURCES);
+      setSources(read.sources);
+    } catch {
+      // The replacement stands; the list is read again on the next visit.
+    }
   }
 
   async function remove(id: number): Promise<void> {
@@ -225,13 +232,19 @@ export function HomeAssistantForm(props: {
         placeholder="http://homeassistant.local:8123"
         hint={ADDRESS_HINT}
         error={errors.url}
-        onInput={setUrl}
+        onInput={(text) => {
+          setOutcome(null);
+          setUrl(text);
+        }}
       />
       <SecretField
         label="Access token"
         inputRef={token}
         hint={TOKEN_HINT}
         error={errors.token}
+        onEdit={() => {
+          setOutcome(null);
+        }}
       />
       <TestResult outcome={outcome} />
       <ErrorAlert message={testing.error} />
@@ -592,7 +605,6 @@ function SourceRow(props: {
 export function SourcesPage() {
   const found = useSourceList();
   const [notice, setNotice] = useState<string | null>(null);
-  const noticeId = useId();
   const status = useRef<HTMLParagraphElement>(null);
   const { sources } = found;
   const hasHome = sources?.some((s) => s.kind === HOME_ASSISTANT_KIND) ?? false;
@@ -607,7 +619,6 @@ export function SourcesPage() {
   return (
     <div class="stack">
       <p
-        id={noticeId}
         ref={status}
         tabIndex={-1}
         role="status"
