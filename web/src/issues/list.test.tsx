@@ -8,6 +8,7 @@ import {
 import { expect, test, vi } from "vitest";
 
 import { App } from "../app";
+import css from "../style.css?raw";
 import {
   press,
   signedInRoutes,
@@ -147,6 +148,16 @@ test("the where cell keeps the stream and the source whole and wraps only betwee
   expect(cells[0]).toHaveTextContent("app · docker · nas");
   expect(parts(cells[0])).toEqual(["app ·", "docker · nas"]);
   expect(parts(cells[1])).toEqual(["docker · nas"]);
+});
+
+test("a where part longer than its cell may break, and otherwise stays whole", () => {
+  // `nowrap` would defeat `overflow-wrap`; an inline block wraps between parts first and
+  // breaks inside one only when it is wider than the cell.
+  const rule = /\.where-part \{([^}]*)\}/.exec(css)?.[1] ?? "";
+  expect(rule).toContain("display: inline-block;");
+  expect(rule).toContain("max-width: 100%;");
+  expect(rule).toContain("overflow-wrap: anywhere;");
+  expect(rule).not.toContain("nowrap");
 });
 
 test("filters in the address open the list on them, and an empty list says so per filter", async () => {

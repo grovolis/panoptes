@@ -295,3 +295,23 @@ def test_telegram_keeps_its_own_4_096() -> None:
     body = render(digest(items=50), "html", max_body=4_096)[1]
     assert len(body) <= 4_096 and parsed(body).open == []
     assert "And " in body and "more." in body
+
+
+@pytest.mark.parametrize("limit", [1_500, 3_000, 8_000])
+def test_a_long_note_is_fitted_within_the_limit(limit: int) -> None:
+    message = digest()
+    note = "Not listed: " + "a long note " * 1_000
+    message = Message(
+        message.title,
+        message.sections,
+        message.link,
+        headline=message.headline,
+        items=message.items,
+        counts=(("Source", "New"), ("nas", "2"), (note,)),
+        footer=message.footer,
+    )
+    body = render_email_html(message, max_body=limit)
+    assert len(body) <= limit
+    tags = Tags()
+    tags.feed(body)
+    assert tags.open == []

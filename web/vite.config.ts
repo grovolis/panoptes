@@ -12,5 +12,7 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: ["./src/test-setup.ts"],
     unstubGlobals: true,
+    // The stylesheet as text, for the tests of a rule that jsdom does not lay out.
+    css: { include: [/style\.css\?raw$/] },
   },
 });

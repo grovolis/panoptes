@@ -210,13 +210,33 @@ def _counts(counts: tuple[tuple[str, ...], ...]) -> str:
     return _row(table + _notes(counts))
 
 
+_NOTE_OPEN = f'<div style="{_SMALL};padding-top:8px">'
+_NOTE_CLOSE = "</div>"
+
+
 def _notes(counts: tuple[tuple[str, ...], ...]) -> str:
     # A row of one cell, after the header.
     return "".join(
-        f'<div style="{_SMALL};padding-top:8px">{_untrusted(row[0])}</div>'
-        for row in counts[1:]
-        if len(row) == 1
+        _NOTE_OPEN + _untrusted(row[0]) + _NOTE_CLOSE for row in counts[1:] if len(row) == 1
     )
+
+
+def _notes_row(counts: tuple[tuple[str, ...], ...], room: int) -> str:
+    """The notes on their own row, cut like a section to fit `room`, or nothing."""
+    room -= len(_row(""))
+    parts: list[str] = []
+    for row in counts[1:]:
+        if len(row) != 1:
+            continue
+        frame = len(_NOTE_OPEN) + len(_NOTE_CLOSE)
+        if room - frame <= len(CUT):
+            break
+        kept, cut = fitted(clean_text(Section(None, row[0], True), "html"), "html", room - frame)
+        parts.append(_NOTE_OPEN + kept + _NOTE_CLOSE)
+        room -= frame + len(kept)
+        if cut:
+            break
+    return _row("".join(parts)) if parts else ""
 
 
 def _link(link: str) -> str:
@@ -252,8 +272,7 @@ def render_email_html(message: Message, *, max_body: int) -> str:
         return paragraphs(message, "html", title, max_body)
     # What was left out is short and says what is missing, so its room is kept before anything
     # else, and it stays when the table does not fit.
-    notes = _notes(message.counts)
-    notes = _row(notes) if notes else ""
+    notes = _notes_row(message.counts, room)
     sections, room = _sections(message.sections, room - len(notes))
     room += len(notes)
     counts = _counts(message.counts) if message.counts else ""

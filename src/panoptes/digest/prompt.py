@@ -29,7 +29,7 @@ masked, or the name of a health observation such as a container that keeps resta
 - "summary": a one-sentence assessment written when the problem was found, or an empty string.
 - "source" and "stream": the host and the container or component it was found on; the stream is \
 null for a problem of the host as a whole.
-- "count": how many times it occurred in the period, by the hour.
+- "count": how many times it occurred in the period, by the hour; an observation has none.
 - "flapping": true for a problem that keeps stopping and coming back.
 - "known_since_learning": true for a problem that was already there while Panoptes learned what \
 is normal for its source; it has been going on for days without anyone minding.

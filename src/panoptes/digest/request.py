@@ -82,7 +82,7 @@ def build_digest_request(
         return cut_bytes(hide_name(redact_for_model(value, redactor)), SAMPLE_BYTES)
 
     def entry(item: DigestItem) -> dict[str, Any]:
-        return {
+        fields: dict[str, Any] = {
             "category": item.category,
             "severity": item.severity,
             "title": text(item.title),
@@ -93,6 +93,10 @@ def build_digest_request(
             "flapping": item.flapping,
             "known_since_learning": item.known_since_learning,
         }
+        # An observation is not counted by the hour; its 0 would reach the summary as a fact.
+        if item.kind == "observation":
+            del fields["count"]
+        return fields
 
     counts: dict[str, dict[str, dict[str, int]]] = {}
     for source_name, streams in digest.counts.items():

@@ -207,7 +207,9 @@ async def add_rule(
     )
     rule_id = int(result.scalar_one())
     resolved = 0
-    if kind == "stream":
+    # A stream rule without a stream is refused by the route; read here as every stream, it
+    # would resolve every open log issue.
+    if kind == "stream" and stream_id is not None:
         resolved = await _resolve_matching(conn, stream_id, None, now_ms)
     elif kind == "regex":
         resolved = await _resolve_matching(conn, stream_id, value, now_ms)
