@@ -15,6 +15,7 @@ test("lists the settings pages", async () => {
     ["Model providers", "/settings/model"],
     ["Volume and privacy", "/settings/volume"],
     ["Spending", "/settings/spending"],
+    ["Notifications", "/settings/notifications"],
     ["Dry run", "/settings/dry-run"],
     ["Watching", "/settings/watching"],
     ["Diagnostics", "/settings/diagnostics"],

@@ -93,6 +93,10 @@ export function DryRun() {
             hub's log instead of sending them. It needs no key and spends
             nothing. A provider and a model must be chosen first.
           </p>
+          <p>
+            Notifications are written to the hub's log too, test messages
+            included, instead of being sent to their channels.
+          </p>
         </div>
       </Panel>
       <Panel title="What it does not do">
