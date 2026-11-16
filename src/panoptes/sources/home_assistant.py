@@ -23,6 +23,8 @@ from panoptes.pipeline.normalise import clean_text
 from panoptes.pipeline.observations import Observation
 from panoptes.pipeline.types import RawLine
 from panoptes.sources.base import (
+    ChecksUnreadable,
+    ConnectionLost,
     ContainerGone,
     ContainerState,
     InvalidCheckpoint,
@@ -32,9 +34,22 @@ from panoptes.sources.base import (
     StreamInfo,
 )
 from panoptes.sources.ha_client import _CURSOR, BAD_RESPONSE, HaClient, TextReply
+from panoptes.sources.ha_health import (
+    integrations,
+    newest_start_ms,
+    offline_devices,
+    repairs,
+    run_errors,
+)
 from panoptes.store.settings import PipelineSettings
 
-__all__ = ["HomeAssistantSource", "line_time", "parse_lines"]
+__all__ = ["CHECKS_UNREADABLE", "HomeAssistantSource", "line_time", "parse_lines"]
+
+CHECKS_UNREADABLE = (
+    "Home Assistant did not answer its health checks in a form Panoptes could read, so what they "
+    "found last stands."
+)
+_RUN_DOMAINS = ("automation", "script")
 
 PREVIOUS_BOOT_ENTRIES = 200
 # The journals whose previous boot the Supervisor is known to serve.
@@ -231,6 +246,9 @@ class HomeAssistantSource:
         # stream first seen when the two differ has just come back from a restart.
         self._boot_seen: str | None = None
         self._boot_before: str | None = None
+        # For automations and scripts, the newest start of a run that had ended when the last
+        # checks were read: only an error in a run after it is news.
+        self._runs_after_ms: dict[str, int] = {}
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -239,7 +257,50 @@ class HomeAssistantSource:
         self.settings = settings
 
     async def health(self) -> list[Observation]:
-        return []
+        pass_ns = self._pass_start_ns if self._pass_start_ns is not None else self._clock()
+        settings = self.settings
+        try:
+            listed = await self._client.ws({"type": "repairs/list_issues"})
+            entries = await self._client.ws({"type": "config_entries/get"})
+            devices = await self._client.ws({"type": "config/device_registry/list"})
+            entities = await self._client.ws({"type": "config/entity_registry/list"})
+            labels = await self._client.ws({"type": "config/label_registry/list"})
+            states = await self._client.ws({"type": "get_states"})
+            traces = {
+                domain: await self._client.ws({"type": "trace/list", "domain": domain})
+                for domain in _RUN_DOMAINS
+            }
+        except ConnectionLost:
+            raise
+        except SourceUnreachable:
+            # One command refused, while the source answers: its logs are still read.
+            raise ChecksUnreadable(CHECKS_UNREADABLE) from None
+        finally:
+            await self._client.close_ws()
+        issues = listed.get("issues") if isinstance(listed, dict) else None
+        lists = (entries, devices, entities, labels, states, *traces.values())
+        if not isinstance(issues, list) or not all(isinstance(value, list) for value in lists):
+            raise ChecksUnreadable(CHECKS_UNREADABLE)
+        found = [
+            *repairs(issues),
+            *integrations(entries),
+            *offline_devices(
+                devices, entities, states, labels, label=settings.ha_expected_offline_label
+            ),
+        ]
+        # After a restart nothing is remembered, so the runs of the interval before this pass
+        # are taken for new: an error reported just before the restart is seen once more, under
+        # the same key, which only keeps its issue open.
+        since_ms = pass_ns // 1_000_000 - settings.interval_seconds * 1000
+        marks = {}
+        for domain in _RUN_DOMAINS:
+            after_ms = self._runs_after_ms.get(domain, since_ms)
+            found.extend(run_errors(traces[domain], domain=domain, after_ms=after_ms))
+            newest = newest_start_ms(traces[domain], domain=domain)
+            marks[domain] = after_ms if newest is None else max(after_ms, newest)
+        # Only once every check has been read, so that checks that fail lose no error.
+        self._runs_after_ms = marks
+        return found
 
     async def list_streams(self) -> list[StreamInfo]:
         self._pass_start_ns = self._clock()

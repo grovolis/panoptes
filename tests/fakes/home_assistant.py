@@ -174,6 +174,10 @@ class FakeHomeAssistant:
         self.failing = False
         # The next WebSocket command closes its session unanswered.
         self.drop_next_command = False
+        # The next WebSocket command of this type closes its session unanswered.
+        self.drop_command: str | None = None
+        # WebSocket commands, by type, that answer a `result` with `success: false`.
+        self.failing_commands: set[str] = set()
 
         self.requests: list[HttpRequest] = []
         # Every WebSocket command after `auth`, as sent.
@@ -480,12 +484,14 @@ class FakeHomeAssistant:
         while True:
             message = await socket.receive_json()
             self.commands.append(message)
-            if self.drop_next_command:
+            kind = message.get("type") if isinstance(message, dict) else None
+            if self.drop_next_command or (kind is not None and kind == self.drop_command):
                 self.drop_next_command = False
+                self.drop_command = None
                 await socket.close(code=1011)
                 return
             id_ = message.get("id") if isinstance(message, dict) else None
-            if self.failing:
+            if self.failing or kind in self.failing_commands:
                 await socket.send_json(_error(id_, "unknown_error", "Synthetic failure."))
                 continue
             if not isinstance(id_, int):

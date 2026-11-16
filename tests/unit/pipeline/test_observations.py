@@ -310,3 +310,19 @@ def test_a_first_sighting_of_a_stream_that_is_not_a_container_records_no_change(
 def test_a_version_not_known_on_either_side_is_no_update(before: str, after: str) -> None:
     _, snapshot = docker_observations(None, home_assistant(before), now_ms=T0, settings=S)
     assert changes(snapshot, home_assistant(after), T0 + MIN) == []
+
+
+def test_a_version_that_reads_as_empty_for_one_pass_keeps_the_last_known() -> None:
+    _, known = docker_observations(None, home_assistant("2026.11.1"), now_ms=T0, settings=S)
+    _, unread = docker_observations(known, home_assistant(""), now_ms=T0 + MIN, settings=S)
+    assert unread.image_id == "2026.11.1"
+    later = T0 + 2 * MIN
+    assert changes(unread, home_assistant("2026.11.2"), later) == [
+        (later, "updated", {"from": "2026.11.1", "to": "2026.11.2"})
+    ]
+
+
+def test_a_container_s_image_is_never_carried_over() -> None:
+    _, known = docker_observations(None, info(), now_ms=T0, settings=S)
+    _, unread = docker_observations(known, info(image_id=""), now_ms=T0 + MIN, settings=S)
+    assert unread.image_id == ""

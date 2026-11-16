@@ -202,7 +202,7 @@ async def save_stream(
         "name": info.name,
         "container_id": info.container_id,
         "image": info.image,
-        "image_id": info.image_id,
+        "image_id": snapshot.image_id,
         "created_ms": info.created_ms,
         "log_driver": info.log_driver,
         "logs_available": info.logs_available,

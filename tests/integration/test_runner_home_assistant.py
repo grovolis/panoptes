@@ -15,14 +15,23 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from accounts import BOX
 from fakes.docker import FakeContainer, FakeDocker, client_for
-from fakes.home_assistant import TOKEN, FakeHomeAssistant
+from fakes.home_assistant import (
+    TOKEN,
+    FakeHomeAssistant,
+    config_entry,
+    device,
+    entity,
+    repair,
+    state,
+    trace,
+)
 from panoptes.crypto import SecretBox, derive_key
 from panoptes.db import schema
 from panoptes.pipeline.observations import Observation
 from panoptes.pipeline.runner import RunSummary, run_once
 from panoptes.sources.base import ConnectionLost, Source, SourceUnreachable
 from panoptes.sources.docker import DockerSource
-from panoptes.sources.home_assistant import HomeAssistantSource
+from panoptes.sources.home_assistant import CHECKS_UNREADABLE, HomeAssistantSource
 from panoptes.sources.local import TOKEN_UNREADABLE, URL_UNUSABLE, close_sources, open_sources
 from panoptes.store import pipeline as store
 from panoptes.store.model import set_model_settings
@@ -43,17 +52,19 @@ REPAIR = Observation(
 
 
 class CheckedSource(HomeAssistantSource):
-    """The Home Assistant source with findings about itself set by the test, as Task 4's checks
-    will make them."""
+    """The Home Assistant source, whose findings about itself a test can set in place of its
+    checks over the fake."""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.found: list[Observation] = []
+        self.found: list[Observation] | None = None
         self.failure: Exception | None = None
 
     async def health(self) -> list[Observation]:
         if self.failure is not None:
             raise self.failure
+        if self.found is None:
+            return await super().health()
         return list(self.found)
 
 
@@ -325,6 +336,162 @@ async def test_a_health_finding_is_raised_for_the_source_and_clears(world: World
     await world.run()
     [cleared] = [i for i in await world.issues(world.ha_id) if i.kind == "observation"]
     assert cleared.status == "resolved"
+
+
+def healthy(fake: FakeHomeAssistant) -> None:
+    fake.repairs = []
+    fake.config_entries = [config_entry("entry0001", "example_mqtt_bridge", "Example broker")]
+    fake.devices = [device("device0001", "Example lamp", ["entry0001"])]
+    fake.entities = [entity("light.example_lamp", "device0001")]
+    fake.labels = []
+    fake.states = [state("light.example_lamp", "on")]
+    fake.traces = []
+
+
+def just_now(fake: FakeHomeAssistant) -> dict[str, str]:
+    moment = fake.now.isoformat()
+    return {"start": moment, "finish": moment}
+
+
+async def observations(world: World) -> dict[str, Any]:
+    return {i.key: i for i in await world.issues(world.ha_id) if i.kind == "observation"}
+
+
+async def test_each_check_raises_an_observation_of_the_source_and_clears_once_fixed(
+    world: World,
+) -> None:
+    fake = world.ha
+    healthy(fake)
+    fake.repairs = [repair("example_issue", domain="example_domain")]
+    fake.config_entries[0]["state"] = "setup_error"
+    fake.states = [state("light.example_lamp", "unavailable")]
+    fake.traces = [
+        trace("automation", "example_night", "run0001", "error", timestamp=just_now(fake)),
+        trace("script", "example_scene", "run0002", "error", timestamp=just_now(fake)),
+    ]
+    summary = await world.run()
+    assert summary.errors == ()
+    found = await observations(world)
+    assert {key: (i.stream_id, i.hard_rule, i.title) for key, i in found.items()} == {
+        "obs:repair:example_domain:example_issue": (
+            None,
+            False,
+            "A repair is open in Home Assistant: example_domain, example_issue",
+        ),
+        "obs:integration:entry0001": (
+            None,
+            False,
+            "An integration is not working in Home Assistant: Example broker",
+        ),
+        "obs:device_offline:device0001": (
+            None,
+            False,
+            "A device is offline in Home Assistant: Example lamp",
+        ),
+        "obs:automation_error:example_night": (
+            None,
+            False,
+            "An automation failed in Home Assistant: example_night",
+        ),
+        "obs:script_error:example_scene": (
+            None,
+            False,
+            "A script failed in Home Assistant: example_scene",
+        ),
+    }
+
+    # Each problem put right; the error runs stay in the traces, already told.
+    fake.repairs[0]["ignored"] = True
+    fake.config_entries[0]["state"] = "loaded"
+    fake.states = [state("light.example_lamp", "on")]
+    for _ in range(2):
+        assert (await world.run()).errors == ()
+    assert {key: i.status for key, i in (await observations(world)).items()} == dict.fromkeys(
+        found, "resolved"
+    )
+    source = await world.source_row(world.ha_id)
+    assert (source.last_error, source.unreachable_since_ms) == (None, None)
+
+
+async def test_what_a_check_found_is_redacted_before_it_is_stored(world: World) -> None:
+    fake = world.ha
+    healthy(fake)
+    fake.config_entries[0].update(
+        title="Broker password=not-a-real-password",
+        state="setup_error",
+        reason="Could not log in to mqtt://owner:not-a-real-password@192.0.2.20",
+    )
+    await world.run()
+    [found] = (await observations(world)).values()
+    samples = await world.rows(schema.issue_samples, schema.issue_samples.c.issue_id == found.id)
+    stored = json.dumps([found.title, *(row.text for row in samples)])
+    assert samples
+    assert "not-a-real-password" not in stored
+    assert found.title.startswith("An integration is not working in Home Assistant: Broker")
+
+
+async def test_a_check_refused_keeps_the_findings_and_the_logs_are_still_read(
+    world: World,
+) -> None:
+    await world.run()
+    before = await observations(world)
+    assert before
+    world.ha.failing_commands = {"get_states"}
+    world.ha.journal("core").append(
+        core_line(world.ha, "ERROR", "homeassistant.components.example_new", "Synthetic crash")
+    )
+    summary = await world.run()
+    assert summary.errors == (f"Home: {CHECKS_UNREADABLE}",)
+    assert summary.events_read == 1
+    source = await world.source_row(world.ha_id)
+    assert (source.last_error, source.unreachable_since_ms) == (None, None)
+    after = await observations(world)
+    assert set(after) == set(before)
+    assert {(i.status, i.clear_runs) for i in after.values()} <= {
+        ("new", 0),
+        ("open", 0),
+        ("untriaged", 0),
+    }
+
+
+async def test_a_learning_source_s_findings_are_settled_and_later_ones_go_to_triage(
+    world: World,
+) -> None:
+    fake = world.ha
+    healthy(fake)
+    fake.states = [state("light.example_lamp", "unavailable")]
+    await world.run()
+    [learnt] = (await observations(world)).values()
+    assert (learnt.status, learnt.verdict, learnt.during_learning) == ("untriaged", None, True)
+    assert await world.rows(schema.alert_queue) == []
+
+    await world.end_learning(world.ha_id)
+    fake.devices.append(device("device0002", "Example heater", []))
+    fake.entities.append(entity("climate.example_heater", "device0002"))
+    fake.states.append(state("climate.example_heater", "unavailable"))
+    async with world.engine.begin() as conn:
+        await set_model_settings(conn, {"triage": {"preset": "anthropic"}}, box=BOX)
+    summary = await world.run(dry_run=True)
+    assert summary.errors == ()
+    groups = [g for _, built in world.built for g in json.loads(built.request.data)["groups"]]
+    heater = "A device is offline in Home Assistant: Example heater"
+    assert [(g["kind"], g["reason"]) for g in groups if g["title"] == heater] == [
+        ("observation", "new")
+    ]
+
+
+async def test_a_version_that_reads_as_empty_for_a_pass_keeps_the_last_known(
+    world: World,
+) -> None:
+    await world.run()
+    world.ha.core.version = ""
+    assert (await world.run()).errors == ()
+    assert (await world.streams(world.ha_id))["core"].image_id == "2026.11.1"
+    assert await world.rows(schema.stream_changes) == []
+    world.ha.core.version = "2026.11.2"
+    await world.run()
+    [change] = await world.rows(schema.stream_changes)
+    assert (change.kind, change.detail) == ("updated", {"from": "2026.11.1", "to": "2026.11.2"})
 
 
 @pytest.mark.parametrize(
