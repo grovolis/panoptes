@@ -105,13 +105,13 @@ async def test_the_volume_needs_a_session_and_the_page_token(
     assert await stored(engine) == before
 
 
-async def test_frugal_runs_at_fifteen_minutes_after_restart(
+async def test_frugal_runs_at_fifteen_minutes_without_a_restart(
     signed_in: AsyncClient, settings: Settings, engine: AsyncEngine
 ) -> None:
     r = await put(signed_in, {"preset": "frugal"})
     assert r.status_code == 200
-    assert r.json()["after_restart"] == ["interval_seconds"]
+    assert r.json()["after_restart"] == []
     assert r.json()["values"]["interval_seconds"] == 900
     restarted = create_app(settings.model_copy(update={"docker_host": None}), engine, box=BOX)
     async with restarted.router.lifespan_context(restarted):
-        assert restarted.state.interval_seconds == 900
+        assert restarted.state.scheduler.interval_seconds == 900

@@ -29,8 +29,9 @@ NOT_A_PRESET = "Must be frugal, balanced or thorough."
 MAX_BODY_BYTES = 16_384
 MAX_FIELDS = 50
 MAX_KEY_ECHOED = 80
-# Read only when the hub starts its schedule.
-AFTER_RESTART = ["interval_seconds"]
+# The settings the hub reads only when it starts; there are none now that the schedule reads its
+# interval before each sleep, and the web app still reads the list.
+AFTER_RESTART: list[str] = []
 
 router = APIRouter()
 

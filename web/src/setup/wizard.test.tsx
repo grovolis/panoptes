@@ -140,7 +140,7 @@ const pipeline = {
   values: { interval_seconds: 300, min_level: 30 },
   defaults: { interval_seconds: 300, min_level: 30 },
   bounds: { interval_seconds: [30, 86400], min_level: [10, 50] },
-  after_restart: ["interval_seconds"],
+  after_restart: [],
 };
 
 const preview = {
@@ -929,11 +929,7 @@ test("chooses volume and privacy and goes on to notifications", async () => {
   ).toBeInTheDocument();
   expect(screen.queryByText(/Last 24 hours/)).toBeNull();
   fireEvent.click(frugal);
-  expect(
-    await screen.findByText(
-      "Frugal is set. The change to seconds between runs applies after the hub restarts.",
-    ),
-  ).toBeInTheDocument();
+  expect(await screen.findByText("Frugal is set.")).toBeInTheDocument();
   expect(fetched.to("PUT /api/settings/volume")[0]?.body).toEqual({
     preset: "frugal",
   });

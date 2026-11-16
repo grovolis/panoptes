@@ -144,7 +144,7 @@ test("the settings a volume preset sets are neither shown nor sent", async () =>
           triage_min_level: [10, 50],
           interval_seconds: [30, 86400],
         },
-        after_restart: ["interval_seconds"],
+        after_restart: [],
       },
     },
     "PATCH /api/settings/pipeline": { body: pipeline },

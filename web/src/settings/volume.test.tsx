@@ -33,7 +33,7 @@ const pipeline = {
     triage_context_lines: [0, 5],
     min_level: [10, 50],
   },
-  after_restart: ["interval_seconds"],
+  after_restart: [],
 };
 
 function preview(overrides: Record<string, unknown> = {}) {
@@ -110,16 +110,35 @@ test("chooses a preset", async () => {
     },
   });
   fireEvent.click(screen.getByRole("radio", { name: "Frugal" }));
-  expect(
-    await screen.findByText(
-      "Frugal is set. The change to seconds between runs applies after the hub restarts.",
-    ),
-  ).toBeInTheDocument();
+  expect(await screen.findByText("Frugal is set.")).toBeInTheDocument();
+  expect(screen.queryByText(/restarts/)).not.toBeInTheDocument();
   expect(fetched.to("PUT /api/settings/volume")[0]?.body).toEqual({
     preset: "frugal",
   });
   expect(screen.getByRole("radio", { name: "Frugal" })).toBeChecked();
   expect(screen.getByLabelText("Seconds between runs")).toHaveValue(900);
+});
+
+test("says so when the hub reports a changed setting that waits for a restart", async () => {
+  await open({
+    "GET /api/settings/pipeline": {
+      body: { ...pipeline, after_restart: ["triage_samples"] },
+    },
+    "PUT /api/settings/volume": {
+      body: {
+        ...pipeline,
+        after_restart: ["triage_samples"],
+        preset: "frugal",
+        values: { ...VALUES, triage_samples: 1 },
+      },
+    },
+  });
+  fireEvent.click(screen.getByRole("radio", { name: "Frugal" }));
+  expect(
+    await screen.findByText(
+      "Frugal is set. The change to sample lines sent with each problem applies after the hub restarts.",
+    ),
+  ).toBeInTheDocument();
 });
 
 test("shows the preview for each preset", async () => {
