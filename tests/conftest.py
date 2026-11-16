@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from accounts import KEY, PASSWORD, SECRET, SECRET_KEY, USERNAME, Clock, Owner
 from fakes.anthropic import FakeAnthropic
 from fakes.docker import FakeDocker, client_for
+from fakes.home_assistant import FakeHomeAssistant
 from fakes.notify import FakeSmtp, FakeWebhook
 from fakes.openai import FakeOpenAI
 from panoptes.api.app import create_app
@@ -201,6 +202,15 @@ async def fake_anthropic() -> AsyncIterator[FakeAnthropic]:
 async def fake_openai() -> AsyncIterator[FakeOpenAI]:
     """A fake OpenAI-compatible API on a free local port."""
     fake = FakeOpenAI()
+    await fake.start()
+    yield fake
+    await fake.stop()
+
+
+@pytest.fixture
+async def fake_home_assistant() -> AsyncIterator[FakeHomeAssistant]:
+    """A fake Home Assistant OS, its REST and WebSocket APIs, on a free local port."""
+    fake = FakeHomeAssistant()
     await fake.start()
     yield fake
     await fake.stop()
