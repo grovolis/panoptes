@@ -68,6 +68,8 @@ export type IssueDetail = IssueRow & {
   baseline_per_hour: number | null;
   events: Happening[];
   changes: Change[];
+  first_logged_ms: number | null;
+  last_logged_ms: number | null;
   assessment: Assessment | null;
 };
 
@@ -207,9 +209,17 @@ function Tags(props: { issue: IssueRow }) {
   );
 }
 
-function Where(props: { issue: IssueRow }) {
+// Lines are logged a little before a pass sees them; only a longer gap is worth saying, as
+// when the first pass reads a backlog.
+const LOGGED_EARLIER_MS = 5 * 60_000;
+
+function Where(props: { issue: IssueDetail }) {
   const { issue } = props;
-  const first = `first seen ${clock(issue.first_seen_ms)}, ${times(issue.count)} since`;
+  const logged = issue.first_logged_ms;
+  const first =
+    logged !== null && logged < issue.first_seen_ms - LOGGED_EARLIER_MS
+      ? `first logged ${clock(logged)}, seen ${times(issue.count)} since`
+      : `first seen ${clock(issue.first_seen_ms)}, ${times(issue.count)} since`;
   if (issue.stream === null) {
     return (
       <>
@@ -687,6 +697,18 @@ function Details(props: {
           <>
             <dt>Usual rate</dt>
             <dd>{rate(issue.baseline_per_hour)}</dd>
+          </>
+        )}
+        {issue.first_logged_ms !== null && (
+          <>
+            <dt>First logged</dt>
+            <dd>{clock(issue.first_logged_ms)}</dd>
+          </>
+        )}
+        {issue.last_logged_ms !== null && (
+          <>
+            <dt>Last logged</dt>
+            <dd>{clock(issue.last_logged_ms)}</dd>
           </>
         )}
         <dt>First seen</dt>

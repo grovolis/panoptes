@@ -258,6 +258,10 @@ class IssueDetail:
     baseline_per_hour: float | None
     events: list[IssueEvent]
     changes: list[StreamChange]
+    # When the problem was logged, from its stored samples; the issue's own times are when
+    # Panoptes saw it, which is later for the backlog of a first pass.
+    first_logged_ms: int | None
+    last_logged_ms: int | None
     # Exactly as stored; only the detail reads it, and the API shapes it.
     verdict: Any
 
@@ -1065,6 +1069,11 @@ async def issue_detail(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> 
             .limit(MAX_SAMPLES)
         )
     ]
+    logged = (
+        await conn.execute(
+            select(func.min(s.at_ms), func.max(s.at_ms)).where(s.issue_id == issue_id)
+        )
+    ).one()
     last_hour = now_ms - now_ms % _HOUR_MS
     first_hour = last_hour - (DETAIL_HOURS - 1) * _HOUR_MS
     counted = (await hour_counts(conn, [issue_id], first_hour, last_hour)).get(issue_id, {})
@@ -1103,6 +1112,8 @@ async def issue_detail(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> 
         baseline_per_hour=row.baseline_per_hour,
         events=events,
         changes=changes,
+        first_logged_ms=logged[0],
+        last_logged_ms=logged[1],
         verdict=row.verdict,
     )
 

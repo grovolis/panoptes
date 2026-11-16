@@ -474,6 +474,22 @@ async def test_a_rule_that_matches_slowly_is_stopped_by_its_budget(
     assert rule.problem == "This pattern took too long on a log line and was passed over."
 
 
+async def test_first_pass_over_an_old_container_records_no_change(env: Env) -> None:
+    env.fake.add("app", created=docker_ts((T0 - 30 * DAY) * 1_000_000), lines=[err("job 4 failed")])
+    await env.run(T0)
+    assert await env.changes() == []
+    # The container is still watched: its stream and its problem are recorded.
+    assert (await env.stream("app")).gone is False
+    assert len(await env.issues()) == 1
+
+
+async def test_first_pass_over_a_new_container_records_its_creation_time(env: Env) -> None:
+    env.fake.add("app", created=docker_ts((T0 - MIN) * 1_000_000), lines=[err("job 4 failed")])
+    await env.run(T0)
+    [change] = await env.changes()
+    assert (change.kind, change.at_ms) == ("created", T0 - MIN)
+
+
 async def test_recreated_container_is_the_same_stream_and_records_a_change(env: Env) -> None:
     old = env.fake.add("app", lines=[err("job 4 failed")])
     await env.run(T0)
@@ -1347,7 +1363,8 @@ async def test_lines_stamped_ahead_of_the_clock_never_hold_the_stream_or_count_t
         counted.append((await env.run(now + k * 5 * MIN)).events_read)
     # Each line stamped right is read once; the lines stamped ahead wait for the clock.
     assert counted == [1, 1, 1, 1, 1]
-    assert [c.kind for c in await env.changes()] == ["created"]
+    # The fake's container was created long before this clock's now, so it was not new.
+    assert [c.kind for c in await env.changes()] == []
     titles = {i.title: i.count for i in await env.issues() if i.kind == "log"}
     assert titles == {"ERROR backup <n> failed": 5}
     assert caplog.text.count("ahead of this clock") == 1
@@ -1372,7 +1389,7 @@ async def test_a_stream_left_ahead_of_the_clock_resets_once_and_then_reads_on(en
         counted.append((await env.run(now + k * 5 * MIN)).events_read)
     # One reset, which reads the first-read window again once; then each new line once.
     assert counted == [2, 1, 1, 1]
-    assert [c.kind for c in await env.changes()] == ["created", "checkpoint_reset"]
+    assert [c.kind for c in await env.changes()] == ["checkpoint_reset"]
 
 
 async def test_hitting_the_open_issue_cap_is_logged_once(

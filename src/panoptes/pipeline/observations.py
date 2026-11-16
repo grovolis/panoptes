@@ -167,15 +167,24 @@ def _exited(
 
 
 def stream_changes(
-    previous: StreamSnapshot | None, info: StreamInfo
-) -> list[tuple[str, dict[str, str]]]:
+    previous: StreamSnapshot | None,
+    info: StreamInfo,
+    *,
+    now_ms: int,
+    settings: PipelineSettings,
+) -> list[tuple[int, str, dict[str, str]]]:
+    """What changed about the container, each as `(at_ms, kind, detail)` at the container's own
+    creation time, which is when it changed."""
     detail = {"container_id": info.container_id, "image": info.image}
     if previous is None:
-        return [("created", detail)]
+        # A container that was already running when Panoptes first looked did not start then.
+        if now_ms - info.created_ms > settings.first_read_hours * _HOUR_MS:
+            return []
+        return [(info.created_ms, "created", detail)]
     # A new image always means a new container, so the image change says both.
     if previous.image_id != info.image_id:
         changed = {**detail, "previous_image_id": previous.image_id, "image_id": info.image_id}
-        return [("image_changed", changed)]
+        return [(info.created_ms, "image_changed", changed)]
     if previous.container_id != info.container_id:
-        return [("created", detail)]
+        return [(info.created_ms, "created", detail)]
     return []

@@ -238,10 +238,10 @@ async def mark_gone(conn: AsyncConnection, source_id: int, listed: Collection[st
 
 
 async def record_change(
-    conn: AsyncConnection, stream_id: int, now_ms: int, kind: str, detail: Mapping[str, str]
+    conn: AsyncConnection, stream_id: int, at_ms: int, kind: str, detail: Mapping[str, str]
 ) -> None:
     await conn.execute(
-        insert(stream_changes).values(stream_id=stream_id, at_ms=now_ms, kind=kind, detail=detail)
+        insert(stream_changes).values(stream_id=stream_id, at_ms=at_ms, kind=kind, detail=detail)
     )
 
 

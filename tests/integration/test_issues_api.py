@@ -162,6 +162,52 @@ async def test_issue_detail_has_24_hours_with_zeros_and_its_changes(
     assert body["assessment"] is None
 
 
+async def test_detail_says_when_the_problem_was_logged_beside_when_it_was_seen(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    issue = await seed.issue(source, stream, "ERROR x")
+    # The backlog of a first pass: logged yesterday evening, seen at the pass.
+    logged = seed.now_ms - DAY + H
+    for slot, at_ms in (("recent", logged + 7 * 60_000), ("first", logged)):
+        await seed.insert(
+            schema.issue_samples, issue_id=issue, at_ms=at_ms, slot=slot, text="ERROR x"
+        )
+    body = (await signed_in.get(f"/api/issues/{issue}")).json()
+    assert body["first_logged_ms"] == logged
+    assert body["last_logged_ms"] == logged + 7 * 60_000
+    assert body["first_logged_ms"] < body["first_seen_ms"]
+
+
+async def test_detail_without_samples_has_no_logged_times(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    issue = await seed.observation(source, None, "stopped")
+    body = (await signed_in.get(f"/api/issues/{issue}")).json()
+    assert body["first_logged_ms"] is None
+    assert body["last_logged_ms"] is None
+
+
+async def test_a_change_at_a_containers_creation_time_shows_for_an_issue_first_seen_later(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    issue = await seed.issue(source, stream, "ERROR x")
+    created = seed.now_ms - 3 * H
+    await seed.insert(
+        schema.stream_changes,
+        stream_id=stream,
+        at_ms=created,
+        kind="created",
+        detail={"image": "example/app:2"},
+    )
+    body = (await signed_in.get(f"/api/issues/{issue}")).json()
+    assert [(c["at_ms"], c["kind"]) for c in body["changes"]] == [(created, "created")]
+
+
 @pytest.mark.parametrize("path", ["404", "0", "x", "9" * 30, "-1"])
 async def test_unknown_issue_is_404(signed_in: AsyncClient, path: str) -> None:
     r = await signed_in.get(f"/api/issues/{path}")
