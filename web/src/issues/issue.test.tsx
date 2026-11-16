@@ -85,6 +85,8 @@ function detail(overrides: Body = {}): Body {
         detail: { image: "example/app:2", container_id: "c2" },
       },
     ],
+    first_logged_ms: new Date(2026, 10, 3, 9, 12, 41).getTime(),
+    last_logged_ms: NEWEST + 1_000,
     assessment: null,
     ...overrides,
   };
@@ -183,6 +185,51 @@ test("shows the issue as the design lays it out", async () => {
   expect(
     items.map((item) => item.firstChild?.nextSibling?.firstChild?.textContent),
   ).toEqual(["Got worse", "First seen"]);
+});
+
+test("says when a backlog was logged beside when it was seen", async () => {
+  const logged = new Date(2026, 9, 15, 22, 33).getTime();
+  open(
+    detail({
+      first_seen_ms: new Date(2026, 9, 16, 10, 30).getTime(),
+      last_seen_ms: new Date(2026, 9, 16, 10, 30).getTime(),
+      count: 2,
+      first_logged_ms: logged,
+      last_logged_ms: logged + 7 * MIN,
+    }),
+  );
+  await screen.findByRole("heading", { level: 1 });
+  expect(screen.getByText(/on nas/)).toHaveTextContent(
+    "app on nas · first logged 15 Oct 22:33, seen 2 times since",
+  );
+  const details = screen.getByRole("region", { name: "Details" });
+  const value = (label: string) =>
+    within(details).getByText(label).nextSibling?.textContent;
+  expect(value("First logged")).toBe("15 Oct 22:33");
+  expect(value("Last logged")).toBe("15 Oct 22:40");
+  expect(value("First seen")).toBe("16 Oct 10:30");
+  expect(value("Last seen")).toBe("16 Oct 10:30");
+});
+
+test("an issue with no samples shows only when it was seen", async () => {
+  open(
+    detail({
+      kind: "observation",
+      stream: null,
+      samples: [],
+      first_logged_ms: null,
+      last_logged_ms: null,
+    }),
+  );
+  await screen.findByRole("heading", { level: 1 });
+  const details = screen.getByRole("region", { name: "Details" });
+  expect(within(details).queryByText("First logged")).toBeNull();
+  expect(within(details).queryByText("Last logged")).toBeNull();
+  expect(within(details).getByText("First seen")).toBeInTheDocument();
+  expect(within(details).getByText("Last seen")).toBeInTheDocument();
+  expect(screen.getByText(/first seen 3 Nov 09:12/)).toHaveTextContent(
+    "nas · first seen 3 Nov 09:12, 41 times since",
+  );
 });
 
 test("issue history marks alert sent", async () => {

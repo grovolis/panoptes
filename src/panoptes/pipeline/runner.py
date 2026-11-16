@@ -636,8 +636,10 @@ async def _stream_failed(
             stream_id = await store.save_stream(
                 conn, source.id, info, snapshot, run.now_ms, error=sentence
             )
-            for kind, detail in stream_changes(None, info):
-                await store.record_change(conn, stream_id, run.now_ms, kind, detail)
+            for at_ms, kind, detail in stream_changes(
+                None, info, now_ms=run.now_ms, settings=run.settings
+            ):
+                await store.record_change(conn, stream_id, at_ms, kind, detail)
     except Exception as exc:
         # Already in the run's errors; saying it twice would not help.
         _sentence(exc, f"the error of stream {info.key!a} of source {source.id}")
@@ -662,9 +664,11 @@ async def _record_stream(
         checkpoint = None if stored is None else stored.checkpoint
         if not await store.claim_checkpoint(conn, stream_id, checkpoint, batch.checkpoint):
             raise _AlreadyRead
-    changes = stream_changes(previous, info) + ([("checkpoint_reset", {})] if reset else [])
-    for kind, detail in changes:
-        await store.record_change(conn, stream_id, run.now_ms, kind, detail)
+    changes = stream_changes(previous, info, now_ms=run.now_ms, settings=run.settings)
+    if reset:
+        changes.append((run.now_ms, "checkpoint_reset", {}))
+    for at_ms, kind, detail in changes:
+        await store.record_change(conn, stream_id, at_ms, kind, detail)
     tally = _Tally()
     if sorted_ is not None:
         for rule_id in sorted_.timed_out:

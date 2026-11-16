@@ -210,29 +210,46 @@ def test_every_observation_has_a_title_and_a_detail() -> None:
         assert observation.title and observation.detail
 
 
-def test_a_stream_seen_for_the_first_time_is_created() -> None:
-    assert stream_changes(None, info()) == [
-        ("created", {"container_id": "c" * 64, "image": "example/app:1.0"})
+def changes(previous: StreamSnapshot | None, stream: StreamInfo, now_ms: int = T0) -> list[Any]:
+    return stream_changes(previous, stream, now_ms=now_ms, settings=S)
+
+
+def test_first_sighting_of_an_old_container_records_no_change() -> None:
+    assert changes(None, info(created_ms=T0 - 30 * 24 * 60 * MIN)) == []
+
+
+def test_first_sighting_of_a_container_just_outside_the_window_records_no_change() -> None:
+    window = S.first_read_hours * 60 * MIN
+    assert changes(None, info(created_ms=T0 - window - 1)) == []
+    assert len(changes(None, info(created_ms=T0 - window))) == 1
+
+
+def test_first_sighting_of_a_new_container_records_its_creation() -> None:
+    created = T0 - 10 * MIN
+    assert changes(None, info(created_ms=created)) == [
+        (created, "created", {"container_id": "c" * 64, "image": "example/app:1.0"})
     ]
 
 
 def test_an_unchanged_container_is_no_change() -> None:
     _, snapshot = docker_observations(None, info(), now_ms=T0, settings=S)
-    assert stream_changes(snapshot, info()) == []
+    assert changes(snapshot, info()) == []
 
 
-def test_a_container_recreated_from_the_same_image_is_created_again() -> None:
+def test_a_recreated_container_records_created_at_its_creation_time() -> None:
     _, snapshot = docker_observations(None, info(), now_ms=T0, settings=S)
-    assert stream_changes(snapshot, info(container_id="d" * 64)) == [
-        ("created", {"container_id": "d" * 64, "image": "example/app:1.0"})
+    recreated = info(container_id="d" * 64, created_ms=T0 - 2 * MIN)
+    assert changes(snapshot, recreated) == [
+        (T0 - 2 * MIN, "created", {"container_id": "d" * 64, "image": "example/app:1.0"})
     ]
 
 
-def test_a_new_image_is_an_image_change() -> None:
+def test_a_new_image_records_image_changed() -> None:
     _, snapshot = docker_observations(None, info(), now_ms=T0, settings=S)
-    changed = stream_changes(snapshot, info(container_id="d" * 64, image_id="sha256:" + "cd" * 32))
-    assert changed == [
+    swapped = info(container_id="d" * 64, image_id="sha256:" + "cd" * 32, created_ms=T0 - 2 * MIN)
+    assert changes(snapshot, swapped) == [
         (
+            T0 - 2 * MIN,
             "image_changed",
             {
                 "container_id": "d" * 64,

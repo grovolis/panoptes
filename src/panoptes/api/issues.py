@@ -118,6 +118,8 @@ async def issue(request: Request, issue_id: str) -> JSONResponse:
         baseline_per_hour=found.baseline_per_hour,
         events=[dataclasses.asdict(e) for e in found.events],
         changes=[dataclasses.asdict(c) for c in found.changes],
+        first_logged_ms=found.first_logged_ms,
+        last_logged_ms=found.last_logged_ms,
         assessment=assessment_body(found.verdict),
     )
     return JSONResponse(body)
