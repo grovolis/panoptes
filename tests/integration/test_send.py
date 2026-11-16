@@ -2,6 +2,7 @@ import asyncio
 import logging
 import threading
 import warnings
+from dataclasses import replace
 
 import pytest
 from apprise.plugins.custom_json import NotifyJSON
@@ -9,6 +10,7 @@ from urllib3.exceptions import InsecureRequestWarning
 
 from fakes.notify import FakeSmtp, FakeWebhook
 from panoptes.notify import send as send_module
+from panoptes.notify.addresses import EmailForm, email_url
 from panoptes.notify.message import Message, Section
 from panoptes.notify.send import SENTENCES, SendResult, send
 
@@ -72,6 +74,37 @@ async def test_sends_email(fake_smtp: FakeSmtp) -> None:
     content = html_part.get_content()
     assert "<img" not in content and "&lt;img src=x" in content
     assert "<p><b>Summary</b><br>" in content
+
+
+async def test_email_from_the_form_carries_the_sender_name(fake_smtp: FakeSmtp) -> None:
+    form = EmailForm(
+        "127.0.0.1", fake_smtp.port, "none", "", "", "hub@example.org", "owner@example.org"
+    )
+    named = email_url(replace(form, sender_name="Smith, Panoptes"))
+    assert await send(named, message()) == SendResult(True, None)
+    assert await send(email_url(form), message()) == SendResult(True, None)
+    with_name, bare = fake_smtp.messages
+    assert with_name["From"].addresses[0].display_name == "Smith, Panoptes"
+    assert str(with_name["From"]) == '"Smith, Panoptes" <hub@example.org>'
+    assert with_name["From"].addresses[0].addr_spec == "hub@example.org"
+    assert str(bare["From"]) == "hub@example.org"
+    assert with_name["To"].addresses[0].addr_spec == "owner@example.org"
+
+
+async def test_email_from_the_literal_default_name(fake_smtp: FakeSmtp) -> None:
+    form = EmailForm(
+        "127.0.0.1",
+        fake_smtp.port,
+        "none",
+        "",
+        "",
+        "hub@example.org",
+        "owner@example.org",
+        "Panoptes",
+    )
+    assert await send(email_url(form), message()) == SendResult(True, None)
+    [mail] = fake_smtp.messages
+    assert str(mail["From"]) == "Panoptes <hub@example.org>"
 
 
 async def test_failed_send_never_shows_the_address(

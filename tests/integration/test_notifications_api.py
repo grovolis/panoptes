@@ -186,6 +186,73 @@ async def test_add_an_email_channel(
     assert stored is not None and stored.startswith("mailtos://")
 
 
+async def test_an_email_channel_keeps_its_sender_name_sealed(
+    signed_in: AsyncClient, engine: AsyncEngine, box: SecretBox, caplog: pytest.LogCaptureFixture
+) -> None:
+    name = "Panoptes Alerts"
+    with caplog.at_level(logging.DEBUG):
+        r = await send(
+            signed_in,
+            "POST",
+            CHANNELS,
+            channel(kind="email", url=OMIT, email=EMAIL | {"sender_name": name}),
+        )
+        listed = await signed_in.get(SETTINGS)
+    assert r.status_code == 201
+    for text in (r.text, listed.text, caplog.text):
+        assert name not in text and "Panoptes%20Alerts" not in text
+    async with engine.connect() as conn:
+        stored = await channel_url(conn, box, r.json()["id"])
+    assert stored is not None and "Panoptes%20Alerts" in stored
+    # Replacing the address without a name leaves the channel on the bare address.
+    path = f"{CHANNELS}/{r.json()['id']}/address"
+    assert (await send(signed_in, "PUT", path, {"email": EMAIL})).status_code == 204
+    async with engine.connect() as conn:
+        stored = await channel_url(conn, box, r.json()["id"])
+    assert stored is not None and "Panoptes" not in stored
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "x" * 61,
+        "Pano\nptes",
+        "Pano<ptes",
+        'Say "hi"',
+        "password=hunter2hunter2",
+        5,
+        "a:b",
+        "Evil %3Cceo@bank.com%3E",
+        "A%0D%0ABcc%3A x@evil.org",
+        "=?utf-8?b?SGk=?=",
+        "x@example.org",
+        "C++",
+        " Panoptes",
+    ],
+)
+async def test_a_bad_sender_name_is_named_and_never_repeated(
+    signed_in: AsyncClient, name: object, caplog: pytest.LogCaptureFixture
+) -> None:
+    form = EMAIL | {"sender_name": name}
+    mail = await add(signed_in, kind="email", url=OMIT, email=EMAIL)
+    with caplog.at_level(logging.DEBUG):
+        r = await send(
+            signed_in, "POST", CHANNELS, channel(name="Other", kind="email", url=OMIT, email=form)
+        )
+        put = await send(signed_in, "PUT", f"{CHANNELS}/{mail['id']}/address", {"email": form})
+    expected = {
+        "email.sender_name": (
+            "Must be at most 60 letters, digits, spaces and . , - _ ( ) & ! /, with no space at "
+            "the start or end or two in a row, and nothing that looks like a secret."
+        )
+    }
+    assert refusal(r) == expected
+    assert put.status_code == 422 and put.json()["fields"] == expected
+    if isinstance(name, str):
+        assert name not in r.text + put.text + caplog.text
+    assert len((await signed_in.get(SETTINGS)).json()["channels"]) == 1
+
+
 async def test_add_a_pushover_channel(
     signed_in: AsyncClient, engine: AsyncEngine, box: SecretBox
 ) -> None:

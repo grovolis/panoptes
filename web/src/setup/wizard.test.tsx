@@ -1159,6 +1159,7 @@ test("a channel's secrets are not left in the page after adding", async () => {
   fill("Password", PASSWORD);
   fill("Sender", "panoptes@example.org");
   fill("Recipient", "owner@example.org");
+  expect(screen.getByLabelText("Sender name")).toHaveValue("Panoptes");
   expect(screen.getByLabelText("Password")).toHaveAttribute("type", "password");
   press("Add channel");
   expect(await screen.findByText("Mail is added.")).toBeInTheDocument();
@@ -1173,7 +1174,7 @@ test("a channel's secrets are not left in the page after adding", async () => {
         email: unknown;
       }
     ).email,
-  ).toMatchObject({ password: PASSWORD });
+  ).toMatchObject({ password: PASSWORD, sender_name: "Panoptes" });
 });
 
 test("a refused channel stays on the step with the hub's sentence and no secret", async () => {

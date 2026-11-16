@@ -165,6 +165,9 @@ test("adds an email channel and empties the password field", async () => {
   fill("Password", PASSWORD);
   fill("Sender", "panoptes@example.org");
   fill("Recipient", "owner@example.org");
+  // The name the mail arrives from starts as Panoptes, and goes with the rest of the form.
+  expect(screen.getByLabelText("Sender name")).toHaveValue("Panoptes");
+  fill("Sender name", "  Panoptes Alerts ");
   expect(screen.getByLabelText("Password")).toHaveAttribute("type", "password");
   expect(screen.getByLabelText("Password")).toHaveAttribute(
     "autocomplete",
@@ -191,6 +194,7 @@ test("adds an email channel and empties the password field", async () => {
       password: PASSWORD,
       sender: "panoptes@example.org",
       recipient: "owner@example.org",
+      sender_name: "Panoptes Alerts",
     },
   });
   for (const input of document.querySelectorAll("input")) {
@@ -198,6 +202,45 @@ test("adds an email channel and empties the password field", async () => {
   }
   expect(document.body.innerHTML).not.toContain(PASSWORD);
   expect(screen.getByLabelText("Name")).toHaveValue("");
+  // The next channel starts from the default again.
+  expect(screen.getByLabelText("Sender name")).toHaveValue("Panoptes");
+});
+
+test("an email address is replaced with the default sender name offered", async () => {
+  const mail = channel({ name: "Mail", kind: "email" });
+  const fetched = await openPage(body({ channels: [mail] }), {
+    "PUT /api/settings/notifications/channels/1/address": { status: 204 },
+  });
+  press("Replace address of Mail");
+  const row = channelRow("Mail");
+  // The stored name is sealed and never shown; Panoptes is the default, not what is stored.
+  expect(within(row).getByLabelText("Sender name")).toHaveValue("Panoptes");
+  for (const [label, value] of [
+    ["Server", "smtp.example.org"],
+    ["Port", "587"],
+    ["Sender", "panoptes@example.org"],
+    ["Recipient", "owner@example.org"],
+  ] as const) {
+    fireEvent.input(within(row).getByLabelText(label), { target: { value } });
+  }
+  fireEvent.click(within(row).getByRole("button", { name: "Replace address" }));
+  expect(
+    await screen.findByText("The address is replaced."),
+  ).toBeInTheDocument();
+  expect(
+    fetched.to("PUT /api/settings/notifications/channels/1/address")[0]?.body,
+  ).toEqual({
+    email: {
+      host: "smtp.example.org",
+      port: 587,
+      security: "starttls",
+      username: "",
+      password: "",
+      sender: "panoptes@example.org",
+      recipient: "owner@example.org",
+      sender_name: "Panoptes",
+    },
+  });
 });
 
 test("adds a Pushover channel and an Apprise URL with their secrets emptied", async () => {
@@ -273,6 +316,26 @@ test("refuses a channel with no assignment before sending", async () => {
   ).toBeInTheDocument();
   expect(fetched.to("POST /api/settings/notifications/channels")).toHaveLength(
     0,
+  );
+});
+
+test("a refused sender name is shown under its field", async () => {
+  await openPage(body({ channels: [] }), {
+    "POST /api/settings/notifications/channels": {
+      status: 422,
+      body: {
+        detail: "Some settings are not valid.",
+        fields: { "email.sender_name": "Must be at most 60 characters." },
+      },
+    },
+  });
+  fill("Name", "Mail");
+  fill("Sender name", "Panoptes: hub");
+  press("Add channel");
+  const sentence = await screen.findByText("Must be at most 60 characters.");
+  expect(sentence).toBeInTheDocument();
+  expect(screen.getByLabelText("Sender name")).toHaveAccessibleDescription(
+    /Must be at most 60 characters\./,
   );
 });
 
