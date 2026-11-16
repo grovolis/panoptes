@@ -122,7 +122,24 @@ const CHANGES: Record<string, string> = {
   created: "Started as a new container",
   image_changed: "Image changed",
   checkpoint_reset: "Log read again from its last event",
+  updated: "Updated",
 };
+
+// What the change says of itself: an update names the versions it moved
+// between, which are the source's own text and shown as text.
+function changeWords(change: Change): string {
+  const { from, to } = change.detail;
+  if (
+    change.kind === "updated" &&
+    typeof from === "string" &&
+    typeof to === "string" &&
+    from !== "" &&
+    to !== ""
+  ) {
+    return `Updated from ${from} to ${to}`;
+  }
+  return CHANGES[change.kind] ?? change.kind;
+}
 
 // Five minutes either side of the newest sample.
 const AROUND_MS = 5 * 60_000;
@@ -773,7 +790,7 @@ function Changes(props: { changes: Change[] }) {
           {props.changes.map((change, index) => (
             <li key={`${String(change.at_ms)}-${String(index)}`}>
               <span>
-                <b>{CHANGES[change.kind] ?? change.kind}</b>{" "}
+                <b>{changeWords(change)}</b>{" "}
                 <time dateTime={new Date(change.at_ms).toISOString()}>
                   {clock(change.at_ms)}
                 </time>

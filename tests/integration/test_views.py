@@ -403,6 +403,55 @@ async def test_activity_is_the_ten_newest_in_words(seed: Seed) -> None:
     assert [a.at_ms for a in d.activity] == sorted((a.at_ms for a in d.activity), reverse=True)
 
 
+async def test_activity_says_which_version_a_stream_updated_from_and_to(seed: Seed) -> None:
+    source = await seed.source("ha", kind="home_assistant")
+    core = await seed.stream(source, "Home Assistant Core")
+    await seed.insert(
+        schema.stream_changes,
+        stream_id=core,
+        at_ms=seed.now_ms - MIN,
+        kind="updated",
+        detail={"from": "2026.1.2", "to": "2026.2.0"},
+    )
+    await seed.insert(
+        schema.stream_changes,
+        stream_id=core,
+        at_ms=seed.now_ms - 2 * MIN,
+        kind="updated",
+        detail={},
+    )
+    activity = (await dashboard(seed)).activity
+    assert [(a.kind, a.text) for a in activity[:2]] == [
+        ("change", "Home Assistant Core updated from 2026.1.2 to 2026.2.0"),
+        ("change", "Home Assistant Core updated"),
+    ]
+
+
+async def test_a_home_assistant_source_with_the_default_name_is_not_named_twice(
+    seed: Seed,
+) -> None:
+    await seed.source(
+        "Home Assistant",
+        kind="home_assistant",
+        unreachable_since_ms=seed.now_ms,
+        learning_until_ms=seed.now_ms + DAY,
+    )
+    activity = (await dashboard(seed)).activity
+    assert [a.text for a in activity] == ["Home Assistant could not be read"]
+
+
+async def test_a_home_assistant_source_is_named_by_its_kind(seed: Seed) -> None:
+    source = await seed.source(
+        "house",
+        kind="home_assistant",
+        unreachable_since_ms=seed.now_ms,
+        learning_until_ms=seed.now_ms + DAY,
+    )
+    await seed.stream(source, "Home Assistant Core")
+    activity = (await dashboard(seed)).activity
+    assert [a.text for a in activity] == ["Home Assistant · house could not be read"]
+
+
 async def test_issue_list_filters_and_pages(seed: Seed) -> None:
     near = await seed.source("near")
     far = await seed.source("far")

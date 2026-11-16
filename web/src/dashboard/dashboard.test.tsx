@@ -234,8 +234,8 @@ test("each verdict state shows its sentence and badge", async () => {
     }
     if (verdict.state === "empty") {
       expect(
-        within(region as HTMLElement).getByRole("link", { name: "Settings" }),
-      ).toHaveAttribute("href", "/settings");
+        within(region as HTMLElement).getByRole("link", { name: "Sources" }),
+      ).toHaveAttribute("href", "/settings/sources");
     }
     // The verdict is read fresh each time, so no stale note.
     expect(
@@ -303,6 +303,66 @@ test("the streams are headed by their last log line, the source by its last read
     "Streams",
     "Last log line",
   ]);
+});
+
+test("a Home Assistant source is a card of its core, Supervisor, host and add-ons", async () => {
+  open(
+    dashboard({
+      sources: [
+        source(),
+        source({
+          id: 2,
+          name: "Home Assistant",
+          kind: "home_assistant",
+          events_per_hour: 185,
+          streams: [
+            stream({ id: 21, name: "Home Assistant Core", key: "core" }),
+            stream({ id: 22, name: "Supervisor", key: "supervisor" }),
+            stream({ id: 23, name: "Home Assistant OS", key: "host" }),
+            stream({
+              id: 24,
+              name: "Example MQTT",
+              key: "addon:example_mqtt",
+              state: "silent",
+            }),
+          ],
+        }),
+      ],
+    }),
+  );
+  const panel = await screen.findByRole("region", { name: "Sources" });
+  // The name already says what it is, so the kind is not said twice.
+  const toggle = within(panel).getByRole("button", {
+    name: "Home Assistant",
+  });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(within(panel).getByText("Home Assistant · 4 streams")).toBeVisible();
+  fireEvent.click(toggle);
+  for (const [name, id] of [
+    ["Home Assistant Core", 21],
+    ["Supervisor", 22],
+    ["Home Assistant OS", 23],
+    ["Example MQTT", 24],
+  ] as const) {
+    expect(within(panel).getByRole("link", { name })).toHaveAttribute(
+      "href",
+      `/logs?stream=${String(id)}`,
+    );
+  }
+});
+
+test("a Home Assistant source with another name is labelled by its kind", async () => {
+  open(
+    dashboard({
+      sources: [
+        source({ id: 2, name: "Cabin", kind: "home_assistant", streams: [] }),
+      ],
+    }),
+  );
+  const panel = await screen.findByRole("region", { name: "Sources" });
+  expect(
+    within(panel).getByRole("button", { name: "Home Assistant · Cabin" }),
+  ).toBeInTheDocument();
 });
 
 test("a source with no streams has no streams heading", async () => {

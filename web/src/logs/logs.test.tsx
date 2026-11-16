@@ -395,3 +395,54 @@ test("a live read that skipped lines says so in its own words", async () => {
   ).toBeInTheDocument();
   expect(screen.queryByText(/Choose a shorter range/)).toBeNull();
 });
+
+test("says that Home Assistant's view shows its latest entries", async () => {
+  const home = {
+    id: 2,
+    name: "Home Assistant",
+    kind: "home_assistant",
+    enabled: true,
+    state: "healthy",
+    error: null,
+    events_per_hour: 0,
+    last_read_ms: null,
+    open_issues: 0,
+    learning_until_ms: 0,
+    streams: [
+      {
+        id: 21,
+        name: "Home Assistant Core",
+        key: "core",
+        state: "reading",
+        events_per_hour: 0,
+        last_event_ms: null,
+        open_issues: 0,
+        no_logs: null,
+      },
+    ],
+  };
+  const sources = (streamsDashboard().body as { sources: unknown[] }).sources;
+  stubApi(
+    signedInRoutes({
+      "GET /api/dashboard": { body: { sources: [...sources, home] } },
+      "GET /api/streams/11/logs": logs([]),
+      "GET /api/streams/21/logs": logs([]),
+    }),
+  );
+  window.history.replaceState(null, "", "/logs?stream=21");
+  render(<App />);
+  const picker = await screen.findByLabelText("Stream");
+  const note = await screen.findByText(/latest entries/);
+  expect(note).toHaveTextContent(
+    "Home Assistant's logs show the latest entries only, and some of its lines carry no time of their own, so a range may leave them out.",
+  );
+  expect(picker).toHaveAccessibleDescription(note.textContent);
+  expect(
+    within(picker).getByRole("group", { name: "Home Assistant" }),
+  ).toBeInTheDocument();
+  // A Docker stream needs no such note.
+  fireEvent.change(picker, { target: { value: "11" } });
+  await waitFor(() => {
+    expect(screen.queryByText(/latest entries/)).toBeNull();
+  });
+});

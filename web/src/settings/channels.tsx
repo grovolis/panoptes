@@ -246,7 +246,7 @@ export function useChannels() {
 
 // Uncontrolled, so that what is typed is never held in a component's state:
 // it is read once when the form is sent and emptied at that moment.
-function SecretField(props: {
+export function SecretField(props: {
   label: string;
   inputRef: RefObject<HTMLInputElement | null>;
   hint?: string;
@@ -382,7 +382,7 @@ function useSecrets(): Secrets {
 }
 
 // Read and empty in one step, before the request goes.
-function take(ref: RefObject<HTMLInputElement | null>): string {
+export function take(ref: RefObject<HTMLInputElement | null>): string {
   const input = ref.current;
   if (input === null) return "";
   const value = input.value;
@@ -816,7 +816,7 @@ export function TestResult(props: { outcome: TestOutcome | null }) {
   );
 }
 
-function ConfirmBox(props: {
+export function ConfirmBox(props: {
   title: string;
   children?: ComponentChildren;
   onCancel: () => void;
@@ -847,7 +847,7 @@ function ConfirmBox(props: {
 
 type Open = "replace" | "remove" | "assign" | null;
 
-function RowButton(props: {
+export function RowButton(props: {
   label: string;
   children: string;
   expanded?: boolean;
