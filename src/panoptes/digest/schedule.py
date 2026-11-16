@@ -5,7 +5,8 @@ they skip is taken at the offset after the change and a time they show twice at 
 showing, so that whatever the time, the period ending that day is as long as the day was: 23 or
 25 hours. Only the latest time that has passed is ever due, and only when no digest ends there or
 later, so that a hub that was down makes one digest when it is back and a time zone moved west
-of today's digest does not make a second one today.
+of today's digest does not make a second one today. The first digest ever waits for a digest time
+after the hub started, so that a fresh hub does not report on a day nobody watched.
 """
 
 import functools
@@ -69,10 +70,15 @@ def _instant(day: date, at: time, zone: tzinfo) -> int:
 
 
 def due_period(
-    now_ms: int, settings: NotificationSettings, last_end_ms: int | None
+    now_ms: int,
+    settings: NotificationSettings,
+    last_end_ms: int | None,
+    *,
+    not_before_ms: int | None = None,
 ) -> tuple[int, int] | None:
     """The period of the digest due at `now_ms`, from its start to its end, or None when the
-    latest digest time at or before now already has a digest ending there or later."""
+    latest digest time at or before now already has a digest ending there or later, or, with
+    no digest yet, is not after `not_before_ms`."""
     zone = digest_zone(settings.digest_timezone)
     hours, minutes = (int(part) for part in settings.digest_time.split(":"))
     at = time(hours, minutes)
@@ -84,5 +90,7 @@ def due_period(
     if last_end_ms is not None and last_end_ms >= end:
         return None
     if last_end_ms is None:
+        if not_before_ms is not None and end <= not_before_ms:
+            return None
         return end - _DAY_MS, end
     return max(last_end_ms, end - MAX_CATCH_UP_MS), end

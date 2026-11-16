@@ -171,14 +171,18 @@ async def make_digest(
     redactor: Redactor,
     dry_run_sink: DigestSink | None = None,
     state: DigestState | None = None,
+    not_before_ms: int | None = None,
 ) -> DigestOutcome | None:
     """Make the digest due at `now_ms`; None when none is due, when it waits to be tried again
     after a failure, or when another maker stored it first. `state` carries what one failed
-    attempt learned to the next; without it each call starts afresh."""
+    attempt learned to the next; without it each call starts afresh. `not_before_ms`, the time
+    the hub started, holds the first digest ever until a digest time after it."""
     state = state or DigestState()
     async with engine.connect() as conn:
         settings = await get_notification_settings(conn)
-        period = due_period(now_ms, settings, await last_period_end(conn))
+        period = due_period(
+            now_ms, settings, await last_period_end(conn), not_before_ms=not_before_ms
+        )
     if period is None:
         state.clear()
         return None

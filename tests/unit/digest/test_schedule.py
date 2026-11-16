@@ -35,6 +35,19 @@ def test_the_first_digest_covers_the_day_before_it() -> None:
     assert due_period(end + 1, at(), None) == (end - DAY, end)
 
 
+def test_the_first_digest_waits_for_a_digest_time_after_the_hub_started() -> None:
+    end = ms(2027, 1, 15, 8, 0)
+    started = end + 10
+    # The day before the hub started was watched by nobody, so it gets no digest.
+    assert due_period(end + 20, at(), None, not_before_ms=started) is None
+    assert due_period(end + DAY - 1, at(), None, not_before_ms=started) is None
+    assert due_period(end + DAY, at(), None, not_before_ms=started) == (end, end + DAY)
+    # A digest time at the very moment the hub started is not after it.
+    assert due_period(end + DAY, at(), None, not_before_ms=end + DAY) is None
+    # Only the first digest waits: once one exists the start no longer matters.
+    assert due_period(end + DAY, at(), end, not_before_ms=end + DAY) == (end, end + DAY)
+
+
 def test_one_digest_after_downtime() -> None:
     three_days_ago = ms(2027, 1, 12, 8, 0)
     end = ms(2027, 1, 15, 8, 0)

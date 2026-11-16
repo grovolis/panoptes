@@ -665,16 +665,24 @@ async def test_a_list_holds_at_most_fifty_items(
     assert "And 5 more." in text and "By source\nnas: 55 new" in text
 
 
-async def test_the_hub_makes_and_sends_the_digest_on_its_first_tick(
+async def test_the_hub_makes_its_first_digest_at_the_first_digest_time_after_it_started(
     settings: Settings, engine: AsyncEngine, box: SecretBox, fake_webhook: FakeWebhook
 ) -> None:
     await notifications(engine)
     await channel(engine, box, fake_webhook.url())
-    app = create_app(settings, engine, box=box, clock=lambda: NOW)
+    now = NOW
+    app = create_app(settings, engine, box=box, clock=lambda: now)
     async with app.router.lifespan_context(app):
+        await app.state.notifier.tick()
+        # Started just after a digest time: the day before it was watched by nobody.
+        assert await rows(engine, schema.digests) == []
+        now = T + DAY + 10_000
+        await app.state.notifier.tick()
         for _ in range(500):
             if fake_webhook.posts:
                 break
             await asyncio.sleep(0.01)
     [posted] = fake_webhook.posts
-    assert posted.body["title"] == "All clear for 15 January 2027"
+    assert posted.body["title"] == "All clear for 16 January 2027"
+    [digest] = await rows(engine, schema.digests)
+    assert (digest.period_start_ms, digest.period_end_ms) == (T, T + DAY)

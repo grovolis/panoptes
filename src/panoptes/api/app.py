@@ -63,10 +63,19 @@ def hub_notifier(
     redactor = Redactor()
     # Kept across ticks, so that a digest whose storing failed is not asked of the model again.
     digest_state = DigestState()
+    # In memory rather than stored: a hub down across its first digest time skips that one,
+    # which is cheaper than a marker every first digest would have to account for.
+    started_ms = clock()
 
     async def digest(now_ms: int) -> None:
         await make_digest(
-            engine, box, now_ms, redactor=redactor, dry_run_sink=dry_run_log, state=digest_state
+            engine,
+            box,
+            now_ms,
+            redactor=redactor,
+            dry_run_sink=dry_run_log,
+            state=digest_state,
+            not_before_ms=started_ms,
         )
 
     async def notices(now_ms: int) -> None:
