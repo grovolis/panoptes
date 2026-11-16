@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from panoptes.display import shown
 from panoptes.pipeline.runner import RunSummary
 from panoptes.sources.base import Source
-from panoptes.store.settings import PipelineSettings
+from panoptes.store.settings import PipelineSettings, pipeline_bounds
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +37,7 @@ class Scheduler:
         self._sources = sources
         self._read_interval = interval
         self._interval = PipelineSettings().interval_seconds
+        self._read_failing = False
         self._run = run
         self._sleep = sleep
         self._ticker: asyncio.Task[None] | None = None
@@ -86,12 +87,20 @@ class Scheduler:
         # Read after the pass has started, so that it never waits on the database, and before the
         # sleep, so that a change applies to the very next one and not to one in progress.
         try:
-            self._interval = await self._read_interval()
+            # Held to the settings' bounds, so that a reader that answers with nonsense can neither
+            # make the schedule spin nor stop it.
+            low, high = pipeline_bounds()["interval_seconds"]
+            self._interval = min(max(await self._read_interval(), low), high)
         except Exception as exc:
-            logger.warning(
-                "The run interval could not be read (%s), so the last one stands.",
-                type(exc).__name__,
-            )
+            # Once for a run of failures, so that a database that stays down does not fill the log.
+            if not self._read_failing:
+                logger.warning(
+                    "The run interval could not be read (%s), so the last one stands.",
+                    type(exc).__name__,
+                )
+            self._read_failing = True
+        else:
+            self._read_failing = False
 
     async def _run_one(self) -> None:
         try:
