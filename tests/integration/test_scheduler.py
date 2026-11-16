@@ -65,8 +65,20 @@ def summary(run_id: int | None = 1, errors: tuple[str, ...] = ()) -> RunSummary:
 RunFn = Callable[[AsyncEngine, Mapping[int, Source]], Awaitable[RunSummary]]
 
 
-def scheduler(engine: AsyncEngine, run: RunFn, clock: FakeClock) -> Scheduler:
-    return Scheduler(engine, {}, interval_seconds=60, run=run, sleep=clock.sleep)
+IntervalFn = Callable[[], Awaitable[int]]
+
+
+def every(seconds: int) -> IntervalFn:
+    async def interval() -> int:
+        return seconds
+
+    return interval
+
+
+def scheduler(
+    engine: AsyncEngine, run: RunFn, clock: FakeClock, interval: IntervalFn | None = None
+) -> Scheduler:
+    return Scheduler(engine, {}, interval=interval or every(60), run=run, sleep=clock.sleep)
 
 
 async def test_scheduler_runs_at_start_and_on_the_interval(engine: AsyncEngine) -> None:
@@ -85,6 +97,143 @@ async def test_scheduler_runs_at_start_and_on_the_interval(engine: AsyncEngine) 
     await clock.advance()
     await s.stop()
     assert len(runs) == 3 and clock.slept == [60, 60, 60]
+
+
+async def test_a_changed_interval_applies_at_the_next_sleep(engine: AsyncEngine) -> None:
+    current = 300
+
+    async def interval() -> int:
+        return current
+
+    async def run(engine: AsyncEngine, sources: Mapping[int, Source]) -> RunSummary:
+        return summary()
+
+    clock = FakeClock()
+    s = scheduler(engine, run, clock, interval)
+    await s.start()
+    await settle()
+    assert s.interval_seconds == 300
+    # A change in the middle of a sleep waits for that sleep to end.
+    current = 900
+    assert clock.slept == [300] and s.interval_seconds == 300
+    await clock.advance()
+    await s.stop()
+    assert clock.slept == [300, 900] and s.interval_seconds == 900
+
+
+async def test_a_shorter_interval_does_not_overlap_a_running_pass(
+    engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger="panoptes.pipeline.scheduler")
+    current = 300
+    release = asyncio.Event()
+    running = 0
+    most = 0
+    runs = 0
+
+    async def interval() -> int:
+        return current
+
+    async def run(engine: AsyncEngine, sources: Mapping[int, Source]) -> RunSummary:
+        nonlocal running, most, runs
+        runs += 1
+        running += 1
+        most = max(most, running)
+        if runs == 1:
+            await release.wait()
+        running -= 1
+        return summary()
+
+    clock = FakeClock()
+    s = scheduler(engine, run, clock, interval)
+    await s.start()
+    await settle()
+    current = 30
+    await clock.advance()
+    assert runs == 1 and "skipped" in caplog.text
+    assert clock.slept == [300, 30]
+    release.set()
+    await clock.advance()
+    await s.stop()
+    assert (runs, most) == (2, 1)
+
+
+async def test_a_failing_interval_read_keeps_the_last_value(
+    engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    reads = 0
+
+    async def interval() -> int:
+        nonlocal reads
+        reads += 1
+        if reads == 2:
+            raise RuntimeError("secret-looking detail")
+        return 300 if reads == 1 else 600
+
+    async def run(engine: AsyncEngine, sources: Mapping[int, Source]) -> RunSummary:
+        return summary()
+
+    clock = FakeClock()
+    s = scheduler(engine, run, clock, interval)
+    await s.start()
+    await clock.advance()
+    await clock.advance()
+    await s.stop()
+    assert clock.slept == [300, 300, 600]
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1 and "RuntimeError" in warnings[0].getMessage()
+    assert "secret-looking detail" not in caplog.text
+
+
+async def test_a_failing_interval_read_is_logged_once_for_a_run_of_failures(
+    engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Fails twice, answers, then fails again.
+    outcomes: list[int | None] = [None, None, 300, None]
+
+    async def interval() -> int:
+        outcome = outcomes.pop(0) if outcomes else 300
+        if outcome is None:
+            raise RuntimeError("secret-looking detail")
+        return outcome
+
+    async def run(engine: AsyncEngine, sources: Mapping[int, Source]) -> RunSummary:
+        return summary()
+
+    clock = FakeClock()
+    s = scheduler(engine, run, clock, interval)
+    await s.start()
+    for _ in range(4):
+        await clock.advance()
+    await s.stop()
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 2 and all("RuntimeError" in w.getMessage() for w in warnings)
+
+
+async def test_an_interval_outside_the_settings_bounds_is_held_to_them(
+    engine: AsyncEngine,
+) -> None:
+    answers = iter([0, 10**9])
+
+    async def interval() -> int:
+        return next(answers)
+
+    async def run(engine: AsyncEngine, sources: Mapping[int, Source]) -> RunSummary:
+        return summary()
+
+    clock = FakeClock()
+    s = scheduler(engine, run, clock, interval)
+    await s.start()
+    await clock.advance()
+    await s.stop()
+    assert clock.slept == [30, 86_400] and s.interval_seconds == 86_400
+
+
+async def test_the_interval_before_the_first_read_is_the_default(engine: AsyncEngine) -> None:
+    async def run(engine: AsyncEngine, sources: Mapping[int, Source]) -> RunSummary:
+        return summary()
+
+    assert scheduler(engine, run, FakeClock()).interval_seconds == 300
 
 
 async def test_overrunning_run_skips_a_tick_and_never_overlaps(
@@ -293,7 +442,7 @@ async def test_stop_cuts_short_a_run_that_never_returns_and_gives_up_its_lease(
     monkeypatch.setattr(scheduler_module, "STOP_GRACE_SECONDS", 0.2)
     async with engine.begin() as conn:
         source_id = await ensure_local_source(conn, None, 0, 0)
-    s = Scheduler(engine, {source_id: HangingSource()}, interval_seconds=60, run=LocalRuns(BOX))
+    s = Scheduler(engine, {source_id: HangingSource()}, interval=every(60), run=LocalRuns(BOX))
     await s.start()
     deadline = time.monotonic() + 5
     while await lease_row(engine) is None:

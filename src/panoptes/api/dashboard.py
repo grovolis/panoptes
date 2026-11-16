@@ -28,10 +28,13 @@ async def dashboard(request: Request) -> JSONResponse:
     if day_start_ms is None:
         day_start_ms = now_ms - _DAY_MS
     async with request.app.state.engine.connect() as conn:
-        # The schedule keeps the interval it started with, so the next run follows that one.
-        interval = getattr(request.app.state, "interval_seconds", None)
-        if interval is None:
+        # The next run follows the interval the schedule is sleeping for, which may be the one
+        # before a change that it has not read yet.
+        scheduler = getattr(request.app.state, "scheduler", None)
+        if scheduler is None:
             interval = (await get_pipeline_settings(conn)).interval_seconds
+        else:
+            interval = scheduler.interval_seconds
         found = await read_dashboard(
             conn, now_ms=now_ms, day_start_ms=day_start_ms, interval_seconds=interval
         )

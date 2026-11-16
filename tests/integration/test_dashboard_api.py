@@ -1,3 +1,6 @@
+import asyncio
+import time
+from functools import partial
 from typing import Any
 
 import pytest
@@ -5,8 +8,10 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from accounts import Clock, Owner, sign_in
+from accounts import Clock, Owner, csrf_headers, sign_in
+from panoptes.api import app as app_module
 from panoptes.db import schema
+from panoptes.pipeline.scheduler import Scheduler
 from seed import DAY, MIN, H, Seed
 
 OUT_OF_RANGE = "day_start_ms must be within the last 48 hours."
@@ -160,17 +165,53 @@ async def test_activity_is_text_not_markup(signed_in: AsyncClient, seed: Seed) -
     assert r.headers["content-type"] == "application/json"
 
 
+class Stand:
+    """What the dashboard reads the schedule's interval from."""
+
+    interval_seconds = 600
+
+
 async def test_the_interval_is_the_one_the_schedule_runs(
     signed_in: AsyncClient, app: FastAPI, seed: Seed
 ) -> None:
     await seed.source()
     started = seed.now_ms - MIN
     await seed.run(started)
-    # The schedule reads its interval when the hub starts; a changed setting waits for a restart.
-    app.state.interval_seconds = 600
+    app.state.scheduler = Stand()
     body = await get(signed_in)
     assert body["interval_seconds"] == 600
     assert body["verdict"]["next_run_ms"] == started + 600_000
+
+
+async def test_the_dashboard_follows_a_changed_interval_when_the_schedule_next_reads_it(
+    signed_in: AsyncClient, app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gates: list[asyncio.Event] = []
+
+    async def sleep(seconds: float) -> None:
+        gate = asyncio.Event()
+        gates.append(gate)
+        await gate.wait()
+
+    monkeypatch.setattr(app_module, "Scheduler", partial(Scheduler, sleep=sleep))
+    async with app.router.lifespan_context(app):
+        assert (await get(signed_in))["interval_seconds"] == 300
+        r = await signed_in.patch(
+            "/api/settings/pipeline",
+            json={"interval_seconds": 900},
+            headers=await csrf_headers(signed_in),
+        )
+        assert r.status_code == 200
+        # The sleep that is going on is not cut short.
+        assert (await get(signed_in))["interval_seconds"] == 300
+        deadline = time.monotonic() + 5
+        while not gates:
+            assert time.monotonic() < deadline, "the schedule never slept"
+            await asyncio.sleep(0.01)
+        gates[0].set()
+        while (await get(signed_in))["interval_seconds"] != 900:
+            assert time.monotonic() < deadline, "the dashboard never followed the change"
+            await asyncio.sleep(0.01)
 
 
 async def test_needs_and_activity_say_when_an_alert_was_sent(

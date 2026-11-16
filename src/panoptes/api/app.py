@@ -110,17 +110,19 @@ def create_app(
             # The logs view reads through the same open sources as the schedule.
             started.state.sources = opened
         try:
-            async with engine.connect() as conn:
-                interval = (await get_pipeline_settings(conn)).interval_seconds
-            # What the dashboard counts the next run from, since a changed setting waits for a
-            # restart.
-            started.state.interval_seconds = interval
+
+            async def interval() -> int:
+                async with engine.connect() as conn:
+                    return (await get_pipeline_settings(conn)).interval_seconds
+
             # One log for the passes and the digest, so that each job's instructions are told
             # once.
             dry_run_log = DryRunLog()
             scheduler = Scheduler(
-                engine, opened, interval_seconds=interval, run=LocalRuns(box, dry_run_log)
+                engine, opened, interval=interval, run=LocalRuns(box, dry_run_log)
             )
+            # What the dashboard counts the next run from.
+            started.state.scheduler = scheduler
             await scheduler.start()
             notifier = hub_notifier(engine, box, started.state.clock, dry_run_log)
             started.state.notifier = notifier
