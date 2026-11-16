@@ -19,12 +19,13 @@ from panoptes.crypto import SecretBox
 from panoptes.db import schema
 from panoptes.digest import make
 from panoptes.digest.content import digest_input
-from panoptes.digest.make import make_digest
+from panoptes.digest.make import DigestState, make_digest
 from panoptes.model.anthropic_api import AnthropicProvider
 from panoptes.model.base import Provider
 from panoptes.notify.courier import deliver_due
 from panoptes.notify.message import Message, render
 from panoptes.pipeline.redact import Redactor
+from panoptes.store import digests as digests_store
 from panoptes.store.model import key_name, set_model_settings
 from panoptes.store.notify import Assignment, add_channel, set_notification_settings
 from panoptes.store.secrets import put_secret
@@ -408,7 +409,7 @@ async def test_all_clear_without_model(
     [notification] = await rows(engine, schema.notifications)
     assert text_of(notification) == (
         "All clear for 15 January 2027",
-        "Nothing was new, worse, still open or fixed since the last digest.",
+        "Nothing to report for this period.",
     )
 
 
@@ -416,9 +417,12 @@ async def test_muted_and_ignored_alone_are_an_all_clear(
     engine: AsyncEngine, box: SecretBox, seed: Seed
 ) -> None:
     await notifications(engine)
+    await channel(engine, box)
     await one_issue(seed, muted_until_ms=T + DAY)
     made = await make_digest(engine, box, NOW, redactor=REDACTOR)
     assert made is not None and made.kind == "all_clear"
+    [notification] = await rows(engine, schema.notifications)
+    assert text_of(notification)[1] == "Nothing to report for this period.\n\nNot listed: 1 muted."
 
 
 async def test_all_clear_off_sends_nothing(engine: AsyncEngine, box: SecretBox) -> None:
@@ -433,20 +437,38 @@ async def test_all_clear_off_sends_nothing(engine: AsyncEngine, box: SecretBox) 
 async def test_failure_raises_digest_failed(
     engine: AsyncEngine,
     box: SecretBox,
+    seed: Seed,
+    model: FakeAnthropic,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     await notifications(engine, digest_timezone="Europe/Athens", digest_time="10:00")
+    await configure(engine, box)
     await channel(engine, box)
     notices = await add_notice_channel(engine, box)
+    await one_issue(seed)
+    model.script(RawText(json.dumps(SUMMARY)))
 
-    async def broken(*_: Any) -> Any:
+    async def broken(*_: Any, **__: Any) -> Any:
         raise RuntimeError("quoted log line with a secret")
 
-    monkeypatch.setattr(make, "digest_input", broken)
-    made = await make_digest(engine, box, NOW, redactor=REDACTOR)
+    monkeypatch.setattr(make, "insert_digest", broken)
+    state = DigestState()
+
+    async def attempt(at_ms: int) -> Any:
+        return await make_digest(engine, box, at_ms, redactor=REDACTOR, state=state)
+
+    made = await attempt(NOW)
     assert made is not None and (made.kind, made.digest_id) == ("failed", None)
     assert await rows(engine, schema.digests) == []
+    # Not told yet, and not tried again until the wait is over.
+    assert await rows(engine, schema.notifications) == []
+    assert await attempt(NOW + MIN) is None and await attempt(NOW + 5 * MIN - 1) is None
+    assert (await attempt(NOW + 5 * MIN)) is not None
+    assert await rows(engine, schema.notifications) == []
+    assert await attempt(NOW + 20 * MIN - 1) is None
+    # The third attempt tells the notice channels, once.
+    assert (await attempt(NOW + 20 * MIN)) is not None
     [notice] = await rows(engine, schema.notifications)
     # 10:00 in Athens is 08:00 UTC.
     assert notice.dedupe_key == f"digest_failed:{T}"
@@ -454,12 +476,68 @@ async def test_failure_raises_digest_failed(
     assert title == "Digest not sent"
     assert text.startswith("The digest for 15 January 2027 could not be made. An unexpected error")
     assert [d.channel_id for d in await rows(engine, schema.deliveries)] == [notices]
-    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
-    assert errors and "RuntimeError" in errors[0].getMessage()
-    assert "secret" not in caplog.text
-    # Tried again on the next tick, and told once.
-    assert (await make_digest(engine, box, NOW + MIN, redactor=REDACTOR)) is not None
+    assert await attempt(NOW + 80 * MIN - 1) is None
+    assert (await attempt(NOW + 80 * MIN)) is not None
     assert len(await rows(engine, schema.notifications)) == 1
+    # The model was asked once for the period, however often storing it failed.
+    assert len(model.requests) == 1 and len(await rows(engine, schema.model_calls)) == 1
+    levels = [r.levelname for r in caplog.records if "RuntimeError" in r.getMessage()]
+    assert levels == ["ERROR", "WARNING", "WARNING", "WARNING"]
+    assert "secret" not in caplog.text
+
+
+async def test_a_failure_that_passes_tells_nobody_and_asks_once(
+    engine: AsyncEngine,
+    box: SecretBox,
+    seed: Seed,
+    model: FakeAnthropic,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await notifications(engine)
+    await configure(engine, box)
+    await channel(engine, box)
+    await add_notice_channel(engine, box)
+    await one_issue(seed)
+    model.script(RawText(json.dumps(SUMMARY)))
+    real = digests_store.insert_digest
+    calls = 0
+
+    async def once_broken(*args: Any, **kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise sa.exc.OperationalError("INSERT", {}, Exception("database is locked"))
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(make, "insert_digest", once_broken)
+    state = DigestState()
+    failed = await make_digest(engine, box, NOW, redactor=REDACTOR, state=state)
+    assert failed is not None and failed.kind == "failed"
+    made = await make_digest(engine, box, NOW + 5 * MIN, redactor=REDACTOR, state=state)
+    assert made is not None and made.kind == "summary"
+    assert len(model.requests) == 1
+    [digest] = await rows(engine, schema.digests)
+    assert digest.summary == SUMMARY
+    [notification] = await rows(engine, schema.notifications)
+    assert notification.kind == "digest"
+
+
+async def test_a_failure_lasting_an_hour_is_told_before_three_attempts(
+    engine: AsyncEngine, box: SecretBox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await notifications(engine)
+    await add_notice_channel(engine, box)
+
+    async def broken(*_: Any) -> Any:
+        raise RuntimeError("broken")
+
+    monkeypatch.setattr(make, "digest_input", broken)
+    state = DigestState()
+    await make_digest(engine, box, NOW, redactor=REDACTOR, state=state)
+    # The hub was busy elsewhere: the second attempt comes an hour after the first.
+    await make_digest(engine, box, NOW + 60 * MIN, redactor=REDACTOR, state=state)
+    [notice] = await rows(engine, schema.notifications)
+    assert notice.dedupe_key == f"digest_failed:{T}"
 
 
 async def add_notice_channel(engine: AsyncEngine, box: SecretBox) -> int:

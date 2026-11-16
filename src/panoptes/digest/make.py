@@ -5,8 +5,10 @@ and send it to the digest channels.
 It runs on the hub's notifier before notices and deliveries, so that a digest made on a tick goes
 out on it. Its model request is reserved against the monthly caps as triage's are, and the time
 it may take, a retry included, is the request's time-out, so that it never holds up the sending
-of alerts for longer. Whatever goes wrong with the model makes a list; anything else that stops
-the digest raises the `digest_failed` notice, and the digest is tried again on the next tick.
+of alerts for longer. Whatever goes wrong with the model makes a list. Anything else that stops
+the digest is tried again after 5, 15 and then every 60 minutes, with what the model wrote kept in
+memory so that it is never asked twice for one period; the `digest_failed` notice is raised once
+the failure has lasted an hour or three attempts, so that a passing hitch tells the owner nothing.
 """
 
 import dataclasses
@@ -14,10 +16,8 @@ import functools
 import json
 import logging
 import time
-import traceback
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Literal
 
 from sqlalchemy.exc import OperationalError
@@ -32,6 +32,7 @@ from panoptes.digest.request import (
     parse_summary,
 )
 from panoptes.digest.schedule import date_text, due_period
+from panoptes.errors import log_unexpected
 from panoptes.model.base import (
     ErrorKind,
     ModelReply,
@@ -53,7 +54,7 @@ from panoptes.store.notify import (
     create_notification,
     get_notification_settings,
 )
-from panoptes.triage.privacy import Placeholders, TooManyPlaceholders, prepare_placeholders
+from panoptes.triage.privacy import Placeholders, TooManyPlaceholders, build_hidden
 from panoptes.triage.request import BuiltRequest, StreamRef
 
 logger = logging.getLogger(__name__)
@@ -61,7 +62,7 @@ logger = logging.getLogger(__name__)
 # A retry is not started with less time than this left of the request's time-out.
 _MIN_RETRY_SECONDS = 1.0
 MAX_LIST_ITEMS = 50
-ALL_CLEAR_TEXT = "Nothing was new, worse, still open or fixed since the last digest."
+ALL_CLEAR_TEXT = "Nothing to report for this period."
 _LABELS = {"new": "New", "worse": "Worse", "open": "Still open", "fixed": "Fixed"}
 _IN_WORDS = {"new": "new", "worse": "worse", "open": "still open", "fixed": "fixed"}
 
@@ -119,6 +120,49 @@ class DigestOutcome:
     notification_id: int | None = None
 
 
+# The wait after each failed attempt at one period's digest, by the number of failures so far;
+# the last repeats.
+RETRY_DELAYS_MS = (5 * 60_000, 15 * 60_000, 60 * 60_000)
+# The failure is told once it has lasted this long or failed this often.
+TELL_AFTER_MS = 60 * 60_000
+TELL_AFTER_ATTEMPTS = 3
+
+
+@dataclass
+class _Made:
+    content: DigestInput
+    kind: DigestKind
+    summary: DigestSummary | None
+    reason: str | None
+
+
+@dataclass
+class _Attempts:
+    period: tuple[int, int]
+    made: _Made | None = None
+    failures: int = 0
+    first_failure_ms: int | None = None
+    retry_at_ms: int = 0
+    told: bool = False
+
+
+class DigestState:
+    """What the digest step remembers between ticks about the period it is making: the content
+    and the model's answer once it has them, and its failures. It lives with the notifier, so a
+    restart starts the period afresh."""
+
+    def __init__(self) -> None:
+        self._attempts: _Attempts | None = None
+
+    def attempts(self, period: tuple[int, int]) -> _Attempts:
+        if self._attempts is None or self._attempts.period != period:
+            self._attempts = _Attempts(period)
+        return self._attempts
+
+    def clear(self) -> None:
+        self._attempts = None
+
+
 async def make_digest(
     engine: AsyncEngine,
     box: SecretBox,
@@ -126,24 +170,64 @@ async def make_digest(
     *,
     redactor: Redactor,
     dry_run_sink: DigestSink | None = None,
+    state: DigestState | None = None,
 ) -> DigestOutcome | None:
-    """Make the digest due at `now_ms`; None when none is due or another maker stored it
-    first."""
+    """Make the digest due at `now_ms`; None when none is due, when it waits to be tried again
+    after a failure, or when another maker stored it first. `state` carries what one failed
+    attempt learned to the next; without it each call starts afresh."""
+    state = state or DigestState()
     async with engine.connect() as conn:
         settings = await get_notification_settings(conn)
         period = due_period(now_ms, settings, await last_period_end(conn))
     if period is None:
+        state.clear()
+        return None
+    attempts = state.attempts(period)
+    if now_ms < attempts.retry_at_ms:
         return None
     try:
-        return await _make(engine, box, now_ms, period, settings, redactor, dry_run_sink)
+        if attempts.made is None:
+            attempts.made = await _make(engine, box, now_ms, period, redactor, dry_run_sink)
+        made = attempts.made
+        outcome = await _store(
+            engine,
+            now_ms,
+            settings,
+            made.content,
+            made.kind,
+            made.summary,
+            made.reason,
+            notify=made.kind != "all_clear" or settings.all_clear,
+        )
     except Exception as exc:
-        sentence = _unexpected(exc, "the digest")
-        try:
-            async with engine.begin() as conn:
-                await digest_failed(conn, period[1], sentence, now_ms)
-        except Exception as failed:
-            logger.error("The digest's failure could not be told: %s.", type(failed).__name__)
+        await _failed(engine, attempts, exc, now_ms)
         return DigestOutcome("failed", None)
+    state.clear()
+    return outcome
+
+
+async def _failed(engine: AsyncEngine, attempts: _Attempts, exc: Exception, now_ms: int) -> None:
+    attempts.failures += 1
+    if attempts.first_failure_ms is None:
+        attempts.first_failure_ms = now_ms
+    # The first failure of a period is the news; the retries of one that persists are not.
+    level = logging.ERROR if attempts.failures == 1 else logging.WARNING
+    log_unexpected(logger, "the digest", exc, level=level)
+    delay = RETRY_DELAYS_MS[min(attempts.failures, len(RETRY_DELAYS_MS)) - 1]
+    attempts.retry_at_ms = now_ms + delay
+    lasting = now_ms - attempts.first_failure_ms >= TELL_AFTER_MS
+    if attempts.told or not (lasting or attempts.failures >= TELL_AFTER_ATTEMPTS):
+        return
+    sentence = (
+        f"An unexpected error ({type(exc).__name__}) stopped it; it is tried again every hour, "
+        "and the hub's log says where it happened."
+    )
+    try:
+        async with engine.begin() as conn:
+            await digest_failed(conn, attempts.period[1], sentence, now_ms)
+        attempts.told = True
+    except Exception as failed:
+        logger.error("The digest's failure could not be told: %s.", type(failed).__name__)
 
 
 async def _make(
@@ -151,40 +235,20 @@ async def _make(
     box: SecretBox,
     now_ms: int,
     period: tuple[int, int],
-    settings: NotificationSettings,
     redactor: Redactor,
     sink: DigestSink | None,
-) -> DigestOutcome | None:
+) -> _Made:
     async with engine.connect() as conn:
         content = await digest_input(conn, *period)
     if content.empty:
-        return await _store(
-            engine, now_ms, settings, content, "all_clear", None, None, notify=settings.all_clear
-        )
+        return _Made(content, "all_clear", None, None)
     async with engine.connect() as conn:
         gate = await digest_gate(conn, box, now_ms)
     summary, reason = await _summarise(engine, gate, content, redactor, sink, now_ms)
-    kind: DigestKind = "list" if summary is None else "summary"
-    return await _store(engine, now_ms, settings, content, kind, summary, reason, notify=True)
+    return _Made(content, "list" if summary is None else "summary", summary, reason)
 
 
 # --- the model ---------------------------------------------------------------------------------
-
-
-class _Gathered:
-    """A `hide` that hides nothing and keeps what it was given, for numbering."""
-
-    def __init__(self) -> None:
-        self.texts: list[str] = []
-        self.names: list[str] = []
-
-    def __call__(self, text: str) -> str:
-        self.texts.append(text)
-        return text
-
-    def name(self, text: str) -> str:
-        self.names.append(text)
-        return text
 
 
 async def _build(
@@ -206,11 +270,7 @@ async def _build(
     )
     if settings.privacy != "strict":
         return build(), None
-    seen = _Gathered()
-    build(hide=seen, hide_name=seen.name)
-    async with engine.begin() as conn:
-        placeholders = await prepare_placeholders(conn, seen.texts, seen.names)
-    return build(hide=placeholders.hide, hide_name=placeholders.hide_name), placeholders
+    return await build_hidden(engine, build)
 
 
 async def _summarise(
@@ -234,7 +294,7 @@ async def _summarise(
     except TooManyPlaceholders:
         return None, "placeholders"
     except Exception as exc:
-        _unexpected(exc, "the digest's request")
+        log_unexpected(logger, "the digest's request", exc)
         return None, "error"
 
 
@@ -410,14 +470,18 @@ def _by_source(content: DigestInput) -> list[Section]:
         parts = [f"{count} {_IN_WORDS[c]}" for c, count in totals.items() if count]
         lines.append(f"{source}: {', '.join(parts)}")
     sections = [Section(None if n else "By source", line, True) for n, line in enumerate(lines)]
+    return sections + _not_listed(content)
+
+
+def _not_listed(content: DigestInput) -> list[Section]:
     hidden = []
     if content.muted:
         hidden.append(f"{content.muted} muted")
     if content.ignored:
         hidden.append(f"{content.ignored} ignored")
-    if hidden:
-        sections.append(Section(None, f"Not listed: {' and '.join(hidden)}.", False))
-    return sections
+    if not hidden:
+        return []
+    return [Section(None, f"Not listed: {' and '.join(hidden)}.", False)]
 
 
 def digest_message(
@@ -431,7 +495,9 @@ def digest_message(
     """The digest as a notification. Every title, summary and name in it is untrusted, so each
     goes in a section of its own that is escaped for the channel."""
     if kind == "all_clear":
-        return Message(f"All clear for {date}", (Section(None, ALL_CLEAR_TEXT, False),), link)
+        # A muted or ignored problem may still be going on, so the all-clear says it is there.
+        quiet = [Section(None, ALL_CLEAR_TEXT, False), *_not_listed(content)]
+        return Message(f"All clear for {date}", tuple(quiet), link)
     sections: list[Section] = []
     if summary is not None:
         for label, text in (
@@ -457,15 +523,3 @@ def digest_message(
             sections.append(Section(None, f"And {more} more.", False))
     sections += _by_source(content)
     return Message(f"Digest for {date}", tuple(sections), link)
-
-
-def _unexpected(exc: Exception, where: str) -> str:
-    # Any message might quote a log line, a reply or an address, so only the type and the place
-    # are kept.
-    frames = traceback.extract_tb(exc.__traceback__)
-    place = " < ".join(f"{Path(f.filename).name}:{f.lineno}" for f in reversed(frames))
-    logger.error("Working on %s failed with %s at %s.", where, type(exc).__name__, place)
-    return (
-        f"An unexpected error ({type(exc).__name__}) stopped it; it is tried again shortly, and "
-        "the hub's log says where it happened."
-    )

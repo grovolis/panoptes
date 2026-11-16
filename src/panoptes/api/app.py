@@ -33,7 +33,7 @@ from panoptes.auth.passwords import verify_password
 from panoptes.auth.throttle import GlobalLimit, KnownAddresses
 from panoptes.config import Settings
 from panoptes.crypto import SecretBox
-from panoptes.digest.make import make_digest
+from panoptes.digest.make import DigestState, make_digest
 from panoptes.notify.courier import deliver_due
 from panoptes.notify.notices import raise_notices, report_failures
 from panoptes.notify.notifier import Notifier
@@ -89,9 +89,19 @@ def create_app(
             )
             await scheduler.start()
             redactor = Redactor()
+            # Kept across ticks, so that a digest whose storing failed is not asked of the model
+            # again.
+            digest_state = DigestState()
 
             async def digest(now_ms: int) -> None:
-                await make_digest(engine, box, now_ms, redactor=redactor, dry_run_sink=dry_run_log)
+                await make_digest(
+                    engine,
+                    box,
+                    now_ms,
+                    redactor=redactor,
+                    dry_run_sink=dry_run_log,
+                    state=digest_state,
+                )
 
             async def notices(now_ms: int) -> None:
                 await raise_notices(engine, now_ms)

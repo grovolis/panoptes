@@ -15,17 +15,16 @@ import asyncio
 import functools
 import json
 import logging
-import traceback
 from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from enum import Enum, auto
-from pathlib import Path
 from typing import Literal
 
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.crypto import SecretBox
+from panoptes.errors import log_unexpected
 from panoptes.model.base import ModelReply, Provider, ProviderError, Usage
 from panoptes.model.factory import build_provider
 from panoptes.model.spend import Budget, Gate, cost_micro, reservation_micro, triage_gate
@@ -37,7 +36,12 @@ from panoptes.store import triage as store
 from panoptes.store.model import LAST_ERROR, clear_last_error
 from panoptes.store.settings import PipelineSettings, set_setting
 from panoptes.store.triage import PendingIssue, Verdict
-from panoptes.triage.privacy import Placeholders, TooManyPlaceholders, prepare_placeholders
+from panoptes.triage.privacy import (
+    Placeholders,
+    TooManyPlaceholders,
+    build_hidden,
+    prepare_placeholders,
+)
 from panoptes.triage.request import (
     BuiltRequest,
     Change,
@@ -616,13 +620,10 @@ async def _build(
         if settings.privacy != "strict":
             request.built = build()
             return
-        # A first build only gathers what is to be hidden, and is never sent.
-        seen = _Seen()
-        build(hide=seen, hide_name=seen.name)
-        async with engine.begin() as conn:
-            placeholders = await prepare_placeholders(conn, seen.texts, seen.names)
-        request.placeholders = placeholders
-        request.built = build(hide=placeholders.hide, hide_name=placeholders.hide_name)
+        # Named here, so that a test can stand in for the numbering of one pass.
+        request.built, request.placeholders = await build_hidden(
+            engine, build, prepare_placeholders
+        )
 
     built: list[_Request] = []
     unsent: list[_Request] = []
@@ -684,20 +685,6 @@ def _split(request: _Request, made: BuiltRequest) -> list[_Request]:
         _Request(request.stream, part, request.baseline, request.sighted, lean=request.lean)
         for part in parts
     ]
-
-
-class _Seen:
-    def __init__(self) -> None:
-        self.texts: list[str] = []
-        self.names: list[str] = []
-
-    def __call__(self, text: str) -> str:
-        self.texts.append(text)
-        return text
-
-    def name(self, text: str) -> str:
-        self.names.append(text)
-        return text
 
 
 async def _settle_unsent(
@@ -917,11 +904,7 @@ async def _keep(sender: _Sender, request: _Request, answers: dict[int, GroupVerd
 
 
 def _unexpected(exc: Exception, where: str) -> str:
-    # Any message might quote a log line, a reply or an address, so only the type and the place
-    # are kept.
-    frames = traceback.extract_tb(exc.__traceback__)
-    place = " < ".join(f"{Path(f.filename).name}:{f.lineno}" for f in reversed(frames))
-    logger.error("Working on %s failed with %s at %s.", where, type(exc).__name__, place)
+    log_unexpected(logger, where, exc)
     return (
         f"An unexpected error ({type(exc).__name__}) stopped it; it is tried again on the next "
         "run, and the hub's log says where it happened."
