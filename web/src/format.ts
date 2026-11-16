@@ -146,10 +146,25 @@ export function plural(n: number, one: string, many = `${one}s`): string {
   return `${count(n)} ${n === 1 ? one : many}`;
 }
 
-const KINDS: Record<string, string> = { docker_local: "docker" };
+const KINDS: Record<string, string> = {
+  docker_local: "docker",
+  home_assistant: "Home Assistant",
+};
+
+const KIND_NAMES: Record<string, string> = {
+  docker_local: "Docker",
+  home_assistant: "Home Assistant",
+};
+
+// A kind of source as a heading or a tag would name it.
+export function kindName(kind: string): string {
+  return KIND_NAMES[kind] ?? kind;
+}
 
 // As the hub names a source in its own sentences: "docker · nas".
 export function sourceLabel(kind: string | undefined, name: string): string {
   if (kind === undefined) return name;
-  return `${KINDS[kind] ?? kind} · ${name}`;
+  const label = KINDS[kind] ?? kind;
+  // A source left with the name of its kind is not named twice.
+  return name === label ? name : `${label} · ${name}`;
 }

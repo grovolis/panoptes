@@ -19,6 +19,7 @@ import { ModelProviders } from "./settings/model";
 import { Diagnostics } from "./settings/diagnostics";
 import { DryRun } from "./settings/dry-run";
 import { Notifications } from "./settings/notifications";
+import { SourcesPage } from "./settings/sources";
 import { Spending } from "./settings/spending";
 import { VolumePrivacy } from "./settings/volume";
 import { Watching } from "./settings/watching";
@@ -172,6 +173,19 @@ function pageFor(
             <Crumbs />
           </PageHead>
           <Spending />
+        </>
+      ),
+    };
+  }
+  if (match("/settings/sources", path) !== null) {
+    return {
+      current: "settings",
+      body: (
+        <>
+          <PageHead title="Sources">
+            <Crumbs />
+          </PageHead>
+          <SourcesPage />
         </>
       ),
     };

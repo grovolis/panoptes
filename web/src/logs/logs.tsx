@@ -376,10 +376,13 @@ export function Logs() {
     else navigate(next, { replace: true });
   }
 
+  const chosen = sources?.find((s) =>
+    s.streams.some((stream) => String(stream.id) === choice.stream),
+  );
   const streamName =
-    sources
-      ?.flatMap((s) => s.streams)
-      .find((s) => String(s.id) === choice.stream)?.name ?? null;
+    chosen?.streams.find((s) => String(s.id) === choice.stream)?.name ?? null;
+  const fromHomeAssistant = chosen?.kind === "home_assistant";
+  const latestOnly = useId();
   const known = streamName !== null;
   const custom = choice.range === "custom";
   const noStreams =
@@ -402,6 +405,7 @@ export function Logs() {
               id={id}
               class="input"
               value={choice.stream}
+              aria-describedby={fromHomeAssistant ? latestOnly : undefined}
               onChange={(event) => {
                 choose({ stream: event.currentTarget.value });
               }}
@@ -498,6 +502,12 @@ export function Logs() {
             Live
           </button>
         </div>
+        {fromHomeAssistant && (
+          <p id={latestOnly} class="hint form-note">
+            Home Assistant's logs show the latest entries only, and some of its
+            lines carry no time of their own, so a range may leave them out.
+          </p>
+        )}
         {custom && (
           <p id={liveHint} class="hint form-note">
             Live follows a range that ends now.

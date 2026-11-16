@@ -163,6 +163,8 @@ async function reachModel(extra: Parameters<typeof stubApi>[0] = {}) {
       setup_complete: false,
     }),
     "GET /api/setup/docker": { body: docker },
+    "GET /api/sources": { body: { sources: [] } },
+    "POST /api/setup/home-assistant/skip": { status: 204 },
     "GET /api/settings/presets": { body: { presets } },
     "GET /api/settings/model": { body: model() },
     "GET /api/settings/volume": { body: { preset: "balanced" } },
@@ -173,6 +175,8 @@ async function reachModel(extra: Parameters<typeof stubApi>[0] = {}) {
   render(<App />);
   await screen.findByRole("heading", { name: "Confirm the Docker host" });
   press("Continue");
+  await screen.findByRole("heading", { name: "Add Home Assistant" });
+  press("Skip for now");
   await screen.findByRole("heading", { name: "Choose a model provider" });
   await screen.findByLabelText("Provider");
   return fetched;
@@ -449,6 +453,8 @@ test("the owner chooses whether to watch the Docker host, then goes on", async (
     }),
     "GET /api/setup/docker": { body: docker },
     "POST /api/setup/docker": { body: { ...docker, watching: false } },
+    "GET /api/sources": { body: { sources: [] } },
+    "POST /api/setup/home-assistant/skip": { status: 204 },
     "GET /api/settings/presets": { body: { presets } },
     "GET /api/settings/model": { body: model() },
   });
@@ -471,6 +477,8 @@ test("the owner chooses whether to watch the Docker host, then goes on", async (
     watch: true,
   });
   press("Continue");
+  await screen.findByRole("heading", { name: "Add Home Assistant" });
+  press("Skip for now");
   expect(
     await screen.findByRole("heading", { name: "Choose a model provider" }),
   ).toBeInTheDocument();
@@ -507,7 +515,7 @@ test("with no local Docker host the step says so and lets the owner go on", asyn
   );
 });
 
-test("lists Notifications as a step and Home Assistant as later", async () => {
+test("lists every step, Home Assistant among them, and nothing as later", async () => {
   stubApi({
     "GET /api/auth/state": authState({
       signed_in: true,
@@ -527,23 +535,17 @@ test("lists Notifications as a step and Home Assistant as later", async () => {
     "Second factor (done)",
     "Recovery codes (done)",
     "4Docker host",
-    "5Model provider",
-    "6Volume and privacy",
-    "7Notifications",
+    "5Home Assistant",
+    "6Model provider",
+    "7Volume and privacy",
+    "8Notifications",
   ]);
   expect(within(steps).getAllByRole("listitem")[3]).toHaveAttribute(
     "aria-current",
     "step",
   );
-  const later = screen.getByRole("list", { name: "In a later version" });
-  expect(
-    within(later)
-      .getAllByRole("listitem")
-      .map((item) => item.textContent),
-  ).toEqual(["Home Assistant"]);
-  expect(within(later).queryAllByRole("textbox")).toHaveLength(0);
-  expect(within(later).queryAllByRole("button")).toHaveLength(0);
-  expect(screen.getByText("Step 4 of 7: Docker host")).toBeInTheDocument();
+  expect(screen.queryByText("In a later version")).toBeNull();
+  expect(screen.getByText("Step 4 of 8: Docker host")).toBeInTheDocument();
 });
 
 test("text from the API is rendered as text", async () => {
@@ -617,6 +619,145 @@ test("the wizard reached step by step does not point to new recovery codes", asy
   ).not.toBeInTheDocument();
 });
 
+const HA_URL = "http://ha.example.org:8123";
+const HA_TOKEN = "test-ha-token-not-real";
+
+function homeAssistant(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 2,
+    kind: "home_assistant",
+    name: "Home Assistant",
+    enabled: true,
+    url: HA_URL,
+    token_set: true,
+    state: "not_read",
+    error: null,
+    learning_until_ms: 0,
+    ...overrides,
+  };
+}
+
+async function reachHomeAssistant(extra: Parameters<typeof stubApi>[0] = {}) {
+  const fetched = stubApi({
+    "GET /api/health": healthy,
+    "GET /api/auth/state": authState({
+      signed_in: true,
+      setup_complete: false,
+    }),
+    "GET /api/setup/docker": { body: docker },
+    "GET /api/sources": { body: { sources: [] } },
+    "POST /api/setup/home-assistant/skip": { status: 204 },
+    "GET /api/settings/presets": { body: { presets } },
+    "GET /api/settings/model": { body: model() },
+    ...extra,
+  });
+  render(<App />);
+  await screen.findByRole("heading", { name: "Confirm the Docker host" });
+  press("Continue");
+  await screen.findByRole("heading", { name: "Add Home Assistant" });
+  return fetched;
+}
+
+test("the Home Assistant step tests, adds and goes on", async () => {
+  const fetched = await reachHomeAssistant({
+    "POST /api/sources/home-assistant/test": {
+      body: { outcome: "passed", part: null, sentence: null },
+    },
+    "POST /api/setup/home-assistant": { status: 201, body: homeAssistant() },
+  });
+  await screen.findByLabelText("Address");
+  expect(screen.getByText("Step 5 of 8: Home Assistant")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Skip for now" })).toBeVisible();
+  fill("Address", HA_URL);
+  const token = screen.getByLabelText("Access token");
+  expect(token).toHaveAttribute("type", "password");
+  fireEvent.input(token, { target: { value: HA_TOKEN } });
+  press("Test");
+  expect(await screen.findByText(/The connection works/)).toBeInTheDocument();
+  expect(fetched.to("POST /api/sources/home-assistant/test")[0]?.body).toEqual({
+    url: HA_URL,
+    token: HA_TOKEN,
+  });
+  press("Add Home Assistant");
+  expect(await screen.findByText("Home Assistant is added.")).toBeVisible();
+  expect(fetched.to("POST /api/setup/home-assistant")[0]?.body).toEqual({
+    url: HA_URL,
+    token: HA_TOKEN,
+  });
+  expect(fetched.to("POST /api/sources/home-assistant")).toHaveLength(0);
+  // One instance in the wizard: the form gives way to what was added.
+  expect(screen.queryByLabelText("Access token")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Skip for now" })).toBeNull();
+  expect(document.body.innerHTML).not.toContain(HA_TOKEN);
+  press("Continue");
+  expect(
+    await screen.findByRole("heading", { name: "Choose a model provider" }),
+  ).toBeInTheDocument();
+});
+
+test("the Home Assistant step is skipped through its route, and goes on", async () => {
+  const fetched = await reachHomeAssistant();
+  press("Skip for now");
+  expect(
+    await screen.findByRole("heading", { name: "Choose a model provider" }),
+  ).toBeInTheDocument();
+  expect(fetched.to("POST /api/setup/home-assistant/skip")).toHaveLength(1);
+  expect(fetched.to("POST /api/setup/home-assistant")).toHaveLength(0);
+  expect(fetched.to("POST /api/sources/home-assistant")).toHaveLength(0);
+});
+
+test("a refused skip shows its sentence and stays on the step", async () => {
+  await reachHomeAssistant({
+    "POST /api/setup/home-assistant/skip": {
+      status: 500,
+      body: { detail: "The hub could not skip the step." },
+    },
+  });
+  press("Skip for now");
+  expect(
+    await screen.findByText("The hub could not skip the step."),
+  ).toBeVisible();
+  expect(
+    screen.getByRole("heading", { name: "Add Home Assistant" }),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole("heading", { name: "Choose a model provider" }),
+  ).toBeNull();
+});
+
+test("a refused Home Assistant add shows the hub's sentence and keeps the step", async () => {
+  await reachHomeAssistant({
+    "POST /api/setup/home-assistant": {
+      status: 422,
+      body: { detail: "Home Assistant refused the token.", part: "config" },
+    },
+  });
+  await screen.findByLabelText("Address");
+  fill("Address", HA_URL);
+  const token = screen.getByLabelText("Access token");
+  fireEvent.input(token, { target: { value: HA_TOKEN } });
+  press("Add Home Assistant");
+  expect(
+    await screen.findByText("Home Assistant refused the token."),
+  ).toBeVisible();
+  expect(token).toHaveValue("");
+  expect(screen.getByRole("button", { name: "Skip for now" })).toBeVisible();
+});
+
+test("a Home Assistant already added shows as added and goes on", async () => {
+  await reachHomeAssistant({
+    "GET /api/sources": {
+      body: { sources: [homeAssistant({ name: "Cabin" })] },
+    },
+  });
+  expect(await screen.findByText("Cabin is added.")).toBeVisible();
+  expect(screen.queryByLabelText("Access token")).toBeNull();
+  press("Continue");
+  expect(
+    await screen.findByRole("heading", { name: "Choose a model provider" }),
+  ).toBeInTheDocument();
+});
+
 test("goes from Docker to the model step", async () => {
   await reachModel();
   expect(
@@ -634,7 +775,7 @@ test("goes from Docker to the model step", async () => {
   expect(screen.queryByLabelText("Capability")).not.toBeInTheDocument();
   expect(screen.queryByLabelText("Input")).not.toBeInTheDocument();
   const steps = screen.getByRole("list", { name: "Steps" });
-  expect(within(steps).getAllByRole("listitem")[4]).toHaveAttribute(
+  expect(within(steps).getAllByRole("listitem")[5]).toHaveAttribute(
     "aria-current",
     "step",
   );
@@ -885,6 +1026,8 @@ test("chooses volume and privacy and goes on to notifications", async () => {
       authState({ signed_in: true, setup_complete: true }),
     ],
     "GET /api/setup/docker": { body: docker },
+    "GET /api/sources": { body: { sources: [] } },
+    "POST /api/setup/home-assistant/skip": { status: 204 },
     "GET /api/settings/presets": { body: { presets } },
     "GET /api/settings/model": { body: model() },
     "GET /api/settings/volume": { body: { preset: "balanced" } },
@@ -904,6 +1047,8 @@ test("chooses volume and privacy and goes on to notifications", async () => {
   render(<App />);
   await screen.findByRole("heading", { name: "Confirm the Docker host" });
   press("Continue");
+  await screen.findByRole("heading", { name: "Add Home Assistant" });
+  press("Skip for now");
   await screen.findByRole("heading", { name: "Choose a model provider" });
   press("Skip, run without a model");
   await screen.findByRole("heading", { name: "Choose volume and privacy" });
@@ -952,9 +1097,9 @@ test("chooses volume and privacy and goes on to notifications", async () => {
   expect(fetched.to("POST /api/setup/finish")).toHaveLength(1);
 });
 
-test("shows step 5 of 7 on a phone", async () => {
+test("shows step 6 of 8 on a phone", async () => {
   await reachModel();
-  expect(screen.getByText("Step 5 of 7: Model provider")).toBeInTheDocument();
+  expect(screen.getByText("Step 6 of 8: Model provider")).toBeInTheDocument();
 });
 
 async function reachVolume(extra: Parameters<typeof stubApi>[0] = {}) {
@@ -1054,9 +1199,9 @@ test("the notifications step says what it sends and takes all three kinds by def
       "Panoptes sends alerts, the daily digest and system notices to the channels you add here. You can add more in Settings.",
     ),
   ).toBeInTheDocument();
-  expect(screen.getByText("Step 7 of 7: Notifications")).toBeInTheDocument();
+  expect(screen.getByText("Step 8 of 8: Notifications")).toBeInTheDocument();
   const steps = screen.getByRole("list", { name: "Steps" });
-  expect(within(steps).getAllByRole("listitem")[6]).toHaveAttribute(
+  expect(within(steps).getAllByRole("listitem")[7]).toHaveAttribute(
     "aria-current",
     "step",
   );

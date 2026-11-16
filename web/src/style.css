@@ -964,18 +964,6 @@ textarea.input {
   color: var(--accent);
 }
 
-.steps.later {
-  margin-top: 0;
-}
-
-.steps.later .n {
-  border-style: dashed;
-}
-
-.steps-later-label {
-  padding: var(--s3) 0 var(--s1);
-}
-
 .progress {
   display: flex;
   gap: 4px;
@@ -999,8 +987,7 @@ textarea.input {
 }
 
 @media (max-width: 879px) {
-  .steps,
-  .steps-later-label {
+  .steps {
     display: none;
   }
 }
@@ -2281,6 +2268,12 @@ td.act {
 .channel-meta {
   column-gap: var(--s3);
   font-size: 13px;
+}
+
+/* A source's address can be one long word. */
+.channel-meta .mono {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .channel .actions {

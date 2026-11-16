@@ -6,6 +6,7 @@ import { CheckIcon } from "../icons";
 import { RecoveryCodes } from "../recovery-codes";
 import { Link } from "../router";
 import { ChannelForm, ChannelList, useChannels } from "../settings/channels";
+import { HomeAssistantForm, type Source } from "../settings/sources";
 import {
   type JobValue,
   JobFields,
@@ -55,15 +56,13 @@ const STEPS = [
   "Second factor",
   "Recovery codes",
   "Docker host",
+  "Home Assistant",
   "Model provider",
   "Volume and privacy",
   "Notifications",
 ];
 
-const LATER_STEPS = ["Home Assistant"];
-
 function Steps({ now }: { now: number }) {
-  const laterId = useId();
   return (
     <>
       <ol class="steps" aria-label="Steps">
@@ -87,17 +86,6 @@ function Steps({ now }: { now: number }) {
           );
         })}
       </ol>
-      <p id={laterId} class="group-label steps-later-label">
-        In a later version
-      </p>
-      <ul class="steps later" aria-labelledby={laterId}>
-        {LATER_STEPS.map((name) => (
-          <li key={name}>
-            <span class="n" aria-hidden="true" />
-            {name}
-          </li>
-        ))}
-      </ul>
       <div class="progress" aria-hidden="true">
         {STEPS.map((name, index) => (
           <span key={name} class={index < now ? "on" : undefined} />
@@ -478,6 +466,84 @@ function DockerHost(props: { resumed: boolean; onContinue: () => void }) {
   );
 }
 
+function HomeAssistant(props: { onContinue: () => void }) {
+  const [added, setAdded] = useState<Source | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const skipping = useAction();
+  const id = useId();
+
+  function skip() {
+    void skipping.run(async () => {
+      await api("POST", "/api/setup/home-assistant/skip");
+      props.onContinue();
+    });
+  }
+
+  // A reload after adding it must not offer to add it again.
+  useEffect(() => {
+    let live = true;
+    api<{ sources: Source[] }>("GET", "/api/sources").then(
+      (body) => {
+        if (!live) return;
+        setAdded(body.sources.find((s) => s.kind === "home_assistant") ?? null);
+        setLoaded(true);
+      },
+      () => {
+        // The form still works: the hub refuses a second Home Assistant.
+        if (live) setLoaded(true);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  return (
+    <section class="card" aria-labelledby={id}>
+      <CardHead
+        id={id}
+        title="Add Home Assistant"
+        lead="Panoptes can read the logs and health of Home Assistant beside Docker, and notice when it is updated. This is optional, and you can add it later in Settings, under Sources."
+      />
+      <div class="content">
+        {!loaded && (
+          <p role="status" class="muted">
+            Checking for Home Assistant.
+          </p>
+        )}
+        {loaded && added !== null && (
+          <p role="status" class="notice ok">
+            {added.name} is added.
+          </p>
+        )}
+        {loaded && added === null && (
+          <HomeAssistantForm
+            add={(body) =>
+              api<Source>("POST", "/api/setup/home-assistant", body)
+            }
+            onAdded={setAdded}
+          />
+        )}
+        <ErrorAlert message={skipping.error} />
+      </div>
+      <footer>
+        <span class="left">
+          Panoptes only reads Home Assistant, and keeps its token sealed.
+        </span>
+        {added === null ? (
+          <Button disabled={skipping.busy} onClick={skip}>
+            Skip for now
+          </Button>
+        ) : (
+          <Button primary onClick={props.onContinue}>
+            Continue
+          </Button>
+        )}
+      </footer>
+    </section>
+  );
+}
+
 const NO_JOB: JobValue = {
   preset: null,
   model: null,
@@ -815,6 +881,7 @@ type Step =
   | { kind: "second-factor"; pending: Pending }
   | { kind: "codes"; codes: string[] }
   | { kind: "docker" }
+  | { kind: "home-assistant" }
   | { kind: "model" }
   | { kind: "volume" }
   | { kind: "notifications" };
@@ -824,9 +891,10 @@ const NOW: Record<Step["kind"], number> = {
   "second-factor": 2,
   codes: 3,
   docker: 4,
-  model: 5,
-  volume: 6,
-  notifications: 7,
+  "home-assistant": 5,
+  model: 6,
+  volume: 7,
+  notifications: 8,
 };
 
 export function Wizard(props: { from: 1 | 4; onDone: () => void }) {
@@ -873,6 +941,15 @@ export function Wizard(props: { from: 1 | 4; onDone: () => void }) {
       card = (
         <DockerHost
           resumed={props.from === 4}
+          onContinue={() => {
+            setStep({ kind: "home-assistant" });
+          }}
+        />
+      );
+      break;
+    case "home-assistant":
+      card = (
+        <HomeAssistant
           onContinue={() => {
             setStep({ kind: "model" });
           }}

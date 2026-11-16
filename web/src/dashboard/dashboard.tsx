@@ -8,6 +8,7 @@ import {
   costText,
   count,
   every,
+  kindName,
   lasting,
   midnight,
   plural,
@@ -133,7 +134,7 @@ const NEED_BADGES: Record<string, [Tone, string]> = {
   silent: ["neu", "Silent"],
 };
 
-const SOURCE_BADGES: Record<string, [Tone, string]> = {
+export const SOURCE_BADGES: Record<string, [Tone, string]> = {
   healthy: ["ok", "Healthy"],
   attention: ["att", "Attention"],
   unreachable: ["ser", "Unreachable"],
@@ -150,8 +151,6 @@ const STREAM_BADGES: Record<string, [Tone, string]> = {
   gone: ["neu", "Gone"],
   not_read: ["neu", "Not read yet"],
 };
-
-const KIND_NAMES: Record<string, string> = { docker_local: "Docker" };
 
 function Tag(props: { badges: Record<string, [Tone, string]>; state: string }) {
   const [tone, word] = props.badges[props.state] ?? ["neu", props.state];
@@ -315,7 +314,8 @@ function Explanation(props: { verdict: Verdict; needs: Need[]; now: number }) {
     case "empty":
       return (
         <p class="muted">
-          No source is turned on. See <Link href="/settings">Settings</Link>.
+          No source is turned on. See{" "}
+          <Link href="/settings/sources">Sources</Link>.
         </p>
       );
   }
@@ -506,7 +506,7 @@ function SourceRows(props: {
               <span>{sourceLabel(source.kind, source.name)}</span>
             </button>
             <span class="sub">
-              {KIND_NAMES[source.kind] ?? source.kind} ·{" "}
+              {kindName(source.kind)} ·{" "}
               {plural(source.streams.length, "stream")}
             </span>
             {source.error !== null && (

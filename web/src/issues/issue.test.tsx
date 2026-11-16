@@ -84,6 +84,12 @@ function detail(overrides: Body = {}): Body {
         kind: "image_changed",
         detail: { image: "example/app:2", container_id: "c2" },
       },
+      {
+        at_ms: Date.now() - 30 * MIN,
+        kind: "updated",
+        detail: { from: "2026.1.2", to: "<b>2026.2.0</b>" },
+      },
+      { at_ms: Date.now() - 20 * MIN, kind: "updated", detail: {} },
     ],
     first_logged_ms: new Date(2026, 10, 3, 9, 12, 41).getTime(),
     last_logged_ms: NEWEST + 1_000,
@@ -179,6 +185,14 @@ test("shows the issue as the design lays it out", async () => {
   const changes = screen.getByRole("region", { name: "Related changes" });
   expect(changes).toHaveTextContent("Image changed");
   expect(changes).toHaveTextContent("example/app:2");
+  expect(changes).toHaveTextContent("Updated from 2026.1.2 to <b>2026.2.0</b>");
+  expect([...changes.querySelectorAll("b")].map((b) => b.textContent)).toEqual([
+    "Image changed",
+    "Updated from 2026.1.2 to <b>2026.2.0</b>",
+    "Updated",
+  ]);
+  // A move that does not name both versions is still an update.
+  expect(within(changes).getAllByText("Updated")).toHaveLength(1);
 
   const history = screen.getByRole("region", { name: "History" });
   const items = within(history).getAllByRole("listitem");

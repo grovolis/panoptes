@@ -15,6 +15,7 @@ test("lists the settings pages", async () => {
     ["Model providers", "/settings/model"],
     ["Volume and privacy", "/settings/volume"],
     ["Spending", "/settings/spending"],
+    ["Sources", "/settings/sources"],
     ["Notifications", "/settings/notifications"],
     ["Dry run", "/settings/dry-run"],
     ["Watching", "/settings/watching"],
@@ -33,6 +34,11 @@ test("lists the settings pages", async () => {
   ).toBeInTheDocument();
   expect(
     within(pages).getByText("This month's spend and the caps."),
+  ).toBeInTheDocument();
+  expect(
+    within(pages).getByText(
+      "The Docker host and Home Assistant that Panoptes reads.",
+    ),
   ).toBeInTheDocument();
   expect(
     within(pages).getByText(

@@ -59,7 +59,7 @@ _WORSE_RANK = 3
 _RETURNED_RANK = 4
 _URGENT_RANK = 2
 
-_KIND_LABELS = {"docker_local": "docker"}
+_KIND_LABELS = {"docker_local": "docker", "home_assistant": "Home Assistant"}
 _ISSUE_VERBS = {
     "created": "appeared",
     "escalated": "got worse",
@@ -75,7 +75,18 @@ _CHANGE_TEXTS = {
     "created": "{} was started as a new container",
     "image_changed": "{} image changed",
     "checkpoint_reset": "{} log is read again from its last event",
+    "updated": "{} updated",
 }
+
+
+def _version_move(detail: Any) -> str:
+    """` from X to Y` for an update that says both versions, which are the source's own text."""
+    if not isinstance(detail, dict):
+        return ""
+    before, after = detail.get("from"), detail.get("to")
+    if isinstance(before, str) and isinstance(after, str) and before and after:
+        return f" from {before} to {after}"
+    return ""
 
 
 @dataclass(frozen=True)
@@ -267,7 +278,9 @@ class IssueDetail:
 
 
 def source_label(kind: str, name: str) -> str:
-    return f"{_KIND_LABELS.get(kind, kind)} · {name}"
+    label = _KIND_LABELS.get(kind, kind)
+    # A source left with the name of its kind is not named twice.
+    return name if name == label else f"{label} · {name}"
 
 
 def is_muted(muted_until_ms: int | None, now_ms: int) -> bool:
@@ -907,13 +920,15 @@ async def _activity(conn: AsyncConnection, found: list[_Source], now_ms: int) ->
         items.append(Activity(row.at_ms, "issue", f'{where}: "{row.title}" {verb}', row.id))
     s = stream_changes.c
     changes = await conn.execute(
-        select(s.at_ms, s.kind, streams.c.name)
+        select(s.at_ms, s.kind, streams.c.name, s.detail)
         .join(streams, streams.c.id == s.stream_id)
         .order_by(s.at_ms.desc(), s.id.desc())
         .limit(MAX_ACTIVITY)
     )
-    for at_ms, kind, name in changes:
+    for at_ms, kind, name, detail in changes:
         text = _CHANGE_TEXTS.get(kind, "{} changed").format(name)
+        if kind == "updated":
+            text += _version_move(detail)
         items.append(Activity(at_ms, "change", text, None))
     items.extend(await _notification_items(conn))
     for source in found:
