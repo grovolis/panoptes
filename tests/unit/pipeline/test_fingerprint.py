@@ -799,8 +799,8 @@ def test_structured_error_key_is_appended() -> None:
         ('{"logger":"app","msg":"disk full"}', "app: disk full"),
         ('{"level":50,"msg":"disk full"}', "<n>: disk full"),
         ('{"lvl":"warn","name":"db","message":"slow query"}', "warn db: slow query"),
-        ('{"@l":"Error","@mt":"Failed for {User}","@m":"Failed for bob"}', "Error: Failed for bob"),
-        ('{"severity":"ERROR","component":"c","event":"started"}', "ERROR c: started"),
+        ('{"@l":"Error","@mt":"Failed for {User}","@m":"Failed for bob"}', "error: Failed for bob"),
+        ('{"severity":"ERROR","component":"c","event":"started"}', "error c: started"),
         ('{"msg":"m","err":"first","error":"second"}', "m | second"),
         ('{"msg":"m","exception":"boom","extra":{"error":"nested"}}', "m | boom"),
         ('{"msg":"m","error":{"code":5}}', "m"),
@@ -870,6 +870,48 @@ def test_structured_fallbacks_are_the_masked_text(line: str, expected: str | Non
         assert got.startswith('{"msg":"xxxx')
     else:
         assert got == expected
+
+
+def test_a_secret_disguised_by_escapes_never_reaches_the_template() -> None:
+    # The redactor reads the raw text, where `\u003d` is not an equals sign; decoding it would
+    # bring the secret out whole.
+    line = '{"level":"error","msg":"login failed password\\u003dhunter2hunter2"}'
+    got = template(line)
+    assert "hunter2" in got  # still there as text, but only as the redactor saw it
+    assert "password=hunter2" not in got
+    assert got.startswith('{"level":')
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        '{"msg":"open https:\\/\\/example.com\\/path"}',
+        '{"msg":"bell\\u0007 rung"}',
+        '{"msg":"half \\ud800 pair"}',
+        '{"msg":"reversed \\u202e text"}',
+        '{"msg":"plain","error":"bell\\u0007"}',
+        '{"msg":"plain","logger":"a\\/b"}',
+        '{"level":"err\\u006fr","msg":"m"}',
+        '{"msg":"tab\\there"}',
+        '{"msg":"caf\\u00e9"}',
+    ],
+)
+def test_a_disguised_or_unclean_field_makes_the_whole_line_text(line: str) -> None:
+    got = template(line)
+    # Masked as text, so the line's own braces and keys are what is left.
+    assert got.startswith("{")
+    assert "\\" in line  # the escapes were never decoded into the template
+    assert "\x07" not in got and "\ud800" not in got and "\u202e" not in got
+
+
+def test_ordinary_escaped_quotes_and_backslashes_stay_structured() -> None:
+    line = r'{"level":"error","msg":"cannot open \"data\" in C:\\tmp"}'
+    assert template(line) == r"error: cannot open <str> in C:\tmp"
+
+
+def test_a_string_level_is_lower_cased() -> None:
+    assert template('{"level":"Error","msg":"m"}') == template('{"level":"error","msg":"m"}')
+    assert template('{"level":"ERROR","msg":"m"}') == "error: m"
 
 
 def test_a_deeply_nested_object_without_a_message_is_masked_text() -> None:
