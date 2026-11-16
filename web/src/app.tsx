@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { api, onSignedOut } from "./api";
 import { SignIn } from "./auth/sign-in";
 import { Dashboard } from "./dashboard/dashboard";
+import { Digest } from "./digests/digest";
+import { Digests } from "./digests/digests";
 import { describeHealth, useHealth } from "./health";
 import { Issue } from "./issues/issue";
 import { IssueList } from "./issues/list";
@@ -107,6 +109,16 @@ function pageFor(
   }
   if (match("/logs", path) !== null) {
     return { current: "logs", body: <Logs /> };
+  }
+  if (match("/digests", path) !== null) {
+    return { current: "digests", body: <Digests /> };
+  }
+  const digest = match("/digests/:id", path);
+  if (digest !== null) {
+    return {
+      current: "digests",
+      body: <Digest key={digest.id} id={digest.id ?? ""} />,
+    };
   }
   if (match("/ignore-rules", path) !== null) {
     return { current: "rules", body: <IgnoreRules /> };

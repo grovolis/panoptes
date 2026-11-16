@@ -500,6 +500,11 @@ pre,
   color: var(--neu);
 }
 
+/* A fact rather than a state, such as "Alert sent 13:13", has no dot. */
+.badge.plain::before {
+  display: none;
+}
+
 /* Buttons */
 .btn {
   display: inline-flex;
@@ -1852,6 +1857,11 @@ a.btn.quiet:hover {
   background: var(--att-bar);
 }
 
+/* An alert that went out: the colour of what Panoptes did. */
+.timeline .dot.acc {
+  background: var(--accent);
+}
+
 .timeline time {
   display: block;
   color: var(--muted);
@@ -2258,4 +2268,40 @@ td.act {
   .channel .actions .btn {
     flex: 1 1 auto;
   }
+}
+
+/* A digest's items: a title that links, then where it is and what the verdict said. */
+.digest-items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.digest-items li {
+  display: grid;
+  gap: 2px;
+  padding: var(--s3) var(--s4);
+  overflow-wrap: anywhere;
+}
+
+.digest-items li + li {
+  border-top: 1px solid var(--border);
+}
+
+.digest-items a {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.digest-items .sub {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.digest-items .said {
+  font-size: 14px;
+}
+
+.page-head .meta .badge {
+  vertical-align: middle;
 }

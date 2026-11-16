@@ -5,6 +5,7 @@ import {
   ago,
   clock,
   count,
+  dateOf,
   every,
   lasting,
   midnight,
@@ -34,6 +35,15 @@ test("ago and clock format as the design shows", () => {
   );
   expect(clock(new Date(2025, 8, 30, 23, 59).getTime(), now)).toBe(
     "30 Sep 2025 23:59",
+  );
+});
+
+test("dateOf names the day, with its year only when it is not this one", () => {
+  const now = new Date(2026, 10, 11, 14, 5).getTime();
+  expect(dateOf(new Date(2026, 10, 11, 8, 0).getTime(), now)).toBe("11 Nov");
+  expect(dateOf(new Date(2026, 0, 2, 23, 59).getTime(), now)).toBe("2 Jan");
+  expect(dateOf(new Date(2025, 11, 31, 8, 0).getTime(), now)).toBe(
+    "31 Dec 2025",
   );
 });
 

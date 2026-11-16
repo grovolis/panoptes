@@ -37,11 +37,35 @@ function run(overrides: Record<string, unknown> = {}) {
   };
 }
 
-async function openDiagnostics(body: { model?: unknown; runs?: unknown[] }) {
+function delivery(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 1,
+    created_ms: Date.UTC(2026, 10, 12, 9, 0, 0),
+    kind: "alert",
+    title: "web is down",
+    channel: "Phone",
+    status: "sent",
+    attempts: 1,
+    sent_ms: Date.UTC(2026, 10, 12, 9, 0, 5),
+    error: null,
+    ...overrides,
+  };
+}
+
+async function openDiagnostics(body: {
+  model?: unknown;
+  runs?: unknown[];
+  deliveries?: { failed_24h: number; latest: unknown[] };
+}) {
   stubApi(
     signedInRoutes({
       "GET /api/diagnostics": {
-        body: { model: model(), runs: [run()], ...body },
+        body: {
+          model: model(),
+          runs: [run()],
+          deliveries: { failed_24h: 0, latest: [] },
+          ...body,
+        },
       },
       "GET /api/settings/presets": { body: { presets: PRESETS } },
     }),
@@ -180,4 +204,60 @@ test("writes an unknown cost as words, not a figure", async () => {
   const table = panel("Recent runs").getByRole("table");
   expect(within(table).getByText("cost unknown")).toBeInTheDocument();
   expect(within(table).queryByText("$0.00")).toBeNull();
+});
+
+test("diagnostics shows failed deliveries and links to notifications", async () => {
+  await openDiagnostics({
+    deliveries: {
+      failed_24h: 2,
+      latest: [
+        delivery({
+          id: 2,
+          title: "<b>web</b> is down",
+          status: "failed",
+          attempts: 6,
+          sent_ms: null,
+          error: "The channel did not answer in time.",
+        }),
+        delivery({ id: 1 }),
+      ],
+    },
+  });
+  const notifications = panel("Notifications");
+  expect(
+    notifications.getByText("2 deliveries failed in the last 24 hours."),
+  ).toBeInTheDocument();
+  expect(
+    notifications.getByRole("link", { name: "Notification settings" }),
+  ).toHaveAttribute("href", "/settings/notifications");
+  const table = notifications.getByRole("table");
+  expect(within(table).getByText("Failed")).toHaveClass("badge", "att");
+  expect(within(table).getByText("Sent")).toHaveClass("badge", "ok");
+  expect(
+    within(table).getByText("The channel did not answer in time."),
+  ).toBeInTheDocument();
+  // Text from the hub is text, never markup.
+  expect(within(table).getByText("<b>web</b> is down")).toBeInTheDocument();
+  expect(table.querySelector("b")).toBeNull();
+});
+
+test("says when no delivery has failed and when nothing was sent", async () => {
+  await openDiagnostics({});
+  const notifications = panel("Notifications");
+  expect(
+    notifications.getByText("No delivery has failed in the last 24 hours."),
+  ).toBeInTheDocument();
+  expect(
+    notifications.getByText("Nothing has been sent yet."),
+  ).toBeInTheDocument();
+  expect(notifications.queryByRole("table")).toBeNull();
+});
+
+test("one failed delivery is said in the singular", async () => {
+  await openDiagnostics({
+    deliveries: { failed_24h: 1, latest: [delivery({ status: "failed" })] },
+  });
+  expect(
+    panel("Notifications").getByText("1 delivery failed in the last 24 hours."),
+  ).toBeInTheDocument();
 });

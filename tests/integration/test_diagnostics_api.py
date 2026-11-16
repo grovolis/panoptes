@@ -10,12 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from accounts import Clock, Owner, sign_in
 from panoptes.crypto import SecretBox
+from panoptes.db import schema
 from panoptes.model.base import Usage
 from panoptes.model.spend import Budget, triage_gate
 from panoptes.store.model import LAST_ERROR, key_name, set_model_settings
 from panoptes.store.secrets import put_secret
 from panoptes.store.settings import set_setting
-from seed import DAY, MIN, Seed
+from seed import DAY, MIN, H, Seed
 
 KEY = "test-key-not-real"
 
@@ -80,6 +81,7 @@ async def test_diagnostics_with_nothing_set(signed_in: AsyncClient) -> None:
             "last_error": None,
         },
         "runs": [],
+        "deliveries": {"failed_24h": 0, "latest": []},
     }
 
 
@@ -224,3 +226,53 @@ async def test_todays_cost_is_unknown_when_any_call_was_unpriced(
     await seed.call(seed.now_ms - MIN, today, "unpriced")
     p = (await body(signed_in, "/api/dashboard"))["pipeline"]
     assert (p["model_cost_usd"], p["model_cost_known"]) == ("0.000300", False)
+
+
+async def test_diagnostics_lists_failed_deliveries(signed_in: AsyncClient, seed: Seed) -> None:
+    channel = await seed.insert(
+        schema.channels,
+        name="Phone",
+        kind="pushover",
+        alerts=True,
+        digest=False,
+        notices=False,
+        created_ms=seed.now_ms - 3 * DAY,
+    )
+    note = await seed.insert(
+        schema.notifications,
+        kind="alert",
+        created_ms=seed.now_ms - 2 * H,
+        title="<b>web</b> is down",
+        message={},
+    )
+
+    async def delivery(status: str, at_ms: int, error: str | None = None) -> int:
+        return await seed.insert(
+            schema.deliveries,
+            notification_id=note,
+            channel_id=channel,
+            status=status,
+            attempts=6 if status == "failed" else 1,
+            last_attempt_ms=at_ms,
+            sent_ms=at_ms if status == "sent" else None,
+            error=error,
+        )
+
+    # Failed long ago, failed lately, and then a run of sent ones that push the first off the list.
+    await delivery("failed", seed.now_ms - 2 * DAY, "Sending to the channel failed.")
+    failed = await delivery("failed", seed.now_ms - H, "The channel did not answer in time.")
+    sent = [await delivery("sent", seed.now_ms - n * MIN) for n in range(9, 0, -1)]
+    found = (await body(signed_in, "/api/diagnostics"))["deliveries"]
+    assert found["failed_24h"] == 1
+    assert [d["id"] for d in found["latest"]] == [*sent[::-1], failed]
+    assert found["latest"][-1] == {
+        "id": failed,
+        "created_ms": seed.now_ms - 2 * H,
+        "kind": "alert",
+        "title": "<b>web</b> is down",
+        "channel": "Phone",
+        "status": "failed",
+        "attempts": 6,
+        "sent_ms": None,
+        "error": "The channel did not answer in time.",
+    }

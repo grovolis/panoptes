@@ -1,5 +1,7 @@
 """What the dashboard and the issue pages read, from rows written straight into the database."""
 
+from typing import Any
+
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -701,4 +703,181 @@ async def test_urgent_sorts_after_hard_rule_and_before_worse(seed: Seed) -> None
         "returned",
         "new",
         "silent",
+    ]
+
+
+async def alert_sent(seed: Seed, issue: int, at_ms: int, notification: int = 1) -> None:
+    await seed.insert(
+        schema.issue_events,
+        issue_id=issue,
+        at_ms=at_ms,
+        type="alert_sent",
+        detail={"notification_id": notification},
+    )
+
+
+async def test_need_carries_alert_sent(seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    alerted = await seed.issue(source, stream, "ERROR alerted", episode_started_ms=seed.now_ms - H)
+    await seed.issue(source, stream, "ERROR quiet", episode_started_ms=seed.now_ms - H)
+    await alert_sent(seed, alerted, seed.now_ms - 20 * MIN)
+    await alert_sent(seed, alerted, seed.now_ms - 5 * MIN)
+    await seed.run(seed.now_ms - MIN)
+    d = await dashboard(seed)
+    assert {n.title: n.alert_sent_ms for n in d.needs} == {
+        "ERROR alerted": seed.now_ms - 5 * MIN,
+        "ERROR quiet": None,
+    }
+    async with seed.engine.connect() as conn:
+        row = await issue_row(conn, alerted, now_ms=seed.now_ms)
+        detail = await issue_detail(conn, alerted, now_ms=seed.now_ms)
+        page = await list_issues(conn, now_ms=seed.now_ms)
+    assert row is not None and detail is not None
+    assert row.alert_sent_ms == detail.issue.alert_sent_ms == seed.now_ms - 5 * MIN
+    assert {i.title: i.alert_sent_ms for i in page.issues} == {
+        "ERROR alerted": seed.now_ms - 5 * MIN,
+        "ERROR quiet": None,
+    }
+
+
+async def test_alert_sent_resets_with_a_new_episode(seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    issue = await seed.issue(
+        source, stream, "ERROR back", status="returned", episode_started_ms=seed.now_ms - H
+    )
+    # Sent in the episode before the one the issue is in now.
+    await alert_sent(seed, issue, seed.now_ms - 3 * H)
+    await seed.run(seed.now_ms - MIN)
+    d = await dashboard(seed)
+    assert [n.alert_sent_ms for n in d.needs] == [None]
+    async with seed.engine.connect() as conn:
+        row = await issue_row(conn, issue, now_ms=seed.now_ms)
+    assert row is not None and row.alert_sent_ms is None
+    await alert_sent(seed, issue, seed.now_ms - 10 * MIN)
+    assert [n.alert_sent_ms for n in (await dashboard(seed)).needs] == [seed.now_ms - 10 * MIN]
+
+
+async def test_an_unreachable_source_need_carries_its_alert(seed: Seed) -> None:
+    source = await seed.source(
+        "far", unreachable_since_ms=seed.now_ms - 30 * MIN, last_error="Refused."
+    )
+    issue = await seed.observation(
+        source,
+        None,
+        "unreachable",
+        hard_rule=True,
+        status="open",
+        episode_started_ms=seed.now_ms - H,
+    )
+    await alert_sent(seed, issue, seed.now_ms - 20 * MIN)
+    await seed.run(seed.now_ms - MIN)
+    assert [n.alert_sent_ms for n in (await dashboard(seed)).needs] == [seed.now_ms - 20 * MIN]
+
+
+async def notification(
+    seed: Seed,
+    kind: str,
+    statuses: tuple[tuple[str, int | None], ...],
+    **values: Any,
+) -> int:
+    """A notification with a delivery for each status and the time of its attempt."""
+    row: dict[str, Any] = {
+        "kind": kind,
+        "created_ms": seed.now_ms - 30 * MIN,
+        "title": "A title",
+        "message": {},
+    }
+    found = await seed.insert(schema.notifications, **(row | values))
+    for status, at_ms in statuses:
+        await seed.insert(
+            schema.deliveries,
+            notification_id=found,
+            status=status,
+            attempts=1,
+            sent_ms=at_ms if status == "sent" else None,
+            last_attempt_ms=at_ms,
+        )
+    return found
+
+
+async def test_activity_says_alert_sent_once(seed: Seed) -> None:
+    source = await seed.source("nas")
+    stream = await seed.stream(source, "zigbee2mqtt")
+    one = await seed.issue(source, stream, "Device not responding")
+    two = await seed.issue(source, stream, "Pairing failed")
+    sent = await notification(
+        seed,
+        "alert",
+        (("sent", seed.now_ms - 20 * MIN), ("sent", seed.now_ms - 19 * MIN)),
+        source_id=source,
+        stream_id=stream,
+    )
+    for issue in (one, two):
+        await seed.insert(
+            schema.notification_issues, notification_id=sent, issue_id=issue, role="sent"
+        )
+        await alert_sent(seed, issue, seed.now_ms - 20 * MIN, sent)
+    # Not sent yet, or only logged by a dry run: neither is news.
+    await notification(seed, "alert", (("pending", None),), stream_id=stream, source_id=source)
+    await notification(seed, "alert", (("logged", seed.now_ms - MIN),), stream_id=stream)
+    d = await dashboard(seed)
+    alerts = [a for a in d.activity if a.kind == "alert"]
+    assert [(a.at_ms, a.text, a.issue_id) for a in alerts] == [
+        (seed.now_ms - 20 * MIN, "Alert sent: zigbee2mqtt", None)
+    ]
+    # The per-issue events are the history's; the feed has the one line.
+    assert not any(a.kind == "issue" and "alerted" in a.text for a in d.activity)
+
+
+async def test_activity_names_a_source_wide_and_a_rolled_up_alert(seed: Seed) -> None:
+    source = await seed.source("nas")
+    await notification(
+        seed, "alert", (("sent", seed.now_ms - 20 * MIN),), source_id=source, title="Ignored"
+    )
+    await notification(
+        seed,
+        "alert",
+        (("sent", seed.now_ms - 10 * MIN),),
+        title="3 more problems in the last hour",
+    )
+    texts = [a.text for a in (await dashboard(seed)).activity if a.kind == "alert"]
+    assert texts == ["Alert sent: 3 more problems in the last hour", "Alert sent: docker · nas"]
+
+
+async def test_activity_has_the_digest_and_failed_deliveries(seed: Seed) -> None:
+    async def digest(kind: str, end_ms: int) -> int:
+        return await seed.insert(
+            schema.digests,
+            period_start_ms=end_ms - DAY,
+            period_end_ms=end_ms,
+            created_ms=end_ms,
+            kind=kind,
+            items=[],
+            counts={},
+        )
+
+    summary = await digest("summary", seed.now_ms - DAY)
+    clear = await digest("all_clear", seed.now_ms)
+    logged = await digest("list", seed.now_ms + DAY)
+    await notification(
+        seed,
+        "digest",
+        (("sent", seed.now_ms - 23 * H), ("sent", seed.now_ms - 22 * H)),
+        digest_id=summary,
+    )
+    await notification(seed, "digest", (("sent", seed.now_ms - 5 * MIN),), digest_id=clear)
+    # A digest only logged by a dry run was not sent.
+    await notification(seed, "digest", (("logged", seed.now_ms - MIN),), digest_id=logged)
+    await notification(seed, "notice", (("failed", seed.now_ms - 2 * MIN),))
+    # A test the owner asked for answers on the spot, so it is not news.
+    await notification(seed, "test", (("failed", seed.now_ms - MIN),))
+    found = [
+        (a.kind, a.text, a.digest_id) for a in (await dashboard(seed)).activity if a.kind != "issue"
+    ]
+    assert found == [
+        ("delivery", "A notification could not be delivered", None),
+        ("digest", "Daily digest sent: all clear", clear),
+        ("digest", "Daily digest sent", summary),
     ]

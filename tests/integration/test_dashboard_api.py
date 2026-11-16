@@ -70,6 +70,7 @@ async def test_dashboard_body_has_every_part(signed_in: AsyncClient, seed: Seed)
             "level": 40,
             "error": None,
             "muted": False,
+            "alert_sent_ms": None,
         }
     ]
     assert body["pipeline"]["events_read"] == 7 and body["pipeline"]["runs"] == 1
@@ -170,3 +171,40 @@ async def test_the_interval_is_the_one_the_schedule_runs(
     body = await get(signed_in)
     assert body["interval_seconds"] == 600
     assert body["verdict"]["next_run_ms"] == started + 600_000
+
+
+async def test_needs_and_activity_say_when_an_alert_was_sent(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    issue = await seed.issue(source, stream, "ERROR one")
+    sent_ms = seed.now_ms - 3 * MIN
+    note = await seed.insert(
+        schema.notifications,
+        kind="alert",
+        created_ms=sent_ms - MIN,
+        title="One problem",
+        message={},
+        source_id=source,
+        stream_id=stream,
+    )
+    await seed.insert(
+        schema.deliveries, notification_id=note, status="sent", attempts=1, sent_ms=sent_ms
+    )
+    await seed.insert(
+        schema.issue_events,
+        issue_id=issue,
+        at_ms=sent_ms,
+        type="alert_sent",
+        detail={"notification_id": note},
+    )
+    body = await get(signed_in)
+    assert [n["alert_sent_ms"] for n in body["needs"]] == [sent_ms]
+    assert body["activity"][0] == {
+        "at_ms": sent_ms,
+        "kind": "alert",
+        "text": "Alert sent: app",
+        "issue_id": None,
+        "digest_id": None,
+    }

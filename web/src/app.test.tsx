@@ -132,6 +132,7 @@ test("each page the app knows opens inside the shell", async () => {
   for (const [path, title] of [
     ["/issues", "Issues"],
     ["/logs", "Logs"],
+    ["/digests", "Digests"],
     ["/ignore-rules", "Ignore rules"],
     ["/learning", "Learning"],
   ] as const) {
@@ -140,6 +141,7 @@ test("each page the app knows opens inside the shell", async () => {
       signedInRoutes({
         "GET /api/dashboard": streamsDashboard(),
         "GET /api/issues": { body: { issues: [], next: null } },
+        "GET /api/digests": { body: { digests: [] } },
         "GET /api/ignore-rules": { body: { rules: [] } },
         "GET /api/learning": {
           body: { sources: [], patterns: [], total: 0 },

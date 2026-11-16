@@ -79,6 +79,7 @@ async def test_issue_row_has_every_field(signed_in: AsyncClient, seed: Seed) -> 
         "during_learning": False,
         "severity": None,
         "stream_pin": None,
+        "alert_sent_ms": None,
     }
     first = body["issues"][0]
     assert (first["id"], first["stream"], first["hard_rule"], first["level"]) == (
@@ -250,3 +251,24 @@ async def test_row_carries_the_stream_pin(signed_in: AsyncClient, seed: Seed) ->
     assert r.status_code == 200, r.text
     row = (await signed_in.get("/api/issues")).json()["issues"][0]
     assert (row["id"], row["stream_pin"], row["pin"]) == (issue, "digest", None)
+
+
+async def test_row_and_detail_carry_when_the_alert_was_sent(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    issue = await seed.issue(source, stream, "ERROR x", episode_started_ms=seed.now_ms - H)
+    for at_ms in (seed.now_ms - 2 * H, seed.now_ms - 30 * MIN, seed.now_ms - 10 * MIN):
+        await seed.insert(
+            schema.issue_events,
+            issue_id=issue,
+            at_ms=at_ms,
+            type="alert_sent",
+            detail={"notification_id": 1},
+        )
+    listed = (await signed_in.get("/api/issues")).json()["issues"][0]
+    detail = (await signed_in.get(f"/api/issues/{issue}")).json()
+    # The newest of this episode's; the one before the episode began belongs to the last.
+    assert listed["alert_sent_ms"] == detail["alert_sent_ms"] == seed.now_ms - 10 * MIN
+    assert [e["type"] for e in detail["events"]] == ["alert_sent", "alert_sent", "alert_sent"]

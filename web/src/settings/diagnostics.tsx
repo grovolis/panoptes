@@ -1,9 +1,11 @@
 import { useEffect, useState } from "preact/hooks";
 
 import { api } from "../api";
-import { clock, costText, count, lasting } from "../format";
+import { clock, costText, count, lasting, plural } from "../format";
 import { ModelLine, type ModelStatus } from "../model-status";
+import { Link } from "../router";
 import { ErrorAlert, Panel, messageOf } from "../ui";
+import { Deliveries, type Delivery } from "./deliveries";
 
 type Run = {
   id: number;
@@ -20,7 +22,11 @@ type Run = {
   errors: string[];
 };
 
-type DiagnosticsBody = { model: ModelStatus; runs: Run[] };
+type DiagnosticsBody = {
+  model: ModelStatus;
+  runs: Run[];
+  deliveries: { failed_24h: number; latest: Delivery[] };
+};
 
 function Provider(props: { model: ModelStatus; names: Map<string, string> }) {
   const { model } = props;
@@ -129,6 +135,28 @@ function Runs(props: { runs: Run[] }) {
   );
 }
 
+function Notifications(props: { failed: number; latest: Delivery[] }) {
+  const said =
+    props.failed === 0
+      ? "No delivery has failed in the last 24 hours."
+      : `${plural(props.failed, "delivery", "deliveries")} failed in the last 24 hours.`;
+  return (
+    <Deliveries
+      heading="Notifications"
+      deliveries={props.latest}
+      error={null}
+      lead={
+        <div class="body">
+          <p>
+            {said}{" "}
+            <Link href="/settings/notifications">Notification settings</Link>
+          </p>
+        </div>
+      }
+    />
+  );
+}
+
 export function Diagnostics() {
   const [found, setFound] = useState<DiagnosticsBody | null>(null);
   const [names, setNames] = useState<Map<string, string>>(new Map());
@@ -171,6 +199,10 @@ export function Diagnostics() {
     <div class="stack">
       <Provider model={found.model} names={names} />
       <Runs runs={found.runs} />
+      <Notifications
+        failed={found.deliveries.failed_24h}
+        latest={found.deliveries.latest}
+      />
     </div>
   );
 }

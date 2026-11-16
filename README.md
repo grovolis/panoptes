@@ -5,7 +5,7 @@
 A self-hosted log watcher for small setups. It will read the logs and health of your Docker hosts and Home Assistant, and tell you when something needs your attention.
 
 > [!IMPORTANT]
-> **Status.** Pre-release: the hub watches the Docker host it runs on and remembers the problems it finds, and once a model provider is set up, in the web app's setup or its settings, it has a model judge what its filters leave, within a monthly spending cap. The web app has the first-start setup, sign-in, the dashboard, the issues with the model's verdicts, the logs, ignore rules, learning and the settings (the model provider and its key, volume and privacy, spending, notifications, the dry-run switch, watching and diagnostics), and the hub sends alerts, system notices and the daily digest to the channels set up there. Not yet useful to run beyond trying it.
+> **Status.** Pre-release: the hub watches the Docker host it runs on and remembers the problems it finds, and once a model provider is set up, in the web app's setup or its settings, it has a model judge what its filters leave, within a monthly spending cap. The web app has the first-start setup, sign-in, the dashboard, the issues with the model's verdicts, the logs, the past digests, ignore rules, learning and the settings (the model provider and its key, volume and privacy, spending, notifications, the dry-run switch, watching and diagnostics), and the hub sends alerts, system notices and the daily digest to the channels set up there. Not yet useful to run beyond trying it.
 
 ## What Panoptes will do
 

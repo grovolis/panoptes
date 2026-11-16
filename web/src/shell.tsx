@@ -7,7 +7,13 @@ import { CloseIcon, MenuIcon } from "./icons";
 import { Link } from "./router";
 
 export type Section =
-  "dashboard" | "issues" | "logs" | "rules" | "learning" | "settings";
+  | "dashboard"
+  | "issues"
+  | "logs"
+  | "digests"
+  | "rules"
+  | "learning"
+  | "settings";
 
 type Item = { section: Section; href: string; label: string };
 
@@ -15,6 +21,7 @@ const MAIN: Item[] = [
   { section: "dashboard", href: "/", label: "Dashboard" },
   { section: "issues", href: "/issues", label: "Issues" },
   { section: "logs", href: "/logs", label: "Logs" },
+  { section: "digests", href: "/digests", label: "Digests" },
 ];
 
 const CONFIGURE: Item[] = [
