@@ -33,7 +33,12 @@ from panoptes.pipeline.runner import RunSummary, run_once
 from panoptes.sources.base import ConnectionLost, Source, SourceUnreachable
 from panoptes.sources.docker import DockerSource
 from panoptes.sources.ha_client import BAD_RESPONSE
-from panoptes.sources.home_assistant import CHECKS_UNREADABLE, POSITION_LOST, HomeAssistantSource
+from panoptes.sources.home_assistant import (
+    CHECKS_STARTING,
+    CHECKS_UNREADABLE,
+    POSITION_LOST,
+    HomeAssistantSource,
+)
 from panoptes.sources.local import TOKEN_UNREADABLE, URL_UNUSABLE, close_sources, open_sources
 from panoptes.store import pipeline as store
 from panoptes.store.model import set_model_settings
@@ -564,13 +569,35 @@ async def test_no_device_is_reported_while_home_assistant_is_starting(world: Wor
     fake.states = [state("light.example_lamp", "unavailable")]
     fake.core_state = "NOT_RUNNING"
     for _ in range(3):
-        assert (await world.run()).errors == ()
+        assert (await world.run()).errors == (f"Home: {CHECKS_STARTING}",)
     assert await observations(world) == {}
     fake.core_state = "RUNNING"
     await world.run()
     assert await observations(world) == {}
     await world.run()
     assert set(await observations(world)) == {"obs:device_offline:device0001"}
+
+
+async def test_a_device_reported_offline_stays_open_while_home_assistant_restarts(
+    world: World,
+) -> None:
+    fake = world.ha
+    healthy(fake)
+    fake.states = [state("light.example_lamp", "unavailable")]
+    for _ in range(2):
+        await world.run()
+    [reported] = (await observations(world)).values()
+    fake.core_state = "STARTING"
+    for _ in range(2):
+        assert (await world.run()).errors == (f"Home: {CHECKS_STARTING}",)
+    fake.core_state = "RUNNING"
+    for _ in range(3):
+        assert (await world.run()).errors == ()
+        [still] = (await observations(world)).values()
+        assert (still.id, still.clear_runs) == (reported.id, 0)
+        assert still.status not in ("resolved", "returned")
+    events = await world.rows(schema.issue_events, schema.issue_events.c.issue_id == reported.id)
+    assert not [e for e in events if e.type in ("resolved", "returned")]
 
 
 async def test_what_a_check_found_is_redacted_before_it_is_stored(world: World) -> None:

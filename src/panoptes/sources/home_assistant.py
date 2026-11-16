@@ -46,6 +46,7 @@ from panoptes.sources.ha_health import (
 from panoptes.store.settings import PipelineSettings
 
 __all__ = [
+    "CHECKS_STARTING",
     "CHECKS_UNREADABLE",
     "POSITION_LOST",
     "VIEW_ENTRIES",
@@ -61,6 +62,10 @@ CHECKS_UNREADABLE = (
 POSITION_LOST = (
     "Home Assistant could not read this log on from where Panoptes left off, so it was read again "
     "from its last event counted."
+)
+CHECKS_STARTING = (
+    "Home Assistant is not running yet, so its health checks are not read until it is, and what "
+    "they found last stands."
 )
 # Home Assistant is only done starting, and its devices only connected, once it says it runs.
 _RUNNING = "RUNNING"
@@ -317,6 +322,10 @@ class HomeAssistantSource:
         self.settings = settings
 
     async def health(self) -> list[Observation]:
+        if not self._running:
+            # While it starts its entities read `unavailable` until their integrations connect:
+            # no finding is a clean pass, which would resolve every device already reported.
+            raise ChecksUnreadable(CHECKS_STARTING)
         pass_ns = self._pass_start_ns if self._pass_start_ns is not None else self._clock()
         settings = self.settings
         try:
@@ -341,17 +350,13 @@ class HomeAssistantSource:
         lists = (entries, devices, entities, labels, states, *traces.values())
         if not isinstance(issues, list) or not all(isinstance(value, list) for value in lists):
             raise ChecksUnreadable(CHECKS_UNREADABLE)
-        offline = (
-            offline_devices(
-                devices,
-                entities,
-                states,
-                labels,
-                label=settings.ha_expected_offline_label,
-                entries=entries,
-            )
-            if self._running
-            else []
+        offline = offline_devices(
+            devices,
+            entities,
+            states,
+            labels,
+            label=settings.ha_expected_offline_label,
+            entries=entries,
         )
         offline_keys = frozenset(o.key for o in offline)
         found = [
@@ -453,7 +458,8 @@ class HomeAssistantSource:
         # Supervisor answers a cursor it does not hold with its tail, so a 200 alone proves
         # nothing; and it answers 400 both for a cursor it does not hold and when its connection
         # to the journal fails, so a 400 proves nothing either. Either way the runner reads on
-        # from the last event it counted, which neither loses an entry nor counts one twice.
+        # from the last event it counted, which counts no entry twice; undated lines just after
+        # that event take its time and are left out with it.
         own = ""
         if position is not None:
             found = await self._client.get_text(

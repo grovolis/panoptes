@@ -38,6 +38,7 @@ from panoptes.sources.base import (
 from panoptes.sources.docker import DockerSource
 from panoptes.sources.ha_client import AUTH, BAD_RESPONSE, TIMEOUT, UNREACHABLE, HaClient
 from panoptes.sources.home_assistant import (
+    CHECKS_STARTING,
     CHECKS_UNREADABLE,
     POSITION_LOST,
     PREVIOUS_BOOT_ENTRIES,
@@ -476,20 +477,21 @@ async def test_checks_that_cannot_be_read_neither_count_nor_forget_a_pass(
 
 
 @pytest.mark.parametrize("core_state", ["NOT_RUNNING", "STARTING", "STOPPING"])
-async def test_no_device_is_checked_while_home_assistant_is_not_running(
+async def test_the_checks_are_unreadable_while_home_assistant_is_not_running(
     source: HomeAssistantSource, fake_home_assistant: FakeHomeAssistant, core_state: str
 ) -> None:
     fake = fake_home_assistant
     offline_thermostat(fake)
-    await checks(source)
-    fake.core_state = core_state
-    found = await checks(source)
-    # The other checks are still made.
-    assert "repair:example_integration:example_deprecated_yaml" in found
-    assert offline_keys(found) == []
-    fake.core_state = "RUNNING"
-    # Started again: a device still offline is seen on two passes before it is reported.
     assert offline_keys(await checks(source)) == []
+    fake.core_state = core_state
+    sent = len(fake.commands)
+    await source.list_streams()
+    with pytest.raises(ChecksUnreadable) as failed:
+        await source.health()
+    assert str(failed.value) == CHECKS_STARTING
+    # Nothing is asked while it starts, and the pass before it still counts towards two.
+    assert [c["type"] for c in fake.commands[sent:]] == ["get_config", *["supervisor/api"] * 3]
+    fake.core_state = "RUNNING"
     assert offline_keys(await checks(source)) == ["device_offline:device0002"]
 
 
