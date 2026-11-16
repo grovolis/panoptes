@@ -90,8 +90,11 @@ cause, say that. If a change is the likely cause, name it.
 and safe: where to look, what to check, what to change. Give an empty string for an "ignore" \
 group that needs no action. Do not tell the owner to do something risky or hard to undo without \
 saying so.
-Write plain text. Do not use markdown, HTML, tables or emoji, and do not put a line break inside \
-a field. Do not quote long stretches of log text; name the message in your own words. Do not \
+Write each group's verdict about that group alone; do not refer to other groups. The owner reads \
+each verdict on its own, without the other groups beside it. Do not quote clock times or dates; \
+say how long or how often instead. "For about an hour" and "since this morning" are fine. Write \
+plain text. Do not use markdown, HTML, tables or emoji, and do not put a line break inside a \
+field. Do not quote long stretches of log text; name the message in your own words. Do not \
 invent facts that are not in the data, such as versions, hostnames or settings.
 
 The shape of the answer

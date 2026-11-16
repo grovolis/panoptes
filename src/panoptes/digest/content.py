@@ -42,6 +42,9 @@ class DigestItem:
     summary: str
     flapping: bool
     known_since_learning: bool
+    # "log" or "observation": an observation has no hourly counts, so its `count` is 0 and means
+    # nothing; a stored digest from before this field is read as "log".
+    kind: str = "log"
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -55,6 +58,7 @@ class DigestItem:
             "summary": self.summary,
             "flapping": self.flapping,
             "known_since_learning": self.known_since_learning,
+            "kind": self.kind,
         }
 
 
@@ -173,6 +177,7 @@ async def digest_input(conn: AsyncConnection, start_ms: int, end_ms: int) -> Dig
             summary=summary if isinstance(summary, str) else "",
             flapping=bool(row.flapping),
             known_since_learning=baseline,
+            kind=row.kind,
         )
         order = (
             _SEVERITY_ORDER.get(row.severity or "", 2),

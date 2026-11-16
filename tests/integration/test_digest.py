@@ -193,6 +193,8 @@ async def test_items_by_category(engine: AsyncEngine, seed: Seed) -> None:
     assert found.items[0].issue_id == worse
     assert by_id[baseline].known_since_learning and not by_id[still].known_since_learning
     assert by_id[new].count == 4 and by_id[new].stream == "web"
+    assert by_id[restarts].kind == "observation" and by_id[new].kind == "log"
+    assert by_id[restarts].to_json()["kind"] == "observation"
     assert by_id[fixed].stream is None and by_id[fixed].source == "nas"
     assert (found.muted, found.ignored, found.learning) == (1, 1, 1)
     assert found.counts == {

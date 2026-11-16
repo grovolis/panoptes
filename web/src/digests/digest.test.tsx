@@ -18,6 +18,7 @@ function item(overrides: Body = {}): Body {
     source: "nas",
     stream: "web",
     category: "new",
+    kind: "log",
     severity: "alert",
     count: 3,
     summary: "The web server cannot reach its database.",
@@ -116,6 +117,34 @@ test("list digest shows the reason", async () => {
   );
   expect(screen.queryByRole("region", { name: "Summary" })).toBeNull();
   expect(screen.getByText("List")).toBeInTheDocument();
+});
+
+test("says how often a log item was seen and nothing of an observation's count", async () => {
+  const older = item({ issue_id: 8, title: "Older digest item" });
+  delete older.kind;
+  open(
+    digest({
+      items: [
+        item(),
+        item({
+          issue_id: 9,
+          title: "Container keeps restarting",
+          kind: "observation",
+          count: 0,
+        }),
+        older,
+      ],
+    }),
+  );
+  await screen.findByRole("heading", { level: 1, name: /^Digest for/ });
+  const rows = screen
+    .getByRole("region", { name: "New" })
+    .querySelectorAll("li");
+  expect(rows).toHaveLength(3);
+  expect(rows[0]).toHaveTextContent("Seen 3 times");
+  expect(rows[1]).toHaveTextContent("Container keeps restarting");
+  expect(rows[1]).not.toHaveTextContent("Seen");
+  expect(rows[2]).toHaveTextContent("Seen 3 times");
 });
 
 test("groups the items by category, each linking to its issue", async () => {

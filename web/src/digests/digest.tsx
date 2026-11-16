@@ -12,6 +12,7 @@ type Item = {
   source: string;
   stream: string | null;
   category: string;
+  kind?: string;
   severity: string | null;
   count: number;
   summary: string;
@@ -104,7 +105,9 @@ function Category(props: { title: string; items: Item[] }) {
                 item.severity === null
                   ? null
                   : (SEVERITIES[item.severity] ?? item.severity),
-                `Seen ${times(item.count)}`,
+                item.kind === "observation"
+                  ? null
+                  : `Seen ${times(item.count)}`,
                 item.flapping ? "Keeps coming back" : null,
                 item.known_since_learning ? "There since learning" : null,
               ]
