@@ -5,21 +5,41 @@ Each function that reads an issue before it writes takes the write lock first, s
 committing between the read and the write can neither be undone by the action nor undo it.
 """
 
+import time
 from dataclasses import dataclass
 from enum import Enum, auto
 from typing import Any
 
-from sqlalchemy import and_, delete, insert, select, update
+from sqlalchemy import and_, delete, func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from panoptes.db.schema import ignore_rules, issue_events, issues, sources, streams
-from panoptes.pipeline.lifecycle import resolve_by_owner
+from panoptes.db.schema import (
+    ignore_rules,
+    issue_events,
+    issue_samples,
+    issues,
+    sources,
+    streams,
+)
+from panoptes.pipeline import patterns
+from panoptes.pipeline.lifecycle import Status, resolve_by_owner
 from panoptes.store import pipeline as store
 from panoptes.store.triage import refresh_severity
 from panoptes.store.views import Ref
 
 MAX_LISTED_RULES = 500
 BY_OWNER = {"by": "owner"}
+# A stream holds up to `max_patterns_per_stream` issues (5 000 by default) and each keeps up to
+# 200 samples, so a rule that read them all could read a million rows in one request. A rule's
+# pass looks at this many open log issues, oldest first, in chunks that hold at most
+# RULE_CHUNK * 200 samples, and ends at its deadline; what it did not reach stays open until
+# the quiet period resolves it, and the runner ignores what the rule matches meanwhile.
+MAX_RULE_ISSUES = 2_000
+RULE_CHUNK = 25
+# What the runner reads of a line when it applies a rule, so that the two agree on a match.
+_SAMPLE_CHARS = 4_096
+# A name of its own, so that a test can move the clock without moving the event loop's.
+_monotonic = time.monotonic
 
 
 class Ignored(Enum):
@@ -64,11 +84,25 @@ async def _event(
     )
 
 
-async def set_mute(conn: AsyncConnection, issue_id: int, until_ms: int | None) -> bool:
-    result = await conn.execute(
+async def set_mute(
+    conn: AsyncConnection, issue_id: int, until_ms: int | None, *, now_ms: int
+) -> bool:
+    if not await _lock(conn, issue_id):
+        return False
+    current = (
+        await conn.execute(select(issues.c.muted_until_ms).where(issues.c.id == issue_id))
+    ).scalar()
+    if current == until_ms:
+        return True
+    await conn.execute(
         update(issues).where(issues.c.id == issue_id).values(muted_until_ms=until_ms)
     )
-    return result.rowcount > 0
+    if until_ms is not None:
+        await _event(conn, issue_id, now_ms, "muted", BY_OWNER | {"until_ms": until_ms})
+    elif current is not None and current > now_ms:
+        # A mute that had run out was holding nothing back, so there is nothing to record.
+        await _event(conn, issue_id, now_ms, "unmuted", BY_OWNER)
+    return True
 
 
 async def set_pin(conn: AsyncConnection, issue_id: int, pin: str | None, now_ms: int) -> bool:
@@ -157,14 +191,105 @@ async def add_rule(
     value: str,
     note: str | None,
     now_ms: int,
-) -> RuleView:
+) -> tuple[RuleView, int]:
+    """Add a rule and resolve the open log issues it ignores, in one transaction; the rule and
+    how many issues it resolved.
+
+    A rule is also met at the next run, which stops counting what it ignores, but an issue
+    already open would stay open with its count frozen. A pattern that is broader than the
+    owner meant resolves more than they wanted, and one the pattern found only in the issue's
+    title can open again if it happens again.
+    """
     result = await conn.execute(
         insert(ignore_rules)
         .values(kind=kind, stream_id=stream_id, value=value, note=note, created_ms=now_ms)
         .returning(ignore_rules.c.id)
     )
     rule_id = int(result.scalar_one())
-    return _view((await conn.execute(_rules_query().where(ignore_rules.c.id == rule_id))).one())
+    resolved = 0
+    if kind == "stream":
+        resolved = await _resolve_matching(conn, stream_id, None, now_ms)
+    elif kind == "regex":
+        resolved = await _resolve_matching(conn, stream_id, value, now_ms)
+    view = _view((await conn.execute(_rules_query().where(ignore_rules.c.id == rule_id))).one())
+    return view, resolved
+
+
+async def _resolve_matching(
+    conn: AsyncConnection, stream_id: int | None, pattern: str | None, now_ms: int
+) -> int:
+    """Resolve the open log issues of a stream, or those a pattern finds in their title or any
+    stored sample (on the stream, or on any when `stream_id` is None); how many.
+
+    An observation is never resolved by a rule: it says what a system did, not what it logged.
+    The whole pass, reads and resolves and matching alike, has the one deadline of
+    `patterns.RULE_BUDGET_S`, checked before every chunk, issue and line. It holds the write
+    lock, which a run waits for no longer than the engine's 5 s busy timeout, so a second is
+    well inside it even with the last line's own 50 ms limit and the commit.
+    """
+    c = issues.c
+    where = [c.kind == "log", c.stream_id.is_not(None), c.status != str(Status.RESOLVED)]
+    if stream_id is not None:
+        where.append(c.stream_id == stream_id)
+    deadline = _monotonic() + patterns.RULE_BUDGET_S
+    resolved = 0
+    if pattern is None:
+        rows = await conn.execute(
+            select(c.id).where(*where).order_by(c.id).limit(store.MAX_OPEN_ISSUES)
+        )
+        for issue_id in list(rows.scalars()):
+            if _monotonic() > deadline:
+                break
+            resolved += await _ignored(conn, issue_id, now_ms)
+        return resolved
+    try:
+        compiled = patterns.compile_user_pattern(pattern)
+    except patterns.PatternProblem:
+        return 0
+    last_id, looked_at = 0, 0
+    while looked_at < MAX_RULE_ISSUES and _monotonic() <= deadline:
+        chunk = list(
+            await conn.execute(
+                select(c.id, c.title)
+                .where(*where, c.id > last_id)
+                .order_by(c.id)
+                .limit(min(RULE_CHUNK, MAX_RULE_ISSUES - looked_at))
+            )
+        )
+        if not chunk:
+            break
+        last_id, looked_at = chunk[-1].id, looked_at + len(chunk)
+        texts: dict[int, list[str]] = {row.id: [row.title] for row in chunk}
+        s = issue_samples.c
+        for issue_id, text in await conn.execute(
+            select(s.issue_id, func.substr(s.text, 1, _SAMPLE_CHARS))
+            .where(s.issue_id.in_(texts))
+            .order_by(s.issue_id, s.id)
+        ):
+            texts[issue_id].append(text)
+        for issue_id, candidates in texts.items():
+            found = False
+            for text in candidates:
+                if _monotonic() > deadline:
+                    return resolved
+                try:
+                    found = patterns.search(compiled, text)
+                except TimeoutError:
+                    # The line is passed over, as the runner passes one over: it is neither a
+                    # match nor a reason to refuse the rule.
+                    found = False
+                if found:
+                    break
+            if found:
+                resolved += await _ignored(conn, issue_id, now_ms)
+    return resolved
+
+
+async def _ignored(conn: AsyncConnection, issue_id: int, now_ms: int) -> int:
+    if not await _resolve(conn, issue_id, now_ms):
+        return 0
+    await _event(conn, issue_id, now_ms, "ignored", BY_OWNER)
+    return 1
 
 
 async def delete_rule(conn: AsyncConnection, rule_id: int) -> bool:

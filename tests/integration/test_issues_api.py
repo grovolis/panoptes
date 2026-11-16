@@ -103,6 +103,11 @@ async def test_issue_row_has_every_field(signed_in: AsyncClient, seed: Seed) -> 
         ({"source_id": 0}, "source_id must be a positive whole number."),
         ({"source_id": "2" * 30}, "source_id must be a positive whole number."),
         ({"before_id": -3}, "before_id must be a positive whole number."),
+        ({"stream_id": 0}, "stream_id must be a positive whole number."),
+        ({"stream_id": "app"}, "stream_id must be a positive whole number."),
+        ({"stream_id": 2**63}, "stream_id must be a positive whole number."),
+        ({"q": ""}, "q must be 1 to 100 characters."),
+        ({"q": "x" * 101}, "q must be 1 to 100 characters."),
     ],
 )
 async def test_issue_list_refuses_bad_parameters_plainly(
@@ -318,3 +323,26 @@ async def test_row_and_detail_carry_when_the_alert_was_sent(
     # The newest of this episode's; the one before the episode began belongs to the last.
     assert listed["alert_sent_ms"] == detail["alert_sent_ms"] == seed.now_ms - 10 * MIN
     assert [e["type"] for e in detail["events"]] == ["alert_sent", "alert_sent", "alert_sent"]
+
+
+async def test_issues_filter_by_stream_and_text(signed_in: AsyncClient, seed: Seed) -> None:
+    source = await seed.source()
+    app = await seed.stream(source, "app")
+    proxy = await seed.stream(source, "proxy")
+    refused = await seed.issue(source, app, "ERROR Connection refused")
+    other = await seed.issue(source, proxy, "WARNING upstream connection refused again")
+    percent = await seed.issue(source, app, "ERROR disk 100% full")
+    underscore = await seed.issue(source, app, "ERROR job_id missing")
+    plain = await seed.issue(source, app, "ERROR jobXid missing")
+    slash = await seed.issue(source, app, "ERROR path C:\\temp gone")
+
+    assert await ids(signed_in, stream_id=proxy) == ([other], None)
+    assert await ids(signed_in, stream_id=app, q="refused") == ([refused], None)
+    assert await ids(signed_in, q="REFUSED") == ([other, refused], None)
+    assert await ids(signed_in, q="100%") == ([percent], None)
+    assert await ids(signed_in, q="%") == ([percent], None)
+    assert await ids(signed_in, q="job_id") == ([underscore], None)
+    assert await ids(signed_in, q="_") == ([underscore], None)
+    assert plain not in (await ids(signed_in, q="job_id"))[0]
+    assert await ids(signed_in, q="\\") == ([slash], None)
+    assert await ids(signed_in, q="x" * 100) == ([], None)

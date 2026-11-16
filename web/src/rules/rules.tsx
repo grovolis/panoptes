@@ -9,7 +9,7 @@ import {
 
 import { api, ApiError } from "../api";
 import type { Ref } from "../dashboard/dashboard";
-import { clock } from "../format";
+import { clock, plural } from "../format";
 import { Link } from "../router";
 import { StreamOptions, useSources } from "../streams";
 import {
@@ -261,7 +261,7 @@ function Choice(props: {
   );
 }
 
-function AddRule(props: { onAdded: () => void }) {
+function AddRule(props: { onAdded: (resolved: number) => void }) {
   const sources = useSources();
   const [kind, setKind] = useState<Kind>("regex");
   const [value, setValue] = useState("");
@@ -278,8 +278,11 @@ function AddRule(props: { onAdded: () => void }) {
       if (kind === "regex") body.value = value;
       if (stream !== "") body.stream_id = Number(stream);
       if (note.trim() !== "") body.note = note.trim();
+      let resolved = 0;
       try {
-        await api("POST", "/api/ignore-rules", body);
+        resolved = (
+          await api<{ resolved: number }>("POST", "/api/ignore-rules", body)
+        ).resolved;
       } catch (caught) {
         const field =
           caught instanceof ApiError && caught.status === 422
@@ -291,7 +294,7 @@ function AddRule(props: { onAdded: () => void }) {
       }
       setValue("");
       setNote("");
-      props.onAdded();
+      props.onAdded(resolved);
     });
   }
 
@@ -470,9 +473,11 @@ export function IgnoreRules() {
         </div>
         <div class="col">
           <AddRule
-            onAdded={() => {
+            onAdded={(resolved) => {
               setResult(
-                "The rule is added. Issues already open stay until you resolve them or a quiet day passes.",
+                resolved === 0
+                  ? "Added."
+                  : `Added. It resolved ${plural(resolved, "open issue")}.`,
               );
               void load(true);
             }}

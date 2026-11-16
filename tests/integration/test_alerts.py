@@ -270,7 +270,7 @@ async def test_a_held_stream_in_a_cool_down_is_attached(engine: AsyncEngine, pla
 async def test_muted_after_verdict_not_alerted(engine: AsyncEngine, place: Place) -> None:
     issue = await place.alerting(await place.stream("worker"), "ERROR first")
     async with engine.begin() as conn:
-        assert await actions.set_mute(conn, issue, T + H)
+        assert await actions.set_mute(conn, issue, T + H, now_ms=T)
     tally = await plan(engine)
     assert (tally.messages, tally.dropped) == (0, 1)
     assert await alerts(engine) == [] and await rows(engine, schema.alert_queue) == []
@@ -483,7 +483,7 @@ async def test_a_newcomer_to_a_held_place_is_held_too(engine: AsyncEngine, place
     assert queue == {first: T, later: T + 10 * MIN}
     # With its first issue muted, the place is still held, and goes out in a roll-up.
     async with engine.begin() as conn:
-        assert await actions.set_mute(conn, first, T + 2 * H)
+        assert await actions.set_mute(conn, first, T + 2 * H, now_ms=T)
     tally = await plan(engine, T + 61 * MIN)
     assert (tally.messages, tally.dropped, tally.held) == (1, 1, 0)
     rollup = (await alerts(engine))[-1]

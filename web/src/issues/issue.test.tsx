@@ -861,3 +861,34 @@ test("one live region holds the result, cleared when the next action starts", as
   expect(screen.getByRole("status")).toBe(region);
   expect(region).toHaveTextContent("");
 });
+
+test("issue history says when a mute began and ended", async () => {
+  const until = new Date().setHours(13, 2, 0, 0);
+  open(
+    detail({
+      events: [
+        {
+          at_ms: Date.now() - 5 * MIN,
+          type: "unmuted",
+          detail: { by: "owner" },
+        },
+        {
+          at_ms: Date.now() - 20 * MIN,
+          type: "muted",
+          detail: { by: "owner", until_ms: until },
+        },
+        {
+          at_ms: Date.now() - 40 * MIN,
+          type: "muted",
+          detail: { by: "owner", until_ms: 2 ** 63 - 1 },
+        },
+      ],
+    }),
+  );
+  await screen.findByRole("heading", { level: 1 });
+  const history = screen.getByRole("region", { name: "History" });
+  const items = within(history).getAllByRole("listitem");
+  expect(
+    items.map((item) => item.firstChild?.nextSibling?.firstChild?.textContent),
+  ).toEqual(["Unmuted", "Muted until 13:02", "Muted until you unmute"]);
+});

@@ -165,6 +165,13 @@ function happened(event: Happening): string {
         : "Unpinned";
     case "ignored":
       return "Pattern ignored";
+    case "muted":
+      return typeof event.detail.until_ms !== "number" ||
+        event.detail.until_ms >= Number.MAX_SAFE_INTEGER
+        ? "Muted until you unmute"
+        : `Muted until ${clock(event.detail.until_ms)}`;
+    case "unmuted":
+      return "Unmuted";
     default: {
       const words = event.type.replace(/_/g, " ");
       return words.charAt(0).toUpperCase() + words.slice(1);
