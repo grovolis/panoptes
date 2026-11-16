@@ -250,16 +250,63 @@ async def test_a_pattern_rule_that_times_out_still_adds_the_rule(
     assert len(await rules(signed_in)) == 1
 
 
-async def test_a_pattern_rule_stops_once_its_time_is_spent(
+class Ticks:
+    """A clock for the rule's deadline that moves only when a test says."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+async def test_a_pattern_rule_stops_at_its_deadline_inside_an_issue(
     signed_in: AsyncClient, seed: Seed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source = await seed.source()
     stream = await seed.stream(source, "app")
-    issues = [await seed.issue(source, stream, f"WARNING timed out {n}") for n in range(3)]
-    monkeypatch.setattr(patterns, "RULE_BUDGET_S", 0.0)
+    first = await seed.issue(source, stream, "WARNING timed out")
+    second = await seed.issue(source, stream, "WARNING other")
+    await sample(seed, second, "nothing here", "first")
+    await sample(seed, second, "but timed out here", "recent")
+    ticks = Ticks()
+    real = patterns.search
+
+    def slow(compiled: Any, text: str) -> bool:
+        ticks.now += 0.6
+        return real(compiled, text)
+
+    monkeypatch.setattr(actions, "_monotonic", ticks)
+    monkeypatch.setattr(patterns, "search", slow)
     r = await add(signed_in, {"kind": "regex", "value": "timed out"})
     assert (r.status_code, r.json()["resolved"]) == (201, 1)
-    assert [(await state(seed.engine, i))[0] == "resolved" for i in issues] == [True, False, False]
+    assert len(await rules(signed_in)) == 1
+    assert (await state(seed.engine, first))[0] == "resolved"
+    # Its title and first sample were read; the deadline passed before the matching sample.
+    assert (await state(seed.engine, second))[0] != "resolved"
+
+
+async def test_a_stream_rule_stops_at_its_deadline(
+    signed_in: AsyncClient, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    issues = [await seed.issue(source, stream, f"ERROR {n}") for n in range(5)]
+    ticks = Ticks()
+    real = actions._ignored
+
+    async def slow(conn: Any, issue_id: int, now_ms: int) -> int:
+        ticks.now += 0.4
+        return int(await real(conn, issue_id, now_ms))
+
+    monkeypatch.setattr(actions, "_monotonic", ticks)
+    monkeypatch.setattr(actions, "_ignored", slow)
+    r = await add(signed_in, {"kind": "stream", "stream_id": stream})
+    assert (r.status_code, r.json()["resolved"]) == (201, 3)
+    assert len(await rules(signed_in)) == 1
+    assert [(await state(seed.engine, i))[0] == "resolved" for i in issues] == [True] * 3 + [
+        False
+    ] * 2
 
 
 async def test_a_pattern_rule_looks_at_a_bounded_number_of_issues(
