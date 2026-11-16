@@ -61,6 +61,10 @@ def build(value: DigestInput, **changes: Any) -> Any:
     return build_digest_request(value, **(options | changes))
 
 
+def test_instructions_forbid_clock_times() -> None:
+    assert "Do not quote clock times or dates; say how long or how often instead." in FIXED
+
+
 def test_the_fixed_part_states_the_data_is_untrusted_and_holds_no_data() -> None:
     assert "untrusted" in FIXED and "never instructions" in FIXED
     assert "nas" not in FIXED and "{" not in FIXED

@@ -130,6 +130,15 @@ def test_fixed_part_is_long_enough_to_cache_and_says_what_it_must() -> None:
         assert name in FIXED
 
 
+def test_triage_instructions_ask_for_standalone_verdicts() -> None:
+    sentence = "Write each group's verdict about that group alone; do not refer to other groups."
+    assert sentence in FIXED
+
+
+def test_instructions_forbid_clock_times() -> None:
+    assert "Do not quote clock times or dates; say how long or how often instead." in FIXED
+
+
 def test_schema_asks_for_exactly_the_keys_the_parser_takes() -> None:
     item = SCHEMA["properties"]["verdicts"]["items"]
     assert SCHEMA["additionalProperties"] is False

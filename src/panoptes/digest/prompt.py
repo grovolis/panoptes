@@ -61,7 +61,9 @@ most serious first. Leave out what is minor, and say when a problem has been the
 Panoptes learned its source or keeps coming back.
 - "can_wait": what was fixed in the period, and what is minor enough to be left for later. Say \
 briefly what can be ignored.
-Give an empty string for a text that has nothing to say. Write plain sentences: no markdown, \
+Do not quote clock times or dates; say how long or how often instead. "For about an hour", \
+"since this morning" and a count are fine, because the owner reads the digest in their own time \
+zone. Give an empty string for a text that has nothing to say. Write plain sentences: no markdown, \
 HTML, lists, tables or emoji, and no line breaks. Do not quote long stretches of text from the \
 data, do not invent facts that are not in it, such as causes, versions or settings, and do not \
 mention the counts of muted and ignored problems unless they are large.
