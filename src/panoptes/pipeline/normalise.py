@@ -417,9 +417,10 @@ _SHORT_WORDS = "TRC|DBG|INF|WRN|FTL|PNC"
 # and a word inside quotes.
 _UPPER_WORD = re.compile(rf"(?<![^\s\[(<|])({_WORDS})(?![^\s\])>|:,;/])")
 # What comes before an upper-case word that names a setting's value, as in `Log level is set to
-# ERROR`, `log level: WARNING` or `set to DEBUG`: the word is configuration, not the line's level.
+# ERROR`, `log level: WARNING`, `LOG_LEVEL: WARNING` or `set to DEBUG`: the word is configuration,
+# not the line's level. `level` after an underscore counts, which `\b` would not allow.
 _SETTING_PHRASE = re.compile(
-    r"(?i:\blevel(?:\s*[:=]|\s+is)?(?:\s+set)?(?:\s+to)?\s*|\bset\s+to\s+)$"
+    r"(?i:(?<![A-Za-z0-9])level(?:\s*[:=]|\s+is)?(?:\s+set)?(?:\s+to)?\s*|\bset\s+to\s+)$"
 )
 # A word at the start of the line, in lower case or capitalised (`error:`, `Error:`), directly
 # before a colon. After one short bracketed prefix, such as a timestamp, still counts as the

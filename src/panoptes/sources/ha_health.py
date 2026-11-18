@@ -12,7 +12,7 @@ from collections.abc import Collection, Iterable, Iterator, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-from panoptes.pipeline.normalise import clean_text
+from panoptes.pipeline.normalise import TRUNCATED, clean_text
 from panoptes.pipeline.observations import Observation
 
 __all__ = [
@@ -29,6 +29,7 @@ __all__ = [
 _MAX_ID = 200
 _MAX_NAME_BYTES = 200
 _MAX_REASON_BYTES = 500
+_MAX_INTEGRATION_BYTES = 60
 # More devices of one config entry offline than this are one observation of the entry.
 GROUP_AFTER = 10
 # More offline observations than this, once grouped by entry, are one for them all: a network
@@ -59,6 +60,15 @@ def _text(value: object, max_bytes: int) -> str:
     if not isinstance(value, str):
         return ""
     return clean_text(" ".join(value.split()), max_bytes)
+
+
+def _clip(text: str, max_bytes: int) -> str:
+    """The text within the bytes, its marker included, so that a built title can be bounded."""
+    encoded = text.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return text
+    room = max_bytes - len(TRUNCATED.encode("utf-8"))
+    return encoded[: max(room, 0)].decode("utf-8", errors="ignore") + TRUNCATED
 
 
 def _labels(value: object) -> set[str]:
@@ -212,13 +222,13 @@ def offline_devices(
     excused = _expected_offline(labels, label)
     # The integration of each enabled device, by the name it is shown under, so that a name two
     # devices share (one often a dead copy left by an integration set up again) can say which.
-    integration_of: dict[str, list[str | None]] = {}
+    integration_of: dict[str, set[str | None]] = {}
     devices = list(devices)
     for record in _records(devices):
         device_id = _id(record.get("id"))
         if device_id is not None and record.get("disabled_by") is None:
             of = _entries_of(record)
-            integration_of.setdefault(_shown_name(record, device_id), []).append(
+            integration_of.setdefault(_shown_name(record, device_id), set()).add(
                 names.get(of[0]) if of else None
             )
     # Each offline device's observation, by its first config entry (None for one without).
@@ -239,8 +249,12 @@ def offline_devices(
         name = _shown_name(record, device_id)
         integration = names.get(of[0]) if of else None
         titled = name
-        if integration is not None and any(other != integration for other in integration_of[name]):
-            titled = f"{name} ({integration})"
+        if integration is not None and integration_of[name] - {integration}:
+            # The whole of it stays within the name's bound and ends with its bracket, so that
+            # the runner's cut of a title never lands inside it.
+            suffix = f" ({_clip(integration, _MAX_INTEGRATION_BYTES)})"
+            room = _MAX_NAME_BYTES - len(suffix.encode("utf-8"))
+            titled = f"{_clip(name, room)}{suffix}"
         observation = Observation(
             f"device_offline:{device_id}",
             f"A device is offline in Home Assistant: {titled}",

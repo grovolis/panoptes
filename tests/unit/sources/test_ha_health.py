@@ -416,8 +416,25 @@ def test_three_of_one_name_in_two_integrations() -> None:
     assert len(titles) == 3
     assert titles[0].startswith(f"{PLUG} (Plug Cloud")
     assert titles[1] == titles[2] == f"{PLUG} (Plug Local)"
-    # The integration's title is bounded as a name is.
-    assert len(titles[0].encode()) <= len(PLUG.encode()) + 220 + 3
+    # The integration's title is bounded, and the title whole ends with its bracket.
+    name_part = titles[0].removeprefix("A device is offline in Home Assistant: ")
+    assert len(name_part.encode()) <= 200
+    assert name_part.endswith(")")
+
+
+def test_a_long_name_and_a_long_integration_stay_within_the_bound() -> None:
+    entries = [config_entry("e1", "plug_cloud", "Plug Cloud" + "x" * 500), PLUG_ENTRIES[1]]
+    long_name = "Kitchen Plug " + "é" * 500
+    titles = plug_titles(
+        [device("a", long_name, ["e1"]), device("b", long_name, ["e2"])],
+        entries,
+    )
+    assert len(titles) == 2
+    for title in titles:
+        name_part = title.removeprefix("A device is offline in Home Assistant: ")
+        assert len(name_part.encode()) <= 200
+        assert name_part.endswith(")")
+        assert name_part.startswith("Kitchen Plug ")
 
 
 def test_a_shared_name_is_the_one_shown_so_the_owners_name_counts() -> None:
