@@ -16,6 +16,12 @@ def test_defaults() -> None:
         None,
     )
     assert s.database_path == Path("/data/panoptes.db")
+    assert s.image == "ghcr.io/grovolis/panoptes:edge"
+
+
+def test_the_image_reference_is_read_from_the_environment() -> None:
+    s = load_settings({"PANOPTES_IMAGE": "ghcr.io/grovolis/panoptes:0.2.0"})
+    assert s.image == "ghcr.io/grovolis/panoptes:0.2.0"
 
 
 def test_reads_prefixed_environment() -> None:

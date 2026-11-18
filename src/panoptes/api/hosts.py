@@ -8,7 +8,6 @@ holds with that fingerprint, so that nothing the browser sends is taken as a cer
 """
 
 import contextlib
-import os
 from collections import OrderedDict
 from dataclasses import dataclass
 
@@ -17,7 +16,7 @@ from fastapi.responses import JSONResponse
 
 from panoptes.agent.keys import fingerprint
 from panoptes.agent.protocol import AGENT_PORT
-from panoptes.agent.snippet import DEFAULT_IMAGE, agent_snippet
+from panoptes.agent.snippet import agent_snippet
 from panoptes.api.params import path_id
 from panoptes.api.sources import (
     NEEDED,
@@ -117,10 +116,6 @@ def _port(value: object) -> int | None:
     return value
 
 
-def _image() -> str:
-    return os.environ.get("PANOPTES_IMAGE") or DEFAULT_IMAGE
-
-
 async def _host(request: Request, raw_id: str) -> store.HostConfig:
     source_id = path_id(raw_id, NO_SUCH_HOST)
     async with request.app.state.engine.connect() as conn:
@@ -173,7 +168,7 @@ async def add_host(request: Request) -> JSONResponse:
     await _live(request).changed(source_id)
     return JSONResponse(
         status_code=201,
-        content={"id": source_id, "snippet": agent_snippet(name, port, token, _image())},
+        content={"id": source_id, "snippet": agent_snippet(name, port, token, state.image)},
     )
 
 
@@ -185,7 +180,9 @@ async def show_snippet(source_id: str, request: Request) -> JSONResponse:
     token = await _token(request, host.id)
     if token is None or host.port is None:
         raise HTTPException(status_code=409, detail=AGENT_UNREADABLE)
-    return JSONResponse({"snippet": agent_snippet(host.name, host.port, token, _image())})
+    return JSONResponse(
+        {"snippet": agent_snippet(host.name, host.port, token, request.app.state.image)}
+    )
 
 
 @router.post("/api/sources/hosts/{source_id}/fingerprint")

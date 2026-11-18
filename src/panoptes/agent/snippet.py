@@ -4,8 +4,6 @@ import json
 
 from panoptes.agent.protocol import AGENT_PORT
 
-DEFAULT_IMAGE = "ghcr.io/grovolis/panoptes:edge"
-
 
 def _quoted(text: str) -> str:
     # A JSON string is a YAML double-quoted scalar, so whatever the name holds stays inside it.

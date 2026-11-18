@@ -28,11 +28,19 @@ empty_setting="${run_id}-empty"
 as_root="${run_id}-root"
 volume="${run_id}-data"
 root_volume="${run_id}-root-data"
+# A Compose project of its own, so that its container, volume and network go with it.
+agent_project="${run_id}-agent"
+agent_dir=
 failures=0
 
 cleanup() {
     docker rm -f -v "$hub" "$readonly_data" "$empty_setting" "$as_root" >/dev/null 2>&1 || true
     docker volume rm -f "$volume" "$root_volume" >/dev/null 2>&1 || true
+    if [ -n "$agent_dir" ]; then
+        docker compose -p "$agent_project" -f "$agent_dir/compose.yaml" -f "$agent_dir/local.yaml" \
+            down -v --timeout 5 >/dev/null 2>&1 || true
+        rm -rf "$agent_dir"
+    fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -199,6 +207,118 @@ else
     fail "started as root, the hub should be healthy as uid 10001, got '$status' and: $uids"
     docker logs --tail 40 "$as_root" >&2 || true
     health_log "$as_root"
+fi
+
+# 11. The agent, started from the very snippet the hub gives the owner, with a token made as the hub
+# makes one and this machine's Docker socket. Only the published port is changed, to an unused one
+# on the loopback address, so that the run neither collides with nor exposes anything.
+agent_dir=$(mktemp -d "${TMPDIR:-/tmp}/panoptes-smoke-agent.XXXXXX")
+token=$(docker run --rm ${platform:+--platform="$platform"} --entrypoint python3 "$image" \
+    -c 'import secrets; print(secrets.token_urlsafe(32))')
+docker run --rm ${platform:+--platform="$platform"} --entrypoint python3 \
+    -e IMAGE="$image" -e TOKEN="$token" "$image" -c '
+import os
+from panoptes.agent.snippet import agent_snippet
+print(agent_snippet("smoke", 7267, os.environ["TOKEN"], os.environ["IMAGE"]), end="")' \
+    >"$agent_dir/compose.yaml"
+cat >"$agent_dir/local.yaml" <<'LOCAL'
+services:
+  panoptes-agent:
+    ports: !override
+      - "127.0.0.1::7267"
+LOCAL
+agent_compose() {
+    DOCKER_DEFAULT_PLATFORM=$platform docker compose -p "$agent_project" \
+        -f "$agent_dir/compose.yaml" -f "$agent_dir/local.yaml" "$@"
+}
+agent_compose up -d --quiet-pull >/dev/null 2>&1 || fail "docker compose up refused the agent's snippet"
+agent=$(agent_compose ps -q panoptes-agent 2>/dev/null || true)
+
+logged=
+for _ in $(seq 1 "$health_wait"); do
+    logged=$(docker logs "$agent" 2>&1 || true)
+    if echo "$logged" | grep -q 'Fingerprint: ' \
+        || [ "$(docker inspect -f '{{.State.Running}}' "$agent" 2>/dev/null || echo false)" != true ]; then
+        break
+    fi
+    sleep 1
+done
+if echo "$logged" | grep -Eq 'Fingerprint: SHA256(:[0-9A-F]{2}){32}$'; then
+    pass "the agent logs its certificate's fingerprint"
+else
+    fail "the agent should log 'Fingerprint: SHA256:' and 32 hex pairs, got: $logged"
+fi
+
+uids=$(docker exec "$agent" sh -c 'grep "^Uid:" /proc/1/status' 2>&1 || true)
+if [ "$(echo "$uids" | awk '{print $2 $3 $4 $5}')" = 10001100011000110001 ]; then
+    pass "started as root, as its snippet starts it, the agent runs as uid 10001"
+else
+    fail "the agent should run as uid 10001, got: $uids"
+fi
+
+if checked=$(docker exec "$agent" panoptes healthcheck agent 2>&1); then
+    pass "panoptes healthcheck agent passes inside the agent"
+else
+    fail "panoptes healthcheck agent failed: $checked"
+fi
+
+agent_port=$(agent_compose port panoptes-agent 7267 2>/dev/null | sed -n '1s/.*://p' || true)
+agent_base="https://127.0.0.1:${agent_port}"
+# The certificate is the agent's own, which only a hub that pinned it trusts.
+agent_curl() { curl -sk --max-time "$request_timeout" "$@"; }
+
+code=$(agent_curl -o /dev/null -w '%{http_code}' "$agent_base/panoptes/hello" || true)
+if [ "$code" = 401 ]; then
+    pass "the agent answers 401 without a token"
+else
+    fail "the agent should answer 401 without a token, got: $code"
+fi
+
+body=$(agent_curl -H "Authorization: Bearer $token" "$agent_base/panoptes/hello" || true)
+if echo "$body" | grep -Eq '"protocol": ?1[,}]'; then
+    pass "hello with the token reports protocol 1"
+else
+    fail "hello with the token should report protocol 1, got: $body"
+fi
+
+body=$(agent_curl -H "Authorization: Bearer $token" "$agent_base/containers/json?all=1" || true)
+if echo "$body" | grep -q "$agent_project"; then
+    pass "the agent relays the container list from this machine's Docker"
+else
+    fail "the container list through the agent should name the agent's own container, got: $body"
+fi
+
+# A path that is no read the agent relays is unknown to it; an allowed path by another method is
+# refused by method. Neither reaches Docker.
+code=$(agent_curl -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $token" \
+    "$agent_base/containers/x/start" || true)
+method=$(agent_curl -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $token" \
+    "$agent_base/containers/json" || true)
+if [ "$code" = 404 ] && [ "$method" = 405 ]; then
+    pass "POST /containers/x/start is 404 and POST /containers/json is 405"
+else
+    fail "POST /containers/x/start should be 404 and POST /containers/json 405, got: $code and $method"
+fi
+
+files=$(docker exec "$agent" sh -c 'cd /data && stat -c "%n %a" *' 2>&1 || true)
+if [ "$files" = "$(printf 'agent.crt 644\nagent.key 600')" ]; then
+    pass "/data holds only the agent's certificate and its key, readable by the agent alone"
+else
+    fail "/data should hold agent.crt (644) and agent.key (600) only, got: $files"
+fi
+
+# Memory once it has started and answered, as Docker counts it for the container.
+sleep 2
+usage=$(docker stats --no-stream --format '{{.MemUsage}}' "$agent" 2>/dev/null || true)
+mib=$(echo "${usage%% /*}" | awk '
+    /GiB$/ { printf "%.1f", $0 * 1024; next }
+    /MiB$/ { printf "%.1f", $0 + 0; next }
+    /KiB$/ { printf "%.1f", $0 / 1024; next }
+    /B$/   { printf "%.1f", $0 / 1048576; next }')
+if [ -n "$mib" ] && awk -v m="$mib" 'BEGIN { exit !(m <= 80) }'; then
+    pass "the agent's idle memory is $mib MiB, within 80 MiB"
+else
+    fail "the agent's idle memory should be at most 80 MiB, got: ${usage:-nothing}"
 fi
 
 if [ "$failures" -ne 0 ]; then

@@ -59,7 +59,8 @@ ENV PATH="/app/.venv/bin:$PATH" \
 
 USER 10001:10001
 VOLUME /data
-EXPOSE 7266
+# The hub on 7266; the agent, started with the command agent, on 7267.
+EXPOSE 7266 7267
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD ["panoptes", "healthcheck"]
 ENTRYPOINT ["panoptes"]
@@ -68,6 +69,10 @@ CMD ["hub"]
 # Last, so that a new revision changes only these lines and no layer above is rebuilt.
 ARG VERSION=dev
 ARG REVISION=unknown
+# The reference an agent's snippet names, so that a host runs the hub's own version. A build
+# published under another tag passes that tag.
+ARG IMAGE=ghcr.io/grovolis/panoptes:${VERSION}
+ENV PANOPTES_IMAGE=${IMAGE}
 LABEL org.opencontainers.image.title="Panoptes" \
       org.opencontainers.image.description="Self-hosted log watcher for small setups" \
       org.opencontainers.image.source="https://github.com/grovolis/panoptes" \

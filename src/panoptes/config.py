@@ -94,6 +94,9 @@ class Settings(BaseSettings):
     trusted_proxies: Annotated[str, BeforeValidator(_parse_trusted_proxies)] = ""
     # Seals the secrets the database holds. None keeps a generated key in the data directory.
     secret_key: Annotated[SecretStr | None, BeforeValidator(_check_secret_key)] = None
+    # What an agent's snippet runs. The image sets it to its own reference, so that a host runs
+    # the hub's version; a hub run from the source names the latest build of main.
+    image: str = "ghcr.io/grovolis/panoptes:edge"
 
     @property
     def database_path(self) -> Path:
