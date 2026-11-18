@@ -1,13 +1,13 @@
 import { useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
-import { SOURCE_BADGES } from "../dashboard/dashboard";
 import { kindName } from "../format";
+import { sourceState } from "../states";
 import {
-  Badge,
   Button,
   CopyButton,
   ErrorAlert,
+  State,
   TextField,
   useAction,
 } from "../ui";
@@ -389,7 +389,7 @@ export function HostRow(props: {
     remove: useRef<HTMLButtonElement>(null),
     revoke: useRef<HTMLButtonElement>(null),
   };
-  const [tone, word] = SOURCE_BADGES[source.state] ?? ["neu", source.state];
+  const [mark, word] = sourceState(source.state);
   const changed = source.error === AGENT_CERT_CHANGED;
 
   function toggle(which: Exclude<Open, null>) {
@@ -447,9 +447,9 @@ export function HostRow(props: {
         <b class="channel-name">{source.name}</b>
         <span class="tag">{kindName(source.kind)}</span>
         {isWaiting ? (
-          <Badge tone="att">Waiting for pairing</Badge>
+          <State mark="new">Waiting for pairing</State>
         ) : (
-          <Badge tone={tone}>{word}</Badge>
+          <State mark={mark}>{word}</State>
         )}
       </div>
       {source.error !== null && <p class="hint">{source.error}</p>}

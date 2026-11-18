@@ -4,17 +4,19 @@ import { api } from "../api";
 import type { SourceView } from "../dashboard/dashboard";
 import { ago, plural, sourceLabel, times } from "../format";
 import { Link, navigate, useQuery } from "../router";
+import { issueState } from "../states";
 import { StreamOptions, useSources } from "../streams";
 import {
-  Badge,
   Button,
   ErrorAlert,
+  Fact,
   messageOf,
   PageHead,
   Panel,
+  State,
   useAction,
 } from "../ui";
-import { type IssueRow, LEVELS, severityWord, statusWord } from "./issue";
+import { type IssueRow, LEVELS, severityWord } from "./issue";
 
 type Status = "open" | "resolved" | "all";
 
@@ -272,7 +274,7 @@ function Rows(props: { issues: IssueRow[]; kinds: Map<number, string> }) {
       </thead>
       <tbody>
         {props.issues.map((issue) => {
-          const [tone, word] = statusWord(issue.status);
+          const [mark, word] = issueState(issue);
           const source = sourceLabel(
             props.kinds.get(issue.source.id),
             issue.source.name,
@@ -289,12 +291,14 @@ function Rows(props: { issues: IssueRow[]; kinds: Map<number, string> }) {
             <tr key={issue.id}>
               <td class="sev">
                 <span class="badges">
-                  <Badge tone={tone}>{word}</Badge>
-                  {issue.hard_rule && <Badge tone="ser">Serious</Badge>}
-                  {issue.muted && <Badge tone="neu">Muted</Badge>}
-                  {issue.severity !== null && (
-                    <span class="tag">{severityWord(issue.severity)[1]}</span>
-                  )}
+                  <State mark={mark}>{word}</State>
+                  {issue.hard_rule && <Fact>Serious</Fact>}
+                  {issue.muted && <Fact>Muted</Fact>}
+                  {/* An open digest issue's state already says so. */}
+                  {issue.severity !== null &&
+                    severityWord(issue.severity) !== word && (
+                      <Fact>{severityWord(issue.severity)}</Fact>
+                    )}
                 </span>
               </td>
               <td class="title">

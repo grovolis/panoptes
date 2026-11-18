@@ -116,7 +116,7 @@ test("a rule with a problem shows it", async () => {
   const row = (await screen.findByText(String.raw`deprecated api v\d`)).closest(
     "tr",
   ) as HTMLElement;
-  expect(within(row).getByText("Problem")).toHaveClass("badge", "att");
+  expect(within(row).getByText("Problem")).toHaveClass("state", "new");
   expect(
     within(row).getByText(
       "This pattern took too long on a log line, so it was passed over.",

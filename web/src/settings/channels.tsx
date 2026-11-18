@@ -9,9 +9,9 @@ import {
 
 import { ApiError, api } from "../api";
 import {
-  Badge,
   Button,
   ErrorAlert,
+  State,
   TextField,
   messageOf,
   useAction,
@@ -992,14 +992,14 @@ function ChannelRow(props: {
       <div class="channel-head">
         <b class="channel-name">{channel.name}</b>
         <span class="tag">{KIND_WORDS[channel.kind]}</span>
-        {!channel.enabled && <Badge tone="neu">Turned off</Badge>}
+        {!channel.enabled && <State mark="quiet">Turned off</State>}
       </div>
       <p class="channel-meta">
         <span>{assignmentWords(channel)}</span>
         {channel.address_set ? (
           <span class="muted">Address set</span>
         ) : (
-          <Badge tone="att">No address</Badge>
+          <State mark="new">No address</State>
         )}
       </p>
       {!channel.enabled && (

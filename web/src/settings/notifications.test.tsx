@@ -138,7 +138,7 @@ test("lists channels with Address set and never an address", async () => {
   expect(
     within(chat).getByText("Alerts, the digest and system notices"),
   ).toBeInTheDocument();
-  expect(within(chat).getByText("No address")).toHaveClass("att");
+  expect(within(chat).getByText("No address")).toHaveClass("state", "new");
 });
 
 test("adds an email channel and empties the password field", async () => {
@@ -713,7 +713,10 @@ test("deliveries table shows Failed with its error", async () => {
   ]);
   const table = await screen.findByRole("table", { name: "Recent deliveries" });
   const rows = within(table).getAllByRole("row");
-  expect(within(rows[1] as HTMLElement).getByText("Failed")).toHaveClass("att");
+  expect(within(rows[1] as HTMLElement).getByText("Failed")).toHaveClass(
+    "state",
+    "new",
+  );
   expect(within(rows[1] as HTMLElement).getByText("6")).toBeInTheDocument();
   expect(
     within(table).getByText("The channel did not answer in time."),

@@ -3,9 +3,9 @@ import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { ApiError, api } from "../api";
 import {
-  Badge,
   Button,
   ErrorAlert,
+  Fact,
   Panel,
   TextField,
   messageOf,
@@ -347,12 +347,8 @@ export function JobFields(props: {
       >
         {preset !== undefined && (
           <div class="badges">
-            {preset.tested ? (
-              <Badge tone="ok">Tested</Badge>
-            ) : (
-              <Badge tone="neu">Community</Badge>
-            )}
-            {preset.local && <Badge tone="neu">Local</Badge>}
+            {preset.tested ? <Fact>Tested</Fact> : <Fact>Community</Fact>}
+            {preset.local && <Fact>Local</Fact>}
           </div>
         )}
       </SelectField>

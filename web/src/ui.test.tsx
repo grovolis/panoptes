@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
-import { Badge, Button, Panel, TextField } from "./ui";
+import { Button, Fact, Panel, State, TextField } from "./ui";
 
 test("a field with an error is described by its message", () => {
   render(
@@ -55,13 +55,45 @@ test("a disabled button stays focusable and ignores a press", () => {
   expect(pressed).toBe(0);
 });
 
-test("a badge is a word and a panel is a titled section", () => {
+test("a panel is a titled section", () => {
   render(
     <Panel title="Sources" aside="3 sources">
-      <Badge tone="ser">Unreachable</Badge>
+      <p>db-1</p>
     </Panel>,
   );
   const panel = screen.getByRole("region", { name: "Sources" });
   expect(panel).toHaveTextContent("3 sources");
-  expect(screen.getByText("Unreachable")).toHaveClass("badge", "ser");
+  expect(panel).toHaveTextContent("db-1");
+});
+
+test.each(["down", "worse", "new", "quiet", "done"] as const)(
+  "a %s state is a hidden mark and a word",
+  (mark) => {
+    const { container } = render(<State mark={mark}>Unreachable</State>);
+    const state = container.querySelector("span.state");
+    expect(state).toHaveTextContent("Unreachable");
+    const shape = state?.querySelector("span.mark");
+    expect(shape).toHaveClass("mark", mark);
+    expect(shape).toHaveAttribute("aria-hidden", "true");
+    expect(shape).toBeEmptyDOMElement();
+  },
+);
+
+test("a state's word is text, never markup", () => {
+  render(<State mark="new">{"<b>db-1</b>"}</State>);
+  expect(screen.getByText("<b>db-1</b>")).toBeInTheDocument();
+});
+
+test("a fact is a tag with no mark", () => {
+  const { container } = render(
+    <>
+      <Fact>Muted</Fact>
+      <Fact sent>Alert sent 13:12</Fact>
+    </>,
+  );
+  const [muted, sent] = container.querySelectorAll("span.fact");
+  expect(muted).toHaveTextContent("Muted");
+  expect(muted).not.toHaveClass("sent");
+  expect(sent).toHaveClass("fact", "sent");
+  expect(container.querySelector(".mark")).toBeNull();
 });

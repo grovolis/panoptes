@@ -231,8 +231,8 @@ test("diagnostics shows failed deliveries and links to notifications", async () 
     notifications.getByRole("link", { name: "Notification settings" }),
   ).toHaveAttribute("href", "/settings/notifications");
   const table = notifications.getByRole("table");
-  expect(within(table).getByText("Failed")).toHaveClass("badge", "att");
-  expect(within(table).getByText("Sent")).toHaveClass("badge", "ok");
+  expect(within(table).getByText("Failed")).toHaveClass("state", "new");
+  expect(within(table).getByText("Sent")).toHaveClass("state", "done");
   expect(
     within(table).getByText("The channel did not answer in time."),
   ).toBeInTheDocument();

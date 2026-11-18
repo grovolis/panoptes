@@ -54,22 +54,22 @@ test("shows the month's spend and state from the hub", async () => {
   expect(screen.getByText("November 2026")).toBeInTheDocument();
   expect(screen.getByText("$0.0042")).toBeInTheDocument();
   expect(screen.getByText("12,345")).toBeInTheDocument();
-  expect(screen.getByText("Near a cap")).toHaveClass("att");
+  expect(screen.getByText("Near a cap")).toHaveClass("state", "new");
   expect(screen.getByText("$0.0042 of $5.00")).toBeInTheDocument();
   expect(screen.getByText("12,345 of 15,000 tokens")).toBeInTheDocument();
 });
 
 test.each([
-  ["ok", "Within the caps", "ok"],
-  ["capped", "Cap reached", "att"],
-] as const)("words the %s state", async (state, word, tone) => {
+  ["ok", "Within the caps", "quiet"],
+  ["capped", "Cap reached", "new"],
+] as const)("words the %s state", async (state, word, mark) => {
   await openSpending(spend({ cap_usd: "5", state }));
-  expect(screen.getByText(word)).toHaveClass(tone);
+  expect(screen.getByText(word)).toHaveClass("state", mark);
 });
 
 test("says when no cap is set", async () => {
   await openSpending();
-  expect(screen.getByText("No cap set")).toHaveClass("neu");
+  expect(screen.getByText("No cap set")).toHaveClass("state", "quiet");
   expect(screen.queryByText(/ of \$/)).not.toBeInTheDocument();
   expect(screen.getByLabelText("Monthly cap in dollars")).toHaveValue("");
   expect(screen.getByLabelText("Monthly cap in tokens")).toHaveValue("");

@@ -161,7 +161,7 @@ test("asks for today from the browser's midnight", async () => {
   );
 });
 
-test("an untriaged need is badged Untriaged, and a new one New", async () => {
+test("an untriaged need is marked Untriaged, and a new one New", async () => {
   open(
     dashboard({
       needs: [
@@ -175,27 +175,33 @@ test("an untriaged need is badged Untriaged, and a new one New", async () => {
     HTMLElement,
     HTMLElement,
   ];
-  expect(within(waiting).getByText("Untriaged")).toHaveClass("badge", "att");
+  expect(within(waiting).getByText("Untriaged")).toHaveClass("state", "new");
   expect(within(waiting).queryByText("New")).toBeNull();
-  expect(within(fresh).getByText("New")).toHaveClass("badge", "att");
+  expect(within(fresh).getByText("New")).toHaveClass("state", "new");
 });
 
-test("each verdict state shows its sentence and badge", async () => {
+test("each verdict state shows its sentence and its state", async () => {
   const cases: [Body, Body[], string, string, string][] = [
-    [{ state: "quiet" }, [], "Nothing needs your attention", "All quiet", "ok"],
+    [
+      { state: "quiet" },
+      [],
+      "Nothing needs your attention",
+      "All quiet",
+      "quiet",
+    ],
     [
       { state: "attention", needs: 1 },
       [need()],
       "1 issue needs your attention",
       "Attention",
-      "att",
+      "new",
     ],
     [
       { state: "attention", needs: 3 },
       [need(), need({ issue_id: 43 }), need({ issue_id: 44 })],
       "3 issues need your attention",
       "Attention",
-      "att",
+      "new",
     ],
     [
       {
@@ -211,14 +217,14 @@ test("each verdict state shows its sentence and badge", async () => {
       [],
       "Learning what normal looks like",
       "Learning",
-      "neu",
+      "quiet",
     ],
     [
       { state: "reading", last_run_ms: null, next_run_ms: null },
       [],
       "Reading your sources…",
       "Reading",
-      "neu",
+      "quiet",
     ],
     [
       {
@@ -231,10 +237,10 @@ test("each verdict state shows its sentence and badge", async () => {
       [],
       "Not watching anything yet",
       "Not watching",
-      "neu",
+      "quiet",
     ],
   ];
-  for (const [verdict, needs, sentence, word, tone] of cases) {
+  for (const [verdict, needs, sentence, word, mark] of cases) {
     open(dashboard({ verdict, needs }));
     const heading = await screen.findByRole("heading", {
       level: 2,
@@ -243,8 +249,8 @@ test("each verdict state shows its sentence and badge", async () => {
     const region = heading.closest("section");
     expect(region).not.toBeNull();
     expect(within(region as HTMLElement).getByText(word)).toHaveClass(
-      "badge",
-      tone,
+      "state",
+      mark,
     );
     if (verdict.state === "learning") {
       expect(within(region as HTMLElement).getByText(/nas/)).toHaveTextContent(
@@ -428,8 +434,8 @@ test("needs rows link to their issue and say how long", async () => {
   expect(rows).toHaveLength(3);
 
   const [down, worse, silent] = rows as [HTMLElement, HTMLElement, HTMLElement];
-  expect(within(down).getByText("Unreachable")).toHaveClass("badge", "ser");
-  expect(within(down).getByText("Muted")).toHaveClass("badge", "neu");
+  expect(within(down).getByText("Unreachable")).toHaveClass("state", "down");
+  expect(within(down).getByText("Muted")).toHaveClass("fact");
   expect(within(down).queryByRole("link")).toBeNull();
   expect(
     within(down).getByText("The source cannot be reached"),
@@ -440,7 +446,7 @@ test("needs rows link to their issue and say how long", async () => {
   expect(within(down).getByText("docker · nas")).toBeInTheDocument();
   expect(within(down).getByText("14 min")).toBeInTheDocument();
 
-  expect(within(worse).getByText("Worse")).toHaveClass("badge", "att");
+  expect(within(worse).getByText("Worse")).toHaveClass("state", "worse");
   expect(within(worse).queryByText("Muted")).toBeNull();
   expect(
     within(worse).getByRole("link", { name: "ERROR one" }),
@@ -449,7 +455,7 @@ test("needs rows link to their issue and say how long", async () => {
   expect(within(worse).getByText("app · docker · nas")).toBeInTheDocument();
   expect(within(worse).getByText("52 min")).toBeInTheDocument();
 
-  expect(within(silent).getByText("Silent")).toHaveClass("badge", "neu");
+  expect(within(silent).getByText("Silent")).toHaveClass("state", "quiet");
   expect(within(silent).getByText("26 h")).toBeInTheDocument();
 
   expect(
@@ -502,7 +508,7 @@ test("a source with a problem opens its streams", async () => {
   const worker = within(panel).getByRole("link", { name: "worker" });
   expect(worker).toHaveAttribute("href", "/logs?stream=2");
   expect(within(panel).getByText(/none log driver/)).toBeInTheDocument();
-  expect(within(panel).getByText("No logs")).toHaveClass("badge", "neu");
+  expect(within(panel).getByText("No logs")).toHaveClass("state", "quiet");
 
   fireEvent.click(quiet);
   expect(quiet).toHaveAttribute("aria-expanded", "true");
@@ -542,7 +548,7 @@ test("an unreachable source opens and says why", async () => {
     "aria-expanded",
     "true",
   );
-  expect(within(panel).getByText("Unreachable")).toHaveClass("badge", "ser");
+  expect(within(panel).getByText("Unreachable")).toHaveClass("state", "down");
   expect(
     within(panel).getByText("Cannot connect to the Docker daemon."),
   ).toBeInTheDocument();
@@ -574,7 +580,7 @@ test("a stream that could not be read needs attention and says why", async () =>
   );
   const needs = await screen.findByRole("region", { name: "Needs attention" });
   const [row] = within(needs).getAllByRole("row").slice(1) as [HTMLElement];
-  expect(within(row).getByText("Not read")).toHaveClass("badge");
+  expect(within(row).getByText("Not read")).toHaveClass("state", "new");
   expect(within(row).queryByRole("link")).toBeNull();
   expect(
     within(row).getByText("The stream could not be read"),
@@ -586,7 +592,7 @@ test("a stream that could not be read needs attention and says why", async () =>
   const panel = screen.getByRole("region", { name: "Sources" });
   const app = within(panel).getByRole("link", { name: "app" });
   const streamRow = app.closest("tr") as HTMLElement;
-  expect(within(streamRow).getByText("Not read")).toHaveClass("badge");
+  expect(within(streamRow).getByText("Not read")).toHaveClass("state", "new");
   expect(within(streamRow).getByText(reason)).toHaveClass("sub", "problem");
 });
 
@@ -664,8 +670,9 @@ test('need shows "Alert sent 13:13"', async () => {
   const table = within(needs).getByRole("table");
   const [alerted, quiet] = within(table).getAllByRole("row").slice(1);
   const tag = within(alerted as HTMLElement).getByText("Alert sent 13:13");
-  // A fact, not a state: a neutral tag without the state's dot.
-  expect(tag).toHaveClass("badge", "neu", "plain");
+  // A fact, not a state: a tag without a state's mark.
+  expect(tag).toHaveClass("fact", "sent");
+  expect(tag.querySelector(".mark")).toBeNull();
   expect(within(quiet as HTMLElement).queryByText(/Alert sent/)).toBeNull();
 });
 
@@ -850,7 +857,7 @@ test("labels an urgent need", async () => {
   const row = (await screen.findByRole("link", { name: "ERROR one" })).closest(
     "tr",
   ) as HTMLElement;
-  expect(within(row).getByText("Urgent")).toHaveClass("badge", "att");
+  expect(within(row).getByText("Urgent")).toHaveClass("state", "new");
   expect(within(row).getByText("The model judged this urgent.")).toHaveClass(
     "sub",
   );

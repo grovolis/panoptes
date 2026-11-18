@@ -77,7 +77,7 @@ test("lists both sources with their states and never a token", async () => {
   await openPage([docker(), home({ state: "unreachable", error: "Down." })]);
   const local = row("nas");
   expect(within(local).getByText("Docker")).toBeInTheDocument();
-  expect(within(local).getByText("Healthy")).toBeInTheDocument();
+  expect(within(local).getByText("Quiet")).toBeInTheDocument();
   const ha = row("Home Assistant");
   expect(within(ha).getAllByText("Home Assistant")).toHaveLength(2);
   expect(within(ha).getByText("Unreachable")).toBeInTheDocument();
@@ -294,7 +294,7 @@ test("the row's state is read again after the token is replaced", async () => {
   expect(await screen.findByText("The token is replaced.")).toBeVisible();
   await waitFor(() => {
     expect(
-      within(row("Home Assistant")).getByText("Healthy"),
+      within(row("Home Assistant")).getByText("Quiet"),
     ).toBeInTheDocument();
   });
   expect(screen.queryByText("Old failure.")).toBeNull();
@@ -421,7 +421,7 @@ test("turns Home Assistant off and on", async () => {
   expect(await within(ha).findByText("Off")).toBeInTheDocument();
   press("Turn on Home Assistant");
   await waitFor(() => {
-    expect(within(ha).getByText("Healthy")).toBeInTheDocument();
+    expect(within(ha).getByText("Quiet")).toBeInTheDocument();
   });
   expect(fetched.to("PATCH /api/sources/2").map((c) => c.body)).toEqual([
     { enabled: false },

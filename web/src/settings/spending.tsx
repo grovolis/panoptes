@@ -5,10 +5,10 @@ import { count, usd } from "../format";
 import { ModelLine, type ModelStatus } from "../model-status";
 import { Link } from "../router";
 import {
-  Badge,
   Button,
   ErrorAlert,
   Panel,
+  State,
   TextField,
   messageOf,
   useAction,
@@ -51,14 +51,14 @@ function monthName(month: string): string {
   return name === undefined ? month : `${name} ${year ?? ""}`;
 }
 
-function StateBadge(props: { spend: Spend }) {
+function SpendState(props: { spend: Spend }) {
   const { spend } = props;
-  if (spend.state === "capped") return <Badge tone="att">Cap reached</Badge>;
-  if (spend.state === "warning") return <Badge tone="att">Near a cap</Badge>;
+  if (spend.state === "capped") return <State mark="new">Cap reached</State>;
+  if (spend.state === "warning") return <State mark="new">Near a cap</State>;
   if (spend.cap_usd === null && spend.token_cap === null) {
-    return <Badge tone="neu">No cap set</Badge>;
+    return <State mark="quiet">No cap set</State>;
   }
-  return <Badge tone="ok">Within the caps</Badge>;
+  return <State mark="quiet">Within the caps</State>;
 }
 
 // Drawn only: the hub decides the state, this shows how far along the cap is.
@@ -166,7 +166,7 @@ export function Spending() {
     <div class="stack">
       <Panel
         title={monthName(spend.month)}
-        aside={<StateBadge spend={spend} />}
+        aside={<SpendState spend={spend} />}
       >
         <div class="body stack">
           <dl class="figures">
