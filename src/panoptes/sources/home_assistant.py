@@ -94,9 +94,11 @@ _ANSWERED = frozenset({httpx.codes.OK, httpx.codes.PARTIAL_CONTENT})
 _SLUG_PATTERN = r"(?!\.\.?$)[-_.A-Za-z0-9]{1,64}"
 _TARGET = re.compile(rf"core|supervisor|host|addons/{_SLUG_PATTERN}", flags=re.ASCII)
 _SLUG = re.compile(_SLUG_PATTERN, flags=re.ASCII)
+# Home Assistant and the host write the ISO form; some add-ons write Go's `YYYY/MM/DD HH:MM:SS`
+# and others put either inside a single opening bracket.
 _STAMP = re.compile(
-    r"(?:\x1b\[[0-9;]*m)?(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d:\d\d)(?:[.,](\d{1,9}))?"
-    r"(Z|[+-]\d\d(?::?\d\d)?)?",
+    r"(?:\x1b\[[0-9;]*m)?\[?(\d{4}-\d\d-\d\d[T ]|\d{4}/\d\d/\d\d )(\d\d:\d\d:\d\d)"
+    r"(?:[.,](\d{1,9}))?(Z|[+-]\d\d(?::?\d\d)?)?",
     flags=re.ASCII,
 )
 _BOOT = re.compile(r"(?:^|;)b=([0-9a-f]+)(?:;|$)", flags=re.ASCII)
@@ -120,6 +122,7 @@ def line_time(line: str, zone: tzinfo) -> int | None:
     if match is None:
         return None
     day, clock, fraction, offset = match.groups()
+    day = day[:10].replace("/", "-")
     try:
         if offset is None:
             moment = datetime.fromisoformat(f"{day}T{clock}").replace(tzinfo=zone)
