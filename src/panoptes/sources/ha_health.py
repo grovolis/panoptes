@@ -159,6 +159,14 @@ def _entries_of(device: Mapping[str, Any]) -> list[str]:
     return [entry_id for item in value if (entry_id := _id(item)) is not None]
 
 
+def _shown_name(device: Mapping[str, Any], device_id: str) -> str:
+    return (
+        _text(device.get("name_by_user"), _MAX_NAME_BYTES)
+        or _text(device.get("name"), _MAX_NAME_BYTES)
+        or device_id
+    )
+
+
 def offline_devices(
     devices: Iterable[object],
     entities: Iterable[object],
@@ -177,9 +185,14 @@ def offline_devices(
     its cause. More than `GROUP_AFTER` devices of one config entry offline at once (a bridge or a
     coordinator down) are one observation of the entry rather than one each; a device in several
     entries counts under its first. More than `OFFLINE_CAP` observations after that are one of
-    every offline device."""
+    every offline device.
+
+    Another enabled device shown under the same name, in another integration or in none, puts the
+    offline one's integration after its name, so that a dead copy and a live one can be told
+    apart; the key is the device's id as before."""
     entries = list(entries)
     failed = _failed_entries(entries)
+    names = _entry_names(entries)
     unavailable = {
         record["entity_id"]
         for record in _records(states)
@@ -197,6 +210,17 @@ def offline_devices(
             continue
         in_use.setdefault(device_id, []).append(record)
     excused = _expected_offline(labels, label)
+    # The integration of each enabled device, by the name it is shown under, so that a name two
+    # devices share (one often a dead copy left by an integration set up again) can say which.
+    integration_of: dict[str, list[str | None]] = {}
+    devices = list(devices)
+    for record in _records(devices):
+        device_id = _id(record.get("id"))
+        if device_id is not None and record.get("disabled_by") is None:
+            of = _entries_of(record)
+            integration_of.setdefault(_shown_name(record, device_id), []).append(
+                names.get(of[0]) if of else None
+            )
     # Each offline device's observation, by its first config entry (None for one without).
     by_entry: dict[str | None, list[tuple[str, Observation]]] = {}
     for record in _records(devices):
@@ -212,21 +236,20 @@ def offline_devices(
         of = _entries_of(record)
         if failed.intersection(of):
             continue
-        name = (
-            _text(record.get("name_by_user"), _MAX_NAME_BYTES)
-            or _text(record.get("name"), _MAX_NAME_BYTES)
-            or device_id
-        )
+        name = _shown_name(record, device_id)
+        integration = names.get(of[0]) if of else None
+        titled = name
+        if integration is not None and any(other != integration for other in integration_of[name]):
+            titled = f"{name} ({integration})"
         observation = Observation(
             f"device_offline:{device_id}",
-            f"A device is offline in Home Assistant: {name}",
+            f"A device is offline in Home Assistant: {titled}",
             f"Every one of its {len(own)} entities is unavailable."
             if len(own) > 1
             else "Its one entity is unavailable.",
             hard_rule=False,
         )
         by_entry.setdefault(of[0] if of else None, []).append((name, observation))
-    names = _entry_names(entries)
     found: list[Observation] = []
     for entry_id, offline in by_entry.items():
         if entry_id is None or len(offline) <= GROUP_AFTER:
