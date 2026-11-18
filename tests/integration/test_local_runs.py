@@ -308,7 +308,7 @@ async def test_a_pass_skips_a_source_not_yet_opened(engine: AsyncEngine) -> None
 AgentServer = tuple[FakeDocker, str, int, str, str]
 
 
-async def _host(engine: AsyncEngine, agent: AgentServer, name: str = "atlas") -> int:
+async def _host(engine: AsyncEngine, agent: AgentServer, name: str = "media-box") -> int:
     _, address, port, cert_pem, token = agent
     async with engine.begin() as conn:
         source_id, _ = await store.add_pending_host(conn, BOX, name, port, 0)
@@ -332,7 +332,7 @@ async def test_host_opened_and_named_as_typed(
     fake.add(FakeContainer(id="ef" * 32, name="web"))
     source_id = await _host(engine, agent_server)
     async with engine.begin() as conn:
-        pending_id, _ = await store.add_pending_host(conn, BOX, "daedalus", 7267, 0)
+        pending_id, _ = await store.add_pending_host(conn, BOX, "web-01", 7267, 0)
     opened = await open_sources(engine, BOX, None)
     try:
         assert set(opened) == {source_id}
@@ -345,9 +345,9 @@ async def test_host_opened_and_named_as_typed(
         streams = (await conn.execute(sa.select(schema.streams))).all()
     assert [(s.source_id, s.name) for s in streams] == [(source_id, "web")]
     # Only the local source takes Docker's name for its host.
-    assert (await _names(engine))[source_id] == "atlas"
+    assert (await _names(engine))[source_id] == "media-box"
     assert ("GET", "/info") not in fake.requests
-    assert (await _names(engine))[pending_id] == "daedalus"
+    assert (await _names(engine))[pending_id] == "web-01"
 
 
 async def test_a_host_that_cannot_be_opened_is_unreachable_with_a_sentence(
@@ -363,7 +363,7 @@ async def test_a_host_that_cannot_be_opened_is_unreachable_with_a_sentence(
     with caplog.at_level(logging.DEBUG):
         opened = await open_sources(engine, BOX, None)
     summary = await LocalRuns(BOX)(engine, opened)
-    assert summary.errors == (f"atlas: {AGENT_UNREADABLE}",)
+    assert summary.errors == (f"media-box: {AGENT_UNREADABLE}",)
     # The type is logged, so that a fault is not hidden behind the sentence, and never the text.
     [record] = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert "could not be opened (SSLError)" in record.getMessage()
@@ -373,7 +373,7 @@ async def test_a_host_that_cannot_be_opened_is_unreachable_with_a_sentence(
         await delete_secret(conn, store.agent_token_name(source_id))
     opened = await open_sources(engine, BOX, None)
     summary = await LocalRuns(BOX)(engine, opened)
-    assert summary.errors == (f"atlas: {AGENT_UNREADABLE}",)
+    assert summary.errors == (f"media-box: {AGENT_UNREADABLE}",)
 
 
 class RevokedMidPass:
@@ -452,7 +452,7 @@ async def test_host_revoked_during_a_pass(
         with caplog.at_level(logging.DEBUG):
             summary = await live.runs(LocalRuns(BOX))(engine, live.opened)
         assert revoked.closed and source_id not in live.opened
-        assert summary.errors == (f"atlas: {SOURCE_REMOVED}",)
+        assert summary.errors == (f"media-box: {SOURCE_REMOVED}",)
         # The agent's own log says it refused the token; the hub's says nothing of a fault.
         hub = [r for r in caplog.records if not r.name.startswith("panoptes.agent")]
         assert [r.getMessage() for r in hub if r.levelno >= logging.WARNING] == []
@@ -473,7 +473,7 @@ async def test_a_host_is_opened_once_paired_and_never_while_pending(
 ) -> None:
     _, address, port, cert_pem, token = agent_server
     async with engine.begin() as conn:
-        source_id, _ = await store.add_pending_host(conn, BOX, "atlas", port, 0)
+        source_id, _ = await store.add_pending_host(conn, BOX, "media-box", port, 0)
         await put_secret(conn, BOX, store.agent_token_name(source_id), token, 0)
         # Turned on by hand while still pending, it is still not opened.
         await store.set_source_enabled(conn, source_id, True)

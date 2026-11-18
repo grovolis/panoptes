@@ -47,6 +47,7 @@ __all__ = [
 
 HELLO_PATH = "/panoptes/hello"
 REVOKE_PATH = "/panoptes/revoke"
+LISTING_PATH = "/containers/json"
 # The agent's hello is a few dozen bytes; anything longer is not one.
 _HELLO_BYTES = 4096
 _MAX_VERSION = 64
@@ -127,8 +128,13 @@ def connect_agent(address: str, port: int, cert_pem: str, token: str) -> DockerS
 
 
 class _HelloFirst(httpx.AsyncBaseTransport):
-    """Asks the agent's hello before the source's first request, and refuses to go on with an
-    agent of another protocol, whose replies the source could misread."""
+    """Asks the agent's hello before the source's first request and before each listing, which
+    starts every pass, and refuses to go on with an agent of another protocol, whose replies the
+    source could misread.
+
+    Once is not enough: an agent restarted for an upgrade closes its connections, and httpcore
+    opens new ones without the source seeing an error.
+    """
 
     def __init__(self, inner: httpx.AsyncBaseTransport) -> None:
         self._inner = inner
@@ -136,9 +142,11 @@ class _HelloFirst(httpx.AsyncBaseTransport):
         self._lock = asyncio.Lock()
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        if not self._checked:
+        listing = request.url.path == LISTING_PATH
+        if listing or not self._checked:
             async with self._lock:
-                if not self._checked:
+                if listing or not self._checked:
+                    self._checked = False
                     await self._hello(request)
                     self._checked = True
         return await self._inner.handle_async_request(request)

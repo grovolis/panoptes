@@ -507,7 +507,12 @@ test("lists a Docker host with the other sources and offers to add one beside Ho
     docker(),
     home(),
     {
-      ...docker({ id: 5, kind: "docker_agent", name: "atlas", enabled: false }),
+      ...docker({
+        id: 5,
+        kind: "docker_agent",
+        name: "media-box",
+        enabled: false,
+      }),
       state: "off",
       host: {
         state: "waiting",
@@ -521,8 +526,8 @@ test("lists a Docker host with the other sources and offers to add one beside Ho
   const names = within(screen.getByRole("list", { name: "Sources" }))
     .getAllByRole("listitem")
     .map((item) => item.querySelector(".channel-name")?.textContent);
-  expect(names).toEqual(["nas", "Home Assistant", "atlas"]);
-  expect(within(row("atlas")).getByText("Docker")).toBeInTheDocument();
+  expect(names).toEqual(["nas", "Home Assistant", "media-box"]);
+  expect(within(row("media-box")).getByText("Docker")).toBeInTheDocument();
   const headings = screen
     .getAllByRole("heading", { level: 2 })
     .map((h) => h.textContent);

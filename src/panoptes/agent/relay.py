@@ -67,14 +67,6 @@ _LOG_PARAMETERS = {
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
-class DockerStoppedAnswering(Exception):
-    """Docker's reply broke off after the agent had begun to relay it.
-
-    Raised so that the server drops the connection: ending the reply normally would hand the hub
-    a body cut short as if it were whole.
-    """
-
-
 class _Refused(Exception):
     def __init__(self, status: int, sentence: str, headers: tuple[tuple[bytes, bytes], ...] = ()):
         self.status = status
@@ -210,7 +202,10 @@ def create_relay(
                     await send({"type": "http.response.body", "body": chunk, "more_body": True})
             except httpx.HTTPError as error:
                 logger.warning("Docker stopped answering part-way (%s).", type(error).__name__)
-                raise DockerStoppedAnswering from None
+                # Returning with the body still open makes the server close the connection, so
+                # the hub sees a reply cut short rather than one that looks whole; raising would
+                # put a traceback in the agent's log.
+                return
             finally:
                 left.cancel()
                 with contextlib.suppress(asyncio.CancelledError):

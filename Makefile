@@ -27,16 +27,19 @@ build:
 
 check: lint typecheck test
 
-IMAGE_TAG := panoptes:dev
+# The tag the image is built under is also the reference its agent snippet names, so that the
+# snippet runs exactly the image that was built. `make image IMAGE=<tag>` changes both.
+IMAGE ?= panoptes:dev
+PLATFORM ?=
 
 image:
-	docker buildx build --load -t $(IMAGE_TAG) --build-arg IMAGE=$(IMAGE_TAG) .
+	docker buildx build --load $(if $(PLATFORM),--platform $(PLATFORM)) -t $(IMAGE) --build-arg IMAGE=$(IMAGE) .
 
 smoke:
-	scripts/smoke.sh $(IMAGE_TAG)
+	scripts/smoke.sh $(IMAGE) $(PLATFORM)
 
 e2e:
-	scripts/e2e.sh $(IMAGE_TAG)
+	scripts/e2e.sh $(IMAGE) $(PLATFORM)
 
 lint-ci:
 	docker run --rm --volume "$(CURDIR):/repo:ro" --workdir /repo $(ACTIONLINT_IMAGE) -color .github/workflows/*.yml

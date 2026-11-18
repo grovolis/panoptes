@@ -166,16 +166,47 @@ async def test_protocol_mismatch(agent_server: Agent, monkeypatch: pytest.Monkey
     assert fake.requests == []
 
 
-async def test_hello_is_checked_once(agent_server: Agent, served_agent: ServedAgent) -> None:
-    _, address, port, cert, token = agent_server
+async def test_hello_is_asked_before_each_listing(
+    agent_server: Agent, served_agent: ServedAgent
+) -> None:
+    fake, address, port, cert, token = agent_server
+    fake.add(FakeContainer(id=PLAIN, name="web", lines=lines(0, 3)))
     source = connect_agent(address, port, cert, token)
     try:
-        await source.list_streams()
+        [stream] = await source.list_streams()
+        read = {"start_ns": 0, "limit": 10, "max_line_bytes": 4096, "max_bytes": 1 << 20}
+        await source.fetch_logs(stream, checkpoint=None, **read)
         await source.list_streams()
     finally:
         await source.aclose()
     paths = [path for path, _ in served_agent.requests]
-    assert paths == ["/panoptes/hello", "/containers/json", "/containers/json"]
+    # A hello before each listing and before nothing else: the reads in between ask none.
+    assert f"/containers/{PLAIN}/logs" in paths
+    hellos = [i for i, path in enumerate(paths) if path == "/panoptes/hello"]
+    listings = [i for i, path in enumerate(paths) if path == "/containers/json"]
+    assert len(listings) == 2
+    assert hellos == [i - 1 for i in listings]
+
+
+async def test_protocol_changed_between_passes_of_one_source(
+    agent_server: Agent, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, address, port, cert, token = agent_server
+    fake.add(FakeContainer(id=PLAIN, name="web", lines=lines(0, 3)))
+    source = connect_agent(address, port, cert, token)
+    try:
+        assert [s.name for s in await source.list_streams()] == ["web"]
+        read_before = len(fake.requests)
+        # The agent is upgraded while the source stays open, its connection kept alive.
+        monkeypatch.setattr(relay, "PROTOCOL", 2)
+        with pytest.raises(ConnectionLost) as raised:
+            await source.list_streams()
+        assert str(raised.value) == AGENT_PROTOCOL
+        assert len(fake.requests) == read_before
+        monkeypatch.setattr(relay, "PROTOCOL", 1)
+        assert [s.name for s in await source.list_streams()] == ["web"]
+    finally:
+        await source.aclose()
 
 
 async def test_wrong_and_revoked_token(agent_server: Agent) -> None:

@@ -318,12 +318,18 @@ if hub_api setup "$setup_code" && added=$(hub_api add); then
     source_id=$(echo "$added" | sed -n 1p)
     echo "$added" | sed 1d >"$agent_dir/compose.yaml"
     token=$(sed -n 's/^ *PANOPTES_AGENT_TOKEN: "\(.*\)"$/\1/p' "$agent_dir/compose.yaml")
-    # The image under test, the run's network and its own name, and no published port, since the
-    # hub reaches it over the network; every restriction stays as the snippet sets it.
+    # The snippet must name the image under test by itself, as it will on the owner's host.
+    named=$(sed -n 's/^ *image: //p' "$agent_dir/compose.yaml")
+    if [ "$named" = "$image" ]; then
+        pass "the hub's snippet runs the image under test, $image"
+    else
+        fail "the hub's snippet names the image '$named', not $image; build it with --build-arg IMAGE=$image"
+    fi
+    # The run's network and its own name, and no published port, since the hub reaches it over
+    # the network; the image and every restriction stay as the snippet sets them.
     cat >"$agent_dir/local.yaml" <<LOCAL
 services:
   panoptes-agent:
-    image: $image
     container_name: $agent
     ports: !reset []
     networks:

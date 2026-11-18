@@ -7,7 +7,7 @@ only as the hub read it: the browser names a fingerprint, and the hub pins the c
 holds with that fingerprint, so that nothing the browser sends is taken as a certificate.
 """
 
-import contextlib
+import logging
 from collections import OrderedDict
 from dataclasses import dataclass
 
@@ -35,6 +35,8 @@ from panoptes.sources.local import AGENT_UNREADABLE, LiveSources
 from panoptes.store import pipeline as store
 from panoptes.store.secrets import get_secret
 from panoptes.store.settings import get_pipeline_settings
+
+logger = logging.getLogger(__name__)
 
 MAX_ADDRESS = 253
 # The fingerprint as the hub writes it is 103 characters; anything much longer is not one.
@@ -240,6 +242,9 @@ async def pin(source_id: str, request: Request) -> JSONResponse:
         pinned = await store.pin_host(
             conn, host.id, address, cert_pem, now_ms, now_ms + learning_days * _DAY_MS
         )
+        # The hello over this pin has just answered, so a changed certificate's sentence is over.
+        if pinned:
+            await store.mark_reachable(conn, host.id, now_ms)
     if not pinned:
         raise HTTPException(status_code=404, detail=NO_SUCH_HOST)
     _pending(request).forget(host.id)
@@ -257,8 +262,12 @@ async def revoke_host(source_id: str, request: Request) -> JSONResponse:
     if host.paired and host.address and host.port and host.cert and token:
         # Whatever went wrong, the host is removed, and the page asks the owner to stop the
         # agent's container instead.
-        with contextlib.suppress(Exception):
+        try:
             told = await revoke(host.address, host.port, host.cert, token)
+        except Exception as exc:
+            logger.warning(
+                "Host %d could not be told of its revocation (%s).", host.id, type(exc).__name__
+            )
     async with request.app.state.engine.begin() as conn:
         removed = await store.remove_source(conn, host.id)
     if not removed:

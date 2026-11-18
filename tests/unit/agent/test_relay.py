@@ -7,9 +7,10 @@ from typing import Any
 
 import httpx
 import pytest
+import uvicorn
 
 from fakes.docker import FakeContainer, FakeDocker, client_for
-from panoptes.agent.relay import DOCKER_UNREACHABLE, ASGIApp, DockerStoppedAnswering, create_relay
+from panoptes.agent.relay import DOCKER_UNREACHABLE, ASGIApp, create_relay
 
 TOKEN = "test-agent-token-not-real"  # noqa: S105  (made up for the tests)
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
@@ -28,7 +29,9 @@ class Clock:
 def every_record(caplog: pytest.LogCaptureFixture) -> Iterator[pytest.LogCaptureFixture]:
     caplog.set_level(logging.DEBUG)
     yield caplog
-    assert all(TOKEN not in record.getMessage() for record in caplog.records)
+    # Formatted as a handler would write them, a traceback included.
+    formatter = logging.Formatter()
+    assert all(TOKEN not in formatter.format(record) for record in caplog.records)
     assert all(TOKEN not in str(record.args) for record in caplog.records)
 
 
@@ -387,11 +390,40 @@ async def test_a_reply_cut_short_by_docker_is_not_ended_as_whole(tmp_path: Path)
         "headers": [(b"authorization", f"Bearer {TOKEN}".encode())],
         "client": ("192.0.2.10", 50_000),
     }
-    with pytest.raises(DockerStoppedAnswering):
-        await relay(scope, receive, send)
+    await relay(scope, receive, send)
     assert sent[0]["status"] == 200
     assert [m["body"] for m in sent[1:]] == [b"first part"]
+    # Never ended, so that the server closes the connection on a body still open.
     assert all(m.get("more_body") for m in sent[1:])
+
+
+async def test_a_reply_cut_short_reaches_the_hub_broken_and_logs_no_traceback(
+    tmp_path: Path, every_record: pytest.LogCaptureFixture
+) -> None:
+    upstream = httpx.AsyncClient(transport=_DockerThatStops(), base_url="http://docker")
+    relay = create_relay(upstream, TOKEN, tmp_path / "revoked", version="0.1.0")
+    # Uvicorn's own log configuration would stop its records reaching the capture.
+    config = uvicorn.Config(
+        relay, host="127.0.0.1", port=0, log_config=None, lifespan="off", ws="none"
+    )
+    server = uvicorn.Server(config)
+    serving = asyncio.create_task(server.serve())
+    try:
+        while not server.started:
+            if serving.done():
+                serving.result()
+            await asyncio.sleep(0.01)
+        port = server.servers[0].sockets[0].getsockname()[1]
+        async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}") as hub:
+            with pytest.raises(httpx.RemoteProtocolError):
+                await hub.get("/info", headers=AUTH)
+    finally:
+        server.should_exit = True
+        await serving
+    logged = [logging.Formatter().format(record) for record in every_record.records]
+    assert "Docker stopped answering part-way (ReadError)." in logged
+    assert not any(record.exc_info for record in every_record.records)
+    assert not any("Traceback" in text or "Exception in ASGI" in text for text in logged)
 
 
 async def test_a_client_that_leaves_stops_the_relay(tmp_path: Path, fake: FakeDocker) -> None:

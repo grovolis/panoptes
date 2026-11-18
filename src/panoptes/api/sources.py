@@ -54,6 +54,7 @@ LOCAL_KEPT = (
     "The local Docker host is set by the hub's configuration, so it can be turned off but not "
     "removed."
 )
+REVOKE_INSTEAD = "Revoke this host instead, so that its agent refuses the token."
 HOST_FIXED = "Not used for a Docker host; check its fingerprint again to change its address."
 WAITING = "This host is waiting for pairing, so it can be turned on only once it is paired."
 NO_TOKEN = "Only a Home Assistant source has a token."  # noqa: S105  (a sentence)
@@ -443,12 +444,20 @@ async def test_source(source_id: str, request: Request) -> JSONResponse:
 @router.delete("/api/sources/{source_id}")
 async def delete_source(source_id: str, request: Request) -> Response:
     found_id = _source_id(source_id)
+    state = request.app.state
     try:
-        async with request.app.state.engine.begin() as conn:
+        async with state.engine.begin() as conn:
+            host = await store.host_config(conn, found_id)
+            # Only revoking tells a paired host's agent to refuse the token from now on.
+            if host is not None and host.paired:
+                raise HTTPException(status_code=409, detail=REVOKE_INSTEAD)
             removed = await store.remove_source(conn, found_id)
     except store.SourceKept:
         raise HTTPException(status_code=409, detail=LOCAL_KEPT) from None
     if not removed:
         raise HTTPException(status_code=404, detail=NO_SUCH_SOURCE)
+    if host is not None:
+        state.pending_certificates.forget(found_id)
+        state.docker_apis.pop(found_id, None)
     await _live(request).changed(found_id)
     return Response(status_code=204)

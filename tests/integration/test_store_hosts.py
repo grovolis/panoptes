@@ -16,7 +16,7 @@ NOW = 1_800_000_000_000
 LEARNING = NOW + 7 * 24 * 60 * 60 * 1000
 
 
-async def _pending(engine: AsyncEngine, name: str = "atlas") -> tuple[int, str]:
+async def _pending(engine: AsyncEngine, name: str = "media-box") -> tuple[int, str]:
     async with engine.begin() as conn:
         return await store.add_pending_host(conn, BOX, name, 7267, NOW)
 
@@ -37,7 +37,7 @@ async def test_a_pending_host_has_no_address_no_certificate_and_a_sealed_token(
         assert await get_secret(conn, BOX, store.agent_token_name(source_id)) == token
         assert await store.agent_hosts(conn) == []
     assert host == store.HostConfig(
-        source_id, "atlas", None, 7267, None, enabled=False, paired=False
+        source_id, "media-box", None, 7267, None, enabled=False, paired=False
     )
     assert store.agent_token_name(source_id) == f"agent_token.{source_id}"
     # 32 random bytes in URL-safe base64, as the agent requires.
@@ -49,7 +49,7 @@ async def test_a_pending_host_has_no_address_no_certificate_and_a_sealed_token(
 
 
 async def test_each_pending_host_gets_a_token_of_its_own(engine: AsyncEngine) -> None:
-    (_, first), (_, second) = await _pending(engine), await _pending(engine, "daedalus")
+    (_, first), (_, second) = await _pending(engine), await _pending(engine, "web-01")
     assert first != second
 
 
@@ -61,7 +61,7 @@ async def test_pinning_turns_the_host_on_and_starts_its_learning(engine: AsyncEn
         host = await store.host_config(conn, source_id)
         assert await store.agent_hosts(conn) == [host]
     assert host == store.HostConfig(
-        source_id, "atlas", ADDRESS, 7267, CERT_A, enabled=True, paired=True
+        source_id, "media-box", ADDRESS, 7267, CERT_A, enabled=True, paired=True
     )
     assert (await _row(engine, source_id)).learning_until_ms == LEARNING
 
@@ -98,7 +98,7 @@ async def test_pinning_again_leaves_a_host_turned_off_off(engine: AsyncEngine) -
         assert len((await conn.execute(sa.select(schema.streams))).all()) == 1
         assert len((await conn.execute(sa.select(schema.issues))).all()) == 1
     assert host == store.HostConfig(
-        source_id, "atlas", ADDRESS, 7267, CERT_B, enabled=False, paired=True
+        source_id, "media-box", ADDRESS, 7267, CERT_B, enabled=False, paired=True
     )
     assert (await _row(engine, source_id)).learning_until_ms == LEARNING
 
@@ -137,12 +137,12 @@ async def test_a_malformed_row_reads_without_raising(engine: AsyncEngine) -> Non
             host = await store.host_config(conn, source_id)
             assert await store.agent_hosts(conn) == [host]
         assert host == store.HostConfig(
-            source_id, "atlas", None, None, None, enabled=True, paired=True
+            source_id, "media-box", None, None, None, enabled=True, paired=True
         )
 
 
 def test_a_host_is_named_as_a_docker_source() -> None:
-    assert source_label(store.AGENT_KIND, "atlas") == "docker · atlas"
+    assert source_label(store.AGENT_KIND, "media-box") == "docker · media-box"
 
 
 async def test_a_removed_source_is_not_marked_unreachable(engine: AsyncEngine) -> None:

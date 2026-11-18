@@ -15,7 +15,7 @@ The agent is a read-only relay. The hub connects to it over HTTPS, sends the hos
 
 Everything else is answered by the agent itself and never reaches Docker: another path is 404, another method on one of these paths is 405, an unknown parameter, a parameter given twice or a container id that is not an id or a name is 400. The request sent on to Docker is rebuilt from what was checked, with none of the caller's headers. When Docker does not answer, the agent says so in one fixed sentence and never passes on Docker's own text.
 
-The agent never starts, stops, creates, changes or removes anything, never opens a stream that stays open, and keeps no logs or Docker data. It writes nothing but its own key and certificate, and the hashes of tokens the hub has revoked (see [The files in /data](#the-files-in-data)). Its own log holds its start, with the fingerprint, and one line for each refused request with its kind and the address it came from, never a token or anything Docker said.
+The agent never starts, stops, creates, changes or removes anything, never opens a stream that stays open, and keeps no logs or Docker data. It writes nothing but its own key and certificate, and the hashes of tokens the hub has revoked (see [The files in /data](#the-files-in-data)). Its own log holds its start, with the fingerprint; one line for each refused request, with its kind and the address it came from; the line that locks an address out after ten wrong tokens; the hub's revocation of its token, or the failure to record one in `/data`; one line when Docker does not answer it and one when Docker stops answering part-way through a reply, each naming only the kind of failure; and the warnings of Uvicorn, the server it runs in, such as the line for a reply it had to cut short. It never holds a token or anything Docker said.
 
 On the build machine the agent uses about 35 MiB of memory at idle; the smoke test fails the image above 80 MiB.
 
@@ -33,7 +33,7 @@ The hub then sends the token for the first time, over a connection that trusts t
 The hub writes it for each host; this is its shape, with the name, image, token and port filled in.
 
 ```yaml
-# The Panoptes agent for the host "atlas".
+# The Panoptes agent for the host "media-box".
 services:
   panoptes-agent:
     image: ghcr.io/grovolis/panoptes:edge
@@ -129,7 +129,7 @@ The hub reads each host on every pass. When a read fails it marks the host unrea
 - **The agent's certificate has changed. Check the fingerprint again on Settings → Sources.** The agent answered with another certificate than the one pinned, so the hub sent it nothing. This happens when the agent's volume was removed or replaced, and it made a new key. Choose **Check the fingerprint again** on the host, compare the new fingerprint with the agent's log as when you added it, and pin it: the host keeps its streams, issues and learning. If you did not expect a change, find out what answered before you pin it.
 - **The agent refused this hub's token. If the host was paired with another hub, add it again.** The agent is running with another token than the one the hub keeps for it, for example after a snippet from another hub, or another host's, was pasted. It is also what a locked-out hub sees (see [Lockout](#who-can-reach-the-agent)).
 - **The agent has revoked this hub's token. Add the host again to watch it.** The token was revoked, by this hub or another one with the same token.
-- **The agent and the hub speak different protocol versions; run the same Panoptes version on both.** The agent's image is of another version than the hub's. Change its `image` to the hub's version, which a new host's snippet names, and `docker compose up -d` again.
+- **The agent and the hub speak different protocol versions; run the same Panoptes version on both.** The agent's image is of another version than the hub's. Change its `image` to the hub's version, which a new host's snippet names, and `docker compose up -d` again. The hub asks before every pass, so an agent updated without the hub, or the hub without the agent, shows this at the next pass.
 - **The agent at *address* could not reach Docker on its host; check that Docker is running there and that the agent's PANOPTES_DOCKER_HOST points at it.** The agent answered, but Docker behind it did not: check the socket, or the proxy, on the host.
 
 ## Revoking a host
