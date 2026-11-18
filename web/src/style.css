@@ -2304,6 +2304,41 @@ td.act {
   margin-top: var(--s1);
 }
 
+/* A host's Compose snippet keeps its lines as YAML needs them, so it scrolls inside its own box
+   instead of wrapping, and never widens the page. */
+.snippet {
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: var(--s3) var(--s4);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--code-bg);
+  line-height: 1.55;
+  white-space: pre;
+  overflow-x: auto;
+}
+
+/* A fingerprint is one long word of hex pairs, compared by eye. */
+.fingerprint {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pair,
+.pair-found {
+  display: grid;
+  min-width: 0;
+  gap: var(--s3);
+}
+
+.pair-found .fingerprint {
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--code-bg);
+}
+
 .assignment {
   display: grid;
   min-width: 0;

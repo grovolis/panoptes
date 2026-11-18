@@ -855,6 +855,8 @@ export function RowButton(props: {
   children: string;
   expanded?: boolean;
   disabled?: boolean;
+  // For the one action a row's state asks for.
+  primary?: boolean;
   buttonRef?: RefObject<HTMLButtonElement | null>;
   onClick: () => void;
 }) {
@@ -862,7 +864,7 @@ export function RowButton(props: {
     <button
       ref={props.buttonRef}
       type="button"
-      class="btn"
+      class={props.primary === true ? "btn primary" : "btn"}
       aria-label={props.label}
       aria-expanded={
         props.expanded === undefined
