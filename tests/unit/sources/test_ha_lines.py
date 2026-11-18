@@ -8,6 +8,7 @@ from panoptes.sources.home_assistant import line_time, parse_lines
 
 LONDON = ZoneInfo("Europe/London")
 TOKYO = ZoneInfo("Asia/Tokyo")
+ATHENS = ZoneInfo("Europe/Athens")
 
 
 def ns(year: int, month: int, day: int, hour: int, minute: int, second: int, nanos: int = 0) -> int:
@@ -129,3 +130,64 @@ def test_a_time_out_of_bounds_is_taken_for_no_time(line: str) -> None:
     lines, _ = parse_lines(text, UTC, start_ns=start, max_line_bytes=1024)
     assert [entry.ts_ns for entry in lines] == [ns(2026, 11, 16, 8, 0, 0)] * 2
     assert line_time(line, UTC) is not None
+
+
+def local_ns(moment: datetime) -> int:
+    return int(moment.timestamp()) * 1_000_000_000
+
+
+def test_go_style_date_is_read() -> None:
+    expected = local_ns(datetime(2026, 11, 17, 2, 23, 26, tzinfo=ATHENS))
+    assert line_time("2026/11/17 02:23:26 something", ATHENS) == expected
+
+
+def test_go_style_date_takes_a_fraction_and_a_zone() -> None:
+    assert line_time("2026/11/17 02:23:26.5 x", UTC) == ns(
+        2026, 11, 17, 2, 23, 26, nanos=500_000_000
+    )
+    assert line_time("2026/11/17 02:23:26Z x", ATHENS) == ns(2026, 11, 17, 2, 23, 26)
+
+
+def test_iso_date_after_a_bracket_is_read() -> None:
+    assert line_time("[2026-11-18T06:04:02Z INFO x] y", ATHENS) == ns(2026, 11, 18, 6, 4, 2)
+    assert line_time("[2026-11-18 06:04:02 INFO x]", ATHENS) == local_ns(
+        datetime(2026, 11, 18, 6, 4, 2, tzinfo=ATHENS)
+    )
+
+
+def test_go_style_date_after_a_bracket_is_read() -> None:
+    expected = local_ns(datetime(2026, 11, 17, 2, 23, 26, tzinfo=ATHENS))
+    assert line_time("[2026/11/17 02:23:26] x", ATHENS) == expected
+
+
+def test_a_bracket_after_a_colour_code_is_read() -> None:
+    assert line_time("\x1b[32m[2026-11-18T06:04:02Z] x", ATHENS) == ns(2026, 11, 18, 6, 4, 2)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "[[2026-11-18T06:04:02Z] x",
+        "[2026-13-45T06:04:02 x",
+        "26/11/17 02:23:26 x",
+        "2026/11/17T02:23:26 the Go form has no T",
+        "2026/11-17 02:23:26 mixed separators",
+        "2026-11/17 02:23:26 mixed separators",
+        "2026/13/17 02:23:26 no thirteenth month",
+    ],
+)
+def test_forms_that_are_not_a_date_have_none(line: str) -> None:
+    assert line_time(line, ATHENS) is None
+
+
+def test_parse_lines_dates_go_style_history() -> None:
+    text = "2026/11/16 08:00:01 first\n2026/11/16 08:00:02 second\n2026/11/16 08:00:03 third\n"
+    lines, cut = parse_lines(
+        text, UTC, start_ns=START_NS, max_line_bytes=1024, lead_from_first=True
+    )
+    assert not cut
+    assert [line.ts_ns for line in lines] == [
+        ns(2026, 11, 16, 8, 0, 1),
+        ns(2026, 11, 16, 8, 0, 2),
+        ns(2026, 11, 16, 8, 0, 3),
+    ]
