@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import re
+import ssl
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,7 @@ from fakes.docker import FakeContainer
 from fakes.home_assistant import TOKEN as HA_TOKEN
 from fakes.home_assistant import FakeHomeAssistant
 from panoptes.agent.keys import fingerprint, load_or_create_identity
+from panoptes.api import hosts
 from panoptes.api.app import create_app
 from panoptes.api.hosts import ADDRESS as ADDRESS_SENTENCE
 from panoptes.api.hosts import NO_SUCH_HOST, NOT_HELD, PAIRED_ALREADY, PORT, PendingCertificates
@@ -27,12 +29,14 @@ from panoptes.api.sources import (
     NO_TEST,
     NO_TOKEN,
     NOT_USED_HERE,
+    REVOKE_INSTEAD,
     UNKNOWN,
     WAITING,
 )
 from panoptes.config import Settings
 from panoptes.db import schema
 from panoptes.sources.agent_client import (
+    AGENT_CERT_CHANGED,
     AGENT_REVOKED,
     AGENT_TOKEN_REFUSED,
     AGENT_UNREACHABLE,
@@ -305,6 +309,10 @@ async def test_a_repin_after_the_agent_changes_keeps_the_hosts_issues(
     first = served_agent.cert_pem
     await served_agent.restart_as(tmp_path / "new-identity")
     assert served_agent.cert_pem != first
+    # As the pass that met the new certificate left it.
+    async with engine.begin() as conn:
+        await store.mark_unreachable(conn, source_id, AGENT_CERT_CHANGED, clock.now_ms)
+    assert (await listed(signed_in, source_id) or {})["error"] == AGENT_CERT_CHANGED
     clock.advance(DAY_MS)
 
     r = await read_fingerprint(signed_in, source_id)
@@ -313,6 +321,9 @@ async def test_a_repin_after_the_agent_changes_keeps_the_hosts_issues(
     assert r.status_code == 200, r.text
     assert r.json()["host"]["fingerprint"] == fingerprint(served_agent.cert_pem)
     assert r.json()["learning_until_ms"] == learning_until
+    # The hello over the new pin has just answered, so the row no longer asks for a check.
+    assert (r.json()["error"], r.json()["state"]) == (None, "healthy")
+    assert (await listed(signed_in, source_id) or {})["error"] is None
     host = await stored_host(engine, source_id)
     assert host is not None and host.cert == served_agent.cert_pem
     async with engine.connect() as conn:
@@ -395,6 +406,63 @@ async def test_revoking_a_waiting_host_removes_it(
     assert await stored_host(engine, source_id) is None
     r = await send(signed_in, "POST", f"{HOSTS}/{source_id}/revoke")
     assert r.status_code == 404
+
+
+async def test_a_failure_to_tell_the_agent_is_logged_and_the_host_removed(
+    signed_in: AsyncClient,
+    engine: AsyncEngine,
+    served_agent: ServedAgent,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    source_id, token = await pair(signed_in, served_agent)
+
+    async def unloadable(*_: object) -> bool:
+        # As a stored certificate that will not load would fail, outside the HTTP errors.
+        raise ssl.SSLError("not a certificate")
+
+    monkeypatch.setattr(hosts, "revoke", unloadable)
+    with caplog.at_level(logging.WARNING, logger="panoptes"):
+        r = await send(signed_in, "POST", f"{HOSTS}/{source_id}/revoke")
+    assert r.status_code == 200
+    assert r.json() == {"agent_told": False}
+    assert await stored_host(engine, source_id) is None
+    [record] = [r for r in caplog.records if r.name.startswith("panoptes")]
+    assert record.levelno == logging.WARNING
+    assert record.getMessage() == (
+        f"Host {source_id} could not be told of its revocation (SSLError)."
+    )
+    assert token not in caplog.text and "not a certificate" not in caplog.text
+
+
+async def test_a_paired_host_is_revoked_not_deleted(
+    signed_in: AsyncClient, engine: AsyncEngine, served_agent: ServedAgent
+) -> None:
+    source_id, token = await pair(signed_in, served_agent)
+    r = await send(signed_in, "DELETE", f"{SOURCES}/{source_id}")
+    assert r.status_code == 409
+    assert r.json() == {"detail": REVOKE_INSTEAD}
+    assert await stored_host(engine, source_id) is not None
+    # The agent still takes the token: nothing was revoked or removed.
+    await hello(ADDRESS, served_agent.port, served_agent.cert_pem, token)
+
+
+async def test_deleting_a_waiting_host_forgets_what_the_hub_held_for_it(
+    app: FastAPI,
+    signed_in: AsyncClient,
+    engine: AsyncEngine,
+    clock: Clock,
+    served_agent: ServedAgent,
+) -> None:
+    source_id, token = await add_host(signed_in, served_agent.port)
+    await serve_with(served_agent, token)
+    held = (await read_fingerprint(signed_in, source_id)).json()["fingerprint"]
+    app.state.docker_apis[source_id] = "1.47"
+    r = await send(signed_in, "DELETE", f"{SOURCES}/{source_id}")
+    assert r.status_code == 204
+    assert await stored_host(engine, source_id) is None
+    assert app.state.pending_certificates.take(source_id, held, clock.now_ms) is None
+    assert source_id not in app.state.docker_apis
 
 
 # --- bounds -------------------------------------------------------------------------------------
