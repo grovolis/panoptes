@@ -1,4 +1,5 @@
-"""The rule for PANOPTES_PORT, shared by the settings and the health check.
+"""The rule for PANOPTES_PORT and PANOPTES_AGENT_PORT, shared by the settings, the agent and the
+health checks.
 
 The health check runs under a short time-out and must not import the settings library, so the
 rule lives in a module that both can use without that cost. It imports nothing third-party.
@@ -21,13 +22,13 @@ def parse_port(value: object) -> int:
     return int(text)
 
 
-def port_from_environment() -> int:
-    raw = os.environ.get(VARIABLE)
+def port_from_environment(variable: str = VARIABLE, default: int = DEFAULT_PORT) -> int:
+    raw = os.environ.get(variable)
     if raw is None:
-        return DEFAULT_PORT
+        return default
     if not raw.strip():
-        raise blank_setting(VARIABLE, raw)
+        raise blank_setting(variable, raw)
     try:
         return parse_port(raw)
     except ValueError:
-        raise invalid_setting(VARIABLE, RULE, raw.strip()) from None
+        raise invalid_setting(variable, RULE, raw.strip()) from None
