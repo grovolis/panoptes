@@ -327,6 +327,20 @@ test("a live error is shown as given and the tail carries on", async () => {
   expect(fetched.to("GET /api/streams/11/logs")).toHaveLength(3);
 });
 
+test("the panel head says how many events there are and that the oldest is first", async () => {
+  const now = Date.now();
+  open(
+    "/logs?stream=11",
+    logs(Array.from({ length: 7 }, (_, i) => event(now - (8 - i) * MIN))),
+  );
+  expect(await screen.findByText("7 events · oldest first")).toBeVisible();
+});
+
+test("a single event is counted in the singular", async () => {
+  open("/logs?stream=11", logs([event(Date.now() - MIN)]));
+  expect(await screen.findByText("1 event · oldest first")).toBeVisible();
+});
+
 test("the live list keeps the newest 2,000 events and says so", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const start = Date.now() - 10 * MIN;

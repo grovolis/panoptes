@@ -382,6 +382,14 @@ def _needs_query(now_ms: int) -> Any:
     )
 
 
+def _need_reason(row: Any) -> str:
+    # Untriaged shares the rank of new, so that the two sort together, but is named as the Issues
+    # list names it.
+    if row.rank == _NEW_RANK and row.status == str(Status.UNTRIAGED):
+        return "untriaged"
+    return _REASONS[row.rank]
+
+
 async def _issue_needs(conn: AsyncConnection, now_ms: int, limit: int) -> list[Need]:
     if limit <= 0:
         return []
@@ -401,7 +409,7 @@ async def _issue_needs(conn: AsyncConnection, now_ms: int, limit: int) -> list[N
             since = row.escalated_ms
         found.append(
             Need(
-                reason=_REASONS[row.rank],
+                reason=_need_reason(row),
                 title=row.title,
                 issue_id=row.id,
                 source=Ref(row.source_id, row.source_name),

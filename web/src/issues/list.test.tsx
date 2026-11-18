@@ -150,14 +150,11 @@ test("the where cell keeps the stream and the source whole and wraps only betwee
   expect(parts(cells[1])).toEqual(["docker · nas"]);
 });
 
-test("a where part longer than its cell may break, and otherwise stays whole", () => {
-  // `nowrap` would defeat `overflow-wrap`; an inline block wraps between parts first and
-  // breaks inside one only when it is wider than the cell.
+test("a where part never breaks inside, so that the cell takes at most two lines", () => {
   const rule = /\.where-part \{([^}]*)\}/.exec(css)?.[1] ?? "";
   expect(rule).toContain("display: inline-block;");
-  expect(rule).toContain("max-width: 100%;");
-  expect(rule).toContain("overflow-wrap: anywhere;");
-  expect(rule).not.toContain("nowrap");
+  expect(rule).toContain("white-space: nowrap;");
+  expect(rule).not.toContain("overflow-wrap");
 });
 
 test("filters in the address open the list on them, and an empty list says so per filter", async () => {

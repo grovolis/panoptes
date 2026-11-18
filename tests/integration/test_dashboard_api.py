@@ -65,7 +65,7 @@ async def test_dashboard_body_has_every_part(signed_in: AsyncClient, seed: Seed)
     }
     assert body["needs"] == [
         {
-            "reason": "new",
+            "reason": "untriaged",
             "title": "ERROR one",
             "issue_id": issue,
             "source": {"id": source, "name": "nas"},

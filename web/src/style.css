@@ -1444,12 +1444,12 @@ td.title a {
   }
 }
 
-/* Each part of the where cell stays whole, so that it wraps only between them; an inline block
-   breaks inside only a part wider than the cell, which `nowrap` would never let it do. */
+/* Each part of the where cell stays whole, so that it wraps only between them and takes at most
+   two lines. */
 .where-part {
   display: inline-block;
   max-width: 100%;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 
 /* Sources: a row per source that opens onto its streams. */
@@ -1988,8 +1988,16 @@ a.btn.quiet:hover {
 }
 
 @media (min-width: 720px) {
+  /* The time column is as wide as its widest row's content, and the rows share it, so that the
+     text starts at one place down the list. */
+  .log {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+  }
+
   .log li {
-    grid-template-columns: 280px minmax(0, 1fr);
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
   }
 
   .log-meta {

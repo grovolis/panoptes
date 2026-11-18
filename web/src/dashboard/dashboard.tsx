@@ -131,6 +131,7 @@ const NEED_BADGES: Record<string, [Tone, string]> = {
   worse: ["att", "Worse"],
   returned: ["att", "Returned"],
   new: ["att", "New"],
+  untriaged: ["att", "Untriaged"],
   silent: ["neu", "Silent"],
 };
 
