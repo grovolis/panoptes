@@ -61,6 +61,9 @@ class ServedAgent:
             ssl_keyfile=str(self.key_path),
             ssl_certfile=str(self.cert_path),
             log_level="warning",
+            # Uvicorn's own configuration stops its loggers propagating, which would hide its
+            # records from a test that searches every record for the token.
+            log_config=None,
             access_log=False,
             lifespan="off",
             ws="none",

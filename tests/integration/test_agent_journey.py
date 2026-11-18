@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import sqlalchemy as sa
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient, Response
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -26,6 +27,7 @@ from panoptes.agent import relay
 from panoptes.agent.keys import fingerprint
 from panoptes.api.app import create_app
 from panoptes.config import Settings
+from panoptes.db import schema
 from panoptes.pipeline.runner import RunSummary, run_once
 from panoptes.sources.agent_client import AGENT_CERT_CHANGED, AGENT_PROTOCOL, AGENT_REVOKED, hello
 from panoptes.sources.base import SourceUnreachable
@@ -92,6 +94,8 @@ class Journey:
         self.client: AsyncClient | None = None
         # Every response but the two that carry the snippet, with its headers.
         self.seen: list[str] = []
+        # Every error of every pass, as each pass returned it.
+        self.errors: list[str] = []
 
     @property
     def hub(self) -> FastAPI:
@@ -154,6 +158,7 @@ class Journey:
 
         live = self.hub.state.live_sources
         summary: RunSummary = await live.runs(once)(self.engine, live.opened)
+        self.errors.extend(summary.errors)
         self.clock.advance(MIN)
         return summary
 
@@ -377,6 +382,13 @@ async def test_watching_a_docker_host_through_an_agent(
         assert token not in record.getMessage() + repr(record.args) + repr(record.exc_info)
     files = [p for p in settings.data_dir.rglob("*") if p.is_file()]
     assert not [p for p in files if token.encode() in p.read_bytes()]
+    # Nor in any run's errors, as the passes returned them and as they were stored.
+    assert AGENT_CERT_CHANGED in " ".join(j.errors) and AGENT_PROTOCOL in " ".join(j.errors)
+    assert not [error for error in j.errors if token in error]
+    async with j.engine.connect() as conn:
+        stored = (await conn.execute(sa.select(schema.runs.c.error))).scalars().all()
+    assert any(stored)
+    assert not [error for error in stored if error is not None and token in error]
 
     # The agent's Docker was only read, by the four reads it lets through.
     assert agent.fake.requests

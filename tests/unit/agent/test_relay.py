@@ -29,7 +29,9 @@ class Clock:
 def every_record(caplog: pytest.LogCaptureFixture) -> Iterator[pytest.LogCaptureFixture]:
     caplog.set_level(logging.DEBUG)
     yield caplog
-    assert all(TOKEN not in record.getMessage() for record in caplog.records)
+    # Formatted as a handler would write them, a traceback included.
+    formatter = logging.Formatter()
+    assert all(TOKEN not in formatter.format(record) for record in caplog.records)
     assert all(TOKEN not in str(record.args) for record in caplog.records)
 
 
