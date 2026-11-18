@@ -194,6 +194,22 @@ async def test_first_run_creates_one_issue_per_problem(env: Env) -> None:
         assert await env.events(issue.id) == ["created"]
 
 
+async def test_log_issue_title_leaves_out_its_timestamp(env: Env) -> None:
+    app = env.fake.add(
+        "app", lines=["2026-01-02 03:04:05 ERROR disk full", "2026-01-02 03:09:41 ERROR disk full"]
+    )
+    await env.run(T0)
+    [issue] = await env.issues()
+    assert issue.title == "ERROR disk full"
+    assert issue.count == 2
+    # What the issue is told by is still the whole template.
+    assert issue.key == fp_of("2026-01-02 03:04:05 ERROR disk full", env)
+    env.fake.log(app, ["2026-02-03 04:05:06 ERROR disk full"])
+    await env.run(T0 + 5 * MIN)
+    [again] = await env.issues()
+    assert (again.id, again.count, again.title) == (issue.id, 3, "ERROR disk full")
+
+
 async def test_second_run_with_nothing_new_reads_nothing_and_creates_nothing(env: Env) -> None:
     env.fake.add("app", lines=[err("job 4 failed"), info("request served")])
     await env.run(T0)

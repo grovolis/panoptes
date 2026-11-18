@@ -6,7 +6,7 @@ import pytest
 
 from corpus.fingerprints import GROUPS
 from corpus.levels import CASES
-from panoptes.pipeline.fingerprint import fingerprint, template
+from panoptes.pipeline.fingerprint import fingerprint, template, title_of
 from panoptes.pipeline.normalise import to_events
 from panoptes.pipeline.redact import REDACTED, Redactor
 from panoptes.pipeline.types import RawLine
@@ -1053,3 +1053,32 @@ def test_fingerprint_is_the_documented_hash() -> None:
 
 def test_fingerprint_accepts_any_text() -> None:
     assert re.fullmatch(r"[0-9a-f]{32}", fingerprint(1, "\ud800", "\ud800 ✓"))
+
+
+# --- titles ------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("shape", "title"),
+    [
+        ("<ts> WARN Connection closed", "WARN Connection closed"),
+        (
+            "[<ts>] WARNING: Please, consider using a key pair.",
+            "WARNING: Please, consider using a key pair.",
+        ),
+        ("<ts> | <ts>: ERROR boom", "ERROR boom"),
+        ("(<ts>) error x", "error x"),
+        ("<ts>,  - ERROR x", "ERROR x"),
+        ("error at <ts> again", "error at <ts> again"),
+        ("<ts> <ts>", "<ts> <ts>"),
+        ("[<ts>]", "[<ts>]"),
+        ("error http.log.error: dial tcp", "error http.log.error: dial tcp"),
+    ],
+)
+def test_a_title_leaves_out_a_leading_timestamp(shape: str, title: str) -> None:
+    assert title_of(shape) == title
+
+
+def test_a_title_follows_the_template_of_a_real_line() -> None:
+    line = "2026-01-02 03:04:05 ERROR disk full"
+    assert title_of(template(line)) == "ERROR disk full"
