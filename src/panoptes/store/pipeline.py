@@ -898,6 +898,10 @@ async def rename_source(conn: AsyncConnection, source_id: int, name: str) -> Non
     await conn.execute(update(sources).where(sources.c.id == source_id).values(name=name))
 
 
+async def set_source_network(conn: AsyncConnection, source_id: int, network: str | None) -> None:
+    await conn.execute(update(sources).where(sources.c.id == source_id).values(network=network))
+
+
 # --- Home Assistant sources --------------------------------------------------------------------
 
 HA_KIND = "home_assistant"
@@ -922,12 +926,19 @@ def ha_token_name(source_id: int) -> str:
 
 
 async def add_home_assistant_source(
-    conn: AsyncConnection, box: SecretBox, *, name: str, url: str, token: str, now_ms: int
+    conn: AsyncConnection,
+    box: SecretBox,
+    *,
+    name: str,
+    url: str,
+    token: str,
+    now_ms: int,
+    network: str | None = None,
 ) -> int:
     """Add a Home Assistant source with its token sealed. It learns for as long as a new install
     does, so that adding it causes no burst of alerts or spend."""
     source_id = await _insert_home_assistant(
-        conn, box, name=name, url=url, token=token, now_ms=now_ms, sole=False
+        conn, box, name=name, url=url, token=token, now_ms=now_ms, sole=False, network=network
     )
     if source_id is None:
         # Only a sole insert can add nothing.
@@ -954,12 +965,14 @@ async def _insert_home_assistant(
     token: str,
     now_ms: int,
     sole: bool,
+    network: str | None = None,
 ) -> int | None:
     learning_days = (await get_pipeline_settings(conn)).learning_days
     values = select(
         literal(HA_KIND),
         literal(name),
         literal(json.dumps({"url": url})),
+        literal(network),
         literal(now_ms),
         literal(now_ms + learning_days * _DAY_MS),
     )
@@ -968,7 +981,9 @@ async def _insert_home_assistant(
         values = values.where(~select(sources.c.id).where(sources.c.kind == HA_KIND).exists())
     result = await conn.execute(
         insert(sources)
-        .from_select(["kind", "name", "config", "created_ms", "learning_until_ms"], values)
+        .from_select(
+            ["kind", "name", "config", "network", "created_ms", "learning_until_ms"], values
+        )
         .returning(sources.c.id)
     )
     found = result.scalar()
@@ -1082,7 +1097,12 @@ def agent_token_name(source_id: int) -> str:
 
 
 async def add_pending_host(
-    conn: AsyncConnection, box: SecretBox, name: str, port: int, now_ms: int
+    conn: AsyncConnection,
+    box: SecretBox,
+    name: str,
+    port: int,
+    now_ms: int,
+    network: str | None = None,
 ) -> tuple[int, str]:
     """Add a host waiting for pairing, turned off, with a new token sealed in the same
     transaction. Its learning starts when it is first pinned, so it is not learning now."""
@@ -1091,6 +1111,7 @@ async def add_pending_host(
         .values(
             kind=AGENT_KIND,
             name=name,
+            network=network,
             config={"address": None, "port": port, "cert": None},
             enabled=False,
             created_ms=now_ms,

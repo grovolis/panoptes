@@ -16,7 +16,7 @@ from fakes.home_assistant import TOKEN as HA_TOKEN
 from fakes.home_assistant import FakeHomeAssistant
 from panoptes.api.app import create_app
 from panoptes.api.setup import MAX_PENDING, PENDING_MS, PendingSetup, PendingSetups, announce_setup
-from panoptes.api.sources import ALREADY_ADDED, URL
+from panoptes.api.sources import ALREADY_ADDED, NOT_USED_HERE, URL
 from panoptes.auth.passwords import hash_password
 from panoptes.config import Settings
 from panoptes.db.schema import sources
@@ -692,6 +692,21 @@ async def test_the_home_assistant_step_reports_a_failed_test_and_adds_nothing(
     r = await post(client_signed_in, HA_STEP, body | {"url": "http://192.0.2.10:8123/api"})
     assert r.json() == {"detail": "Some settings are not valid.", "fields": {"url": URL}}
     assert HA_TOKEN not in r.text
+    async with engine.connect() as conn:
+        assert await store.ha_source_urls(conn) == {}
+
+
+async def test_the_home_assistant_step_does_not_take_a_network(
+    client_signed_in: AsyncClient, engine: AsyncEngine, fake_home_assistant: FakeHomeAssistant
+) -> None:
+    body = {"url": fake_home_assistant.base_url, "token": HA_TOKEN, "network": "Office"}
+    r = await post(client_signed_in, HA_STEP, body)
+    assert r.status_code == 422
+    assert r.json() == {
+        "detail": "Some settings are not valid.",
+        "fields": {"unknown": NOT_USED_HERE},
+    }
+    assert fake_home_assistant.commands == []
     async with engine.connect() as conn:
         assert await store.ha_source_urls(conn) == {}
 

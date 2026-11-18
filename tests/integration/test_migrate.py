@@ -31,7 +31,7 @@ def set_revision(db: Path, revision: str) -> None:
 def test_creates_database_at_head(tmp_path: Path) -> None:
     db = tmp_path / "panoptes.db"
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0011"
+    assert current_revision(db) == "0012"
 
 
 def test_is_idempotent(tmp_path: Path) -> None:
@@ -87,7 +87,7 @@ async def test_upgrade_from_0006_seals_the_totp_secret(tmp_path: Path) -> None:
             "INSERT INTO settings (key, value) VALUES ('setup.completed_ms', '1')",
         )
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0011"
+    assert current_revision(db) == "0012"
     with closing(sqlite3.connect(db)) as conn:
         (stored,) = conn.execute("SELECT totp_secret FROM account").fetchone()
         (check,) = conn.execute("SELECT value FROM settings WHERE key = 'secrets.check'").fetchone()
@@ -147,3 +147,24 @@ def test_the_migration_needs_the_key(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match="secret key"):
         command.upgrade(config, "head")
     assert current_revision(db) == "0006"
+
+
+def test_a_source_has_no_network_after_upgrading_from_0011_and_downgrade_drops_the_column(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0011")
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute(
+            "INSERT INTO sources (id, kind, name, config, created_ms, learning_until_ms) "
+            "VALUES (1, 'docker_local', 'local', '{}', 1, 1)"
+        )
+    upgrade_to_head(db, KEY)
+    with closing(sqlite3.connect(db)) as conn, conn:
+        assert conn.execute("SELECT name, network FROM sources").fetchall() == [("local", None)]
+        conn.execute("UPDATE sources SET network = 'Office'")
+    command.downgrade(_config(db, KEY), "0011")
+    with closing(sqlite3.connect(db)) as conn:
+        columns = [row[1] for row in conn.execute("PRAGMA table_info(sources)")]
+        assert conn.execute("SELECT name FROM sources").fetchall() == [("local",)]
+    assert "network" not in columns

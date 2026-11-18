@@ -153,3 +153,35 @@ async def test_a_removed_source_is_not_marked_unreachable(engine: AsyncEngine) -
         await store.remove_source(conn, source_id)
         assert await store.mark_unreachable(conn, source_id, "Down.", NOW) is None
         assert not await store.source_exists(conn, source_id)
+
+
+async def test_a_host_and_a_home_assistant_source_keep_the_network_they_are_added_with(
+    engine: AsyncEngine,
+) -> None:
+    async with engine.begin() as conn:
+        host_id, _ = await store.add_pending_host(conn, BOX, "db-1", 7267, NOW, network="Office")
+        plain_id, _ = await store.add_pending_host(conn, BOX, "db-2", 7267, NOW)
+        ha_id = await store.add_home_assistant_source(
+            conn,
+            BOX,
+            name="ha-frontdesk",
+            url="http://192.0.2.10:8123",
+            token="test-token-not-real",  # noqa: S106
+            now_ms=NOW,
+            network="Warehouse",
+        )
+    assert (await _row(engine, host_id)).network == "Office"
+    assert (await _row(engine, plain_id)).network is None
+    assert (await _row(engine, ha_id)).network == "Warehouse"
+
+
+async def test_the_network_is_set_and_cleared_and_a_pin_keeps_it(engine: AsyncEngine) -> None:
+    source_id, _ = await _pending(engine)
+    async with engine.begin() as conn:
+        await store.set_source_network(conn, source_id, "Office")
+        assert await store.pin_host(conn, source_id, ADDRESS, CERT_A, NOW + 1, LEARNING)
+        assert await store.pin_host(conn, source_id, ADDRESS, CERT_B, NOW + 2, LEARNING)
+    assert (await _row(engine, source_id)).network == "Office"
+    async with engine.begin() as conn:
+        await store.set_source_network(conn, source_id, None)
+    assert (await _row(engine, source_id)).network is None

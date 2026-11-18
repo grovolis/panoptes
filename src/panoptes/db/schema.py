@@ -54,6 +54,9 @@ sources = Table(
     # `docker_local`, `docker_agent` or `home_assistant`.
     Column("kind", Text, nullable=False),
     Column("name", Text, nullable=False),
+    # The owner's own name for where the source is, such as an office; None for none. Hosts are
+    # grouped by it and it has no other effect.
+    Column("network", Text),
     # Nothing for the local Docker; Home Assistant's `url`, with its token sealed apart in
     # `secrets` as `ha_token.<id>`; an agent's `address`, `port` and `cert`, with its token
     # sealed as `agent_token.<id>`.
