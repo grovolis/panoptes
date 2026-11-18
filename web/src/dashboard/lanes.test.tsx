@@ -6,14 +6,14 @@ import {
   waitFor,
   within,
 } from "@testing-library/preact";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 
 import { App } from "../app";
 import css from "../style.css?raw";
 import { authState, healthy, stubApi, type Reply } from "../test-helpers";
 import type { SourceView } from "./dashboard";
-import type { Lane, LanesBody } from "./hosts";
-import { HostsSection, shades } from "./lanes";
+import { type Lane, type LanesBody, useLanes } from "./hosts";
+import { HostsSection, shades, useHostsView, viewHours } from "./lanes";
 
 const H = 3_600_000;
 const VIEW_KEY = "panoptes.hosts-view";
@@ -58,9 +58,25 @@ function lanesReply(items: Lane[], hours = 72): Reply {
   return { body };
 }
 
+// The section as the dashboard holds it, without the dashboard's own read.
+function Harness(props: { sources: SourceView[] }) {
+  const [view, setView] = useHostsView();
+  const { lanes, failed } = useLanes(viewHours(view));
+  return (
+    <HostsSection
+      sources={props.sources}
+      now={Date.now()}
+      view={view}
+      onView={setView}
+      lanes={lanes}
+      failed={failed}
+    />
+  );
+}
+
 function section(sources: SourceView[], lanes: Reply) {
   const fetched = stubApi({ "GET /api/sources/lanes": lanes });
-  render(<HostsSection sources={sources} now={Date.now()} refresh={0} />);
+  render(<Harness sources={sources} />);
   return fetched;
 }
 
@@ -221,13 +237,8 @@ function rule(selector: string, media: string): string {
   );
 }
 
-beforeEach(() => {
-  localStorage.clear();
-});
-
 afterEach(() => {
   vi.restoreAllMocks();
-  localStorage.clear();
 });
 
 test("shades of nothing are nothing", () => {
@@ -389,6 +400,107 @@ test("the stylesheet shows 72 cells on a wide screen, 48 at mid widths and 24 on
   expect(rule(".lane-key", "(max-width: 1179px)")).toContain("display: none;");
 });
 
+test("the lanes' header spreads its hours over the strip and names the columns over theirs", () => {
+  const head = /(?:^|[{}]\s*)\.lane\.lane-head \.ticks \{([^}]*)\}/.exec(
+    css,
+  )?.[1];
+  expect(head).toContain("justify-content: space-between;");
+  // Each width labels the first of the cells it shows.
+  expect(rule(".lane.lane-head .from-72", "(max-width: 1179px)")).toContain(
+    "display: none;",
+  );
+  expect(rule(".lane.lane-head .from-48", "(max-width: 1179px)")).toContain(
+    "display: inline;",
+  );
+  expect(rule(".lane.lane-head .from-24", "(max-width: 719px)")).toContain(
+    "display: inline;",
+  );
+  expect(/(?:^|[{}]\s*)\.lane \.rate \{([^}]*)\}/.exec(css)?.[1]).toContain(
+    "text-align: right;",
+  );
+});
+
+test("the lanes' header is laid out as a lane, with a label for the first hour and now", async () => {
+  section([source()], lanesReply([lane(1)]));
+  const hosts = screen.getByRole("region", { name: "Hosts" });
+  await within(hosts).findByRole("link", { name: "db-1: Quiet" });
+  const head = hosts.querySelector(".lane-head") as HTMLElement;
+  expect(head).toHaveAttribute("aria-hidden", "true");
+  expect(head).not.toHaveClass("axis");
+  const ticks = head.querySelector(".ticks") as HTMLElement;
+  expect(
+    Array.from(ticks.children).map((c) => c.getAttribute("class")),
+  ).toEqual(["from-72", "from-48", "from-24", null]);
+  expect(ticks.lastElementChild).toHaveTextContent("now");
+});
+
+test("a host turned off has no lane, and the heading counts it apart", async () => {
+  section(
+    [
+      source({ id: 1, name: "web-1" }),
+      source({ id: 2, name: "web-2" }),
+      source({ id: 3, name: "db-1", enabled: false, state: "off" }),
+    ],
+    lanesReply([lane(1), lane(2), lane(3)]),
+  );
+  const hosts = screen.getByRole("region", { name: "Hosts" });
+  await within(hosts).findByRole("link", { name: "web-1: Quiet" });
+  expect(laneLinks(hosts)).toHaveLength(2);
+  expect(
+    within(hosts).getByText("2 hosts, 0 streams, 1 turned off"),
+  ).toBeInTheDocument();
+  // The list shows every host, so counts them all.
+  fireEvent.click(viewButtons().list);
+  expect(within(hosts).getByText("3 hosts, 0 streams")).toBeInTheDocument();
+});
+
+test("with every host turned off the lanes say so", async () => {
+  section([source({ enabled: false, state: "off" })], lanesReply([lane(1)]));
+  expect(await screen.findByText("No host is turned on.")).toBeInTheDocument();
+  expect(document.querySelector("a.lane")).toBeNull();
+});
+
+test("with no hosts at all the lanes say so", async () => {
+  section([], lanesReply([]));
+  expect(await screen.findByText("No hosts yet.")).toBeInTheDocument();
+  expect(document.querySelector(".lane-head")).toBeNull();
+});
+
+test("switching views never draws the other view's hours, and a failed read says so", async () => {
+  localStorage.setItem(VIEW_KEY, "list");
+  const day = lanesReply(
+    [
+      lane(1, {
+        events: Array.from({ length: 24 }, () => 5),
+        marks: Array.from({ length: 24 }, () => null),
+      }),
+    ],
+    24,
+  );
+  const fetched = stubApi({
+    "GET /api/sources/lanes": (call) =>
+      call.path.endsWith("hours=24")
+        ? day
+        : { status: 500, body: { detail: "Busy." } },
+  });
+  render(<Harness sources={[source()]} />);
+  const hosts = screen.getByRole("region", { name: "Hosts" });
+  await waitFor(() => {
+    expect(hosts.querySelectorAll(".spark i")).toHaveLength(24);
+  });
+  fireEvent.click(viewButtons().lanes);
+  // The day the list read is not drawn as three days with two empty.
+  expect(hosts.querySelector(".cells")).toBeNull();
+  expect(await laneRead(fetched, 1)).toBe("/api/sources/lanes?hours=72");
+  expect(
+    await within(hosts).findByText("The hosts' activity could not be read."),
+  ).toBeInTheDocument();
+  expect(hosts.querySelector(".cells")).toBeNull();
+  expect(
+    within(hosts).getByRole("link", { name: "db-1: Quiet" }),
+  ).toBeInTheDocument();
+});
+
 test("a long host name or state wraps inside its lane", () => {
   for (const selector of [".lane .name", ".lane .say .state"]) {
     const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -402,7 +514,7 @@ test("a long host name or state wraps inside its lane", () => {
   );
 });
 
-test("the Lanes and List control is two pressed buttons with 44 px targets on touch", () => {
+test("the stylesheet gives the Lanes and List buttons 44 px targets on a coarse pointer", () => {
   expect(rule(".view-switch button", "(pointer: coarse)")).toContain(
     "min-height: 44px;",
   );

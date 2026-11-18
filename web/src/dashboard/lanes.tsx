@@ -2,17 +2,16 @@ import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
 
 import { clock, count, plural } from "../format";
-import { byNetwork } from "../networks";
 import { Link } from "../router";
-import { type Mark, Panel, State } from "../ui";
+import { Panel, State } from "../ui";
 import type { SourceView } from "./dashboard";
 import {
   HostList,
-  hostWords,
+  hostGroups,
   type Lane,
   type LaneMark,
   type LanesBody,
-  useLanes,
+  lanesById,
 } from "./hosts";
 
 export type HostsView = "lanes" | "list";
@@ -25,8 +24,11 @@ const H = 3_600_000;
 const LANE_HOURS = 72;
 const LIST_HOURS = 24;
 const WIDTHS = [72, 48, 24] as const;
-const TROUBLE: ReadonlySet<Mark> = new Set(["down", "worse", "new"]);
-const NO_LANES: LanesBody = { first_hour_ms: 0, hours: 0, lanes: [] };
+
+// The hours each view reads.
+export function viewHours(view: HostsView): number {
+  return view === "lanes" ? LANE_HOURS : LIST_HOURS;
+}
 
 // Thirds of the host's own busiest hour, so that a quiet host still shows its
 // rhythm; null is an hour before the host was watched.
@@ -85,22 +87,21 @@ function Cells(props: { lane: Lane }) {
   );
 }
 
-// The first hour each width shows, from the hub's own hours so that the
-// label and the cells agree.
-function Ticks(props: { lanes: LanesBody; now: number }) {
+// The first hour each width shows, from the hub's own hours once they are
+// read so that the label and the cells agree.
+function Ticks(props: { lanes: LanesBody | null; now: number }) {
   const { lanes, now } = props;
-  const last = lanes.first_hour_ms + (lanes.hours - 1) * H;
+  const last =
+    lanes === null || lanes.hours === 0
+      ? Math.floor(now / H) * H
+      : lanes.first_hour_ms + (lanes.hours - 1) * H;
   return (
     <span class="ticks">
-      {lanes.hours > 0 ? (
-        WIDTHS.map((n) => (
-          <span key={n} class={`from-${String(n)}`}>
-            {clock(last - (n - 1) * H, now)}
-          </span>
-        ))
-      ) : (
-        <span />
-      )}
+      {WIDTHS.map((n) => (
+        <span key={n} class={`from-${String(n)}`}>
+          {clock(last - (n - 1) * H, now)}
+        </span>
+      ))}
       <span>now</span>
     </span>
   );
@@ -112,19 +113,12 @@ function Swatch(props: { kind: string }) {
 
 export function Lanes(props: {
   sources: SourceView[];
-  lanes: LanesBody;
-  now?: number;
+  lanes: LanesBody | null;
+  now: number;
 }) {
-  const { lanes } = props;
   const watched = props.sources.filter((s) => s.enabled);
-  const byId = new Map(lanes.lanes.map((l) => [l.source_id, l]));
-  const words = new Map(
-    watched.map((s) => [s.id, hostWords(s, byId.get(s.id))]),
-  );
-  const troubled = (s: SourceView) =>
-    TROUBLE.has((words.get(s.id) ?? ["quiet", ""])[0]);
-  const groups = byNetwork(watched, troubled);
-  const named = groups.some((g) => g.network !== null);
+  const byId = lanesById(props.lanes);
+  const { words, groups, named } = hostGroups(watched, byId);
   if (watched.length === 0) {
     return (
       <p class="body muted">
@@ -134,9 +128,9 @@ export function Lanes(props: {
   }
   return (
     <>
-      <div class="lane axis" aria-hidden="true">
+      <div class="lane lane-head" aria-hidden="true">
         <span>Host</span>
-        <Ticks lanes={lanes} now={props.now ?? Date.now()} />
+        <Ticks lanes={props.lanes} now={props.now} />
         <span class="num rate">Lines an hour</span>
         <span class="say">State</span>
       </div>
@@ -232,22 +226,24 @@ function ViewSwitch(props: {
   );
 }
 
-// Owns the overview's layout: the hosts full width under the funnel as lanes,
-// or as a column beside the issue tables as a list. The tree is the same in
+// Lays out the overview: the hosts full width under the funnel as lanes, or
+// as a column beside the issue tables as a list. The dashboard reads the
+// lanes beside its own read and holds the choice; the tree is the same in
 // both views, so the pressed button keeps the focus.
 export function HostsSection(props: {
   sources: SourceView[];
   now: number;
-  refresh?: unknown;
+  view: HostsView;
+  onView: (view: HostsView) => void;
+  lanes: LanesBody | null;
+  failed: boolean;
   children?: ComponentChildren;
 }) {
-  const [view, setView] = useHostsView();
-  const { lanes, failed } = useLanes(
-    view === "lanes" ? LANE_HOURS : LIST_HOURS,
-    props.refresh ?? null,
-  );
-  const { sources } = props;
-  const streams = sources.reduce((n, s) => n + s.streams.length, 0);
+  const { sources, view, lanes } = props;
+  const shown = view === "lanes" ? sources.filter((s) => s.enabled) : sources;
+  const off = sources.length - shown.length;
+  const streams = shown.reduce((n, s) => n + s.streams.length, 0);
+  const counted = `${plural(shown.length, "host")}, ${plural(streams, "stream")}`;
   return (
     <div class={`overview ${view}`}>
       <div class={view === "lanes" ? "host-lanes" : "host-list"}>
@@ -255,20 +251,18 @@ export function HostsSection(props: {
           title="Hosts"
           aside={
             <>
-              <span>{`${plural(sources.length, "host")}, ${plural(streams, "stream")}`}</span>
-              <ViewSwitch view={view} onChange={setView} />
+              <span>
+                {off > 0 ? `${counted}, ${count(off)} turned off` : counted}
+              </span>
+              <ViewSwitch view={view} onChange={props.onView} />
             </>
           }
         >
-          {failed && lanes === null && (
+          {props.failed && lanes === null && (
             <p class="body muted">The hosts' activity could not be read.</p>
           )}
           {view === "lanes" ? (
-            <Lanes
-              sources={sources}
-              lanes={lanes ?? NO_LANES}
-              now={props.now}
-            />
+            <Lanes sources={sources} lanes={lanes} now={props.now} />
           ) : (
             <HostList sources={sources} lanes={lanes} />
           )}

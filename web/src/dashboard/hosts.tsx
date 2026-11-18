@@ -2,7 +2,7 @@ import { useEffect, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { count, plural } from "../format";
-import { byNetwork } from "../networks";
+import { byNetwork, type NetworkGroup } from "../networks";
 import { Link } from "../router";
 import { needState, sourceState } from "../states";
 import { type Mark, State } from "../ui";
@@ -26,12 +26,16 @@ const TROUBLE: ReadonlySet<Mark> = new Set(["down", "worse", "new"]);
 
 // Read apart from the dashboard, so that the verdict never waits for it.
 // `refresh` changes with each dashboard read, to read the lanes again with it.
+// A body or a failure counts only for the hours it was read for, so that a
+// change of view never draws another view's hours or hides its failure.
 export function useLanes(
   hours: number,
   refresh: unknown = null,
 ): { lanes: LanesBody | null; failed: boolean } {
-  const [lanes, setLanes] = useState<LanesBody | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [read, setRead] = useState<{ hours: number; body: LanesBody } | null>(
+    null,
+  );
+  const [failedFor, setFailedFor] = useState<number | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     // A read cut short by leaving the page, or by a newer read, is no failure.
@@ -48,11 +52,11 @@ export function useLanes(
       .then(
         (body) => {
           if (left) return;
-          setLanes(body);
-          setFailed(false);
+          setRead({ hours, body });
+          setFailedFor(null);
         },
         () => {
-          if (!left) setFailed(true);
+          if (!left) setFailedFor(hours);
         },
       )
       .finally(() => {
@@ -64,7 +68,10 @@ export function useLanes(
       window.clearTimeout(timer);
     };
   }, [hours, refresh]);
-  return { lanes, failed };
+  return {
+    lanes: read !== null && read.hours === hours ? read.body : null,
+    failed: failedFor === hours,
+  };
 }
 
 // A host's worst current need in words, else why it is not read, else Quiet.
@@ -80,6 +87,31 @@ export function hostWords(
   if (source.state !== "healthy") return sourceState(source.state);
   const waiting = lane?.can_wait ?? 0;
   return ["quiet", waiting > 0 ? `Quiet, ${count(waiting)} can wait` : "Quiet"];
+}
+
+export type HostGroups = {
+  words: Map<number, [Mark, string]>;
+  groups: NetworkGroup<SourceView>[];
+  named: boolean;
+};
+
+// The hosts under their networks, those in trouble first, with each host's
+// words; both views of the overview group them the same way.
+export function hostGroups(
+  sources: SourceView[],
+  byId: Map<number, Lane>,
+): HostGroups {
+  const words = new Map(
+    sources.map((s) => [s.id, hostWords(s, byId.get(s.id))]),
+  );
+  const troubled = (s: SourceView) =>
+    TROUBLE.has((words.get(s.id) ?? ["quiet", ""])[0]);
+  const groups = byNetwork(sources, troubled);
+  return { words, groups, named: groups.some((g) => g.network !== null) };
+}
+
+export function lanesById(lanes: LanesBody | null): Map<number, Lane> {
+  return new Map((lanes?.lanes ?? []).map((l) => [l.source_id, l]));
 }
 
 function sparkClass(mark: LaneMark | null | undefined): string | undefined {
@@ -135,14 +167,8 @@ export function HostList(props: {
   lanes: LanesBody | null;
 }) {
   const { sources, lanes } = props;
-  const byId = new Map((lanes?.lanes ?? []).map((l) => [l.source_id, l]));
-  const words = new Map(
-    sources.map((s) => [s.id, hostWords(s, byId.get(s.id))]),
-  );
-  const troubled = (s: SourceView) =>
-    TROUBLE.has((words.get(s.id) ?? ["quiet", ""])[0]);
-  const groups = byNetwork(sources, troubled);
-  const named = groups.some((g) => g.network !== null);
+  const byId = lanesById(lanes);
+  const { words, groups, named } = hostGroups(sources, byId);
   if (sources.length === 0) return <p class="body muted">No hosts yet.</p>;
   return (
     <>

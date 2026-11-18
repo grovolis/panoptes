@@ -1679,20 +1679,22 @@ a.lane:hover {
   text-decoration: none;
 }
 
-.lane.axis {
+/* Not `.axis`, whose flex row for the issue page's chart would undo the
+   lane's grid. */
+.lane.lane-head {
   min-height: 34px;
   color: var(--ink2);
   font-size: 12.5px;
 }
 
-.lane.axis .ticks {
+.lane.lane-head .ticks {
   display: flex;
   justify-content: space-between;
   gap: var(--s2);
 }
 
-.lane.axis .from-48,
-.lane.axis .from-24 {
+.lane.lane-head .from-48,
+.lane.lane-head .from-24 {
   display: none;
 }
 
@@ -1700,6 +1702,10 @@ a.lane:hover {
   min-width: 0;
   font-weight: 600;
   overflow-wrap: anywhere;
+}
+
+.lane .rate {
+  text-align: right;
 }
 
 .lane .say {
@@ -1807,11 +1813,11 @@ a.lane:hover {
     display: none;
   }
 
-  .lane.axis .from-72 {
+  .lane.lane-head .from-72 {
     display: none;
   }
 
-  .lane.axis .from-48 {
+  .lane.lane-head .from-48 {
     display: inline;
   }
 
@@ -1990,17 +1996,17 @@ a.lane:hover {
 
   .lane .cells,
   .lane .cells-gap,
-  .lane.axis .ticks {
+  .lane.lane-head .ticks {
     grid-area: cells;
   }
 
   .lane .rate,
-  .lane.axis > span:first-child,
-  .lane.axis .say {
+  .lane.lane-head > span:first-child,
+  .lane.lane-head .say {
     display: none;
   }
 
-  .lane.axis {
+  .lane.lane-head {
     grid-template-areas: "cells";
     grid-template-columns: minmax(0, 1fr);
     min-height: 0;
@@ -2010,11 +2016,11 @@ a.lane:hover {
     display: none;
   }
 
-  .lane.axis .from-48 {
+  .lane.lane-head .from-48 {
     display: none;
   }
 
-  .lane.axis .from-24 {
+  .lane.lane-head .from-24 {
     display: inline;
   }
 }
