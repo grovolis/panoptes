@@ -6,7 +6,8 @@ import type { ModelStatus } from "../model-status";
 import { Link } from "../router";
 import { Button, ErrorAlert, messageOf, PageHead, State } from "../ui";
 import { Funnel } from "./funnel";
-import { HostList, type LanesBody, useLanes } from "./hosts";
+import { type LanesBody, useLanes } from "./hosts";
+import { type HostsView, HostsSection, useHostsView, viewHours } from "./lanes";
 import { CanWait, NeedsTable } from "./needs";
 
 export type Ref = { id: number; name: string };
@@ -290,7 +291,9 @@ export function Dashboard(props: {
   onNeeds: (n: number) => void;
 }) {
   const { loaded, error, now, load, round } = useDashboard(props.onNeeds);
-  const { lanes, failed } = useLanes(24, round);
+  // Read beside the dashboard, not after it, and again with each of its reads.
+  const [view, setView] = useHostsView();
+  const { lanes, failed } = useLanes(viewHours(view), round);
   const left = props.recoveryCodesLeft;
   const body = loaded?.body;
   return (
@@ -337,7 +340,14 @@ export function Dashboard(props: {
           </>
         )
       ) : (
-        <Overview body={loaded.body} lanes={lanes} failed={failed} now={now} />
+        <Overview
+          body={loaded.body}
+          now={now}
+          view={view}
+          onView={setView}
+          lanes={lanes}
+          failed={failed}
+        />
       )}
     </>
   );
@@ -345,9 +355,11 @@ export function Dashboard(props: {
 
 function Overview(props: {
   body: DashboardBody;
+  now: number;
+  view: HostsView;
+  onView: (view: HostsView) => void;
   lanes: LanesBody | null;
   failed: boolean;
-  now: number;
 }) {
   const { body, now } = props;
   const kinds = new Map(body.sources.map((s) => [s.id, s.kind]));
@@ -356,12 +368,14 @@ function Overview(props: {
   return (
     <>
       <Funnel pipeline={body.pipeline} model={body.model} />
-      <div class="overview">
-        <HostList
-          sources={body.sources}
-          lanes={props.lanes}
-          failed={props.failed}
-        />
+      <HostsSection
+        sources={body.sources}
+        now={now}
+        view={props.view}
+        onView={props.onView}
+        lanes={props.lanes}
+        failed={props.failed}
+      >
         <div class="overview-issues">
           <NeedsTable
             needs={body.needs}
@@ -378,7 +392,7 @@ function Overview(props: {
             now={now}
           />
         </div>
-      </div>
+      </HostsSection>
     </>
   );
 }

@@ -209,7 +209,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-test("asks for today from the browser's midnight, and for a day of lanes", async () => {
+test("asks for today from the browser's midnight, and for three days of lanes", async () => {
   const fetched = open(dashboard());
   await screen.findByRole("heading", {
     level: 1,
@@ -222,7 +222,7 @@ test("asks for today from the browser's midnight, and for a day of lanes", async
     `/api/dashboard?day_start_ms=${String(midnight.getTime())}`,
   );
   expect(fetched.to("GET /api/sources/lanes")[0]?.path).toBe(
-    "/api/sources/lanes?hours=24",
+    "/api/sources/lanes?hours=72",
   );
 });
 
@@ -668,6 +668,7 @@ test("there are no figure tiles, no pipeline bars and no activity", async () => 
 });
 
 test("the hosts are listed by network, troubled first, each with its words and a day of bars", async () => {
+  localStorage.setItem("panoptes.hosts-view", "list");
   open(
     dashboard({
       verdict: { state: "attention", needs: 2, sources: 5 },
@@ -740,7 +741,8 @@ test("the hosts are listed by network, troubled first, each with its words and a
   }
 });
 
-test("the hosts keep their names and states when the hours cannot be read", async () => {
+test("the list keeps the hosts' names and states when the hours cannot be read", async () => {
+  localStorage.setItem("panoptes.hosts-view", "list");
   open(
     dashboard({
       sources: [source({ state: "unreachable", name: "backup-1" })],
@@ -749,7 +751,7 @@ test("the hosts keep their names and states when the hours cannot be read", asyn
   );
   const hosts = await screen.findByRole("region", { name: "Hosts" });
   expect(
-    await within(hosts).findByText("The last hours could not be read."),
+    await within(hosts).findByText("The hosts' activity could not be read."),
   ).toBeInTheDocument();
   const link = within(hosts).getByRole("link", { name: /backup-1/ });
   expect(within(link).getByText("Unreachable")).toHaveClass("state", "down");
