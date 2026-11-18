@@ -148,11 +148,13 @@ export function plural(n: number, one: string, many = `${one}s`): string {
 
 const KINDS: Record<string, string> = {
   docker_local: "docker",
+  docker_agent: "docker",
   home_assistant: "Home Assistant",
 };
 
 const KIND_NAMES: Record<string, string> = {
   docker_local: "Docker",
+  docker_agent: "Docker",
   home_assistant: "Home Assistant",
 };
 

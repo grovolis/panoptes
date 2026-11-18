@@ -14,8 +14,15 @@ from panoptes.db import schema
 from panoptes.sources.base import Source
 from panoptes.sources.docker import DockerSource
 from panoptes.sources.home_assistant import HomeAssistantSource
-from panoptes.sources.local import LiveSources, LocalRuns
+from panoptes.sources.local import (
+    AGENT_UNREADABLE,
+    LiveSources,
+    LocalRuns,
+    close_sources,
+    open_sources,
+)
 from panoptes.store import pipeline as store
+from panoptes.store.secrets import delete_secret, put_secret
 
 
 @pytest.fixture
@@ -292,3 +299,142 @@ async def test_a_pass_skips_a_source_not_yet_opened(engine: AsyncEngine) -> None
     assert summary.errors == ()
     async with engine.connect() as conn:
         assert (await conn.execute(sa.select(schema.streams))).first() is None
+
+
+# --- Docker hosts paired with an agent -----------------------------------------------------------
+
+AgentServer = tuple[FakeDocker, str, int, str, str]
+
+
+async def _host(engine: AsyncEngine, agent: AgentServer, name: str = "atlas") -> int:
+    _, address, port, cert_pem, token = agent
+    async with engine.begin() as conn:
+        source_id, _ = await store.add_pending_host(conn, BOX, name, port, 0)
+        # The served agent was started with a token of its own.
+        await put_secret(conn, BOX, store.agent_token_name(source_id), token, 0)
+        await store.pin_host(conn, source_id, address, cert_pem, 0, 0)
+    return source_id
+
+
+async def _names(engine: AsyncEngine) -> dict[int, str]:
+    async with engine.connect() as conn:
+        rows = await conn.execute(sa.select(schema.sources.c.id, schema.sources.c.name))
+        return {row.id: row.name for row in rows}
+
+
+async def test_host_opened_and_named_as_typed(
+    engine: AsyncEngine, agent_server: AgentServer
+) -> None:
+    fake = agent_server[0]
+    fake.host_name = "dockerhost"
+    fake.add(FakeContainer(id="ef" * 32, name="web"))
+    source_id = await _host(engine, agent_server)
+    async with engine.begin() as conn:
+        pending_id, _ = await store.add_pending_host(conn, BOX, "daedalus", 7267, 0)
+    opened = await open_sources(engine, BOX, None)
+    try:
+        assert set(opened) == {source_id}
+        assert isinstance(opened[source_id], DockerSource)
+        summary = await LocalRuns(BOX)(engine, opened)
+    finally:
+        await close_sources(opened)
+    assert summary.errors == ()
+    async with engine.connect() as conn:
+        streams = (await conn.execute(sa.select(schema.streams))).all()
+    assert [(s.source_id, s.name) for s in streams] == [(source_id, "web")]
+    # Only the local source takes Docker's name for its host.
+    assert (await _names(engine))[source_id] == "atlas"
+    assert ("GET", "/info") not in fake.requests
+    assert (await _names(engine))[pending_id] == "daedalus"
+
+
+async def test_a_host_that_cannot_be_opened_is_unreachable_with_a_sentence(
+    engine: AsyncEngine, agent_server: AgentServer
+) -> None:
+    source_id = await _host(engine, agent_server)
+    async with engine.begin() as conn:
+        await conn.execute(
+            sa.update(schema.sources)
+            .where(schema.sources.c.id == source_id)
+            .values(config={"address": "192.0.2.20", "port": 7267, "cert": "not a certificate"})
+        )
+    opened = await open_sources(engine, BOX, None)
+    summary = await LocalRuns(BOX)(engine, opened)
+    assert summary.errors == (f"atlas: {AGENT_UNREADABLE}",)
+    async with engine.begin() as conn:
+        await store.pin_host(conn, source_id, agent_server[1], agent_server[3], 0, 0)
+        await delete_secret(conn, store.agent_token_name(source_id))
+    opened = await open_sources(engine, BOX, None)
+    summary = await LocalRuns(BOX)(engine, opened)
+    assert summary.errors == (f"atlas: {AGENT_UNREADABLE}",)
+
+
+class RevokedMidPass:
+    """The host's source, removed and its change told to the live sources once its streams have
+    been listed, as a revocation made while the pass is reading it would."""
+
+    def __init__(self, inner: Source, engine: AsyncEngine, live: LiveSources, source_id: int):
+        self._inner = inner
+        self._engine = engine
+        self._live = live
+        self._source_id = source_id
+        self.closed = False
+
+    async def list_streams(self) -> Any:
+        streams = await self._inner.list_streams()
+        async with self._engine.begin() as conn:
+            await store.remove_source(conn, self._source_id)
+        await self._live.changed(self._source_id)
+        return streams
+
+    async def aclose(self) -> None:
+        self.closed = True
+        await self._inner.aclose()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
+async def test_host_revoked_during_a_pass(
+    engine: AsyncEngine, agent_server: AgentServer, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake, *_ = agent_server
+    fake.add(FakeContainer(id="ef" * 32, name="web"))
+    source_id = await _host(engine, agent_server)
+    live = LiveSources(engine, BOX, None)
+    await live.start()
+    try:
+        revoked = RevokedMidPass(live.opened[source_id], engine, live, source_id)
+        live.opened[source_id] = revoked
+        with caplog.at_level(logging.DEBUG):
+            summary = await live.runs(LocalRuns(BOX))(engine, live.opened)
+        assert revoked.closed and source_id not in live.opened
+        [error] = summary.errors
+        assert error.endswith(".") and "Traceback" not in error
+        assert "Traceback" not in caplog.text
+        async with engine.connect() as conn:
+            assert (await conn.execute(sa.select(schema.streams))).first() is None
+            assert (await conn.execute(sa.select(schema.issues))).first() is None
+        fake.requests.clear()
+        await live.runs(LocalRuns(BOX))(engine, live.opened)
+        assert source_id not in live.opened and fake.requests == []
+    finally:
+        await live.close()
+
+
+async def test_a_host_is_opened_once_paired_and_never_while_pending(
+    engine: AsyncEngine, live: LiveSources, agent_server: AgentServer
+) -> None:
+    _, address, port, cert_pem, token = agent_server
+    async with engine.begin() as conn:
+        source_id, _ = await store.add_pending_host(conn, BOX, "atlas", port, 0)
+        await put_secret(conn, BOX, store.agent_token_name(source_id), token, 0)
+        # Turned on by hand while still pending, it is still not opened.
+        await store.set_source_enabled(conn, source_id, True)
+    await live.changed(source_id)
+    assert source_id not in live.opened
+    async with engine.begin() as conn:
+        await store.pin_host(conn, source_id, address, cert_pem, 0, 0)
+    await live.changed(source_id)
+    opened = live.opened[source_id]
+    assert isinstance(opened, DockerSource) and opened.remote

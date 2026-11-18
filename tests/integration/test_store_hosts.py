@@ -1,0 +1,124 @@
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from accounts import BOX
+from panoptes.db import schema
+from panoptes.store import pipeline as store
+from panoptes.store.secrets import get_secret, has_secret
+from panoptes.store.views import source_label
+from seed import Seed
+
+# Stand-ins: the store keeps the certificate as text and never parses it.
+CERT_A = "-----BEGIN CERTIFICATE-----\nfirst\n-----END CERTIFICATE-----\n"
+CERT_B = "-----BEGIN CERTIFICATE-----\nsecond\n-----END CERTIFICATE-----\n"
+ADDRESS = "192.0.2.20"
+NOW = 1_800_000_000_000
+LEARNING = NOW + 7 * 24 * 60 * 60 * 1000
+
+
+async def _pending(engine: AsyncEngine, name: str = "atlas") -> tuple[int, str]:
+    async with engine.begin() as conn:
+        return await store.add_pending_host(conn, BOX, name, 7267, NOW)
+
+
+async def _row(engine: AsyncEngine, source_id: int) -> sa.Row[tuple[object, ...]]:
+    async with engine.connect() as conn:
+        return (
+            await conn.execute(sa.select(schema.sources).where(schema.sources.c.id == source_id))
+        ).one()
+
+
+async def test_a_pending_host_has_no_address_no_certificate_and_a_sealed_token(
+    engine: AsyncEngine,
+) -> None:
+    source_id, token = await _pending(engine)
+    async with engine.connect() as conn:
+        host = await store.host_config(conn, source_id)
+        assert await get_secret(conn, BOX, store.agent_token_name(source_id)) == token
+        assert await store.agent_hosts(conn) == []
+    assert host == store.HostConfig(
+        source_id, "atlas", None, 7267, None, enabled=False, paired=False
+    )
+    assert store.agent_token_name(source_id) == f"agent_token.{source_id}"
+    # 32 random bytes in URL-safe base64, as the agent requires.
+    assert len(token) == 43
+    row = await _row(engine, source_id)
+    assert row.kind == store.AGENT_KIND == "docker_agent"
+    assert row.config == {"address": None, "port": 7267, "cert": None}
+    assert token not in str(row.config)
+
+
+async def test_each_pending_host_gets_a_token_of_its_own(engine: AsyncEngine) -> None:
+    (_, first), (_, second) = await _pending(engine), await _pending(engine, "daedalus")
+    assert first != second
+
+
+async def test_pinning_turns_the_host_on_and_starts_its_learning(engine: AsyncEngine) -> None:
+    source_id, _ = await _pending(engine)
+    async with engine.begin() as conn:
+        await store.pin_host(conn, source_id, ADDRESS, CERT_A, NOW + 1, LEARNING)
+    async with engine.connect() as conn:
+        host = await store.host_config(conn, source_id)
+        assert await store.agent_hosts(conn) == [host]
+    assert host == store.HostConfig(
+        source_id, "atlas", ADDRESS, 7267, CERT_A, enabled=True, paired=True
+    )
+    assert (await _row(engine, source_id)).learning_until_ms == LEARNING
+
+
+async def test_pinning_again_keeps_learning_streams_and_issues(engine: AsyncEngine) -> None:
+    source_id, token = await _pending(engine)
+    async with engine.begin() as conn:
+        await store.pin_host(conn, source_id, ADDRESS, CERT_A, NOW, LEARNING)
+    seed = Seed(engine, NOW)
+    await seed.issue(source_id, await seed.stream(source_id, "app"), "ERROR it broke")
+    async with engine.begin() as conn:
+        await store.pin_host(conn, source_id, "192.0.2.21", CERT_B, NOW + 10, NOW + 99)
+    async with engine.connect() as conn:
+        host = await store.host_config(conn, source_id)
+        assert await get_secret(conn, BOX, store.agent_token_name(source_id)) == token
+        assert len((await conn.execute(sa.select(schema.streams))).all()) == 1
+        assert len((await conn.execute(sa.select(schema.issues))).all()) == 1
+    assert host is not None and (host.address, host.cert) == ("192.0.2.21", CERT_B)
+    assert (await _row(engine, source_id)).learning_until_ms == LEARNING
+
+
+async def test_removing_a_host_takes_its_token(engine: AsyncEngine) -> None:
+    source_id, _ = await _pending(engine)
+    async with engine.begin() as conn:
+        assert await store.remove_source(conn, source_id)
+    async with engine.connect() as conn:
+        assert not await has_secret(conn, store.agent_token_name(source_id))
+        assert await store.host_config(conn, source_id) is None
+
+
+async def test_only_a_host_is_read_as_one(engine: AsyncEngine) -> None:
+    async with engine.begin() as conn:
+        local_id = await store.ensure_local_source(conn, None, NOW, NOW)
+        await store.pin_host(conn, local_id, ADDRESS, CERT_A, NOW, LEARNING)
+        assert await store.host_config(conn, local_id) is None
+        assert await store.host_config(conn, 999) is None
+    assert (await _row(engine, local_id)).config == {}
+
+
+async def test_a_malformed_row_reads_without_raising(engine: AsyncEngine) -> None:
+    source_id, _ = await _pending(engine)
+    async with engine.begin() as conn:
+        await store.pin_host(conn, source_id, ADDRESS, CERT_A, NOW, LEARNING)
+    for config in ({"address": 7, "port": "x", "cert": ["no"]}, ["not", "an", "object"]):
+        async with engine.begin() as conn:
+            await conn.execute(
+                sa.update(schema.sources)
+                .where(schema.sources.c.id == source_id)
+                .values(config=config)
+            )
+        async with engine.connect() as conn:
+            host = await store.host_config(conn, source_id)
+            assert await store.agent_hosts(conn) == [host]
+        assert host == store.HostConfig(
+            source_id, "atlas", None, None, None, enabled=True, paired=True
+        )
+
+
+def test_a_host_is_named_as_a_docker_source() -> None:
+    assert source_label(store.AGENT_KIND, "atlas") == "docker · atlas"

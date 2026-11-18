@@ -95,6 +95,7 @@ test("plural and source labels", () => {
   expect(plural(1200, "stream")).toBe("1,200 streams");
   expect(plural(2, "is", "are")).toBe("2 are");
   expect(sourceLabel("docker_local", "nas")).toBe("docker · nas");
+  expect(sourceLabel("docker_agent", "atlas")).toBe("docker · atlas");
   expect(sourceLabel("other", "nas")).toBe("other · nas");
   expect(sourceLabel("home_assistant", "house")).toBe("Home Assistant · house");
   // The kind is not said twice when the name already is it.
@@ -102,6 +103,7 @@ test("plural and source labels", () => {
     "Home Assistant",
   );
   expect(kindName("docker_local")).toBe("Docker");
+  expect(kindName("docker_agent")).toBe("Docker");
   expect(kindName("home_assistant")).toBe("Home Assistant");
   expect(kindName("other")).toBe("other");
   expect(sourceLabel(undefined, "nas")).toBe("nas");
