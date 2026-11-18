@@ -9,6 +9,7 @@ to a source applies to the open sources without a restart (see LiveSources).
 import ipaddress
 import json
 import re
+from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -16,6 +17,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from panoptes.agent.keys import fingerprint
 from panoptes.api.params import path_id
 from panoptes.api.settings import INVALID_REQUEST, INVALID_SETTINGS, MAX_FIELDS, read_body
 from panoptes.crypto import SecretUnreadable
@@ -52,6 +54,8 @@ LOCAL_KEPT = (
     "The local Docker host is set by the hub's configuration, so it can be turned off but not "
     "removed."
 )
+HOST_FIXED = "Not used for a Docker host; check its fingerprint again to change its address."
+WAITING = "This host is waiting for pairing, so it can be turned on only once it is paired."
 NO_TOKEN = "Only a Home Assistant source has a token."  # noqa: S105  (a sentence)
 NO_TEST = "Only a Home Assistant source has a connection test."
 ALREADY_ADDED = "Home Assistant is already added. Change it in Settings, under Sources."
@@ -70,11 +74,11 @@ _HOST = re.compile(rf"{_LABEL}(?:\.{_LABEL})*", flags=re.ASCII)
 router = APIRouter()
 
 
-def _refused(fields: dict[str, str]) -> JSONResponse:
+def refused(fields: dict[str, str]) -> JSONResponse:
     return JSONResponse(status_code=422, content={"detail": INVALID_SETTINGS, "fields": fields})
 
 
-async def _json_object(request: Request) -> dict[str, Any]:
+async def json_object(request: Request) -> dict[str, Any]:
     try:
         parsed: Any = json.loads(await read_body(request))
     except ValueError, RecursionError:
@@ -111,14 +115,14 @@ def ha_url(value: object) -> str | None:
         or parts.path
         or "?" in value
         or "#" in value
-        or not _good_host(parts.netloc.rpartition(":")[0] if parts.port else parts.netloc)
+        or not good_host(parts.netloc.rpartition(":")[0] if parts.port else parts.netloc)
     ):
         return None
     # The scheme decides whether the WebSocket, which carries the token, is encrypted.
     return f"{parts.scheme.lower()}://{parts.netloc.lower()}"
 
 
-def _good_host(host: str) -> bool:
+def good_host(host: str) -> bool:
     if host.startswith("[") and host.endswith("]"):
         try:
             ipaddress.IPv6Address(host[1:-1])
@@ -141,7 +145,7 @@ def _token(value: object) -> str | None:
     return value
 
 
-def _name_problem(value: object) -> str | None:
+def name_problem(value: object) -> str | None:
     if not isinstance(value, str):
         return NAME
     name = value.strip()
@@ -162,7 +166,9 @@ def _live(request: Request) -> LiveSources:
     return live
 
 
-def _body(state: SourceState, url: object, token_set: bool) -> dict[str, Any]:
+def _body(
+    state: SourceState, url: object, token_set: bool, host: dict[str, Any] | None
+) -> dict[str, Any]:
     home_assistant = state.kind == store.HA_KIND
     return {
         "id": state.id,
@@ -175,23 +181,59 @@ def _body(state: SourceState, url: object, token_set: bool) -> dict[str, Any]:
         "state": state.state,
         "error": state.error,
         "learning_until_ms": state.learning_until_ms,
+        "host": host,
     }
 
 
-async def _bodies(conn: AsyncConnection, now_ms: int, only: int | None = None) -> list[Any]:
+def _host_body(host: store.HostConfig, docker_api: str | None) -> dict[str, Any]:
+    """Where a Docker host's agent is and who it is: never its token."""
+    if not host.paired:
+        return {
+            "state": "waiting",
+            "address": None,
+            "port": host.port,
+            "fingerprint": None,
+            "docker_api": None,
+        }
+    try:
+        found = fingerprint(host.cert) if host.cert is not None else None
+    except ValueError:
+        found = None
+    return {
+        "state": "paired",
+        "address": host.address,
+        "port": host.port,
+        "fingerprint": found,
+        "docker_api": docker_api,
+    }
+
+
+async def _bodies(
+    conn: AsyncConnection,
+    now_ms: int,
+    docker_apis: Mapping[int, str],
+    only: int | None = None,
+) -> list[Any]:
     urls = await store.ha_source_urls(conn)
     found = []
     for state in await source_states(conn, now_ms=now_ms, only=only):
         token_set = state.kind == store.HA_KIND and await has_secret(
             conn, store.ha_token_name(state.id)
         )
-        found.append(_body(state, urls.get(state.id), token_set))
+        host = None
+        if state.kind == store.AGENT_KIND:
+            config = await store.host_config(conn, state.id)
+            if config is not None:
+                host = _host_body(config, docker_apis.get(state.id))
+        found.append(_body(state, urls.get(state.id), token_set, host))
     return found
 
 
-async def _one(request: Request, source_id: int, status_code: int = 200) -> JSONResponse:
+async def one_source(request: Request, source_id: int, status_code: int = 200) -> JSONResponse:
     async with request.app.state.engine.connect() as conn:
-        found = await _bodies(conn, request.app.state.clock(), source_id)
+        found = await _bodies(
+            conn, request.app.state.clock(), request.app.state.docker_apis, source_id
+        )
     if not found:
         raise HTTPException(status_code=404, detail=NO_SUCH_SOURCE)
     return JSONResponse(status_code=status_code, content=found[0])
@@ -200,7 +242,7 @@ async def _one(request: Request, source_id: int, status_code: int = 200) -> JSON
 @router.get("/api/sources")
 async def list_sources(request: Request) -> JSONResponse:
     async with request.app.state.engine.connect() as conn:
-        found = await _bodies(conn, request.app.state.clock())
+        found = await _bodies(conn, request.app.state.clock(), request.app.state.docker_apis)
     return JSONResponse({"sources": found})
 
 
@@ -226,13 +268,13 @@ _PASSED = {"outcome": "passed", "part": None, "sentence": None}
 @router.post("/api/sources/home-assistant/test")
 async def try_home_assistant(request: Request) -> JSONResponse:
     """Test an address and a token as the owner types them, saving nothing."""
-    body = await _json_object(request)
+    body = await json_object(request)
     problems: dict[str, str] = {}
     if any(name not in ("url", "token") for name in body):
         problems[UNKNOWN] = NOT_USED_HERE
     url, token = _address_and_token(body, problems)
     if problems or url is None or token is None:
-        return _refused(problems)
+        return refused(problems)
     failure = await check_connection(url, token)
     if failure is not None:
         return _failed(failure.part, failure.sentence)
@@ -242,16 +284,16 @@ async def try_home_assistant(request: Request) -> JSONResponse:
 async def add_home_assistant(request: Request, *, sole: bool) -> JSONResponse:
     """Test the connection the body gives and, when it passes, add the source. With `sole`, as in
     the setup wizard, only while there is no Home Assistant source yet."""
-    body = await _json_object(request)
+    body = await json_object(request)
     problems: dict[str, str] = {}
     if any(name not in ("name", "url", "token") for name in body):
         problems[UNKNOWN] = NOT_USED_HERE
     raw_name = body.get("name", DEFAULT_NAME)
-    if (problem := _name_problem(raw_name)) is not None:
+    if (problem := name_problem(raw_name)) is not None:
         problems["name"] = problem
     url, token = _address_and_token(body, problems)
     if problems or url is None or token is None:
-        return _refused(problems)
+        return refused(problems)
     state = request.app.state
     if sole:
         # Before the test, which can take a while, so that the answer is not long in coming.
@@ -271,7 +313,7 @@ async def add_home_assistant(request: Request, *, sole: bool) -> JSONResponse:
     if source_id is None:
         raise HTTPException(status_code=409, detail=ALREADY_ADDED)
     await _live(request).changed(source_id)
-    return await _one(request, source_id, status_code=201)
+    return await one_source(request, source_id, status_code=201)
 
 
 @router.post("/api/sources/home-assistant")
@@ -283,12 +325,13 @@ async def create_home_assistant(request: Request) -> JSONResponse:
 @router.patch("/api/sources/{source_id}")
 async def change_source(source_id: str, request: Request) -> JSONResponse:
     found_id = _source_id(source_id)
-    changes = await _json_object(request)
+    changes = await json_object(request)
     async with request.app.state.engine.connect() as conn:
         found = await store.get_source(conn, found_id)
     if found is None:
         raise HTTPException(status_code=404, detail=NO_SUCH_SOURCE)
     local = found.kind == store.LOCAL_KIND
+    agent = found.kind == store.AGENT_KIND
     problems: dict[str, str] = {}
     url: str | None = None
     token: str | None = None
@@ -301,21 +344,29 @@ async def change_source(source_id: str, request: Request) -> JSONResponse:
         elif local:
             problems[name] = LOCAL_FIXED
         elif name == "name":
-            if (problem := _name_problem(value)) is not None:
+            if (problem := name_problem(value)) is not None:
                 problems[name] = problem
+        elif agent:
+            problems[name] = HOST_FIXED
         elif name == "url":
             if (url := ha_url(value)) is None:
                 problems[name] = URL
         elif (token := _token(value)) is None:
             problems[name] = TOKEN
-    if not local and "token" not in problems:
+    if not (local or agent) and "token" not in problems:
         # The stored token never goes to an address it was not entered for.
         if "url" in changes and "token" not in changes:
             problems["token"] = ADDRESS_WITHOUT_IT
         elif "token" in changes and "url" not in changes:
             problems["token"] = WITHOUT_AN_ADDRESS
     if problems:
-        return _refused(problems)
+        return refused(problems)
+    if agent and changes.get("enabled") is True:
+        async with request.app.state.engine.connect() as conn:
+            host = await store.host_config(conn, found_id)
+        if host is None or not host.paired:
+            # Turned on, it would be opened without an agent to read, or a certificate to trust.
+            raise HTTPException(status_code=409, detail=WAITING)
     state = request.app.state
     if url is not None and token is not None:
         failure = await check_connection(url, token)
@@ -333,14 +384,14 @@ async def change_source(source_id: str, request: Request) -> JSONResponse:
             await store.replace_ha_token(conn, state.box, found_id, token, state.clock())
     if "enabled" in changes or url is not None:
         await _live(request).changed(found_id)
-    return await _one(request, found_id)
+    return await one_source(request, found_id)
 
 
 @router.put("/api/sources/{source_id}/token")
 async def set_token(source_id: str, request: Request) -> JSONResponse:
     found_id = _source_id(source_id)
     # Read before the source is looked up, so that the body is always consumed the same way.
-    body = await _json_object(request)
+    body = await json_object(request)
     async with request.app.state.engine.connect() as conn:
         found = await store.get_source(conn, found_id)
     if found is None:
@@ -353,7 +404,7 @@ async def set_token(source_id: str, request: Request) -> JSONResponse:
         problems = {UNKNOWN: NOT_USED_HERE} if set(body) - {"token"} else {}
         if token is None:
             problems["token"] = NEEDED if "token" not in body else TOKEN
-        return _refused(problems)
+        return refused(problems)
     state = request.app.state
     async with state.engine.begin() as conn:
         replaced = await store.replace_ha_token(conn, state.box, found_id, token, state.clock())

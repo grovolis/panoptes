@@ -16,6 +16,7 @@ from panoptes.api import (
     diagnostics,
     digests,
     health,
+    hosts,
     issues,
     learning,
     logs,
@@ -160,6 +161,10 @@ def create_app(
     app.state.clock = clock or _wall_clock_ms
     app.state.setup_code = setup_code or new_setup_code()
     app.state.pending_setups = PendingSetups()
+    # The certificates read from agents for their fingerprints, which only a pin takes.
+    app.state.pending_certificates = hosts.PendingCertificates()
+    # Docker's API version as each host's agent last gave it, for the Sources page only.
+    app.state.docker_apis = {}
     # The setup wizard's Docker step shows the local source only while it is configured.
     app.state.docker_host = settings.docker_host
     # By source id; filled when the lifespan opens them, unless a test hands its own.
@@ -182,6 +187,7 @@ def create_app(
     app.include_router(settings_routes.router)
     app.include_router(model.router)
     app.include_router(notifications.router)
+    app.include_router(hosts.router)
     app.include_router(source_routes.router)
     app.include_router(dashboard.router)
     app.include_router(diagnostics.router)
