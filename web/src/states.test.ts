@@ -6,7 +6,6 @@ import {
   needState,
   sourceState,
   streamState,
-  verdictState,
 } from "./states";
 
 test.each([
@@ -45,16 +44,6 @@ test.each([
   ["not_read", "quiet", "Not read yet"],
 ])("a stream that is %s is %s, %s", (state, mark, word) => {
   expect(streamState(state)).toEqual([mark, word]);
-});
-
-test.each([
-  ["quiet", "quiet", "All quiet"],
-  ["attention", "new", "Attention"],
-  ["learning", "quiet", "Learning"],
-  ["reading", "quiet", "Reading"],
-  ["empty", "quiet", "Not watching"],
-])("a verdict that is %s is %s, %s", (state, mark, word) => {
-  expect(verdictState(state)).toEqual([mark, word]);
 });
 
 test.each([
@@ -99,7 +88,6 @@ test("a value the page does not know is quiet and shown as it came", () => {
   expect(needState("later")).toEqual(["quiet", "later"]);
   expect(sourceState("later")).toEqual(["quiet", "later"]);
   expect(streamState("later")).toEqual(["quiet", "later"]);
-  expect(verdictState("later")).toEqual(["quiet", "later"]);
   expect(deliveredState("later")).toEqual(["quiet", "later"]);
   expect(
     issueState({ status: "later", hard_rule: true, severity: null }),

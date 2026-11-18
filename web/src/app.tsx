@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { api, onSignedOut } from "./api";
 import { SignIn } from "./auth/sign-in";
 import { Dashboard } from "./dashboard/dashboard";
+import { HostPage } from "./hosts/host";
 import { Digest } from "./digests/digest";
 import { Digests } from "./digests/digests";
 import { describeHealth, useHealth } from "./health";
@@ -192,6 +193,13 @@ function pageFor(
           <SourcesPage />
         </>
       ),
+    };
+  }
+  const host = match("/hosts/:id", path);
+  if (host !== null) {
+    return {
+      current: "hosts",
+      body: <HostPage key={host.id} id={host.id ?? ""} />,
     };
   }
   if (match("/settings/sources", path) !== null) {

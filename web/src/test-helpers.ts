@@ -126,6 +126,11 @@ export function signedInRoutes(routes: Routes): Routes {
     "GET /api/settings/pipeline": {
       body: { values: { interval_seconds: 300 } },
     },
+    // No lanes, so that a page landing on the overview does not read them as
+    // failed.
+    "GET /api/sources/lanes": {
+      body: { first_hour_ms: 0, hours: 24, lanes: [] },
+    },
     ...routes,
   };
 }

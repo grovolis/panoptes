@@ -92,7 +92,7 @@ test("signing in with an authenticator code goes to the home page with no notice
   fill("Code from your authenticator, or a recovery code", "123 456");
   press("Sign in");
   expect(
-    await screen.findByRole("heading", { level: 1, name: "Dashboard" }),
+    await screen.findByRole("heading", { level: 1, name: "Overview" }),
   ).toBeInTheDocument();
   expect(screen.queryByText(/recovery code/)).not.toBeInTheDocument();
 });
@@ -129,6 +129,6 @@ test("a recovery code with plenty left gives no notice, and the last one says so
   fill("Password", "a long synthetic passphrase");
   fill("Code from your authenticator, or a recovery code", "aaaa-bbbb-cccc");
   press("Sign in");
-  await screen.findByRole("heading", { level: 1, name: "Dashboard" });
+  await screen.findByRole("heading", { level: 1, name: "Overview" });
   expect(screen.queryByText(/recovery codes left/)).not.toBeInTheDocument();
 });
