@@ -240,7 +240,7 @@ def test_migration_creates_exactly_the_declared_schema(tmp_path: Path) -> None:
     upgrade_to_head(db, KEY)
     assert sorted(schema.metadata.tables) == sorted(TABLES)
     assert differences(db, schema.metadata) == []
-    assert current_revision(db) == "0009"
+    assert current_revision(db) == "0010"
 
 
 @pytest.mark.parametrize(
@@ -361,7 +361,7 @@ def test_upgrades_a_milestone_1_database(tmp_path: Path) -> None:
     upgrade_to(db, "0001")
     assert current_revision(db) == "0001"
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0009"
+    assert current_revision(db) == "0010"
     assert differences(db, schema.metadata) == []
 
 
@@ -790,7 +790,7 @@ def test_upgrades_a_0004_database(tmp_path: Path) -> None:
     with closing(sqlite3.connect(db)) as conn, conn:
         conn.execute("INSERT INTO settings (key, value) VALUES ('pipeline.learning_days', '5')")
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0009"
+    assert current_revision(db) == "0010"
     assert differences(db, schema.metadata) == []
     with closing(sqlite3.connect(db)) as conn:
         # The setting it had, and the key check the upgrade wrote.
@@ -835,7 +835,7 @@ def test_upgrades_a_0005_database_and_keeps_its_rules(tmp_path: Path) -> None:
             "INSERT INTO ignore_rules (kind, value, created_ms) VALUES ('regex', 'job', 1)"
         )
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0009"
+    assert current_revision(db) == "0010"
     assert differences(db, schema.metadata) == []
     with closing(sqlite3.connect(db)) as conn:
         assert conn.execute("SELECT value, problem FROM ignore_rules").fetchall() == [("job", None)]
@@ -947,3 +947,44 @@ def test_upgrades_a_0008_database_and_downgrade_removes_the_notification_tables(
     assert "model_calls" in tables
     upgrade_to_head(db, KEY)
     assert differences(db, schema.metadata) == []
+
+
+def test_upgrading_from_0009_leaves_the_timestamp_out_of_log_issue_titles(tmp_path: Path) -> None:
+    db = tmp_path / "p.db"
+    upgrade_to(db, "0009")
+    titles = [
+        ("log", "<ts> WARN x"),
+        ("log", "[<ts>] WARNING: y"),
+        ("log", "(<ts>) | ERROR z"),
+        ("log", "<ts> <ts>"),
+        ("log", "ERROR at <ts> again"),
+        ("observation", "<ts> The container has gone quiet"),
+        ("observation", "The container has gone quiet"),
+    ]
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute(
+            "INSERT INTO sources (id, kind, name, config, created_ms, learning_until_ms) "
+            "VALUES (1, 'docker_local', 'local', '{}', 1, 1)"
+        )
+        for number, (kind, title) in enumerate(titles):
+            conn.execute(
+                "INSERT INTO issues (source_id, kind, key, title, status, first_seen_ms, "
+                "last_seen_ms, count, episode_started_ms, returns) "
+                "VALUES (1, ?, ?, ?, 'untriaged', 1, 1, 1, 1, '[]')",
+                (kind, f"k{number}", title),
+            )
+    upgrade_to_head(db, KEY)
+    with closing(sqlite3.connect(db)) as conn:
+        found = [row[0] for row in conn.execute("SELECT title FROM issues ORDER BY id")]
+    assert found == [
+        "WARN x",
+        "WARNING: y",
+        "ERROR z",
+        "<ts> <ts>",
+        "ERROR at <ts> again",
+        "<ts> The container has gone quiet",
+        "The container has gone quiet",
+    ]
+    downgrade_to(db, "0009")
+    with closing(sqlite3.connect(db)) as conn:
+        assert conn.execute("SELECT title FROM issues WHERE id = 1").fetchone() == ("WARN x",)

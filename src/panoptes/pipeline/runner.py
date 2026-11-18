@@ -35,7 +35,7 @@ from panoptes import process
 from panoptes.crypto import SecretBox
 from panoptes.notify.alerts import plan_alerts
 from panoptes.pipeline import patterns
-from panoptes.pipeline.fingerprint import fingerprint, template
+from panoptes.pipeline.fingerprint import fingerprint, template, title_of
 from panoptes.pipeline.lifecycle import Policy, Status, Transition, baseline, observe, quiet
 from panoptes.pipeline.normalise import TRUNCATED, batch_events
 from panoptes.pipeline.observations import Observation, docker_observations, stream_changes
@@ -836,7 +836,9 @@ def _sort(
             continue
         group = out.groups.get(fp)
         if group is None:
-            group = out.groups[fp] = _Group(shape, [], deque(maxlen=settings.samples_recent))
+            group = out.groups[fp] = _Group(
+                title_of(shape), [], deque(maxlen=settings.samples_recent)
+            )
         group.add(_Pick(at_ms, _sample(text), position), event.level, settings.samples_first)
     if in_order:
         # Only for the samples kept, which are known once the whole batch is sorted.

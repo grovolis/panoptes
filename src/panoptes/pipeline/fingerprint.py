@@ -465,6 +465,18 @@ def template(text: str) -> str:
     return shape
 
 
+# A log's own time at the head of a line says when, not what: an issue is named without it.
+_LEADING_TIMESTAMP = re.compile(r"(?:\[<ts>\]|\(<ts>\)|<ts>)[\s:,|\-]*")
+
+
+def title_of(shape: str) -> str:
+    """The template as an issue's title; the fingerprint is still made from the whole template."""
+    title = shape
+    while (found := _LEADING_TIMESTAMP.match(title)) is not None:
+        title = title[found.end() :]
+    return title or shape
+
+
 def fingerprint(source_id: int, stream_key: str, template: str) -> str:
     joined = "\x1f".join((str(source_id), stream_key, template))
     # A lone surrogate cannot be encoded; it should still have a fingerprint.
