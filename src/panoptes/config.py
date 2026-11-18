@@ -1,5 +1,6 @@
 import ipaddress
 import os
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -57,6 +58,21 @@ def _parse_trusted_proxies(value: object) -> object:
     return ",".join(entries)
 
 
+_IMAGE_RULE = (
+    "an image reference of letters, digits and . _ / : @ -, starting with a letter or digit, "
+    "at most 255 characters"
+)
+# The reference goes into the snippet's YAML unquoted, so nothing that could end the line, start a
+# comment or open a quoted string is let in.
+_IMAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}")
+
+
+def _check_image(value: object) -> object:
+    if isinstance(value, str) and not _IMAGE.fullmatch(value):
+        raise ValueError(_IMAGE_RULE)
+    return value
+
+
 _KEY_LENGTH_RULE = "at least 32 characters long"
 _SECRET_KEY_LENGTH = 32
 
@@ -73,6 +89,7 @@ _RULES = {
     "port": RULE,
     "log_level": "one of debug, info, warning or error",
     "trusted_proxies": _TRUSTED_PROXIES_RULE,
+    "image": _IMAGE_RULE,
 }
 
 
@@ -96,7 +113,7 @@ class Settings(BaseSettings):
     secret_key: Annotated[SecretStr | None, BeforeValidator(_check_secret_key)] = None
     # What an agent's snippet runs. The image sets it to its own reference, so that a host runs
     # the hub's version; a hub run from the source names the latest build of main.
-    image: str = "ghcr.io/grovolis/panoptes:edge"
+    image: Annotated[str, BeforeValidator(_check_image)] = "ghcr.io/grovolis/panoptes:edge"
 
     @property
     def database_path(self) -> Path:

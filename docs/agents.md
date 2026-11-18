@@ -17,7 +17,7 @@ Everything else is answered by the agent itself and never reaches Docker: anothe
 
 The agent never starts, stops, creates, changes or removes anything, never opens a stream that stays open, and keeps no logs or Docker data. It writes nothing but its own key and certificate, and the hashes of tokens the hub has revoked (see [The files in /data](#the-files-in-data)). Its own log holds its start, with the fingerprint, and one line for each refused request with its kind and the address it came from, never a token or anything Docker said.
 
-On the build machine the agent uses about 35 MB of memory at idle; the smoke test fails the image above 80 MB.
+On the build machine the agent uses about 35 MiB of memory at idle; the smoke test fails the image above 80 MiB.
 
 ## Adding a host
 
@@ -91,18 +91,23 @@ The hub pins the certificate itself, not a name or an authority. It never sends 
 
 ## Who can reach the agent
 
-The agent is built to face a network it does not trust: every request needs the token, compared in constant time, and the agent answers nothing else. It is meant for your own network or a private overlay such as a tailnet, and is not documented for the internet. Publish its port only where the hub can reach it.
+The agent is built to face a network it does not trust: every request needs the token, compared in constant time, and the agent answers nothing else. It is meant for your own network or a private overlay such as a tailnet, and is not documented for the internet. Two things keep it there: the address the port is published on, and a firewall rule.
 
-The simplest way is to publish the port on one address of the host only, the one the hub reaches it at, for example its address on the LAN or on the tailnet:
+**The address.** As the snippet writes it, the port is published on every address of the host. To publish it on one only, name that address:
 
 ```yaml
     ports:
       - "192.0.2.20:7267:7267"
 ```
 
-A host firewall helps too, but on Linux Docker writes its own rules for published ports ahead of those of `ufw` and `firewalld`, so a rule there may not apply to the agent's port. Put the rule in Docker's `DOCKER-USER` chain, or rely on the address the port is published on and a firewall in front of the host.
+This chooses where the agent listens, not who may connect: anyone who can reach that address can still reach the agent. It narrows the callers only when the address is one that only machines you trust can reach, such as the host's address on a tailnet or on an interface that faces your LAN alone.
 
-**Lockout.** Ten requests with a wrong or missing token from one address within ten minutes lock that address out for ten minutes, with 429. The address is the one the connection comes from, never a header. On some setups every connection to a published port reaches the container from one address: whenever Docker's userland proxy carries the connection rather than its firewall rules, as with rootless Docker, Docker Desktop, or Docker's firewall rules turned off. Then the agent sees the hub and everyone else as the same caller, and anyone who can reach the port and sends ten wrong tokens locks the hub out too, for ten minutes, during which the host is unreachable. You can tell by the refusal lines in the agent's log: when they all name the same private address, such as the Docker network's gateway, the agent cannot tell callers apart. If so, limit the port to the hub's address as above, or keep it on the LAN or a tailnet, where only machines you trust can reach it.
+**A firewall rule.** To admit the hub and nobody else, allow the agent's port from the hub's address only. Where that rule goes depends on how Docker carries the connection:
+
+- Usually Docker forwards a published port with firewall rules of its own, which on Linux come before those of `ufw` and `firewalld`, so a rule there does not apply to the agent's port. Put it in Docker's `DOCKER-USER` chain, or in a firewall in front of the host.
+- Where Docker's userland proxy carries the connection instead (rootless Docker, Docker Desktop, or Docker's firewall rules turned off), the proxy accepts it on the host itself, and an ordinary host firewall rule, in `ufw`, `firewalld` or the `INPUT` chain, does apply.
+
+**Lockout.** Ten requests with a wrong or missing token from one address within ten minutes lock that address out for ten minutes, with 429. The address is the one the connection comes from, never a header. Where Docker's userland proxy carries the connection, every caller reaches the container from one address, the proxy's. Then the agent sees the hub and everyone else as the same caller, and anyone who can reach the port and sends ten wrong tokens locks the hub out too, for ten minutes, during which the host is unreachable. You can tell by the refusal lines in the agent's log: when they all name the same private address, such as the Docker network's gateway, the agent cannot tell callers apart. If so, make sure only the hub can reach the port: a host firewall rule that admits only the hub's address works in this case, as above, and so does publishing the port only on an address that only trusted machines can reach, such as a tailnet address. Publishing it on the host's ordinary address does not, by itself, keep anyone out.
 
 ## Behind a socket proxy
 
