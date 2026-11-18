@@ -23,13 +23,19 @@ from panoptes.db.engine import create_engine
 from panoptes.pipeline import patterns
 from panoptes.pipeline.fingerprint import fingerprint, template
 from panoptes.pipeline.observations import Observation
-from panoptes.pipeline.runner import RunSummary, reclaim_predecessor_lease, run_once
+from panoptes.pipeline.runner import (
+    RunSummary,
+    _flood,
+    _silent,
+    reclaim_predecessor_lease,
+    run_once,
+)
 from panoptes.sources.base import LogBatch, LogRead, Source, StreamInfo
 from panoptes.sources.docker import DockerSource
 from panoptes.store import actions
 from panoptes.store import pipeline as store
 from panoptes.store import triage as verdicts
-from panoptes.store.settings import set_setting
+from panoptes.store.settings import PipelineSettings, set_setting
 
 MIN = 60_000
 H = 60 * MIN
@@ -747,16 +753,27 @@ async def test_new_issues_beyond_the_cap_are_counted_not_created(env: Env) -> No
     s = await env.run(T0)
     logs = [i for i in await env.issues() if i.kind == "log"]
     assert len(logs) == 5
-    observation = await env.issue("obs:too_many_problems")
-    assert observation.stream_id == (await env.stream("app")).id
-    [detail] = await env.samples(observation.id, "first")
-    assert "15" in detail
-    assert s.new_issues == 6 and s.candidates == 20
+    # A first read goes back over a day's log, so what it cannot record is counted, not raised.
+    assert "obs:too_many_problems" not in await env.issue_keys()
+    assert s.new_issues == 5 and s.candidates == 20 and s.problems_not_recorded == 15
     # Known issues are still counted on the next run, and new ones are again capped.
     env.fake.log(app, [warn("could not match file aaa"), warn("could not match file zzz")])
     s = await env.run(T0 + 5 * MIN)
     assert len([i for i in await env.issues() if i.kind == "log"]) == 6
     assert (await env.issue(fp_of("WARNING could not match file aaa", env))).count == 2
+
+
+async def test_too_many_problems_still_says_container(env: Env) -> None:
+    await env.setting("pipeline.max_new_issues_per_stream_run", 5)
+    app = env.fake.add("app", lines=[info("started")])
+    await env.run(T0)
+    env.fake.log(app, [warn(f"could not match file {chr(97 + n) * 3}") for n in range(20)])
+    await env.run(T0 + 5 * MIN)
+    observation = await env.issue("obs:too_many_problems")
+    assert observation.title == "The container logs too many distinct problems"
+    assert observation.stream_id == (await env.stream("app")).id
+    [detail] = await env.samples(observation.id, "first")
+    assert "15" in detail and "for one container" in detail
 
 
 async def test_pattern_rows_beyond_the_cap_are_counted_in_one_overflow_row(env: Env) -> None:
@@ -1859,3 +1876,19 @@ async def test_context_is_left_out_when_what_comes_before_cannot_be_placed(env: 
     await env.run(T0)
     [issue] = await env.issues()
     assert await contexts(env, issue.id) == [None]
+
+
+@pytest.mark.parametrize(
+    ("kind", "flood", "silent"),
+    [
+        ("container", "The container is flooding its log", "The container has gone quiet"),
+        ("core", "The log is flooding", "The log has gone quiet"),
+        ("addon", "The log is flooding", "The log has gone quiet"),
+    ],
+)
+def test_the_runner_s_observations_name_what_the_stream_is(
+    kind: str, flood: str, silent: str
+) -> None:
+    settings = PipelineSettings()
+    assert _flood(settings, kind).title == flood
+    assert _silent(settings, kind).title == silent
