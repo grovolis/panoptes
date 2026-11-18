@@ -25,6 +25,15 @@ from panoptes.db.schema import (
 from panoptes.model.spend import usd_text
 from panoptes.pipeline.lifecycle import Status
 from panoptes.store.folds import FOLD_AT, MAX_FOLD_SCAN, fold_key, fold_label
+from panoptes.store.lanes import (
+    MAX_LANE_HOURS,
+    Lane,
+    LaneNeed,
+    Lanes,
+    Span,
+    mark_hours,
+    outage_spans,
+)
 from panoptes.store.model import unpriced_call
 from panoptes.store.pipeline import OVERFLOW, hour_counts
 from panoptes.store.read import (
@@ -421,18 +430,29 @@ def _need_reason(row: Any) -> str:
     return _REASONS[row.rank]
 
 
+def _need_since(q: Any) -> Any:
+    """When a need of `_needs_query` began: its episode, or for one that got worse, when it did."""
+    worse = or_(q.c.status == str(Status.WORSE), q.c.rank == _WORSE_RANK)
+    return case(
+        (and_(worse, q.c.escalated_ms.is_not(None)), q.c.escalated_ms),
+        else_=q.c.episode_started_ms,
+    )
+
+
+def _need_order(q: Any) -> list[Any]:
+    """The needs list's order over `_needs_query`, best first."""
+    level_first = case((q.c.rank == _NEW_RANK, func.coalesce(q.c.level, -1)), else_=0)
+    return [q.c.rank, level_first.desc(), q.c.last_seen_ms.desc(), q.c.id.desc()]
+
+
 def _need_of(row: Any) -> Need:
-    since = row.episode_started_ms
-    worse = row.status == str(Status.WORSE) or row.rank == _WORSE_RANK
-    if worse and row.escalated_ms is not None:
-        since = row.escalated_ms
     return Need(
         reason=_need_reason(row),
         title=row.title,
         issue_id=row.id,
         source=Ref(row.source_id, row.source_name),
         stream=None if row.stream_id is None else Ref(row.stream_id, row.stream_name),
-        since_ms=since,
+        since_ms=row.since_ms,
         count=row.occurrences,
         level=row.level,
         error=None,
@@ -469,11 +489,10 @@ async def _issue_needs(conn: AsyncConnection, now_ms: int, limit: int) -> list[N
     if limit <= 0:
         return []
     q = _needs_query(now_ms)
-    level_first = case((q.c.rank == _NEW_RANK, func.coalesce(q.c.level, -1)), else_=0)
     rows = await conn.execute(
-        select(q)
+        select(q, _need_since(q).label("since_ms"))
         .where(q.c.rank.is_not(None))
-        .order_by(q.c.rank, level_first.desc(), q.c.last_seen_ms.desc(), q.c.id.desc())
+        .order_by(*_need_order(q))
         .limit(MAX_FOLD_SCAN)
     )
     ranked: list[tuple[str | None, Need]] = []
@@ -1139,6 +1158,155 @@ async def read_dashboard(
         activity=await _activity(conn, found, now_ms),
         interval_seconds=interval_seconds,
     )
+
+
+# --- lanes -------------------------------------------------------------------------------------
+
+
+async def _lane_events(
+    conn: AsyncConnection, first_hour_ms: int, last_hour_ms: int
+) -> dict[tuple[int, int], int]:
+    h = stream_hours.c
+    rows = await conn.execute(
+        select(streams.c.source_id, h.hour_ms, func.sum(h.events))
+        .select_from(stream_hours.join(streams, streams.c.id == h.stream_id))
+        .where(h.hour_ms >= first_hour_ms, h.hour_ms <= last_hour_ms)
+        .group_by(streams.c.source_id, h.hour_ms)
+    )
+    return {(source_id, hour_ms): int(events) for source_id, hour_ms, events in rows}
+
+
+def _add_spans(into: dict[int, list[Span]], source_id: int, *found: Span) -> None:
+    into.setdefault(source_id, []).extend(found)
+
+
+async def _outage_spans(
+    conn: AsyncConnection, first_hour_ms: int, now_ms: int, into: dict[int, list[Span]]
+) -> None:
+    c = issues.c
+    e = issue_events.c
+    joined = issue_events.join(issues, c.id == e.issue_id)
+    outage = and_(
+        c.kind == "observation",
+        c.key == UNREACHABLE_KEY,
+        c.stream_id.is_(None),
+        e.type.in_(("created", "returned", "resolved")),
+    )
+    # The last event before the window says whether the source was out of reach as it began.
+    before = (
+        select(func.max(e.id))
+        .select_from(joined)
+        .where(outage, e.at_ms < first_hour_ms)
+        .group_by(e.issue_id)
+    )
+    rows = await conn.execute(
+        select(c.source_id, e.issue_id, e.at_ms, e.type)
+        .select_from(joined)
+        .where(outage, or_(e.at_ms >= first_hour_ms, e.id.in_(before)))
+        .order_by(e.issue_id, e.at_ms, e.id)
+    )
+    events: dict[tuple[int, int], list[tuple[int, str]]] = {}
+    for row in rows:
+        events.setdefault((row.source_id, row.issue_id), []).append((row.at_ms, row.type))
+    for (source_id, _), found in events.items():
+        _add_spans(into, source_id, *outage_spans(found, now_ms))
+
+
+async def _need_spans(conn: AsyncConnection, now_ms: int, into: dict[int, list[Span]]) -> None:
+    q = _needs_query(now_ms)
+    rows = await conn.execute(
+        select(q.c.source_id, func.min(_need_since(q)), func.min(q.c.episode_started_ms))
+        .where(q.c.rank.is_not(None), q.c.rank != _SILENT_RANK)
+        .group_by(q.c.source_id)
+        .limit(MAX_SOURCES)
+    )
+    # Each need's earlier hours end where its own hours since begin, at or after the earliest of
+    # those, so a source's needs together mark what the earliest of each would.
+    for source_id, since_ms, episode_ms in rows:
+        _add_spans(
+            into, source_id, Span(since_ms, now_ms, "now"), Span(episode_ms, since_ms, "earlier")
+        )
+
+
+async def _alerted_spans(
+    conn: AsyncConnection, first_hour_ms: int, into: dict[int, list[Span]]
+) -> None:
+    c = issues.c
+    e = issue_events.c
+    alerted = (
+        select(e.id)
+        .where(e.issue_id == c.id, e.type == "alert_sent", e.at_ms >= c.episode_started_ms)
+        .exists()
+    )
+    rows = await conn.execute(
+        select(c.source_id, c.episode_started_ms, c.resolved_ms).where(
+            c.status == _RESOLVED, c.resolved_ms >= first_hour_ms, alerted
+        )
+    )
+    for source_id, episode_ms, resolved_ms in rows:
+        _add_spans(into, source_id, Span(episode_ms, resolved_ms, "alerted"))
+
+
+async def _best_needs(conn: AsyncConnection, now_ms: int) -> dict[int, LaneNeed]:
+    q = _needs_query(now_ms)
+    place = func.row_number().over(partition_by=q.c.source_id, order_by=_need_order(q))
+    ranked = select(q, place.label("place")).where(q.c.rank.is_not(None)).subquery()
+    rows = await conn.execute(select(ranked).where(ranked.c.place == 1).limit(MAX_SOURCES))
+    return {row.source_id: LaneNeed(_need_reason(row), row.title, row.stream_name) for row in rows}
+
+
+async def _can_wait_counts(conn: AsyncConnection, now_ms: int) -> dict[int, int]:
+    c = issues.c
+    joined = issues.join(sources, sources.c.id == c.source_id).outerjoin(
+        streams, streams.c.id == c.stream_id
+    )
+    rows = await conn.execute(
+        select(c.source_id, func.count())
+        .select_from(joined)
+        .where(*can_wait_filter(now_ms))
+        .group_by(c.source_id)
+    )
+    return {source_id: count for source_id, count in rows}
+
+
+async def read_lanes(conn: AsyncConnection, *, now_ms: int, hours: int = MAX_LANE_HOURS) -> Lanes:
+    """A lane for every source, in id order, of the `hours` clock hours up to the current one."""
+    last_hour_ms = now_ms - now_ms % _HOUR_MS
+    first_hour_ms = last_hour_ms - (hours - 1) * _HOUR_MS
+    found = await _sources(conn)
+    events = await _lane_events(conn, first_hour_ms, last_hour_ms)
+    spans: dict[int, list[Span]] = {}
+    await _outage_spans(conn, first_hour_ms, now_ms, spans)
+    await _need_spans(conn, now_ms, spans)
+    await _alerted_spans(conn, first_hour_ms, spans)
+    for s in found:
+        # Before its threshold the source has no issue yet, but it is out of reach all the same.
+        if s.enabled and s.unreachable_since_ms is not None:
+            _add_spans(spans, s.id, Span(s.unreachable_since_ms, now_ms, "down"))
+    needs: dict[int, LaneNeed] = {}
+    for first in await _unreachable_needs(conn, found, now_ms) + await _unread_needs(conn):
+        stream = None if first.stream is None else first.stream.name
+        needs.setdefault(first.source.id, LaneNeed(first.reason, first.title, stream))
+    for source_id, best in (await _best_needs(conn, now_ms)).items():
+        needs.setdefault(source_id, best)
+    waiting = await _can_wait_counts(conn, now_ms)
+    lanes = []
+    for s in found:
+        created_hour_ms = s.created_ms - s.created_ms % _HOUR_MS
+        cells: list[int | None] = [
+            None if hour_ms < created_hour_ms else events.get((s.id, hour_ms), 0)
+            for hour_ms in range(first_hour_ms, last_hour_ms + 1, _HOUR_MS)
+        ]
+        lanes.append(
+            Lane(
+                source_id=s.id,
+                events=cells,
+                marks=mark_hours(first_hour_ms, hours, spans.get(s.id, [])),
+                need=needs.get(s.id),
+                can_wait=waiting.get(s.id, 0),
+            )
+        )
+    return Lanes(first_hour_ms=first_hour_ms, hours=hours, lanes=lanes)
 
 
 # --- issues ------------------------------------------------------------------------------------
