@@ -10,6 +10,7 @@ import ipaddress
 import json
 import re
 from collections.abc import Mapping
+from dataclasses import asdict
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -18,15 +19,16 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.agent.keys import fingerprint
-from panoptes.api.params import path_id
+from panoptes.api.params import path_id, whole_number
 from panoptes.api.settings import INVALID_REQUEST, INVALID_SETTINGS, MAX_FIELDS, read_body
 from panoptes.crypto import SecretUnreadable
 from panoptes.pipeline.redact import Redactor
 from panoptes.sources.ha_client import check_connection
 from panoptes.sources.local import TOKEN_UNREADABLE, URL_UNUSABLE, LiveSources
 from panoptes.store import pipeline as store
+from panoptes.store.lanes import MAX_LANE_HOURS
 from panoptes.store.secrets import get_secret, has_secret
-from panoptes.store.views import SourceState, source_states
+from panoptes.store.views import SourceState, read_lanes, source_states
 
 MAX_NAME = 60
 MAX_NETWORK = 60
@@ -46,6 +48,7 @@ URL = (
 )
 TOKEN = f"Must be 1 to {MAX_TOKEN} ASCII letters, digits or symbols, with no spaces."
 SWITCH = "Must be true or false."
+HOURS = f"hours must be a whole number from 1 to {MAX_LANE_HOURS}."
 NEEDED = "Needed."
 NOT_USED_HERE = "Holds a field that is not used here."
 # The key a refusal names for fields a route does not take, which are never named themselves,
@@ -266,6 +269,20 @@ async def list_sources(request: Request) -> JSONResponse:
     async with request.app.state.engine.connect() as conn:
         found = await _bodies(conn, request.app.state.clock(), request.app.state.docker_apis)
     return JSONResponse({"sources": found})
+
+
+# Registered before the routes under /api/sources/{source_id}, which would otherwise take the path
+# and answer that GET is not allowed.
+@router.get("/api/sources/lanes")
+async def source_lanes(request: Request) -> JSONResponse:
+    hours = whole_number(request, "hours", 1, MAX_LANE_HOURS, HOURS)
+    async with request.app.state.engine.connect() as conn:
+        found = await read_lanes(
+            conn,
+            now_ms=request.app.state.clock(),
+            hours=MAX_LANE_HOURS if hours is None else hours,
+        )
+    return JSONResponse(asdict(found))
 
 
 def _address_and_token(
