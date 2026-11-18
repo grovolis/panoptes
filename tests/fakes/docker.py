@@ -103,6 +103,8 @@ class FakeDocker:
     slow: float = 0.0
     # Remove a container when its logs are asked for, as if it went between inspection and read.
     remove_before_logs: bool = False
+    # Docker names its API version in an Api-Version header on every reply.
+    api_version: str | None = None
 
     def add(self, container: FakeContainer) -> FakeContainer:
         self.containers[container.id] = container
@@ -114,6 +116,8 @@ class FakeDocker:
         path: str = scope["path"]
         query = scope["query_string"].decode()
         self.requests.append((method, f"{path}?{query}" if query else path))
+        if self.api_version is not None:
+            send = _with_header(send, b"api-version", self.api_version.encode())
         if method != "GET":
             await _json(send, 405, {"message": "method not allowed"})
         elif self.fail_status is not None:
@@ -209,6 +213,15 @@ def _framed(
         yield piece
         if last:
             yield b"\n"
+
+
+def _with_header(send: Send, name: bytes, value: bytes) -> Send:
+    async def sending(message: Message) -> None:
+        if message["type"] == "http.response.start":
+            message = {**message, "headers": [*message.get("headers", []), (name, value)]}
+        await send(message)
+
+    return sending
 
 
 async def _json(send: Send, status: int, body: object) -> None:

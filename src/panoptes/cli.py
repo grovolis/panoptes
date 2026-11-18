@@ -59,6 +59,55 @@ def _healthcheck() -> int:
     return 0
 
 
+def _healthcheck_agent() -> int:
+    """Whether an agent on this machine completes a TLS handshake.
+
+    The agent's certificate is its own and the check holds no token, so the handshake is not
+    verified, and nothing is sent over it: no request, no token, no data.
+    """
+    import socket
+    import ssl
+    import time
+
+    from panoptes.agent.protocol import AGENT_PORT
+
+    port = port_from_environment("PANOPTES_AGENT_PORT", AGENT_PORT)
+    deadline = time.monotonic() + HEALTH_DEADLINE_SECONDS
+
+    def left() -> float:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        return remaining
+
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=left()) as connection:
+            connection.settimeout(left())
+            try:
+                with context.wrap_socket(connection):
+                    pass
+            except TimeoutError:
+                raise
+            except OSError:
+                return _unhealthy(f"no TLS handshake on port {port}")
+    except TimeoutError:
+        return _unhealthy(f"no handshake within {HEALTH_DEADLINE_SECONDS:g} seconds")
+    except OSError as error:
+        return _unhealthy(f"no connection to port {port}: {error.strerror or type(error).__name__}")
+    return 0
+
+
+def _agent() -> int:
+    import os
+
+    from panoptes.agent.serve import run_agent
+
+    return run_agent(os.environ)
+
+
 def _unhealthy(reason: str) -> int:
     print(f"panoptes: unhealthy: {reason}", file=sys.stderr)
     return 1
@@ -76,6 +125,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if arguments == ["healthcheck"]:
             return _healthcheck()
+        if arguments == ["healthcheck", "agent"]:
+            return _healthcheck_agent()
+        if arguments == ["agent"]:
+            return _agent()
         if arguments == ["version"]:
             return _version()
         return _parsed(arguments)
@@ -110,14 +163,22 @@ def _parsed(argv: list[str]) -> int:
     commands.add_parser(
         "reset-2fa", help="set up a new authenticator, for an owner who has lost theirs"
     )
-    commands.add_parser("healthcheck", help="exit 0 if a hub on this machine is healthy")
+    commands.add_parser(
+        "agent", help="relay this host's Docker reads to a hub, over TLS and behind its token"
+    )
+    healthcheck = commands.add_parser(
+        "healthcheck", help="exit 0 if a hub (or with agent, an agent) on this machine is healthy"
+    )
+    healthcheck.add_argument("which", nargs="?", choices=["agent"], help=argparse.SUPPRESS)
     commands.add_parser("version", help="print the version")
     arguments = parser.parse_args(argv)
     if arguments.command is None:
         parser.print_usage(sys.stderr)
         return 2
     if arguments.command == "healthcheck":
-        return _healthcheck()
+        return _healthcheck_agent() if arguments.which == "agent" else _healthcheck()
+    if arguments.command == "agent":
+        return _agent()
     if arguments.command == "version":
         return _version()
 
