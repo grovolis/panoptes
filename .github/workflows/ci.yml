@@ -109,6 +109,7 @@ jobs:
           load: true
           provenance: false
           tags: panoptes:ci-amd64
+          build-args: IMAGE=panoptes:ci-amd64
           cache-from: type=gha,scope=image-amd64
           cache-to: type=gha,scope=image-amd64,mode=max,ignore-error=true
       - name: Smoke test linux/amd64
@@ -133,6 +134,7 @@ jobs:
           load: true
           provenance: false
           tags: panoptes:ci-arm64
+          build-args: IMAGE=panoptes:ci-arm64
           cache-from: type=gha,scope=image-arm64
           cache-to: type=gha,scope=image-arm64,mode=max,ignore-error=true
       # Measured on an arm64 Mac running the amd64 image under emulation, panoptes healthcheck
@@ -164,6 +166,7 @@ jobs:
           load: true
           provenance: false
           tags: panoptes:ci-amd64
+          build-args: IMAGE=panoptes:ci-amd64
           cache-from: type=gha,scope=image-amd64
       - name: End-to-end test linux/amd64
         run: scripts/e2e.sh panoptes:ci-amd64 linux/amd64

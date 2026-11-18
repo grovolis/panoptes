@@ -212,14 +212,23 @@ fi
 # 11. The agent, started from the very snippet the hub gives the owner, with a token made as the hub
 # makes one and this machine's Docker socket. Only the published port is changed, to an unused one
 # on the loopback address, so that the run neither collides with nor exposes anything.
+# The snippet names the image by the reference it was built with, so that reference must be the
+# tag under test: otherwise the owner's agent host would look for an image that is not there.
+if docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$image" 2>/dev/null \
+    | grep -qxF "PANOPTES_IMAGE=$image"; then
+    pass "the image names itself as $image in an agent's snippet"
+else
+    fail "the image's PANOPTES_IMAGE is not $image; build it with --build-arg IMAGE=$image (make image IMAGE=$image)"
+fi
 agent_dir=$(mktemp -d "${TMPDIR:-/tmp}/panoptes-smoke-agent.XXXXXX")
 token=$(docker run --rm ${platform:+--platform="$platform"} --entrypoint python3 "$image" \
     -c 'import secrets; print(secrets.token_urlsafe(32))')
 docker run --rm ${platform:+--platform="$platform"} --entrypoint python3 \
-    -e IMAGE="$image" -e TOKEN="$token" "$image" -c '
+    -e TOKEN="$token" "$image" -c '
 import os
 from panoptes.agent.snippet import agent_snippet
-print(agent_snippet("smoke", 7267, os.environ["TOKEN"], os.environ["IMAGE"]), end="")' \
+from panoptes.config import Settings
+print(agent_snippet("smoke", 7267, os.environ["TOKEN"], Settings().image), end="")' \
     >"$agent_dir/compose.yaml"
 cat >"$agent_dir/local.yaml" <<'LOCAL'
 services:

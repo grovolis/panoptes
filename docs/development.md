@@ -34,7 +34,7 @@ make e2e
   - `make test` runs the Python tests with coverage, which fails below 90 %, then the web tests.
 - `make format` applies Ruff's fixes and formatting, and Prettier's.
 - `make build` builds the web app into `web/dist`.
-- `make image` builds the container image as `panoptes:dev` for the host platform.
+- `make image` builds the container image as `panoptes:dev` for the host platform, with that tag as the `IMAGE` build argument, which is the image an agent's snippet names. `make image IMAGE=<tag> PLATFORM=<platform>` builds another tag for another platform, and `make smoke` and `make e2e` take the same variables.
 - `make smoke` runs [scripts/smoke.sh](../scripts/smoke.sh) against `panoptes:dev`. It starts the image with a read-only root filesystem, no capabilities and one data volume, then checks the health endpoint, the web app, the JSON 401 for an API path without a session, the JSON 401 for reading the settings without one, the user id, the version command, the error for an unwritable data directory and the error for an empty setting, and last starts it as the Compose example does (as root with only the `SETGID` and `SETUID` capabilities, here without the Docker socket) and checks that the hub's process runs as uid 10001. The unwritable data directory check starts the container detached and waits up to 30 seconds (scaled by `SMOKE_SLOWDOWN`) for it to exit. A hub that is still running then has started on a directory it cannot write to, and the check fails instead of waiting for it. If the container exits before it becomes healthy, the first check reports that it exited, with its exit code.
 - `make e2e` runs [scripts/e2e.sh](../scripts/e2e.sh) against `panoptes:dev` and this machine's Docker. It starts the hub as the Compose example does, with the socket mounted, then a BusyBox container (pinned by digest) that prints one error line and exits, restarted by Docker each time, and checks seven things: the hub runs as uid 10001; `panoptes run-once` twice, 15 seconds apart, succeeds (each tried again for a while if the hub's own pass holds the lease); `panoptes status --json` lists the crasher and not Panoptes; the crasher has exactly one log issue, counted at least twice, under its template; its restart loop is an issue raised by a hard rule; a later pass raises the count and not the number of issues; and a second hub without the socket stays healthy and says why it cannot read Docker. It creates only containers and volumes with names unique to the run, removes them however it ends (and the BusyBox image, if it pulled it), and stops after ten minutes (`E2E_TIME_LIMIT`, in seconds) whatever it is waiting for. CI runs it on `linux/amd64` in the `e2e` job, and the `edge` image is published only if it passes.
 - `make lint-ci` lints the workflows with actionlint, run from its container image. CI's `workflows` job runs this target, so the image is pinned once, in the [Makefile](../Makefile).
@@ -42,11 +42,11 @@ make e2e
 CI builds and smoke-tests both `linux/amd64` and `linux/arm64`. To check the other platform locally, build it under its own tag and point the smoke test at it. On an arm64 machine:
 
 ```sh
-docker buildx build --platform linux/amd64 --load -t panoptes:dev-amd64 .
+docker buildx build --platform linux/amd64 --load -t panoptes:dev-amd64 --build-arg IMAGE=panoptes:dev-amd64 .
 SMOKE_SLOWDOWN=3 scripts/smoke.sh panoptes:dev-amd64 linux/amd64
 ```
 
-An emulated platform is several times slower. `SMOKE_SLOWDOWN`, a whole number and 1 by default, scales the script's waits and time-outs. The image's own health check keeps the timeout it ships with. CI uses 3 for its emulated arm64 run.
+The `IMAGE` build argument must be the tag: the smoke test fails an image whose `PANOPTES_IMAGE` is not the tag it is given, since an agent's snippet would then name an image the agent's host does not have. An emulated platform is several times slower. `SMOKE_SLOWDOWN`, a whole number and 1 by default, scales the script's waits and time-outs. The image's own health check keeps the timeout it ships with. CI uses 3 for its emulated arm64 run.
 
 ## Running the hub and the web app
 
