@@ -11,6 +11,8 @@ from accounts import BOX
 from fakes.docker import FakeContainer, FakeDocker, client_for
 from fakes.home_assistant import TOKEN as HA_TOKEN
 from panoptes.db import schema
+from panoptes.pipeline.runner import SOURCE_REMOVED
+from panoptes.sources.agent_client import revoke
 from panoptes.sources.base import Source
 from panoptes.sources.docker import DockerSource
 from panoptes.sources.home_assistant import HomeAssistantSource
@@ -349,7 +351,7 @@ async def test_host_opened_and_named_as_typed(
 
 
 async def test_a_host_that_cannot_be_opened_is_unreachable_with_a_sentence(
-    engine: AsyncEngine, agent_server: AgentServer
+    engine: AsyncEngine, agent_server: AgentServer, caplog: pytest.LogCaptureFixture
 ) -> None:
     source_id = await _host(engine, agent_server)
     async with engine.begin() as conn:
@@ -358,9 +360,14 @@ async def test_a_host_that_cannot_be_opened_is_unreachable_with_a_sentence(
             .where(schema.sources.c.id == source_id)
             .values(config={"address": "192.0.2.20", "port": 7267, "cert": "not a certificate"})
         )
-    opened = await open_sources(engine, BOX, None)
+    with caplog.at_level(logging.DEBUG):
+        opened = await open_sources(engine, BOX, None)
     summary = await LocalRuns(BOX)(engine, opened)
     assert summary.errors == (f"atlas: {AGENT_UNREADABLE}",)
+    # The type is logged, so that a fault is not hidden behind the sentence, and never the text.
+    [record] = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert "could not be opened (SSLError)" in record.getMessage()
+    assert "not a certificate" not in caplog.text
     async with engine.begin() as conn:
         await store.pin_host(conn, source_id, agent_server[1], agent_server[3], 0, 0)
         await delete_secret(conn, store.agent_token_name(source_id))
@@ -370,21 +377,42 @@ async def test_a_host_that_cannot_be_opened_is_unreachable_with_a_sentence(
 
 
 class RevokedMidPass:
-    """The host's source, removed and its change told to the live sources once its streams have
-    been listed, as a revocation made while the pass is reading it would."""
+    """The host's source, removed and its change told to the live sources while the pass reads
+    it, as revoking it from Settings would: before its streams are listed or after, and with
+    the agent told to refuse the token first or not."""
 
-    def __init__(self, inner: Source, engine: AsyncEngine, live: LiveSources, source_id: int):
+    def __init__(
+        self,
+        inner: Source,
+        engine: AsyncEngine,
+        live: LiveSources,
+        source_id: int,
+        agent: AgentServer | None,
+        *,
+        before_listing: bool,
+    ) -> None:
         self._inner = inner
         self._engine = engine
         self._live = live
         self._source_id = source_id
+        self._agent = agent
+        self._before_listing = before_listing
         self.closed = False
 
-    async def list_streams(self) -> Any:
-        streams = await self._inner.list_streams()
+    async def _revoke(self) -> None:
+        if self._agent is not None:
+            _, address, port, cert_pem, token = self._agent
+            assert await revoke(address, port, cert_pem, token)
         async with self._engine.begin() as conn:
             await store.remove_source(conn, self._source_id)
         await self._live.changed(self._source_id)
+
+    async def list_streams(self) -> Any:
+        if self._before_listing:
+            await self._revoke()
+        streams = await self._inner.list_streams()
+        if not self._before_listing:
+            await self._revoke()
         return streams
 
     async def aclose(self) -> None:
@@ -395,26 +423,44 @@ class RevokedMidPass:
         return getattr(self._inner, name)
 
 
+@pytest.mark.parametrize(
+    ("agent_told", "before_listing"), [(False, False), (True, False), (True, True)]
+)
 async def test_host_revoked_during_a_pass(
-    engine: AsyncEngine, agent_server: AgentServer, caplog: pytest.LogCaptureFixture
+    engine: AsyncEngine,
+    agent_server: AgentServer,
+    caplog: pytest.LogCaptureFixture,
+    agent_told: bool,
+    before_listing: bool,
 ) -> None:
     fake, *_ = agent_server
-    fake.add(FakeContainer(id="ef" * 32, name="web"))
+    for n, name in enumerate(("web", "db", "cache")):
+        fake.add(FakeContainer(id=f"{n:02x}" * 32, name=name))
     source_id = await _host(engine, agent_server)
     live = LiveSources(engine, BOX, None)
     await live.start()
     try:
-        revoked = RevokedMidPass(live.opened[source_id], engine, live, source_id)
+        revoked = RevokedMidPass(
+            live.opened[source_id],
+            engine,
+            live,
+            source_id,
+            agent_server if agent_told else None,
+            before_listing=before_listing,
+        )
         live.opened[source_id] = revoked
         with caplog.at_level(logging.DEBUG):
             summary = await live.runs(LocalRuns(BOX))(engine, live.opened)
         assert revoked.closed and source_id not in live.opened
-        [error] = summary.errors
-        assert error.endswith(".") and "Traceback" not in error
-        assert "Traceback" not in caplog.text
+        assert summary.errors == (f"atlas: {SOURCE_REMOVED}",)
+        # The agent's own log says it refused the token; the hub's says nothing of a fault.
+        hub = [r for r in caplog.records if not r.name.startswith("panoptes.agent")]
+        assert [r.getMessage() for r in hub if r.levelno >= logging.WARNING] == []
+        assert not any(".py:" in r.getMessage() or r.exc_info for r in hub)
         async with engine.connect() as conn:
             assert (await conn.execute(sa.select(schema.streams))).first() is None
             assert (await conn.execute(sa.select(schema.issues))).first() is None
+            assert (await conn.execute(sa.select(schema.runs.c.id))).first() is not None
         fake.requests.clear()
         await live.runs(LocalRuns(BOX))(engine, live.opened)
         assert source_id not in live.opened and fake.requests == []

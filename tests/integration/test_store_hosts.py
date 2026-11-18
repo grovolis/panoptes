@@ -56,7 +56,7 @@ async def test_each_pending_host_gets_a_token_of_its_own(engine: AsyncEngine) ->
 async def test_pinning_turns_the_host_on_and_starts_its_learning(engine: AsyncEngine) -> None:
     source_id, _ = await _pending(engine)
     async with engine.begin() as conn:
-        await store.pin_host(conn, source_id, ADDRESS, CERT_A, NOW + 1, LEARNING)
+        assert await store.pin_host(conn, source_id, ADDRESS, CERT_A, NOW + 1, LEARNING)
     async with engine.connect() as conn:
         host = await store.host_config(conn, source_id)
         assert await store.agent_hosts(conn) == [host]
@@ -73,7 +73,7 @@ async def test_pinning_again_keeps_learning_streams_and_issues(engine: AsyncEngi
     seed = Seed(engine, NOW)
     await seed.issue(source_id, await seed.stream(source_id, "app"), "ERROR it broke")
     async with engine.begin() as conn:
-        await store.pin_host(conn, source_id, "192.0.2.21", CERT_B, NOW + 10, NOW + 99)
+        assert await store.pin_host(conn, source_id, "192.0.2.21", CERT_B, NOW + 10, NOW + 99)
     async with engine.connect() as conn:
         host = await store.host_config(conn, source_id)
         assert await get_secret(conn, BOX, store.agent_token_name(source_id)) == token
@@ -115,7 +115,8 @@ async def test_removing_a_host_takes_its_token(engine: AsyncEngine) -> None:
 async def test_only_a_host_is_read_as_one(engine: AsyncEngine) -> None:
     async with engine.begin() as conn:
         local_id = await store.ensure_local_source(conn, None, NOW, NOW)
-        await store.pin_host(conn, local_id, ADDRESS, CERT_A, NOW, LEARNING)
+        assert not await store.pin_host(conn, local_id, ADDRESS, CERT_A, NOW, LEARNING)
+        assert not await store.pin_host(conn, 999, ADDRESS, CERT_A, NOW, LEARNING)
         assert await store.host_config(conn, local_id) is None
         assert await store.host_config(conn, 999) is None
     assert (await _row(engine, local_id)).config == {}
@@ -142,3 +143,13 @@ async def test_a_malformed_row_reads_without_raising(engine: AsyncEngine) -> Non
 
 def test_a_host_is_named_as_a_docker_source() -> None:
     assert source_label(store.AGENT_KIND, "atlas") == "docker · atlas"
+
+
+async def test_a_removed_source_is_not_marked_unreachable(engine: AsyncEngine) -> None:
+    source_id, _ = await _pending(engine)
+    async with engine.begin() as conn:
+        assert await store.mark_unreachable(conn, source_id, "Down.", NOW) == NOW
+        assert await store.source_exists(conn, source_id)
+        await store.remove_source(conn, source_id)
+        assert await store.mark_unreachable(conn, source_id, "Down.", NOW) is None
+        assert not await store.source_exists(conn, source_id)

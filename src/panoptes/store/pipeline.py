@@ -129,8 +129,11 @@ async def enabled_sources(conn: AsyncConnection, ids: Collection[int]) -> list[S
     return [StoredSource(*row) for row in rows]
 
 
-async def mark_unreachable(conn: AsyncConnection, source_id: int, message: str, now_ms: int) -> int:
-    """Record why the source cannot be read, and return since when it has not been."""
+async def mark_unreachable(
+    conn: AsyncConnection, source_id: int, message: str, now_ms: int
+) -> int | None:
+    """Record why the source cannot be read, and return since when it has not been, or None
+    when the source has been removed."""
     result = await conn.execute(
         update(sources)
         .where(sources.c.id == source_id)
@@ -140,7 +143,13 @@ async def mark_unreachable(conn: AsyncConnection, source_id: int, message: str, 
         )
         .returning(sources.c.unreachable_since_ms)
     )
-    return int(result.scalar_one())
+    since_ms = result.scalar()
+    return None if since_ms is None else int(since_ms)
+
+
+async def source_exists(conn: AsyncConnection, source_id: int) -> bool:
+    found = await conn.execute(select(sources.c.id).where(sources.c.id == source_id))
+    return found.first() is not None
 
 
 async def mark_reachable(conn: AsyncConnection, source_id: int, now_ms: int) -> None:
@@ -1102,10 +1111,10 @@ async def pin_host(
     cert_pem: str,
     now_ms: int,
     learning_until_ms: int,
-) -> None:
-    """Pin the agent's certificate at its address. The first pin turns the host on and starts
-    its learning; pinning again after a changed certificate keeps the host's history and leaves
-    it on or off as the owner had it."""
+) -> bool:
+    """Pin the agent's certificate at its address; False when there is no such host. The first
+    pin turns the host on and starts its learning; pinning again after a changed certificate
+    keeps the host's history and leaves it on or off as the owner had it."""
     row = (
         await conn.execute(
             select(sources.c.name, sources.c.config, sources.c.enabled).where(
@@ -1114,13 +1123,14 @@ async def pin_host(
         )
     ).first()
     if row is None:
-        return
+        return False
     found = _host(source_id, row.name, row.config, row.enabled)
     config = {"address": address, "port": found.port, "cert": cert_pem}
     values: dict[str, Any] = {"config": config}
     if not found.paired:
         values |= {"enabled": True, "learning_until_ms": learning_until_ms}
     await conn.execute(update(sources).where(sources.c.id == source_id).values(**values))
+    return True
 
 
 async def host_config(conn: AsyncConnection, source_id: int) -> HostConfig | None:

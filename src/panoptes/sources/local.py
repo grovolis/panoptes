@@ -112,8 +112,13 @@ async def _agent(conn: AsyncConnection, box: SecretBox, host: store.HostConfig) 
         return UnopenedSource(AGENT_UNREADABLE)
     try:
         return connect_agent(host.address, host.port, host.cert, token)
-    except Exception:
-        # A certificate that will not load; its error could quote the stored text.
+    except Exception as exc:
+        # Only the type: the message could quote the stored certificate or address.
+        logger.warning(
+            "Host %d could not be opened (%s); it is unreachable until it is added again.",
+            host.id,
+            type(exc).__name__,
+        )
         return UnopenedSource(AGENT_UNREADABLE)
 
 
