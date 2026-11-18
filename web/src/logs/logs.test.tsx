@@ -234,6 +234,7 @@ test("logs live tail asks with after_ns and stops when hidden", async () => {
   fireEvent.click(live);
   expect(live).toHaveAttribute("aria-pressed", "true");
   expect(window.location.search).toBe("?stream=11&live=1");
+  expect(screen.getByText("Reading every 3 s · oldest first")).toBeVisible();
 
   await act(async () => {
     await vi.advanceTimersByTimeAsync(3_000);
@@ -458,7 +459,7 @@ test("Live is off for a Home Assistant stream, even from the address", async () 
   expect(live).toHaveAccessibleDescription(
     expect.stringContaining("Refresh to see newer entries."),
   );
-  expect(screen.queryByText("Reading every 3 s")).toBeNull();
+  expect(screen.queryByText(/Reading every 3 s/)).toBeNull();
   fireEvent.click(live);
   await act(async () => {
     await vi.advanceTimersByTimeAsync(10_000);
