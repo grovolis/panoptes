@@ -15,7 +15,6 @@ test("lists the settings pages", async () => {
     ["Model providers", "/settings/model"],
     ["Volume and privacy", "/settings/volume"],
     ["Spending", "/settings/spending"],
-    ["Sources", "/settings/sources"],
     ["Notifications", "/settings/notifications"],
     ["Dry run", "/settings/dry-run"],
     ["Watching", "/settings/watching"],
@@ -37,11 +36,6 @@ test("lists the settings pages", async () => {
   ).toBeInTheDocument();
   expect(
     within(pages).getByText(
-      "The Docker host and Home Assistant that Panoptes reads.",
-    ),
-  ).toBeInTheDocument();
-  expect(
-    within(pages).getByText(
       "See what would be sent to the model without sending it.",
     ),
   ).toBeInTheDocument();
@@ -58,11 +52,9 @@ test("lists the settings pages", async () => {
       "Change the password, make new recovery codes or sign out.",
     ),
   ).toBeInTheDocument();
-  const side = screen.getByRole("complementary", { name: "Panoptes" });
-  expect(within(side).getByRole("link", { name: "Settings" })).toHaveAttribute(
-    "aria-current",
-    "page",
-  );
+  expect(
+    screen.getByRole("link", { name: "Settings", current: "page" }),
+  ).toBeInTheDocument();
 });
 
 test("an unknown settings address keeps Settings current", async () => {
@@ -70,9 +62,7 @@ test("an unknown settings address keeps Settings current", async () => {
   window.history.replaceState(null, "", "/settings/nowhere");
   render(<App />);
   await screen.findByRole("heading", { level: 1, name: "No such page" });
-  const side = screen.getByRole("complementary", { name: "Panoptes" });
-  expect(within(side).getByRole("link", { name: "Settings" })).toHaveAttribute(
-    "aria-current",
-    "page",
-  );
+  expect(
+    screen.getByRole("link", { name: "Settings", current: "page" }),
+  ).toBeInTheDocument();
 });

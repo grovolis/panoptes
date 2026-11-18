@@ -132,7 +132,7 @@ const TICK_MS = 15_000;
 
 // Reads the dashboard now, every interval and whenever the window comes back
 // into focus, keeping the last answer while a refresh fails.
-function useDashboard(onOpenIssues: (n: number) => void) {
+function useDashboard(onNeeds: (n: number) => void) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now);
@@ -158,7 +158,7 @@ function useDashboard(onOpenIssues: (n: number) => void) {
       if (!live.current) return;
       setLoaded({ body, at: Date.now() });
       setError(null);
-      onOpenIssues(body.kpis.open_issues);
+      onNeeds(body.verdict.needs);
     } catch (caught) {
       if (live.current) {
         setError(
@@ -280,8 +280,7 @@ function Explanation(props: { verdict: Verdict; needs: Need[]; now: number }) {
     case "empty":
       return (
         <p class="muted">
-          No source is turned on. See{" "}
-          <Link href="/settings/sources">Sources</Link>.
+          No source is turned on. See <Link href="/hosts">Hosts</Link>.
         </p>
       );
   }
@@ -734,9 +733,9 @@ function recoveryNotice(left: number): string {
 
 export function Dashboard(props: {
   recoveryCodesLeft: number | null;
-  onOpenIssues: (n: number) => void;
+  onNeeds: (n: number) => void;
 }) {
-  const { loaded, error, now, load } = useDashboard(props.onOpenIssues);
+  const { loaded, error, now, load } = useDashboard(props.onNeeds);
   const left = props.recoveryCodesLeft;
   return (
     <>

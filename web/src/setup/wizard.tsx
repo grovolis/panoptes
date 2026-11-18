@@ -503,7 +503,7 @@ function HomeAssistant(props: { onContinue: () => void }) {
       <CardHead
         id={id}
         title="Add Home Assistant"
-        lead="Panoptes can read the logs and health of Home Assistant beside Docker, and notice when it is updated. This is optional, and you can add it later in Settings, under Sources."
+        lead="Panoptes can read the logs and health of Home Assistant beside Docker, and notice when it is updated. This is optional, and you can add it later on the Hosts page."
       />
       <div class="content">
         {!loaded && (

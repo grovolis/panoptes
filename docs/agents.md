@@ -21,8 +21,8 @@ On the build machine the agent uses about 35 MiB of memory at idle; the smoke te
 
 ## Adding a host
 
-1. In Panoptes, open Settings, Sources and, under Docker hosts, choose **Add host**. Give the host a name, which is how it is listed (as `docker · name`), and the port the agent should listen on, 7267 unless something else on the host uses it.
-2. The hub makes a token for the host and shows the Compose service for its agent, with the token in it. Copy it into a `compose.yaml` on the host, or add the service to one you have, and start it with `docker compose up -d`. The snippet is shown again under Settings, Sources until the host is paired, and never after, since it holds the token.
+1. In Panoptes, open the Hosts page and, under Docker hosts, choose **Add host**. Give the host a name, which is how it is listed (as `docker · name`), and the port the agent should listen on, 7267 unless something else on the host uses it.
+2. The hub makes a token for the host and shows the Compose service for its agent, with the token in it. Copy it into a `compose.yaml` on the host, or add the service to one you have, and start it with `docker compose up -d`. The snippet is shown again on the Hosts page until the host is paired, and never after, since it holds the token.
 3. Back in Panoptes, choose **Continue** and give the address the hub reaches the host at: a host name, an IPv4 address such as `192.0.2.20`, or an IPv6 address in brackets such as `[2001:db8::20]`, with no scheme, port or path.
 4. The hub reads the agent's certificate and shows its fingerprint, without sending the token. Compare it with the one in the agent's log (see [The fingerprint](#the-fingerprint)) and choose **It matches, add** only if the two are the same.
 
@@ -123,10 +123,10 @@ and remove the `/var/run/docker.sock` line. The proxy must allow `GET` requests 
 
 ## When something goes wrong
 
-The hub reads each host on every pass. When a read fails it marks the host unreachable with one of these sentences, on Settings, Sources and in the dashboard, and the next pass tries again.
+The hub reads each host on every pass. When a read fails it marks the host unreachable with one of these sentences, on the Hosts page and in the dashboard, and the next pass tries again.
 
 - **The agent on this host does not answer; check that its container is running and that its port is reachable from the hub.** Nothing completed a TLS handshake at the address and port: the agent is stopped, the port is not published, a firewall drops it, or the address has changed.
-- **The agent's certificate has changed. Check the fingerprint again on Settings → Sources.** The agent answered with another certificate than the one pinned, so the hub sent it nothing. This happens when the agent's volume was removed or replaced, and it made a new key. Choose **Check the fingerprint again** on the host, compare the new fingerprint with the agent's log as when you added it, and pin it: the host keeps its streams, issues and learning. If you did not expect a change, find out what answered before you pin it.
+- **The agent's certificate has changed. Check the fingerprint again on the Hosts page.** The agent answered with another certificate than the one pinned, so the hub sent it nothing. This happens when the agent's volume was removed or replaced, and it made a new key. Choose **Check the fingerprint again** on the host, compare the new fingerprint with the agent's log as when you added it, and pin it: the host keeps its streams, issues and learning. If you did not expect a change, find out what answered before you pin it.
 - **The agent refused this hub's token. If the host was paired with another hub, add it again.** The agent is running with another token than the one the hub keeps for it, for example after a snippet from another hub, or another host's, was pasted. It is also what a locked-out hub sees (see [Lockout](#who-can-reach-the-agent)).
 - **The agent has revoked this hub's token. Add the host again to watch it.** The token was revoked, by this hub or another one with the same token.
 - **The agent and the hub speak different protocol versions; run the same Panoptes version on both.** The agent's image is of another version than the hub's. Change its `image` to the hub's version, which a new host's snippet names, and `docker compose up -d` again. The hub asks before every pass, so an agent updated without the hub, or the hub without the agent, shows this at the next pass.
@@ -134,7 +134,7 @@ The hub reads each host on every pass. When a read fails it marks the host unrea
 
 ## Revoking a host
 
-Choose **Revoke** on the host under Settings, Sources. The hub first tells the agent to refuse the token from then on, then removes the host with its streams, its issues and its token, whatever the agent answered. To watch the host again, add it again, which makes a new token and a new snippet.
+Choose **Revoke** on the host on the Hosts page. The hub first tells the agent to refuse the token from then on, then removes the host with its streams, its issues and its token, whatever the agent answered. To watch the host again, add it again, which makes a new token and a new snippet.
 
 When the agent did not answer, because it was stopped or could not be reached, the page says so. The hub has forgotten the token, but the agent does not know it was revoked and would still accept it from anyone who has it, and the token is still in the host's `compose.yaml`. Stop and remove the agent's container on the host (`docker compose down`), and delete the service from the file.
 

@@ -163,7 +163,7 @@ def create_app(
     app.state.pending_setups = PendingSetups()
     # The certificates read from agents for their fingerprints, which only a pin takes.
     app.state.pending_certificates = hosts.PendingCertificates()
-    # Docker's API version as each host's agent last gave it, for the Sources page only.
+    # Docker's API version as each host's agent last gave it, for the Hosts page only.
     app.state.docker_apis = {}
     # The setup wizard's Docker step shows the local source only while it is configured.
     app.state.docker_host = settings.docker_host

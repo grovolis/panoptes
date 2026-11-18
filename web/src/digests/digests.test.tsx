@@ -63,11 +63,9 @@ test("digests list shows kinds as words", async () => {
     within(table).getByRole("link", { name: dateOf(END) }),
   ).toHaveAttribute("href", "/digests/3");
   expect(within(table).getByText("Failed")).toHaveClass("state", "new");
-  const side = screen.getByRole("complementary", { name: "Panoptes" });
-  expect(within(side).getByRole("link", { name: "Digests" })).toHaveAttribute(
-    "aria-current",
-    "page",
-  );
+  expect(
+    screen.getByRole("link", { name: "Digests", current: "page" }),
+  ).toBeInTheDocument();
 });
 
 test("each word for how far a digest got is its own", async () => {

@@ -601,7 +601,7 @@ test("the wizard resumed at the Docker step points to new recovery codes", async
   ).toBeInTheDocument();
   expect(screen.getByLabelText("Password")).toBeInTheDocument();
   expect(
-    screen.queryByRole("complementary", { name: "Panoptes" }),
+    screen.queryByRole("navigation", { name: "Main" }),
   ).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("link", { name: "Back to setup" }));
   expect(

@@ -1,10 +1,11 @@
 import { fireEvent, render, screen, within } from "@testing-library/preact";
 import { expect, test, vi } from "vitest";
 
-import { Shell } from "./shell";
+import { type Section, Shell } from "./shell";
+import style from "./style.css?raw";
 import { healthy, stubApi } from "./test-helpers";
 
-function renderShell() {
+function renderShell(props: { current?: Section | null; needs?: number } = {}) {
   stubApi({
     "GET /api/health": healthy,
     "GET /api/settings/pipeline": {
@@ -17,62 +18,123 @@ function renderShell() {
     },
   });
   return render(
-    <Shell current="issues" issueCount={3}>
+    <Shell current={props.current ?? "issues"} needs={props.needs ?? 3}>
       <h1>Issues</h1>
     </Shell>,
   );
 }
 
-test("the sidebar marks the current page, counts issues and shows the hub", async () => {
-  renderShell();
-  const side = screen.getByRole("complementary", { name: "Panoptes" });
-  const main = within(side).getByRole("navigation", { name: "Main" });
+function footer(): HTMLElement {
+  const found = document.querySelector<HTMLElement>("footer");
+  if (found === null) throw new Error("the page has no footer");
+  return found;
+}
+
+const LINKS: [string, string][] = [
+  ["Overview", "/"],
+  ["Issues", "/issues"],
+  ["Hosts", "/hosts"],
+  ["Logs", "/logs"],
+  ["Digests", "/digests"],
+  ["Rules", "/ignore-rules"],
+  ["Learning", "/learning"],
+];
+
+test("the top bar has the seven pages in order, then Settings, and a wordmark with no glyph", () => {
+  renderShell({ needs: 0 });
+  const bar = screen.getByRole("banner");
+  const main = within(bar).getByRole("navigation", { name: "Main" });
   expect(
     within(main)
       .getAllByRole("link")
-      .map((link) => link.textContent),
-  ).toEqual(["Dashboard", "Issues3", "Logs", "Digests"]);
-  const configure = within(side).getByRole("navigation", { name: "Configure" });
-  expect(
-    within(configure)
-      .getAllByRole("link")
-      .map((link) => link.getAttribute("href")),
-  ).toEqual(["/ignore-rules", "/learning", "/settings"]);
-  expect(within(main).getByRole("link", { name: /Issues/ })).toHaveAttribute(
-    "aria-current",
-    "page",
-  );
-  expect(await within(side).findByText("0.1.0.dev0")).toBeInTheDocument();
-  expect(await within(side).findByText("5 min")).toBeInTheDocument();
+      .map((link) => [link.textContent, link.getAttribute("href")]),
+  ).toEqual(LINKS);
+  expect(screen.getAllByRole("navigation")).toHaveLength(1);
+  expect(screen.queryByText("Configure")).not.toBeInTheDocument();
+  const links = within(bar).getAllByRole("link");
+  expect(links[links.length - 1]).toHaveTextContent("Settings");
+  expect(links[links.length - 1]).toHaveAttribute("href", "/settings");
+  const brand = bar.querySelector(".brand");
+  expect(brand).toHaveTextContent(/^Panoptes$/);
+  expect(brand?.children).toHaveLength(0);
+  expect(bar.querySelector(".glyph")).toBeNull();
+  expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
 });
 
-test("sidebar lists Digests after Logs and marks it when it is current", () => {
-  stubApi({
-    "GET /api/health": healthy,
-    "GET /api/settings/pipeline": { body: { values: {} } },
-  });
-  render(
-    <Shell current="digests" issueCount={undefined}>
-      <h1>Digests</h1>
-    </Shell>,
-  );
-  const side = screen.getByRole("complementary", { name: "Panoptes" });
-  const main = within(side).getByRole("navigation", { name: "Main" });
-  const links = within(main).getAllByRole("link");
-  expect(links.map((link) => link.textContent)).toEqual([
-    "Dashboard",
-    "Issues",
-    "Logs",
-    "Digests",
-  ]);
-  expect(within(main).getByRole("link", { name: "Digests" })).toHaveAttribute(
-    "href",
-    "/digests",
-  );
-  expect(within(main).getByRole("link", { name: "Digests" })).toHaveAttribute(
+test("the current page is marked, and Settings is current under Settings", () => {
+  const { unmount } = renderShell({ current: "hosts" });
+  expect(screen.getByRole("link", { name: "Hosts" })).toHaveAttribute(
     "aria-current",
     "page",
   );
+  expect(
+    screen.getAllByRole("link", { current: "page" }).map((l) => l.textContent),
+  ).toEqual(["Hosts"]);
+  unmount();
+  renderShell({ current: "settings" });
+  expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+});
+
+test("the count beside Issues is what needs attention, and none shows at nought", () => {
+  const { unmount } = renderShell({ needs: 3 });
+  expect(screen.getByRole("link", { name: /Issues/ })).toHaveTextContent(
+    "Issues3",
+  );
+  unmount();
+  renderShell({ needs: 0 });
+  expect(screen.getByRole("link", { name: "Issues" })).toHaveTextContent(
+    /^Issues$/,
+  );
+});
+
+test("the bar gives way to the Menu button under 820 px", () => {
+  const css = style.replace(/\s+/g, " ");
+  const narrow = css.slice(css.indexOf("@media (max-width: 819px)"));
+  expect(narrow).toContain("@media (max-width: 819px)");
+  expect(narrow).toMatch(
+    /\.topbar nav,[^{]*\.topbar \.settings-link[^{]*\{ display: none;/,
+  );
+  expect(narrow).toMatch(/\.topbar \.menu-button \{ display: inline-flex;/);
+  expect(css).toMatch(/\.topbar \.menu-button \{ display: none;/);
+});
+
+test("the sheet closes when the bar comes back at 820 px", () => {
+  const listeners: ((event: Event) => void)[] = [];
+  const queries: string[] = [];
+  const wide = {
+    matches: false,
+    addEventListener: (_: string, fn: (event: Event) => void) => {
+      listeners.push(fn);
+    },
+    removeEventListener: () => undefined,
+  };
+  vi.stubGlobal("matchMedia", (query: string) => {
+    queries.push(query);
+    return wide;
+  });
+  renderShell();
+  fireEvent.click(screen.getByRole("button", { name: "Menu" }));
+  expect(queries).toEqual(["(min-width: 820px)"]);
+  wide.matches = true;
+  for (const fn of listeners) fn(new Event("change"));
+  return vi.waitFor(() => {
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+});
+
+test("the hub line is a footer after the page", async () => {
+  renderShell();
+  const foot = await vi.waitFor(footer);
+  expect(await within(foot).findByText("0.1.0.dev0")).toBeInTheDocument();
+  expect(within(foot).getByText("5 min")).toBeInTheDocument();
+  const page = screen.getByRole("main");
+  expect(
+    page.compareDocumentPosition(foot) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(page).not.toContainElement(foot);
 });
 
 test("the phone menu opens, traps focus, closes on Escape and returns focus", async () => {
@@ -93,6 +155,7 @@ test("the phone menu opens, traps focus, closes on Escape and returns focus", as
   ).toEqual([
     "/",
     "/issues",
+    "/hosts",
     "/logs",
     "/digests",
     "/ignore-rules",
@@ -133,20 +196,19 @@ test("choosing a page in the phone menu goes there and closes the menu", () => {
 test("the foot leaves out what the hub could not give", async () => {
   const fetched = stubApi({});
   render(
-    <Shell current="dashboard">
-      <h1>Dashboard</h1>
+    <Shell current="overview">
+      <h1>Overview</h1>
     </Shell>,
   );
   await vi.waitFor(() => {
     expect(fetched.unanswered).toHaveLength(2);
   });
-  const side = screen.getByRole("complementary", { name: "Panoptes" });
-  expect(within(side).queryByText(/Hub/)).not.toBeInTheDocument();
-  expect(within(side).queryByText(/Interval/)).not.toBeInTheDocument();
-  expect(within(side).queryByText(/Model/)).not.toBeInTheDocument();
+  expect(document.querySelector("footer")).toBeNull();
+  expect(screen.queryByText(/Hub/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Interval/)).not.toBeInTheDocument();
 });
 
-test("the foot says when the hub cannot read its database", async () => {
+test("the foot says when the hub cannot read its database, in amber and not red", async () => {
   stubApi({
     "GET /api/health": {
       status: 503,
@@ -159,11 +221,13 @@ test("the foot says when the hub cannot read its database", async () => {
     "GET /api/settings/pipeline": { status: 500 },
   });
   render(
-    <Shell current="dashboard">
-      <h1>Dashboard</h1>
+    <Shell current="overview">
+      <h1>Overview</h1>
     </Shell>,
   );
-  const side = screen.getByRole("complementary", { name: "Panoptes" });
-  expect(await within(side).findByText("0.1.0.dev0")).toBeInTheDocument();
-  expect(within(side).getByText("Database unavailable")).toBeInTheDocument();
+  const foot = await vi.waitFor(footer);
+  expect(await within(foot).findByText("0.1.0.dev0")).toBeInTheDocument();
+  const problem = within(foot).getByText("Database unavailable");
+  expect(problem).toHaveClass("state", "new");
+  expect(style).not.toMatch(/\.hub-problem\s*\{[^}]*--red/);
 });

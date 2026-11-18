@@ -164,12 +164,12 @@ test("unknown paths show No such page inside the shell", async () => {
   expect(
     await screen.findByRole("heading", { level: 1, name: "No such page" }),
   ).toBeInTheDocument();
-  const side = screen.getByRole("complementary", { name: "Panoptes" });
-  expect(within(side).getByRole("link", { name: "Dashboard" })).toBeVisible();
+  const side = screen.getByRole("banner");
+  expect(within(side).getByRole("link", { name: "Overview" })).toBeVisible();
   expect(
     within(side).queryByRole("link", { current: "page" }),
   ).not.toBeInTheDocument();
-  fireEvent.click(within(side).getByRole("link", { name: "Dashboard" }));
+  fireEvent.click(within(side).getByRole("link", { name: "Overview" }));
   expect(
     await screen.findByRole("heading", { level: 1, name: "Dashboard" }),
   ).toBeInTheDocument();
@@ -185,7 +185,7 @@ test("signed out, every path shows sign-in", async () => {
       await screen.findByRole("heading", { level: 1, name: "Sign in" }),
     ).toBeInTheDocument();
     expect(
-      screen.queryByRole("complementary", { name: "Panoptes" }),
+      screen.queryByRole("navigation", { name: "Main" }),
     ).not.toBeInTheDocument();
     // The address is kept, so that signing in opens the page that was asked for.
     expect(window.location.pathname).toBe(path);
@@ -243,4 +243,24 @@ test("several refusals at once read the sign-in state only once more", async () 
   await screen.findByRole("heading", { level: 1, name: "Sign in" });
   expect(fetched.to("GET /api/settings/pipeline").length).toBeGreaterThan(1);
   expect(fetched.to("GET /api/auth/state")).toHaveLength(2);
+});
+
+test("the old sources address opens the Hosts page at its new address", async () => {
+  stubApi(
+    signedInRoutes({
+      "GET /api/sources": { body: { sources: [] } },
+    }),
+  );
+  window.history.replaceState(null, "", "/settings/sources");
+  const before = window.history.length;
+  render(<App />);
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "Hosts" }),
+  ).toBeInTheDocument();
+  expect(window.location.pathname).toBe("/hosts");
+  expect(window.history.length).toBe(before);
+  expect(screen.getByRole("link", { name: "Hosts" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
 });

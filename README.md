@@ -103,7 +103,7 @@ docker compose exec -it panoptes panoptes reset-2fa
 
 The container starts as root with every capability dropped except `SETUID` and `SETGID`, which it uses for one thing: to join the group that owns the socket on your host, whatever its number, and switch to uid 10001 before it does anything else. Containers labelled `panoptes.ignore=true` are not read, and Panoptes never reads its own container.
 
-**Watching another Docker host.** Under Settings, Sources, **Add host** gives a Compose service for an agent to run on that host, from the same image, with a token of the host's own. The agent passes only Docker's reads that Panoptes makes on to Docker, over HTTPS behind the token, and the hub pins the agent's certificate once you have compared its fingerprint with the one in the agent's log. Keep its port to your own network or a tailnet. [docs/agents.md](docs/agents.md) explains each line of the service, the fingerprint check, how to limit who can reach the agent, and what to do when it is revoked or its certificate changes.
+**Watching another Docker host.** On the Hosts page, **Add host** gives a Compose service for an agent to run on that host, from the same image, with a token of the host's own. The agent passes only Docker's reads that Panoptes makes on to Docker, over HTTPS behind the token, and the hub pins the agent's certificate once you have compared its fingerprint with the one in the agent's log. Keep its port to your own network or a tailnet. [docs/agents.md](docs/agents.md) explains each line of the service, the fingerprint check, how to limit who can reach the agent, and what to do when it is revoked or its certificate changes.
 
 To stop it and remove its data volume:
 
