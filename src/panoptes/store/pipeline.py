@@ -1103,8 +1103,9 @@ async def pin_host(
     now_ms: int,
     learning_until_ms: int,
 ) -> None:
-    """Pin the agent's certificate at its address and turn the host on. Its learning starts on
-    the first pin only: pinning again after a changed certificate keeps the host's history."""
+    """Pin the agent's certificate at its address. The first pin turns the host on and starts
+    its learning; pinning again after a changed certificate keeps the host's history and leaves
+    it on or off as the owner had it."""
     row = (
         await conn.execute(
             select(sources.c.name, sources.c.config, sources.c.enabled).where(
@@ -1116,9 +1117,9 @@ async def pin_host(
         return
     found = _host(source_id, row.name, row.config, row.enabled)
     config = {"address": address, "port": found.port, "cert": cert_pem}
-    values: dict[str, Any] = {"config": config, "enabled": True}
+    values: dict[str, Any] = {"config": config}
     if not found.paired:
-        values["learning_until_ms"] = learning_until_ms
+        values |= {"enabled": True, "learning_until_ms": learning_until_ms}
     await conn.execute(update(sources).where(sources.c.id == source_id).values(**values))
 
 

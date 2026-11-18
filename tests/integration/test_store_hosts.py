@@ -83,6 +83,26 @@ async def test_pinning_again_keeps_learning_streams_and_issues(engine: AsyncEngi
     assert (await _row(engine, source_id)).learning_until_ms == LEARNING
 
 
+async def test_pinning_again_leaves_a_host_turned_off_off(engine: AsyncEngine) -> None:
+    source_id, _ = await _pending(engine)
+    async with engine.begin() as conn:
+        await store.pin_host(conn, source_id, ADDRESS, CERT_A, NOW, LEARNING)
+    seed = Seed(engine, NOW)
+    await seed.issue(source_id, await seed.stream(source_id, "app"), "ERROR it broke")
+    async with engine.begin() as conn:
+        await store.set_source_enabled(conn, source_id, False)
+        await store.pin_host(conn, source_id, ADDRESS, CERT_B, NOW + 10, NOW + 99)
+    async with engine.connect() as conn:
+        host = await store.host_config(conn, source_id)
+        assert await store.agent_hosts(conn) == []
+        assert len((await conn.execute(sa.select(schema.streams))).all()) == 1
+        assert len((await conn.execute(sa.select(schema.issues))).all()) == 1
+    assert host == store.HostConfig(
+        source_id, "atlas", ADDRESS, 7267, CERT_B, enabled=False, paired=True
+    )
+    assert (await _row(engine, source_id)).learning_until_ms == LEARNING
+
+
 async def test_removing_a_host_takes_its_token(engine: AsyncEngine) -> None:
     source_id, _ = await _pending(engine)
     async with engine.begin() as conn:
