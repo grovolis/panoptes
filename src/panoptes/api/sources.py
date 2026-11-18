@@ -29,6 +29,7 @@ from panoptes.store.secrets import get_secret, has_secret
 from panoptes.store.views import SourceState, source_states
 
 MAX_NAME = 60
+MAX_NETWORK = 60
 MAX_URL = 300
 MAX_TOKEN = 1000
 DEFAULT_NAME = "Home Assistant"
@@ -38,6 +39,7 @@ NAME = f"Must be 1 to {MAX_NAME} printable characters."
 NAME_LOOKS_PRIVATE = (
     "This looks like an address or a secret, so it was not saved. Enter a name for the source."
 )
+NETWORK = f"Must be at most {MAX_NETWORK} printable characters, or empty for none."
 URL = (
     f"Must be an http or https address of at most {MAX_URL} characters, with no user name, "
     "password, path, query or fragment."
@@ -158,6 +160,24 @@ def name_problem(value: object) -> str | None:
     return None
 
 
+def network_of(value: object) -> tuple[str | None, str | None]:
+    """The label as it is stored, or None for none, and the sentence for a value that is not one.
+    Empty or null clears it."""
+    if value is None:
+        return None, None
+    if not isinstance(value, str):
+        return None, NETWORK
+    network = value.strip()
+    if not network:
+        return None, None
+    if len(network) > MAX_NETWORK or not network.isprintable():
+        return None, NETWORK
+    # Stored unsealed and shown beside the host, as a name is, so the same check holds.
+    if Redactor().redact(network) != network:
+        return None, NAME_LOOKS_PRIVATE
+    return network, None
+
+
 def _source_id(raw: str) -> int:
     return path_id(raw, NO_SUCH_SOURCE)
 
@@ -175,6 +195,7 @@ def _body(
         "id": state.id,
         "kind": state.kind,
         "name": state.name,
+        "network": state.network,
         "enabled": state.enabled,
         "url": url if home_assistant and isinstance(url, str) else None,
         # Whether a token is stored, never the token.
@@ -287,11 +308,16 @@ async def add_home_assistant(request: Request, *, sole: bool) -> JSONResponse:
     the setup wizard, only while there is no Home Assistant source yet."""
     body = await json_object(request)
     problems: dict[str, str] = {}
-    if any(name not in ("name", "url", "token") for name in body):
+    # The setup wizard does not ask for a network; it is set on the Hosts page.
+    taken = ("name", "url", "token") if sole else ("name", "url", "token", "network")
+    if any(name not in taken for name in body):
         problems[UNKNOWN] = NOT_USED_HERE
     raw_name = body.get("name", DEFAULT_NAME)
     if (problem := name_problem(raw_name)) is not None:
         problems["name"] = problem
+    network, network_problem = network_of(body.get("network"))
+    if network_problem is not None:
+        problems["network"] = network_problem
     url, token = _address_and_token(body, problems)
     if problems or url is None or token is None:
         return refused(problems)
@@ -309,7 +335,13 @@ async def add_home_assistant(request: Request, *, sole: bool) -> JSONResponse:
     add = store.add_sole_home_assistant_source if sole else store.add_home_assistant_source
     async with state.engine.begin() as conn:
         source_id = await add(
-            conn, state.box, name=str(raw_name).strip(), url=url, token=token, now_ms=state.clock()
+            conn,
+            state.box,
+            name=str(raw_name).strip(),
+            url=url,
+            token=token,
+            now_ms=state.clock(),
+            **({} if sole else {"network": network}),
         )
     if source_id is None:
         raise HTTPException(status_code=409, detail=ALREADY_ADDED)
@@ -336,12 +368,17 @@ async def change_source(source_id: str, request: Request) -> JSONResponse:
     problems: dict[str, str] = {}
     url: str | None = None
     token: str | None = None
+    network: str | None = None
     for name, value in changes.items():
-        if name not in ("name", "enabled", "url", "token"):
+        if name not in ("name", "enabled", "network", "url", "token"):
             problems[UNKNOWN] = NOT_USED_HERE
         elif name == "enabled":
             if not isinstance(value, bool):
                 problems[name] = SWITCH
+        elif name == "network":
+            network, problem = network_of(value)
+            if problem is not None:
+                problems[name] = problem
         elif local:
             problems[name] = LOCAL_FIXED
         elif name == "name":
@@ -378,6 +415,8 @@ async def change_source(source_id: str, request: Request) -> JSONResponse:
     async with state.engine.begin() as conn:
         if "name" in changes:
             await store.rename_source(conn, found_id, changes["name"].strip())
+        if "network" in changes:
+            await store.set_source_network(conn, found_id, network)
         if "enabled" in changes:
             await store.set_source_enabled(conn, found_id, changes["enabled"])
         if url is not None and token is not None:

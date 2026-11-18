@@ -240,7 +240,7 @@ def test_migration_creates_exactly_the_declared_schema(tmp_path: Path) -> None:
     upgrade_to_head(db, KEY)
     assert sorted(schema.metadata.tables) == sorted(TABLES)
     assert differences(db, schema.metadata) == []
-    assert current_revision(db) == "0011"
+    assert current_revision(db) == "0012"
 
 
 @pytest.mark.parametrize(
@@ -361,7 +361,7 @@ def test_upgrades_a_milestone_1_database(tmp_path: Path) -> None:
     upgrade_to(db, "0001")
     assert current_revision(db) == "0001"
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0011"
+    assert current_revision(db) == "0012"
     assert differences(db, schema.metadata) == []
 
 
@@ -790,7 +790,7 @@ def test_upgrades_a_0004_database(tmp_path: Path) -> None:
     with closing(sqlite3.connect(db)) as conn, conn:
         conn.execute("INSERT INTO settings (key, value) VALUES ('pipeline.learning_days', '5')")
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0011"
+    assert current_revision(db) == "0012"
     assert differences(db, schema.metadata) == []
     with closing(sqlite3.connect(db)) as conn:
         # The setting it had, and the key check the upgrade wrote.
@@ -835,7 +835,7 @@ def test_upgrades_a_0005_database_and_keeps_its_rules(tmp_path: Path) -> None:
             "INSERT INTO ignore_rules (kind, value, created_ms) VALUES ('regex', 'job', 1)"
         )
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0011"
+    assert current_revision(db) == "0012"
     assert differences(db, schema.metadata) == []
     with closing(sqlite3.connect(db)) as conn:
         assert conn.execute("SELECT value, problem FROM ignore_rules").fetchall() == [("job", None)]

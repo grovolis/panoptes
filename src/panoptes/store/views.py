@@ -175,6 +175,7 @@ class StreamView:
 class SourceView:
     id: int
     name: str
+    network: str | None
     kind: str
     enabled: bool
     state: str
@@ -461,6 +462,7 @@ async def _need_counts(conn: AsyncConnection, now_ms: int) -> _NeedCounts:
 class _Source:
     id: int
     name: str
+    network: str | None
     kind: str
     enabled: bool
     created_ms: int
@@ -475,6 +477,7 @@ async def _sources(conn: AsyncConnection, only: int | None = None) -> list[_Sour
     query = select(
         c.id,
         c.name,
+        c.network,
         c.kind,
         c.enabled,
         c.created_ms,
@@ -486,7 +489,7 @@ async def _sources(conn: AsyncConnection, only: int | None = None) -> list[_Sour
     if only is not None:
         query = query.where(c.id == only)
     rows = await conn.execute(query.order_by(c.id).limit(MAX_SOURCES))
-    return [_Source(*row) for row in rows]
+    return [_Source(**row._mapping) for row in rows]
 
 
 async def _unreachable_needs(
@@ -694,6 +697,7 @@ async def _source_views(
         SourceView(
             id=s.id,
             name=s.name,
+            network=s.network,
             kind=s.kind,
             enabled=s.enabled,
             state=_source_state(s, needs, unread_sources),
@@ -712,6 +716,7 @@ async def _source_views(
 class SourceState:
     id: int
     name: str
+    network: str | None
     kind: str
     enabled: bool
     # As the dashboard reports it.
@@ -731,6 +736,7 @@ async def source_states(
         SourceState(
             id=s.id,
             name=s.name,
+            network=s.network,
             kind=s.kind,
             enabled=s.enabled,
             state=_source_state(s, needs, unread),

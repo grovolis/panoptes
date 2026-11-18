@@ -19,6 +19,7 @@ from panoptes.api.sources import (
     NAME,
     NAME_LOOKS_PRIVATE,
     NEEDED,
+    NETWORK,
     NO_SUCH_SOURCE,
     NO_TEST,
     NO_TOKEN,
@@ -128,6 +129,7 @@ async def test_the_list_holds_the_local_docker_and_home_assistant(
         "id": docker_id,
         "kind": "docker_local",
         "name": "local",
+        "network": None,
         "enabled": True,
         "url": None,
         "token_set": None,
@@ -140,6 +142,7 @@ async def test_the_list_holds_the_local_docker_and_home_assistant(
         "id": ha_id,
         "kind": "home_assistant",
         "name": "Home",
+        "network": None,
         "enabled": True,
         "url": "http://192.0.2.10:8123",
         "token_set": True,
@@ -871,3 +874,129 @@ async def test_an_added_source_is_read_by_the_next_pass(
             )
         ).scalars()
         assert {"core", "supervisor", "host"} <= set(keys)
+
+
+# --- the network label --------------------------------------------------------------------------
+
+
+async def test_a_network_is_stored_trimmed_and_returned_for_every_kind_of_source(
+    signed_in: AsyncClient,
+    engine: AsyncEngine,
+    clock: Clock,
+    fake_home_assistant: FakeHomeAssistant,
+) -> None:
+    docker_id = await local_source(engine, clock)
+    ha_id = (await add(signed_in, fake_home_assistant))["id"]
+    async with engine.begin() as conn:
+        host_id, _ = await store.add_pending_host(conn, BOX, "db-1", 7267, clock.now_ms)
+    for source_id in (docker_id, ha_id, host_id):
+        r = await send(signed_in, "PATCH", f"{SOURCES}/{source_id}", {"network": "  Office "})
+        assert r.status_code == 200, r.text
+        assert r.json()["network"] == "Office"
+        assert (await stored_source(engine, source_id)).network == "Office"
+    listed = {s["id"]: s["network"] for s in (await signed_in.get(SOURCES)).json()["sources"]}
+    assert listed == {docker_id: "Office", ha_id: "Office", host_id: "Office"}
+
+
+@pytest.mark.parametrize("cleared", ["", "   ", None])
+async def test_an_empty_or_null_network_clears_it(
+    signed_in: AsyncClient,
+    engine: AsyncEngine,
+    clock: Clock,
+    cleared: str | None,
+) -> None:
+    docker_id = await local_source(engine, clock)
+    await send(signed_in, "PATCH", f"{SOURCES}/{docker_id}", {"network": "Warehouse"})
+    r = await send(signed_in, "PATCH", f"{SOURCES}/{docker_id}", {"network": cleared})
+    assert r.status_code == 200, r.text
+    assert r.json()["network"] is None
+    assert (await stored_source(engine, docker_id)).network is None
+
+
+@pytest.mark.parametrize("bad", ["x" * 61, 7, True, ["Office"], "Off\x00ice", "Off\nice"])
+async def test_a_network_outside_its_bounds_is_refused_and_nothing_changes(
+    signed_in: AsyncClient, engine: AsyncEngine, clock: Clock, bad: object
+) -> None:
+    docker_id = await local_source(engine, clock)
+    await send(signed_in, "PATCH", f"{SOURCES}/{docker_id}", {"network": "Office"})
+    r = await send(signed_in, "PATCH", f"{SOURCES}/{docker_id}", {"network": bad, "enabled": False})
+    assert r.status_code == 422
+    assert r.json() == {"detail": INVALID, "fields": {"network": NETWORK}}
+    row = await stored_source(engine, docker_id)
+    assert (row.network, row.enabled) == ("Office", True)
+
+
+async def test_a_network_of_sixty_characters_is_taken(
+    signed_in: AsyncClient, engine: AsyncEngine, clock: Clock
+) -> None:
+    docker_id = await local_source(engine, clock)
+    r = await send(signed_in, "PATCH", f"{SOURCES}/{docker_id}", {"network": "n" * 60})
+    assert r.status_code == 200, r.text
+    assert r.json()["network"] == "n" * 60
+
+
+async def test_a_network_that_looks_like_a_secret_or_an_address_is_refused(
+    signed_in: AsyncClient, engine: AsyncEngine, clock: Clock
+) -> None:
+    docker_id = await local_source(engine, clock)
+    for pasted in (f"Bearer {TOKEN}", "https://user:pass@example.org"):
+        r = await send(signed_in, "PATCH", f"{SOURCES}/{docker_id}", {"network": pasted})
+        assert r.status_code == 422
+        assert r.json() == {"detail": INVALID, "fields": {"network": NAME_LOOKS_PRIVATE}}
+        assert pasted not in r.text
+    assert (await stored_source(engine, docker_id)).network is None
+
+
+async def test_the_network_does_not_open_the_other_fields_of_the_local_docker(
+    signed_in: AsyncClient, engine: AsyncEngine, clock: Clock
+) -> None:
+    docker_id = await local_source(engine, clock)
+    r = await send(
+        signed_in, "PATCH", f"{SOURCES}/{docker_id}", {"network": "Office", "name": "nas"}
+    )
+    assert r.status_code == 422
+    assert r.json() == {"detail": INVALID, "fields": {"name": LOCAL_FIXED}}
+    assert (await stored_source(engine, docker_id)).network is None
+
+
+async def test_a_network_change_alone_does_not_reopen_the_source(
+    hub: FastAPI, hub_client: AsyncClient, fake_home_assistant: FakeHomeAssistant
+) -> None:
+    source_id = (await add(hub_client, fake_home_assistant))["id"]
+    opened = hub.state.sources
+    first = opened[source_id]
+    changed: list[int] = []
+    live = hub.state.live_sources
+    original = live.changed
+
+    async def watched(found_id: int) -> None:
+        changed.append(found_id)
+        await original(found_id)
+
+    live.changed = watched
+    r = await send(hub_client, "PATCH", f"{SOURCES}/{source_id}", {"network": "Office"})
+    assert r.status_code == 200, r.text
+    assert changed == [] and opened[source_id] is first
+    r = await send(
+        hub_client, "PATCH", f"{SOURCES}/{source_id}", {"network": "Warehouse", "enabled": False}
+    )
+    assert r.status_code == 200, r.text
+    assert changed == [source_id]
+
+
+async def test_home_assistant_is_added_with_a_network(
+    signed_in: AsyncClient, engine: AsyncEngine, fake_home_assistant: FakeHomeAssistant
+) -> None:
+    body = await add(signed_in, fake_home_assistant, name="ha-frontdesk", network=" Office ")
+    assert body["network"] == "Office"
+    assert (await stored_source(engine, body["id"])).network == "Office"
+    assert (await add(signed_in, fake_home_assistant, network=None))["network"] is None
+
+
+async def test_a_bad_network_refuses_the_add_before_any_test(
+    signed_in: AsyncClient, fake_home_assistant: FakeHomeAssistant
+) -> None:
+    r = await send(signed_in, "POST", ADD, new_source(fake_home_assistant, network="n" * 61))
+    assert r.status_code == 422
+    assert r.json() == {"detail": INVALID, "fields": {"network": NETWORK}}
+    assert fake_home_assistant.commands == []

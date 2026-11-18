@@ -83,6 +83,7 @@ async def test_dashboard_body_has_every_part(signed_in: AsyncClient, seed: Seed)
     assert set(src) == {
         "id",
         "name",
+        "network",
         "kind",
         "enabled",
         "state",

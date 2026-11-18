@@ -15,6 +15,7 @@ from panoptes.store.views import (
     issue_row,
     list_issues,
     read_dashboard,
+    source_states,
 )
 from seed import DAY, MIN, H, Seed
 
@@ -948,3 +949,15 @@ async def test_activity_has_the_digest_and_failed_deliveries(seed: Seed) -> None
         ("digest", "Daily digest sent: all clear", clear),
         ("digest", "Daily digest sent", summary),
     ]
+
+
+async def test_each_source_carries_its_network_in_the_dashboard_and_the_states(
+    seed: Seed,
+) -> None:
+    await seed.source("db-1", network="Office")
+    await seed.source("backup-1")
+    d = await dashboard(seed)
+    assert {s.name: s.network for s in d.sources} == {"db-1": "Office", "backup-1": None}
+    async with seed.engine.connect() as conn:
+        states = await source_states(conn, now_ms=seed.now_ms)
+    assert {s.name: s.network for s in states} == {"db-1": "Office", "backup-1": None}

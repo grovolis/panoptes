@@ -25,6 +25,7 @@ from panoptes.api.sources import (
     good_host,
     json_object,
     name_problem,
+    network_of,
     one_source,
     refused,
 )
@@ -150,7 +151,7 @@ def _live(request: Request) -> LiveSources:
 async def add_host(request: Request) -> JSONResponse:
     body = await json_object(request)
     problems: dict[str, str] = {}
-    if any(name not in ("name", "port") for name in body):
+    if any(name not in ("name", "port", "network") for name in body):
         problems[UNKNOWN] = NOT_USED_HERE
     if "name" not in body:
         problems["name"] = NEEDED
@@ -159,12 +160,17 @@ async def add_host(request: Request) -> JSONResponse:
     port = _port(body.get("port", AGENT_PORT))
     if port is None:
         problems["port"] = PORT
+    network, network_problem = network_of(body.get("network"))
+    if network_problem is not None:
+        problems["network"] = network_problem
     if problems or port is None:
         return refused(problems)
     name = str(body["name"]).strip()
     state = request.app.state
     async with state.engine.begin() as conn:
-        source_id, token = await store.add_pending_host(conn, state.box, name, port, state.clock())
+        source_id, token = await store.add_pending_host(
+            conn, state.box, name, port, state.clock(), network=network
+        )
     # Turned off until it is paired, so there is nothing to open yet; told all the same, as every
     # change is.
     await _live(request).changed(source_id)

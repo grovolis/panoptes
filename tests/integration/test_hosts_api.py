@@ -26,6 +26,7 @@ from panoptes.api.sources import (
     HOST_FIXED,
     NAME,
     NEEDED,
+    NETWORK,
     NO_TEST,
     NO_TOKEN,
     NOT_USED_HERE,
@@ -664,3 +665,42 @@ def test_a_hold_runs_out_and_is_forgotten(certs: list[str]) -> None:
     pending.forget(1)
     assert pending.take(1, found, now_ms=0) is None
     assert pending.take(2, found, now_ms=0) == (ADDRESS, cert)
+
+
+async def test_a_host_is_added_with_a_network_and_a_repin_keeps_it(
+    signed_in: AsyncClient, served_agent: ServedAgent
+) -> None:
+    r = await send(
+        signed_in, "POST", HOSTS, {"name": "db-1", "port": served_agent.port, "network": " Office "}
+    )
+    assert r.status_code == 201, r.text
+    source_id, token = r.json()["id"], token_in(r.json()["snippet"])
+    assert (await listed(signed_in, source_id) or {})["network"] == "Office"
+    await serve_with(served_agent, token)
+    for _ in range(2):
+        r = await read_fingerprint(signed_in, source_id)
+        r = await send(signed_in, "POST", f"{HOSTS}/{source_id}/pin", r.json())
+        assert r.status_code == 200, r.text
+        assert r.json()["network"] == "Office"
+    assert (await listed(signed_in, source_id) or {})["network"] == "Office"
+
+
+async def test_a_host_added_without_a_network_has_none(
+    signed_in: AsyncClient, served_agent: ServedAgent
+) -> None:
+    source_id, _ = await add_host(signed_in, served_agent.port)
+    assert (await listed(signed_in, source_id) or {})["network"] is None
+    r = await send(signed_in, "POST", HOSTS, {"name": "db-2", "port": 7267, "network": None})
+    assert r.status_code == 201, r.text
+    assert (await listed(signed_in, r.json()["id"]) or {})["network"] is None
+
+
+@pytest.mark.parametrize("network", ["x" * 61, 7, "Off\nice"])
+async def test_a_bad_network_refuses_the_new_host_and_adds_nothing(
+    signed_in: AsyncClient, engine: AsyncEngine, network: object
+) -> None:
+    r = await send(signed_in, "POST", HOSTS, {"name": "db-1", "network": network})
+    assert r.status_code == 422
+    assert r.json() == {"detail": INVALID, "fields": {"network": NETWORK}}
+    async with engine.connect() as conn:
+        assert (await conn.execute(sa.select(schema.sources))).all() == []
