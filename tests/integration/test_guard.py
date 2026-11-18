@@ -70,6 +70,11 @@ async def test_every_api_route_needs_a_session_except_the_public_ones(
     assert ("PUT", "/api/sources/{source_id}/token") in protected
     assert ("POST", "/api/sources/{source_id}/test") in protected
     assert ("DELETE", "/api/sources/{source_id}") in protected
+    assert ("POST", "/api/sources/hosts") in protected
+    assert ("GET", "/api/sources/hosts/{source_id}/snippet") in protected
+    assert ("POST", "/api/sources/hosts/{source_id}/fingerprint") in protected
+    assert ("POST", "/api/sources/hosts/{source_id}/pin") in protected
+    assert ("POST", "/api/sources/hosts/{source_id}/revoke") in protected
     assert ("POST", "/api/setup/home-assistant") in protected
     assert ("POST", "/api/setup/home-assistant/skip") in protected
     assert ("GET", "/api/digests") in protected

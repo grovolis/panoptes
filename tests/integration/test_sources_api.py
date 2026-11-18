@@ -134,6 +134,7 @@ async def test_the_list_holds_the_local_docker_and_home_assistant(
         "state": "not_read",
         "error": None,
         "learning_until_ms": clock.now_ms + DAY_MS,
+        "host": None,
     }
     assert by_id[ha_id] == {
         "id": ha_id,
@@ -145,6 +146,7 @@ async def test_the_list_holds_the_local_docker_and_home_assistant(
         "state": "not_read",
         "error": None,
         "learning_until_ms": clock.now_ms + 3 * DAY_MS,
+        "host": None,
     }
     assert not seen_token(r.text)
 
