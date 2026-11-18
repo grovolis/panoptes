@@ -239,7 +239,7 @@ else
     fail "without the socket, status should say there is no Docker socket, got: $said"
 fi
 
-# 8. A host paired through the hub's own API, as the owner pairs one on Settings -> Sources: the
+# 8. A host paired through the hub's own API, as the owner pairs one on the Hosts page: the
 # account set up with the setup code from the log and a code from the authenticator, the host
 # added, its agent started from the snippet the hub gave, the fingerprint the hub read checked
 # against the one the agent logged, and pinned. The program runs in the hub's container, against
