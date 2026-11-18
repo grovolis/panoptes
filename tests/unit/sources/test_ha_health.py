@@ -323,6 +323,142 @@ def test_records_that_cannot_be_read_are_left_out(
     assert offline(devices, entities, states) == []
 
 
+# --- devices that share a name -------------------------------------------------------------------
+
+PLUG = "A device is offline in Home Assistant: Kitchen Plug"
+PLUG_ENTRIES = [
+    config_entry("e1", "plug_cloud", "Plug Cloud"),
+    config_entry("e2", "plug_local", "Plug Local"),
+]
+
+
+def plug_titles(
+    devices: list[Any], entries: list[Any], *, online: tuple[str, ...] = ()
+) -> list[str]:
+    """The titles of the devices that are offline, each with one entity of its own that is
+    unavailable unless its id is in `online`."""
+    entities = [entity(f"sensor.{d['id']}", d["id"]) for d in devices]
+    states = [
+        state(f"sensor.{d['id']}", "on" if d["id"] in online else "unavailable") for d in devices
+    ]
+    return [
+        found.title
+        for found in offline_devices(
+            devices, entities, states, LABELS, label="expected_offline", entries=entries
+        )
+    ]
+
+
+def test_shared_name_adds_integration() -> None:
+    assert plug_titles(
+        [device("dead", "Kitchen Plug", ["e1"]), device("live", "Kitchen Plug", ["e2"])],
+        PLUG_ENTRIES,
+        online=("live",),
+    ) == [f"{PLUG} (Plug Cloud)"]
+
+
+def test_the_key_of_a_device_that_shares_a_name_is_unchanged() -> None:
+    found = offline_devices(
+        [device("dead", "Kitchen Plug", ["e1"]), device("live", "Kitchen Plug", ["e2"])],
+        [entity("sensor.dead", "dead")],
+        [state("sensor.dead", "unavailable")],
+        LABELS,
+        label="expected_offline",
+        entries=PLUG_ENTRIES,
+    )
+    assert keys(found) == ["device_offline:dead"]
+
+
+def test_unique_name_adds_nothing() -> None:
+    assert plug_titles([device("dead", "Kitchen Plug", ["e1"])], PLUG_ENTRIES) == [PLUG]
+
+
+def test_shared_name_same_integration_adds_nothing() -> None:
+    assert plug_titles(
+        [device("dead", "Kitchen Plug", ["e1"]), device("live", "Kitchen Plug", ["e1"])],
+        PLUG_ENTRIES,
+        online=("live",),
+    ) == [PLUG]
+
+
+def test_shared_name_without_entry_title() -> None:
+    # The offline device's entry is not in the registry's answer, and one has no entry at all.
+    assert plug_titles(
+        [device("dead", "Kitchen Plug", ["gone"]), device("live", "Kitchen Plug", ["e2"])],
+        PLUG_ENTRIES,
+        online=("live",),
+    ) == [PLUG]
+    assert plug_titles(
+        [device("dead", "Kitchen Plug", []), device("live", "Kitchen Plug", ["e2"])],
+        PLUG_ENTRIES,
+        online=("live",),
+    ) == [PLUG]
+
+
+def test_shared_name_with_a_twin_that_has_no_entry_still_adds_the_integration() -> None:
+    assert plug_titles(
+        [device("dead", "Kitchen Plug", ["e1"]), device("live", "Kitchen Plug", [])],
+        PLUG_ENTRIES,
+        online=("live",),
+    ) == [f"{PLUG} (Plug Cloud)"]
+
+
+def test_three_of_one_name_in_two_integrations() -> None:
+    entries = [config_entry("e1", "plug_cloud", "Plug Cloud" + "x" * 500), PLUG_ENTRIES[1]]
+    titles = plug_titles(
+        [
+            device("a", "Kitchen Plug", ["e1"]),
+            device("b", "Kitchen Plug", ["e2"]),
+            device("c", "Kitchen Plug", ["e2"]),
+        ],
+        entries,
+    )
+    assert len(titles) == 3
+    assert titles[0].startswith(f"{PLUG} (Plug Cloud")
+    assert titles[1] == titles[2] == f"{PLUG} (Plug Local)"
+    # The integration's title is bounded as a name is.
+    assert len(titles[0].encode()) <= len(PLUG.encode()) + 220 + 3
+
+
+def test_a_shared_name_is_the_one_shown_so_the_owners_name_counts() -> None:
+    devices = [
+        device("dead", "Plug", ["e1"], name_by_user="Kitchen Plug"),
+        device("live", "Kitchen Plug", ["e2"]),
+        device("other", "Plug", ["e2"]),
+    ]
+    assert plug_titles(devices, PLUG_ENTRIES, online=("live", "other")) == [f"{PLUG} (Plug Cloud)"]
+
+
+def test_a_device_given_another_name_by_its_owner_does_not_share_the_integrations() -> None:
+    devices = [
+        device("dead", "Kitchen Plug", ["e1"], name_by_user="Hall Plug"),
+        device("live", "Kitchen Plug", ["e2"]),
+    ]
+    assert plug_titles(devices, PLUG_ENTRIES, online=("live",)) == [
+        "A device is offline in Home Assistant: Hall Plug"
+    ]
+
+
+def test_a_disabled_device_does_not_share_the_name() -> None:
+    assert plug_titles(
+        [
+            device("dead", "Kitchen Plug", ["e1"]),
+            device("live", "Kitchen Plug", ["e2"], disabled_by="user"),
+        ],
+        PLUG_ENTRIES,
+        online=("live",),
+    ) == [PLUG]
+
+
+def test_a_grouped_observation_keeps_its_wording() -> None:
+    devices, entities, states = many_offline(11, "e1")
+    devices.append(device("live", "Example sensor 0", ["e2"]))
+    [found] = offline_devices(
+        devices, entities, states, LABELS, label="expected_offline", entries=PLUG_ENTRIES
+    )
+    assert found.title == "Many devices of an integration are offline in Home Assistant: Plug Cloud"
+
+
 # --- devices of a failed or broken integration ---------------------------------------------------
 
 
