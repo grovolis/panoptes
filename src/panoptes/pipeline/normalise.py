@@ -416,6 +416,11 @@ _SHORT_WORDS = "TRC|DBG|INF|WRN|FTL|PNC"
 # punctuation mark. That keeps out `ERRORS`, `ERROR_CODE`, `status=ERROR`, `/var/log/ERROR.log`
 # and a word inside quotes.
 _UPPER_WORD = re.compile(rf"(?<![^\s\[(<|])({_WORDS})(?![^\s\])>|:,;/])")
+# What comes before an upper-case word that names a setting's value, as in `Log level is set to
+# ERROR`, `log level: WARNING` or `set to DEBUG`: the word is configuration, not the line's level.
+_SETTING_PHRASE = re.compile(
+    r"(?i:\blevel(?:\s*[:=]|\s+is)?(?:\s+set)?(?:\s+to)?\s*|\bset\s+to\s+)$"
+)
 # A word at the start of the line, in lower case or capitalised (`error:`, `Error:`), directly
 # before a colon. After one short bracketed prefix, such as a timestamp, still counts as the
 # start. An upper-case word is left to the rule above, and anything else, such as `eRROR:`, is
@@ -653,7 +658,11 @@ def _upper_word(text: str) -> tuple[int, Level] | None:
         if found.end() > _LEVEL_WINDOW:
             return None
         level = _level_word(found.group(1))
-        if level is not None and not _inside_foreign_bracket(text, found.start()):
+        if (
+            level is not None
+            and not _inside_foreign_bracket(text, found.start())
+            and _SETTING_PHRASE.search(text, 0, found.start()) is None
+        ):
             return found.start(), level
     return None
 

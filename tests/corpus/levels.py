@@ -154,6 +154,18 @@ CASES: list[tuple[str, Level | None]] = [
     (_PADDING + " ERROR ends at exactly 120", ERR),
     (_PADDING + "  ERROR ends at 121", None),
     ("x" * 200 + " ERROR far away", None),
+    # A level word that names a setting is the setting's value, not the line's level; an earlier
+    # or later level word on the line still counts.
+    ("Log level is set to ERROR", None),
+    ("log level: WARNING", None),
+    ("Setting log level to DEBUG", None),
+    ("Log level set to ERROR", None),
+    ("The level is WARNING", None),
+    ("Logger set to CRITICAL", None),
+    ("level=ERROR in config", ERR),  # a logfmt pair is the logfmt rule's
+    ("ERROR: log level set to DEBUG", ERR),
+    ("[12:00:00] Log level is set to WARNING, then ERROR happened", ERR),
+    ("Log level is set to WARNING and INFO follows", INF),
     # --- lower-case words ------------------------------------------------------------------
     ("error: connection refused", ERR),
     ("warn: low battery on sensor 12", WRN),
