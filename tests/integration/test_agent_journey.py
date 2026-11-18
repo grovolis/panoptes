@@ -331,11 +331,9 @@ async def test_watching_a_docker_host_through_an_agent(
     reachable = await j.host(source_id)
     assert reachable is not None and reachable["state"] != "unreachable"
 
-    # 8. The agent is upgraded to another protocol and the hub restarts: the host is unreachable,
-    # and Docker behind it is not asked.
+    # 8. The agent is upgraded to another protocol while the hub runs: at the next pass the host
+    # is unreachable, and Docker behind it is not asked.
     monkeypatch.setattr(relay, "PROTOCOL", 2)
-    await j.stop_hub()
-    await j.start_hub()
     before = len(agent.fake.requests)
     other = await j.run()
     assert AGENT_PROTOCOL in " ".join(other.errors)
