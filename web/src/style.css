@@ -1453,6 +1453,15 @@ td.title a {
   overflow-wrap: anywhere;
 }
 
+/* A table lets a cell with long titles beside it shrink to its narrowest word, which broke each
+   part of a short name onto lines of its own; this keeps room for two parts of about 20
+   characters, one on each line. */
+@media (min-width: 720px) {
+  .problems td.where {
+    min-width: 12rem;
+  }
+}
+
 /* Sources: a row per source that opens onto its streams. */
 .sources td:first-child {
   width: 45%;

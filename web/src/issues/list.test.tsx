@@ -158,6 +158,14 @@ test("a where part wraps inside itself when it is wider than the cell, never wid
   expect(rule).not.toContain("nowrap");
 });
 
+test("the where cell keeps room for a normal stream and source name when the table is wide", () => {
+  const wide =
+    /@media \(min-width: 720px\) \{\s*\.problems td\.where \{([^}]*)\}/.exec(
+      css,
+    )?.[1];
+  expect(wide).toContain("min-width: 12rem;");
+});
+
 test("filters in the address open the list on them, and an empty list says so per filter", async () => {
   const fetched = open(
     () => ({ body: { issues: [], next: null } }),
