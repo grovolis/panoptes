@@ -10,6 +10,7 @@ from panoptes.db import schema
 from panoptes.store.views import (
     MUTED_FOREVER,
     Dashboard,
+    Need,
     Ref,
     issue_detail,
     issue_row,
@@ -961,3 +962,208 @@ async def test_each_source_carries_its_network_in_the_dashboard_and_the_states(
     async with seed.engine.connect() as conn:
         states = await source_states(conn, now_ms=seed.now_ms)
     assert {s.name: s.network for s in states} == {"db-1": "Office", "backup-1": None}
+
+
+# --- what can wait, summaries and folds ----------------------------------------------------------
+
+
+async def test_can_wait_is_what_is_open_and_not_a_need(seed: Seed) -> None:
+    source = await seed.source()
+    app = await seed.stream(source, "app")
+    noisy = await seed.stream(source, "noisy", pin="ignore")
+    learning = await seed.source("new", learning_until_ms=seed.now_ms + DAY)
+    off = await seed.source("off", enabled=False)
+    digest: dict[str, object] = {"status": "open", "severity": "digest"}
+    waits = await seed.issue(
+        source,
+        app,
+        "WARNING can wait",
+        count=4,
+        level=30,
+        episode_started_ms=seed.now_ms - H,
+        **digest,
+    )
+    await alert_sent(seed, waits, seed.now_ms - 30 * MIN)
+    need = await seed.issue(source, app, "ERROR a need")
+    # Left out: muted, pinned or settled to ignore, on a stream pinned to ignore, resolved, a log
+    # issue of a source still learning and anything of a source turned off.
+    await seed.issue(source, app, "ERROR muted", muted_until_ms=seed.now_ms + H, **digest)
+    await seed.issue(source, app, "ERROR pinned", pin="ignore", **digest)
+    await seed.issue(source, app, "ERROR settled", status="open", severity="ignore")
+    await seed.issue(source, noisy, "ERROR noisy", **digest)
+    await seed.issue(source, app, "ERROR resolved", status="resolved", severity="digest")
+    await seed.issue(learning, None, "ERROR learning", **digest)
+    await seed.issue(off, None, "ERROR off", **digest)
+    await seed.run(seed.now_ms - MIN)
+    d = await dashboard(seed)
+    assert [n.issue_id for n in d.needs] == [need]
+    assert d.can_wait_more == 0
+    assert d.can_wait == [
+        Need(
+            reason="digest",
+            title="WARNING can wait",
+            issue_id=waits,
+            source=Ref(source, "nas"),
+            stream=Ref(app, "app"),
+            since_ms=seed.now_ms - H,
+            count=4,
+            level=30,
+            error=None,
+            muted=False,
+            alert_sent_ms=seed.now_ms - 30 * MIN,
+            summary=None,
+            fold=None,
+            folded=1,
+        )
+    ]
+
+
+async def test_can_wait_is_five_newest_with_a_count(seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    t = seed.now_ms - H
+    ids = [
+        await seed.issue(
+            source,
+            stream,
+            f"WARNING {n}",
+            status="open",
+            severity="digest",
+            last_seen_ms=t + min(n, 5) * MIN,
+        )
+        for n in range(7)
+    ]
+    await seed.run(seed.now_ms - MIN)
+    d = await dashboard(seed)
+    # The two seen last at the same time are in the order of their ids, newest first.
+    assert [n.issue_id for n in d.can_wait] == [ids[6], ids[5], ids[4], ids[3], ids[2]]
+    assert d.can_wait_more == 2
+    assert d.needs == [] and d.needs_more == 0
+
+
+async def test_need_summary(seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    long = "The disk\nis " + "nearly full " * 30
+    assessed = await seed.issue(
+        source, stream, "ERROR assessed", status="new", verdict={"by": "model", "summary": long}
+    )
+    plain = await seed.issue(source, stream, "ERROR plain")
+    unsummarised = await seed.issue(source, stream, "ERROR rule", verdict={"by": "rule"})
+    odd = await seed.issue(source, stream, "ERROR odd", verdict={"summary": 7})
+    blank = await seed.issue(source, stream, "ERROR blank", verdict={"summary": " \n "})
+    waits = await seed.issue(
+        source,
+        stream,
+        "WARNING waits",
+        status="open",
+        severity="digest",
+        verdict={"by": "model", "summary": "  Can wait.  "},
+    )
+    await seed.run(seed.now_ms - MIN)
+    d = await dashboard(seed)
+    summaries = {n.issue_id: n.summary for n in d.needs + d.can_wait}
+    assert summaries[assessed] == ("The disk is " + "nearly full " * 30)[:200].strip()
+    assert [summaries[i] for i in (plain, unsummarised, odd, blank)] == [None] * 4
+    assert summaries[waits] == "Can wait."
+
+
+async def repairs(seed: Seed, source: int, n: int, status: str = "new") -> list[int]:
+    return [
+        await seed.observation(source, None, f"repair:sensor:{status}_{i}", status=status)
+        for i in range(n)
+    ]
+
+
+async def home_assistant(seed: Seed, name: str = "house") -> int:
+    return await seed.source(name, kind="home_assistant")
+
+
+async def test_twelve_repairs_are_one_need(seed: Seed) -> None:
+    house = await home_assistant(seed)
+    docker = await seed.source()
+    stream = await seed.stream(docker, "app")
+    t = seed.now_ms - DAY
+    members = [
+        await seed.observation(
+            house,
+            None,
+            f"repair:sensor:issue_{i}",
+            status="new",
+            count=i + 1,
+            episode_started_ms=t + i * MIN,
+            verdict={"by": "model", "summary": "One repair."},
+        )
+        for i in range(12)
+    ]
+    await alert_sent(seed, members[3], seed.now_ms - 40 * MIN)
+    await alert_sent(seed, members[7], seed.now_ms - 20 * MIN)
+    worse = await seed.issue(docker, stream, "ERROR worse", status="worse")
+    await seed.run(seed.now_ms - MIN)
+    d = await dashboard(seed)
+    assert [n.issue_id for n in d.needs] == [worse, None]
+    assert d.needs[1] == Need(
+        reason="new",
+        title="12 repairs are open in Home Assistant",
+        issue_id=None,
+        source=Ref(house, "house"),
+        stream=None,
+        since_ms=t,
+        count=sum(range(1, 13)),
+        level=None,
+        error=None,
+        muted=False,
+        alert_sent_ms=seed.now_ms - 20 * MIN,
+        summary=None,
+        fold=f"{house}:repair:new",
+        folded=12,
+    )
+    assert (d.needs[0].fold, d.needs[0].folded) == (None, 1)
+    assert d.verdict.needs == 13
+    assert d.needs_more == 0
+
+
+async def test_two_of_a_kind_are_not_folded(seed: Seed) -> None:
+    house = await home_assistant(seed)
+    ids = await repairs(seed, house, 2)
+    await seed.run(seed.now_ms - MIN)
+    d = await dashboard(seed)
+    assert sorted(n.issue_id or 0 for n in d.needs) == ids
+    assert [(n.fold, n.folded) for n in d.needs] == [(None, 1)] * 2
+
+
+async def test_folds_do_not_cross_sources_or_statuses(seed: Seed) -> None:
+    house = await home_assistant(seed)
+    cabin = await home_assistant(seed, "cabin")
+    stream = await seed.stream(house, "Home Assistant Core")
+    await repairs(seed, house, 2)
+    await repairs(seed, cabin, 2)
+    await repairs(seed, house, 2, status="worse")
+    # Another check of the same source, and the same check on a stream, are apart too.
+    await seed.observation(house, None, "integration:entry_a", status="new")
+    for name in "abc":
+        await seed.observation(house, stream, f"repair:x:{name}", status="new")
+    await seed.run(seed.now_ms - MIN)
+    d = await dashboard(seed)
+    assert len(d.needs) == 10
+    assert all(n.fold is None and n.folded == 1 for n in d.needs)
+    assert d.verdict.needs == 10 and d.needs_more == 0
+
+
+async def test_a_fold_takes_one_place_of_the_twenty(seed: Seed) -> None:
+    house = await home_assistant(seed)
+    docker = await seed.source()
+    stream = await seed.stream(docker, "app")
+    for n in range(25):
+        await seed.issue(docker, stream, f"ERROR number {n}")
+    # Worse ranks before untriaged, so the fold is the first row; the member seen longest ago is
+    # last among them and is folded at the place of the first.
+    await repairs(seed, house, 29, status="worse")
+    await seed.observation(house, None, "repair:sensor:late", status="worse", last_seen_ms=0)
+    await seed.run(seed.now_ms - MIN)
+    d = await dashboard(seed)
+    assert len(d.needs) == 20
+    assert (d.needs[0].fold, d.needs[0].folded) == (f"{house}:repair:worse", 30)
+    assert all(n.fold is None and n.folded == 1 for n in d.needs[1:])
+    assert d.verdict.needs == 55
+    assert d.needs_more == 55 - 30 - 19

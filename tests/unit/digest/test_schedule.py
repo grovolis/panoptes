@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
-from panoptes.digest.schedule import date_text, due_period
+from panoptes.digest.schedule import date_text, due_period, next_digest_ms
 from panoptes.store.notify import NotificationSettings
 
 H = 3_600_000
@@ -95,3 +95,40 @@ def test_the_date_is_in_the_digests_time_zone() -> None:
     end = ms(2027, 1, 15, 23, 30)
     assert date_text(end, "UTC") == "15 January 2027"
     assert date_text(end, "Europe/Athens") == "16 January 2027"
+
+
+def test_the_next_digest_before_todays_time_is_todays() -> None:
+    assert next_digest_ms(ms(2027, 1, 15, 7, 59, 59), at()) == ms(2027, 1, 15, 8, 0)
+
+
+def test_the_next_digest_at_or_after_todays_time_is_tomorrows() -> None:
+    tomorrow = ms(2027, 1, 16, 8, 0)
+    assert next_digest_ms(ms(2027, 1, 15, 8, 0), at()) == tomorrow
+    assert next_digest_ms(ms(2027, 1, 15, 23, 0), at()) == tomorrow
+
+
+def test_the_next_digest_is_in_the_digests_time_zone() -> None:
+    athens = at("08:00", "Europe/Athens")
+    assert next_digest_ms(ms(2027, 1, 15, 5, 0), athens) == ms(2027, 1, 15, 6, 0)
+    assert next_digest_ms(ms(2027, 1, 15, 7, 0), athens) == ms(2027, 1, 16, 6, 0)
+
+
+def test_the_next_digest_across_a_clock_change_keeps_its_wall_clock_time() -> None:
+    london = at("08:00", "Europe/London")
+    # The clocks go forward on 28 March 2027: 08:00 is 08:00 GMT on the Saturday and 07:00 UTC
+    # on the Sunday.
+    assert next_digest_ms(ms(2027, 3, 27, 9, 0), london) == ms(2027, 3, 28, 7, 0)
+    assert next_digest_ms(ms(2027, 10, 30, 9, 0), london) == ms(2027, 10, 31, 8, 0)
+
+
+def test_the_next_digest_takes_a_skipped_or_repeated_time_as_due_period_does() -> None:
+    london = at("01:30", "Europe/London")
+    saturday = ms(2027, 3, 27, 1, 30, zone="Europe/London")
+    spring = due_period(saturday + DAY, london, saturday)
+    assert spring is not None
+    assert next_digest_ms(saturday, london) == spring[1]
+    saturday = ms(2027, 10, 30, 1, 30, zone="Europe/London")
+    autumn = due_period(saturday + 25 * H, london, saturday)
+    assert autumn is not None
+    # During the first 01:30 of that day, the digest is still to come at the second.
+    assert next_digest_ms(saturday + 24 * H + 1, london) == autumn[1]
