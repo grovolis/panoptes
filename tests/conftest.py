@@ -15,6 +15,7 @@ from sqlalchemy import NullPool
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from accounts import KEY, PASSWORD, SECRET, SECRET_KEY, USERNAME, Clock, Owner
+from fakes.agent import ADDRESS, ServedAgent
 from fakes.anthropic import FakeAnthropic
 from fakes.docker import FakeDocker, client_for
 from fakes.home_assistant import FakeHomeAssistant
@@ -187,6 +188,25 @@ async def docker() -> AsyncIterator[tuple[FakeDocker, DockerSource]]:
     source = DockerSource(client_for(fake))
     yield fake, source
     await source.aclose()
+
+
+AGENT_TOKEN = "test-agent-token-not-real"  # noqa: S105  (made up for the tests)
+
+
+@pytest.fixture
+async def served_agent(tmp_path: Path) -> AsyncIterator[ServedAgent]:
+    """The real agent's relay over a fake Docker, served over TLS on a free local port."""
+    agent = ServedAgent(FakeDocker(api_version="1.47"), tmp_path / "agent", AGENT_TOKEN)
+    await agent.start()
+    yield agent
+    await agent.stop()
+
+
+@pytest.fixture
+def agent_server(served_agent: ServedAgent) -> tuple[FakeDocker, str, int, str, str]:
+    """The served agent as a hub sees it: its fake Docker, address, port, certificate and token."""
+    agent = served_agent
+    return agent.fake, ADDRESS, agent.port, agent.cert_pem, agent.token
 
 
 @pytest.fixture

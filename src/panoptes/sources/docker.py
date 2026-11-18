@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import re
+import ssl
 import time
 from collections import deque
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
@@ -20,6 +21,7 @@ from urllib.parse import quote
 
 import httpx
 
+from panoptes.agent import relay
 from panoptes.pipeline.normalise import TRUNCATED, clean_text
 from panoptes.pipeline.observations import Observation
 from panoptes.pipeline.types import RawLine
@@ -35,6 +37,11 @@ from panoptes.sources.base import (
 )
 
 __all__ = [
+    "AGENT_CERT_CHANGED",
+    "AGENT_PROTOCOL",
+    "AGENT_REVOKED",
+    "AGENT_TOKEN_REFUSED",
+    "AGENT_UNREACHABLE",
     "DockerSource",
     "SourceUnreachable",
     "demux",
@@ -71,6 +78,67 @@ _CONTAINER_ID = re.compile(r"[0-9a-f]{64}", flags=re.ASCII)
 # How far ahead of the clock a checkpoint may be. Docker's clock and this one can differ, but a
 # position a day ahead would hold the stream still until that day came.
 _CHECKPOINT_AHEAD_NS = 24 * 3600 * 1_000_000_000
+
+# What a host read through an agent says when the agent, rather than Docker, is the trouble.
+AGENT_UNREACHABLE = (
+    "The agent on this host does not answer; check that its container is running and that its "
+    "port is reachable from the hub."
+)
+AGENT_CERT_CHANGED = (
+    "The agent's certificate has changed. Check the fingerprint again on Settings → Sources."
+)
+AGENT_TOKEN_REFUSED = (
+    "The agent refused this hub's token. If the host was paired with another hub, add it again."  # noqa: S105  (a sentence)
+)
+AGENT_REVOKED = "The agent has revoked this hub's token. Add the host again to watch it."
+AGENT_PROTOCOL = (
+    "The agent and the hub speak different protocol versions; run the same Panoptes version on "
+    "both."
+)
+# Told apart by the agent's own sentence as well as the status: Docker's replies come back
+# through the agent with their status, and a socket proxy behind it can answer 401 or 403 too.
+# The hub is locked out only after requests with a wrong token, so a lockout is said as one.
+_AGENT_REFUSALS = {
+    (401, relay.NO_TOKEN): AGENT_TOKEN_REFUSED,
+    (401, relay.WRONG_TOKEN): AGENT_TOKEN_REFUSED,
+    (403, relay.REVOKED): AGENT_REVOKED,
+    (429, relay.LOCKED_OUT): AGENT_TOKEN_REFUSED,
+}
+# Far more than any of the agent's own refusals, which are all that is looked for in one.
+_REFUSAL_BYTES = 4096
+
+
+def agent_message(body: bytes) -> str | None:
+    """The sentence in one of the agent's own JSON replies, if the body is one."""
+    try:
+        parsed = json.loads(body)
+    except ValueError, RecursionError:
+        return None
+    message = parsed.get("message") if isinstance(parsed, dict) else None
+    return message if isinstance(message, str) else None
+
+
+def agent_refusal(status: int, body: bytes) -> str | None:
+    """The hub's sentence for the agent refusing its token, or None for any other reply."""
+    message = agent_message(body)
+    return None if message is None else _AGENT_REFUSALS.get((status, message))
+
+
+def agent_connect_failure(exc: httpx.HTTPError) -> str:
+    """The hub's sentence for a connection to an agent that failed before any reply."""
+    if any(isinstance(cause, ssl.SSLCertVerificationError) for cause in _os_errors(exc)):
+        return AGENT_CERT_CHANGED
+    return AGENT_UNREACHABLE
+
+
+async def read_start(response: httpx.Response, limit: int = _REFUSAL_BYTES) -> bytes:
+    """At most `limit` bytes of a reply's body: enough to tell a refusal, never a whole flood."""
+    body = bytearray()
+    async for chunk in response.aiter_bytes():
+        body += chunk
+        if len(body) >= limit:
+            break
+    return bytes(body[:limit])
 
 
 def stream_key(name: str, labels: Mapping[str, str]) -> str:
@@ -401,7 +469,10 @@ class DockerSource:
         *,
         own_hostname: str | None = None,
         socket_path: str | None = None,
+        remote: bool = False,
     ) -> None:
+        """With `remote`, the client reaches Docker through an agent, and failures are worded for
+        that host; how streams are listed and logs read does not change."""
         self.client = client
         # Only a hostname that is a container id can identify Panoptes's own container: a short
         # or custom one would match the start of unrelated ids.
@@ -410,6 +481,10 @@ class DockerSource:
         self._socket_path = socket_path
         self._ahead_reported: set[str] = set()
         self._where = socket_path or client.base_url.netloc.decode("ascii")
+        self._remote = remote
+        self._docker = (
+            f"Docker through the agent at {self._where}" if remote else f"Docker at {self._where}"
+        )
 
     @classmethod
     def connect(cls, docker_host: str, *, own_hostname: str | None = None) -> Self:
@@ -581,7 +656,7 @@ class DockerSource:
             async with self.client.stream("GET", path, params=params) as response:
                 if response.status_code == httpx.codes.NOT_FOUND:
                     return [], since_ns, False
-                self._check(response, path)
+                await self._check(response, path)
                 return await _batch(
                     response.aiter_bytes(),
                     stream.tty,
@@ -633,7 +708,7 @@ class DockerSource:
             async with self.client.stream("GET", path, params=params) as response:
                 if response.status_code == httpx.codes.NOT_FOUND:
                     raise ContainerGone
-                self._check(response, path)
+                await self._check(response, path)
                 entries = _stamped(response.aiter_bytes(), tty, max_line_bytes, tally)
                 async with contextlib.aclosing(entries) as stamped:
                     async for entry in stamped:
@@ -668,7 +743,7 @@ class DockerSource:
             async with self.client.stream("GET", path, params=params) as response:
                 if missing_ok and response.status_code == httpx.codes.NOT_FOUND:
                     return None
-                self._check(response, path)
+                await self._check(response, path)
                 body = bytearray()
                 async for chunk in response.aiter_bytes():
                     body += chunk
@@ -681,21 +756,37 @@ class DockerSource:
         except ValueError, RecursionError:
             raise self._unreadable(path) from None
 
-    def _check(self, response: httpx.Response, path: str) -> None:
+    async def _check(self, response: httpx.Response, path: str) -> None:
         status = response.status_code
         if status < 400:
             return
+        if self._remote and status in (401, 403, 429, 502):
+            # Every later read would be refused the same way, so the host's pass ends here.
+            body = await read_start(response)
+            if (refusal := agent_refusal(status, body)) is not None:
+                raise ConnectionLost(refusal)
+            if status == 502 and agent_message(body) == relay.DOCKER_UNREACHABLE:
+                raise ConnectionLost(
+                    f"The agent at {self._where} could not reach Docker on its host; check that "
+                    "Docker is running there and that the agent's PANOPTES_DOCKER_HOST points at "
+                    "it."
+                )
         # Docker's message is not repeated: it can quote a container's name or command.
         if status in (httpx.codes.UNAUTHORIZED, httpx.codes.FORBIDDEN):
-            raise SourceUnreachable(
-                f"Docker at {self._where} refused to answer {path} (HTTP {status}); if it is "
-                "a socket proxy, allow that request in its settings."
+            proxy = (
+                "if the agent reads Docker through a socket proxy"
+                if self._remote
+                else "if it is a socket proxy"
             )
-        raise SourceUnreachable(f"Docker at {self._where} answered {path} with HTTP {status}.")
+            raise SourceUnreachable(
+                f"{self._docker} refused to answer {path} (HTTP {status}); {proxy}, allow that "
+                "request in its settings."
+            )
+        raise SourceUnreachable(f"{self._docker} answered {path} with HTTP {status}.")
 
     def _unreadable(self, path: str) -> SourceUnreachable:
         return SourceUnreachable(
-            f"Docker at {self._where} answered {path} with a reply Panoptes could not read."
+            f"{self._docker} answered {path} with a reply Panoptes could not read."
         )
 
     def _unreachable(self, exc: httpx.TransportError) -> SourceUnreachable:
@@ -707,6 +798,8 @@ class DockerSource:
             if isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout)
             else SourceUnreachable
         )
+        if self._remote and kind is ConnectionLost:
+            return kind(agent_connect_failure(exc))
         timeout = self.client.timeout
         if isinstance(exc, httpx.ConnectTimeout):
             return kind(
@@ -715,9 +808,11 @@ class DockerSource:
             )
         if isinstance(exc, httpx.TimeoutException):
             return kind(
-                f"Docker at {self._where} stopped sending for {timeout.read or 0:g} "
+                f"{self._docker} stopped sending for {timeout.read or 0:g} "
                 "seconds, which usually means it is overloaded or restarting."
             )
+        if self._remote:
+            return kind(f"The agent at {self._where} stopped answering part-way through a reply.")
         causes = _os_errors(exc)
         path = self._socket_path
         if path is not None and not os.path.exists(path):
