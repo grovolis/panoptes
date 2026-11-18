@@ -9,6 +9,7 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import { App } from "../app";
 import { clock } from "../format";
+import css from "../style.css?raw";
 import { authState, healthy, stubApi, type Reply } from "../test-helpers";
 
 const MIN = 60_000;
@@ -37,6 +38,7 @@ function source(overrides: Body = {}): Body {
   return {
     id: 1,
     name: "nas",
+    network: null,
     kind: "docker_local",
     enabled: true,
     state: "healthy",
@@ -63,6 +65,9 @@ function need(overrides: Body = {}): Body {
     error: null,
     muted: false,
     alert_sent_ms: null,
+    summary: null,
+    fold: null,
+    folded: 1,
     ...overrides,
   };
 }
@@ -72,12 +77,14 @@ function dashboard(
     verdict?: Body;
     needs?: Body[];
     needs_more?: number;
-    kpis?: Body;
+    can_wait?: Body[];
+    can_wait_more?: number;
     pipeline?: Body;
     model?: Body;
     sources?: Body[];
-    activity?: Body[];
     interval_seconds?: number;
+    next_digest_ms?: number | null;
+    extra?: Body;
   } = {},
 ): Body {
   const now = Date.now();
@@ -94,14 +101,8 @@ function dashboard(
     },
     needs: overrides.needs ?? [],
     needs_more: overrides.needs_more ?? 0,
-    kpis: {
-      streams_watched: 1,
-      streams_total: 1,
-      open_issues: 0,
-      events_today: 184302,
-      patterns_today: 47,
-      ...overrides.kpis,
-    },
+    can_wait: overrides.can_wait ?? [],
+    can_wait_more: overrides.can_wait_more ?? 0,
     pipeline: {
       events_read: 184302,
       candidates: 2911,
@@ -127,12 +128,32 @@ function dashboard(
       ...overrides.model,
     },
     sources: overrides.sources ?? [source()],
-    activity: overrides.activity ?? [],
     interval_seconds: overrides.interval_seconds ?? 300,
+    next_digest_ms:
+      overrides.next_digest_ms === undefined ? null : overrides.next_digest_ms,
+    ...overrides.extra,
+  };
+}
+
+function lane(sourceId: number, overrides: Body = {}): Body {
+  return {
+    source_id: sourceId,
+    events: Array.from({ length: 24 }, (_, i) => (i % 5) * 10),
+    marks: Array.from({ length: 24 }, () => null),
+    need: null,
+    can_wait: 0,
+    ...overrides,
+  };
+}
+
+function lanes(items: Body[] = [lane(1)]): Reply {
+  return {
+    body: { first_hour_ms: Date.now() - 23 * H, hours: 24, lanes: items },
   };
 }
 
 function open(body: Body | Reply[], extra: Parameters<typeof stubApi>[0] = {}) {
+  window.history.replaceState(null, "", "/");
   const fetched = stubApi({
     "GET /api/health": healthy,
     "GET /api/auth/state": authState({ signed_in: true }),
@@ -140,91 +161,153 @@ function open(body: Body | Reply[], extra: Parameters<typeof stubApi>[0] = {}) {
       body: { values: { interval_seconds: 300 } },
     },
     "GET /api/dashboard": Array.isArray(body) ? body : { body },
+    "GET /api/sources/lanes": lanes(),
     ...extra,
   });
   render(<App />);
   return fetched;
 }
 
+function rows(region: HTMLElement): HTMLElement[] {
+  return Array.from(region.querySelectorAll<HTMLElement>("a.tr"));
+}
+
+// Every block that opens with this media query, joined.
+function withinMedia(media: string): string {
+  const opening = `@media ${media} {`;
+  const blocks: string[] = [];
+  for (
+    let start = css.indexOf(opening);
+    start >= 0;
+    start = css.indexOf(opening, start + 1)
+  ) {
+    const body = start + opening.length;
+    let depth = 1;
+    for (let i = body; i < css.length; i += 1) {
+      if (css[i] === "{") depth += 1;
+      if (css[i] === "}") depth -= 1;
+      if (depth === 0) {
+        blocks.push(css.slice(body, i));
+        break;
+      }
+    }
+  }
+  return blocks.join("\n");
+}
+
+// The body of the first rule whose whole selector is this one, inside the
+// given media query or anywhere without one.
+function rule(selector: string, media?: string): string {
+  const text = media === undefined ? css : withinMedia(media);
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return (
+    new RegExp(`(?:^|[{}]\\s*)${escaped} \\{([^}]*)\\}`).exec(text)?.[1] ?? ""
+  );
+}
+
 afterEach(() => {
   vi.useRealTimers();
 });
 
-test("asks for today from the browser's midnight", async () => {
+test("asks for today from the browser's midnight, and for a day of lanes", async () => {
   const fetched = open(dashboard());
-  await screen.findByText("Nothing needs your attention");
+  await screen.findByRole("heading", {
+    level: 1,
+    name: "Nothing needs your attention",
+  });
   const [call] = fetched.to("GET /api/dashboard");
   const midnight = new Date();
   midnight.setHours(0, 0, 0, 0);
   expect(call?.path).toBe(
     `/api/dashboard?day_start_ms=${String(midnight.getTime())}`,
   );
+  expect(fetched.to("GET /api/sources/lanes")[0]?.path).toBe(
+    "/api/sources/lanes?hours=24",
+  );
 });
 
-test("an untriaged need is marked Untriaged, and a new one New", async () => {
+test("one quiet host with no network and nothing read today shows no amber or red and no network", async () => {
+  const now = Date.now();
   open(
     dashboard({
-      needs: [
-        need({ reason: "untriaged", title: "ERROR waiting", issue_id: 50 }),
-        need({ reason: "new", title: "ERROR fresh", issue_id: 51 }),
-      ],
+      pipeline: {
+        events_read: 0,
+        candidates: 0,
+        patterns: 0,
+        known_or_ignored: 0,
+        triaged: 0,
+        digest_items: 0,
+        alerts: 0,
+      },
+      verdict: { last_run_ms: now - 30_000, next_run_ms: now + 270_000 },
     }),
   );
-  const panel = await screen.findByRole("region", { name: "Needs attention" });
-  const [waiting, fresh] = within(panel).getAllByRole("row").slice(1) as [
-    HTMLElement,
-    HTMLElement,
-  ];
-  expect(within(waiting).getByText("Untriaged")).toHaveClass("state", "new");
-  expect(within(waiting).queryByText("New")).toBeNull();
-  expect(within(fresh).getByText("New")).toHaveClass("state", "new");
+  expect(
+    await screen.findByRole("heading", {
+      level: 1,
+      name: "Nothing needs your attention",
+    }),
+  ).toBeInTheDocument();
+  expect(document.title).toBe("Overview · Panoptes");
+  expect(
+    screen.getByText(
+      `1 host, 1 stream. Last read ${clock(now - 30_000)}, next ${clock(now + 270_000)}.`,
+    ),
+  ).toBeInTheDocument();
+  expect(
+    document.querySelector(".mark.down, .mark.worse, .mark.new"),
+  ).toBeNull();
+
+  const needs = screen.getByRole("region", { name: "Needs attention" });
+  expect(rows(needs)).toHaveLength(0);
+  expect(screen.queryByRole("region", { name: "Can wait" })).toBeNull();
+
+  const hosts = screen.getByRole("region", { name: "Hosts" });
+  expect(within(hosts).queryByRole("heading", { level: 3 })).toBeNull();
+  expect(within(hosts).queryByText("No network")).toBeNull();
+  const host = within(hosts).getByRole("link", { name: /nas/ });
+  expect(host).toHaveAttribute("href", "/hosts/1");
+  expect(within(host).getByText("Quiet")).toHaveClass("state", "quiet");
+
+  const band = document.querySelector(".funnel path");
+  expect(band?.getAttribute("d")).not.toContain("NaN");
 });
 
-test("each verdict state shows its sentence and its state", async () => {
-  const cases: [Body, Body[], string, string, string][] = [
-    [
-      { state: "quiet" },
-      [],
-      "Nothing needs your attention",
-      "All quiet",
-      "quiet",
-    ],
+test("the verdict is withheld while the first read is out", async () => {
+  open([{ hang: true }]);
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "Overview" }),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("status")).toHaveTextContent("Reading the hub");
+  expect(screen.queryByText(/Nothing needs your attention/)).toBeNull();
+  expect(document.title).toBe("Overview · Panoptes");
+});
+
+test("each verdict state shows its sentence as the page title", async () => {
+  const cases: [Body, Body[], string][] = [
+    [{ state: "quiet" }, [], "Nothing needs your attention"],
     [
       { state: "attention", needs: 1 },
       [need()],
       "1 issue needs your attention",
-      "Attention",
-      "new",
     ],
     [
       { state: "attention", needs: 3 },
       [need(), need({ issue_id: 43 }), need({ issue_id: 44 })],
       "3 issues need your attention",
-      "Attention",
-      "new",
     ],
     [
       {
         state: "learning",
-        learning: [
-          {
-            source_id: 1,
-            name: "nas",
-            until_ms: LEARNS_UNTIL,
-          },
-        ],
+        learning: [{ source_id: 1, name: "nas", until_ms: LEARNS_UNTIL }],
       },
       [],
       "Learning what normal looks like",
-      "Learning",
-      "quiet",
     ],
     [
       { state: "reading", last_run_ms: null, next_run_ms: null },
       [],
       "Reading your sources…",
-      "Reading",
-      "quiet",
     ],
     [
       {
@@ -236,33 +319,27 @@ test("each verdict state shows its sentence and its state", async () => {
       },
       [],
       "Not watching anything yet",
-      "Not watching",
-      "quiet",
     ],
   ];
-  for (const [verdict, needs, sentence, word, mark] of cases) {
+  for (const [verdict, needs, sentence] of cases) {
     open(dashboard({ verdict, needs }));
-    const heading = await screen.findByRole("heading", {
-      level: 2,
-      name: sentence,
-    });
-    const region = heading.closest("section");
-    expect(region).not.toBeNull();
-    expect(within(region as HTMLElement).getByText(word)).toHaveClass(
-      "state",
-      mark,
-    );
+    await screen.findByRole("heading", { level: 1, name: sentence });
+    expect(document.title).toBe("Overview · Panoptes");
+    const main = screen.getByRole("main");
     if (verdict.state === "learning") {
-      expect(within(region as HTMLElement).getByText(/nas/)).toHaveTextContent(
+      expect(within(main).getByText(/nas learns/)).toHaveTextContent(
         `nas learns until ${clock(LEARNS_UNTIL)}`,
       );
     }
     if (verdict.state === "empty") {
-      expect(
-        within(region as HTMLElement).getByRole("link", { name: "Hosts" }),
-      ).toHaveAttribute("href", "/hosts");
+      expect(within(main).getByRole("link", { name: "Hosts" })).toHaveAttribute(
+        "href",
+        "/hosts",
+      );
     }
-    // The verdict is read fresh each time, so no stale note.
+    if (verdict.state === "reading") {
+      expect(within(main).getByText(/No run has finished yet/)).toBeVisible();
+    }
     expect(
       screen.queryByText(/could not be refreshed|more than two intervals/),
     ).toBeNull();
@@ -272,407 +349,103 @@ test("each verdict state shows its sentence and its state", async () => {
   }
 });
 
-test("the figures come from the dashboard and the Issues count is what needs attention", async () => {
+test("the Issues count is what needs attention", async () => {
   open(
-    dashboard({
-      verdict: { state: "attention", needs: 3 },
-      needs: [need()],
-      kpis: { streams_watched: 20, streams_total: 24, open_issues: 215 },
-    }),
+    dashboard({ verdict: { state: "attention", needs: 3 }, needs: [need()] }),
   );
   await screen.findByText("3 issues need your attention");
-  const figures = screen.getByRole("list", { name: "Today in figures" });
-  expect(
-    within(figures).getByText("Streams watched").nextSibling,
-  ).toHaveTextContent("20 of 24");
-  const open_ = within(figures).getByText("Open issues")
-    .nextSibling as HTMLElement;
-  expect(open_).toHaveTextContent("215");
-  expect(open_).toHaveClass("att");
-  expect(
-    within(figures).getByText("Events today").nextSibling,
-  ).toHaveTextContent("184,302");
-  expect(
-    within(figures).getByText("Patterns today").nextSibling,
-  ).toHaveTextContent("47");
   expect(screen.getByRole("link", { name: /Issues/ })).toHaveTextContent(
     "Issues3",
   );
 });
 
-test("the figures and the pipeline say what they count", async () => {
-  open(dashboard());
-  const figures = await screen.findByRole("list", { name: "Today in figures" });
-  expect(
-    within(figures).getByText("Events today").closest("li"),
-  ).toHaveTextContent("logged since midnight");
-  const panel = screen.getByRole("region", { name: "Today's pipeline" });
-  expect(
-    within(panel).getByText("Events read").closest("li"),
-  ).toHaveTextContent("read by runs since midnight, history included");
-});
-
-test("the streams are headed by their last log line, the source by its last read", async () => {
-  open(dashboard());
-  const panel = await screen.findByRole("region", { name: "Sources" });
-  expect(
-    within(panel)
-      .getAllByRole("columnheader", { hidden: true })
-      .map((th) => th.textContent),
-  ).toEqual([
-    "Source",
-    "Status",
-    "Events",
-    "Last read",
-    "Streams",
-    "Last log line",
-  ]);
-});
-
-test("a Home Assistant source is a card of its core, Supervisor, host and add-ons", async () => {
-  open(
-    dashboard({
-      sources: [
-        source(),
-        source({
-          id: 2,
-          name: "Home Assistant",
-          kind: "home_assistant",
-          events_per_hour: 185,
-          streams: [
-            stream({ id: 21, name: "Home Assistant Core", key: "core" }),
-            stream({ id: 22, name: "Supervisor", key: "supervisor" }),
-            stream({ id: 23, name: "Home Assistant OS", key: "host" }),
-            stream({
-              id: 24,
-              name: "Example MQTT",
-              key: "addon:example_mqtt",
-              state: "silent",
-            }),
-          ],
-        }),
-      ],
-    }),
-  );
-  const panel = await screen.findByRole("region", { name: "Sources" });
-  // The name already says what it is, so the kind is not said twice.
-  const toggle = within(panel).getByRole("button", {
-    name: "Home Assistant",
-  });
-  expect(toggle).toHaveAttribute("aria-expanded", "false");
-  expect(within(panel).getByText("Home Assistant · 4 streams")).toBeVisible();
-  fireEvent.click(toggle);
-  for (const [name, id] of [
-    ["Home Assistant Core", 21],
-    ["Supervisor", 22],
-    ["Home Assistant OS", 23],
-    ["Example MQTT", 24],
-  ] as const) {
-    expect(within(panel).getByRole("link", { name })).toHaveAttribute(
-      "href",
-      `/logs?stream=${String(id)}`,
-    );
-  }
-});
-
-test("a Home Assistant source with another name is labelled by its kind", async () => {
-  open(
-    dashboard({
-      sources: [
-        source({ id: 2, name: "Cabin", kind: "home_assistant", streams: [] }),
-      ],
-    }),
-  );
-  const panel = await screen.findByRole("region", { name: "Sources" });
-  expect(
-    within(panel).getByRole("button", { name: "Home Assistant · Cabin" }),
-  ).toBeInTheDocument();
-});
-
-test("a source with no streams has no streams heading", async () => {
-  open(dashboard({ sources: [source({ streams: [] })] }));
-  const panel = await screen.findByRole("region", { name: "Sources" });
-  expect(
-    within(panel).queryByRole("columnheader", {
-      name: "Last log line",
-      hidden: true,
-    }),
-  ).toBeNull();
-});
-
-test("needs rows link to their issue and say how long", async () => {
+test("a need row shows its state, title, summary, alert, where, seen and since", async () => {
+  const sent = new Date().setHours(13, 12, 0, 0);
+  const since = Date.now() - 52 * MIN;
   open(
     dashboard({
       verdict: { state: "attention", needs: 24 },
+      sources: [
+        source({ id: 1, name: "db-1", state: "attention" }),
+        source({ id: 2, name: "backup-1", state: "unreachable" }),
+      ],
       needs: [
+        need({
+          reason: "worse",
+          title: "Replication is falling further behind",
+          source: { id: 1, name: "db-1" },
+          stream: { id: 11, name: "postgres" },
+          summary: "The standby is 2.1 GB behind.",
+          alert_sent_ms: sent,
+          count: 41,
+          since_ms: since,
+        }),
         need({
           reason: "unreachable",
           title: "The source cannot be reached",
           issue_id: null,
+          source: { id: 2, name: "backup-1" },
           stream: null,
-          since_ms: Date.now() - 14 * MIN - 5_000,
           count: 1,
           level: null,
-          error: "Cannot connect to the Docker daemon.",
+          error: "Cannot connect to the agent.",
           muted: true,
         }),
-        need({ reason: "worse", since_ms: Date.now() - 52 * MIN - 5_000 }),
-        need({
-          reason: "silent",
-          title: "No logs for 26 hours",
-          issue_id: 44,
-          since_ms: Date.now() - 26 * H - 5_000,
-          count: 1,
-        }),
+        need({ reason: "urgent", issue_id: 45, title: "ERROR urgent" }),
       ],
       needs_more: 21,
     }),
+    {
+      "GET /api/sources/lanes": lanes([lane(1), lane(2)]),
+    },
   );
-  const panel = await screen.findByRole("region", { name: "Needs attention" });
-  const rows = within(panel).getAllByRole("row").slice(1);
-  expect(rows).toHaveLength(3);
-
-  const [down, worse, silent] = rows as [HTMLElement, HTMLElement, HTMLElement];
-  expect(within(down).getByText("Unreachable")).toHaveClass("state", "down");
-  expect(within(down).getByText("Muted")).toHaveClass("fact");
-  expect(within(down).queryByRole("link")).toBeNull();
-  expect(
-    within(down).getByText("The source cannot be reached"),
-  ).toBeInTheDocument();
-  expect(
-    within(down).getByText("Cannot connect to the Docker daemon."),
-  ).toBeInTheDocument();
-  expect(within(down).getByText("docker · nas")).toBeInTheDocument();
-  expect(within(down).getByText("14 min")).toBeInTheDocument();
-
+  const region = await screen.findByRole("region", { name: "Needs attention" });
+  const [worse, down, urgent] = rows(region) as [
+    HTMLElement,
+    HTMLElement,
+    HTMLElement,
+  ];
+  expect(worse).toHaveAttribute("href", "/issues/42");
   expect(within(worse).getByText("Worse")).toHaveClass("state", "worse");
-  expect(within(worse).queryByText("Muted")).toBeNull();
   expect(
-    within(worse).getByRole("link", { name: "ERROR one" }),
-  ).toHaveAttribute("href", "/issues/42");
-  expect(within(worse).getByText("Seen 5 times")).toBeInTheDocument();
-  expect(within(worse).getByText("app · docker · nas")).toBeInTheDocument();
-  expect(within(worse).getByText("52 min")).toBeInTheDocument();
-
-  expect(within(silent).getByText("Silent")).toHaveClass("state", "quiet");
-  expect(within(silent).getByText("26 h")).toBeInTheDocument();
-
-  expect(
-    within(panel).getByRole("link", { name: "and 21 more" }),
-  ).toHaveAttribute("href", "/issues");
-});
-
-test("a source with a problem opens its streams", async () => {
-  open(
-    dashboard({
-      verdict: { state: "attention", needs: 1 },
-      needs: [need()],
-      sources: [
-        source({
-          id: 1,
-          name: "quiet-host",
-          streams: [stream({ id: 1, name: "web" })],
-        }),
-        source({
-          id: 2,
-          name: "busy-host",
-          state: "attention",
-          open_issues: 1,
-          streams: [
-            stream({
-              id: 2,
-              name: "worker",
-              state: "attention",
-              open_issues: 1,
-            }),
-            stream({
-              id: 3,
-              name: "relay",
-              state: "no_logs",
-              no_logs:
-                "logs unavailable: the none log driver cannot be read back",
-            }),
-          ],
-        }),
-      ],
-    }),
-  );
-  const panel = await screen.findByRole("region", { name: "Sources" });
-  expect(within(panel).getByText("2 sources · 3 streams")).toBeInTheDocument();
-  const quiet = within(panel).getByRole("button", { name: /quiet-host/ });
-  const busy = within(panel).getByRole("button", { name: /busy-host/ });
-  expect(quiet).toHaveAttribute("aria-expanded", "false");
-  expect(busy).toHaveAttribute("aria-expanded", "true");
-  expect(within(panel).queryByRole("link", { name: "web" })).toBeNull();
-  const worker = within(panel).getByRole("link", { name: "worker" });
-  expect(worker).toHaveAttribute("href", "/logs?stream=2");
-  expect(within(panel).getByText(/none log driver/)).toBeInTheDocument();
-  expect(within(panel).getByText("No logs")).toHaveClass("state", "quiet");
-
-  fireEvent.click(quiet);
-  expect(quiet).toHaveAttribute("aria-expanded", "true");
-  expect(within(panel).getByRole("link", { name: "web" })).toBeInTheDocument();
-  fireEvent.click(busy);
-  expect(within(panel).queryByRole("link", { name: "worker" })).toBeNull();
-});
-
-test("a Docker host read through an agent is named as docker · media-box", async () => {
-  open(
-    dashboard({
-      sources: [
-        source(),
-        source({ id: 5, name: "media-box", kind: "docker_agent" }),
-      ],
-    }),
-  );
-  const panel = await screen.findByRole("region", { name: "Sources" });
-  expect(within(panel).getByText("docker · media-box")).toBeInTheDocument();
-  expect(within(panel).getByText("docker · nas")).toBeInTheDocument();
-});
-
-test("an unreachable source opens and says why", async () => {
-  open(
-    dashboard({
-      verdict: { state: "attention", needs: 1 },
-      sources: [
-        source({
-          state: "unreachable",
-          error: "Cannot connect to the Docker daemon.",
-        }),
-      ],
-    }),
-  );
-  const panel = await screen.findByRole("region", { name: "Sources" });
-  expect(within(panel).getByRole("button", { name: /nas/ })).toHaveAttribute(
-    "aria-expanded",
-    "true",
-  );
-  expect(within(panel).getByText("Unreachable")).toHaveClass("state", "down");
-  expect(
-    within(panel).getByText("Cannot connect to the Docker daemon."),
+    within(worse).getByText("Replication is falling further behind"),
   ).toBeInTheDocument();
-});
-
-test("a stream that could not be read needs attention and says why", async () => {
-  const reason = "Docker stopped sending this stream's log.";
-  open(
-    dashboard({
-      verdict: { state: "attention", needs: 1 },
-      needs: [
-        need({
-          reason: "unread",
-          title: "The stream could not be read",
-          issue_id: null,
-          since_ms: Date.now() - 4 * MIN - 5_000,
-          count: 1,
-          level: null,
-          error: reason,
-        }),
-      ],
-      sources: [
-        source({
-          state: "attention",
-          streams: [stream({ state: "unread", error: reason })],
-        }),
-      ],
-    }),
-  );
-  const needs = await screen.findByRole("region", { name: "Needs attention" });
-  const [row] = within(needs).getAllByRole("row").slice(1) as [HTMLElement];
-  expect(within(row).getByText("Not read")).toHaveClass("state", "new");
-  expect(within(row).queryByRole("link")).toBeNull();
   expect(
-    within(row).getByText("The stream could not be read"),
+    within(worse).getByText("The standby is 2.1 GB behind."),
   ).toBeInTheDocument();
-  expect(within(row).getByText(reason)).toBeInTheDocument();
-  expect(within(row).getByText("app · docker · nas")).toBeInTheDocument();
-  expect(within(row).getByText("4 min")).toBeInTheDocument();
-
-  const panel = screen.getByRole("region", { name: "Sources" });
-  const app = within(panel).getByRole("link", { name: "app" });
-  const streamRow = app.closest("tr") as HTMLElement;
-  expect(within(streamRow).getByText("Not read")).toHaveClass("state", "new");
-  expect(within(streamRow).getByText(reason)).toHaveClass("sub", "problem");
-});
-
-test("pipeline bars use a log scale and show the counts as text", async () => {
-  open(
-    dashboard({
-      pipeline: {
-        events_read: 99999,
-        candidates: 999,
-        patterns: 9,
-        known_or_ignored: 0,
-        new_issues: 1,
-        runs: 12,
-      },
-    }),
-  );
-  const panel = await screen.findByRole("region", { name: "Today's pipeline" });
-  const stages = within(panel).getAllByRole("listitem");
-  const read = stages.map((item) => [
-    item.querySelector(".name")?.textContent,
-    item.querySelector(".val")?.textContent,
-    item.querySelector<HTMLElement>(".fill")?.style.width,
-  ]);
-  expect(read).toEqual([
-    ["Events read", "99,999", "100%"],
-    ["Warnings or errors", "999", "60%"],
-    ["Distinct patterns", "9", "20%"],
-    ["Known or ignored", "0", "0%"],
-    // log10(2) / 5 is about 6 %, still visible.
-    ["New issues", "1", "6.0206%"],
-  ]);
-  expect(within(panel).getByText("since midnight")).toBeInTheDocument();
-  expect(within(panel).getByText(/12 runs/)).toBeInTheDocument();
-});
-
-test("recent activity shows its text and links to an issue", async () => {
-  open(
-    dashboard({
-      activity: [
-        {
-          at_ms: new Date().setHours(0, 5, 0, 0),
-          kind: "issue",
-          text: 'app: "ERROR one" appeared',
-          issue_id: 42,
-        },
-        {
-          at_ms: Date.now() - 2 * MIN,
-          kind: "change",
-          text: "app image changed",
-          issue_id: null,
-        },
-      ],
-    }),
-  );
-  const panel = await screen.findByRole("region", { name: "Recent activity" });
-  expect(
-    within(panel).getByRole("link", { name: 'app: "ERROR one" appeared' }),
-  ).toHaveAttribute("href", "/issues/42");
-  expect(within(panel).getByText("00:05")).toBeInTheDocument();
-  expect(within(panel).getByText("app image changed")).toBeInTheDocument();
-});
-
-test('need shows "Alert sent 13:13"', async () => {
-  const sent = new Date().setHours(13, 13, 0, 0);
-  open(
-    dashboard({
-      verdict: { state: "attention", needs: 2 },
-      needs: [
-        need({ alert_sent_ms: sent }),
-        need({ issue_id: 43, title: "ERROR two" }),
-      ],
-    }),
-  );
-  const needs = await screen.findByRole("region", { name: "Needs attention" });
-  const table = within(needs).getByRole("table");
-  const [alerted, quiet] = within(table).getAllByRole("row").slice(1);
-  const tag = within(alerted as HTMLElement).getByText("Alert sent 13:13");
-  // A fact, not a state: a tag without a state's mark.
+  const tag = within(worse).getByText("Alert sent 13:12");
   expect(tag).toHaveClass("fact", "sent");
   expect(tag.querySelector(".mark")).toBeNull();
-  expect(within(quiet as HTMLElement).queryByText(/Alert sent/)).toBeNull();
+  const where = worse.querySelector(".where") as HTMLElement;
+  expect(Array.from(where.children).map((c) => c.textContent)).toEqual([
+    "db-1",
+    "postgres",
+  ]);
+  expect(worse.querySelector(".seen")).toHaveTextContent("41");
+  expect(worse.querySelector(".since")).toHaveTextContent(clock(since));
+
+  // A need without an issue goes to its host, and says why under its title.
+  expect(down).toHaveAttribute("href", "/hosts/2");
+  expect(within(down).getByText("Unreachable")).toHaveClass("state", "down");
+  expect(within(down).getByText("Muted")).toHaveClass("fact");
+  expect(
+    within(down).getByText("Cannot connect to the agent."),
+  ).toBeInTheDocument();
+  expect(within(down).getByText("the whole host")).toBeInTheDocument();
+  expect(down.querySelector(".seen")?.textContent).toBe("");
+  expect(within(worse).queryByText("Muted")).toBeNull();
+
+  expect(within(urgent).getByText("Urgent")).toHaveClass("state", "new");
+  expect(
+    within(urgent).getByText("The model judged this urgent."),
+  ).toBeInTheDocument();
+
+  expect(
+    within(region).getByRole("link", { name: "and 21 more" }),
+  ).toHaveAttribute("href", "/issues");
+  expect(
+    within(region).getByRole("link", { name: "All issues" }),
+  ).toHaveAttribute("href", "/issues");
 });
 
 test("an alert sent on an earlier day names the day", async () => {
@@ -687,216 +460,268 @@ test("an alert sent on an earlier day names the day", async () => {
   expect(screen.getByText(`Alert sent ${clock(sent)}`)).toBeInTheDocument();
 });
 
-test("alert and digest lines in the activity link where they can", async () => {
+test("an untriaged need is marked Untriaged, and a new one New", async () => {
   open(
     dashboard({
-      activity: [
-        {
-          at_ms: Date.now() - MIN,
-          kind: "alert",
-          text: "Alert sent: zigbee2mqtt",
-          issue_id: null,
-          digest_id: null,
-        },
-        {
-          at_ms: Date.now() - 2 * MIN,
-          kind: "digest",
-          text: "Daily digest sent",
-          issue_id: null,
-          digest_id: 7,
-        },
-        {
-          at_ms: Date.now() - 3 * MIN,
-          kind: "delivery",
-          text: "A notification could not be delivered",
-          issue_id: null,
-          digest_id: null,
-        },
+      verdict: { state: "attention", needs: 2 },
+      needs: [
+        need({ reason: "untriaged", title: "ERROR waiting", issue_id: 50 }),
+        need({ reason: "new", title: "ERROR fresh", issue_id: 51 }),
       ],
     }),
   );
-  const panel = await screen.findByRole("region", { name: "Recent activity" });
-  expect(
-    within(panel).getByText("Alert sent: zigbee2mqtt"),
-  ).toBeInTheDocument();
-  expect(
-    within(panel).queryByRole("link", { name: "Alert sent: zigbee2mqtt" }),
-  ).toBeNull();
-  expect(
-    within(panel).getByRole("link", { name: "Daily digest sent" }),
-  ).toHaveAttribute("href", "/digests/7");
-  expect(
-    within(panel).getByText("A notification could not be delivered"),
-  ).toBeInTheDocument();
+  const region = await screen.findByRole("region", { name: "Needs attention" });
+  const [waiting, fresh] = rows(region) as [HTMLElement, HTMLElement];
+  expect(within(waiting).getByText("Untriaged")).toHaveClass("state", "new");
+  expect(within(waiting).queryByText("New")).toBeNull();
+  expect(within(fresh).getByText("New")).toHaveClass("state", "new");
 });
 
-test("shows the model stages and today's cost", async () => {
-  open(
-    dashboard({
-      model: { state: "on", reason: null, sentence: null },
-      pipeline: {
-        new_issues: 5,
-        triaged: 4,
-        model_cost_usd: "0.004213",
-        digest_items: 1,
-        alerts: 0,
-      },
-    }),
-  );
-  const panel = await screen.findByRole("region", { name: "Today's pipeline" });
-  const stages = within(panel).getAllByRole("listitem");
-  const read = stages.map((item) => [
-    item.querySelector(".name")?.textContent,
-    item.querySelector(".val")?.textContent,
-    item.classList.contains("lit"),
-  ]);
-  expect(read.slice(4)).toEqual([
-    ["New issues", "5", false],
-    ["Sent to the model", "4 $0.0042", true],
-    ["Digest items", "1", false],
-    ["Alerts", "0", true],
-  ]);
-  expect(
-    within(panel).getByText(/12 runs since midnight\./),
-  ).toBeInTheDocument();
-  expect(within(panel).queryByRole("link")).toBeNull();
-});
-
-test("keeps the model stages once it has worked today, even if it is off now", async () => {
-  open(
-    dashboard({
-      model: { state: "off", reason: "capped" },
-      pipeline: { triaged: 2, model_cost_usd: "0.100000" },
-    }),
-  );
-  const panel = await screen.findByRole("region", { name: "Today's pipeline" });
-  expect(within(panel).getByText("Sent to the model")).toBeInTheDocument();
-  expect(within(panel).getByText("$0.10")).toBeInTheDocument();
-});
-
-test("stops at new issues without the model", async () => {
-  open(dashboard());
-  const panel = await screen.findByRole("region", { name: "Today's pipeline" });
-  expect(within(panel).getAllByRole("listitem")).toHaveLength(5);
-  expect(within(panel).queryByText("Sent to the model")).toBeNull();
-  expect(within(panel).queryByText(/later version/)).toBeNull();
-});
-
-test("says it runs without the model and links to the fix", async () => {
-  open(
-    dashboard({
-      model: {
-        state: "off",
-        reason: "capped",
-        sentence: "The monthly cap is reached, so issues are judged by rules.",
-      },
-    }),
-  );
-  const panel = await screen.findByRole("region", { name: "Today's pipeline" });
-  expect(
-    within(panel).getByText(/The monthly cap is reached/),
-  ).toBeInTheDocument();
-  expect(within(panel).getByRole("link", { name: "Spending" })).toHaveAttribute(
-    "href",
-    "/settings/spending",
-  );
-  const banner = screen.getByRole("region", {
-    name: "Nothing needs your attention",
-  });
-  expect(
-    within(banner).getByText(/The monthly cap is reached/),
-  ).toBeInTheDocument();
-});
-
-test("says the provider failed", async () => {
-  open(
-    dashboard({
-      model: {
-        state: "failing",
-        reason: null,
-        sentence: "The provider did not answer, so issues are judged by rules.",
-      },
-    }),
-  );
-  const panel = await screen.findByRole("region", { name: "Today's pipeline" });
-  expect(within(panel).getByText(/did not answer/)).toBeInTheDocument();
-  expect(
-    within(panel).getByRole("link", { name: "Model providers" }),
-  ).toHaveAttribute("href", "/settings/model");
-});
-
-test("says nothing about the model in the banner when it is on", async () => {
-  open(dashboard({ model: { state: "on", reason: null, sentence: null } }));
-  const banner = await screen.findByRole("region", {
-    name: "Nothing needs your attention",
-  });
-  expect(within(banner).queryByRole("link")).toBeNull();
-});
-
-test("leaves the model out of the banner when nothing is watched", async () => {
-  open(
-    dashboard({
-      verdict: { state: "empty", streams: 0, sources: 0 },
-      model: { state: "off", reason: "no_provider", sentence: "Rules only." },
-    }),
-  );
-  const banner = await screen.findByRole("region", {
-    name: "Not watching anything yet",
-  });
-  expect(within(banner).queryByText(/Rules only/)).toBeNull();
-});
-
-test("labels an urgent need", async () => {
+test("a stream that could not be read needs attention and says why", async () => {
+  const reason = "Docker stopped sending this stream's log.";
   open(
     dashboard({
       verdict: { state: "attention", needs: 1 },
-      needs: [need({ reason: "urgent" })],
+      needs: [
+        need({
+          reason: "unread",
+          title: "The stream could not be read",
+          issue_id: null,
+          count: 1,
+          level: null,
+          error: reason,
+        }),
+      ],
     }),
   );
-  const row = (await screen.findByRole("link", { name: "ERROR one" })).closest(
-    "tr",
-  ) as HTMLElement;
-  expect(within(row).getByText("Urgent")).toHaveClass("state", "new");
-  expect(within(row).getByText("The model judged this urgent.")).toHaveClass(
-    "sub",
-  );
+  const region = await screen.findByRole("region", { name: "Needs attention" });
+  const [row] = rows(region) as [HTMLElement];
+  expect(row).toHaveAttribute("href", "/hosts/1");
+  expect(within(row).getByText("Not read")).toHaveClass("state", "new");
+  expect(within(row).getByText(reason)).toBeInTheDocument();
 });
 
-test("hostile text from the API renders as text and wraps", async () => {
+test("a folded need links to its host's issues and counts what it holds", async () => {
+  open(
+    dashboard({
+      verdict: { state: "attention", needs: 1 },
+      sources: [
+        source({ id: 4, name: "ha-frontdesk", kind: "home_assistant" }),
+      ],
+      needs: [
+        need({
+          title: "12 repairs are open in Home Assistant",
+          issue_id: null,
+          source: { id: 4, name: "ha-frontdesk" },
+          stream: null,
+          count: 12,
+          fold: "4:repair:new",
+          folded: 12,
+        }),
+      ],
+    }),
+    { "GET /api/sources/lanes": lanes([lane(4)]) },
+  );
+  const region = await screen.findByRole("region", { name: "Needs attention" });
+  const [row] = rows(region) as [HTMLElement];
+  expect(row).toHaveAttribute("href", "/issues?source=4");
+  expect(
+    within(row).getByText("12 repairs are open in Home Assistant"),
+  ).toBeInTheDocument();
+  expect(row.querySelector(".seen")).toHaveTextContent("12");
+});
+
+test("can wait lists five, links to the rest and says when the digest goes", async () => {
+  const digest = new Date();
+  digest.setDate(digest.getDate() + 1);
+  digest.setHours(8, 0, 0, 0);
+  const waiting = Array.from({ length: 5 }, (_, i) =>
+    need({
+      reason: "digest",
+      issue_id: 60 + i,
+      title: `Slow query ${String(i)}`,
+    }),
+  );
+  open(
+    dashboard({
+      can_wait: waiting,
+      can_wait_more: 4,
+      next_digest_ms: digest.getTime(),
+    }),
+  );
+  const region = await screen.findByRole("region", { name: "Can wait" });
+  const found = rows(region);
+  expect(found).toHaveLength(5);
+  expect(found[0]).toHaveAttribute("href", "/issues/60");
+  expect(within(found[0] as HTMLElement).getByText("Digest")).toHaveClass(
+    "state",
+    "quiet",
+  );
+  expect(
+    within(region).getByText(
+      `The next digest goes out at ${clock(digest.getTime())}.`,
+    ),
+  ).toBeInTheDocument();
+  expect(
+    within(region).getByRole("link", { name: "and 4 more" }),
+  ).toHaveAttribute("href", "/issues?severity=digest");
+});
+
+test("there are no figure tiles, no pipeline bars and no activity", async () => {
+  open(
+    dashboard({
+      extra: {
+        kpis: {
+          streams_watched: 1,
+          streams_total: 1,
+          open_issues: 215,
+          events_today: 7,
+          patterns_today: 47,
+        },
+        activity: [
+          {
+            at_ms: Date.now(),
+            kind: "change",
+            text: "app image changed",
+            issue_id: null,
+            digest_id: null,
+          },
+        ],
+      },
+    }),
+  );
+  await screen.findByText("Nothing needs your attention");
+  expect(screen.queryByRole("list", { name: "Today in figures" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Recent activity" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Today's pipeline" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Sources" })).toBeNull();
+  expect(screen.queryByText("app image changed")).toBeNull();
+  expect(screen.queryByText("215")).toBeNull();
+});
+
+test("the hosts are listed by network, troubled first, each with its words and a day of bars", async () => {
+  open(
+    dashboard({
+      verdict: { state: "attention", needs: 2, sources: 5 },
+      sources: [
+        source({ id: 1, name: "web-1", network: "Office" }),
+        source({ id: 2, name: "web-2", network: "Office" }),
+        source({
+          id: 3,
+          name: "db-1",
+          network: "Warehouse",
+          state: "attention",
+        }),
+        source({ id: 4, name: "ha-frontdesk", kind: "home_assistant" }),
+        source({
+          id: 5,
+          name: "backup-1",
+          network: "Warehouse",
+          state: "unreachable",
+        }),
+      ],
+    }),
+    {
+      "GET /api/sources/lanes": lanes([
+        lane(1),
+        lane(2),
+        lane(3, {
+          need: { reason: "worse", title: "Replication", stream: "postgres" },
+        }),
+        lane(4, { can_wait: 2 }),
+        lane(5, {
+          need: {
+            reason: "unreachable",
+            title: "backup-1 cannot be reached",
+            stream: null,
+          },
+        }),
+      ]),
+    },
+  );
+  const hosts = await screen.findByRole("region", { name: "Hosts" });
+  await within(hosts).findByText("Worse, postgres");
+  // Warehouse has a host in trouble, so it comes before Office.
+  expect(
+    within(hosts)
+      .getAllByRole("heading", { level: 3 })
+      .map((h) => h.textContent),
+  ).toEqual(["Warehouse", "Office", "No network"]);
+  const links = within(hosts)
+    .getAllByRole("link")
+    .filter((a) => a.classList.contains("host-row"));
+  expect(links.map((a) => a.getAttribute("href"))).toEqual([
+    "/hosts/5",
+    "/hosts/3",
+    "/hosts/1",
+    "/hosts/2",
+    "/hosts/4",
+  ]);
+  const words = links.map((a) => a.querySelector(".state")?.textContent);
+  expect(words).toEqual([
+    "Unreachable",
+    "Worse, postgres",
+    "Quiet",
+    "Quiet",
+    "Quiet, 2 can wait",
+  ]);
+  for (const link of links) {
+    const spark = link.querySelector(".spark");
+    expect(spark).toHaveAttribute("aria-hidden", "true");
+    expect(spark?.querySelectorAll("i")).toHaveLength(24);
+  }
+});
+
+test("the hosts keep their names and states when the hours cannot be read", async () => {
+  open(
+    dashboard({
+      sources: [source({ state: "unreachable", name: "backup-1" })],
+    }),
+    { "GET /api/sources/lanes": { status: 500, body: { detail: "Busy." } } },
+  );
+  const hosts = await screen.findByRole("region", { name: "Hosts" });
+  expect(
+    await within(hosts).findByText("The last hours could not be read."),
+  ).toBeInTheDocument();
+  const link = within(hosts).getByRole("link", { name: /backup-1/ });
+  expect(within(link).getByText("Unreachable")).toHaveClass("state", "down");
+  expect(link.querySelector(".spark")).toBeNull();
+});
+
+test("hostile text from the API renders as text", async () => {
   const hostile = "<script>alert(1)</script>";
   open(
     dashboard({
       verdict: { state: "attention", needs: 1 },
-      needs: [need({ title: hostile, stream: { id: 11, name: hostile } })],
-      sources: [
-        source({
-          name: hostile,
-          state: "attention",
-          streams: [stream({ name: hostile, state: "attention" })],
+      needs: [
+        need({
+          title: hostile,
+          summary: hostile,
+          stream: { id: 11, name: hostile },
+          source: { id: 1, name: hostile },
         }),
       ],
-      activity: [
-        { at_ms: Date.now(), kind: "change", text: hostile, issue_id: null },
-      ],
+      sources: [source({ name: hostile, network: hostile })],
     }),
   );
   await screen.findByText("1 issue needs your attention");
   expect(document.querySelector("script")).toBeNull();
   expect(
     screen.getAllByText(hostile, { exact: false }).length,
-  ).toBeGreaterThanOrEqual(4);
+  ).toBeGreaterThanOrEqual(5);
 });
 
-test("refreshes every interval and on focus, and says when it is stale", async () => {
+test("refreshes every interval and on focus, and the stale note still shows", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const fetched = open([
     { body: dashboard({ interval_seconds: 60 }) },
-    { body: dashboard({ interval_seconds: 60, kpis: { events_today: 7 } }) },
-    { body: dashboard({ interval_seconds: 60, kpis: { events_today: 8 } }) },
+    { body: dashboard({ interval_seconds: 60, verdict: { streams: 7 } }) },
+    { body: dashboard({ interval_seconds: 60, verdict: { streams: 8 } }) },
     { status: 502 },
   ]);
   await screen.findByText("Nothing needs your attention");
   expect(fetched.to("GET /api/dashboard")).toHaveLength(1);
+  expect(fetched.to("GET /api/sources/lanes")).toHaveLength(1);
 
   // Preact installs the timer up to 100 ms after the render, so a whole interval
   // is not always enough.
@@ -904,13 +729,14 @@ test("refreshes every interval and on focus, and says when it is stale", async (
     await vi.advanceTimersByTimeAsync(61_000);
   });
   expect(fetched.to("GET /api/dashboard")).toHaveLength(2);
-  expect(await screen.findByText("7")).toBeInTheDocument();
+  expect(await screen.findByText(/7 streams/)).toBeInTheDocument();
+  expect(fetched.to("GET /api/sources/lanes")).toHaveLength(2);
 
   await act(() => {
     fireEvent.focus(window);
   });
   expect(fetched.to("GET /api/dashboard")).toHaveLength(3);
-  expect(await screen.findByText("8")).toBeInTheDocument();
+  expect(await screen.findByText(/8 streams/)).toBeInTheDocument();
 
   // The hub stops answering: the verdict stays, but says how old it is.
   await act(async () => {
@@ -942,6 +768,9 @@ test("a dashboard the hub refuses says so and can be read again", async () => {
   ]);
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "The database is busy.",
+  );
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+    "Overview",
   );
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(
@@ -976,32 +805,21 @@ test("a read the hub never answers is given up, and the verdict says it is old",
   expect(screen.getByText(/could not be refreshed/)).toBeInTheDocument();
 });
 
-test("times on the page move on between reads", async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
-  open(dashboard());
-  const panel = await screen.findByRole("region", { name: "Sources" });
-  expect(within(panel).getByText("2 min ago")).toBeInTheDocument();
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(61_000);
-  });
-  expect(within(panel).getByText("3 min ago")).toBeInTheDocument();
-});
-
-test("writes today's cost as unknown when a call had no known cost", async () => {
-  open(
-    dashboard({
-      model: { state: "on", reason: null, sentence: null },
-      pipeline: { triaged: 4, model_cost_known: false },
-    }),
+test("on a phone the band goes and the figures are three to a row", () => {
+  expect(rule(".funnel svg", "(max-width: 719px)")).toContain("display: none;");
+  expect(rule(".funnel .stages", "(max-width: 719px)")).toContain(
+    "grid-template-columns: repeat(3, minmax(0, 1fr));",
   );
-  const panel = await screen.findByRole("region", { name: "Today's pipeline" });
-  expect(within(panel).getByText("cost unknown")).toBeInTheDocument();
-  expect(within(panel).queryByText("$0.00")).toBeNull();
 });
 
-test("stops at new issues when only rules and templates worked today", async () => {
-  open(dashboard({ pipeline: { triaged: 0, digest_items: 2, alerts: 1 } }));
-  const panel = await screen.findByRole("region", { name: "Today's pipeline" });
-  expect(within(panel).getAllByRole("listitem")).toHaveLength(5);
-  expect(within(panel).queryByText("Sent to the model")).toBeNull();
+test("long titles and names shrink inside their cells, never widening the page", () => {
+  expect(rule(".what")).toContain("min-width: 0;");
+  const title = rule(".what .t");
+  expect(
+    title.includes("overflow-wrap: anywhere;") ||
+      title.includes("text-overflow: ellipsis;"),
+  ).toBe(true);
+  expect(rule(".funnel .v")).toContain("overflow-wrap: anywhere;");
+  expect(rule(".host-row .n")).toContain("min-width: 0;");
+  expect(rule(".tr .where")).toContain("min-width: 0;");
 });

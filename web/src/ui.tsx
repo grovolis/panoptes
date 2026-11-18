@@ -12,13 +12,15 @@ export function useTitle(title: string) {
   }, [title]);
 }
 
-// The crumbs, if any, go above the title and the meta line under it.
+// The crumbs, if any, go above the title and the meta line under it. The tab
+// names the page when its heading is a sentence that changes, as a verdict is.
 export function PageHead(props: {
   title: string;
+  tab?: string;
   children?: ComponentChildren;
   meta?: ComponentChildren;
 }) {
-  useTitle(props.title);
+  useTitle(props.tab ?? props.title);
   return (
     <div class="page-head">
       {props.children}
