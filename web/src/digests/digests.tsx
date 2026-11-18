@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import { dateOf } from "../format";
 import { Link } from "../router";
-import { Badge, Button, ErrorAlert, messageOf, PageHead, Panel } from "../ui";
+import { deliveredState } from "../states";
+import { Button, ErrorAlert, messageOf, PageHead, Panel, State } from "../ui";
 
 export type DigestRow = {
   id: number;
@@ -23,17 +24,9 @@ export const KINDS: Record<string, string> = {
   all_clear: "All clear",
 };
 
-const DELIVERED: Record<string, ["ok" | "att" | "neu", string]> = {
-  sent: ["ok", "Sent"],
-  failed: ["att", "Failed"],
-  pending: ["neu", "Waiting"],
-  logged: ["neu", "Logged (dry run)"],
-  none: ["neu", "Not sent"],
-};
-
-export function DeliveredBadge(props: { delivered: string }) {
-  const [tone, word] = DELIVERED[props.delivered] ?? ["neu", props.delivered];
-  return <Badge tone={tone}>{word}</Badge>;
+export function Delivered(props: { delivered: string }) {
+  const [mark, word] = deliveredState(props.delivered);
+  return <State mark={mark}>{word}</State>;
 }
 
 function useDigests() {
@@ -128,7 +121,7 @@ export function Digests() {
                   </td>
                   <td data-label="Kind">{KINDS[digest.kind] ?? digest.kind}</td>
                   <td>
-                    <DeliveredBadge delivered={digest.delivered} />
+                    <Delivered delivered={digest.delivered} />
                   </td>
                 </tr>
               ))}

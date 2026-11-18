@@ -13,12 +13,12 @@ import { clock, plural } from "../format";
 import { Link } from "../router";
 import { StreamOptions, useSources } from "../streams";
 import {
-  Badge,
   Button,
   ErrorAlert,
   messageOf,
   PageHead,
   Panel,
+  State,
   TextField,
   useAction,
 } from "../ui";
@@ -175,7 +175,7 @@ function Rules(props: {
                 <Matches rule={rule} />
                 {rule.problem !== null && (
                   <span class="sub rule-problem">
-                    <Badge tone="att">Problem</Badge>
+                    <State mark="new">Problem</State>
                     <span>{rule.problem}</span>
                   </span>
                 )}

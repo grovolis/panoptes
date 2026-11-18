@@ -5,13 +5,15 @@ import { api, ApiError } from "../api";
 import type { Ref } from "../dashboard/dashboard";
 import { clock, count, rate, times } from "../format";
 import { Link } from "../router";
+import { issueState, statusWord } from "../states";
 import {
-  Badge,
   Button,
   ErrorAlert,
+  Fact,
   messageOf,
   PageHead,
   Panel,
+  State,
   useAction,
   useTitle,
 } from "../ui";
@@ -79,17 +81,6 @@ type Shown =
   | { kind: "failed"; message: string }
   | { kind: "shown"; issue: IssueDetail };
 
-export type Tone = "ok" | "att" | "ser" | "neu";
-
-const STATUSES: Record<string, [Tone, string]> = {
-  new: ["att", "New"],
-  untriaged: ["att", "Untriaged"],
-  open: ["att", "Open"],
-  worse: ["att", "Worse"],
-  returned: ["att", "Returned"],
-  resolved: ["ok", "Resolved"],
-};
-
 export const LEVELS: Record<number, string> = {
   10: "Debug",
   20: "Info",
@@ -98,10 +89,10 @@ export const LEVELS: Record<number, string> = {
   50: "Critical",
 };
 
-const SEVERITIES: Record<Pin, [Tone, string]> = {
-  alert: ["att", "Alert"],
-  digest: ["neu", "Digest"],
-  ignore: ["neu", "Ignore"],
+const SEVERITIES: Record<Pin, string> = {
+  alert: "Alert",
+  digest: "Digest",
+  ignore: "Ignore",
 };
 
 const PINS: [string, string][] = [
@@ -144,11 +135,7 @@ function changeWords(change: Change): string {
 // Five minutes either side of the newest sample.
 const AROUND_MS = 5 * 60_000;
 
-export function statusWord(status: string): [Tone, string] {
-  return STATUSES[status] ?? ["neu", status];
-}
-
-export function severityWord(severity: Pin): [Tone, string] {
+export function severityWord(severity: Pin): string {
   return SEVERITIES[severity];
 }
 
@@ -213,21 +200,17 @@ export function Redacted(props: { text: string }) {
 
 function Tags(props: { issue: IssueRow }) {
   const { issue } = props;
-  const [tone, word] = statusWord(issue.status);
+  const [mark, word] = issueState(issue);
   return (
     <div class="badges">
-      <Badge tone={tone}>{word}</Badge>
-      {issue.hard_rule && <Badge tone="ser">Serious</Badge>}
-      {issue.muted && <Badge tone="neu">{mutedWord(issue)}</Badge>}
-      {issue.pin !== null && (
-        <Badge tone="neu">{`Pinned to ${issue.pin}`}</Badge>
-      )}
-      {issue.flapping && <Badge tone="neu">Keeps coming back</Badge>}
-      {issue.during_learning && <Badge tone="neu">Seen while learning</Badge>}
+      <State mark={mark}>{word}</State>
+      {issue.hard_rule && <Fact>Serious</Fact>}
+      {issue.muted && <Fact>{mutedWord(issue)}</Fact>}
+      {issue.pin !== null && <Fact>{`Pinned to ${issue.pin}`}</Fact>}
+      {issue.flapping && <Fact>Keeps coming back</Fact>}
+      {issue.during_learning && <Fact>Seen while learning</Fact>}
       {issue.alert_sent_ms !== null && (
-        <Badge tone="neu" plain>
-          {`Alert sent ${clock(issue.alert_sent_ms)}`}
-        </Badge>
+        <Fact sent>{`Alert sent ${clock(issue.alert_sent_ms)}`}</Fact>
       )}
     </div>
   );
@@ -596,12 +579,12 @@ function AssessmentPanel(props: { issue: IssueDetail }) {
       </Panel>
     );
   }
-  const badge = severity === null ? undefined : severityWord(severity);
+  const severityName = severity === null ? undefined : severityWord(severity);
   const lines = provenance(verdict);
   return (
     <Panel
       title="Assessment"
-      aside={badge && <Badge tone={badge[0]}>{badge[1]}</Badge>}
+      aside={severityName && <Fact>{severityName}</Fact>}
     >
       {severity === null && (
         <p class="notice assess-stale">
@@ -700,7 +683,7 @@ function Details(props: {
   onPinned: (pin: Pin | null) => void;
 }) {
   const { issue } = props;
-  const [, word] = statusWord(issue.status);
+  const word = statusWord(issue.status);
   const action = useAction();
   return (
     <Panel title="Details">

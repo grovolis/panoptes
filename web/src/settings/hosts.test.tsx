@@ -284,8 +284,8 @@ test("a waiting host shows its snippet again, fetched afresh, and hides it", asy
   });
   const host = row("media-box");
   expect(within(host).getByText("Waiting for pairing")).toHaveClass(
-    "badge",
-    "att",
+    "state",
+    "new",
   );
   expect(within(host).getByText("Port 7267")).toBeInTheDocument();
   expect(holdsToken()).toBe(false);
@@ -391,7 +391,7 @@ test("a waiting host is paired with Continue", async () => {
     within(host).getByRole("button", { name: "It matches, add" }),
   );
   expect(
-    await within(row("media-box")).findByText("Healthy"),
+    await within(row("media-box")).findByText("Quiet"),
   ).toBeInTheDocument();
   expect(fetched.to("POST /api/sources/hosts/5/pin")[0]?.body).toEqual({
     fingerprint: FINGERPRINT,
@@ -452,7 +452,7 @@ test("a paired host shows where it is and who it is, and never offers its snippe
   await openPage(listOf([docker(), paired({}, { docker_api: "1.47" })]));
   const host = row("media-box");
   expect(within(host).getByText("Docker")).toBeInTheDocument();
-  expect(within(host).getByText("Healthy")).toBeInTheDocument();
+  expect(within(host).getByText("Quiet")).toBeInTheDocument();
   expect(within(host).getByText(`${ADDRESS}:7267`)).toBeInTheDocument();
   expect(within(host).getByText(FINGERPRINT)).toBeInTheDocument();
   expect(within(host).getByText("Docker API 1.47")).toBeInTheDocument();

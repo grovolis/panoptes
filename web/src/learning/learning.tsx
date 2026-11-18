@@ -14,12 +14,12 @@ import { LEVELS } from "../issues/issue";
 import { Link } from "../router";
 import { COST_UNKNOWN } from "../settings/volume";
 import {
-  Badge,
   Button,
   ErrorAlert,
   messageOf,
   PageHead,
   Panel,
+  State,
   useAction,
 } from "../ui";
 
@@ -187,11 +187,11 @@ function Sources(props: { sources: Entry[]; onEnded: (entry: Entry) => void }) {
                   {entry.name}
                 </span>
               </td>
-              <td class="state">
+              <td>
                 {entry.learning ? (
-                  <Badge tone="neu">Learning</Badge>
+                  <State mark="quiet">Learning</State>
                 ) : (
-                  <Badge tone="ok">Finished</Badge>
+                  <State mark="done">Finished</State>
                 )}
               </td>
               <td class="period">

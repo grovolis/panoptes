@@ -18,15 +18,23 @@ import {
 import { ChevronRightIcon } from "../icons";
 import { ModelLine, type ModelStatus } from "../model-status";
 import { Link } from "../router";
-import { Badge, Button, ErrorAlert, messageOf, PageHead, Panel } from "../ui";
+import { needState, sourceState, streamState, verdictState } from "../states";
+import {
+  Button,
+  ErrorAlert,
+  Fact,
+  messageOf,
+  PageHead,
+  Panel,
+  State,
+} from "../ui";
 
 export type Ref = { id: number; name: string };
 
-type State = "quiet" | "attention" | "learning" | "reading" | "empty";
-type Tone = "ok" | "att" | "ser" | "neu";
+type VerdictState = "quiet" | "attention" | "learning" | "reading" | "empty";
 
 type Verdict = {
-  state: State;
+  state: VerdictState;
   needs: number;
   streams: number;
   sources: number;
@@ -114,49 +122,6 @@ export type DashboardBody = {
 };
 
 type Loaded = { body: DashboardBody; at: number };
-
-const VERDICT_BADGES: Record<State, [Tone, string]> = {
-  quiet: ["ok", "All quiet"],
-  attention: ["att", "Attention"],
-  learning: ["neu", "Learning"],
-  reading: ["neu", "Reading"],
-  empty: ["neu", "Not watching"],
-};
-
-const NEED_BADGES: Record<string, [Tone, string]> = {
-  unreachable: ["ser", "Unreachable"],
-  unread: ["att", "Not read"],
-  hard_rule: ["ser", "Serious"],
-  urgent: ["att", "Urgent"],
-  worse: ["att", "Worse"],
-  returned: ["att", "Returned"],
-  new: ["att", "New"],
-  untriaged: ["att", "Untriaged"],
-  silent: ["neu", "Silent"],
-};
-
-export const SOURCE_BADGES: Record<string, [Tone, string]> = {
-  healthy: ["ok", "Healthy"],
-  attention: ["att", "Attention"],
-  unreachable: ["ser", "Unreachable"],
-  not_read: ["neu", "Not read yet"],
-  off: ["neu", "Off"],
-};
-
-const STREAM_BADGES: Record<string, [Tone, string]> = {
-  attention: ["att", "Attention"],
-  unread: ["att", "Not read"],
-  silent: ["neu", "Silent"],
-  ignored: ["neu", "Ignored"],
-  no_logs: ["neu", "No logs"],
-  gone: ["neu", "Gone"],
-  not_read: ["neu", "Not read yet"],
-};
-
-function Tag(props: { badges: Record<string, [Tone, string]>; state: string }) {
-  const [tone, word] = props.badges[props.state] ?? ["neu", props.state];
-  return <Badge tone={tone}>{word}</Badge>;
-}
 
 // How long a read may take before it is given up, so that a hub that has
 // stopped answering cannot hold back every later refresh.
@@ -336,7 +301,7 @@ function Stale(props: { loaded: Loaded; error: string | null; now: number }) {
   if (text === null) return null;
   return (
     <p class="stale">
-      <Badge tone="att">Out of date</Badge>
+      <State mark="new">Out of date</State>
       <span>{text}</span>
     </p>
   );
@@ -362,11 +327,11 @@ function Figure(props: {
 function Banner(props: { loaded: Loaded; error: string | null; now: number }) {
   const id = useId();
   const { verdict, kpis, needs, model } = props.loaded.body;
-  const [tone, word] = VERDICT_BADGES[verdict.state];
+  const [mark, word] = verdictState(verdict.state);
   return (
     <section class="panel status" aria-labelledby={id}>
       <div class="status-line">
-        <Badge tone={tone}>{word}</Badge>
+        <State mark={mark}>{word}</State>
         <div class="status-text">
           <h2 id={id}>{sentence(verdict)}</h2>
           <Explanation verdict={verdict} needs={needs} now={props.now} />
@@ -414,7 +379,7 @@ function Needs(props: { body: DashboardBody; now: number }) {
     return (
       <Panel title="Needs attention" aside={aside}>
         <div class="empty">
-          {read && <Badge tone="ok">Clear</Badge>}
+          {read && <State mark="quiet">Clear</State>}
           <span>
             {read
               ? "Nothing needs your attention right now."
@@ -440,16 +405,17 @@ function Needs(props: { body: DashboardBody; now: number }) {
         <tbody>
           {needs.map((need, index) => {
             const sub = subLine(need);
+            const [mark, word] = needState(need.reason);
             return (
               <tr key={`${need.reason}-${String(need.issue_id ?? index)}`}>
                 <td class="sev">
                   <span class="badges">
-                    <Tag badges={NEED_BADGES} state={need.reason} />
-                    {need.muted && <Badge tone="neu">Muted</Badge>}
+                    <State mark={mark}>{word}</State>
+                    {need.muted && <Fact>Muted</Fact>}
                     {need.alert_sent_ms !== null && (
-                      <Badge tone="neu" plain>
+                      <Fact sent>
                         {`Alert sent ${clock(need.alert_sent_ms, props.now)}`}
-                      </Badge>
+                      </Fact>
                     )}
                   </span>
                 </td>
@@ -479,6 +445,11 @@ function Needs(props: { body: DashboardBody; now: number }) {
   );
 }
 
+function StreamWord(props: { state: string }) {
+  const [mark, word] = streamState(props.state);
+  return <State mark={mark}>{word}</State>;
+}
+
 function hasProblem(source: SourceView): boolean {
   return source.state === "unreachable" || source.state === "attention";
 }
@@ -491,6 +462,7 @@ function SourceRows(props: {
 }) {
   const { source, now } = props;
   const id = useId();
+  const [mark, word] = sourceState(source.state);
   return (
     <>
       <tbody>
@@ -515,7 +487,7 @@ function SourceRows(props: {
             )}
           </td>
           <td>
-            <Tag badges={SOURCE_BADGES} state={source.state} />
+            <State mark={mark}>{word}</State>
           </td>
           <td class="num hide-sm">{count(source.events_per_hour)}/h</td>
           <td class="num">
@@ -550,11 +522,7 @@ function SourceRows(props: {
               )}
             </td>
             <td>
-              {stream.state === "reading" ? (
-                <span class="muted">Reading</span>
-              ) : (
-                <Tag badges={STREAM_BADGES} state={stream.state} />
-              )}
+              <StreamWord state={stream.state} />
             </td>
             <td class="num hide-sm">{count(stream.events_per_hour)}/h</td>
             <td class="num">

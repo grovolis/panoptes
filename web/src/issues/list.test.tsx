@@ -262,6 +262,31 @@ test("a page asked for under old filters never lands under new ones", async () =
   expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
 });
 
+test("each row's state is a mark and a word, with its facts beside it", async () => {
+  open(() => ({
+    body: {
+      issues: [
+        row({ status: "open", severity: "digest" }),
+        row({ id: 43, title: "Restart loop", hard_rule: true, muted: true }),
+        row({ id: 44, title: "Disk almost full", status: "worse" }),
+      ],
+      next: null,
+    },
+  }));
+  await screen.findByRole("link", { name: "Device not responding" });
+  const [digest, loop, worse] = screen.getAllByRole("row").slice(1) as [
+    HTMLElement,
+    HTMLElement,
+    HTMLElement,
+  ];
+  // The state already says Digest, so the severity is not said twice.
+  expect(within(digest).getByText("Digest")).toHaveClass("state", "quiet");
+  expect(within(loop).getByText("New")).toHaveClass("state", "down");
+  expect(within(loop).getByText("Serious")).toHaveClass("fact");
+  expect(within(loop).getByText("Muted")).toHaveClass("fact");
+  expect(within(worse).getByText("Worse")).toHaveClass("state", "worse");
+});
+
 test("filters the list by severity and shows each row's word", async () => {
   const fetched = open(() => ({
     body: {
@@ -281,8 +306,10 @@ test("filters the list by severity and shows each row's word", async () => {
       .map((o) => o.textContent),
   ).toEqual(["Any", "Alert", "Digest", "Ignore"]);
   const rows = screen.getAllByRole("row");
-  expect(within(rows[1] as HTMLElement).getByText("Digest")).toHaveClass("tag");
-  expect(within(rows[2] as HTMLElement).getByText("Alert")).toHaveClass("tag");
+  expect(within(rows[1] as HTMLElement).getByText("Digest")).toHaveClass(
+    "fact",
+  );
+  expect(within(rows[2] as HTMLElement).getByText("Alert")).toHaveClass("fact");
   expect(
     within(rows[3] as HTMLElement).queryByText(/^(Alert|Digest|Ignore)$/),
   ).toBeNull();

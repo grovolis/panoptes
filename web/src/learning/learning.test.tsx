@@ -78,12 +78,12 @@ test("shows each source's learning and the patterns by count", async () => {
     HTMLElement,
     HTMLElement,
   ];
-  expect(within(nas).getByText("Learning")).toHaveClass("badge");
+  expect(within(nas).getByText("Learning")).toHaveClass("state", "quiet");
   expect(within(nas).getByText(`until ${clock(UNTIL)}`)).toBeVisible();
   expect(
     within(nas).getByRole("button", { name: "End learning now for nas" }),
   ).toBeVisible();
-  expect(within(pi).getByText("Finished")).toHaveClass("badge");
+  expect(within(pi).getByText("Finished")).toHaveClass("state", "done");
   expect(within(pi).queryByRole("button")).toBeNull();
 
   const patterns = screen.getByRole("table", {

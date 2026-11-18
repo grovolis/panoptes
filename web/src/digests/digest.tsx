@@ -4,7 +4,7 @@ import { api, ApiError } from "../api";
 import { clock, count, dateOf, times } from "../format";
 import { Link } from "../router";
 import { Button, ErrorAlert, messageOf, PageHead, Panel } from "../ui";
-import { DeliveredBadge, KINDS, type DigestRow } from "./digests";
+import { Delivered, KINDS, type DigestRow } from "./digests";
 
 type Item = {
   issue_id: number;
@@ -201,7 +201,7 @@ function Loaded(props: { digest: DigestBody }) {
             {`${clock(digest.period_start_ms)} to ${clock(digest.period_end_ms)} · `}
             <b>{KINDS[digest.kind] ?? digest.kind}</b>
             {" · "}
-            <DeliveredBadge delivered={digest.delivered} />
+            <Delivered delivered={digest.delivered} />
           </>
         }
       >

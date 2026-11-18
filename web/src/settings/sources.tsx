@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
-import { SOURCE_BADGES } from "../dashboard/dashboard";
 import { kindName } from "../format";
+import { sourceState } from "../states";
 import {
-  Badge,
   Button,
   ErrorAlert,
   Panel,
   TextField,
   messageOf,
+  State,
   useAction,
 } from "../ui";
 import {
@@ -341,7 +341,7 @@ function SourceRow(props: {
     token: useRef<HTMLButtonElement>(null),
     remove: useRef<HTMLButtonElement>(null),
   };
-  const [tone, word] = SOURCE_BADGES[source.state] ?? ["neu", source.state];
+  const [mark, word] = sourceState(source.state);
 
   function toggle(which: Exclude<Open, null>) {
     if (open === which) {
@@ -447,7 +447,7 @@ function SourceRow(props: {
       <div class="channel-head">
         <b class="channel-name">{source.name}</b>
         <span class="tag">{kindName(source.kind)}</span>
-        <Badge tone={tone}>{word}</Badge>
+        <State mark={mark}>{word}</State>
       </div>
       {source.error !== null && <p class="hint">{source.error}</p>}
       {home && (
@@ -456,7 +456,7 @@ function SourceRow(props: {
           {source.token_set === true ? (
             <span class="muted">Token set</span>
           ) : (
-            <Badge tone="att">No token</Badge>
+            <State mark="new">No token</State>
           )}
         </p>
       )}

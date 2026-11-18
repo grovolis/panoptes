@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { clock, count } from "../format";
-import { Badge, ErrorAlert, messageOf } from "../ui";
+import { ErrorAlert, messageOf, State } from "../ui";
 import { SETTINGS } from "./channels";
 
 const DELIVERIES = `${SETTINGS}/deliveries`;
@@ -29,14 +29,14 @@ const DELIVERY_KINDS: Record<Delivery["kind"], string> = {
 
 function StatusWord(props: { delivery: Delivery }) {
   const { status, attempts } = props.delivery;
-  if (status === "sent") return <Badge tone="ok">Sent</Badge>;
-  if (status === "failed") return <Badge tone="att">Failed</Badge>;
-  if (status === "logged") return <Badge tone="neu">Logged (dry run)</Badge>;
-  if (status === "sending") return <Badge tone="neu">Sending</Badge>;
+  if (status === "sent") return <State mark="done">Sent</State>;
+  if (status === "failed") return <State mark="new">Failed</State>;
+  if (status === "logged") return <State mark="quiet">Logged (dry run)</State>;
+  if (status === "sending") return <State mark="quiet">Sending</State>;
   return attempts > 0 ? (
-    <Badge tone="att">Waiting to retry</Badge>
+    <State mark="new">Waiting to retry</State>
   ) : (
-    <Badge tone="neu">Waiting</Badge>
+    <State mark="quiet">Waiting</State>
   );
 }
 

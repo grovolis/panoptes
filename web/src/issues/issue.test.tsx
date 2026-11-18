@@ -146,7 +146,7 @@ test("shows the issue as the design lays it out", async () => {
     "/issues",
   );
   expect(crumbs).toHaveTextContent("app");
-  expect(screen.getAllByText("Worse")[0]).toHaveClass("badge", "att");
+  expect(screen.getAllByText("Worse")[0]).toHaveClass("state", "worse");
   expect(screen.getByText(/on nas/)).toHaveTextContent(
     "app on nas · first seen 3 Nov 09:12, 41 times since",
   );
@@ -263,7 +263,8 @@ test("issue history marks alert sent", async () => {
   });
   // The tag sits with the status, as the design has it, and is no state.
   const tag = screen.getByText("Alert sent 13:13");
-  expect(tag).toHaveClass("badge", "neu", "plain");
+  expect(tag).toHaveClass("fact", "sent");
+  expect(tag.querySelector(".mark")).toBeNull();
   const history = screen.getByRole("region", { name: "History" });
   const [alerted, worse] = within(history).getAllByRole("listitem");
   expect(alerted).toHaveTextContent("Alert sent");
@@ -314,10 +315,7 @@ test("mute for a day posts for_minutes 1440 and shows Muted until", async () => 
   const [call] = fetched.to("POST /api/issues/42/mute");
   expect(call?.body).toEqual({ for_minutes: 1440 });
   expect(call?.headers.get("X-CSRF-Token")).toBe("token-session");
-  expect(screen.getByText(`Muted until ${clock(until)}`)).toHaveClass(
-    "badge",
-    "neu",
-  );
+  expect(screen.getByText(`Muted until ${clock(until)}`)).toHaveClass("fact");
   expect(screen.queryByRole("button", { name: "Mute…" })).toBeNull();
   expect(screen.getByRole("button", { name: "Unmute" })).toBeInTheDocument();
 });
@@ -330,10 +328,7 @@ test("muted with no end says until you unmute, and unmute posts", async () => {
     ],
     { "POST /api/issues/42/unmute": { body: row() } },
   );
-  expect(await screen.findByText("Muted until you unmute")).toHaveClass(
-    "badge",
-    "neu",
-  );
+  expect(await screen.findByText("Muted until you unmute")).toHaveClass("fact");
   press("Unmute");
   await result("Unmuted.");
   expect(fetched.to("POST /api/issues/42/unmute")).toHaveLength(1);
@@ -365,7 +360,7 @@ test("ignore asks to confirm, then posts and shows the result", async () => {
     "This pattern is ignored on app from now on, and the issue is resolved.",
   );
   expect(fetched.to("POST /api/issues/42/ignore")).toHaveLength(1);
-  expect(screen.getAllByText("Resolved")[0]).toHaveClass("badge", "ok");
+  expect(screen.getAllByText("Resolved")[0]).toHaveClass("state", "done");
   expect(screen.queryByRole("button", { name: "Mark resolved" })).toBeNull();
 });
 
@@ -426,8 +421,9 @@ test("an observation has no pattern to ignore and no chart", async () => {
     level: 1,
     name: "The container keeps restarting",
   });
-  expect(screen.getByText("Serious")).toHaveClass("badge", "ser");
-  expect(screen.getAllByText("New")[0]).toHaveClass("badge", "att");
+  // A hard rule's state is red whatever its status; the fact names why.
+  expect(screen.getByText("Serious")).toHaveClass("fact");
+  expect(screen.getAllByText("New")[0]).toHaveClass("state", "down");
   expect(
     screen.queryByRole("button", { name: "Ignore this pattern" }),
   ).toBeNull();
@@ -460,7 +456,7 @@ function assessed(overrides: Body = {}, issue: Body = {}) {
 test("shows the verdict and who decided it", async () => {
   open(assessed());
   const panel = await screen.findByRole("region", { name: "Assessment" });
-  expect(within(panel).getByText("Alert")).toHaveClass("badge", "att");
+  expect(within(panel).getByText("Alert")).toHaveClass("fact");
   expect(
     within(panel).getByText("What happened").nextSibling,
   ).toHaveTextContent("The hallway sensor stopped answering five times.");
@@ -477,10 +473,10 @@ test("shows the verdict and who decided it", async () => {
   expect(panel).not.toHaveTextContent("It changed since");
 });
 
-test("a digest or ignore verdict is a neutral badge", async () => {
+test("a digest or ignore verdict is a fact like any other", async () => {
   open(assessed({}, { severity: "digest" }));
   const panel = await screen.findByRole("region", { name: "Assessment" });
-  expect(within(panel).getByText("Digest")).toHaveClass("badge", "neu");
+  expect(within(panel).getByText("Digest")).toHaveClass("fact");
 });
 
 test("renders verdict as text", async () => {
@@ -699,12 +695,9 @@ test("a pin the hub refuses shows its sentence", async () => {
 
 test("pins, flapping and learning show as words", async () => {
   open(detail({ pin: "ignore", flapping: true, during_learning: true }));
-  expect(await screen.findByText("Pinned to ignore")).toHaveClass(
-    "badge",
-    "neu",
-  );
-  expect(screen.getByText("Keeps coming back")).toHaveClass("badge", "neu");
-  expect(screen.getByText("Seen while learning")).toHaveClass("badge", "neu");
+  expect(await screen.findByText("Pinned to ignore")).toHaveClass("fact");
+  expect(screen.getByText("Keeps coming back")).toHaveClass("fact");
+  expect(screen.getByText("Seen while learning")).toHaveClass("fact");
 });
 
 test("no model, spend or alert figures appear anywhere", async () => {

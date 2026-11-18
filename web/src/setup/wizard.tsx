@@ -29,11 +29,11 @@ import {
 } from "../settings/volume";
 import { Bare } from "../shell";
 import {
-  Badge,
   Button,
   CopyButton,
   ErrorAlert,
   PASSWORDS_DIFFER,
+  State,
   TextField,
   messageOf,
   useAction,
@@ -321,11 +321,11 @@ function Codes(props: { codes: string[]; onContinue: () => void }) {
 }
 
 function reachability(docker: Docker) {
-  if (docker.reachable === true) return <Badge tone="ok">Reachable</Badge>;
+  if (docker.reachable === true) return <State mark="quiet">Reachable</State>;
   if (docker.reachable === false) {
-    return <Badge tone="ser">Not reachable</Badge>;
+    return <State mark="down">Not reachable</State>;
   }
-  return <Badge tone="neu">Not checked yet</Badge>;
+  return <State mark="quiet">Not checked yet</State>;
 }
 
 function Choice(props: {

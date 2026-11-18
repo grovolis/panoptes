@@ -171,14 +171,24 @@ export function Button(props: {
   );
 }
 
-// Plain is a tag for a fact, which has no state's dot.
-export function Badge(props: {
-  tone: "ok" | "att" | "ser" | "neu";
-  children: string;
-  plain?: boolean;
-}) {
+export type Mark = "down" | "worse" | "new" | "quiet" | "done";
+
+// The word carries the state; the mark's shape repeats it for the eye, so it
+// is hidden from assistive technology.
+export function State(props: { mark: Mark; children: string }) {
   return (
-    <span class={`badge ${props.tone}${props.plain === true ? " plain" : ""}`}>
+    <span class={`state ${props.mark}`}>
+      <span class={`mark ${props.mark}`} aria-hidden="true" />
+      {props.children}
+    </span>
+  );
+}
+
+// A fact about a row rather than a state of it, such as "Muted"; sent is for
+// what Panoptes sent out, such as "Alert sent 13:12".
+export function Fact(props: { children: string; sent?: boolean }) {
+  return (
+    <span class={props.sent === true ? "fact sent" : "fact"}>
       {props.children}
     </span>
   );

@@ -6,7 +6,7 @@ import { count, localInput, precise } from "../format";
 import { LEVELS, Redacted } from "../issues/issue";
 import { navigate, useQuery } from "../router";
 import { StreamOptions, useSources } from "../streams";
-import { Badge, Button, ErrorAlert, messageOf, PageHead, Panel } from "../ui";
+import { Button, ErrorAlert, Fact, messageOf, PageHead, Panel } from "../ui";
 
 type Range = "15m" | "1h" | "6h" | "1d" | "custom";
 
@@ -283,10 +283,9 @@ function windowKey(choice: Choice): string {
   );
 }
 
-function levelBadge(level: number | null) {
+function levelFact(level: number | null) {
   if (level === null) return null;
-  const word = LEVELS[level] ?? `Level ${String(level)}`;
-  return <Badge tone={level >= 30 ? "att" : "neu"}>{word}</Badge>;
+  return <Fact>{LEVELS[level] ?? `Level ${String(level)}`}</Fact>;
 }
 
 function Events(props: { events: Shown[] }) {
@@ -302,7 +301,7 @@ function Events(props: { events: Shown[] }) {
                 {precise(ms, now)}
               </time>
               {event.stderr && <span class="tag">stderr</span>}
-              {levelBadge(event.level)}
+              {levelFact(event.level)}
             </div>
             <pre class="log-text">
               <Redacted text={event.text} />
