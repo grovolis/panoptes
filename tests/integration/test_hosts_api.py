@@ -430,6 +430,20 @@ async def test_the_port_defaults_to_the_agents_own(signed_in: AsyncClient) -> No
     assert '"7267:7267"' in r.json()["snippet"]
 
 
+async def test_the_snippet_names_the_image_of_the_hubs_settings(
+    settings: Settings, engine: AsyncEngine, account: Owner, clock: Clock
+) -> None:
+    built = settings.model_copy(update={"image": "ghcr.io/grovolis/panoptes:9.9.9"})
+    app = create_app(built, engine, box=BOX, clock=clock)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        assert (await sign_in(client, account)).status_code == 200
+        r = await send(client, "POST", HOSTS, {"name": "atlas"})
+        assert r.status_code == 201
+        assert "    image: ghcr.io/grovolis/panoptes:9.9.9\n" in r.json()["snippet"]
+        r = await client.get(f"{HOSTS}/{r.json()['id']}/snippet")
+        assert "    image: ghcr.io/grovolis/panoptes:9.9.9\n" in r.json()["snippet"]
+
+
 @pytest.mark.parametrize(
     "address",
     [

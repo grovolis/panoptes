@@ -16,6 +16,39 @@ def test_defaults() -> None:
         None,
     )
     assert s.database_path == Path("/data/panoptes.db")
+    assert s.image == "ghcr.io/grovolis/panoptes:edge"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "ghcr.io/grovolis/panoptes:0.2.0",
+        "panoptes:dev",
+        "registry.example.org:5000/team/panoptes@sha256:" + "a" * 64,
+    ],
+)
+def test_the_image_reference_is_read_from_the_environment(value: str) -> None:
+    assert load_settings({"PANOPTES_IMAGE": value}).image == value
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "panoptes:dev\n    privileged: true",
+        "panoptes:dev # comment",
+        'panoptes:"dev"',
+        "panoptes:'dev'",
+        "panoptes:dev\tx",
+        "-panoptes",
+        "panoptes\x00",
+        "a" * 256,
+    ],
+)
+def test_an_image_reference_that_could_change_the_snippet_is_refused(value: str) -> None:
+    # Within one line, since the setting is only stripped at its ends.
+    with pytest.raises(StartupError) as e:
+        load_settings({"PANOPTES_IMAGE": value})
+    assert str(e.value).startswith("PANOPTES_IMAGE must be an image reference")
 
 
 def test_reads_prefixed_environment() -> None:

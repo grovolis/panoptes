@@ -44,5 +44,35 @@ services:
       # directly from a trusted address can name its own address and step round the lockout.
       # PANOPTES_TRUSTED_PROXIES: 172.18.0.2
 
+  # The agent, for watching the Docker of another machine, runs on that machine, not beside the
+  # hub. Settings, Sources, Add host gives the service to paste there, with the image of this hub's
+  # version, the port and a token of the host's own; this is its shape, with no token. See
+  # docs/agents.md.
+  # panoptes-agent:
+  #   image: ghcr.io/grovolis/panoptes:edge
+  #   command: agent
+  #   restart: unless-stopped
+  #   environment:
+  #     PANOPTES_AGENT_TOKEN: "the token from Add host"
+  #   volumes:
+  #     - /var/run/docker.sock:/var/run/docker.sock
+  #     - panoptes-agent-data:/data
+  #   ports:
+  #     - "7267:7267"
+  #   user: root
+  #   read_only: true
+  #   cap_drop:
+  #     - ALL
+  #   cap_add:
+  #     - SETGID
+  #     - SETUID
+  #   security_opt:
+  #     - no-new-privileges:true
+  #   labels:
+  #     panoptes.ignore: "true"
+  #   healthcheck:
+  #     test: ["CMD", "panoptes", "healthcheck", "agent"]
+
 volumes:
   panoptes-data:
+  # panoptes-agent-data:

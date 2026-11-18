@@ -277,9 +277,11 @@ jobs:
           provenance: false
           sbom: false
           tags: ghcr.io/grovolis/panoptes:edge
+          # The snippet a host's agent runs names this tag, which is pushed, not the version.
           build-args: |
             VERSION=${{ steps.version.outputs.version }}
             REVISION=${{ github.sha }}
+            IMAGE=ghcr.io/grovolis/panoptes:edge
           cache-from: |
             type=gha,scope=image-amd64
             type=gha,scope=image-arm64

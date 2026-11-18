@@ -27,14 +27,16 @@ build:
 
 check: lint typecheck test
 
+IMAGE_TAG := panoptes:dev
+
 image:
-	docker buildx build --load -t panoptes:dev .
+	docker buildx build --load -t $(IMAGE_TAG) --build-arg IMAGE=$(IMAGE_TAG) .
 
 smoke:
-	scripts/smoke.sh panoptes:dev
+	scripts/smoke.sh $(IMAGE_TAG)
 
 e2e:
-	scripts/e2e.sh panoptes:dev
+	scripts/e2e.sh $(IMAGE_TAG)
 
 lint-ci:
 	docker run --rm --volume "$(CURDIR):/repo:ro" --workdir /repo $(ACTIONLINT_IMAGE) -color .github/workflows/*.yml

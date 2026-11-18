@@ -167,6 +167,8 @@ def create_app(
     app.state.docker_apis = {}
     # The setup wizard's Docker step shows the local source only while it is configured.
     app.state.docker_host = settings.docker_host
+    # The image reference each new host's snippet names.
+    app.state.image = settings.image
     # By source id; filled when the lifespan opens them, unless a test hands its own.
     app.state.sources = dict(sources) if sources is not None else {}
     # What the routes that change a source tell, so that the change applies without a restart.
