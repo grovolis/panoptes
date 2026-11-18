@@ -238,9 +238,9 @@ async def test_needs_order_and_exclusions(seed: Seed) -> None:
         "worse",
         "returned",
         "new",
-        "new",
-        "new",
-        "new",
+        "untriaged",
+        "untriaged",
+        "untriaged",
         "silent",
     ]
     assert d.needs_more == 0 and d.verdict.needs == 8
@@ -249,6 +249,24 @@ async def test_needs_order_and_exclusions(seed: Seed) -> None:
     assert (row.level, row.count, row.error) == (40, 1, None)
     states = {s.name: s.state for s in d.sources[0].streams}
     assert states == {"app": "attention", "cron": "silent"}
+
+
+async def test_untriaged_has_its_own_reason_and_ranks_with_new(seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    t = seed.now_ms - 10 * MIN
+    fresh = await seed.issue(
+        source, stream, "ERROR fresh", level=40, status="new", last_seen_ms=t + MIN
+    )
+    waiting = await seed.issue(
+        source, stream, "ERROR waiting", level=40, status="untriaged", last_seen_ms=t + 2 * MIN
+    )
+    await seed.run(seed.now_ms - MIN)
+    needs = (await dashboard(seed)).needs
+    assert [(n.issue_id, n.reason) for n in needs] == [
+        (waiting, "untriaged"),
+        (fresh, "new"),
+    ]
 
 
 async def test_needs_capped_at_20_with_a_count_of_the_rest(seed: Seed) -> None:
@@ -737,7 +755,7 @@ async def test_urgent_sorts_after_hard_rule_and_before_worse(seed: Seed) -> None
         "verdict": {"by": "model", "base": "alert"},
     }
     silent = await seed.observation(source, stream, "silent", last_seen_ms=t + 9 * MIN)
-    new = await seed.issue(source, stream, "ERROR a", level=40, last_seen_ms=t + MIN)
+    new = await seed.issue(source, stream, "ERROR a", level=40, status="new", last_seen_ms=t + MIN)
     returned = await seed.issue(source, stream, "ERROR b", status="returned", last_seen_ms=t)
     worse = await seed.issue(source, stream, "ERROR c", status="worse", last_seen_ms=t)
     urgent = await seed.issue(source, stream, "ERROR d", **model)

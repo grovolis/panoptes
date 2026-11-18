@@ -234,6 +234,7 @@ test("logs live tail asks with after_ns and stops when hidden", async () => {
   fireEvent.click(live);
   expect(live).toHaveAttribute("aria-pressed", "true");
   expect(window.location.search).toBe("?stream=11&live=1");
+  expect(screen.getByText("Reading every 3 s · oldest first")).toBeVisible();
 
   await act(async () => {
     await vi.advanceTimersByTimeAsync(3_000);
@@ -325,6 +326,20 @@ test("a live error is shown as given and the tail carries on", async () => {
     screen.queryByText("Too many log reads at once. Try again in a moment."),
   ).toBeNull();
   expect(fetched.to("GET /api/streams/11/logs")).toHaveLength(3);
+});
+
+test("the panel head says how many events there are and that the oldest is first", async () => {
+  const now = Date.now();
+  open(
+    "/logs?stream=11",
+    logs(Array.from({ length: 7 }, (_, i) => event(now - (8 - i) * MIN))),
+  );
+  expect(await screen.findByText("7 events · oldest first")).toBeVisible();
+});
+
+test("a single event is counted in the singular", async () => {
+  open("/logs?stream=11", logs([event(Date.now() - MIN)]));
+  expect(await screen.findByText("1 event · oldest first")).toBeVisible();
 });
 
 test("the live list keeps the newest 2,000 events and says so", async () => {
@@ -444,7 +459,7 @@ test("Live is off for a Home Assistant stream, even from the address", async () 
   expect(live).toHaveAccessibleDescription(
     expect.stringContaining("Refresh to see newer entries."),
   );
-  expect(screen.queryByText("Reading every 3 s")).toBeNull();
+  expect(screen.queryByText(/Reading every 3 s/)).toBeNull();
   fireEvent.click(live);
   await act(async () => {
     await vi.advanceTimersByTimeAsync(10_000);

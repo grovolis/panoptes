@@ -536,9 +536,9 @@ export function Logs() {
             live
               ? hidden
                 ? "Paused while this page is hidden."
-                : "Reading every 3 s"
+                : "Reading every 3 s · oldest first"
               : logs.state.kind === "shown"
-                ? `${count(logs.events.length)} ${logs.events.length === 1 ? "event" : "events"}`
+                ? `${count(logs.events.length)} ${logs.events.length === 1 ? "event" : "events"} · oldest first`
                 : undefined
           }
         >

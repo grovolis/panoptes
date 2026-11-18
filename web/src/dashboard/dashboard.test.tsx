@@ -161,6 +161,25 @@ test("asks for today from the browser's midnight", async () => {
   );
 });
 
+test("an untriaged need is badged Untriaged, and a new one New", async () => {
+  open(
+    dashboard({
+      needs: [
+        need({ reason: "untriaged", title: "ERROR waiting", issue_id: 50 }),
+        need({ reason: "new", title: "ERROR fresh", issue_id: 51 }),
+      ],
+    }),
+  );
+  const panel = await screen.findByRole("region", { name: "Needs attention" });
+  const [waiting, fresh] = within(panel).getAllByRole("row").slice(1) as [
+    HTMLElement,
+    HTMLElement,
+  ];
+  expect(within(waiting).getByText("Untriaged")).toHaveClass("badge", "att");
+  expect(within(waiting).queryByText("New")).toBeNull();
+  expect(within(fresh).getByText("New")).toHaveClass("badge", "att");
+});
+
 test("each verdict state shows its sentence and badge", async () => {
   const cases: [Body, Body[], string, string, string][] = [
     [{ state: "quiet" }, [], "Nothing needs your attention", "All quiet", "ok"],
