@@ -59,7 +59,11 @@ _WORSE_RANK = 3
 _RETURNED_RANK = 4
 _URGENT_RANK = 2
 
-_KIND_LABELS = {"docker_local": "docker", "home_assistant": "Home Assistant"}
+_KIND_LABELS = {
+    "docker_local": "docker",
+    "docker_agent": "docker",
+    "home_assistant": "Home Assistant",
+}
 _ISSUE_VERBS = {
     "created": "appeared",
     "escalated": "got worse",

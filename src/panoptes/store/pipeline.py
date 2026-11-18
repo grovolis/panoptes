@@ -3,6 +3,7 @@ the caller decides what one transaction holds."""
 
 import json
 import logging
+import secrets
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -128,8 +129,11 @@ async def enabled_sources(conn: AsyncConnection, ids: Collection[int]) -> list[S
     return [StoredSource(*row) for row in rows]
 
 
-async def mark_unreachable(conn: AsyncConnection, source_id: int, message: str, now_ms: int) -> int:
-    """Record why the source cannot be read, and return since when it has not been."""
+async def mark_unreachable(
+    conn: AsyncConnection, source_id: int, message: str, now_ms: int
+) -> int | None:
+    """Record why the source cannot be read, and return since when it has not been, or None
+    when the source has been removed."""
     result = await conn.execute(
         update(sources)
         .where(sources.c.id == source_id)
@@ -139,7 +143,13 @@ async def mark_unreachable(conn: AsyncConnection, source_id: int, message: str, 
         )
         .returning(sources.c.unreachable_since_ms)
     )
-    return int(result.scalar_one())
+    since_ms = result.scalar()
+    return None if since_ms is None else int(since_ms)
+
+
+async def source_exists(conn: AsyncConnection, source_id: int) -> bool:
+    found = await conn.execute(select(sources.c.id).where(sources.c.id == source_id))
+    return found.first() is not None
 
 
 async def mark_reachable(conn: AsyncConnection, source_id: int, now_ms: int) -> None:
@@ -993,6 +1003,7 @@ async def remove_source(conn: AsyncConnection, source_id: int) -> bool:
     # Streams, issues and what hangs from them go with the row.
     await conn.execute(delete(sources).where(sources.c.id == source_id))
     await delete_secret(conn, ha_token_name(source_id))
+    await delete_secret(conn, agent_token_name(source_id))
     return True
 
 
@@ -1044,4 +1055,116 @@ async def set_ha_url(conn: AsyncConnection, source_id: int, url: str) -> None:
         update(sources)
         .where(sources.c.id == source_id, sources.c.kind == HA_KIND)
         .values(config={"url": url})
+    )
+
+
+# --- Docker hosts paired with an agent ---------------------------------------------------------
+
+AGENT_KIND = "docker_agent"
+AGENT_TOKEN_PREFIX = "agent_token."  # noqa: S105  (a name, not a secret)
+
+
+@dataclass(frozen=True)
+class HostConfig:
+    id: int
+    name: str
+    # Each None when not yet paired, or when the stored value is not one the hub wrote.
+    address: str | None
+    port: int | None
+    # The agent's whole certificate as PEM: public, so kept unsealed.
+    cert: str | None
+    enabled: bool
+    paired: bool
+
+
+def agent_token_name(source_id: int) -> str:
+    return f"{AGENT_TOKEN_PREFIX}{source_id}"
+
+
+async def add_pending_host(
+    conn: AsyncConnection, box: SecretBox, name: str, port: int, now_ms: int
+) -> tuple[int, str]:
+    """Add a host waiting for pairing, turned off, with a new token sealed in the same
+    transaction. Its learning starts when it is first pinned, so it is not learning now."""
+    result = await conn.execute(
+        insert(sources)
+        .values(
+            kind=AGENT_KIND,
+            name=name,
+            config={"address": None, "port": port, "cert": None},
+            enabled=False,
+            created_ms=now_ms,
+            learning_until_ms=now_ms,
+        )
+        .returning(sources.c.id)
+    )
+    source_id = int(result.scalar_one())
+    token = secrets.token_urlsafe(32)
+    await put_secret(conn, box, agent_token_name(source_id), token, now_ms)
+    return source_id, token
+
+
+async def pin_host(
+    conn: AsyncConnection,
+    source_id: int,
+    address: str,
+    cert_pem: str,
+    now_ms: int,
+    learning_until_ms: int,
+) -> bool:
+    """Pin the agent's certificate at its address; False when there is no such host. The first
+    pin turns the host on and starts its learning; pinning again after a changed certificate
+    keeps the host's history and leaves it on or off as the owner had it."""
+    row = (
+        await conn.execute(
+            select(sources.c.name, sources.c.config, sources.c.enabled).where(
+                sources.c.id == source_id, sources.c.kind == AGENT_KIND
+            )
+        )
+    ).first()
+    if row is None:
+        return False
+    found = _host(source_id, row.name, row.config, row.enabled)
+    config = {"address": address, "port": found.port, "cert": cert_pem}
+    values: dict[str, Any] = {"config": config}
+    if not found.paired:
+        values |= {"enabled": True, "learning_until_ms": learning_until_ms}
+    await conn.execute(update(sources).where(sources.c.id == source_id).values(**values))
+    return True
+
+
+async def host_config(conn: AsyncConnection, source_id: int) -> HostConfig | None:
+    """The host as stored, or None when there is no such host."""
+    found = await _hosts(conn, sources.c.id == source_id)
+    return found[0] if found else None
+
+
+async def agent_hosts(conn: AsyncConnection) -> list[HostConfig]:
+    """The hosts that are paired and turned on, which are the ones the hub opens."""
+    return [h for h in await _hosts(conn, sources.c.enabled) if h.paired]
+
+
+async def _hosts(conn: AsyncConnection, where: Any) -> list[HostConfig]:
+    rows = await conn.execute(
+        select(sources.c.id, sources.c.name, sources.c.config, sources.c.enabled)
+        .where(sources.c.kind == AGENT_KIND, where)
+        .order_by(sources.c.id)
+    )
+    return [_host(row.id, row.name, row.config, row.enabled) for row in rows]
+
+
+def _host(source_id: int, name: str, config: object, enabled: bool) -> HostConfig:
+    if not isinstance(config, dict):
+        # Not what a pending host holds, so it is opened and found unusable rather than
+        # skipped in silence.
+        return HostConfig(source_id, name, None, None, None, enabled, paired=True)
+    address, port, cert = config.get("address"), config.get("port"), config.get("cert")
+    return HostConfig(
+        source_id,
+        name,
+        address if isinstance(address, str) else None,
+        port if type(port) is int and 1 <= port <= 65_535 else None,
+        cert if isinstance(cert, str) else None,
+        enabled,
+        paired=address is not None and cert is not None,
     )

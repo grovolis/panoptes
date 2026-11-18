@@ -51,11 +51,12 @@ sources = Table(
     "sources",
     metadata,
     _id(),
-    # `docker_local` or `home_assistant`.
+    # `docker_local`, `docker_agent` or `home_assistant`.
     Column("kind", Text, nullable=False),
     Column("name", Text, nullable=False),
     # Nothing for the local Docker; Home Assistant's `url`, with its token sealed apart in
-    # `secrets` as `ha_token.<id>`.
+    # `secrets` as `ha_token.<id>`; an agent's `address`, `port` and `cert`, with its token
+    # sealed as `agent_token.<id>`.
     Column("config", JSON, nullable=False),
     Column("enabled", Boolean, nullable=False, server_default=true()),
     Column("created_ms", BigInteger, nullable=False),

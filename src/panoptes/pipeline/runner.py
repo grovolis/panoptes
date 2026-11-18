@@ -446,26 +446,69 @@ def _sentence(exc: Exception, where: str) -> str:
     )
 
 
-async def _guarded(tally: _Tally, label: str, where: str, step: Awaitable[None]) -> None:
+# --- sources -----------------------------------------------------------------------------------
+
+SOURCE_REMOVED = "This source was removed while it was being read."
+
+
+class _SourceGone(Exception):
+    """The source's row was deleted during the pass, as removing or revoking it does: whatever
+    failed after that failed for that reason, so the source's pass ends with one sentence."""
+
+
+async def _gone(run: _Run, source: StoredSource) -> bool:
+    try:
+        async with run.engine.connect() as conn:
+            return not await store.source_exists(conn, source.id)
+    except Exception:
+        # Unknown, so the failure is reported as it is.
+        return False
+
+
+async def _failure(run: _Run, source: StoredSource, exc: Exception, where: str) -> str:
+    """The sentence for a failure while working on the source, asked only once the source is
+    known to be still there, so that an owner's removal is not logged as a fault."""
+    if await _gone(run, source):
+        raise _SourceGone from None
+    return _sentence(exc, where)
+
+
+async def _guarded(
+    run: _Run, source: StoredSource, tally: _Tally, where: str, step: Awaitable[None]
+) -> None:
     try:
         await step
+    except _SourceGone:
+        raise
     except Exception as exc:
-        tally.errors.append(f"{label}: {_sentence(exc, where)}")
-
-
-# --- sources -----------------------------------------------------------------------------------
+        tally.errors.append(f"{source.name}: {await _failure(run, source, exc, where)}")
 
 
 async def _run_source(run: _Run, source: StoredSource, src: Source, tally: _Tally) -> None:
+    before = len(tally.errors)
+    try:
+        await _read_source(run, source, src, tally)
+    except _SourceGone:
+        pass
+    else:
+        # A failure that needed no sentence of its own, such as a checkpoint gone with its
+        # stream, can still be the removal's.
+        if len(tally.errors) == before or not await _gone(run, source):
+            return
+    del tally.errors[before:]
+    tally.errors.append(f"{source.name}: {SOURCE_REMOVED}")
+
+
+async def _read_source(run: _Run, source: StoredSource, src: Source, tally: _Tally) -> None:
     where = f"source {source.id}"
     if isinstance(src, UsesSettings):
         src.use_settings(run.settings)
     try:
         listed = await src.list_streams()
     except Exception as exc:
-        sentence = _sentence(exc, where)
+        sentence = await _failure(run, source, exc, where)
         tally.errors.append(f"{source.name}: {sentence}")
-        await _guarded(tally, source.name, where, _source_unreachable(run, source, sentence, tally))
+        await _guarded(run, source, tally, where, _source_unreachable(run, source, sentence, tally))
         return
     found: list[Observation] | None
     try:
@@ -473,25 +516,25 @@ async def _run_source(run: _Run, source: StoredSource, src: Source, tally: _Tall
     except SourceUnreachable as exc:
         tally.errors.append(f"{source.name}: {exc}")
         unreachable = _source_unreachable(run, source, str(exc), tally)
-        await _guarded(tally, source.name, where, unreachable)
+        await _guarded(run, source, tally, where, unreachable)
         return
     except ChecksUnreadable as exc:
         tally.errors.append(f"{source.name}: {exc}")
         found = None
     except Exception as exc:
-        tally.errors.append(f"{source.name}: {_sentence(exc, where)}")
+        tally.errors.append(f"{source.name}: {await _failure(run, source, exc, where)}")
         # The source answered, so its logs are still read; the checks found nothing either way.
         found = None
-    await _guarded(tally, source.name, where, _source_reachable(run, source, listed, found, tally))
+    await _guarded(run, source, tally, where, _source_reachable(run, source, listed, found, tally))
     if run.on_listed is not None:
-        await _guarded(tally, source.name, where, run.on_listed(source.id, src))
+        await _guarded(run, source, tally, where, run.on_listed(source.id, src))
     for info in listed:
         lost = await _run_stream(run, source, src, info, tally)
         await _renew(run)
         if lost is not None:
             # Every stream left would wait out its own time-out and fail the same way.
             unreachable = _source_unreachable(run, source, lost, tally)
-            await _guarded(tally, source.name, where, unreachable)
+            await _guarded(run, source, tally, where, unreachable)
             return
 
 
@@ -536,6 +579,8 @@ async def _source_unreachable(
     counted = _Tally()
     async with run.engine.begin() as conn:
         since_ms = await store.mark_unreachable(conn, source.id, sentence, run.now_ms)
+        if since_ms is None:
+            raise _SourceGone
         # Nothing is quieted while the source is out of reach: no news is not good news.
         if run.now_ms - since_ms >= minutes * _MINUTE_MS:
             unreachable = Observation(
@@ -577,7 +622,7 @@ async def _run_stream(
         tally.errors.append(f"{label}: {_ALREADY_READ}")
         return None
     except Exception as exc:
-        sentence = _sentence(exc, f"stream {info.key!a} of source {source.id}")
+        sentence = await _failure(run, source, exc, f"stream {info.key!a} of source {source.id}")
         tally.errors.append(f"{label}: {sentence}")
         await _stream_failed(run, source, info, stored, sentence)
         return sentence if isinstance(exc, ConnectionLost) else None
@@ -679,7 +724,8 @@ async def _stream_failed(
                 await store.record_change(conn, stream_id, at_ms, kind, detail)
     except Exception as exc:
         # Already in the run's errors; saying it twice would not help.
-        _sentence(exc, f"the error of stream {info.key!a} of source {source.id}")
+        if not await _gone(run, source):
+            _sentence(exc, f"the error of stream {info.key!a} of source {source.id}")
 
 
 async def _record_stream(

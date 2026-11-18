@@ -30,11 +30,13 @@ from panoptes.pipeline.runner import (
     reclaim_predecessor_lease,
     run_once,
 )
+from panoptes.sources.agent_client import connect_agent
 from panoptes.sources.base import LogBatch, LogRead, Source, StreamInfo
 from panoptes.sources.docker import DockerSource
 from panoptes.store import actions
 from panoptes.store import pipeline as store
 from panoptes.store import triage as verdicts
+from panoptes.store.secrets import put_secret
 from panoptes.store.settings import PipelineSettings, set_setting
 
 MIN = 60_000
@@ -630,6 +632,35 @@ async def test_restart_loop_is_a_hard_rule_observation_and_clears_after_two_runs
     cleared = await env.issue("obs:restart_loop")
     assert cleared.status == "resolved"
     assert await env.events(cleared.id) == ["created", "verdict", "resolved"]
+
+
+async def test_remote_host_observations(
+    env: Env, agent_server: tuple[FakeDocker, str, int, str, str]
+) -> None:
+    fake, address, port, cert_pem, token = agent_server
+    async with env.engine.begin() as conn:
+        host_id, _ = await store.add_pending_host(conn, BOX, "atlas", port, T0 - 10 * DAY)
+        await put_secret(conn, BOX, store.agent_token_name(host_id), token, T0 - 10 * DAY)
+        await store.pin_host(conn, host_id, address, cert_pem, T0 - 10 * DAY, T0 - 7 * DAY)
+    app = FakeContainer(id="ef" * 32, name="app")
+    fake.add(app)
+    source = connect_agent(address, port, cert_pem, token)
+    try:
+        await run_once(env.engine, {host_id: source}, now_ms=T0, box=BOX)
+        app.restart_count = 3
+        s = await run_once(env.engine, {host_id: source}, now_ms=T0 + 5 * MIN, box=BOX)
+    finally:
+        await source.aclose()
+    assert s.errors == ()
+    loop = await env.issue("obs:restart_loop")
+    assert (loop.source_id, loop.hard_rule, loop.status, loop.severity) == (
+        host_id,
+        True,
+        "open",
+        "alert",
+    )
+    [stream] = await env.streams()
+    assert (stream.source_id, stream.name, loop.stream_id) == (host_id, "app", stream.id)
 
 
 async def test_unhealthy_only_after_five_minutes(env: Env) -> None:

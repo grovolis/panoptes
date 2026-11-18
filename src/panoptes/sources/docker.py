@@ -513,6 +513,10 @@ class DockerSource:
             f"followed by a host and port, but {given}."
         )
 
+    @property
+    def remote(self) -> bool:
+        return self._remote
+
     async def aclose(self) -> None:
         await self.client.aclose()
 
