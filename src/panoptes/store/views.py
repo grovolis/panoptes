@@ -24,6 +24,7 @@ from panoptes.db.schema import (
 )
 from panoptes.model.spend import usd_text
 from panoptes.pipeline.lifecycle import Status
+from panoptes.store.folds import FOLD_AT, MAX_FOLD_SCAN, fold_key, fold_label
 from panoptes.store.model import unpriced_call
 from panoptes.store.pipeline import OVERFLOW, hour_counts
 from panoptes.store.read import (
@@ -33,11 +34,14 @@ from panoptes.store.read import (
     hour_events,
     no_logs_reason,
 )
+from panoptes.triage.response import tidy
 
 # Stored for an issue muted until the owner unmutes it. It is past what JavaScript holds exactly,
 # so the pages are told "muted, with no end" instead.
 MUTED_FOREVER = 2**63 - 1
 MAX_NEEDS = 20
+MAX_CAN_WAIT = 5
+MAX_SUMMARY = 200
 MAX_ACTIVITY = 10
 MAX_LIST = 200
 MAX_SAMPLES = 100
@@ -131,6 +135,11 @@ class Need:
     muted: bool
     # When the alert for the issue's current episode was first sent, else None.
     alert_sent_ms: int | None
+    # The assessment's summary, written by a model and so shown only as text.
+    summary: str | None = None
+    # The key of the fold this row stands for, with how many issues it holds.
+    fold: str | None = None
+    folded: int = 1
 
 
 @dataclass(frozen=True)
@@ -202,6 +211,8 @@ class Dashboard:
     verdict: Verdict
     needs: list[Need]
     needs_more: int
+    can_wait: list[Need]
+    can_wait_more: int
     kpis: Kpis
     pipeline: PipelineCounts
     sources: list[SourceView]
@@ -379,6 +390,9 @@ def _needs_query(now_ms: int) -> Any:
             _rank().label("rank"),
             sources.c.name.label("source_name"),
             streams.c.name.label("stream_name"),
+            c.kind,
+            c.key,
+            func.json_extract(c.verdict, "$.summary").label("summary"),
         )
         .join(sources, sources.c.id == c.source_id)
         .outerjoin(streams, streams.c.id == c.stream_id)
@@ -387,12 +401,68 @@ def _needs_query(now_ms: int) -> Any:
     )
 
 
+def can_wait_filter(now_ms: int) -> list[Any]:
+    """What is open and watched but does not need attention: the digest's, over `issues` joined
+    to `sources` and outer-joined to `streams`."""
+    return [*_needs_filter(now_ms), _rank().is_(None)]
+
+
+def _summary_line(summary: Any) -> str | None:
+    if not isinstance(summary, str):
+        return None
+    return tidy(summary, MAX_SUMMARY) or None
+
+
 def _need_reason(row: Any) -> str:
     # Untriaged shares the rank of new, so that the two sort together, but is named as the Issues
     # list names it.
     if row.rank == _NEW_RANK and row.status == str(Status.UNTRIAGED):
         return "untriaged"
     return _REASONS[row.rank]
+
+
+def _need_of(row: Any) -> Need:
+    since = row.episode_started_ms
+    worse = row.status == str(Status.WORSE) or row.rank == _WORSE_RANK
+    if worse and row.escalated_ms is not None:
+        since = row.escalated_ms
+    return Need(
+        reason=_need_reason(row),
+        title=row.title,
+        issue_id=row.id,
+        source=Ref(row.source_id, row.source_name),
+        stream=None if row.stream_id is None else Ref(row.stream_id, row.stream_name),
+        since_ms=since,
+        count=row.occurrences,
+        level=row.level,
+        error=None,
+        # Muted issues are left out of the list.
+        muted=False,
+        alert_sent_ms=row.alert_sent_ms,
+        summary=_summary_line(row.summary),
+    )
+
+
+def _folded(key: str, members: list[Need]) -> Need:
+    # Ranked best first, so the first member gives the row its reason and place.
+    first = members[0]
+    sent = [m.alert_sent_ms for m in members if m.alert_sent_ms is not None]
+    return Need(
+        reason=first.reason,
+        title=fold_label(key, len(members)),
+        issue_id=None,
+        source=first.source,
+        stream=None,
+        since_ms=min(m.since_ms for m in members),
+        count=sum(m.count for m in members),
+        level=first.level,
+        error=None,
+        muted=False,
+        alert_sent_ms=max(sent) if sent else None,
+        summary=None,
+        fold=key,
+        folded=len(members),
+    )
 
 
 async def _issue_needs(conn: AsyncConnection, now_ms: int, limit: int) -> list[Need]:
@@ -404,31 +474,78 @@ async def _issue_needs(conn: AsyncConnection, now_ms: int, limit: int) -> list[N
         select(q)
         .where(q.c.rank.is_not(None))
         .order_by(q.c.rank, level_first.desc(), q.c.last_seen_ms.desc(), q.c.id.desc())
-        .limit(limit)
+        .limit(MAX_FOLD_SCAN)
     )
-    found = []
+    ranked: list[tuple[str | None, Need]] = []
+    groups: dict[str, list[Need]] = {}
     for row in rows:
-        since = row.episode_started_ms
-        worse = row.status == str(Status.WORSE) or row.rank == _WORSE_RANK
-        if worse and row.escalated_ms is not None:
-            since = row.escalated_ms
-        found.append(
-            Need(
-                reason=_need_reason(row),
-                title=row.title,
-                issue_id=row.id,
-                source=Ref(row.source_id, row.source_name),
-                stream=None if row.stream_id is None else Ref(row.stream_id, row.stream_name),
-                since_ms=since,
-                count=row.occurrences,
-                level=row.level,
-                error=None,
-                # Muted issues are left out of the list.
-                muted=False,
-                alert_sent_ms=row.alert_sent_ms,
-            )
+        need = _need_of(row)
+        key = fold_key(
+            source_id=row.source_id,
+            stream_id=row.stream_id,
+            kind=row.kind,
+            key=row.key,
+            status=row.status,
         )
+        ranked.append((key, need))
+        if key is not None:
+            groups.setdefault(key, []).append(need)
+    found: list[Need] = []
+    for key, need in ranked:
+        if key is None or len(groups[key]) < FOLD_AT:
+            found.append(need)
+        elif groups[key][0] is need:
+            found.append(_folded(key, groups[key]))
+        if len(found) == limit:
+            break
     return found
+
+
+async def _can_wait(conn: AsyncConnection, now_ms: int) -> tuple[list[Need], int]:
+    c = issues.c
+    joined = issues.join(sources, sources.c.id == c.source_id).outerjoin(
+        streams, streams.c.id == c.stream_id
+    )
+    rows = await conn.execute(
+        select(
+            c.id,
+            c.title,
+            c.source_id,
+            c.stream_id,
+            c.level,
+            c.count.label("occurrences"),
+            c.episode_started_ms,
+            _alert_sent_ms().label("alert_sent_ms"),
+            sources.c.name.label("source_name"),
+            streams.c.name.label("stream_name"),
+            func.json_extract(c.verdict, "$.summary").label("summary"),
+        )
+        .select_from(joined)
+        .where(*can_wait_filter(now_ms))
+        .order_by(c.last_seen_ms.desc(), c.id.desc())
+        .limit(MAX_CAN_WAIT)
+    )
+    shown = [
+        Need(
+            reason="digest",
+            title=row.title,
+            issue_id=row.id,
+            source=Ref(row.source_id, row.source_name),
+            stream=None if row.stream_id is None else Ref(row.stream_id, row.stream_name),
+            since_ms=row.episode_started_ms,
+            count=row.occurrences,
+            level=row.level,
+            error=None,
+            muted=False,
+            alert_sent_ms=row.alert_sent_ms,
+            summary=_summary_line(row.summary),
+        )
+        for row in rows
+    ]
+    total = (
+        await conn.execute(select(func.count()).select_from(joined).where(*can_wait_filter(now_ms)))
+    ).scalar_one()
+    return shown, total - len(shown)
 
 
 @dataclass(frozen=True)
@@ -992,6 +1109,7 @@ async def read_dashboard(
     needs = first + await _issue_needs(conn, now_ms, MAX_NEEDS - len(first))
     needs = needs[:MAX_NEEDS]
     total = len(first) + counts.total
+    can_wait, can_wait_more = await _can_wait(conn, now_ms)
     last_run = await _last_run(conn)
     views = await _source_views(conn, found, counts, unread, now_ms)
     kpis = await _kpis(conn, day_start_ms, await _open_issues(conn))
@@ -1012,7 +1130,9 @@ async def read_dashboard(
     return Dashboard(
         verdict=verdict,
         needs=needs,
-        needs_more=total - len(needs),
+        needs_more=total - sum(n.folded for n in needs),
+        can_wait=can_wait,
+        can_wait_more=can_wait_more,
         kpis=kpis,
         pipeline=await _pipeline(conn, day_start_ms, kpis.patterns_today),
         sources=views,

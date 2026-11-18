@@ -12,6 +12,7 @@ from accounts import Clock, Owner, csrf_headers, sign_in
 from panoptes.api import app as app_module
 from panoptes.db import schema
 from panoptes.pipeline.scheduler import Scheduler
+from panoptes.store.notify import set_notification_settings
 from seed import DAY, MIN, H, Seed
 
 OUT_OF_RANGE = "day_start_ms must be within the last 48 hours."
@@ -51,6 +52,9 @@ async def test_dashboard_body_has_every_part(signed_in: AsyncClient, seed: Seed)
         "activity",
         "interval_seconds",
         "model",
+        "can_wait",
+        "can_wait_more",
+        "next_digest_ms",
     }
     assert body["model"]["state"] == "off" and body["model"]["reason"] == "no_provider"
     assert body["interval_seconds"] == 300
@@ -76,8 +80,12 @@ async def test_dashboard_body_has_every_part(signed_in: AsyncClient, seed: Seed)
             "error": None,
             "muted": False,
             "alert_sent_ms": None,
+            "summary": None,
+            "fold": None,
+            "folded": 1,
         }
     ]
+    assert (body["can_wait"], body["can_wait_more"]) == ([], 0)
     assert body["pipeline"]["events_read"] == 7 and body["pipeline"]["runs"] == 1
     [src] = body["sources"]
     assert set(src) == {
@@ -250,3 +258,29 @@ async def test_needs_and_activity_say_when_an_alert_was_sent(
         "issue_id": None,
         "digest_id": None,
     }
+
+
+async def test_what_can_wait_and_when_the_digest_comes(
+    signed_in: AsyncClient, seed: Seed, engine: AsyncEngine
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    waits = await seed.issue(
+        source,
+        stream,
+        "WARNING <b>waits</b>",
+        status="open",
+        severity="digest",
+        verdict={"by": "model", "summary": "<i>Not urgent</i>"},
+    )
+    async with engine.begin() as conn:
+        await set_notification_settings(conn, {"digest_time": "09:30", "digest_timezone": "UTC"})
+    body = await get(signed_in)
+    # The test's clock is at 08:00 UTC.
+    assert body["next_digest_ms"] == seed.now_ms + 90 * MIN
+    assert body["can_wait_more"] == 0
+    [row] = body["can_wait"]
+    assert (row["reason"], row["issue_id"]) == ("digest", waits)
+    assert (row["fold"], row["folded"]) == (None, 1)
+    # Text from the logs and the model is returned as it is, for the page to show as text.
+    assert (row["title"], row["summary"]) == ("WARNING <b>waits</b>", "<i>Not urgent</i>")

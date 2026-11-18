@@ -1,5 +1,5 @@
 """The dashboard in one read: the verdict, what needs attention, every source and stream, today's
-funnel and the recent activity."""
+funnel, the recent activity, what can wait and when the next digest comes."""
 
 import dataclasses
 
@@ -7,7 +7,9 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from panoptes.api.params import whole_number
+from panoptes.digest.schedule import next_digest_ms
 from panoptes.model.status import model_status
+from panoptes.store.notify import get_notification_settings
 from panoptes.store.settings import get_pipeline_settings
 from panoptes.store.views import read_dashboard
 
@@ -39,4 +41,8 @@ async def dashboard(request: Request) -> JSONResponse:
             conn, now_ms=now_ms, day_start_ms=day_start_ms, interval_seconds=interval
         )
         status = await model_status(conn, request.app.state.box, now_ms)
-    return JSONResponse(dataclasses.asdict(found) | {"model": dataclasses.asdict(status)})
+        digest_ms = next_digest_ms(now_ms, await get_notification_settings(conn))
+    return JSONResponse(
+        dataclasses.asdict(found)
+        | {"model": dataclasses.asdict(status), "next_digest_ms": digest_ms}
+    )

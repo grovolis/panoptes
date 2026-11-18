@@ -69,6 +69,24 @@ def _instant(day: date, at: time, zone: tzinfo) -> int:
     return int(local.timestamp() * 1000)
 
 
+def _digest_time(settings: NotificationSettings) -> time:
+    hours, minutes = (int(part) for part in settings.digest_time.split(":"))
+    return time(hours, minutes)
+
+
+def next_digest_ms(now_ms: int, settings: NotificationSettings) -> int:
+    """The first digest time after `now_ms`, taken on a day the clocks change as `due_period`
+    takes it."""
+    zone = digest_zone(settings.digest_timezone)
+    at = _digest_time(settings)
+    day = datetime.fromtimestamp(now_ms / 1000, zone).date()
+    end = _instant(day, at, zone)
+    while end <= now_ms:
+        day += timedelta(days=1)
+        end = _instant(day, at, zone)
+    return end
+
+
 def due_period(
     now_ms: int,
     settings: NotificationSettings,
@@ -80,8 +98,7 @@ def due_period(
     latest digest time at or before now already has a digest ending there or later, or, with
     no digest yet, is not after `not_before_ms`."""
     zone = digest_zone(settings.digest_timezone)
-    hours, minutes = (int(part) for part in settings.digest_time.split(":"))
-    at = time(hours, minutes)
+    at = _digest_time(settings)
     day = datetime.fromtimestamp(now_ms / 1000, zone).date() + timedelta(days=1)
     end = _instant(day, at, zone)
     while end > now_ms:
