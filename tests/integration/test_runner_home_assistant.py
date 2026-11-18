@@ -270,6 +270,62 @@ async def test_a_400_on_the_cursor_s_own_entry_reads_on_from_the_last_event_coun
     assert (after.errors, after.events_read) == ((), 1)
 
 
+WORDS = ("alpha", "bravo", "charlie", "delta", "echo")
+
+
+def distinct_errors(world: World) -> list[str]:
+    return [
+        core_line(world.ha, "ERROR", f"homeassistant.components.example_{word}", f"{word} failed")
+        for word in WORDS
+    ]
+
+
+async def log_issues_of(world: World, stream_key: str) -> list[Any]:
+    stream = (await world.streams(world.ha_id))[stream_key]
+    issues = await world.issues(world.ha_id)
+    return [i for i in issues if i.kind == "log" and i.stream_id == stream.id]
+
+
+async def too_many_problems(world: World) -> Any:
+    [found] = [i for i in await world.issues(world.ha_id) if i.key == "obs:too_many_problems"]
+    table = schema.issue_samples
+    [detail] = [r.text for r in await world.rows(table, table.c.issue_id == found.id)]
+    return found, detail
+
+
+async def test_too_many_problems_says_log(world: World) -> None:
+    await world.run()
+    await world.setting("pipeline.max_new_issues_per_stream_run", 2)
+    world.ha.journal("core").append(*distinct_errors(world))
+    summary = await world.run()
+    assert summary.problems_not_recorded == 3
+    found, detail = await too_many_problems(world)
+    assert found.title == "The log holds too many distinct problems"
+    assert "for one log" in detail and "container" not in detail
+
+
+async def test_first_read_raises_no_too_many_problems(world: World) -> None:
+    await world.setting("pipeline.max_new_issues_per_stream_run", 2)
+    world.ha.journal("core").append(*distinct_errors(world))
+    summary = await world.run()
+    assert summary.errors == ()
+    assert len(await log_issues_of(world, "core")) == 2
+    # What a first read could not record is still counted, in the run's funnel.
+    assert summary.problems_not_recorded >= 3
+    assert "obs:too_many_problems" not in {i.key for i in await world.issues(world.ha_id)}
+
+
+async def test_read_after_lost_position_may_raise_too_many_problems(world: World) -> None:
+    await world.run()
+    await world.setting("pipeline.max_new_issues_per_stream_run", 2)
+    world.ha.journal("core").append(*distinct_errors(world))
+    world.ha.refuse_logs = refuse_once("core", r"entries=[^:]+:0:1")
+    summary = await world.run()
+    assert summary.errors == (f"Home, Home Assistant Core: {POSITION_LOST}",)
+    found, _ = await too_many_problems(world)
+    assert found.title == "The log holds too many distinct problems"
+
+
 async def test_a_journal_that_keeps_refusing_is_the_stream_s_error_and_keeps_its_place(
     world: World,
 ) -> None:

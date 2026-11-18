@@ -716,14 +716,17 @@ async def _record_stream(
         not_recorded = await _record_logs(conn, run, source, stream_id, sorted_, tally)
         if not_recorded:
             tally.problems_not_recorded += not_recorded
-            observations.append(_too_many_problems(run.settings, not_recorded))
+            # A first read goes back over what the stream logged before it was watched, so what
+            # it cannot record is the backlog's, not a sign that the stream is out of hand.
+            if stored is not None and stored.checkpoint is not None:
+                observations.append(_too_many_problems(run.settings, not_recorded, info.kind))
         if batch.truncated:
             tally.truncated_streams += 1
             if _floods(batch, run.settings):
-                observations.append(_flood(run.settings))
+                observations.append(_flood(run.settings, info.kind))
         # A read cut short is still catching up, and its last event says nothing about now.
         elif await _is_silent(conn, run, stream_id):
-            observations.append(_silent(run.settings))
+            observations.append(_silent(run.settings, info.kind))
     await _apply_observations(conn, run, source, stream_id, observations, tally)
     return tally
 
@@ -738,10 +741,10 @@ def _floods(batch: LogBatch, settings: PipelineSettings) -> bool:
     return max(times) - min(times) < settings.interval_seconds * 1_000_000_000
 
 
-def _flood(settings: PipelineSettings) -> Observation:
+def _flood(settings: PipelineSettings, kind: str) -> Observation:
     return Observation(
         "flood",
-        "The container is flooding its log",
+        "The container is flooding its log" if kind == "container" else "The log is flooding",
         f"It logged more than {settings.max_events_per_stream} events, or more than "
         f"{settings.max_batch_bytes // 1_048_576} MiB, within {settings.interval_seconds} "
         "seconds. The rest is read on the runs that follow.",
@@ -749,21 +752,24 @@ def _flood(settings: PipelineSettings) -> Observation:
     )
 
 
-def _too_many_problems(settings: PipelineSettings, not_recorded: int) -> Observation:
+def _too_many_problems(settings: PipelineSettings, not_recorded: int, kind: str) -> Observation:
+    container = kind == "container"
     return Observation(
         "too_many_problems",
-        "The container logs too many distinct problems",
+        "The container logs too many distinct problems"
+        if container
+        else "The log holds too many distinct problems",
         f"A run records at most {settings.max_new_issues_per_stream_run} new issues for one "
-        f"container; {not_recorded} more distinct problems were counted in this run but not "
-        "recorded.",
+        f"{'container' if container else 'log'}; {not_recorded} more distinct problems were "
+        "counted in this run but not recorded.",
         hard_rule=False,
     )
 
 
-def _silent(settings: PipelineSettings) -> Observation:
+def _silent(settings: PipelineSettings, kind: str) -> Observation:
     return Observation(
         "silent",
-        "The container has gone quiet",
+        "The container has gone quiet" if kind == "container" else "The log has gone quiet",
         f"It usually logs every hour, but has logged nothing for {settings.silence_after_hours} "
         "hours or more.",
         hard_rule=False,

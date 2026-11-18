@@ -89,6 +89,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- The runner's own observations are worded for a log where the stream is not a container: a Home Assistant log's are "The log is flooding", "The log holds too many distinct problems" ("for one log") and "The log has gone quiet", where a container's keep their wording, and an open issue keeps the title it was raised with. A stream's first read no longer raises "too many distinct problems", since it goes back over what was logged before the stream was watched; the problems it could not record are still counted in the run's funnel.
 - A level word that names a setting no longer gives the line its level, so `Log level is set to ERROR` and `log level: WARNING` have none. An upper-case word directly after `level` (with `is`, `set to`, `to`, `:` or `=` between) or after `set to` is skipped, and an earlier or later level word on the line still counts.
 - A log issue's title no longer starts with the time its log line began with, so `2026-01-02 03:04:05 WARN Connection closed` is titled `WARN Connection closed`, as are `[2026-01-02 03:04:05] WARN …` and `(…) WARN …`. Issues are still told apart as before, and the titles of existing log issues are rewritten once when the hub starts.
 - Home Assistant lines are dated when an add-on writes the time Go's way (`2026/11/18 06:04:02`) or after an opening bracket (`[2026-11-18T06:04:02Z`). They took the time of the line before, or the pass's start.
