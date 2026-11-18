@@ -465,16 +465,23 @@ def template(text: str) -> str:
     return shape
 
 
-# A log's own time at the head of a line says when, not what: an issue is named without it.
+# A log's own time at the head of a line says when, not what: an issue is named without it. The
+# bracket that opens with a time and goes on (`[<ts> INFO target] message`, as Rust's env_logger
+# writes it) keeps the rest of its bracket.
 _LEADING_TIMESTAMP = re.compile(r"(?:\[<ts>\]|\(<ts>\)|<ts>)[\s:,|\-]*")
+_OPENING_TIMESTAMP = re.compile(r"\[<ts>[ \t]+(?=[^\]\s])")
 
 
 def title_of(shape: str) -> str:
     """The template as an issue's title; the fingerprint is still made from the whole template."""
     title = shape
-    while (found := _LEADING_TIMESTAMP.match(title)) is not None:
-        title = title[found.end() :]
-    return title or shape
+    while True:
+        if (found := _LEADING_TIMESTAMP.match(title)) is not None:
+            title = title[found.end() :]
+        elif (found := _OPENING_TIMESTAMP.match(title)) is not None:
+            title = "[" + title[found.end() :]
+        else:
+            return title or shape
 
 
 def fingerprint(source_id: int, stream_key: str, template: str) -> str:

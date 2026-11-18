@@ -1072,6 +1072,11 @@ def test_fingerprint_accepts_any_text() -> None:
         ("error at <ts> again", "error at <ts> again"),
         ("<ts> <ts>", "<ts> <ts>"),
         ("[<ts>]", "[<ts>]"),
+        ("[<ts> WARN foo::bar] baz", "[WARN foo::bar] baz"),
+        ("[<ts>  INFO x] y", "[INFO x] y"),
+        ("[<ts> <ts>] y", "y"),
+        ("[<ts> ]", "[<ts> ]"),
+        ("[<ts>x] y", "[<ts>x] y"),
         ("error http.log.error: dial tcp", "error http.log.error: dial tcp"),
     ],
 )
