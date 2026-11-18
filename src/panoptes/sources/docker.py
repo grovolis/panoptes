@@ -85,7 +85,7 @@ AGENT_UNREACHABLE = (
     "port is reachable from the hub."
 )
 AGENT_CERT_CHANGED = (
-    "The agent's certificate has changed. Check the fingerprint again on Settings → Sources."
+    "The agent's certificate has changed. Check the fingerprint again on the Hosts page."
 )
 AGENT_TOKEN_REFUSED = (
     "The agent refused this hub's token. If the host was paired with another hub, add it again."  # noqa: S105  (a sentence)

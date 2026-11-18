@@ -133,45 +133,24 @@ pre,
   flex: none;
 }
 
-/* A label over a group, in sentence case. */
-.group-label {
-  color: var(--ink2);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-/* Top bar and brand */
+/* Top bar and brand. The bar carries the navigation from 820 px and gives way
+   to the Menu button below it. */
 .topbar {
   display: flex;
   align-items: center;
-  gap: var(--s3);
-  min-height: 64px;
-  padding: var(--s2) var(--s4);
+  gap: var(--s5);
+  height: 56px;
+  padding: 0 var(--s6);
   border-bottom: 1px solid var(--rule);
   background: var(--page);
 }
 
 .brand {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
   color: var(--ink);
   font-size: 18px;
   font-weight: 700;
   font-stretch: 110%;
   letter-spacing: -0.01em;
-}
-
-.glyph {
-  display: grid;
-  width: 22px;
-  height: 22px;
-  place-items: center;
-  border-radius: 5px;
-  background: var(--ink);
-  color: var(--page);
-  font-size: 12px;
-  font-weight: 700;
 }
 
 .topbar-label {
@@ -201,72 +180,82 @@ pre,
   border-color: var(--ink2);
 }
 
-/* Shell: a sidebar from 1024 px, a top bar and a menu sheet below it. */
-.shell {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  min-height: 100vh;
-}
-
-.shell-main {
-  min-width: 0;
-}
-
-.side {
+.topbar .menu-button {
   display: none;
 }
 
-.side nav,
-.sheet nav {
-  display: grid;
-  gap: 2px;
+.topbar nav {
+  display: flex;
+  align-self: stretch;
+  gap: var(--s1);
 }
 
-.side nav a,
-.sheet nav a {
+.topbar nav a,
+.settings-link {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--s2);
-  padding: 7px var(--s3);
-  border-radius: var(--r);
+  gap: 6px;
+  padding: 0 var(--s3);
   color: var(--ink2);
   font-weight: 500;
 }
 
-.side nav a:hover,
-.sheet nav a:hover,
-.side nav a[aria-current="page"],
-.sheet nav a[aria-current="page"] {
-  background: var(--wash);
+.topbar nav a,
+.topbar .settings-link {
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+}
+
+.topbar .settings-link {
+  align-self: stretch;
+  margin-left: auto;
+}
+
+.topbar nav a:hover,
+.settings-link:hover,
+.topbar nav a[aria-current="page"],
+.settings-link[aria-current="page"] {
   color: var(--ink);
   text-decoration: none;
 }
 
-.side .group-label,
-.sheet .group-label {
-  margin-bottom: var(--s1);
-  padding: 0 var(--s3);
+.topbar nav a[aria-current="page"],
+.topbar .settings-link[aria-current="page"] {
+  border-bottom-color: var(--ink);
 }
 
-.count {
+.needs-count {
   color: var(--amber);
   font-size: 12px;
   font-weight: 600;
 }
 
-.hub {
+/* Shell: the top bar, the page, then a line for the hub at the foot. */
+.shell {
   display: grid;
-  gap: 2px;
-  padding-top: var(--s4);
-  border-top: 1px solid var(--rule);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 1fr auto;
+  min-height: 100vh;
+}
+
+.hub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s5);
   color: var(--ink2);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .hub b {
   color: var(--ink);
   font-weight: 600;
+}
+
+footer.hub {
+  width: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: var(--s4) var(--s4) var(--s5);
 }
 
 .sheet {
@@ -290,39 +279,60 @@ pre,
   border-bottom: 1px solid var(--rule);
 }
 
-/* A phone's menu items are touch targets. */
-.sheet nav a {
+.sheet nav {
+  display: grid;
+  gap: 2px;
+}
+
+.sheet nav a,
+.sheet .settings-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--ink2);
+  font-weight: 500;
   min-height: 44px;
+  padding: 7px var(--s3);
+  border-radius: var(--r);
+}
+
+.sheet nav a:hover,
+.sheet .settings-link:hover,
+.sheet nav a[aria-current="page"],
+.sheet .settings-link[aria-current="page"] {
+  background: var(--wash);
+  color: var(--ink);
 }
 
 .sheet .hub {
   margin-top: auto;
 }
 
-@media (min-width: 1024px) {
-  .shell {
-    grid-template-columns: 232px minmax(0, 1fr);
+@media (min-width: 720px) {
+  footer.hub {
+    padding-right: var(--s6);
+    padding-left: var(--s6);
+  }
+}
+
+@media (max-width: 819px) {
+  .topbar {
+    padding: 0 var(--s4);
   }
 
-  .shell .topbar,
-  .sheet {
+  .topbar nav,
+  .topbar .settings-link {
     display: none;
   }
 
-  .side {
-    position: sticky;
-    top: 0;
-    display: flex;
-    flex-direction: column;
-    gap: var(--s5);
-    height: 100vh;
-    padding: var(--s4);
-    border-right: 1px solid var(--rule);
-    background: var(--page);
+  .topbar .menu-button {
+    display: inline-flex;
   }
+}
 
-  .side .hub {
-    margin-top: auto;
+@media (min-width: 820px) {
+  .sheet {
+    display: none;
   }
 }
 
@@ -333,12 +343,12 @@ pre,
   align-content: start;
   gap: var(--s4);
   width: 100%;
-  max-width: 1360px;
+  max-width: 1440px;
   margin: 0 auto;
   padding: var(--s4);
 }
 
-@media (min-width: 1024px) {
+@media (min-width: 720px) {
   .page {
     gap: var(--s5);
     padding: var(--s6) var(--s6) var(--s7);
@@ -714,10 +724,6 @@ textarea.input {
   padding: var(--s2) var(--s3);
   line-height: 1.45;
   resize: vertical;
-}
-
-.count {
-  justify-self: end;
 }
 
 /* The four prices sit in one row where there is room, two by two on a phone. */
@@ -1941,11 +1947,6 @@ a.btn.quiet:hover {
   font-size: 12px;
 }
 
-.hub-problem {
-  color: var(--red);
-  font-weight: 600;
-}
-
 @media (max-width: 719px) {
   .issue-actions .actions .btn {
     flex: 1 1 auto;
@@ -2178,10 +2179,6 @@ td.act {
 
   .code-input {
     font-size: 18px;
-  }
-
-  .side nav a {
-    min-height: 44px;
   }
 
   .settings-index a {

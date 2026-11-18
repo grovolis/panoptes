@@ -25,7 +25,7 @@ const AGENT_PORT = "7267";
 
 // The hub's own sentence for a host whose agent shows another certificate.
 export const AGENT_CERT_CHANGED =
-  "The agent's certificate has changed. Check the fingerprint again on Settings → Sources.";
+  "The agent's certificate has changed. Check the fingerprint again on the Hosts page.";
 export const AGENT_NOT_TOLD =
   "The agent did not answer. Stop its container on the host, or it keeps the old token.";
 

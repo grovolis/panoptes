@@ -25,7 +25,7 @@ const FINGERPRINT = `SHA256:${Array.from({ length: 32 }, (_, i) =>
 const NEW_FINGERPRINT = `SHA256:${Array.from({ length: 32 }, () => "AB").join(":")}`;
 const ADDRESS = "192.0.2.10";
 const CERT_CHANGED =
-  "The agent's certificate has changed. Check the fingerprint again on Settings → Sources.";
+  "The agent's certificate has changed. Check the fingerprint again on the Hosts page.";
 const NOT_TOLD =
   "The agent did not answer. Stop its container on the host, or it keeps the old token.";
 
@@ -95,7 +95,7 @@ async function openPage(sources: Routes[string], extra: Routes = {}) {
       ...extra,
     }),
   );
-  window.history.replaceState(null, "", "/settings/sources");
+  window.history.replaceState(null, "", "/hosts");
   render(<App />);
   await screen.findByRole("heading", { level: 2, name: "Docker hosts" });
   return fetched;

@@ -259,8 +259,8 @@ test("each verdict state shows its sentence and its state", async () => {
     }
     if (verdict.state === "empty") {
       expect(
-        within(region as HTMLElement).getByRole("link", { name: "Sources" }),
-      ).toHaveAttribute("href", "/settings/sources");
+        within(region as HTMLElement).getByRole("link", { name: "Hosts" }),
+      ).toHaveAttribute("href", "/hosts");
     }
     // The verdict is read fresh each time, so no stale note.
     expect(
@@ -272,22 +272,22 @@ test("each verdict state shows its sentence and its state", async () => {
   }
 });
 
-test("the figures and the sidebar count come from the dashboard", async () => {
+test("the figures come from the dashboard and the Issues count is what needs attention", async () => {
   open(
     dashboard({
-      verdict: { state: "attention", needs: 1 },
+      verdict: { state: "attention", needs: 3 },
       needs: [need()],
-      kpis: { streams_watched: 20, streams_total: 24, open_issues: 3 },
+      kpis: { streams_watched: 20, streams_total: 24, open_issues: 215 },
     }),
   );
-  await screen.findByText("1 issue needs your attention");
+  await screen.findByText("3 issues need your attention");
   const figures = screen.getByRole("list", { name: "Today in figures" });
   expect(
     within(figures).getByText("Streams watched").nextSibling,
   ).toHaveTextContent("20 of 24");
   const open_ = within(figures).getByText("Open issues")
     .nextSibling as HTMLElement;
-  expect(open_).toHaveTextContent("3");
+  expect(open_).toHaveTextContent("215");
   expect(open_).toHaveClass("att");
   expect(
     within(figures).getByText("Events today").nextSibling,
@@ -295,8 +295,7 @@ test("the figures and the sidebar count come from the dashboard", async () => {
   expect(
     within(figures).getByText("Patterns today").nextSibling,
   ).toHaveTextContent("47");
-  const side = screen.getByRole("complementary", { name: "Panoptes" });
-  expect(within(side).getByRole("link", { name: /Issues/ })).toHaveTextContent(
+  expect(screen.getByRole("link", { name: /Issues/ })).toHaveTextContent(
     "Issues3",
   );
 });

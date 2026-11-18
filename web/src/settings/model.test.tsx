@@ -479,11 +479,9 @@ test("the page is reached from the settings index with crumbs back", async () =>
   expect(
     within(crumbs).getByRole("link", { name: "Settings" }),
   ).toHaveAttribute("href", "/settings");
-  const side = screen.getByRole("complementary", { name: "Panoptes" });
-  expect(within(side).getByRole("link", { name: "Settings" })).toHaveAttribute(
-    "aria-current",
-    "page",
-  );
+  expect(
+    screen.getByRole("link", { name: "Settings", current: "page" }),
+  ).toBeInTheDocument();
 });
 
 test("Enter in the key field saves the key, not the page", async () => {

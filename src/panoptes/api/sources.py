@@ -59,7 +59,7 @@ HOST_FIXED = "Not used for a Docker host; check its fingerprint again to change 
 WAITING = "This host is waiting for pairing, so it can be turned on only once it is paired."
 NO_TOKEN = "Only a Home Assistant source has a token."  # noqa: S105  (a sentence)
 NO_TEST = "Only a Home Assistant source has a connection test."
-ALREADY_ADDED = "Home Assistant is already added. Change it in Settings, under Sources."
+ALREADY_ADDED = "Home Assistant is already added. Change it on the Hosts page."
 # Said of the token field.
 ADDRESS_WITHOUT_IT = (
     "Needed with a new address: the token is sent only to the address it was entered for, and "

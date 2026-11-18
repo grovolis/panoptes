@@ -53,9 +53,9 @@ async function openPage(sources: unknown[], extra: Routes = {}) {
       ...extra,
     }),
   );
-  window.history.replaceState(null, "", "/settings/sources");
+  window.history.replaceState(null, "", "/hosts");
   render(<App />);
-  await screen.findByRole("heading", { level: 1, name: "Sources" });
+  await screen.findByRole("heading", { level: 1, name: "Hosts" });
   await screen.findByRole("heading", { level: 2, name: "Home Assistant" });
   return fetched;
 }
@@ -484,22 +484,9 @@ test("says so when the sources cannot be read", async () => {
       "GET /api/sources": { status: 500, body: { detail: "The hub failed." } },
     }),
   );
-  window.history.replaceState(null, "", "/settings/sources");
+  window.history.replaceState(null, "", "/hosts");
   render(<App />);
   expect(await screen.findByText("The hub failed.")).toBeVisible();
-});
-
-test("the settings index links to the page", async () => {
-  stubApi(signedInRoutes({}));
-  window.history.replaceState(null, "", "/settings");
-  render(<App />);
-  const pages = await screen.findByRole("navigation", {
-    name: "Settings pages",
-  });
-  expect(within(pages).getByRole("link", { name: "Sources" })).toHaveAttribute(
-    "href",
-    "/settings/sources",
-  );
 });
 
 test("lists a Docker host with the other sources and offers to add one beside Home Assistant", async () => {

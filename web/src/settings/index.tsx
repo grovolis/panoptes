@@ -18,11 +18,6 @@ const PAGES: { title: string; href: string; sentence: string }[] = [
     sentence: "This month's spend and the caps.",
   },
   {
-    title: "Sources",
-    href: "/settings/sources",
-    sentence: "The Docker host and Home Assistant that Panoptes reads.",
-  },
-  {
     title: "Notifications",
     href: "/settings/notifications",
     sentence: "Where alerts, the digest and system notices go, and when.",

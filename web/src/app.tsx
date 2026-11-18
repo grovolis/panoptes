@@ -11,7 +11,7 @@ import { Issue } from "./issues/issue";
 import { IssueList } from "./issues/list";
 import { Learning } from "./learning/learning";
 import { Logs } from "./logs/logs";
-import { Link, match, usePath } from "./router";
+import { Link, match, navigate, usePath } from "./router";
 import { IgnoreRules } from "./rules/rules";
 import { AccountSettings } from "./settings/account";
 import { SettingsIndex } from "./settings/index";
@@ -79,22 +79,28 @@ function Crumbs() {
   );
 }
 
+// The sources page moved from Settings to Hosts; an old link or bookmark
+// replaces its entry in the history rather than adding one to it.
+function Redirect(props: { to: string }) {
+  useEffect(() => {
+    navigate(props.to, { replace: true });
+  }, [props.to]);
+  return null;
+}
+
 type Page = { current: Section | null; body: ComponentChildren };
 
 function pageFor(
   path: string,
   recoveryCodesLeft: number | null,
   onLeave: () => void,
-  onOpenIssues: (n: number) => void,
+  onNeeds: (n: number) => void,
 ): Page {
   if (match("/", path) !== null) {
     return {
-      current: "dashboard",
+      current: "overview",
       body: (
-        <Dashboard
-          recoveryCodesLeft={recoveryCodesLeft}
-          onOpenIssues={onOpenIssues}
-        />
+        <Dashboard recoveryCodesLeft={recoveryCodesLeft} onNeeds={onNeeds} />
       ),
     };
   }
@@ -177,18 +183,19 @@ function pageFor(
       ),
     };
   }
-  if (match("/settings/sources", path) !== null) {
+  if (match("/hosts", path) !== null) {
     return {
-      current: "settings",
+      current: "hosts",
       body: (
         <>
-          <PageHead title="Sources">
-            <Crumbs />
-          </PageHead>
+          <PageHead title="Hosts" />
           <SourcesPage />
         </>
       ),
     };
+  }
+  if (match("/settings/sources", path) !== null) {
+    return { current: "hosts", body: <Redirect to="/hosts" /> };
   }
   if (match("/settings/notifications", path) !== null) {
     return {
@@ -296,8 +303,8 @@ export function App() {
   const [recoveryCodesLeft, setRecoveryCodesLeft] = useState<number | null>(
     null,
   );
-  // Known once the dashboard has been read.
-  const [issueCount, setIssueCount] = useState<number | undefined>(undefined);
+  // Known once the overview has been read.
+  const [needs, setNeeds] = useState<number | undefined>(undefined);
   const path = usePath();
   // Several requests refused at once would each ask for the state again.
   const loading = useRef(false);
@@ -376,9 +383,9 @@ export function App() {
         />
       );
     case "home": {
-      const page = pageFor(path, recoveryCodesLeft, leave, setIssueCount);
+      const page = pageFor(path, recoveryCodesLeft, leave, setNeeds);
       return (
-        <Shell current={page.current} issueCount={issueCount}>
+        <Shell current={page.current} needs={needs}>
           {page.body}
         </Shell>
       );

@@ -5,10 +5,12 @@ import { api, fetchHealth } from "./api";
 import { every } from "./format";
 import { CloseIcon, MenuIcon } from "./icons";
 import { Link } from "./router";
+import { State } from "./ui";
 
 export type Section =
-  | "dashboard"
+  | "overview"
   | "issues"
+  | "hosts"
   | "logs"
   | "digests"
   | "rules"
@@ -18,27 +20,17 @@ export type Section =
 type Item = { section: Section; href: string; label: string };
 
 const MAIN: Item[] = [
-  { section: "dashboard", href: "/", label: "Dashboard" },
+  { section: "overview", href: "/", label: "Overview" },
   { section: "issues", href: "/issues", label: "Issues" },
+  { section: "hosts", href: "/hosts", label: "Hosts" },
   { section: "logs", href: "/logs", label: "Logs" },
   { section: "digests", href: "/digests", label: "Digests" },
-];
-
-const CONFIGURE: Item[] = [
-  { section: "rules", href: "/ignore-rules", label: "Ignore rules" },
+  { section: "rules", href: "/ignore-rules", label: "Rules" },
   { section: "learning", href: "/learning", label: "Learning" },
-  { section: "settings", href: "/settings", label: "Settings" },
 ];
 
 function Brand() {
-  return (
-    <div class="brand">
-      <span class="glyph" aria-hidden="true">
-        P
-      </span>
-      Panoptes
-    </div>
-  );
+  return <div class="brand">Panoptes</div>;
 }
 
 type Foot = { version?: string; interval?: number; degraded?: boolean };
@@ -82,57 +74,62 @@ function useFoot(): Foot {
 
 function Navigation(props: {
   current: Section | null;
-  issueCount: number | undefined;
+  needs: number | undefined;
   onGo?: () => void;
 }) {
-  function links(items: Item[]) {
-    return items.map((item) => (
-      <Link
-        key={item.href}
-        href={item.href}
-        aria-current={item.section === props.current ? "page" : undefined}
-        onClick={props.onGo}
-      >
-        {item.label}
-        {item.section === "issues" &&
-          props.issueCount !== undefined &&
-          props.issueCount > 0 && (
-            <span class="count">{String(props.issueCount)}</span>
-          )}
-      </Link>
-    ));
-  }
   return (
-    <>
-      <nav aria-label="Main">{links(MAIN)}</nav>
-      <div>
-        <p class="group-label" aria-hidden="true">
-          Configure
-        </p>
-        <nav aria-label="Configure">{links(CONFIGURE)}</nav>
-      </div>
-    </>
+    <nav aria-label="Main">
+      {MAIN.map((item) => (
+        <Link
+          key={item.href}
+          href={item.href}
+          aria-current={item.section === props.current ? "page" : undefined}
+          onClick={props.onGo}
+        >
+          {item.label}
+          {item.section === "issues" &&
+            props.needs !== undefined &&
+            props.needs > 0 && (
+              <span class="needs-count">{String(props.needs)}</span>
+            )}
+        </Link>
+      ))}
+    </nav>
   );
 }
 
-function HubFoot({ foot }: { foot: Foot }) {
-  if (foot.version === undefined && foot.interval === undefined) return null;
+function SettingsLink(props: { current: Section | null; onGo?: () => void }) {
   return (
-    <div class="hub">
+    <Link
+      class="settings-link"
+      href="/settings"
+      aria-current={props.current === "settings" ? "page" : undefined}
+      onClick={props.onGo}
+    >
+      Settings
+    </Link>
+  );
+}
+
+// The shell's own foot is a footer; the menu sheet repeats it as a plain block.
+function HubFoot(props: { foot: Foot; element: "footer" | "div" }) {
+  const { foot } = props;
+  if (foot.version === undefined && foot.interval === undefined) return null;
+  const Tag = props.element;
+  return (
+    <Tag class="hub">
       {foot.version !== undefined && (
         <span>
           Hub <b>{foot.version}</b>
         </span>
       )}
-      {foot.degraded === true && (
-        <span class="hub-problem">Database unavailable</span>
-      )}
+      {foot.degraded === true && <State mark="new">Database unavailable</State>}
       {foot.interval !== undefined && (
         <span>
           Interval <b>{every(foot.interval)}</b>
         </span>
       )}
-    </div>
+    </Tag>
   );
 }
 
@@ -144,7 +141,7 @@ function focusable(root: HTMLElement): HTMLElement[] {
 
 function Sheet(props: {
   current: Section | null;
-  issueCount: number | undefined;
+  needs: number | undefined;
   foot: Foot;
   onClose: (returnFocus: boolean) => void;
 }) {
@@ -153,10 +150,10 @@ function Sheet(props: {
 
   useEffect(() => {
     close.current?.focus();
-    // At desktop width the sheet is hidden and the sidebar shown, so an open
-    // sheet would hold the focus somewhere unseen.
+    // Once the bar's own links show, the sheet is hidden, so an open one would
+    // hold the focus somewhere unseen.
     if (typeof window.matchMedia !== "function") return;
-    const wide = window.matchMedia("(min-width: 1024px)");
+    const wide = window.matchMedia("(min-width: 820px)");
     const onChange = () => {
       if (wide.matches) props.onClose(false);
     };
@@ -186,6 +183,10 @@ function Sheet(props: {
     }
   }
 
+  function go() {
+    props.onClose(false);
+  }
+
   return (
     <div
       ref={sheet}
@@ -210,21 +211,16 @@ function Sheet(props: {
           Close
         </button>
       </div>
-      <Navigation
-        current={props.current}
-        issueCount={props.issueCount}
-        onGo={() => {
-          props.onClose(false);
-        }}
-      />
-      <HubFoot foot={props.foot} />
+      <Navigation current={props.current} needs={props.needs} onGo={go} />
+      <SettingsLink current={props.current} onGo={go} />
+      <HubFoot foot={props.foot} element="div" />
     </div>
   );
 }
 
 export function Shell(props: {
   current: Section | null;
-  issueCount?: number;
+  needs?: number;
   children: ComponentChildren;
 }) {
   const foot = useFoot();
@@ -233,41 +229,37 @@ export function Shell(props: {
 
   return (
     <div class="shell">
-      <aside class="side" aria-label="Panoptes">
+      <header class="topbar">
         <Brand />
-        <Navigation current={props.current} issueCount={props.issueCount} />
-        <HubFoot foot={foot} />
-      </aside>
-      <div class="shell-main">
-        <header class="topbar">
-          <Brand />
-          <button
-            ref={menu}
-            type="button"
-            class="menu-button"
-            aria-expanded={open ? "true" : "false"}
-            aria-controls="menu-sheet"
-            onClick={() => {
-              setOpen(true);
-            }}
-          >
-            <MenuIcon />
-            Menu
-          </button>
-        </header>
-        {open && (
-          <Sheet
-            current={props.current}
-            issueCount={props.issueCount}
-            foot={foot}
-            onClose={(returnFocus) => {
-              setOpen(false);
-              if (returnFocus) menu.current?.focus();
-            }}
-          />
-        )}
-        <main class="page">{props.children}</main>
-      </div>
+        <Navigation current={props.current} needs={props.needs} />
+        <SettingsLink current={props.current} />
+        <button
+          ref={menu}
+          type="button"
+          class="menu-button"
+          aria-expanded={open ? "true" : "false"}
+          aria-controls="menu-sheet"
+          onClick={() => {
+            setOpen(true);
+          }}
+        >
+          <MenuIcon />
+          Menu
+        </button>
+      </header>
+      {open && (
+        <Sheet
+          current={props.current}
+          needs={props.needs}
+          foot={foot}
+          onClose={(returnFocus) => {
+            setOpen(false);
+            if (returnFocus) menu.current?.focus();
+          }}
+        />
+      )}
+      <main class="page">{props.children}</main>
+      <HubFoot foot={foot} element="footer" />
     </div>
   );
 }
