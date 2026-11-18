@@ -379,6 +379,9 @@ export function HostRow(props: {
   const [open, setOpen] = useState<Open>(null);
   // Held only while it is shown, since the token is inside it.
   const [snippet, setSnippet] = useState<string | null>(null);
+  // Bumped whenever the row opens or closes, so that a snippet answering for
+  // a view that has gone is dropped rather than kept out of sight.
+  const shown = useRef(0);
   const acting = useAction();
   const triggers = {
     snippet: useRef<HTMLButtonElement>(null),
@@ -394,18 +397,22 @@ export function HostRow(props: {
       close();
       return;
     }
+    shown.current += 1;
     setSnippet(null);
     acting.setError(null);
     setOpen(which);
     if (which === "snippet") {
+      const asked = shown.current;
       void acting.run(async () => {
-        setSnippet(await props.hosts.snippet(source.id));
+        const text = await props.hosts.snippet(source.id);
+        if (shown.current === asked) setSnippet(text);
       });
     }
   }
 
   function close() {
     const was = open;
+    shown.current += 1;
     setOpen(null);
     setSnippet(null);
     acting.setError(null);

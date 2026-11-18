@@ -308,6 +308,65 @@ test("a waiting host shows its snippet again, fetched afresh, and hides it", asy
   expect(fetched.to("GET /api/sources/hosts/5/snippet")).toHaveLength(2);
 });
 
+test("a snippet that answers after its row was closed is dropped", async () => {
+  await openPage(listOf([docker(), waiting()]));
+  const answered = globalThis.fetch;
+  const late: ((response: Response) => void)[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: string, init?: RequestInit) =>
+      input === "/api/sources/hosts/5/snippet"
+        ? new Promise<Response>((resolve) => late.push(resolve))
+        : answered(input, init),
+    ),
+  );
+  function answer(which: number) {
+    late[which]?.(
+      new Response(JSON.stringify({ snippet: SNIPPET }), {
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+  }
+  const host = row("atlas");
+  const show = () =>
+    within(host).getByRole("button", {
+      name: "Show the snippet again for atlas",
+    });
+
+  // Opened and closed again before the first answer, then opened once more.
+  fireEvent.click(show());
+  fireEvent.click(show());
+  fireEvent.click(show());
+  await waitFor(() => {
+    expect(late).toHaveLength(2);
+  });
+  answer(0);
+  await new Promise((settle) => setTimeout(settle, 0));
+  expect(holdsToken()).toBe(false);
+  answer(1);
+  expect(
+    await within(host).findByLabelText("Compose snippet"),
+  ).toHaveTextContent(TOKEN);
+
+  // Another action taken before the answer: it never shows, then or later.
+  fireEvent.click(
+    within(host).getByRole("button", { name: "Hide the snippet" }),
+  );
+  fireEvent.click(show());
+  fireEvent.click(within(host).getByRole("button", { name: "Continue atlas" }));
+  answer(2);
+  await new Promise((settle) => setTimeout(settle, 0));
+  expect(holdsToken()).toBe(false);
+  fireEvent.click(show());
+  await waitFor(() => {
+    expect(late).toHaveLength(4);
+  });
+  await new Promise((settle) => setTimeout(settle, 0));
+  expect(holdsToken()).toBe(false);
+  answer(3);
+  await within(host).findByLabelText("Compose snippet");
+});
+
 test("a waiting host is paired with Continue", async () => {
   const fetched = await openPage(listOf([docker(), waiting()]), {
     "POST /api/sources/hosts/5/fingerprint": {
