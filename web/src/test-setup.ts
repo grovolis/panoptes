@@ -11,4 +11,6 @@ afterEach(() => {
   cleanup();
   // The router reads the address, so one test's page must not leak into the next.
   window.history.replaceState(null, "", "/");
+  // And the overview remembers its hosts view.
+  window.localStorage.clear();
 });

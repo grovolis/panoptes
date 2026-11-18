@@ -1273,8 +1273,9 @@ textarea.input {
   font-weight: 600;
 }
 
-/* The overview: the verdict as the title, the funnel, then the hosts beside
-   the two issue tables from 1180 px and above them below that. */
+/* The overview: the verdict as the title, the funnel, then the hosts as lanes
+   across the page above the two issue tables, or as a list beside them from
+   1180 px and above them below that. */
 .verdict-notes {
   display: grid;
   gap: 2px;
@@ -1390,44 +1391,47 @@ textarea.input {
 /* The host column takes its full width only where the tables keep room
    for a title beside it. */
 @media (min-width: 1180px) {
-  .overview {
-    grid-template-columns: minmax(0, 1fr) 340px;
+  .overview,
+  .overview-issues {
     gap: 40px;
   }
 
-  .overview .tr {
+  .overview.list {
+    grid-template-columns: minmax(0, 1fr) 340px;
+  }
+
+  .overview.list .tr {
     grid-template-columns: 100px minmax(0, 1fr) 120px 48px 88px;
   }
 
-  .overview .host-axis,
-  .overview .host-row {
+  .overview.list .host-axis,
+  .overview.list .host-row {
     grid-template-columns: minmax(0, 1fr) 96px 64px;
   }
 
-  .overview .host-list {
+  .overview.list .host-list {
     grid-row: 1;
     grid-column: 2;
   }
 
-  .overview-issues {
+  .overview.list .overview-issues {
     grid-row: 1;
     grid-column: 1;
-    gap: 40px;
   }
 }
 
 @media (min-width: 1440px) {
-  .overview {
+  .overview.list {
     grid-template-columns: minmax(0, 1fr) 420px;
     gap: 56px;
   }
 
-  .overview .tr {
+  .overview.list .tr {
     grid-template-columns: 116px minmax(0, 1fr) 150px 64px 96px;
   }
 
-  .overview .host-axis,
-  .overview .host-row {
+  .overview.list .host-axis,
+  .overview.list .host-row {
     grid-template-columns: minmax(0, 1fr) 148px 78px;
   }
 }
@@ -1624,6 +1628,198 @@ a.host-row:hover {
   font-size: 13px;
 }
 
+/* The Lanes / List control in the Hosts heading. */
+.view-switch {
+  display: inline-flex;
+  margin-left: var(--s3);
+  vertical-align: middle;
+}
+
+.view-switch button {
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--edge);
+  background: transparent;
+  color: var(--ink2);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.view-switch button:first-child {
+  border-radius: 8px 0 0 8px;
+}
+
+.view-switch button + button {
+  margin-left: -1px;
+  border-radius: 0 8px 8px 0;
+}
+
+.view-switch button[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--page);
+}
+
+/* A lane: the host, an hour a cell for the last three days, lines an hour
+   and the state in words. The oldest cells give way on narrower screens. */
+.lane {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr) 88px 190px;
+  align-items: center;
+  gap: var(--s4);
+  min-height: 36px;
+  padding: var(--s1) var(--s4);
+  border-bottom: 1px solid var(--rule);
+  color: var(--ink);
+}
+
+a.lane:hover {
+  background: var(--wash);
+  text-decoration: none;
+}
+
+.lane.axis {
+  min-height: 34px;
+  color: var(--ink2);
+  font-size: 12.5px;
+}
+
+.lane.axis .ticks {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.lane.axis .from-48,
+.lane.axis .from-24 {
+  display: none;
+}
+
+.lane .name {
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.lane .say {
+  min-width: 0;
+  font-size: 13px;
+}
+
+.lane .say .state {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.cells {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  align-items: end;
+  gap: 2px;
+  height: 16px;
+}
+
+.cells i,
+.lane-key i {
+  height: 100%;
+  border-radius: 2px;
+  background: var(--cell);
+}
+
+/* An hour watched with no lines is a stub, unlike an hour before the host
+   was watched, which is nothing at all. */
+.cells i.s0 {
+  height: 3px;
+}
+
+.cells i.none {
+  background: transparent;
+}
+
+.cells i.s2,
+.lane-key i.s2 {
+  background: var(--cell2);
+}
+
+.cells i.s3,
+.lane-key i.s3 {
+  background: var(--cell3);
+}
+
+.cells i.earlier,
+.lane-key i.earlier {
+  background: var(--amber-dim);
+}
+
+.cells i.now,
+.lane-key i.now {
+  background: var(--amber-mark);
+}
+
+.cells i.down,
+.lane-key i.down {
+  background: var(--red);
+}
+
+.cells i.alerted,
+.lane-key i.alerted {
+  border: 1px solid var(--edge);
+  background: transparent;
+}
+
+.lane-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  padding: var(--s3) var(--s4);
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.lane-key span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lane-key i {
+  display: inline-block;
+  width: 9px;
+  height: 12px;
+}
+
+.lane-key i + i {
+  margin-left: -4px;
+}
+
+@media (max-width: 1179px) {
+  .lane {
+    grid-template-columns: 120px minmax(0, 1fr) 72px 150px;
+  }
+
+  .cells {
+    gap: 1px;
+  }
+
+  .cells i:nth-last-child(n + 49) {
+    display: none;
+  }
+
+  .lane.axis .from-72 {
+    display: none;
+  }
+
+  .lane.axis .from-48 {
+    display: inline;
+  }
+
+  .lane-key {
+    display: none;
+  }
+}
+
 /* A host's own page: its line under the title, then its streams. */
 .host-line {
   display: inline-flex;
@@ -1771,6 +1967,55 @@ a.host-row:hover {
   .host-axis .num,
   .host-row .rate {
     display: none;
+  }
+
+  .lane {
+    /* On a phone, the host and its state, then a day of cells under them. */
+    grid-template-areas:
+      "name say"
+      "cells cells";
+    grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+    row-gap: 6px;
+    min-height: 44px;
+    padding: var(--s2) var(--s4);
+  }
+
+  .lane .name {
+    grid-area: name;
+  }
+
+  .lane .say {
+    grid-area: say;
+  }
+
+  .lane .cells,
+  .lane .cells-gap,
+  .lane.axis .ticks {
+    grid-area: cells;
+  }
+
+  .lane .rate,
+  .lane.axis > span:first-child,
+  .lane.axis .say {
+    display: none;
+  }
+
+  .lane.axis {
+    grid-template-areas: "cells";
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+  }
+
+  .cells i:nth-last-child(n + 25) {
+    display: none;
+  }
+
+  .lane.axis .from-48 {
+    display: none;
+  }
+
+  .lane.axis .from-24 {
+    display: inline;
   }
 }
 
@@ -2426,6 +2671,10 @@ td.act {
 /* On a touch screen every control is a 44 px target. */
 @media (pointer: coarse) {
   .btn {
+    min-height: 44px;
+  }
+
+  .view-switch button {
     min-height: 44px;
   }
 

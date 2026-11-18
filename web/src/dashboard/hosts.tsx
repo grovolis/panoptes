@@ -5,7 +5,7 @@ import { count, plural } from "../format";
 import { byNetwork } from "../networks";
 import { Link } from "../router";
 import { needState, sourceState } from "../states";
-import { type Mark, Panel, State } from "../ui";
+import { type Mark, State } from "../ui";
 import type { SourceView } from "./dashboard";
 
 export type LaneMark = "down" | "now" | "earlier" | "alerted";
@@ -129,10 +129,10 @@ function Spark(props: { lane: Lane }) {
   );
 }
 
+// The list's rows; the Hosts section around them is `HostsSection`'s.
 export function HostList(props: {
   sources: SourceView[];
   lanes: LanesBody | null;
-  failed: boolean;
 }) {
   const { sources, lanes } = props;
   const byId = new Map((lanes?.lanes ?? []).map((l) => [l.source_id, l]));
@@ -143,71 +143,52 @@ export function HostList(props: {
     TROUBLE.has((words.get(s.id) ?? ["quiet", ""])[0]);
   const groups = byNetwork(sources, troubled);
   const named = groups.some((g) => g.network !== null);
-  const streams = sources.reduce((n, s) => n + s.streams.length, 0);
+  if (sources.length === 0) return <p class="body muted">No hosts yet.</p>;
   return (
-    <div class="host-list">
-      <Panel
-        title="Hosts"
-        aside={`${plural(sources.length, "host")}, ${plural(streams, "stream")}`}
-      >
-        {sources.length === 0 ? (
-          <p class="body muted">No hosts yet.</p>
-        ) : (
-          <>
-            <div class="host-axis" aria-hidden="true">
-              <span>Host</span>
-              <span class="ticks">
-                <span>24 h ago</span>
-                <span>now</span>
-              </span>
-              <span class="num">Lines an hour</span>
+    <>
+      <div class="host-axis" aria-hidden="true">
+        <span>Host</span>
+        <span class="ticks">
+          <span>24 h ago</span>
+          <span>now</span>
+        </span>
+        <span class="num">Lines an hour</span>
+      </div>
+      {groups.map((group) => (
+        <div key={group.network ?? ""} class="net-group">
+          {named && (
+            <div class="net">
+              <h3>{group.network ?? "No network"}</h3>
+              <span>{plural(group.hosts.length, "host")}</span>
             </div>
-            {props.failed && lanes === null && (
-              <p class="body muted">The last hours could not be read.</p>
-            )}
-            {groups.map((group) => (
-              <div key={group.network ?? ""} class="net-group">
-                {named && (
-                  <div class="net">
-                    <h3>{group.network ?? "No network"}</h3>
-                    <span>{plural(group.hosts.length, "host")}</span>
-                  </div>
-                )}
-                <ul class="rows">
-                  {group.hosts.map((source) => {
-                    const [mark, word] = words.get(source.id) ?? ["quiet", ""];
-                    const lane = byId.get(source.id);
-                    return (
-                      <li key={source.id}>
-                        <Link
-                          class="host-row"
-                          href={`/hosts/${String(source.id)}`}
-                        >
-                          <span class="n">
-                            <span class="name">{source.name}</span>
-                            <State mark={mark}>{word}</State>
-                          </span>
-                          {lane === undefined ? (
-                            <span class="spark-gap" />
-                          ) : (
-                            <Spark lane={lane} />
-                          )}
-                          <span class="num rate">
-                            {count(source.events_per_hour)}
-                            <span>
-                              {plural(source.streams.length, "stream")}
-                            </span>
-                          </span>
-                        </Link>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            ))}
-          </>
-        )}
-      </Panel>
-    </div>
+          )}
+          <ul class="rows">
+            {group.hosts.map((source) => {
+              const [mark, word] = words.get(source.id) ?? ["quiet", ""];
+              const lane = byId.get(source.id);
+              return (
+                <li key={source.id}>
+                  <Link class="host-row" href={`/hosts/${String(source.id)}`}>
+                    <span class="n">
+                      <span class="name">{source.name}</span>
+                      <State mark={mark}>{word}</State>
+                    </span>
+                    {lane === undefined ? (
+                      <span class="spark-gap" />
+                    ) : (
+                      <Spark lane={lane} />
+                    )}
+                    <span class="num rate">
+                      {count(source.events_per_hour)}
+                      <span>{plural(source.streams.length, "stream")}</span>
+                    </span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ))}
+    </>
   );
 }

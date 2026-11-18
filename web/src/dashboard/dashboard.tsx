@@ -6,7 +6,7 @@ import type { ModelStatus } from "../model-status";
 import { Link } from "../router";
 import { Button, ErrorAlert, messageOf, PageHead, State } from "../ui";
 import { Funnel } from "./funnel";
-import { HostList, type LanesBody, useLanes } from "./hosts";
+import { HostsSection } from "./lanes";
 import { CanWait, NeedsTable } from "./needs";
 
 export type Ref = { id: number; name: string };
@@ -290,7 +290,6 @@ export function Dashboard(props: {
   onNeeds: (n: number) => void;
 }) {
   const { loaded, error, now, load, round } = useDashboard(props.onNeeds);
-  const { lanes, failed } = useLanes(24, round);
   const left = props.recoveryCodesLeft;
   const body = loaded?.body;
   return (
@@ -337,7 +336,7 @@ export function Dashboard(props: {
           </>
         )
       ) : (
-        <Overview body={loaded.body} lanes={lanes} failed={failed} now={now} />
+        <Overview body={loaded.body} now={now} refresh={round} />
       )}
     </>
   );
@@ -345,9 +344,8 @@ export function Dashboard(props: {
 
 function Overview(props: {
   body: DashboardBody;
-  lanes: LanesBody | null;
-  failed: boolean;
   now: number;
+  refresh: number;
 }) {
   const { body, now } = props;
   const kinds = new Map(body.sources.map((s) => [s.id, s.kind]));
@@ -356,12 +354,7 @@ function Overview(props: {
   return (
     <>
       <Funnel pipeline={body.pipeline} model={body.model} />
-      <div class="overview">
-        <HostList
-          sources={body.sources}
-          lanes={props.lanes}
-          failed={props.failed}
-        />
+      <HostsSection sources={body.sources} now={now} refresh={props.refresh}>
         <div class="overview-issues">
           <NeedsTable
             needs={body.needs}
@@ -378,7 +371,7 @@ function Overview(props: {
             now={now}
           />
         </div>
-      </div>
+      </HostsSection>
     </>
   );
 }
