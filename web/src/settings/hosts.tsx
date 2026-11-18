@@ -111,7 +111,7 @@ function Snippet(props: { text: string }) {
 }
 
 const ADDRESS_HINT =
-  "The host's name or IP address as this machine reaches it, such as atlas.example.org or 192.0.2.10, without a port.";
+  "The host's name or IP address as this machine reaches it, such as nas.example.org or 192.0.2.10, without a port.";
 
 // Step 2, and the check of a changed certificate: the hub reads the agent's
 // certificate without sending the token, and pins it only once the owner
@@ -169,7 +169,7 @@ function PairSteps(props: {
       <TextField
         label="Host address"
         value={address}
-        placeholder="atlas.example.org"
+        placeholder="nas.example.org"
         hint={ADDRESS_HINT}
         error={errors.address}
         onInput={(text) => {
@@ -303,7 +303,7 @@ export function AddHostForm(props: {
           <TextField
             label="Host name"
             value={name}
-            placeholder="atlas"
+            placeholder="nas"
             hint="How the host is listed, as docker · name."
             error={errors.name}
             onInput={setName}

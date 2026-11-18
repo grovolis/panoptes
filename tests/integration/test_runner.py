@@ -639,7 +639,7 @@ async def test_remote_host_observations(
 ) -> None:
     fake, address, port, cert_pem, token = agent_server
     async with env.engine.begin() as conn:
-        host_id, _ = await store.add_pending_host(conn, BOX, "atlas", port, T0 - 10 * DAY)
+        host_id, _ = await store.add_pending_host(conn, BOX, "media-box", port, T0 - 10 * DAY)
         await put_secret(conn, BOX, store.agent_token_name(host_id), token, T0 - 10 * DAY)
         await store.pin_host(conn, host_id, address, cert_pem, T0 - 10 * DAY, T0 - 7 * DAY)
     app = FakeContainer(id="ef" * 32, name="app")

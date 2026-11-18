@@ -69,7 +69,7 @@ def token_in(snippet: str) -> str:
     return found.group(1)
 
 
-async def add_host(client: AsyncClient, port: int, name: str = "atlas") -> tuple[int, str]:
+async def add_host(client: AsyncClient, port: int, name: str = "media-box") -> tuple[int, str]:
     r = await send(client, "POST", HOSTS, {"name": name, "port": port})
     assert r.status_code == 201, r.text
     body = r.json()
@@ -87,7 +87,7 @@ async def read_fingerprint(client: AsyncClient, source_id: int) -> Response:
     return await send(client, "POST", f"{HOSTS}/{source_id}/fingerprint", {"address": ADDRESS})
 
 
-async def pair(client: AsyncClient, agent: ServedAgent, name: str = "atlas") -> tuple[int, str]:
+async def pair(client: AsyncClient, agent: ServedAgent, name: str = "media-box") -> tuple[int, str]:
     source_id, token = await add_host(client, agent.port, name)
     await serve_with(agent, token)
     r = await read_fingerprint(client, source_id)
@@ -161,7 +161,7 @@ async def test_a_host_is_added_paired_and_read(
         others.extend(f"{k}: {v}" for k, v in r.headers.items())
         return r
 
-    r = await send(client, "POST", HOSTS, {"name": "atlas", "port": served_agent.port})
+    r = await send(client, "POST", HOSTS, {"name": "media-box", "port": served_agent.port})
     assert r.status_code == 201, r.text
     source_id, token = r.json()["id"], token_in(r.json()["snippet"])
     keep(await client.get(SOURCES))
@@ -223,7 +223,7 @@ async def test_a_host_is_added_paired_and_read(
     assert r.json()["detail"] == PAIRED_ALREADY
 
     keep(await client.get(SOURCES))
-    keep(await send(client, "PATCH", f"{SOURCES}/{source_id}", {"name": "atlas two"}))
+    keep(await send(client, "PATCH", f"{SOURCES}/{source_id}", {"name": "media-box two"}))
     keep(await send(client, "POST", f"{HOSTS}/{source_id}/revoke"))
     assert not any(token in text for text in others)
     records = [record.getMessage() for record in caplog.records]
@@ -474,11 +474,11 @@ async def test_deleting_a_waiting_host_forgets_what_the_hub_held_for_it(
         ({"port": 7267}, "name", NEEDED),
         ({"name": "", "port": 7267}, "name", NAME),
         ({"name": "x" * 61, "port": 7267}, "name", NAME),
-        ({"name": "atlas", "port": 0}, "port", PORT),
-        ({"name": "atlas", "port": 65536}, "port", PORT),
-        ({"name": "atlas", "port": "7267"}, "port", PORT),
-        ({"name": "atlas", "port": True}, "port", PORT),
-        ({"name": "atlas", "port": 7267, "secret-ish": 1}, UNKNOWN, NOT_USED_HERE),
+        ({"name": "media-box", "port": 0}, "port", PORT),
+        ({"name": "media-box", "port": 65536}, "port", PORT),
+        ({"name": "media-box", "port": "7267"}, "port", PORT),
+        ({"name": "media-box", "port": True}, "port", PORT),
+        ({"name": "media-box", "port": 7267, "secret-ish": 1}, UNKNOWN, NOT_USED_HERE),
     ],
 )
 async def test_an_add_out_of_bounds_names_the_field(
@@ -493,7 +493,7 @@ async def test_an_add_out_of_bounds_names_the_field(
 
 
 async def test_the_port_defaults_to_the_agents_own(signed_in: AsyncClient) -> None:
-    r = await send(signed_in, "POST", HOSTS, {"name": "atlas"})
+    r = await send(signed_in, "POST", HOSTS, {"name": "media-box"})
     assert r.status_code == 201
     assert '"7267:7267"' in r.json()["snippet"]
 
@@ -505,7 +505,7 @@ async def test_the_snippet_names_the_image_of_the_hubs_settings(
     app = create_app(built, engine, box=BOX, clock=clock)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         assert (await sign_in(client, account)).status_code == 200
-        r = await send(client, "POST", HOSTS, {"name": "atlas"})
+        r = await send(client, "POST", HOSTS, {"name": "media-box"})
         assert r.status_code == 201
         assert "    image: ghcr.io/grovolis/panoptes:9.9.9\n" in r.json()["snippet"]
         r = await client.get(f"{HOSTS}/{r.json()['id']}/snippet")

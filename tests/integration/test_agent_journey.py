@@ -39,7 +39,7 @@ from panoptes.store.views import source_label
 MIN = 60_000
 H = 60 * MIN
 HOSTS = "/api/sources/hosts"
-NAME = "atlas"
+NAME = "media-box"
 CRASH = "ERROR cannot open /data/app.db: permission denied"
 LOOP = "The container keeps restarting"
 _TOKEN = re.compile(r'PANOPTES_AGENT_TOKEN: "([A-Za-z0-9_-]{43})"')

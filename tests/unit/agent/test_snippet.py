@@ -3,7 +3,7 @@ from panoptes.agent.snippet import agent_snippet
 TOKEN = "test-agent-token-not-real"  # noqa: S105  (made up for the tests)
 
 EXPECTED = """\
-# The Panoptes agent for the host "atlas".
+# The Panoptes agent for the host "media-box".
 services:
   panoptes-agent:
     image: ghcr.io/grovolis/panoptes:0.1.0
@@ -37,7 +37,7 @@ volumes:
 
 
 def test_the_snippet_is_the_agents_service() -> None:
-    assert agent_snippet("atlas", 7300, TOKEN, "ghcr.io/grovolis/panoptes:0.1.0") == EXPECTED
+    assert agent_snippet("media-box", 7300, TOKEN, "ghcr.io/grovolis/panoptes:0.1.0") == EXPECTED
 
 
 def test_a_name_cannot_change_the_document() -> None:

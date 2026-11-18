@@ -33,7 +33,7 @@ The hub then sends the token for the first time, over a connection that trusts t
 The hub writes it for each host; this is its shape, with the name, image, token and port filled in.
 
 ```yaml
-# The Panoptes agent for the host "atlas".
+# The Panoptes agent for the host "media-box".
 services:
   panoptes-agent:
     image: ghcr.io/grovolis/panoptes:edge
