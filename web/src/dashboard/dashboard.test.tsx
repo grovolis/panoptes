@@ -511,6 +511,20 @@ test("a source with a problem opens its streams", async () => {
   expect(within(panel).queryByRole("link", { name: "worker" })).toBeNull();
 });
 
+test("a Docker host read through an agent is named as docker · atlas", async () => {
+  open(
+    dashboard({
+      sources: [
+        source(),
+        source({ id: 5, name: "atlas", kind: "docker_agent" }),
+      ],
+    }),
+  );
+  const panel = await screen.findByRole("region", { name: "Sources" });
+  expect(within(panel).getByText("docker · atlas")).toBeInTheDocument();
+  expect(within(panel).getByText("docker · nas")).toBeInTheDocument();
+});
+
 test("an unreachable source opens and says why", async () => {
   open(
     dashboard({

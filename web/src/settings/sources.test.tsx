@@ -501,3 +501,31 @@ test("the settings index links to the page", async () => {
     "/settings/sources",
   );
 });
+
+test("lists a Docker host with the other sources and offers to add one beside Home Assistant", async () => {
+  await openPage([
+    docker(),
+    home(),
+    {
+      ...docker({ id: 5, kind: "docker_agent", name: "atlas", enabled: false }),
+      state: "off",
+      host: {
+        state: "waiting",
+        address: null,
+        port: 7267,
+        fingerprint: null,
+        docker_api: null,
+      },
+    },
+  ]);
+  const names = within(screen.getByRole("list", { name: "Sources" }))
+    .getAllByRole("listitem")
+    .map((item) => item.querySelector(".channel-name")?.textContent);
+  expect(names).toEqual(["nas", "Home Assistant", "atlas"]);
+  expect(within(row("atlas")).getByText("Docker")).toBeInTheDocument();
+  const headings = screen
+    .getAllByRole("heading", { level: 2 })
+    .map((h) => h.textContent);
+  expect(headings).toEqual(["Sources", "Home Assistant", "Docker hosts"]);
+  expect(screen.getByRole("form", { name: "Add host" })).toBeInTheDocument();
+});

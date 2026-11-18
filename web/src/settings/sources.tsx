@@ -20,6 +20,13 @@ import {
   refusedFields,
   take,
 } from "./channels";
+import {
+  AGENT_NOT_TOLD,
+  AddHostForm,
+  HOST_KIND,
+  HostRow,
+  useHosts,
+} from "./hosts";
 
 export type Source = {
   id: number;
@@ -33,6 +40,16 @@ export type Source = {
   state: string;
   error: string | null;
   learning_until_ms: number;
+  // A Docker host only: where its agent is and who it is, never its token.
+  host?: HostDetails | null;
+};
+
+export type HostDetails = {
+  state: "waiting" | "paired";
+  address: string | null;
+  port: number | null;
+  fingerprint: string | null;
+  docker_api: string | null;
 };
 
 export type NewHomeAssistant = { name?: string; url: string; token: string };
@@ -54,6 +71,28 @@ function sourcePath(id: number): string {
 export function useSourceList() {
   const [sources, setSources] = useState<Source[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  async function reload(): Promise<void> {
+    try {
+      const read = await api<{ sources: Source[] }>("GET", SOURCES);
+      setSources(read.sources);
+    } catch {
+      // What changed stands; the list is read again on the next visit.
+    }
+  }
+
+  function put(source: Source) {
+    setSources((list) => {
+      const found = list ?? [];
+      return found.some((s) => s.id === source.id)
+        ? found.map((s) => (s.id === source.id ? source : s))
+        : [...found, source];
+    });
+  }
+
+  function drop(id: number) {
+    setSources((list) => (list ?? []).filter((s) => s.id !== id));
+  }
 
   useEffect(() => {
     let live = true;
@@ -96,24 +135,30 @@ export function useSourceList() {
       (list ?? []).map((s) => (s.id === id ? { ...s, token_set: true } : s)),
     );
     // The state and error were about the token just replaced.
-    try {
-      const read = await api<{ sources: Source[] }>("GET", SOURCES);
-      setSources(read.sources);
-    } catch {
-      // The replacement stands; the list is read again on the next visit.
-    }
+    await reload();
   }
 
   async function remove(id: number): Promise<void> {
     await api("DELETE", sourcePath(id));
-    setSources((list) => (list ?? []).filter((s) => s.id !== id));
+    drop(id);
   }
 
   function test(id: number): Promise<Outcome> {
     return api<Outcome>("POST", `${sourcePath(id)}/test`);
   }
 
-  return { sources, error, add, change, replaceToken, remove, test };
+  return {
+    sources,
+    error,
+    add,
+    change,
+    replaceToken,
+    remove,
+    test,
+    put,
+    drop,
+    reload,
+  };
 }
 
 export function TestResult(props: { outcome: Outcome | null }) {
@@ -604,16 +649,24 @@ function SourceRow(props: {
 
 export function SourcesPage() {
   const found = useSourceList();
+  const hosts = useHosts(found);
   const [notice, setNotice] = useState<string | null>(null);
+  // A notice the owner must act on reads as attention, not as done.
+  const [warns, setWarns] = useState(false);
   const status = useRef<HTMLParagraphElement>(null);
   const { sources } = found;
+
+  function tell(text: string, warning = false) {
+    setNotice(text);
+    setWarns(warning);
+    status.current?.focus();
+  }
   const hasHome = sources?.some((s) => s.kind === HOME_ASSISTANT_KIND) ?? false;
 
   async function remove(id: number): Promise<void> {
     const gone = sources?.find((s) => s.id === id);
     await found.remove(id);
-    setNotice(`${gone?.name ?? "The source"} is removed.`);
-    status.current?.focus();
+    tell(`${gone?.name ?? "The source"} is removed.`);
   }
 
   return (
@@ -623,7 +676,7 @@ export function SourcesPage() {
         tabIndex={-1}
         role="status"
         aria-live="polite"
-        class="result notice ok"
+        class={warns ? "result notice" : "result notice ok"}
       >
         {notice}
       </p>
@@ -641,16 +694,34 @@ export function SourcesPage() {
           <p class="body muted">No sources yet.</p>
         ) : (
           <ul class="channels" aria-label="Sources">
-            {sources.map((source) => (
-              <SourceRow
-                key={source.id}
-                source={source}
-                onChange={found.change}
-                onReplaceToken={found.replaceToken}
-                onRemove={remove}
-                onTest={found.test}
-              />
-            ))}
+            {sources.map((source) =>
+              source.kind === HOST_KIND ? (
+                <HostRow
+                  key={source.id}
+                  source={source}
+                  hosts={hosts}
+                  onChange={found.change}
+                  onRemove={remove}
+                  onRevoked={(name, told) => {
+                    tell(
+                      told
+                        ? `${name} is revoked.`
+                        : `${name} is revoked. ${AGENT_NOT_TOLD}`,
+                      !told,
+                    );
+                  }}
+                />
+              ) : (
+                <SourceRow
+                  key={source.id}
+                  source={source}
+                  onChange={found.change}
+                  onReplaceToken={found.replaceToken}
+                  onRemove={remove}
+                  onTest={found.test}
+                />
+              ),
+            )}
           </ul>
         )}
       </Panel>
@@ -665,9 +736,25 @@ export function SourcesPage() {
               add={found.add}
               onAdded={(created) => {
                 setNotice(`${created.name} is added.`);
+                setWarns(false);
               }}
             />
           )}
+        </Panel>
+      )}
+      {sources !== null && (
+        <Panel title="Docker hosts">
+          <AddHostForm
+            hosts={hosts}
+            onAdded={(created) => {
+              tell(`${created.name} is added.`);
+            }}
+            onLeftWaiting={(name) => {
+              tell(
+                `${name} waits for pairing. Continue from its row when its agent runs.`,
+              );
+            }}
+          />
         </Panel>
       )}
     </div>
