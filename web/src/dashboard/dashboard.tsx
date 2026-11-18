@@ -373,6 +373,7 @@ function Overview(props: {
           <CanWait
             issues={body.can_wait}
             more={body.can_wait_more}
+            kinds={kinds}
             nextDigestMs={body.next_digest_ms}
             now={now}
           />

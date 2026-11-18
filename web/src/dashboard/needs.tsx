@@ -1,4 +1,4 @@
-import { clock, count, kindName, plural } from "../format";
+import { clock, count, kindName, plural, sourceLabel } from "../format";
 import { Link } from "../router";
 import { needState } from "../states";
 import { Fact, Panel, State } from "../ui";
@@ -19,10 +19,15 @@ function subLine(need: Need): string | null {
   return null;
 }
 
-function stream(need: Need, kinds: Map<number, string>): string {
+// Under the host's name: the stream, else what the whole host is. A Home
+// Assistant left with its kind's name is not named twice, as in the hub's
+// own sentences.
+function under(need: Need, kinds: Map<number, string>): string | null {
   if (need.stream !== null) return need.stream.name;
   const kind = kinds.get(need.source.id);
-  return kind === "home_assistant" ? kindName(kind) : "the whole host";
+  if (kind !== "home_assistant") return "the whole host";
+  const label = sourceLabel(kind, need.source.name);
+  return label === need.source.name ? null : kindName(kind);
 }
 
 function Head() {
@@ -46,6 +51,7 @@ function Row(props: {
   const { need, now } = props;
   const [mark, word] = needState(need.reason);
   const sub = subLine(need);
+  const line = under(need, props.kinds);
   // A need with no issue of its own, such as a host out of reach, has no count
   // worth reading.
   const counted = need.issue_id !== null || need.fold !== null;
@@ -67,7 +73,7 @@ function Row(props: {
         </span>
         <span class="where">
           <b>{need.source.name}</b>
-          <span>{stream(need, props.kinds)}</span>
+          {line !== null && <span>{line}</span>}
         </span>
         {/* The column heads are hidden from assistive technology, which
             reads each row as one link, so the figures carry their own. */}
@@ -134,11 +140,11 @@ export function NeedsTable(props: {
 export function CanWait(props: {
   issues: Need[];
   more: number;
+  kinds: Map<number, string>;
   nextDigestMs: number | null;
   now: number;
 }) {
   if (props.issues.length === 0) return null;
-  const kinds = new Map<number, string>();
   return (
     <Panel
       title="Can wait"
@@ -154,7 +160,7 @@ export function CanWait(props: {
           <Row
             key={String(issue.issue_id ?? index)}
             need={issue}
-            kinds={kinds}
+            kinds={props.kinds}
             now={props.now}
             wait
           />

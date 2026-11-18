@@ -17,15 +17,17 @@ function Crumbs(props: { source?: SourceView }) {
   return (
     <nav class="crumbs" aria-label="Breadcrumb">
       <Link href="/hosts">Hosts</Link>
-      <span aria-hidden="true">/</span>
       {network !== null && network !== "" && (
         <>
-          <span class="here">{network}</span>
           <span aria-hidden="true">/</span>
+          <span class="here">{network}</span>
         </>
       )}
       {props.source !== undefined && (
-        <span class="here">{props.source.name}</span>
+        <>
+          <span aria-hidden="true">/</span>
+          <span class="here">{props.source.name}</span>
+        </>
       )}
     </nav>
   );

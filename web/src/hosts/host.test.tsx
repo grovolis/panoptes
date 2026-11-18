@@ -130,6 +130,23 @@ test("a host with an error says why, and a host with no streams says so", async 
   expect(screen.getByText("No streams yet.")).toBeInTheDocument();
 });
 
+test("the crumbs end at Hosts while the host is read and when the read fails", async () => {
+  for (const reply of [
+    { hang: true },
+    { status: 500, body: { detail: "Busy." } },
+  ]) {
+    window.history.replaceState(null, "", "/hosts/3");
+    stubApi(signedInRoutes({ "GET /api/dashboard": reply }));
+    const { unmount } = render(<App />);
+    const crumbs = await screen.findByRole("navigation", {
+      name: "Breadcrumb",
+    });
+    if (reply.status === 500) await screen.findByRole("alert");
+    expect(crumbs.textContent).toBe("Hosts");
+    unmount();
+  }
+});
+
 test("an unknown host says so and links to the hosts", async () => {
   openHost("/hosts/99");
   expect(

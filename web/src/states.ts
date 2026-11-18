@@ -34,14 +34,6 @@ const STREAMS: Record<string, Shown> = {
   not_read: ["quiet", "Not read yet"],
 };
 
-const VERDICTS: Record<string, Shown> = {
-  quiet: ["quiet", "All quiet"],
-  attention: ["new", "Attention"],
-  learning: ["quiet", "Learning"],
-  reading: ["quiet", "Reading"],
-  empty: ["quiet", "Not watching"],
-};
-
 const DELIVERED: Record<string, Shown> = {
   sent: ["done", "Sent"],
   failed: ["new", "Failed"],
@@ -76,10 +68,6 @@ export function sourceState(state: string): Shown {
 
 export function streamState(state: string): Shown {
   return shown(STREAMS, state);
-}
-
-export function verdictState(state: string): Shown {
-  return shown(VERDICTS, state);
 }
 
 export function deliveredState(delivered: string): Shown {

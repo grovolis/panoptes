@@ -501,6 +501,74 @@ test("a stream that could not be read needs attention and says why", async () =>
   expect(within(row).getByText(reason)).toBeInTheDocument();
 });
 
+test("a Home Assistant left with its kind's name is named once, in both tables", async () => {
+  const whole = {
+    issue_id: null,
+    source: { id: 4, name: "Home Assistant" },
+    stream: null,
+  };
+  open(
+    dashboard({
+      verdict: { state: "attention", needs: 1 },
+      sources: [
+        source({ id: 4, name: "Home Assistant", kind: "home_assistant" }),
+      ],
+      needs: [need({ ...whole, title: "A repair is open", issue_id: 70 })],
+      can_wait: [
+        need({
+          ...whole,
+          reason: "digest",
+          title: "A script failed",
+          issue_id: 71,
+        }),
+      ],
+    }),
+    { "GET /api/sources/lanes": lanes([lane(4)]) },
+  );
+  const needs = await screen.findByRole("region", { name: "Needs attention" });
+  const waits = screen.getByRole("region", { name: "Can wait" });
+  for (const region of [needs, waits]) {
+    const where = rows(region)[0]?.querySelector(".where") as HTMLElement;
+    expect(Array.from(where.children).map((c) => c.textContent)).toEqual([
+      "Home Assistant",
+    ]);
+  }
+});
+
+test("a Home Assistant with its own name says its kind under it, in both tables", async () => {
+  const whole = {
+    source: { id: 4, name: "ha-frontdesk" },
+    stream: null,
+  };
+  open(
+    dashboard({
+      verdict: { state: "attention", needs: 1 },
+      sources: [
+        source({ id: 4, name: "ha-frontdesk", kind: "home_assistant" }),
+      ],
+      needs: [need({ ...whole, title: "A repair is open", issue_id: 70 })],
+      can_wait: [
+        need({
+          ...whole,
+          reason: "digest",
+          title: "A script failed",
+          issue_id: 71,
+        }),
+      ],
+    }),
+    { "GET /api/sources/lanes": lanes([lane(4)]) },
+  );
+  const needs = await screen.findByRole("region", { name: "Needs attention" });
+  const waits = screen.getByRole("region", { name: "Can wait" });
+  for (const region of [needs, waits]) {
+    const where = rows(region)[0]?.querySelector(".where") as HTMLElement;
+    expect(Array.from(where.children).map((c) => c.textContent)).toEqual([
+      "ha-frontdesk",
+      "Home Assistant",
+    ]);
+  }
+});
+
 test("a folded need links to its host's issues and counts what it holds", async () => {
   open(
     dashboard({
