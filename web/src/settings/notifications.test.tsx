@@ -8,7 +8,13 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 
 import { App } from "../app";
-import { fill, press, signedInRoutes, stubApi } from "../test-helpers";
+import {
+  fill,
+  press,
+  saveSentence,
+  signedInRoutes,
+  stubApi,
+} from "../test-helpers";
 
 const PASSWORD = "not-a-real-password";
 const USER_KEY = "test-user-not-real";
@@ -592,7 +598,9 @@ test("saves only the changed settings", async () => {
   });
   fill("Cool-down in minutes", "10");
   press("Save alert settings");
-  expect(await screen.findByText("Alert settings saved.")).toBeInTheDocument();
+  await waitFor(() => {
+    expect(saveSentence("Save alert settings")).toBe("Saved.");
+  });
   expect(fetched.to("PATCH /api/settings/notifications")[0]?.body).toEqual({
     cool_down_minutes: 10,
   });
@@ -605,7 +613,9 @@ test("saves only the changed settings", async () => {
     screen.getByLabelText("Send a digest on a day with nothing to report"),
   );
   press("Save digest settings");
-  expect(await screen.findByText("Digest settings saved.")).toBeInTheDocument();
+  await waitFor(() => {
+    expect(saveSentence("Save digest settings")).toBe("Saved.");
+  });
   expect(fetched.to("PATCH /api/settings/notifications")[1]?.body).toEqual({
     digest_time: "07:30",
     digest_timezone: "Europe/London",
@@ -632,7 +642,9 @@ test("an emptied base URL is sent as none", async () => {
   ).toBeInTheDocument();
   fill("Base URL", "  ");
   press("Save alert settings");
-  await screen.findByText("Alert settings saved.");
+  await waitFor(() => {
+    expect(saveSentence("Save alert settings")).toBe("Saved.");
+  });
   expect(fetched.to("PATCH /api/settings/notifications")[0]?.body).toEqual({
     base_url: null,
   });
@@ -640,9 +652,32 @@ test("an emptied base URL is sent as none", async () => {
 
 test("saving with nothing changed sends nothing", async () => {
   const fetched = await openPage();
+  expect(saveSentence("Save digest settings")).toBe("Nothing has changed yet.");
   press("Save digest settings");
-  expect(await screen.findByText("Nothing has changed.")).toBeInTheDocument();
+  expect(saveSentence("Save digest settings")).toBe("Nothing has changed yet.");
   expect(fetched.to("PATCH /api/settings/notifications")).toHaveLength(0);
+});
+
+test("each settings form's save bar says whether it has changed", async () => {
+  await openPage(body(), {
+    "PATCH /api/settings/notifications": (call) => ({
+      body: body({ settings: settings(call.body as Record<string, unknown>) }),
+    }),
+  });
+  expect(saveSentence("Save alert settings")).toBe("Nothing has changed yet.");
+  fill("Cool-down in minutes", "10");
+  expect(saveSentence("Save alert settings")).toBe("You have unsaved changes.");
+  expect(saveSentence("Save digest settings")).toBe("Nothing has changed yet.");
+  press("Save alert settings");
+  await waitFor(() => {
+    expect(saveSentence("Save alert settings")).toBe("Saved.");
+  });
+  fill("Alerts an hour", "7");
+  expect(saveSentence("Save alert settings")).toBe("You have unsaved changes.");
+  fill("Digest time", "07:30");
+  expect(saveSentence("Save digest settings")).toBe(
+    "You have unsaved changes.",
+  );
 });
 
 test("shows a refusal per field", async () => {

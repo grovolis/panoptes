@@ -1,8 +1,15 @@
-import { render, screen } from "@testing-library/preact";
+import { render, screen, waitFor } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import { App } from "../app";
-import { authState, fill, healthy, press, stubApi } from "../test-helpers";
+import {
+  authState,
+  fill,
+  healthy,
+  press,
+  saveSentence,
+  stubApi,
+} from "../test-helpers";
 
 const pipeline = {
   values: { resolve_after_hours: 24, min_level: 30, escalation_min_count: 5 },
@@ -89,11 +96,32 @@ test("a saved change is confirmed and its errors are cleared", async () => {
   });
   fireSelect("Lowest log level to look at", "40");
   press("Save settings");
-  expect(await screen.findByText("Settings saved.")).toBeInTheDocument();
+  await waitFor(() => {
+    expect(saveSentence("Save settings")).toBe("Saved.");
+  });
   expect(screen.getByLabelText("Lowest log level to look at")).toHaveValue(
     "40",
   );
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+test("the save bar says whether anything has changed", async () => {
+  await openWatching({
+    "PATCH /api/settings/pipeline": {
+      body: { ...pipeline, values: { ...pipeline.values, min_level: 40 } },
+    },
+  });
+  expect(saveSentence("Save settings")).toBe("Nothing has changed yet.");
+  fireSelect("Lowest log level to look at", "40");
+  await waitFor(() => {
+    expect(saveSentence("Save settings")).toBe("You have unsaved changes.");
+  });
+  press("Save settings");
+  await waitFor(() => {
+    expect(saveSentence("Save settings")).toBe("Saved.");
+  });
+  fill("Hours without an event before an issue is resolved", "48");
+  expect(saveSentence("Save settings")).toBe("You have unsaved changes.");
 });
 
 test("an empty field is sent as missing so that the server names it", async () => {
@@ -159,7 +187,9 @@ test("the settings a volume preset sets are neither shown nor sent", async () =>
     screen.getByText(/The settings a volume preset sets are on/),
   ).toBeInTheDocument();
   press("Save settings");
-  expect(await screen.findByText("Settings saved.")).toBeInTheDocument();
+  await waitFor(() => {
+    expect(saveSentence("Save settings")).toBe("Saved.");
+  });
   expect(fetched.to("PATCH /api/settings/pipeline")[0]?.body).toEqual({
     resolve_after_hours: 24,
     min_level: 30,
@@ -203,7 +233,9 @@ test("Home Assistant's settings are shown, the label as text", async () => {
 
   fill("Home Assistant label of devices expected to be offline", "away");
   press("Save settings");
-  expect(await screen.findByText("Settings saved.")).toBeInTheDocument();
+  await waitFor(() => {
+    expect(saveSentence("Save settings")).toBe("Saved.");
+  });
   expect(fetched.to("PATCH /api/settings/pipeline")[0]?.body).toEqual({
     resolve_after_hours: 24,
     min_level: 30,

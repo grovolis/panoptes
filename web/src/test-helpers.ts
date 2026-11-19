@@ -1,4 +1,4 @@
-import { fireEvent, screen } from "@testing-library/preact";
+import { fireEvent, screen, within } from "@testing-library/preact";
 import { vi } from "vitest";
 
 // A reply with hang never comes: the request waits until it is aborted.
@@ -111,6 +111,19 @@ export function fill(label: string, value: string) {
 
 export function press(name: string | RegExp) {
   fireEvent.click(screen.getByRole("button", { name }));
+}
+
+// The sentence of the save bar whose button has this label, failing the test
+// when the button is not in one or its form has another filled button.
+export function saveSentence(label = "Save changes"): string {
+  const button = screen.getByRole("button", { name: label });
+  const bar = button.closest<HTMLElement>(".save-bar");
+  if (bar === null) throw new Error(`${label} is not in a save bar`);
+  const form = bar.closest("form");
+  if (form?.querySelectorAll(".btn.primary").length !== 1) {
+    throw new Error(`${label} is not the one filled button of its form`);
+  }
+  return within(bar).getByRole("status").textContent;
 }
 
 type Routes = Parameters<typeof stubApi>[0];

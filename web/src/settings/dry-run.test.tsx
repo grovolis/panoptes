@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/preact";
+import { fireEvent, render, screen, within } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import { App } from "../app";
@@ -113,13 +113,17 @@ test("says in the hub's words when no provider or model is chosen", async () => 
       /No model provider is set up, so Panoptes runs without the model\./,
     ),
   ).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Model providers" })).toHaveAttribute(
-    "href",
-    "/settings/model",
-  );
+  expect(
+    setting().getByRole("link", { name: "Model providers" }),
+  ).toHaveAttribute("href", "/settings/model");
 });
 
 test("says nothing more when a provider and model are chosen", async () => {
   await openDryRun(true);
-  expect(screen.queryByRole("link", { name: "Model providers" })).toBeNull();
+  expect(setting().queryByRole("link", { name: "Model providers" })).toBeNull();
 });
+
+// The page's own section, apart from the list of settings pages at its side.
+function setting() {
+  return within(screen.getByRole("region", { name: "Setting" }));
+}

@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
-import { Button, Fact, Panel, State, TextField } from "./ui";
+import { Button, Fact, Panel, SaveBar, State, TextField } from "./ui";
 
 test("a field with an error is described by its message", () => {
   render(
@@ -96,4 +96,38 @@ test("a fact is a tag with no mark", () => {
   expect(muted).not.toHaveClass("sent");
   expect(sent).toHaveClass("fact", "sent");
   expect(container.querySelector(".mark")).toBeNull();
+});
+
+test.each([
+  [false, false, "Nothing has changed yet."],
+  [true, false, "You have unsaved changes."],
+  [false, true, "Saved."],
+  [true, true, "You have unsaved changes."],
+])("a save bar changed %s and saved %s says %s", (changed, saved, sentence) => {
+  render(<SaveBar changed={changed} busy={false} saved={saved} />);
+  expect(screen.getByRole("status")).toHaveTextContent(sentence);
+  expect(screen.getByRole("button", { name: "Save changes" })).toHaveAttribute(
+    "type",
+    "submit",
+  );
+});
+
+test("a save bar takes its own label and is held while busy", () => {
+  render(<SaveBar changed busy saved={false} label="Save values" />);
+  expect(screen.getByRole("button", { name: "Save values" })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+});
+
+test("a save bar's button is the one filled button of its form", () => {
+  const { container } = render(
+    <form>
+      <Button>Replace key</Button>
+      <SaveBar changed={false} busy={false} saved={false} />
+    </form>,
+  );
+  const filled = container.querySelectorAll("form .btn.primary");
+  expect(filled).toHaveLength(1);
+  expect(filled[0]).toHaveTextContent("Save changes");
 });

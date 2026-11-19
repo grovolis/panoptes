@@ -3,9 +3,9 @@ import { useEffect, useState } from "preact/hooks";
 import { ApiError, api } from "../api";
 import { Link } from "../router";
 import {
-  Button,
   ErrorAlert,
   Panel,
+  SaveBar,
   TextField,
   messageOf,
   useAction,
@@ -119,6 +119,7 @@ export function Watching() {
   }
 
   const lengths = pipeline.lengths ?? {};
+  const loaded = asText(pipeline.values, shownNames(pipeline));
 
   function submit(event: Event) {
     event.preventDefault();
@@ -219,17 +220,15 @@ export function Watching() {
             })}
           </div>
           <ErrorAlert message={error} />
-          {saved && (
-            <p role="status" class="notice ok">
-              Settings saved.
-            </p>
+        </div>
+        <SaveBar
+          changed={Object.keys(form).some(
+            (name) => form[name] !== loaded[name],
           )}
-        </div>
-        <div class="panel-actions">
-          <Button type="submit" primary disabled={busy}>
-            Save settings
-          </Button>
-        </div>
+          busy={busy}
+          saved={saved}
+          label="Save settings"
+        />
       </form>
     </Panel>
   );

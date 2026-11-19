@@ -1,8 +1,14 @@
-import { render, screen } from "@testing-library/preact";
+import { render, screen, waitFor, within } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import { App } from "../app";
-import { fill, press, signedInRoutes, stubApi } from "../test-helpers";
+import {
+  fill,
+  press,
+  saveSentence,
+  signedInRoutes,
+  stubApi,
+} from "../test-helpers";
 
 function model(overrides: Record<string, unknown> = {}) {
   return {
@@ -84,10 +90,11 @@ test("says when no cap is set", async () => {
   ).toHaveTextContent(
     "A notice at 80 % and at the cap goes to the channels that take system notices, in Notifications.",
   );
-  expect(screen.getByRole("link", { name: "Notifications" })).toHaveAttribute(
-    "href",
-    "/settings/notifications",
-  );
+  expect(
+    within(
+      screen.getByText(/A notice at 80 % and at the cap goes to the channels/),
+    ).getByRole("link", { name: "Notifications" }),
+  ).toHaveAttribute("href", "/settings/notifications");
 });
 
 test("says a price or a token cap is needed", async () => {
@@ -131,14 +138,14 @@ test("saves the caps, empty as none, and reads the spend again", async () => {
     ],
   });
   fill("Monthly cap in dollars", "5");
-  press("Save");
+  press("Save changes");
   expect(await screen.findByText("Near a cap")).toBeInTheDocument();
   expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
     monthly_cap_usd: "5",
     monthly_token_cap: null,
   });
   expect(fetched.to("GET /api/settings/spend")).toHaveLength(2);
-  expect(screen.getByRole("status")).toHaveTextContent("Caps saved.");
+  expect(saveSentence()).toBe("Saved.");
 });
 
 test("sends a token cap as a number", async () => {
@@ -146,8 +153,10 @@ test("sends a token cap as a number", async () => {
     "PATCH /api/settings/model": { body: {} },
   });
   fill("Monthly cap in tokens", "20000");
-  press("Save");
-  expect(await screen.findByText("Caps saved.")).toBeInTheDocument();
+  press("Save changes");
+  await waitFor(() => {
+    expect(saveSentence()).toBe("Saved.");
+  });
   expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
     monthly_cap_usd: null,
     monthly_token_cap: 20000,
@@ -165,7 +174,7 @@ test("shows the hub's refusal beside the field", async () => {
     },
   });
   fill("Monthly cap in dollars", "lots");
-  press("Save");
+  press("Save changes");
   expect(
     await screen.findByText("Must be an amount of dollars."),
   ).toBeInTheDocument();
@@ -212,11 +221,30 @@ test("keeps saying the caps are saved when the spend cannot be read again", asyn
     ],
   });
   fill("Monthly cap in tokens", "20000");
-  press("Save");
+  press("Save changes");
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "The hub is busy.",
   );
-  expect(screen.getByRole("status")).toHaveTextContent("Caps saved.");
+  expect(saveSentence()).toBe("Saved.");
+});
+
+test("the save bar says whether the caps have changed", async () => {
+  await openSpending(spend(), {
+    "PATCH /api/settings/model": { body: {} },
+    "GET /api/settings/spend": [
+      { body: spend() },
+      { body: spend({ token_cap: 20000 }) },
+    ],
+  });
+  expect(saveSentence()).toBe("Nothing has changed yet.");
+  fill("Monthly cap in tokens", "20000");
+  expect(saveSentence()).toBe("You have unsaved changes.");
+  press("Save changes");
+  await waitFor(() => {
+    expect(saveSentence()).toBe("Saved.");
+  });
+  fill("Monthly cap in dollars", "5");
+  expect(saveSentence()).toBe("You have unsaved changes.");
 });
 
 test("says when some of the month's calls have no known cost", async () => {
