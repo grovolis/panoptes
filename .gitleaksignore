@@ -1,6 +1,3 @@
 # Synthetic key blocks in test fixtures, already in the history; the fixtures now split the
 # armour so that the source holds no key block.
 91e77ac4514ce6147dea49c737a20281bc9498ad:tests/unit/triage/test_request.py:private-key:279
-# A made-up provider key in the doctor's tests, already in this branch's history; the test now uses
-# a value of the form the other fixtures use.
-984311294664e2a2ea080b36f0d6bc53056c02aa:tests/integration/test_doctor.py:generic-api-key:38
