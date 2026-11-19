@@ -69,10 +69,10 @@ In plain text and Markdown each section is a paragraph under its label, and a li
 
 ### The email layout
 
-HTML, which is what email takes, gets a layout in the web app's look, built from the same message:
+HTML, which is what email takes, gets a layout in the web app's look (white page, ruled sections, one blue button, no cards or shadows), built from the same message:
 
 - the title, then the state in a few words, such as "2 new and 1 still open" for a digest;
-- each section under its label, with a small marker: ochre for what broke, an alert's problems and what is new, worse or still broken, slate for what can wait or is fixed. Brick stays, as in the web app, for hard rules and hosts that cannot be read, so no marker uses it. The likely next step of an alert sits on a pale indigo block, as on the issue's page;
+- each section under its label, with a small marker: ochre for what broke, an alert's problems and what is new, worse or still broken, grey for what can wait or is fixed. Brick stays, as in the web app, for hard rules and hosts that cannot be read, so no marker uses it. The likely next step of an alert sits on a pale wash with no box round it, as on the issue's page;
 - the problems, each with what it is, where it is (the stream on its source), how often it was seen in the period (left out for a health problem, which has no count, and for one not seen in it) and a link to its page when the hub's address is set;
 - the digest's counts by source as a small table, with what is not listed beneath it;
 - a button to the web app, with its address written out too, and a footer saying why the message came and that it can be changed in Settings, Notifications. The digest's footer names no channel, since one message goes to every channel that takes it.

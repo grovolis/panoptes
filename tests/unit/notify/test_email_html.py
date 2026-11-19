@@ -133,7 +133,7 @@ def test_the_verdict_comes_first_and_the_footer_last() -> None:
     [
         ("What broke", email_html.OCHRE),
         ("Still broken", email_html.OCHRE),
-        ("Can wait", email_html.SLATE),
+        ("Can wait", email_html.INK2),
         ("New", email_html.OCHRE),
         ("Still open", email_html.OCHRE),
     ],
@@ -146,12 +146,12 @@ def test_each_section_has_its_marker(label: str, colour: str) -> None:
 
 
 def test_the_marker_colours_are_the_apps_tokens() -> None:
-    assert (email_html.OCHRE, email_html.SLATE) == ("#c47a00", "#4b5260")
+    assert (email_html.OCHRE, email_html.INK2) == ("#c47a00", "#56617a")
 
 
 def test_no_marker_is_brick_which_is_kept_for_hard_rules_and_unreachable_hosts() -> None:
     assert email_html.MARKS["Problems"] == email_html.OCHRE
-    assert set(email_html.MARKS.values()) == {email_html.OCHRE, email_html.SLATE}
+    assert set(email_html.MARKS.values()) == {email_html.OCHRE, email_html.INK2}
     m = Message(
         "2 problems on worker",
         (Section("Summary", "It broke.", True),),
@@ -189,10 +189,10 @@ def test_the_title_stands_as_the_heading_without_a_headline() -> None:
     assert "Open in Panoptes" not in body
 
 
-def test_next_step_sits_in_the_indigo_wash() -> None:
+def test_next_step_sits_on_the_wash() -> None:
     m = Message("worker: it broke", (Section("Next step", "Restart it.", True),), None)
     body = render_email_html(m, max_body=MAX_BODY)
-    assert re.search(rf'style="[^"]*background:{email_html.ACCENT_BG}[^"]*">Restart it\.', body)
+    assert re.search(rf'style="[^"]*background:{email_html.WASH}[^"]*">Restart it\.', body)
 
 
 def test_hostile_text_is_escaped_as_render_escapes_it() -> None:
@@ -315,3 +315,9 @@ def test_a_long_note_is_fitted_within_the_limit(limit: int) -> None:
     tags = Tags()
     tags.feed(body)
     assert tags.open == []
+
+
+def test_the_layout_has_no_box_shadow_or_rounded_corner() -> None:
+    body = render_email_html(digest(), max_body=MAX_BODY)
+    assert "border-radius" not in body and "box-shadow" not in body
+    assert f"background:{email_html.BLUE}" in body and "#2f4fb5" not in body
