@@ -16,6 +16,7 @@ test("lists the settings pages", async () => {
     ["Volume and privacy", "/settings/volume"],
     ["Spending", "/settings/spending"],
     ["Notifications", "/settings/notifications"],
+    ["Heartbeat", "/settings/heartbeat"],
     ["Dry run", "/settings/dry-run"],
     ["Watching", "/settings/watching"],
     ["Diagnostics", "/settings/diagnostics"],
@@ -33,6 +34,9 @@ test("lists the settings pages", async () => {
   ).toBeInTheDocument();
   expect(
     within(pages).getByText("This month's spend and the caps."),
+  ).toBeInTheDocument();
+  expect(
+    within(pages).getByText("Let an outside monitor know the hub is running."),
   ).toBeInTheDocument();
   expect(
     within(pages).getByText(

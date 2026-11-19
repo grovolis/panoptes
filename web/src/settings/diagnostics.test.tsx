@@ -2,6 +2,7 @@ import { render, screen, within } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import { App } from "../app";
+import { clock } from "../format";
 import { signedInRoutes, stubApi } from "../test-helpers";
 
 const PRESETS = [{ id: "anthropic", name: "Anthropic" }];
@@ -56,6 +57,7 @@ async function openDiagnostics(body: {
   model?: unknown;
   runs?: unknown[];
   deliveries?: { failed_24h: number; latest: unknown[] };
+  heartbeat?: unknown;
 }) {
   stubApi(
     signedInRoutes({
@@ -64,6 +66,12 @@ async function openDiagnostics(body: {
           model: model(),
           runs: [run()],
           deliveries: { failed_24h: 0, latest: [] },
+          heartbeat: {
+            configured: false,
+            last_ms: null,
+            ok: null,
+            failing_since_ms: null,
+          },
           ...body,
         },
       },
@@ -259,5 +267,62 @@ test("one failed delivery is said in the singular", async () => {
   });
   expect(
     panel("Notifications").getByText("1 delivery failed in the last 24 hours."),
+  ).toBeInTheDocument();
+});
+
+test("the heartbeat panel says when no address is set", async () => {
+  await openDiagnostics({});
+  const heartbeat = panel("Heartbeat");
+  expect(heartbeat.getByText("Not set")).toBeInTheDocument();
+  expect(
+    heartbeat.getByRole("link", { name: "Heartbeat settings" }),
+  ).toHaveAttribute("href", "/settings/heartbeat");
+});
+
+test("the heartbeat panel shows the last ping", async () => {
+  const last = Date.UTC(2026, 10, 12, 9, 5, 0);
+  await openDiagnostics({
+    heartbeat: {
+      configured: true,
+      last_ms: last,
+      ok: true,
+      failing_since_ms: null,
+    },
+  });
+  const heartbeat = panel("Heartbeat");
+  expect(heartbeat.getByText(/Last ping/)).toBeInTheDocument();
+  expect(heartbeat.getByText(clock(last))).toBeInTheDocument();
+  expect(heartbeat.getByText("Answered")).toBeInTheDocument();
+});
+
+test("the heartbeat panel shows a failing heartbeat and when it began", async () => {
+  const last = Date.UTC(2026, 10, 12, 9, 5, 0);
+  const since = Date.UTC(2026, 10, 12, 8, 50, 0);
+  await openDiagnostics({
+    heartbeat: {
+      configured: true,
+      last_ms: last,
+      ok: false,
+      failing_since_ms: since,
+    },
+  });
+  const heartbeat = panel("Heartbeat");
+  expect(heartbeat.getByText("Failed")).toBeInTheDocument();
+  expect(
+    heartbeat.getByText(new RegExp(`since ${clock(since)}`)),
+  ).toBeInTheDocument();
+});
+
+test("the heartbeat panel says when no ping has been sent", async () => {
+  await openDiagnostics({
+    heartbeat: {
+      configured: true,
+      last_ms: null,
+      ok: null,
+      failing_since_ms: null,
+    },
+  });
+  expect(
+    panel("Heartbeat").getByText("No ping has been sent yet."),
   ).toBeInTheDocument();
 });

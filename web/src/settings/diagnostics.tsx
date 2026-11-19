@@ -4,8 +4,9 @@ import { api } from "../api";
 import { clock, costText, count, lasting, plural } from "../format";
 import { ModelLine, type ModelStatus } from "../model-status";
 import { Link } from "../router";
-import { ErrorAlert, Panel, messageOf } from "../ui";
+import { ErrorAlert, Panel, State, messageOf } from "../ui";
 import { Deliveries, type Delivery } from "./deliveries";
+import { type DashboardHeartbeat, HEARTBEAT_PATH } from "./heartbeat";
 
 type Run = {
   id: number;
@@ -26,6 +27,7 @@ type DiagnosticsBody = {
   model: ModelStatus;
   runs: Run[];
   deliveries: { failed_24h: number; latest: Delivery[] };
+  heartbeat: DashboardHeartbeat;
 };
 
 function Provider(props: { model: ModelStatus; names: Map<string, string> }) {
@@ -135,6 +137,44 @@ function Runs(props: { runs: Run[] }) {
   );
 }
 
+function Heartbeat(props: { heartbeat: DashboardHeartbeat }) {
+  const {
+    configured,
+    last_ms: last,
+    ok,
+    failing_since_ms: since,
+  } = props.heartbeat;
+  return (
+    <Panel title="Heartbeat">
+      <div class="body stack">
+        {!configured ? (
+          <p>
+            <State mark="quiet">Not set</State>
+          </p>
+        ) : last === null ? (
+          <p>No ping has been sent yet.</p>
+        ) : (
+          <p class="heartbeat-last">
+            <span>Last ping</span>
+            <time dateTime={new Date(last).toISOString()}>{clock(last)}</time>
+            {ok === true ? (
+              <State mark="done">Answered</State>
+            ) : (
+              <State mark="new">Failed</State>
+            )}
+          </p>
+        )}
+        {configured && ok === false && since !== null && (
+          <p class="muted">{`The pings have failed since ${clock(since)}.`}</p>
+        )}
+        <p>
+          <Link href={HEARTBEAT_PATH}>Heartbeat settings</Link>
+        </p>
+      </div>
+    </Panel>
+  );
+}
+
 function Notifications(props: { failed: number; latest: Delivery[] }) {
   const said =
     props.failed === 0
@@ -199,6 +239,7 @@ export function Diagnostics() {
     <div class="stack">
       <Provider model={found.model} names={names} />
       <Runs runs={found.runs} />
+      <Heartbeat heartbeat={found.heartbeat} />
       <Notifications
         failed={found.deliveries.failed_24h}
         latest={found.deliveries.latest}
