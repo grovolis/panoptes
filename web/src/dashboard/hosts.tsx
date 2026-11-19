@@ -1,7 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 
 import { api } from "../api";
-import { count, plural } from "../format";
+import { clock, count, plural } from "../format";
 import { byNetwork, type NetworkGroup } from "../networks";
 import { Link } from "../router";
 import { needState, sourceState } from "../states";
@@ -74,10 +74,12 @@ export function useLanes(
   };
 }
 
-// A host's worst current need in words, else why it is not read, else Quiet.
+// A host's worst current need in words, else why it is not read, else that
+// it is learning, else Quiet.
 export function hostWords(
-  source: { state: string },
+  source: { state: string; learning_until_ms?: number },
   lane: Lane | undefined,
+  now: number = Date.now(),
 ): [Mark, string] {
   const need = lane?.need ?? null;
   if (need !== null) {
@@ -85,6 +87,9 @@ export function hostWords(
     return [mark, need.stream === null ? word : `${word}, ${need.stream}`];
   }
   if (source.state !== "healthy") return sourceState(source.state);
+  // Its log issues are held back while it learns, so Quiet would mislead.
+  const until = source.learning_until_ms ?? 0;
+  if (until > now) return ["quiet", `Learning until ${clock(until, now)}`];
   const waiting = lane?.can_wait ?? 0;
   return ["quiet", waiting > 0 ? `Quiet, ${count(waiting)} can wait` : "Quiet"];
 }
@@ -94,6 +99,7 @@ type Grouped = {
   name: string;
   network: string | null;
   state: string;
+  learning_until_ms?: number;
 };
 
 export type HostGroups<T extends Grouped = SourceView> = {
