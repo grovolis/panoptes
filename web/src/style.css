@@ -2918,42 +2918,120 @@ td.title a {
   color: var(--ink2);
 }
 
-/* The issues: one row of controls over a strong rule, then the rows under
-   their host or state headings. */
+/* The issues: the filters are a sentence whose choices are native selects set
+   as text, over one card for each host. */
 .issue-tools {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 10px;
+  gap: var(--s2) var(--s5);
   margin-top: var(--s5);
-  padding-bottom: var(--s4);
-  border-bottom: 1px solid var(--ink);
 }
 
-/* A select as wide as its longest host name is held to the row. */
-.issue-tools .input {
-  width: auto;
+.sentence {
   min-width: 0;
-  max-width: 100%;
+  color: var(--ink2);
+  font-size: var(--t-16);
+  line-height: 2;
 }
 
-.issue-tools .search {
-  flex: 1 1 220px;
-  max-width: 300px;
+.pick {
+  max-width: 100%;
+  margin: 0 1px;
+  padding: 0 2px;
+  border: 0;
+  border-bottom: 1px dashed var(--edge);
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: 600;
+  line-height: inherit;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  appearance: none;
+  field-sizing: content;
+}
+
+.pick:hover {
+  border-bottom-style: solid;
+  border-bottom-color: var(--ink);
+}
+
+.pick:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.pick option {
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.searchbox {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  width: min(320px, 100%);
+  padding: 0 var(--s3);
+  border: 1px solid var(--edge);
+  border-radius: var(--r-control);
+  background: var(--surface);
+  box-shadow: var(--sh-1);
+  color: var(--ink2);
+}
+
+.searchbox:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.searchbox input {
+  flex: 1;
+  min-width: 0;
+  min-height: 34px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: var(--t-14);
+}
+
+.searchbox kbd {
+  padding: 0 6px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-tag);
+  color: var(--ink2);
+  font-family: var(--mono);
+  font-size: var(--t-13);
+  line-height: 1.5;
 }
 
 .more-filters {
-  max-width: 100%;
+  grid-column: 1 / -1;
+  min-width: 0;
 }
 
 .more-filters summary {
   display: inline-flex;
   align-items: center;
   min-height: 34px;
+  padding: 0 10px;
+  margin-left: -10px;
+  border-radius: var(--r-control);
   color: var(--ink2);
-  font-size: 13px;
+  font-size: var(--t-13);
   font-weight: 500;
   cursor: pointer;
+}
+
+.more-filters summary:hover {
+  background: var(--sunk);
+  color: var(--ink);
 }
 
 .more-filters .more {
@@ -2963,103 +3041,239 @@ td.title a {
   margin-top: var(--s2);
 }
 
-.group-by {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-left: auto;
-  color: var(--ink2);
-  font-size: 13px;
-  font-weight: 500;
+.more-filters .input {
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
 }
 
-.group-by .view-switch {
-  margin-left: 0;
+.issue-list {
+  margin-top: var(--s4);
 }
 
-/* Three buttons in the switch: the one in the middle keeps the rounding. */
-.group-by .view-switch button + button:not(:last-child) {
-  border-radius: 7px;
-}
-
-/* State, issue and summary, stream, kind, seen, last seen. */
-.tr.itr {
-  grid-template-columns: 116px minmax(0, 1fr) 150px 96px 64px 96px;
-}
-
-.tr.itr .kind {
-  color: var(--ink2);
-  font-size: 13px;
-}
-
-/* Under a host heading only the stream is said, so there is nothing to put
-   a separator after; the host page's rows never name the host. */
-.tr.itr .where span:first-child::before,
+/* The host page's rows never name the host, so there is nothing to put a
+   separator after. */
 .host-page .tr.hiss .where span:first-child::before {
   content: none;
 }
 
-.grp {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--s1) 10px;
-  padding: 26px var(--s4) 10px;
-  border-bottom: 1px solid var(--line2);
+.igroups,
+.issue-list .net-group {
+  display: grid;
+  gap: 14px;
 }
 
-.grp h2,
-.grp h3 {
+.issue-list .net {
+  padding: var(--s3) var(--s1) 0;
+  margin-bottom: -6px;
+  border-bottom: 0;
+}
+
+/* Corners are the card's, so a row's hover stops at them; a row's focus ring
+   is drawn inside it for the same reason. */
+.igroup {
+  overflow: hidden;
+}
+
+.ig-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) 14px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+/* The host's tile: the need rows' own, with its dot on the corner. */
+.ig-head .tile {
+  position: relative;
+  background: var(--sunk);
+  border-color: var(--line);
+  color: var(--ink2);
+}
+
+.ig-head .tile::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--amber-mark);
+  forced-color-adjust: none;
+}
+
+.ig-head .tile.down::after {
+  background: var(--red);
+}
+
+.ig-head .tile.off::after {
+  display: none;
+}
+
+.ig-name {
+  display: flex;
+  flex: 1 1 160px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  min-width: 0;
+}
+
+.ig-name h2,
+.ig-name h3 {
   display: inline-flex;
   align-items: center;
   gap: var(--s2);
   min-width: 0;
-  font-size: 16px;
+  font-size: var(--t-16);
   font-weight: 650;
   overflow-wrap: anywhere;
 }
 
-.grp h2 a,
-.grp h3 a {
+.ig-name a {
   min-width: 0;
-  color: inherit;
+  color: var(--ink);
 }
 
-.grp .dim {
+.ig-name .dim {
   color: var(--ink2);
-  font-size: 13px;
+  font-size: var(--t-13);
 }
 
-.grp .state {
-  margin-left: auto;
-  font-size: 13px;
+.ig-head .state {
+  font-size: var(--t-13);
   white-space: normal;
 }
 
-/* A fold is a button laid out as a row. */
-button.tr {
+/* The host's last day at a glance: the overview's shades and marks, smaller. */
+.cells.mini {
+  flex: none;
+  width: 168px;
+  height: 14px;
+}
+
+.cells.mini i {
+  border-radius: 2px;
+  /* Colour is all they are, which a forced palette would otherwise erase. */
+  forced-color-adjust: none;
+}
+
+.igroup .rows li + li,
+.igroup .rows .rows {
+  border-top: 1px solid var(--line);
+}
+
+/* A row is one link of two lines: the title over where it stands, with the
+   count and the last sighting at the right. */
+.irow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 2px 14px;
   width: 100%;
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  background: transparent;
+  padding: 14px 20px;
   color: var(--ink);
-  font: inherit;
+  transition: background 0.12s;
+}
+
+a.irow:hover,
+button.irow:hover {
+  background: color-mix(in srgb, var(--sunk) 70%, transparent);
+  text-decoration: none;
+}
+
+.irow:focus-visible {
+  outline-offset: -2px;
+}
+
+button.irow {
+  border: 0;
+  background: transparent;
+  font-family: var(--sans);
+  font-size: var(--t-14);
   text-align: left;
   cursor: pointer;
 }
 
-button.tr:hover {
-  background: var(--sunk);
+.irow-words {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
 }
 
-.what .count {
+.irow .t {
+  font-size: var(--t-14);
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.irow .t .fact {
+  max-width: 100%;
+  margin-left: var(--s2);
+  vertical-align: 1px;
+  white-space: normal;
+}
+
+.irow .s {
+  color: var(--ink2);
+  font-size: var(--t-13);
+  overflow-wrap: anywhere;
+}
+
+.irow .m {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+  margin-top: 4px;
+  color: var(--ink2);
+  font-size: var(--t-13);
+}
+
+.irow .where {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  min-width: 0;
+}
+
+.irow .where b {
+  color: var(--ink);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.irow .where span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.irow .c {
+  display: grid;
+  justify-items: end;
+  padding-top: 2px;
+  font-size: var(--t-13);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.irow .since {
+  color: var(--ink2);
+  font-weight: 400;
+}
+
+.irow .count {
   display: inline-block;
   margin-left: var(--s2);
   padding: 1px 7px;
   border: 1px solid var(--line2);
-  border-radius: 4px;
+  border-radius: var(--r-tag);
   color: var(--ink2);
-  font-size: 13px;
+  font-size: var(--t-13);
   font-weight: 600;
   vertical-align: 1px;
 }
@@ -3081,20 +3295,16 @@ button.tr:hover {
   transform: rotate(90deg);
 }
 
-.tr.nested {
+.irow.nested {
+  padding-left: 40px;
   background: var(--sunk);
 }
 
-.tr.nested .what {
-  padding-left: 20px;
-}
-
-.tr.nested .what .t {
-  font-size: 14px;
+.irow.nested .t {
   font-weight: 500;
 }
 
-.tr.rest .what .t {
+.irow.rest .t {
   color: var(--link);
 }
 
@@ -3103,47 +3313,29 @@ button.tr:hover {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s3);
-  padding: var(--s4);
+  padding: var(--s4) 0;
   color: var(--ink2);
 }
 
-/* Between a phone and a wide screen the kind gives its room to the title. */
-@media (max-width: 1023px) {
-  .tr.itr {
-    grid-template-columns: 116px minmax(0, 1fr) 130px 56px 88px;
-  }
-
-  .tr.itr .kind {
-    display: none;
-  }
-}
-
 @media (max-width: 819px) {
-  .issue-tools .search {
-    flex-basis: 100%;
-    max-width: none;
+  .issue-tools {
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .group-by {
-    justify-content: space-between;
+  .searchbox {
     width: 100%;
-    margin-left: 0;
   }
 }
 
 @media (max-width: 719px) {
-  .tr.itr {
-    grid-template-columns: minmax(0, 1fr) auto;
+  .ig-head,
+  .irow {
+    padding-right: var(--s4);
+    padding-left: var(--s4);
   }
 
-  .tr.nested .st {
-    display: none;
-  }
-
-  .tr.nested .what {
-    grid-row: 1;
-    grid-column: 1;
-    padding-left: var(--s3);
+  .irow.nested {
+    padding-left: var(--s5);
   }
 }
 
@@ -3884,6 +4076,19 @@ td.act {
 
   .more-filters summary {
     min-height: 44px;
+  }
+
+  .pick {
+    min-height: 44px;
+  }
+
+  .searchbox input {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .searchbox kbd {
+    display: none;
   }
 
   .input {
