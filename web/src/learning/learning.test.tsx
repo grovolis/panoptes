@@ -379,3 +379,29 @@ test("shows what each source raised in a panel after the sources", async () => {
     .map((r) => r.querySelector("h2")?.textContent);
   expect(titles.indexOf("Noise")).toBe(titles.indexOf("Sources") + 1);
 });
+
+test("the page explains what learning does, before the sources", async () => {
+  open({ "GET /api/learning": review() });
+  const panel = await screen.findByRole("region", {
+    name: "What learning does",
+  });
+  expect(panel).toHaveTextContent("While a source learns");
+  expect(panel).toHaveTextContent(
+    "Panoptes records every problem a learning source's logs show and lists it on the Issues page, but keeps it off the Overview, does not send it to the model and never alerts on it. Health checks, such as Home Assistant's repairs and offline devices, and crashes, restart loops and running out of memory are reported straight away.",
+  );
+  expect(panel).toHaveTextContent("When learning ends");
+  expect(panel).toHaveTextContent(
+    "Problems still open from learning are assessed by the model a few at a time and never alert on their own: they were there before Panoptes was watching. One that gets worse or comes back after learning ends is a real change, and alerts as usual. New problems are assessed as they appear.",
+  );
+  const sources = await screen.findByRole("region", { name: "Sources" });
+  expect(
+    panel.compareDocumentPosition(sources) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+});
+
+test("the explanation shows while the review is still loading", async () => {
+  open({ "GET /api/learning": { hang: true } });
+  expect(
+    await screen.findByRole("region", { name: "What learning does" }),
+  ).toBeInTheDocument();
+});
