@@ -19,6 +19,12 @@ slowdown=${SMOKE_SLOWDOWN:-1}
 health_wait=$((60 * slowdown))
 exit_wait=$((30 * slowdown))
 request_timeout=$((5 * slowdown))
+# Under emulation Docker also counts QEMU's translated code against the container, about 50 MiB
+# beyond what the agent uses natively, so an emulated run is held to twice the native ceiling.
+memory_limit=80
+if [ "$slowdown" -gt 1 ]; then
+    memory_limit=160
+fi
 
 # Unique per run, so two runs on one Docker host cannot remove each other's containers.
 run_id="panoptes-smoke-$$-$(date +%s)-${RANDOM}"
@@ -324,10 +330,10 @@ mib=$(echo "${usage%% /*}" | awk '
     /MiB$/ { printf "%.1f", $0 + 0; next }
     /KiB$/ { printf "%.1f", $0 / 1024; next }
     /B$/   { printf "%.1f", $0 / 1048576; next }')
-if [ -n "$mib" ] && awk -v m="$mib" 'BEGIN { exit !(m <= 80) }'; then
-    pass "the agent's idle memory is $mib MiB, within 80 MiB"
+if [ -n "$mib" ] && awk -v m="$mib" -v limit="$memory_limit" 'BEGIN { exit !(m <= limit) }'; then
+    pass "the agent's idle memory is $mib MiB, within $memory_limit MiB"
 else
-    fail "the agent's idle memory should be at most 80 MiB, got: ${usage:-nothing}"
+    fail "the agent's idle memory should be at most $memory_limit MiB, got: ${usage:-nothing}"
 fi
 
 if [ "$failures" -ne 0 ]; then
