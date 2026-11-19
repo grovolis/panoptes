@@ -6,7 +6,15 @@ import { count, localInput, precise } from "../format";
 import { LEVELS, Redacted } from "../issues/issue";
 import { navigate, useQuery } from "../router";
 import { StreamOptions, useSources } from "../streams";
-import { Button, ErrorAlert, Fact, messageOf, PageHead, Panel } from "../ui";
+import {
+  Button,
+  ErrorAlert,
+  Fact,
+  messageOf,
+  PageHead,
+  Panel,
+  Select,
+} from "../ui";
 
 type Range = "15m" | "1h" | "6h" | "1d" | "custom";
 
@@ -404,9 +412,8 @@ export function Logs() {
       >
         <Field label="Stream">
           {(id) => (
-            <select
+            <Select
               id={id}
-              class="input"
               value={choice.stream}
               aria-describedby={fromHomeAssistant ? latestOnly : undefined}
               onChange={(event) => {
@@ -419,14 +426,13 @@ export function Logs() {
                 <option value={choice.stream}>Stream {choice.stream}</option>
               )}
               {sources !== null && <StreamOptions sources={sources} />}
-            </select>
+            </Select>
           )}
         </Field>
         <Field label="Range">
           {(id) => (
-            <select
+            <Select
               id={id}
-              class="input"
               value={choice.range}
               onChange={(event) => {
                 chooseRange(event.currentTarget.value as Range);
@@ -437,7 +443,7 @@ export function Logs() {
                   {label}
                 </option>
               ))}
-            </select>
+            </Select>
           )}
         </Field>
         {custom && (
@@ -522,7 +528,7 @@ export function Logs() {
       </form>
       {choice.stream === "" ? (
         <section class="panel surface headless">
-          <p class="body muted">
+          <p class="empty">
             {noStreams
               ? "There are no streams to read yet."
               : "Choose a stream to read its logs."}

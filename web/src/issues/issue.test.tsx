@@ -15,6 +15,7 @@ import {
   authState,
   healthy,
   press,
+  selectsOutOfSystem,
   stubApi,
   type Reply,
 } from "../test-helpers";
@@ -427,6 +428,7 @@ test("mark resolved posts and says so", async () => {
 test("surrounding logs links to the sample's window", async () => {
   open(detail());
   const link = await screen.findByRole("link", { name: "Surrounding logs" });
+  expect(link).toHaveClass("go");
   expect(link).toHaveAttribute(
     "href",
     `/logs?stream=11&from=${String(NEWEST + 1_000 - 5 * MIN)}&to=${String(NEWEST + 1_000 + 5 * MIN)}`,
@@ -626,6 +628,8 @@ test("pins the issue and reloads it", async () => {
       .map((o) => o.textContent),
   ).toEqual(["As assessed", "Always alert", "Digest only", "Ignore"]);
   expect(pin).toHaveValue("");
+  expect(document.querySelectorAll("select.select").length).toBeGreaterThan(0);
+  expect(selectsOutOfSystem()).toEqual([]);
   fireEvent.change(pin, { target: { value: "alert" } });
   await result("Pinned to always alert.");
   const [call] = fetched.to("POST /api/issues/42/pin");

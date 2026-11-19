@@ -26,6 +26,7 @@ import {
   type Mark,
   messageOf,
   PageHead,
+  Select as BaseSelect,
   State,
   useAction,
 } from "../ui";
@@ -234,9 +235,9 @@ function Select(props: {
       <label class="sr" for={id}>
         {props.label}
       </label>
-      <select
+      <BaseSelect
         id={id}
-        class={props.inline === true ? "pick" : "input"}
+        inline={props.inline === true}
         value={props.value}
         onChange={(event) => {
           props.onChange(event.currentTarget.value);
@@ -247,7 +248,7 @@ function Select(props: {
             {label}
           </option>
         ))}
-      </select>
+      </BaseSelect>
     </>
   );
 }
@@ -266,9 +267,8 @@ function StreamSelect(props: {
       <label class="sr" for={id}>
         Stream
       </label>
-      <select
+      <BaseSelect
         id={id}
-        class="input"
         value={props.value}
         onChange={(event) => {
           props.onChange(event.currentTarget.value);
@@ -280,7 +280,7 @@ function StreamSelect(props: {
           <option value={props.value}>Stream {props.value}</option>
         )}
         {props.sources !== null && <StreamOptions sources={props.sources} />}
-      </select>
+      </BaseSelect>
     </>
   );
 }

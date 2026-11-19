@@ -12,6 +12,7 @@ import { App } from "../app";
 import {
   deletedClassesIn,
   fill,
+  selectsOutOfSystem,
   press,
   signedInRoutes,
   streamsDashboard,
@@ -210,6 +211,9 @@ test("with no stream chosen the page asks for one", async () => {
   expect(
     screen.getByText("Choose a stream to read its logs.").closest(".panel"),
   ).toHaveClass("headless");
+  expect(screen.getByText("Choose a stream to read its logs.")).toHaveClass(
+    "empty",
+  );
   expect(deletedClassesIn()).toEqual([]);
 });
 
@@ -222,6 +226,14 @@ test("the choices are one row of controls and stderr and the level are facts", a
   const list = await screen.findByRole("list", { name: "Events" });
   const form = screen.getByRole("form", { name: "Choose the logs" });
   expect(form).toHaveClass("log-tools");
+  // Every control of the toolbar is inside it, and the selects are the system's.
+  for (const name of ["Stream", "Range", "Filter"]) {
+    expect(form).toContainElement(screen.getByLabelText(name));
+  }
+  expect(form).toContainElement(screen.getByRole("button", { name: "Live" }));
+  expect(screen.getByLabelText("Stream")).toHaveClass("select");
+  expect(screen.getByLabelText("Range")).toHaveClass("select");
+  expect(selectsOutOfSystem()).toEqual([]);
   expect(within(form).getByRole("button", { name: "Show" })).toHaveClass(
     "primary",
   );

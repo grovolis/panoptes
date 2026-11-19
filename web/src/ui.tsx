@@ -2,6 +2,8 @@ import type { ComponentChildren, JSX } from "preact";
 import { useContext, useId, useLayoutEffect, useState } from "preact/hooks";
 
 import { ApiError } from "./api";
+import { ChevronRightIcon } from "./icons";
+import { Link } from "./router";
 import { NeedsContext, tabTitle } from "./tab";
 import { useToast } from "./toast";
 
@@ -156,6 +158,77 @@ export function TextField(props: TextFieldProps) {
   );
 }
 
+// The one select of the app. Its chevron is drawn by the box around it, since
+// a select has no pseudo-elements of its own; `inline` sets it in a sentence.
+export function Select({
+  inline,
+  children,
+  ...rest
+}: JSX.IntrinsicElements["select"] & { inline?: boolean }) {
+  return (
+    <span class={inline === true ? "pick-box" : "select-box"}>
+      <select {...rest} class={inline === true ? "pick" : "select"}>
+        {children}
+      </select>
+    </span>
+  );
+}
+
+export function SelectField(props: {
+  label: string;
+  value: string;
+  options: [string, string][];
+  onChange: (value: string) => void;
+  hint?: string;
+  error?: string;
+  // Fixed where something else already points at the field.
+  id?: string;
+  // Shown between the select and its hint.
+  children?: ComponentChildren;
+}) {
+  const generated = useId();
+  const id = props.id ?? generated;
+  const hintId = `${id}-hint`;
+  const errorId = `${id}-error`;
+  const described = [
+    props.hint === undefined ? "" : hintId,
+    props.error === undefined ? "" : errorId,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return (
+    <div class="field">
+      <label for={id}>{props.label}</label>
+      <Select
+        id={id}
+        value={props.value}
+        aria-invalid={props.error === undefined ? undefined : true}
+        aria-describedby={described === "" ? undefined : described}
+        onChange={(event) => {
+          props.onChange(event.currentTarget.value);
+        }}
+      >
+        {props.options.map(([value, words]) => (
+          <option key={value} value={value}>
+            {words}
+          </option>
+        ))}
+      </Select>
+      {props.children}
+      {props.hint !== undefined && (
+        <p id={hintId} class="hint">
+          {props.hint}
+        </p>
+      )}
+      {props.error !== undefined && (
+        <p id={errorId} class="field-error">
+          {props.error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function Button(props: {
   children: ComponentChildren;
   onClick?: () => void;
@@ -240,6 +313,20 @@ export function Fact(props: { children: string; sent?: boolean }) {
     <span class={props.sent === true ? "fact sent" : "fact"}>
       {props.children}
     </span>
+  );
+}
+
+// A link that stands on its own, not in a sentence: quiet text with a chevron,
+// where a link in a sentence keeps the blue and its underline.
+export function GoLink(props: {
+  href: string;
+  children: ComponentChildren;
+}): JSX.Element {
+  return (
+    <Link class="go" href={props.href}>
+      {props.children}
+      <ChevronRightIcon />
+    </Link>
   );
 }
 

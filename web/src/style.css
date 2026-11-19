@@ -192,13 +192,29 @@ pre,
 /* Top bar and brand. The bar carries the navigation from 820 px and gives way
    to the Menu button below it. */
 .topbar {
+  height: 56px;
+  border-bottom: 1px solid var(--line);
+  background: var(--page);
+}
+
+/* The bar's band runs the full width; what is in it keeps to the page's width
+   and gutters, so that the brand and the last control line up with the
+   content below at every window size. */
+.topbar-in {
   display: flex;
   align-items: center;
   gap: var(--s5);
-  height: 56px;
-  padding: 0 var(--s6);
-  border-bottom: 1px solid var(--line);
-  background: var(--page);
+  width: 100%;
+  max-width: 1440px;
+  height: 100%;
+  margin: 0 auto;
+  padding: 0 var(--s4);
+}
+
+@media (min-width: 720px) {
+  .topbar-in {
+    padding: 0 var(--s6);
+  }
 }
 
 .brand {
@@ -411,10 +427,6 @@ footer.hub {
 }
 
 @media (max-width: 819px) {
-  .topbar {
-    padding: 0 var(--s4);
-  }
-
   .topbar nav {
     display: none;
   }
@@ -552,6 +564,36 @@ footer.hub {
 
 .panel-foot > * + * {
   margin-top: var(--s1);
+}
+
+/* A link that stands on its own and is not part of a sentence: quiet text and
+   a chevron. A link in a sentence keeps the blue and its underline. */
+.go {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  color: var(--ink2);
+  font-size: var(--t-13);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.go:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.go:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+@media (pointer: coarse) {
+  .go {
+    min-height: 44px;
+  }
 }
 
 .stack {
@@ -900,6 +942,69 @@ a.hint {
 
 /* The border marks the field; the message under it says what is wrong. */
 .input[aria-invalid="true"] {
+  border-color: var(--amber-mark);
+}
+
+/* A select is the text field's box with its own chevron: the browser's arrows
+   are switched off, and the box round it draws one in the text colour with
+   two borders, so that a forced palette still shows it. */
+.select-box {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+
+.select-box::after {
+  position: absolute;
+  top: calc(50% - 6px);
+  right: 14px;
+  width: 7px;
+  height: 7px;
+  border-right: 1.5px solid currentcolor;
+  border-bottom: 1.5px solid currentcolor;
+  color: var(--ink2);
+  content: "";
+  pointer-events: none;
+  transform: rotate(45deg);
+}
+
+.select-box:hover::after {
+  color: var(--ink);
+}
+
+.select {
+  width: 100%;
+  min-height: 36px;
+  padding: 0 36px 0 var(--s3);
+  border: 1px solid var(--edge);
+  border-radius: var(--r-control);
+  background: var(--surface);
+  box-shadow: var(--sh-1);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: var(--t-14);
+  font-weight: 400;
+  line-height: normal;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  appearance: none;
+}
+
+.select:focus {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.select:disabled,
+.select[aria-disabled="true"] {
+  border-style: dashed;
+  background: var(--sunk);
+  box-shadow: none;
+  color: var(--ink2);
+  cursor: not-allowed;
+}
+
+.select[aria-invalid="true"] {
   border-color: var(--amber-mark);
 }
 
@@ -3129,12 +3234,38 @@ td.title a {
   line-height: 2;
 }
 
+/* A choice in a sentence stays text, with a chevron after the value to say
+   that it can be changed. */
+.pick-box {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: baseline;
+}
+
+.pick-box::after {
+  position: absolute;
+  top: calc(50% - 5px);
+  right: 3px;
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentcolor;
+  border-bottom: 1.5px solid currentcolor;
+  color: var(--ink2);
+  content: "";
+  pointer-events: none;
+  transform: rotate(45deg);
+}
+
+.pick-box:hover::after {
+  color: var(--ink);
+}
+
 .pick {
   max-width: 100%;
   margin: 0 1px;
-  padding: 0 2px;
+  padding: 0 16px 0 2px;
   border: 0;
-  border-bottom: 1px dashed var(--edge);
   border-radius: 0;
   background: transparent;
   color: var(--ink);
@@ -3148,11 +3279,6 @@ td.title a {
   field-sizing: content;
 }
 
-.pick:hover {
-  border-bottom-style: solid;
-  border-bottom-color: var(--ink);
-}
-
 .pick:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
@@ -3162,6 +3288,71 @@ td.title a {
 .pick option {
   background: var(--surface);
   color: var(--ink);
+}
+
+/* Where the browser lets a page style the open list, it is a raised card of
+   the app's own; elsewhere the system's list opens as it always did. Its own
+   arrow goes, since the box draws the chevron. */
+@supports (appearance: base-select) {
+  .select,
+  .pick {
+    align-items: center;
+    appearance: base-select;
+  }
+
+  .select::picker-icon,
+  .pick::picker-icon {
+    display: none;
+  }
+
+  .select::picker(select),
+  .pick::picker(select) {
+    appearance: base-select;
+    margin: 4px 0;
+    padding: var(--s1);
+    border: 1px solid var(--line2);
+    border-radius: var(--r-control);
+    background: var(--raised);
+    box-shadow: var(--sh-pop);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: var(--t-14);
+    font-weight: 400;
+  }
+
+  .select option,
+  .pick option {
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+    min-height: 32px;
+    padding: 0 var(--s3);
+    border-radius: var(--r-tag);
+    background: transparent;
+    color: var(--ink);
+    font-size: var(--t-14);
+    font-weight: 400;
+    cursor: pointer;
+  }
+
+  .select option:hover,
+  .select option:focus-visible,
+  .pick option:hover,
+  .pick option:focus-visible {
+    background: var(--sunk);
+  }
+
+  .select option:checked,
+  .pick option:checked {
+    font-weight: 600;
+  }
+
+  .select option::checkmark,
+  .pick option::checkmark {
+    order: 1;
+    margin-left: auto;
+    color: var(--link);
+  }
 }
 
 .searchbox {
@@ -3235,7 +3426,8 @@ td.title a {
   margin-top: var(--s2);
 }
 
-.more-filters .input {
+.more-filters .input,
+.more-filters .select {
   width: auto;
   min-width: 0;
   max-width: 100%;
@@ -3668,15 +3860,6 @@ a.btn.quiet:hover {
   gap: var(--s3);
 }
 
-/* Surrounding logs is a link among the buttons, as tall as they are. */
-.issue-logs {
-  display: inline-flex;
-  align-items: center;
-  min-height: 34px;
-  padding: 0 var(--s2);
-  font-weight: 500;
-}
-
 /* Held to this width, an open menu or confirmation wraps inside the row. */
 .issue-page .issue-actions {
   max-width: 560px;
@@ -3685,12 +3868,6 @@ a.btn.quiet:hover {
 @media (max-width: 819px) {
   .issue-page .issue-actions > .actions > .btn {
     flex: 1 1 40%;
-  }
-}
-
-@media (pointer: coarse) {
-  .issue-logs {
-    min-height: 44px;
   }
 }
 
@@ -4038,8 +4215,9 @@ a.btn.quiet:hover {
   overflow-wrap: anywhere;
 }
 
-/* The logs' choices: one row of labelled controls across the page, wrapping
-   onto more rows as the screen narrows. */
+/* The logs' choices are one toolbar: labelled fields over a row, each as tall
+   as the next and lined up by its bottom edge, with the stream given the most
+   room, and stacked once the screen is too narrow for a row. */
 .log-tools {
   display: flex;
   flex-wrap: wrap;
@@ -4048,21 +4226,36 @@ a.btn.quiet:hover {
 }
 
 .log-tools > .field {
-  flex: 1 1 200px;
-  max-width: 320px;
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.log-tools > .field:first-child {
+  flex: 3 1 260px;
 }
 
 .log-tools .form-note {
   flex-basis: 100%;
 }
 
+@media (pointer: fine) {
+  .log-tools .btn {
+    min-height: 36px;
+  }
+}
+
 @media (max-width: 719px) {
-  .log-tools > .field {
-    max-width: none;
+  .log-tools > .field,
+  .log-tools > .field:first-child {
+    flex-basis: 100%;
   }
 
   .log-tools .filter-actions {
     flex-basis: 100%;
+  }
+
+  .log-tools .filter-actions .btn {
+    flex: 1;
   }
 }
 
@@ -4090,6 +4283,10 @@ a.btn.quiet:hover {
    is not, so a pressed one takes the system's selection colours, and the Live
    dot is filled in the text colour that reads on them. */
 @media (forced-colors: active) {
+  .go {
+    color: LinkText;
+  }
+
   /* The pill's dot and the timeline's line are colour and nothing else, so
      they keep their own; the code's numbers are text and take the system's. */
   .pill i {
@@ -4198,6 +4395,25 @@ a.btn.quiet:hover {
   .btn[aria-pressed="true"]::before {
     border-color: HighlightText;
     background: HighlightText;
+  }
+
+  /* The open list's rows are told apart by their ground, which a forced
+     palette flattens, so the row under the pointer or the keys, and the one
+     chosen, take the system's selection colours. */
+  .select option:hover,
+  .select option:focus-visible,
+  .select option:checked,
+  .pick option:hover,
+  .pick option:focus-visible,
+  .pick option:checked {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .select option::checkmark,
+  .pick option::checkmark {
+    color: inherit;
   }
 }
 
@@ -4407,6 +4623,16 @@ td.act {
   }
 
   .pick {
+    min-height: 44px;
+  }
+
+  .select {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .select option,
+  .pick option {
     min-height: 44px;
   }
 

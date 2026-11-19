@@ -12,6 +12,7 @@ import { hostWords } from "../dashboard/hosts";
 import css from "../style.css?raw";
 import {
   press,
+  selectsOutOfSystem,
   signedInRoutes,
   streamsDashboard,
   stubApi,
@@ -675,6 +676,7 @@ test("the filters read as one sentence of inline selects, each kept labelled", a
     expect(screen.getByLabelText(label)).toBe(pick);
     expect(pick).toHaveClass("pick");
   }
+  expect(selectsOutOfSystem()).toEqual([]);
   expect(sentence.textContent.startsWith("Showing")).toBe(true);
   expect(sentence.textContent.trim().endsWith(".")).toBe(true);
   expect(optionsOf(picks[0] as HTMLElement)).toEqual([
@@ -888,6 +890,8 @@ test("test_more_filters_holds_stream_and_severity", async () => {
   expect(more).not.toHaveAttribute("open");
   expect(within(more as HTMLElement).getByLabelText("Stream")).toBeTruthy();
   expect(within(more as HTMLElement).getByLabelText("Severity")).toBeTruthy();
+  expect(more?.querySelectorAll("select.select")).toHaveLength(2);
+  expect(selectsOutOfSystem()).toEqual([]);
 });
 
 test("more filters are open when the address has a stream or a severity", async () => {

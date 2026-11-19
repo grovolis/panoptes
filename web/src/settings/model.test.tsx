@@ -14,6 +14,7 @@ import {
   press,
   saveSentence,
   signedInRoutes,
+  selectsOutOfSystem,
   stubApi,
   type Reply,
 } from "../test-helpers";
@@ -137,6 +138,8 @@ test("shows each job's preset with its label", async () => {
   const triage = panel("Triage");
   const select = triage.getByLabelText("Provider");
   expect(select).toHaveValue("anthropic");
+  expect(document.querySelectorAll("select.select").length).toBeGreaterThan(0);
+  expect(selectsOutOfSystem()).toEqual([]);
   const options = Array.from(select.querySelectorAll("option")).map(
     (o) => o.textContent,
   );

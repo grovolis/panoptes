@@ -517,9 +517,12 @@ test("a need row is one link with its host tile, title, summary, state, where, c
   ).toHaveAttribute("href", "/issues");
   // The columns' head row is gone: each row says what its figures are.
   expect(region.querySelector(".h")).toBeNull();
-  expect(
-    within(region).getByRole("link", { name: "All issues" }),
-  ).toHaveAttribute("href", "/issues");
+  const all = within(region).getByRole("link", { name: "All issues" });
+  expect(all).toHaveAttribute("href", "/issues");
+  expect(all).toHaveClass("go");
+  expect(within(region).getByRole("link", { name: "and 21 more" })).toHaveClass(
+    "go",
+  );
 });
 
 test("an alert sent on an earlier day names the day", async () => {

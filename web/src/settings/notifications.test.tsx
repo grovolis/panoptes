@@ -13,6 +13,7 @@ import {
   press,
   saveSentence,
   signedInRoutes,
+  selectsOutOfSystem,
   stubApi,
 } from "../test-helpers";
 
@@ -180,6 +181,8 @@ test("adds an email channel and empties the password field", async () => {
   );
   const form = screen.getByRole("form", { name: "Add a channel" });
   fireEvent.click(within(form).getByLabelText("Email"));
+  expect(within(form).getByLabelText("Security")).toHaveClass("select");
+  expect(selectsOutOfSystem()).toEqual([]);
   fill("Name", "Mail");
   fill("Server", "smtp.example.org");
   fill("Port", "587");

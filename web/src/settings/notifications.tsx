@@ -1,7 +1,14 @@
 import { useState } from "preact/hooks";
 
 import { api } from "../api";
-import { ErrorAlert, Panel, SaveBar, TextField, useAction } from "../ui";
+import {
+  ErrorAlert,
+  Panel,
+  SaveBar,
+  SelectField,
+  TextField,
+  useAction,
+} from "../ui";
 import {
   ChannelForm,
   ChannelList,
@@ -9,7 +16,6 @@ import {
   type NotificationSettings,
   type NotificationsBody,
   SETTINGS,
-  SelectField,
   type TestOutcome,
   refusedFields,
   useChannels,

@@ -4,7 +4,7 @@ import { api } from "../api";
 import { clock } from "../format";
 import { BanIcon, BellOffIcon, CheckIcon } from "../icons";
 import { Link } from "../router";
-import { Button, ErrorAlert, useAction } from "../ui";
+import { Button, ErrorAlert, GoLink, Select, useAction } from "../ui";
 import type { IssueDetail, IssueRow, Pin } from "./issue";
 
 const PINS: [string, string][] = [
@@ -53,9 +53,8 @@ export function PinSelect(props: {
   return (
     <div class="field pin">
       <label for={id}>{props.label}</label>
-      <select
+      <Select
         id={id}
-        class="input"
         value={props.value ?? ""}
         aria-disabled={props.busy === true ? "true" : undefined}
         aria-describedby={props.hint === undefined ? undefined : hintId}
@@ -75,7 +74,7 @@ export function PinSelect(props: {
             {label}
           </option>
         ))}
-      </select>
+      </Select>
       {props.hint !== undefined && (
         <p id={hintId} class="hint">
           {props.hint}
@@ -334,11 +333,7 @@ export function Actions(props: {
           </button>
         )}
         {confirm}
-        {logs !== null && (
-          <Link href={logs} class="issue-logs">
-            Surrounding logs
-          </Link>
-        )}
+        {logs !== null && <GoLink href={logs}>Surrounding logs</GoLink>}
       </div>
       <ErrorAlert message={action.error} />
     </div>

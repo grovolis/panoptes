@@ -6,6 +6,7 @@ import {
   ErrorAlert,
   Panel,
   SaveBar,
+  SelectField,
   TextField,
   messageOf,
   useAction,
@@ -40,38 +41,16 @@ export function LevelField(props: {
   hint: string;
   onChange: (value: string) => void;
 }) {
-  const hintId = `${props.id}-hint`;
-  const errorId = `${props.id}-error`;
   return (
-    <div class="field">
-      <label for={props.id}>{labelOf(props.name)}</label>
-      <select
-        id={props.id}
-        class="input"
-        value={props.value}
-        aria-invalid={props.error === undefined ? undefined : true}
-        aria-describedby={
-          props.error === undefined ? hintId : `${hintId} ${errorId}`
-        }
-        onChange={(event) => {
-          props.onChange(event.currentTarget.value);
-        }}
-      >
-        {LEVELS.map(([level, name]) => (
-          <option key={level} value={String(level)}>
-            {name}
-          </option>
-        ))}
-      </select>
-      <p id={hintId} class="hint">
-        {props.hint}
-      </p>
-      {props.error !== undefined && (
-        <p id={errorId} class="field-error">
-          {props.error}
-        </p>
-      )}
-    </div>
+    <SelectField
+      id={props.id}
+      label={labelOf(props.name)}
+      value={props.value}
+      options={LEVELS.map(([level, name]) => [String(level), name])}
+      hint={props.hint}
+      {...(props.error === undefined ? {} : { error: props.error })}
+      onChange={props.onChange}
+    />
   );
 }
 

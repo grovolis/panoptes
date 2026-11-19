@@ -340,22 +340,24 @@ export function Shell(props: {
     <NeedsContext.Provider value={props.needs}>
       <div class="shell">
         <header class="topbar">
-          <Brand needs={props.needs} run={props.run} />
-          <Navigation current={props.current} needs={props.needs} />
-          <ReadLabel run={props.run} />
-          <button
-            ref={menu}
-            type="button"
-            class="menu-button"
-            aria-expanded={open ? "true" : "false"}
-            aria-controls="menu-sheet"
-            onClick={() => {
-              setOpen(true);
-            }}
-          >
-            <MenuIcon />
-            Menu
-          </button>
+          <div class="topbar-in">
+            <Brand needs={props.needs} run={props.run} />
+            <Navigation current={props.current} needs={props.needs} />
+            <ReadLabel run={props.run} />
+            <button
+              ref={menu}
+              type="button"
+              class="menu-button"
+              aria-expanded={open ? "true" : "false"}
+              aria-controls="menu-sheet"
+              onClick={() => {
+                setOpen(true);
+              }}
+            >
+              <MenuIcon />
+              Menu
+            </button>
+          </div>
         </header>
         {open && (
           <Sheet
@@ -382,10 +384,12 @@ export function Bare(props: { label?: string; children: ComponentChildren }) {
   return (
     <>
       <header class="topbar bare">
-        <Brand />
-        {props.label !== undefined && (
-          <span class="topbar-label">{props.label}</span>
-        )}
+        <div class="topbar-in">
+          <Brand />
+          {props.label !== undefined && (
+            <span class="topbar-label">{props.label}</span>
+          )}
+        </div>
       </header>
       {props.children}
     </>
