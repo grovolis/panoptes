@@ -1,24 +1,28 @@
+import type { ComponentChildren } from "preact";
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
 import type { SourceView } from "../dashboard/dashboard";
-import { ago, plural, sourceLabel, times } from "../format";
+import { ago, count, kindName, plural, sourceLabel } from "../format";
+import { byNetwork } from "../networks";
 import { Link, navigate, useQuery } from "../router";
-import { issueState } from "../states";
+import { issueState, sourceState } from "../states";
 import { StreamOptions, useSources } from "../streams";
 import {
   Button,
   ErrorAlert,
   Fact,
+  type Mark,
   messageOf,
   PageHead,
-  Panel,
   State,
   useAction,
 } from "../ui";
 import { type IssueRow, LEVELS, severityWord } from "./issue";
 
 type Status = "open" | "resolved" | "all";
+
+type Group = "host" | "state" | "none";
 
 type Filters = {
   status: Status;
@@ -28,14 +32,30 @@ type Filters = {
   level: string;
   kind: string;
   severity: string;
+  group: Group;
 };
 
-type Page = { issues: IssueRow[]; next: number | null };
+type Fold = { key: string; label: string; count: number };
+
+type Totals = { open: number; hosts: number; needs: number; can_wait: number };
+
+type Page = {
+  issues: IssueRow[];
+  next: number | null;
+  folds: Fold[];
+  totals: Totals;
+};
 
 type Shown =
   | { kind: "loading" }
   | { kind: "failed"; message: string }
   | { kind: "shown"; page: Page };
+
+// A row of the list: an issue, or the members of a fold on the page at the
+// place of the first.
+type Item =
+  | { kind: "issue"; issue: IssueRow }
+  | { kind: "fold"; fold: Fold; members: IssueRow[] };
 
 const STATUSES: [Status, string][] = [
   ["open", "Open"],
@@ -56,11 +76,20 @@ const KINDS: [string, string][] = [
 ];
 
 const SEVERITIES: [string, string][] = [
-  ["", "Any"],
+  ["", "Any severity"],
   ["alert", "Alert"],
   ["digest", "Digest"],
   ["ignore", "Ignore"],
 ];
+
+const GROUPS: [Group, string][] = [
+  ["host", "Host"],
+  ["state", "State"],
+  ["none", "None"],
+];
+
+const MARK_ORDER: Mark[] = ["down", "worse", "new", "quiet", "done"];
+const TROUBLE: ReadonlySet<Mark> = new Set(["down", "worse", "new"]);
 
 const PAGE_SIZE = 50;
 // How long the search waits for the owner to stop typing before it reads again.
@@ -84,6 +113,7 @@ function filtersOf(query: URLSearchParams): Filters {
   const source = query.get("source") ?? "";
   const stream = query.get("stream") ?? "";
   const q = query.get("q") ?? "";
+  const group = query.get("group");
   return {
     status: status === "resolved" || status === "all" ? status : "open",
     source: /^[1-9]\d{0,15}$/.test(source) ? source : "",
@@ -92,6 +122,7 @@ function filtersOf(query: URLSearchParams): Filters {
     level: oneOf(query.get("level"), MIN_LEVELS),
     kind: oneOf(query.get("kind"), KINDS),
     severity: oneOf(query.get("severity"), SEVERITIES),
+    group: group === "state" || group === "none" ? group : "host",
   };
 }
 
@@ -104,6 +135,7 @@ function address(filters: Filters): string {
   if (filters.level !== "") query.set("level", filters.level);
   if (filters.kind !== "") query.set("kind", filters.kind);
   if (filters.severity !== "") query.set("severity", filters.severity);
+  if (filters.group !== "host") query.set("group", filters.group);
   const search = query.toString();
   return search === "" ? "/issues" : `/issues?${search}`;
 }
@@ -132,6 +164,47 @@ function narrowed(filters: Filters): boolean {
   );
 }
 
+function totalsSentence(totals: Totals): string {
+  const needs = totals.needs === 1 ? "needs" : "need";
+  return (
+    `${count(totals.open)} open on ${plural(totals.hosts, "host")}. ` +
+    `${count(totals.needs)} ${needs} attention and ` +
+    `${count(totals.can_wait)} can wait.`
+  );
+}
+
+// A fold the hub counted takes the place of its first member on the page; a
+// member of a kind too few to fold is an issue like any other.
+function itemsOf(issues: IssueRow[], folds: Fold[]): Item[] {
+  const known = new Map(folds.map((fold) => [fold.key, fold]));
+  const placed = new Map<string, IssueRow[]>();
+  const items: Item[] = [];
+  for (const issue of issues) {
+    const fold = issue.fold === null ? undefined : known.get(issue.fold);
+    if (fold === undefined) {
+      items.push({ kind: "issue", issue });
+      continue;
+    }
+    const members = placed.get(fold.key);
+    if (members !== undefined) {
+      members.push(issue);
+      continue;
+    }
+    const first = [issue];
+    placed.set(fold.key, first);
+    items.push({ kind: "fold", fold, members: first });
+  }
+  return items;
+}
+
+function leadOf(item: Item): IssueRow {
+  return item.kind === "issue" ? item.issue : (item.members[0] as IssueRow);
+}
+
+function keyOf(item: Item): string {
+  return item.kind === "issue" ? String(item.issue.id) : item.fold.key;
+}
+
 function Select(props: {
   label: string;
   value: string;
@@ -140,8 +213,10 @@ function Select(props: {
 }) {
   const id = useId();
   return (
-    <div class="field">
-      <label for={id}>{props.label}</label>
+    <>
+      <label class="sr" for={id}>
+        {props.label}
+      </label>
       <select
         id={id}
         class="input"
@@ -156,7 +231,7 @@ function Select(props: {
           </option>
         ))}
       </select>
-    </div>
+    </>
   );
 }
 
@@ -170,8 +245,10 @@ function StreamSelect(props: {
     source.streams.some((stream) => String(stream.id) === props.value),
   );
   return (
-    <div class="field">
-      <label for={id}>Stream</label>
+    <>
+      <label class="sr" for={id}>
+        Stream
+      </label>
       <select
         id={id}
         class="input"
@@ -187,7 +264,7 @@ function StreamSelect(props: {
         )}
         {props.sources !== null && <StreamOptions sources={props.sources} />}
       </select>
-    </div>
+    </>
   );
 }
 
@@ -214,12 +291,15 @@ function SearchField(props: {
     };
   }, [text]);
   return (
-    <div class="field">
-      <label for={id}>Search</label>
+    <>
+      <label class="sr" for={id}>
+        Search
+      </label>
       <input
         id={id}
-        class="input"
+        class="input search"
         type="search"
+        placeholder="Search titles"
         maxLength={MAX_SEARCH}
         spellcheck={false}
         autocapitalize="off"
@@ -228,6 +308,48 @@ function SearchField(props: {
           setText(event.currentTarget.value);
         }}
       />
+    </>
+  );
+}
+
+// Open when the address holds one of its filters, and as the owner leaves it.
+function MoreFilters(props: { set: boolean; children: ComponentChildren }) {
+  const [open, setOpen] = useState(props.set);
+  useEffect(() => {
+    if (props.set) setOpen(true);
+  }, [props.set]);
+  return (
+    <details
+      class="more-filters"
+      open={open}
+      onToggle={(event) => {
+        setOpen(event.currentTarget.open);
+      }}
+    >
+      <summary>More filters</summary>
+      <div class="more">{props.children}</div>
+    </details>
+  );
+}
+
+function GroupBy(props: { group: Group; onChange: (group: Group) => void }) {
+  return (
+    <div class="group-by">
+      <span aria-hidden="true">Group by</span>
+      <div class="view-switch" role="group" aria-label="Group by">
+        {GROUPS.map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={props.group === value}
+            onClick={() => {
+              props.onChange(value);
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -258,74 +380,360 @@ function Empty(props: { filters: Filters }) {
   );
 }
 
-function Rows(props: { issues: IssueRow[]; kinds: Map<number, string> }) {
-  const now = Date.now();
+function kindText(issue: IssueRow): string {
+  if (issue.kind === "observation") {
+    return issue.hard_rule ? "Hard rule" : "Observation";
+  }
+  return (issue.level === null ? undefined : LEVELS[issue.level]) ?? "Log";
+}
+
+// Without a stream an issue is about the host, or the Home Assistant
+// instance, as a whole.
+function streamText(issue: IssueRow, kinds: Map<number, string>): string {
+  if (issue.stream !== null) return issue.stream.name;
+  return kinds.get(issue.source.id) === "home_assistant"
+    ? "the whole instance"
+    : "the whole host";
+}
+
+type RowContext = {
+  kinds: Map<number, string>;
+  // Under a host heading the row need not name the host again.
+  named: boolean;
+  now: number;
+};
+
+function Where(props: { issue: IssueRow; context: RowContext }) {
+  const { issue, context } = props;
   return (
-    <table class="problems">
-      <thead>
-        <tr>
-          <th scope="col">Status</th>
-          <th scope="col">Issue</th>
-          <th scope="col">Where</th>
-          <th scope="col" class="num">
-            Last seen
-          </th>
-        </tr>
-      </thead>
-      <tbody>
-        {props.issues.map((issue) => {
-          const [mark, word] = issueState(issue);
-          const source = sourceLabel(
-            props.kinds.get(issue.source.id),
-            issue.source.name,
-          );
-          const level = issue.level === null ? undefined : LEVELS[issue.level];
-          const seen = `seen ${times(issue.count)}`;
-          const sub =
-            issue.kind === "observation"
-              ? `Observation · ${seen}`
-              : level === undefined
-                ? `Seen ${times(issue.count)}`
-                : `${level} · ${seen}`;
-          return (
-            <tr key={issue.id}>
-              <td class="sev">
-                <span class="badges">
-                  <State mark={mark}>{word}</State>
-                  {issue.hard_rule && <Fact>Serious</Fact>}
-                  {issue.muted && <Fact>Muted</Fact>}
-                  {/* An open digest issue's state already says so. */}
-                  {issue.severity !== null &&
-                    severityWord(issue.severity) !== word && (
-                      <Fact>{severityWord(issue.severity)}</Fact>
-                    )}
-                </span>
-              </td>
-              <td class="title">
-                <Link href={`/issues/${String(issue.id)}`}>{issue.title}</Link>
-                <span class="sub">{sub}</span>
-              </td>
-              <td class="where">
-                {issue.stream !== null && (
-                  <>
-                    <span class="where-part">{issue.stream.name} ·</span>{" "}
-                  </>
-                )}
-                <span class="where-part">{source}</span>
-              </td>
-              <td class="num since">{ago(issue.last_seen_ms, now)}</td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
+    <span class="where">
+      {!context.named && <b>{issue.source.name}</b>}
+      <span>{streamText(issue, context.kinds)}</span>
+    </span>
+  );
+}
+
+function Since(props: { ms: number; now: number }) {
+  return (
+    <span class="num since">
+      <span class="sr">last seen </span>
+      <span>{ago(props.ms, props.now)}</span>
+    </span>
+  );
+}
+
+function IssueLink(props: {
+  issue: IssueRow;
+  context: RowContext;
+  nested?: boolean;
+}) {
+  const { issue, context } = props;
+  const nested = props.nested === true;
+  const [mark, word] = issueState(issue);
+  return (
+    <li>
+      <Link
+        class={nested ? "tr itr nested" : "tr itr"}
+        href={`/issues/${String(issue.id)}`}
+      >
+        <span class="st">{!nested && <State mark={mark}>{word}</State>}</span>
+        <span class="what">
+          <span class="t">
+            <span class="title">{issue.title}</span>
+            {issue.hard_rule && <Fact>Serious</Fact>}
+            {issue.muted && <Fact>Muted</Fact>}
+            {/* An open digest issue's state already says so. */}
+            {issue.severity !== null &&
+              severityWord(issue.severity) !== word && (
+                <Fact>{severityWord(issue.severity)}</Fact>
+              )}
+          </span>
+          {issue.summary !== null && <span class="d">{issue.summary}</span>}
+        </span>
+        {nested ? (
+          <span class="where" />
+        ) : (
+          <Where issue={issue} context={context} />
+        )}
+        <span class="kind">{nested ? "" : kindText(issue)}</span>
+        {/* The column heads are hidden from assistive technology, which
+            reads each row as one link, so the figures carry their own. */}
+        <span class="num seen">
+          <span class="sr">Seen </span>
+          {count(issue.count)}
+        </span>
+        <Since ms={issue.last_seen_ms} now={context.now} />
+      </Link>
+    </li>
+  );
+}
+
+// One row for the fold, which opens in place to its members on the page and
+// says where the rest are.
+function FoldRows(props: {
+  fold: Fold;
+  members: IssueRow[];
+  context: RowContext;
+}) {
+  const { fold, members, context } = props;
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const lead = members[0] as IssueRow;
+  const [mark, word] = issueState(lead);
+  const rest = fold.count - members.length;
+  const last = Math.max(...members.map((m) => m.last_seen_ms));
+  return (
+    <li>
+      <button
+        type="button"
+        class="tr itr fold-row"
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => {
+          setOpen(!open);
+        }}
+      >
+        <span class="st">
+          <State mark={mark}>{word}</State>
+        </span>
+        <span class="what">
+          <span class="t">
+            <span class="tw" aria-hidden="true" />
+            <span class="title">{fold.label}</span>
+            <span class="count">{count(fold.count)}</span>
+          </span>
+        </span>
+        <Where issue={lead} context={context} />
+        <span class="kind">Observation</span>
+        <span class="num seen" />
+        <Since ms={last} now={context.now} />
+      </button>
+      <ul id={id} class="rows" hidden={!open}>
+        {members.map((member) => (
+          <IssueLink key={member.id} issue={member} context={context} nested />
+        ))}
+        {rest > 0 && (
+          <li>
+            <Link
+              class="tr itr nested rest"
+              href={`/issues?source=${String(lead.source.id)}&kind=observation&group=none`}
+            >
+              <span class="st" />
+              <span class="what">
+                <span class="t">and {count(rest)} more of the same kind</span>
+              </span>
+            </Link>
+          </li>
+        )}
+      </ul>
+    </li>
+  );
+}
+
+function ItemRows(props: { items: Item[]; context: RowContext }) {
+  return (
+    <ul class="rows">
+      {props.items.map((item) =>
+        item.kind === "issue" ? (
+          <IssueLink
+            key={keyOf(item)}
+            issue={item.issue}
+            context={props.context}
+          />
+        ) : (
+          <FoldRows
+            key={keyOf(item)}
+            fold={item.fold}
+            members={item.members}
+            context={props.context}
+          />
+        ),
+      )}
+    </ul>
+  );
+}
+
+function Head(props: { named: boolean }) {
+  return (
+    <div class="tr itr h" aria-hidden="true">
+      <span>State</span>
+      <span>Issue</span>
+      <span>{props.named ? "Stream" : "Where"}</span>
+      <span class="kind">Kind</span>
+      <span class="num seen">Seen</span>
+      <span class="num since">Last seen</span>
+    </div>
+  );
+}
+
+type Host = {
+  id: number;
+  name: string;
+  network: string | null;
+  kind: string | null;
+  state: [Mark, string] | null;
+  open: number;
+  items: Item[];
+};
+
+function hostsOf(items: Item[], sources: SourceView[] | null): Host[] {
+  const known = new Map((sources ?? []).map((s) => [s.id, s]));
+  const hosts = new Map<number, Host>();
+  for (const item of items) {
+    const { source } = leadOf(item);
+    let host = hosts.get(source.id);
+    if (host === undefined) {
+      const view = known.get(source.id);
+      // A host the sources list does not have yet still gets its heading.
+      host = {
+        id: source.id,
+        name: view?.name ?? source.name,
+        network: view?.network ?? null,
+        kind: view?.kind ?? null,
+        state: view === undefined ? null : sourceState(view.state),
+        open: view?.open_issues ?? 0,
+        items: [],
+      };
+      hosts.set(source.id, host);
+    }
+    host.items.push(item);
+  }
+  return [...hosts.values()];
+}
+
+function HostGroup(props: { host: Host; level: 2 | 3; context: RowContext }) {
+  const { host } = props;
+  const Heading = props.level === 2 ? "h2" : "h3";
+  const id = useId();
+  return (
+    <section class="issue-group" aria-labelledby={id}>
+      <div class="grp">
+        <Heading id={id}>
+          {host.state !== null && (
+            <span class={`mark ${host.state[0]}`} aria-hidden="true" />
+          )}
+          <Link href={`/hosts/${String(host.id)}`}>{host.name}</Link>
+        </Heading>
+        {host.kind !== null && <span class="dim">{kindName(host.kind)}</span>}
+        {host.state !== null && (
+          <span class={`state ${host.state[0]}`}>
+            {`${host.state[1]} · ${count(host.open)} open`}
+          </span>
+        )}
+      </div>
+      <ItemRows items={host.items} context={props.context} />
+    </section>
+  );
+}
+
+function ByHost(props: {
+  items: Item[];
+  sources: SourceView[] | null;
+  context: RowContext;
+}) {
+  const hosts = hostsOf(props.items, props.sources);
+  const groups = byNetwork(hosts, (h) =>
+    TROUBLE.has((h.state ?? ["quiet", ""])[0]),
+  );
+  const named = groups.some((g) => g.network !== null);
+  if (!named) {
+    return (
+      <>
+        {(groups[0]?.hosts ?? []).map((host) => (
+          <HostGroup
+            key={host.id}
+            host={host}
+            level={2}
+            context={props.context}
+          />
+        ))}
+      </>
+    );
+  }
+  return (
+    <>
+      {groups.map((group) => (
+        <section key={group.network ?? ""} class="net-group">
+          <div class="net">
+            <h2>{group.network ?? "No network"}</h2>
+            <span>{plural(group.hosts.length, "host")}</span>
+          </div>
+          {group.hosts.map((host) => (
+            <HostGroup
+              key={host.id}
+              host={host}
+              level={3}
+              context={props.context}
+            />
+          ))}
+        </section>
+      ))}
+    </>
+  );
+}
+
+function ByState(props: { items: Item[]; context: RowContext }) {
+  const groups = new Map<string, { mark: Mark; word: string; items: Item[] }>();
+  for (const item of props.items) {
+    const [mark, shown] = issueState(leadOf(item));
+    // A hard rule is serious whatever its status says.
+    const word = mark === "down" ? "Serious" : shown;
+    const key = `${mark}:${word}`;
+    const group = groups.get(key);
+    if (group === undefined) groups.set(key, { mark, word, items: [item] });
+    else group.items.push(item);
+  }
+  const sorted = [...groups.values()].sort(
+    (a, b) => MARK_ORDER.indexOf(a.mark) - MARK_ORDER.indexOf(b.mark),
+  );
+  return (
+    <>
+      {sorted.map((group) => (
+        <StateGroup
+          key={`${group.mark}:${group.word}`}
+          {...group}
+          context={props.context}
+        />
+      ))}
+    </>
+  );
+}
+
+function StateGroup(props: {
+  mark: Mark;
+  word: string;
+  items: Item[];
+  context: RowContext;
+}) {
+  const id = useId();
+  return (
+    <section class="issue-group" aria-labelledby={id}>
+      <div class="grp">
+        <h2 id={id}>
+          <span class={`mark ${props.mark}`} aria-hidden="true" />
+          {props.word}
+        </h2>
+        <span class="dim">
+          {plural(
+            props.items.reduce(
+              (n, item) =>
+                n + (item.kind === "issue" ? 1 : item.members.length),
+              0,
+            ),
+            "issue",
+          )}
+        </span>
+      </div>
+      <ItemRows items={props.items} context={props.context} />
+    </section>
   );
 }
 
 export function IssueList() {
   const query = useQuery();
   const filters = filtersOf(query);
-  const key = address(filters);
+  // The grouping is the page's own, so a change of it reads nothing again.
+  const key = address({ ...filters, group: "host" });
   const sources = useSources();
   const [shown, setShown] = useState<Shown>({ kind: "loading" });
   const [result, setResult] = useState<string | null>(null);
@@ -400,7 +808,10 @@ export function IssueList() {
       if (controller.signal.aborted) return;
       setShown({
         kind: "shown",
-        page: { issues: [...page.issues, ...next.issues], next: next.next },
+        page: {
+          ...next,
+          issues: [...page.issues, ...next.issues],
+        },
       });
       setResult(
         `${plural(next.issues.length, "more issue", "more issues")} shown.`,
@@ -410,7 +821,7 @@ export function IssueList() {
 
   const kinds = new Map((sources ?? []).map((s) => [s.id, s.kind]));
   const sourceOptions: [string, string][] = [
-    ["", "Every source"],
+    ["", "Every host"],
     ...(sources ?? []).map((s): [string, string] => [
       String(s.id),
       sourceLabel(s.kind, s.name),
@@ -421,20 +832,31 @@ export function IssueList() {
     filters.source !== "" &&
     !sourceOptions.some(([v]) => v === filters.source)
   ) {
-    sourceOptions.push([filters.source, `Source ${filters.source}`]);
+    sourceOptions.push([filters.source, `Host ${filters.source}`]);
   }
+  const now = Date.now();
+  const totals = shown.kind === "shown" ? shown.page.totals : null;
 
   return (
     <>
-      <PageHead title="Issues" />
+      <PageHead
+        title="Issues"
+        meta={totals === null ? undefined : totalsSentence(totals)}
+      />
       <form
-        class="filters"
+        class="issue-tools"
         role="search"
         aria-label="Filter the issues"
         onSubmit={(event) => {
           event.preventDefault();
         }}
       >
+        <SearchField
+          value={filters.q}
+          onChange={(q) => {
+            choose({ q });
+          }}
+        />
         <Select
           label="Status"
           value={filters.status}
@@ -444,32 +866,11 @@ export function IssueList() {
           }}
         />
         <Select
-          label="Source"
+          label="Host"
           value={filters.source}
           options={sourceOptions}
           onChange={(source) => {
             choose({ source });
-          }}
-        />
-        <StreamSelect
-          value={filters.stream}
-          sources={sources}
-          onChange={(stream) => {
-            choose({ stream });
-          }}
-        />
-        <SearchField
-          value={filters.q}
-          onChange={(q) => {
-            choose({ q });
-          }}
-        />
-        <Select
-          label="Level"
-          value={filters.level}
-          options={MIN_LEVELS}
-          onChange={(level) => {
-            choose({ level });
           }}
         />
         <Select
@@ -486,6 +887,29 @@ export function IssueList() {
           options={KINDS}
           onChange={(kind) => {
             choose({ kind });
+          }}
+        />
+        <MoreFilters set={filters.stream !== "" || filters.level !== ""}>
+          <StreamSelect
+            value={filters.stream}
+            sources={sources}
+            onChange={(stream) => {
+              choose({ stream });
+            }}
+          />
+          <Select
+            label="Level"
+            value={filters.level}
+            options={MIN_LEVELS}
+            onChange={(level) => {
+              choose({ level });
+            }}
+          />
+        </MoreFilters>
+        <GroupBy
+          group={filters.group}
+          onChange={(group) => {
+            choose({ group });
           }}
         />
       </form>
@@ -509,24 +933,21 @@ export function IssueList() {
         </>
       )}
       {shown.kind === "shown" && (
-        <Panel
-          title={
-            NOUNS[filters.status].charAt(0).toUpperCase() +
-            NOUNS[filters.status].slice(1)
-          }
-          aside={
-            shown.page.issues.length === 0
-              ? undefined
-              : `${plural(shown.page.issues.length, "issue")} shown`
-          }
-        >
+        <section class="issue-list" aria-label={NOUNS[filters.status]}>
           {shown.page.issues.length === 0 ? (
             <Empty filters={filters} />
           ) : (
-            <Rows issues={shown.page.issues} kinds={kinds} />
+            <Listed
+              page={shown.page}
+              group={filters.group}
+              sources={sources}
+              kinds={kinds}
+              now={now}
+            />
           )}
           {shown.page.next !== null && (
-            <div class="panel-actions">
+            <div class="list-foot">
+              <span>{plural(shown.page.issues.length, "issue")} shown.</span>
               <ErrorAlert message={more.error} />
               <Button
                 disabled={more.busy}
@@ -538,7 +959,37 @@ export function IssueList() {
               </Button>
             </div>
           )}
-        </Panel>
+        </section>
+      )}
+    </>
+  );
+}
+
+function Listed(props: {
+  page: Page;
+  group: Group;
+  sources: SourceView[] | null;
+  kinds: Map<number, string>;
+  now: number;
+}) {
+  const items = itemsOf(props.page.issues, props.page.folds);
+  const base = { kinds: props.kinds, now: props.now };
+  const named = props.group === "host";
+  return (
+    <>
+      <Head named={named} />
+      {props.group === "host" && (
+        <ByHost
+          items={items}
+          sources={props.sources}
+          context={{ ...base, named: true }}
+        />
+      )}
+      {props.group === "state" && (
+        <ByState items={items} context={{ ...base, named: false }} />
+      )}
+      {props.group === "none" && (
+        <ItemRows items={items} context={{ ...base, named: false }} />
       )}
     </>
   );

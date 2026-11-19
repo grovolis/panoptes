@@ -1615,6 +1615,7 @@ a.host-row:hover {
   border-bottom: 1px solid var(--rule2);
 }
 
+.net h2,
 .net h3 {
   min-width: 0;
   font-size: 14px;
@@ -2084,72 +2085,230 @@ td.title a {
   color: var(--ink2);
 }
 
-/* The problems table becomes stacked rows on a phone. */
-@media (max-width: 719px) {
-  /* Hidden from sight only, so that a screen reader still names each cell. */
-  .problems thead {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
-  }
-
-  .problems tr {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: var(--s1) var(--s3);
-    padding: var(--s3) var(--s4);
-    border-bottom: 1px solid var(--rule);
-  }
-
-  .problems tr:last-child {
-    border-bottom: 0;
-  }
-
-  .problems td {
-    padding: 0;
-    border: 0;
-  }
-
-  .problems td.sev {
-    grid-column: 1;
-  }
-
-  .problems td.since {
-    grid-row: 1;
-    grid-column: 2;
-    color: var(--ink2);
-    font-size: 13px;
-  }
-
-  .problems td.title,
-  .problems td.where {
-    grid-column: 1 / -1;
-  }
-
-  .problems td.where {
-    color: var(--ink2);
-    font-size: 13px;
-  }
+/* The issues: one row of controls over a strong rule, then the rows under
+   their host or state headings. */
+.issue-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: var(--s5);
+  padding-bottom: var(--s4);
+  border-bottom: 1px solid var(--ink);
 }
 
-/* Each part of the where cell stays whole, so that it wraps only between them; an inline block
-   breaks inside only a part wider than the cell, which `nowrap` would never let it do, and would
-   widen the page instead. */
-.where-part {
-  display: inline-block;
+/* A select as wide as its longest host name is held to the row. */
+.issue-tools .input {
+  width: auto;
+  min-width: 0;
   max-width: 100%;
+}
+
+.issue-tools .search {
+  flex: 1 1 220px;
+  max-width: 300px;
+}
+
+.more-filters {
+  max-width: 100%;
+}
+
+.more-filters summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  color: var(--ink2);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.more-filters .more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: var(--s2);
+}
+
+.group-by {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  color: var(--ink2);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.group-by .view-switch {
+  margin-left: 0;
+}
+
+/* Three buttons in the switch: the one in the middle has square corners. */
+.view-switch button + button:not(:last-child) {
+  border-radius: 0;
+}
+
+/* State, issue and summary, stream, kind, seen, last seen. */
+.tr.itr {
+  grid-template-columns: 116px minmax(0, 1fr) 150px 96px 64px 96px;
+}
+
+.tr.itr .kind {
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+/* Under a host heading only the stream is said, so there is nothing to put
+   a separator after. */
+.tr .where span:first-child::before {
+  content: none;
+}
+
+.grp {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s1) 10px;
+  padding: 26px var(--s4) 10px;
+  border-bottom: 1px solid var(--rule2);
+}
+
+.grp h2,
+.grp h3 {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 650;
   overflow-wrap: anywhere;
 }
 
-/* A table lets a cell with long titles beside it shrink to its narrowest word, which broke each
-   part of a short name onto lines of its own; this keeps room for two parts of about 20
-   characters, one on each line. */
-@media (min-width: 720px) {
-  .problems td.where {
-    min-width: 12rem;
+.grp h2 a,
+.grp h3 a {
+  min-width: 0;
+  color: inherit;
+}
+
+.grp .dim {
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.grp .state {
+  margin-left: auto;
+  font-size: 13px;
+  white-space: normal;
+}
+
+/* A fold is a button laid out as a row. */
+button.tr {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+button.tr:hover {
+  background: var(--wash);
+}
+
+.what .count {
+  display: inline-block;
+  margin-left: var(--s2);
+  padding: 1px 7px;
+  border: 1px solid var(--rule2);
+  border-radius: 4px;
+  color: var(--ink2);
+  font-size: 12px;
+  font-weight: 600;
+  vertical-align: 1px;
+}
+
+/* Points right while the fold is closed and down while it is open. */
+.tw {
+  display: inline-block;
+  width: 0;
+  height: 0;
+  margin-right: var(--s2);
+  border-top: 4.5px solid transparent;
+  border-bottom: 4.5px solid transparent;
+  border-left: 6px solid var(--ink2);
+  vertical-align: 1px;
+}
+
+[aria-expanded="true"] .tw {
+  transform: rotate(90deg);
+}
+
+.tr.nested {
+  background: var(--wash);
+}
+
+.tr.nested .what {
+  padding-left: 20px;
+}
+
+.tr.nested .what .t {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.tr.rest .what .t {
+  color: var(--blue);
+}
+
+.list-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s4);
+  color: var(--ink2);
+}
+
+/* Between a phone and a wide screen the kind gives its room to the title. */
+@media (max-width: 1023px) {
+  .tr.itr {
+    grid-template-columns: 116px minmax(0, 1fr) 130px 56px 88px;
+  }
+
+  .tr.itr .kind {
+    display: none;
+  }
+}
+
+@media (max-width: 819px) {
+  .issue-tools .search {
+    flex-basis: 100%;
+    max-width: none;
+  }
+
+  .group-by {
+    justify-content: space-between;
+    width: 100%;
+    margin-left: 0;
+  }
+}
+
+@media (max-width: 719px) {
+  .tr.itr {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .tr.nested .st {
+    display: none;
+  }
+
+  .tr.nested .what {
+    grid-row: 1;
+    grid-column: 1;
+    padding-left: var(--s3);
   }
 }
 
@@ -2611,7 +2770,7 @@ td.act {
   outline-offset: 2px;
 }
 
-/* These tables become stacked rows on a phone too, as the problems do. */
+/* These tables become stacked rows on a phone, as the issue rows do. */
 @media (max-width: 719px) {
   .stack-sm thead {
     position: absolute;

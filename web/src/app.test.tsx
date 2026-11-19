@@ -140,7 +140,14 @@ test("each page the app knows opens inside the shell", async () => {
     stubApi(
       signedInRoutes({
         "GET /api/dashboard": streamsDashboard(),
-        "GET /api/issues": { body: { issues: [], next: null } },
+        "GET /api/issues": {
+          body: {
+            issues: [],
+            next: null,
+            folds: [],
+            totals: { open: 0, hosts: 0, needs: 0, can_wait: 0 },
+          },
+        },
         "GET /api/digests": { body: { digests: [] } },
         "GET /api/ignore-rules": { body: { rules: [] } },
         "GET /api/learning": {

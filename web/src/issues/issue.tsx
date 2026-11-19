@@ -40,6 +40,10 @@ export type IssueRow = {
   flapping: boolean;
   during_learning: boolean;
   alert_sent_ms: number | null;
+  // Written by a model, so shown only as text.
+  summary: string | null;
+  // The fold the issue would be shown in when there are enough of its kind.
+  fold: string | null;
 };
 
 // Every key can be null: the hub passes on what the stored verdict holds.

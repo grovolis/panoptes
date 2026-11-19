@@ -250,6 +250,27 @@ class IssueRow:
     severity: str | None
     stream_pin: str | None
     alert_sent_ms: int | None
+    # The assessment's summary, written by a model and so shown only as text.
+    summary: str | None
+    # The key of the fold the issue would be shown in, whether or not there are enough to fold.
+    fold: str | None
+
+
+@dataclass(frozen=True)
+class Fold:
+    key: str
+    label: str
+    count: int
+
+
+@dataclass(frozen=True)
+class Totals:
+    """The whole hub's, whatever a list's filters: so that the page's sentence stays one fact."""
+
+    open: int
+    hosts: int
+    needs: int
+    can_wait: int
 
 
 @dataclass(frozen=True)
@@ -257,6 +278,9 @@ class IssuePage:
     issues: list[IssueRow]
     # The `before_id` of the next page, or None on the last.
     next: int | None
+    # The folds of every page under the same filters, so that paging never splits a count.
+    folds: list[Fold]
+    totals: Totals
 
 
 @dataclass(frozen=True)
@@ -1337,6 +1361,8 @@ def _row_query() -> Any:
             streams.c.pin.label("stream_pin"),
             c.baseline_per_hour,
             _alert_sent_ms().label("alert_sent_ms"),
+            c.key,
+            func.json_extract(c.verdict, "$.summary").label("summary"),
         )
         .join(sources, sources.c.id == c.source_id)
         .outerjoin(streams, streams.c.id == c.stream_id)
@@ -1365,7 +1391,96 @@ def _issue_row(row: Any, now_ms: int) -> IssueRow:
         severity=row.severity,
         stream_pin=row.stream_pin,
         alert_sent_ms=row.alert_sent_ms,
+        summary=_summary_line(row.summary),
+        fold=fold_key(
+            source_id=row.source_id,
+            stream_id=row.stream_id,
+            kind=row.kind,
+            key=row.key,
+            status=row.status,
+        ),
     )
+
+
+def _list_filters(
+    *,
+    status: str,
+    source_id: int | None,
+    stream_id: int | None,
+    q: str | None,
+    min_level: int | None,
+    kind: str | None,
+    severity: str | None,
+) -> list[Any]:
+    c = issues.c
+    found: list[Any] = []
+    if status == "open":
+        found.append(c.status != _RESOLVED)
+    elif status == "resolved":
+        found.append(c.status == _RESOLVED)
+    if source_id is not None:
+        found.append(c.source_id == source_id)
+    if stream_id is not None:
+        found.append(c.stream_id == stream_id)
+    if q is not None:
+        # The text is the owner's, so its wildcards are escaped and it is matched as typed.
+        escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        found.append(c.title.ilike(f"%{escaped}%", escape="\\"))
+    if min_level is not None:
+        # The level is a log pattern's; an observation has none and is never filtered out by it.
+        found.append(or_(c.level >= min_level, c.kind == "observation"))
+    if kind is not None:
+        found.append(c.kind == kind)
+    if severity is not None:
+        found.append(c.severity == severity)
+    return found
+
+
+async def _folds(conn: AsyncConnection, filters: list[Any]) -> list[Fold]:
+    c = issues.c
+    rows = await conn.execute(
+        select(c.source_id, c.stream_id, c.kind, c.key, c.status)
+        .where(
+            *filters,
+            c.stream_id.is_(None),
+            c.kind == "observation",
+            c.status != _RESOLVED,
+            c.key.startswith("obs:"),
+        )
+        .order_by(c.id.desc())
+        .limit(MAX_FOLD_SCAN)
+    )
+    counts: dict[str, int] = {}
+    for row in rows:
+        key = fold_key(
+            source_id=row.source_id,
+            stream_id=row.stream_id,
+            kind=row.kind,
+            key=row.key,
+            status=row.status,
+        )
+        if key is not None:
+            counts[key] = counts.get(key, 0) + 1
+    return [Fold(key, fold_label(key, n), n) for key, n in counts.items() if n >= FOLD_AT]
+
+
+async def _totals(conn: AsyncConnection, now_ms: int) -> Totals:
+    c = issues.c
+    open_, hosts = (
+        await conn.execute(
+            select(func.count(), func.count(func.distinct(c.source_id))).where(
+                c.status != _RESOLVED
+            )
+        )
+    ).one()
+    joined = issues.join(sources, sources.c.id == c.source_id).outerjoin(
+        streams, streams.c.id == c.stream_id
+    )
+    can_wait = (
+        await conn.execute(select(func.count()).select_from(joined).where(*can_wait_filter(now_ms)))
+    ).scalar_one()
+    needs = (await _need_counts(conn, now_ms)).total
+    return Totals(open=open_, hosts=hosts, needs=needs, can_wait=can_wait)
 
 
 async def list_issues(
@@ -1383,32 +1498,27 @@ async def list_issues(
     before_id: int | None = None,
 ) -> IssuePage:
     c = issues.c
-    query = _row_query()
-    if status == "open":
-        query = query.where(c.status != _RESOLVED)
-    elif status == "resolved":
-        query = query.where(c.status == _RESOLVED)
-    if source_id is not None:
-        query = query.where(c.source_id == source_id)
-    if stream_id is not None:
-        query = query.where(c.stream_id == stream_id)
-    if q is not None:
-        # The text is the owner's, so its wildcards are escaped and it is matched as typed.
-        escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        query = query.where(c.title.ilike(f"%{escaped}%", escape="\\"))
-    if min_level is not None:
-        # The level is a log pattern's; an observation has none and is never filtered out by it.
-        query = query.where(or_(c.level >= min_level, c.kind == "observation"))
-    if kind is not None:
-        query = query.where(c.kind == kind)
-    if severity is not None:
-        query = query.where(c.severity == severity)
+    filters = _list_filters(
+        status=status,
+        source_id=source_id,
+        stream_id=stream_id,
+        q=q,
+        min_level=min_level,
+        kind=kind,
+        severity=severity,
+    )
+    query = _row_query().where(*filters)
     if before_id is not None:
         query = query.where(c.id < before_id)
     limit = max(1, min(limit, MAX_LIST))
     rows = list(await conn.execute(query.order_by(c.id.desc()).limit(limit + 1)))
     page = [_issue_row(row, now_ms) for row in rows[:limit]]
-    return IssuePage(page, page[-1].id if len(rows) > limit else None)
+    return IssuePage(
+        page,
+        page[-1].id if len(rows) > limit else None,
+        await _folds(conn, filters),
+        await _totals(conn, now_ms),
+    )
 
 
 async def issue_row(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> IssueRow | None:
