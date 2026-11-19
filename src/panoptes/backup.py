@@ -156,7 +156,11 @@ def prune_backups(database_path: Path) -> int:
         # By name rather than by time, since each name carries when its copy was made and a
         # restored or copied file keeps neither its mtime nor its place.
         names = sorted(
-            (path for path in entries if (parsed := _parse(path)) and parsed[0] == kind),
+            (
+                path
+                for path in entries
+                if (parsed := _parse(path)) and parsed[0] == kind and path.is_file()
+            ),
             key=lambda path: path.name,
             reverse=True,
         )

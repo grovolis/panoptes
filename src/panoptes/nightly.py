@@ -1,0 +1,100 @@
+"""The step the notifier takes once a night: copy the database, keep the latest copies, then
+housekeep.
+
+It is due on the first tick at or after 03:30 in the digest's time zone, once for each calendar
+day there, so that a hub down at 03:30 copies when it is back and never makes up the days it
+missed. The day is recorded before anything is done, so that a failure is one attempt for that
+day and not a loop of them; the copy that failed is noticed and the next night tries again.
+"""
+
+import asyncio
+import json
+import logging
+from collections.abc import Awaitable, Callable
+from datetime import date, datetime, time, tzinfo
+from pathlib import Path
+
+from sqlalchemy import Text, cast, select
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+
+from panoptes.backup import BackupFailed, nightly_name, prune_backups, write_backup
+from panoptes.db.migrate import head_revision
+from panoptes.db.schema import settings
+from panoptes.digest.schedule import digest_zone, instant
+from panoptes.notify.notices import backup_failed
+from panoptes.store.notify import get_notification_settings
+from panoptes.store.settings import set_setting
+
+logger = logging.getLogger(__name__)
+
+NIGHTLY_AT = time(3, 30)
+LAST_DAY = "nightly.last_day"
+
+type Housekeep = Callable[[AsyncEngine, int], Awaitable[object]]
+
+
+def due_day(now_ms: int, zone: tzinfo, last_day: date | None) -> date | None:
+    """Today in `zone` when it is 03:30 or later there and the step has not run today, else
+    None. A time the clocks skip is taken at the offset after the change and one they repeat at
+    its second showing, as the digest's time is."""
+    today = datetime.fromtimestamp(now_ms / 1000, zone).date()
+    if last_day == today or now_ms < instant(today, NIGHTLY_AT, zone):
+        return None
+    return today
+
+
+async def _last_day(conn: AsyncConnection) -> date | None:
+    # As text, so that a row that is not a date is ignored like any other bad row.
+    raw = (
+        await conn.execute(select(cast(settings.c.value, Text)).where(settings.c.key == LAST_DAY))
+    ).scalar()
+    if raw is None:
+        return None
+    try:
+        return date.fromisoformat(json.loads(raw))
+    except ValueError, TypeError:
+        return None
+
+
+def _copy(database_path: Path, day: date) -> str | None:
+    """Write the day's copy and prune, answering why the copy failed, if it did."""
+    reason = None
+    try:
+        write_backup(database_path, nightly_name(day, head_revision()))
+    except BackupFailed as failed:
+        reason = failed.reason
+    # Even after a failed copy, which may have left a partial file behind.
+    prune_backups(database_path)
+    return reason
+
+
+class Nightly:
+    def __init__(
+        self,
+        engine: AsyncEngine,
+        database_path: Path,
+        *,
+        housekeep: Housekeep | None = None,
+    ) -> None:
+        self._engine = engine
+        self._database_path = database_path
+        self._housekeep = housekeep
+
+    async def __call__(self, now_ms: int) -> bool:
+        """Run the step if it is due and say whether it ran."""
+        async with self._engine.connect() as conn:
+            zone = digest_zone((await get_notification_settings(conn)).digest_timezone)
+            last = await _last_day(conn)
+        day = due_day(now_ms, zone, last)
+        if day is None:
+            return False
+        async with self._engine.begin() as conn:
+            await set_setting(conn, LAST_DAY, day.isoformat())
+        reason = await asyncio.to_thread(_copy, self._database_path, day)
+        if reason is not None:
+            # Only the reason, which is fixed text: the error behind it could name a path.
+            logger.warning("The nightly copy of the database failed: %s.", reason)
+            await backup_failed(self._engine, now_ms, day)
+        if self._housekeep is not None:
+            await self._housekeep(self._engine, now_ms)
+        return True

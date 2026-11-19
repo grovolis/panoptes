@@ -4,7 +4,7 @@ Panoptes keeps everything it knows in one SQLite database, `panoptes.db` in its 
 
 ## What is copied, and when
 
-- **Every night**, at 03:30 in the digest's time zone, or, when the hub was not running then, as soon as it runs later that day.
+- **Every night**, at 03:30 in the digest's time zone, or, when the hub was not running then, as soon as it runs later that day. A night missed while the hub was down is not made up, and a night whose copy fails is tried again only the next night, with a notice saying so.
 - **Before every upgrade** of the database. When a new version of Panoptes starts on a database made by an older one, it copies the database before it changes anything. If the copy cannot be written, because the disk is full or `/data/backups` cannot be written to, the hub does not upgrade and does not start, and says why; the database is left exactly as it was. A copy needs free space of about the database's size.
 
 The copies go to `/data/backups`, a folder only the user Panoptes runs as can open, each file readable by that user alone. Each copy is checked once it is written, and a copy that fails the check or is cut short is never kept under its name. They are named by kind, by when they were made and by the schema revision they hold:
@@ -13,6 +13,8 @@ The copies go to `/data/backups`, a folder only the user Panoptes runs as can op
 - `panoptes-premigrate-20261119T082210Z-r0011-to-r0012.db`, made at 08:22:10 UTC before upgrading from revision 0011 to 0012. The copy is at revision 0011.
 
 Panoptes keeps the seven newest nightly copies and the three newest made before an upgrade, and removes the older ones.
+
+A copy made before an upgrade of a database older than revision 0007 still holds the authenticator's secret unsealed, as that database did, until later upgrades prune the copy.
 
 A copy is a whole database, with every issue, setting and sealed secret, compacted, so it is often smaller than `panoptes.db` itself.
 

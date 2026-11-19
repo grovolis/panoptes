@@ -13,7 +13,7 @@ way, since being told long after the fact is not news.
 
 import logging
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -249,3 +249,22 @@ def report_failures(engine: AsyncEngine, clock: Callable[[], int]) -> OnFailed:
             await delivery_failed(conn, delivery_id, clock())
 
     return on_failed
+
+
+async def backup_failed(engine: AsyncEngine, now_ms: int, day: date) -> None:
+    """Tell the notice channels that the night's copy of the database could not be written,
+    once for each day. Recorded whether or not a channel takes notices, as the spending cap is:
+    a copy that was not made is not something a channel added later is still waiting to hear."""
+    async with engine.begin() as conn:
+        body = (
+            "Panoptes could not write tonight's copy of its database to /data/backups. "
+            "Run `panoptes doctor` to see why."
+        )
+        await create_notification(
+            conn,
+            "notice",
+            Message("Nightly backup failed", (Section(None, body, False),), None, footer=FOOTER),
+            now_ms=now_ms,
+            channels=await channels_for(conn, "notice"),
+            dedupe_key=f"backup:{day.isoformat()}",
+        )

@@ -123,6 +123,20 @@ def test_prune_keeps_seven_nightly_and_three_premigrate(tmp_path: Path) -> None:
     assert remaining == sorted(nightly[-KEEP["nightly"] :] + premigrate[-KEEP["premigrate"] :])
 
 
+def test_prune_leaves_what_is_not_a_file_without_a_kept_place(tmp_path: Path) -> None:
+    db = make_database(tmp_path / "panoptes.db")
+    folder = tmp_path / "backups"
+    folder.mkdir()
+    first = date(2026, 11, 1)
+    names = [nightly_name(first + timedelta(days=n), "0012") for n in range(KEEP["nightly"])]
+    for name in names:
+        (folder / name).write_bytes(b"")
+    # Named like the newest copy, but a folder, so that it must not take a place from a real one.
+    (folder / nightly_name(first + timedelta(days=30), "0012")).mkdir()
+    assert prune_backups(db) == 0
+    assert all((folder / name).is_file() for name in names)
+
+
 def test_prune_without_a_folder_removes_nothing(tmp_path: Path) -> None:
     assert prune_backups(tmp_path / "panoptes.db") == 0
 

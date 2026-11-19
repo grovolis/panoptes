@@ -3,6 +3,7 @@ import time
 import weakref
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -36,6 +37,7 @@ from panoptes.auth.throttle import GlobalLimit, KnownAddresses
 from panoptes.config import Settings
 from panoptes.crypto import SecretBox
 from panoptes.digest.make import DigestState, make_digest
+from panoptes.nightly import Nightly
 from panoptes.notify.courier import deliver_due
 from panoptes.notify.notices import raise_notices, report_failures
 from panoptes.notify.notifier import Notifier
@@ -58,13 +60,20 @@ async def _invalid_request(_request: Request, _error: Exception) -> JSONResponse
 
 
 def hub_notifier(
-    engine: AsyncEngine, box: SecretBox, clock: Callable[[], int], dry_run_log: DryRunLog
+    engine: AsyncEngine,
+    box: SecretBox,
+    clock: Callable[[], int],
+    dry_run_log: DryRunLog,
+    *,
+    database_path: Path,
+    digest_state: DigestState | None = None,
 ) -> Notifier:
     """The hub's notification loop: the digest, then notices, so that what they make on a tick
-    goes out on it, then the deliveries that are due."""
+    goes out on it, then the deliveries that are due, then the nightly copy of the database."""
     redactor = Redactor()
     # Kept across ticks, so that a digest whose storing failed is not asked of the model again.
-    digest_state = DigestState()
+    state = digest_state if digest_state is not None else DigestState()
+    nightly = Nightly(engine, database_path)
     # In memory rather than stored: a hub down across its first digest time skips that one,
     # which is cheaper than a marker every first digest would have to account for.
     started_ms = clock()
@@ -76,7 +85,7 @@ def hub_notifier(
             now_ms,
             redactor=redactor,
             dry_run_sink=dry_run_log,
-            state=digest_state,
+            state=state,
             not_before_ms=started_ms,
         )
 
@@ -88,7 +97,7 @@ def hub_notifier(
             engine, box, now_ms, clock=clock, on_failed=report_failures(engine, clock)
         )
 
-    return Notifier(engine, box, clock=clock, steps=[digest, notices, deliver])
+    return Notifier(engine, box, clock=clock, steps=[digest, notices, deliver, nightly])
 
 
 def create_app(
@@ -130,7 +139,13 @@ def create_app(
             # What the dashboard counts the next run from.
             started.state.scheduler = scheduler
             await scheduler.start()
-            notifier = hub_notifier(engine, box, started.state.clock, dry_run_log)
+            notifier = hub_notifier(
+                engine,
+                box,
+                started.state.clock,
+                dry_run_log,
+                database_path=started.state.database_path,
+            )
             started.state.notifier = notifier
             await notifier.start()
             try:
@@ -157,6 +172,8 @@ def create_app(
     # Opens the secrets the database holds; the key was checked against them before the app
     # was made.
     app.state.box = box
+    # Where the nightly copy is made from and kept beside.
+    app.state.database_path = settings.database_path
     # Every decision about sessions and lockouts reads this clock, in milliseconds.
     app.state.clock = clock or _wall_clock_ms
     app.state.setup_code = setup_code or new_setup_code()

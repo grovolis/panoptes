@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from datetime import date
 from typing import Any
 
 import pytest
@@ -19,6 +20,7 @@ from panoptes.notify.message import Message, Section, render
 from panoptes.notify.notices import (
     FOOTER,
     NEAR_PLACEHOLDERS,
+    backup_failed,
     delivery_failed,
     digest_failed,
     raise_notices,
@@ -509,3 +511,27 @@ async def test_the_hub_raises_and_sends_notices(
             await asyncio.sleep(0.01)
     [posted] = fake_webhook.posts
     assert posted.body["title"] == "Spending cap reached"
+
+
+async def test_backup_notice_is_recorded_once_without_a_channel(engine: AsyncEngine) -> None:
+    day = date(2027, 1, 15)
+    await backup_failed(engine, T, day)
+    await backup_failed(engine, T + 60_000, day)
+    [notice] = await notices(engine)
+    assert notice.dedupe_key == "backup:2027-01-15"
+    title, body = text_of(notice)
+    assert title == "Nightly backup failed"
+    assert body == (
+        "Panoptes could not write tonight's copy of its database to /data/backups. "
+        "Run `panoptes doctor` to see why."
+    )
+    assert await recipients(engine, notice.id) == []
+
+
+async def test_backup_notice_goes_to_the_notice_channels(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    phone = await channel(engine, box, "json://example.org/hook")
+    await backup_failed(engine, T, date(2027, 1, 15))
+    [notice] = await notices(engine)
+    assert await recipients(engine, notice.id) == [phone]
