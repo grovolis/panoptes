@@ -2,6 +2,7 @@ import { render } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import { BrandMark } from "./brand";
+import css from "./style.css?raw";
 
 function mark(size?: number) {
   const { container } = render(
@@ -45,4 +46,22 @@ test("it never animates", () => {
   const svg = mark();
   expect(svg.querySelector("animate, animateTransform")).toBeNull();
   expect(svg.innerHTML).not.toMatch(/dasharray|dashoffset|class="run"/);
+});
+
+test("the card's 40 px button gives way to the 44 px touch target", () => {
+  const fine = /@media \(pointer: fine\)\s*\{/.exec(css);
+  expect(fine).not.toBeNull();
+  const start = (fine?.index ?? 0) + (fine?.[0].length ?? 0);
+  let depth = 1;
+  let end = start;
+  while (depth > 0 && end < css.length) {
+    if (css[end] === "{") depth += 1;
+    if (css[end] === "}") depth -= 1;
+    end += 1;
+  }
+  const inside = css.slice(start, end);
+  const outside = css.slice(0, start) + css.slice(end);
+  const forty = /\.auth-card \.btn\s*\{[^}]*min-height:\s*40px/;
+  expect(inside).toMatch(forty);
+  expect(outside).not.toMatch(forty);
 });

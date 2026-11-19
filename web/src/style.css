@@ -1298,8 +1298,13 @@ textarea.input {
   color: var(--ink2);
 }
 
-.auth-card .btn {
-  min-height: 40px;
+/* Only where a pointer is precise: a touch screen's 44 px target, set for
+   every button further down, is more specific than a bare .btn and must not
+   lose to this. */
+@media (pointer: fine) {
+  .auth-card .btn {
+    min-height: 40px;
+  }
 }
 
 .btn.block {
