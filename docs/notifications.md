@@ -41,9 +41,10 @@ A channel assigned to system notices is told when something about Panoptes itsel
 - **Source unreachable**, when a source has been out of reach for the time set under Watching (10 minutes by default). A source turned off raises none, and one that comes back and is lost again is a new notice. A channel assigned to alerts as well as notices does not get this one twice, since an unreachable source is also an alert.
 - **A notification was not delivered**, when an alert or the digest has failed for good (see below), sent to the notice channels other than the one that failed. A notice or a test that fails raises nothing.
 - **Digest not sent**, when the day's digest could not be made.
+- **Heartbeat failing**, when three pings to the outside monitor running have failed (see below), once for each run of failures.
 - **Strict privacy is near its limit** at 90 000 placeholders in use and **at its limit** at 100 000, since past it problems with new addresses or hostnames are not sent to the model.
 
-A notice about something that goes on, such as a source out of reach or the placeholders, waits until a channel is there to receive it, so a channel added later still hears of it. There is no notice for a failing provider: the dashboard says so, and hard rules still alert.
+A notice about something that goes on, such as a source out of reach, the placeholders or the heartbeat, waits until a channel is there to receive it, so a channel added later still hears of it. There is no notice for a failing provider: the dashboard says so, and hard rules still alert.
 
 ## How a message is written
 
@@ -99,6 +100,32 @@ The reason is always one of these sentences, never the service's own answer, whi
 | The address does not open with this hub's key, or was deleted by `reset-2fa` | The channel's address cannot be opened with this hub's secret key. Enter it again. |
 
 `GET /api/settings/notifications/deliveries` lists the 50 latest deliveries, newest first, with the notification's kind and title, the channel, the status (`pending`, `sending`, `sent`, `failed` or `logged`), the attempts, when it was sent and the reason it failed.
+
+## Outside monitor
+
+Panoptes can tell an outside monitor that it is alive, so that a hub that has stopped, hung or lost its network is noticed by something that is not the hub. Healthchecks.io, Uptime Kuma's push monitor and other services of the kind give you an address to call on a schedule, and report the hub as down when the calls stop.
+
+Give Panoptes that address with `PUT /api/settings/heartbeat` and `{"url": "<address>"}`. It must be an `http` or `https` address with a host, no user name or password and no fragment, at most 2 000 characters; a query is allowed, since Uptime Kuma's push address has one. The address usually carries the monitor's token, so it is kept like a channel's address: sealed in the database, never returned or written to the log, and `GET /api/settings/heartbeat` says only whether one is stored (`url_set`), when the last ping was sent, whether it was answered and, if not, why. `DELETE /api/settings/heartbeat` forgets it, and `POST /api/settings/heartbeat/test` sends one ping now and records it like any other.
+
+**What is sent.** One `GET` to the address, with no body and no header but `User-Agent: Panoptes`, which must be answered with a 2xx status within 10 seconds. A redirect is not followed and counts as a failure, so give Panoptes the address the monitor redirects to.
+
+**When.** After every pass of the pipeline that is recorded, so about once each interval set under Watching. A source out of reach, or a stream that fails, does not stop the ping: the dashboard and the alerts tell you about those.
+
+**When nothing is sent**, so that the monitor reports the hub as down:
+
+- the hub is stopped, or a pass could not be recorded, for instance because the database is unavailable;
+- the hub's notification loop has not started or ended a step for more than 11 minutes, so alerts and the digest would not be sent;
+- the day's digest has failed long or often enough for the **Digest not sent** notice, until a digest is made;
+- no address is stored.
+
+`panoptes run-once` never pings. When three pings running fail, the notice channels are told once with **Heartbeat failing**, and a ping that is answered ends the run. The reason is one of these sentences:
+
+| Reason | Sentence |
+|---|---|
+| No connection | The monitor could not be reached. |
+| No answer within 10 seconds | The monitor did not answer within 10 seconds. |
+| A 3xx status | The monitor answered with a redirect; give Panoptes the address it redirects to. |
+| Any other status that is not 2xx | The monitor answered with an error status. |
 
 ## Dry run
 

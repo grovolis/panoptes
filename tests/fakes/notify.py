@@ -2,6 +2,7 @@
 an SMTP server for `mailto://`. Each records what it was sent and can be made to refuse."""
 
 import asyncio
+import contextlib
 import json
 import logging
 import socket
@@ -33,9 +34,24 @@ class Posted:
     body: dict[str, Any]
 
 
+@dataclass(frozen=True)
+class Pinged:
+    path: str
+    query: str
+    headers: dict[str, str]
+    body: bytes
+
+
 class FakeWebhook:
+    """Records each post as an Apprise channel would make it, and each `GET` as a heartbeat's
+    ping, answering both with the statuses it is given."""
+
     def __init__(self) -> None:
         self.posts: list[Posted] = []
+        self.pings: list[Pinged] = []
+        # How long each answer is held back, for a monitor that does not answer in time.
+        self.delay = 0.0
+        self._stopping = asyncio.Event()
         self._statuses: deque[int] = deque()
         self._server: uvicorn.Server | None = None
         self._task: asyncio.Task[None] | None = None
@@ -66,6 +82,7 @@ class FakeWebhook:
         self.port = self._server.servers[0].sockets[0].getsockname()[1]
 
     async def stop(self) -> None:
+        self._stopping.set()
         if self._server is not None and self._task is not None:
             self._server.should_exit = True
             self._server.force_exit = True
@@ -81,19 +98,27 @@ class FakeWebhook:
                 break
         raw = b"".join(chunks)
         headers = {k.decode().lower(): v.decode() for k, v in scope["headers"]}
+        if self.delay:
+            # Cut short by stop, so that no answer is left waiting when the test ends.
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._stopping.wait(), self.delay)
+        if scope["method"] == "GET":
+            self.pings.append(Pinged(scope["path"], scope["query_string"].decode(), headers, raw))
+            await self._answer(send)
+            return
         if headers.get("content-type", "").startswith("application/json"):
             body = json.loads(raw)
         else:
             body = dict(parse_qsl(raw.decode()))
         self.posts.append(Posted(scope["path"], headers, body))
+        await self._answer(send)
+
+    async def _answer(self, send: Send) -> None:
         status = self._statuses.popleft() if self._statuses else 200
-        await send(
-            {
-                "type": "http.response.start",
-                "status": status,
-                "headers": [(b"content-type", b"text/plain")],
-            }
-        )
+        answer = [(b"content-type", b"text/plain")]
+        if 300 <= status < 400:
+            answer.append((b"location", b"/elsewhere"))
+        await send({"type": "http.response.start", "status": status, "headers": answer})
         await send({"type": "http.response.body", "body": b"synthetic answer"})
 
 

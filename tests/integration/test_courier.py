@@ -12,7 +12,7 @@ from panoptes.db.schema import deliveries, notification_issues
 from panoptes.notify import courier
 from panoptes.notify.courier import deliver_due, send_test
 from panoptes.notify.message import Message, Section
-from panoptes.notify.notifier import TICK_SECONDS, Notifier
+from panoptes.notify.notifier import STEP_GRACE_SECONDS, TICK_SECONDS, Notifier
 from panoptes.notify.send import SendResult
 from panoptes.store.model import set_model_settings
 from panoptes.store.notify import (
@@ -567,3 +567,64 @@ async def test_the_notifier_reads_the_clock_for_each_step_and_starts_once(
     await asyncio.wait_for(asleep.wait(), 5)
     await notifier.stop()
     assert seen == [T, T + 3 * MINUTE]
+
+
+async def test_healthy_while_ticking(engine: AsyncEngine, box: SecretBox) -> None:
+    now = [T]
+    asleep = asyncio.Event()
+
+    async def step(now_ms: int) -> None:
+        pass
+
+    async def sleep(seconds: float) -> None:
+        asleep.set()
+        await asyncio.Event().wait()
+
+    notifier = Notifier(engine, box, clock=lambda: now[0], sleep=sleep, steps=[step])
+    assert not notifier.healthy(T)
+    await notifier.start()
+    await asyncio.wait_for(asleep.wait(), 5)
+    assert STEP_GRACE_SECONDS == 600
+    # Two ticks and the grace after the last step ended.
+    assert notifier.healthy(T + 660_000)
+    assert not notifier.healthy(T + 660_001)
+    await notifier.stop()
+
+
+async def test_unhealthy_when_a_step_hangs_past_the_grace(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    now = [T]
+    started = asyncio.Event()
+    never = asyncio.Event()
+
+    async def hangs(now_ms: int) -> None:
+        started.set()
+        await never.wait()
+
+    notifier = Notifier(engine, box, clock=lambda: now[0], steps=[hangs])
+    await notifier.start()
+    await asyncio.wait_for(started.wait(), 5)
+    now[0] += 600_000
+    assert notifier.healthy(now[0])
+    now[0] += 61_000
+    assert not notifier.healthy(now[0])
+    await notifier.stop()
+
+
+async def test_unhealthy_once_stopped(engine: AsyncEngine, box: SecretBox) -> None:
+    asleep = asyncio.Event()
+
+    async def step(now_ms: int) -> None:
+        pass
+
+    async def sleep(seconds: float) -> None:
+        asleep.set()
+        await asyncio.Event().wait()
+
+    notifier = Notifier(engine, box, clock=lambda: T, sleep=sleep, steps=[step])
+    await notifier.start()
+    await asyncio.wait_for(asleep.wait(), 5)
+    assert notifier.healthy(T)
+    await notifier.stop()
+    assert not notifier.healthy(T)

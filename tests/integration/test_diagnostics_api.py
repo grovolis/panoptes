@@ -82,6 +82,7 @@ async def test_diagnostics_with_nothing_set(signed_in: AsyncClient) -> None:
         },
         "runs": [],
         "deliveries": {"failed_24h": 0, "latest": []},
+        "heartbeat": {"configured": False, "last_ms": None, "ok": None, "failing_since_ms": None},
     }
 
 

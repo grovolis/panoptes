@@ -17,6 +17,7 @@ from panoptes.api import (
     diagnostics,
     digests,
     health,
+    heartbeat,
     hosts,
     issues,
     learning,
@@ -39,6 +40,7 @@ from panoptes.crypto import SecretBox
 from panoptes.digest.make import DigestState, make_digest
 from panoptes.nightly import Nightly
 from panoptes.notify.courier import deliver_due
+from panoptes.notify.heartbeat import Heartbeat
 from panoptes.notify.notices import raise_notices, report_failures
 from panoptes.notify.notifier import Notifier
 from panoptes.pipeline.redact import Redactor
@@ -131,25 +133,37 @@ def create_app(
             # One log for the passes and the digest, so that each job's instructions are told
             # once.
             dry_run_log = DryRunLog()
-            scheduler = Scheduler(
-                engine,
-                live.opened,
-                interval=interval,
-                run=live.runs(LocalRuns(box, dry_run_log)),
-            )
-            # What the dashboard counts the next run from.
-            started.state.scheduler = scheduler
-            await scheduler.start()
+            digest_state = DigestState()
             notifier = hub_notifier(
                 engine,
                 box,
                 started.state.clock,
                 dry_run_log,
                 database_path=started.state.database_path,
+                digest_state=digest_state,
             )
             started.state.notifier = notifier
+            # A pass is no sign of life while the hub could not tell the owner anything.
+            beat = Heartbeat(
+                engine,
+                box,
+                clock=started.state.clock,
+                healthy=lambda now: notifier.healthy(now) and not digest_state.failing,
+            )
+            scheduler = Scheduler(
+                engine,
+                live.opened,
+                interval=interval,
+                run=live.runs(LocalRuns(box, dry_run_log)),
+                after_pass=beat.after_pass,
+            )
+            # What the dashboard counts the next run from.
+            started.state.scheduler = scheduler
+            # The notifier first, so that it has begun a step, and counts as healthy, by the time
+            # the first pass ends and asks it.
             await notifier.start()
             try:
+                await scheduler.start()
                 yield
             finally:
                 await notifier.stop()
@@ -207,6 +221,7 @@ def create_app(
     app.include_router(settings_routes.router)
     app.include_router(model.router)
     app.include_router(notifications.router)
+    app.include_router(heartbeat.router)
     app.include_router(hosts.router)
     app.include_router(source_routes.router)
     app.include_router(dashboard.router)

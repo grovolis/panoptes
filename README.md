@@ -40,7 +40,7 @@ One image runs in two modes. The hub is the whole product: scheduler, pipeline, 
 
 ## What it sends off your network
 
-Panoptes makes outbound calls only to the sources, the model provider and the notification channels you configure, with no telemetry and no update check. A fresh install sends nothing: no request goes to a model until you choose a provider for triage and, if it needs one, give it a key.
+Panoptes makes outbound calls only to the sources, the model provider, the notification channels and the outside monitor you configure, with no telemetry and no update check. A fresh install sends nothing: no request goes to a model until you choose a provider for triage and, if it needs one, give it a key.
 
 **When.** Once a provider is set up, each pass sends one request for each stream that has something to judge, at most four at a time. A request holds your notes about the setup if you wrote any, the stream's source, name and image, and for each problem its title, level, counts, times and a few sample lines with the lines around them. Panoptes's own instructions go with it and hold none of your data. Problems below the level the volume preset sends (unless their words read as a failure), problems you ignore and anything still in the learning period are not sent; under the thorough preset, the lines either side of a sample and problems a stream has never logged before go whatever their level. [docs/privacy.md](docs/privacy.md) lists exactly what is in a request.
 

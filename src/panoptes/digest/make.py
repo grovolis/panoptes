@@ -143,6 +143,8 @@ class _Attempts:
     failures: int = 0
     first_failure_ms: int | None = None
     retry_at_ms: int = 0
+    # The failure has lasted long enough, or been tried often enough, to be told.
+    failing: bool = False
     told: bool = False
 
 
@@ -161,6 +163,12 @@ class DigestState:
 
     def clear(self) -> None:
         self._attempts = None
+
+    @property
+    def failing(self) -> bool:
+        """Whether the period's digest has failed long or often enough to be told, and has not
+        been made since. The heartbeat is held back meanwhile."""
+        return self._attempts is not None and self._attempts.failing
 
 
 async def make_digest(
@@ -220,7 +228,9 @@ async def _failed(engine: AsyncEngine, attempts: _Attempts, exc: Exception, now_
     delay = RETRY_DELAYS_MS[min(attempts.failures, len(RETRY_DELAYS_MS)) - 1]
     attempts.retry_at_ms = now_ms + delay
     lasting = now_ms - attempts.first_failure_ms >= TELL_AFTER_MS
-    if attempts.told or not (lasting or attempts.failures >= TELL_AFTER_ATTEMPTS):
+    if lasting or attempts.failures >= TELL_AFTER_ATTEMPTS:
+        attempts.failing = True
+    if attempts.told or not attempts.failing:
         return
     sentence = (
         f"An unexpected error ({type(exc).__name__}) stopped it; it is tried again 5 and 15 "

@@ -21,6 +21,7 @@ STOP_GRACE_SECONDS = 5.0
 RunFunction = Callable[[AsyncEngine, Mapping[int, Source]], Awaitable[RunSummary]]
 SleepFunction = Callable[[float], Awaitable[None]]
 IntervalFunction = Callable[[], Awaitable[int]]
+AfterPass = Callable[[RunSummary], Awaitable[None]]
 
 
 class Scheduler:
@@ -32,6 +33,7 @@ class Scheduler:
         interval: IntervalFunction,
         run: RunFunction,
         sleep: SleepFunction = asyncio.sleep,
+        after_pass: AfterPass | None = None,
     ) -> None:
         self._engine = engine
         self._sources = sources
@@ -40,6 +42,7 @@ class Scheduler:
         self._read_failing = False
         self._run = run
         self._sleep = sleep
+        self._after_pass = after_pass
         self._ticker: asyncio.Task[None] | None = None
         self._current: asyncio.Task[None] | None = None
 
@@ -112,6 +115,13 @@ class Scheduler:
             )
             return
         _report(summary)
+        if self._after_pass is None:
+            return
+        try:
+            await self._after_pass(summary)
+        except Exception as exc:
+            # The message is left out: it might quote an address.
+            logger.error("The step after a run failed with %s.", type(exc).__name__)
 
 
 def _report(summary: RunSummary) -> None:

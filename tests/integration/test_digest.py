@@ -620,6 +620,29 @@ async def test_a_failure_lasting_an_hour_is_told_before_three_attempts(
     assert notice.dedupe_key == f"digest_failed:{T}"
 
 
+async def test_failing_from_when_the_failure_is_told_until_the_digest_is_made(
+    engine: AsyncEngine, box: SecretBox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await notifications(engine)
+
+    async def broken(*_: Any) -> Any:
+        raise RuntimeError("broken")
+
+    monkeypatch.setattr(make, "digest_input", broken)
+    state = DigestState()
+    assert not state.failing
+    await make_digest(engine, box, NOW, redactor=REDACTOR, state=state)
+    await make_digest(engine, box, NOW + 5 * MIN, redactor=REDACTOR, state=state)
+    assert not state.failing
+    # Told on the third attempt, whether or not a channel takes the notice.
+    await make_digest(engine, box, NOW + 20 * MIN, redactor=REDACTOR, state=state)
+    assert state.failing
+    monkeypatch.setattr(make, "digest_input", digest_input)
+    made = await make_digest(engine, box, NOW + 80 * MIN, redactor=REDACTOR, state=state)
+    assert made is not None and made.kind != "failed"
+    assert not state.failing
+
+
 async def add_notice_channel(engine: AsyncEngine, box: SecretBox) -> int:
     async with engine.begin() as conn:
         added = await add_channel(

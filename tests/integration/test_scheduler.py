@@ -305,6 +305,46 @@ async def test_a_run_that_was_not_recorded_is_reported_without_error(
     assert "not recorded" in caplog.text and "This run could not be recorded." in caplog.text
 
 
+async def test_after_pass_called_once_per_recorded_pass(engine: AsyncEngine) -> None:
+    told: list[RunSummary] = []
+    ids = iter(range(1, 10))
+
+    async def run(engine: AsyncEngine, sources: Mapping[int, Source]) -> RunSummary:
+        return summary(next(ids))
+
+    async def after_pass(done: RunSummary) -> None:
+        told.append(done)
+
+    clock = FakeClock()
+    s = Scheduler(engine, {}, interval=every(60), run=run, sleep=clock.sleep, after_pass=after_pass)
+    await s.start()
+    await clock.advance()
+    await s.stop()
+    assert [t.run_id for t in told] == [1, 2]
+
+
+async def test_after_pass_failure_does_not_stop_the_schedule(
+    engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    calls: list[int] = []
+
+    async def run(engine: AsyncEngine, sources: Mapping[int, Source]) -> RunSummary:
+        return summary()
+
+    async def after_pass(done: RunSummary) -> None:
+        calls.append(1)
+        raise RuntimeError("http://127.0.0.1/ping/test-heartbeat-not-real")
+
+    clock = FakeClock()
+    s = Scheduler(engine, {}, interval=every(60), run=run, sleep=clock.sleep, after_pass=after_pass)
+    await s.start()
+    await clock.advance()
+    await clock.advance()
+    await s.stop()
+    assert len(calls) == 3
+    assert "RuntimeError" in caplog.text and "test-heartbeat" not in caplog.text
+
+
 async def test_stop_waits_for_the_run_in_progress(engine: AsyncEngine) -> None:
     release = asyncio.Event()
     finished: list[bool] = []
