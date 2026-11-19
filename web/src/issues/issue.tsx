@@ -721,12 +721,10 @@ function Loaded(props: {
           onDone={props.onDone}
         />
       </div>
-      {/* One region, always present, so that each result is announced. */}
-      <p
-        role="status"
-        aria-live="polite"
-        class={props.result === null ? "result" : "result notice ok"}
-      >
+      {/* One region, always present, so that each result is announced. The
+          toast shows it, so the region itself is never seen; a refusal is an
+          alert of its own and stays visible. */}
+      <p role="status" aria-live="polite" class="result sr">
         {props.result}
       </p>
       <div class="issue-cols">

@@ -1342,6 +1342,35 @@ test("a result is raised as a toast with the sentence the live region says", asy
   expect(within(toasted()).queryByRole("button")).toBeNull();
 });
 
+test("a result is said only to a screen reader, the toast being what shows", async () => {
+  open([{ body: detail() }, { body: detail({ status: "resolved" }) }], {
+    "POST /api/issues/42/resolve": { body: row({ status: "resolved" }) },
+  });
+  await screen.findByRole("heading", { level: 1 });
+  const region = screen.getByRole("status");
+  expect(region).toHaveClass("result", "sr");
+  press("Mark resolved");
+  await result("Marked resolved.");
+  expect(region).toHaveClass("result", "sr");
+  expect(region).not.toHaveClass("notice");
+  expect(toasted()).toHaveTextContent("Marked resolved.");
+});
+
+test("a refusal stays on the page, not hidden", async () => {
+  open(detail(), {
+    "POST /api/issues/42/resolve": {
+      status: 404,
+      body: { detail: "No such issue." },
+    },
+  });
+  await screen.findByRole("heading", { level: 1 });
+  press("Mark resolved");
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("No such issue.");
+  expect(alert).not.toHaveClass("sr");
+  expect(alert.closest(".sr")).toBeNull();
+});
+
 test("a mute's toast offers Undo, which unmutes", async () => {
   const until = Date.now() + 1440 * MIN;
   const fetched = open(
