@@ -89,7 +89,7 @@ TAKEN_OVER_AFTER = "Another run took over while this run was triaging."
 _HOUR_MS = 3_600_000
 _SILENT = "obs:silent"
 
-Reason = Literal["new", "worse", "returned", "untriaged", "baseline", "hard_rule"]
+Reason = Literal["new", "worse", "returned", "untriaged", "baseline", "hard_rule", "asked"]
 DryRunSink = Callable[[StreamRef, BuiltRequest], None]
 # Renew the pass's lease; whether it is still the pass's own.
 Renew = Callable[[], Awaitable[bool]]
