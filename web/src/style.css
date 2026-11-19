@@ -1766,9 +1766,7 @@ textarea.input {
 
   .overview.across .overview-issues {
     grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
-    grid-template-areas:
-      "needs funnel"
-      "wait funnel";
+    grid-template-areas: "needs funnel";
     align-items: start;
   }
 
@@ -1778,10 +1776,6 @@ textarea.input {
 
   .overview.across .overview-issues > .funnel {
     grid-area: funnel;
-  }
-
-  .overview.across .overview-issues > .panel + .panel {
-    grid-area: wait;
   }
 
   .overview.list .host-axis,
@@ -1894,10 +1888,6 @@ textarea.input {
   white-space: normal;
 }
 
-.need.wait .t {
-  font-weight: 500;
-}
-
 .need .s {
   color: var(--ink2);
   font-size: var(--t-13);
@@ -1942,6 +1932,35 @@ textarea.input {
   color: var(--ink3);
   font-size: var(--t-13);
   font-weight: 400;
+}
+
+/* The card's last line: how many can wait, and for which digest. */
+.foot-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: var(--s3) 20px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 var(--r-card) var(--r-card);
+  color: var(--ink2);
+  font-size: var(--t-13);
+  overflow-wrap: anywhere;
+}
+
+.foot-link:hover {
+  background: color-mix(in srgb, var(--sunk) 70%, transparent);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.foot-link b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.foot-link svg {
+  flex: none;
 }
 
 @media (max-width: 719px) {

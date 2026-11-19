@@ -780,8 +780,8 @@ test("when the lanes cannot be read the page still shows, and each host keeps it
     ),
   ).toBeInTheDocument();
   expect(
-    within(screen.getByRole("region", { name: "Can wait" })).getByText(
-      "Slow query",
+    within(screen.getByRole("region", { name: "Needs attention" })).getByText(
+      /1 can wait/,
     ),
   ).toBeInTheDocument();
   const hosts = screen.getByRole("region", { name: "Hosts" });

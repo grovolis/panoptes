@@ -15,7 +15,7 @@ import {
   ViewSwitch,
   viewHours,
 } from "./lanes";
-import { CanWait, NeedsTable } from "./needs";
+import { NeedsTable } from "./needs";
 
 export type Ref = { id: number; name: string };
 
@@ -407,13 +407,8 @@ function Overview(props: {
             kinds={kinds}
             now={now}
             read={read}
-          />
-          <CanWait
-            issues={body.can_wait}
-            more={body.can_wait_more}
-            kinds={kinds}
+            canWait={body.can_wait.length + body.can_wait_more}
             nextDigestMs={body.next_digest_ms}
-            now={now}
           />
           <Funnel pipeline={body.pipeline} model={body.model} />
         </div>

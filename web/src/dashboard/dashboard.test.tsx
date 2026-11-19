@@ -261,7 +261,7 @@ test("one quiet host with no network and nothing read today shows no amber or re
 
   const needs = screen.getByRole("region", { name: "Needs attention" });
   expect(rows(needs)).toHaveLength(0);
-  expect(screen.queryByRole("region", { name: "Can wait" })).toBeNull();
+  expect(foot(needs)).toBeNull();
 
   const hosts = screen.getByRole("region", { name: "Hosts" });
   expect(within(hosts).queryByRole("heading", { level: 3 })).toBeNull();
@@ -564,7 +564,7 @@ test("a stream that could not be read needs attention and says why", async () =>
   expect(within(row).getByText(reason)).toBeInTheDocument();
 });
 
-test("a Home Assistant left with its kind's name is named once, in both tables", async () => {
+test("a Home Assistant left with its kind's name is named once", async () => {
   const whole = {
     issue_id: null,
     source: { id: 4, name: "Home Assistant" },
@@ -577,28 +577,17 @@ test("a Home Assistant left with its kind's name is named once, in both tables",
         source({ id: 4, name: "Home Assistant", kind: "home_assistant" }),
       ],
       needs: [need({ ...whole, title: "A repair is open", issue_id: 70 })],
-      can_wait: [
-        need({
-          ...whole,
-          reason: "digest",
-          title: "A script failed",
-          issue_id: 71,
-        }),
-      ],
     }),
     { "GET /api/sources/lanes": lanes([lane(4)]) },
   );
   const needs = await screen.findByRole("region", { name: "Needs attention" });
-  const waits = screen.getByRole("region", { name: "Can wait" });
-  for (const region of [needs, waits]) {
-    const where = rows(region)[0]?.querySelector(".where") as HTMLElement;
-    expect(Array.from(where.children).map((c) => c.textContent)).toEqual([
-      "Home Assistant",
-    ]);
-  }
+  const where = rows(needs)[0]?.querySelector(".where") as HTMLElement;
+  expect(Array.from(where.children).map((c) => c.textContent)).toEqual([
+    "Home Assistant",
+  ]);
 });
 
-test("a Home Assistant with its own name says its kind under it, in both tables", async () => {
+test("a Home Assistant with its own name says its kind under it, ", async () => {
   const whole = {
     source: { id: 4, name: "ha-frontdesk" },
     stream: null,
@@ -610,26 +599,15 @@ test("a Home Assistant with its own name says its kind under it, in both tables"
         source({ id: 4, name: "ha-frontdesk", kind: "home_assistant" }),
       ],
       needs: [need({ ...whole, title: "A repair is open", issue_id: 70 })],
-      can_wait: [
-        need({
-          ...whole,
-          reason: "digest",
-          title: "A script failed",
-          issue_id: 71,
-        }),
-      ],
     }),
     { "GET /api/sources/lanes": lanes([lane(4)]) },
   );
   const needs = await screen.findByRole("region", { name: "Needs attention" });
-  const waits = screen.getByRole("region", { name: "Can wait" });
-  for (const region of [needs, waits]) {
-    const where = rows(region)[0]?.querySelector(".where") as HTMLElement;
-    expect(Array.from(where.children).map((c) => c.textContent)).toEqual([
-      "ha-frontdesk",
-      "Home Assistant",
-    ]);
-  }
+  const where = rows(needs)[0]?.querySelector(".where") as HTMLElement;
+  expect(Array.from(where.children).map((c) => c.textContent)).toEqual([
+    "ha-frontdesk",
+    "Home Assistant",
+  ]);
 });
 
 test("a folded need links to its host's issues and counts what it holds", async () => {
@@ -662,40 +640,102 @@ test("a folded need links to its host's issues and counts what it holds", async 
   expect(row.querySelector(".seen")).toHaveTextContent("12");
 });
 
-test("can wait lists five, links to the rest and says when the digest goes", async () => {
+function foot(region: HTMLElement): HTMLElement | null {
+  return region.querySelector<HTMLElement>("a.foot-link");
+}
+
+test("the card ends in a link to what can wait and says when the digest goes", async () => {
   const digest = new Date();
   digest.setDate(digest.getDate() + 1);
   digest.setHours(8, 0, 0, 0);
-  const waiting = Array.from({ length: 5 }, (_, i) =>
-    need({
-      reason: "digest",
-      issue_id: 60 + i,
-      title: `Slow query ${String(i)}`,
-    }),
-  );
   open(
     dashboard({
-      can_wait: waiting,
+      verdict: { state: "attention", needs: 1 },
+      needs: [need()],
+      can_wait: Array.from({ length: 5 }, (_, i) =>
+        need({ reason: "digest", issue_id: 60 + i }),
+      ),
       can_wait_more: 4,
       next_digest_ms: digest.getTime(),
     }),
   );
-  const region = await screen.findByRole("region", { name: "Can wait" });
-  const found = rows(region);
-  expect(found).toHaveLength(5);
-  expect(found[0]).toHaveAttribute("href", "/issues/60");
-  expect(within(found[0] as HTMLElement).getByText("Digest")).toHaveClass(
-    "state",
-    "quiet",
+  const region = await screen.findByRole("region", { name: "Needs attention" });
+  const link = foot(region) as HTMLElement;
+  expect(link).toHaveAttribute("href", "/issues?severity=digest");
+  expect(link.querySelector("b")).toHaveTextContent("9 can wait");
+  expect(link).toHaveTextContent("9 can wait for tomorrow's digest at 08:00");
+  expect(link.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+  // The issues that can wait are not listed as rows of their own.
+  expect(screen.queryByRole("region", { name: "Can wait" })).toBeNull();
+  expect(rows(region)).toHaveLength(1);
+});
+
+test("one that can wait is said in the singular, and with no digest due it says the next", async () => {
+  open(
+    dashboard({
+      verdict: { state: "attention", needs: 1 },
+      needs: [need()],
+      can_wait: [need({ reason: "digest", issue_id: 60 })],
+      next_digest_ms: null,
+    }),
   );
+  const region = await screen.findByRole("region", { name: "Needs attention" });
+  expect(foot(region)).toHaveTextContent("1 can wait for the next digest");
+});
+
+test("a digest later today is said to be today's, and one further off names its day", async () => {
+  const later = new Date();
+  later.setHours(23, 30, 0, 0);
+  const far = new Date();
+  far.setDate(far.getDate() + 3);
+  far.setHours(8, 0, 0, 0);
+  open(
+    dashboard({
+      verdict: { state: "attention", needs: 1 },
+      needs: [need()],
+      can_wait: [need({ reason: "digest", issue_id: 60 })],
+      next_digest_ms: later.getTime(),
+    }),
+  );
+  const region = await screen.findByRole("region", { name: "Needs attention" });
+  expect(foot(region)).toHaveTextContent(
+    "1 can wait for today's digest at 23:30",
+  );
+  cleanup();
+  open(
+    dashboard({
+      verdict: { state: "attention", needs: 1 },
+      needs: [need()],
+      can_wait: [need({ reason: "digest", issue_id: 60 })],
+      next_digest_ms: far.getTime(),
+    }),
+  );
+  const again = await screen.findByRole("region", { name: "Needs attention" });
+  expect(foot(again)).toHaveTextContent(
+    `1 can wait for the digest at ${clock(far.getTime())}`,
+  );
+});
+
+test("there is no foot link when nothing can wait", async () => {
+  open(
+    dashboard({ verdict: { state: "attention", needs: 1 }, needs: [need()] }),
+  );
+  const region = await screen.findByRole("region", { name: "Needs attention" });
+  expect(foot(region)).toBeNull();
+});
+
+test("a quiet card still ends in the link when something can wait", async () => {
+  open(
+    dashboard({
+      can_wait: [need({ reason: "digest", issue_id: 60 })],
+      next_digest_ms: new Date(2026, 10, 20, 8, 0).getTime(),
+    }),
+  );
+  const region = await screen.findByRole("region", { name: "Needs attention" });
   expect(
-    within(region).getByText(
-      `The next digest goes out at ${clock(digest.getTime())}.`,
-    ),
+    within(region).getByText("Nothing needs your attention right now."),
   ).toBeInTheDocument();
-  expect(
-    within(region).getByRole("link", { name: "and 4 more" }),
-  ).toHaveAttribute("href", "/issues?severity=digest");
+  expect(foot(region)).toHaveAttribute("href", "/issues?severity=digest");
 });
 
 test("there are no figure tiles, no pipeline bars and no activity", async () => {
@@ -958,20 +998,6 @@ test("a title's varying parts are chips, and a title is only ever text", async (
   expect(row.querySelector(".t")).toHaveTextContent(
     "Connection from ip refused after n tries <b>x</b>",
   );
-});
-
-test("a row that can wait has a tile with no dot, and the foot links to the rest", async () => {
-  open(
-    dashboard({
-      can_wait: [need({ reason: "digest", issue_id: 61 })],
-      can_wait_more: 3,
-    }),
-  );
-  const region = await screen.findByRole("region", { name: "Can wait" });
-  const [row] = rows(region) as [HTMLElement];
-  expect(row).toHaveClass("wait");
-  expect(row.querySelector(".tile")).toHaveClass("off");
-  expect(row.querySelector(".tile")).toHaveTextContent("NA");
 });
 
 test("the funnel sits beside the issue tables, and the old band is gone", async () => {

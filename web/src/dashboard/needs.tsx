@@ -1,7 +1,8 @@
-import { clock, count, kindName, plural, sourceLabel } from "../format";
+import { clock, count, kindName, sourceLabel } from "../format";
 import { Link } from "../router";
 import { Pattern } from "../pattern";
 import { needState } from "../states";
+import { ChevronRightIcon } from "../icons";
 import { Fact, Panel, State } from "../ui";
 import type { Need } from "./dashboard";
 import { hostInitials } from "./tiles";
@@ -39,12 +40,7 @@ function tone(mark: string): string {
   return mark === "quiet" ? "off" : "attn";
 }
 
-function Row(props: {
-  need: Need;
-  kinds: Map<number, string>;
-  now: number;
-  wait?: boolean;
-}) {
+function Row(props: { need: Need; kinds: Map<number, string>; now: number }) {
   const { need, now } = props;
   const [mark, word] = needState(need.reason);
   const sub = subLine(need);
@@ -54,10 +50,7 @@ function Row(props: {
   const counted = need.issue_id !== null || need.fold !== null;
   return (
     <li>
-      <Link
-        class={props.wait === true ? "need wait" : "need"}
-        href={href(need)}
-      >
+      <Link class="need" href={href(need)}>
         <span class={`tile ${tone(mark)}`} aria-hidden="true">
           {hostInitials(need.source.name)}
         </span>
@@ -90,11 +83,44 @@ function Row(props: {
   );
 }
 
+// Which digest the issues that can wait go out with, by the day it is on.
+function digestWhen(ms: number | null, now: number): string {
+  if (ms === null) return "the next digest";
+  const time = clock(ms, ms);
+  const days = Math.round(
+    (new Date(ms).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) /
+      86_400_000,
+  );
+  if (days === 0) return `today's digest at ${time}`;
+  if (days === 1) return `tomorrow's digest at ${time}`;
+  return `the digest at ${clock(ms, now)}`;
+}
+
+function WaitFoot(props: {
+  total: number;
+  nextDigestMs: number | null;
+  now: number;
+}) {
+  if (props.total <= 0) return null;
+  return (
+    <Link class="foot-link" href="/issues?severity=digest">
+      <span>
+        <b>{count(props.total)} can wait</b> for{" "}
+        {digestWhen(props.nextDigestMs, props.now)}
+      </span>
+      <ChevronRightIcon />
+    </Link>
+  );
+}
+
 export function NeedsTable(props: {
   needs: Need[];
   more: number;
   kinds: Map<number, string>;
   now: number;
+  // The issues that can wait for the digest, which the card's foot links to.
+  canWait: number;
+  nextDigestMs: number | null;
   // Whether a run has read anything, so that an empty list is not taken for
   // an all-clear before then.
   read?: boolean;
@@ -112,6 +138,11 @@ export function NeedsTable(props: {
               : "Nothing has been read yet."}
           </span>
         </div>
+        <WaitFoot
+          total={props.canWait}
+          nextDigestMs={props.nextDigestMs}
+          now={props.now}
+        />
       </Panel>
     );
   }
@@ -132,45 +163,11 @@ export function NeedsTable(props: {
           <Link href="/issues">and {count(props.more)} more</Link>
         </p>
       )}
-    </Panel>
-  );
-}
-
-export function CanWait(props: {
-  issues: Need[];
-  more: number;
-  kinds: Map<number, string>;
-  nextDigestMs: number | null;
-  now: number;
-}) {
-  if (props.issues.length === 0) return null;
-  return (
-    <Panel
-      title="Can wait"
-      aside={
-        props.nextDigestMs === null
-          ? plural(props.issues.length + props.more, "issue")
-          : `The next digest goes out at ${clock(props.nextDigestMs, props.now)}.`
-      }
-    >
-      <ul class="rows">
-        {props.issues.map((issue, index) => (
-          <Row
-            key={String(issue.issue_id ?? index)}
-            need={issue}
-            kinds={props.kinds}
-            now={props.now}
-            wait
-          />
-        ))}
-      </ul>
-      {props.more > 0 && (
-        <p class="panel-foot">
-          <Link href="/issues?severity=digest">
-            and {count(props.more)} more
-          </Link>
-        </p>
-      )}
+      <WaitFoot
+        total={props.canWait}
+        nextDigestMs={props.nextDigestMs}
+        now={props.now}
+      />
     </Panel>
   );
 }
