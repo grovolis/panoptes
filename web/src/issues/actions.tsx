@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { clock } from "../format";
+import { BanIcon, BellOffIcon, CheckIcon } from "../icons";
 import { Link } from "../router";
 import { Button, ErrorAlert, useAction } from "../ui";
 import type { IssueDetail, IssueRow, Pin } from "./issue";
@@ -93,10 +94,14 @@ export function Actions(props: {
   busy: boolean;
   onStart: () => boolean;
   onSettled: () => void;
-  onDone: (row: IssueRow, text: string) => void;
+  onDone: (row: IssueRow, text: string, undo?: () => void) => void;
 }) {
   const { issue } = props;
   const action = useAction();
+  // What an Undo raised a few seconds ago needs is the page as it is now, not
+  // as it was when the mute was sent.
+  const current = useRef(props);
+  current.current = props;
   const [menu, setMenu] = useState<"mute" | "ignore" | null>(null);
   // Mute… or Unmute is always in the row, so the focus can rest on it when
   // the control that had it goes away.
@@ -148,16 +153,45 @@ export function Actions(props: {
     trigger?.focus();
   }
 
-  function post(what: string, text: (row: IssueRow) => string, body?: unknown) {
+  function post(
+    what: string,
+    text: (row: IssueRow) => string,
+    body?: unknown,
+    undoable = false,
+  ) {
     if (!props.onStart()) return;
     if (menu !== null) close();
     sent.current = "sent";
     void action
       .run(async () => {
         const row = await api<IssueRow>("POST", `${path}/${what}`, body);
-        props.onDone(row, text(row));
+        props.onDone(
+          row,
+          text(row),
+          undoable
+            ? () => {
+                unmute(path);
+              }
+            : undefined,
+        );
       })
       .then(props.onSettled);
+  }
+
+  // The API has no reopen, so only a mute can be taken back. It goes to the
+  // issue that was muted, and the page takes the result only if it is still
+  // on that issue.
+  function unmute(undoPath: string) {
+    const page = current.current;
+    if (!page.onStart()) return;
+    void action
+      .run(async () => {
+        const row = await api<IssueRow>("POST", `${undoPath}/unmute`);
+        if (row.id === current.current.issue.id) {
+          current.current.onDone(row, "Unmuted.");
+        }
+      })
+      .then(page.onSettled);
   }
 
   function onKeyDown(event: KeyboardEvent) {
@@ -185,6 +219,7 @@ export function Actions(props: {
                   ? "Muted until you unmute."
                   : `Muted until ${clock(row.muted_until_ms)}.`,
               { for_minutes: minutes },
+              true,
             );
           }}
         >
@@ -237,6 +272,7 @@ export function Actions(props: {
       <div class="actions">
         {!resolved && (
           <Button
+            icon={<CheckIcon />}
             disabled={props.busy}
             onClick={() => {
               post("resolve", () => "Marked resolved.");
@@ -271,6 +307,7 @@ export function Actions(props: {
               else setMenu("mute");
             }}
           >
+            <BellOffIcon />
             Mute…
           </button>
         )}
@@ -289,6 +326,7 @@ export function Actions(props: {
               else setMenu("ignore");
             }}
           >
+            <BanIcon />
             Ignore this pattern
           </button>
         )}

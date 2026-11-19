@@ -3,6 +3,7 @@ import { useContext, useId, useLayoutEffect, useState } from "preact/hooks";
 
 import { ApiError } from "./api";
 import { NeedsContext, tabTitle } from "./tab";
+import { useToast } from "./toast";
 
 // Checked in the page, since the API takes the new password once.
 export const PASSWORDS_DIFFER = "The two passwords differ.";
@@ -18,6 +19,9 @@ export function useTitle(title: string) {
 // names the page when its heading is a sentence that changes, as a verdict is.
 export function PageHead(props: {
   title: string;
+  // What the heading shows in place of the title, when it is more than text,
+  // as a pattern with chips in it is; the title still names the tab.
+  heading?: ComponentChildren;
   tab?: string;
   children?: ComponentChildren;
   meta?: ComponentChildren;
@@ -30,7 +34,7 @@ export function PageHead(props: {
       {props.children}
       <h1>
         {props.lead}
-        {props.title}
+        {props.heading ?? props.title}
       </h1>
       {props.meta !== undefined && <p class="meta">{props.meta}</p>}
     </div>
@@ -252,20 +256,36 @@ export function Panel(props: {
   );
 }
 
-export function CopyButton(props: { text: string; label: string }) {
+const CANNOT_COPY =
+  "This page cannot copy. Select the text and copy it yourself.";
+
+// With `copied`, the outcome is a toast, whose sentence that is, and the
+// button has no status of its own beside it.
+export function CopyButton(props: {
+  text: string;
+  label: string;
+  copied?: string;
+  icon?: JSX.Element;
+  quiet?: boolean;
+}) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const toast = useToast();
   async function copy() {
     try {
       await navigator.clipboard.writeText(props.text);
-      setState("copied");
+      if (props.copied === undefined) setState("copied");
+      else toast(props.copied);
     } catch {
       // No clipboard on a page served over plain HTTP from another machine.
-      setState("failed");
+      if (props.copied === undefined) setState("failed");
+      else toast(CANNOT_COPY);
     }
   }
   return (
     <>
       <Button
+        icon={props.icon}
+        quiet={props.quiet}
         onClick={() => {
           void copy();
         }}
@@ -279,7 +299,7 @@ export function CopyButton(props: { text: string; label: string }) {
       )}
       {state === "failed" && (
         <span role="status" class="inline-status">
-          This page cannot copy. Select the text and copy it yourself.
+          {CANNOT_COPY}
         </span>
       )}
     </>

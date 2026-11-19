@@ -598,6 +598,51 @@ footer.hub {
   font-weight: 500;
 }
 
+/* An issue's state on its own page: amber while it wants the owner, quiet once
+   resolved, red only for what the state mapping calls serious. The word says
+   it; the dot repeats it. The border is transparent so that a forced palette
+   draws the pill's edge. */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 26px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--amber-wash);
+  color: var(--amber);
+  font-size: var(--t-13);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pill i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--amber-mark);
+}
+
+.pill.done {
+  background: var(--sunk);
+  color: var(--ink2);
+}
+
+.pill.done i {
+  border: 1.5px solid var(--ink2);
+  background: transparent;
+}
+
+.pill.down {
+  background: var(--sunk);
+  color: var(--red);
+}
+
+.pill.down i {
+  background: var(--red);
+}
+
 /* The hub's whole sentence is the state when it cannot say who is signed in,
    so it wraps on a phone. */
 .hub-down .state {
@@ -3437,7 +3482,7 @@ a.btn.quiet:hover {
 .issue-head {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  align-items: end;
+  align-items: start;
   gap: var(--s4);
 }
 
@@ -3446,9 +3491,21 @@ a.btn.quiet:hover {
 }
 
 .issue-page .page-head .meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+  margin-top: var(--s2);
   color: var(--ink2);
   font-size: 14px;
-  line-height: 1.8;
+  line-height: 1.5;
+}
+
+/* First seen, how often and learning: a line of facts, each with its icon. */
+.issue-page .meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .issue-page .issue-actions {
@@ -3465,22 +3522,9 @@ a.btn.quiet:hover {
   font-weight: 500;
 }
 
-@media (min-width: 820px) {
-  .issue-head {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: var(--s5);
-  }
-
-  /* Held to this width, an open menu or confirmation wraps inside the row
-     rather than taking the title's room. */
-  .issue-head .issue-actions {
-    justify-self: end;
-    max-width: 520px;
-  }
-
-  .issue-head .issue-actions > .actions {
-    justify-content: flex-end;
-  }
+/* Held to this width, an open menu or confirmation wraps inside the row. */
+.issue-page .issue-actions {
+  max-width: 560px;
 }
 
 @media (max-width: 819px) {
@@ -3501,7 +3545,7 @@ a.btn.quiet:hover {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  gap: var(--s6);
+  gap: var(--s4);
   min-width: 0;
 }
 
@@ -3509,11 +3553,11 @@ a.btn.quiet:hover {
   margin-top: var(--s2);
 }
 
-@media (min-width: 1100px) {
+@media (min-width: 1040px) {
   .issue-cols {
-    grid-template-columns: minmax(0, 1fr) 360px;
+    grid-template-columns: minmax(0, 1fr) 300px;
     align-items: start;
-    gap: var(--s7);
+    gap: var(--s5);
   }
 }
 
@@ -3637,22 +3681,68 @@ a.btn.quiet:hover {
   color: var(--ink2);
 }
 
-/* Samples: each with its time and why it was kept, then the redacted text on
-   the page, where a redaction stands out as a chip. */
-.issue-page .issue-sample {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--s1);
-  padding: var(--s3) var(--s4);
-  border-bottom: 1px solid var(--line);
+/* Samples: one block of numbered lines on the wash. Each sample says when it
+   was logged and why it was kept, and the numbers run on through them. A long
+   line scrolls inside the block, never the page, and the numbers are not
+   selected, so that a copy is the log's own text. */
+.issue-page .code {
+  margin: 0 var(--s4) var(--s4);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--sunk);
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.8;
 }
 
+.issue-page .code-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: var(--s1) var(--s1) var(--s1) var(--s3);
+  border-bottom: 1px solid var(--line);
+  color: var(--ink2);
+  font-family: var(--sans);
+}
+
+.issue-page .code-h > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.issue-page .code-h .btn {
+  min-height: 28px;
+  padding: 0 var(--s2);
+}
+
+.issue-page .code-body {
+  overflow-x: auto;
+}
+
+.issue-page .issue-sample {
+  width: max-content;
+  min-width: 100%;
+  padding: var(--s2) 0;
+}
+
+.issue-page .issue-sample + .issue-sample {
+  border-top: 1px solid var(--line);
+}
+
+/* Kept in view while a long line scrolls under it. */
 .issue-page .when {
+  position: sticky;
+  left: 0;
   display: flex;
   flex-wrap: wrap;
   gap: 0 var(--s2);
+  width: fit-content;
+  max-width: 100%;
+  padding: 0 var(--s3);
   color: var(--ink2);
-  font-weight: 500;
+  font-family: var(--sans);
 }
 
 .issue-page .when time {
@@ -3660,33 +3750,36 @@ a.btn.quiet:hover {
   font-weight: 600;
 }
 
-@media (min-width: 820px) {
-  .issue-page .issue-sample {
-    grid-template-columns: 128px minmax(0, 1fr);
-    gap: var(--s5);
-  }
-
-  .issue-page .when {
-    display: grid;
-    align-content: start;
-    gap: 2px;
-  }
-}
-
 .issue-page .sample {
   margin: 0;
-  background: var(--page);
-  font-size: 13px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  padding: var(--s1) 0 0;
+  font: inherit;
+  white-space: pre;
+}
+
+.issue-page .code .ln {
+  display: grid;
+  grid-template-columns: 36px auto;
+  min-width: max-content;
+  padding-right: var(--s3);
+}
+
+.issue-page .code .ln:hover {
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+
+.issue-page .code .no {
+  padding-right: var(--s3);
+  color: var(--ink2);
+  text-align: right;
+  user-select: none;
 }
 
 .issue-page .redacted {
   padding: 0 4px;
   border: 1px solid var(--edge);
   border-radius: 4px;
-  background: var(--sunk);
+  background: var(--surface);
   color: var(--ink2);
   font-family: var(--sans);
   font-size: 13px;
@@ -3751,15 +3844,26 @@ a.btn.quiet:hover {
   font-size: 13px;
 }
 
-/* History, newest first: when, a mark for what kind of step, and what. */
+/* History, newest first, as a timeline: when, a mark for what kind of step,
+   and what, with a line running from each mark to the next. */
 .issue-page .history li {
+  position: relative;
   display: grid;
   grid-template-columns: 7.5em 12px minmax(0, 1fr);
   align-items: center;
   gap: var(--s3);
   min-height: 36px;
   padding: var(--s1) 0;
-  border-bottom: 1px solid var(--line);
+}
+
+.issue-page .history li:not(:last-child)::after {
+  position: absolute;
+  top: calc(50% + 9px);
+  bottom: calc(-50% + 9px);
+  left: calc(7.5em + var(--s3) + 5.5px);
+  width: 1px;
+  background: var(--line2);
+  content: "";
 }
 
 .issue-page .history time {
@@ -3823,6 +3927,17 @@ a.btn.quiet:hover {
    is not, so a pressed one takes the system's selection colours, and the Live
    dot is filled in the text colour that reads on them. */
 @media (forced-colors: active) {
+  /* The pill's dot and the timeline's line are colour and nothing else, so
+     they keep their own; the code's numbers are text and take the system's. */
+  .pill i {
+    forced-color-adjust: none;
+  }
+
+  .issue-page .history li::after {
+    forced-color-adjust: none;
+    background: GrayText;
+  }
+
   /* The cells' shades, the marks and the pulse are colour and nothing else,
      and the window they are drawn on keeps its own ground to read against. */
   .window,

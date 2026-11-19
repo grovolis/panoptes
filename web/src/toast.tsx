@@ -3,7 +3,7 @@ import { useEffect, useState } from "preact/hooks";
 
 const SHOWN_MS = 5000;
 
-type Toast = { message: string; undo?: () => void };
+type Toast = { message: string; undo?: () => void; announce: boolean };
 
 // One message at a time, held outside the components so that any screen can
 // raise it and the one Toaster in App shows it.
@@ -23,11 +23,19 @@ function set(toast: Toast | null) {
   for (const listener of listeners) listener(toast);
 }
 
-function show(message: string, undo?: () => void) {
-  set(undo === undefined ? { message } : { message, undo });
+// A message that a screen reader already hears from a live region of the
+// page is raised with `announce: false`, so that it is not heard twice. Its
+// Undo stays a button of its own, with its own name.
+function show(
+  message: string,
+  undo?: () => void,
+  options: { announce?: boolean } = {},
+) {
+  const announce = options.announce ?? true;
+  set(undo === undefined ? { message, announce } : { message, undo, announce });
 }
 
-export function useToast(): (message: string, undo?: () => void) => void {
+export function useToast(): typeof show {
   return show;
 }
 
@@ -47,7 +55,9 @@ export function Toaster(): JSX.Element {
     <div class="toaster" aria-live="polite">
       {toast !== null && (
         <div class="toast">
-          <span>{toast.message}</span>
+          <span aria-hidden={toast.announce ? undefined : "true"}>
+            {toast.message}
+          </span>
           {toast.undo !== undefined && (
             <button
               type="button"
