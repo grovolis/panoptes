@@ -8,7 +8,7 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 
 import type { RunTiming } from "./run";
-import { type Section, Shell } from "./shell";
+import { Bare, type Section, Shell } from "./shell";
 import style from "./style.css?raw";
 import { healthy, stubApi } from "./test-helpers";
 import { PageHead } from "./ui";
@@ -459,4 +459,22 @@ test("the inner bar is capped at the page's width with the page's gutters", () =
   // The bar's own band holds no side padding, or the cap would not line up.
   expect(css).not.toMatch(/\.topbar \{[^}]*padding/);
   expect(css).not.toMatch(/max-width: 819px\) \{ \.topbar \{ padding/);
+});
+
+test("the logo in the top bar goes to the Overview", () => {
+  renderShell();
+  const bar = document.querySelector<HTMLElement>(".topbar");
+  if (bar === null) throw new Error("no top bar");
+  const home = within(bar).getByRole("link", { name: "Panoptes, Overview" });
+  expect(home).toHaveAttribute("href", "/");
+  expect(home.querySelector(".brand-mark")).not.toBeNull();
+});
+
+test("the bare bar of sign-in and setup has no logo link", () => {
+  render(
+    <Bare>
+      <p>Sign in</p>
+    </Bare>,
+  );
+  expect(screen.queryByRole("link", { name: "Panoptes, Overview" })).toBeNull();
 });

@@ -46,6 +46,8 @@ const BARS =
 function Brand(props: {
   needs?: number | undefined;
   run?: RunTiming | undefined;
+  // Only where there is an Overview to go to: not before sign-in or setup.
+  home?: boolean;
 }) {
   const now = useNow(props.run);
   const run = props.run ?? null;
@@ -53,8 +55,8 @@ function Brand(props: {
   const classes = ["brand"];
   if (props.needs !== undefined && props.needs > 0) classes.push("attention");
   if (isReading(run, now)) classes.push("reading");
-  return (
-    <div class={classes.join(" ")}>
+  const inner = (
+    <>
       <svg
         class="brand-mark"
         viewBox="6 27 188 146"
@@ -85,8 +87,16 @@ function Brand(props: {
         </g>
       </svg>
       <span class="word">Panoptes</span>
-    </div>
+    </>
   );
+  if (props.home === true) {
+    return (
+      <Link class={classes.join(" ")} href="/" aria-label="Panoptes, Overview">
+        {inner}
+      </Link>
+    );
+  }
+  return <div class={classes.join(" ")}>{inner}</div>;
 }
 
 // Said in words beside the bar; the ring carries the same thing for the eye
@@ -341,7 +351,7 @@ export function Shell(props: {
       <div class="shell">
         <header class="topbar">
           <div class="topbar-in">
-            <Brand needs={props.needs} run={props.run} />
+            <Brand needs={props.needs} run={props.run} home />
             <Navigation current={props.current} needs={props.needs} />
             <ReadLabel run={props.run} />
             <button

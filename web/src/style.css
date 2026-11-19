@@ -228,6 +228,10 @@ pre,
   letter-spacing: -0.035em;
 }
 
+a.brand {
+  text-decoration: none;
+}
+
 .brand-mark {
   display: block;
   width: auto;
