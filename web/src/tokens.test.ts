@@ -529,3 +529,48 @@ describe("the logs' toolbar", () => {
     }
   });
 });
+
+describe("the open list", () => {
+  test("has touch-sized rows on a touch screen that nothing more specific undoes", () => {
+    const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
+    const coarse = [...text.matchAll(/@media \(pointer: coarse\) \{/g)]
+      .map((m) => block(text.slice(m.index), /@media[^{]*\{/))
+      .join("\n");
+    expect(coarse).toMatch(
+      /\.select option,\s*\.pick option\s*\{[^}]*min-height:\s*44px;/,
+    );
+    // The rows are set where the lists are, with the same two selectors.
+    const supports = block(css, /@supports \(appearance: base-select\)\s*\{/);
+    expect(supports).toMatch(
+      /\.select option,\s*\.pick option\s*\{[^}]*min-height:\s*32px;/,
+    );
+    // The touch rule comes after the one it overrides.
+    expect(css.lastIndexOf(".select option,\n  .pick option")).toBeGreaterThan(
+      css.indexOf("@supports (appearance: base-select)"),
+    );
+    for (const rule of rules(css)) {
+      for (const selector of rule.selectors) {
+        if (!/option/.test(selector) || !/\.(select|pick)/.test(selector))
+          continue;
+        if (/^\.(select|pick) option$/.test(selector)) continue;
+        expect(rule.body, selector).not.toMatch(/min-height/);
+      }
+    }
+  });
+
+  test("shows hover, focus and the checked row under a forced palette", () => {
+    const forced = forcedRules();
+    for (const state of [":hover", ":focus-visible", ":checked"]) {
+      const found = forced.filter((rule) =>
+        rule.selectors.some(
+          (s) => s === `.select option${state}` || s === `.pick option${state}`,
+        ),
+      );
+      expect(found.length, state).toBeGreaterThan(0);
+      const body = found.map((r) => r.body).join(" ");
+      expect(body, state).toMatch(/forced-color-adjust: none;/);
+      expect(body, state).toMatch(/background: Highlight;/);
+      expect(body, state).toMatch(/color: HighlightText;/);
+    }
+  });
+});

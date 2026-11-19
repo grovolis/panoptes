@@ -4396,6 +4396,25 @@ a.btn.quiet:hover {
     border-color: HighlightText;
     background: HighlightText;
   }
+
+  /* The open list's rows are told apart by their ground, which a forced
+     palette flattens, so the row under the pointer or the keys, and the one
+     chosen, take the system's selection colours. */
+  .select option:hover,
+  .select option:focus-visible,
+  .select option:checked,
+  .pick option:hover,
+  .pick option:focus-visible,
+  .pick option:checked {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .select option::checkmark,
+  .pick option::checkmark {
+    color: inherit;
+  }
 }
 
 .panel-note {
@@ -4610,6 +4629,11 @@ td.act {
   .select {
     min-height: 44px;
     font-size: 16px;
+  }
+
+  .select option,
+  .pick option {
+    min-height: 44px;
   }
 
   .searchbox input {
