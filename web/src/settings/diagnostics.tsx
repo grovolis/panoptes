@@ -3,6 +3,7 @@ import { useEffect, useState } from "preact/hooks";
 import { api } from "../api";
 import { clock, costText, count, lasting, plural } from "../format";
 import { ModelLine, type ModelStatus } from "../model-status";
+import { NoiseTable } from "../noise";
 import { Link } from "../router";
 import { ErrorAlert, Panel, State, messageOf } from "../ui";
 import { Deliveries, type Delivery } from "./deliveries";
@@ -239,6 +240,9 @@ export function Diagnostics() {
     <div class="stack">
       <Provider model={found.model} names={names} />
       <Runs runs={found.runs} />
+      <Panel title="Noise">
+        <NoiseTable />
+      </Panel>
       <Heartbeat heartbeat={found.heartbeat} />
       <Notifications
         failed={found.deliveries.failed_24h}

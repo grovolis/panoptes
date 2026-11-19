@@ -76,6 +76,7 @@ async function openDiagnostics(body: {
         },
       },
       "GET /api/settings/presets": { body: { presets: PRESETS } },
+      "GET /api/diagnostics/noise": { body: { days: 30, sources: [] } },
     }),
   );
   window.history.replaceState(null, "", "/settings/diagnostics");
@@ -147,7 +148,7 @@ test("says whether an unfinished run is running or did not finish", async () => 
 test("says when no run has finished", async () => {
   await openDiagnostics({ runs: [] });
   expect(screen.getByText("No run has finished yet.")).toBeInTheDocument();
-  expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  expect(panel("Recent runs").queryByRole("table")).toBeNull();
 });
 
 test("says the model is in use", async () => {
@@ -325,4 +326,60 @@ test("the heartbeat panel says when no ping has been sent", async () => {
   expect(
     panel("Heartbeat").getByText("No ping has been sent yet."),
   ).toBeInTheDocument();
+});
+
+test("the noise panel follows the runs and shows what each source raised", async () => {
+  stubApi(
+    signedInRoutes({
+      "GET /api/diagnostics": {
+        body: {
+          model: model(),
+          runs: [run()],
+          deliveries: { failed_24h: 0, latest: [] },
+          heartbeat: {
+            configured: false,
+            last_ms: null,
+            ok: null,
+            failing_since_ms: null,
+          },
+        },
+      },
+      "GET /api/settings/presets": { body: { presets: PRESETS } },
+      "GET /api/diagnostics/noise": {
+        body: {
+          days: 30,
+          sources: [
+            {
+              source_id: 1,
+              name: "nas",
+              kind: "docker_local",
+              raised: 7,
+              alerted: 2,
+              muted: 1,
+              ignored: 0,
+              pinned_down: 1,
+              resolved_untouched: 3,
+            },
+          ],
+        },
+      },
+    }),
+  );
+  window.history.replaceState(null, "", "/settings/diagnostics");
+  render(<App />);
+  const noise = await screen.findByRole("region", { name: "Noise" });
+  const titles = screen
+    .getAllByRole("region")
+    .map((r) => r.querySelector("h2")?.textContent);
+  expect(titles.indexOf("Noise")).toBe(titles.indexOf("Recent runs") + 1);
+  const cells = await within(noise).findAllByRole("cell");
+  expect(cells.map((c) => c.textContent)).toEqual([
+    "docker · nas",
+    "7",
+    "2",
+    "1",
+    "0",
+    "1",
+    "3",
+  ]);
 });

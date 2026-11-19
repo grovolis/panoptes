@@ -5283,3 +5283,22 @@ td.act {
     line-height: 44px;
   }
 }
+
+/* The period's choice sits beside its sentence and drops under it on a phone. Seven columns are
+   too many for a tablet's nowrap headers, so these may wrap. */
+.noise-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+
+.noise-head p {
+  flex: 1 1 18rem;
+  margin: 0;
+}
+
+.noise-table th {
+  white-space: normal;
+}

@@ -277,3 +277,43 @@ async def test_diagnostics_lists_failed_deliveries(signed_in: AsyncClient, seed:
         "sent_ms": None,
         "error": "The channel did not answer in time.",
     }
+
+
+async def test_the_noise_route_gives_each_source_over_thirty_days_by_default(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source("nas")
+    await seed.issue(source, None, "recent", first_seen_ms=seed.now_ms - 3 * DAY)
+    await seed.issue(source, None, "older", first_seen_ms=seed.now_ms - 40 * DAY)
+
+    found = await body(signed_in, "/api/diagnostics/noise")
+    assert found == {
+        "days": 30,
+        "sources": [
+            {
+                "source_id": source,
+                "name": "nas",
+                "kind": "docker_local",
+                "raised": 1,
+                "alerted": 0,
+                "muted": 0,
+                "ignored": 0,
+                "pinned_down": 0,
+                "resolved_untouched": 0,
+            }
+        ],
+    }
+    ninety = await body(signed_in, "/api/diagnostics/noise?days=90")
+    assert ninety["days"] == 90
+    assert ninety["sources"][0]["raised"] == 2
+
+
+@pytest.mark.parametrize("days", ["14", "0", "abc", "", "-7", "7.0"])
+async def test_the_noise_route_refuses_any_other_period(signed_in: AsyncClient, days: str) -> None:
+    response = await signed_in.get(f"/api/diagnostics/noise?days={days}")
+    assert response.status_code == 422
+    assert response.json() == {"detail": "days must be 7, 30 or 90."}
+
+
+async def test_the_noise_route_needs_a_session(client: AsyncClient) -> None:
+    assert (await client.get("/api/diagnostics/noise")).status_code == 401

@@ -11,6 +11,7 @@ import { api } from "../api";
 import type { Ref } from "../dashboard/dashboard";
 import { ago, approx, clock, count, plural } from "../format";
 import { LEVELS } from "../issues/issue";
+import { NoiseTable } from "../noise";
 import { Pattern } from "../pattern";
 import { Link } from "../router";
 import { COST_UNKNOWN } from "../settings/volume";
@@ -441,6 +442,9 @@ export function Learning() {
                 void load(true);
               }}
             />
+          </Panel>
+          <Panel title="Noise">
+            <NoiseTable />
           </Panel>
           <Panel
             title="Patterns seen while learning"
