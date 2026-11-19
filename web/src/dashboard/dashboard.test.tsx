@@ -996,7 +996,7 @@ async function signInAgain() {
   await screen.findByRole("heading", { level: 1, name: "Sign in" });
   fill("User name", "owner");
   fill("Password", "a long synthetic passphrase");
-  fill("Code from your authenticator, or a recovery code", "123456");
+  fill("Code from your authenticator", "123456");
   press("Sign in");
 }
 

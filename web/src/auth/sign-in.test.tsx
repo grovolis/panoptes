@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import { App } from "../app";
+import css from "../style.css?raw";
 import {
   authState,
   deletedClassesIn,
@@ -44,15 +45,12 @@ test("sign-in sends all three fields with the CSRF header and shows the lockout 
     "current-password",
   );
   // A phone would otherwise turn a recovery code or a user name into words.
-  for (const label of [
-    "User name",
-    "Code from your authenticator, or a recovery code",
-  ]) {
+  for (const label of ["User name", "Code from your authenticator"]) {
     expect(screen.getByLabelText(label)).toHaveAttribute("autocorrect", "off");
   }
   fill("User name", "owner");
   fill("Password", "a long synthetic passphrase");
-  fill("Code from your authenticator, or a recovery code", "123456");
+  fill("Code from your authenticator", "123456");
   press("Sign in");
 
   expect(await screen.findByRole("alert")).toHaveTextContent(
@@ -76,16 +74,14 @@ test("a refused sign-in shows the server's sentence and keeps the user name", as
   });
   fill("User name", "owner");
   fill("Password", "a long synthetic passphrase");
-  fill("Code from your authenticator, or a recovery code", "123456");
+  fill("Code from your authenticator", "123456");
   press("Sign in");
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "The user name, password or code is not right.",
   );
   expect(screen.getByLabelText("User name")).toHaveValue("owner");
   expect(screen.getByLabelText("Password")).toHaveValue("");
-  expect(
-    screen.getByLabelText("Code from your authenticator, or a recovery code"),
-  ).toHaveValue("");
+  expect(screen.getByLabelText("Code from your authenticator")).toHaveValue("");
 });
 
 test("signing in with an authenticator code goes to the home page with no notice", async () => {
@@ -96,7 +92,7 @@ test("signing in with an authenticator code goes to the home page with no notice
   });
   fill("User name", "owner");
   fill("Password", "a long synthetic passphrase");
-  fill("Code from your authenticator, or a recovery code", "123 456");
+  fill("Code from your authenticator", "123 456");
   press("Sign in");
   expect(
     await screen.findByRole("heading", { level: 1, name: "Overview" }),
@@ -112,7 +108,7 @@ test("after a recovery code with three or fewer left, a notice says how many rem
   });
   fill("User name", "owner");
   fill("Password", "a long synthetic passphrase");
-  fill("Code from your authenticator, or a recovery code", "aaaa-bbbb-cccc");
+  fill("Code from your authenticator", "aaaa-bbbb-cccc");
   press("Sign in");
   expect(
     await screen.findByText(/You have 3 recovery codes left\./),
@@ -175,7 +171,7 @@ test("a refusal is a neutral notice with an icon, and uses neither amber nor red
   });
   fill("User name", "owner");
   fill("Password", "a long synthetic passphrase");
-  fill("Code from your authenticator, or a recovery code", "123456");
+  fill("Code from your authenticator", "123456");
   press("Sign in");
   const notice = await screen.findByRole("alert");
   expect(notice).toHaveClass("auth-notice");
@@ -209,8 +205,133 @@ test("a recovery code with plenty left gives no notice, and the last one says so
   });
   fill("User name", "owner");
   fill("Password", "a long synthetic passphrase");
-  fill("Code from your authenticator, or a recovery code", "aaaa-bbbb-cccc");
+  fill("Code from your authenticator", "aaaa-bbbb-cccc");
   press("Sign in");
   await screen.findByRole("heading", { level: 1, name: "Overview" });
   expect(screen.queryByText(/recovery codes left/)).not.toBeInTheDocument();
+});
+
+const AUTHENTICATOR_HINT =
+  "The six digits your authenticator app shows for Panoptes.";
+const RECOVERY_HINT =
+  "One of the codes you saved when you set up Panoptes. Each works once.";
+
+test("the card holds the user name and password, then a decorative rule, then the code part", async () => {
+  await openSignIn();
+  const form = screen.getByRole("form", { name: "Sign in" });
+  const user = screen.getByLabelText("User name");
+  const password = screen.getByLabelText("Password");
+  const code = screen.getByLabelText("Code from your authenticator");
+  const rules = form.querySelectorAll("hr");
+  expect(rules).toHaveLength(1);
+  const rule = rules[0] as HTMLElement;
+  expect(rule).toHaveAttribute("aria-hidden", "true");
+  const before = Node.DOCUMENT_POSITION_FOLLOWING;
+  expect(user.compareDocumentPosition(password) & before).toBeTruthy();
+  expect(password.compareDocumentPosition(rule) & before).toBeTruthy();
+  expect(rule.compareDocumentPosition(code) & before).toBeTruthy();
+});
+
+test("the code field starts for an authenticator, with its hint tied to it", async () => {
+  await openSignIn();
+  const code = screen.getByLabelText("Code from your authenticator");
+  expect(code).toHaveAttribute("inputmode", "numeric");
+  expect(code).toHaveAttribute("autocomplete", "one-time-code");
+  expect(code).toHaveAccessibleDescription(AUTHENTICATOR_HINT);
+  const swap = screen.getByRole("button", {
+    name: "Use a recovery code instead",
+  });
+  expect(swap).toHaveAttribute("type", "button");
+});
+
+test("the switch makes the field a recovery code, empties it and moves focus there, and switches back the same way", async () => {
+  await openSignIn();
+  fill("Code from your authenticator", "123456");
+  press("Use a recovery code instead");
+  const code = screen.getByLabelText("Recovery code");
+  expect(screen.queryByLabelText("Code from your authenticator")).toBeNull();
+  expect(code).toHaveValue("");
+  expect(code).toHaveFocus();
+  expect(code).toHaveAttribute("inputmode", "text");
+  expect(code).toHaveAttribute("autocomplete", "off");
+  expect(code).toHaveAccessibleDescription(RECOVERY_HINT);
+  expect(
+    screen.queryByRole("button", { name: "Use a recovery code instead" }),
+  ).toBeNull();
+
+  fill("Recovery code", "aaaa-bbbb-cccc");
+  press("Use your authenticator instead");
+  const back = screen.getByLabelText("Code from your authenticator");
+  expect(back).toHaveValue("");
+  expect(back).toHaveFocus();
+  expect(back).toHaveAttribute("inputmode", "numeric");
+  expect(back).toHaveAttribute("autocomplete", "one-time-code");
+  expect(back).toHaveAccessibleDescription(AUTHENTICATOR_HINT);
+  expect(
+    screen.getByRole("button", { name: "Use a recovery code instead" }),
+  ).toBeInTheDocument();
+});
+
+test("the switch does not submit the form", async () => {
+  const fetched = await openSignIn();
+  press("Use a recovery code instead");
+  expect(fetched.to("POST /api/auth/sign-in")).toHaveLength(0);
+});
+
+test("a recovery code goes in the same field of the same request", async () => {
+  const fetched = await openSignIn({
+    "POST /api/auth/sign-in": {
+      body: { csrf: "token-session", recovery_codes_left: 2 },
+    },
+  });
+  fill("User name", "owner");
+  fill("Password", "a long synthetic passphrase");
+  press("Use a recovery code instead");
+  fill("Recovery code", "aaaa-bbbb-cccc");
+  press("Sign in");
+  expect(
+    await screen.findByText(/You have 2 recovery codes left\./),
+  ).toBeInTheDocument();
+  const [call] = fetched.to("POST /api/auth/sign-in");
+  expect(call?.body).toEqual({
+    username: "owner",
+    password: "a long synthetic passphrase",
+    code: "aaaa-bbbb-cccc",
+  });
+  expect(call?.headers.get("X-CSRF-Token")).toBe("token-signed-out");
+});
+
+test("after a refusal in recovery mode the field keeps its mode, emptied", async () => {
+  await openSignIn({
+    "POST /api/auth/sign-in": {
+      status: 401,
+      body: { detail: "The user name, password or code is not right." },
+    },
+  });
+  fill("User name", "owner");
+  fill("Password", "a long synthetic passphrase");
+  press("Use a recovery code instead");
+  fill("Recovery code", "aaaa-bbbb-cccc");
+  press("Sign in");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The user name, password or code is not right.",
+  );
+  const code = screen.getByLabelText("Recovery code");
+  expect(code).toHaveValue("");
+  expect(code).toHaveAttribute("inputmode", "text");
+  expect(
+    screen.getByRole("button", { name: "Use your authenticator instead" }),
+  ).toBeInTheDocument();
+});
+
+test("the switch is sized and styled for touch and keyboard", async () => {
+  await openSignIn();
+  const swap = screen.getByRole("button", {
+    name: "Use a recovery code instead",
+  });
+  expect(swap).toHaveClass("linkbtn");
+  expect(css).toMatch(
+    /@media \(pointer: coarse\) \{[^@]*\.auth-card \.linkbtn \{[^}]*min-height: 44px/,
+  );
+  expect(css).toMatch(/\.linkbtn:focus-visible \{[^}]*outline: 2px solid/);
 });

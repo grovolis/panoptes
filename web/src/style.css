@@ -1311,6 +1311,39 @@ textarea.input {
   width: 100%;
 }
 
+.auth-card .part {
+  display: grid;
+  gap: var(--s4);
+}
+
+/* Edge to edge, out through the form's own padding. */
+.auth-card .rule {
+  margin: 4px calc(-1 * var(--s5));
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.auth-card .linkbtn {
+  justify-self: start;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--link);
+  cursor: pointer;
+  font-family: var(--sans);
+  font-size: var(--t-13);
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+.auth-card .linkbtn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
 /* Information, not a warning: amber and red are kept for what needs the owner
    and what is out of reach, and a refused sign-in is neither. */
 .auth-notice {
@@ -1351,6 +1384,10 @@ textarea.input {
 
 @media (pointer: coarse) {
   .auth-card .input {
+    min-height: 44px;
+  }
+
+  .auth-card .linkbtn {
     min-height: 44px;
   }
 }
