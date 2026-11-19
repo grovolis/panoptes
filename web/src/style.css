@@ -1,11 +1,18 @@
-/* Archivo, served by the hub, limited to the widths and weights the page uses. */
+/* Geist and Geist Mono, served by the hub; both are variable in weight. */
 @font-face {
-  font-family: "Archivo";
+  font-family: "Geist";
   font-style: normal;
-  font-weight: 400 700;
-  font-stretch: 88% 112%;
+  font-weight: 100 900;
   font-display: swap;
-  src: url("/fonts/archivo.woff2") format("woff2");
+  src: url("/fonts/geist.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Geist Mono";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/fonts/geist-mono.woff2") format("woff2");
 }
 
 /* Graphite: one token set, light by default, dark when the system asks for
@@ -71,12 +78,12 @@
   --s7: 48px;
   --r: 8px;
 
-  --sans: "Archivo", system-ui, sans-serif;
-  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --sans: "Geist", system-ui, sans-serif;
+  --mono: "Geist Mono", ui-monospace, Menlo, Consolas, monospace;
 
-  /* The font's own default weight is 600, so every weight is named. */
   font: 400 14px/1.45 var(--sans);
-  font-stretch: 96%;
+  /* The single-storey a and the plain zero of Geist's first stylistic set. */
+  font-feature-settings: "ss01";
   font-variant-numeric: tabular-nums;
 }
 
@@ -189,7 +196,6 @@ pre,
   color: var(--ink);
   font-size: 16px;
   font-weight: 700;
-  font-stretch: 110%;
   letter-spacing: -0.01em;
 }
 
@@ -212,7 +218,6 @@ pre,
   background: var(--page);
   color: var(--ink);
   font: 500 14px/1 var(--sans);
-  font-stretch: 96%;
   cursor: pointer;
 }
 
@@ -395,9 +400,8 @@ footer.hub {
 .intro h1 {
   font-size: 28px;
   font-weight: 650;
-  font-stretch: 110%;
   line-height: 1.15;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.03em;
 }
 
 @media (max-width: 719px) {
@@ -453,7 +457,6 @@ footer.hub {
 .panel > header h2 {
   font-size: 16px;
   font-weight: 650;
-  font-stretch: 96%;
 }
 
 .panel > header .aside {
@@ -596,7 +599,6 @@ footer.hub {
   background: var(--page);
   color: var(--ink);
   font: 500 14px/1 var(--sans);
-  font-stretch: 96%;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -671,7 +673,6 @@ a.hint {
   background: var(--page);
   color: var(--ink);
   font: 400 14px var(--sans);
-  font-stretch: 96%;
 }
 
 .input:focus {
@@ -1068,7 +1069,6 @@ textarea.input {
 .setup-step > header h2 {
   font-size: 16px;
   font-weight: 650;
-  font-stretch: 96%;
 }
 
 .setup-step > header p {
@@ -1473,9 +1473,8 @@ textarea.input {
 .funnel .v {
   font-size: 28px;
   font-weight: 600;
-  font-stretch: 88%;
   line-height: 1.1;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.03em;
   overflow-wrap: anywhere;
 }
 
@@ -1483,7 +1482,6 @@ textarea.input {
   color: var(--ink2);
   font-size: 14px;
   font-weight: 500;
-  font-stretch: 96%;
   letter-spacing: 0;
 }
 
@@ -1766,7 +1764,6 @@ a.host-row:hover {
   min-width: 0;
   font-size: 14px;
   font-weight: 650;
-  font-stretch: 96%;
   overflow-wrap: anywhere;
 }
 
@@ -2636,9 +2633,6 @@ a.btn.quiet:hover {
   }
 }
 
-.issue-page .panel > header h2 {
-  font-stretch: 96%;
-}
 
 .issue-page .panel > header .aside {
   display: flex;
@@ -3215,6 +3209,7 @@ td.act {
   margin: var(--s1) 0 0;
   font-size: 20px;
   font-weight: 650;
+  letter-spacing: -0.02em;
 }
 
 .meter {

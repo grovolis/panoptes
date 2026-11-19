@@ -2,7 +2,8 @@ import { describe, expect, test } from "vitest";
 
 import html from "../index.html?raw";
 import licence from "../public/fonts/OFL.txt?raw";
-import font from "../public/fonts/archivo.woff2?inline";
+import mono from "../public/fonts/geist-mono.woff2?inline";
+import sans from "../public/fonts/geist.woff2?inline";
 import css from "./style.css?raw";
 import { DELETED_CLASSES } from "./test-helpers";
 
@@ -252,15 +253,8 @@ test("secondary text is never smaller than 13 px", () => {
   }
 });
 
-test("every width of the typeface is one the design names", () => {
-  const widths = [...css.matchAll(/font-stretch:\s*([^;]+);/g)].map((m) =>
-    (m[1] ?? "").trim(),
-  );
-  expect(widths.length).toBeGreaterThan(0);
-  for (const width of widths) {
-    // The range is the font file's own, declared once in @font-face.
-    expect(["96%", "110%", "88%", "88% 112%"]).toContain(width);
-  }
+test("no width is asked of a typeface that has none", () => {
+  expect(css).not.toMatch(/font-stretch/);
 });
 
 test("no triangle is drawn with borders but the worse mark", () => {
@@ -311,30 +305,47 @@ test("nothing is fetched from another site", () => {
   expect(html).not.toMatch(/(href|src)\s*=\s*["']?\s*(https?:)?\/\//i);
 });
 
-test("the typeface is declared as bundled", () => {
-  const face = block(css, /@font-face\s*\{/);
-  expect(face).toMatch(/font-family:\s*"Archivo";/);
-  expect(face).toMatch(/font-weight:\s*400 700;/);
-  expect(face).toMatch(/font-stretch:\s*88% 112%;/);
-  expect(face).toMatch(/font-display:\s*swap;/);
-  expect(face).toMatch(
-    /src:\s*url\("\/fonts\/archivo\.woff2"\) format\("woff2"\);/,
+test.each([
+  ["Geist", "geist"],
+  ["Geist Mono", "geist-mono"],
+])("%s is declared as bundled", (family, file) => {
+  const faces = [...css.matchAll(/@font-face\s*\{([^}]*)\}/g)].map(
+    (m) => m[1] ?? "",
   );
-  expect(css).toMatch(/--sans:\s*"Archivo", system-ui, sans-serif;/);
+  const face = faces.find((f) => f.includes(`font-family: "${family}";`));
+  expect(face, family).toBeDefined();
+  expect(face).toMatch(/font-weight:\s*100 900;/);
+  expect(face).toMatch(/font-display:\s*swap;/);
+  expect(face).toContain(`src: url("/fonts/${file}.woff2") format("woff2");`);
 });
 
-test("the page preloads the font and names the dark page colour", () => {
-  expect(html).toMatch(
-    /<link\s+rel="preload"\s+href="\/fonts\/archivo\.woff2"\s+as="font"\s+type="font\/woff2"\s+crossorigin\s*\/>/,
+test("text is set in Geist and log text in Geist Mono", () => {
+  expect(css).toMatch(/--sans:\s*"Geist", system-ui, sans-serif;/);
+  expect(css).toMatch(
+    /--mono:\s*"Geist Mono", ui-monospace, Menlo, Consolas, monospace;/,
   );
+});
+
+test("the page preloads the text face and names the dark page colour", () => {
+  expect(html).toMatch(
+    /<link\s+rel="preload"\s+href="\/fonts\/geist\.woff2"\s+as="font"\s+type="font\/woff2"\s+crossorigin\s*\/>/,
+  );
+  expect(html).not.toMatch(/archivo/);
   expect(html).toMatch(
     /content="#0a0b0d"\s+media="\(prefers-color-scheme: dark\)"/,
   );
 });
 
-test("the font file is a WOFF2 of at most 200 KB, with its licence", () => {
-  const bytes = atob(font.slice(font.indexOf(",") + 1));
+test.each([
+  ["geist", sans],
+  ["geist-mono", mono],
+])("%s is a WOFF2 of at most 200 KB", (_, file) => {
+  const bytes = atob(file.slice(file.indexOf(",") + 1));
   expect(bytes.slice(0, 4)).toBe("wOF2");
   expect(bytes.length).toBeLessThanOrEqual(200 * 1024);
+});
+
+test("the fonts' licence ships with them", () => {
   expect(licence).toContain("SIL OPEN FONT LICENSE Version 1.1");
+  expect(licence).toContain("Vercel");
 });

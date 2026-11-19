@@ -1059,9 +1059,6 @@ test("the issue page sets its prose, chips and secondary text to the design's si
   ]) {
     expect(block(selector)).toContain("font-size: 13px;");
   }
-  expect(block(".issue-page .panel > header h2")).toContain(
-    "font-stretch: 96%;",
-  );
   // A long title of one word breaks inside itself, and the head's columns
   // let it.
   expect(block(".page-head h1")).toContain("overflow-wrap: anywhere;");
