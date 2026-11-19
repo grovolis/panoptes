@@ -115,6 +115,7 @@ Give Panoptes that address with `PUT /api/settings/heartbeat` and `{"url": "<add
 
 - the hub is stopped, or a pass could not be recorded, for instance because the database is unavailable;
 - the hub's notification loop has not started or ended a step for more than 11 minutes, so alerts and the digest would not be sent;
+- one of the notification loop's steps, such as sending the deliveries that are due, has done nothing but fail for more than 11 minutes;
 - the day's digest has failed long or often enough for the **Digest not sent** notice, until a digest is made;
 - no address is stored.
 

@@ -628,3 +628,53 @@ async def test_unhealthy_once_stopped(engine: AsyncEngine, box: SecretBox) -> No
     assert notifier.healthy(T)
     await notifier.stop()
     assert not notifier.healthy(T)
+
+
+async def test_unhealthy_while_a_step_does_nothing_but_raise(
+    engine: AsyncEngine, box: SecretBox, caplog: pytest.LogCaptureFixture
+) -> None:
+    now = [T]
+    failing = [True]
+    asleep = asyncio.Event()
+
+    async def digest(now_ms: int) -> None:
+        pass
+
+    async def deliver(now_ms: int) -> None:
+        if failing[0]:
+            raise RuntimeError("no delivery")
+
+    async def sleep(seconds: float) -> None:
+        asleep.set()
+        await asyncio.Event().wait()
+
+    grace_ms = int((2 * TICK_SECONDS + STEP_GRACE_SECONDS) * 1000)
+    notifier = Notifier(engine, box, clock=lambda: now[0], sleep=sleep, steps=[digest, deliver])
+    caplog.set_level(logging.CRITICAL, logger="panoptes.notify.notifier")
+    await notifier.start()
+    await asyncio.wait_for(asleep.wait(), 5)
+    # Never yet returned: counted from when the notifier started, however often it ticks.
+    for _ in range(int(grace_ms / (TICK_SECONDS * 1000))):
+        now[0] += int(TICK_SECONDS * 1000)
+        await notifier.tick()
+    assert now[0] - T == grace_ms
+    assert notifier.healthy(now[0])
+    now[0] += 1
+    await notifier.tick()
+    assert not notifier.healthy(now[0])
+
+    failing[0] = False
+    await notifier.tick()
+    assert notifier.healthy(now[0])
+
+    # Failing again after a success counts from that success.
+    failing[0] = True
+    succeeded = now[0]
+    now[0] += grace_ms
+    await notifier.tick()
+    assert notifier.healthy(now[0])
+    now[0] += 1
+    await notifier.tick()
+    assert not notifier.healthy(now[0])
+    assert now[0] - succeeded == grace_ms + 1
+    await notifier.stop()
