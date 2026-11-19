@@ -1222,27 +1222,131 @@ textarea.input {
   overflow-wrap: anywhere;
 }
 
-/* Sign-in: the page title, then the fields on a surface and the one filled
-   button at its foot. */
-.sign-in {
-  min-width: 0;
+/* Sign-in and the first setup step: one centred column, the mark over the
+   name and what the hub does, then a narrow card. There is no top bar, since
+   nothing is signed in to navigate. */
+.auth {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  padding: var(--s7) max(var(--s4), env(safe-area-inset-right, 0px)) var(--s7)
+    max(var(--s4), env(safe-area-inset-left, 0px));
 }
 
-.sign-in-fields {
+.auth-col {
+  display: grid;
+  gap: 28px;
+  width: 100%;
+  max-width: 360px;
+}
+
+.auth-brand {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  text-align: center;
+}
+
+.auth-mark {
+  display: block;
+  color: var(--ink);
+  overflow: visible;
+}
+
+.auth-mark .idle {
+  stroke: var(--line2);
+}
+
+.auth-brand .wordmark {
+  margin: 0;
+  font-size: var(--t-28);
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  line-height: 1;
+}
+
+.auth-brand .tagline {
+  max-width: 30ch;
+  margin: 0;
+  color: var(--ink2);
+  font-size: var(--t-14);
+  text-wrap: balance;
+}
+
+.auth-card {
+  min-width: 0;
+  border-radius: var(--r-card);
+  box-shadow: var(--sh-2);
+}
+
+.auth-card form {
   display: grid;
   gap: var(--s4);
-  padding: 20px;
+  padding: var(--s5);
 }
 
-.sign-in-foot {
+.auth-card h1 {
+  margin: 0;
+  font-size: var(--t-20);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.auth-card .lead {
+  margin: calc(-1 * var(--s2)) 0 0;
+  color: var(--ink2);
+}
+
+.auth-card .btn {
+  min-height: 40px;
+}
+
+.btn.block {
+  width: 100%;
+}
+
+/* Information, not a warning: amber and red are kept for what needs the owner
+   and what is out of reach, and a refused sign-in is neither. */
+.auth-notice {
   display: flex;
-  padding: var(--s4) 20px;
-  border-top: 1px solid var(--line);
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  padding: 10px var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--sunk);
+  color: var(--ink);
+  font-size: var(--t-14);
+  overflow-wrap: anywhere;
 }
 
-@media (max-width: 719px) {
-  .sign-in-foot .btn {
-    flex: 1;
+.auth-notice svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+}
+
+.auth-foot {
+  margin: 0;
+  color: var(--ink2);
+  font-size: var(--t-13);
+  text-align: center;
+}
+
+.auth-foot b {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+@media (pointer: coarse) {
+  .auth-card .input {
+    min-height: 44px;
   }
 }
 
@@ -3973,6 +4077,14 @@ a.btn.quiet:hover {
   /* The ring's two strokes are all that tells how far off the read is, so a
      forced palette keeps them apart. */
   .brand .track {
+    stroke: GrayText;
+  }
+
+  .auth-mark {
+    color: CanvasText;
+  }
+
+  .auth-mark .idle {
     stroke: GrayText;
   }
 

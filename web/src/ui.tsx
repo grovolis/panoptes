@@ -163,11 +163,17 @@ export function Button(props: {
   disabled?: boolean;
   primary?: boolean;
   quiet?: boolean;
+  // Fills the width of its form, as the one button of a card does.
+  block?: boolean;
   icon?: JSX.Element;
 }) {
   const disabled = props.disabled ?? false;
   const variant =
-    props.primary === true ? " primary" : props.quiet === true ? " quiet" : "";
+    (props.primary === true
+      ? " primary"
+      : props.quiet === true
+        ? " quiet"
+        : "") + (props.block === true ? " block" : "");
   // aria-disabled rather than disabled, so that a button that was just
   // pressed keeps the focus while its form is busy.
   return (

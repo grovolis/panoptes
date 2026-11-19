@@ -1,8 +1,8 @@
-import { useState } from "preact/hooks";
+import { useId, useState } from "preact/hooks";
 
 import { api } from "../api";
-import { Bare } from "../shell";
-import { Button, ErrorAlert, TextField, useAction, useTitle } from "../ui";
+import { AuthFrame, AuthNotice } from "../brand";
+import { Button, TextField, useAction } from "../ui";
 
 type SignedIn = { csrf: string; recovery_codes_left: number };
 
@@ -20,7 +20,7 @@ export function SignIn(props: {
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const { busy, error, run } = useAction();
-  useTitle("Sign in");
+  const heading = useId();
 
   function submit(event: Event) {
     event.preventDefault();
@@ -44,49 +44,39 @@ export function SignIn(props: {
   }
 
   return (
-    <Bare>
-      <main class="narrow">
-        <div class="page-head">
-          <h1>Sign in</h1>
-        </div>
+    <AuthFrame title="Sign in">
+      <form aria-labelledby={heading} onSubmit={submit}>
+        <h1 id={heading}>Sign in</h1>
         {props.notice !== undefined && (
-          <p class="notice neutral" role="status">
-            {props.notice}
-          </p>
+          <AuthNotice message={props.notice} role="status" />
         )}
-        <form class="sign-in surface" aria-label="Sign in" onSubmit={submit}>
-          <div class="sign-in-fields">
-            <TextField
-              label="User name"
-              value={username}
-              onInput={setUsername}
-              autocomplete="username"
-              required
-            />
-            <TextField
-              label="Password"
-              type="password"
-              value={password}
-              onInput={setPassword}
-              autocomplete="current-password"
-              required
-            />
-            <TextField
-              label="Code from your authenticator, or a recovery code"
-              value={code}
-              onInput={setCode}
-              autocomplete="one-time-code"
-              required
-            />
-            <ErrorAlert message={error} />
-          </div>
-          <div class="sign-in-foot">
-            <Button type="submit" primary disabled={busy}>
-              Sign in
-            </Button>
-          </div>
-        </form>
-      </main>
-    </Bare>
+        <AuthNotice message={error} />
+        <TextField
+          label="User name"
+          value={username}
+          onInput={setUsername}
+          autocomplete="username"
+          required
+        />
+        <TextField
+          label="Password"
+          type="password"
+          value={password}
+          onInput={setPassword}
+          autocomplete="current-password"
+          required
+        />
+        <TextField
+          label="Code from your authenticator, or a recovery code"
+          value={code}
+          onInput={setCode}
+          autocomplete="one-time-code"
+          required
+        />
+        <Button type="submit" primary block disabled={busy}>
+          Sign in
+        </Button>
+      </form>
+    </AuthFrame>
   );
 }

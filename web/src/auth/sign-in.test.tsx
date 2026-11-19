@@ -126,16 +126,79 @@ test("after a recovery code with three or fewer left, a notice says how many rem
   ).toBeInTheDocument();
 });
 
-test("the form is a ruled section in a narrow column with one filled button", async () => {
+test("the form is a card in a centred column with one filled, full-width button", async () => {
   await openSignIn();
   const form = screen.getByRole("form", { name: "Sign in" });
-  expect(form).toHaveClass("sign-in");
-  expect(form.closest("main")).toHaveClass("narrow");
+  expect(form.closest("main")).toHaveClass("auth");
   expect(form.querySelectorAll(".btn.primary")).toHaveLength(1);
   expect(within(form).getByRole("button", { name: "Sign in" })).toHaveClass(
     "primary",
   );
+  expect(within(form).getByRole("button", { name: "Sign in" })).toHaveClass(
+    "block",
+  );
   expect(deletedClassesIn()).toEqual([]);
+});
+
+test("the page has no top bar or navigation", async () => {
+  await openSignIn();
+  expect(document.querySelector("header")).toBeNull();
+  expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
+  expect(screen.queryByRole("link")).not.toBeInTheDocument();
+});
+
+test("it opens with the mark, the name and the tagline, then one card holding the heading", async () => {
+  await openSignIn();
+  const column = screen.getByRole("main").firstElementChild as HTMLElement;
+  const [brand, card] = Array.from(column.children);
+  expect(brand?.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+  expect(brand?.querySelector(".wordmark")).toHaveTextContent("Panoptes");
+  expect(brand?.querySelector(".tagline")).toHaveTextContent(
+    "Watches your hosts and tells you only what needs you.",
+  );
+  expect(card).toHaveClass("surface", "auth-card");
+  expect(
+    within(card as HTMLElement).getByRole("heading", {
+      level: 1,
+      name: "Sign in",
+    }),
+  ).toBeInTheDocument();
+  expect(document.querySelectorAll("h1")).toHaveLength(1);
+});
+
+test("a refusal is a neutral notice with an icon, and uses neither amber nor red", async () => {
+  await openSignIn({
+    "POST /api/auth/sign-in": {
+      status: 401,
+      body: { detail: "The user name, password or code is not right." },
+    },
+  });
+  fill("User name", "owner");
+  fill("Password", "a long synthetic passphrase");
+  fill("Code from your authenticator, or a recovery code", "123456");
+  press("Sign in");
+  const notice = await screen.findByRole("alert");
+  expect(notice).toHaveClass("auth-notice");
+  expect(notice).not.toHaveClass("error");
+  expect(notice.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+  expect(notice).toHaveTextContent(
+    "The user name, password or code is not right.",
+  );
+  // It sits in the form, above the fields, as in the mock-up.
+  expect(notice.closest("form")).not.toBeNull();
+});
+
+test("the footer gives the hub's version once the hub has said it", async () => {
+  await openSignIn();
+  const foot = await screen.findByText("0.1.0.dev0");
+  expect(foot.closest("p")).toHaveTextContent("Hub 0.1.0.dev0");
+  expect(foot.closest("p")).not.toHaveTextContent("first start");
+});
+
+test("with no health report the footer is left out", async () => {
+  await openSignIn({ "GET /api/health": { status: 500 } });
+  expect(screen.queryByText(/^Hub\b/)).not.toBeInTheDocument();
+  expect(document.querySelector(".auth-foot")).toBeNull();
 });
 
 test("a recovery code with plenty left gives no notice, and the last one says so", async () => {

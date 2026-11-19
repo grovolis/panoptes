@@ -211,7 +211,7 @@ async function reachSecondFactor(extra: Parameters<typeof stubApi>[0] = {}) {
     ...extra,
   });
   render(<App />);
-  await screen.findByRole("heading", { name: "Create your account" });
+  await screen.findByRole("heading", { name: "Create the owner's account" });
   fill("Setup code", "abcde-fghjk");
   fill("User name", "owner");
   fill("Password", "a long synthetic passphrase");
@@ -252,7 +252,7 @@ test("the first step asks for the right things and shows the server's refusal", 
     },
   });
   render(<App />);
-  await screen.findByRole("heading", { name: "Create your account" });
+  await screen.findByRole("heading", { name: "Create the owner's account" });
   expect(screen.getByLabelText("User name")).toHaveAttribute(
     "autocomplete",
     "username",
@@ -282,7 +282,7 @@ test("two passwords that differ are refused before anything is sent", async () =
     "POST /api/setup/account": { body: account },
   });
   render(<App />);
-  await screen.findByRole("heading", { name: "Create your account" });
+  await screen.findByRole("heading", { name: "Create the owner's account" });
   expect(screen.getByLabelText("Repeat the password")).toHaveAttribute(
     "type",
     "password",
@@ -348,7 +348,7 @@ test("a wrong code stays on the step and a lapsed setup starts again", async () 
     ],
   });
   render(<App />);
-  await screen.findByRole("heading", { name: "Create your account" });
+  await screen.findByRole("heading", { name: "Create the owner's account" });
   fill("Setup code", "abcde-fghjk");
   fill("User name", "owner");
   fill("Password", "a long synthetic passphrase");
@@ -367,7 +367,7 @@ test("a wrong code stays on the step and a lapsed setup starts again", async () 
   );
   press("Start again");
   expect(
-    await screen.findByRole("heading", { name: "Create your account" }),
+    await screen.findByRole("heading", { name: "Create the owner's account" }),
   ).toBeInTheDocument();
   expect(screen.getByLabelText("Password")).toHaveValue("");
 });
@@ -1482,6 +1482,65 @@ test("every step is a ruled section in the narrow column, not a card", async () 
   expectRuledStep("Add a notification channel");
 });
 
+test("the account step opens like sign-in: the brand head, one card and no top bar", async () => {
+  stubApi({
+    "GET /api/health": healthy,
+    "GET /api/auth/state": authState({ account: false, csrf: "token-start" }),
+  });
+  render(<App />);
+  const heading = await screen.findByRole("heading", {
+    level: 1,
+    name: "Create the owner's account",
+  });
+  expect(document.querySelector("header")).toBeNull();
+  expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
+  expect(screen.queryByRole("list", { name: "Steps" })).not.toBeInTheDocument();
+  const column = screen.getByRole("main").firstElementChild as HTMLElement;
+  const [brand, card] = Array.from(column.children);
+  expect(brand?.querySelector(".wordmark")).toHaveTextContent("Panoptes");
+  expect(brand?.querySelector(".tagline")).toHaveTextContent(
+    "Watches your hosts and tells you only what needs you.",
+  );
+  expect(card).toHaveClass("surface", "auth-card");
+  expect(card).toContainElement(heading);
+  expect(
+    within(card as HTMLElement).getByText(
+      "Step 1 of 8. This is the only account, and the hub's settings are reached through it.",
+    ),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Continue" })).toHaveClass(
+    "primary",
+    "block",
+  );
+  expect(
+    screen.getByText(/The hub prints it in its log when it starts/),
+  ).toBeInTheDocument();
+  expect(await screen.findByText("0.1.0.dev0")).toBeInTheDocument();
+  expect(document.querySelector(".auth-foot")).toHaveTextContent(
+    "Hub 0.1.0.dev0 · first start",
+  );
+});
+
+test("a refusal on the account step is the same neutral notice", async () => {
+  stubApi({
+    "GET /api/auth/state": authState({ account: false }),
+    "POST /api/setup/account": {
+      status: 403,
+      body: { detail: "That setup code is not right." },
+    },
+  });
+  render(<App />);
+  await screen.findByRole("heading", { name: "Create the owner's account" });
+  fill("Setup code", "wrong");
+  fill("User name", "owner");
+  fill("Password", "a long synthetic passphrase");
+  fill("Repeat the password", "a long synthetic passphrase");
+  press("Continue");
+  const notice = await screen.findByRole("alert");
+  expect(notice).toHaveClass("auth-notice");
+  expect(notice).not.toHaveClass("error");
+});
+
 test("the first two steps are ruled sections too", async () => {
   stubApi({
     "GET /api/health": healthy,
@@ -1489,8 +1548,7 @@ test("the first two steps are ruled sections too", async () => {
     "POST /api/setup/account": { body: account },
   });
   render(<App />);
-  await screen.findByRole("heading", { name: "Create your account" });
-  expectRuledStep("Create your account");
+  await screen.findByRole("heading", { name: "Create the owner's account" });
   fill("Setup code", "abcde-fghjk");
   fill("User name", "owner");
   fill("Password", "a long synthetic passphrase");

@@ -75,7 +75,7 @@ test("try again reads the state once more", async () => {
   await screen.findByRole("button", { name: "Try again" });
   press("Try again");
   expect(
-    await screen.findByRole("heading", { name: "Create your account" }),
+    await screen.findByRole("heading", { name: "Create the owner's account" }),
   ).toBeInTheDocument();
 });
 
