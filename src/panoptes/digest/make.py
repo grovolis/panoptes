@@ -155,20 +155,27 @@ class DigestState:
 
     def __init__(self) -> None:
         self._attempts: _Attempts | None = None
+        # A failure told for a period that a later digest time replaced before it was made. Kept
+        # here rather than on the new period's attempts, whose own notice waits as before.
+        self._failing_before = False
 
     def attempts(self, period: tuple[int, int]) -> _Attempts:
         if self._attempts is None or self._attempts.period != period:
+            if self._attempts is not None:
+                self._failing_before = self._failing_before or self._attempts.failing
             self._attempts = _Attempts(period)
         return self._attempts
 
     def clear(self) -> None:
         self._attempts = None
+        self._failing_before = False
 
     @property
     def failing(self) -> bool:
-        """Whether the period's digest has failed long or often enough to be told, and has not
-        been made since. The heartbeat is held back meanwhile."""
-        return self._attempts is not None and self._attempts.failing
+        """Whether a digest has failed long or often enough to be told, and none has been made
+        since, across a digest time that came while it was failing. The heartbeat is held back
+        meanwhile."""
+        return self._failing_before or (self._attempts is not None and self._attempts.failing)
 
 
 async def make_digest(

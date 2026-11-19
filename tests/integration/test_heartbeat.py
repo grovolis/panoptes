@@ -86,6 +86,7 @@ async def test_an_error_status_is_a_failure(fake_webhook: FakeWebhook) -> None:
 async def test_timeout_is_a_failure(fake_webhook: FakeWebhook, short_timeout: None) -> None:
     fake_webhook.delay = 11
     assert await ping(address(fake_webhook)) == "timeout"
+    assert len(fake_webhook.pings) == 1
 
 
 async def test_a_refused_port_is_unreachable() -> None:
@@ -119,8 +120,7 @@ async def test_url_secret_in_no_log_record_or_body(
     bad = await send(signed_in, "PUT", ROUTE, {"url": f"ftp://127.0.0.1/{SECRET_PART}"})
     assert bad.status_code == 422 and bad.json() == {"detail": ADDRESS}
     bodies.append(bad.text)
-    # The one that timed out is recorded by the fake only once it answers, which it never did.
-    assert len(fake_webhook.pings) == 2
+    assert len(fake_webhook.pings) == 3
     assert [json.loads(b).get("problem") for b in bodies[1:4]] == [
         None,
         SENTENCES["status"],

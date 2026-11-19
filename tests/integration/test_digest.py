@@ -643,6 +643,32 @@ async def test_failing_from_when_the_failure_is_told_until_the_digest_is_made(
     assert not state.failing
 
 
+async def test_still_failing_when_the_next_digest_time_comes_before_one_is_made(
+    engine: AsyncEngine, box: SecretBox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await notifications(engine)
+    await add_notice_channel(engine, box)
+
+    async def broken(*_: Any) -> Any:
+        raise RuntimeError("broken")
+
+    monkeypatch.setattr(make, "digest_input", broken)
+    state = DigestState()
+    for at in (NOW, NOW + 5 * MIN, NOW + 20 * MIN):
+        await make_digest(engine, box, at, redactor=REDACTOR, state=state)
+    assert state.failing
+    assert len(await rows(engine, schema.notifications)) == 1
+    # The next day's digest time widens the period, which is a new one to the attempts.
+    await make_digest(engine, box, NOW + DAY, redactor=REDACTOR, state=state)
+    assert state.failing
+    # The new period's own notice still waits for its third attempt.
+    assert len(await rows(engine, schema.notifications)) == 1
+    monkeypatch.setattr(make, "digest_input", digest_input)
+    made = await make_digest(engine, box, NOW + DAY + 5 * MIN, redactor=REDACTOR, state=state)
+    assert made is not None and made.kind != "failed"
+    assert not state.failing
+
+
 async def add_notice_channel(engine: AsyncEngine, box: SecretBox) -> int:
     async with engine.begin() as conn:
         added = await add_channel(

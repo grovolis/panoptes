@@ -98,12 +98,14 @@ class FakeWebhook:
                 break
         raw = b"".join(chunks)
         headers = {k.decode().lower(): v.decode() for k, v in scope["headers"]}
+        if scope["method"] == "GET":
+            # On arrival, so that a ping the caller gave up on is still seen.
+            self.pings.append(Pinged(scope["path"], scope["query_string"].decode(), headers, raw))
         if self.delay:
             # Cut short by stop, so that no answer is left waiting when the test ends.
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._stopping.wait(), self.delay)
         if scope["method"] == "GET":
-            self.pings.append(Pinged(scope["path"], scope["query_string"].decode(), headers, raw))
             await self._answer(send)
             return
         if headers.get("content-type", "").startswith("application/json"):
