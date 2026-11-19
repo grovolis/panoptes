@@ -7,25 +7,40 @@ import css from "./style.css?raw";
 import { DELETED_CLASSES } from "./test-helpers";
 
 const TOKENS = {
-  page: ["#ffffff", "#0e131c"],
-  wash: ["#f5f7fb", "#151b27"],
-  ink: ["#111b2e", "#e9edf5"],
-  ink2: ["#56617a", "#98a3b8"],
-  rule: ["#e3e7ef", "#222a39"],
-  rule2: ["#c9d0de", "#36405a"],
-  edge: ["#8a93a8", "#5f6b85"],
-  blue: ["#1552e0", "#7ea6ff"],
-  amber: ["#955200", "#f3b455"],
-  "amber-mark": ["#c47a00", "#e8a23a"],
-  "amber-dim": ["#f1d3a2", "#6f5222"],
-  red: ["#b93026", "#ff8278"],
-  cell: ["#eef1f7", "#19202e"],
-  cell2: ["#d3dbec", "#2a3550"],
-  cell3: ["#a7b4d1", "#46557f"],
-  band: ["#d9e1f1", "#263249"],
+  page: ["#f6f6f7", "#0a0b0d"],
+  surface: ["#ffffff", "#121316"],
+  raised: ["#ffffff", "#181a1e"],
+  sunk: ["#f0f1f3", "#0e0f12"],
+  line: ["#e8e9eb", "#1d1f23"],
+  line2: ["#dcdee1", "#2a2d32"],
+  edge: ["#868b94", "#5f646c"],
+  ink: ["#121417", "#eef0f2"],
+  ink2: ["#585d66", "#a2a7af"],
+  ink3: ["#868b94", "#6c7179"],
+  link: ["#1f5fd1", "#8fb2ff"],
+  focus: ["#2f6fed", "#7aa5ff"],
+  amber: ["#8a4b00", "#ffc266"],
+  "amber-mark": ["#c47a00", "#f5a524"],
+  "amber-wash": ["#fdf3e1", "#2a2010"],
+  red: ["#b93026", "#ff6b5e"],
+  win: ["#ffffff", "#0f1013"],
+  "win-edge": ["#e6e7ea", "#1f2125"],
+  "win-ink2": ["#6a6f78", "#8d929a"],
 };
 
+// Defined in both blocks but not as a hex colour: the cells' rgb, the window's
+// top highlight and the three depths.
+const OTHER = ["cell", "win-top", "sh-1", "sh-2", "sh-pop"];
+
 const OLD = [
+  "wash",
+  "rule",
+  "rule2",
+  "blue",
+  "amber-dim",
+  "cell2",
+  "cell3",
+  "band",
   "bg",
   "panel",
   "border",
@@ -92,16 +107,22 @@ function contrast(a: string, b: string): number {
 }
 
 const FLOORS: [string, string, number][] = [
-  ...["ink", "ink2", "blue", "amber", "red"].flatMap(
+  ...["ink", "ink2", "link", "amber", "red"].flatMap(
     (fg): [string, string, number][] => [
       [fg, "page", 4.5],
-      [fg, "wash", 4.5],
+      [fg, "surface", 4.5],
+      [fg, "sunk", 4.5],
     ],
   ),
+  ["amber", "amber-wash", 4.5],
+  ["win-ink2", "win", 4.5],
   ["page", "ink", 4.5],
-  ["edge", "page", 3],
-  ["amber-mark", "page", 3],
-  ["red", "page", 3],
+  ...["edge", "ink3", "amber-mark", "red"].flatMap(
+    (fg): [string, string, number][] => [
+      [fg, "page", 3],
+      [fg, "win", 3],
+    ],
+  ),
 ];
 
 describe.each([
@@ -127,7 +148,32 @@ test("the dark block defines nothing but the colour tokens", () => {
     /:root\s*\{/,
   );
   const names = [...body.matchAll(/--([\w-]+)\s*:/g)].map((m) => m[1]);
-  expect(names.sort()).toEqual(Object.keys(TOKENS).sort());
+  expect(names.sort()).toEqual([...Object.keys(TOKENS), ...OTHER].sort());
+});
+
+test("the cells' colour is an rgb triple in both themes", () => {
+  const triple = /--cell:\s*\d+, \d+, \d+;/;
+  expect(block(css, /^:root\s*\{/m)).toMatch(triple);
+  expect(
+    block(
+      block(css, /@media \(prefers-color-scheme: dark\)\s*\{/),
+      /:root\s*\{/,
+    ),
+  ).toMatch(triple);
+});
+
+test("every font size is on the scale", () => {
+  // The number inside a setup step's 22 px circle is a mark, not text.
+  const allowed = [".steps .n"];
+  for (const rule of rules(css)) {
+    const size = /font-size:\s*(\d+(?:\.\d+)?)px/.exec(rule.body)?.[1];
+    if (size === undefined) continue;
+    if (rule.selectors.every((s) => allowed.includes(s))) continue;
+    expect(
+      ["13", "14", "16", "20", "28", "44"],
+      rule.selectors.join(", "),
+    ).toContain(size);
+  }
 });
 
 test("no old token name is left", () => {
@@ -136,9 +182,18 @@ test("no old token name is left", () => {
   }
 });
 
-test("no uppercase labels and no shadows", () => {
+test("no uppercase labels", () => {
   expect(css).not.toMatch(/text-transform:\s*uppercase/);
-  expect(css).not.toMatch(/box-shadow/);
+});
+
+test("a shadow is a depth token, an inset ring or the window's highlight", () => {
+  for (const rule of rules(css)) {
+    const shadow = /box-shadow:\s*([^;]+);/.exec(rule.body)?.[1]?.trim();
+    if (shadow === undefined || shadow === "none") continue;
+    expect(shadow, rule.selectors.join(", ")).toMatch(
+      /^(var\(--sh-(1|2|pop)\)|inset 0 0 0 [\d.]+px [^,]+|inset 0 1px 0 var\(--win-top\), var\(--sh-2\))$/,
+    );
+  }
 });
 
 test("no rule is left for a class the redesign deleted", () => {
@@ -273,7 +328,7 @@ test("the page preloads the font and names the dark page colour", () => {
     /<link\s+rel="preload"\s+href="\/fonts\/archivo\.woff2"\s+as="font"\s+type="font\/woff2"\s+crossorigin\s*\/>/,
   );
   expect(html).toMatch(
-    /content="#0e131c"\s+media="\(prefers-color-scheme: dark\)"/,
+    /content="#0a0b0d"\s+media="\(prefers-color-scheme: dark\)"/,
   );
 });
 

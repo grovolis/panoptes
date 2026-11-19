@@ -1048,7 +1048,7 @@ test("the issue page sets its prose, chips and secondary text to the design's si
   // A redaction stands out from the sample text around it: the text is on
   // the page, the chip on the wash inside a control's border.
   expect(block(".issue-page .sample")).toContain("background: var(--page);");
-  expect(block(".issue-page .redacted")).toContain("background: var(--wash);");
+  expect(block(".issue-page .redacted")).toContain("background: var(--sunk);");
   expect(block(".issue-page .redacted")).toContain(
     "border: 1px solid var(--edge);",
   );
