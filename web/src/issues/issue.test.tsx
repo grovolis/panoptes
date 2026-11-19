@@ -1690,3 +1690,25 @@ test("the chips in the page's heading are set on the scale, not at body size", (
     /\.page-head h1 \.tok \{[^}]*font-size: var\(--t-20\);/,
   );
 });
+
+test("an unassessed issue of a learning source says why and what comes next", async () => {
+  const until = Date.now() + 2 * 24 * H;
+  open(detail({ source_learning_until_ms: until }));
+  const panel = await screen.findByRole("region", { name: "Assessment" });
+  expect(panel).toHaveTextContent(
+    `Not assessed yet. nas is still learning until ${clock(until)}: what its logs show is recorded but not sent to the model until then. Once learning ends this is assessed, and it alerts only if it gets worse or comes back.`,
+  );
+  expect(
+    within(panel).getByRole("link", { name: "What learning does" }),
+  ).toHaveAttribute("href", "/learning");
+  expect(within(panel).queryByRole("link", { name: "Settings" })).toBeNull();
+});
+
+test("an unassessed issue of a source that finished learning keeps the Settings sentence", async () => {
+  open(detail({ source_learning_until_ms: Date.now() - H }));
+  const panel = await screen.findByRole("region", { name: "Assessment" });
+  expect(panel).toHaveTextContent(
+    "Not assessed yet. It is assessed when a run uses the model. See Settings.",
+  );
+  expect(within(panel).queryByText(/still learning/)).toBeNull();
+});

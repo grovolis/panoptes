@@ -5,6 +5,7 @@ import { api, ApiError } from "../api";
 import type { Ref } from "../dashboard/dashboard";
 import { clock, count, rate, times } from "../format";
 import { BarsIcon, ClockIcon, CopyIcon, EyeIcon } from "../icons";
+import { LearnMore } from "../learning-note";
 import { Pattern } from "../pattern";
 import { Link } from "../router";
 import { issueState, statusWord } from "../states";
@@ -82,6 +83,7 @@ export type IssueDetail = IssueRow & {
   first_logged_ms: number | null;
   last_logged_ms: number | null;
   assessment: Assessment | null;
+  source_learning_until_ms: number;
 };
 
 type Shown =
@@ -337,6 +339,17 @@ function Terms(props: { verdict: Assessment }) {
 
 function AssessmentPanel(props: { issue: IssueDetail }) {
   const { severity, assessment: verdict } = props.issue;
+  const until = props.issue.source_learning_until_ms;
+  if (verdict === null && until > Date.now()) {
+    return (
+      <Panel title="Assessment">
+        <p class="body">
+          {`Not assessed yet. ${props.issue.source.name} is still learning until ${clock(until)}: what its logs show is recorded but not sent to the model until then. Once learning ends this is assessed, and it alerts only if it gets worse or comes back. `}
+          <LearnMore />
+        </p>
+      </Panel>
+    );
+  }
   if (verdict === null) {
     return (
       <Panel title="Assessment">
