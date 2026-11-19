@@ -46,14 +46,16 @@ export function SignIn(props: {
   return (
     <Bare>
       <main class="narrow">
-        <h1>Sign in</h1>
+        <div class="page-head">
+          <h1>Sign in</h1>
+        </div>
         {props.notice !== undefined && (
           <p class="notice neutral" role="status">
             {props.notice}
           </p>
         )}
-        <form class="card" aria-label="Sign in" onSubmit={submit}>
-          <div class="content">
+        <form class="sign-in" aria-label="Sign in" onSubmit={submit}>
+          <div class="sign-in-fields">
             <TextField
               label="User name"
               value={username}
@@ -78,11 +80,11 @@ export function SignIn(props: {
             />
             <ErrorAlert message={error} />
           </div>
-          <footer>
+          <div class="sign-in-foot">
             <Button type="submit" primary disabled={busy}>
               Sign in
             </Button>
-          </footer>
+          </div>
         </form>
       </main>
     </Bare>

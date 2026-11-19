@@ -42,6 +42,19 @@ const DELIVERED: Record<string, Shown> = {
   none: ["quiet", "Not sent"],
 };
 
+// A digest's categories. A still-open item is quiet when it waits for the
+// digest, as an open issue is.
+const DIGEST_ITEMS: Record<string, Shown> = {
+  new: ["new", "New"],
+  worse: ["worse", "Worse"],
+  open: ["new", "Still open"],
+  fixed: ["done", "Fixed"],
+};
+
+const RULES: Record<string, Shown> = {
+  problem: ["new", "Problem"],
+};
+
 const STATUSES: Record<string, string> = {
   new: "New",
   untriaged: "Untriaged",
@@ -72,6 +85,30 @@ export function streamState(state: string): Shown {
 
 export function deliveredState(delivered: string): Shown {
   return shown(DELIVERED, delivered);
+}
+
+export function digestItemState(
+  category: string,
+  severity: string | null,
+): Shown {
+  if (category === "open" && (severity === "digest" || severity === "ignore")) {
+    return ["quiet", "Still open"];
+  }
+  return shown(DIGEST_ITEMS, category);
+}
+
+export function learningState(learning: boolean): Shown {
+  return learning ? ["quiet", "Learning"] : ["done", "Finished"];
+}
+
+export function reachState(reachable: boolean | null): Shown {
+  if (reachable === true) return ["quiet", "Reachable"];
+  if (reachable === false) return ["down", "Not reachable"];
+  return ["quiet", "Not checked yet"];
+}
+
+export function ruleState(state: string): Shown {
+  return shown(RULES, state);
 }
 
 export function statusWord(status: string): string {

@@ -4,6 +4,7 @@ import { expect, test } from "vitest";
 import { App } from "./app";
 import {
   authState,
+  deletedClassesIn,
   fill,
   healthy,
   press,
@@ -17,6 +18,22 @@ test("says so when the hub cannot be reached", async () => {
   render(<App />);
   expect(await screen.findByText("Hub is not responding")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+});
+
+test("the unavailable page is a ruled section under its title", async () => {
+  stubApi({});
+  render(<App />);
+  const said = await screen.findByText("Hub is not responding");
+  expect(screen.getByRole("heading", { level: 1, name: "Panoptes" })).toBe(
+    document.querySelector(".page-head h1"),
+  );
+  expect(said.closest(".panel")).toHaveClass("headless");
+  expect(
+    within(said.closest(".panel") as HTMLElement).getByRole("button", {
+      name: "Try again",
+    }),
+  ).not.toHaveClass("primary");
+  expect(deletedClassesIn()).toEqual([]);
 });
 
 test("says so when the hub is up but cannot read its database", async () => {
@@ -171,6 +188,10 @@ test("unknown paths show No such page inside the shell", async () => {
   expect(
     await screen.findByRole("heading", { level: 1, name: "No such page" }),
   ).toBeInTheDocument();
+  expect(
+    screen.getByText(/There is no page at this address/).closest(".panel"),
+  ).toHaveClass("headless");
+  expect(deletedClassesIn()).toEqual([]);
   const side = screen.getByRole("banner");
   expect(within(side).getByRole("link", { name: "Overview" })).toBeVisible();
   expect(

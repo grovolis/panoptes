@@ -126,6 +126,27 @@ export function saveSentence(label = "Save changes"): string {
   return within(bar).getByRole("status").textContent;
 }
 
+// The classes whose rules the redesign deleted; no element may carry one.
+export const DELETED_CLASSES = [
+  "badge",
+  "card",
+  "card-group",
+  "setup-card",
+  "banner",
+  "pipe",
+  "feed",
+  "side",
+  "columns",
+  "col",
+  "filters",
+  "panel-actions",
+  "form-actions",
+];
+
+export function deletedClassesIn(root: ParentNode = document): string[] {
+  return DELETED_CLASSES.filter((name) => root.querySelector(`.${name}`));
+}
+
 type Routes = Parameters<typeof stubApi>[0];
 
 /** Stubs what every signed-in page reads, plus the given routes. */

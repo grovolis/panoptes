@@ -13,6 +13,7 @@ import { ago, approx, clock, count, plural } from "../format";
 import { LEVELS } from "../issues/issue";
 import { Link } from "../router";
 import { COST_UNKNOWN } from "../settings/volume";
+import { learningState } from "../states";
 import {
   Button,
   ErrorAlert,
@@ -122,6 +123,11 @@ function Confirm(props: {
   );
 }
 
+function LearningState(props: { learning: boolean }) {
+  const [mark, word] = learningState(props.learning);
+  return <State mark={mark}>{word}</State>;
+}
+
 function Sources(props: { sources: Entry[]; onEnded: (entry: Entry) => void }) {
   const [asking, setAsking] = useState<number | null>(null);
   const ending = useAction();
@@ -188,11 +194,7 @@ function Sources(props: { sources: Entry[]; onEnded: (entry: Entry) => void }) {
                 </span>
               </td>
               <td>
-                {entry.learning ? (
-                  <State mark="quiet">Learning</State>
-                ) : (
-                  <State mark="done">Finished</State>
-                )}
+                <LearningState learning={entry.learning} />
               </td>
               <td class="period">
                 <span>

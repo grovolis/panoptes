@@ -4,6 +4,7 @@ import html from "../index.html?raw";
 import licence from "../public/fonts/OFL.txt?raw";
 import font from "../public/fonts/archivo.woff2?inline";
 import css from "./style.css?raw";
+import { DELETED_CLASSES } from "./test-helpers";
 
 const TOKENS = {
   page: ["#ffffff", "#0e131c"],
@@ -138,6 +139,29 @@ test("no old token name is left", () => {
 test("no uppercase labels and no shadows", () => {
   expect(css).not.toMatch(/text-transform:\s*uppercase/);
   expect(css).not.toMatch(/box-shadow/);
+});
+
+test("no rule is left for a class the redesign deleted", () => {
+  for (const name of DELETED_CLASSES) {
+    expect(css, name).not.toMatch(new RegExp(`\\.${name}(?![\\w-])`));
+  }
+});
+
+test("the page itself never scrolls sideways", () => {
+  for (const selector of ["html", "body", "main", ".page"]) {
+    const rules = [
+      ...css.matchAll(
+        new RegExp(
+          `(?:^|[},])\\s*${selector.replace(".", "\\.")}\\s*\\{`,
+          "gm",
+        ),
+      ),
+    ];
+    for (const found of rules) {
+      const body = block(css.slice(found.index), /\{/);
+      expect(body, selector).not.toMatch(/overflow(-x)?\s*:\s*(scroll|auto)/);
+    }
+  }
 });
 
 test("nothing is fetched from another site", () => {

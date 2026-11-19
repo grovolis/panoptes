@@ -10,6 +10,7 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import { App } from "../app";
 import {
+  deletedClassesIn,
   fill,
   press,
   signedInRoutes,
@@ -206,6 +207,27 @@ test("with no stream chosen the page asks for one", async () => {
   ).toBeInTheDocument();
   await screen.findByRole("option", { name: "app" });
   expect(fetched.to("GET /api/streams/11/logs")).toHaveLength(0);
+  expect(
+    screen.getByText("Choose a stream to read its logs.").closest(".panel"),
+  ).toHaveClass("headless");
+  expect(deletedClassesIn()).toEqual([]);
+});
+
+test("the choices are one row of controls and stderr and the level are facts", async () => {
+  const now = Date.now();
+  open(
+    "/logs?stream=11",
+    logs([event(now - MIN, { stderr: true, level: 40, text: "failed" })]),
+  );
+  const list = await screen.findByRole("list", { name: "Events" });
+  const form = screen.getByRole("form", { name: "Choose the logs" });
+  expect(form).toHaveClass("log-tools");
+  expect(within(form).getByRole("button", { name: "Show" })).toHaveClass(
+    "primary",
+  );
+  expect(within(list).getByText("stderr")).toHaveClass("fact");
+  expect(within(list).getByText("Error")).toHaveClass("fact");
+  expect(deletedClassesIn()).toEqual([]);
 });
 
 test("the hub's refusal is shown as it gave it", async () => {
