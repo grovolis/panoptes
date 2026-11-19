@@ -2,7 +2,14 @@ import { fireEvent, render, screen, within } from "@testing-library/preact";
 import { expect, test, vi } from "vitest";
 
 import { App } from "../app";
-import { authState, fill, healthy, press, stubApi } from "../test-helpers";
+import {
+  authState,
+  deletedClassesIn,
+  fill,
+  healthy,
+  press,
+  stubApi,
+} from "../test-helpers";
 
 const account = {
   secret: "ABCDABCDABCDABCD",
@@ -1349,4 +1356,83 @@ test("a refused channel stays on the step with the hub's sentence and no secret"
   expect(
     screen.getByRole("heading", { name: "Add a notification channel" }),
   ).toBeInTheDocument();
+});
+
+// A step is a ruled section in the narrow column beside the steps, never a
+// card, and the step it names is the one marked current.
+function expectRuledStep(name: string) {
+  const heading = screen.getByRole("heading", { level: 2, name });
+  const step = heading.closest(".setup-step");
+  expect(step, name).not.toBeNull();
+  expect(step?.parentElement).toHaveClass("setup-main");
+  expect(deletedClassesIn(), name).toEqual([]);
+}
+
+test("every step is a ruled section in the narrow column, not a card", async () => {
+  await reachRecoveryCodes({
+    "GET /api/setup/docker": { body: docker },
+    "GET /api/sources": { body: { sources: [] } },
+    "POST /api/setup/home-assistant/skip": { status: 204 },
+    "GET /api/settings/presets": { body: { presets } },
+    "GET /api/settings/model": { body: model() },
+    "GET /api/settings/volume": { body: { preset: "balanced" } },
+    "GET /api/settings/pipeline": { body: pipeline },
+    "GET /api/settings/volume/preview": { body: preview },
+    [`GET ${NOTIFICATIONS}`]: { body: notifications() },
+  });
+  expectRuledStep("Save your recovery codes");
+  fireEvent.click(screen.getByLabelText("I have saved these codes"));
+  press("Continue");
+  await screen.findByText("Reachable");
+  expectRuledStep("Confirm the Docker host");
+  press("Continue");
+  await screen.findByRole("button", { name: "Skip for now" });
+  expectRuledStep("Add Home Assistant");
+  press("Skip for now");
+  await screen.findByLabelText("Provider");
+  expectRuledStep("Choose a model provider");
+  press("Skip, run without a model");
+  await screen.findByRole("radio", { name: "Frugal" });
+  expectRuledStep("Choose volume and privacy");
+  press("Continue");
+  await screen.findByRole("form", { name: "Add a channel" });
+  expectRuledStep("Add a notification channel");
+});
+
+test("the first two steps are ruled sections too", async () => {
+  stubApi({
+    "GET /api/health": healthy,
+    "GET /api/auth/state": authState({ account: false, csrf: "token-start" }),
+    "POST /api/setup/account": { body: account },
+  });
+  render(<App />);
+  await screen.findByRole("heading", { name: "Create your account" });
+  expectRuledStep("Create your account");
+  fill("Setup code", "abcde-fghjk");
+  fill("User name", "owner");
+  fill("Password", "a long synthetic passphrase");
+  fill("Repeat the password", "a long synthetic passphrase");
+  press("Continue");
+  await screen.findByRole("heading", { name: "Add a second factor" });
+  expectRuledStep("Add a second factor");
+});
+
+test("the Docker host's reach is a state with its mark", async () => {
+  stubApi({
+    "GET /api/auth/state": authState({
+      signed_in: true,
+      setup_complete: false,
+    }),
+    "GET /api/setup/docker": [
+      { body: { ...docker, reachable: false } },
+      { body: { ...docker, reachable: null } },
+    ],
+  });
+  render(<App />);
+  expect(await screen.findByText("Not reachable")).toHaveClass("state", "down");
+  press("Check again");
+  expect(await screen.findByText("Not checked yet")).toHaveClass(
+    "state",
+    "quiet",
+  );
 });

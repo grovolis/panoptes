@@ -61,13 +61,17 @@ function Unavailable(props: { onRetry: () => void }) {
       : describeHealth(health);
   return (
     <main class="narrow">
-      <h1>Panoptes</h1>
-      <p role="status" class="notice">
-        {text}
-      </p>
-      <div class="actions">
-        <Button onClick={props.onRetry}>Try again</Button>
+      <div class="page-head">
+        <h1>Panoptes</h1>
       </div>
+      <section class="panel headless" aria-label="The hub">
+        <div class="body stack">
+          <p role="status">{text}</p>
+          <div class="actions">
+            <Button onClick={props.onRetry}>Try again</Button>
+          </div>
+        </div>
+      </section>
     </main>
   );
 }
@@ -239,7 +243,7 @@ function pageFor(
     body: (
       <>
         <PageHead title="No such page" />
-        <section class="panel">
+        <section class="panel headless">
           <p class="body muted">
             There is no page at this address.{" "}
             <Link href="/">Go to the dashboard</Link>

@@ -10,6 +10,7 @@ import { expect, test } from "vitest";
 import { App } from "../app";
 import { clock } from "../format";
 import {
+  deletedClassesIn,
   fill,
   press,
   signedInRoutes,
@@ -102,6 +103,18 @@ test("the rules are a table of what each matches", async () => {
   expect(
     within(pattern).getByRole("link", { name: "Device <b>not</b> responding" }),
   ).toHaveAttribute("href", "/issues/42");
+});
+
+test("the rules span the page and the form to add one follows them", async () => {
+  open({ "GET /api/ignore-rules": rules([rule()]) });
+  await screen.findByRole("table");
+  const listed = screen.getByRole("region", { name: "Rules" });
+  const adding = screen.getByRole("region", { name: "Add a rule" });
+  expect(listed.parentElement).toHaveClass("rules-page");
+  expect(adding.parentElement).toBe(listed.parentElement);
+  expect(listed.nextElementSibling).toBe(adding);
+  expect(adding.querySelectorAll(".btn.primary")).toHaveLength(1);
+  expect(deletedClassesIn()).toEqual([]);
 });
 
 test("a rule with a problem shows it", async () => {

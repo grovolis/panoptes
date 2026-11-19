@@ -1,8 +1,15 @@
-import { fireEvent, render, screen } from "@testing-library/preact";
+import { fireEvent, render, screen, within } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import { App } from "../app";
-import { authState, fill, healthy, press, stubApi } from "../test-helpers";
+import {
+  authState,
+  deletedClassesIn,
+  fill,
+  healthy,
+  press,
+  stubApi,
+} from "../test-helpers";
 
 async function openSignIn(extra: Parameters<typeof stubApi>[0] = {}) {
   const fetched = stubApi({
@@ -117,6 +124,18 @@ test("after a recovery code with three or fewer left, a notice says how many rem
       name: "Account and security",
     }),
   ).toBeInTheDocument();
+});
+
+test("the form is a ruled section in a narrow column with one filled button", async () => {
+  await openSignIn();
+  const form = screen.getByRole("form", { name: "Sign in" });
+  expect(form).toHaveClass("sign-in");
+  expect(form.closest("main")).toHaveClass("narrow");
+  expect(form.querySelectorAll(".btn.primary")).toHaveLength(1);
+  expect(within(form).getByRole("button", { name: "Sign in" })).toHaveClass(
+    "primary",
+  );
+  expect(deletedClassesIn()).toEqual([]);
 });
 
 test("a recovery code with plenty left gives no notice, and the last one says so", async () => {

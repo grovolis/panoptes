@@ -300,7 +300,7 @@ function Events(props: { events: Shown[] }) {
               <time dateTime={new Date(ms).toISOString()}>
                 {precise(ms, now)}
               </time>
-              {event.stderr && <span class="tag">stderr</span>}
+              {event.stderr && <Fact>stderr</Fact>}
               {levelFact(event.level)}
             </div>
             <pre class="log-text">
@@ -395,7 +395,7 @@ export function Logs() {
     <>
       <PageHead title="Logs" />
       <form
-        class="filters log-form"
+        class="log-tools"
         aria-label="Choose the logs"
         onSubmit={(event) => {
           event.preventDefault();
@@ -521,7 +521,7 @@ export function Logs() {
         )}
       </form>
       {choice.stream === "" ? (
-        <section class="panel">
+        <section class="panel headless">
           <p class="body muted">
             {noStreams
               ? "There are no streams to read yet."

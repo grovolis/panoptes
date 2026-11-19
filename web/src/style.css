@@ -448,15 +448,6 @@ footer.hub {
   margin-top: var(--s1);
 }
 
-.panel-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--s2);
-  padding: var(--s3) var(--s4);
-  border-top: 1px solid var(--rule);
-}
-
 .row {
   display: flex;
   flex-wrap: wrap;
@@ -975,77 +966,40 @@ textarea.input {
   overflow-wrap: anywhere;
 }
 
-/* Cards: the setup steps and the sign-in form. */
-/* Ruled like a section, with no box. */
-.card {
+/* A section with no heading of its own, under the page title: the ink rule
+   still opens it. */
+.panel.headless {
+  border-top: 1px solid var(--ink);
+}
+
+/* Sign-in: the page title, then the fields under an ink rule and the one
+   filled button at their foot. */
+.sign-in {
   min-width: 0;
   border-top: 1px solid var(--ink);
 }
 
-.card > header {
-  display: grid;
-  gap: 6px;
-  padding: var(--s5) var(--s5) 0;
-}
-
-.card > header h2 {
-  font-size: 18px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-}
-
-.card > header p {
-  color: var(--ink2);
-}
-
-.card > .content {
+.sign-in-fields {
   display: grid;
   gap: var(--s4);
-  padding: var(--s5);
+  padding: var(--s4) 0;
 }
 
-.card > footer {
+.sign-in-foot {
   display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--s2);
-  padding: var(--s4) var(--s5);
+  padding: var(--s4) 0 0;
   border-top: 1px solid var(--rule);
 }
 
-.card > footer .left {
-  margin-right: auto;
-  color: var(--ink2);
-  font-size: 13px;
-}
-
 @media (max-width: 719px) {
-  .card > header {
-    padding: var(--s4) var(--s4) 0;
-  }
-
-  .card > .content {
-    padding: var(--s4);
-  }
-
-  .card > footer {
-    flex-wrap: wrap;
-    padding: var(--s3) var(--s4);
-  }
-
-  .card > footer .btn,
-  .panel-actions .btn,
-  .key-field .actions .btn,
-  .form-actions .btn {
+  .sign-in-foot .btn,
+  .key-field .actions .btn {
     flex: 1;
   }
-
-  .card > footer .left {
-    flex-basis: 100%;
-  }
 }
 
-/* Setup */
+/* Setup: the steps at the side, and each step a ruled section in a narrow
+   column, its heading over an ink rule and what completes it at its foot. */
 .setup {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1055,18 +1009,72 @@ textarea.input {
   padding: var(--s5) var(--s4) var(--s7);
 }
 
-.setup-card {
+.setup-main {
+  min-width: 0;
+  max-width: 640px;
+}
+
+.setup-step {
   min-width: 0;
 }
 
-/* The channel pieces are the settings page's, made for a panel; in the card
-   the card's own padding does that work. */
-.setup-card .content > .body {
+.setup-step > header {
+  display: grid;
+  gap: 6px;
+  padding-bottom: var(--s3);
+  border-bottom: 1px solid var(--ink);
+}
+
+.setup-step > header h2 {
+  font-size: 16px;
+  font-weight: 650;
+  font-stretch: 104%;
+}
+
+.setup-step > header p {
+  color: var(--ink2);
+}
+
+.setup-body {
+  display: grid;
+  gap: var(--s4);
+  padding: var(--s4) 0 var(--s5);
+}
+
+.setup-step > footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s2) var(--s3);
+  padding-top: var(--s4);
+  border-top: 1px solid var(--rule);
+}
+
+.setup-step > footer .left {
+  margin-right: auto;
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+/* The channel pieces are the settings page's, made for a panel; in a step
+   the column's own edge does that work. */
+.setup-body > .body {
   padding: 0;
 }
 
-.setup-card .channels {
+.setup-step .channels {
   border-block: 1px solid var(--rule);
+}
+
+@media (max-width: 719px) {
+  .setup-step > footer .btn {
+    flex: 1;
+  }
+
+  .setup-step > footer .left {
+    flex-basis: 100%;
+  }
 }
 
 .intro h1 {
@@ -1171,13 +1179,13 @@ textarea.input {
 }
 
 /* A step with more than one choice, such as volume and privacy. */
-.card-group {
+.setup-group {
   display: grid;
   min-width: 0;
   gap: var(--s3);
 }
 
-.card-group h3 {
+.setup-group h3 {
   font-size: 14px;
   font-weight: 600;
 }
@@ -1350,25 +1358,13 @@ textarea.input {
   font-weight: 600;
 }
 
-.columns,
-.col {
+/* Ignore rules: the rules across the page, and the form to add one under
+   them. */
+.rules-page {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  align-content: start;
-  gap: var(--s4);
+  gap: var(--s5);
   min-width: 0;
-}
-
-@media (min-width: 1180px) {
-  .columns {
-    grid-template-columns: minmax(0, 8fr) minmax(0, 4fr);
-    align-items: start;
-    gap: var(--s5);
-  }
-
-  .col {
-    gap: var(--s5);
-  }
 }
 
 .badges {
@@ -2853,18 +2849,32 @@ a.btn.quiet:hover {
   overflow-wrap: anywhere;
 }
 
-/* Filters: a row of fields above a list, wrapping onto more rows as the
-   screen narrows. */
-.filters {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
-  align-items: end;
+/* The logs' choices: one row of labelled controls across the page, wrapping
+   onto more rows as the screen narrows. */
+.log-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
   gap: var(--s3) var(--s4);
-  max-width: 1040px;
 }
 
-.filters .form-note {
-  grid-column: 1 / -1;
+.log-tools > .field {
+  flex: 1 1 200px;
+  max-width: 320px;
+}
+
+.log-tools .form-note {
+  flex-basis: 100%;
+}
+
+@media (max-width: 719px) {
+  .log-tools > .field {
+    max-width: none;
+  }
+
+  .log-tools .filter-actions {
+    flex-basis: 100%;
+  }
 }
 
 /* A toggle that is on: the selection colour, and a filled dot where an off
@@ -3102,7 +3112,9 @@ td.act {
   }
 
   .digests td.kind a,
-  .digest-items a {
+  .digest-items a,
+  .learned td.title a,
+  .rules td.matches a {
     display: inline-flex;
     align-items: center;
     min-height: 44px;
@@ -3309,13 +3321,49 @@ td.act {
 
 .digest-items li {
   display: grid;
-  gap: 2px;
+  grid-template-columns: 116px minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--s1) var(--s4);
   padding: var(--s3) var(--s4);
   overflow-wrap: anywhere;
 }
 
 .digest-items li + li {
   border-top: 1px solid var(--rule);
+}
+
+.digest-what {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+@media (max-width: 719px) {
+  .digest-items li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The model's three paragraphs read as an assessment does. */
+.digest-summary {
+  display: grid;
+  gap: var(--s2);
+}
+
+.digest-summary h3 {
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.digest-summary h3:not(:first-child) {
+  margin-top: var(--s3);
+}
+
+.digest-summary p {
+  max-width: 68ch;
+  font-size: 16px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
 }
 
 .digest-items a {

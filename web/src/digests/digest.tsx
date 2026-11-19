@@ -3,7 +3,8 @@ import { useEffect, useId, useRef, useState } from "preact/hooks";
 import { api, ApiError } from "../api";
 import { clock, count, dateOf, times } from "../format";
 import { Link } from "../router";
-import { Button, ErrorAlert, messageOf, PageHead, Panel } from "../ui";
+import { digestItemState } from "../states";
+import { Button, ErrorAlert, messageOf, PageHead, Panel, State } from "../ui";
 import { Delivered, KINDS, type DigestRow } from "./digests";
 
 type Item = {
@@ -74,7 +75,7 @@ function Summary(props: { summary: NonNullable<DigestBody["summary"]> }) {
   const { summary } = props;
   return (
     <Panel title="Summary">
-      <div class="body stack">
+      <div class="body digest-summary">
         <h3>What broke</h3>
         <Said text={summary.broke} />
         <h3>Still broken</h3>
@@ -92,29 +93,46 @@ function wherever(item: Item): string {
     : `${item.stream} on ${item.source}`;
 }
 
+function ItemState(props: { item: Item }) {
+  const [mark, word] = digestItemState(
+    props.item.category,
+    props.item.severity,
+  );
+  return (
+    <span class="digest-st">
+      <State mark={mark}>{word}</State>
+    </span>
+  );
+}
+
 function Category(props: { title: string; items: Item[] }) {
   return (
     <Panel title={props.title}>
       <ul class="digest-items">
         {props.items.map((item) => (
           <li key={item.issue_id}>
-            <Link href={`/issues/${String(item.issue_id)}`}>{item.title}</Link>
-            <span class="sub">
-              {[
-                wherever(item),
-                item.severity === null
-                  ? null
-                  : (SEVERITIES[item.severity] ?? item.severity),
-                item.kind === "observation"
-                  ? null
-                  : `Seen ${times(item.count)}`,
-                item.flapping ? "Keeps coming back" : null,
-                item.known_since_learning ? "There since learning" : null,
-              ]
-                .filter((part) => part !== null)
-                .join(" · ")}
-            </span>
-            {item.summary !== "" && <span class="said">{item.summary}</span>}
+            <ItemState item={item} />
+            <div class="digest-what">
+              <Link href={`/issues/${String(item.issue_id)}`}>
+                {item.title}
+              </Link>
+              <span class="sub">
+                {[
+                  wherever(item),
+                  item.severity === null
+                    ? null
+                    : (SEVERITIES[item.severity] ?? item.severity),
+                  item.kind === "observation"
+                    ? null
+                    : `Seen ${times(item.count)}`,
+                  item.flapping ? "Keeps coming back" : null,
+                  item.known_since_learning ? "There since learning" : null,
+                ]
+                  .filter((part) => part !== null)
+                  .join(" · ")}
+              </span>
+              {item.summary !== "" && <span class="said">{item.summary}</span>}
+            </div>
           </li>
         ))}
       </ul>
@@ -215,7 +233,7 @@ function Loaded(props: { digest: DigestBody }) {
           </Panel>
         )}
         {digest.kind === "all_clear" && (
-          <section class="panel" aria-label="All clear">
+          <section class="panel headless" aria-label="All clear">
             <div class="body">
               <p>Nothing to report for this period.</p>
               {!hasCounts && <LeftOut left={digest} />}
@@ -279,7 +297,7 @@ export function Digest(props: { id: string }) {
           <PageHead title="No such digest">
             <Crumbs />
           </PageHead>
-          <section class="panel">
+          <section class="panel headless">
             <p class="body muted">
               There is no digest at this address.{" "}
               <Link href="/digests">Go to the digests</Link>

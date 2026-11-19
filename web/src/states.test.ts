@@ -2,8 +2,12 @@ import { expect, test } from "vitest";
 
 import {
   deliveredState,
+  digestItemState,
   issueState,
+  learningState,
   needState,
+  reachState,
+  ruleState,
   sourceState,
   streamState,
 } from "./states";
@@ -84,7 +88,42 @@ test.each([
   expect(issueState(issue)).toEqual([mark, word]);
 });
 
+test.each([
+  ["new", null, "new", "New"],
+  ["worse", "alert", "worse", "Worse"],
+  ["open", "alert", "new", "Still open"],
+  ["open", null, "new", "Still open"],
+  ["open", "digest", "quiet", "Still open"],
+  ["fixed", "alert", "done", "Fixed"],
+])(
+  "a digest item that is %s at severity %s is %s, %s",
+  (category, severity, mark, word) => {
+    expect(digestItemState(category, severity)).toEqual([mark, word]);
+  },
+);
+
+test.each([
+  [true, "quiet", "Learning"],
+  [false, "done", "Finished"],
+])("a source whose learning is %s is %s, %s", (learning, mark, word) => {
+  expect(learningState(learning)).toEqual([mark, word]);
+});
+
+test.each([
+  [true, "quiet", "Reachable"],
+  [false, "down", "Not reachable"],
+  [null, "quiet", "Not checked yet"],
+])("a Docker host whose reach is %s is %s, %s", (reachable, mark, word) => {
+  expect(reachState(reachable)).toEqual([mark, word]);
+});
+
+test("a rule with a problem is new, Problem", () => {
+  expect(ruleState("problem")).toEqual(["new", "Problem"]);
+});
+
 test("a value the page does not know is quiet and shown as it came", () => {
+  expect(digestItemState("later", null)).toEqual(["quiet", "later"]);
+  expect(ruleState("later")).toEqual(["quiet", "later"]);
   expect(needState("later")).toEqual(["quiet", "later"]);
   expect(sourceState("later")).toEqual(["quiet", "later"]);
   expect(streamState("later")).toEqual(["quiet", "later"]);

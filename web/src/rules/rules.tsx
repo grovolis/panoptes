@@ -11,6 +11,7 @@ import { api, ApiError } from "../api";
 import type { Ref } from "../dashboard/dashboard";
 import { clock, plural } from "../format";
 import { Link } from "../router";
+import { ruleState } from "../states";
 import { StreamOptions, useSources } from "../streams";
 import {
   Button,
@@ -47,6 +48,8 @@ const KINDS: Record<string, string> = {
   stream: "Whole stream",
   fingerprint: "Issue pattern",
 };
+
+const PROBLEM = ruleState("problem");
 
 // The hub's sentences that are about the stream or the note rather than the
 // pattern, so that each goes under its own field.
@@ -175,7 +178,7 @@ function Rules(props: {
                 <Matches rule={rule} />
                 {rule.problem !== null && (
                   <span class="sub rule-problem">
-                    <State mark="new">Problem</State>
+                    <State mark={PROBLEM[0]}>{PROBLEM[1]}</State>
                     <span>{rule.problem}</span>
                   </span>
                 )}
@@ -441,48 +444,44 @@ export function IgnoreRules() {
       <p role="status" aria-live="polite" class="result notice ok">
         {result}
       </p>
-      <div class="columns">
-        <div class="col">
-          <Panel title="Rules">
-            {shown.kind === "loading" && (
-              <p class="body muted">Reading the rules</p>
-            )}
-            {shown.kind === "failed" && (
-              <div class="body stack">
-                <ErrorAlert message={shown.message} />
-                <div class="actions">
-                  <Button
-                    onClick={() => {
-                      void load();
-                    }}
-                  >
-                    Try again
-                  </Button>
-                </div>
+      <div class="rules-page">
+        <Panel title="Rules">
+          {shown.kind === "loading" && (
+            <p class="body muted">Reading the rules</p>
+          )}
+          {shown.kind === "failed" && (
+            <div class="body stack">
+              <ErrorAlert message={shown.message} />
+              <div class="actions">
+                <Button
+                  onClick={() => {
+                    void load();
+                  }}
+                >
+                  Try again
+                </Button>
               </div>
-            )}
-            {shown.kind === "shown" &&
-              (shown.rules.length === 0 ? (
-                <p ref={empty} class="body muted" tabIndex={-1}>
-                  No ignore rules yet.
-                </p>
-              ) : (
-                <Rules rules={shown.rules} onDeleted={deleted} />
-              ))}
-          </Panel>
-        </div>
-        <div class="col">
-          <AddRule
-            onAdded={(resolved) => {
-              setResult(
-                resolved === 0
-                  ? "Added."
-                  : `Added. It resolved ${plural(resolved, "open issue")}.`,
-              );
-              void load(true);
-            }}
-          />
-        </div>
+            </div>
+          )}
+          {shown.kind === "shown" &&
+            (shown.rules.length === 0 ? (
+              <p ref={empty} class="body muted" tabIndex={-1}>
+                No ignore rules yet.
+              </p>
+            ) : (
+              <Rules rules={shown.rules} onDeleted={deleted} />
+            ))}
+        </Panel>
+        <AddRule
+          onAdded={(resolved) => {
+            setResult(
+              resolved === 0
+                ? "Added."
+                : `Added. It resolved ${plural(resolved, "open issue")}.`,
+            );
+            void load(true);
+          }}
+        />
       </div>
     </>
   );

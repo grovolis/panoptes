@@ -9,7 +9,7 @@ import { expect, test } from "vitest";
 
 import { App } from "../app";
 import { dateOf } from "../format";
-import { signedInRoutes, stubApi } from "../test-helpers";
+import { deletedClassesIn, signedInRoutes, stubApi } from "../test-helpers";
 
 const DAY = 86_400_000;
 const END = new Date(2026, 10, 12, 8, 0).getTime();
@@ -63,6 +63,9 @@ test("digests list shows kinds as words", async () => {
     within(table).getByRole("link", { name: dateOf(END) }),
   ).toHaveAttribute("href", "/digests/3");
   expect(within(table).getByText("Failed")).toHaveClass("state", "new");
+  expect(within(table).getByText("Sent")).toHaveClass("state", "done");
+  expect(table).toHaveClass("stack-sm");
+  expect(deletedClassesIn()).toEqual([]);
   expect(
     screen.getByRole("link", { name: "Digests", current: "page" }),
   ).toBeInTheDocument();

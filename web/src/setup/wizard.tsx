@@ -28,6 +28,7 @@ import {
   useVolumePrivacy,
 } from "../settings/volume";
 import { Bare } from "../shell";
+import { reachState } from "../states";
 import {
   Button,
   CopyButton,
@@ -111,13 +112,13 @@ function SetupLayout(props: { now: number; children: ComponentChildren }) {
           </p>
           <Steps now={props.now} />
         </div>
-        <div class="setup-card">{props.children}</div>
+        <div class="setup-main">{props.children}</div>
       </main>
     </Bare>
   );
 }
 
-function CardHead(props: { id: string; title: string; lead?: string }) {
+function StepHead(props: { id: string; title: string; lead?: string }) {
   return (
     <header>
       <h2 id={props.id}>{props.title}</h2>
@@ -151,13 +152,13 @@ function Account(props: { onPending: (pending: Pending) => void }) {
 
   const id = useId();
   return (
-    <form class="card" aria-labelledby={id} onSubmit={submit}>
-      <CardHead
+    <form class="setup-step" aria-labelledby={id} onSubmit={submit}>
+      <StepHead
         id={id}
         title="Create your account"
         lead="This is the only account. You will add a second factor next."
       />
-      <div class="content">
+      <div class="setup-body">
         <TextField
           label="Setup code"
           value={setupCode}
@@ -229,13 +230,13 @@ function SecondFactor(props: {
 
   const id = useId();
   return (
-    <form class="card" aria-labelledby={id} onSubmit={submit}>
-      <CardHead
+    <form class="setup-step" aria-labelledby={id} onSubmit={submit}>
+      <StepHead
         id={id}
         title="Add a second factor"
         lead="Scan the code with an authenticator app, then enter the six digits it shows."
       />
-      <div class="content two">
+      <div class="setup-body two">
         <div class="qr">
           <img
             src={props.pending.qr}
@@ -292,13 +293,13 @@ function Codes(props: { codes: string[]; onContinue: () => void }) {
   const [saved, setSaved] = useState(false);
   const id = useId();
   return (
-    <section class="card" aria-labelledby={id}>
-      <CardHead
+    <section class="setup-step" aria-labelledby={id}>
+      <StepHead
         id={id}
         title="Save your recovery codes"
         lead="Each code signs you in once if you lose your authenticator. They are shown only now, so keep them somewhere safe."
       />
-      <div class="content">
+      <div class="setup-body">
         <RecoveryCodes codes={props.codes} />
         <label class="check">
           <input
@@ -321,11 +322,8 @@ function Codes(props: { codes: string[]; onContinue: () => void }) {
 }
 
 function reachability(docker: Docker) {
-  if (docker.reachable === true) return <State mark="quiet">Reachable</State>;
-  if (docker.reachable === false) {
-    return <State mark="down">Not reachable</State>;
-  }
-  return <State mark="quiet">Not checked yet</State>;
+  const [mark, word] = reachState(docker.reachable);
+  return <State mark={mark}>{word}</State>;
 }
 
 function Choice(props: {
@@ -385,13 +383,13 @@ function DockerHost(props: { resumed: boolean; onContinue: () => void }) {
   }
 
   return (
-    <section class="card" aria-labelledby={id}>
-      <CardHead
+    <section class="setup-step" aria-labelledby={id}>
+      <StepHead
         id={id}
         title="Confirm the Docker host"
         lead="Panoptes reads the Docker on the machine it runs on, with GET requests only."
       />
-      <div class="content">
+      <div class="setup-body">
         {props.resumed && (
           <p class="notice">
             If you did not save your recovery codes, make new ones in{" "}
@@ -499,13 +497,13 @@ function HomeAssistant(props: { onContinue: () => void }) {
   }, []);
 
   return (
-    <section class="card" aria-labelledby={id}>
-      <CardHead
+    <section class="setup-step" aria-labelledby={id}>
+      <StepHead
         id={id}
         title="Add Home Assistant"
         lead="Panoptes can read the logs and health of Home Assistant beside Docker, and notice when it is updated. This is optional, and you can add it later on the Hosts page."
       />
-      <div class="content">
+      <div class="setup-body">
         {!loaded && (
           <p role="status" class="muted">
             Checking for Home Assistant.
@@ -624,13 +622,13 @@ function ModelProvider(props: { onContinue: () => void }) {
 
   const addressShown = preset !== undefined && takesAddress(preset);
   return (
-    <form class="card" aria-labelledby={id} onSubmit={submit} noValidate>
-      <CardHead
+    <form class="setup-step" aria-labelledby={id} onSubmit={submit} noValidate>
+      <StepHead
         id={id}
         title="Choose a model provider"
         lead="Panoptes sends what is left after its filters to this model to decide what matters. You can change it later in Settings."
       />
-      <div class="content">
+      <div class="setup-body">
         {presets === null && loadError === null && (
           <p role="status" class="muted">
             Loading the providers.
@@ -731,13 +729,13 @@ function VolumeAndPrivacy(props: { onContinue: () => void }) {
   const saving = v.choosing.busy || v.protecting.busy;
 
   return (
-    <section class="card" aria-labelledby={id}>
-      <CardHead
+    <section class="setup-step" aria-labelledby={id}>
+      <StepHead
         id={id}
         title="Choose volume and privacy"
         lead="How much is sent to the model, and what is hidden from it."
       />
-      <div class="content">
+      <div class="setup-body">
         {(volume === null || privacy === null) && v.loadError === null && (
           <p role="status" class="muted">
             Loading the settings.
@@ -745,7 +743,7 @@ function VolumeAndPrivacy(props: { onContinue: () => void }) {
         )}
         {volume !== null && privacy !== null && (
           <>
-            <section class="card-group" aria-labelledby={volumeId}>
+            <section class="setup-group" aria-labelledby={volumeId}>
               <h3 id={volumeId}>Volume</h3>
               {volume === "custom" && (
                 <p class="notice">
@@ -768,7 +766,7 @@ function VolumeAndPrivacy(props: { onContinue: () => void }) {
                 {v.chosen}
               </p>
             </section>
-            <section class="card-group" aria-labelledby={privacyId}>
+            <section class="setup-group" aria-labelledby={privacyId}>
               <h3 id={privacyId}>Privacy</h3>
               <PrivacyChoice value={privacy} onChoose={v.protect} />
               <ErrorAlert message={v.protecting.error} />
@@ -820,13 +818,13 @@ function NotificationChannels(props: { onDone: () => void }) {
   const loaded = !channels.loading && channels.error === null;
   const none = loaded && channels.channels.length === 0;
   return (
-    <section class="card" aria-labelledby={id}>
-      <CardHead
+    <section class="setup-step" aria-labelledby={id}>
+      <StepHead
         id={id}
         title="Add a notification channel"
         lead="Panoptes sends alerts, the daily digest and system notices to the channels you add here. You can add more in Settings."
       />
-      <div class="content">
+      <div class="setup-body">
         {channels.loading && (
           <p role="status" class="muted">
             Loading the channels.
@@ -901,10 +899,10 @@ export function Wizard(props: { from: 1 | 4; onDone: () => void }) {
   const [step, setStep] = useState<Step>(
     props.from === 1 ? { kind: "account" } : { kind: "docker" },
   );
-  let card;
+  let body;
   switch (step.kind) {
     case "account":
-      card = (
+      body = (
         <Account
           onPending={(pending) => {
             setStep({ kind: "second-factor", pending });
@@ -913,7 +911,7 @@ export function Wizard(props: { from: 1 | 4; onDone: () => void }) {
       );
       break;
     case "second-factor":
-      card = (
+      body = (
         <SecondFactor
           pending={step.pending}
           onOpened={(codes) => {
@@ -926,7 +924,7 @@ export function Wizard(props: { from: 1 | 4; onDone: () => void }) {
       );
       break;
     case "codes":
-      card = (
+      body = (
         <Codes
           codes={step.codes}
           onContinue={() => {
@@ -938,7 +936,7 @@ export function Wizard(props: { from: 1 | 4; onDone: () => void }) {
     case "docker":
       // Opened from the start, the owner saw the codes a moment ago; opened
       // after a reload or a sign-in, they may never have saved them.
-      card = (
+      body = (
         <DockerHost
           resumed={props.from === 4}
           onContinue={() => {
@@ -948,7 +946,7 @@ export function Wizard(props: { from: 1 | 4; onDone: () => void }) {
       );
       break;
     case "home-assistant":
-      card = (
+      body = (
         <HomeAssistant
           onContinue={() => {
             setStep({ kind: "model" });
@@ -957,7 +955,7 @@ export function Wizard(props: { from: 1 | 4; onDone: () => void }) {
       );
       break;
     case "model":
-      card = (
+      body = (
         <ModelProvider
           onContinue={() => {
             setStep({ kind: "volume" });
@@ -966,7 +964,7 @@ export function Wizard(props: { from: 1 | 4; onDone: () => void }) {
       );
       break;
     case "volume":
-      card = (
+      body = (
         <VolumeAndPrivacy
           onContinue={() => {
             setStep({ kind: "notifications" });
@@ -975,8 +973,8 @@ export function Wizard(props: { from: 1 | 4; onDone: () => void }) {
       );
       break;
     case "notifications":
-      card = <NotificationChannels onDone={props.onDone} />;
+      body = <NotificationChannels onDone={props.onDone} />;
       break;
   }
-  return <SetupLayout now={NOW[step.kind]}>{card}</SetupLayout>;
+  return <SetupLayout now={NOW[step.kind]}>{body}</SetupLayout>;
 }

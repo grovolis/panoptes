@@ -9,7 +9,13 @@ import { expect, test } from "vitest";
 
 import { App } from "../app";
 import { clock } from "../format";
-import { press, signedInRoutes, stubApi, type Reply } from "../test-helpers";
+import {
+  deletedClassesIn,
+  press,
+  signedInRoutes,
+  stubApi,
+  type Reply,
+} from "../test-helpers";
 
 type Body = Record<string, unknown>;
 
@@ -100,6 +106,9 @@ test("shows each source's learning and the patterns by count", async () => {
   expect(within(rows[0] as HTMLElement).getByText("Warning")).toBeVisible();
   expect(screen.getByText("2 of 7")).toBeInTheDocument();
   expect(document.querySelector("i")).toBeNull();
+  expect(sources).toHaveClass("stack-sm");
+  expect(patterns).toHaveClass("stack-sm");
+  expect(deletedClassesIn()).toEqual([]);
 });
 
 test("end learning asks to confirm and then posts", async () => {

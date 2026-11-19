@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 
 import { App } from "../app";
 import { dateOf } from "../format";
-import { signedInRoutes, stubApi } from "../test-helpers";
+import { deletedClassesIn, signedInRoutes, stubApi } from "../test-helpers";
 
 const DAY = 86_400_000;
 const END = new Date(2026, 10, 12, 8, 0).getTime();
@@ -187,6 +187,34 @@ test("groups the items by category, each linking to its issue", async () => {
     "Disk was full",
   );
   expect(screen.queryByRole("region", { name: "Worse" })).toBeNull();
+});
+
+test("each item leads with its state as a mark and a word", async () => {
+  open(
+    digest({
+      items: [
+        item(),
+        item({ issue_id: 5, title: "Slow", category: "worse" }),
+        item({
+          issue_id: 6,
+          title: "Backup failed",
+          category: "open",
+          severity: "digest",
+        }),
+        item({ issue_id: 7, title: "Disk was full", category: "fixed" }),
+      ],
+    }),
+  );
+  await screen.findByRole("heading", { level: 1, name: /^Digest for/ });
+  const stateIn = (region: string) =>
+    screen.getByRole("region", { name: region }).querySelector("li .state");
+  expect(stateIn("New")).toHaveClass("new");
+  expect(stateIn("New")).toHaveTextContent("New");
+  expect(stateIn("Worse")).toHaveClass("worse");
+  expect(stateIn("Still open")).toHaveClass("quiet");
+  expect(stateIn("Still open")).toHaveTextContent("Still open");
+  expect(stateIn("Fixed")).toHaveClass("done");
+  expect(deletedClassesIn()).toEqual([]);
 });
 
 test("the counts for each source and stream are a table", async () => {
