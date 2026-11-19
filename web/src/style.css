@@ -4634,9 +4634,12 @@ td.act {
 }
 
 .hosts-page .hrow .name a {
+  display: block;
+  overflow: hidden;
   color: var(--ink);
   font-weight: 600;
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .hosts-page .hrow .name .k {
@@ -4870,10 +4873,15 @@ td.act {
 }
 
 @media (pointer: coarse) {
-  .hosts-page .hrow .name a,
   .host-foot a {
     display: inline-flex;
     align-items: center;
     min-height: 44px;
+  }
+
+  /* A block, so that a long name still ends in its ellipsis. */
+  .hosts-page .hrow .name a {
+    min-height: 44px;
+    line-height: 44px;
   }
 }

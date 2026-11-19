@@ -182,7 +182,9 @@ export function HostFrame(props: {
             {hostInitials(source.name)}
           </span>
           <span class="who">
-            <Link href={`/hosts/${String(source.id)}`}>{source.name}</Link>
+            <Link href={`/hosts/${String(source.id)}`} title={source.name}>
+              {source.name}
+            </Link>
             <span class="k">{kindLine(source.kind)}</span>
           </span>
         </span>

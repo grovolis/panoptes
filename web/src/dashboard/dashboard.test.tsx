@@ -1182,3 +1182,23 @@ test("long titles and names shrink inside their cells, never widening the page",
   expect(rule(".need .t")).toContain("overflow-wrap: anywhere;");
   expect(rule(".need .tile")).toContain("position: relative;");
 });
+
+test("a long host name carries its whole self as a title in the lane and on its card", async () => {
+  const name = "production-database-replica-in-the-far-cupboard-01";
+  open(
+    dashboard({
+      verdict: { state: "attention", needs: 1 },
+      needs: [need({ source: { id: 1, name } })],
+      sources: [source({ name })],
+    }),
+  );
+  await screen.findByText("1 issue needs your attention");
+  const lane = document.querySelector<HTMLElement>(
+    ".lane:not(.lane-head) .name b",
+  );
+  expect(lane).toHaveTextContent(name);
+  expect(lane).toHaveAttribute("title", name);
+  const card = document.querySelector<HTMLElement>("a.need .where span");
+  expect(card).toHaveTextContent(name);
+  expect(card).toHaveAttribute("title", name);
+});

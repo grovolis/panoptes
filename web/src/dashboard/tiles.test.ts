@@ -19,6 +19,13 @@ test.each([
   ["  spaced   out  ", "SO"],
   ["élan", "ÉL"],
   ["x".repeat(80), "XX"],
+  // A numbered host takes the last digit of its number, so that a row of
+  // them tells apart.
+  ["web-10", "W0"],
+  ["web-11", "W1"],
+  ["docker-host-01", "D1"],
+  ["docker-host-02", "D2"],
+  ["production-web-2", "P2"],
 ])("%s is %s", (name, tile) => {
   expect(hostInitials(name)).toBe(tile);
 });

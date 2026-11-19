@@ -66,7 +66,7 @@ function Row(props: { need: Need; kinds: Map<number, string>; now: number }) {
           <span class="m">
             <State mark={mark}>{word}</State>
             <span class="where">
-              <span>{need.source.name}</span>
+              <span title={need.source.name}>{need.source.name}</span>
               {line !== null && <span>{line}</span>}
             </span>
           </span>

@@ -448,13 +448,13 @@ type RowContext = {
 
 function Where(props: { issue: IssueRow; context: RowContext }) {
   const { issue, context } = props;
+  const host = sourceLabel(
+    context.kinds.get(issue.source.id),
+    issue.source.name,
+  );
   return (
     <span class="where">
-      {!context.named && (
-        <b>
-          {sourceLabel(context.kinds.get(issue.source.id), issue.source.name)}
-        </b>
-      )}
+      {!context.named && <b title={host}>{host}</b>}
       <span>{streamText(issue, context.kinds)}</span>
     </span>
   );

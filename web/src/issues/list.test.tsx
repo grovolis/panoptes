@@ -1151,3 +1151,21 @@ test("a stream or a search the hub would refuse is no filter", async () => {
     limit: "50",
   });
 });
+
+test("a card's host name carries its whole self as a title", async () => {
+  const name = "production-database-replica-in-the-far-cupboard-01";
+  open(
+    () =>
+      page([row({ id: 3, title: "Unit changed", source: { id: 4, name } })]),
+    "/issues?group=state",
+    streamsDashboard([source({ id: 4, name })]),
+  );
+  const link = await issueLink("Unit changed");
+  await waitFor(() => {
+    expect(link.querySelector(".where b")).toHaveAttribute(
+      "title",
+      link.querySelector(".where b")?.textContent ?? "",
+    );
+  });
+  expect(link.querySelector(".where b")).toHaveTextContent(name);
+});

@@ -413,7 +413,7 @@ export function Lanes(props: {
                         {hostInitials(source.name)}
                       </span>
                       <span class="who">
-                        <b>{source.name}</b>
+                        <b title={source.name}>{source.name}</b>
                         <small>{kindName(source.kind)}</small>
                       </span>
                     </span>
