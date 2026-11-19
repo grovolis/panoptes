@@ -3713,8 +3713,14 @@ a.btn.quiet:hover {
 }
 
 .issue-page .code-h .btn {
-  min-height: 28px;
   padding: 0 var(--s2);
+}
+
+/* Compact only where a pointer is precise; a touch screen keeps its 44 px. */
+@media (pointer: fine) {
+  .issue-page .code-h .btn {
+    min-height: 28px;
+  }
 }
 
 .issue-page .code-body {

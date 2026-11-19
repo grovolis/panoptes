@@ -184,6 +184,9 @@ export function Actions(props: {
   function unmute(undoPath: string) {
     const page = current.current;
     if (!page.onStart()) return;
+    // Undo's own button has gone with the toast, so the focus is looked for
+    // as after any other action of the row.
+    sent.current = "sent";
     void action
       .run(async () => {
         const row = await api<IssueRow>("POST", `${undoPath}/unmute`);

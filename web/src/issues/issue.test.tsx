@@ -1374,6 +1374,49 @@ test("a mute's toast offers Undo, which unmutes", async () => {
   ).toBeInTheDocument();
 });
 
+test("after Undo the focus rests on Mute, where the state now shows", async () => {
+  const until = Date.now() + 1440 * MIN;
+  open(
+    [
+      { body: detail() },
+      { body: detail({ muted: true, muted_until_ms: until }) },
+      { body: detail() },
+    ],
+    {
+      "POST /api/issues/42/mute": {
+        body: row({ muted: true, muted_until_ms: until }),
+      },
+      "POST /api/issues/42/unmute": { body: row() },
+    },
+  );
+  await screen.findByRole("heading", { level: 1 });
+  press("Mute…");
+  press("1 day");
+  await result(`Muted until ${clock(until)}.`);
+  // The mute's own focus has settled before the owner reaches for Undo.
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "Unmute" })).toHaveFocus();
+  });
+  const undo = within(toasted()).getByRole("button", { name: "Undo" });
+  undo.focus();
+  fireEvent.click(undo);
+  expect(document.body).toHaveFocus();
+  await result("Unmuted.");
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "Mute…" })).toHaveFocus();
+  });
+});
+
+test("the copy button is a 44 px target on a coarse pointer", () => {
+  // Its 28 px must not out-rank the coarse rule, so it is set for a fine
+  // pointer only.
+  const plain = css.replace(/@media[^{]*\{(?:[^{}]*\{[^}]*\})*[^}]*\}/g, "");
+  expect(plain).not.toMatch(/\.issue-page \.code-h \.btn \{[^}]*min-height/);
+  expect(css).toMatch(
+    /@media \(pointer: fine\) \{\s*\.issue-page \.code-h \.btn \{[^}]*min-height: 28px;/,
+  );
+});
+
 test("unmuting raises a toast and offers no Undo", async () => {
   open(
     [
