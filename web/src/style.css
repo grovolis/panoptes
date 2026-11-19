@@ -1944,67 +1944,183 @@ a.host-row:hover {
   font-size: 13px;
 }
 
-/* The Lanes / List control in the Hosts heading. */
+/* The Lanes / List control: two buttons in a sunk pill, the pressed one
+   raised. It sits in the verdict's row. */
 .view-switch {
   display: inline-flex;
-  margin-left: var(--s3);
-  vertical-align: middle;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--sunk);
 }
 
 .view-switch button {
-  min-height: 34px;
+  min-height: 28px;
   padding: 0 12px;
-  border: 1px solid var(--edge);
+  border: 0;
+  border-radius: 7px;
   background: transparent;
   color: var(--ink2);
-  font: inherit;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 500;
   cursor: pointer;
 }
 
-.view-switch button:first-child {
-  border-radius: 8px 0 0 8px;
-}
-
-.view-switch button + button {
-  margin-left: -1px;
-  border-radius: 0 8px 8px 0;
-}
-
 .view-switch button[aria-pressed="true"] {
-  background: var(--ink);
-  color: var(--page);
+  background: var(--raised);
+  color: var(--ink);
+  box-shadow: var(--sh-1);
+}
+
+/* The verdict is the title, with the view's switch at the end of its row. */
+.verdict-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--s3) var(--s5);
+}
+
+.verdict-head .page-head {
+  min-width: 0;
+}
+
+.verdict-head .page-head h1 {
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+
+@media (min-width: 900px) {
+  .verdict-head .page-head h1 {
+    font-size: 44px;
+    line-height: 1.05;
+  }
+}
+
+/* Amber while something needs attention, and only then. The ring spreading
+   from it is a second dot, so that no shadow is animated. */
+.pulse {
+  position: relative;
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 14px;
+  border-radius: 50%;
+  background: var(--amber-mark);
+  vertical-align: 0.18em;
+}
+
+.pulse::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--amber-mark);
+  animation: ping 2.4s ease-out infinite;
+}
+
+@keyframes ping {
+  70%,
+  100% {
+    opacity: 0;
+    transform: scale(2.6);
+  }
+}
+
+/* The watch window: every host's last three days on a ground of its own. */
+.window {
+  position: relative;
+  min-width: 0;
+  padding: 20px 24px 18px;
+  border: 1px solid var(--win-edge);
+  border-radius: var(--r-window);
+  background: var(--win);
+  color: var(--ink);
+  /* Kept on one line, which the design tests read it as. */
+  /* prettier-ignore */
+  box-shadow: inset 0 1px 0 var(--win-top), var(--sh-2);
+}
+
+.win-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px 24px;
+  padding-bottom: 14px;
+}
+
+.win-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
+}
+
+.win-title h2 {
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.win-title span {
+  color: var(--win-ink2);
+  font-size: 13px;
+}
+
+.window .net {
+  gap: 8px;
+  margin-top: 6px;
+  padding: 14px 0 4px;
+  border-top: 1px solid var(--win-edge);
+  border-bottom: 0;
+}
+
+.window .net h3 {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.window .net span {
+  color: var(--win-ink2);
+}
+
+.lanes {
+  position: relative;
 }
 
 /* A lane: the host, an hour a cell for the last three days, lines an hour
    and the state in words. The oldest cells give way on narrower screens. */
 .lane {
   display: grid;
-  grid-template-columns: 150px minmax(0, 1fr) 88px 190px;
+  grid-template-columns: 184px minmax(0, 1fr) 76px 148px;
   align-items: center;
-  gap: var(--s4);
-  min-height: 36px;
-  padding: var(--s1) var(--s4);
-  border-bottom: 1px solid var(--line);
+  gap: 0 20px;
+  margin-inline: -10px;
+  padding: 7px 10px;
+  border-radius: 10px;
   color: var(--ink);
 }
 
 a.lane:hover {
-  background: var(--sunk);
+  background: rgba(var(--cell), 0.035);
   text-decoration: none;
 }
 
 .lane.lane-head {
-  min-height: 34px;
-  color: var(--ink2);
+  padding-block: 0 4px;
+  color: var(--win-ink2);
   font-size: 13px;
 }
 
 .lane.lane-head .ticks {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: var(--s2);
+  min-height: 22px;
 }
 
 .lane.lane-head .from-48,
@@ -2012,13 +2128,62 @@ a.lane:hover {
   display: none;
 }
 
-.lane .name {
-  min-width: 0;
+/* A dark tag at the end of the strip with the time of the last read. */
+.ticks .read-tag {
+  padding: 1px 7px;
+  border-radius: var(--r-tag);
+  background: var(--ink);
+  color: var(--win);
   font-weight: 600;
-  overflow-wrap: anywhere;
+}
+
+.lane .name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.tile {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--win-edge);
+  border-radius: 8px;
+  background: rgba(var(--cell), 0.06);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.lane .who {
+  min-width: 0;
+}
+
+.lane .name b {
+  display: block;
+  overflow: hidden;
+  font-weight: 600;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lane .who small {
+  display: block;
+  overflow: hidden;
+  color: var(--win-ink2);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .lane .rate {
+  font-size: 14px;
+  font-weight: 500;
   text-align: right;
 }
 
@@ -2032,30 +2197,40 @@ a.lane:hover {
   overflow-wrap: anywhere;
 }
 
+.lane .cells-gap {
+  display: block;
+  height: 22px;
+}
+
 .cells {
+  position: relative;
   display: grid;
   grid-auto-columns: minmax(0, 1fr);
   grid-auto-flow: column;
-  align-items: end;
   gap: 2px;
-  height: 16px;
+  height: 22px;
 }
 
 .cells i,
 .lane-key i {
   height: 100%;
-  border-radius: 2px;
+  border-radius: 2.5px;
   background: rgba(var(--cell), 0.05);
 }
 
-/* An hour watched with no lines is a stub, unlike an hour before the host
-   was watched, which is nothing at all. */
-.cells i.s0 {
-  height: 3px;
+/* An hour before the host was watched is dotted, unlike a watched hour with
+   no lines, which is the palest cell. */
+.cells i.none {
+  background: radial-gradient(
+    circle,
+    rgba(var(--cell), 0.2) 1px,
+    transparent 1.5px
+  );
 }
 
-.cells i.none {
-  background: transparent;
+.cells i.s1,
+.lane-key i.s1 {
+  background: rgba(var(--cell), 0.14);
 }
 
 .cells i.s2,
@@ -2070,7 +2245,7 @@ a.lane:hover {
 
 .cells i.earlier,
 .lane-key i.earlier {
-  background: var(--amber-wash);
+  background: color-mix(in srgb, var(--amber-mark) 38%, transparent);
 }
 
 .cells i.now,
@@ -2085,17 +2260,61 @@ a.lane:hover {
 
 .cells i.alerted,
 .lane-key i.alerted {
-  border: 1px solid var(--edge);
+  border: 1.5px solid rgba(var(--cell), 0.55);
   background: transparent;
+}
+
+/* Written over the dotted hours: the first hour the host was watched. Its
+   width is those hours of the cells shown, set below for each width. */
+.cells .since {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: max(0px, calc(100% * var(--n, 0) / 72));
+  padding-left: 6px;
+  overflow: hidden;
+  color: var(--win-ink2);
+  font-size: 13px;
+  pointer-events: none;
+  text-overflow: clip;
+  transform: translateY(-50%);
+  white-space: nowrap;
+}
+
+/* The lanes sweep in once in a visit, each cell a little after the one before
+   it, and the newest hour is marked with each read after that. */
+.lanes:not(.settled) .cells i {
+  animation: sweep 0.6s ease-out both;
+  animation-delay: calc(var(--c, 0) * 7ms);
+}
+
+.lanes .cells i.fresh {
+  animation: fresh 1.6s ease-out;
+}
+
+@keyframes sweep {
+  from {
+    opacity: 0.06;
+  }
+}
+
+@keyframes fresh {
+  0%,
+  25% {
+    box-shadow: inset 0 0 0 2px var(--ink);
+  }
 }
 
 .lane-key {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 20px;
-  padding: var(--s3) var(--s4);
+  gap: 4px 16px;
   color: var(--ink2);
   font-size: 13px;
+}
+
+.window .lane-key {
+  color: var(--win-ink2);
 }
 
 .lane-key span {
@@ -2106,8 +2325,9 @@ a.lane:hover {
 
 .lane-key i {
   display: inline-block;
-  width: 9px;
+  width: 8px;
   height: 12px;
+  border-radius: 2px;
 }
 
 .lane-key i + i {
@@ -2116,15 +2336,16 @@ a.lane:hover {
 
 @media (max-width: 1179px) {
   .lane {
-    grid-template-columns: 120px minmax(0, 1fr) 72px 150px;
-  }
-
-  .cells {
-    gap: 1px;
+    grid-template-columns: 148px minmax(0, 1fr) 64px 132px;
+    gap: 0 16px;
   }
 
   .cells i:nth-last-child(n + 49) {
     display: none;
+  }
+
+  .cells .since {
+    width: max(0px, calc(100% * (var(--n, 0) - 24) / 48));
   }
 
   .lane.lane-head .from-72 {
@@ -2297,7 +2518,15 @@ a.lane:hover {
     grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
     row-gap: 6px;
     min-height: 44px;
-    padding: var(--s2) var(--s4);
+    padding: var(--s2) 10px;
+  }
+
+  .window {
+    padding: 16px 16px 14px;
+  }
+
+  .cells .since {
+    width: max(0px, calc(100% * (var(--n, 0) - 48) / 24));
   }
 
   .lane .name {
@@ -2457,9 +2686,9 @@ td.title a {
   margin-left: 0;
 }
 
-/* Three buttons in the switch: the one in the middle has square corners. */
+/* Three buttons in the switch: the one in the middle keeps the rounding. */
 .group-by .view-switch button + button:not(:last-child) {
-  border-radius: 0;
+  border-radius: 7px;
 }
 
 /* State, issue and summary, stream, kind, seen, last seen. */
@@ -3111,6 +3340,13 @@ a.btn.quiet:hover {
    is not, so a pressed one takes the system's selection colours, and the Live
    dot is filled in the text colour that reads on them. */
 @media (forced-colors: active) {
+  /* The cells' shades, the marks and the pulse are colour and nothing else,
+     and the window they are drawn on keeps its own ground to read against. */
+  .window,
+  .pulse {
+    forced-color-adjust: none;
+  }
+
   /* The ring's two strokes are all that tells how far off the read is, so a
      forced palette keeps them apart. */
   .brand .track {

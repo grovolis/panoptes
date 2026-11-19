@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact";
-import { useState } from "preact/hooks";
+import { useId, useRef, useState } from "preact/hooks";
 
-import { clock, count, plural } from "../format";
+import { clock, count, kindName, plural } from "../format";
 import { Link } from "../router";
 import { Panel, State } from "../ui";
 import type { SourceView } from "./dashboard";
@@ -13,6 +13,7 @@ import {
   type LanesBody,
   lanesById,
 } from "./hosts";
+import { hostInitials, watchedSince } from "./tiles";
 
 export type HostsView = "lanes" | "list";
 type Shade = 0 | 1 | 2 | 3 | null;
@@ -70,27 +71,68 @@ function cellClass(shade: Shade, mark: LaneMark | null): string {
   return shade === null ? "none" : `s${String(shade)}`;
 }
 
-export function Cells(props: { lane: Lane }) {
+// Cells carry their place in the row only while the lanes sweep in, so that
+// each starts a little after the one before it.
+export function Cells(props: {
+  lane: Lane;
+  since?: string | null;
+  sweep?: boolean;
+  fresh?: number;
+}) {
   const events = props.lane.events.slice(-LANE_HOURS);
   const marks = props.lane.marks.slice(-LANE_HOURS);
   const padding = LANE_HOURS - events.length;
   const shaded = shades(events);
+  const newest = shaded.length - 1;
+  const fresh = props.fresh ?? 0;
+  // The hours before the first watched one, which the note is written over.
+  const unwatched =
+    padding +
+    Math.max(
+      0,
+      events.findIndex((v) => v !== null),
+    );
   return (
     <span class="cells" aria-hidden="true">
+      {props.since != null && (
+        <span class="since" style={`--n: ${String(unwatched)}`}>
+          {props.since}
+        </span>
+      )}
       {Array.from({ length: padding }, (_, i) => (
-        <i key={`pad-${String(i)}`} class="none" />
+        <i
+          key={`pad-${String(i)}`}
+          class="none"
+          style={props.sweep === true ? `--c: ${String(i)}` : undefined}
+        />
       ))}
-      {shaded.map((shade, i) => (
-        <i key={i} class={cellClass(shade, marks[i] ?? null)} />
-      ))}
+      {shaded.map((shade, i) => {
+        const latest = fresh > 0 && i === newest;
+        // A new key makes the newest hour a new element, so that its mark
+        // plays again with each read.
+        return (
+          <i
+            key={latest ? `fresh-${String(fresh)}` : i}
+            class={`${cellClass(shade, marks[i] ?? null)}${latest ? " fresh" : ""}`}
+            style={
+              props.sweep === true ? `--c: ${String(padding + i)}` : undefined
+            }
+          />
+        );
+      })}
     </span>
   );
 }
 
 // The first hour each width shows, from the hub's own hours once they are
 // read so that the label and the cells agree.
-export function Ticks(props: { lanes: LanesBody | null; now: number }) {
-  const { lanes, now } = props;
+// With the time of the last read, the end of the strip is a tag with it.
+export function Ticks(props: {
+  lanes: LanesBody | null;
+  now: number;
+  read?: number | null;
+}) {
+  const { lanes, now, read } = props;
   const last =
     lanes === null || lanes.hours === 0
       ? Math.floor(now / H) * H
@@ -102,7 +144,11 @@ export function Ticks(props: { lanes: LanesBody | null; now: number }) {
           {clock(last - (n - 1) * H, now)}
         </span>
       ))}
-      <span>now</span>
+      {read == null ? (
+        <span>now</span>
+      ) : (
+        <span class="read-tag">{clock(read, now)}</span>
+      )}
     </span>
   );
 }
@@ -141,26 +187,57 @@ export function LaneKey() {
   );
 }
 
+// Whether the lanes have been swept in during this visit. The first drawing
+// of them does, and a later one, after a visit to another page or another
+// view, only shows them.
+let swept = false;
+
+export function resetSweep() {
+  swept = false;
+}
+
+// Whether this drawing is the settled kind, and how many reads have been
+// drawn, so that the newest hour can mark each read after the first.
+function useDrawing(lanes: LanesBody | null) {
+  const held = useRef<{
+    settled: boolean | null;
+    body: LanesBody | null;
+    reads: number;
+  }>({ settled: null, body: null, reads: 0 });
+  const state = held.current;
+  if (lanes !== null && lanes !== state.body) {
+    state.body = lanes;
+    state.reads += 1;
+    if (state.settled === null) {
+      state.settled = swept;
+      swept = true;
+    }
+  }
+  return { settled: state.settled === true, reads: state.reads };
+}
+
 export function Lanes(props: {
   sources: SourceView[];
   lanes: LanesBody | null;
   now: number;
+  lastReadMs: number | null;
 }) {
   const watched = props.sources.filter((s) => s.enabled);
   const byId = lanesById(props.lanes);
   const { words, groups, named } = hostGroups(watched, byId);
+  const { settled, reads } = useDrawing(props.lanes);
   if (watched.length === 0) {
     return (
-      <p class="body muted">
+      <p class="muted">
         {props.sources.length === 0 ? "No hosts yet." : "No host is turned on."}
       </p>
     );
   }
   return (
-    <>
+    <div class={settled ? "lanes settled" : "lanes"}>
       <div class="lane lane-head" aria-hidden="true">
         <span>Host</span>
-        <Ticks lanes={props.lanes} now={props.now} />
+        <Ticks lanes={props.lanes} now={props.now} read={props.lastReadMs} />
         <span class="num rate">Lines an hour</span>
         <span class="say">State</span>
       </div>
@@ -183,11 +260,28 @@ export function Lanes(props: {
                     href={`/hosts/${String(source.id)}`}
                     aria-label={`${source.name}: ${word}`}
                   >
-                    <span class="name">{source.name}</span>
-                    {lane === undefined ? (
+                    <span class="name">
+                      <span class="tile" aria-hidden="true">
+                        {hostInitials(source.name)}
+                      </span>
+                      <span class="who">
+                        <b>{source.name}</b>
+                        <small>{kindName(source.kind)}</small>
+                      </span>
+                    </span>
+                    {lane === undefined || props.lanes === null ? (
                       <span class="cells-gap" />
                     ) : (
-                      <Cells lane={lane} />
+                      <Cells
+                        lane={lane}
+                        since={watchedSince(
+                          lane,
+                          props.lanes.first_hour_ms,
+                          props.now,
+                        )}
+                        sweep={!settled}
+                        fresh={reads > 1 ? reads : 0}
+                      />
                     )}
                     <span class="num rate">
                       {count(source.events_per_hour)}
@@ -202,12 +296,11 @@ export function Lanes(props: {
           </ul>
         </div>
       ))}
-      <LaneKey />
-    </>
+    </div>
   );
 }
 
-function ViewSwitch(props: {
+export function ViewSwitch(props: {
   view: HostsView;
   onChange: (view: HostsView) => void;
 }) {
@@ -233,17 +326,35 @@ function ViewSwitch(props: {
   );
 }
 
-// Lays out the overview: the hosts full width under the funnel as lanes, or
-// as a column beside the issue tables as a list. The dashboard reads the
-// lanes beside its own read and holds the choice; the tree is the same in
-// both views, so the pressed button keeps the focus.
+// The lanes are a watch window of their own, with the key in its heading.
+function Window(props: { counted: string; children: ComponentChildren }) {
+  const id = useId();
+  return (
+    <section class="window" aria-labelledby={id}>
+      <div class="win-top">
+        <div class="win-title">
+          <h2 id={id}>Hosts</h2>
+          <span>{props.counted}</span>
+        </div>
+        <LaneKey />
+      </div>
+      {props.children}
+    </section>
+  );
+}
+
+// Lays out the overview: the hosts full width under the funnel as lanes in
+// the watch window, or as a column beside the issue tables as a list. The
+// dashboard reads the lanes beside its own read and holds the choice, and its
+// switch sits in the verdict's row, so that the tree here changes without the
+// pressed button losing the focus.
 export function HostsSection(props: {
   sources: SourceView[];
   now: number;
   view: HostsView;
-  onView: (view: HostsView) => void;
   lanes: LanesBody | null;
   failed: boolean;
+  lastReadMs: number | null;
   children?: ComponentChildren;
 }) {
   const { sources, view, lanes } = props;
@@ -251,29 +362,31 @@ export function HostsSection(props: {
   const off = sources.length - shown.length;
   const streams = shown.reduce((n, s) => n + s.streams.length, 0);
   const counted = `${plural(shown.length, "host")}, ${plural(streams, "stream")}`;
+  const heading = off > 0 ? `${counted}, ${count(off)} turned off` : counted;
+  const unread = props.failed && lanes === null && (
+    <p class={view === "list" ? "body muted" : "muted"}>
+      The hosts' activity could not be read.
+    </p>
+  );
   return (
-    <div class={`overview ${view}`}>
+    <div class={view === "list" ? "overview list" : "overview across"}>
       <div class={view === "lanes" ? "host-lanes" : "host-list"}>
-        <Panel
-          title="Hosts"
-          aside={
-            <>
-              <span>
-                {off > 0 ? `${counted}, ${count(off)} turned off` : counted}
-              </span>
-              <ViewSwitch view={view} onChange={props.onView} />
-            </>
-          }
-        >
-          {props.failed && lanes === null && (
-            <p class="body muted">The hosts' activity could not be read.</p>
-          )}
-          {view === "lanes" ? (
-            <Lanes sources={sources} lanes={lanes} now={props.now} />
-          ) : (
+        {view === "lanes" ? (
+          <Window counted={heading}>
+            {unread}
+            <Lanes
+              sources={sources}
+              lanes={lanes}
+              now={props.now}
+              lastReadMs={props.lastReadMs}
+            />
+          </Window>
+        ) : (
+          <Panel title="Hosts" aside={<span>{heading}</span>}>
+            {unread}
             <HostList sources={sources} lanes={lanes} />
-          )}
-        </Panel>
+          </Panel>
+        )}
       </div>
       {props.children}
     </div>

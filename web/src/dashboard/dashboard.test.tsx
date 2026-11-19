@@ -1,5 +1,6 @@
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -271,6 +272,42 @@ test("one quiet host with no network and nothing read today shows no amber or re
 
   const band = document.querySelector(".funnel path");
   expect(band?.getAttribute("d")).not.toContain("NaN");
+});
+
+test("the verdict carries a pulse while something needs attention and none on a quiet day", async () => {
+  open(
+    dashboard({
+      verdict: { state: "attention", needs: 1 },
+      needs: [need()],
+    }),
+  );
+  const title = await screen.findByRole("heading", {
+    level: 1,
+    name: "1 issue needs your attention",
+  });
+  const pulse = title.querySelector(".pulse");
+  expect(pulse).not.toBeNull();
+  expect(pulse).toHaveAttribute("aria-hidden", "true");
+  cleanup();
+
+  open(dashboard());
+  const quiet = await screen.findByRole("heading", {
+    level: 1,
+    name: "Nothing needs your attention",
+  });
+  expect(quiet.querySelector(".pulse")).toBeNull();
+  expect(document.querySelector(".pulse")).toBeNull();
+});
+
+test("the Lanes and List switch sits in the verdict's row, not in the hosts window", async () => {
+  open(dashboard());
+  const control = await screen.findByRole("group", { name: "Hosts view" });
+  const row = screen
+    .getByRole("heading", { level: 1 })
+    .closest(".verdict-head") as HTMLElement;
+  expect(row).toContainElement(control);
+  const hosts = screen.getByRole("region", { name: "Hosts" });
+  expect(within(hosts).queryByRole("group", { name: "Hosts view" })).toBeNull();
 });
 
 test("the verdict is withheld while the first read is out", async () => {

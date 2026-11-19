@@ -21,12 +21,17 @@ export function PageHead(props: {
   tab?: string;
   children?: ComponentChildren;
   meta?: ComponentChildren;
+  // A mark before the title, decorative and left out of its name.
+  lead?: ComponentChildren;
 }) {
   useTitle(props.tab ?? props.title);
   return (
     <div class="page-head">
       {props.children}
-      <h1>{props.title}</h1>
+      <h1>
+        {props.lead}
+        {props.title}
+      </h1>
       {props.meta !== undefined && <p class="meta">{props.meta}</p>}
     </div>
   );

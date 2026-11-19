@@ -8,7 +8,13 @@ import type { RunTiming } from "../run";
 import { Button, ErrorAlert, messageOf, PageHead, State } from "../ui";
 import { Funnel } from "./funnel";
 import { type LanesBody, useLanes } from "./hosts";
-import { type HostsView, HostsSection, useHostsView, viewHours } from "./lanes";
+import {
+  type HostsView,
+  HostsSection,
+  useHostsView,
+  ViewSwitch,
+  viewHours,
+} from "./lanes";
 import { CanWait, NeedsTable } from "./needs";
 
 export type Ref = { id: number; name: string };
@@ -311,11 +317,19 @@ export function Dashboard(props: {
   const body = loaded?.body;
   return (
     <>
-      <PageHead
-        title={body === undefined ? "Overview" : sentence(body.verdict)}
-        tab="Overview"
-        meta={body === undefined ? undefined : readLine(body.verdict, now)}
-      />
+      <div class="verdict-head">
+        <PageHead
+          title={body === undefined ? "Overview" : sentence(body.verdict)}
+          tab="Overview"
+          meta={body === undefined ? undefined : readLine(body.verdict, now)}
+          lead={
+            body?.verdict.state === "attention" ? (
+              <span class="pulse" aria-hidden="true" />
+            ) : undefined
+          }
+        />
+        {body !== undefined && <ViewSwitch view={view} onChange={setView} />}
+      </div>
       {loaded === null && error === null && (
         <p role="status" class="muted">
           Reading the hub
@@ -357,7 +371,6 @@ export function Dashboard(props: {
           body={loaded.body}
           now={now}
           view={view}
-          onView={setView}
           lanes={lanes}
           failed={failed}
         />
@@ -370,7 +383,6 @@ function Overview(props: {
   body: DashboardBody;
   now: number;
   view: HostsView;
-  onView: (view: HostsView) => void;
   lanes: LanesBody | null;
   failed: boolean;
 }) {
@@ -385,9 +397,9 @@ function Overview(props: {
         sources={body.sources}
         now={now}
         view={props.view}
-        onView={props.onView}
         lanes={props.lanes}
         failed={props.failed}
+        lastReadMs={body.verdict.last_run_ms}
       >
         <div class="overview-issues">
           <NeedsTable

@@ -6,14 +6,23 @@ import {
   waitFor,
   within,
 } from "@testing-library/preact";
+import { useState } from "preact/hooks";
 import { afterEach, expect, test, vi } from "vitest";
 
 import { App } from "../app";
+import { clock } from "../format";
 import css from "../style.css?raw";
 import { authState, healthy, stubApi, type Reply } from "../test-helpers";
 import type { SourceView } from "./dashboard";
 import { type Lane, type LanesBody, useLanes } from "./hosts";
-import { HostsSection, shades, useHostsView, viewHours } from "./lanes";
+import {
+  HostsSection,
+  resetSweep,
+  shades,
+  useHostsView,
+  ViewSwitch,
+  viewHours,
+} from "./lanes";
 
 const H = 3_600_000;
 const VIEW_KEY = "panoptes.hosts-view";
@@ -58,19 +67,32 @@ function lanesReply(items: Lane[], hours = 72): Reply {
   return { body };
 }
 
-// The section as the dashboard holds it, without the dashboard's own read.
-function Harness(props: { sources: SourceView[] }) {
+// The section as the dashboard holds it, without the dashboard's own read:
+// the switch sits in the verdict row, so it is beside the section here too.
+function Harness(props: { sources: SourceView[]; lastReadMs?: number | null }) {
   const [view, setView] = useHostsView();
-  const { lanes, failed } = useLanes(viewHours(view));
+  const [round, setRound] = useState(0);
+  const { lanes, failed } = useLanes(viewHours(view), round);
   return (
-    <HostsSection
-      sources={props.sources}
-      now={Date.now()}
-      view={view}
-      onView={setView}
-      lanes={lanes}
-      failed={failed}
-    />
+    <>
+      <ViewSwitch view={view} onChange={setView} />
+      <button
+        type="button"
+        onClick={() => {
+          setRound((n) => n + 1);
+        }}
+      >
+        Read again
+      </button>
+      <HostsSection
+        sources={props.sources}
+        now={Date.now()}
+        view={view}
+        lanes={lanes}
+        failed={failed}
+        lastReadMs={props.lastReadMs ?? null}
+      />
+    </>
   );
 }
 
@@ -451,7 +473,11 @@ test("a host turned off has no lane, and the heading counts it apart", async () 
   ).toBeInTheDocument();
   // The list shows every host, so counts them all.
   fireEvent.click(viewButtons().list);
-  expect(within(hosts).getByText("3 hosts, 0 streams")).toBeInTheDocument();
+  expect(
+    within(screen.getByRole("region", { name: "Hosts" })).getByText(
+      "3 hosts, 0 streams",
+    ),
+  ).toBeInTheDocument();
 });
 
 test("with every host turned off the lanes say so", async () => {
@@ -484,11 +510,15 @@ test("switching views never draws the other view's hours, and a failed read says
         : { status: 500, body: { detail: "Busy." } },
   });
   render(<Harness sources={[source()]} />);
-  const hosts = screen.getByRole("region", { name: "Hosts" });
   await waitFor(() => {
-    expect(hosts.querySelectorAll(".spark i")).toHaveLength(24);
+    expect(
+      screen
+        .getByRole("region", { name: "Hosts" })
+        .querySelectorAll(".spark i"),
+    ).toHaveLength(24);
   });
   fireEvent.click(viewButtons().lanes);
+  const hosts = screen.getByRole("region", { name: "Hosts" });
   // The day the list read is not drawn as three days with two empty.
   expect(hosts.querySelector(".cells")).toBeNull();
   expect(await laneRead(fetched, 1)).toBe("/api/sources/lanes?hours=72");
@@ -501,16 +531,165 @@ test("switching views never draws the other view's hours, and a failed read says
   ).toBeInTheDocument();
 });
 
-test("a long host name or state wraps inside its lane", () => {
-  for (const selector of [".lane .name", ".lane .say .state"]) {
-    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const body = new RegExp(`(?:^|[{}]\\s*)${escaped} \\{([^}]*)\\}`).exec(
-      css,
-    )?.[1];
-    expect(body).toContain("overflow-wrap: anywhere;");
-  }
+test("a long state wraps inside its lane and a long host name is cut", () => {
+  const body = /(?:^|[{}]\s*)\.lane \.say \.state \{([^}]*)\}/.exec(css)?.[1];
+  expect(body).toContain("overflow-wrap: anywhere;");
   expect(rule(".lane", "(max-width: 719px)")).toContain(
     "grid-template-columns: minmax(0, 1fr) minmax(0, max-content);",
+  );
+  const name = /(?:^|[{}]\s*)\.lane \.name b \{([^}]*)\}/.exec(css)?.[1];
+  expect(name).toContain("text-overflow: ellipsis;");
+  expect(name).toContain("white-space: nowrap;");
+  expect(name).toContain("overflow: hidden;");
+});
+
+test("a host name of 80 characters with no space is one cut name, whole in the link's name", async () => {
+  const long = "w".repeat(80);
+  section([source({ name: long })], lanesReply([lane(1)]));
+  const link = await screen.findByRole("link", { name: `${long}: Quiet` });
+  const name = link.querySelector(".name b") as HTMLElement;
+  expect(name).toHaveTextContent(long);
+  expect(link.querySelector(".name .who")).toContainElement(name);
+});
+
+test("each lane has a tile of the host's initials, hidden from assistive technology, and keeps its name", async () => {
+  section(
+    [
+      source({ id: 1, name: "web-1" }),
+      source({ id: 2, name: "Home Assistant", kind: "home_assistant" }),
+    ],
+    lanesReply([lane(1), lane(2)]),
+  );
+  const web = await screen.findByRole("link", { name: "web-1: Quiet" });
+  const tile = web.querySelector(".tile") as HTMLElement;
+  expect(tile).toHaveTextContent("W1");
+  expect(tile).toHaveAttribute("aria-hidden", "true");
+  const ha = screen.getByRole("link", { name: "Home Assistant: Quiet" });
+  expect(ha.querySelector(".tile")).toHaveTextContent("HA");
+  expect(
+    within(ha).getByText("Home Assistant", { selector: "b" }),
+  ).toBeTruthy();
+});
+
+test("a lane whose first hours were not watched says since when, over those hours", async () => {
+  const events = Array.from({ length: 72 }, (_, i) => (i < 29 ? null : 4));
+  const first = new Date(2026, 10, 16, 10, 0).getTime();
+  const fetched = stubApi({
+    "GET /api/sources/lanes": {
+      body: {
+        first_hour_ms: first,
+        hours: 72,
+        lanes: [lane(1, { events }), lane(2)],
+      },
+    },
+  });
+  render(
+    <Harness sources={[source({ id: 1 }), source({ id: 2, name: "web-1" })]} />,
+  );
+  await waitFor(() => {
+    expect(fetched.to("GET /api/sources/lanes")).toHaveLength(1);
+  });
+  const young = await screen.findByRole("link", { name: "db-1: Quiet" });
+  const since = await waitFor(() => {
+    const found = young.querySelector(".cells .since");
+    if (found === null) throw new Error("not drawn yet");
+    return found;
+  });
+  expect(since).toHaveTextContent(/^Watched since (Mon|Tue) \d\d:00$/);
+  expect(since.textContent).toBe("Watched since Tue 15:00");
+  // The cells are still the 72 hours, so the note adds none.
+  expect(young.querySelectorAll(".cells i")).toHaveLength(72);
+  const old = screen.getByRole("link", { name: "web-1: Quiet" });
+  expect(old.querySelector(".since")).toBeNull();
+});
+
+test("the ticks end in a tag with the time of the last read, and in plain now before one", async () => {
+  section([source()], lanesReply([lane(1)]));
+  const hosts = screen.getByRole("region", { name: "Hosts" });
+  await within(hosts).findByRole("link", { name: "db-1: Quiet" });
+  expect(hosts.querySelector(".lane-head .read-tag")).toBeNull();
+  cleanup();
+
+  const read = new Date(2026, 10, 19, 14, 5).getTime();
+  stubApi({ "GET /api/sources/lanes": lanesReply([lane(1)]) });
+  render(<Harness sources={[source()]} lastReadMs={read} />);
+  const again = screen.getByRole("region", { name: "Hosts" });
+  await within(again).findByRole("link", { name: "db-1: Quiet" });
+  const tag = again.querySelector(".lane-head .ticks .read-tag");
+  expect(tag).toHaveTextContent(clock(read));
+  expect(tag?.parentElement?.lastElementChild).toBe(tag);
+});
+
+test("the lanes are a watch window, and its switch sits outside it", async () => {
+  section([source({ network: "Office" })], lanesReply([lane(1)]));
+  const hosts = screen.getByRole("region", { name: "Hosts" });
+  await within(hosts).findByRole("link", { name: "db-1: Quiet" });
+  expect(hosts).toHaveClass("window");
+  expect(hosts).not.toHaveClass("panel");
+  expect(hosts.querySelector(".lanes")).not.toBeNull();
+  expect(hosts.querySelector(".lanes a.lane")).not.toBeNull();
+  expect(hosts.querySelector(".lane-key")).not.toBeNull();
+  expect(within(hosts).queryByRole("group", { name: "Hosts view" })).toBeNull();
+  fireEvent.click(viewButtons().list);
+  const list = screen.getByRole("region", { name: "Hosts" });
+  expect(list).not.toHaveClass("window");
+});
+
+test("the first drawing of the lanes in a visit sweeps, and later ones are settled", async () => {
+  resetSweep();
+  section([source()], lanesReply([lane(1)]));
+  await cellsOf(await screen.findByRole("link", { name: "db-1: Quiet" }));
+  expect(document.querySelector(".lanes")).not.toHaveClass("settled");
+  expect(document.querySelector(".cells i")).toHaveAttribute("style");
+  cleanup();
+  section([source()], lanesReply([lane(1)]));
+  await cellsOf(await screen.findByRole("link", { name: "db-1: Quiet" }));
+  expect(document.querySelector(".lanes")).toHaveClass("settled");
+  expect(document.querySelector(".cells i")).not.toHaveAttribute("style");
+});
+
+test("each later read marks the newest hour as fresh, the first does not", async () => {
+  resetSweep();
+  section([source()], lanesReply([lane(1)]));
+  const link = await screen.findByRole("link", { name: "db-1: Quiet" });
+  const cells = await cellsOf(link);
+  expect(link.querySelector(".cells i.fresh")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Read again" }));
+  await waitFor(() => {
+    expect(link.querySelectorAll(".cells i.fresh")).toHaveLength(1);
+  });
+  const fresh = link.querySelector(".cells i.fresh");
+  expect(fresh).toBe(link.querySelectorAll(".cells i")[71]);
+  expect(cells).toHaveLength(72);
+});
+
+test("the sweep, the fresh hour and the pulse are animations that reduced motion stops, and cells keep their colours when forced", () => {
+  expect(css).toMatch(
+    /\.lanes:not\(\.settled\) \.cells i \{[^}]*animation: sweep/,
+  );
+  expect(css).toMatch(/\.cells i\.fresh \{[^}]*animation: fresh/);
+  expect(css).toMatch(/\.pulse::after \{[^}]*animation: ping/);
+  const reduced = withinMedia("(prefers-reduced-motion: reduce)");
+  expect(reduced).toContain("animation: none !important;");
+  const forced = withinMedia("(forced-colors: active)");
+  expect(forced).toMatch(/\.window[^{]*\{[^}]*forced-color-adjust: none;/);
+});
+
+test("the window is the one dark-ground box, with the cells 22 px tall and 2 px apart", () => {
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const window = /(?:^|[{}]\s*)\.window \{([^}]*)\}/.exec(plain)?.[1] ?? "";
+  expect(window).toContain("background: var(--win);");
+  expect(window).toContain("border: 1px solid var(--win-edge);");
+  expect(window).toContain("border-radius: var(--r-window);");
+  expect(window).toContain(
+    "box-shadow: inset 0 1px 0 var(--win-top), var(--sh-2);",
+  );
+  const cells = /(?:^|[{}]\s*)\.cells \{([^}]*)\}/.exec(plain)?.[1] ?? "";
+  expect(cells).toContain("height: 22px;");
+  expect(cells).toContain("gap: 2px;");
+  const lane = /(?:^|[{}]\s*)\.lane \{([^}]*)\}/.exec(plain)?.[1] ?? "";
+  expect(lane).toContain(
+    "grid-template-columns: 184px minmax(0, 1fr) 76px 148px;",
   );
 });
 
@@ -558,7 +737,7 @@ test("without storage the page starts in Lanes and the control still switches", 
   openPage([source()], lanesReply([lane(1)]));
   await screen.findByRole("group", { name: "Hosts view" });
   expect(viewButtons().lanes).toHaveAttribute("aria-pressed", "true");
-  expect(document.querySelector(".overview")).toHaveClass("lanes");
+  expect(document.querySelector(".overview")).toHaveClass("across");
 
   fireEvent.click(viewButtons().list);
   expect(viewButtons().list).toHaveAttribute("aria-pressed", "true");
