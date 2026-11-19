@@ -110,7 +110,14 @@ async def issues(request: Request) -> JSONResponse:
             limit=DEFAULT_LIMIT if limit is None else limit,
             before_id=before_id,
         )
-    return JSONResponse({"issues": [issue_body(row) for row in page.issues], "next": page.next})
+    return JSONResponse(
+        {
+            "issues": [issue_body(row) for row in page.issues],
+            "next": page.next,
+            "folds": [dataclasses.asdict(fold) for fold in page.folds],
+            "totals": dataclasses.asdict(page.totals),
+        }
+    )
 
 
 @router.get("/api/issues/{issue_id}")

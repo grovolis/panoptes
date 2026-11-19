@@ -80,6 +80,8 @@ async def test_issue_row_has_every_field(signed_in: AsyncClient, seed: Seed) -> 
         "severity": None,
         "stream_pin": None,
         "alert_sent_ms": None,
+        "summary": None,
+        "fold": None,
     }
     first = body["issues"][0]
     assert (first["id"], first["stream"], first["hard_rule"], first["level"]) == (
@@ -88,6 +90,42 @@ async def test_issue_row_has_every_field(signed_in: AsyncClient, seed: Seed) -> 
         True,
         None,
     )
+
+
+async def test_the_list_folds_over_every_page_and_gives_the_hubs_totals(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    house = await seed.source("house", kind="home_assistant")
+    docker = await seed.source()
+    stream = await seed.stream(docker, "app")
+    await seed.issue(docker, stream, "ERROR other")
+    repairs = [
+        await seed.observation(
+            house,
+            None,
+            f"repair:sensor:issue_{n}",
+            status="new",
+            verdict={"summary": "A unit changed."},
+        )
+        for n in range(12)
+    ]
+    body = (await signed_in.get("/api/issues", params={"limit": 5})).json()
+    assert [i["id"] for i in body["issues"]] == repairs[:-6:-1]
+    key = f"{house}:repair:new"
+    assert [(i["fold"], i["summary"]) for i in body["issues"]] == [(key, "A unit changed.")] * 5
+    assert body["folds"] == [
+        {"key": key, "label": "12 repairs are open in Home Assistant", "count": 12}
+    ]
+    want = {"open": 13, "hosts": 2, "needs": 13, "can_wait": 0}
+    assert body["totals"] == want
+    two = (await signed_in.get("/api/issues", params={"q": "issue_1"})).json()
+    # issue_1, issue_10 and issue_11 are still three of a kind.
+    assert [f["count"] for f in two["folds"]] == [3]
+    one = (await signed_in.get("/api/issues", params={"q": "issue_2"})).json()
+    assert one["folds"] == []
+    assert one["totals"] == want
+    resolved = (await signed_in.get("/api/issues", params={"status": "resolved"})).json()
+    assert (resolved["issues"], resolved["folds"], resolved["totals"]) == ([], [], want)
 
 
 @pytest.mark.parametrize(

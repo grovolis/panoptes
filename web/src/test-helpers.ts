@@ -141,6 +141,7 @@ export function streamsDashboard(
     {
       id: 1,
       name: "nas",
+      network: null,
       kind: "docker_local",
       enabled: true,
       state: "healthy",

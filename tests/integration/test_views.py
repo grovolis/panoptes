@@ -7,11 +7,15 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from accounts import Clock
 from panoptes.db import schema
+from panoptes.store import views
 from panoptes.store.views import (
     MUTED_FOREVER,
     Dashboard,
+    Fold,
+    IssuePage,
     Need,
     Ref,
+    Totals,
     issue_detail,
     issue_row,
     list_issues,
@@ -1167,3 +1171,82 @@ async def test_a_fold_takes_one_place_of_the_twenty(seed: Seed) -> None:
     assert all(n.fold is None and n.folded == 1 for n in d.needs[1:])
     assert d.verdict.needs == 55
     assert d.needs_more == 55 - 30 - 19
+
+
+async def page_of(seed: Seed, **query: Any) -> IssuePage:
+    async with seed.engine.connect() as conn:
+        return await list_issues(conn, now_ms=seed.now_ms, **query)
+
+
+async def test_an_issue_row_carries_its_summary_and_fold(seed: Seed) -> None:
+    house = await home_assistant(seed)
+    docker = await seed.source()
+    stream = await seed.stream(docker, "app")
+    long = "The disk\nis " + "nearly full " * 30
+    assessed = await seed.issue(docker, stream, "ERROR assessed", verdict={"summary": long})
+    odd = await seed.issue(docker, stream, "ERROR odd", verdict={"summary": 7})
+    members = await repairs(seed, house, 3)
+    lone = await seed.observation(house, None, "unreachable", status="new")
+    rows = {r.id: r for r in (await page_of(seed)).issues}
+    assert rows[assessed].summary == ("The disk is " + "nearly full " * 30)[:200].strip()
+    assert (rows[assessed].fold, rows[odd].summary, rows[odd].fold) == (None, None, None)
+    assert {rows[m].fold for m in members} == {f"{house}:repair:new"}
+    assert rows[lone].fold is None
+
+
+async def test_folds_count_every_page_not_this_one(seed: Seed) -> None:
+    house = await home_assistant(seed)
+    await repairs(seed, house, 12)
+    found = await page_of(seed, limit=5)
+    assert len(found.issues) == 5
+    assert found.folds == [
+        Fold(key=f"{house}:repair:new", label="12 repairs are open in Home Assistant", count=12)
+    ]
+    later = await page_of(seed, limit=5, before_id=found.next)
+    assert later.folds == found.folds
+
+
+async def test_two_repairs_give_no_fold(seed: Seed) -> None:
+    house = await home_assistant(seed)
+    await repairs(seed, house, 2)
+    found = await page_of(seed)
+    assert found.folds == []
+    assert {r.fold for r in found.issues} == {f"{house}:repair:new"}
+
+
+async def test_a_filter_that_leaves_one_member_gives_no_fold(seed: Seed) -> None:
+    house = await home_assistant(seed)
+    await repairs(seed, house, 4)
+    await seed.observation(house, None, "repair:sensor:lobby", status="new", title="Lobby unit")
+    assert len((await page_of(seed)).folds) == 1
+    assert (await page_of(seed, q="lobby")).folds == []
+    assert (await page_of(seed, kind="log")).folds == []
+
+
+async def test_resolved_issues_give_no_fold(seed: Seed) -> None:
+    house = await home_assistant(seed)
+    await repairs(seed, house, 4, status="resolved")
+    assert (await page_of(seed, status="resolved")).folds == []
+    assert (await page_of(seed, status="all")).folds == []
+
+
+async def test_a_fold_counts_at_most_the_scan(seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
+    house = await home_assistant(seed)
+    await repairs(seed, house, 6)
+    monkeypatch.setattr(views, "MAX_FOLD_SCAN", 4)
+    assert [f.count for f in (await page_of(seed)).folds] == [4]
+
+
+async def test_totals_are_the_hubs_whatever_the_filters(seed: Seed) -> None:
+    house = await home_assistant(seed)
+    docker = await seed.source()
+    await seed.source("idle")
+    stream = await seed.stream(docker, "app")
+    await repairs(seed, house, 3)
+    await seed.issue(docker, stream, "ERROR new")
+    await seed.issue(docker, stream, "WARNING waits", status="open", severity="digest")
+    await seed.issue(docker, stream, "ERROR muted", muted_until_ms=MUTED_FOREVER)
+    await seed.issue(docker, stream, "ERROR done", status="resolved")
+    want = Totals(open=6, hosts=2, needs=4, can_wait=1)
+    assert (await page_of(seed)).totals == want
+    assert (await page_of(seed, status="resolved", source_id=house, q="none")).totals == want

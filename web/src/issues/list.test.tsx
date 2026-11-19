@@ -22,6 +22,8 @@ const MIN = 60_000;
 
 type Body = Record<string, unknown>;
 
+const TOTALS = { open: 9, hosts: 5, needs: 3, can_wait: 6 };
+
 function row(overrides: Body = {}): Body {
   return {
     id: 42,
@@ -42,6 +44,33 @@ function row(overrides: Body = {}): Body {
     stream_pin: null,
     flapping: false,
     during_learning: false,
+    alert_sent_ms: null,
+    summary: null,
+    fold: null,
+    ...overrides,
+  };
+}
+
+function page(issues: Body[], extra: Body = {}): Reply {
+  return {
+    body: { issues, next: null, folds: [], totals: TOTALS, ...extra },
+  };
+}
+
+function source(overrides: Body): Body {
+  return {
+    id: 1,
+    name: "nas",
+    network: null,
+    kind: "docker_local",
+    enabled: true,
+    state: "healthy",
+    error: null,
+    events_per_hour: 0,
+    last_read_ms: null,
+    open_issues: 0,
+    learning_until_ms: 0,
+    streams: [],
     ...overrides,
   };
 }
@@ -52,10 +81,14 @@ function query(call: Call): Record<string, string> {
   );
 }
 
-function open(issues: (call: Call) => Reply, path = "/issues") {
+function open(
+  issues: (call: Call) => Reply,
+  path = "/issues",
+  dashboard: Reply = streamsDashboard(),
+) {
   const fetched = stubApi(
     signedInRoutes({
-      "GET /api/dashboard": streamsDashboard(),
+      "GET /api/dashboard": dashboard,
       "GET /api/issues": issues,
     }),
   );
@@ -64,43 +97,54 @@ function open(issues: (call: Call) => Reply, path = "/issues") {
   return fetched;
 }
 
+function issueLink(name: string): Promise<HTMLElement> {
+  return screen.findByRole("link", { name: new RegExp(name) });
+}
+
+// The list's own rows, not those inside a fold.
+function rows(): HTMLElement[] {
+  return Array.from(
+    document.querySelectorAll<HTMLElement>("ul.rows > li"),
+  ).filter((li) => li.parentElement?.closest("li") === null);
+}
+
 test("issue filters build the query and Load more uses the cursor", async () => {
   const fetched = open((call) => {
     const q = query(call);
     if (q.before_id === "40") {
-      return {
-        body: { issues: [row({ id: 39, title: "Older" })], next: null },
-      };
+      return page([row({ id: 39, title: "Older" })]);
     }
-    return {
-      body: {
-        issues: [row(), row({ id: 40, title: "Disk almost full" })],
-        next: 40,
-      },
-    };
+    return page([row(), row({ id: 40, title: "Disk almost full" })], {
+      next: 40,
+    });
   });
   expect(
     await screen.findByRole("heading", { level: 1, name: "Issues" }),
   ).toBeInTheDocument();
-  expect(
-    await screen.findByRole("link", { name: "Device not responding" }),
-  ).toHaveAttribute("href", "/issues/42");
+  expect(await issueLink("Device not responding")).toHaveAttribute(
+    "href",
+    "/issues/42",
+  );
   expect(query(fetched.to("GET /api/issues")[0] as Call)).toEqual({
     status: "open",
     limit: "50",
   });
-  const table = screen.getByRole("table");
-  expect(
-    within(table)
-      .getAllByRole("columnheader")
-      .map((th) => th.textContent),
-  ).toEqual(["Status", "Issue", "Where", "Last seen"]);
+  const head = document.querySelector(".tr.h") as HTMLElement;
+  expect(head).toHaveAttribute("aria-hidden", "true");
+  expect(Array.from(head.children).map((cell) => cell.textContent)).toEqual([
+    "State",
+    "Issue",
+    "Stream",
+    "Kind",
+    "Seen",
+    "Last seen",
+  ]);
 
   await screen.findByRole("option", { name: "docker · nas" });
   fireEvent.change(screen.getByLabelText("Status"), {
     target: { value: "all" },
   });
-  fireEvent.change(screen.getByLabelText("Source"), {
+  fireEvent.change(screen.getByLabelText("Host"), {
     target: { value: "1" },
   });
   fireEvent.change(screen.getByLabelText("Level"), {
@@ -112,7 +156,7 @@ test("issue filters build the query and Load more uses the cursor", async () => 
   expect(window.location.search).toBe(
     "?status=all&source=1&level=40&kind=observation",
   );
-  await screen.findByRole("link", { name: "Disk almost full" });
+  await issueLink("Disk almost full");
   const calls = fetched.to("GET /api/issues");
   expect(query(calls[calls.length - 1] as Call)).toEqual({
     status: "all",
@@ -123,54 +167,418 @@ test("issue filters build the query and Load more uses the cursor", async () => 
   });
 
   press("Load more");
-  expect(await screen.findByRole("link", { name: "Older" })).toBeVisible();
+  expect(await issueLink("Older")).toBeVisible();
   const last = fetched.to("GET /api/issues").at(-1) as Call;
   expect(query(last)).toMatchObject({ before_id: "40", status: "all" });
   // The earlier rows stay, and there is nothing more to load.
-  expect(screen.getByRole("link", { name: "Disk almost full" })).toBeVisible();
+  expect(await issueLink("Disk almost full")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
   expect(screen.getByRole("status")).toHaveTextContent("1 more issue shown.");
 });
 
-test("the where cell keeps the stream and the source whole and wraps only between them", async () => {
-  open(() => ({
-    body: {
-      issues: [row(), row({ id: 7, title: "Probe failed", stream: null })],
-      next: null,
-    },
-  }));
-  await screen.findByRole("link", { name: "Device not responding" });
-  const cells = document.querySelectorAll("td.where");
-  const parts = (cell: Element | undefined) =>
-    Array.from(cell?.querySelectorAll(".where-part") ?? []).map(
-      (part) => part.textContent,
-    );
-  expect(cells[0]).toHaveTextContent("app · docker · nas");
-  expect(parts(cells[0])).toEqual(["app ·", "docker · nas"]);
-  expect(parts(cells[1])).toEqual(["docker · nas"]);
+test("test_the_sentence_of_totals", async () => {
+  open(() => page([row()]));
+  expect(
+    await screen.findByText(
+      "9 open on 5 hosts. 3 need attention and 6 can wait.",
+    ),
+  ).toBeInTheDocument();
 });
 
-test("a where part wraps inside itself when it is wider than the cell, never widening the page", () => {
-  const rule = /\.where-part \{([^}]*)\}/.exec(css)?.[1] ?? "";
-  expect(rule).toContain("display: inline-block;");
-  expect(rule).toContain("max-width: 100%;");
-  expect(rule).toContain("overflow-wrap: anywhere;");
-  expect(rule).not.toContain("nowrap");
+test("the sentence of totals is right for one of each", async () => {
+  open(() =>
+    page([row()], { totals: { open: 1, hosts: 1, needs: 1, can_wait: 0 } }),
+  );
+  expect(
+    await screen.findByText(
+      "1 open on 1 host. 1 needs attention and 0 can wait.",
+    ),
+  ).toBeInTheDocument();
 });
 
-test("the where cell keeps room for a normal stream and source name when the table is wide", () => {
-  const wide =
-    /@media \(min-width: 720px\) \{\s*\.problems td\.where \{([^}]*)\}/.exec(
-      css,
-    )?.[1];
-  expect(wide).toContain("min-width: 12rem;");
+test("test_grouped_by_host_under_networks", async () => {
+  const sources = [
+    source({
+      id: 1,
+      name: "db-1",
+      network: "Office",
+      state: "attention",
+      open_issues: 2,
+    }),
+    source({ id: 2, name: "web-1", network: "Office", open_issues: 1 }),
+    source({
+      id: 3,
+      name: "backup-1",
+      network: "Warehouse",
+      state: "unreachable",
+      kind: "docker_agent",
+      open_issues: 1,
+    }),
+    source({
+      id: 4,
+      name: "ha-frontdesk",
+      kind: "home_assistant",
+      open_issues: 4,
+    }),
+  ];
+  open(
+    () =>
+      page([
+        row({
+          id: 9,
+          title: "Lobby sensor missing",
+          source: { id: 4, name: "ha-frontdesk" },
+          stream: null,
+          kind: "observation",
+          level: null,
+        }),
+        row({
+          id: 8,
+          title: "Slow queries",
+          source: { id: 1, name: "db-1" },
+          stream: { id: 11, name: "postgres" },
+        }),
+        row({
+          id: 7,
+          title: "Agent silent",
+          source: { id: 3, name: "backup-1" },
+          stream: null,
+          kind: "observation",
+          level: null,
+          hard_rule: true,
+        }),
+        row({
+          id: 6,
+          title: "Replication behind",
+          source: { id: 1, name: "db-1" },
+          stream: { id: 11, name: "postgres" },
+          status: "worse",
+        }),
+        row({
+          id: 5,
+          title: "Certificate renews soon",
+          source: { id: 2, name: "web-1" },
+          stream: { id: 12, name: "caddy" },
+          status: "open",
+          severity: "digest",
+        }),
+      ]),
+    "/issues",
+    streamsDashboard(sources),
+  );
+  await issueLink("Slow queries");
+  const networks = screen
+    .getAllByRole("heading", { level: 2 })
+    .map((h) => h.textContent);
+  // Each network holds its hosts, those in trouble first; no network is last.
+  expect(networks).toEqual(["Office", "Warehouse", "No network"]);
+  const hosts = screen
+    .getAllByRole("heading", { level: 3 })
+    .map((h) => h.textContent);
+  expect(hosts).toEqual(["db-1", "web-1", "backup-1", "ha-frontdesk"]);
+  const db = screen.getByRole("heading", { level: 3, name: "db-1" });
+  expect(within(db).getByRole("link")).toHaveAttribute("href", "/hosts/1");
+  const group = db.closest("section") as HTMLElement;
+  expect(within(group).getByText("Docker")).toBeInTheDocument();
+  expect(within(group).getByText("Attention · 2 open")).toHaveClass(
+    "state",
+    "new",
+  );
+  // The rows keep the list's order under their host, and say only the stream.
+  expect(
+    within(group)
+      .getAllByRole("link", { name: /Slow|Replication/ })
+      .map((a) => a.querySelector(".title")?.textContent),
+  ).toEqual(["Slow queries", "Replication behind"]);
+  expect(group.querySelector("a.tr .where")).toHaveTextContent(/^postgres$/);
+  const backup = screen
+    .getByRole("heading", { level: 3, name: "backup-1" })
+    .closest("section") as HTMLElement;
+  expect(within(backup).getByText("Unreachable · 1 open")).toHaveClass(
+    "state",
+    "down",
+  );
+  expect(backup.querySelector("a.tr .where")).toHaveTextContent(
+    "the whole host",
+  );
+  expect(backup.querySelector("a.tr .kind")).toHaveTextContent("Hard rule");
+  const ha = screen
+    .getByRole("heading", { level: 3, name: "ha-frontdesk" })
+    .closest("section") as HTMLElement;
+  expect(ha.querySelector("a.tr .where")).toHaveTextContent(
+    "the whole instance",
+  );
+});
+
+test("hosts without a network are headed by host alone", async () => {
+  open(() => page([row()]));
+  await issueLink("Device not responding");
+  expect(
+    screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent),
+  ).toEqual(["nas"]);
+  expect(screen.queryByText("No network")).toBeNull();
+});
+
+test("test_group_by_state_and_none", async () => {
+  const fetched = open(() =>
+    page([
+      row({ id: 9, title: "Quiet one", status: "open", severity: "digest" }),
+      row({ id: 8, title: "New one" }),
+      row({ id: 7, title: "Done one", status: "resolved" }),
+      row({ id: 6, title: "Loop", hard_rule: true }),
+      row({ id: 5, title: "Getting worse", status: "worse" }),
+      row({ id: 4, title: "Another new" }),
+    ]),
+  );
+  await issueLink("Quiet one");
+  const group = screen.getByRole("group", { name: "Group by" });
+  expect(within(group).getByRole("button", { name: "Host" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+
+  fireEvent.click(within(group).getByRole("button", { name: "State" }));
+  expect(window.location.search).toBe("?group=state");
+  expect(within(group).getByRole("button", { name: "State" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  const headings = screen
+    .getAllByRole("heading", { level: 2 })
+    .map((h) => h.textContent);
+  expect(headings).toEqual(["Serious", "Worse", "New", "Digest", "Resolved"]);
+  const fresh = screen
+    .getByRole("heading", { level: 2, name: "New" })
+    .closest("section") as HTMLElement;
+  expect(
+    within(fresh)
+      .getAllByRole("link")
+      .map((a) => a.querySelector(".title")?.textContent),
+  ).toEqual(["New one", "Another new"]);
+  // Without a host heading, a row names its host beside its stream.
+  expect(fresh.querySelector("a.tr .where")).toHaveTextContent("nasapp");
+  const head = document.querySelector(".tr.h") as HTMLElement;
+  expect(head.children[2]).toHaveTextContent("Where");
+
+  fireEvent.click(within(group).getByRole("button", { name: "None" }));
+  expect(window.location.search).toBe("?group=none");
+  expect(screen.queryAllByRole("heading", { level: 2 })).toHaveLength(0);
+  expect(
+    Array.from(document.querySelectorAll("a.tr .title")).map(
+      (t) => t.textContent,
+    ),
+  ).toEqual([
+    "Quiet one",
+    "New one",
+    "Done one",
+    "Loop",
+    "Getting worse",
+    "Another new",
+  ]);
+
+  fireEvent.click(within(group).getByRole("button", { name: "Host" }));
+  expect(window.location.search).toBe("");
+  // Grouping is the page's own; the hub is not asked again.
+  expect(fetched.to("GET /api/issues")).toHaveLength(1);
+});
+
+test("a grouping in the address opens the list on it, and anything else is by host", async () => {
+  open(() => page([row()]), "/issues?kind=log&group=none");
+  await issueLink("Device not responding");
+  expect(screen.queryAllByRole("heading", { level: 2 })).toHaveLength(0);
+  expect(screen.getByRole("button", { name: "None" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+});
+
+test("a grouping the page does not know is by host", async () => {
+  open(() => page([row()]), "/issues?group=sideways");
+  await issueLink("Device not responding");
+  expect(screen.getByRole("button", { name: "Host" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(
+    screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent),
+  ).toEqual(["nas"]);
+});
+
+test("test_a_fold_is_one_row_that_opens", async () => {
+  const key = "4:repair:new";
+  const members = [0, 1, 2, 3, 4].map((n) =>
+    row({
+      id: 30 - n,
+      title: `Unit changed on sensor ${String(n)}`,
+      source: { id: 4, name: "ha-frontdesk" },
+      stream: null,
+      kind: "observation",
+      level: null,
+      fold: key,
+      last_seen_ms: Date.now() - (n + 2) * MIN,
+    }),
+  );
+  open(
+    () =>
+      page(
+        [
+          row({
+            id: 31,
+            title: "Before the fold",
+            source: { id: 4, name: "ha-frontdesk" },
+          }),
+          members[0] as Body,
+          members[1] as Body,
+          row({
+            id: 100,
+            title: "Between them",
+            source: { id: 4, name: "ha-frontdesk" },
+          }),
+          ...members.slice(2),
+        ],
+        {
+          folds: [
+            { key, label: "12 repairs are open in Home Assistant", count: 12 },
+          ],
+        },
+      ),
+    "/issues",
+    streamsDashboard([
+      source({ id: 4, name: "ha-frontdesk", kind: "home_assistant" }),
+    ]),
+  );
+  const fold = await screen.findByRole("button", {
+    name: /12 repairs are open in Home Assistant/,
+  });
+  expect(fold).toHaveAttribute("aria-expanded", "false");
+  expect(fold.querySelector(".count")).toHaveTextContent("12");
+  // The fold takes its first member's place, and the members are not rows.
+  expect(
+    rows().map(
+      (li) =>
+        li.querySelector(":scope > a .title, :scope > button .title")
+          ?.textContent,
+    ),
+  ).toEqual([
+    "Before the fold",
+    "12 repairs are open in Home Assistant",
+    "Between them",
+  ]);
+  expect(
+    screen.queryByRole("link", { name: /Unit changed on sensor 0/ }),
+  ).toBeNull();
+
+  fireEvent.click(fold);
+  expect(fold).toHaveAttribute("aria-expanded", "true");
+  const list = document.getElementById(
+    fold.getAttribute("aria-controls") ?? "",
+  ) as HTMLElement;
+  const links = within(list).getAllByRole("link");
+  expect(links.map((a) => a.textContent)).toEqual([
+    expect.stringContaining("Unit changed on sensor 0"),
+    expect.stringContaining("Unit changed on sensor 1"),
+    expect.stringContaining("Unit changed on sensor 2"),
+    expect.stringContaining("Unit changed on sensor 3"),
+    expect.stringContaining("Unit changed on sensor 4"),
+    "and 7 more of the same kind",
+  ]);
+  expect(links[0]).toHaveAttribute("href", "/issues/30");
+  expect(links[5]).toHaveAttribute(
+    "href",
+    "/issues?source=4&kind=observation&group=none",
+  );
+
+  fireEvent.click(fold);
+  expect(fold).toHaveAttribute("aria-expanded", "false");
+  expect(list).not.toBeVisible();
+});
+
+test("a fold with every member loaded has no line for the rest", async () => {
+  const key = "4:repair:new";
+  open(() =>
+    page(
+      [0, 1, 2].map((n) =>
+        row({
+          id: 30 - n,
+          title: `Repair ${String(n)}`,
+          stream: null,
+          kind: "observation",
+          level: null,
+          fold: key,
+        }),
+      ),
+      {
+        folds: [
+          { key, label: "3 repairs are open in Home Assistant", count: 3 },
+        ],
+      },
+    ),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /3 repairs are open/ }),
+  );
+  expect(await issueLink("Repair 2")).toBeVisible();
+  expect(screen.queryByText(/more of the same kind/)).toBeNull();
+});
+
+test("test_one_member_left_is_an_ordinary_row", async () => {
+  open(() =>
+    page([
+      row({
+        id: 30,
+        title: "Lobby unit changed",
+        stream: null,
+        kind: "observation",
+        level: null,
+        fold: "1:repair:new",
+      }),
+    ]),
+  );
+  expect(await issueLink("Lobby unit changed")).toHaveAttribute(
+    "href",
+    "/issues/30",
+  );
+  expect(screen.queryByRole("button", { name: /repairs/ })).toBeNull();
+  expect(document.querySelector("button.tr")).toBeNull();
+});
+
+test("test_more_filters_holds_stream_and_level", async () => {
+  open(() => page([row()]));
+  await issueLink("Device not responding");
+  const more = screen.getByText("More filters").closest("details");
+  expect(more).not.toHaveAttribute("open");
+  expect(within(more as HTMLElement).getByLabelText("Stream")).toBeTruthy();
+  expect(within(more as HTMLElement).getByLabelText("Level")).toBeTruthy();
+});
+
+test("more filters are open when the address has a stream or a level", async () => {
+  open(() => page([]), "/issues?level=30");
+  await screen.findByText("No open issues match these filters.");
+  expect(screen.getByText("More filters").closest("details")).toHaveAttribute(
+    "open",
+  );
+});
+
+test("test_a_long_title_wraps", () => {
+  const block = (selector: string, at = 0) => {
+    const start = css.indexOf(`${selector} {`, at);
+    return start < 0 ? "" : css.slice(start, css.indexOf("}", start));
+  };
+  // A title of one long word breaks inside itself rather than widening the
+  // page; so do a summary, a host heading and a network heading.
+  expect(block("\n.what .t")).toContain("overflow-wrap: anywhere;");
+  expect(block("\n.what .d")).toContain("overflow-wrap: anywhere;");
+  expect(block("\n.what")).toContain("min-width: 0;");
+  expect(block("\n.grp h2,\n.grp h3")).toContain("overflow-wrap: anywhere;");
+  expect(block("\n.grp h2,\n.grp h3")).toContain("min-width: 0;");
+  expect(block("\n.net h2,\n.net h3")).toContain("overflow-wrap: anywhere;");
+  // A select as wide as its longest host name stays inside the row.
+  expect(block("\n.issue-tools .input")).toContain("max-width: 100%;");
+  expect(css).not.toMatch(/\.what \.t \{[^}]*nowrap/);
 });
 
 test("filters in the address open the list on them, and an empty list says so per filter", async () => {
-  const fetched = open(
-    () => ({ body: { issues: [], next: null } }),
-    "/issues?status=resolved",
-  );
+  const fetched = open(() => page([]), "/issues?status=resolved");
   expect(await screen.findByText("No resolved issues.")).toBeInTheDocument();
   expect(screen.getByLabelText("Status")).toHaveValue("resolved");
   expect(query(fetched.to("GET /api/issues")[0] as Call)).toMatchObject({
@@ -193,31 +601,45 @@ test("filters in the address open the list on them, and an empty list says so pe
   expect(window.location.search).toBe("");
 });
 
-test("a row shows its state in words and a hostile title as text", async () => {
-  const hostile = '<script>alert("x")</script><b>bold</b>';
-  open(() => ({
-    body: {
-      issues: [
-        row({ title: hostile, hard_rule: true, muted: true, status: "worse" }),
-        row({ id: 7, stream: null, kind: "observation", level: null }),
-      ],
-      next: null,
-    },
-  }));
-  const link = await screen.findByRole("link", { name: hostile });
-  expect(document.querySelector("script")).toBeNull();
-  const first = link.closest("tr") as HTMLElement;
-  expect(within(first).getByText("Worse")).toBeInTheDocument();
-  expect(within(first).getByText("Serious")).toBeInTheDocument();
-  expect(within(first).getByText("Muted")).toBeInTheDocument();
-  expect(first.querySelector("td.where")).toHaveTextContent(
-    "app · docker · nas",
+test("clearing the filters keeps the grouping", async () => {
+  open(() => page([]), "/issues?kind=log&group=state");
+  fireEvent.click(
+    await screen.findByRole("link", { name: "Clear the filters" }),
   );
-  expect(within(first).getByText("3 min ago")).toBeInTheDocument();
-  const rows = screen.getAllByRole("row");
-  expect(
-    within(rows[2] as HTMLElement).getByText("docker · nas"),
-  ).toBeVisible();
+  expect(await screen.findByText("No open issues.")).toBeInTheDocument();
+  expect(window.location.search).toBe("?group=state");
+});
+
+test("a row shows its state in words, its summary, and hostile text as text", async () => {
+  const hostile = '<script>alert("x")</script><b>bold</b>';
+  open(() =>
+    page([
+      row({
+        title: hostile,
+        hard_rule: true,
+        muted: true,
+        status: "worse",
+        summary: "<img src=x> The disk is nearly full.",
+      }),
+      row({ id: 7, stream: null, kind: "observation", level: null }),
+    ]),
+  );
+  const link = await issueLink("script");
+  expect(document.querySelector("script")).toBeNull();
+  expect(document.querySelector("img")).toBeNull();
+  expect(link.querySelector(".title")).toHaveTextContent(hostile);
+  expect(link.querySelector(".d")).toHaveTextContent(
+    "<img src=x> The disk is nearly full.",
+  );
+  expect(within(link).getByText("Worse")).toBeInTheDocument();
+  expect(within(link).getByText("Serious")).toBeInTheDocument();
+  expect(within(link).getByText("Muted")).toBeInTheDocument();
+  expect(link.querySelector(".kind")).toHaveTextContent("Error");
+  expect(link.querySelector(".seen")).toHaveTextContent("Seen 5");
+  expect(within(link).getByText("3 min ago")).toBeInTheDocument();
+  const other = await issueLink("Device not responding");
+  expect(other.querySelector(".kind")).toHaveTextContent("Observation");
+  expect(other.querySelector(".where")).toHaveTextContent("the whole host");
 });
 
 test("a list the hub refuses says why and can be read again", async () => {
@@ -237,18 +659,14 @@ test("a page asked for under old filters never lands under new ones", async () =
     const q = query(call);
     if (q.before_id === "40") return { hang: true };
     if (q.kind === "log") {
-      return {
-        body: { issues: [row({ id: 5, title: "Log only" })], next: null },
-      };
+      return page([row({ id: 5, title: "Log only" })]);
     }
-    return {
-      body: { issues: [row({ id: 40, title: "Disk almost full" })], next: 40 },
-    };
+    return page([row({ id: 40, title: "Disk almost full" })], { next: 40 });
   });
-  await screen.findByRole("link", { name: "Disk almost full" });
+  await issueLink("Disk almost full");
   press("Load more");
   fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "log" } });
-  expect(await screen.findByRole("link", { name: "Log only" })).toBeVisible();
+  expect(await issueLink("Log only")).toBeVisible();
   expect(fetched.calls.some((c) => c.path.includes("before_id=40"))).toBe(true);
   // The page asked for under the old filters is given up.
   const init = vi
@@ -257,28 +675,22 @@ test("a page asked for under old filters never lands under new ones", async () =
       (path as string).includes("before_id=40"),
     )?.[1];
   expect(init?.signal?.aborted).toBe(true);
-  expect(screen.queryByRole("link", { name: "Disk almost full" })).toBeNull();
+  expect(screen.queryByRole("link", { name: /Disk almost full/ })).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
 });
 
 test("each row's state is a mark and a word, with its facts beside it", async () => {
-  open(() => ({
-    body: {
-      issues: [
-        row({ status: "open", severity: "digest" }),
-        row({ id: 43, title: "Restart loop", hard_rule: true, muted: true }),
-        row({ id: 44, title: "Disk almost full", status: "worse" }),
-      ],
-      next: null,
-    },
-  }));
-  await screen.findByRole("link", { name: "Device not responding" });
-  const [digest, loop, worse] = screen.getAllByRole("row").slice(1) as [
-    HTMLElement,
-    HTMLElement,
-    HTMLElement,
-  ];
+  open(() =>
+    page([
+      row({ status: "open", severity: "digest" }),
+      row({ id: 43, title: "Restart loop", hard_rule: true, muted: true }),
+      row({ id: 44, title: "Disk almost full", status: "worse" }),
+    ]),
+  );
+  const digest = await issueLink("Device not responding");
+  const loop = await issueLink("Restart loop");
+  const worse = await issueLink("Disk almost full");
   // The state already says Digest, so the severity is not said twice.
   expect(within(digest).getByText("Digest")).toHaveClass("state", "quiet");
   expect(within(loop).getByText("New")).toHaveClass("state", "down");
@@ -288,30 +700,28 @@ test("each row's state is a mark and a word, with its facts beside it", async ()
 });
 
 test("filters the list by severity and shows each row's word", async () => {
-  const fetched = open(() => ({
-    body: {
-      issues: [
-        row({ severity: "digest" }),
-        row({ id: 43, title: "Disk almost full", severity: "alert" }),
-        row({ id: 44, title: "Not assessed", severity: null }),
-      ],
-      next: null,
-    },
-  }));
-  await screen.findByRole("link", { name: "Device not responding" });
+  const fetched = open(() =>
+    page([
+      row({ severity: "digest" }),
+      row({ id: 43, title: "Disk almost full", severity: "alert" }),
+      row({ id: 44, title: "Not assessed", severity: null }),
+    ]),
+  );
+  const first = await issueLink("Device not responding");
   const severity = screen.getByLabelText("Severity");
   expect(
     within(severity)
       .getAllByRole("option")
       .map((o) => o.textContent),
-  ).toEqual(["Any", "Alert", "Digest", "Ignore"]);
-  const rows = screen.getAllByRole("row");
-  expect(within(rows[1] as HTMLElement).getByText("Digest")).toHaveClass(
-    "fact",
-  );
-  expect(within(rows[2] as HTMLElement).getByText("Alert")).toHaveClass("fact");
+  ).toEqual(["Any severity", "Alert", "Digest", "Ignore"]);
+  expect(within(first).getByText("Digest")).toHaveClass("fact");
   expect(
-    within(rows[3] as HTMLElement).queryByText(/^(Alert|Digest|Ignore)$/),
+    within(await issueLink("Disk almost full")).getByText("Alert"),
+  ).toHaveClass("fact");
+  expect(
+    within(await issueLink("Not assessed")).queryByText(
+      /^(Alert|Digest|Ignore)$/,
+    ),
   ).toBeNull();
 
   fireEvent.change(severity, { target: { value: "digest" } });
@@ -327,10 +737,7 @@ test("filters the list by severity and shows each row's word", async () => {
 });
 
 test("a severity in the address the hub would refuse is no filter", async () => {
-  const fetched = open(
-    () => ({ body: { issues: [], next: null } }),
-    "/issues?severity=loud",
-  );
+  const fetched = open(() => page([]), "/issues?severity=loud");
   await screen.findByText("No open issues.");
   expect(
     query(fetched.to("GET /api/issues")[0] as Call).severity,
@@ -339,10 +746,8 @@ test("a severity in the address the hub would refuse is no filter", async () => 
 });
 
 test("the stream and the text filter are kept in the address and sent to the hub", async () => {
-  const fetched = open(() => ({
-    body: { issues: [row()], next: null },
-  }));
-  await screen.findByRole("link", { name: "Device not responding" });
+  const fetched = open(() => page([row()]));
+  await issueLink("Device not responding");
   await screen.findByRole("option", { name: "db" });
 
   fireEvent.change(screen.getByLabelText("Stream"), {
@@ -366,16 +771,16 @@ test("the stream and the text filter are kept in the address and sent to the hub
 });
 
 test("a stream and a search in the address open the list on them, and are cleared with the rest", async () => {
-  const fetched = open(
-    () => ({ body: { issues: [], next: null } }),
-    "/issues?stream=11&q=refused",
-  );
+  const fetched = open(() => page([]), "/issues?stream=11&q=refused");
   expect(
     await screen.findByText("No open issues match these filters."),
   ).toBeInTheDocument();
   expect(screen.getByLabelText("Search")).toHaveValue("refused");
   await screen.findByRole("option", { name: "app" });
   expect(screen.getByLabelText("Stream")).toHaveValue("11");
+  expect(screen.getByText("More filters").closest("details")).toHaveAttribute(
+    "open",
+  );
   expect(query(fetched.to("GET /api/issues")[0] as Call)).toMatchObject({
     stream_id: "11",
     q: "refused",
@@ -387,7 +792,7 @@ test("a stream and a search in the address open the list on them, and are cleare
 
 test("a stream or a search the hub would refuse is no filter", async () => {
   const fetched = open(
-    () => ({ body: { issues: [], next: null } }),
+    () => page([]),
     `/issues?stream=abc&q=${"x".repeat(101)}`,
   );
   expect(await screen.findByText("No open issues.")).toBeInTheDocument();
