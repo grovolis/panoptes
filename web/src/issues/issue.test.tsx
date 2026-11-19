@@ -861,12 +861,14 @@ test("the ignore step takes the focus, closes on Escape and leaves it on the row
   const ignore = screen.getByRole("button", { name: "Ignore this pattern" });
   fireEvent.click(ignore);
   const confirm = screen.getByRole("group", { name: "Ignore this pattern?" });
-  const resolve = screen.getByRole("button", { name: "Mark resolved" });
+  const logs = screen.getByRole("link", { name: "Surrounding logs" });
+  // In the row, next in the tab order after its button, before the link.
+  expect(confirm.closest(".issue-actions")).not.toBeNull();
   expect(
     ignore.compareDocumentPosition(confirm) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
   expect(
-    confirm.compareDocumentPosition(resolve) & Node.DOCUMENT_POSITION_FOLLOWING,
+    confirm.compareDocumentPosition(logs) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
   expect(
     within(confirm).getByRole("heading", { name: "Ignore this pattern?" }),
@@ -1009,7 +1011,7 @@ test("surrounding logs is a link, not a button", async () => {
   expect(link).not.toHaveClass("btn");
 });
 
-test("an hour above the usual rate is hot, and none is without one", async () => {
+test("without a usual rate no hour is hot and no baseline is drawn", async () => {
   open(detail({ baseline_per_hour: null }));
   const occurrences = await screen.findByRole("region", {
     name: "Occurrences",
@@ -1063,4 +1065,116 @@ test("the issue page sets its prose, chips and secondary text to the design's si
   // let it.
   expect(block(".page-head h1")).toContain("overflow-wrap: anywhere;");
   expect(block(".issue-head > *")).toContain("min-width: 0;");
+});
+
+test("the actions read Mark resolved, Mute, Ignore this pattern, then Surrounding logs", async () => {
+  open(detail());
+  await screen.findByRole("heading", { level: 1 });
+  const row = document.querySelector(".issue-actions > .actions");
+  expect([...(row?.children ?? [])].map((child) => child.textContent)).toEqual([
+    "Mark resolved",
+    "Mute…",
+    "Ignore this pattern",
+    "Surrounding logs",
+  ]);
+});
+
+test("once Mark resolved has gone, the focus rests on Mute", async () => {
+  open([{ body: detail() }, { body: detail({ status: "resolved" }) }], {
+    "POST /api/issues/42/resolve": { body: row({ status: "resolved" }) },
+  });
+  const resolve = await screen.findByRole("button", { name: "Mark resolved" });
+  resolve.focus();
+  fireEvent.click(resolve);
+  await result("Marked resolved.");
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "Mute…" })).toHaveFocus();
+  });
+  expect(screen.queryByRole("button", { name: "Mark resolved" })).toBeNull();
+});
+
+test("a severity choice waits while an action is being sent", async () => {
+  const fetched = open(detail(), {
+    "POST /api/issues/42/resolve": { hang: true },
+  });
+  await screen.findByRole("heading", { level: 1 });
+  press("Mark resolved");
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/42/resolve")).toHaveLength(1);
+  });
+  const pin = screen.getByLabelText("Severity for this issue");
+  const streamPin = screen.getByLabelText("Severity for everything on app");
+  expect(pin).toHaveAttribute("aria-disabled", "true");
+  expect(streamPin).toHaveAttribute("aria-disabled", "true");
+  fireEvent.change(pin, { target: { value: "alert" } });
+  fireEvent.change(streamPin, { target: { value: "ignore" } });
+  expect(pin).toHaveValue("");
+  expect(streamPin).toHaveValue("");
+  expect(fetched.to("POST /api/issues/42/pin")).toHaveLength(0);
+  expect(fetched.to("POST /api/streams/11/pin")).toHaveLength(0);
+});
+
+test("an action waits while a severity choice is being sent", async () => {
+  const fetched = open(detail(), {
+    "POST /api/issues/42/pin": { hang: true },
+  });
+  await screen.findByRole("heading", { level: 1 });
+  fireEvent.change(screen.getByLabelText("Severity for this issue"), {
+    target: { value: "alert" },
+  });
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/42/pin")).toHaveLength(1);
+  });
+  for (const name of ["Mark resolved", "Mute…", "Ignore this pattern"]) {
+    expect(screen.getByRole("button", { name })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  }
+  press("Mark resolved");
+  press("Mute…");
+  press("Ignore this pattern");
+  expect(fetched.to("POST /api/issues/42/resolve")).toHaveLength(0);
+  expect(screen.queryByRole("group", { name: "Mute for" })).toBeNull();
+  expect(
+    screen.queryByRole("group", { name: "Ignore this pattern?" }),
+  ).toBeNull();
+});
+
+test("choosing a severity closes an open mute menu or ignore step", async () => {
+  open(
+    [
+      { body: detail() },
+      { body: detail({ pin: "alert" }) },
+      { body: detail() },
+    ],
+    {
+      "POST /api/issues/42/pin": [
+        { body: row({ pin: "alert" }) },
+        { body: row({ pin: null }) },
+      ],
+    },
+  );
+  await screen.findByRole("heading", { level: 1 });
+  press("Mute…");
+  expect(screen.getByRole("group", { name: "Mute for" })).toBeInTheDocument();
+  const pin = screen.getByLabelText("Severity for this issue");
+  pin.focus();
+  fireEvent.change(pin, { target: { value: "alert" } });
+  expect(screen.queryByRole("group", { name: "Mute for" })).toBeNull();
+  // The choice keeps the focus; the menu closing does not take it.
+  expect(pin).toHaveFocus();
+  await result("Pinned to always alert.");
+
+  press("Ignore this pattern");
+  expect(
+    screen.getByRole("group", { name: "Ignore this pattern?" }),
+  ).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Severity for this issue"), {
+    target: { value: "" },
+  });
+  expect(
+    screen.queryByRole("group", { name: "Ignore this pattern?" }),
+  ).toBeNull();
+  await result("Pin removed.");
 });

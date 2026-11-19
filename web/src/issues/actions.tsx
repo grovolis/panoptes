@@ -84,22 +84,27 @@ export function PinSelect(props: {
   );
 }
 
-// The issue's own actions are equals, so none of them is filled.
+// The issue's own actions are equals, so none of them is filled. `busy` is
+// the page's, shared with the severity choices, so that one request runs at
+// a time: `onStart` says whether this one may begin, and `onSettled` frees
+// the page once it has ended either way.
 export function Actions(props: {
   issue: IssueDetail;
-  onStart: () => void;
+  busy: boolean;
+  onStart: () => boolean;
+  onSettled: () => void;
   onDone: (row: IssueRow, text: string) => void;
 }) {
   const { issue } = props;
   const action = useAction();
   const [menu, setMenu] = useState<"mute" | "ignore" | null>(null);
-  // The first button of the row is always there, as Mute… or Unmute, so the
-  // focus can rest on it when the control that had it goes away.
+  // Mute… or Unmute is always in the row, so the focus can rest on it when
+  // the control that had it goes away.
   const first = useRef<HTMLButtonElement>(null);
   const ignoreButton = useRef<HTMLButtonElement>(null);
   const firstChoice = useRef<HTMLDivElement>(null);
   const confirmHeading = useRef<HTMLHeadingElement>(null);
-  const settled = useRef(false);
+  const sent = useRef<"idle" | "sent" | "running">("idle");
   const menuId = useId();
   const confirmId = useId();
   const headingId = useId();
@@ -116,16 +121,26 @@ export function Actions(props: {
     }
   }, [menu]);
 
-  // After an action the button that was pressed may have gone (a menu item,
-  // Mute… turned into Unmute, Mark resolved once resolved).
+  // A request begun elsewhere on the page, such as a severity choice, closes
+  // an open menu as one begun here does, leaving the focus where it is.
+  // Once a request of this row has ended, the button that was pressed may
+  // have gone (a menu item, Mute… turned into Unmute, Mark resolved once
+  // resolved). The request counts as ended only after a render that showed
+  // it running, since an effect still pending from before the press would
+  // otherwise see the page not busy and look for the focus too soon.
   useEffect(() => {
-    if (action.busy || !settled.current) return;
-    settled.current = false;
+    if (props.busy) {
+      if (sent.current === "sent") sent.current = "running";
+      setMenu(null);
+      return;
+    }
+    if (sent.current !== "running") return;
+    sent.current = "idle";
     const active = document.activeElement;
     if (active === null || active === document.body || !active.isConnected) {
       first.current?.focus();
     }
-  });
+  }, [props.busy]);
 
   function close() {
     const trigger = menu === "ignore" ? ignoreButton.current : first.current;
@@ -134,13 +149,15 @@ export function Actions(props: {
   }
 
   function post(what: string, text: (row: IssueRow) => string, body?: unknown) {
+    if (!props.onStart()) return;
     if (menu !== null) close();
-    props.onStart();
-    settled.current = true;
-    void action.run(async () => {
-      const row = await api<IssueRow>("POST", `${path}/${what}`, body);
-      props.onDone(row, text(row));
-    });
+    sent.current = "sent";
+    void action
+      .run(async () => {
+        const row = await api<IssueRow>("POST", `${path}/${what}`, body);
+        props.onDone(row, text(row));
+      })
+      .then(props.onSettled);
   }
 
   function onKeyDown(event: KeyboardEvent) {
@@ -218,14 +235,24 @@ export function Actions(props: {
       {/* Each menu comes straight after its button, so that it is next in the
           tab order; it takes a line of its own in the row. */}
       <div class="actions">
+        {!resolved && (
+          <Button
+            disabled={props.busy}
+            onClick={() => {
+              post("resolve", () => "Marked resolved.");
+            }}
+          >
+            Mark resolved
+          </Button>
+        )}
         {issue.muted ? (
           <button
             ref={first}
             type="button"
             class="btn"
-            aria-disabled={action.busy ? "true" : undefined}
+            aria-disabled={props.busy ? "true" : undefined}
             onClick={() => {
-              if (!action.busy) post("unmute", () => "Unmuted.");
+              if (!props.busy) post("unmute", () => "Unmuted.");
             }}
           >
             Unmute
@@ -237,9 +264,9 @@ export function Actions(props: {
             class="btn"
             aria-expanded={menu === "mute" ? "true" : "false"}
             aria-controls={menuId}
-            aria-disabled={action.busy ? "true" : undefined}
+            aria-disabled={props.busy ? "true" : undefined}
             onClick={() => {
-              if (action.busy) return;
+              if (props.busy) return;
               if (menu === "mute") close();
               else setMenu("mute");
             }}
@@ -255,9 +282,9 @@ export function Actions(props: {
             class="btn"
             aria-expanded={menu === "ignore" ? "true" : "false"}
             aria-controls={confirmId}
-            aria-disabled={action.busy ? "true" : undefined}
+            aria-disabled={props.busy ? "true" : undefined}
             onClick={() => {
-              if (action.busy) return;
+              if (props.busy) return;
               if (menu === "ignore") close();
               else setMenu("ignore");
             }}
@@ -266,16 +293,6 @@ export function Actions(props: {
           </button>
         )}
         {confirm}
-        {!resolved && (
-          <Button
-            disabled={action.busy}
-            onClick={() => {
-              post("resolve", () => "Marked resolved.");
-            }}
-          >
-            Mark resolved
-          </Button>
-        )}
         {logs !== null && (
           <Link href={logs} class="issue-logs">
             Surrounding logs

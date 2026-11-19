@@ -444,7 +444,9 @@ function Row(props: { label: string; children: ComponentChildren }) {
 
 function Details(props: {
   issue: IssueDetail;
-  onStart: () => void;
+  busy: boolean;
+  onStart: () => boolean;
+  onSettled: () => void;
   onDone: (row: IssueRow, text: string) => void;
   onStreamPinned: (pin: Pin | null) => void;
 }) {
@@ -453,24 +455,27 @@ function Details(props: {
   const stream = issue.stream;
 
   function pinIssue(pin: Pin | null) {
-    props.onStart();
-    void action.run(async () => {
-      const row = await api<IssueRow>(
-        "POST",
-        `/api/issues/${String(issue.id)}/pin`,
-        { pin },
-      );
-      props.onDone(row, pinned(pin));
-    });
+    if (!props.onStart()) return;
+    void action
+      .run(async () => {
+        const row = await api<IssueRow>(
+          "POST",
+          `/api/issues/${String(issue.id)}/pin`,
+          { pin },
+        );
+        props.onDone(row, pinned(pin));
+      })
+      .then(props.onSettled);
   }
 
   function pinStream(pin: Pin | null) {
-    if (stream === null) return;
-    props.onStart();
-    void action.run(async () => {
-      await api("POST", `/api/streams/${String(stream.id)}/pin`, { pin });
-      props.onStreamPinned(pin);
-    });
+    if (stream === null || !props.onStart()) return;
+    void action
+      .run(async () => {
+        await api("POST", `/api/streams/${String(stream.id)}/pin`, { pin });
+        props.onStreamPinned(pin);
+      })
+      .then(props.onSettled);
   }
 
   return (
@@ -512,14 +517,14 @@ function Details(props: {
         <PinSelect
           label="Severity for this issue"
           value={issue.pin as Pin | null}
-          busy={action.busy}
+          busy={props.busy}
           onChange={pinIssue}
         />
         {stream !== null && (
           <PinSelect
             label={`Severity for everything on ${stream.name}`}
             value={issue.stream_pin}
-            busy={action.busy}
+            busy={props.busy}
             hint="The issue's own choice wins over the stream's."
             onChange={pinStream}
           />
@@ -614,12 +619,34 @@ function Loaded(props: {
   result: string | null;
 }) {
   const { issue } = props;
+  // One request at a time across the actions and the severity choices, so
+  // that no result is written over another's. The ref answers at once, for
+  // a second start within the same event.
+  const [busy, setBusy] = useState(false);
+  const running = useRef(false);
+  function start(): boolean {
+    if (running.current) return false;
+    running.current = true;
+    setBusy(true);
+    props.onStart();
+    return true;
+  }
+  function settled() {
+    running.current = false;
+    setBusy(false);
+  }
   return (
     <div class="issue-page">
       <Crumbs issue={issue} />
       <div class="issue-head">
         <PageHead title={issue.title} meta={<Line issue={issue} />} />
-        <Actions issue={issue} onStart={props.onStart} onDone={props.onDone} />
+        <Actions
+          issue={issue}
+          busy={busy}
+          onStart={start}
+          onSettled={settled}
+          onDone={props.onDone}
+        />
       </div>
       {/* One region, always present, so that each result is announced. */}
       <p
@@ -638,7 +665,9 @@ function Loaded(props: {
         <div class="issue-side">
           <Details
             issue={issue}
-            onStart={props.onStart}
+            busy={busy}
+            onStart={start}
+            onSettled={settled}
             onDone={props.onDone}
             onStreamPinned={props.onStreamPinned}
           />
