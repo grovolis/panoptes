@@ -1,19 +1,29 @@
+import hashlib
 import json
 import sqlite3
+import subprocess
+import sys
+import time
 from contextlib import closing
+from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from alembic import command
+from alembic.operations import Operations
 from httpx import ASGITransport, AsyncClient
 
+import panoptes
 from accounts import KEY, PASSWORD, SECRET, USERNAME, Clock, Owner, sign_in
 from panoptes.api.app import create_app
 from panoptes.auth import passwords
+from panoptes.backup import UNREADABLE, BackupFailed
 from panoptes.config import load_settings
 from panoptes.crypto import SecretBox
+from panoptes.db import migrate
 from panoptes.db.engine import create_engine
-from panoptes.db.migrate import _config, upgrade_to_head
+from panoptes.db.migrate import _config, head_revision, stored_revision, upgrade_to_head
 from panoptes.errors import StartupError
 
 
@@ -31,7 +41,7 @@ def set_revision(db: Path, revision: str) -> None:
 def test_creates_database_at_head(tmp_path: Path) -> None:
     db = tmp_path / "panoptes.db"
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0012"
+    assert current_revision(db) == "0013"
 
 
 def test_is_idempotent(tmp_path: Path) -> None:
@@ -50,8 +60,129 @@ def test_refuses_database_from_newer_version(tmp_path: Path) -> None:
     before = db.read_bytes()
     with pytest.raises(StartupError) as e:
         upgrade_to_head(db, KEY)
-    assert "newer" in str(e.value) and "9999" in str(e.value)
+    sentence = str(e.value)
+    assert "newer" in sentence and "9999" in sentence
+    assert panoptes.__version__ in sentence and f"newest revision {head_revision()}" in sentence
+    assert "docs/backups.md" in sentence
     assert db.read_bytes() == before
+    assert not (tmp_path / "backups").exists()
+
+
+def premigrate_copies(db: Path) -> list[Path]:
+    folder = db.parent / "backups"
+    return sorted(folder.glob("panoptes-premigrate-*.db")) if folder.exists() else []
+
+
+def test_migrating_an_old_database_takes_a_backup_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0011")
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("PRAGMA journal_mode=WAL")
+    seen: list[list[Path]] = []
+    real_upgrade = command.upgrade
+
+    def recording_upgrade(*args: Any, **kwargs: Any) -> None:
+        seen.append(premigrate_copies(db))
+        real_upgrade(*args, **kwargs)
+
+    monkeypatch.setattr(command, "upgrade", recording_upgrade)
+    upgrade_to_head(db, KEY)
+    head = head_revision()
+    assert len(seen) == 1 and len(seen[0]) == 1
+    (copy,) = seen[0]
+    assert copy.name.startswith("panoptes-premigrate-")
+    assert copy.name.endswith(f"-r0011-to-r{head}.db")
+    assert current_revision(copy) == "0011"
+    assert current_revision(db) == head
+    assert copy.stat().st_mode & 0o777 == 0o600
+
+
+def test_backup_failure_refuses_to_migrate(tmp_path: Path) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0011")
+    (tmp_path / "backups").write_text("not a folder")
+    before = hashlib.sha256(db.read_bytes()).hexdigest()
+    with pytest.raises(StartupError) as e:
+        upgrade_to_head(db, KEY)
+    sentence = str(e.value)
+    assert "could not be written" in sentence and "/backups" in sentence
+    assert str(db) in sentence and "\n" not in sentence
+    assert current_revision(db) == "0011"
+    assert hashlib.sha256(db.read_bytes()).hexdigest() == before
+    assert list(tmp_path.rglob("*.partial")) == []
+
+
+def test_a_copy_that_could_not_read_the_database_says_to_restore_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0011")
+
+    def unreadable(database_path: Path, name: str) -> Path:
+        raise BackupFailed(UNREADABLE)
+
+    monkeypatch.setattr(migrate, "write_backup", unreadable)
+    with pytest.raises(StartupError) as e:
+        upgrade_to_head(db, KEY)
+    sentence = str(e.value)
+    assert UNREADABLE in sentence and "docs/backups.md" in sentence
+    assert "Free some space" not in sentence
+    assert current_revision(db) == "0011"
+
+
+def test_fresh_database_takes_no_backup(tmp_path: Path) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to_head(db, KEY)
+    assert not (tmp_path / "backups").exists()
+
+
+def test_at_head_takes_no_backup(tmp_path: Path) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to_head(db, KEY)
+    upgrade_to_head(db, KEY)
+    assert not (tmp_path / "backups").exists()
+
+
+def test_stored_revision_reads_without_writing(tmp_path: Path) -> None:
+    db = tmp_path / "panoptes.db"
+    assert stored_revision(db) is None
+    upgrade_to(db, "0011")
+    assert stored_revision(db) == "0011"
+    assert not (tmp_path / "panoptes.db-wal").exists()
+
+
+class _FailingConnection:
+    def __init__(self, message: str) -> None:
+        self.message = message
+
+    def execute(self, *args: object) -> None:
+        raise sqlite3.OperationalError(self.message)
+
+    def close(self) -> None:
+        pass
+
+
+@pytest.mark.parametrize("message", ["database is locked", "disk I/O error"])
+def test_a_revision_that_cannot_be_read_refuses_rather_than_skipping_the_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, message: str
+) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0011")
+    monkeypatch.setattr(migrate, "_open_read_only", lambda path: _FailingConnection(message))
+    with pytest.raises(StartupError) as e:
+        upgrade_to_head(db, KEY)
+    assert "could not be migrated" in str(e.value) and message not in str(e.value)
+    assert current_revision(db) == "0011"
+    assert not (tmp_path / "backups").exists()
+
+
+def test_a_database_without_a_revision_table_reads_as_fresh(tmp_path: Path) -> None:
+    db = tmp_path / "panoptes.db"
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("CREATE TABLE other (id INTEGER)")
+    assert stored_revision(db) is None
 
 
 def test_file_that_is_not_a_database_is_one_plain_sentence(tmp_path: Path) -> None:
@@ -63,7 +194,9 @@ def test_file_that_is_not_a_database_is_one_plain_sentence(tmp_path: Path) -> No
 
 
 def files_holding(directory: Path, text: bytes) -> list[str]:
-    return [path.name for path in directory.iterdir() if text in path.read_bytes()]
+    return [
+        path.name for path in directory.iterdir() if path.is_file() and text in path.read_bytes()
+    ]
 
 
 def upgrade_to(db: Path, revision: str) -> None:
@@ -87,7 +220,7 @@ async def test_upgrade_from_0006_seals_the_totp_secret(tmp_path: Path) -> None:
             "INSERT INTO settings (key, value) VALUES ('setup.completed_ms', '1')",
         )
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0012"
+    assert current_revision(db) == head_revision()
     with closing(sqlite3.connect(db)) as conn:
         (stored,) = conn.execute("SELECT totp_secret FROM account").fetchone()
         (check,) = conn.execute("SELECT value FROM settings WHERE key = 'secrets.check'").fetchone()
@@ -98,6 +231,10 @@ async def test_upgrade_from_0006_seals_the_totp_secret(tmp_path: Path) -> None:
     assert box.open(json.loads(check), purpose="check") == "panoptes"
     # Nothing of the plaintext is left in the files, not even in a freed page.
     assert files_holding(tmp_path, SECRET.encode()) == []
+    # Except the copy taken before the upgrade, which is the database as it was.
+    assert [copy.name for copy in premigrate_copies(db)] == files_holding(
+        tmp_path / "backups", SECRET.encode()
+    )
     engine = create_engine(db)
     try:
         app = create_app(load_settings(_env(tmp_path)), engine, box=box, clock=clock)
@@ -168,3 +305,133 @@ def test_a_source_has_no_network_after_upgrading_from_0011_and_downgrade_drops_t
         columns = [row[1] for row in conn.execute("PRAGMA table_info(sources)")]
         assert conn.execute("SELECT name FROM sources").fetchall() == [("local",)]
     assert "network" not in columns
+
+
+def test_0013_stamps_existing_placeholders(tmp_path: Path) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0012")
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("INSERT INTO placeholders (kind, value, number) VALUES ('ip', '192.0.2.1', 1)")
+    before = time.time_ns() // 1_000_000
+    upgrade_to_head(db, KEY)
+    after = time.time_ns() // 1_000_000
+    with closing(sqlite3.connect(db)) as conn:
+        ((stamped,),) = conn.execute("SELECT last_used_ms FROM placeholders").fetchall()
+        not_null = {row[1]: row[3] for row in conn.execute("PRAGMA table_info(placeholders)")}
+        months = conn.execute("SELECT count(*) FROM spend_months").fetchone()
+    assert before <= stamped <= after
+    assert not_null["last_used_ms"] == 1
+    assert months == (0,)
+
+
+def placeholder_columns(db: Path) -> list[str]:
+    with closing(sqlite3.connect(db)) as conn:
+        return [row[1] for row in conn.execute("PRAGMA table_info(placeholders)")]
+
+
+def fail_create_table(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 0013 adds a column first and creates a table last, so this fails it after its first change.
+    def failing(*args: object, **kwargs: object) -> None:
+        raise sqlite3.OperationalError("simulated failure")
+
+    monkeypatch.setattr(Operations, "create_table", failing)
+
+
+def unique_copy_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    # One name per attempt, as attempts seconds apart would have.
+    stamps = iter(range(10, 60))
+
+    def name(at: datetime, old: str, new: str) -> str:
+        return f"panoptes-premigrate-20261119T0300{next(stamps)}Z-r{old}-to-r{new}.db"
+
+    monkeypatch.setattr(migrate, "premigrate_name", name)
+
+
+def test_a_migration_that_fails_midway_changes_nothing_and_a_retry_succeeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0012")
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("PRAGMA journal_mode=WAL")
+    before = placeholder_columns(db)
+    with monkeypatch.context() as patch:
+        fail_create_table(patch)
+        with pytest.raises(StartupError):
+            upgrade_to_head(db, KEY)
+    assert placeholder_columns(db) == before
+    assert current_revision(db) == "0012"
+    upgrade_to_head(db, KEY)
+    assert current_revision(db) == head_revision()
+    assert "last_used_ms" in placeholder_columns(db)
+
+
+def test_failed_upgrades_keep_the_first_copy_and_add_no_more(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0012")
+    unique_copy_names(monkeypatch)
+    with monkeypatch.context() as patch:
+        fail_create_table(patch)
+        for _ in range(4):
+            with pytest.raises(StartupError):
+                upgrade_to_head(db, KEY)
+            (first,) = premigrate_copies(db)
+            assert "last_used_ms" not in placeholder_columns(first)
+    upgrade_to_head(db, KEY)
+    assert first in premigrate_copies(db)
+
+
+def test_older_copies_are_pruned_only_once_the_upgrade_has_succeeded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0012")
+    folder = tmp_path / "backups"
+    folder.mkdir()
+    for stamp in ("01", "02", "03"):
+        (folder / f"panoptes-premigrate-20260101T0000{stamp}Z-r0010-to-r0011.db").write_bytes(b"")
+    unique_copy_names(monkeypatch)
+    with monkeypatch.context() as patch:
+        fail_create_table(patch)
+        with pytest.raises(StartupError):
+            upgrade_to_head(db, KEY)
+    assert len(premigrate_copies(db)) == 4
+    upgrade_to_head(db, KEY)
+    names = [path.name for path in premigrate_copies(db)]
+    assert len(names) == 3 and not any("T000001Z" in name for name in names)
+
+
+def leave_hot_journal(db: Path) -> None:
+    # A process killed inside a write in rollback-journal mode, as a restored copy runs in.
+    child = (
+        "import os, sqlite3, sys\n"
+        "c = sqlite3.connect(sys.argv[1], isolation_level=None)\n"
+        "c.execute('PRAGMA journal_mode=DELETE')\n"
+        "c.execute('PRAGMA cache_size=5')\n"
+        "c.execute('BEGIN IMMEDIATE')\n"
+        "c.execute('CREATE TABLE junk (x)')\n"
+        "c.executemany('INSERT INTO junk VALUES (?)', [('x' * 500,) for _ in range(20000)])\n"
+        "os._exit(0)\n"
+    )
+    subprocess.run(  # noqa: S603  (runs this interpreter on a fixed script)
+        [sys.executable, "-I", "-c", child, str(db)], check=True
+    )
+    assert (db.parent / f"{db.name}-journal").exists()
+
+
+def test_a_journal_left_by_a_killed_write_is_rolled_back_and_the_upgrade_goes_on(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0012")
+    leave_hot_journal(db)
+    assert stored_revision(db) == "0012"
+    with closing(sqlite3.connect(db)) as conn:
+        junk = conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'junk'").fetchone()
+    assert junk is None
+    upgrade_to_head(db, KEY)
+    assert current_revision(db) == head_revision()
+    (copy,) = premigrate_copies(db)
+    assert current_revision(copy) == "0012"

@@ -152,7 +152,11 @@ def _parsed(argv: list[str]) -> int:
         help="print what would be sent to the model instead of sending it, for this run only",
     )
     status = commands.add_parser("status", help="print the sources, streams, last run and issues")
-    for command in (run_once, status):
+    doctor = commands.add_parser(
+        "doctor",
+        help="check the hub's data, key, backups, sources, model and channels, and say what to fix",
+    )
+    for command in (run_once, status, doctor):
         command.add_argument("--json", action="store_true", help="print one JSON object")
     reset_password = commands.add_parser(
         "reset-password", help="choose a new password, for an owner who has lost theirs"
@@ -188,6 +192,7 @@ def _parsed(argv: list[str]) -> int:
         "hub": run.hub,
         "run-once": run.run_once_command,
         "status": run.status,
+        "doctor": run.doctor,
         "reset-password": run.reset_password,
         "reset-2fa": run.reset_2fa,
     }

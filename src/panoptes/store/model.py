@@ -25,12 +25,12 @@ from pydantic import (
     model_validator,
 )
 from pydantic_core import PydanticCustomError
-from sqlalchemy import Text, cast, delete, func, insert, select, update
+from sqlalchemy import Integer, Text, cast, delete, func, insert, select, union_all, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.crypto import SecretBox, SecretUnreadable
-from panoptes.db.schema import model_calls, settings
+from panoptes.db.schema import model_calls, settings, spend_months
 from panoptes.db.schema import spend_events as spend_events_table
 from panoptes.model.base import Effort
 from panoptes.model.presets import PRESETS, Capability, Price
@@ -365,6 +365,11 @@ async def set_model_settings(
     return checked
 
 
+def usd_text(micro: int) -> str:
+    """Micro-dollars as dollars with all six decimals, as every body gives them."""
+    return f"{Decimal(micro).scaleb(-6):.6f}"
+
+
 def month_of(now_ms: int) -> str:
     """The UTC calendar month a time falls in, as `2026-11`, which is the month a cap covers."""
     return datetime.fromtimestamp(now_ms / 1000, UTC).strftime("%Y-%m")
@@ -456,7 +461,7 @@ async def month_spend(conn: AsyncConnection, now_ms: int) -> tuple[int, int]:
     included."""
     start, end = _month_range(now_ms)
     c = model_calls.c
-    tokens = c.input_tokens + c.output_tokens + c.cache_read_tokens + c.cache_write_tokens
+    tokens = call_tokens()
     row = (
         await conn.execute(
             select(func.coalesce(func.sum(c.cost_micro), 0), func.coalesce(func.sum(tokens), 0))
@@ -468,6 +473,58 @@ async def month_spend(conn: AsyncConnection, now_ms: int) -> tuple[int, int]:
 
 
 UNPRICED = "unpriced"
+
+
+def call_tokens() -> Any:
+    """A call's tokens, every kind counted, as a cap in tokens counts them."""
+    c = model_calls.c
+    return c.input_tokens + c.output_tokens + c.cache_read_tokens + c.cache_write_tokens
+
+
+@dataclass(frozen=True)
+class MonthSpend:
+    month: str
+    cost_usd: str
+    cost_known: bool
+    tokens: int
+
+
+async def month_history(conn: AsyncConnection, now_ms: int, limit: int = 24) -> list[MonthSpend]:
+    """The months before the current one that have any spend, newest first: what housekeeping
+    summed in `spend_months` when it pruned their calls, and what `model_calls` still holds."""
+    start, _ = _month_range(now_ms)
+    c = model_calls.c
+    month = func.strftime("%Y-%m", c.at_ms / 1000, "unixepoch")
+    held = (
+        select(
+            month.label("month"),
+            func.sum(c.cost_micro).label("cost_micro"),
+            func.sum(call_tokens()).label("tokens"),
+            func.max(c.cost_source == UNPRICED).label("unpriced"),
+        )
+        .where(c.at_ms < start)
+        .group_by(month)
+    )
+    m = spend_months.c
+    summed = select(
+        m.month, m.cost_micro, m.tokens, m.unpriced.cast(Integer).label("unpriced")
+    ).where(m.month < month_of(now_ms))
+    both = union_all(held, summed).subquery()
+    rows = await conn.execute(
+        select(
+            both.c.month,
+            func.sum(both.c.cost_micro),
+            func.sum(both.c.tokens),
+            func.max(both.c.unpriced),
+        )
+        .group_by(both.c.month)
+        .order_by(both.c.month.desc())
+        .limit(limit)
+    )
+    return [
+        MonthSpend(month, usd_text(int(cost)), not unpriced, int(tokens))
+        for month, cost, tokens, unpriced in rows
+    ]
 
 
 def unpriced_call(*where: Any) -> Any:

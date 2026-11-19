@@ -219,6 +219,15 @@ else
     fail "a later run should raise the count and not the number of issues (issues $before then $after, count ${first_count:-?} then ${second_count:-?})"
 fi
 
+# 6b. doctor, run in the hub's container as an owner would, finds nothing that fails. A hub this
+# young has no nightly copy yet, which is a warning and not a failure.
+if said=$(docker exec "$hub" panoptes doctor --json 2>/dev/null) \
+    && [ "$(echo "$said" | jq -r '.ok' 2>/dev/null)" = true ]; then
+    pass "doctor --json answers \"ok\": true"
+else
+    fail "doctor --json should answer \"ok\": true, got: $said"
+fi
+
 # 7. Without the socket, the hub stays healthy and says why it cannot read Docker.
 docker volume create "$blind_volume" >/dev/null
 docker run -d --name "$blind" ${platform:+--platform="$platform"} "${compose_style[@]}" \

@@ -20,6 +20,7 @@ from panoptes import process
 from panoptes.config import Settings
 from panoptes.db import schema
 from panoptes.db.engine import create_engine
+from panoptes.notify.heartbeat import Heartbeat
 from panoptes.pipeline import patterns
 from panoptes.pipeline.fingerprint import fingerprint, template
 from panoptes.pipeline.observations import Observation
@@ -36,6 +37,8 @@ from panoptes.sources.docker import DockerSource
 from panoptes.store import actions
 from panoptes.store import pipeline as store
 from panoptes.store import triage as verdicts
+from panoptes.store.heartbeat import SECRET as HEARTBEAT_SECRET
+from panoptes.store.housekeeping import housekeep
 from panoptes.store.secrets import put_secret
 from panoptes.store.settings import PipelineSettings, set_setting
 
@@ -175,6 +178,24 @@ async def env(settings: Settings, engine: AsyncEngine) -> AsyncIterator[Env]:
 
 def counts(s: RunSummary) -> tuple[int, int, int, int, int]:
     return (s.events_read, s.candidates, s.patterns, s.known_or_ignored, s.new_issues)
+
+
+HEARTBEAT_URL = "http://127.0.0.1:9/ping/test-heartbeat-not-real"
+
+
+async def pings_after(env: Env, summary: RunSummary) -> list[str]:
+    """What the hub's heartbeat sends after this pass, with a healthy notifier."""
+    sent: list[str] = []
+
+    async def send(url: str) -> str | None:
+        sent.append(url)
+        return None
+
+    async with env.engine.begin() as conn:
+        await put_secret(conn, BOX, HEARTBEAT_SECRET, HEARTBEAT_URL, T0)
+    beat = Heartbeat(env.engine, BOX, clock=lambda: T0, healthy=lambda _now: True, send=send)
+    await beat.after_pass(summary)
+    return sent
 
 
 async def test_first_run_creates_one_issue_per_problem(env: Env) -> None:
@@ -1067,6 +1088,23 @@ async def test_steady_stream_gone_quiet_is_observed_silent(env: Env) -> None:
     assert (await env.issue("obs:silent")).status == "resolved"
 
 
+async def test_a_silence_longer_than_the_runs_period_stays_observed(env: Env) -> None:
+    await env.setting("pipeline.first_read_hours", 100)
+    await env.setting("pipeline.keep_runs_days", 7)
+    steady = env.fake.add("steady")
+    for hour in range(72, 0, -1):
+        env.fake.stamp(steady, T0 - hour * H, info("heartbeat"))
+    await env.run(T0)
+    await env.run(T0 + 2 * H)
+    assert (await env.issue("obs:silent")).status != "resolved"
+    later = T0 + 10 * 24 * H
+    await housekeep(env.engine, later)
+    # The hours before the silence are all older than the period, and all kept.
+    assert sum(h.events for h in await env.rows(schema.stream_hours)) == 72
+    await env.run(later)
+    assert (await env.issue("obs:silent")).status != "resolved"
+
+
 async def test_run_row_matches_the_summary(env: Env) -> None:
     env.fake.add("app", lines=[err("job 4 failed"), info("request served")])
     env.fake.add("chatty", lines=[info(f"tick {i}") for i in range(30)])
@@ -1364,6 +1402,8 @@ async def test_a_run_that_loses_its_lease_stops(env: Env, monkeypatch: pytest.Mo
     assert [st.key for st in await env.streams()] == ["app"]
     assert s.errors == ("Another run took over, so this run stopped early.",)
     assert await env.lease() == {"holder": "thief", "expires_ms": T0 + MIN}
+    assert s.run_id is not None and not s.completed
+    assert await pings_after(env, s) == []
 
 
 async def test_overlapping_runs_without_the_lease_still_count_each_line_once(
@@ -1659,6 +1699,8 @@ async def test_a_pass_taken_over_does_not_settle(env: Env, monkeypatch: pytest.M
     s = await env.run(T0)
     assert "Another run took over, so this run stopped early." in s.errors
     assert [i.status for i in await env.issues()] == ["new"]
+    assert s.run_id is not None and not s.completed
+    assert await pings_after(env, s) == []
 
 
 async def test_a_run_row_starts_with_nothing_triaged(env: Env) -> None:
@@ -1687,11 +1729,15 @@ async def test_a_pass_that_stops_early_leaves_its_issues_new_for_the_next_pass(
     [error] = s.errors
     assert error.startswith("The run stopped early.")
     assert [i.status for i in await env.issues()] == ["new"]
+    assert s.run_id is not None and not s.completed
+    assert await pings_after(env, s) == []
     monkeypatch.setattr(store, "renew_lease", renew)
     env.fake.log(app, [err("job 5 failed")], at_ms=T0 + MIN)
     s = await env.run(T0 + 5 * MIN)
     [issue] = await env.issues()
     assert (issue.status, issue.count, s.errors) == ("untriaged", 2, ())
+    assert s.completed
+    assert await pings_after(env, s) == [HEARTBEAT_URL]
 
 
 # --- volume: first sightings and context lines --------------------------------------------------

@@ -13,16 +13,18 @@ way, since being told long after the fact is not news.
 
 import logging
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.db.schema import channels, deliveries, notifications, sources
-from panoptes.digest.schedule import date_text
+from panoptes.digest.schedule import date_text, digest_zone
 from panoptes.notify.courier import OnFailed
 from panoptes.notify.message import Message, Section
+from panoptes.store.heartbeat import SECRET as HEARTBEAT_SECRET
+from panoptes.store.heartbeat import read_state as heartbeat_state
 from panoptes.store.model import SpendEvent, spend_events
 from panoptes.store.notify import (
     NotificationKind,
@@ -31,6 +33,7 @@ from panoptes.store.notify import (
     get_notification_settings,
 )
 from panoptes.store.placeholders import MAX_PLACEHOLDERS, placeholder_count
+from panoptes.store.secrets import has_secret
 from panoptes.store.settings import get_pipeline_settings
 
 logger = logging.getLogger(__name__)
@@ -39,6 +42,8 @@ _MINUTE_MS = 60_000
 FOOTER = "Sent because this channel takes system notices. Change it in Settings, Notifications."
 # The count at which the owner is warned that Strict privacy is running out of numbers.
 NEAR_PLACEHOLDERS = 90_000
+# Failed pings running before the owner is told: one lost ping is a monitor's hiccup.
+HEARTBEAT_FAILURES = 3
 _TOKEN_KINDS = frozenset({"token_warning", "token_cap"})
 # Only an alert or the digest is news when it cannot be delivered; a notice or a test that fails
 # is on the Notifications page, and a notice about a notice would have no end.
@@ -167,10 +172,39 @@ async def _placeholders(conn: AsyncConnection, now_ms: int) -> int:
     return int(made is not None)
 
 
+async def _heartbeat(conn: AsyncConnection, now_ms: int) -> int:
+    state = await heartbeat_state(conn)
+    since = state.failing_since_ms
+    if state.failures < HEARTBEAT_FAILURES or since is None:
+        return 0
+    # A record left by an address since removed is about nothing that goes on.
+    if not await has_secret(conn, HEARTBEAT_SECRET):
+        return 0
+    recipients = await channels_for(conn, "notice")
+    if not recipients:
+        return 0
+    zone_name = (await get_notification_settings(conn)).digest_timezone
+    moment = datetime.fromtimestamp(since / 1000, digest_zone(zone_name))
+    body = (
+        f"Panoptes could not reach your outside monitor since {moment:%H:%M} on "
+        f"{date_text(since, zone_name)}. The monitor will report the hub as down until it can."
+    )
+    made = await create_notification(
+        conn,
+        "notice",
+        Message("Heartbeat failing", (Section(None, body, False),), None, footer=FOOTER),
+        now_ms=now_ms,
+        channels=recipients,
+        dedupe_key=f"heartbeat:{since}",
+    )
+    return int(made is not None)
+
+
 _STEPS: tuple[tuple[str, Callable[[AsyncConnection, int], Awaitable[int]]], ...] = (
     ("spending", _spend),
     ("unreachable source", _unreachable),
     ("placeholder", _placeholders),
+    ("heartbeat", _heartbeat),
 )
 
 
@@ -249,3 +283,22 @@ def report_failures(engine: AsyncEngine, clock: Callable[[], int]) -> OnFailed:
             await delivery_failed(conn, delivery_id, clock())
 
     return on_failed
+
+
+async def backup_failed(engine: AsyncEngine, now_ms: int, day: date) -> None:
+    """Tell the notice channels that the night's copy of the database could not be written,
+    once for each day. Recorded whether or not a channel takes notices, as the spending cap is:
+    a copy that was not made is not something a channel added later is still waiting to hear."""
+    async with engine.begin() as conn:
+        body = (
+            "Panoptes could not write tonight's copy of its database to /data/backups. "
+            "Run `panoptes doctor` to see why."
+        )
+        await create_notification(
+            conn,
+            "notice",
+            Message("Nightly backup failed", (Section(None, body, False),), None, footer=FOOTER),
+            now_ms=now_ms,
+            channels=await channels_for(conn, "notice"),
+            dedupe_key=f"backup:{day.isoformat()}",
+        )

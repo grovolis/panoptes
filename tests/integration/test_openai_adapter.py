@@ -7,7 +7,7 @@ import pytest
 
 from fakes.openai import FakeOpenAI
 from fakes.server import Filtered, Refusal, Status, Truncated, WithUsage
-from panoptes.model.base import ModelRequest, Usage
+from panoptes.model.base import ModelRequest, ProviderError, Usage
 from panoptes.model.openai_api import OpenAIProvider
 from panoptes.model.presets import AuthStyle, Capability
 
@@ -170,3 +170,35 @@ async def test_a_reply_without_usage_says_so(fake_openai: FakeOpenAI) -> None:
     fake_openai.script(Status(200, json.dumps(body)))
     reply = await complete(fake_openai)
     assert (reply.text, reply.usage) == ("{}", None)
+
+
+async def test_check_lists_models_and_sends_the_key_only_in_its_header(
+    fake_openai: FakeOpenAI,
+) -> None:
+    provider = OpenAIProvider(
+        base_url=fake_openai.base_url, key=KEY, auth="bearer", capability="json_schema"
+    )
+    try:
+        await provider.check()
+    finally:
+        await provider.aclose()
+    [sent] = fake_openai.requests
+    assert (sent.method, sent.path, sent.json) == ("GET", "/v1/models", None)
+    assert sent.headers["authorization"] == f"Bearer {KEY}"
+    others = {name: value for name, value in sent.headers.items() if name != "authorization"}
+    assert KEY not in json.dumps(others)
+
+
+async def test_check_maps_401_to_auth(fake_openai: FakeOpenAI) -> None:
+    fake_openai.script(Status(401))
+    provider = OpenAIProvider(
+        base_url=fake_openai.base_url, key=KEY, auth="api_key_header", capability="json_schema"
+    )
+    try:
+        with pytest.raises(ProviderError) as caught:
+            await provider.check()
+    finally:
+        await provider.aclose()
+    assert caught.value.kind == "auth" and caught.value.__context__ is None
+    [sent] = fake_openai.requests
+    assert sent.headers["api-key"] == KEY and "authorization" not in sent.headers

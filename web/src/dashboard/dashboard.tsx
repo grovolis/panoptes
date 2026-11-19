@@ -4,6 +4,7 @@ import { api } from "../api";
 import { clock, count, midnight, plural } from "../format";
 import type { ModelStatus } from "../model-status";
 import { Link } from "../router";
+import { type DashboardHeartbeat, HeartbeatLine } from "../settings/heartbeat";
 import type { RunTiming } from "../run";
 import { Button, ErrorAlert, messageOf, PageHead, State } from "../ui";
 import { Funnel } from "./funnel";
@@ -97,6 +98,7 @@ export type DashboardBody = {
     alerts: number;
   };
   model: ModelStatus;
+  heartbeat: DashboardHeartbeat;
   sources: SourceView[];
   interval_seconds: number;
   next_digest_ms: number | null;
@@ -377,6 +379,7 @@ export function Dashboard(props: {
             now={now}
           />
           <Stale loaded={loaded} error={error} now={now} />
+          <HeartbeatLine heartbeat={loaded.body.heartbeat} now={now} />
         </div>
       )}
       {left !== null && left <= 3 && (

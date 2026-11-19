@@ -68,7 +68,12 @@ function review(overrides: Body = {}): Reply {
 }
 
 function open(routes: Parameters<typeof stubApi>[0]) {
-  const fetched = stubApi(signedInRoutes(routes));
+  const fetched = stubApi(
+    signedInRoutes({
+      "GET /api/diagnostics/noise": { body: { days: 30, sources: [] } },
+      ...routes,
+    }),
+  );
   window.history.replaceState(null, "", "/learning");
   render(<App />);
   return fetched;
@@ -334,4 +339,43 @@ test("a pattern's title shows its varying parts as chips", async () => {
   expect(
     Array.from(link.querySelectorAll(".tok")).map((c) => c.textContent),
   ).toEqual(["key", "n"]);
+});
+
+test("shows what each source raised in a panel after the sources", async () => {
+  open({
+    "GET /api/learning": review(),
+    "GET /api/diagnostics/noise": {
+      body: {
+        days: 30,
+        sources: [
+          {
+            source_id: 1,
+            name: "nas",
+            kind: "docker_local",
+            raised: 9,
+            alerted: 1,
+            muted: 0,
+            ignored: 2,
+            pinned_down: 0,
+            resolved_untouched: 4,
+          },
+        ],
+      },
+    },
+  });
+  const noise = await screen.findByRole("region", { name: "Noise" });
+  const cells = await within(noise).findAllByRole("cell");
+  expect(cells.map((c) => c.textContent)).toEqual([
+    "docker · nas",
+    "9",
+    "1",
+    "0",
+    "2",
+    "0",
+    "4",
+  ]);
+  const titles = screen
+    .getAllByRole("region")
+    .map((r) => r.querySelector("h2")?.textContent);
+  expect(titles.indexOf("Noise")).toBe(titles.indexOf("Sources") + 1);
 });

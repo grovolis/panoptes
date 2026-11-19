@@ -23,6 +23,11 @@ export const PAGES: { title: string; href: string; sentence: string }[] = [
     sentence: "Where alerts, the digest and system notices go, and when.",
   },
   {
+    title: "Heartbeat",
+    href: "/settings/heartbeat",
+    sentence: "Let an outside monitor know the hub is running.",
+  },
+  {
     title: "Dry run",
     href: "/settings/dry-run",
     sentence: "See what would be sent to the model without sending it.",

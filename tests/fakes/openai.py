@@ -1,4 +1,4 @@
-"""A fake OpenAI-compatible Chat Completions API: `POST /v1/chat/completions`."""
+"""A fake OpenAI-compatible API: `POST /v1/chat/completions` and `GET /v1/models`."""
 
 import json
 from typing import Any
@@ -43,3 +43,7 @@ class FakeOpenAI(FakeProvider):
         return json.dumps(
             {"error": {"message": "A synthetic error.", "type": "error", "code": None}}
         ).encode()
+
+    def models_body(self) -> bytes:
+        model = {"id": "gpt-synthetic-1", "object": "model", "created": 0, "owned_by": "synthetic"}
+        return json.dumps({"object": "list", "data": [model]}).encode()

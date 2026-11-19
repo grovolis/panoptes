@@ -35,6 +35,7 @@ function spend(overrides: Record<string, unknown> = {}) {
     gate: null,
     priced: true,
     model: model(),
+    months: [],
     ...overrides,
   };
 }
@@ -257,4 +258,36 @@ test("says when some of the month's calls have no known cost", async () => {
     screen.getByText("cost unknown for some calls ($0.0042 known)"),
   ).toBeInTheDocument();
   expect(screen.getByText("$0.0042 known of $5.00")).toBeInTheDocument();
+});
+
+test("lists the earlier months the hub kept, newest first", async () => {
+  await openSpending(
+    spend({
+      months: [
+        {
+          month: "2026-10",
+          cost_usd: "1.250000",
+          cost_known: true,
+          tokens: 900,
+        },
+        {
+          month: "2026-01",
+          cost_usd: "0.003000",
+          cost_known: false,
+          tokens: 220,
+        },
+      ],
+    }),
+  );
+  const table = screen.getByRole("table", { name: "Earlier months" });
+  const rows = within(table).getAllByRole("row").slice(1);
+  expect(rows.map((row) => row.textContent)).toEqual([
+    "October 2026$1.25",
+    "January 2026cost unknown for some calls ($0.0030 known)",
+  ]);
+});
+
+test("shows no earlier months when there are none", async () => {
+  await openSpending();
+  expect(screen.queryByText("Earlier months")).not.toBeInTheDocument();
 });

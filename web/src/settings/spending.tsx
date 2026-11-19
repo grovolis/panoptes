@@ -16,6 +16,13 @@ import {
 
 type SpendState = "ok" | "warning" | "capped";
 
+type MonthSpend = {
+  month: string;
+  cost_usd: string;
+  cost_known: boolean;
+  tokens: number;
+};
+
 type Spend = {
   cap_usd: string | null;
   token_cap: number | null;
@@ -27,6 +34,7 @@ type Spend = {
   gate: string | null;
   priced: boolean;
   model: ModelStatus;
+  months: MonthSpend[];
 };
 
 const MONTHS = [
@@ -49,6 +57,41 @@ function monthName(month: string): string {
   const [year, number] = month.split("-");
   const name = MONTHS[Number(number) - 1];
   return name === undefined ? month : `${name} ${year ?? ""}`;
+}
+
+function spentText(usdText: string, known: boolean): string {
+  return known
+    ? usd(usdText)
+    : `cost unknown for some calls (${usd(usdText)} known)`;
+}
+
+// What the hub still knows of the months before this one, newest first.
+function EarlierMonths(props: { months: MonthSpend[] }) {
+  if (props.months.length === 0) return null;
+  return (
+    <Panel title="Earlier months">
+      <table class="runs stack-sm" aria-label="Earlier months">
+        <thead>
+          <tr>
+            <th scope="col">Month</th>
+            <th scope="col" class="num">
+              Spent
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {props.months.map((month) => (
+            <tr key={month.month}>
+              <td class="kind">{monthName(month.month)}</td>
+              <td class="num" data-label="Spent">
+                {spentText(month.cost_usd, month.cost_known)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Panel>
+  );
 }
 
 function SpendState(props: { spend: Spend }) {
@@ -181,11 +224,7 @@ export function Spending() {
           <dl class="figures">
             <div>
               <dt>Spent this month</dt>
-              <dd>
-                {spend.spent_known
-                  ? usd(spend.spent_usd)
-                  : `cost unknown for some calls (${usd(spend.spent_usd)} known)`}
-              </dd>
+              <dd>{spentText(spend.spent_usd, spend.spent_known)}</dd>
             </div>
             <div>
               <dt>Tokens this month</dt>
@@ -256,6 +295,7 @@ export function Spending() {
           />
         </form>
       </Panel>
+      <EarlierMonths months={spend.months} />
     </div>
   );
 }

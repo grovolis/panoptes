@@ -17,6 +17,7 @@ from panoptes.store import placeholders as store
 from panoptes.triage.privacy import TooManyPlaceholders, prepare_placeholders
 from panoptes.triage.request import Sample, StreamRef, TriageGroup, build_request
 
+T = 1_800_000_000_000
 LINES = [
     "Connection to 192.0.2.10 refused by nas.example.org (ops@example.org)",
     "peer aa:bb:cc:dd:ee:ff at [2001:db8::1]:8080 http://queue.example.lan/x password=hunter2",
@@ -32,9 +33,11 @@ async def stored(engine: AsyncEngine) -> dict[tuple[str, str], int]:
 
 async def test_same_value_same_placeholder_across_requests(engine: AsyncEngine) -> None:
     async with engine.begin() as conn:
-        first = await prepare_placeholders(conn, ["from 192.0.2.10 to 192.0.2.11"])
+        first = await prepare_placeholders(conn, ["from 192.0.2.10 to 192.0.2.11"], now_ms=T)
     async with engine.begin() as conn:
-        second = await prepare_placeholders(conn, ["192.0.2.11 then 192.0.2.12 and 192.0.2.10"])
+        second = await prepare_placeholders(
+            conn, ["192.0.2.11 then 192.0.2.12 and 192.0.2.10"], now_ms=T
+        )
     assert first.hide("192.0.2.10 192.0.2.11") == "ip-1 ip-2"
     assert second.hide("192.0.2.10 192.0.2.11 192.0.2.12") == "ip-1 ip-2 ip-3"
     assert await stored(engine) == {
@@ -46,7 +49,7 @@ async def test_same_value_same_placeholder_across_requests(engine: AsyncEngine) 
 
 async def test_each_kind_is_numbered_from_one(engine: AsyncEngine) -> None:
     async with engine.begin() as conn:
-        placeholders = await prepare_placeholders(conn, ["\n".join(LINES)])
+        placeholders = await prepare_placeholders(conn, ["\n".join(LINES)], now_ms=T)
     hidden = placeholders.hide(LINES[0])
     assert hidden == "Connection to ip-1 refused by host-1 (email-1)"
     assert placeholders.hide(LINES[1]).startswith("peer mac-1 at [ip-2]:8080 http://host-2/x")
@@ -54,9 +57,9 @@ async def test_each_kind_is_numbered_from_one(engine: AsyncEngine) -> None:
 
 async def test_reveal_maps_back_only_known_tokens(engine: AsyncEngine) -> None:
     async with engine.begin() as conn:
-        await prepare_placeholders(conn, ["nas.example.org", "db.example.org"])
+        await prepare_placeholders(conn, ["nas.example.org", "db.example.org"], now_ms=T)
     async with engine.begin() as conn:
-        placeholders = await prepare_placeholders(conn, ["nas.example.org"])
+        placeholders = await prepare_placeholders(conn, ["nas.example.org"], now_ms=T)
     placeholders.hide("nas.example.org")
     revealed = placeholders.reveal("host-1 is down; host-99 too")
     assert revealed == "nas.example.org is down; host-99 too"
@@ -68,10 +71,12 @@ async def test_the_numbers_survive_a_value_seen_again_and_new_ones_continue(
     engine: AsyncEngine,
 ) -> None:
     async with engine.begin() as conn:
-        await store.assign_placeholders(conn, [("host", "a.example.org")])
+        await store.assign_placeholders(conn, [("host", "a.example.org")], now_ms=T)
     async with engine.begin() as conn:
         assigned = await store.assign_placeholders(
-            conn, [("host", "a.example.org"), ("host", "b.example.org"), ("ip", "192.0.2.1")]
+            conn,
+            [("host", "a.example.org"), ("host", "b.example.org"), ("ip", "192.0.2.1")],
+            now_ms=T,
         )
     assert assigned == {
         ("host", "a.example.org"): 1,
@@ -87,7 +92,7 @@ async def test_the_numbers_survive_a_value_seen_again_and_new_ones_continue(
 async def test_concurrent_requests_agree_on_the_numbers(engine: AsyncEngine) -> None:
     async def assign(values: list[tuple[str, str]]) -> dict[tuple[str, str], int]:
         async with engine.begin() as conn:
-            return await store.assign_placeholders(conn, values)
+            return await store.assign_placeholders(conn, values, now_ms=T)
 
     wanted = [[("ip", f"192.0.2.{n}") for n in range(1, 40)] for _ in range(4)]
     results = await asyncio.gather(*(assign(values) for values in wanted))
@@ -100,7 +105,7 @@ async def test_a_number_taken_meanwhile_is_skipped(
     engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async with engine.begin() as conn:
-        await store.assign_placeholders(conn, [("ip", "192.0.2.1")])
+        await store.assign_placeholders(conn, [("ip", "192.0.2.1")], now_ms=T)
     real = store._highest
     reads = 0
 
@@ -112,7 +117,7 @@ async def test_a_number_taken_meanwhile_is_skipped(
 
     monkeypatch.setattr(store, "_highest", stale)
     async with engine.begin() as conn:
-        assigned = await store.assign_placeholders(conn, [("ip", "192.0.2.2")])
+        assigned = await store.assign_placeholders(conn, [("ip", "192.0.2.2")], now_ms=T)
     assert assigned == {("ip", "192.0.2.2"): 2}
     assert reads == 2
 
@@ -122,13 +127,15 @@ async def test_too_many_placeholders_fails_closed(
 ) -> None:
     monkeypatch.setattr(store, "MAX_PLACEHOLDERS", 3)
     async with engine.begin() as conn:
-        await store.assign_placeholders(conn, [("ip", f"192.0.2.{n}") for n in range(1, 4)])
+        await store.assign_placeholders(
+            conn, [("ip", f"192.0.2.{n}") for n in range(1, 4)], now_ms=T
+        )
     async with engine.begin() as conn:
         # What exists is still served at the limit; only a new value is refused.
-        again = await prepare_placeholders(conn, ["192.0.2.1 192.0.2.3"])
+        again = await prepare_placeholders(conn, ["192.0.2.1 192.0.2.3"], now_ms=T)
         assert again.hide("192.0.2.3") == "ip-3"
         with pytest.raises(TooManyPlaceholders):
-            await prepare_placeholders(conn, ["192.0.2.3 192.0.2.4"])
+            await prepare_placeholders(conn, ["192.0.2.3 192.0.2.4"], now_ms=T)
     assert len(await stored(engine)) == 3
 
 
@@ -137,14 +144,18 @@ async def test_the_limit_counts_every_kind(
 ) -> None:
     monkeypatch.setattr(store, "MAX_PLACEHOLDERS", 2)
     async with engine.begin() as conn:
-        await store.assign_placeholders(conn, [("ip", "192.0.2.1"), ("host", "a.example.org")])
+        await store.assign_placeholders(
+            conn, [("ip", "192.0.2.1"), ("host", "a.example.org")], now_ms=T
+        )
         with pytest.raises(TooManyPlaceholders):
-            await store.assign_placeholders(conn, [("mac", "aa:bb:cc:dd:ee:ff")])
+            await store.assign_placeholders(conn, [("mac", "aa:bb:cc:dd:ee:ff")], now_ms=T)
 
 
 async def test_nothing_to_hide_writes_nothing(engine: AsyncEngine) -> None:
     async with engine.begin() as conn:
-        placeholders = await prepare_placeholders(conn, ["plain text", "Connection to <ip>"])
+        placeholders = await prepare_placeholders(
+            conn, ["plain text", "Connection to <ip>"], now_ms=T
+        )
     assert placeholders.hide("plain text") == "plain text"
     assert await stored(engine) == {}
 
@@ -181,7 +192,7 @@ async def test_mapping_never_leaves_the_database(
         return seen
 
     async with engine.begin() as conn:
-        placeholders = await prepare_placeholders(conn, strings())
+        placeholders = await prepare_placeholders(conn, strings(), now_ms=T)
     built = build_request(
         stream,
         [group],
@@ -241,7 +252,32 @@ async def test_mapping_never_leaves_the_database(
 
 async def test_names_are_numbered_as_hosts_whatever_their_shape(engine: AsyncEngine) -> None:
     async with engine.begin() as conn:
-        placeholders = await prepare_placeholders(conn, ["from nas.example.org"], names=["NAS"])
+        placeholders = await prepare_placeholders(
+            conn, ["from nas.example.org"], names=["NAS"], now_ms=T
+        )
     assert placeholders.hide_name("nas") == placeholders.hide_name("NAS")
     assert placeholders.hide_name("nas").startswith("host-")
     assert placeholders.hide("from nas.example.org") != placeholders.hide_name("nas")
+
+
+async def test_hiding_stamps_last_used(engine: AsyncEngine) -> None:
+    async with engine.begin() as conn:
+        await prepare_placeholders(conn, ["192.0.2.1 and 192.0.2.2"], now_ms=T)
+    async with engine.begin() as conn:
+        await prepare_placeholders(conn, ["192.0.2.2 and nas.example.org"], now_ms=T + 1_000)
+    p = schema.placeholders.c
+    async with engine.connect() as conn:
+        rows = await conn.execute(sa.select(p.value, p.last_used_ms))
+        assert {value: stamp for value, stamp in rows} == {
+            "192.0.2.1": T,
+            "192.0.2.2": T + 1_000,
+            "nas.example.org": T + 1_000,
+        }
+    # In the caller's transaction, so a request that is not built leaves no stamp.
+    with pytest.raises(RuntimeError):
+        async with engine.begin() as conn:
+            await prepare_placeholders(conn, ["192.0.2.1"], now_ms=T + 2_000)
+            raise RuntimeError
+    async with engine.connect() as conn:
+        stamp = await conn.execute(sa.select(p.last_used_ms).where(p.value == "192.0.2.1"))
+        assert stamp.scalar_one() == T

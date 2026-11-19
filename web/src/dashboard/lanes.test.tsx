@@ -152,6 +152,12 @@ function dashboard(sources: Body[]): Body {
       },
     ],
     can_wait_more: 0,
+    heartbeat: {
+      configured: false,
+      last_ms: null,
+      ok: null,
+      failing_since_ms: null,
+    },
     pipeline: {
       events_read: 1200,
       candidates: 40,

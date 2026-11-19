@@ -177,6 +177,9 @@ class FakeProvider:
     def error_body(self, code: int) -> bytes:
         raise NotImplementedError
 
+    def models_body(self) -> bytes:
+        raise NotImplementedError
+
     def url_for(self, port: int) -> str:
         return f"http://127.0.0.1:{port}"
 
@@ -223,7 +226,14 @@ class FakeProvider:
             )
         )
         reply = self._script.popleft() if self._script else None
-        answer = await self._answer(reply, body, receive)
+        if scope["method"] == "GET" and scope["path"].endswith("/models"):
+            answer: Answer | None = (
+                await self._answer(reply, body, receive)
+                if reply is not None
+                else Answer(body=self.models_body())
+            )
+        else:
+            answer = await self._answer(reply, body, receive)
         if answer is None:
             return
         payload = answer.body if answer.body is not None else self.render(answer, body)

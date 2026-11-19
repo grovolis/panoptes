@@ -55,7 +55,14 @@ from panoptes.sources.base import (
 )
 from panoptes.store import pipeline as store
 from panoptes.store.model import link_calls
-from panoptes.store.pipeline import OVERFLOW, IgnoreRules, IssueKey, PatternCount, StoredSource
+from panoptes.store.pipeline import (
+    OVERFLOW,
+    STEADY_HOURS,
+    IgnoreRules,
+    IssueKey,
+    PatternCount,
+    StoredSource,
+)
 from panoptes.store.settings import PipelineSettings, get_pipeline_settings
 from panoptes.triage.phase import TAKEN_OVER as TRIAGE_TAKEN_OVER
 from panoptes.triage.phase import TAKEN_OVER_AFTER as TRIAGE_TAKEN_OVER_AFTER
@@ -67,10 +74,7 @@ logger = logging.getLogger(__name__)
 _MINUTE_MS = 60_000
 _HOUR_MS = 60 * _MINUTE_MS
 _BASELINE_MS = 7 * 24 * _HOUR_MS
-# A stream counts as steady when it logged in nine hours out of ten over the three days before
-# it went quiet.
-_STEADY_HOURS = 72
-_STEADY_BUSY_HOURS = math.ceil(0.9 * _STEADY_HOURS)
+_STEADY_BUSY_HOURS = math.ceil(0.9 * STEADY_HOURS)
 # Ignore patterns are user-written; reading only the start of an event bounds what one costs.
 _IGNORE_REGEX_CHARS = 4096
 _TITLE_CHARS = 300
@@ -119,6 +123,9 @@ class RunSummary:
     model_cost_micro: int = 0
     digest_items: int = 0
     alerts: int = 0
+    # Whether the pass ran to its end still holding the run lease: not cut short by an error and
+    # not taken over. Only such a pass tells the outside monitor the hub is up.
+    completed: bool = False
 
 
 @dataclass
@@ -260,6 +267,7 @@ async def run_once(
     if not taken:
         tally.errors.append(_IN_PROGRESS)
         return _summary(None, started_ms, started_ms, tally)
+    completed = False
     try:
         run = None
         try:
@@ -287,31 +295,34 @@ async def run_once(
             # The time of planning, so that an alert's time, the cool-down and the hourly cap
             # stay true after a long pass.
             planned_ms = started_ms + int((time.monotonic() - clock) * 1000)
-            await _plan_alerts(engine, run, planned_ms, tally)
+            completed = await _plan_alerts(engine, run, planned_ms, tally)
         if tally.clock_behind:
             tally.errors.append(_clock_sentence(tally.clock_behind))
         finished_ms = started_ms + int((time.monotonic() - clock) * 1000)
         run_id = await _record_run(engine, started_ms, finished_ms, tally)
     finally:
         await _release(engine, lease)
-    return _summary(run_id, started_ms, finished_ms, tally)
+    return _summary(
+        run_id, started_ms, finished_ms, tally, completed=completed and run_id is not None
+    )
 
 
-async def _plan_alerts(engine: AsyncEngine, run: _Run, now_ms: int, tally: _Tally) -> None:
+async def _plan_alerts(engine: AsyncEngine, run: _Run, now_ms: int, tally: _Tally) -> bool:
     """Plan the pass's alerts, after triage so that one stream's are one message however many
     requests triage made of it, and only while the pass still holds its lease, since the pass
-    that took it over plans what is queued."""
+    that took it over plans what is queued. Answers whether the lease was still held."""
     try:
         held = await _still_held(run)
     except Exception as exc:
         tally.errors.append(f"Alerts were not planned. {_sentence(exc, 'the run lease')}")
-        return
+        return False
     if not held:
         told = (TRIAGE_TAKEN_OVER, TRIAGE_TAKEN_OVER_AFTER)
         if not any(sentence in told for sentence in tally.errors):
             tally.errors.append(_NO_ALERTS)
-        return
+        return False
     tally.errors += (await plan_alerts(engine, now_ms)).errors
+    return True
 
 
 async def _still_held(run: _Run) -> bool:
@@ -349,7 +360,14 @@ async def reclaim_predecessor_lease(engine: AsyncEngine) -> bool:
     return reclaimed
 
 
-def _summary(run_id: int | None, started_ms: int, finished_ms: int, tally: _Tally) -> RunSummary:
+def _summary(
+    run_id: int | None,
+    started_ms: int,
+    finished_ms: int,
+    tally: _Tally,
+    *,
+    completed: bool = False,
+) -> RunSummary:
     triaged = tally.triage
     return RunSummary(
         run_id=run_id,
@@ -367,6 +385,7 @@ def _summary(run_id: int | None, started_ms: int, finished_ms: int, tally: _Tall
         model_cost_micro=0 if triaged is None else triaged.cost_micro,
         digest_items=0 if triaged is None else triaged.digest_items,
         alerts=0 if triaged is None else triaged.alerts,
+        completed=completed,
     )
 
 
@@ -828,7 +847,7 @@ async def _is_silent(conn: AsyncConnection, run: _Run, stream_id: int) -> bool:
         return False
     # Measured over the days before the silence, so that the observation holds while it lasts.
     until = _hour(last_ms)
-    busy = await store.busy_hours(conn, stream_id, until - _STEADY_HOURS * _HOUR_MS, until)
+    busy = await store.busy_hours(conn, stream_id, until - STEADY_HOURS * _HOUR_MS, until)
     return busy >= _STEADY_BUSY_HOURS
 
 

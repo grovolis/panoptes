@@ -4822,6 +4822,19 @@ td.act {
   margin-top: 0;
 }
 
+/* The last ping and a test's answer: a time and a state side by side, wrapping on a phone, the
+   state's sentence being the hub's and as long as it likes. */
+.heartbeat-last,
+.heartbeat-test {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s2) var(--s3);
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 /* A host's Compose snippet keeps its lines as YAML needs them, so it scrolls inside its own box
    instead of wrapping, and never widens the page. */
 .snippet {
@@ -5269,4 +5282,23 @@ td.act {
     min-height: 44px;
     line-height: 44px;
   }
+}
+
+/* The period's choice sits beside its sentence and drops under it on a phone. Seven columns are
+   too many for a tablet's nowrap headers, so these may wrap. */
+.noise-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+
+.noise-head p {
+  flex: 1 1 18rem;
+  margin: 0;
+}
+
+.noise-table th {
+  white-space: normal;
 }

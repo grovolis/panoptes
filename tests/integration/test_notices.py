@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from datetime import date
 from typing import Any
 
 import pytest
@@ -19,11 +20,14 @@ from panoptes.notify.message import Message, Section, render
 from panoptes.notify.notices import (
     FOOTER,
     NEAR_PLACEHOLDERS,
+    backup_failed,
     delivery_failed,
     digest_failed,
     raise_notices,
     report_failures,
 )
+from panoptes.store.heartbeat import SECRET as HEARTBEAT_SECRET
+from panoptes.store.heartbeat import record_ping
 from panoptes.store.model import key_name, record_spend_event, set_model_settings
 from panoptes.store.notify import (
     Assignment,
@@ -426,7 +430,7 @@ async def fill_placeholders(engine: AsyncEngine, count: int) -> None:
         await conn.execute(
             sa.insert(schema.placeholders),
             [
-                {"kind": "host", "value": f"host{n}.example.org", "number": n}
+                {"kind": "host", "value": f"host{n}.example.org", "number": n, "last_used_ms": T}
                 for n in range(have + 1, count + 1)
             ],
         )
@@ -509,3 +513,99 @@ async def test_the_hub_raises_and_sends_notices(
             await asyncio.sleep(0.01)
     [posted] = fake_webhook.posts
     assert posted.body["title"] == "Spending cap reached"
+
+
+async def test_backup_notice_is_recorded_once_without_a_channel(engine: AsyncEngine) -> None:
+    day = date(2027, 1, 15)
+    await backup_failed(engine, T, day)
+    await backup_failed(engine, T + 60_000, day)
+    [notice] = await notices(engine)
+    assert notice.dedupe_key == "backup:2027-01-15"
+    title, body = text_of(notice)
+    assert title == "Nightly backup failed"
+    assert body == (
+        "Panoptes could not write tonight's copy of its database to /data/backups. "
+        "Run `panoptes doctor` to see why."
+    )
+    assert await recipients(engine, notice.id) == []
+
+
+async def test_backup_notice_goes_to_the_notice_channels(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    phone = await channel(engine, box, "json://example.org/hook")
+    await backup_failed(engine, T, date(2027, 1, 15))
+    [notice] = await notices(engine)
+    assert await recipients(engine, notice.id) == [phone]
+
+
+async def heartbeat_fails(engine: AsyncEngine, times: int, at_ms: int) -> None:
+    for i in range(times):
+        async with engine.begin() as conn:
+            await record_ping(conn, at_ms + i * MIN, "timeout")
+
+
+async def heartbeat_url(engine: AsyncEngine, box: SecretBox) -> None:
+    async with engine.begin() as conn:
+        await put_secret(
+            conn, box, HEARTBEAT_SECRET, "http://127.0.0.1:9/ping/test-heartbeat-not-real", T
+        )
+
+
+async def test_heartbeat_notice_after_three_failures_once_per_streak(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    phone = await channel(engine, box, "json://example.org/hook")
+    await heartbeat_url(engine, box)
+    await heartbeat_fails(engine, 2, T)
+    assert await raise_notices(engine, T + 2 * MIN) == 0
+    await heartbeat_fails(engine, 1, T + 2 * MIN)
+    assert await raise_notices(engine, T + 3 * MIN) == 1
+    await heartbeat_fails(engine, 3, T + 3 * MIN)
+    assert await raise_notices(engine, T + 6 * MIN) == 0
+    [first] = await notices(engine)
+    assert first.dedupe_key == f"heartbeat:{T}"
+    assert await recipients(engine, first.id) == [phone]
+    title, body = text_of(first)
+    assert title == "Heartbeat failing"
+    assert body.startswith("Panoptes could not reach your outside monitor since ")
+    assert body.endswith(". The monitor will report the hub as down until it can.")
+    assert "test-heartbeat" not in body
+    async with engine.begin() as conn:
+        await record_ping(conn, T + 10 * MIN, None)
+    await heartbeat_fails(engine, 3, T + 20 * MIN)
+    assert await raise_notices(engine, T + 30 * MIN) == 1
+    second = (await notices(engine))[-1]
+    assert second.dedupe_key == f"heartbeat:{T + 20 * MIN}"
+
+
+async def test_heartbeat_notice_names_the_time_in_the_digest_zone(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    await channel(engine, box, "json://example.org/hook")
+    async with engine.begin() as conn:
+        await set_notification_settings(conn, {"digest_timezone": "Europe/London"})
+    await heartbeat_url(engine, box)
+    # T is 2027-01-15 08:00:00 UTC, which London keeps as its own time in January.
+    since = T
+    await heartbeat_fails(engine, 3, since)
+    assert await raise_notices(engine, since + 3 * MIN) == 1
+    [notice] = await notices(engine)
+    assert "since 08:00 on 15 January 2027." in text_of(notice)[1]
+
+
+async def test_heartbeat_notice_waits_for_a_channel(engine: AsyncEngine, box: SecretBox) -> None:
+    await heartbeat_url(engine, box)
+    await heartbeat_fails(engine, 3, T)
+    assert await raise_notices(engine, T + 3 * MIN) == 0
+    assert await notices(engine) == []
+    await channel(engine, box, "json://example.org/hook")
+    assert await raise_notices(engine, T + 4 * MIN) == 1
+
+
+async def test_no_heartbeat_notice_once_the_address_is_removed(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    await channel(engine, box, "json://example.org/hook")
+    await heartbeat_fails(engine, 3, T)
+    assert await raise_notices(engine, T + 3 * MIN) == 0

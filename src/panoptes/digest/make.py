@@ -143,6 +143,8 @@ class _Attempts:
     failures: int = 0
     first_failure_ms: int | None = None
     retry_at_ms: int = 0
+    # The failure has lasted long enough, or been tried often enough, to be told.
+    failing: bool = False
     told: bool = False
 
 
@@ -153,14 +155,27 @@ class DigestState:
 
     def __init__(self) -> None:
         self._attempts: _Attempts | None = None
+        # A failure told for a period that a later digest time replaced before it was made. Kept
+        # here rather than on the new period's attempts, whose own notice waits as before.
+        self._failing_before = False
 
     def attempts(self, period: tuple[int, int]) -> _Attempts:
         if self._attempts is None or self._attempts.period != period:
+            if self._attempts is not None:
+                self._failing_before = self._failing_before or self._attempts.failing
             self._attempts = _Attempts(period)
         return self._attempts
 
     def clear(self) -> None:
         self._attempts = None
+        self._failing_before = False
+
+    @property
+    def failing(self) -> bool:
+        """Whether a digest has failed long or often enough to be told, and none has been made
+        since, across a digest time that came while it was failing. The heartbeat is held back
+        meanwhile."""
+        return self._failing_before or (self._attempts is not None and self._attempts.failing)
 
 
 async def make_digest(
@@ -220,7 +235,9 @@ async def _failed(engine: AsyncEngine, attempts: _Attempts, exc: Exception, now_
     delay = RETRY_DELAYS_MS[min(attempts.failures, len(RETRY_DELAYS_MS)) - 1]
     attempts.retry_at_ms = now_ms + delay
     lasting = now_ms - attempts.first_failure_ms >= TELL_AFTER_MS
-    if attempts.told or not (lasting or attempts.failures >= TELL_AFTER_ATTEMPTS):
+    if lasting or attempts.failures >= TELL_AFTER_ATTEMPTS:
+        attempts.failing = True
+    if attempts.told or not attempts.failing:
         return
     sentence = (
         f"An unexpected error ({type(exc).__name__}) stopped it; it is tried again 5 and 15 "
@@ -257,7 +274,7 @@ async def _make(
 
 
 async def _build(
-    engine: AsyncEngine, gate: Gate, content: DigestInput, redactor: Redactor
+    engine: AsyncEngine, gate: Gate, content: DigestInput, redactor: Redactor, now_ms: int
 ) -> tuple[BuiltRequest, Placeholders | None]:
     """The request, and under Strict its placeholders, numbered and committed before it is built
     again to be sent."""
@@ -275,7 +292,7 @@ async def _build(
     )
     if settings.privacy != "strict":
         return build(), None
-    return await build_hidden(engine, build)
+    return await build_hidden(engine, build, now_ms=now_ms)
 
 
 async def _summarise(
@@ -291,7 +308,7 @@ async def _summarise(
     if not gate.available and not dry_run:
         return None, gate.reason
     try:
-        built, placeholders = await _build(engine, gate, content, redactor)
+        built, placeholders = await _build(engine, gate, content, redactor, now_ms)
         if dry_run and sink is not None:
             sink(None, built)
             return None, "dry_run"

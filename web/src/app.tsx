@@ -20,6 +20,7 @@ import { SettingsLayout } from "./settings/layout";
 import { ModelProviders } from "./settings/model";
 import { Diagnostics } from "./settings/diagnostics";
 import { DryRun } from "./settings/dry-run";
+import { HeartbeatPage } from "./settings/heartbeat";
 import { Notifications } from "./settings/notifications";
 import { HostsPage } from "./hosts/sources";
 import { Spending } from "./settings/spending";
@@ -202,6 +203,16 @@ function pageFor(
       body: (
         <SettingsLayout title="Notifications">
           <Notifications />
+        </SettingsLayout>
+      ),
+    };
+  }
+  if (match("/settings/heartbeat", path) !== null) {
+    return {
+      current: "settings",
+      body: (
+        <SettingsLayout title="Heartbeat">
+          <HeartbeatPage />
         </SettingsLayout>
       ),
     };

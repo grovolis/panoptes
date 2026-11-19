@@ -6,6 +6,7 @@ import dataclasses
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from panoptes.api.heartbeat import read_summary
 from panoptes.api.params import whole_number
 from panoptes.digest.schedule import next_digest_ms
 from panoptes.model.status import model_status
@@ -42,7 +43,8 @@ async def dashboard(request: Request) -> JSONResponse:
         )
         status = await model_status(conn, request.app.state.box, now_ms)
         digest_ms = next_digest_ms(now_ms, await get_notification_settings(conn))
+        beat = await read_summary(conn)
     return JSONResponse(
         dataclasses.asdict(found)
-        | {"model": dataclasses.asdict(status), "next_digest_ms": digest_ms}
+        | {"model": dataclasses.asdict(status), "next_digest_ms": digest_ms, "heartbeat": beat}
     )

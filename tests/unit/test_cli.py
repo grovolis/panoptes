@@ -353,3 +353,34 @@ def test_only_run_once_takes_a_dry_run_flag(capsys: pytest.CaptureFixture[str]) 
         main(["status", "--dry-run"])
     assert stopped.value.code == 2
     assert "--dry-run" in capsys.readouterr().err
+
+
+def test_doctor_json_prints_one_object_and_returns_the_exit_code(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    import json
+
+    monkeypatch.setenv("PANOPTES_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("PANOPTES_DOCKER_HOST", "none")
+    monkeypatch.delenv("PANOPTES_SECRET_KEY", raising=False)
+    assert main(["doctor", "--json"]) == 1
+    out = capsys.readouterr().out
+    found = json.loads(out)
+    assert out.count("\n") == 1 and found["ok"] is False
+    checks = {check["name"]: check for check in found["checks"]}
+    assert checks["database"]["fix"] == "Start the hub once to make it."
+    # Nothing made: no database, no key.
+    assert sorted(path.name for path in tmp_path.iterdir()) == []
+
+
+def test_doctor_prints_its_checks(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    upgrade_to_head(tmp_path / "panoptes.db", KEY)
+    monkeypatch.setenv("PANOPTES_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("PANOPTES_DOCKER_HOST", "none")
+    monkeypatch.delenv("PANOPTES_SECRET_KEY", raising=False)
+    assert main(["doctor"]) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].startswith("ok    data directory")
+    assert any(line.startswith("fail  secret key") for line in lines)

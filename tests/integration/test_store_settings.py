@@ -68,6 +68,10 @@ def test_defaults_are_the_documented_ones() -> None:
         "triage_context_lines": 0,
         "first_read_entries": 500,
         "ha_expected_offline_label": "expected_offline",
+        "keep_runs_days": 90,
+        "keep_resolved_days": 90,
+        "keep_digests_days": 365,
+        "keep_placeholders_days": 180,
     }
 
 
@@ -83,6 +87,8 @@ async def test_every_field_can_be_overridden(engine: AsyncEngine) -> None:
     overrides["triage_context_lines"] = 4
     overrides["first_read_entries"] = 70
     overrides["ha_expected_offline_label"] = "away"
+    overrides["keep_digests_days"] = 30
+    overrides["keep_placeholders_days"] = 31
     async with engine.begin() as c:
         for name, value in overrides.items():
             await set_setting(c, f"pipeline.{name}", value)

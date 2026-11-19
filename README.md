@@ -40,7 +40,7 @@ One image runs in two modes. The hub is the whole product: scheduler, pipeline, 
 
 ## What it sends off your network
 
-Panoptes makes outbound calls only to the sources, the model provider and the notification channels you configure, with no telemetry and no update check. A fresh install sends nothing: no request goes to a model until you choose a provider for triage and, if it needs one, give it a key.
+Panoptes makes outbound calls only to the sources, the model provider, the notification channels and the outside monitor you configure, with no telemetry and no update check. A fresh install sends nothing: no request goes to a model until you choose a provider for triage and, if it needs one, give it a key.
 
 **When.** Once a provider is set up, each pass sends one request for each stream that has something to judge, at most four at a time. A request holds your notes about the setup if you wrote any, the stream's source, name and image, and for each problem its title, level, counts, times and a few sample lines with the lines around them. Panoptes's own instructions go with it and hold none of your data. Problems below the level the volume preset sends (unless their words read as a failure), problems you ignore and anything still in the learning period are not sent; under the thorough preset, the lines either side of a sample and problems a stream has never logged before go whatever their level. [docs/privacy.md](docs/privacy.md) lists exactly what is in a request.
 
@@ -89,6 +89,8 @@ docker compose exec panoptes panoptes status
 
 `panoptes status --json` prints the same as JSON, and `panoptes run-once` reads everything once now instead of waiting for the next run (add `--dry-run` to see what it would send to a model without sending it). Open <http://localhost:7266> for the dashboard; the version of the hub is at the foot of the page, with a warning when its database is unavailable.
 
+When something is wrong, `docker compose exec panoptes panoptes doctor` checks the data volume, the database, the secret key, the backups, each source, the model provider, each notification channel, the heartbeat and the free space, and says what to fix for each that fails. It only reads: it sends nothing to a channel or a monitor, asks the provider only for its free list of models, and exits 1 when anything fails. `panoptes doctor --json` prints the same as one JSON object.
+
 If you lose your password or your authenticator, run one of these inside the container, from a terminal on the host that runs Panoptes:
 
 ```sh
@@ -101,6 +103,8 @@ docker compose exec -it panoptes panoptes reset-2fa
 [compose.yaml](compose.yaml) runs the image `ghcr.io/grovolis/panoptes:edge`, which CI builds from `main` for `linux/amd64` and `linux/arm64`. The container has a read-only root filesystem and keeps its data in the named volume `panoptes-data`; if you replace that with a bind mount, the directory must be writable by uid 10001.
 
 **The secret key.** Panoptes seals the secrets it keeps, such as the authenticator's secret, with a key it generates into the data volume on first start. To keep a backup of the volume safe as well, set `PANOPTES_SECRET_KEY` to at least 32 characters (`openssl rand -base64 32` makes one) and keep it somewhere else. Changing or losing the key means running `reset-2fa`; [docs/secrets.md](docs/secrets.md) explains what each choice protects against.
+
+**Backups and upgrades.** Panoptes copies its database to `/data/backups` every night and before every upgrade, keeps the latest few, and refuses to upgrade when it cannot write the copy; [docs/backups.md](docs/backups.md) explains how to restore one, upgrade and roll back.
 
 **What mounting the Docker socket means.** Panoptes reads Docker through its socket, which the Compose file mounts. Whatever can use the socket can see everything Docker knows, including every container's environment variables, and can also start, stop and change containers: mounting it `:ro` does not make the API read-only. Panoptes itself only ever sends `GET` requests, but a flaw in it would be a flaw with that reach. To narrow it, run a socket proxy that allows only `GET` requests, remove the socket from the Compose file and set `PANOPTES_DOCKER_HOST` to the proxy's address, for example `tcp://socket-proxy:2375`. `PANOPTES_DOCKER_HOST=none` turns the Docker source off.
 

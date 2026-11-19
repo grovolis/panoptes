@@ -93,6 +93,7 @@ function dashboard(
     sources?: Body[];
     interval_seconds?: number;
     next_digest_ms?: number | null;
+    heartbeat?: Body;
     extra?: Body;
   } = {},
 ): Body {
@@ -140,6 +141,13 @@ function dashboard(
     interval_seconds: overrides.interval_seconds ?? 300,
     next_digest_ms:
       overrides.next_digest_ms === undefined ? null : overrides.next_digest_ms,
+    heartbeat: {
+      configured: false,
+      last_ms: null,
+      ok: null,
+      failing_since_ms: null,
+      ...overrides.heartbeat,
+    },
     ...overrides.extra,
   };
 }
@@ -1204,4 +1212,39 @@ test("a long host name carries its whole self as a title in the lane and on its 
   const card = document.querySelector<HTMLElement>("a.need .where span");
   expect(card).toHaveTextContent(name);
   expect(card).toHaveAttribute("title", name);
+});
+
+const HEARTBEAT_FAILED =
+  /The heartbeat to your outside monitor has failed since/;
+
+test("no heartbeat line while the heartbeat answers or is not set", async () => {
+  open(
+    dashboard({
+      heartbeat: { configured: true, last_ms: Date.now(), ok: true },
+    }),
+  );
+  await screen.findByText("Nothing needs your attention");
+  expect(screen.queryByText(HEARTBEAT_FAILED)).toBeNull();
+  cleanup();
+  open(dashboard({ heartbeat: { configured: false, ok: false } }));
+  await screen.findByText("Nothing needs your attention");
+  expect(screen.queryByText(HEARTBEAT_FAILED)).toBeNull();
+});
+
+test("a failing heartbeat is said on the overview, with a link to its page", async () => {
+  const since = Date.now() - 3 * H;
+  open(
+    dashboard({
+      heartbeat: {
+        configured: true,
+        last_ms: Date.now() - MIN,
+        ok: false,
+        failing_since_ms: since,
+      },
+    }),
+  );
+  const line = await screen.findByText(HEARTBEAT_FAILED);
+  expect(line.textContent).toContain(clock(since));
+  const link = within(line.closest("p") as HTMLElement).getByRole("link");
+  expect(link).toHaveAttribute("href", "/settings/heartbeat");
 });

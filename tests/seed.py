@@ -23,6 +23,11 @@ class Seed:
             result = await conn.execute(sa.insert(table).values(**values).returning(table.c[0]))
             return int(result.scalar_one())
 
+    async def put(self, table: sa.Table, **values: Any) -> None:
+        """A row of a table not keyed by an id."""
+        async with self.engine.begin() as conn:
+            await conn.execute(sa.insert(table).values(**values))
+
     async def update(self, table: sa.Table, row_id: int, **values: Any) -> None:
         async with self.engine.begin() as conn:
             await conn.execute(sa.update(table).where(table.c.id == row_id).values(**values))
@@ -124,3 +129,27 @@ class Seed:
                     stream_id=stream_id, hour_ms=hour_ms, events=events, candidates=candidates
                 )
             )
+
+    async def digest(self, created_ms: int) -> int:
+        return await self.insert(
+            schema.digests,
+            period_start_ms=created_ms - DAY,
+            period_end_ms=created_ms,
+            created_ms=created_ms,
+            kind="list",
+            items=[],
+            counts={},
+        )
+
+    async def notification(self, kind: str, created_ms: int, **values: Any) -> int:
+        row: dict[str, Any] = {
+            "kind": kind,
+            "created_ms": created_ms,
+            "title": f"a {kind}",
+            "message": {"title": f"a {kind}", "sections": []},
+        }
+        return await self.insert(schema.notifications, **(row | values))
+
+    async def delivery(self, notification_id: int, status: str, **values: Any) -> int:
+        row: dict[str, Any] = {"notification_id": notification_id, "status": status}
+        return await self.insert(schema.deliveries, **(row | values))

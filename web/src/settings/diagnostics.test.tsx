@@ -2,6 +2,7 @@ import { render, screen, within } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import { App } from "../app";
+import { clock } from "../format";
 import { signedInRoutes, stubApi } from "../test-helpers";
 
 const PRESETS = [{ id: "anthropic", name: "Anthropic" }];
@@ -56,6 +57,7 @@ async function openDiagnostics(body: {
   model?: unknown;
   runs?: unknown[];
   deliveries?: { failed_24h: number; latest: unknown[] };
+  heartbeat?: unknown;
 }) {
   stubApi(
     signedInRoutes({
@@ -64,10 +66,17 @@ async function openDiagnostics(body: {
           model: model(),
           runs: [run()],
           deliveries: { failed_24h: 0, latest: [] },
+          heartbeat: {
+            configured: false,
+            last_ms: null,
+            ok: null,
+            failing_since_ms: null,
+          },
           ...body,
         },
       },
       "GET /api/settings/presets": { body: { presets: PRESETS } },
+      "GET /api/diagnostics/noise": { body: { days: 30, sources: [] } },
     }),
   );
   window.history.replaceState(null, "", "/settings/diagnostics");
@@ -139,7 +148,7 @@ test("says whether an unfinished run is running or did not finish", async () => 
 test("says when no run has finished", async () => {
   await openDiagnostics({ runs: [] });
   expect(screen.getByText("No run has finished yet.")).toBeInTheDocument();
-  expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  expect(panel("Recent runs").queryByRole("table")).toBeNull();
 });
 
 test("says the model is in use", async () => {
@@ -260,4 +269,117 @@ test("one failed delivery is said in the singular", async () => {
   expect(
     panel("Notifications").getByText("1 delivery failed in the last 24 hours."),
   ).toBeInTheDocument();
+});
+
+test("the heartbeat panel says when no address is set", async () => {
+  await openDiagnostics({});
+  const heartbeat = panel("Heartbeat");
+  expect(heartbeat.getByText("Not set")).toBeInTheDocument();
+  expect(
+    heartbeat.getByRole("link", { name: "Heartbeat settings" }),
+  ).toHaveAttribute("href", "/settings/heartbeat");
+});
+
+test("the heartbeat panel shows the last ping", async () => {
+  const last = Date.UTC(2026, 10, 12, 9, 5, 0);
+  await openDiagnostics({
+    heartbeat: {
+      configured: true,
+      last_ms: last,
+      ok: true,
+      failing_since_ms: null,
+    },
+  });
+  const heartbeat = panel("Heartbeat");
+  expect(heartbeat.getByText(/Last ping/)).toBeInTheDocument();
+  expect(heartbeat.getByText(clock(last))).toBeInTheDocument();
+  expect(heartbeat.getByText("Answered")).toBeInTheDocument();
+});
+
+test("the heartbeat panel shows a failing heartbeat and when it began", async () => {
+  const last = Date.UTC(2026, 10, 12, 9, 5, 0);
+  const since = Date.UTC(2026, 10, 12, 8, 50, 0);
+  await openDiagnostics({
+    heartbeat: {
+      configured: true,
+      last_ms: last,
+      ok: false,
+      failing_since_ms: since,
+    },
+  });
+  const heartbeat = panel("Heartbeat");
+  expect(heartbeat.getByText("Failed")).toBeInTheDocument();
+  expect(
+    heartbeat.getByText(new RegExp(`since ${clock(since)}`)),
+  ).toBeInTheDocument();
+});
+
+test("the heartbeat panel says when no ping has been sent", async () => {
+  await openDiagnostics({
+    heartbeat: {
+      configured: true,
+      last_ms: null,
+      ok: null,
+      failing_since_ms: null,
+    },
+  });
+  expect(
+    panel("Heartbeat").getByText("No ping has been sent yet."),
+  ).toBeInTheDocument();
+});
+
+test("the noise panel follows the runs and shows what each source raised", async () => {
+  stubApi(
+    signedInRoutes({
+      "GET /api/diagnostics": {
+        body: {
+          model: model(),
+          runs: [run()],
+          deliveries: { failed_24h: 0, latest: [] },
+          heartbeat: {
+            configured: false,
+            last_ms: null,
+            ok: null,
+            failing_since_ms: null,
+          },
+        },
+      },
+      "GET /api/settings/presets": { body: { presets: PRESETS } },
+      "GET /api/diagnostics/noise": {
+        body: {
+          days: 30,
+          sources: [
+            {
+              source_id: 1,
+              name: "nas",
+              kind: "docker_local",
+              raised: 7,
+              alerted: 2,
+              muted: 1,
+              ignored: 0,
+              pinned_down: 1,
+              resolved_untouched: 3,
+            },
+          ],
+        },
+      },
+    }),
+  );
+  window.history.replaceState(null, "", "/settings/diagnostics");
+  render(<App />);
+  const noise = await screen.findByRole("region", { name: "Noise" });
+  const titles = screen
+    .getAllByRole("region")
+    .map((r) => r.querySelector("h2")?.textContent);
+  expect(titles.indexOf("Noise")).toBe(titles.indexOf("Recent runs") + 1);
+  const cells = await within(noise).findAllByRole("cell");
+  expect(cells.map((c) => c.textContent)).toEqual([
+    "docker · nas",
+    "7",
+    "2",
+    "1",
+    "0",
+    "1",
+    "3",
+  ]);
 });

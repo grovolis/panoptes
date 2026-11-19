@@ -67,18 +67,32 @@ class ProviderError(Exception):
     """A request that did not get a reply. Its text is a fixed sentence for its kind, never the
     provider's own message, which can quote the request, the address or the key."""
 
-    def __init__(self, kind: ErrorKind, *, usage: Usage | None = None) -> None:
+    def __init__(
+        self, kind: ErrorKind, *, usage: Usage | None = None, status: int | None = None
+    ) -> None:
         super().__init__(_SENTENCES[kind])
         self.kind: ErrorKind = kind
         # What the provider billed for a request that failed anyway.
         self.usage = usage
+        # The HTTP status the provider answered with, when it answered with one: a number only,
+        # so that it carries none of the provider's text. `doctor` tells a 404 apart by it.
+        self.status = status
 
     def __repr__(self) -> str:
         return f"ProviderError(kind={self.kind!r})"
 
 
+# A model list is small; anything slower than this is a provider the hub would time out on too.
+CHECK_TIMEOUT_S = 20.0
+
+
 class Provider(Protocol):
     async def complete(self, request: ModelRequest) -> ModelReply: ...
+
+    async def check(self) -> None:
+        """Ask for the provider's list of models, which costs nothing, so that the address and
+        the key are known to work. Raises `ProviderError` as `complete` does."""
+        ...
 
     async def aclose(self) -> None: ...
 

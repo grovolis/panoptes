@@ -26,6 +26,7 @@ from fakes.docker import FakeContainer, FakeDocker
 from fakes.notify import FakeSmtp, FakeWebhook, Posted
 from fakes.server import RawText, Verdicts, WithUsage
 from panoptes.api.app import hub_notifier
+from panoptes.config import Settings
 from panoptes.db import schema
 from panoptes.digest import make
 from panoptes.model.anthropic_api import AnthropicProvider
@@ -165,6 +166,7 @@ async def journey(
     client: AsyncClient,
     engine: AsyncEngine,
     clock: Clock,
+    settings: Settings,
     docker: tuple[FakeDocker, DockerSource],
 ) -> Journey:
     assert (await sign_in(client, account)).status_code == 200
@@ -172,7 +174,7 @@ async def journey(
     async with engine.begin() as conn:
         # Learning skipped, as the end-to-end test runs it.
         source_id = await store.ensure_local_source(conn, None, clock.now_ms, clock.now_ms)
-    notifier = hub_notifier(engine, BOX, clock, DryRunLog())
+    notifier = hub_notifier(engine, BOX, clock, DryRunLog(), database_path=settings.database_path)
     return Journey(client, engine, clock, source, source_id, notifier)
 
 

@@ -40,6 +40,10 @@ const LABELS: Record<string, string> = {
   first_read_entries: "Home Assistant log entries to read the first time",
   ha_expected_offline_label:
     "Home Assistant label of devices expected to be offline",
+  keep_runs_days: "Keep runs, deliveries and model calls (days)",
+  keep_resolved_days: "Keep a resolved issue's samples and history (days)",
+  keep_digests_days: "Keep digests (days)",
+  keep_placeholders_days: "Forget unused Strict placeholders after (days)",
 };
 
 export const LEVEL_FIELDS = new Set(["min_level", "triage_min_level"]);

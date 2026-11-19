@@ -64,7 +64,7 @@ def date_text(ms: int, zone_name: str) -> str:
     return f"{day.day} {_MONTHS[day.month - 1]} {day.year}"
 
 
-def _instant(day: date, at: time, zone: tzinfo) -> int:
+def instant(day: date, at: time, zone: tzinfo) -> int:
     local = datetime.combine(day, at, tzinfo=zone).replace(fold=1)
     return int(local.timestamp() * 1000)
 
@@ -80,10 +80,10 @@ def next_digest_ms(now_ms: int, settings: NotificationSettings) -> int:
     zone = digest_zone(settings.digest_timezone)
     at = _digest_time(settings)
     day = datetime.fromtimestamp(now_ms / 1000, zone).date()
-    end = _instant(day, at, zone)
+    end = instant(day, at, zone)
     while end <= now_ms:
         day += timedelta(days=1)
-        end = _instant(day, at, zone)
+        end = instant(day, at, zone)
     return end
 
 
@@ -100,10 +100,10 @@ def due_period(
     zone = digest_zone(settings.digest_timezone)
     at = _digest_time(settings)
     day = datetime.fromtimestamp(now_ms / 1000, zone).date() + timedelta(days=1)
-    end = _instant(day, at, zone)
+    end = instant(day, at, zone)
     while end > now_ms:
         day -= timedelta(days=1)
-        end = _instant(day, at, zone)
+        end = instant(day, at, zone)
     if last_end_ms is not None and last_end_ms >= end:
         return None
     if last_end_ms is None:

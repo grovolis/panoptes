@@ -55,6 +55,7 @@ async def test_dashboard_body_has_every_part(signed_in: AsyncClient, seed: Seed)
         "can_wait",
         "can_wait_more",
         "next_digest_ms",
+        "heartbeat",
     }
     assert body["model"]["state"] == "off" and body["model"]["reason"] == "no_provider"
     assert body["interval_seconds"] == 300
