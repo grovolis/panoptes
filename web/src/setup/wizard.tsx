@@ -6,7 +6,7 @@ import { CheckIcon } from "../icons";
 import { RecoveryCodes } from "../recovery-codes";
 import { Link } from "../router";
 import { ChannelForm, ChannelList, useChannels } from "../settings/channels";
-import { HomeAssistantForm, type Source } from "../settings/sources";
+import { HomeAssistantForm, type Source } from "../hosts/sources";
 import {
   type JobValue,
   JobFields,

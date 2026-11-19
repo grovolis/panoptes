@@ -66,7 +66,10 @@ const DB = {
 function openHost(path: string, sources: unknown[] = [DB]) {
   window.history.replaceState(null, "", path);
   const fetched = stubApi(
-    signedInRoutes({ "GET /api/dashboard": dashboard(sources) }),
+    signedInRoutes({
+      "GET /api/dashboard": dashboard(sources),
+      [ISSUES]: { body: { issues: [], next: null } },
+    }),
   );
   render(<App />);
   return fetched;
@@ -164,4 +167,146 @@ test("a host's name from the API is text", async () => {
     await screen.findByRole("heading", { level: 1, name: hostile }),
   ).toBeInTheDocument();
   expect(document.querySelector("img")).toBeNull();
+});
+
+const H = 3_600_000;
+const ISSUES = "GET /api/issues?source_id=3&status=open&limit=20";
+
+function issue(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 41,
+    title: "Replication is falling further behind",
+    kind: "log",
+    status: "worse",
+    hard_rule: false,
+    level: 40,
+    count: 89,
+    first_seen_ms: Date.now() - 3 * H,
+    last_seen_ms: Date.now() - 2 * MIN,
+    source: { id: 3, name: "db-1" },
+    stream: { id: 11, name: "postgres" },
+    muted_until_ms: null,
+    muted: false,
+    pin: null,
+    severity: "alert",
+    stream_pin: null,
+    flapping: false,
+    during_learning: false,
+    alert_sent_ms: null,
+    summary: "The standby is behind and the gap has grown for an hour.",
+    fold: null,
+    ...overrides,
+  };
+}
+
+function openWith(routes: Parameters<typeof stubApi>[0]) {
+  window.history.replaceState(null, "", "/hosts/3");
+  const fetched = stubApi(
+    signedInRoutes({ "GET /api/dashboard": dashboard([DB]), ...routes }),
+  );
+  render(<App />);
+  return fetched;
+}
+
+test("a host shows its lane with the ticks and what the cells say", async () => {
+  const now = Date.now();
+  openWith({
+    "GET /api/sources/lanes": {
+      body: {
+        first_hour_ms: Math.floor(now / H) * H - 71 * H,
+        hours: 72,
+        lanes: [
+          {
+            source_id: 3,
+            events: Array.from({ length: 72 }, (_, i) => i),
+            marks: Array.from({ length: 72 }, (_, i) =>
+              i >= 69 ? "now" : null,
+            ),
+            need: { reason: "worse", title: "Replication", stream: "postgres" },
+            can_wait: 0,
+          },
+        ],
+      },
+    },
+    [ISSUES]: { body: { issues: [], next: null } },
+  });
+  const lane = await screen.findByRole("img", {
+    name: "db-1 over the last three days: Worse, postgres",
+  });
+  const cells = lane.querySelectorAll(".cells i");
+  expect(cells).toHaveLength(72);
+  expect([...cells].slice(-3).every((c) => c.classList.contains("now"))).toBe(
+    true,
+  );
+  const ticks = document.querySelector(".host-lane .ticks");
+  expect(ticks?.lastElementChild).toHaveTextContent("now");
+  expect(screen.getByText(/Each cell is an hour/)).toBeInTheDocument();
+  expect(
+    within(screen.getByRole("main")).getByRole("link", {
+      name: "Manage this host",
+    }),
+  ).toHaveAttribute("href", "/hosts");
+});
+
+test("a host lists its open issues and links to all of them", async () => {
+  const fetched = openWith({
+    [ISSUES]: {
+      body: {
+        issues: [
+          issue(),
+          issue({
+            id: 42,
+            title: "Slow queries above two seconds",
+            status: "open",
+            severity: "digest",
+            count: 6,
+            stream: null,
+            summary: null,
+          }),
+        ],
+        next: null,
+      },
+    },
+  });
+  const section = await screen.findByRole("region", { name: "Open issues" });
+  const first = await within(section).findByRole("link", {
+    name: /Replication is falling further behind/,
+  });
+  expect(fetched.to(ISSUES)).toHaveLength(1);
+  expect(fetched.calls.some((c) => c.path === ISSUES.slice(4))).toBe(true);
+  expect(first).toHaveAttribute("href", "/issues/41");
+  expect(within(first).getByText("Worse")).toHaveClass("state", "worse");
+  expect(within(first).getByText("postgres")).toBeInTheDocument();
+  expect(within(first).getByText("89")).toBeInTheDocument();
+  expect(within(first).getByText("2 min ago")).toBeInTheDocument();
+  const second = within(section).getByRole("link", { name: /Slow queries/ });
+  expect(within(second).getByText("Digest")).toHaveClass("state", "quiet");
+  expect(within(second).getByText("the whole host")).toBeInTheDocument();
+  expect(
+    within(section).getByRole("link", { name: "All issues on this host" }),
+  ).toHaveAttribute("href", "/issues?source=3&status=all");
+});
+
+test("a host with nothing open says so", async () => {
+  openWith({ [ISSUES]: { body: { issues: [], next: null } } });
+  const section = await screen.findByRole("region", { name: "Open issues" });
+  expect(
+    await within(section).findByText("Nothing is open on this host."),
+  ).toBeInTheDocument();
+  expect(
+    within(section).getByRole("link", { name: "All issues on this host" }),
+  ).toBeInTheDocument();
+});
+
+test("a host whose issues or lane cannot be read still shows its streams", async () => {
+  openWith({
+    "GET /api/sources/lanes": { status: 500, body: { detail: "Busy." } },
+    [ISSUES]: { status: 500, body: { detail: "The hub failed." } },
+  });
+  const section = await screen.findByRole("region", { name: "Open issues" });
+  expect(await within(section).findByText("The hub failed.")).toBeVisible();
+  expect(
+    await screen.findByText("The host's activity could not be read."),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Streams" })).toBeInTheDocument();
 });

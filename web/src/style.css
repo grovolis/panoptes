@@ -3336,3 +3336,294 @@ td.act {
 .page-head .meta .fact {
   vertical-align: middle;
 }
+
+/* The Hosts page: each host a row of its name, its lane, its state in words
+   and a button that opens it in place to its details and actions. */
+.hosts-head,
+.host-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--s3) var(--s4);
+}
+
+.hosts-head .page-head,
+.host-head .page-head {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.hosts-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+.hosts-page .hrow {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr) 190px 96px;
+  align-items: center;
+  gap: var(--s2) 20px;
+  min-height: 52px;
+  padding: 6px var(--s4);
+  border-bottom: 1px solid var(--rule);
+}
+
+.hosts-page .hrow-h {
+  min-height: 34px;
+  border-bottom-color: var(--ink);
+  color: var(--ink2);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.hosts-page .hrow-h .ticks {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.hosts-page .hrow-h .from-48,
+.hosts-page .hrow-h .from-24 {
+  display: none;
+}
+
+.hosts-page .hrow .name {
+  min-width: 0;
+}
+
+.hosts-page .hrow .name a {
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.hosts-page .hrow .name .k {
+  display: block;
+  color: var(--ink2);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.hosts-page .hrow .say {
+  min-width: 0;
+  font-size: 13px;
+}
+
+.hosts-page .hrow .say .state {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.hosts-page .hrow .act {
+  text-align: right;
+}
+
+.hosts-page .hrow-open {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 14px 40px;
+  padding: 18px var(--s4) 20px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--wash);
+}
+
+.hosts-page .hrow-open dl {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  margin: 0;
+}
+
+.hosts-page .hrow-open dl > div {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  border-bottom: 1px solid var(--rule);
+}
+
+.hosts-page .hrow-open dt,
+.hosts-page .hrow-open dd {
+  margin: 0;
+  padding: var(--s2) 0;
+}
+
+.hosts-page .hrow-open dt {
+  color: var(--ink2);
+}
+
+/* An address or a fingerprint can be one long word. */
+.hosts-page .hrow-open dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.hosts-page .hrow-open dd .mono,
+.hosts-page .hrow-open dd .fingerprint {
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+.hosts-page .hrow-err {
+  grid-column: 1 / -1;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.hosts-page .hrow-err.down {
+  color: var(--red);
+}
+
+.hosts-page .hrow-do {
+  display: grid;
+  align-content: start;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.hosts-page .hrow-do .btn {
+  width: 100%;
+}
+
+.hosts-page .hrow-do p {
+  margin-top: var(--s1);
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.hosts-page .hrow-boxes {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.hosts-page .hrow-boxes:empty {
+  display: none;
+}
+
+/* On the row's own wash, a box takes the page's ground. */
+.hosts-page .hrow-open .confirm {
+  background: var(--page);
+}
+
+/* A host's own page: its lane, larger, with the ticks and what it shows. */
+.host-lane .cells {
+  height: 28px;
+}
+
+.host-lane .cells-gap {
+  display: block;
+  height: 28px;
+}
+
+.host-lane .ticks {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s2);
+  margin-top: 6px;
+  color: var(--ink2);
+  font-size: 12.5px;
+}
+
+.host-lane .from-48,
+.host-lane .from-24 {
+  display: none;
+}
+
+.host-lane .says {
+  max-width: 68ch;
+  margin-top: 10px;
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.tr.hiss {
+  grid-template-columns: 116px minmax(0, 1fr) 120px 64px 96px;
+}
+
+.host-foot {
+  color: var(--ink2);
+}
+
+@media (max-width: 1179px) {
+  .hosts-page .hrow {
+    grid-template-columns: 160px minmax(0, 1fr) 150px 96px;
+  }
+
+  .hosts-page .hrow-h .from-72,
+  .host-lane .from-72 {
+    display: none;
+  }
+
+  .hosts-page .hrow-h .from-48,
+  .host-lane .from-48 {
+    display: inline;
+  }
+}
+
+@media (max-width: 719px) {
+  /* On a phone, the host and its button, a day of cells, then its state. */
+  .hosts-page .hrow {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 6px;
+    padding: var(--s3) var(--s4);
+  }
+
+  .hosts-page .hrow-h {
+    display: none;
+  }
+
+  .hosts-page .hrow .name {
+    grid-row: 1;
+    grid-column: 1;
+  }
+
+  .hosts-page .hrow .act {
+    grid-row: 1;
+    grid-column: 2;
+  }
+
+  .hosts-page .hrow .cells,
+  .hosts-page .hrow .cells-gap {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+
+  .hosts-page .hrow .say {
+    grid-row: 3;
+    grid-column: 1 / -1;
+  }
+
+  .hosts-page .hrow-open {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+    padding: var(--s4);
+  }
+
+  .hosts-page .hrow-open dl > div {
+    grid-template-columns: 110px minmax(0, 1fr);
+  }
+
+  .host-lane .from-48 {
+    display: none;
+  }
+
+  .host-lane .from-24 {
+    display: inline;
+  }
+
+  .tr.hiss {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}
+
+@media (pointer: coarse) {
+  .hosts-page .hrow .name a,
+  .host-foot a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+}

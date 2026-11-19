@@ -76,7 +76,7 @@ export function useLanes(
 
 // A host's worst current need in words, else why it is not read, else Quiet.
 export function hostWords(
-  source: SourceView,
+  source: { state: string },
   lane: Lane | undefined,
 ): [Mark, string] {
   const need = lane?.need ?? null;
@@ -89,23 +89,29 @@ export function hostWords(
   return ["quiet", waiting > 0 ? `Quiet, ${count(waiting)} can wait` : "Quiet"];
 }
 
-export type HostGroups = {
+type Grouped = {
+  id: number;
+  name: string;
+  network: string | null;
+  state: string;
+};
+
+export type HostGroups<T extends Grouped = SourceView> = {
   words: Map<number, [Mark, string]>;
-  groups: NetworkGroup<SourceView>[];
+  groups: NetworkGroup<T>[];
   named: boolean;
 };
 
 // The hosts under their networks, those in trouble first, with each host's
-// words; both views of the overview group them the same way.
-export function hostGroups(
-  sources: SourceView[],
+// words; the overview's two views and the Hosts page group them the same way.
+export function hostGroups<T extends Grouped>(
+  sources: T[],
   byId: Map<number, Lane>,
-): HostGroups {
+): HostGroups<T> {
   const words = new Map(
     sources.map((s) => [s.id, hostWords(s, byId.get(s.id))]),
   );
-  const troubled = (s: SourceView) =>
-    TROUBLE.has((words.get(s.id) ?? ["quiet", ""])[0]);
+  const troubled = (s: T) => TROUBLE.has((words.get(s.id) ?? ["quiet", ""])[0]);
   const groups = byNetwork(sources, troubled);
   return { words, groups, named: groups.some((g) => g.network !== null) };
 }

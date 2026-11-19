@@ -70,7 +70,7 @@ function cellClass(shade: Shade, mark: LaneMark | null): string {
   return shade === null ? "none" : `s${String(shade)}`;
 }
 
-function Cells(props: { lane: Lane }) {
+export function Cells(props: { lane: Lane }) {
   const events = props.lane.events.slice(-LANE_HOURS);
   const marks = props.lane.marks.slice(-LANE_HOURS);
   const padding = LANE_HOURS - events.length;
@@ -89,7 +89,7 @@ function Cells(props: { lane: Lane }) {
 
 // The first hour each width shows, from the hub's own hours once they are
 // read so that the label and the cells agree.
-function Ticks(props: { lanes: LanesBody | null; now: number }) {
+export function Ticks(props: { lanes: LanesBody | null; now: number }) {
   const { lanes, now } = props;
   const last =
     lanes === null || lanes.hours === 0
@@ -109,6 +109,36 @@ function Ticks(props: { lanes: LanesBody | null; now: number }) {
 
 function Swatch(props: { kind: string }) {
   return <i class={props.kind} />;
+}
+
+// What the cells' shades and colours say, for every lane on a page.
+export function LaneKey() {
+  return (
+    <div class="lane-key" aria-hidden="true">
+      <span>
+        <Swatch kind="s1" />
+        <Swatch kind="s2" />
+        <Swatch kind="s3" />
+        Activity, low to high
+      </span>
+      <span>
+        <Swatch kind="now" />
+        Needs attention now
+      </span>
+      <span>
+        <Swatch kind="earlier" />
+        Open earlier
+      </span>
+      <span>
+        <Swatch kind="alerted" />
+        Alert sent, since resolved
+      </span>
+      <span>
+        <Swatch kind="down" />
+        Unreachable
+      </span>
+    </div>
+  );
 }
 
 export function Lanes(props: {
@@ -172,30 +202,7 @@ export function Lanes(props: {
           </ul>
         </div>
       ))}
-      <div class="lane-key" aria-hidden="true">
-        <span>
-          <Swatch kind="s1" />
-          <Swatch kind="s2" />
-          <Swatch kind="s3" />
-          Activity, low to high
-        </span>
-        <span>
-          <Swatch kind="now" />
-          Needs attention now
-        </span>
-        <span>
-          <Swatch kind="earlier" />
-          Open earlier
-        </span>
-        <span>
-          <Swatch kind="alerted" />
-          Alert sent, since resolved
-        </span>
-        <span>
-          <Swatch kind="down" />
-          Unreachable
-        </span>
-      </div>
+      <LaneKey />
     </>
   );
 }
