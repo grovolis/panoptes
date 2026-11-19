@@ -2281,6 +2281,72 @@ a.lane:hover {
   white-space: nowrap;
 }
 
+/* The crosshair is one column over an hour across every lane, and the readout
+   gives that hour's figures. Both follow the pointer and nothing else, so they
+   move without a transition and are left out where there is no hover. */
+.cross-layer {
+  position: absolute;
+  z-index: 3;
+  inset: 0;
+  pointer-events: none;
+}
+
+.cross {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px solid rgba(var(--cell), 0.35);
+  border-radius: 3px;
+  background: rgba(var(--cell), 0.06);
+  pointer-events: none;
+}
+
+.readout {
+  position: absolute;
+  z-index: 1;
+  min-width: 190px;
+  padding: 10px 12px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-control);
+  background: var(--raised);
+  box-shadow: var(--sh-pop);
+  color: var(--ink);
+  font-size: 13px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.readout b {
+  display: block;
+  font-weight: 600;
+}
+
+.readout .when {
+  color: var(--ink2);
+}
+
+.readout .figs {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.readout .state {
+  color: var(--ink2);
+}
+
+.readout .state.warm {
+  color: var(--amber);
+  font-weight: 600;
+}
+
+.readout .state.red {
+  color: var(--red);
+  font-weight: 600;
+}
+
 /* The lanes sweep in once in a visit, each cell a little after the one before
    it, and the newest hour is marked with each read after that. */
 .lanes:not(.settled) .cells i {
@@ -3353,6 +3419,16 @@ a.btn.quiet:hover {
     stroke: GrayText;
   }
 
+  /* The window keeps its own ground, but the readout is read on the system's. */
+  .readout {
+    forced-color-adjust: auto;
+  }
+
+  .cross {
+    outline: 2px solid Highlight;
+    background: transparent;
+  }
+
   .brand .run,
   .brand.attention .run {
     stroke: CanvasText;
@@ -3597,6 +3673,13 @@ td.act {
     display: inline-flex;
     align-items: center;
     min-height: 44px;
+  }
+}
+
+@media (hover: none) {
+  .cross,
+  .readout {
+    display: none;
   }
 }
 

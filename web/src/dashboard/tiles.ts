@@ -2,7 +2,7 @@ import { clock } from "../format";
 import type { Lane } from "./hosts";
 
 const H = 3_600_000;
-const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+export const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 function firstOf(part: string): string {
   return Array.from(part)[0] ?? "";

@@ -1,5 +1,5 @@
 import type { ComponentChildren } from "preact";
-import { useId, useRef, useState } from "preact/hooks";
+import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 
 import { clock, count, kindName, plural } from "../format";
 import { Link } from "../router";
@@ -13,6 +13,7 @@ import {
   type LanesBody,
   lanesById,
 } from "./hosts";
+import { cellReadout } from "./readout";
 import { hostInitials, watchedSince } from "./tiles";
 
 export type HostsView = "lanes" | "list";
@@ -75,6 +76,9 @@ function cellClass(shade: Shade, mark: LaneMark | null): string {
 // each starts a little after the one before it.
 export function Cells(props: {
   lane: Lane;
+  // Given where the readout reads the cells, which then name their host and
+  // their hour.
+  sourceId?: number;
   since?: string | null;
   sweep?: boolean;
   fresh?: number;
@@ -82,6 +86,13 @@ export function Cells(props: {
   const events = props.lane.events.slice(-LANE_HOURS);
   const marks = props.lane.marks.slice(-LANE_HOURS);
   const padding = LANE_HOURS - events.length;
+  // A cell's hour is its place among all the lane's hours, which the
+  // stylesheet's hiding of the oldest cells does not change.
+  const dropped = props.lane.events.length - events.length;
+  const reading = (i: number) =>
+    props.sourceId === undefined
+      ? {}
+      : { "data-source": props.sourceId, "data-hour": dropped + i };
   const shaded = shades(events);
   const newest = shaded.length - 1;
   const fresh = props.fresh ?? 0;
@@ -114,6 +125,7 @@ export function Cells(props: {
           <i
             key={latest ? `fresh-${String(fresh)}` : i}
             class={`${cellClass(shade, marks[i] ?? null)}${latest ? " fresh" : ""}`}
+            {...reading(i)}
             style={
               props.sweep === true ? `--c: ${String(padding + i)}` : undefined
             }
@@ -150,6 +162,139 @@ export function Ticks(props: {
         <span class="read-tag">{clock(read, now)}</span>
       )}
     </span>
+  );
+}
+
+type Pointed = {
+  source: number;
+  hour: number;
+  // Where the hour's cell is, and the lanes' rows, from the lanes' own corner.
+  left: number;
+  width: number;
+  top: number;
+  bottom: number;
+  rows: [number, number];
+  room: number;
+};
+
+const GAP = 8;
+
+// One column across every lane at the hour under the pointer, and the figures
+// for that hour of that host above it. It listens on the lanes alone and shows
+// nothing to a touch, a keyboard or a screen reader, whose lanes keep their
+// spoken labels.
+export function Crosshair(props: {
+  lanes: LanesBody;
+  sourceNames: Map<number, string>;
+  now: number;
+}) {
+  const layer = useRef<HTMLDivElement>(null);
+  const readout = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState<Pointed | null>(null);
+
+  // Attached as the lanes are drawn, so that no move is missed before it.
+  useLayoutEffect(() => {
+    const host = layer.current?.parentElement;
+    if (host == null) return;
+    function move(event: Event) {
+      const target = event.target;
+      const cell =
+        target instanceof Element &&
+        (event as PointerEvent).pointerType !== "touch"
+          ? target.closest<HTMLElement>("i[data-hour]")
+          : null;
+      const source = Number(cell?.dataset.source);
+      const hour = Number(cell?.dataset.hour);
+      if (
+        host === undefined ||
+        host === null ||
+        cell == null ||
+        !host.contains(cell) ||
+        Number.isNaN(source + hour)
+      ) {
+        setAt(null);
+        return;
+      }
+      const box = host.getBoundingClientRect();
+      const rect = cell.getBoundingClientRect();
+      const rows = Array.from(host.querySelectorAll("a.lane"));
+      const first = rows[0]?.getBoundingClientRect();
+      const last = rows[rows.length - 1]?.getBoundingClientRect();
+      if (first === undefined || last === undefined) return;
+      const next: Pointed = {
+        source,
+        hour,
+        left: rect.left - box.left,
+        width: rect.width,
+        top: rect.top - box.top,
+        bottom: rect.bottom - box.top,
+        rows: [first.top - box.top, last.bottom - box.top],
+        room: box.width,
+      };
+      setAt((held) =>
+        held !== null &&
+        held.source === next.source &&
+        held.hour === next.hour &&
+        held.left === next.left &&
+        held.top === next.top
+          ? held
+          : next,
+      );
+    }
+    function leave() {
+      setAt(null);
+    }
+    host.addEventListener("pointermove", move);
+    host.addEventListener("pointerleave", leave);
+    return () => {
+      host.removeEventListener("pointermove", move);
+      host.removeEventListener("pointerleave", leave);
+    };
+  }, []);
+
+  // The readout's own size is known only once it is drawn: centred on the
+  // cell, kept inside the lanes, above the cell unless there is no room.
+  useLayoutEffect(() => {
+    const tip = readout.current;
+    if (tip === null || at === null) return;
+    const { width, height } = tip.getBoundingClientRect();
+    const left = Math.min(
+      Math.max(at.left + at.width / 2 - width / 2, 0),
+      Math.max(0, at.room - width),
+    );
+    const above = at.top - height - GAP;
+    tip.style.left = `${String(left)}px`;
+    tip.style.top = `${String(above >= 0 ? above : at.bottom + GAP)}px`;
+  }, [at]);
+
+  const lane =
+    at === null
+      ? undefined
+      : props.lanes.lanes.find((l) => l.source_id === at.source);
+  const reading =
+    at === null || lane === undefined
+      ? null
+      : cellReadout(lane, at.hour, props.lanes.first_hour_ms, props.now);
+  return (
+    <div class="cross-layer" ref={layer}>
+      {at !== null && reading !== null && (
+        <>
+          <div
+            class="cross"
+            aria-hidden="true"
+            style={`left: ${String(at.left - 1)}px; width: ${String(at.width + 2)}px; top: ${String(at.rows[0] + 4)}px; height: ${String(at.rows[1] - at.rows[0] - 8)}px`}
+          />
+          <div class="readout" role="tooltip" ref={readout}>
+            <b>{props.sourceNames.get(at.source) ?? ""}</b>
+            <span class="when">{reading.when}</span>
+            <div class="figs">
+              <span>{reading.lines}</span>
+              <span class={`state ${reading.tone}`}>{reading.state}</span>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -274,6 +419,7 @@ export function Lanes(props: {
                     ) : (
                       <Cells
                         lane={lane}
+                        sourceId={source.id}
                         since={watchedSince(
                           lane,
                           props.lanes.first_hour_ms,
@@ -296,6 +442,13 @@ export function Lanes(props: {
           </ul>
         </div>
       ))}
+      {props.lanes !== null && (
+        <Crosshair
+          lanes={props.lanes}
+          sourceNames={new Map(watched.map((s) => [s.id, s.name]))}
+          now={props.now}
+        />
+      )}
     </div>
   );
 }
