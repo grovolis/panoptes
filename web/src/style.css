@@ -123,6 +123,16 @@
   box-sizing: border-box;
 }
 
+/* The browsers' own rule for these sets the features back to normal on the
+   element, which would drop ss01 and the tabular figures of :root. */
+button,
+input,
+select,
+textarea {
+  font-feature-settings: inherit;
+  font-variant-numeric: inherit;
+}
+
 body {
   margin: 0;
   background: var(--page);
@@ -606,7 +616,10 @@ footer.hub {
   border-radius: var(--r-tag);
   background: var(--sunk);
   color: var(--ink2);
-  font: 500 0.8em/1.5 var(--mono);
+  font-family: var(--mono);
+  font-size: var(--t-13);
+  font-weight: 500;
+  line-height: 1.5;
   vertical-align: 1px;
 }
 

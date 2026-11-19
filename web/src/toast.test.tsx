@@ -34,10 +34,13 @@ test("shows a message and hides it after five seconds", async () => {
   );
   const region = document.querySelector(".toaster");
   expect(region).toHaveAttribute("aria-live", "polite");
-  expect(screen.queryByRole("status")).toBeNull();
+  expect(region).toBeEmptyDOMElement();
+  // One live region and no role of its own, so that the page's status
+  // regions stay the only ones.
+  expect(region).not.toHaveAttribute("role");
   fireEvent.click(screen.getByText("Go Muted"));
-  expect(screen.getByRole("status")).toHaveTextContent("Muted");
-  expect(region).toContainElement(screen.getByRole("status"));
+  expect(region).toHaveTextContent("Muted");
+  expect(region?.querySelector("[role]")).toBeNull();
   await act(() => {
     vi.advanceTimersByTime(4900);
   });
@@ -45,7 +48,7 @@ test("shows a message and hides it after five seconds", async () => {
   await act(() => {
     vi.advanceTimersByTime(200);
   });
-  expect(screen.queryByRole("status")).toBeNull();
+  expect(region).toBeEmptyDOMElement();
 });
 
 test("offers Undo only when given one, and calls it once", () => {

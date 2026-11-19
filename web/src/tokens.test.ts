@@ -167,6 +167,10 @@ test("every font size is on the scale", () => {
   // The number inside a setup step's 22 px circle is a mark, not text.
   const allowed = [".steps .n"];
   for (const rule of rules(css)) {
+    // A relative size would slip past the scale, so it is refused outright.
+    expect(rule.body, rule.selectors.join(", ")).not.toMatch(
+      /font(-size)?:\s*[^;]*?\d(em|rem)\b/,
+    );
     const size = /font-size:\s*(\d+(?:\.\d+)?)px/.exec(rule.body)?.[1];
     if (size === undefined) continue;
     if (rule.selectors.every((s) => allowed.includes(s))) continue;
@@ -350,11 +354,23 @@ test("the fonts' licence ships with them", () => {
   expect(licence).toContain("Vercel");
 });
 
-test("controls take their type longhand, so that they keep the root's features", () => {
-  // The font shorthand would reset ss01 and the tabular figures to normal.
+test("controls take their type longhand and inherit the root's features", () => {
+  // The font shorthand, the browsers' own for buttons and inputs included,
+  // sets ss01 and the tabular figures back to normal.
   for (const rule of rules(css)) {
-    if (!rule.selectors.some((s) => /^(\.menu-button|\.btn|\.input)$/.test(s)))
+    if (
+      !rule.selectors.some((s) =>
+        /^(\.menu-button|\.btn|\.input|\.tok)$/.test(s),
+      )
+    )
       continue;
     expect(rule.body, rule.selectors.join(", ")).not.toMatch(/(^|[\s;])font:/);
   }
+  const reset = rules(css).find((rule) =>
+    ["button", "input", "select", "textarea"].every((tag) =>
+      rule.selectors.includes(tag),
+    ),
+  );
+  expect(reset?.body).toMatch(/font-feature-settings:\s*inherit/);
+  expect(reset?.body).toMatch(/font-variant-numeric:\s*inherit/);
 });

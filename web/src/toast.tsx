@@ -42,12 +42,11 @@ export function Toaster(): JSX.Element {
     };
   }, []);
   return (
-    // The live region is always there, so that a message put into it is
-    // announced; the status role is on the message, so that it is in the
-    // page's roles only while it shows.
+    // Always mounted, so that a message put into it is announced. It has no
+    // role, so that it does not join the page's status regions.
     <div class="toaster" aria-live="polite">
       {toast !== null && (
-        <div class="toast" role="status">
+        <div class="toast">
           <span>{toast.message}</span>
           {toast.undo !== undefined && (
             <button
