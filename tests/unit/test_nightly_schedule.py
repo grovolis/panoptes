@@ -1,6 +1,6 @@
 """When the nightly step is due: the first tick at or after 03:30, once a day."""
 
-from datetime import UTC, date, datetime, timedelta, tzinfo
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -41,11 +41,13 @@ def test_catches_up_after_downtime(zone: tzinfo) -> None:
 @pytest.mark.parametrize("change", [date(2026, 10, 25), date(2026, 3, 29)])
 def test_clock_change_days(zone: tzinfo, change: date) -> None:
     start = ms(change, 0, 0, zone)
-    ran: list[date] = []
+    ran: list[tuple[date, time]] = []
     last: date | None = change - timedelta(days=1)
     for tick in range(start, start + 6 * 3_600_000 + 1, 30_000):
         day = due_day(tick, zone, last)
         if day is not None:
-            ran.append(day)
+            ran.append((day, datetime.fromtimestamp(tick / 1000, zone).time()))
             last = day
-    assert ran == [change]
+    assert [day for day, _ in ran] == [change]
+    # No tick before 03:30 on the local clock, whichever way it moved that night.
+    assert ran[0][1] >= time(3, 30)
