@@ -50,6 +50,7 @@ from panoptes.sources.base import Source
 from panoptes.sources.local import LiveSources, LocalRuns
 from panoptes.store.housekeeping import housekeep
 from panoptes.store.settings import get_pipeline_settings
+from panoptes.triage.assess import Assessing
 from panoptes.triage.dryrun import DryRunLog
 
 
@@ -193,6 +194,8 @@ def create_app(
     # Opens the secrets the database holds; the key was checked against them before the app
     # was made.
     app.state.box = box
+    app.state.assessing = Assessing()
+    app.state.redactor = Redactor()
     # Where the nightly copy is made from and kept beside.
     app.state.database_path = settings.database_path
     # Every decision about sessions and lockouts reads this clock, in milliseconds.

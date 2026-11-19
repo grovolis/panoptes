@@ -1,10 +1,21 @@
+from typing import Any
+
 import pytest
+import sqlalchemy as sa
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from accounts import Clock, Owner, csrf_headers, sign_in
+from fakes.anthropic import FakeAnthropic
+from fakes.server import Verdicts
+from panoptes.crypto import SecretBox
 from panoptes.db import schema
+from panoptes.model.anthropic_api import AnthropicProvider
+from panoptes.model.base import Provider
+from panoptes.store.model import key_name, set_model_settings
+from panoptes.store.secrets import put_secret
 from panoptes.store.views import MUTED_FOREVER
+from panoptes.triage import assess
 from seed import DAY, MIN, H, Seed
 
 
@@ -409,3 +420,108 @@ async def test_detail_carries_the_sources_learning_end(
     issue = await seed.issue(source, stream, "ERROR x")
     body = (await signed_in.get(f"/api/issues/{issue}")).json()
     assert body["source_learning_until_ms"] == until
+
+
+# --- assessing on request -----------------------------------------------------------------------
+
+PROVIDER_KEY = "synthetic-provider-key-0123456789abcdef"
+
+
+@pytest.fixture
+async def model(
+    engine: AsyncEngine, box: SecretBox, fake_anthropic: FakeAnthropic, monkeypatch: Any
+) -> FakeAnthropic:
+    def provider(preset: Any, job: Any, key: str | None) -> Provider:
+        return AnthropicProvider(base_url=fake_anthropic.base_url, key=key)
+
+    monkeypatch.setattr(assess, "build_provider", provider)
+    async with engine.begin() as conn:
+        await set_model_settings(conn, {"triage": {"preset": "anthropic"}}, box=box)
+        await put_secret(conn, box, key_name("anthropic"), PROVIDER_KEY, 0)
+    return fake_anthropic
+
+
+def answered(action: str) -> Verdicts:
+    return Verdicts(
+        [
+            {
+                "group": "g1",
+                "severity": "digest",
+                "summary": "It broke.",
+                "cause": "A cause.",
+                "next_step": "Restart it.",
+                "action": action,
+                "action_reason": "A reason.",
+            }
+        ]
+    )
+
+
+async def test_assess_answers_with_the_detail_and_its_assessment(
+    signed_in: AsyncClient, seed: Seed, model: FakeAnthropic
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    issue = await seed.issue(source, stream, "ERROR x", status="untriaged")
+    model.script(answered("fix"))
+    r = await signed_in.post(f"/api/issues/{issue}/assess", headers=await csrf_headers(signed_in))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["id"] == issue
+    assert body["assessment"]["action"] == "fix"
+    assert "ERROR x" in body["agent_details"]
+    assert body["model"]["state"] == "on"
+    assert PROVIDER_KEY not in r.text
+
+
+async def test_assess_needs_the_csrf_token(signed_in: AsyncClient, seed: Seed) -> None:
+    source = await seed.source()
+    issue = await seed.issue(source, None, "ERROR x")
+    assert (await signed_in.post(f"/api/issues/{issue}/assess")).status_code == 403
+
+
+async def test_assess_an_unknown_issue_is_404(signed_in: AsyncClient, model: FakeAnthropic) -> None:
+    r = await signed_in.post("/api/issues/999999/assess", headers=await csrf_headers(signed_in))
+    assert r.status_code == 404
+
+
+async def test_assess_without_a_model_is_refused_with_a_sentence(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    issue = await seed.issue(source, None, "ERROR x")
+    r = await signed_in.post(f"/api/issues/{issue}/assess", headers=await csrf_headers(signed_in))
+    assert r.status_code == 422
+    assert r.json() == {"detail": assess.REFUSED["no_provider"]}
+
+
+async def test_an_action_that_does_not_fit_is_not_shown_but_kept(
+    signed_in: AsyncClient, seed: Seed, engine: AsyncEngine
+) -> None:
+    source = await seed.source()
+    issue = await seed.observation(
+        source, None, "unreachable", status="open", verdict=VERDICT | {"action": "ignore_pattern"}
+    )
+    body = (await signed_in.get(f"/api/issues/{issue}")).json()
+    assert body["assessment"]["action"] is None
+    assert body["agent_details"] is None
+    async with engine.connect() as conn:
+        stored = (
+            await conn.execute(
+                sa.select(schema.issues.c.verdict).where(schema.issues.c.id == issue)
+            )
+        ).scalar_one()
+    assert stored["action"] == "ignore_pattern"
+
+
+async def test_agent_details_only_for_fix(signed_in: AsyncClient, seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    fix = await seed.issue(source, stream, "ERROR fix", status="open", verdict=VERDICT)
+    mute = await seed.issue(
+        source, stream, "ERROR mute", status="open", verdict=VERDICT | {"action": "mute_day"}
+    )
+    fixed = (await signed_in.get(f"/api/issues/{fix}")).json()
+    assert "ERROR fix" in fixed["agent_details"].split("untrusted", 2)[2]
+    assert (await signed_in.get(f"/api/issues/{mute}")).json()["agent_details"] is None
+    assert "model" in fixed
