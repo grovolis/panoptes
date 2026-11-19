@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from panoptes.triage.actions import ACTION_REASON_LIMIT, Action
 from panoptes.triage.severity import Severity
 
 SUMMARY_LIMIT = 200
@@ -23,7 +24,7 @@ _MAX_REPLY = 256 * 1024
 # The reply is an object holding a list of objects: three levels, with room for a provider that
 # wraps it once. Python's parser recurses, so deeper input is refused before it sees it.
 _MAX_DEPTH = 6
-_KEYS = frozenset({"group", "severity", "summary", "cause", "next_step"})
+_KEYS = frozenset({"group", "severity", "summary", "cause", "next_step", "action", "action_reason"})
 
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x9b[0-?]*[ -/]*[@-~]")
 _SPACES = re.compile(r"[\n\t\u2028\u2029]")
@@ -42,6 +43,9 @@ class GroupVerdict:
     summary: str
     cause: str
     next_step: str
+    # Defaults for the verdicts Panoptes words itself, which suggest nothing.
+    action: Action = Action.NONE
+    action_reason: str = ""
 
 
 def tidy(text: str, limit: int) -> str:
@@ -92,6 +96,10 @@ def _entry(entry: Any) -> tuple[str, GroupVerdict]:
         raise InvalidVerdicts(
             "A verdict has a severity that is not ignore, digest or alert."
         ) from None
+    try:
+        action = Action(entry["action"])
+    except ValueError:
+        raise InvalidVerdicts("A verdict has an action that is not one of the list.") from None
     summary = tidy(entry["summary"], SUMMARY_LIMIT)
     if not summary:
         raise InvalidVerdicts("A verdict has no summary.")
@@ -100,6 +108,8 @@ def _entry(entry: Any) -> tuple[str, GroupVerdict]:
         summary,
         tidy(entry["cause"], CAUSE_LIMIT),
         tidy(entry["next_step"], NEXT_STEP_LIMIT),
+        action,
+        tidy(entry["action_reason"], ACTION_REASON_LIMIT),
     )
 
 

@@ -20,6 +20,7 @@ from panoptes.db.schema import (
 from panoptes.db.schema import stream_changes as stream_changes_table
 from panoptes.pipeline.lifecycle import AWAITING_VERDICT, Status
 from panoptes.pipeline.types import Level
+from panoptes.triage.actions import Action
 from panoptes.triage.request import Change, Sample
 from panoptes.triage.severity import Severity
 
@@ -203,6 +204,9 @@ class Verdict:
     model: str | None
     # The severity before any pin, kept so that a pin can change without another triage.
     base: Severity
+    # What the model suggested the owner does, for a verdict a model wrote.
+    action: Action | None = None
+    action_reason: str = ""
 
 
 @dataclass(frozen=True)
@@ -269,6 +273,8 @@ async def write_verdict(
         "model": verdict.model,
         "at_ms": now_ms,
         "base": str(verdict.base),
+        "action": None if verdict.action is None else str(verdict.action),
+        "action_reason": verdict.action_reason,
     }
     # The pins are read in the same statement, so that one set meanwhile is not written over.
     result = await conn.execute(

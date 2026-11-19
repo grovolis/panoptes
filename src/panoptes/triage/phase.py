@@ -36,6 +36,7 @@ from panoptes.store import triage as store
 from panoptes.store.model import LAST_ERROR, clear_last_error
 from panoptes.store.settings import PipelineSettings, set_setting
 from panoptes.store.triage import PendingIssue, Verdict
+from panoptes.triage.actions import ACTION_REASON_LIMIT
 from panoptes.triage.privacy import (
     Placeholders,
     TooManyPlaceholders,
@@ -460,6 +461,8 @@ def _verdict(
         note=note,
         model=model,
         base=base,
+        action=None if answer is None else answer.action,
+        action_reason="" if answer is None else answer.action_reason,
     )
 
 
@@ -897,6 +900,8 @@ async def _keep(sender: _Sender, request: _Request, answers: dict[int, GroupVerd
                 tidy(reveal(answer.summary), SUMMARY_LIMIT),
                 tidy(reveal(answer.cause), CAUSE_LIMIT),
                 tidy(reveal(answer.next_step), NEXT_STEP_LIMIT),
+                answer.action,
+                tidy(reveal(answer.action_reason), ACTION_REASON_LIMIT),
             )
         verdict = _verdict(issue, "model", answer=answer, model=sender.gate.model)
         writes.append(_Write(issue, verdict, issue.id in request.baseline))

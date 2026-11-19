@@ -44,6 +44,8 @@ ASSESSMENT_KEYS = (
     "at_ms",
     "model_severity",
     "base",
+    "action",
+    "action_reason",
 )
 
 router = APIRouter()

@@ -3,6 +3,7 @@ from typing import Any
 
 import pytest
 
+from panoptes.triage.actions import Action
 from panoptes.triage.response import GroupVerdict, InvalidVerdicts, parse_verdicts
 from panoptes.triage.severity import Severity
 
@@ -16,6 +17,8 @@ def entry(group: Any = "g1", **changes: Any) -> dict[str, Any]:
         "summary": "A short summary.",
         "cause": "A likely cause.",
         "next_step": "Look at the logs.",
+        "action": "none",
+        "action_reason": "Nothing to do in Panoptes.",
     } | changes
 
 
@@ -27,10 +30,20 @@ def test_parse_accepts_a_valid_reply() -> None:
     verdicts = parse_verdicts(reply(entry("g2", severity="alert"), entry("g1")), IDS)
     assert verdicts == {
         11: GroupVerdict(
-            Severity.DIGEST, "A short summary.", "A likely cause.", "Look at the logs."
+            Severity.DIGEST,
+            "A short summary.",
+            "A likely cause.",
+            "Look at the logs.",
+            Action.NONE,
+            "Nothing to do in Panoptes.",
         ),
         12: GroupVerdict(
-            Severity.ALERT, "A short summary.", "A likely cause.", "Look at the logs."
+            Severity.ALERT,
+            "A short summary.",
+            "A likely cause.",
+            "Look at the logs.",
+            Action.NONE,
+            "Nothing to do in Panoptes.",
         ),
     }
 
@@ -155,5 +168,43 @@ def test_an_empty_cause_and_next_step_are_allowed() -> None:
 
 def test_a_reply_is_read_against_the_groups_of_its_own_request() -> None:
     assert parse_verdicts(reply(entry()), {"g1": 3}) == {
-        3: GroupVerdict(Severity.DIGEST, "A short summary.", "A likely cause.", "Look at the logs.")
+        3: GroupVerdict(
+            Severity.DIGEST,
+            "A short summary.",
+            "A likely cause.",
+            "Look at the logs.",
+            Action.NONE,
+            "Nothing to do in Panoptes.",
+        )
     }
+
+
+def test_parse_reads_the_suggested_action() -> None:
+    found = parse_verdicts(
+        reply(entry(action="mute_day", action_reason="A known nightly retry."), entry("g2")), IDS
+    )
+    assert found[11].action is Action.MUTE_DAY
+    assert found[11].action_reason == "A known nightly retry."
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"action": "restart"}, {"action": 3}, {"action": ""}],
+)
+def test_parse_refuses_an_action_outside_the_list(changes: dict[str, Any]) -> None:
+    with pytest.raises(InvalidVerdicts):
+        parse_verdicts(reply(entry(**changes), entry("g2")), IDS)
+
+
+def test_parse_refuses_a_verdict_without_its_action_or_reason() -> None:
+    without_action = {k: v for k, v in entry().items() if k != "action"}
+    without_reason = {k: v for k, v in entry().items() if k != "action_reason"}
+    for broken in (without_action, without_reason):
+        with pytest.raises(InvalidVerdicts):
+            parse_verdicts(reply(broken, entry("g2")), IDS)
+
+
+def test_the_actions_reason_is_tidied_and_cut() -> None:
+    found = parse_verdicts(reply(entry(action_reason="x\n" + "y" * 300), entry("g2")), IDS)
+    assert len(found[11].action_reason) == 200
+    assert "\n" not in found[11].action_reason

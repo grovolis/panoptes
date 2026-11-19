@@ -104,6 +104,8 @@ async def test_a_verdict_opens_the_issue_and_is_kept(seed: Seed) -> None:
         "model": "example-model",
         "at_ms": seed.now_ms,
         "base": "alert",
+        "action": None,
+        "action_reason": "",
     }
     assert await events(seed.engine, issue) == [
         (

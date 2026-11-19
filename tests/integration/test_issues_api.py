@@ -289,6 +289,8 @@ VERDICT = {
     "at_ms": 1_000,
     "model_severity": "alert",
     "base": "alert",
+    "action": "fix",
+    "action_reason": "The disk will fill again.",
 }
 
 
