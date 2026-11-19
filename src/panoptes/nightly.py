@@ -13,6 +13,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from datetime import date, datetime, time, tzinfo
 from pathlib import Path
+from typing import Protocol
 
 from sqlalchemy import Text, cast, select
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
@@ -31,7 +32,23 @@ logger = logging.getLogger(__name__)
 NIGHTLY_AT = time(3, 30)
 LAST_DAY = "nightly.last_day"
 
-type Housekeep = Callable[[AsyncEngine, int], Awaitable[object]]
+# How often a copy in progress tells the notifier it is still going, and for how many times at
+# most: an hour, far beyond any copy, so that one that hangs still stops the heartbeat.
+COPY_PROGRESS_SECONDS = 30.0
+COPY_MARKS = 120
+
+type Progress = Callable[[], None]
+
+
+class Housekeep(Protocol):
+    def __call__(
+        self,
+        engine: AsyncEngine,
+        now_ms: int,
+        /,
+        *,
+        between_chunks: Callable[[], Awaitable[None]] | None = None,
+    ) -> Awaitable[object]: ...
 
 
 def due_day(now_ms: int, zone: tzinfo, last_day: date | None) -> date | None:
@@ -76,10 +93,32 @@ class Nightly:
         database_path: Path,
         *,
         housekeep: Housekeep | None = None,
+        progress: Progress | None = None,
     ) -> None:
         self._engine = engine
         self._database_path = database_path
         self._housekeep = housekeep
+        # The step runs inside the notifier's loop, which takes a step longer than its grace as
+        # stuck; a large database's copy and housekeeping can take that long and are not stuck.
+        self._progress = progress
+
+    def _mark(self) -> None:
+        if self._progress is not None:
+            self._progress()
+
+    async def _between_chunks(self) -> None:
+        self._mark()
+
+    async def _copy_marking_progress(self, day: date) -> str | None:
+        copying = asyncio.ensure_future(asyncio.to_thread(_copy, self._database_path, day))
+        marks = 0
+        while True:
+            done, _ = await asyncio.wait({copying}, timeout=COPY_PROGRESS_SECONDS)
+            if done:
+                return copying.result()
+            if marks < COPY_MARKS:
+                marks += 1
+                self._mark()
 
     async def __call__(self, now_ms: int) -> bool:
         """Run the step if it is due and say whether it ran."""
@@ -91,7 +130,7 @@ class Nightly:
             return False
         async with self._engine.begin() as conn:
             await set_setting(conn, LAST_DAY, day.isoformat())
-        reason = await asyncio.to_thread(_copy, self._database_path, day)
+        reason = await self._copy_marking_progress(day)
         if reason is not None:
             # Only the reason, which is fixed text: the error behind it could name a path.
             logger.warning("The nightly copy of the database failed: %s.", reason)
@@ -102,5 +141,5 @@ class Nightly:
                 # let the database grow for another day.
                 log_unexpected(logger, "the nightly copy's notice", exc, level=logging.WARNING)
         if self._housekeep is not None:
-            await self._housekeep(self._engine, now_ms)
+            await self._housekeep(self._engine, now_ms, between_chunks=self._between_chunks)
         return True

@@ -74,6 +74,10 @@ class Notifier:
                 return False
         return True
 
+    def mark_progress(self) -> None:
+        """Say that a long step is still getting on, so that it is not taken as stuck."""
+        self._progress_ms = self._clock()
+
     async def tick(self) -> None:
         """Run each step once. A step that fails does not stop the ones after it."""
         if self._started_ms is None:

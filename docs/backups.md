@@ -12,9 +12,9 @@ The copies go to `/data/backups`, a folder only the user Panoptes runs as can op
 - `panoptes-nightly-2026-11-19-r0012.db`, for the night of 19 November, in the digest's time zone.
 - `panoptes-premigrate-20261119T082210Z-r0011-to-r0012.db`, made at 08:22:10 UTC before upgrading from revision 0011 to 0012. The copy is at revision 0011.
 
-Panoptes keeps the seven newest nightly copies and the three newest made before an upgrade, and removes the older ones.
+Panoptes keeps the seven newest nightly copies and the three newest made before an upgrade, and removes the older ones. The older copies made before an upgrade are removed only once the upgrade has succeeded. An upgrade that fails part of the way changes nothing in the database, so a hub that fails to start and starts again keeps the copy made at the first attempt and makes no more.
 
-A copy made before an upgrade of a database older than revision 0007 still holds the authenticator's secret unsealed, as that database did, until later upgrades prune the copy.
+A copy made before an upgrade of a database older than revision 0007 still holds the authenticator's secret unsealed, as that database did, until later upgrades prune the copy. In the same way, what the nightly housekeeping prunes or forgets (old runs, resolved issues' samples, unused Strict placeholders) stays in the copies made before it ran: for up to seven days in a nightly copy, and until three later upgrades in a copy made before one.
 
 `panoptes doctor` lists how many copies of each kind there are and how old the newest nightly copy is, and warns when it is more than 36 hours old or there is none, or when the data volume has too little free space for the next copy.
 
@@ -42,13 +42,13 @@ The copies are in the same volume as the database, so they help against a bad up
    docker compose run --rm --no-deps --user 10001:10001 --entrypoint sh panoptes
    ```
 
-3. Move the database and its two companion files aside (`mv` may say that a companion is missing, which is fine), and copy the backup you want into its place:
+3. Move the database and its companion files aside (`mv` may say that a companion is missing, which is fine), and copy the backup you want into its place:
 
    ```sh
    cd /data
    ls backups
    mkdir -p before-restore
-   mv panoptes.db panoptes.db-wal panoptes.db-shm before-restore/
+   mv panoptes.db panoptes.db-wal panoptes.db-shm panoptes.db-journal before-restore/
    cp backups/panoptes-nightly-2026-11-19-r0012.db panoptes.db
    exit
    ```

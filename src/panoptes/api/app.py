@@ -77,7 +77,9 @@ def hub_notifier(
     redactor = Redactor()
     # Kept across ticks, so that a digest whose storing failed is not asked of the model again.
     state = digest_state if digest_state is not None else DigestState()
-    nightly = Nightly(engine, database_path, housekeep=housekeep)
+    nightly = Nightly(
+        engine, database_path, housekeep=housekeep, progress=lambda: notifier.mark_progress()
+    )
     # In memory rather than stored: a hub down across its first digest time skips that one,
     # which is cheaper than a marker every first digest would have to account for.
     started_ms = clock()
@@ -101,9 +103,10 @@ def hub_notifier(
             engine, box, now_ms, clock=clock, on_failed=report_failures(engine, clock)
         )
 
-    return Notifier(
+    notifier = Notifier(
         engine, box, clock=clock, sleep=sleep, steps=[digest, notices, deliver, nightly]
     )
+    return notifier
 
 
 def create_app(

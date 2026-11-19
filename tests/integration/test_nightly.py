@@ -1,6 +1,8 @@
 """The nightly step: a copy, the pruning, then housekeeping, once a day."""
 
 import logging
+import time
+from collections.abc import Awaitable, Callable
 from datetime import date
 
 import pytest
@@ -94,7 +96,7 @@ async def test_housekeeping_runs_after_the_copy(
     calls: list[tuple[AsyncEngine, int, bool]] = []
     folder = settings.database_path.parent / "backups"
 
-    async def housekeep(given: AsyncEngine, now_ms: int) -> None:
+    async def housekeep(given: AsyncEngine, now_ms: int, **_: object) -> None:
         calls.append((given, now_ms, any(folder.glob("panoptes-nightly-*.db"))))
 
     assert await Nightly(engine, settings.database_path, housekeep=housekeep)(clock()) is True
@@ -107,11 +109,49 @@ async def test_housekeeping_runs_even_when_the_copy_fails(
     (settings.database_path.parent / "backups").write_text("not a folder")
     calls: list[int] = []
 
-    async def housekeep(_engine: AsyncEngine, now_ms: int) -> None:
+    async def housekeep(_engine: AsyncEngine, now_ms: int, **_: object) -> None:
         calls.append(now_ms)
 
     assert await Nightly(engine, settings.database_path, housekeep=housekeep)(clock()) is True
     assert calls == [clock()]
+
+
+async def test_a_long_copy_marks_progress_for_a_bounded_time(
+    engine: AsyncEngine, settings: Settings, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def slow_copy(_path: object, _day: date) -> None:
+        time.sleep(0.4)
+
+    monkeypatch.setattr(nightly_module, "_copy", slow_copy)
+    monkeypatch.setattr(nightly_module, "COPY_PROGRESS_SECONDS", 0.02)
+    # A copy that never ends must not keep the heartbeat going for ever.
+    monkeypatch.setattr(nightly_module, "COPY_MARKS", 3)
+    marks: list[None] = []
+    nightly = Nightly(engine, settings.database_path, progress=lambda: marks.append(None))
+    assert await nightly(clock()) is True
+    assert len(marks) == 3
+
+
+async def test_housekeeping_marks_progress_between_chunks(
+    engine: AsyncEngine, settings: Settings, clock: Clock
+) -> None:
+    marks: list[None] = []
+
+    async def housekeep(
+        _engine: AsyncEngine,
+        _now_ms: int,
+        *,
+        between_chunks: Callable[[], Awaitable[None]] | None = None,
+    ) -> None:
+        assert between_chunks is not None
+        await between_chunks()
+        await between_chunks()
+
+    nightly = Nightly(
+        engine, settings.database_path, housekeep=housekeep, progress=lambda: marks.append(None)
+    )
+    assert await nightly(clock()) is True
+    assert len(marks) == 2
 
 
 async def test_old_copies_are_pruned(engine: AsyncEngine, settings: Settings, clock: Clock) -> None:
@@ -142,7 +182,7 @@ async def test_housekeeping_runs_even_when_the_notice_fails(
     monkeypatch.setattr(nightly_module, "backup_failed", unrecordable)
     calls: list[int] = []
 
-    async def housekeep(_engine: AsyncEngine, now_ms: int) -> None:
+    async def housekeep(_engine: AsyncEngine, now_ms: int, **_: object) -> None:
         calls.append(now_ms)
 
     nightly = Nightly(engine, settings.database_path, housekeep=housekeep)

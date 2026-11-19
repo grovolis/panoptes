@@ -1,13 +1,17 @@
 import hashlib
 import json
 import sqlite3
+import subprocess
+import sys
 import time
 from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 from alembic import command
+from alembic.operations import Operations
 from httpx import ASGITransport, AsyncClient
 
 import panoptes
@@ -318,3 +322,116 @@ def test_0013_stamps_existing_placeholders(tmp_path: Path) -> None:
     assert before <= stamped <= after
     assert not_null["last_used_ms"] == 1
     assert months == (0,)
+
+
+def placeholder_columns(db: Path) -> list[str]:
+    with closing(sqlite3.connect(db)) as conn:
+        return [row[1] for row in conn.execute("PRAGMA table_info(placeholders)")]
+
+
+def fail_create_table(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 0013 adds a column first and creates a table last, so this fails it after its first change.
+    def failing(*args: object, **kwargs: object) -> None:
+        raise sqlite3.OperationalError("simulated failure")
+
+    monkeypatch.setattr(Operations, "create_table", failing)
+
+
+def unique_copy_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    # One name per attempt, as attempts seconds apart would have.
+    stamps = iter(range(10, 60))
+
+    def name(at: datetime, old: str, new: str) -> str:
+        return f"panoptes-premigrate-20261119T0300{next(stamps)}Z-r{old}-to-r{new}.db"
+
+    monkeypatch.setattr(migrate, "premigrate_name", name)
+
+
+def test_a_migration_that_fails_midway_changes_nothing_and_a_retry_succeeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0012")
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("PRAGMA journal_mode=WAL")
+    before = placeholder_columns(db)
+    with monkeypatch.context() as patch:
+        fail_create_table(patch)
+        with pytest.raises(StartupError):
+            upgrade_to_head(db, KEY)
+    assert placeholder_columns(db) == before
+    assert current_revision(db) == "0012"
+    upgrade_to_head(db, KEY)
+    assert current_revision(db) == head_revision()
+    assert "last_used_ms" in placeholder_columns(db)
+
+
+def test_failed_upgrades_keep_the_first_copy_and_add_no_more(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0012")
+    unique_copy_names(monkeypatch)
+    with monkeypatch.context() as patch:
+        fail_create_table(patch)
+        for _ in range(4):
+            with pytest.raises(StartupError):
+                upgrade_to_head(db, KEY)
+            (first,) = premigrate_copies(db)
+            assert "last_used_ms" not in placeholder_columns(first)
+    upgrade_to_head(db, KEY)
+    assert first in premigrate_copies(db)
+
+
+def test_older_copies_are_pruned_only_once_the_upgrade_has_succeeded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0012")
+    folder = tmp_path / "backups"
+    folder.mkdir()
+    for stamp in ("01", "02", "03"):
+        (folder / f"panoptes-premigrate-20260101T0000{stamp}Z-r0010-to-r0011.db").write_bytes(b"")
+    unique_copy_names(monkeypatch)
+    with monkeypatch.context() as patch:
+        fail_create_table(patch)
+        with pytest.raises(StartupError):
+            upgrade_to_head(db, KEY)
+    assert len(premigrate_copies(db)) == 4
+    upgrade_to_head(db, KEY)
+    names = [path.name for path in premigrate_copies(db)]
+    assert len(names) == 3 and not any("T000001Z" in name for name in names)
+
+
+def leave_hot_journal(db: Path) -> None:
+    # A process killed inside a write in rollback-journal mode, as a restored copy runs in.
+    child = (
+        "import os, sqlite3, sys\n"
+        "c = sqlite3.connect(sys.argv[1], isolation_level=None)\n"
+        "c.execute('PRAGMA journal_mode=DELETE')\n"
+        "c.execute('PRAGMA cache_size=5')\n"
+        "c.execute('BEGIN IMMEDIATE')\n"
+        "c.execute('CREATE TABLE junk (x)')\n"
+        "c.executemany('INSERT INTO junk VALUES (?)', [('x' * 500,) for _ in range(20000)])\n"
+        "os._exit(0)\n"
+    )
+    subprocess.run(  # noqa: S603  (runs this interpreter on a fixed script)
+        [sys.executable, "-I", "-c", child, str(db)], check=True
+    )
+    assert (db.parent / f"{db.name}-journal").exists()
+
+
+def test_a_journal_left_by_a_killed_write_is_rolled_back_and_the_upgrade_goes_on(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0012")
+    leave_hot_journal(db)
+    assert stored_revision(db) == "0012"
+    with closing(sqlite3.connect(db)) as conn:
+        junk = conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'junk'").fetchone()
+    assert junk is None
+    upgrade_to_head(db, KEY)
+    assert current_revision(db) == head_revision()
+    (copy,) = premigrate_copies(db)
+    assert current_revision(copy) == "0012"

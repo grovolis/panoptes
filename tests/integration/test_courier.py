@@ -612,6 +612,27 @@ async def test_unhealthy_when_a_step_hangs_past_the_grace(
     await notifier.stop()
 
 
+async def test_a_long_step_that_marks_progress_stays_healthy(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    now = [T]
+    started = asyncio.Event()
+    never = asyncio.Event()
+
+    async def long(now_ms: int) -> None:
+        started.set()
+        await never.wait()
+
+    notifier = Notifier(engine, box, clock=lambda: now[0], steps=[long])
+    await notifier.start()
+    await asyncio.wait_for(started.wait(), 5)
+    now[0] += 600_000
+    notifier.mark_progress()
+    now[0] += 600_000
+    assert notifier.healthy(now[0])
+    await notifier.stop()
+
+
 async def test_unhealthy_once_stopped(engine: AsyncEngine, box: SecretBox) -> None:
     asleep = asyncio.Event()
 
