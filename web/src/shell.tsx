@@ -290,19 +290,33 @@ function Sheet(props: {
   );
 }
 
-// The tab's icon is the page's own link in index.html; one is made when a
-// page has none.
+// The tab's icon is the page's own SVG link in index.html (the .ico beside it
+// is the fallback for browsers that read no SVG); one is made when a page has
+// none. It goes back to the plain icon when the shell leaves, so that the
+// sign-in page never keeps the attention one.
 function useFavicon(needs: number) {
   useEffect(() => {
-    let link = document.head.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    let link = document.head.querySelector<HTMLLinkElement>(
+      'link[rel="icon"][type="image/svg+xml"]',
+    );
     if (link === null) {
       link = document.createElement("link");
       link.rel = "icon";
+      link.type = "image/svg+xml";
       document.head.appendChild(link);
     }
-    link.type = "image/svg+xml";
     link.href = faviconHref(needs);
   }, [needs]);
+
+  useEffect(
+    () => () => {
+      const link = document.head.querySelector<HTMLLinkElement>(
+        'link[rel="icon"][type="image/svg+xml"]',
+      );
+      if (link !== null) link.href = faviconHref(0);
+    },
+    [],
+  );
 }
 
 export function Shell(props: {

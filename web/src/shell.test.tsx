@@ -15,8 +15,24 @@ import { PageHead } from "./ui";
 
 afterEach(() => {
   vi.useRealTimers();
-  document.head.querySelector('link[rel="icon"]')?.remove();
+  document.head.querySelectorAll('link[rel="icon"]').forEach((l) => {
+    l.remove();
+  });
 });
+
+const SVG_ICON = 'link[rel="icon"][type="image/svg+xml"]';
+
+function pageIcons() {
+  const ico = document.createElement("link");
+  ico.rel = "icon";
+  ico.href = "/favicon.ico";
+  const svg = document.createElement("link");
+  svg.rel = "icon";
+  svg.type = "image/svg+xml";
+  svg.href = "/favicon.svg";
+  document.head.append(ico, svg);
+  return { ico, svg };
+}
 
 function renderShell(
   props: { current?: Section | null; needs?: number; run?: RunTiming } = {},
@@ -348,7 +364,7 @@ test("the needs count is a tag after Issues", () => {
 test("the tab carries the count and its icon turns to the attention one", () => {
   const { rerender } = renderShell({ needs: 3 });
   expect(document.title).toBe("(3) Issues · Panoptes");
-  const icon = document.head.querySelector<HTMLLinkElement>('link[rel="icon"]');
+  const icon = document.head.querySelector<HTMLLinkElement>(SVG_ICON);
   expect(icon).toHaveAttribute("href", "/favicon-attention.svg");
   rerender(
     <Shell current="issues" needs={0}>
@@ -366,10 +382,28 @@ test("the tab has no count before the overview has been read", () => {
     </Shell>,
   );
   expect(document.title).toBe("Issues · Panoptes");
-  expect(document.head.querySelector('link[rel="icon"]')).toHaveAttribute(
+  expect(document.head.querySelector(SVG_ICON)).toHaveAttribute(
     "href",
     "/favicon.svg",
   );
+});
+
+test("the attention icon is the SVG link, and the .ico link is left alone", () => {
+  const { ico, svg } = pageIcons();
+  renderShell({ needs: 2 });
+  expect(svg).toHaveAttribute("href", "/favicon-attention.svg");
+  expect(ico).toHaveAttribute("href", "/favicon.ico");
+  expect(document.head.querySelectorAll('link[rel="icon"]')).toHaveLength(2);
+});
+
+test("the tab's icon goes back to the plain one when the shell is gone", async () => {
+  const { svg } = pageIcons();
+  const view = renderShell({ needs: 2 });
+  expect(svg).toHaveAttribute("href", "/favicon-attention.svg");
+  await act(() => {
+    view.unmount();
+  });
+  expect(svg).toHaveAttribute("href", "/favicon.svg");
 });
 
 test("the ring stops its blink under reduced motion and keeps its colours when forced", () => {

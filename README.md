@@ -1,4 +1,7 @@
-# Panoptes
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/svg/lockup-night-ink.svg">
+  <img src="docs/brand/svg/lockup-ink.svg" alt="Panoptes" width="320">
+</picture>
 
 [![CI](https://github.com/grovolis/panoptes/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/grovolis/panoptes/actions/workflows/ci.yml?query=branch%3Amain)
 
