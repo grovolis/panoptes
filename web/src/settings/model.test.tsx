@@ -15,6 +15,7 @@ import {
   saveSentence,
   signedInRoutes,
   stubApi,
+  type Reply,
 } from "../test-helpers";
 
 const KEY = "test-key-not-real";
@@ -427,17 +428,27 @@ test("a refused key is cleared and the reason shown under the field", async () =
   expect(document.body.innerHTML).not.toContain(KEY);
 });
 
-test("a refused key still counts as not saved, and is not sent again empty", async () => {
+const REFUSED_KEY: Reply = {
+  status: 422,
+  body: {
+    detail: "Some settings are not valid.",
+    fields: {
+      key: "Must be 1 to 500 ASCII letters, digits or symbols, with no spaces.",
+    },
+  },
+};
+const KEY_REASON =
+  "Must be 1 to 500 ASCII letters, digits or symbols, with no spaces.";
+
+test("a refused key still counts as not saved, and Save with its field empty saves the rest without it", async () => {
   const fetched = await openModel(
     {
-      "PUT /api/settings/model/keys/anthropic": {
-        status: 422,
-        body: {
-          detail: "Some settings are not valid.",
-          fields: {
-            key: "Must be 1 to 500 ASCII letters, digits or symbols, with no spaces.",
-          },
-        },
+      "PUT /api/settings/model/keys/anthropic": REFUSED_KEY,
+      "PATCH /api/settings/model": {
+        body: settings({
+          triage: job({ preset: "anthropic", key_set: false }),
+          timeout_seconds: 30,
+        }),
       },
     },
     settings({ triage: job({ preset: "anthropic", key_set: false }) }),
@@ -445,17 +456,77 @@ test("a refused key still counts as not saved, and is not sent again empty", asy
   expect(saveSentence()).toBe("Nothing has changed yet.");
   fill("Key", KEY);
   press("Save key");
-  await screen.findByText(
-    "Must be 1 to 500 ASCII letters, digits or symbols, with no spaces.",
-  );
+  await screen.findByText(KEY_REASON);
   expect(saveSentence()).toBe("You have unsaved changes.");
+  fill("Request time-out, in seconds", "30");
   press("Save changes");
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "The key was not saved, so nothing else was.",
-  );
+  await waitFor(() => {
+    expect(saveSentence()).toBe("Saved.");
+  });
+  expect(fetched.to("PATCH /api/settings/model")[0]?.body).toEqual({
+    timeout_seconds: 30,
+  });
+  // No empty key went after the refused one.
   expect(fetched.to("PUT /api/settings/model/keys/anthropic")).toHaveLength(1);
-  expect(saveSentence()).toBe("You have unsaved changes.");
+  expect(screen.getByText(KEY_REASON)).toBeInTheDocument();
   expect(document.body.innerHTML).not.toContain(KEY);
+});
+
+test("a key typed again after a refusal is sent by Save before the rest", async () => {
+  const fetched = await openModel(
+    {
+      "PUT /api/settings/model/keys/anthropic": [
+        REFUSED_KEY,
+        { body: { key_set: true } },
+      ],
+      "PATCH /api/settings/model": {
+        body: settings({
+          triage: job({ preset: "anthropic", key_set: true }),
+          timeout_seconds: 30,
+        }),
+      },
+    },
+    settings({ triage: job({ preset: "anthropic", key_set: false }) }),
+  );
+  fill("Key", "not a key");
+  press("Save key");
+  await screen.findByText(KEY_REASON);
+  fill("Key", KEY);
+  fill("Request time-out, in seconds", "30");
+  press("Save changes");
+  await waitFor(() => {
+    expect(saveSentence()).toBe("Saved.");
+  });
+  const order = fetched.calls
+    .map((c) => `${c.method} ${c.path}`)
+    .filter((c) => c.startsWith("PUT") || c.startsWith("PATCH"));
+  expect(order).toEqual([
+    "PUT /api/settings/model/keys/anthropic",
+    "PUT /api/settings/model/keys/anthropic",
+    "PATCH /api/settings/model",
+  ]);
+  expect(fetched.to("PUT /api/settings/model/keys/anthropic")[1]?.body).toEqual(
+    { key: KEY },
+  );
+  expect(screen.getByText("A key is stored.")).toBeInTheDocument();
+  expect(document.body.innerHTML).not.toContain(KEY);
+});
+
+test("Save waits while a key is on its way to the hub", async () => {
+  const fetched = await openModel(
+    { "PUT /api/settings/model/keys/anthropic": { hang: true } },
+    settings({ triage: job({ preset: "anthropic", key_set: false }) }),
+  );
+  fill("Key", KEY);
+  fill("Request time-out, in seconds", "30");
+  press("Save key");
+  const save = screen.getByRole("button", { name: "Save changes" });
+  await waitFor(() => {
+    expect(save).toHaveAttribute("aria-disabled", "true");
+  });
+  fireEvent.click(save);
+  expect(fetched.to("PATCH /api/settings/model")).toHaveLength(0);
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 test("says a key is set and removes it after confirming", async () => {

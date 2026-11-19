@@ -17,6 +17,7 @@ import {
   type Preset,
   addressHint,
   needsAddress,
+  type KeyStatus,
   savePendingKeys,
   shownFields,
   takesAddress,
@@ -559,8 +560,9 @@ function ModelProvider(props: { onContinue: () => void }) {
   const { busy, error, setError, run } = useAction();
   const id = useId();
   const pendingKey = useRef<(() => Promise<boolean>) | null>(null);
-  // A key typed and not yet saved lets the step go on: Continue saves it first.
-  const [keyTyped, setKeyTyped] = useState(false);
+  // A key typed and not yet saved lets the step go on: Continue saves it
+  // first. One refused, its field empty again, does not.
+  const [keyStatus, setKeyStatus] = useState<KeyStatus>("none");
 
   useEffect(() => {
     Promise.all([
@@ -592,10 +594,14 @@ function ModelProvider(props: { onContinue: () => void }) {
   // A preset with no model of its own needs one named, or the hub would run
   // without the model.
   const modelShown = preset !== undefined && preset.triage_model === null;
+  // A key on its way decides whether the step can go on; wait for it.
   const blocked =
     presets === null ||
+    keyStatus === "sending" ||
     (preset !== undefined &&
-      ((preset.key_required && keys[preset.id] !== true && !keyTyped) ||
+      ((preset.key_required &&
+        keys[preset.id] !== true &&
+        keyStatus !== "typed") ||
         (needsAddress(preset) && value.base_url === null) ||
         (modelShown && value.model === null)));
 
@@ -687,7 +693,7 @@ function ModelProvider(props: { onContinue: () => void }) {
                 preset={preset}
                 keySet={keys[preset.id] ?? false}
                 pending={pendingKey}
-                onTyped={setKeyTyped}
+                onStatus={setKeyStatus}
                 usedBy={["triage", "digest"]}
                 onChanged={(keySet) => {
                   setKeys((was) => ({ ...was, [preset.id]: keySet }));

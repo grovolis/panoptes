@@ -860,7 +860,7 @@ test("a required key typed and not saved lets Continue save it and go on", async
   expect(document.body.innerHTML).not.toContain(KEY);
 });
 
-test("a required key refused on Continue keeps the step, and is not sent again empty", async () => {
+test("a required key refused on Continue keeps the step, with Continue waiting for another", async () => {
   const fetched = await reachModel({
     "PUT /api/settings/model/keys/anthropic": {
       status: 422,
@@ -878,17 +878,36 @@ test("a required key refused on Continue keeps the step, and is not sent again e
   await screen.findByText(
     "Must be 1 to 500 ASCII letters, digits or symbols, with no spaces.",
   );
-  press("Continue");
+  const next = screen.getByRole("button", { name: "Continue" });
   await waitFor(() => {
-    expect(
-      screen.getByRole("button", { name: "Continue" }),
-    ).not.toHaveAttribute("aria-disabled");
+    expect(next).toHaveAttribute("aria-disabled", "true");
   });
+  fireEvent.click(next);
   expect(fetched.to("PUT /api/settings/model/keys/anthropic")).toHaveLength(1);
   expect(fetched.to("PATCH /api/settings/model")).toHaveLength(0);
   expect(
     screen.getByRole("heading", { name: "Choose a model provider" }),
   ).toBeInTheDocument();
+  // A key typed again lets it go on.
+  fill("Key", KEY);
+  expect(next).not.toHaveAttribute("aria-disabled");
+});
+
+test("Continue waits while a key is on its way to the hub", async () => {
+  const fetched = await reachModel({
+    "PUT /api/settings/model/keys/custom": { hang: true },
+  });
+  chooseProvider("custom");
+  fill("Address", "https://llm.example.org");
+  fill("Model", "custom-model");
+  fill("Key", KEY);
+  press("Save key");
+  const next = screen.getByRole("button", { name: "Continue" });
+  await waitFor(() => {
+    expect(next).toHaveAttribute("aria-disabled", "true");
+  });
+  fireEvent.click(next);
+  expect(fetched.to("PATCH /api/settings/model")).toHaveLength(0);
 });
 
 test("a step's empty sentences sit on the column's edge", () => {

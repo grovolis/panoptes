@@ -424,6 +424,10 @@ export function JobFields(props: {
 // its own Save, so that it is not lost when the page or the step moves on.
 export type PendingKey = { current: (() => Promise<boolean>) | null };
 
+// A key typed and not sent, one on its way to the hub, or one the hub
+// refused, whose field is empty again; none is all of them saved or never typed.
+export type KeyStatus = "none" | "typed" | "sending" | "refused";
+
 export async function savePendingKeys(pending: PendingKey[]): Promise<boolean> {
   for (const key of pending) {
     const send = key.current;
@@ -439,8 +443,8 @@ export function KeyField(props: {
   // The jobs whose saved preset this is, which removing the key stops.
   usedBy?: Job[];
   pending?: PendingKey;
-  // Told whether a key is typed and not yet saved, never what it is.
-  onTyped?: (typed: boolean) => void;
+  // Told the state of the field, never what is in it.
+  onStatus?: (status: KeyStatus) => void;
 }) {
   const field = useRef<HTMLInputElement>(null);
   const [typed, setTyped] = useState(false);
@@ -450,31 +454,31 @@ export function KeyField(props: {
   const { busy, error, setError, run } = useAction();
   const confirmId = useId();
   const path = `/api/settings/model/keys/${encodeURIComponent(props.preset.id)}`;
-  const { onTyped } = props;
+  const { onStatus } = props;
 
   function noteTyped(now: boolean) {
     setTyped(now);
-    onTyped?.(now);
+    onStatus?.(now ? "typed" : "none");
   }
 
   async function send(): Promise<boolean> {
-    // A refused key left the field empty and is still not saved: there is
-    // nothing to send until one is typed again.
-    if (typed && (field.current?.value ?? "") === "") return false;
-    // Out of the field before the request goes, whatever comes back. Until
-    // the hub takes it, the key still counts as typed and not saved.
+    // Out of the field before the request goes, whatever comes back.
     const sent = take(field);
+    setTyped(false);
+    onStatus?.("sending");
     setRefusal(undefined);
     setError(null);
     try {
       const answer = await api<{ key_set: boolean }>("PUT", path, {
         key: sent,
       });
-      noteTyped(false);
+      onStatus?.("none");
       setReplacing(false);
       props.onChanged(answer.key_set);
       return true;
     } catch (refused) {
+      // Still not saved, though nothing is left to send.
+      onStatus?.("refused");
       const reason =
         refused instanceof ApiError ? refused.fields?.key : undefined;
       if (reason === undefined) setError(messageOf(refused));
@@ -495,9 +499,9 @@ export function KeyField(props: {
   // A field that goes away takes what was typed in it with it.
   useEffect(
     () => () => {
-      onTyped?.(false);
+      onStatus?.("none");
     },
-    [onTyped],
+    [onStatus],
   );
 
   if (props.preset.auth === "none") {
@@ -788,9 +792,12 @@ export function ModelProviders() {
   const { busy, error, setError, run } = useAction();
   const triageKey = useRef<(() => Promise<boolean>) | null>(null);
   const digestKey = useRef<(() => Promise<boolean>) | null>(null);
-  // Whether each job's key field holds a key not yet saved, which Save sends.
-  const [triageTyped, setTriageTyped] = useState(false);
-  const [digestTyped, setDigestTyped] = useState(false);
+  // Each job's key field as it stands: a typed key Save sends first, one on
+  // its way, or one refused that is still not saved.
+  const [triageKeyStatus, setTriageKeyStatus] = useState<KeyStatus>("none");
+  const [digestKeyStatus, setDigestKeyStatus] = useState<KeyStatus>("none");
+  const keySending =
+    triageKeyStatus === "sending" || digestKeyStatus === "sending";
 
   useEffect(() => {
     Promise.all([
@@ -837,6 +844,8 @@ export function ModelProviders() {
   function submit(event: Event) {
     event.preventDefault();
     if (form === null || saved === null || presets === null) return;
+    // A key on its way decides whether the rest goes; wait for it.
+    if (keySending) return;
     setDone(false);
     const missing = missingModels(presets, {
       triage: form.triage,
@@ -858,6 +867,10 @@ export function ModelProviders() {
         setSaved(answer);
         setForm(formOf(answer));
         setKeys((was) => ({ ...was, ...keysOf(answer) }));
+        // A key refused before and not typed again is given up by this Save:
+        // its refusal stays under its field.
+        setTriageKeyStatus((was) => (was === "refused" ? "none" : was));
+        setDigestKeyStatus((was) => (was === "refused" ? "none" : was));
         setDone(true);
       } catch (refused) {
         if (refused instanceof ApiError && refused.fields !== undefined) {
@@ -894,7 +907,7 @@ export function ModelProviders() {
         preset={preset}
         keySet={keys[preset.id] ?? false}
         pending={job === "triage" ? triageKey : digestKey}
-        onTyped={job === "triage" ? setTriageTyped : setDigestTyped}
+        onStatus={job === "triage" ? setTriageKeyStatus : setDigestKeyStatus}
         usedBy={(["triage", "digest"] as const).filter(
           (j) => saved[j].preset === preset.id,
         )}
@@ -1013,10 +1026,10 @@ export function ModelProviders() {
       <SaveBar
         changed={
           Object.keys(changesOf(saved, form)).length > 0 ||
-          triageTyped ||
-          digestTyped
+          triageKeyStatus !== "none" ||
+          digestKeyStatus !== "none"
         }
-        busy={busy}
+        busy={busy || keySending}
         saved={done}
       />
     </form>
