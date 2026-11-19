@@ -3398,6 +3398,11 @@ button.irow {
   overflow-wrap: anywhere;
 }
 
+/* A title's chips are read against its 28 px words, not the body's. */
+.page-head h1 .tok {
+  font-size: var(--t-20);
+}
+
 a.btn:hover {
   text-decoration: none;
 }

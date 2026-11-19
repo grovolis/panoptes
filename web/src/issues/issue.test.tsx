@@ -1679,3 +1679,10 @@ test("a forced palette keeps the pill, the timeline and the numbers readable", (
   // turns into a line.
   expect(css).toMatch(/\n\.pill \{[^}]*border: 1px solid transparent;/);
 });
+
+test("the chips in the page's heading are set on the scale, not at body size", () => {
+  const plain = css.replace(/\s+/g, " ");
+  expect(plain).toMatch(
+    /\.page-head h1 \.tok \{[^}]*font-size: var\(--t-20\);/,
+  );
+});

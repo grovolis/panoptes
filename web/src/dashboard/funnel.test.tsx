@@ -151,6 +151,15 @@ test("the list states all six figures once, and no band is drawn", () => {
   }
 });
 
+test("the list has six items, the line between them being no item of its own", () => {
+  render(<Funnel pipeline={pipeline()} model={ON} />);
+  const items = within(screen.getByRole("list")).getAllByRole("listitem");
+  expect(items).toHaveLength(6);
+  expect(screen.getByRole("list")).toHaveTextContent(
+    "Below this line, sent off your network",
+  );
+});
+
 test("the funnel is a region named for what it counts, headed Today", () => {
   render(<Funnel pipeline={pipeline()} model={ON} />);
   const region = screen.getByRole("region", {

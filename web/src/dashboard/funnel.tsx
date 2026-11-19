@@ -77,7 +77,8 @@ export function Funnel(props: {
           );
           return index === 3
             ? [
-                <li key="line" class="boundary">
+                // Read as a sentence between the stages, not as a seventh.
+                <li key="line" class="boundary" role="presentation">
                   Below this line, sent off your network
                 </li>,
                 row,
