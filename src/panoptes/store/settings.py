@@ -61,6 +61,11 @@ class PipelineSettings:
     first_read_entries: int = 500
     # The Home Assistant label, by name or id, of a device that is expected to be offline.
     ha_expected_offline_label: str = "expected_offline"
+    # How long the nightly housekeeping keeps what it prunes (see store/housekeeping.py).
+    keep_runs_days: int = 90
+    keep_resolved_days: int = 90
+    keep_digests_days: int = 365
+    keep_placeholders_days: int = 180
 
 
 # The lowest and highest value accepted for each setting, inclusive. A stored value outside them
@@ -91,6 +96,12 @@ _BOUNDS: dict[str, tuple[int, int]] = {
     "triage_min_level": (Level.DEBUG, Level.CRITICAL),
     "triage_context_lines": (0, 5),
     "first_read_entries": (50, 5_000),
+    # A week at least, since the longest reader of the runs' period, the baseline, reads seven
+    # days of stream hours.
+    "keep_runs_days": (7, 3_650),
+    "keep_resolved_days": (7, 3_650),
+    "keep_digests_days": (30, 3_650),
+    "keep_placeholders_days": (30, 3_650),
 }
 _BOOLEANS = frozenset({"triage_first_sightings"})
 # The shortest and longest text accepted for each setting that is text, in characters.

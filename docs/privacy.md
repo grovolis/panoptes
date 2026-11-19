@@ -52,6 +52,8 @@ When the model answers, Panoptes puts the values back into its words before they
 
 The table that says which value has which number is in Panoptes's own database and is never part of a request or a log line. A request holds the placeholders and nothing that could turn them back. It follows that the database holds your real addresses and hostnames, as it holds the rest of what Panoptes knows about your setup, so keep a copy of it as private as you would a copy of the logs.
 
+A value that no request has used for 180 days (the setting "Forget unused Strict placeholders after (days)" on the Watching page) is forgotten by the nightly housekeeping, so the table holds what your setup mentions now and not everything it ever mentioned. The highest number of each kind is kept whatever its age, so a number is never given to a second value: an address forgotten and seen again gets a new number, and the model sees it as new.
+
 The table is limited to 100,000 values. If a pass meets more than it can number, for instance because something is writing a different hostname into every line, it does not send that request at all: the problems it was about are left as untriaged for you to look at yourself, which is the safe choice, and the rest of the pass is not affected.
 
 ### What Strict does not hide

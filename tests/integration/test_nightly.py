@@ -7,12 +7,17 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from accounts import Clock
+from accounts import BOX, Clock
+from panoptes import nightly as nightly_module
+from panoptes.api.app import hub_notifier
 from panoptes.config import Settings
 from panoptes.db import schema
 from panoptes.db.migrate import head_revision
 from panoptes.nightly import LAST_DAY, Nightly
 from panoptes.store.notify import set_notification_settings
+from panoptes.triage.dryrun import DryRunLog
+from seed import DAY as DAY_MS
+from seed import Seed
 
 DAY = date(2027, 1, 15)
 
@@ -120,3 +125,54 @@ async def test_old_copies_are_pruned(engine: AsyncEngine, settings: Settings, cl
     assert len(names) == 7
     assert old[0] not in names
     assert f"panoptes-nightly-{DAY.isoformat()}-r{head_revision()}.db" in names
+
+
+async def test_housekeeping_runs_even_when_the_notice_fails(
+    engine: AsyncEngine,
+    settings: Settings,
+    clock: Clock,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (settings.database_path.parent / "backups").write_text("not a folder")
+
+    async def unrecordable(*_args: object) -> None:
+        raise RuntimeError("a message that could name /data/backups")
+
+    monkeypatch.setattr(nightly_module, "backup_failed", unrecordable)
+    calls: list[int] = []
+
+    async def housekeep(_engine: AsyncEngine, now_ms: int) -> None:
+        calls.append(now_ms)
+
+    nightly = Nightly(engine, settings.database_path, housekeep=housekeep)
+    with caplog.at_level(logging.WARNING):
+        assert await nightly(clock()) is True
+    assert calls == [clock()]
+    assert "RuntimeError" in caplog.text
+    assert "a message that could name" not in caplog.text
+    # Still one attempt for the day.
+    assert await nightly(clock() + 60_000) is False
+    assert calls == [clock()]
+
+
+async def test_the_hub_notifier_copies_and_housekeeps_at_half_past_three(
+    engine: AsyncEngine, settings: Settings, clock: Clock
+) -> None:
+    seed = Seed(engine, clock())
+    await seed.run(clock() - 100 * DAY_MS)
+    kept = await seed.run(clock() - DAY_MS)
+    clock.now_ms = 1_799_999_999_000 - 5 * 3_600_000  # 02:59:59 on the 15th, UTC
+    notifier = hub_notifier(engine, BOX, clock, DryRunLog(), database_path=settings.database_path)
+    folder = settings.database_path.parent / "backups"
+    await notifier.tick()
+    assert not folder.exists()
+    assert await last_day(engine) is None
+
+    clock.now_ms = 1_800_000_000_000 - 4 * 3_600_000 - 30 * 60_000  # 03:30, UTC
+    await notifier.tick()
+
+    assert any(folder.glob(f"panoptes-nightly-{DAY.isoformat()}-r*.db"))
+    async with engine.connect() as conn:
+        runs = (await conn.execute(sa.select(schema.runs.c.id))).scalars().all()
+    assert runs == [kept]

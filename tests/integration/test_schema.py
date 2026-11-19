@@ -13,7 +13,7 @@ from test_migrate import current_revision
 
 from accounts import KEY
 from panoptes.db import schema
-from panoptes.db.migrate import _config, upgrade_to_head
+from panoptes.db.migrate import _config, head_revision, upgrade_to_head
 
 SQLITE = sqlite.dialect()
 
@@ -38,6 +38,7 @@ TABLES = [
     "model_calls",
     "spend_events",
     "placeholders",
+    "spend_months",
     "channels",
     "digests",
     "notifications",
@@ -240,7 +241,7 @@ def test_migration_creates_exactly_the_declared_schema(tmp_path: Path) -> None:
     upgrade_to_head(db, KEY)
     assert sorted(schema.metadata.tables) == sorted(TABLES)
     assert differences(db, schema.metadata) == []
-    assert current_revision(db) == "0012"
+    assert current_revision(db) == head_revision()
 
 
 @pytest.mark.parametrize(
@@ -361,7 +362,7 @@ def test_upgrades_a_milestone_1_database(tmp_path: Path) -> None:
     upgrade_to(db, "0001")
     assert current_revision(db) == "0001"
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0012"
+    assert current_revision(db) == head_revision()
     assert differences(db, schema.metadata) == []
 
 
@@ -662,6 +663,7 @@ SEEDED = [
         "model_calls",
         "spend_events",
         "placeholders",
+        "spend_months",
         # A notification outlives what it was about; see the test of what it keeps.
         "channels",
         "digests",
@@ -790,7 +792,7 @@ def test_upgrades_a_0004_database(tmp_path: Path) -> None:
     with closing(sqlite3.connect(db)) as conn, conn:
         conn.execute("INSERT INTO settings (key, value) VALUES ('pipeline.learning_days', '5')")
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0012"
+    assert current_revision(db) == head_revision()
     assert differences(db, schema.metadata) == []
     with closing(sqlite3.connect(db)) as conn:
         # The setting it had, and the key check the upgrade wrote.
@@ -835,7 +837,7 @@ def test_upgrades_a_0005_database_and_keeps_its_rules(tmp_path: Path) -> None:
             "INSERT INTO ignore_rules (kind, value, created_ms) VALUES ('regex', 'job', 1)"
         )
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0012"
+    assert current_revision(db) == head_revision()
     assert differences(db, schema.metadata) == []
     with closing(sqlite3.connect(db)) as conn:
         assert conn.execute("SELECT value, problem FROM ignore_rules").fetchall() == [("job", None)]
@@ -880,9 +882,14 @@ async def test_a_spend_event_and_a_placeholder_are_kept_once(engine: AsyncEngine
         await _insert(engine, schema.spend_events, **event)
     async with engine.begin() as conn:
         await conn.execute(
-            sa.insert(schema.placeholders).values(kind="host", value="a.example.org", number=1)
+            sa.insert(schema.placeholders).values(
+                kind="host", value="a.example.org", number=1, last_used_ms=1
+            )
         )
-    for clash in ({"value": "a.example.org", "number": 2}, {"value": "b.example.org", "number": 1}):
+    for clash in (
+        {"value": "a.example.org", "number": 2, "last_used_ms": 1},
+        {"value": "b.example.org", "number": 1, "last_used_ms": 1},
+    ):
         with pytest.raises(sa.exc.IntegrityError):
             async with engine.begin() as conn:
                 await conn.execute(sa.insert(schema.placeholders).values(kind="host", **clash))

@@ -301,7 +301,21 @@ placeholders = Table(
     Column("kind", Text, primary_key=True),
     Column("value", Text, primary_key=True),
     Column("number", Integer, nullable=False),
+    # When a request last hid the value; housekeeping forgets one unused for long enough.
+    Column("last_used_ms", BigInteger, nullable=False),
     UniqueConstraint("kind", "number", name="uq_placeholders_kind_number"),
+)
+
+# What the model calls of a month cost once housekeeping has pruned them, added to what
+# `model_calls` still holds for it. `unpriced` says a pruned call's cost was not known.
+spend_months = Table(
+    "spend_months",
+    metadata,
+    Column("month", Text, primary_key=True),
+    Column("cost_micro", Integer, nullable=False),
+    Column("tokens", Integer, nullable=False),
+    Column("calls", Integer, nullable=False),
+    Column("unpriced", Boolean, nullable=False),
 )
 
 ignore_rules = Table(

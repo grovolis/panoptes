@@ -622,7 +622,7 @@ async def _build(
             return
         # Named here, so that a test can stand in for the numbering of one pass.
         request.built, request.placeholders = await build_hidden(
-            engine, build, prepare_placeholders
+            engine, build, prepare_placeholders, now_ms=now_ms
         )
 
     built: list[_Request] = []

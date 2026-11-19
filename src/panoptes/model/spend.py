@@ -29,6 +29,7 @@ from panoptes.store.model import (
     month_spend,
     record_spend_event,
 )
+from panoptes.store.model import usd_text as usd_text
 from panoptes.store.secrets import get_secret
 
 CostSource = Literal["provider", "price_table", "free", "unpriced"]
@@ -39,11 +40,6 @@ _MICRO = Decimal(1_000_000)
 # A billion dollars, or tokens, for any one call: far past any cap, and well inside SQLite's
 # integers however absurd a figure a provider reports.
 MAX_PER_CALL = 10**15
-
-
-def usd_text(micro: int) -> str:
-    """Micro-dollars as dollars with all six decimals, as every body gives them."""
-    return f"{Decimal(micro).scaleb(-6):.6f}"
 
 
 def _micro(amount: Decimal) -> int:

@@ -21,6 +21,7 @@ from panoptes.backup import BackupFailed, nightly_name, prune_backups, write_bac
 from panoptes.db.migrate import head_revision
 from panoptes.db.schema import settings
 from panoptes.digest.schedule import digest_zone, instant
+from panoptes.errors import log_unexpected
 from panoptes.notify.notices import backup_failed
 from panoptes.store.notify import get_notification_settings
 from panoptes.store.settings import set_setting
@@ -94,7 +95,12 @@ class Nightly:
         if reason is not None:
             # Only the reason, which is fixed text: the error behind it could name a path.
             logger.warning("The nightly copy of the database failed: %s.", reason)
-            await backup_failed(self._engine, now_ms, day)
+            try:
+                await backup_failed(self._engine, now_ms, day)
+            except Exception as exc:
+                # Housekeeping still runs: a notice that could not be recorded is no reason to
+                # let the database grow for another day.
+                log_unexpected(logger, "the nightly copy's notice", exc, level=logging.WARNING)
         if self._housekeep is not None:
             await self._housekeep(self._engine, now_ms)
         return True

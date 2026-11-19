@@ -1,0 +1,239 @@
+"""What the nightly step prunes, so that a hub left running for months keeps a database of a
+steady size.
+
+Each table is pruned in chunks of `CHUNK` rows, one transaction each, so that a pass waiting to
+write never waits longer than SQLite's busy time-out. Nothing here runs VACUUM: SQLite reuses the
+freed pages, and the nightly copy is compact.
+
+What is kept, each period a pipeline setting:
+
+- runs, terminal deliveries, notifications with no delivery left and stream hours for
+  `keep_runs_days`; model calls as long, except those of the current and the previous UTC month,
+  which the spend and its notices read. A pruned month's calls are first added to
+  `spend_months`, in the same transaction, so that the spend of earlier months stays listed;
+- a notification with a dedupe key for good, since without it the notice would be raised again;
+- a digest, with its own notifications and deliveries, for `keep_digests_days`;
+- a resolved issue's samples, events and hours for `keep_resolved_days` after it was resolved,
+  and its row for good;
+- a placeholder for `keep_placeholders_days` after a request last used it, and each kind's
+  highest number for good, so that no number is handed out twice.
+"""
+
+import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import astuple, dataclass
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import ColumnElement, Delete, Select, delete, exists, func, literal_column, select
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from panoptes.db.schema import (
+    deliveries,
+    digests,
+    issue_events,
+    issue_hours,
+    issue_samples,
+    issues,
+    model_calls,
+    notifications,
+    placeholders,
+    runs,
+    spend_months,
+    stream_hours,
+)
+from panoptes.pipeline.lifecycle import Status
+from panoptes.store.model import UNPRICED, call_tokens
+from panoptes.store.settings import get_pipeline_settings
+
+logger = logging.getLogger(__name__)
+
+CHUNK = 2_000
+_DAY_MS = 86_400_000
+# Every other status is still waiting to be sent, or being sent.
+_TERMINAL = ("sent", "failed", "logged")
+
+type BetweenChunks = Callable[[], Awaitable[None]]
+
+
+@dataclass(frozen=True)
+class Pruned:
+    runs: int
+    model_calls: int
+    deliveries: int
+    notifications: int
+    digests: int
+    # A resolved issue's samples, events and hours, together.
+    issue_details: int
+    stream_hours: int
+    placeholders: int
+
+
+def _previous_month_start_ms(now_ms: int) -> int:
+    moment = datetime.fromtimestamp(now_ms / 1000, UTC)
+    year, month = (moment.year - 1, 12) if moment.month == 1 else (moment.year, moment.month - 1)
+    return int(datetime(year, month, 1, tzinfo=UTC).timestamp() * 1000)
+
+
+async def _chunked(engine: AsyncEngine, statement: Delete, between: BetweenChunks | None) -> int:
+    """Run a delete of at most `CHUNK` rows until it deletes fewer, each in its own
+    transaction."""
+    total = 0
+    while True:
+        async with engine.begin() as conn:
+            deleted = (await conn.execute(statement)).rowcount
+        total += deleted
+        if between is not None:
+            await between()
+        if deleted < CHUNK:
+            return total
+
+
+def _by_id(column: ColumnElement[int], chosen: Select[Any]) -> ColumnElement[bool]:
+    # Not correlated, so that the chunk's own SELECT reads the table the DELETE writes.
+    return column.in_(chosen.limit(CHUNK).correlate(None).scalar_subquery())
+
+
+def _rowid(table_name: str) -> ColumnElement[int]:
+    return literal_column(f"{table_name}.rowid")
+
+
+async def _prune_calls(engine: AsyncEngine, before_ms: int, between: BetweenChunks | None) -> int:
+    """Delete the calls before `before_ms`, oldest id first, adding each chunk to its month's sum
+    in the transaction that deletes it, so that a month is never counted twice or lost."""
+    c = model_calls.c
+    oldest = select(c.id).where(c.at_ms < before_ms).order_by(c.id).limit(CHUNK).subquery()
+    last = select(func.max(oldest.c.id)).scalar_subquery()
+    in_chunk = (c.at_ms < before_ms, c.id <= last)
+    month = func.strftime("%Y-%m", c.at_ms / 1000, "unixepoch")
+    summed = (
+        select(
+            month,
+            func.sum(c.cost_micro),
+            func.sum(call_tokens()),
+            func.count(),
+            func.max(c.cost_source == UNPRICED),
+        )
+        .where(*in_chunk)
+        .group_by(month)
+    )
+    add = sqlite_insert(spend_months).from_select(
+        ["month", "cost_micro", "tokens", "calls", "unpriced"], summed
+    )
+    m = spend_months.c
+    add = add.on_conflict_do_update(
+        index_elements=[m.month],
+        set_={
+            "cost_micro": m.cost_micro + add.excluded.cost_micro,
+            "tokens": m.tokens + add.excluded.tokens,
+            "calls": m.calls + add.excluded.calls,
+            "unpriced": m.unpriced | add.excluded.unpriced,
+        },
+    )
+    total = 0
+    while True:
+        # The insert comes first, so that the transaction takes the write lock before it reads.
+        async with engine.begin() as conn:
+            await conn.execute(add)
+            deleted = (await conn.execute(delete(model_calls).where(*in_chunk))).rowcount
+        total += deleted
+        if between is not None:
+            await between()
+        if deleted < CHUNK:
+            return total
+
+
+async def housekeep(
+    engine: AsyncEngine, now_ms: int, *, between_chunks: BetweenChunks | None = None
+) -> Pruned:
+    async with engine.connect() as conn:
+        settings = await get_pipeline_settings(conn)
+    runs_before = now_ms - settings.keep_runs_days * _DAY_MS
+    digests_before = now_ms - settings.keep_digests_days * _DAY_MS
+    resolved_before = now_ms - settings.keep_resolved_days * _DAY_MS
+    placeholders_before = now_ms - settings.keep_placeholders_days * _DAY_MS
+
+    async def prune(statement: Delete) -> int:
+        return await _chunked(engine, statement, between_chunks)
+
+    r, d, n, g, i = runs.c, deliveries.c, notifications.c, digests.c, issues.c
+    pruned_runs = await prune(
+        delete(runs).where(_by_id(r.id, select(r.id).where(r.started_ms < runs_before)))
+    )
+    calls = await _prune_calls(
+        engine, min(runs_before, _previous_month_start_ms(now_ms)), between_chunks
+    )
+
+    old_digests = select(g.id).where(g.created_ms < digests_before)
+    digest_notifications = select(n.id).where(n.digest_id.in_(old_digests))
+    digest_deliveries = await prune(
+        delete(deliveries).where(
+            _by_id(d.id, select(d.id).where(d.notification_id.in_(digest_notifications)))
+        )
+    )
+    digest_notices = await prune(delete(notifications).where(_by_id(n.id, digest_notifications)))
+    pruned_digests = await prune(delete(digests).where(_by_id(g.id, old_digests)))
+
+    # A digest's deliveries stay as long as the digest, whose page shows them.
+    terminal = (
+        select(d.id)
+        .join(notifications, n.id == d.notification_id)
+        .where(d.status.in_(_TERMINAL), n.created_ms < runs_before, n.digest_id.is_(None))
+    )
+    other_deliveries = await prune(delete(deliveries).where(_by_id(d.id, terminal)))
+    undelivered = select(n.id).where(
+        n.created_ms < runs_before,
+        n.dedupe_key.is_(None),
+        n.digest_id.is_(None),
+        ~exists().where(d.notification_id == n.id),
+    )
+    other_notifications = await prune(delete(notifications).where(_by_id(n.id, undelivered)))
+
+    resolved = select(i.id).where(i.status == Status.RESOLVED, i.resolved_ms < resolved_before)
+    details = 0
+    for table in (issue_samples, issue_events):
+        details += await prune(
+            delete(table).where(
+                _by_id(table.c.id, select(table.c.id).where(table.c.issue_id.in_(resolved)))
+            )
+        )
+    hours_rowid = _rowid("issue_hours")
+    details += await prune(
+        delete(issue_hours).where(
+            _by_id(hours_rowid, select(hours_rowid).where(issue_hours.c.issue_id.in_(resolved)))
+        )
+    )
+    stream_rowid = _rowid("stream_hours")
+    pruned_hours = await prune(
+        delete(stream_hours).where(
+            _by_id(stream_rowid, select(stream_rowid).where(stream_hours.c.hour_ms < runs_before))
+        )
+    )
+
+    p = placeholders.alias("p")
+    q = placeholders.alias("q")
+    highest = select(func.max(q.c.number)).where(q.c.kind == p.c.kind).scalar_subquery()
+    unused: Select[Any] = select(_rowid("p")).where(
+        p.c.last_used_ms < placeholders_before, p.c.number < highest
+    )
+    pruned_placeholders = await prune(
+        delete(placeholders).where(_by_id(_rowid("placeholders"), unused))
+    )
+
+    result = Pruned(
+        runs=pruned_runs,
+        model_calls=calls,
+        deliveries=digest_deliveries + other_deliveries,
+        notifications=digest_notices + other_notifications,
+        digests=pruned_digests,
+        issue_details=details,
+        stream_hours=pruned_hours,
+        placeholders=pruned_placeholders,
+    )
+    logger.info(
+        "Housekeeping removed %d runs, %d model calls, %d deliveries, %d notifications, "
+        "%d digests, %d rows of resolved issues' detail, %d stream hours and %d placeholders.",
+        *astuple(result),
+    )
+    return result

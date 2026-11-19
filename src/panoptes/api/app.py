@@ -46,6 +46,7 @@ from panoptes.pipeline.runner import reclaim_predecessor_lease
 from panoptes.pipeline.scheduler import Scheduler
 from panoptes.sources.base import Source
 from panoptes.sources.local import LiveSources, LocalRuns
+from panoptes.store.housekeeping import housekeep
 from panoptes.store.settings import get_pipeline_settings
 from panoptes.triage.dryrun import DryRunLog
 
@@ -73,7 +74,7 @@ def hub_notifier(
     redactor = Redactor()
     # Kept across ticks, so that a digest whose storing failed is not asked of the model again.
     state = digest_state if digest_state is not None else DigestState()
-    nightly = Nightly(engine, database_path)
+    nightly = Nightly(engine, database_path, housekeep=housekeep)
     # In memory rather than stored: a hub down across its first digest time skips that one,
     # which is cheaper than a marker every first digest would have to account for.
     started_ms = clock()

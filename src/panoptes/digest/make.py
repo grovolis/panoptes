@@ -257,7 +257,7 @@ async def _make(
 
 
 async def _build(
-    engine: AsyncEngine, gate: Gate, content: DigestInput, redactor: Redactor
+    engine: AsyncEngine, gate: Gate, content: DigestInput, redactor: Redactor, now_ms: int
 ) -> tuple[BuiltRequest, Placeholders | None]:
     """The request, and under Strict its placeholders, numbered and committed before it is built
     again to be sent."""
@@ -275,7 +275,7 @@ async def _build(
     )
     if settings.privacy != "strict":
         return build(), None
-    return await build_hidden(engine, build)
+    return await build_hidden(engine, build, now_ms=now_ms)
 
 
 async def _summarise(
@@ -291,7 +291,7 @@ async def _summarise(
     if not gate.available and not dry_run:
         return None, gate.reason
     try:
-        built, placeholders = await _build(engine, gate, content, redactor)
+        built, placeholders = await _build(engine, gate, content, redactor, now_ms)
         if dry_run and sink is not None:
             sink(None, built)
             return None, "dry_run"

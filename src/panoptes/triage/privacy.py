@@ -17,10 +17,16 @@ import ipaddress
 import re
 from bisect import bisect_left
 from collections.abc import Awaitable, Callable, Iterable, Mapping
+from typing import Protocol
 
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from panoptes.store.placeholders import TooManyPlaceholders, assign_placeholders, load_placeholders
+from panoptes.store.placeholders import (
+    TooManyPlaceholders,
+    assign_placeholders,
+    load_placeholders,
+    touch_placeholders,
+)
 
 __all__ = [
     "Gathered",
@@ -260,14 +266,14 @@ class Placeholders:
 
 
 async def prepare_placeholders(
-    conn: AsyncConnection, texts: Iterable[str], names: Iterable[str] = ()
+    conn: AsyncConnection, texts: Iterable[str], names: Iterable[str] = (), *, now_ms: int
 ) -> Placeholders:
     """Give a number to every private value in `texts`, which are the strings of the request as
     they will be hidden (already redacted), and to each of `names`, which are hidden whole, and
-    return the `Placeholders` that hide them. The
-    numbers are written in the caller's transaction, so they are kept only if it commits; past
-    the limit on how many there are, `TooManyPlaceholders` is raised and the request must not be
-    sent."""
+    return the `Placeholders` that hide them. The numbers, and `now_ms` as when each value was
+    last used, are written in the caller's transaction, so they are kept only if it commits;
+    past the limit on how many there are, `TooManyPlaceholders` is raised and the request must
+    not be sent."""
     # The names first, as the source comes first in a request.
     wanted: dict[tuple[str, str], None] = {("host", name.lower()): None for name in names if name}
     for text in texts:
@@ -275,10 +281,13 @@ async def prepare_placeholders(
             wanted[(kind, value)] = None
     if not wanted:
         return Placeholders({})
+    # The stamp first: a write, so that the transaction holds the lock before it reads and
+    # housekeeping cannot forget a value between the read and the stamp.
+    await touch_placeholders(conn, wanted, now_ms)
     numbers = await load_placeholders(conn, wanted)
     missing = [pair for pair in wanted if pair not in numbers]
     if missing:
-        numbers.update(await assign_placeholders(conn, missing))
+        numbers.update(await assign_placeholders(conn, missing, now_ms=now_ms))
     return Placeholders(numbers)
 
 
@@ -299,19 +308,28 @@ class Gathered:
         return text
 
 
-type Prepare = Callable[[AsyncConnection, Iterable[str], Iterable[str]], Awaitable[Placeholders]]
+class Prepare(Protocol):
+    def __call__(
+        self, conn: AsyncConnection, texts: Iterable[str], names: Iterable[str], *, now_ms: int
+    ) -> Awaitable[Placeholders]: ...
 
 
 async def build_hidden[T](
-    engine: AsyncEngine, build: Callable[..., T], prepare: Prepare | None = None
+    engine: AsyncEngine,
+    build: Callable[..., T],
+    prepare: Prepare | None = None,
+    *,
+    now_ms: int,
 ) -> tuple[T, Placeholders]:
     """A request built under Strict. `build` takes `hide` and `hide_name`; a first build only
     gathers what is to be hidden and is never sent, the numbers are committed in a transaction of
-    their own, and the request is then built again with them. Raises `TooManyPlaceholders` past
-    the limit, when the request must not be sent. `prepare` numbers the values, by default
-    `prepare_placeholders`."""
+    their own, stamped as used at `now_ms`, and the request is then built again with them. Raises
+    `TooManyPlaceholders` past the limit, when the request must not be sent. `prepare` numbers
+    the values, by default `prepare_placeholders`."""
     seen = Gathered()
     build(hide=seen, hide_name=seen.name)
     async with engine.begin() as conn:
-        placeholders = await (prepare or prepare_placeholders)(conn, seen.texts, seen.names)
+        placeholders = await (prepare or prepare_placeholders)(
+            conn, seen.texts, seen.names, now_ms=now_ms
+        )
     return build(hide=placeholders.hide, hide_name=placeholders.hide_name), placeholders

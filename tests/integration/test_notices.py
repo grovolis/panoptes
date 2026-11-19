@@ -428,7 +428,7 @@ async def fill_placeholders(engine: AsyncEngine, count: int) -> None:
         await conn.execute(
             sa.insert(schema.placeholders),
             [
-                {"kind": "host", "value": f"host{n}.example.org", "number": n}
+                {"kind": "host", "value": f"host{n}.example.org", "number": n, "last_used_ms": T}
                 for n in range(have + 1, count + 1)
             ],
         )

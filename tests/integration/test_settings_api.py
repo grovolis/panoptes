@@ -173,3 +173,28 @@ async def test_settings_need_a_session_and_the_page_token(
     assert (await client.get("/api/settings/pipeline")).status_code == 401
     assert (await patch(client, {"interval_seconds": 600})).status_code == 401
     assert await stored(engine) == before
+
+
+@pytest.mark.parametrize(
+    ("name", "default", "low", "high"),
+    [
+        ("keep_runs_days", 90, 7, 3_650),
+        ("keep_resolved_days", 90, 7, 3_650),
+        ("keep_digests_days", 365, 30, 3_650),
+        ("keep_placeholders_days", 180, 30, 3_650),
+    ],
+)
+async def test_the_keeping_periods_round_trip_within_their_bounds(
+    client_signed_in: AsyncClient, name: str, default: int, low: int, high: int
+) -> None:
+    body = (await client_signed_in.get("/api/settings/pipeline")).json()
+    assert body["values"][name] == body["defaults"][name] == default
+    assert body["bounds"][name] == [low, high]
+    for value in (low, high):
+        r = await patch(client_signed_in, {name: value})
+        assert r.status_code == 200
+        assert r.json()["values"][name] == value
+    for value in (low - 1, high + 1):
+        r = await patch(client_signed_in, {name: value})
+        assert r.status_code == 422
+        assert r.json()["fields"] == {name: f"Must be a whole number from {low} to {high}."}

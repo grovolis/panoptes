@@ -22,6 +22,7 @@ from panoptes.store.model import (
     get_model_settings,
     key_name,
     month_cost_known,
+    month_history,
     read_last_error,
     set_model_settings,
 )
@@ -132,6 +133,7 @@ async def read_spend(request: Request) -> JSONResponse:
         spend = await spend_state(conn, settings, now_ms)
         spent_known = await month_cost_known(conn, now_ms)
         status = status_of(gate, await read_last_error(conn))
+        months = await month_history(conn, now_ms)
     cap = settings.monthly_cap_usd
     return JSONResponse(
         {
@@ -145,6 +147,7 @@ async def read_spend(request: Request) -> JSONResponse:
             "gate": gate.reason,
             "priced": gate.price is not None,
             "model": dataclasses.asdict(status),
+            "months": [dataclasses.asdict(month) for month in months],
         }
     )
 

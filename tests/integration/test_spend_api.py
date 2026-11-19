@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from accounts import Clock, Owner, csrf_headers, sign_in
 from panoptes.crypto import SecretBox
+from panoptes.db import schema
 from panoptes.model.base import Usage
 from panoptes.model.spend import Budget, triage_gate
 from panoptes.store.model import key_name, spend_events
@@ -73,6 +74,7 @@ async def test_spend_route_with_nothing_set(signed_in: AsyncClient) -> None:
             "priced": False,
             "last_error": None,
         },
+        "months": [],
     }
 
 
@@ -108,6 +110,7 @@ async def test_spend_route(
             "priced": True,
             "last_error": None,
         },
+        "months": [],
     }
 
     await spend(engine, box, clock.now_ms, "0.30")
@@ -181,3 +184,22 @@ async def test_spend_is_not_known_with_an_unpriced_call_this_month(
     await seed.call(clock.now_ms, None, "unpriced")
     body = (await signed_in.get("/api/settings/spend")).json()
     assert (body["spent_usd"], body["spent_known"]) == ("0.002000", False)
+
+
+async def test_months_lists_earlier_months_newest_first(
+    signed_in: AsyncClient, engine: AsyncEngine, clock: Clock
+) -> None:
+    seed = Seed(engine, clock.now_ms)
+    await seed.call(clock.now_ms - 70 * DAY, None, "provider", 1_000)
+    await seed.call(clock.now_ms - 60 * DAY, None, "unpriced")
+    await seed.call(clock.now_ms - 20 * DAY, None, "provider", 2_500)
+    await seed.call(clock.now_ms, None, "provider", 9_000)
+    await seed.put(
+        schema.spend_months, month="2026-10", cost_micro=4_000, tokens=50, calls=1, unpriced=False
+    )
+    body = (await signed_in.get("/api/settings/spend")).json()
+    assert body["months"] == [
+        {"month": "2026-12", "cost_usd": "0.002500", "cost_known": True, "tokens": 110},
+        {"month": "2026-11", "cost_usd": "0.001000", "cost_known": False, "tokens": 220},
+        {"month": "2026-10", "cost_usd": "0.004000", "cost_known": True, "tokens": 50},
+    ]

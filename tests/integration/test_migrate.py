@@ -1,6 +1,7 @@
 import hashlib
 import json
 import sqlite3
+import time
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -34,7 +35,7 @@ def set_revision(db: Path, revision: str) -> None:
 def test_creates_database_at_head(tmp_path: Path) -> None:
     db = tmp_path / "panoptes.db"
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0012"
+    assert current_revision(db) == "0013"
 
 
 def test_is_idempotent(tmp_path: Path) -> None:
@@ -163,7 +164,7 @@ async def test_upgrade_from_0006_seals_the_totp_secret(tmp_path: Path) -> None:
             "INSERT INTO settings (key, value) VALUES ('setup.completed_ms', '1')",
         )
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0012"
+    assert current_revision(db) == head_revision()
     with closing(sqlite3.connect(db)) as conn:
         (stored,) = conn.execute("SELECT totp_secret FROM account").fetchone()
         (check,) = conn.execute("SELECT value FROM settings WHERE key = 'secrets.check'").fetchone()
@@ -248,3 +249,20 @@ def test_a_source_has_no_network_after_upgrading_from_0011_and_downgrade_drops_t
         columns = [row[1] for row in conn.execute("PRAGMA table_info(sources)")]
         assert conn.execute("SELECT name FROM sources").fetchall() == [("local",)]
     assert "network" not in columns
+
+
+def test_0013_stamps_existing_placeholders(tmp_path: Path) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0012")
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("INSERT INTO placeholders (kind, value, number) VALUES ('ip', '192.0.2.1', 1)")
+    before = time.time_ns() // 1_000_000
+    upgrade_to_head(db, KEY)
+    after = time.time_ns() // 1_000_000
+    with closing(sqlite3.connect(db)) as conn:
+        ((stamped,),) = conn.execute("SELECT last_used_ms FROM placeholders").fetchall()
+        not_null = {row[1]: row[3] for row in conn.execute("PRAGMA table_info(placeholders)")}
+        months = conn.execute("SELECT count(*) FROM spend_months").fetchone()
+    assert before <= stamped <= after
+    assert not_null["last_used_ms"] == 1
+    assert months == (0,)
