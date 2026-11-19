@@ -55,7 +55,14 @@ from panoptes.sources.base import (
 )
 from panoptes.store import pipeline as store
 from panoptes.store.model import link_calls
-from panoptes.store.pipeline import OVERFLOW, IgnoreRules, IssueKey, PatternCount, StoredSource
+from panoptes.store.pipeline import (
+    OVERFLOW,
+    STEADY_HOURS,
+    IgnoreRules,
+    IssueKey,
+    PatternCount,
+    StoredSource,
+)
 from panoptes.store.settings import PipelineSettings, get_pipeline_settings
 from panoptes.triage.phase import TAKEN_OVER as TRIAGE_TAKEN_OVER
 from panoptes.triage.phase import TAKEN_OVER_AFTER as TRIAGE_TAKEN_OVER_AFTER
@@ -67,10 +74,7 @@ logger = logging.getLogger(__name__)
 _MINUTE_MS = 60_000
 _HOUR_MS = 60 * _MINUTE_MS
 _BASELINE_MS = 7 * 24 * _HOUR_MS
-# A stream counts as steady when it logged in nine hours out of ten over the three days before
-# it went quiet.
-_STEADY_HOURS = 72
-_STEADY_BUSY_HOURS = math.ceil(0.9 * _STEADY_HOURS)
+_STEADY_BUSY_HOURS = math.ceil(0.9 * STEADY_HOURS)
 # Ignore patterns are user-written; reading only the start of an event bounds what one costs.
 _IGNORE_REGEX_CHARS = 4096
 _TITLE_CHARS = 300
@@ -828,7 +832,7 @@ async def _is_silent(conn: AsyncConnection, run: _Run, stream_id: int) -> bool:
         return False
     # Measured over the days before the silence, so that the observation holds while it lasts.
     until = _hour(last_ms)
-    busy = await store.busy_hours(conn, stream_id, until - _STEADY_HOURS * _HOUR_MS, until)
+    busy = await store.busy_hours(conn, stream_id, until - STEADY_HOURS * _HOUR_MS, until)
     return busy >= _STEADY_BUSY_HOURS
 
 

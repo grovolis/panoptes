@@ -36,6 +36,7 @@ from panoptes.sources.docker import DockerSource
 from panoptes.store import actions
 from panoptes.store import pipeline as store
 from panoptes.store import triage as verdicts
+from panoptes.store.housekeeping import housekeep
 from panoptes.store.secrets import put_secret
 from panoptes.store.settings import PipelineSettings, set_setting
 
@@ -1065,6 +1066,23 @@ async def test_steady_stream_gone_quiet_is_observed_silent(env: Env) -> None:
     await env.run(T0 + 2 * H + 5 * MIN)
     await env.run(T0 + 2 * H + 10 * MIN)
     assert (await env.issue("obs:silent")).status == "resolved"
+
+
+async def test_a_silence_longer_than_the_runs_period_stays_observed(env: Env) -> None:
+    await env.setting("pipeline.first_read_hours", 100)
+    await env.setting("pipeline.keep_runs_days", 7)
+    steady = env.fake.add("steady")
+    for hour in range(72, 0, -1):
+        env.fake.stamp(steady, T0 - hour * H, info("heartbeat"))
+    await env.run(T0)
+    await env.run(T0 + 2 * H)
+    assert (await env.issue("obs:silent")).status != "resolved"
+    later = T0 + 10 * 24 * H
+    await housekeep(env.engine, later)
+    # The hours before the silence are all older than the period, and all kept.
+    assert sum(h.events for h in await env.rows(schema.stream_hours)) == 72
+    await env.run(later)
+    assert (await env.issue("obs:silent")).status != "resolved"
 
 
 async def test_run_row_matches_the_summary(env: Env) -> None:

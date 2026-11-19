@@ -8,7 +8,8 @@ freed pages, and the nightly copy is compact.
 What is kept, each period a pipeline setting:
 
 - runs, terminal deliveries, notifications with no delivery left and stream hours for
-  `keep_runs_days`; model calls as long, except those of the current and the previous UTC month,
+  `keep_runs_days`, except each stream's `STEADY_HOURS` before its last event, which its
+  silence check reads; model calls as long, except those of the current and the previous UTC month,
   which the spend and its notices read. A pruned month's calls are first added to
   `spend_months`, in the same transaction, so that the spend of earlier months stays listed;
 - a notification with a dedupe key for good, since without it the notice would be raised again;
@@ -42,15 +43,18 @@ from panoptes.db.schema import (
     runs,
     spend_months,
     stream_hours,
+    streams,
 )
 from panoptes.pipeline.lifecycle import Status
 from panoptes.store.model import UNPRICED, call_tokens
+from panoptes.store.pipeline import STEADY_HOURS
 from panoptes.store.settings import get_pipeline_settings
 
 logger = logging.getLogger(__name__)
 
 CHUNK = 2_000
-_DAY_MS = 86_400_000
+_HOUR_MS = 3_600_000
+_DAY_MS = 24 * _HOUR_MS
 # Every other status is still waiting to be sent, or being sent.
 _TERMINAL = ("sent", "failed", "logged")
 
@@ -205,9 +209,18 @@ async def housekeep(
         )
     )
     stream_rowid = _rowid("stream_hours")
+    h, st = stream_hours.c, streams.c
+    # The hours before a stream went quiet are what keeps its silence observed while it lasts,
+    # however long ago that was. One hour more than the check reads, since it starts from the
+    # hour of the last event.
+    steady = exists().where(
+        st.id == h.stream_id,
+        st.last_event_ms.is_not(None),
+        h.hour_ms > st.last_event_ms - (STEADY_HOURS + 1) * _HOUR_MS,
+    )
     pruned_hours = await prune(
         delete(stream_hours).where(
-            _by_id(stream_rowid, select(stream_rowid).where(stream_hours.c.hour_ms < runs_before))
+            _by_id(stream_rowid, select(stream_rowid).where(h.hour_ms < runs_before, ~steady))
         )
     )
 

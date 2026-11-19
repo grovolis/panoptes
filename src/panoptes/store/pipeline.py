@@ -305,6 +305,11 @@ async def add_stream_hours(
     )
 
 
+# A stream counts as steady when it logged in nine hours out of ten over the hours this many
+# before it went quiet. The runner's silence check reads them, and housekeeping spares them.
+STEADY_HOURS = 72
+
+
 async def busy_hours(conn: AsyncConnection, stream_id: int, after_ms: int, until_ms: int) -> int:
     """How many hours in (after_ms, until_ms] the stream logged in."""
     c = stream_hours.c

@@ -96,8 +96,8 @@ _BOUNDS: dict[str, tuple[int, int]] = {
     "triage_min_level": (Level.DEBUG, Level.CRITICAL),
     "triage_context_lines": (0, 5),
     "first_read_entries": (50, 5_000),
-    # A week at least, since the longest reader of the runs' period, the baseline, reads seven
-    # days of stream hours.
+    # A week at least, since the baseline reads the last seven days of stream hours. The silence
+    # check reads older ones, the hours before a stream went quiet, which housekeeping spares.
     "keep_runs_days": (7, 3_650),
     "keep_resolved_days": (7, 3_650),
     "keep_digests_days": (30, 3_650),

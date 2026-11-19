@@ -17,6 +17,7 @@ from panoptes.notify.notices import raise_notices
 from panoptes.store.housekeeping import CHUNK, Pruned, housekeep
 from panoptes.store.model import MonthSpend, month_history
 from panoptes.store.notify import Assignment, add_channel
+from panoptes.store.pipeline import STEADY_HOURS
 from panoptes.store.settings import set_pipeline_settings
 from panoptes.triage.privacy import prepare_placeholders
 from seed import DAY, MIN, Seed
@@ -311,3 +312,43 @@ async def test_bounded_chunks_let_another_writer_in(
     assert pruned.runs == 5 * CHUNK
     assert len(written) >= 5
     assert await count(engine, schema.runs) == len(written)
+
+
+async def test_a_quiet_streams_steady_hours_stay(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    last = NOW - 100 * DAY
+    stream = await seed.stream(await seed.source(), "app", last_event_ms=last)
+    hour = last - last % (60 * MIN)
+    for back in range(STEADY_HOURS + 3):
+        await seed.hours(stream, hour - back * 60 * MIN, 1)
+    pruned = await housekeep(engine, NOW)
+    async with engine.connect() as conn:
+        left = (await conn.execute(sa.select(schema.stream_hours.c.hour_ms))).scalars().all()
+    # The silence check reads the hours after its last event's hour less STEADY_HOURS.
+    assert set(range(hour - (STEADY_HOURS - 1) * 60 * MIN, hour + 1, 60 * MIN)) <= set(left)
+    assert pruned.stream_hours == STEADY_HOURS + 3 - len(left) > 0
+
+
+async def test_a_months_calls_pruned_over_two_nights_add_up(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await keep(engine, runs=7)
+    seed = Seed(engine, NOW)
+    await seed.call(at(2026, 1, 3), None, "provider", 1_000)
+    await seed.call(at(2026, 1, 25), None, "unpriced")
+    # The first night reaches only the first call.
+    monkeypatch.setattr(
+        "panoptes.store.housekeeping._previous_month_start_ms", lambda _now: at(2026, 1, 10)
+    )
+    assert (await housekeep(engine, NOW)).model_calls == 1
+    async with engine.connect() as conn:
+        rows = (await conn.execute(sa.select(schema.spend_months))).all()
+    assert [tuple(row) for row in rows] == [("2026-01", 1_000, 110, 1, False)]
+    monkeypatch.undo()
+    await keep(engine, runs=7)
+    assert (await housekeep(engine, NOW)).model_calls == 1
+    async with engine.connect() as conn:
+        rows = (await conn.execute(sa.select(schema.spend_months))).all()
+        history = await month_history(conn, NOW)
+    assert [tuple(row) for row in rows] == [("2026-01", 1_000, 220, 2, True)]
+    assert history == [MonthSpend("2026-01", "0.001000", False, 220)]
