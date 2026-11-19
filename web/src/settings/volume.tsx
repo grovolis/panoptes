@@ -14,9 +14,9 @@ import {
 } from "./labels";
 import { LevelField, type Pipeline } from "./watching";
 import {
-  Button,
   ErrorAlert,
   Panel,
+  SaveBar,
   TextField,
   messageOf,
   useAction,
@@ -321,22 +321,25 @@ function CustomValues(props: {
     pipeline.values[FIRST_SIGHTINGS] === true,
   );
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [saved, setSaved] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [restart, setRestart] = useState("");
   const { busy, error, setError, run } = useAction();
   const checkId = useId();
 
+  const changes: Record<string, number | boolean | null> = {};
+  for (const [name, text] of Object.entries(form)) {
+    const value = asNumber(text);
+    if (value !== pipeline.values[name]) changes[name] = value;
+  }
+  if (firstSightings !== (pipeline.values[FIRST_SIGHTINGS] === true)) {
+    changes[FIRST_SIGHTINGS] = firstSightings;
+  }
+
   function submit(event: Event) {
     event.preventDefault();
-    setSaved(null);
+    setSaved(false);
+    setRestart("");
     setFieldErrors({});
-    const changes: Record<string, number | boolean | null> = {};
-    for (const [name, text] of Object.entries(form)) {
-      const value = asNumber(text);
-      if (value !== pipeline.values[name]) changes[name] = value;
-    }
-    if (firstSightings !== (pipeline.values[FIRST_SIGHTINGS] === true)) {
-      changes[FIRST_SIGHTINGS] = firstSightings;
-    }
     void run(async () => {
       try {
         const answer =
@@ -346,7 +349,8 @@ function CustomValues(props: {
         await props.onSaved(answer);
         setForm(asText(answer.values, PRESET_SETTINGS));
         setFirstSightings(answer.values[FIRST_SIGHTINGS] === true);
-        setSaved(`Settings saved.${restartNote(pipeline, answer)}`);
+        setSaved(true);
+        setRestart(restartNote(pipeline, answer).trim());
       } catch (refused) {
         if (refused instanceof ApiError && refused.fields !== undefined) {
           setFieldErrors(refused.fields);
@@ -430,17 +434,14 @@ function CustomValues(props: {
             </div>
           )}
           <ErrorAlert message={error} />
-          {saved !== null && (
-            <p role="status" class="notice ok">
-              {saved}
-            </p>
-          )}
+          {restart !== "" && <p class="notice">{restart}</p>}
         </div>
-        <div class="panel-actions">
-          <Button type="submit" primary disabled={busy}>
-            Save values
-          </Button>
-        </div>
+        <SaveBar
+          changed={Object.keys(changes).length > 0}
+          busy={busy}
+          saved={saved}
+          label="Save values"
+        />
       </form>
     </Panel>
   );

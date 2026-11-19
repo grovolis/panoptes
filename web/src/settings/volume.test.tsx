@@ -1,8 +1,20 @@
-import { fireEvent, render, screen, within } from "@testing-library/preact";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import { App } from "../app";
-import { fill, press, signedInRoutes, stubApi } from "../test-helpers";
+import {
+  fill,
+  press,
+  saveSentence,
+  signedInRoutes,
+  stubApi,
+} from "../test-helpers";
 
 type Routes = Parameters<typeof stubApi>[0];
 
@@ -246,12 +258,31 @@ test("edits custom values through the pipeline route", async () => {
   });
   fill("Sample lines sent with each problem", "5");
   press("Save values");
-  expect(await screen.findByText("Settings saved.")).toBeInTheDocument();
+  await waitFor(() => {
+    expect(saveSentence("Save values")).toBe("Saved.");
+  });
   expect(fetched.to("PATCH /api/settings/pipeline")[0]?.body).toEqual({
     triage_samples: 5,
   });
   expect(fetched.to("GET /api/settings/volume")).toHaveLength(2);
   expect(screen.getByRole("radio", { name: "Custom" })).toBeChecked();
+});
+
+test("the custom values' save bar says whether anything has changed", async () => {
+  await open({
+    "PATCH /api/settings/pipeline": {
+      body: { ...pipeline, values: { ...VALUES, triage_samples: 5 } },
+    },
+  });
+  expect(saveSentence("Save values")).toBe("Nothing has changed yet.");
+  fill("Sample lines sent with each problem", "5");
+  expect(saveSentence("Save values")).toBe("You have unsaved changes.");
+  press("Save values");
+  await waitFor(() => {
+    expect(saveSentence("Save values")).toBe("Saved.");
+  });
+  fill("Sample lines sent with each problem", "6");
+  expect(saveSentence("Save values")).toBe("You have unsaved changes.");
 });
 
 test("shows the hub's sentence under a custom field it refused", async () => {
@@ -289,7 +320,9 @@ test("has a control for first sightings", async () => {
   expect(box).not.toBeChecked();
   fireEvent.click(box);
   press("Save values");
-  expect(await screen.findByText("Settings saved.")).toBeInTheDocument();
+  await waitFor(() => {
+    expect(saveSentence("Save values")).toBe("Saved.");
+  });
   expect(fetched.to("PATCH /api/settings/pipeline")[0]?.body).toEqual({
     triage_first_sightings: true,
   });
@@ -344,7 +377,9 @@ test("watching leaves out the preset settings", async () => {
     screen.queryByLabelText("Seconds between runs"),
   ).not.toBeInTheDocument();
   expect(
-    screen.getByRole("link", { name: "Volume and privacy" }),
+    within(
+      screen.getByText(/The settings a volume preset sets are on/),
+    ).getByRole("link", { name: "Volume and privacy" }),
   ).toHaveAttribute("href", "/settings/volume");
 });
 

@@ -806,6 +806,114 @@ textarea.input {
   font-size: 13px;
 }
 
+/* A settings page: from 880 px the list of pages stands at the left, so that
+   moving between them needs no return to the index. */
+.settings-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: var(--s5);
+}
+
+.settings-main {
+  display: grid;
+  gap: var(--s5);
+  min-width: 0;
+  max-width: 760px;
+}
+
+.settings-nav {
+  position: sticky;
+  top: var(--s5);
+  display: grid;
+}
+
+.settings-nav a {
+  padding: var(--s2) 0;
+  border-bottom: 1px solid var(--rule);
+  color: var(--ink2);
+  font-weight: 500;
+}
+
+.settings-nav a:hover {
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.settings-nav a[aria-current="page"] {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+@media (max-width: 879px) {
+  .settings-nav {
+    display: none;
+  }
+}
+
+@media (min-width: 880px) {
+  .settings-layout {
+    grid-template-columns: 200px minmax(0, 1fr);
+    gap: var(--s7);
+  }
+}
+
+@media (min-width: 720px) {
+  .settings-layout .fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+}
+
+/* One Save at the foot of a form, over an ink rule, with the sentence that
+   says whether anything has changed. */
+.save-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+  padding: var(--s4);
+  border-top: 1px solid var(--ink);
+}
+
+.save-bar p {
+  color: var(--ink2);
+}
+
+@media (max-width: 719px) {
+  .save-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+/* A stored secret: it says it is stored and is never shown, with Replace and
+   Remove at its side. */
+.secret-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: var(--s3) 0;
+  border-top: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+}
+
+.secret-row > p {
+  min-width: 0;
+}
+
+.secret-row > p b {
+  font-weight: 600;
+}
+
+.secret-row > p span {
+  display: block;
+  color: var(--ink2);
+  font-size: 13px;
+}
+
 /* Notices sit on the wash. One that must be read starts with the amber mark,
    one that reports something done with the done mark, and information has
    none. */
@@ -2979,6 +3087,12 @@ td.act {
 
   .settings-index a {
     display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .settings-nav a {
+    display: flex;
     align-items: center;
     min-height: 44px;
   }

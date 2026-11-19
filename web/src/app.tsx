@@ -16,6 +16,7 @@ import { Link, match, navigate, usePath } from "./router";
 import { IgnoreRules } from "./rules/rules";
 import { AccountSettings } from "./settings/account";
 import { SettingsIndex } from "./settings/index";
+import { SettingsLayout } from "./settings/layout";
 import { ModelProviders } from "./settings/model";
 import { Diagnostics } from "./settings/diagnostics";
 import { DryRun } from "./settings/dry-run";
@@ -68,15 +69,6 @@ function Unavailable(props: { onRetry: () => void }) {
         <Button onClick={props.onRetry}>Try again</Button>
       </div>
     </main>
-  );
-}
-
-function Crumbs() {
-  return (
-    <nav class="crumbs" aria-label="Breadcrumb">
-      <Link href="/settings">Settings</Link>
-      <span aria-hidden="true">/</span>
-    </nav>
   );
 }
 
@@ -149,12 +141,9 @@ function pageFor(
     return {
       current: "settings",
       body: (
-        <>
-          <PageHead title="Model providers">
-            <Crumbs />
-          </PageHead>
+        <SettingsLayout title="Model providers">
           <ModelProviders />
-        </>
+        </SettingsLayout>
       ),
     };
   }
@@ -162,12 +151,9 @@ function pageFor(
     return {
       current: "settings",
       body: (
-        <>
-          <PageHead title="Volume and privacy">
-            <Crumbs />
-          </PageHead>
+        <SettingsLayout title="Volume and privacy">
           <VolumePrivacy />
-        </>
+        </SettingsLayout>
       ),
     };
   }
@@ -175,12 +161,9 @@ function pageFor(
     return {
       current: "settings",
       body: (
-        <>
-          <PageHead title="Spending">
-            <Crumbs />
-          </PageHead>
+        <SettingsLayout title="Spending">
           <Spending />
-        </>
+        </SettingsLayout>
       ),
     };
   }
@@ -209,12 +192,9 @@ function pageFor(
     return {
       current: "settings",
       body: (
-        <>
-          <PageHead title="Notifications">
-            <Crumbs />
-          </PageHead>
+        <SettingsLayout title="Notifications">
           <Notifications />
-        </>
+        </SettingsLayout>
       ),
     };
   }
@@ -222,12 +202,9 @@ function pageFor(
     return {
       current: "settings",
       body: (
-        <>
-          <PageHead title="Dry run">
-            <Crumbs />
-          </PageHead>
+        <SettingsLayout title="Dry run">
           <DryRun />
-        </>
+        </SettingsLayout>
       ),
     };
   }
@@ -235,12 +212,9 @@ function pageFor(
     return {
       current: "settings",
       body: (
-        <>
-          <PageHead title="Watching">
-            <Crumbs />
-          </PageHead>
+        <SettingsLayout title="Watching">
           <Watching />
-        </>
+        </SettingsLayout>
       ),
     };
   }
@@ -248,12 +222,9 @@ function pageFor(
     return {
       current: "settings",
       body: (
-        <>
-          <PageHead title="Diagnostics">
-            <Crumbs />
-          </PageHead>
+        <SettingsLayout title="Diagnostics">
           <Diagnostics />
-        </>
+        </SettingsLayout>
       ),
     };
   }
@@ -261,12 +232,9 @@ function pageFor(
     return {
       current: "settings",
       body: (
-        <>
-          <PageHead title="Account and security">
-            <Crumbs />
-          </PageHead>
+        <SettingsLayout title="Account and security">
           <AccountSettings onLeave={onLeave} />
-        </>
+        </SettingsLayout>
       ),
     };
   }

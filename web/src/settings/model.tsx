@@ -7,10 +7,12 @@ import {
   ErrorAlert,
   Fact,
   Panel,
+  SaveBar,
   TextField,
   messageOf,
   useAction,
 } from "../ui";
+import { SecretField, take } from "./channels";
 
 type Capability = "json_schema" | "json_object" | "prompt_only";
 
@@ -437,19 +439,28 @@ export function KeyField(props: {
   // The jobs whose saved preset this is, which removing the key stops.
   usedBy?: Job[];
   pending?: PendingKey;
+  // Told whether a key is typed and not yet saved, never what it is.
+  onTyped?: (typed: boolean) => void;
 }) {
-  const [key, setKey] = useState("");
+  const field = useRef<HTMLInputElement>(null);
+  const [typed, setTyped] = useState(false);
   const [replacing, setReplacing] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [refusal, setRefusal] = useState<string | undefined>(undefined);
   const { busy, error, setError, run } = useAction();
   const confirmId = useId();
   const path = `/api/settings/model/keys/${encodeURIComponent(props.preset.id)}`;
+  const { onTyped } = props;
+
+  function noteTyped(now: boolean) {
+    setTyped(now);
+    onTyped?.(now);
+  }
 
   async function send(): Promise<boolean> {
-    // Out of the page's state before the request goes, whatever comes back.
-    const sent = key;
-    setKey("");
+    // Out of the field before the request goes, whatever comes back.
+    const sent = take(field);
+    noteTyped(false);
     setRefusal(undefined);
     setError(null);
     try {
@@ -471,11 +482,19 @@ export function KeyField(props: {
   const { pending } = props;
   useEffect(() => {
     if (pending === undefined) return undefined;
-    pending.current = key === "" ? null : send;
+    pending.current = typed ? send : null;
     return () => {
       pending.current = null;
     };
   });
+
+  // A field that goes away takes what was typed in it with it.
+  useEffect(
+    () => () => {
+      onTyped?.(false);
+    },
+    [onTyped],
+  );
 
   if (props.preset.auth === "none") {
     return <p class="muted">This provider takes no key.</p>;
@@ -498,15 +517,40 @@ export function KeyField(props: {
 
   if (props.keySet && !replacing) {
     return (
-      <div class="key-field stack">
-        <p>A key is set.</p>
-        {confirming ? (
+      <div class="stack">
+        <div class="secret-row">
+          <p>
+            <b>A key is stored.</b>
+            <span>It is sealed on the hub and never shown again.</span>
+          </p>
+          {!confirming && (
+            <div class="actions">
+              <Button
+                onClick={() => {
+                  setError(null);
+                  setReplacing(true);
+                }}
+              >
+                Replace key
+              </Button>
+              <Button
+                onClick={() => {
+                  setError(null);
+                  setConfirming(true);
+                }}
+              >
+                Remove key
+              </Button>
+            </div>
+          )}
+        </div>
+        {confirming && (
           <div class="confirm" role="group" aria-labelledby={confirmId}>
             <p id={confirmId}>
               Remove the key? {stopsSentence(props.usedBy ?? ["triage"])}
             </p>
             <div class="actions">
-              <Button primary disabled={busy} onClick={remove}>
+              <Button disabled={busy} onClick={remove}>
                 Remove
               </Button>
               <Button
@@ -517,25 +561,6 @@ export function KeyField(props: {
                 Keep
               </Button>
             </div>
-          </div>
-        ) : (
-          <div class="actions">
-            <Button
-              onClick={() => {
-                setError(null);
-                setReplacing(true);
-              }}
-            >
-              Replace key
-            </Button>
-            <Button
-              onClick={() => {
-                setError(null);
-                setConfirming(true);
-              }}
-            >
-              Remove key
-            </Button>
           </div>
         )}
         <ErrorAlert message={error} />
@@ -554,22 +579,23 @@ export function KeyField(props: {
         }
       }}
     >
-      <TextField
+      <SecretField
         label="Key"
-        type="password"
-        autocomplete="off"
-        value={key}
+        inputRef={field}
         error={refusal}
-        onInput={setKey}
+        onEdit={() => {
+          noteTyped((field.current?.value ?? "") !== "");
+        }}
       />
       <div class="actions">
-        <Button primary disabled={busy} onClick={save}>
+        <Button disabled={busy} onClick={save}>
           Save key
         </Button>
         {replacing && (
           <Button
             onClick={() => {
-              setKey("");
+              take(field);
+              noteTyped(false);
               setRefusal(undefined);
               setReplacing(false);
             }}
@@ -758,6 +784,9 @@ export function ModelProviders() {
   const { busy, error, setError, run } = useAction();
   const triageKey = useRef<(() => Promise<boolean>) | null>(null);
   const digestKey = useRef<(() => Promise<boolean>) | null>(null);
+  // Whether each job's key field holds a key not yet saved, which Save sends.
+  const [triageTyped, setTriageTyped] = useState(false);
+  const [digestTyped, setDigestTyped] = useState(false);
 
   useEffect(() => {
     Promise.all([
@@ -861,6 +890,7 @@ export function ModelProviders() {
         preset={preset}
         keySet={keys[preset.id] ?? false}
         pending={job === "triage" ? triageKey : digestKey}
+        onTyped={job === "triage" ? setTriageTyped : setDigestTyped}
         usedBy={(["triage", "digest"] as const).filter(
           (j) => saved[j].preset === preset.id,
         )}
@@ -976,16 +1006,15 @@ export function ModelProviders() {
           "digest_max_tokens",
         ]}
       />
-      {done && (
-        <p role="status" class="notice ok">
-          Saved.
-        </p>
-      )}
-      <div class="actions form-actions">
-        <Button type="submit" primary disabled={busy}>
-          Save
-        </Button>
-      </div>
+      <SaveBar
+        changed={
+          Object.keys(changesOf(saved, form)).length > 0 ||
+          triageTyped ||
+          digestTyped
+        }
+        busy={busy}
+        saved={done}
+      />
     </form>
   );
 }

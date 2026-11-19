@@ -1,6 +1,6 @@
 import { Link } from "../router";
 
-const PAGES: { title: string; href: string; sentence: string }[] = [
+export const PAGES: { title: string; href: string; sentence: string }[] = [
   {
     title: "Model providers",
     href: "/settings/model",

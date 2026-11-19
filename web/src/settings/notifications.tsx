@@ -1,7 +1,7 @@
 import { useState } from "preact/hooks";
 
 import { api } from "../api";
-import { Button, ErrorAlert, Panel, TextField, useAction } from "../ui";
+import { ErrorAlert, Panel, SaveBar, TextField, useAction } from "../ui";
 import {
   ChannelForm,
   ChannelList,
@@ -52,22 +52,24 @@ function changedOnly(
 function useSettingsSave(
   stored: NotificationSettings,
   onSaved: (settings: NotificationSettings) => void,
-  savedWords: string,
 ) {
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [result, setResult] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
   const action = useAction();
+
+  function changed(form: Record<string, unknown>): boolean {
+    return Object.keys(changedOnly(form, stored)).length > 0;
+  }
 
   function save(form: Record<string, unknown>) {
     if (action.busy) return;
-    setResult(null);
     setErrors({});
     const changes = changedOnly(form, stored);
     if (Object.keys(changes).length === 0) {
       action.setError(null);
-      setResult("Nothing has changed.");
       return;
     }
+    setSaved(false);
     void action.run(async () => {
       let answer: NotificationsBody;
       try {
@@ -78,16 +80,15 @@ function useSettingsSave(
         throw caught;
       }
       onSaved(answer.settings);
-      setResult(savedWords);
+      setSaved(true);
     });
   }
-  return { errors, result, save, ...action };
+  return { errors, saved, changed, save, ...action };
 }
 
-// Under a panel's fields: the hub's refusal, and whether the Save took.
+// Under a panel's fields: the hub's refusal.
 function SaveStatus(props: {
   error: string | null;
-  result: string | null;
   errors: Record<string, string>;
   shown: string[];
 }) {
@@ -95,9 +96,6 @@ function SaveStatus(props: {
     <>
       <ErrorAlert message={props.error} />
       <Leftover errors={props.errors} shown={props.shown} />
-      <p role="status" aria-live="polite" class="result notice ok">
-        {props.result}
-      </p>
     </>
   );
 }
@@ -110,17 +108,22 @@ function AlertSettings(props: {
   const [perHour, setPerHour] = useState(String(stored.alerts_per_hour));
   const [coolDown, setCoolDown] = useState(String(stored.cool_down_minutes));
   const [baseUrl, setBaseUrl] = useState(stored.base_url ?? "");
-  const saving = useSettingsSave(
-    stored,
-    (settings) => {
-      setPerHour(String(settings.alerts_per_hour));
-      setCoolDown(String(settings.cool_down_minutes));
-      setBaseUrl(settings.base_url ?? "");
-      props.onSaved(settings);
-    },
-    "Alert settings saved.",
-  );
+  const saving = useSettingsSave(stored, (settings) => {
+    setPerHour(String(settings.alerts_per_hour));
+    setCoolDown(String(settings.cool_down_minutes));
+    setBaseUrl(settings.base_url ?? "");
+    props.onSaved(settings);
+  });
   const { errors } = saving;
+
+  function form() {
+    const typed = baseUrl.trim();
+    return {
+      alerts_per_hour: whole(perHour),
+      cool_down_minutes: whole(coolDown),
+      base_url: typed === "" ? null : typed,
+    };
+  }
 
   return (
     <Panel title="Alerts">
@@ -128,12 +131,7 @@ function AlertSettings(props: {
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
-          const typed = baseUrl.trim();
-          saving.save({
-            alerts_per_hour: whole(perHour),
-            cool_down_minutes: whole(coolDown),
-            base_url: typed === "" ? null : typed,
-          });
+          saving.save(form());
         }}
       >
         <div class="body stack">
@@ -165,16 +163,16 @@ function AlertSettings(props: {
           />
           <SaveStatus
             error={saving.error}
-            result={saving.result}
             errors={errors}
             shown={["alerts_per_hour", "cool_down_minutes", "base_url"]}
           />
         </div>
-        <div class="panel-actions">
-          <Button type="submit" primary disabled={saving.busy}>
-            Save alert settings
-          </Button>
-        </div>
+        <SaveBar
+          changed={saving.changed(form())}
+          busy={saving.busy}
+          saved={saving.saved}
+          label="Save alert settings"
+        />
       </form>
     </Panel>
   );
@@ -189,17 +187,21 @@ function DigestSettings(props: {
   const [zone, setZone] = useState(stored.digest_timezone);
   const [allClear, setAllClear] = useState(stored.all_clear);
   const zones = timezones();
-  const saving = useSettingsSave(
-    stored,
-    (settings) => {
-      setTime(settings.digest_time);
-      setZone(settings.digest_timezone);
-      setAllClear(settings.all_clear);
-      props.onSaved(settings);
-    },
-    "Digest settings saved.",
-  );
+  const saving = useSettingsSave(stored, (settings) => {
+    setTime(settings.digest_time);
+    setZone(settings.digest_timezone);
+    setAllClear(settings.all_clear);
+    props.onSaved(settings);
+  });
   const { errors } = saving;
+
+  function form() {
+    return {
+      digest_time: time.trim(),
+      digest_timezone: zone.trim(),
+      all_clear: allClear,
+    };
+  }
   const zoneHint = "The digest's time is read in this timezone.";
 
   // A zone the hub knows and the browser does not list is still offered.
@@ -214,11 +216,7 @@ function DigestSettings(props: {
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
-          saving.save({
-            digest_time: time.trim(),
-            digest_timezone: zone.trim(),
-            all_clear: allClear,
-          });
+          saving.save(form());
         }}
       >
         <div class="body stack">
@@ -268,16 +266,16 @@ function DigestSettings(props: {
           )}
           <SaveStatus
             error={saving.error}
-            result={saving.result}
             errors={errors}
             shown={["digest_time", "digest_timezone", "all_clear"]}
           />
         </div>
-        <div class="panel-actions">
-          <Button type="submit" primary disabled={saving.busy}>
-            Save digest settings
-          </Button>
-        </div>
+        <SaveBar
+          changed={saving.changed(form())}
+          busy={saving.busy}
+          saved={saving.saved}
+          label="Save digest settings"
+        />
       </form>
     </Panel>
   );

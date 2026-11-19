@@ -5,9 +5,9 @@ import { count, usd } from "../format";
 import { ModelLine, type ModelStatus } from "../model-status";
 import { Link } from "../router";
 import {
-  Button,
   ErrorAlert,
   Panel,
+  SaveBar,
   State,
   TextField,
   messageOf,
@@ -103,13 +103,20 @@ export function Spending() {
   const [dollars, setDollars] = useState("");
   const [tokens, setTokens] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [saved, setSaved] = useState<string | null>(null);
+  // The caps as the hub last took them, which the fields are compared with.
+  const [stored, setStored] = useState({ dollars: "", tokens: "" });
+  const [saved, setSaved] = useState(false);
   const { busy, error, setError, run } = useAction();
 
   function show(body: Spend) {
+    const caps = {
+      dollars: capText(body.cap_usd),
+      tokens: body.token_cap === null ? "" : String(body.token_cap),
+    };
     setSpend(body);
-    setDollars(capText(body.cap_usd));
-    setTokens(body.token_cap === null ? "" : String(body.token_cap));
+    setStored(caps);
+    setDollars(caps.dollars);
+    setTokens(caps.tokens);
   }
 
   useEffect(() => {
@@ -135,9 +142,10 @@ export function Spending() {
 
   function submit(event: Event) {
     event.preventDefault();
-    setSaved(null);
+    setSaved(false);
     setFieldErrors({});
     const typed = dollars.trim();
+    const sent = { dollars, tokens };
     void run(async () => {
       try {
         await api("PATCH", "/api/settings/model", {
@@ -151,7 +159,8 @@ export function Spending() {
         setError(messageOf(refused));
         return;
       }
-      setSaved("Caps saved.");
+      setStored(sent);
+      setSaved(true);
       try {
         // The state is the hub's to say, so it is read again, not worked out.
         show(await api<Spend>("GET", "/api/settings/spend"));
@@ -239,15 +248,12 @@ export function Spending() {
               <Link href="/settings/notifications">Notifications</Link>.
             </p>
             <ErrorAlert message={error} />
-            <p role="status" aria-live="polite" class="result notice ok">
-              {saved}
-            </p>
           </div>
-          <div class="panel-actions">
-            <Button type="submit" primary disabled={busy}>
-              Save
-            </Button>
-          </div>
+          <SaveBar
+            changed={dollars !== stored.dollars || tokens !== stored.tokens}
+            busy={busy}
+            saved={saved}
+          />
         </form>
       </Panel>
     </div>

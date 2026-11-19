@@ -799,7 +799,7 @@ test("sets one provider for both jobs and a key", async () => {
   expect(fetched.to("PATCH /api/settings/model")).toHaveLength(0);
   fill("Key", KEY);
   press("Save key");
-  expect(await screen.findByText("A key is set.")).toBeInTheDocument();
+  expect(await screen.findByText("A key is stored.")).toBeInTheDocument();
   expect(fetched.to("PUT /api/settings/model/keys/anthropic")[0]?.body).toEqual(
     { key: KEY },
   );
