@@ -217,7 +217,10 @@ pre,
   border-radius: var(--r);
   background: var(--page);
   color: var(--ink);
-  font: 500 14px/1 var(--sans);
+  font-family: var(--sans);
+  font-size: var(--t-14);
+  font-weight: 500;
+  line-height: 1;
   cursor: pointer;
 }
 
@@ -440,7 +443,15 @@ footer.hub {
   max-width: 720px;
 }
 
-/* A section is a heading over an ink rule, then rows on hairlines; no box. */
+/* A surface is the one box: a raised ground on a hairline, with the lowest
+   depth. */
+.surface {
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  background: var(--surface);
+  box-shadow: var(--sh-1);
+}
+
 .panel {
   min-width: 0;
 }
@@ -450,8 +461,8 @@ footer.hub {
   flex-wrap: wrap;
   align-items: baseline;
   gap: var(--s3);
-  padding: var(--s2) var(--s4) var(--s3);
-  border-bottom: 1px solid var(--ink);
+  padding: 16px 20px 12px;
+  border-bottom: 1px solid var(--line);
 }
 
 .panel > header h2 {
@@ -586,6 +597,73 @@ footer.hub {
   font-weight: 500;
 }
 
+/* A part of a pattern that varies, such as an address or a number. */
+.tok {
+  display: inline-block;
+  margin: 0 1px;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-tag);
+  background: var(--sunk);
+  color: var(--ink2);
+  font: 500 0.8em/1.5 var(--mono);
+  vertical-align: 1px;
+}
+
+/* One message, held a few seconds, with Undo where the change can be taken
+   back. */
+.toaster {
+  position: fixed;
+  z-index: 30;
+  bottom: calc(var(--s5) + env(safe-area-inset-bottom, 0px));
+  left: 50%;
+  display: flex;
+  justify-content: center;
+  width: max-content;
+  max-width: calc(100vw - 2 * var(--s4));
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.toast {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 10px 10px var(--s4);
+  border-radius: var(--r-control);
+  background: var(--ink);
+  box-shadow: var(--sh-pop);
+  color: var(--page);
+  font-size: var(--t-14);
+  font-weight: 500;
+  pointer-events: auto;
+  animation: toast-in 0.25s ease-out;
+}
+
+.toast button {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-tag);
+  background: color-mix(in srgb, var(--page) 16%, transparent);
+  color: var(--page);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.toast button:focus-visible {
+  outline: 2px solid var(--page);
+  outline-offset: 2px;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+
 /* Buttons */
 .btn {
   display: inline-flex;
@@ -594,17 +672,29 @@ footer.hub {
   gap: var(--s2);
   min-height: 34px;
   padding: 0 14px;
-  border: 1px solid var(--edge);
-  border-radius: 8px;
-  background: var(--page);
+  border: 1px solid var(--line2);
+  border-radius: var(--r-control);
+  background: var(--surface);
+  box-shadow: var(--sh-1);
   color: var(--ink);
-  font: 500 14px/1 var(--sans);
+  font-family: var(--sans);
+  font-size: var(--t-14);
+  font-weight: 550;
+  line-height: 1;
   white-space: nowrap;
   cursor: pointer;
+  transition:
+    background 0.12s,
+    border-color 0.12s,
+    transform 0.08s;
 }
 
 .btn:hover {
-  border-color: var(--ink2);
+  border-color: color-mix(in srgb, var(--ink) 28%, transparent);
+}
+
+.btn:active {
+  transform: translateY(1px);
 }
 
 /* Filled in ink: what completes a form or a step it asked to confirm, such
@@ -615,10 +705,20 @@ footer.hub {
   color: var(--page);
 }
 
+.btn.primary:hover {
+  background: color-mix(in srgb, var(--ink) 88%, var(--page));
+}
+
 .btn.quiet {
   border-color: transparent;
   background: transparent;
+  box-shadow: none;
   color: var(--ink2);
+}
+
+.btn.quiet:hover {
+  background: var(--sunk);
+  color: var(--ink);
 }
 
 /* Disabled reads as its own state, in colours rather than a fade. */
@@ -626,8 +726,10 @@ footer.hub {
 .btn[aria-disabled="true"]:hover {
   border-color: var(--line);
   background: var(--sunk);
+  box-shadow: none;
   color: var(--ink2);
   cursor: not-allowed;
+  transform: none;
 }
 
 .actions {
@@ -672,7 +774,10 @@ a.hint {
   border-radius: 8px;
   background: var(--page);
   color: var(--ink);
-  font: 400 14px var(--sans);
+  font-family: var(--sans);
+  font-size: var(--t-14);
+  font-weight: 400;
+  line-height: normal;
 }
 
 .input:focus {
@@ -2633,7 +2738,6 @@ a.btn.quiet:hover {
   }
 }
 
-
 .issue-page .panel > header .aside {
   display: flex;
   flex-wrap: wrap;
@@ -3134,7 +3238,8 @@ td.act {
 
 /* On a touch screen every control is a 44 px target. */
 @media (pointer: coarse) {
-  .btn {
+  .btn,
+  .toast button {
     min-height: 44px;
   }
 

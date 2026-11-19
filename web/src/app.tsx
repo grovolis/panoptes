@@ -27,6 +27,7 @@ import { VolumePrivacy } from "./settings/volume";
 import { Watching } from "./settings/watching";
 import { Wizard } from "./setup/wizard";
 import { Bare, type Section, Shell } from "./shell";
+import { Toaster } from "./toast";
 import { Button, PageHead, State, useTitle } from "./ui";
 
 type AuthState = {
@@ -275,7 +276,7 @@ function SetupAccount(props: { onLeave: () => void }) {
   );
 }
 
-export function App() {
+function Screens() {
   const [screen, setScreen] = useState<Screen>({ kind: "loading" });
   const [recoveryCodesLeft, setRecoveryCodesLeft] = useState<number | null>(
     null,
@@ -368,4 +369,13 @@ export function App() {
       );
     }
   }
+}
+
+export function App() {
+  return (
+    <>
+      <Screens />
+      <Toaster />
+    </>
+  );
 }

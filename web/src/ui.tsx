@@ -1,4 +1,4 @@
-import type { ComponentChildren } from "preact";
+import type { ComponentChildren, JSX } from "preact";
 import { useId, useLayoutEffect, useState } from "preact/hooks";
 
 import { ApiError } from "./api";
@@ -152,6 +152,7 @@ export function Button(props: {
   disabled?: boolean;
   primary?: boolean;
   quiet?: boolean;
+  icon?: JSX.Element;
 }) {
   const disabled = props.disabled ?? false;
   const variant =
@@ -171,6 +172,7 @@ export function Button(props: {
         props.onClick?.();
       }}
     >
+      {props.icon}
       {props.children}
     </button>
   );
@@ -233,7 +235,7 @@ export function Panel(props: {
 }) {
   const id = useId();
   return (
-    <section class="panel" aria-labelledby={id}>
+    <section class="panel surface" aria-labelledby={id}>
       <header>
         <h2 id={id}>{props.title}</h2>
         {props.aside !== undefined && <div class="aside">{props.aside}</div>}

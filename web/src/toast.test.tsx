@@ -1,0 +1,93 @@
+import { act, fireEvent, render, screen } from "@testing-library/preact";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+import { Toaster, useToast } from "./toast";
+
+function Trigger(props: { message: string; undo?: () => void }) {
+  const toast = useToast();
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        toast(props.message, props.undo);
+      }}
+    >
+      Go {props.message}
+    </button>
+  );
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+test("shows a message and hides it after five seconds", async () => {
+  render(
+    <>
+      <Trigger message="Muted" />
+      <Toaster />
+    </>,
+  );
+  const region = document.querySelector(".toaster");
+  expect(region).toHaveAttribute("aria-live", "polite");
+  expect(screen.queryByRole("status")).toBeNull();
+  fireEvent.click(screen.getByText("Go Muted"));
+  expect(screen.getByRole("status")).toHaveTextContent("Muted");
+  expect(region).toContainElement(screen.getByRole("status"));
+  await act(() => {
+    vi.advanceTimersByTime(4900);
+  });
+  expect(region).toHaveTextContent("Muted");
+  await act(() => {
+    vi.advanceTimersByTime(200);
+  });
+  expect(screen.queryByRole("status")).toBeNull();
+});
+
+test("offers Undo only when given one, and calls it once", () => {
+  const undo = vi.fn();
+  render(
+    <>
+      <Trigger message="Plain" />
+      <Trigger message="Muted" undo={undo} />
+      <Toaster />
+    </>,
+  );
+  fireEvent.click(screen.getByText("Go Plain"));
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  fireEvent.click(screen.getByText("Go Muted"));
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  expect(undo).toHaveBeenCalledTimes(1);
+  // Taking it back closes the message, so it cannot be taken twice.
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+});
+
+test("a second message replaces the first and restarts the clock", async () => {
+  render(
+    <>
+      <Trigger message="First" />
+      <Trigger message="Second" />
+      <Toaster />
+    </>,
+  );
+  const region = document.querySelector(".toaster");
+  fireEvent.click(screen.getByText("Go First"));
+  await act(() => {
+    vi.advanceTimersByTime(3000);
+  });
+  fireEvent.click(screen.getByText("Go Second"));
+  expect(region).toHaveTextContent("Second");
+  expect(region).not.toHaveTextContent("First");
+  await act(() => {
+    vi.advanceTimersByTime(3000);
+  });
+  expect(region).toHaveTextContent("Second");
+  await act(() => {
+    vi.advanceTimersByTime(2100);
+  });
+  expect(region).toBeEmptyDOMElement();
+});

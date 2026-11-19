@@ -349,3 +349,12 @@ test("the fonts' licence ships with them", () => {
   expect(licence).toContain("SIL OPEN FONT LICENSE Version 1.1");
   expect(licence).toContain("Vercel");
 });
+
+test("controls take their type longhand, so that they keep the root's features", () => {
+  // The font shorthand would reset ss01 and the tabular figures to normal.
+  for (const rule of rules(css)) {
+    if (!rule.selectors.some((s) => /^(\.menu-button|\.btn|\.input)$/.test(s)))
+      continue;
+    expect(rule.body, rule.selectors.join(", ")).not.toMatch(/(^|[\s;])font:/);
+  }
+});

@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
+import { ClockIcon } from "./icons";
 import { Button, Fact, Panel, SaveBar, State, TextField } from "./ui";
 
 test("a field with an error is described by its message", () => {
@@ -130,4 +131,24 @@ test("a save bar's button is the one filled button of its form", () => {
   const filled = container.querySelectorAll("form .btn.primary");
   expect(filled).toHaveLength(1);
   expect(filled[0]).toHaveTextContent("Save changes");
+});
+
+test("a panel is a surface", () => {
+  render(
+    <Panel title="Sources">
+      <p>Body</p>
+    </Panel>,
+  );
+  const panel = screen.getByRole("region", { name: "Sources" });
+  expect(panel).toHaveClass("panel", "surface");
+  expect(panel).not.toHaveClass("card");
+});
+
+test("a button with an icon shows it before its label", () => {
+  render(<Button icon={<ClockIcon />}>Snooze</Button>);
+  const button = screen.getByRole("button", { name: "Snooze" });
+  const svg = button.querySelector("svg");
+  expect(svg).not.toBeNull();
+  expect(svg?.nextSibling?.textContent).toBe("Snooze");
+  expect(button.firstChild).toBe(svg);
 });
