@@ -79,6 +79,8 @@ type TextFieldProps = {
   required?: boolean;
   // A code to type from another screen, set large and spaced for reading by eye.
   code?: boolean;
+  // The id of a datalist of suggestions.
+  list?: string;
 };
 
 export function TextField(props: TextFieldProps) {
@@ -99,6 +101,7 @@ export function TextField(props: TextFieldProps) {
     required: props.required ?? false,
     autocomplete: props.autocomplete,
     inputmode: props.inputmode,
+    list: props.list,
     spellcheck: false,
     autocapitalize: "off" as const,
     // Recovery codes and user names are not words; Safari on a phone would correct them.

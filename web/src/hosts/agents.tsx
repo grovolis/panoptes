@@ -1,23 +1,16 @@
+import type { ComponentChildren } from "preact";
 import { useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
-import { kindName } from "../format";
-import { sourceState } from "../states";
-import {
-  Button,
-  CopyButton,
-  ErrorAlert,
-  State,
-  TextField,
-  useAction,
-} from "../ui";
 import {
   ConfirmBox,
   Leftover,
   RowButton,
   refusedFields,
   whole,
-} from "./channels";
+} from "../settings/channels";
+import { Button, CopyButton, ErrorAlert, TextField, useAction } from "../ui";
+import { HostFrame, NetworkBox, NetworkField, type RowContext } from "./frame";
 import type { Source } from "./sources";
 
 export const HOST_KIND = "docker_agent";
@@ -35,7 +28,11 @@ function hostPath(id: number): string {
   return `${HOSTS}/${String(id)}`;
 }
 
-export type NewHost = { name: string; port: number | string };
+export type NewHost = {
+  name: string;
+  port: number | string;
+  network?: string;
+};
 
 // What the page's list of sources lets this hook change, so that the hosts
 // join and leave the one list.
@@ -217,10 +214,14 @@ export function AddHostForm(props: {
   hosts: Hosts;
   onAdded: (source: Source) => void;
   onLeftWaiting: (name: string) => void;
+  // The Hosts page asks for a network; a caller that does not leaves it out.
+  network?: boolean;
+  networks?: string[];
 }) {
   const [step, setStep] = useState<Step>({ at: "name" });
   const [name, setName] = useState("");
   const [port, setPort] = useState(AGENT_PORT);
+  const [network, setNetwork] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const { busy, error, run } = useAction();
 
@@ -228,6 +229,7 @@ export function AddHostForm(props: {
     setStep({ at: "name" });
     setName("");
     setPort(AGENT_PORT);
+    setNetwork("");
     setErrors({});
   }
 
@@ -235,7 +237,12 @@ export function AddHostForm(props: {
     event.preventDefault();
     if (busy || step.at !== "name") return;
     setErrors({});
-    const body = { name: name.trim(), port: whole(port) };
+    const label = props.network === true ? network.trim() : "";
+    const body: NewHost = {
+      name: name.trim(),
+      port: whole(port),
+      ...(label === "" ? {} : { network: label }),
+    };
     void run(async () => {
       let created: { id: number; snippet: string };
       try {
@@ -316,8 +323,16 @@ export function AddHostForm(props: {
             error={errors.port}
             onInput={setPort}
           />
+          {props.network === true && (
+            <NetworkField
+              value={network}
+              known={props.networks ?? []}
+              error={errors.network}
+              onInput={setNetwork}
+            />
+          )}
           <ErrorAlert message={error} />
-          <Leftover errors={errors} shown={["name", "port"]} />
+          <Leftover errors={errors} shown={["name", "port", "network"]} />
           <div class="actions">
             <Button type="submit" primary disabled={busy}>
               Add host
@@ -364,18 +379,24 @@ export function AddHostForm(props: {
   );
 }
 
-type Open = "snippet" | "pair" | "remove" | "revoke" | null;
+type Open = "snippet" | "pair" | "network" | "remove" | "revoke" | null;
 
 export function HostRow(props: {
   source: Source;
+  context: RowContext;
   hosts: Hosts;
-  onChange: (id: number, changes: { enabled: boolean }) => Promise<Source>;
+  onChange: (
+    id: number,
+    changes: { enabled?: boolean; network?: string | null },
+  ) => Promise<Source>;
+  onNetwork: (name: string) => void;
   onRemove: (id: number) => Promise<void>;
   onRevoked: (name: string, told: boolean) => void;
 }) {
   const { source } = props;
   const host = source.host ?? null;
   const isWaiting = host === null || host.state === "waiting";
+  const [expanded, setExpanded] = useState(false);
   const [open, setOpen] = useState<Open>(null);
   // Held only while it is shown, since the token is inside it.
   const [snippet, setSnippet] = useState<string | null>(null);
@@ -383,13 +404,14 @@ export function HostRow(props: {
   // a view that has gone is dropped rather than kept out of sight.
   const shown = useRef(0);
   const acting = useAction();
+  const toggleRef = useRef<HTMLButtonElement>(null);
   const triggers = {
     snippet: useRef<HTMLButtonElement>(null),
     pair: useRef<HTMLButtonElement>(null),
+    network: useRef<HTMLButtonElement>(null),
     remove: useRef<HTMLButtonElement>(null),
     revoke: useRef<HTMLButtonElement>(null),
   };
-  const [mark, word] = sourceState(source.state);
   const changed = source.error === AGENT_CERT_CHANGED;
 
   function toggle(which: Exclude<Open, null>) {
@@ -419,11 +441,33 @@ export function HostRow(props: {
     if (was !== null) triggers[was].current?.focus();
   }
 
+  // A waiting host opens at its next step, pairing; closing the row drops
+  // whatever it showed, the snippet included.
+  function expand() {
+    if (expanded) {
+      shown.current += 1;
+      setOpen(null);
+      setSnippet(null);
+      acting.setError(null);
+      setExpanded(false);
+      return;
+    }
+    setExpanded(true);
+    if (isWaiting) toggle("pair");
+  }
+
   function turn(enabled: boolean) {
     if (acting.busy) return;
     void acting.run(async () => {
       await props.onChange(source.id, { enabled });
     });
+  }
+
+  // The row may move under another network, so the page says it is saved.
+  async function saveNetwork(network: string | null) {
+    await props.onChange(source.id, { network });
+    close();
+    props.onNetwork(source.name);
   }
 
   function remove() {
@@ -441,49 +485,55 @@ export function HostRow(props: {
     });
   }
 
+  const details: [string, ComponentChildren][] = [];
+  if (isWaiting) {
+    if (host !== null && host.port !== null) {
+      details.push(["Port", String(host.port)]);
+    }
+  } else {
+    if (host.address !== null) {
+      details.push([
+        "Address",
+        host.port === null
+          ? host.address
+          : `${host.address}, port ${String(host.port)}`,
+      ]);
+    }
+    if (host.fingerprint !== null) {
+      details.push([
+        "Fingerprint",
+        <code class="fingerprint">{host.fingerprint}</code>,
+      ]);
+    }
+    if (host.docker_api !== null) {
+      details.push(["Docker", `API ${host.docker_api}`]);
+    }
+  }
+
+  const networkButton = (
+    <RowButton
+      label={`Change network of ${source.name}`}
+      expanded={open === "network"}
+      buttonRef={triggers.network}
+      onClick={() => {
+        toggle("network");
+      }}
+    >
+      Change network
+    </RowButton>
+  );
+
   return (
-    <li class="channel">
-      <div class="channel-head">
-        <b class="channel-name">{source.name}</b>
-        <span class="tag">{kindName(source.kind)}</span>
-        {isWaiting ? (
-          <State mark="new">Waiting for pairing</State>
-        ) : (
-          <State mark={mark}>{word}</State>
-        )}
-      </div>
-      {source.error !== null && <p class="hint">{source.error}</p>}
-      {isWaiting ? (
-        <>
-          {host !== null && host.port !== null && (
-            <p class="channel-meta">
-              <span class="muted">Port {String(host.port)}</span>
-            </p>
-          )}
-          <p class="hint">
-            Start the agent on the host with its snippet, then continue with the
-            host's address.
-          </p>
-        </>
-      ) : (
-        <p class="channel-meta">
-          {host.address !== null && (
-            <span class="mono">
-              {host.port === null
-                ? host.address
-                : `${host.address}:${String(host.port)}`}
-            </span>
-          )}
-          {host.fingerprint !== null && (
-            <code class="fingerprint">{host.fingerprint}</code>
-          )}
-          {host.docker_api !== null && (
-            <span class="muted">Docker API {host.docker_api}</span>
-          )}
-        </p>
-      )}
-      <div class="actions">
-        {isWaiting ? (
+    <HostFrame
+      source={source}
+      context={props.context}
+      open={expanded}
+      waiting={isWaiting}
+      toggleRef={toggleRef}
+      onToggle={expand}
+      details={details}
+      actions={
+        isWaiting ? (
           <>
             <RowButton
               label={`Show the snippet again for ${source.name}`}
@@ -505,6 +555,7 @@ export function HostRow(props: {
             >
               Continue
             </RowButton>
+            {networkButton}
             <RowButton
               label={`Remove ${source.name}`}
               expanded={open === "remove"}
@@ -515,6 +566,10 @@ export function HostRow(props: {
             >
               Remove
             </RowButton>
+            <p>
+              Start the agent on the host with its snippet, then continue with
+              the host's address.
+            </p>
           </>
         ) : (
           <>
@@ -529,6 +584,7 @@ export function HostRow(props: {
             >
               Check the fingerprint again
             </RowButton>
+            {networkButton}
             <RowButton
               label={`${source.enabled ? "Turn off" : "Turn on"} ${source.name}`}
               disabled={acting.busy}
@@ -548,9 +604,14 @@ export function HostRow(props: {
             >
               Revoke
             </RowButton>
+            <p>
+              Revoking removes the host with its streams and issues, and tells
+              its agent to refuse this hub.
+            </p>
           </>
-        )}
-      </div>
+        )
+      }
+    >
       {(open === null || open === "snippet") && (
         <ErrorAlert message={acting.error} />
       )}
@@ -587,6 +648,15 @@ export function HostRow(props: {
           />
         </ConfirmBox>
       )}
+      {open === "network" && (
+        <NetworkBox
+          name={source.name}
+          network={source.network}
+          known={props.context.networks}
+          onSave={saveNetwork}
+          onCancel={close}
+        />
+      )}
       {open === "remove" && (
         <ConfirmBox title={`Remove ${source.name}?`} onCancel={close}>
           <p>
@@ -622,6 +692,6 @@ export function HostRow(props: {
           </div>
         </ConfirmBox>
       )}
-    </li>
+    </HostFrame>
   );
 }

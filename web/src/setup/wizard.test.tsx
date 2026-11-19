@@ -695,6 +695,14 @@ test("the Home Assistant step tests, adds and goes on", async () => {
   ).toBeInTheDocument();
 });
 
+test("the wizard has no network field", async () => {
+  await reachHomeAssistant();
+  const form = await screen.findByRole("form", { name: "Add Home Assistant" });
+  expect(within(form).getByLabelText("Address")).toBeInTheDocument();
+  expect(within(form).queryByLabelText("Network")).toBeNull();
+  expect(document.querySelector("datalist")).toBeNull();
+});
+
 test("the Home Assistant step is skipped through its route, and goes on", async () => {
   const fetched = await reachHomeAssistant();
   press("Skip for now");

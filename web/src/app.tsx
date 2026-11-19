@@ -21,7 +21,7 @@ import { ModelProviders } from "./settings/model";
 import { Diagnostics } from "./settings/diagnostics";
 import { DryRun } from "./settings/dry-run";
 import { Notifications } from "./settings/notifications";
-import { SourcesPage } from "./settings/sources";
+import { HostsPage } from "./hosts/sources";
 import { Spending } from "./settings/spending";
 import { VolumePrivacy } from "./settings/volume";
 import { Watching } from "./settings/watching";
@@ -170,12 +170,7 @@ function pageFor(
   if (match("/hosts", path) !== null) {
     return {
       current: "hosts",
-      body: (
-        <>
-          <PageHead title="Hosts" />
-          <SourcesPage />
-        </>
-      ),
+      body: <HostsPage />,
     };
   }
   const host = match("/hosts/:id", path);
