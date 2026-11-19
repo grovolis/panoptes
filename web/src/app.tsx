@@ -66,7 +66,7 @@ function Unavailable(props: { onRetry: () => void }) {
       <div class="page-head">
         <h1>Panoptes</h1>
       </div>
-      <section class="panel headless" aria-label="The hub">
+      <section class="panel surface headless" aria-label="The hub">
         <div class="body stack">
           <p role="status" class="hub-down">
             <State mark="new">{text}</State>
@@ -252,7 +252,7 @@ function pageFor(
     body: (
       <>
         <PageHead title="No such page" />
-        <section class="panel headless">
+        <section class="panel surface headless">
           <p class="body muted">
             There is no page at this address.{" "}
             <Link href="/">Go to the overview</Link>

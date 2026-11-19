@@ -813,7 +813,7 @@ export function Issue(props: { id: string }) {
           <PageHead title="No such issue">
             <Crumbs />
           </PageHead>
-          <section class="panel">
+          <section class="panel surface">
             <p class="body muted">
               There is no issue at this address.{" "}
               <Link href="/issues">Go to the issues</Link>

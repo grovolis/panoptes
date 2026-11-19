@@ -3,6 +3,7 @@ import { useId, useState } from "preact/hooks";
 
 import { Cells } from "../dashboard/lanes";
 import type { Lane } from "../dashboard/hosts";
+import { hostInitials } from "../dashboard/tiles";
 import { ago, clock, dateOf } from "../format";
 import { Link } from "../router";
 import { ConfirmBox, Leftover, refusedFields } from "../settings/channels";
@@ -177,8 +178,13 @@ export function HostFrame(props: {
     <li class="host-item">
       <div class="hrow">
         <span class="name">
-          <Link href={`/hosts/${String(source.id)}`}>{source.name}</Link>
-          <span class="k">{kindLine(source.kind)}</span>
+          <span class="tile" aria-hidden="true">
+            {hostInitials(source.name)}
+          </span>
+          <span class="who">
+            <Link href={`/hosts/${String(source.id)}`}>{source.name}</Link>
+            <span class="k">{kindLine(source.kind)}</span>
+          </span>
         </span>
         {context.lane === undefined ? (
           <span class="cells-gap" />

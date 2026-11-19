@@ -153,7 +153,7 @@ function Account(props: { onPending: (pending: Pending) => void }) {
 
   const id = useId();
   return (
-    <form class="setup-step" aria-labelledby={id} onSubmit={submit}>
+    <form class="setup-step surface" aria-labelledby={id} onSubmit={submit}>
       <StepHead
         id={id}
         title="Create your account"
@@ -231,7 +231,7 @@ function SecondFactor(props: {
 
   const id = useId();
   return (
-    <form class="setup-step" aria-labelledby={id} onSubmit={submit}>
+    <form class="setup-step surface" aria-labelledby={id} onSubmit={submit}>
       <StepHead
         id={id}
         title="Add a second factor"
@@ -294,7 +294,7 @@ function Codes(props: { codes: string[]; onContinue: () => void }) {
   const [saved, setSaved] = useState(false);
   const id = useId();
   return (
-    <section class="setup-step" aria-labelledby={id}>
+    <section class="setup-step surface" aria-labelledby={id}>
       <StepHead
         id={id}
         title="Save your recovery codes"
@@ -384,7 +384,7 @@ function DockerHost(props: { resumed: boolean; onContinue: () => void }) {
   }
 
   return (
-    <section class="setup-step" aria-labelledby={id}>
+    <section class="setup-step surface" aria-labelledby={id}>
       <StepHead
         id={id}
         title="Confirm the Docker host"
@@ -498,7 +498,7 @@ function HomeAssistant(props: { onContinue: () => void }) {
   }, []);
 
   return (
-    <section class="setup-step" aria-labelledby={id}>
+    <section class="setup-step surface" aria-labelledby={id}>
       <StepHead
         id={id}
         title="Add Home Assistant"
@@ -630,7 +630,12 @@ function ModelProvider(props: { onContinue: () => void }) {
 
   const addressShown = preset !== undefined && takesAddress(preset);
   return (
-    <form class="setup-step" aria-labelledby={id} onSubmit={submit} noValidate>
+    <form
+      class="setup-step surface"
+      aria-labelledby={id}
+      onSubmit={submit}
+      noValidate
+    >
       <StepHead
         id={id}
         title="Choose a model provider"
@@ -738,7 +743,7 @@ function VolumeAndPrivacy(props: { onContinue: () => void }) {
   const saving = v.choosing.busy || v.protecting.busy;
 
   return (
-    <section class="setup-step" aria-labelledby={id}>
+    <section class="setup-step surface" aria-labelledby={id}>
       <StepHead
         id={id}
         title="Choose volume and privacy"
@@ -827,7 +832,7 @@ function NotificationChannels(props: { onDone: () => void }) {
   const loaded = !channels.loading && channels.error === null;
   const none = loaded && channels.channels.length === 0;
   return (
-    <section class="setup-step" aria-labelledby={id}>
+    <section class="setup-step surface" aria-labelledby={id}>
       <StepHead
         id={id}
         title="Add a notification channel"

@@ -163,7 +163,7 @@ function CountsTable(props: { counts: Counts; left: Left }) {
     })),
   );
   return (
-    <section class="panel" aria-labelledby={heading}>
+    <section class="panel surface" aria-labelledby={heading}>
       <header>
         <h2 id={heading}>Counts</h2>
       </header>
@@ -229,7 +229,7 @@ function Loaded(props: { digest: DigestBody }) {
           </Panel>
         )}
         {digest.kind === "all_clear" && (
-          <section class="panel headless" aria-label="All clear">
+          <section class="panel surface headless" aria-label="All clear">
             <div class="body">
               <p>Nothing to report for this period.</p>
               {!hasCounts && <LeftOut left={digest} />}
@@ -293,7 +293,7 @@ export function Digest(props: { id: string }) {
           <PageHead title="No such digest">
             <Crumbs />
           </PageHead>
-          <section class="panel headless">
+          <section class="panel surface headless">
             <p class="body muted">
               There is no digest at this address.{" "}
               <Link href="/digests">Go to the digests</Link>

@@ -142,6 +142,8 @@ export const DELETED_CLASSES = [
   "panel-actions",
   "form-actions",
   "wait",
+  "row",
+  "toggle",
 ];
 
 export function deletedClassesIn(root: ParentNode = document): string[] {

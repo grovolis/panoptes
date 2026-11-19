@@ -54,7 +54,7 @@ export function SignIn(props: {
             {props.notice}
           </p>
         )}
-        <form class="sign-in" aria-label="Sign in" onSubmit={submit}>
+        <form class="sign-in surface" aria-label="Sign in" onSubmit={submit}>
           <div class="sign-in-fields">
             <TextField
               label="User name"

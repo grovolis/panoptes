@@ -1,4 +1,4 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useId, useState } from "preact/hooks";
 
 import { api } from "../api";
 import type { SourceView, StreamView } from "../dashboard/dashboard";
@@ -115,6 +115,7 @@ function HostLane(props: {
   now: number;
 }) {
   const { source, lanes } = props;
+  const id = useId();
   const lane: Lane | undefined = lanes?.lanes.find(
     (l) => l.source_id === source.id,
   );
@@ -123,7 +124,13 @@ function HostLane(props: {
   }
   const [, words] = hostWords(source, lane);
   return (
-    <div class="host-lane">
+    <section class="window host-lane" aria-labelledby={id}>
+      <div class="win-top">
+        <div class="win-title">
+          <h2 id={id}>Activity</h2>
+          <span>The last three days, an hour a cell</span>
+        </div>
+      </div>
       <div
         role="img"
         aria-label={`${source.name} over the last three days: ${words}`}
@@ -140,7 +147,7 @@ function HostLane(props: {
         issue that needs attention now; pale amber, the hours it was already
         open; red, the hours the host could not be reached.
       </p>
-    </div>
+    </section>
   );
 }
 
