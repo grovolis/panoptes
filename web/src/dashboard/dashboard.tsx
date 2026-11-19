@@ -392,7 +392,6 @@ function Overview(props: {
     body.verdict.state !== "reading" && body.verdict.state !== "empty";
   return (
     <>
-      <Funnel pipeline={body.pipeline} model={body.model} />
       <HostsSection
         sources={body.sources}
         now={now}
@@ -416,6 +415,7 @@ function Overview(props: {
             nextDigestMs={body.next_digest_ms}
             now={now}
           />
+          <Funnel pipeline={body.pipeline} model={body.model} />
         </div>
       </HostsSection>
     </>

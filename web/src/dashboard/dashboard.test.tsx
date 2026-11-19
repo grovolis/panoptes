@@ -170,7 +170,7 @@ function open(body: Body | Reply[], extra: Parameters<typeof stubApi>[0] = {}) {
 }
 
 function rows(region: HTMLElement): HTMLElement[] {
-  return Array.from(region.querySelectorAll<HTMLElement>("a.tr"));
+  return Array.from(region.querySelectorAll<HTMLElement>("a.need"));
 }
 
 // Every block that opens with this media query, joined.
@@ -270,8 +270,7 @@ test("one quiet host with no network and nothing read today shows no amber or re
   expect(host).toHaveAttribute("href", "/hosts/1");
   expect(within(host).getByText("Quiet")).toHaveClass("state", "quiet");
 
-  const band = document.querySelector(".funnel path");
-  expect(band?.getAttribute("d")).not.toContain("NaN");
+  expect(document.querySelector(".funnel")?.innerHTML).not.toContain("NaN");
 });
 
 test("the verdict carries a pulse while something needs attention and none on a quiet day", async () => {
@@ -409,7 +408,7 @@ test("the Issues count is what needs attention", async () => {
   ).toBeInTheDocument();
 });
 
-test("a need row shows its state, title, summary, alert, where, seen and since", async () => {
+test("a need row is one link with its host tile, title, summary, state, where, count and since", async () => {
   const sent = new Date().setHours(13, 12, 0, 0);
   const since = Date.now() - 52 * MIN;
   open(
@@ -456,6 +455,15 @@ test("a need row shows its state, title, summary, alert, where, seen and since",
     HTMLElement,
   ];
   expect(worse).toHaveAttribute("href", "/issues/42");
+  // The tile says which host in two letters and is not read out; the dot
+  // is amber for attention and red for a host out of reach.
+  const tile = worse.querySelector(".tile") as HTMLElement;
+  expect(tile).toHaveTextContent("D1");
+  expect(tile).toHaveAttribute("aria-hidden", "true");
+  expect(tile).toHaveClass("attn");
+  expect(down.querySelector(".tile")).toHaveClass("down");
+  expect(urgent.querySelector(".tile")).toHaveClass("attn");
+  expect(worse.querySelector(".head")).toBeNull();
   expect(within(worse).getByText("Worse")).toHaveClass("state", "worse");
   expect(
     within(worse).getByText("Replication is falling further behind"),
@@ -471,8 +479,10 @@ test("a need row shows its state, title, summary, alert, where, seen and since",
     "db-1",
     "postgres",
   ]);
-  expect(worse.querySelector(".seen")).toHaveTextContent("41");
-  expect(worse.querySelector(".since")).toHaveTextContent(clock(since));
+  expect(worse.querySelector(".seen")).toHaveTextContent("Seen 41");
+  expect(worse.querySelector(".since")).toHaveTextContent(
+    `since ${clock(since)}`,
+  );
 
   // A need without an issue goes to its host, and says why under its title.
   expect(down).toHaveAttribute("href", "/hosts/2");
@@ -483,6 +493,7 @@ test("a need row shows its state, title, summary, alert, where, seen and since",
   ).toBeInTheDocument();
   expect(within(down).getByText("the whole host")).toBeInTheDocument();
   expect(down.querySelector(".seen")?.textContent).toBe("");
+  expect(down.querySelector(".since")).toHaveTextContent("since ");
   expect(within(worse).queryByText("Muted")).toBeNull();
 
   expect(within(urgent).getByText("Urgent")).toHaveClass("state", "new");
@@ -493,6 +504,8 @@ test("a need row shows its state, title, summary, alert, where, seen and since",
   expect(
     within(region).getByRole("link", { name: "and 21 more" }),
   ).toHaveAttribute("href", "/issues");
+  // The columns' head row is gone: each row says what its figures are.
+  expect(region.querySelector(".h")).toBeNull();
   expect(
     within(region).getByRole("link", { name: "All issues" }),
   ).toHaveAttribute("href", "/issues");
@@ -925,21 +938,65 @@ test("a read the hub never answers is given up, and the verdict says it is old",
   expect(screen.getByText(/could not be refreshed/)).toBeInTheDocument();
 });
 
-test("on a phone the band goes and the figures are three to a row", () => {
-  expect(rule(".funnel svg", "(max-width: 719px)")).toContain("display: none;");
-  expect(rule(".funnel .stages", "(max-width: 719px)")).toContain(
-    "grid-template-columns: repeat(3, minmax(0, 1fr));",
+test("a title's varying parts are chips, and a title is only ever text", async () => {
+  open(
+    dashboard({
+      verdict: { state: "attention", needs: 1 },
+      needs: [
+        need({
+          title: "Connection from <ip> refused after <n> tries <b>x</b>",
+        }),
+      ],
+    }),
+  );
+  const region = await screen.findByRole("region", { name: "Needs attention" });
+  const [row] = rows(region) as [HTMLElement];
+  expect(
+    Array.from(row.querySelectorAll(".t .tok")).map((c) => c.textContent),
+  ).toEqual(["ip", "n"]);
+  expect(row.querySelector(".t b")).toBeNull();
+  expect(row.querySelector(".t")).toHaveTextContent(
+    "Connection from ip refused after n tries <b>x</b>",
+  );
+});
+
+test("a row that can wait has a tile with no dot, and the foot links to the rest", async () => {
+  open(
+    dashboard({
+      can_wait: [need({ reason: "digest", issue_id: 61 })],
+      can_wait_more: 3,
+    }),
+  );
+  const region = await screen.findByRole("region", { name: "Can wait" });
+  const [row] = rows(region) as [HTMLElement];
+  expect(row).toHaveClass("wait");
+  expect(row.querySelector(".tile")).toHaveClass("off");
+  expect(row.querySelector(".tile")).toHaveTextContent("NA");
+});
+
+test("the funnel sits beside the issue tables, and the old band is gone", async () => {
+  open(dashboard());
+  await screen.findByRole("region", { name: "Needs attention" });
+  const grid = document.querySelector(".overview-issues") as HTMLElement;
+  expect(grid.querySelector(".funnel")).not.toBeNull();
+  expect(document.querySelector(".funnel svg")).toBeNull();
+});
+
+test("the funnel's bars hold still under reduced motion and stay drawn in forced colours", () => {
+  expect(css).toMatch(
+    /prefers-reduced-motion: reduce\) \{[^}]*\*[^}]*animation: none !important;/,
+  );
+  expect(css).toMatch(
+    /forced-colors: active\) \{[\s\S]*?\.funnel \.track i[\s\S]*?forced-color-adjust: none;/,
   );
 });
 
 test("long titles and names shrink inside their cells, never widening the page", () => {
-  expect(rule(".what")).toContain("min-width: 0;");
-  const title = rule(".what .t");
-  expect(
-    title.includes("overflow-wrap: anywhere;") ||
-      title.includes("text-overflow: ellipsis;"),
-  ).toBe(true);
   expect(rule(".funnel .v")).toContain("overflow-wrap: anywhere;");
   expect(rule(".host-row .n")).toContain("min-width: 0;");
-  expect(rule(".tr .where")).toContain("min-width: 0;");
+  expect(rule(".need .where")).toContain("min-width: 0;");
+  expect(rule(".need .where span")).toContain("overflow-wrap: anywhere;");
+  expect(rule(".need .body")).toContain("min-width: 0;");
+  expect(rule(".need .t")).toContain("overflow-wrap: anywhere;");
+  expect(rule(".need .tile")).toContain("position: relative;");
 });

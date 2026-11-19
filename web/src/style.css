@@ -1622,77 +1622,125 @@ textarea.input {
   font-size: 13px;
 }
 
+/* The day as a sieve: a label and a figure on each row over a track that
+   shows how much of the largest it is. What stays on the hub is faint; what
+   goes past the line is solid. */
 .funnel {
   min-width: 0;
 }
 
+.funnel > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s3);
+  padding: 16px 20px 12px;
+}
+
+.funnel > header h2 {
+  font-size: var(--t-16);
+  font-weight: 650;
+}
+
+.funnel > header .aside {
+  margin-left: auto;
+  color: var(--ink2);
+  font-size: var(--t-13);
+}
+
 .funnel .stages {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: var(--s3) var(--s4);
+  gap: var(--s3);
   margin: 0;
-  padding: 0;
+  padding: 4px 20px 0;
   list-style: none;
 }
 
 .funnel .stage {
   display: grid;
-  align-content: start;
-  gap: var(--s1);
+  gap: 6px;
   min-width: 0;
 }
 
+.funnel .top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.funnel .l {
+  min-width: 0;
+  color: var(--ink2);
+  font-size: var(--t-13);
+}
+
 .funnel .v {
-  font-size: 28px;
-  font-weight: 600;
-  line-height: 1.1;
-  letter-spacing: -0.03em;
+  font-size: var(--t-16);
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  text-align: right;
   overflow-wrap: anywhere;
 }
 
 .funnel .v small {
-  color: var(--ink2);
-  font-size: 14px;
-  font-weight: 500;
+  margin-left: 6px;
+  color: var(--ink3);
+  font-size: var(--t-13);
+  font-weight: 450;
   letter-spacing: 0;
 }
 
-.funnel .l {
-  color: var(--ink2);
-}
-
-/* The model's stages are grey until it is used, and blue once it is. */
-.funnel .stage:nth-child(n + 4) .v {
-  color: var(--ink2);
-}
-
-.funnel .stage.lit .v {
-  color: var(--link);
-}
-
-.funnel svg {
+.funnel .track {
   display: block;
-  width: 100%;
-  height: 84px;
-  margin-top: 14px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--sunk);
+  overflow: hidden;
 }
 
-.funnel .band {
-  fill: rgba(var(--cell), 0.14);
+.funnel .track i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--ink) 22%, transparent);
+  transform-origin: left;
+  animation: fill 0.9s ease-out both;
 }
 
-.funnel .band-lit {
-  fill: var(--link);
+.funnel .stage.out .track i {
+  background: var(--ink);
+}
+
+@keyframes fill {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+.funnel .boundary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink3);
+  font-size: var(--t-13);
+}
+
+.funnel .boundary::before,
+.funnel .boundary::after {
+  content: "";
+  flex: 1;
+  height: 0;
+  border-top: 1px dashed var(--line2);
 }
 
 .funnel .cap {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: var(--s1) var(--s4);
-  margin-top: 10px;
-  color: var(--ink2);
-  font-size: 13px;
+  display: grid;
+  gap: var(--s1);
+  padding: var(--s3) 20px 18px;
+  color: var(--ink3);
+  font-size: var(--t-13);
 }
 
 .overview,
@@ -1716,8 +1764,24 @@ textarea.input {
     grid-template-columns: minmax(0, 1fr) 340px;
   }
 
-  .overview.list .tr {
-    grid-template-columns: 100px minmax(0, 1fr) 120px 48px 88px;
+  .overview.across .overview-issues {
+    grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
+    grid-template-areas:
+      "needs funnel"
+      "wait funnel";
+    align-items: start;
+  }
+
+  .overview.across .overview-issues > :first-child {
+    grid-area: needs;
+  }
+
+  .overview.across .overview-issues > .funnel {
+    grid-area: funnel;
+  }
+
+  .overview.across .overview-issues > .panel + .panel {
+    grid-area: wait;
   }
 
   .overview.list .host-axis,
@@ -1742,10 +1806,6 @@ textarea.input {
     gap: 56px;
   }
 
-  .overview.list .tr {
-    grid-template-columns: 116px minmax(0, 1fr) 150px 64px 96px;
-  }
-
   .overview.list .host-axis,
   .overview.list .host-row {
     grid-template-columns: minmax(0, 1fr) 148px 78px;
@@ -1756,6 +1816,146 @@ textarea.input {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+/* A need is one link: the host's tile, what is wrong and where, and how many
+   times since when. */
+.need {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 2px 14px;
+  padding: 14px 20px;
+  color: var(--ink);
+  transition: background 0.12s;
+}
+
+.rows li + li .need {
+  border-top: 1px solid var(--line);
+}
+
+.need:hover {
+  background: color-mix(in srgb, var(--sunk) 70%, transparent);
+  text-decoration: none;
+}
+
+.panel > .rows:last-child li:last-child .need {
+  border-radius: 0 0 var(--r-card) var(--r-card);
+}
+
+.need .tile {
+  position: relative;
+  margin-top: 1px;
+  background: var(--sunk);
+  border-color: var(--line);
+  color: var(--ink2);
+}
+
+/* The dot sits on the corner, ringed in the surface so that it reads on the
+   tile and on the hover. */
+.need .tile::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--amber-mark);
+  forced-color-adjust: none;
+}
+
+.need .tile.down::after {
+  background: var(--red);
+}
+
+.need .tile.off::after {
+  display: none;
+}
+
+.need .body {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.need .t {
+  font-size: var(--t-14);
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.need .t .fact {
+  max-width: 100%;
+  margin-left: var(--s2);
+  vertical-align: 1px;
+  white-space: normal;
+}
+
+.need.wait .t {
+  font-weight: 500;
+}
+
+.need .s {
+  color: var(--ink2);
+  font-size: var(--t-13);
+  overflow-wrap: anywhere;
+}
+
+.need .m {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-top: 4px;
+  color: var(--ink3);
+  font-size: var(--t-13);
+}
+
+.need .where {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  min-width: 0;
+}
+
+.need .where span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.need .c {
+  display: grid;
+  justify-items: end;
+  padding-top: 2px;
+  font-size: var(--t-13);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.need .seen:empty {
+  display: none;
+}
+
+.need .since {
+  color: var(--ink3);
+  font-size: var(--t-13);
+  font-weight: 400;
+}
+
+@media (max-width: 719px) {
+  .need {
+    grid-template-columns: 28px minmax(0, 1fr);
+    padding: var(--s3) var(--s4);
+  }
+
+  .need .c {
+    grid-column: 2;
+    grid-auto-flow: column;
+    justify-content: start;
+    gap: var(--s3);
+  }
 }
 
 /* A ruled row that is one link: state, what, where, seen, since. */
@@ -1809,11 +2009,6 @@ a.tr:hover {
   color: var(--ink2);
   font-size: 13px;
   overflow-wrap: anywhere;
-}
-
-.tr.wait .what .t {
-  font-size: 14px;
-  font-weight: 500;
 }
 
 .tr .where {
@@ -3427,6 +3622,26 @@ a.btn.quiet:hover {
   /* The window keeps its own ground, but the readout is read on the system's. */
   .readout {
     forced-color-adjust: auto;
+  }
+
+  /* The bars' fill is what tells how much of the day is left; the faint one
+     before the line keeps its own ink, and the track a rule round it. */
+  .funnel .track,
+  .funnel .track i {
+    forced-color-adjust: none;
+  }
+
+  .funnel .track {
+    background: Canvas;
+    outline: 1px solid GrayText;
+  }
+
+  .funnel .track i {
+    background: GrayText;
+  }
+
+  .funnel .stage.out .track i {
+    background: CanvasText;
   }
 
   .cross {

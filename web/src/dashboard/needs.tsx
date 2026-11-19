@@ -1,8 +1,10 @@
 import { clock, count, kindName, plural, sourceLabel } from "../format";
 import { Link } from "../router";
+import { Pattern } from "../pattern";
 import { needState } from "../states";
 import { Fact, Panel, State } from "../ui";
 import type { Need } from "./dashboard";
+import { hostInitials } from "./tiles";
 
 function href(need: Need): string {
   if (need.issue_id !== null) return `/issues/${String(need.issue_id)}`;
@@ -30,16 +32,11 @@ function under(need: Need, kinds: Map<number, string>): string | null {
   return label === need.source.name ? null : kindName(kind);
 }
 
-function Head() {
-  return (
-    <div class="tr h" aria-hidden="true">
-      <span>State</span>
-      <span>Issue</span>
-      <span>Where</span>
-      <span class="num">Seen</span>
-      <span class="num">Since</span>
-    </div>
-  );
+// The tile's dot says how the row is held: amber for what needs attention,
+// red for a host out of reach or a hard rule, none for what can wait.
+function tone(mark: string): string {
+  if (mark === "down") return "down";
+  return mark === "quiet" ? "off" : "attn";
 }
 
 function Row(props: {
@@ -57,33 +54,36 @@ function Row(props: {
   const counted = need.issue_id !== null || need.fold !== null;
   return (
     <li>
-      <Link class={props.wait === true ? "tr wait" : "tr"} href={href(need)}>
-        <span class="st">
-          <State mark={mark}>{word}</State>
+      <Link
+        class={props.wait === true ? "need wait" : "need"}
+        href={href(need)}
+      >
+        <span class={`tile ${tone(mark)}`} aria-hidden="true">
+          {hostInitials(need.source.name)}
         </span>
-        <span class="what">
+        <span class="body">
           <span class="t">
-            <span class="title">{need.title}</span>
+            <Pattern text={need.title} />
             {need.muted && <Fact>Muted</Fact>}
             {need.alert_sent_ms !== null && (
               <Fact sent>{`Alert sent ${clock(need.alert_sent_ms, now)}`}</Fact>
             )}
           </span>
-          {sub !== null && <span class="d">{sub}</span>}
+          {sub !== null && <span class="s">{sub}</span>}
+          <span class="m">
+            <State mark={mark}>{word}</State>
+            <span class="where">
+              <span>{need.source.name}</span>
+              {line !== null && <span>{line}</span>}
+            </span>
+          </span>
         </span>
-        <span class="where">
-          <b>{need.source.name}</b>
-          {line !== null && <span>{line}</span>}
-        </span>
-        {/* The column heads are hidden from assistive technology, which
-            reads each row as one link, so the figures carry their own. */}
-        <span class="num seen">
-          {counted && <span class="sr">Seen </span>}
-          {counted ? count(need.count) : ""}
-        </span>
-        <span class="num since">
-          <span class="sr">since </span>
-          {clock(need.since_ms, now)}
+        <span class="c">
+          <span class="seen">
+            {counted && <span class="sr">Seen </span>}
+            {counted ? count(need.count) : ""}
+          </span>
+          <small class="since">since {clock(need.since_ms, now)}</small>
         </span>
       </Link>
     </li>
@@ -117,7 +117,6 @@ export function NeedsTable(props: {
   }
   return (
     <Panel title="Needs attention" aside={aside}>
-      <Head />
       <ul class="rows">
         {props.needs.map((need, index) => (
           <Row
@@ -154,7 +153,6 @@ export function CanWait(props: {
           : `The next digest goes out at ${clock(props.nextDigestMs, props.now)}.`
       }
     >
-      <Head />
       <ul class="rows">
         {props.issues.map((issue, index) => (
           <Row
