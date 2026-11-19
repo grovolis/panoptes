@@ -3951,10 +3951,18 @@ a.btn.quiet:hover {
   }
 
   /* The cells' shades, the marks and the pulse are colour and nothing else,
-     and the window they are drawn on keeps its own ground to read against. */
+     and the window they are drawn on keeps its own ground to read against.
+     The property is inherited, so what else is inside a window, its links,
+     forms and words, takes the system's palette again; at no weight, so that
+     the rules for the cells and marks still keep theirs. */
   .window,
+  .window .tile,
   .pulse {
     forced-color-adjust: none;
+  }
+
+  :where(.window) * {
+    forced-color-adjust: auto;
   }
 
   /* The ring's two strokes are all that tells how far off the read is, so a

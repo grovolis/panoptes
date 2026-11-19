@@ -313,6 +313,47 @@ test("a pressed toggle keeps its state under a forced palette", () => {
   );
 });
 
+// Every rule inside the forced-colours blocks, whitespace folded.
+function forcedRules(): { selectors: string[]; body: string }[] {
+  const found: { selectors: string[]; body: string }[] = [];
+  const opening = /@media \(forced-colors: active\)\s*\{/g;
+  for (const match of css.matchAll(opening)) {
+    const body = block(css.slice(match.index), /@media[^{]*\{/);
+    for (const rule of body.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
+      found.push({
+        selectors: (rule[1] ?? "")
+          .replace(/\/\*[\s\S]*?\*\//g, "")
+          .split(",")
+          .map((part) => part.replace(/\s+/g, " ").trim()),
+        body: (rule[2] ?? "").replace(/\s+/g, " "),
+      });
+    }
+  }
+  return found;
+}
+
+function forcedAdjust(selector: string): string | null {
+  let value: string | null = null;
+  for (const rule of forcedRules()) {
+    if (!rule.selectors.includes(selector)) continue;
+    const said = /forced-color-adjust: (\w+)/.exec(rule.body)?.[1];
+    if (said !== undefined) value = said;
+  }
+  return value;
+}
+
+test("a window keeps its own colours for its ground and drawings, not its controls", () => {
+  // The window's ground and what is drawn on it keep their colours ...
+  expect(forcedAdjust(".window")).toBe("none");
+  expect(forcedAdjust(".window .tile")).toBe("none");
+  // ... while what is inside it takes the system's palette, at no weight, so
+  // that the rules for the cells and marks still win.
+  expect(forcedAdjust(":where(.window) *")).toBe("auto");
+  const plain = css.replace(/\s+/g, " ");
+  expect(plain).toMatch(/\.cells i,[^{]*\{ forced-color-adjust: none;/);
+  expect(plain).toMatch(/\.mark \{[^}]*forced-color-adjust: none;/);
+});
+
 test("nothing is fetched from another site", () => {
   expect(css).not.toMatch(/url\(\s*["']?\s*(https?:)?\/\//i);
   expect(html).not.toMatch(/(href|src)\s*=\s*["']?\s*(https?:)?\/\//i);
