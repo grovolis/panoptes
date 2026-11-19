@@ -66,10 +66,14 @@ def _flags(since_ms: int, now_ms: int) -> sa.Subquery:
     )
 
 
-async def read_noise(conn: AsyncConnection, *, now_ms: int, days: int) -> list[SourceNoise]:
+async def read_noise(
+    conn: AsyncConnection, *, now_ms: int, days: int, keep_resolved_days: int
+) -> list[SourceNoise]:
     """Every source, in id order, with the issues first seen in the last `days` days counted by
     how they ended up. The effective pin, the issue's or else its stream's, counts as pinning
-    down when it ranks below the verdict's base, which is a digest for an issue with no verdict."""
+    down when it ranks below the verdict's base, which is a digest for an issue with no verdict.
+    An issue resolved more than `keep_resolved_days` ago has had its events pruned, so it is
+    never counted as resolved untouched."""
     i = issues.c
     since_ms = now_ms - days * _DAY_MS
     f = _flags(since_ms, now_ms)
@@ -78,7 +82,14 @@ async def read_noise(conn: AsyncConnection, *, now_ms: int, days: int) -> list[S
     # The issue's pin, else its stream's, as `severity.pinned` reads them. With neither, the
     # rank is the highest, which is never below a base.
     pinned_down = _rank(sa.func.coalesce(i.pin, streams.c.pin), 2) < base
-    untouched = sa.and_(i.status == "resolved", sa.func.coalesce(flags.owner_acted, 0) == 0)
+    # A stream pin below the base is the owner's doing too, though it records no event on the
+    # issue.
+    untouched = sa.and_(
+        i.status == "resolved",
+        i.resolved_ms >= now_ms - keep_resolved_days * _DAY_MS,
+        sa.func.coalesce(flags.owner_acted, 0) == 0,
+        sa.not_(pinned_down),
+    )
 
     def count(condition: sa.ColumnElement[bool]) -> sa.ColumnElement[int]:
         return sa.func.coalesce(sa.func.sum(sa.case((condition, 1), else_=0)), 0)

@@ -13,6 +13,7 @@ from panoptes.model.status import model_status
 from panoptes.store.diagnostics import recent_runs
 from panoptes.store.noise import PERIODS, read_noise
 from panoptes.store.notify import failed_deliveries_since, recent_deliveries
+from panoptes.store.settings import get_pipeline_settings
 
 LATEST_DELIVERIES = 10
 DEFAULT_NOISE_DAYS = 30
@@ -45,5 +46,8 @@ async def noise(request: Request) -> JSONResponse:
     found = choice(request, "days", tuple(str(p) for p in PERIODS), "days must be 7, 30 or 90.")
     days = int(found) if found is not None else DEFAULT_NOISE_DAYS
     async with request.app.state.engine.connect() as conn:
-        figures = await read_noise(conn, now_ms=request.app.state.clock(), days=days)
+        keep = (await get_pipeline_settings(conn)).keep_resolved_days
+        figures = await read_noise(
+            conn, now_ms=request.app.state.clock(), days=days, keep_resolved_days=keep
+        )
     return JSONResponse({"days": days, "sources": [dataclasses.asdict(s) for s in figures]})

@@ -29,9 +29,11 @@ async def event(seed: Seed, issue_id: int, type_: str, **detail: Any) -> None:
     )
 
 
-async def noise(engine: AsyncEngine, days: int = 30) -> list[SourceNoise]:
+async def noise(
+    engine: AsyncEngine, days: int = 30, keep_resolved_days: int = 90
+) -> list[SourceNoise]:
     async with engine.connect() as conn:
-        return await read_noise(conn, now_ms=NOW, days=days)
+        return await read_noise(conn, now_ms=NOW, days=days, keep_resolved_days=keep_resolved_days)
 
 
 def row(source_id: int, **counts: int) -> SourceNoise:
@@ -106,6 +108,51 @@ async def test_a_resolution_by_the_pipeline_is_not_an_owner_action(
     await event(seed, issue, "resolved", by="quiet_period")
 
     assert await noise(engine) == [row(source, raised=1, resolved_untouched=1)]
+
+
+async def test_an_issue_whose_history_housekeeping_pruned_is_not_resolved_untouched(
+    engine: AsyncEngine, seed: Seed
+) -> None:
+    source = await seed.source()
+    first_seen = NOW - 20 * DAY
+    # Resolved more than `keep_resolved_days` ago, so its events, an owner's among them, may be
+    # gone: nothing can be said of how it was settled.
+    await raised(
+        seed,
+        source,
+        "pruned",
+        status="resolved",
+        first_seen_ms=first_seen,
+        resolved_ms=NOW - 8 * DAY,
+    )
+    await raised(
+        seed, source, "kept", status="resolved", first_seen_ms=first_seen, resolved_ms=NOW - 6 * DAY
+    )
+
+    assert await noise(engine, keep_resolved_days=7) == [
+        row(source, raised=2, resolved_untouched=1)
+    ]
+    assert await noise(engine, keep_resolved_days=90) == [
+        row(source, raised=2, resolved_untouched=2)
+    ]
+
+
+async def test_a_stream_pin_below_the_base_keeps_an_issue_out_of_resolved_untouched(
+    engine: AsyncEngine, seed: Seed
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app", pin="ignore")
+    await seed.issue(
+        source,
+        stream,
+        "quietened",
+        status="resolved",
+        first_seen_ms=NOW - DAY,
+        resolved_ms=NOW - 1000,
+        verdict={"base": "alert", "summary": "x"},
+    )
+
+    assert await noise(engine) == [row(source, raised=1, pinned_down=1)]
 
 
 @pytest.mark.parametrize(
