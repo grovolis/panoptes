@@ -38,9 +38,10 @@ const LINKS: [string, string][] = [
   ["Digests", "/digests"],
   ["Rules", "/ignore-rules"],
   ["Learning", "/learning"],
+  ["Settings", "/settings"],
 ];
 
-test("the top bar has the seven pages in order, then Settings, and a wordmark with no glyph", () => {
+test("the top bar's navigation has the seven pages in order, then Settings, and a wordmark with no glyph", () => {
   renderShell({ needs: 0 });
   const bar = screen.getByRole("banner");
   const main = within(bar).getByRole("navigation", { name: "Main" });
@@ -51,9 +52,9 @@ test("the top bar has the seven pages in order, then Settings, and a wordmark wi
   ).toEqual(LINKS);
   expect(screen.getAllByRole("navigation")).toHaveLength(1);
   expect(screen.queryByText("Configure")).not.toBeInTheDocument();
-  const links = within(bar).getAllByRole("link");
-  expect(links[links.length - 1]).toHaveTextContent("Settings");
-  expect(links[links.length - 1]).toHaveAttribute("href", "/settings");
+  expect(within(main).getByRole("link", { name: "Settings" })).toHaveClass(
+    "settings-link",
+  );
   const brand = bar.querySelector(".brand");
   expect(brand).toHaveTextContent(/^Panoptes$/);
   expect(brand?.children).toHaveLength(0);
@@ -80,10 +81,14 @@ test("the current page is marked, and Settings is current under Settings", () =>
 
 test("the count beside Issues is what needs attention, and none shows at nought", () => {
   const { unmount } = renderShell({ needs: 3 });
-  expect(screen.getByRole("link", { name: /Issues/ })).toHaveTextContent(
-    "Issues3",
-  );
+  const issues = screen.getByRole("link", { name: "Issues 3 need attention" });
+  expect(issues.querySelector(".needs-count")).toHaveTextContent(/^3$/);
   unmount();
+  const one = renderShell({ needs: 1 });
+  expect(
+    screen.getByRole("link", { name: "Issues 1 needs attention" }),
+  ).toBeInTheDocument();
+  one.unmount();
   renderShell({ needs: 0 });
   expect(screen.getByRole("link", { name: "Issues" })).toHaveTextContent(
     /^Issues$/,
@@ -94,9 +99,7 @@ test("the bar gives way to the Menu button under 820 px", () => {
   const css = style.replace(/\s+/g, " ");
   const narrow = css.slice(css.indexOf("@media (max-width: 819px)"));
   expect(narrow).toContain("@media (max-width: 819px)");
-  expect(narrow).toMatch(
-    /\.topbar nav,[^{]*\.topbar \.settings-link[^{]*\{ display: none;/,
-  );
+  expect(narrow).toMatch(/\.topbar nav \{ display: none;/);
   expect(narrow).toMatch(/\.topbar \.menu-button \{ display: inline-flex;/);
   expect(css).toMatch(/\.topbar \.menu-button \{ display: none;/);
 });
@@ -146,6 +149,8 @@ test("the phone menu opens, traps focus, closes on Escape and returns focus", as
 
   const sheet = screen.getByRole("dialog", { name: "Menu" });
   expect(menu).toHaveAttribute("aria-expanded", "true");
+  const nav = within(sheet).getByRole("navigation", { name: "Main" });
+  expect(within(nav).getByRole("link", { name: "Settings" })).toBeVisible();
   const close = within(sheet).getByRole("button", { name: "Close" });
   expect(close).toHaveFocus();
   expect(

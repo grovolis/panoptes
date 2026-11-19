@@ -84,7 +84,7 @@ To see what it has found:
 docker compose exec panoptes panoptes status
 ```
 
-`panoptes status --json` prints the same as JSON, and `panoptes run-once` reads everything once now instead of waiting for the next run (add `--dry-run` to see what it would send to a model without sending it). Open <http://localhost:7266> for the dashboard; the version of the hub is at the foot of the sidebar, with a warning when its database is unavailable.
+`panoptes status --json` prints the same as JSON, and `panoptes run-once` reads everything once now instead of waiting for the next run (add `--dry-run` to see what it would send to a model without sending it). Open <http://localhost:7266> for the dashboard; the version of the hub is at the foot of the page, with a warning when its database is unavailable.
 
 If you lose your password or your authenticator, run one of these inside the container, from a terminal on the host that runs Panoptes:
 

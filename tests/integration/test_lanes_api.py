@@ -217,6 +217,28 @@ async def test_outages_are_red(signed_in: AsyncClient, seed: Seed) -> None:
     }
 
 
+async def test_a_host_turned_off_while_out_of_reach_is_not_red(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    # Turned off, it is not read again, so its outage is never resolved: red would last for ever.
+    off = await seed.source("web-1", enabled=False)
+    on = await seed.source("web-2")
+    for source in (off, on):
+        outage = await seed.observation(source, None, "unreachable", status="open")
+        await seed.insert(
+            schema.issue_events,
+            issue_id=outage,
+            at_ms=hour_of(seed, 3),
+            type="created",
+            detail={},
+        )
+
+    body = await lanes(signed_in)
+
+    assert "down" not in lane_of(body, off)["marks"]
+    assert lane_of(body, on)["marks"][-4:] == ["down"] * 4
+
+
 async def test_need_and_can_wait(signed_in: AsyncClient, seed: Seed) -> None:
     source = await seed.source()
     app = await seed.stream(source, "app")

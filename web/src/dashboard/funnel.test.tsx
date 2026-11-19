@@ -110,13 +110,15 @@ test("the model's stages stay lit once it has sent today, even when off now", ()
   expect(document.querySelectorAll(".stage.lit")).toHaveLength(3);
 });
 
-test("the band is an image whose label states all six figures", () => {
+test("the list states all six figures once, and the band is hidden", () => {
   render(<Funnel pipeline={pipeline()} model={ON} />);
-  const band = screen.getByRole("img");
-  expect(band.tagName.toLowerCase()).toBe("svg");
-  const label = band.getAttribute("aria-label") ?? "";
-  for (const figure of ["48,210", "312", "41", "9", "6", "2"]) {
-    expect(label).toContain(figure);
-  }
-  expect(within(band).queryByText(/./)).toBeNull();
+  const items = within(screen.getByRole("list")).getAllByRole("listitem");
+  expect(
+    items.map((item) => item.querySelector(".v")?.firstChild?.textContent),
+  ).toEqual(["48,210", "312", "41", "9", "6", "2"]);
+  expect(screen.queryByRole("img")).toBeNull();
+  const band = document.querySelector(".funnel svg");
+  expect(band).toHaveAttribute("aria-hidden", "true");
+  expect(band).not.toHaveAttribute("aria-label");
+  expect(band).not.toHaveAttribute("role");
 });

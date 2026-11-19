@@ -128,6 +128,18 @@ async def test_the_list_folds_over_every_page_and_gives_the_hubs_totals(
     assert (resolved["issues"], resolved["folds"], resolved["totals"]) == ([], [], want)
 
 
+async def test_the_totals_count_an_unreachable_host_and_an_unread_stream(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    far = await seed.source("far", unreachable_since_ms=seed.now_ms - 20 * MIN, last_error="Gone.")
+    await seed.observation(far, None, "unreachable", hard_rule=True)
+    near = await seed.source("near")
+    await seed.stream(near, "broken", last_error="The log broke off.")
+    totals = (await signed_in.get("/api/issues")).json()["totals"]
+    dashboard = (await signed_in.get("/api/dashboard")).json()
+    assert totals["needs"] == dashboard["verdict"]["needs"] == 2
+
+
 @pytest.mark.parametrize(
     ("query", "detail"),
     [

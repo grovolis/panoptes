@@ -90,10 +90,17 @@ function Navigation(props: {
           {item.section === "issues" &&
             props.needs !== undefined &&
             props.needs > 0 && (
-              <span class="needs-count">{String(props.needs)}</span>
+              <>
+                {" "}
+                <span class="needs-count">{String(props.needs)}</span>{" "}
+                <span class="sr">
+                  {props.needs === 1 ? "needs attention" : "need attention"}
+                </span>
+              </>
             )}
         </Link>
       ))}
+      <SettingsLink current={props.current} onGo={props.onGo} />
     </nav>
   );
 }
@@ -212,7 +219,6 @@ function Sheet(props: {
         </button>
       </div>
       <Navigation current={props.current} needs={props.needs} onGo={go} />
-      <SettingsLink current={props.current} onGo={go} />
       <HubFoot foot={props.foot} element="div" />
     </div>
   );
@@ -232,7 +238,6 @@ export function Shell(props: {
       <header class="topbar">
         <Brand />
         <Navigation current={props.current} needs={props.needs} />
-        <SettingsLink current={props.current} />
         <button
           ref={menu}
           type="button"

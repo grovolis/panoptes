@@ -229,6 +229,28 @@ test("no triangle is drawn with borders but the worse mark", () => {
   expect(body).toMatch(/background:\s*var\(--ink2\);/);
 });
 
+test("a pressed toggle keeps its state under a forced palette", () => {
+  const forced = block(css, /@media \(forced-colors: active\)\s*\{/).replace(
+    /\s+/g,
+    " ",
+  );
+  for (const selector of [
+    '.view-switch button[aria-pressed="true"]',
+    '.btn[aria-pressed="true"]',
+  ]) {
+    const rule = new RegExp(
+      `${selector.replace(/[.[\]"]/g, "\\$&")}[^{]*\\{([^}]*)\\}`,
+    ).exec(forced);
+    expect(rule, selector).not.toBeNull();
+    expect(rule?.[1]).toMatch(/forced-color-adjust: none;/);
+    expect(rule?.[1]).toMatch(/background: Highlight;/);
+    expect(rule?.[1]).toMatch(/color: HighlightText;/);
+  }
+  expect(forced).toMatch(
+    /\.btn\[aria-pressed="true"\]::before \{[^}]*background: HighlightText;/,
+  );
+});
+
 test("nothing is fetched from another site", () => {
   expect(css).not.toMatch(/url\(\s*["']?\s*(https?:)?\/\//i);
   expect(html).not.toMatch(/(href|src)\s*=\s*["']?\s*(https?:)?\/\//i);

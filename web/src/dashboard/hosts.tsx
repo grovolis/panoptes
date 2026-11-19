@@ -211,7 +211,8 @@ export function HostList(props: {
                       <Spark lane={lane} />
                     )}
                     <span class="num rate">
-                      {count(source.events_per_hour)}
+                      {count(source.events_per_hour)}{" "}
+                      <span class="sr">lines an hour</span>
                       <span>{plural(source.streams.length, "stream")}</span>
                     </span>
                   </Link>

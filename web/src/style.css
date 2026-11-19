@@ -184,43 +184,36 @@ pre,
   display: none;
 }
 
+/* Settings is the navigation's last link, held at the right of the bar. */
 .topbar nav {
   display: flex;
+  flex: 1;
   align-self: stretch;
   gap: var(--s1);
 }
 
-.topbar nav a,
-.settings-link {
+.topbar nav a {
   display: flex;
   align-items: center;
   gap: 6px;
+  margin-bottom: -1px;
   padding: 0 var(--s3);
+  border-bottom: 2px solid transparent;
   color: var(--ink2);
   font-weight: 500;
 }
 
-.topbar nav a,
 .topbar .settings-link {
-  margin-bottom: -1px;
-  border-bottom: 2px solid transparent;
-}
-
-.topbar .settings-link {
-  align-self: stretch;
   margin-left: auto;
 }
 
 .topbar nav a:hover,
-.settings-link:hover,
-.topbar nav a[aria-current="page"],
-.settings-link[aria-current="page"] {
+.topbar nav a[aria-current="page"] {
   color: var(--ink);
   text-decoration: none;
 }
 
-.topbar nav a[aria-current="page"],
-.topbar .settings-link[aria-current="page"] {
+.topbar nav a[aria-current="page"] {
   border-bottom-color: var(--ink);
 }
 
@@ -284,8 +277,7 @@ footer.hub {
   gap: 2px;
 }
 
-.sheet nav a,
-.sheet .settings-link {
+.sheet nav a {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -297,9 +289,7 @@ footer.hub {
 }
 
 .sheet nav a:hover,
-.sheet .settings-link:hover,
-.sheet nav a[aria-current="page"],
-.sheet .settings-link[aria-current="page"] {
+.sheet nav a[aria-current="page"] {
   background: var(--wash);
   color: var(--ink);
 }
@@ -320,8 +310,7 @@ footer.hub {
     padding: 0 var(--s4);
   }
 
-  .topbar nav,
-  .topbar .settings-link {
+  .topbar nav {
     display: none;
   }
 
@@ -2429,9 +2418,8 @@ button.tr:hover {
   }
 }
 
-/* An issue: the head, then the assessment and its evidence beside the details.
-   Its rules are scoped to the page, since several of its class names are
-   common words that other screens use too. */
+/* A name in the crumbs or a page's title is untrusted and may have no spaces,
+   so it wraps anywhere rather than push the page sideways. */
 .crumbs .here {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -2506,6 +2494,9 @@ a.btn.quiet:hover {
   color: var(--ink2);
 }
 
+/* An issue: the head, then the assessment and its evidence beside the details.
+   Its rules are scoped to the page, since several of its class names are
+   common words that other screens use too. */
 .issue-page {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -2909,6 +2900,23 @@ a.btn.quiet:hover {
 .btn[aria-pressed="true"]::before {
   border-color: var(--blue);
   background: var(--blue);
+}
+
+/* A forced palette replaces the fills that tell a pressed toggle from one that
+   is not, so a pressed one takes the system's selection colours, and the Live
+   dot is filled in the text colour that reads on them. */
+@media (forced-colors: active) {
+  .view-switch button[aria-pressed="true"],
+  .btn[aria-pressed="true"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .btn[aria-pressed="true"]::before {
+    border-color: HighlightText;
+    background: HighlightText;
+  }
 }
 
 .panel-note {
