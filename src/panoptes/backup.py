@@ -16,6 +16,7 @@ _PARTIAL = ".partial"
 _NIGHTLY = re.compile(r"panoptes-nightly-(\d{4}-\d{2}-\d{2})-r([0-9A-Za-z]+)\.db")
 _PREMIGRATE = re.compile(r"panoptes-premigrate-(\d{8}T\d{6}Z)-r([0-9A-Za-z]+)-to-r[0-9A-Za-z]+\.db")
 _QUICK_CHECK = "PRAGMA quick_check"
+UNREADABLE = "the database could not be read"
 
 # By primary result code, since SQLite's own messages are for developers and the class alone says
 # little to an owner reading why the hub would not start.
@@ -25,8 +26,8 @@ _SQLITE_REASONS = {
     sqlite3.SQLITE_IOERR: "an input or output error",
     sqlite3.SQLITE_READONLY: "the folder is read-only",
     sqlite3.SQLITE_PERM: "permission denied",
-    sqlite3.SQLITE_NOTADB: "the database could not be read",
-    sqlite3.SQLITE_CORRUPT: "the database could not be read",
+    sqlite3.SQLITE_NOTADB: UNREADABLE,
+    sqlite3.SQLITE_CORRUPT: UNREADABLE,
     sqlite3.SQLITE_BUSY: "the database was busy",
 }
 

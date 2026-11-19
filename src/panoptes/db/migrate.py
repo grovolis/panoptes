@@ -9,7 +9,14 @@ from sqlalchemy import URL
 from sqlalchemy.exc import SQLAlchemyError
 
 import panoptes
-from panoptes.backup import BackupFailed, backup_dir, premigrate_name, prune_backups, write_backup
+from panoptes.backup import (
+    UNREADABLE,
+    BackupFailed,
+    backup_dir,
+    premigrate_name,
+    prune_backups,
+    write_backup,
+)
 from panoptes.errors import StartupError
 
 _MIGRATIONS = Path(__file__).parent / "migrations"
@@ -98,9 +105,16 @@ def _copy_before_upgrade(database_path: Path, stored: str, head: str) -> None:
     try:
         write_backup(database_path, premigrate_name(datetime.now(UTC), stored, head))
     except BackupFailed as error:
+        # Room or permissions cannot help a database the copy could not read.
+        advice = (
+            "Check the database file and restore a copy if it is damaged (see docs/backups.md), "
+            "then start it again."
+            if error.reason == UNREADABLE
+            else "Free some space or fix that folder's permissions, then start it again."
+        )
         raise StartupError(
             f"Panoptes did not upgrade the database at {database_path}, because the copy it "
             f"makes first could not be written to {backup_dir(database_path)} ({error.reason}). "
-            "Free some space or fix that folder's permissions, then start it again."
+            f"{advice}"
         ) from None
     prune_backups(database_path)

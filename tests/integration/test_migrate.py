@@ -14,10 +14,11 @@ import panoptes
 from accounts import KEY, PASSWORD, SECRET, USERNAME, Clock, Owner, sign_in
 from panoptes.api.app import create_app
 from panoptes.auth import passwords
+from panoptes.backup import UNREADABLE, BackupFailed
 from panoptes.config import load_settings
 from panoptes.crypto import SecretBox
-from panoptes.db.engine import create_engine
 from panoptes.db import migrate
+from panoptes.db.engine import create_engine
 from panoptes.db.migrate import _config, head_revision, stored_revision, upgrade_to_head
 from panoptes.errors import StartupError
 
@@ -107,6 +108,24 @@ def test_backup_failure_refuses_to_migrate(tmp_path: Path) -> None:
     assert current_revision(db) == "0011"
     assert hashlib.sha256(db.read_bytes()).hexdigest() == before
     assert list(tmp_path.rglob("*.partial")) == []
+
+
+def test_a_copy_that_could_not_read_the_database_says_to_restore_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0011")
+
+    def unreadable(database_path: Path, name: str) -> Path:
+        raise BackupFailed(UNREADABLE)
+
+    monkeypatch.setattr(migrate, "write_backup", unreadable)
+    with pytest.raises(StartupError) as e:
+        upgrade_to_head(db, KEY)
+    sentence = str(e.value)
+    assert UNREADABLE in sentence and "docs/backups.md" in sentence
+    assert "Free some space" not in sentence
+    assert current_revision(db) == "0011"
 
 
 def test_fresh_database_takes_no_backup(tmp_path: Path) -> None:

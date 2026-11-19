@@ -70,7 +70,7 @@ Everything Panoptes recorded after the copy was made is gone. Once the hub is wo
    docker compose up -d
    ```
 
-2. The hub copies the database to `/data/backups` before it upgrades it, and then starts as usual. If it cannot write the copy, it says so and does not start; free some space or fix the folder's permissions and run `docker compose up -d` again.
+2. The hub copies the database to `/data/backups` before it upgrades it, and then starts as usual. If it cannot write the copy, it says so and does not start; free some space or fix the folder's permissions and run `docker compose up -d` again. If the copy failed because the database itself could not be read, check the database file and, if it is damaged, restore a copy as described under Restoring a copy.
 
 A hub refuses a database made by a newer Panoptes than itself, naming the database's schema revision, its own version and the newest revision it knows, rather than guess at a schema it does not know.
 
