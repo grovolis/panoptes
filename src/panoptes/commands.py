@@ -1,4 +1,5 @@
-"""The commands that open the database: the hub, run-once, status and the two recovery commands.
+"""The commands that open the database: the hub, run-once, status, doctor and the two recovery
+commands.
 
 Imported only when one of them runs, so that the health check stays light; within each, the
 heavy modules are imported inside the function that needs them.
@@ -212,6 +213,21 @@ def status(arguments: argparse.Namespace) -> int:
     else:
         print(_overview_text(overview, now_ms), end="")
     return 0
+
+
+def doctor(arguments: argparse.Namespace) -> int:
+    import asyncio
+
+    from panoptes.doctor import as_json, exit_code, render, run_checks
+
+    # Never _open_database: doctor reads the database as it finds it, and migrates nothing.
+    settings = _watcher_settings()
+    checks = asyncio.run(run_checks(settings, now_ms=time.time_ns() // 1_000_000))
+    if arguments.json:
+        print(json.dumps(as_json(checks)))
+    else:
+        print(render(checks), end="")
+    return exit_code(checks)
 
 
 async def _read_overview(settings: Settings, now_ms: int) -> Overview:

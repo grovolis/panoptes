@@ -14,6 +14,7 @@ from anthropic.types import (
 )
 
 from panoptes.model.base import (
+    CHECK_TIMEOUT_S,
     ErrorKind,
     ModelReply,
     ModelRequest,
@@ -88,6 +89,27 @@ class AnthropicProvider:
         if kind is not None:
             raise ProviderError(kind, usage=billed)
         return _reply(message)
+
+    async def check(self) -> None:
+        if not self._has_key:
+            raise ProviderError("auth")
+        kind: ErrorKind | None = None
+        try:
+            async with asyncio.timeout(CHECK_TIMEOUT_S):
+                await self._client.models.list(
+                    limit=1, timeout=CHECK_TIMEOUT_S, extra_headers=self._headers
+                )
+        except anthropic.APIStatusError as error:
+            kind = kind_for_status(error.status_code)
+        except anthropic.APITimeoutError, TimeoutError:
+            kind = "timeout"
+        except anthropic.APIConnectionError:
+            kind = "unreachable"
+        except anthropic.AnthropicError, ValueError, TypeError:
+            kind = "bad_response"
+        # Outside the handlers, as in `complete`.
+        if kind is not None:
+            raise ProviderError(kind)
 
     async def aclose(self) -> None:
         await self._client.close()

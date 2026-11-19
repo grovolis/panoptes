@@ -89,6 +89,8 @@ docker compose exec panoptes panoptes status
 
 `panoptes status --json` prints the same as JSON, and `panoptes run-once` reads everything once now instead of waiting for the next run (add `--dry-run` to see what it would send to a model without sending it). Open <http://localhost:7266> for the dashboard; the version of the hub is at the foot of the page, with a warning when its database is unavailable.
 
+When something is wrong, `docker compose exec panoptes panoptes doctor` checks the data volume, the database, the secret key, the backups, each source, the model provider, each notification channel, the heartbeat and the free space, and says what to fix for each that fails. It only reads: it sends nothing to a channel or a monitor, asks the provider only for its free list of models, and exits 1 when anything fails. `panoptes doctor --json` prints the same as one JSON object.
+
 If you lose your password or your authenticator, run one of these inside the container, from a terminal on the host that runs Panoptes:
 
 ```sh

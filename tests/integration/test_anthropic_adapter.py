@@ -349,3 +349,40 @@ async def test_an_error_status_says_nothing_was_billed(
         with pytest.raises(ProviderError) as caught:
             await provider.complete(model_request(timeout_s=0.5))
     assert caught.value.usage == billed
+
+
+async def test_check_lists_models_and_sends_the_key_only_in_its_header(
+    fake_anthropic: FakeAnthropic,
+) -> None:
+    provider = AnthropicProvider(base_url=fake_anthropic.base_url, key=KEY)
+    try:
+        await provider.check()
+    finally:
+        await provider.aclose()
+    [sent] = fake_anthropic.requests
+    assert (sent.method, sent.path, sent.json) == ("GET", "/v1/models", None)
+    assert sent.headers["x-api-key"] == KEY and "authorization" not in sent.headers
+    others = {name: value for name, value in sent.headers.items() if name != "x-api-key"}
+    assert KEY not in json.dumps(others)
+
+
+async def test_check_maps_401_to_auth(fake_anthropic: FakeAnthropic) -> None:
+    fake_anthropic.script(Status(401))
+    provider = AnthropicProvider(base_url=fake_anthropic.base_url, key=KEY)
+    try:
+        with pytest.raises(ProviderError) as caught:
+            await provider.check()
+    finally:
+        await provider.aclose()
+    assert caught.value.kind == "auth" and caught.value.__context__ is None
+    assert KEY not in str(caught.value)
+
+
+async def test_check_without_a_key_sends_nothing(fake_anthropic: FakeAnthropic) -> None:
+    provider = AnthropicProvider(base_url=fake_anthropic.base_url, key=None)
+    try:
+        with pytest.raises(ProviderError) as caught:
+            await provider.check()
+    finally:
+        await provider.aclose()
+    assert caught.value.kind == "auth" and fake_anthropic.requests == []

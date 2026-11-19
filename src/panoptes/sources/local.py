@@ -74,7 +74,7 @@ class UnopenedSource:
 
 
 async def open_sources(
-    engine: AsyncEngine, box: SecretBox, docker_host: str | None
+    engine: AsyncEngine, box: SecretBox, docker_host: str | None, *, create_local: bool = True
 ) -> dict[int, Source]:
     """Every source to read by its id: the local Docker, its row created if it is new, unless
     it is off in the configuration, and every paired host and Home Assistant source that is
@@ -84,18 +84,26 @@ async def open_sources(
     doing. The local Docker is opened even while it is turned off, since the setup wizard turns
     it on and off between passes; the runner reads only the sources turned on. The Docker row is
     named after its host by the first pass that reaches it (see LocalRuns).
+
+    Without `create_local` nothing is written, so that `doctor` can open the sources through a
+    read-only engine, and a local Docker that has no row yet is left out.
     """
     opened: dict[int, Source] = {}
     now_ms = time.time_ns() // 1_000_000
-    async with engine.begin() as conn:
+    async with engine.begin() if create_local else engine.connect() as conn:
         settings = await get_pipeline_settings(conn)
-        if docker_host is not None:
-            source_id = await store.ensure_local_source(
+        local_id: int | None = None
+        if docker_host is not None and create_local:
+            local_id = await store.ensure_local_source(
                 conn, None, now_ms, now_ms + settings.learning_days * _DAY_MS
             )
+        elif docker_host is not None:
+            local = await store.get_local_source(conn)
+            local_id = None if local is None else local.id
+        if docker_host is not None and local_id is not None:
             # Inside a container the hostname is the start of the container's id, which is how
             # the source knows to leave Panoptes's own container alone.
-            opened[source_id] = DockerSource.connect(docker_host, own_hostname=socket.gethostname())
+            opened[local_id] = DockerSource.connect(docker_host, own_hostname=socket.gethostname())
         for host in await store.agent_hosts(conn):
             opened[host.id] = await _agent(conn, box, host)
         for config in await store.enabled_ha_sources(conn):

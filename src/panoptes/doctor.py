@@ -1,0 +1,509 @@
+"""`panoptes doctor`: what is wrong with this hub, and what to do about it.
+
+Every check only reads. The database is opened through SQLite's read-only mode, nothing is sent
+to a channel or a monitor, and the model is asked only for its list of models, which is free.
+"""
+
+import asyncio
+import contextlib
+import logging
+import os
+import shutil
+import sqlite3
+import tempfile
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Literal
+
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+
+from panoptes.backup import backup_dir, list_backups
+from panoptes.config import Settings
+from panoptes.crypto import (
+    KEY_FILE,
+    KEY_MISMATCH,
+    SecretBox,
+    SecretUnreadable,
+    derive_key,
+    key_matches,
+    load_secret_key,
+)
+from panoptes.db.engine import create_engine
+from panoptes.db.migrate import head_revision, known_revisions, newer_database, stored_revision
+from panoptes.display import shown
+from panoptes.errors import StartupError
+from panoptes.model.base import ProviderError, error_sentence
+from panoptes.model.factory import build_provider
+from panoptes.model.spend import Gate, digest_gate, triage_gate
+from panoptes.model.status import GATE_SENTENCES, NO_MODEL
+from panoptes.notify.addresses import check_url
+from panoptes.notify.heartbeat import SENTENCES as HEARTBEAT_SENTENCES
+from panoptes.sources import local
+from panoptes.sources.base import Source, SourceUnreachable
+from panoptes.store import pipeline as store
+from panoptes.store.heartbeat import SECRET as HEARTBEAT_SECRET
+from panoptes.store.heartbeat import read_state
+from panoptes.store.notify import channel_url, list_channels
+from panoptes.store.secrets import has_secret
+from panoptes.store.settings import get_pipeline_settings
+
+type Status = Literal["ok", "warn", "fail"]
+
+logger = logging.getLogger(__name__)
+
+SOURCE_TIMEOUT_S = 20.0
+NIGHTLY_STALE_MS = 36 * 3_600_000
+KIB = 1024
+MIB = 1024 * KIB
+GIB = 1024 * MIB
+FREE_FLOOR = 256 * MIB
+FREE_WARN = GIB
+DATABASE_WARN = 2 * GIB
+HEARTBEAT_GRACE_MS = 10 * 60_000
+
+# The source's own sentence says what is wrong and, where known, what to do.
+_SOURCE_FIX = "Open it on the Hosts page to test it or change how it is reached."
+_MODEL_PAGE = "on the model settings page"
+_CHANNEL_FIX = "Enter its address again on the notifications settings page."
+
+
+@dataclass(frozen=True)
+class Check:
+    name: str
+    status: Status
+    summary: str
+    fix: str | None = None
+
+
+async def run_checks(settings: Settings, *, now_ms: int) -> list[Check]:
+    database_path = settings.database_path
+    checks = [_data_directory(settings.data_dir), _database(database_path)]
+    database_ready = checks[-1].status == "ok"
+    key, box = _secret_key(settings)
+    watched: list[Check] = []
+    if box is not None and database_ready:
+        engine = create_engine(database_path, read_only=True)
+        try:
+            key, usable = await _compare_key(engine, box, settings)
+            if usable:
+                watched = await _watched(engine, box, settings, now_ms)
+        except SQLAlchemyError as error:
+            watched = [
+                Check(
+                    "reading the database",
+                    "fail",
+                    f"The database could not be read ({type(error).__name__}).",
+                    "Check that it is a Panoptes database and that no other process holds it "
+                    "locked, then run doctor again.",
+                )
+            ]
+        finally:
+            await engine.dispose()
+    elif box is not None:
+        key = Check("secret key", "warn", "Loaded, but not compared: the database is not ready.")
+    checks += [key, _backups(database_path, now_ms), *watched]
+    size = _database_bytes(database_path)
+    checks.append(_free_space(settings.data_dir, size))
+    if database_path.exists():
+        checks.append(_database_size(size))
+    return checks
+
+
+def render(checks: Sequence[Check]) -> str:
+    width = max((len(shown(check.name)) for check in checks), default=0)
+    lines = []
+    for check in checks:
+        lines.append(f"{check.status:<4}  {shown(check.name):<{width}}  {shown(check.summary)}")
+        if check.fix is not None:
+            lines.append(f"      {shown(check.fix)}")
+    return "".join(f"{line}\n" for line in lines)
+
+
+def as_json(checks: Sequence[Check]) -> dict[str, object]:
+    return {
+        "ok": all(check.status != "fail" for check in checks),
+        "checks": [asdict(check) for check in checks],
+    }
+
+
+def exit_code(checks: Sequence[Check]) -> int:
+    return 1 if any(check.status == "fail" for check in checks) else 0
+
+
+def _data_directory(data_dir: Path) -> Check:
+    name = "data directory"
+    user = os.getuid()
+    if not data_dir.is_dir():
+        return Check(
+            name,
+            "fail",
+            f"{data_dir} is not a directory.",
+            f"Mount the data volume there, writable by user {user}.",
+        )
+    try:
+        # Permission bits lie on bind mounts and network file systems, so write something.
+        with tempfile.TemporaryFile(dir=data_dir):
+            pass
+    except OSError as error:
+        return Check(
+            name,
+            "fail",
+            f"User {user} cannot write to {data_dir} ({error.strerror or type(error).__name__}).",
+            "Mount a volume this user can write to.",
+        )
+    return Check(name, "ok", f"User {user} can write to {data_dir}.")
+
+
+def _database(database_path: Path) -> Check:
+    name = "database"
+    if not database_path.exists():
+        return Check(
+            name,
+            "fail",
+            f"There is no database at {database_path}.",
+            "Start the hub once to make it.",
+        )
+    try:
+        stored = stored_revision(database_path)
+    except sqlite3.Error:
+        stored = None
+    head = head_revision()
+    if stored is None:
+        return Check(
+            name,
+            "fail",
+            f"{database_path} could not be read as a Panoptes database.",
+            "Check that it is a Panoptes database, or restore a copy (see docs/backups.md).",
+        )
+    if stored == head:
+        return Check(name, "ok", f"At schema revision {head}.")
+    if stored in known_revisions():
+        return Check(
+            name,
+            "fail",
+            f"At schema revision {stored}; this Panoptes's newest is {head}.",
+            "Start the hub to upgrade it.",
+        )
+    return Check(
+        name,
+        "fail",
+        f"At schema revision {stored}, which this Panoptes does not know.",
+        newer_database(database_path, stored, head),
+    )
+
+
+def _secret_key(settings: Settings) -> tuple[Check, SecretBox | None]:
+    name = "secret key"
+    path = settings.data_dir / KEY_FILE
+    if settings.secret_key is not None:
+        return Check(name, "ok", "From PANOPTES_SECRET_KEY."), SecretBox(
+            derive_key(settings.secret_key.get_secret_value())
+        )
+    # Loading a key that is not there would make one, which is the hub's to do.
+    if not path.exists():
+        return Check(
+            name,
+            "fail",
+            f"PANOPTES_SECRET_KEY is not set and there is no {path}.",
+            "Set PANOPTES_SECRET_KEY, or restore secret.key, to the key the database's secrets "
+            "were sealed with. A hub that has never started makes one itself.",
+        ), None
+    try:
+        key = load_secret_key(settings)
+    except (StartupError, OSError) as error:
+        fix = str(error) if isinstance(error, StartupError) else "Check its owner and permissions."
+        return Check(name, "fail", f"The key at {path} could not be read.", fix), None
+    return Check(name, "ok", f"From {path}."), SecretBox(key)
+
+
+async def _compare_key(
+    engine: AsyncEngine, box: SecretBox, settings: Settings
+) -> tuple[Check, bool]:
+    name = "secret key"
+    where = (
+        "PANOPTES_SECRET_KEY"
+        if settings.secret_key is not None
+        else str(settings.data_dir / KEY_FILE)
+    )
+    async with engine.connect() as conn:
+        matches = await key_matches(conn, box)
+    if matches is None:
+        return Check(
+            name,
+            "warn",
+            "The hub has not yet checked this key.",
+            "Start the hub, which checks it and remembers it.",
+        ), True
+    if not matches:
+        return Check(
+            name, "fail", "The database's secrets were sealed with another key.", KEY_MISMATCH
+        ), False
+    return Check(name, "ok", f"From {where}; it opens the database's secrets."), True
+
+
+def _backups(database_path: Path, now_ms: int) -> Check:
+    name = "backups"
+    found = list_backups(database_path)
+    nightly = [backup for backup in found if backup.kind == "nightly"]
+    premigrate = len(found) - len(nightly)
+    counts = f"{len(nightly)} nightly and {premigrate} before an upgrade"
+    fix = (
+        "The hub copies the database each night at 03:30 in the digest's time zone. Look in its "
+        f"log for why the copy failed, and check that {backup_dir(database_path)} can be "
+        "written to and has room."
+    )
+    if not nightly:
+        return Check(name, "warn", f"No nightly copy yet; {counts}.", fix)
+    age = now_ms - nightly[0].made_ms
+    summary = f"The latest nightly copy is {_age(age)} old; {counts}."
+    if age > NIGHTLY_STALE_MS:
+        return Check(name, "warn", summary, fix)
+    return Check(name, "ok", summary)
+
+
+async def _watched(
+    engine: AsyncEngine, box: SecretBox, settings: Settings, now_ms: int
+) -> list[Check]:
+    checks = await _sources(engine, box, settings)
+    async with engine.connect() as conn:
+        gates = (await triage_gate(conn, box, now_ms), await digest_gate(conn, box, now_ms))
+    checks += await _models(gates)
+    async with engine.connect() as conn:
+        checks += await _channels(conn, box)
+        checks.append(await _heartbeat(conn, now_ms))
+    return checks
+
+
+async def _sources(engine: AsyncEngine, box: SecretBox, settings: Settings) -> list[Check]:
+    opened = await local.open_sources(engine, box, settings.docker_host, create_local=False)
+    try:
+        async with engine.connect() as conn:
+            enabled = await store.enabled_sources(conn, opened)
+        return list(
+            await asyncio.gather(
+                *(_source(f"source {source.name}", opened[source.id]) for source in enabled)
+            )
+        )
+    finally:
+        await local.close_sources(opened)
+
+
+async def _source(name: str, source: Source) -> Check:
+    try:
+        # The same listing a pass starts with, and nothing more.
+        async with asyncio.timeout(SOURCE_TIMEOUT_S):
+            streams = await source.list_streams()
+    except TimeoutError:
+        return Check(
+            name, "fail", f"It did not answer within {SOURCE_TIMEOUT_S:g} seconds.", _SOURCE_FIX
+        )
+    except SourceUnreachable as error:
+        return Check(name, "fail", str(error), _SOURCE_FIX)
+    except Exception as error:
+        # Only the type: the message could quote an address or a token.
+        logger.warning("A source could not be listed (%s).", type(error).__name__)
+        return Check(name, "fail", "It could not be read.", _SOURCE_FIX)
+    count = len(streams)
+    return Check(name, "ok", f"{count} stream{'' if count == 1 else 's'} listed.")
+
+
+async def _models(gates: tuple[Gate, Gate]) -> list[Check]:
+    jobs = ("triage", "digest")
+    shared: dict[tuple[object, ...], list[int]] = {}
+    for index, gate in enumerate(gates):
+        shared.setdefault(_provider_of(gate), []).append(index)
+    checks = []
+    for indexes in shared.values():
+        name = "model " + " and ".join(jobs[index] for index in indexes)
+        checks.append(await _model(name, gates[indexes[0]]))
+    return checks
+
+
+def _provider_of(gate: Gate) -> tuple[object, ...]:
+    preset = None if gate.preset is None else gate.preset.id
+    address = None
+    if gate.job is not None and gate.preset is not None:
+        address = gate.job.base_url or gate.preset.base_url
+    # The key is the preset's, so the same preset at the same address is the same check.
+    return (gate.available, gate.reason, preset, address)
+
+
+async def _model(name: str, gate: Gate) -> Check:
+    if not gate.available:
+        if gate.reason == "dry_run":
+            return Check(name, "ok", "Dry run.")
+        if gate.reason == "no_provider":
+            if gate.preset is None:
+                return Check(name, "ok", "Off.")
+            return Check(name, "warn", NO_MODEL, f"Choose a model {_MODEL_PAGE}.")
+        if gate.reason == "unreadable_key":
+            return Check(
+                name,
+                "fail",
+                "The provider's key cannot be opened with this hub's secret key.",
+                f"Enter the key again {_MODEL_PAGE}.",
+            )
+        if gate.reason == "capped":
+            return Check(
+                name,
+                "warn",
+                GATE_SENTENCES["capped"],
+                "Raise the cap on the spending settings page if the month should go on.",
+            )
+        reason = gate.reason or "no_provider"
+        return Check(name, "warn", GATE_SENTENCES[reason], f"Change it {_MODEL_PAGE}.")
+    if gate.preset is None or gate.job is None:
+        # An open gate always has both; this keeps the type checker sure of it.
+        return Check(name, "warn", NO_MODEL, f"Choose a model {_MODEL_PAGE}.")
+    try:
+        provider = build_provider(gate.preset, gate.job, gate.key)
+    except ValueError:
+        return Check(
+            name,
+            "fail",
+            "The provider needs an address for this job.",
+            f"Enter it {_MODEL_PAGE}.",
+        )
+    try:
+        await provider.check()
+    except ProviderError as error:
+        return _model_failure(name, error)
+    finally:
+        await provider.aclose()
+    return Check(name, "ok", f"{gate.preset.name} answered with its models.")
+
+
+def _model_failure(name: str, error: ProviderError) -> Check:
+    summary = error_sentence(error.kind)
+    if error.kind == "auth":
+        return Check(name, "fail", summary, f"Enter the provider's key again {_MODEL_PAGE}.")
+    if error.kind == "rate_limited":
+        return Check(name, "warn", summary, "Run doctor again in a few minutes.")
+    return Check(
+        name,
+        "fail",
+        summary,
+        f"Check the provider's address {_MODEL_PAGE}, and that the hub can reach it.",
+    )
+
+
+async def _channels(conn: AsyncConnection, box: SecretBox) -> list[Check]:
+    checks = []
+    for channel in await list_channels(conn):
+        if not channel.enabled:
+            continue
+        name = f"channel {channel.name}"
+        try:
+            url = await channel_url(conn, box, channel.id)
+        except SecretUnreadable:
+            checks.append(
+                Check(
+                    name,
+                    "fail",
+                    "Its address cannot be opened with this hub's secret key.",
+                    _CHANNEL_FIX,
+                )
+            )
+            continue
+        if url is None:
+            checks.append(Check(name, "fail", "No address is stored for it.", _CHANNEL_FIX))
+            continue
+        # Apprise only reads the address here; nothing is sent.
+        problem = await asyncio.to_thread(check_url, url)
+        if problem is not None:
+            checks.append(Check(name, "fail", problem, _CHANNEL_FIX))
+        else:
+            checks.append(Check(name, "ok", "Its address can be used. Nothing was sent."))
+    return checks
+
+
+async def _heartbeat(conn: AsyncConnection, now_ms: int) -> Check:
+    name = "heartbeat"
+    if not await has_secret(conn, HEARTBEAT_SECRET):
+        return Check(name, "ok", "Not set.")
+    state = await read_state(conn)
+    interval_ms = (await get_pipeline_settings(conn)).interval_seconds * 1000
+    if state.last_ms is None:
+        return Check(
+            name,
+            "warn",
+            "No ping has been sent yet.",
+            "The hub pings after each pass while it is healthy; start it if it is not running.",
+        )
+    age = _age(now_ms - state.last_ms)
+    if state.ok is False:
+        problem = HEARTBEAT_SENTENCES.get(state.problem or "", "It failed.")
+        return Check(
+            name,
+            "warn",
+            f"The last ping, {age} ago, failed. {problem}",
+            "Check the monitor, and its address on the heartbeat settings page.",
+        )
+    if now_ms - state.last_ms > 2 * interval_ms + HEARTBEAT_GRACE_MS:
+        return Check(
+            name,
+            "warn",
+            f"The last ping was {age} ago.",
+            "The hub pings only after a pass while its notifier and digest are working; check "
+            "that it is running and look in its log.",
+        )
+    return Check(name, "ok", f"The last ping was answered {age} ago.")
+
+
+def _database_bytes(database_path: Path) -> int:
+    total = 0
+    for path in (database_path, database_path.with_name(database_path.name + "-wal")):
+        with contextlib.suppress(OSError):
+            total += path.stat().st_size
+    return total
+
+
+def _free_space(data_dir: Path, database_bytes: int) -> Check:
+    name = "free space"
+    try:
+        free = shutil.disk_usage(data_dir).free
+    except OSError:
+        return Check(name, "warn", f"The free space under {data_dir} could not be measured.")
+    summary = f"{_size(free)} free under {data_dir}."
+    fix = (
+        "Free some space on the data volume: each nightly copy, and the copy made before an "
+        "upgrade, needs about the database's size."
+    )
+    if free < max(2 * database_bytes, FREE_FLOOR):
+        return Check(name, "fail", summary, fix)
+    if free < FREE_WARN:
+        return Check(name, "warn", summary, fix)
+    return Check(name, "ok", summary)
+
+
+def _database_size(database_bytes: int) -> Check:
+    summary = f"{_size(database_bytes)}."
+    if database_bytes > DATABASE_WARN:
+        return Check(
+            "database size",
+            "warn",
+            summary,
+            "Shorten how long runs, resolved issues and digests are kept on the watching "
+            "settings page, so that housekeeping keeps less.",
+        )
+    return Check("database size", "ok", summary)
+
+
+def _age(ms: int) -> str:
+    minutes = max(ms, 0) // 60_000
+    if minutes < 90:
+        return f"{minutes} min"
+    hours = minutes // 60
+    if hours < 48:
+        return f"{hours} h"
+    return f"{hours // 24} d"
+
+
+def _size(count: int) -> str:
+    if count >= GIB:
+        return f"{count / GIB:.1f} GiB"
+    if count >= MIB:
+        return f"{count / MIB:.1f} MiB"
+    return f"{count / KIB:.0f} KiB"

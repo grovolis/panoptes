@@ -77,8 +77,17 @@ class ProviderError(Exception):
         return f"ProviderError(kind={self.kind!r})"
 
 
+# A model list is small; anything slower than this is a provider the hub would time out on too.
+CHECK_TIMEOUT_S = 20.0
+
+
 class Provider(Protocol):
     async def complete(self, request: ModelRequest) -> ModelReply: ...
+
+    async def check(self) -> None:
+        """Ask for the provider's list of models, which costs nothing, so that the address and
+        the key are known to work. Raises `ProviderError` as `complete` does."""
+        ...
 
     async def aclose(self) -> None: ...
 

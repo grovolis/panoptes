@@ -1,4 +1,4 @@
-"""A fake Anthropic Messages API: `POST /v1/messages`, in the shape the SDK reads."""
+"""A fake Anthropic API: `POST /v1/messages` and `GET /v1/models`, in the shapes the SDK reads."""
 
 import json
 from typing import Any
@@ -54,4 +54,15 @@ class FakeAnthropic(FakeProvider):
         kind = _ERRORS.get(code, "api_error")
         return json.dumps(
             {"type": "error", "error": {"type": kind, "message": "A synthetic error."}}
+        ).encode()
+
+    def models_body(self) -> bytes:
+        model = {
+            "type": "model",
+            "id": "claude-synthetic-1",
+            "display_name": "Synthetic",
+            "created_at": "2026-01-01T00:00:00Z",
+        }
+        return json.dumps(
+            {"data": [model], "has_more": False, "first_id": model["id"], "last_id": model["id"]}
         ).encode()

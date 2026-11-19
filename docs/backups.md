@@ -16,6 +16,8 @@ Panoptes keeps the seven newest nightly copies and the three newest made before 
 
 A copy made before an upgrade of a database older than revision 0007 still holds the authenticator's secret unsealed, as that database did, until later upgrades prune the copy.
 
+`panoptes doctor` lists how many copies of each kind there are and how old the newest nightly copy is, and warns when it is more than 36 hours old or there is none, or when the data volume has too little free space for the next copy.
+
 A copy is a whole database, with every issue, setting and sealed secret, compacted, so it is often smaller than `panoptes.db` itself.
 
 ## The secret key is not copied

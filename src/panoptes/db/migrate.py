@@ -49,6 +49,21 @@ def stored_revision(database_path: Path) -> str | None:
     return None if row is None else str(row[0])
 
 
+def known_revisions() -> set[str]:
+    return {
+        script.revision for script in ScriptDirectory.from_config(_bare_config()).walk_revisions()
+    }
+
+
+def newer_database(database_path: Path, stored: str, head: str) -> str:
+    return (
+        f"Database at {database_path} is at schema revision {stored}, which is newer "
+        f"than this Panoptes ({panoptes.__version__}, newest revision {head}) knows. "
+        "Run the newer image again, or restore the copy made before the upgrade "
+        "(see docs/backups.md)."
+    )
+
+
 def upgrade_to_head(database_path: Path, secret_key: bytes) -> None:
     config = _config(database_path, secret_key)
     try:
@@ -57,12 +72,7 @@ def upgrade_to_head(database_path: Path, secret_key: bytes) -> None:
         head = str(scripts.get_current_head())
         known = {script.revision for script in scripts.walk_revisions()}
         if stored is not None and stored not in known:
-            raise StartupError(
-                f"Database at {database_path} is at schema revision {stored}, which is newer "
-                f"than this Panoptes ({panoptes.__version__}, newest revision {head}) knows. "
-                "Run the newer image again, or restore the copy made before the upgrade "
-                "(see docs/backups.md)."
-            )
+            raise StartupError(newer_database(database_path, stored, head))
         if stored is not None and stored != head:
             _copy_before_upgrade(database_path, stored, head)
         command.upgrade(config, "head")
