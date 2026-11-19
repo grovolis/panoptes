@@ -67,11 +67,16 @@ class ProviderError(Exception):
     """A request that did not get a reply. Its text is a fixed sentence for its kind, never the
     provider's own message, which can quote the request, the address or the key."""
 
-    def __init__(self, kind: ErrorKind, *, usage: Usage | None = None) -> None:
+    def __init__(
+        self, kind: ErrorKind, *, usage: Usage | None = None, status: int | None = None
+    ) -> None:
         super().__init__(_SENTENCES[kind])
         self.kind: ErrorKind = kind
         # What the provider billed for a request that failed anyway.
         self.usage = usage
+        # The HTTP status the provider answered with, when it answered with one: a number only,
+        # so that it carries none of the provider's text. `doctor` tells a 404 apart by it.
+        self.status = status
 
     def __repr__(self) -> str:
         return f"ProviderError(kind={self.kind!r})"

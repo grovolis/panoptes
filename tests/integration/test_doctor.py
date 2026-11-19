@@ -22,6 +22,8 @@ from fakes.docker import FakeContainer, FakeDocker, client_for
 from fakes.home_assistant import TOKEN as HA_TOKEN
 from fakes.home_assistant import FakeHomeAssistant
 from fakes.notify import FakeWebhook
+from fakes.openai import FakeOpenAI
+from fakes.server import Status
 from panoptes import doctor
 from panoptes.backup import nightly_name, write_backup
 from panoptes.config import Settings, load_settings
@@ -30,6 +32,7 @@ from panoptes.db import schema
 from panoptes.db.migrate import head_revision
 from panoptes.model.anthropic_api import AnthropicProvider
 from panoptes.model.base import Provider
+from panoptes.model.openai_api import OpenAIProvider
 from panoptes.sources.docker import DockerSource
 from panoptes.sources.ha_client import AUTH, COMMANDS
 from panoptes.store import pipeline as store
@@ -184,14 +187,41 @@ async def test_a_dry_run_is_ok_and_calls_nothing(
 
 
 async def test_a_refused_key_fails_with_a_fix(world: World) -> None:
-    from fakes.server import Status
-
     world.model.script(Status(401))
     checks = await doctor.run_checks(world.settings, now_ms=now_ms())
     model = by_name(checks)["model triage and digest"]
     assert (model.status, model.summary) == ("fail", "The provider refused the key.")
     assert model.fix and doctor.exit_code(checks) == 1
     assert PROVIDER_KEY not in doctor.render(checks)
+
+
+async def test_a_provider_without_a_model_list_is_a_warning(
+    world: World, fake_openai: FakeOpenAI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def build(preset: Any, job: Any, key: str | None) -> Provider:
+        return OpenAIProvider(
+            base_url=fake_openai.base_url, key=key, auth="bearer", capability="json_schema"
+        )
+
+    monkeypatch.setattr(doctor, "build_provider", build)
+    fake_openai.script(Status(404))
+    checks = await doctor.run_checks(world.settings, now_ms=now_ms())
+    model = by_name(checks)["model triage and digest"]
+    assert (model.status, model.summary) == (
+        "warn",
+        "The provider does not list its models, so the key could not be checked.",
+    )
+    assert [r.path for r in fake_openai.requests] == ["/v1/models"]
+    assert doctor.exit_code(checks) == 0
+    assert PROVIDER_KEY not in doctor.render(checks)
+
+
+async def test_another_refusal_of_the_model_list_still_fails(world: World) -> None:
+    world.model.script(Status(400))
+    model = by_name(await doctor.run_checks(world.settings, now_ms=now_ms()))[
+        "model triage and digest"
+    ]
+    assert (model.status, model.summary) == ("fail", "The provider refused the request.")
 
 
 async def test_missing_database_fails_with_a_fix(settings: Settings) -> None:

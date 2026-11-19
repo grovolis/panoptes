@@ -380,6 +380,14 @@ async def _model(name: str, gate: Gate) -> Check:
 
 
 def _model_failure(name: str, error: ProviderError) -> Check:
+    if error.status == 404:
+        # An OpenAI-compatible server need not serve `/models`; the address may well be right.
+        return Check(
+            name,
+            "warn",
+            "The provider does not list its models, so the key could not be checked.",
+            f"Check the provider's address {_MODEL_PAGE} if the jobs fail too.",
+        )
     summary = error_sentence(error.kind)
     if error.kind == "auth":
         return Check(name, "fail", summary, f"Enter the provider's key again {_MODEL_PAGE}.")

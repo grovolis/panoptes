@@ -97,11 +97,13 @@ class OpenAIProvider:
 
     async def check(self) -> None:
         kind: ErrorKind | None = None
+        status: int | None = None
         try:
             async with asyncio.timeout(CHECK_TIMEOUT_S):
                 await self._client.models.list(timeout=CHECK_TIMEOUT_S, extra_headers=self._headers)
         except openai.APIStatusError as error:
-            kind = kind_for_status(error.status_code)
+            status = error.status_code
+            kind = kind_for_status(status)
         except openai.APITimeoutError, TimeoutError:
             kind = "timeout"
         except openai.APIConnectionError:
@@ -110,7 +112,7 @@ class OpenAIProvider:
             kind = "bad_response"
         # Outside the handlers, as in `complete`.
         if kind is not None:
-            raise ProviderError(kind)
+            raise ProviderError(kind, status=status)
 
     async def aclose(self) -> None:
         await self._client.close()
