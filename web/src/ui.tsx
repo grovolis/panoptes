@@ -1,15 +1,17 @@
 import type { ComponentChildren, JSX } from "preact";
-import { useId, useLayoutEffect, useState } from "preact/hooks";
+import { useContext, useId, useLayoutEffect, useState } from "preact/hooks";
 
 import { ApiError } from "./api";
+import { NeedsContext, tabTitle } from "./tab";
 
 // Checked in the page, since the API takes the new password once.
 export const PASSWORDS_DIFFER = "The two passwords differ.";
 
 export function useTitle(title: string) {
+  const needs = useContext(NeedsContext);
   useLayoutEffect(() => {
-    document.title = `${title} · Panoptes`;
-  }, [title]);
+    document.title = tabTitle(title, needs);
+  }, [title, needs]);
 }
 
 // The crumbs, if any, go above the title and the meta line under it. The tab

@@ -1,11 +1,26 @@
-import { fireEvent, render, screen, within } from "@testing-library/preact";
-import { expect, test, vi } from "vitest";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/preact";
+import { afterEach, expect, test, vi } from "vitest";
 
+import type { RunTiming } from "./run";
 import { type Section, Shell } from "./shell";
 import style from "./style.css?raw";
 import { healthy, stubApi } from "./test-helpers";
+import { PageHead } from "./ui";
 
-function renderShell(props: { current?: Section | null; needs?: number } = {}) {
+afterEach(() => {
+  vi.useRealTimers();
+  document.head.querySelector('link[rel="icon"]')?.remove();
+});
+
+function renderShell(
+  props: { current?: Section | null; needs?: number; run?: RunTiming } = {},
+) {
   stubApi({
     "GET /api/health": healthy,
     "GET /api/settings/pipeline": {
@@ -18,8 +33,12 @@ function renderShell(props: { current?: Section | null; needs?: number } = {}) {
     },
   });
   return render(
-    <Shell current={props.current ?? "issues"} needs={props.needs ?? 3}>
-      <h1>Issues</h1>
+    <Shell
+      current={props.current ?? "issues"}
+      needs={props.needs ?? 3}
+      run={props.run}
+    >
+      <PageHead title="Issues" />
     </Shell>,
   );
 }
@@ -41,7 +60,7 @@ const LINKS: [string, string][] = [
   ["Settings", "/settings"],
 ];
 
-test("the top bar's navigation has the seven pages in order, then Settings, and a wordmark with no glyph", () => {
+test("the top bar's navigation has the seven pages in order, then Settings", () => {
   renderShell({ needs: 0 });
   const bar = screen.getByRole("banner");
   const main = within(bar).getByRole("navigation", { name: "Main" });
@@ -55,10 +74,6 @@ test("the top bar's navigation has the seven pages in order, then Settings, and 
   expect(within(main).getByRole("link", { name: "Settings" })).toHaveClass(
     "settings-link",
   );
-  const brand = bar.querySelector(".brand");
-  expect(brand).toHaveTextContent(/^Panoptes$/);
-  expect(brand?.children).toHaveLength(0);
-  expect(bar.querySelector(".glyph")).toBeNull();
   expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
 });
 
@@ -235,4 +250,134 @@ test("the foot says when the hub cannot read its database, in amber and not red"
   const problem = within(foot).getByText("Database unavailable");
   expect(problem).toHaveClass("state", "new");
   expect(style).not.toMatch(/\.hub-problem\s*\{[^}]*--red/);
+});
+
+const START = Date.UTC(2026, 10, 19, 9, 0, 0);
+const RUN: RunTiming = {
+  lastMs: START - 108_000,
+  nextMs: START + 192_000,
+  intervalS: 300,
+};
+
+function ring(): SVGCircleElement {
+  const found = screen
+    .getByRole("banner")
+    .querySelector<SVGCircleElement>("circle.run");
+  if (found === null) throw new Error("the bar has no read ring");
+  return found;
+}
+
+function offset(): number {
+  return Number(ring().getAttribute("stroke-dashoffset"));
+}
+
+test("the brand is the mark with the read ring at its centre, and the word", () => {
+  renderShell();
+  const bar = screen.getByRole("banner");
+  const brand = bar.querySelector(".brand");
+  expect(brand).toHaveTextContent(/^Panoptes$/);
+  const mark = brand?.querySelector("svg");
+  expect(mark).toHaveAttribute("aria-hidden", "true");
+  expect(mark).toHaveAttribute("viewBox", "6 27 188 146");
+  expect(brand?.querySelector(".word")).toHaveTextContent("Panoptes");
+  // The ring is the mark's centre, so the bar holds one and only one.
+  expect(bar.querySelectorAll("circle.run")).toHaveLength(1);
+  expect(bar.querySelectorAll("circle.track")).toHaveLength(1);
+  expect(mark).toContainElement(ring());
+  expect(ring()).toHaveAttribute("pathLength", "100");
+});
+
+test("the bar counts down to the next read and the ring fills with the interval gone", () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  vi.setSystemTime(START);
+  renderShell({ run: RUN });
+  const bar = screen.getByRole("banner");
+  expect(within(bar).getByText("Next read in 3:12")).toBeInTheDocument();
+  expect(offset()).toBeCloseTo(100 * (1 - 108 / 300), 1);
+  expect(ring().closest("svg")).toHaveAttribute("aria-hidden", "true");
+});
+
+test("the count moves on each second and the ring with it", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  vi.setSystemTime(START);
+  renderShell({ run: RUN });
+  await act(() => {
+    vi.advanceTimersByTime(3000);
+  });
+  expect(screen.getByText("Next read in 3:09")).toBeInTheDocument();
+  expect(offset()).toBeCloseTo(100 * (1 - 111 / 300), 1);
+});
+
+test("the ring blinks while the hub reads and stops counting", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  vi.setSystemTime(START);
+  renderShell({ run: RUN });
+  expect(ring().closest(".brand")).not.toHaveClass("reading");
+  await act(() => {
+    vi.advanceTimersByTime(193_000);
+  });
+  expect(screen.getByText("Reading your hosts")).toBeInTheDocument();
+  expect(ring().closest(".brand")).toHaveClass("reading");
+  expect(offset()).toBe(0);
+});
+
+test("with no run known the ring sits empty and there is no countdown", () => {
+  renderShell();
+  expect(offset()).toBe(100);
+  expect(screen.getByRole("banner")).not.toHaveTextContent(/Next read|Reading/);
+  expect(document.querySelector(".read-label")).toBeNull();
+});
+
+test("the ring is amber only while something needs attention", () => {
+  const { rerender } = renderShell({ needs: 3 });
+  expect(ring().closest(".brand")).toHaveClass("attention");
+  rerender(
+    <Shell current="issues" needs={0}>
+      <PageHead title="Issues" />
+    </Shell>,
+  );
+  expect(ring().closest(".brand")).not.toHaveClass("attention");
+});
+
+test("the needs count is a tag after Issues", () => {
+  renderShell({ needs: 3 });
+  const issues = screen.getByRole("link", { name: "Issues 3 need attention" });
+  expect(issues.querySelector(".needs-count")).toHaveClass("tag");
+});
+
+test("the tab carries the count and its icon turns to the attention one", () => {
+  const { rerender } = renderShell({ needs: 3 });
+  expect(document.title).toBe("(3) Issues · Panoptes");
+  const icon = document.head.querySelector<HTMLLinkElement>('link[rel="icon"]');
+  expect(icon).toHaveAttribute("href", "/favicon-attention.svg");
+  rerender(
+    <Shell current="issues" needs={0}>
+      <PageHead title="Issues" />
+    </Shell>,
+  );
+  expect(document.title).toBe("Issues · Panoptes");
+  expect(icon).toHaveAttribute("href", "/favicon.svg");
+});
+
+test("the tab has no count before the overview has been read", () => {
+  render(
+    <Shell current="issues">
+      <PageHead title="Issues" />
+    </Shell>,
+  );
+  expect(document.title).toBe("Issues · Panoptes");
+  expect(document.head.querySelector('link[rel="icon"]')).toHaveAttribute(
+    "href",
+    "/favicon.svg",
+  );
+});
+
+test("the ring stops its blink under reduced motion and keeps its colours when forced", () => {
+  const css = style.replace(/\s+/g, " ");
+  expect(css).toMatch(/\.brand\.reading \.run \{ animation: [^}]*blink/);
+  const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion"));
+  expect(reduced).toMatch(/animation: none !important/);
+  const forced = css.slice(css.indexOf("@media (forced-colors: active)"));
+  expect(forced).toMatch(/\.brand \.track \{ stroke: GrayText/);
+  expect(forced).toMatch(/\.brand\.attention \.run \{ stroke: CanvasText/);
 });

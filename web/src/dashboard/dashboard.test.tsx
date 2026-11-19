@@ -324,7 +324,14 @@ test("each verdict state shows its sentence as the page title", async () => {
   for (const [verdict, needs, sentence] of cases) {
     open(dashboard({ verdict, needs }));
     await screen.findByRole("heading", { level: 1, name: sentence });
-    expect(document.title).toBe("Overview · Panoptes");
+    const count = typeof verdict.needs === "number" ? verdict.needs : 0;
+    await vi.waitFor(() => {
+      expect(document.title).toBe(
+        count > 0
+          ? `(${String(count)}) Overview · Panoptes`
+          : "Overview · Panoptes",
+      );
+    });
     const main = screen.getByRole("main");
     if (verdict.state === "learning") {
       expect(within(main).getByText(/nas learns/)).toHaveTextContent(
@@ -347,6 +354,12 @@ test("each verdict state shows its sentence as the page title", async () => {
       document.body.innerHTML = "";
     });
   }
+});
+
+test("the bar counts down to the next read the dashboard gave", async () => {
+  open(dashboard());
+  const count = await screen.findByText(/^Next read in 4:\d\d$/);
+  expect(document.querySelector(".topbar")).toContainElement(count);
 });
 
 test("the Issues count is what needs attention", async () => {

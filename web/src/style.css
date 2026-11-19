@@ -203,10 +203,64 @@ pre,
 }
 
 .brand {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 9px;
   color: var(--ink);
   font-size: 16px;
   font-weight: 700;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.035em;
+}
+
+.brand-mark {
+  display: block;
+  width: auto;
+  height: 20px;
+  overflow: visible;
+}
+
+/* The mark's centre is the read ring: a track, and over it the share of the
+   interval gone. Amber while something needs attention. */
+.brand .track {
+  stroke: var(--line2);
+}
+
+.brand .run {
+  stroke: var(--ink);
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.9s linear;
+}
+
+.brand.attention .run {
+  stroke: var(--amber-mark);
+}
+
+.brand.reading .run {
+  animation: blink 1s ease-in-out 2;
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+.read-label {
+  flex: none;
+  margin-left: auto;
+  color: var(--ink2);
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+/* The count is Panoptes's own amber tag, not the grey one a fact gets. */
+.tag.needs-count {
+  padding: 0 6px;
+  border-color: transparent;
+  border-radius: var(--r-tag);
+  background: var(--amber-wash);
+  color: var(--amber);
 }
 
 .topbar-label {
@@ -273,12 +327,6 @@ pre,
 
 .topbar nav a[aria-current="page"] {
   border-bottom-color: var(--ink);
-}
-
-.needs-count {
-  color: var(--amber);
-  font-size: 13px;
-  font-weight: 600;
 }
 
 /* Shell: the top bar, the page, then a line for the hub at the foot. */
@@ -374,6 +422,12 @@ footer.hub {
 
   .topbar .menu-button {
     display: inline-flex;
+  }
+}
+
+@media (max-width: 859px) {
+  .read-label {
+    display: none;
   }
 }
 
@@ -3057,6 +3111,17 @@ a.btn.quiet:hover {
    is not, so a pressed one takes the system's selection colours, and the Live
    dot is filled in the text colour that reads on them. */
 @media (forced-colors: active) {
+  /* The ring's two strokes are all that tells how far off the read is, so a
+     forced palette keeps them apart. */
+  .brand .track {
+    stroke: GrayText;
+  }
+
+  .brand .run,
+  .brand.attention .run {
+    stroke: CanvasText;
+  }
+
   .view-switch button[aria-pressed="true"],
   .btn[aria-pressed="true"] {
     forced-color-adjust: none;

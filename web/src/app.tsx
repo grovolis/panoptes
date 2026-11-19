@@ -26,6 +26,7 @@ import { Spending } from "./settings/spending";
 import { VolumePrivacy } from "./settings/volume";
 import { Watching } from "./settings/watching";
 import { Wizard } from "./setup/wizard";
+import type { RunTiming } from "./run";
 import { Bare, type Section, Shell } from "./shell";
 import { Toaster } from "./toast";
 import { Button, PageHead, State, useTitle } from "./ui";
@@ -95,12 +96,17 @@ function pageFor(
   recoveryCodesLeft: number | null,
   onLeave: () => void,
   onNeeds: (n: number) => void,
+  onRun: (t: RunTiming) => void,
 ): Page {
   if (match("/", path) !== null) {
     return {
       current: "overview",
       body: (
-        <Dashboard recoveryCodesLeft={recoveryCodesLeft} onNeeds={onNeeds} />
+        <Dashboard
+          recoveryCodesLeft={recoveryCodesLeft}
+          onNeeds={onNeeds}
+          onRun={onRun}
+        />
       ),
     };
   }
@@ -283,6 +289,8 @@ function Screens() {
   );
   // Known once the overview has been read.
   const [needs, setNeeds] = useState<number | undefined>(undefined);
+  // Likewise the hub's last and next read, which the bar counts by.
+  const [run, setRun] = useState<RunTiming | undefined>(undefined);
   const path = usePath();
   // Several requests refused at once would each ask for the state again.
   const loading = useRef(false);
@@ -361,9 +369,9 @@ function Screens() {
         />
       );
     case "home": {
-      const page = pageFor(path, recoveryCodesLeft, leave, setNeeds);
+      const page = pageFor(path, recoveryCodesLeft, leave, setNeeds, setRun);
       return (
-        <Shell current={page.current} needs={needs}>
+        <Shell current={page.current} needs={needs} run={run}>
           {page.body}
         </Shell>
       );

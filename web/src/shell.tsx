@@ -5,6 +5,14 @@ import { api, fetchHealth } from "./api";
 import { every } from "./format";
 import { CloseIcon, MenuIcon } from "./icons";
 import { Link } from "./router";
+import {
+  isReading,
+  nextReadLabel,
+  ringProgress,
+  type RunTiming,
+  useNow,
+} from "./run";
+import { faviconHref, NeedsContext } from "./tab";
 import { State } from "./ui";
 
 export type Section =
@@ -29,8 +37,65 @@ const MAIN: Item[] = [
   { section: "learning", href: "/learning", label: "Learning" },
 ];
 
-function Brand() {
-  return <div class="brand">Panoptes</div>;
+// The four bars of the brand kit's small mark. Its centre is the read ring
+// instead of the kit's disc, so that the one mark shows both the brand and
+// how far it is to the next read.
+const BARS =
+  "M65 27H135C143.28 27 150 33.72 150 42C150 50.28 143.28 57 135 57H65C56.72 57 50 50.28 50 42C50 33.72 56.72 27 65 27ZM65 143H135C143.28 143 150 149.72 150 158C150 166.28 143.28 173 135 173H65C56.72 173 50 166.28 50 158C50 149.72 56.72 143 65 143ZM21 85H37C45.28 85 52 91.72 52 100C52 108.28 45.28 115 37 115H21C12.72 115 6 108.28 6 100C6 91.72 12.72 85 21 85ZM163 85H179C187.28 85 194 91.72 194 100C194 108.28 187.28 115 179 115H163C154.72 115 148 108.28 148 100C148 91.72 154.72 85 163 85Z";
+
+function Brand(props: {
+  needs?: number | undefined;
+  run?: RunTiming | undefined;
+}) {
+  const now = useNow(props.run);
+  const run = props.run ?? null;
+  const progress = ringProgress(run, now);
+  const classes = ["brand"];
+  if (props.needs !== undefined && props.needs > 0) classes.push("attention");
+  if (isReading(run, now)) classes.push("reading");
+  return (
+    <div class={classes.join(" ")}>
+      <svg
+        class="brand-mark"
+        viewBox="6 27 188 146"
+        aria-hidden="true"
+        focusable="false"
+      >
+        <path d={BARS} fill="currentColor" />
+        <g transform="rotate(-90 100 100)">
+          <circle
+            class="track"
+            cx="100"
+            cy="100"
+            r="21"
+            fill="none"
+            stroke-width="11"
+          />
+          <circle
+            class="run"
+            cx="100"
+            cy="100"
+            r="21"
+            fill="none"
+            stroke-width="11"
+            pathLength="100"
+            stroke-dasharray="100"
+            stroke-dashoffset={(100 * (1 - progress)).toFixed(2)}
+          />
+        </g>
+      </svg>
+      <span class="word">Panoptes</span>
+    </div>
+  );
+}
+
+// Said in words beside the bar; the ring carries the same thing for the eye
+// and is hidden from a screen reader, so that nothing announces each second.
+function ReadLabel(props: { run: RunTiming | undefined }) {
+  const now = useNow(props.run);
+  const label = nextReadLabel(props.run ?? null, now);
+  if (label === null) return null;
+  return <span class="read-label">{label}</span>;
 }
 
 type Foot = { version?: string; interval?: number; degraded?: boolean };
@@ -92,7 +157,7 @@ function Navigation(props: {
             props.needs > 0 && (
               <>
                 {" "}
-                <span class="needs-count">{String(props.needs)}</span>{" "}
+                <span class="tag needs-count">{String(props.needs)}</span>{" "}
                 <span class="sr">
                   {props.needs === 1 ? "needs attention" : "need attention"}
                 </span>
@@ -149,6 +214,7 @@ function focusable(root: HTMLElement): HTMLElement[] {
 function Sheet(props: {
   current: Section | null;
   needs: number | undefined;
+  run: RunTiming | undefined;
   foot: Foot;
   onClose: (returnFocus: boolean) => void;
 }) {
@@ -205,7 +271,7 @@ function Sheet(props: {
       onKeyDown={onKeyDown}
     >
       <div class="sheet-head">
-        <Brand />
+        <Brand needs={props.needs} run={props.run} />
         <button
           ref={close}
           type="button"
@@ -224,48 +290,69 @@ function Sheet(props: {
   );
 }
 
+// The tab's icon is the page's own link in index.html; one is made when a
+// page has none.
+function useFavicon(needs: number) {
+  useEffect(() => {
+    let link = document.head.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (link === null) {
+      link = document.createElement("link");
+      link.rel = "icon";
+      document.head.appendChild(link);
+    }
+    link.type = "image/svg+xml";
+    link.href = faviconHref(needs);
+  }, [needs]);
+}
+
 export function Shell(props: {
   current: Section | null;
   needs?: number;
+  run?: RunTiming | undefined;
   children: ComponentChildren;
 }) {
   const foot = useFoot();
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLButtonElement>(null);
+  useFavicon(props.needs ?? 0);
 
   return (
-    <div class="shell">
-      <header class="topbar">
-        <Brand />
-        <Navigation current={props.current} needs={props.needs} />
-        <button
-          ref={menu}
-          type="button"
-          class="menu-button"
-          aria-expanded={open ? "true" : "false"}
-          aria-controls="menu-sheet"
-          onClick={() => {
-            setOpen(true);
-          }}
-        >
-          <MenuIcon />
-          Menu
-        </button>
-      </header>
-      {open && (
-        <Sheet
-          current={props.current}
-          needs={props.needs}
-          foot={foot}
-          onClose={(returnFocus) => {
-            setOpen(false);
-            if (returnFocus) menu.current?.focus();
-          }}
-        />
-      )}
-      <main class="page">{props.children}</main>
-      <HubFoot foot={foot} element="footer" />
-    </div>
+    <NeedsContext.Provider value={props.needs}>
+      <div class="shell">
+        <header class="topbar">
+          <Brand needs={props.needs} run={props.run} />
+          <Navigation current={props.current} needs={props.needs} />
+          <ReadLabel run={props.run} />
+          <button
+            ref={menu}
+            type="button"
+            class="menu-button"
+            aria-expanded={open ? "true" : "false"}
+            aria-controls="menu-sheet"
+            onClick={() => {
+              setOpen(true);
+            }}
+          >
+            <MenuIcon />
+            Menu
+          </button>
+        </header>
+        {open && (
+          <Sheet
+            current={props.current}
+            needs={props.needs}
+            run={props.run}
+            foot={foot}
+            onClose={(returnFocus) => {
+              setOpen(false);
+              if (returnFocus) menu.current?.focus();
+            }}
+          />
+        )}
+        <main class="page">{props.children}</main>
+        <HubFoot foot={foot} element="footer" />
+      </div>
+    </NeedsContext.Provider>
   );
 }
 

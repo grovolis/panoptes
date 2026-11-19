@@ -4,6 +4,7 @@ import { api } from "../api";
 import { clock, count, midnight, plural } from "../format";
 import type { ModelStatus } from "../model-status";
 import { Link } from "../router";
+import type { RunTiming } from "../run";
 import { Button, ErrorAlert, messageOf, PageHead, State } from "../ui";
 import { Funnel } from "./funnel";
 import { type LanesBody, useLanes } from "./hosts";
@@ -106,7 +107,10 @@ const TICK_MS = 15_000;
 
 // Reads the dashboard now, every interval and whenever the window comes back
 // into focus, keeping the last answer while a refresh fails.
-function useDashboard(onNeeds: (n: number) => void) {
+function useDashboard(
+  onNeeds: (n: number) => void,
+  onRun: (t: RunTiming) => void,
+) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now);
@@ -139,6 +143,11 @@ function useDashboard(onNeeds: (n: number) => void) {
       setLoaded({ body, at: Date.now() });
       setError(null);
       onNeeds(body.verdict.needs);
+      onRun({
+        lastMs: body.verdict.last_run_ms,
+        nextMs: body.verdict.next_run_ms,
+        intervalS: body.interval_seconds,
+      });
     } catch (caught) {
       if (live.current) {
         setError(
@@ -289,8 +298,12 @@ function recoveryNotice(left: number): string {
 export function Dashboard(props: {
   recoveryCodesLeft: number | null;
   onNeeds: (n: number) => void;
+  onRun: (t: RunTiming) => void;
 }) {
-  const { loaded, error, now, load, round } = useDashboard(props.onNeeds);
+  const { loaded, error, now, load, round } = useDashboard(
+    props.onNeeds,
+    props.onRun,
+  );
   // Read beside the dashboard, not after it, and again with each of its reads.
   const [view, setView] = useHostsView();
   const { lanes, failed } = useLanes(viewHours(view), round);
