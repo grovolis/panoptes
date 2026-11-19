@@ -15,6 +15,7 @@ import {
   press,
   signedInRoutes,
   streamsDashboard,
+  selectsOutOfSystem,
   stubApi,
   type Reply,
 } from "../test-helpers";
@@ -114,6 +115,8 @@ test("the rules span the page and the form to add one follows them", async () =>
   expect(adding.parentElement).toBe(listed.parentElement);
   expect(listed.nextElementSibling).toBe(adding);
   expect(adding.querySelectorAll(".btn.primary")).toHaveLength(1);
+  expect(document.querySelectorAll("select.select").length).toBeGreaterThan(0);
+  expect(selectsOutOfSystem()).toEqual([]);
   expect(deletedClassesIn()).toEqual([]);
 });
 

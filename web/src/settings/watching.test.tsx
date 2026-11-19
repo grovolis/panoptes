@@ -8,6 +8,7 @@ import {
   healthy,
   press,
   saveSentence,
+  selectsOutOfSystem,
   stubApi,
 } from "../test-helpers";
 
@@ -56,6 +57,8 @@ test("watching form shows bounds and field errors from a 422", async () => {
   expect(interval).toHaveAttribute("min", "1");
   expect(interval).toHaveAttribute("max", "720");
   expect(interval).toHaveValue(24);
+  expect(document.querySelectorAll("select.select").length).toBeGreaterThan(0);
+  expect(selectsOutOfSystem()).toEqual([]);
   expect(screen.getAllByText(/Default 24/).length).toBeGreaterThan(0);
   expect(
     screen.getByText(/applies after the hub restarts/i),

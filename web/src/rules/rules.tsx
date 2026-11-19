@@ -20,6 +20,7 @@ import {
   messageOf,
   PageHead,
   Panel,
+  Select,
   State,
   TextField,
   useAction,
@@ -347,9 +348,8 @@ function AddRule(props: { onAdded: (resolved: number) => void }) {
         )}
         <div class="field">
           <label for={streamId}>Stream</label>
-          <select
+          <Select
             id={streamId}
-            class="input"
             value={stream}
             aria-invalid={streamError === undefined ? undefined : true}
             aria-describedby={
@@ -363,7 +363,7 @@ function AddRule(props: { onAdded: (resolved: number) => void }) {
               {kind === "regex" ? "Every stream" : "Choose a stream"}
             </option>
             {sources !== null && <StreamOptions sources={sources} />}
-          </select>
+          </Select>
           {streamError !== undefined && (
             <p id={`${streamId}-error`} class="field-error">
               {streamError}

@@ -1,9 +1,20 @@
-import { render, screen } from "@testing-library/preact";
+import { fireEvent, render, screen } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import { ClockIcon } from "./icons";
 import style from "./style.css?raw";
-import { Button, Fact, GoLink, Panel, SaveBar, State, TextField } from "./ui";
+import {
+  Button,
+  Fact,
+  GoLink,
+  Panel,
+  SaveBar,
+  Select,
+  SelectField,
+  State,
+  TextField,
+} from "./ui";
+import { selectsOutOfSystem } from "./test-helpers";
 
 test("a field with an error is described by its message", () => {
   render(
@@ -183,4 +194,86 @@ test("the go link is quiet text, with a focus ring and a 44 px target on touch",
   expect(css).toMatch(
     /@media \(forced-colors: active\) \{[^@]*\.go \{[^}]*color: LinkText/,
   );
+});
+
+test("a select field is a label, the select and its hint and error", () => {
+  render(
+    <SelectField
+      label="Security"
+      value="ssl"
+      options={[
+        ["starttls", "STARTTLS"],
+        ["ssl", "SSL/TLS"],
+      ]}
+      onChange={() => undefined}
+      hint="How the connection is secured."
+      error="Choose one."
+    />,
+  );
+  const select = screen.getByLabelText("Security");
+  expect(select.tagName).toBe("SELECT");
+  expect(select).toHaveClass("select");
+  expect(select).toHaveValue("ssl");
+  expect(select).toHaveAttribute("aria-invalid", "true");
+  expect(select).toHaveAccessibleDescription(
+    "How the connection is secured. Choose one.",
+  );
+  expect(
+    Array.from(select.querySelectorAll("option")).map((o) => [
+      o.value,
+      o.textContent,
+    ]),
+  ).toEqual([
+    ["starttls", "STARTTLS"],
+    ["ssl", "SSL/TLS"],
+  ]);
+  expect(
+    select.compareDocumentPosition(screen.getByText("Choose one.")) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(selectsOutOfSystem()).toEqual([]);
+});
+
+test("a select field without a hint or an error describes nothing", () => {
+  render(
+    <SelectField
+      label="Level"
+      value="a"
+      options={[["a", "A"]]}
+      onChange={() => undefined}
+    />,
+  );
+  const select = screen.getByLabelText("Level");
+  expect(select).not.toHaveAttribute("aria-invalid");
+  expect(select).not.toHaveAttribute("aria-describedby");
+});
+
+test("a select field reports the value chosen", () => {
+  const seen: string[] = [];
+  render(
+    <SelectField
+      label="Level"
+      value="a"
+      options={[
+        ["a", "A"],
+        ["b", "B"],
+      ]}
+      onChange={(value) => seen.push(value)}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText("Level"), { target: { value: "b" } });
+  expect(seen).toEqual(["b"]);
+});
+
+test("a select set in a sentence is a pick inside its own box", () => {
+  render(
+    <>
+      <label for="s">Status</label>
+      <Select id="s" inline value="a" onChange={() => undefined}>
+        <option value="a">open</option>
+      </Select>
+    </>,
+  );
+  expect(screen.getByLabelText("Status")).toHaveClass("pick");
+  expect(selectsOutOfSystem()).toEqual([]);
 });

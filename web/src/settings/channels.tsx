@@ -11,6 +11,7 @@ import { ApiError, api } from "../api";
 import {
   Button,
   ErrorAlert,
+  SelectField,
   State,
   TextField,
   messageOf,
@@ -277,54 +278,6 @@ export function SecretField(props: {
         aria-invalid={props.error === undefined ? undefined : true}
         aria-describedby={described === "" ? undefined : described}
       />
-      {props.hint !== undefined && (
-        <p id={`${id}-hint`} class="hint">
-          {props.hint}
-        </p>
-      )}
-      {props.error !== undefined && (
-        <p id={`${id}-error`} class="field-error">
-          {props.error}
-        </p>
-      )}
-    </div>
-  );
-}
-
-export function SelectField(props: {
-  label: string;
-  value: string;
-  options: [string, string][];
-  onChange: (value: string) => void;
-  hint?: string;
-  error?: string;
-}) {
-  const id = useId();
-  const described = [
-    props.hint === undefined ? "" : `${id}-hint`,
-    props.error === undefined ? "" : `${id}-error`,
-  ]
-    .filter(Boolean)
-    .join(" ");
-  return (
-    <div class="field">
-      <label for={id}>{props.label}</label>
-      <select
-        id={id}
-        class="input"
-        value={props.value}
-        aria-invalid={props.error === undefined ? undefined : true}
-        aria-describedby={described === "" ? undefined : described}
-        onChange={(event) => {
-          props.onChange(event.currentTarget.value);
-        }}
-      >
-        {props.options.map(([value, words]) => (
-          <option key={value} value={value}>
-            {words}
-          </option>
-        ))}
-      </select>
       {props.hint !== undefined && (
         <p id={`${id}-hint`} class="hint">
           {props.hint}

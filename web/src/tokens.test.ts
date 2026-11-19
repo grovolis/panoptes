@@ -424,3 +424,108 @@ test("controls take their type longhand and inherit the root's features", () => 
   expect(reset?.body).toMatch(/font-feature-settings:\s*inherit/);
   expect(reset?.body).toMatch(/font-variant-numeric:\s*inherit/);
 });
+
+// The rules of a stylesheet whose selectors include one that matches.
+function rulesFor(match: RegExp): { selectors: string[]; body: string }[] {
+  return rules(css).filter((rule) => rule.selectors.some((s) => match.test(s)));
+}
+
+describe("the select", () => {
+  const own = rulesFor(/^\.select$/);
+  const base = own.find((rule) => /min-height:\s*36px/.test(rule.body));
+
+  test("is the text field's box with its chevron drawn by the CSS", () => {
+    expect(base).toBeDefined();
+    const body = base?.body ?? "";
+    expect(body).toMatch(/appearance:\s*none;/);
+    expect(body).toMatch(/border:\s*1px solid var\(--edge\);/);
+    expect(body).toMatch(/border-radius:\s*var\(--r-control\);/);
+    expect(body).toMatch(/background:\s*var\(--surface\);/);
+    expect(body).toMatch(/box-shadow:\s*var\(--sh-1\);/);
+    // Room at the right for the chevron.
+    expect(body).toMatch(/padding:\s*0 (var\(--s7\)|3\dpx) 0 var\(--s3\);/);
+  });
+
+  test("has the text field's focus ring and disabled look", () => {
+    const focus = rulesFor(/^\.select:focus$/);
+    expect(focus.map((r) => r.body).join(" ")).toMatch(
+      /outline:\s*2px solid var\(--focus\);/,
+    );
+    const disabled = rulesFor(/^\.select:disabled$/);
+    expect(disabled.map((r) => r.body).join(" ")).toMatch(
+      /border-style:\s*dashed;/,
+    );
+  });
+
+  test("is a 44 px target on a touch screen that no later rule undoes", () => {
+    const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
+    const coarse = [...text.matchAll(/@media \(pointer: coarse\) \{/g)].map(
+      (m) => block(text.slice(m.index), /@media[^{]*\{/),
+    );
+    expect(
+      coarse.some((b) => /\.select\s*\{[^}]*min-height:\s*44px;/.test(b)),
+    ).toBe(true);
+    // Nothing more specific than the class sets the height again.
+    for (const rule of rules(css)) {
+      for (const selector of rule.selectors) {
+        // An option of the open list is a row, not the select.
+        if (!/^\.select(?![\w-])/.test(subject(selector))) continue;
+        if (selector === ".select") continue;
+        expect(rule.body, selector).not.toMatch(/min-height|(^|[\s;])height:/);
+      }
+    }
+  });
+
+  test("draws its chevron with borders in the text colour, not an image", () => {
+    const box = rulesFor(/^\.select-box::after$/);
+    expect(box.length).toBeGreaterThan(0);
+    const body = box.map((r) => r.body).join(" ");
+    expect(body).toMatch(/border-right:\s*[\d.]+px solid currentcolor;/i);
+    expect(body).toMatch(/border-bottom:\s*[\d.]+px solid currentcolor;/i);
+    expect(body).toMatch(/pointer-events:\s*none;/);
+    expect(css).not.toMatch(/url\(\s*["']?data:/i);
+  });
+
+  test("offers the browsers' own picker only where it is supported", () => {
+    const supports = block(css, /@supports \(appearance: base-select\)\s*\{/);
+    expect(supports).toMatch(/\.select,[^{]*\{[^}]*appearance:\s*base-select;/);
+    expect(supports).toMatch(/::picker\(select\)/);
+    expect(supports).toMatch(/var\(--sh-pop\)/);
+    expect(supports).toMatch(/var\(--raised\)/);
+    expect(supports).toMatch(/::picker-icon[^{]*\{[^}]*display:\s*none;/);
+  });
+});
+
+describe("the sentence's select", () => {
+  test("has a chevron after the value and no box", () => {
+    const chevron = rulesFor(/^\.pick-box::after$/);
+    expect(chevron.length).toBeGreaterThan(0);
+    const body = chevron.map((r) => r.body).join(" ");
+    expect(body).toMatch(/border-right:\s*[\d.]+px solid currentcolor;/i);
+    expect(body).toMatch(/border-bottom:\s*[\d.]+px solid currentcolor;/i);
+    const pick = rulesFor(/^\.pick$/).find((r) => /appearance/.test(r.body));
+    expect(pick?.body).toMatch(/border:\s*0;/);
+    expect(pick?.body).toMatch(/padding:\s*0 \d+px 0 2px;/);
+  });
+});
+
+describe("the logs' toolbar", () => {
+  test("lines every control up by its bottom edge", () => {
+    const tools = rulesFor(/^\.log-tools$/);
+    expect(tools.map((r) => r.body).join(" ")).toMatch(
+      /align-items:\s*(flex-)?end;/,
+    );
+  });
+
+  test("makes its buttons as tall as its fields, on a fine pointer only", () => {
+    const fine = [...css.matchAll(/@media \(pointer: fine\)\s*\{/g)]
+      .map((m) => block(css.slice(m.index), /@media[^{]*\{/))
+      .join("\n");
+    expect(fine).toMatch(/\.log-tools \.btn\s*\{[^}]*min-height:\s*36px;/);
+    for (const rule of rulesFor(/^\.log-tools \.btn/)) {
+      if (/min-height/.test(rule.body)) {
+        expect(fine).toContain(rule.body.trim());
+      }
+    }
+  });
+});

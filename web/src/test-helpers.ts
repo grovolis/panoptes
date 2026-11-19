@@ -150,6 +150,21 @@ export function deletedClassesIn(root: ParentNode = document): string[] {
   return DELETED_CLASSES.filter((name) => root.querySelector(`.${name}`));
 }
 
+// A select that is not the system's: a boxed one is `.select` inside its
+// `.select-box`, and one set in a sentence is `.pick` inside its `.pick-box`.
+export function selectsOutOfSystem(root: ParentNode = document): string[] {
+  return [...root.querySelectorAll("select")]
+    .filter((select) => {
+      const inline = select.classList.contains("pick");
+      const own = inline ? "pick-box" : "select-box";
+      return (
+        !(inline || select.classList.contains("select")) ||
+        !select.parentElement?.classList.contains(own)
+      );
+    })
+    .map((select) => select.id || select.outerHTML.slice(0, 60));
+}
+
 type Routes = Parameters<typeof stubApi>[0];
 
 /** Stubs what every signed-in page reads, plus the given routes. */

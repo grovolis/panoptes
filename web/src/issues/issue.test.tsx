@@ -15,6 +15,7 @@ import {
   authState,
   healthy,
   press,
+  selectsOutOfSystem,
   stubApi,
   type Reply,
 } from "../test-helpers";
@@ -627,6 +628,8 @@ test("pins the issue and reloads it", async () => {
       .map((o) => o.textContent),
   ).toEqual(["As assessed", "Always alert", "Digest only", "Ignore"]);
   expect(pin).toHaveValue("");
+  expect(document.querySelectorAll("select.select").length).toBeGreaterThan(0);
+  expect(selectsOutOfSystem()).toEqual([]);
   fireEvent.change(pin, { target: { value: "alert" } });
   await result("Pinned to always alert.");
   const [call] = fetched.to("POST /api/issues/42/pin");
