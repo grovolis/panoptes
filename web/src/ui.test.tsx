@@ -2,7 +2,8 @@ import { render, screen } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import { ClockIcon } from "./icons";
-import { Button, Fact, Panel, SaveBar, State, TextField } from "./ui";
+import style from "./style.css?raw";
+import { Button, Fact, GoLink, Panel, SaveBar, State, TextField } from "./ui";
 
 test("a field with an error is described by its message", () => {
   render(
@@ -151,4 +152,35 @@ test("a button with an icon shows it before its label", () => {
   expect(svg).not.toBeNull();
   expect(svg?.nextSibling?.textContent).toBe("Snooze");
   expect(button.firstChild).toBe(svg);
+});
+
+test("a go link is a link named by its label, its chevron hidden", () => {
+  render(<GoLink href="/issues">All issues</GoLink>);
+  const link = screen.getByRole("link", { name: "All issues" });
+  expect(link).toHaveAttribute("href", "/issues");
+  expect(link).toHaveClass("go");
+  const chevron = link.querySelector("svg");
+  expect(chevron).not.toBeNull();
+  expect(chevron?.closest("[aria-hidden='true']")).not.toBeNull();
+});
+
+test("the go link is quiet text, with a focus ring and a 44 px target on touch", () => {
+  const css = style.replace(/\s+/g, " ");
+  expect(css).toMatch(/\.go \{[^}]*color: var\(--ink2\)/);
+  expect(css).toMatch(/\.go \{[^}]*font-size: var\(--t-13\)/);
+  expect(css).toMatch(/\.go \{[^}]*font-weight: 500/);
+  expect(css).toMatch(/\.go:hover \{[^}]*color: var\(--ink\)/);
+  expect(css).toMatch(
+    /\.go:focus-visible \{[^}]*outline: 2px solid var\(--focus\)/,
+  );
+  const coarse = /@media \(pointer: coarse\) \{ \.go \{[^}]*min-height: 44px/;
+  expect(css).toMatch(coarse);
+  // A rule more specific than .go would beat the touch size.
+  const others = [...css.matchAll(/([^{}@]*\.go\b[^{}]*) \{([^}]*)\}/g)]
+    .map((m) => [m[1]?.trim() ?? "", m[2] ?? ""] as const)
+    .filter(([sel, body]) => sel !== ".go" && /min-height|height/.test(body));
+  expect(others).toEqual([]);
+  expect(css).toMatch(
+    /@media \(forced-colors: active\) \{[^@]*\.go \{[^}]*color: LinkText/,
+  );
 });

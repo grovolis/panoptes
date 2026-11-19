@@ -427,6 +427,7 @@ test("mark resolved posts and says so", async () => {
 test("surrounding logs links to the sample's window", async () => {
   open(detail());
   const link = await screen.findByRole("link", { name: "Surrounding logs" });
+  expect(link).toHaveClass("go");
   expect(link).toHaveAttribute(
     "href",
     `/logs?stream=11&from=${String(NEWEST + 1_000 - 5 * MIN)}&to=${String(NEWEST + 1_000 + 5 * MIN)}`,

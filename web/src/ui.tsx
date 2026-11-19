@@ -2,6 +2,8 @@ import type { ComponentChildren, JSX } from "preact";
 import { useContext, useId, useLayoutEffect, useState } from "preact/hooks";
 
 import { ApiError } from "./api";
+import { ChevronRightIcon } from "./icons";
+import { Link } from "./router";
 import { NeedsContext, tabTitle } from "./tab";
 import { useToast } from "./toast";
 
@@ -240,6 +242,20 @@ export function Fact(props: { children: string; sent?: boolean }) {
     <span class={props.sent === true ? "fact sent" : "fact"}>
       {props.children}
     </span>
+  );
+}
+
+// A link that stands on its own, not in a sentence: quiet text with a chevron,
+// where a link in a sentence keeps the blue and its underline.
+export function GoLink(props: {
+  href: string;
+  children: ComponentChildren;
+}): JSX.Element {
+  return (
+    <Link class="go" href={props.href}>
+      {props.children}
+      <ChevronRightIcon />
+    </Link>
   );
 }
 

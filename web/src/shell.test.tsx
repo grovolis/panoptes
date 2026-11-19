@@ -430,3 +430,33 @@ test("the ring stops its blink under reduced motion and keeps its colours when f
   expect(forced).toMatch(/\.brand \.track \{ stroke: GrayText/);
   expect(forced).toMatch(/\.brand\.attention \.run \{ stroke: CanvasText/);
 });
+
+test("the bar's contents sit in an inner wrapper, the bar itself staying full width", () => {
+  renderShell({ current: "issues" });
+  const bar = screen.getByRole("banner");
+  const inner = bar.querySelector(".topbar-in");
+  expect(inner).not.toBeNull();
+  expect(bar.children).toHaveLength(1);
+  expect(inner).toContainElement(bar.querySelector(".brand"));
+  expect(inner).toContainElement(screen.getAllByRole("navigation")[0] ?? null);
+  expect(inner).toContainElement(
+    bar.querySelector<HTMLElement>(".menu-button"),
+  );
+});
+
+test("the inner bar is capped at the page's width with the page's gutters", () => {
+  const css = style.replace(/\s+/g, " ");
+  const maxOf = (selector: string) =>
+    new RegExp(`${selector} \\{[^}]*max-width: (\\d+px)`).exec(css)?.[1];
+  expect(maxOf("\\.page")).toBe("1440px");
+  expect(maxOf("\\.topbar-in")).toBe(maxOf("\\.page"));
+  expect(maxOf("footer\\.hub")).toBe(maxOf("\\.page"));
+  expect(css).toMatch(/\.topbar-in \{[^}]*margin: 0 auto/);
+  expect(css).toMatch(/\.topbar-in \{[^}]*padding: 0 var\(--s4\)/);
+  expect(css).toMatch(
+    /@media \(min-width: 720px\) \{[^@]*\.topbar-in \{ padding: 0 var\(--s6\)/,
+  );
+  // The bar's own band holds no side padding, or the cap would not line up.
+  expect(css).not.toMatch(/\.topbar \{[^}]*padding/);
+  expect(css).not.toMatch(/max-width: 819px\) \{ \.topbar \{ padding/);
+});

@@ -192,13 +192,29 @@ pre,
 /* Top bar and brand. The bar carries the navigation from 820 px and gives way
    to the Menu button below it. */
 .topbar {
+  height: 56px;
+  border-bottom: 1px solid var(--line);
+  background: var(--page);
+}
+
+/* The bar's band runs the full width; what is in it keeps to the page's width
+   and gutters, so that the brand and the last control line up with the
+   content below at every window size. */
+.topbar-in {
   display: flex;
   align-items: center;
   gap: var(--s5);
-  height: 56px;
-  padding: 0 var(--s6);
-  border-bottom: 1px solid var(--line);
-  background: var(--page);
+  width: 100%;
+  max-width: 1440px;
+  height: 100%;
+  margin: 0 auto;
+  padding: 0 var(--s4);
+}
+
+@media (min-width: 720px) {
+  .topbar-in {
+    padding: 0 var(--s6);
+  }
 }
 
 .brand {
@@ -411,10 +427,6 @@ footer.hub {
 }
 
 @media (max-width: 819px) {
-  .topbar {
-    padding: 0 var(--s4);
-  }
-
   .topbar nav {
     display: none;
   }
@@ -552,6 +564,36 @@ footer.hub {
 
 .panel-foot > * + * {
   margin-top: var(--s1);
+}
+
+/* A link that stands on its own and is not part of a sentence: quiet text and
+   a chevron. A link in a sentence keeps the blue and its underline. */
+.go {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  color: var(--ink2);
+  font-size: var(--t-13);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.go:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.go:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+@media (pointer: coarse) {
+  .go {
+    min-height: 44px;
+  }
 }
 
 .stack {
@@ -3668,15 +3710,6 @@ a.btn.quiet:hover {
   gap: var(--s3);
 }
 
-/* Surrounding logs is a link among the buttons, as tall as they are. */
-.issue-logs {
-  display: inline-flex;
-  align-items: center;
-  min-height: 34px;
-  padding: 0 var(--s2);
-  font-weight: 500;
-}
-
 /* Held to this width, an open menu or confirmation wraps inside the row. */
 .issue-page .issue-actions {
   max-width: 560px;
@@ -3685,12 +3718,6 @@ a.btn.quiet:hover {
 @media (max-width: 819px) {
   .issue-page .issue-actions > .actions > .btn {
     flex: 1 1 40%;
-  }
-}
-
-@media (pointer: coarse) {
-  .issue-logs {
-    min-height: 44px;
   }
 }
 
@@ -4090,6 +4117,10 @@ a.btn.quiet:hover {
    is not, so a pressed one takes the system's selection colours, and the Live
    dot is filled in the text colour that reads on them. */
 @media (forced-colors: active) {
+  .go {
+    color: LinkText;
+  }
+
   /* The pill's dot and the timeline's line are colour and nothing else, so
      they keep their own; the code's numbers are text and take the system's. */
   .pill i {

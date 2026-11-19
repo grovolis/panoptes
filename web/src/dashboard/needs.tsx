@@ -3,7 +3,7 @@ import { Link } from "../router";
 import { Pattern } from "../pattern";
 import { needState } from "../states";
 import { ChevronRightIcon } from "../icons";
-import { Fact, Panel, State } from "../ui";
+import { Fact, GoLink, Panel, State } from "../ui";
 import type { Need } from "./dashboard";
 import { hostInitials } from "./tiles";
 
@@ -125,7 +125,7 @@ export function NeedsTable(props: {
   // an all-clear before then.
   read?: boolean;
 }) {
-  const aside = <Link href="/issues">All issues</Link>;
+  const aside = <GoLink href="/issues">All issues</GoLink>;
   if (props.needs.length === 0) {
     const read = props.read ?? true;
     return (
@@ -160,7 +160,7 @@ export function NeedsTable(props: {
       </ul>
       {props.more > 0 && (
         <p class="panel-foot">
-          <Link href="/issues">and {count(props.more)} more</Link>
+          <GoLink href="/issues">and {count(props.more)} more</GoLink>
         </p>
       )}
       <WaitFoot
