@@ -248,7 +248,7 @@ function pageFor(
         <section class="panel headless">
           <p class="body muted">
             There is no page at this address.{" "}
-            <Link href="/">Go to the dashboard</Link>
+            <Link href="/">Go to the overview</Link>
           </p>
         </section>
       </>

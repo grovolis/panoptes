@@ -3,10 +3,16 @@ import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
 import type { SourceView } from "../dashboard/dashboard";
+import {
+  hostWords,
+  type LanesBody,
+  lanesById,
+  useLanes,
+} from "../dashboard/hosts";
 import { ago, count, kindName, plural, sourceLabel } from "../format";
 import { byNetwork } from "../networks";
 import { Link, navigate, useQuery } from "../router";
-import { issueState, sourceState } from "../states";
+import { issueState } from "../states";
 import { StreamOptions, useSources } from "../streams";
 import {
   Button,
@@ -580,8 +586,13 @@ type Host = {
   items: Item[];
 };
 
-function hostsOf(items: Item[], sources: SourceView[] | null): Host[] {
+function hostsOf(
+  items: Item[],
+  sources: SourceView[] | null,
+  lanes: LanesBody | null,
+): Host[] {
   const known = new Map((sources ?? []).map((s) => [s.id, s]));
+  const byId = lanesById(lanes);
   const hosts = new Map<number, Host>();
   for (const item of items) {
     const { source } = leadOf(item);
@@ -594,7 +605,7 @@ function hostsOf(items: Item[], sources: SourceView[] | null): Host[] {
         name: view?.name ?? source.name,
         network: view?.network ?? null,
         kind: view?.kind ?? null,
-        state: view === undefined ? null : sourceState(view.state),
+        state: view === undefined ? null : hostWords(view, byId.get(source.id)),
         open: view?.open_issues ?? 0,
         items: [],
       };
@@ -633,9 +644,10 @@ function HostGroup(props: { host: Host; level: 2 | 3; context: RowContext }) {
 function ByHost(props: {
   items: Item[];
   sources: SourceView[] | null;
+  lanes: LanesBody | null;
   context: RowContext;
 }) {
-  const hosts = hostsOf(props.items, props.sources);
+  const hosts = hostsOf(props.items, props.sources, props.lanes);
   const groups = byNetwork(hosts, (h) =>
     TROUBLE.has((h.state ?? ["quiet", ""])[0]),
   );
@@ -739,6 +751,8 @@ export function IssueList() {
   // The grouping is the page's own, so a change of it reads nothing again.
   const key = address({ ...filters, group: "host" });
   const sources = useSources();
+  // Only for each host's words, which are the same at any number of hours.
+  const { lanes } = useLanes(1);
   const [shown, setShown] = useState<Shown>({ kind: "loading" });
   const [result, setResult] = useState<string | null>(null);
   const more = useAction();
@@ -945,6 +959,7 @@ export function IssueList() {
               page={shown.page}
               group={filters.group}
               sources={sources}
+              lanes={lanes}
               kinds={kinds}
               now={now}
             />
@@ -977,6 +992,7 @@ function Listed(props: {
   page: Page;
   group: Group;
   sources: SourceView[] | null;
+  lanes: LanesBody | null;
   kinds: Map<number, string>;
   now: number;
 }) {
@@ -995,6 +1011,7 @@ function Listed(props: {
         <ByHost
           items={items}
           sources={props.sources}
+          lanes={props.lanes}
           context={{ ...base, named: true }}
         />
       )}

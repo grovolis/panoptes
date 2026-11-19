@@ -354,9 +354,9 @@ test("the Issues count is what needs attention", async () => {
     dashboard({ verdict: { state: "attention", needs: 3 }, needs: [need()] }),
   );
   await screen.findByText("3 issues need your attention");
-  expect(screen.getByRole("link", { name: /Issues/ })).toHaveTextContent(
-    "Issues3",
-  );
+  expect(
+    screen.getByRole("link", { name: "Issues 3 need attention" }),
+  ).toBeInTheDocument();
 });
 
 test("a need row shows its state, title, summary, alert, where, seen and since", async () => {

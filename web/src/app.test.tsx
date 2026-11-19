@@ -203,6 +203,9 @@ test("unknown paths show No such page inside the shell", async () => {
   expect(
     screen.getByText(/There is no page at this address/).closest(".panel"),
   ).toHaveClass("headless");
+  expect(
+    screen.getByRole("link", { name: "Go to the overview" }),
+  ).toHaveAttribute("href", "/");
   expect(deletedClassesIn()).toEqual([]);
   const side = screen.getByRole("banner");
   expect(within(side).getByRole("link", { name: "Overview" })).toBeVisible();

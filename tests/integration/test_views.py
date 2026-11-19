@@ -1250,3 +1250,18 @@ async def test_totals_are_the_hubs_whatever_the_filters(seed: Seed) -> None:
     want = Totals(open=6, hosts=2, needs=4, can_wait=1)
     assert (await page_of(seed)).totals == want
     assert (await page_of(seed, status="resolved", source_id=house, q="none")).totals == want
+
+
+async def test_totals_count_the_needs_the_dashboard_counts(seed: Seed) -> None:
+    far = await seed.source("far", unreachable_since_ms=seed.now_ms - 20 * MIN, last_error="Gone.")
+    await seed.observation(
+        far, None, "unreachable", hard_rule=True, title="The source cannot be reached"
+    )
+    near = await seed.source("near")
+    app = await seed.stream(near, "app")
+    await seed.stream(near, "broken", last_error="The log broke off.")
+    await seed.issue(near, app, "ERROR counted")
+    d = await dashboard(seed)
+    assert [n.reason for n in d.needs] == ["unreachable", "unread", "untriaged"]
+    totals = (await page_of(seed)).totals
+    assert totals.needs == d.verdict.needs == 3

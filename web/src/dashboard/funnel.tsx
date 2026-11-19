@@ -82,10 +82,6 @@ export function Funnel(props: {
     { label: "Alerts sent", value: p.alerts, lit },
   ];
   const path = bandPath(stages.map((s) => s.value));
-  const label =
-    "Since midnight: " +
-    stages.map((s) => `${count(s.value)} ${s.label.toLowerCase()}`).join(", ") +
-    ".";
   const unused = props.model.state !== "on" && props.model.sentence !== null;
   const known = p.known_or_ignored;
   return (
@@ -104,12 +100,8 @@ export function Funnel(props: {
           </li>
         ))}
       </ol>
-      <svg
-        viewBox="0 0 1200 80"
-        preserveAspectRatio="none"
-        role="img"
-        aria-label={label}
-      >
+      {/* The list above is the band's text, so the band is not read again. */}
+      <svg viewBox="0 0 1200 80" preserveAspectRatio="none" aria-hidden="true">
         {lit && (
           <defs>
             <clipPath id={clip}>

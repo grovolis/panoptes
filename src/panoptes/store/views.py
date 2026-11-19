@@ -1141,17 +1141,35 @@ def _verdict_state(
     return "quiet"
 
 
+@dataclass(frozen=True)
+class _AllNeeds:
+    # The unreachable sources and unread streams come first and are counted beside the ranked
+    # issues: the one total of what needs attention, wherever it is shown.
+    first: list[Need]
+    unread: list[Need]
+    counts: _NeedCounts
+
+    @property
+    def total(self) -> int:
+        return len(self.first) + self.counts.total
+
+
+async def _all_needs(conn: AsyncConnection, found: list[_Source], now_ms: int) -> _AllNeeds:
+    counts = await _need_counts(conn, now_ms)
+    unreachable = await _unreachable_needs(conn, found, now_ms)
+    unread = await _unread_needs(conn)
+    return _AllNeeds(unreachable + unread, unread, counts)
+
+
 async def read_dashboard(
     conn: AsyncConnection, *, now_ms: int, day_start_ms: int, interval_seconds: int
 ) -> Dashboard:
     found = await _sources(conn)
-    counts = await _need_counts(conn, now_ms)
-    unreachable = await _unreachable_needs(conn, found, now_ms)
-    unread = await _unread_needs(conn)
-    first = unreachable + unread
+    all_needs = await _all_needs(conn, found, now_ms)
+    counts, unread, first = all_needs.counts, all_needs.unread, all_needs.first
     needs = first + await _issue_needs(conn, now_ms, MAX_NEEDS - len(first))
     needs = needs[:MAX_NEEDS]
-    total = len(first) + counts.total
+    total = all_needs.total
     can_wait, can_wait_more = await _can_wait(conn, now_ms)
     last_run = await _last_run(conn)
     views = await _source_views(conn, found, counts, unread, now_ms)
@@ -1209,8 +1227,13 @@ async def _outage_spans(
 ) -> None:
     c = issues.c
     e = issue_events.c
-    joined = issue_events.join(issues, c.id == e.issue_id)
+    joined = issue_events.join(issues, c.id == e.issue_id).join(
+        sources, sources.c.id == c.source_id
+    )
+    # A source turned off is not read again, so its outage would never be resolved and would
+    # stay red for ever: red means out of reach now.
     outage = and_(
+        sources.c.enabled,
         c.kind == "observation",
         c.key == UNREACHABLE_KEY,
         c.stream_id.is_(None),
@@ -1479,7 +1502,7 @@ async def _totals(conn: AsyncConnection, now_ms: int) -> Totals:
     can_wait = (
         await conn.execute(select(func.count()).select_from(joined).where(*can_wait_filter(now_ms)))
     ).scalar_one()
-    needs = (await _need_counts(conn, now_ms)).total
+    needs = (await _all_needs(conn, await _sources(conn), now_ms)).total
     return Totals(open=open_, hosts=hosts, needs=needs, can_wait=can_wait)
 
 

@@ -8,6 +8,7 @@ import {
 import { expect, test, vi } from "vitest";
 
 import { App } from "../app";
+import { hostWords } from "../dashboard/hosts";
 import css from "../style.css?raw";
 import {
   press,
@@ -307,6 +308,48 @@ test("test_grouped_by_host_under_networks", async () => {
     .closest("section") as HTMLElement;
   expect(ha.querySelector("a.tr .where")).toHaveTextContent(
     "the whole instance",
+  );
+});
+
+test("a host's heading reads as the overview and the Hosts page read it", async () => {
+  const db = source({
+    id: 1,
+    name: "db-1",
+    state: "attention",
+    open_issues: 1,
+  });
+  const lane = {
+    source_id: 1,
+    events: [0],
+    marks: [null],
+    need: { reason: "hard_rule", title: "Restarting in a loop", stream: "app" },
+    can_wait: 0,
+  };
+  const fetched = stubApi(
+    signedInRoutes({
+      "GET /api/dashboard": streamsDashboard([db]),
+      "GET /api/issues": page([
+        row({ source: { id: 1, name: "db-1" }, hard_rule: true }),
+      ]),
+      "GET /api/sources/lanes": {
+        body: { first_hour_ms: 0, hours: 1, lanes: [lane] },
+      },
+    }),
+  );
+  window.history.replaceState(null, "", "/issues");
+  render(<App />);
+  const [mark, word] = hostWords({ state: "attention" }, lane);
+  expect([mark, word]).toEqual(["down", "Serious, app"]);
+  const group = (
+    await screen.findByRole("heading", { level: 2, name: "db-1" })
+  ).closest("section") as HTMLElement;
+  expect(await within(group).findByText(`${word} · 1 open`)).toHaveClass(
+    "state",
+    mark,
+  );
+  expect(group.querySelector(".grp h2 .mark")).toHaveClass(mark);
+  expect(fetched.to("GET /api/sources/lanes")[0]?.path).toBe(
+    "/api/sources/lanes?hours=1",
   );
 });
 
