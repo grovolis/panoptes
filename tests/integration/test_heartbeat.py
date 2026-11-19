@@ -19,7 +19,9 @@ from panoptes.config import Settings
 from panoptes.crypto import SecretBox
 from panoptes.notify import heartbeat
 from panoptes.notify.heartbeat import SENTENCES, ping
+from panoptes.notify.notices import raise_notices
 from panoptes.store.heartbeat import SECRET, HeartbeatState, read_state, record_ping, store_url
+from panoptes.store.notify import Assignment, add_channel
 from panoptes.store.secrets import has_secret, put_secret
 
 SECRET_PART = "test-heartbeat-not-real"  # noqa: S105  (made up for the tests)
@@ -211,8 +213,50 @@ async def test_test_returns_ok_and_is_recorded(
     for _ in range(3):
         await send(signed_in, "POST", f"{ROUTE}/test")
     read = (await signed_in.get(ROUTE)).json()
-    assert read["ok"] is False and read["failing_since_ms"] == clock.now_ms
-    assert read["problem"] == SENTENCES["status"]
+    assert read["ok"] is False and read["problem"] == SENTENCES["status"]
+
+
+async def test_failed_test_pings_raise_no_notice(
+    signed_in: AsyncClient,
+    engine: AsyncEngine,
+    box: SecretBox,
+    fake_webhook: FakeWebhook,
+    clock: Clock,
+) -> None:
+    async with engine.begin() as conn:
+        await add_channel(
+            conn,
+            box,
+            name="Phone",
+            kind="apprise",
+            assignment=Assignment(False, False, True),
+            url="json://example.org/hook",
+            now_ms=clock.now_ms,
+        )
+    await send(signed_in, "PUT", ROUTE, {"url": address(fake_webhook)})
+    fake_webhook.answer(500, 500, 500)
+    for _ in range(3):
+        assert (await send(signed_in, "POST", f"{ROUTE}/test")).json()["ok"] is False
+    async with engine.connect() as conn:
+        recorded = await read_state(conn)
+    # Shown as tested, but only a pass's ping counts towards the notice.
+    assert (recorded.last_ms, recorded.ok, recorded.problem) == (clock.now_ms, False, "status")
+    assert (recorded.failures, recorded.failing_since_ms) == (0, None)
+    assert await raise_notices(engine, clock.now_ms) == 0
+
+
+async def test_a_test_ping_leaves_a_passes_streak_as_it_was(
+    signed_in: AsyncClient, engine: AsyncEngine, fake_webhook: FakeWebhook, clock: Clock
+) -> None:
+    await send(signed_in, "PUT", ROUTE, {"url": address(fake_webhook)})
+    async with engine.begin() as conn:
+        await record_ping(conn, clock.now_ms - 60_000, "timeout")
+        await record_ping(conn, clock.now_ms - 30_000, "timeout")
+    assert (await send(signed_in, "POST", f"{ROUTE}/test")).json()["ok"] is True
+    async with engine.connect() as conn:
+        recorded = await read_state(conn)
+    assert (recorded.last_ms, recorded.ok, recorded.problem) == (clock.now_ms, True, None)
+    assert (recorded.failures, recorded.failing_since_ms) == (2, clock.now_ms - 60_000)
 
 
 async def test_test_without_a_url(signed_in: AsyncClient) -> None:
@@ -235,7 +279,7 @@ async def test_test_with_a_url_this_key_cannot_open(
 
 
 async def test_dashboard_and_diagnostics_carry_the_heartbeat(
-    signed_in: AsyncClient, fake_webhook: FakeWebhook, clock: Clock
+    signed_in: AsyncClient, engine: AsyncEngine, fake_webhook: FakeWebhook, clock: Clock
 ) -> None:
     for path in ("/api/dashboard", "/api/diagnostics"):
         assert (await signed_in.get(path)).json()["heartbeat"] == {
@@ -245,8 +289,9 @@ async def test_dashboard_and_diagnostics_carry_the_heartbeat(
             "failing_since_ms": None,
         }
     await send(signed_in, "PUT", ROUTE, {"url": address(fake_webhook)})
-    fake_webhook.answer(500)
-    await send(signed_in, "POST", f"{ROUTE}/test")
+    # A pass's ping, since a test ping starts no failing run.
+    async with engine.begin() as conn:
+        await record_ping(conn, clock.now_ms, "status")
     for path in ("/api/dashboard", "/api/diagnostics"):
         assert (await signed_in.get(path)).json()["heartbeat"] == {
             "configured": True,

@@ -1,7 +1,7 @@
 """The outside monitor's address, sealed like a channel's, and how its pings have gone."""
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 
 from sqlalchemy import Text, cast, delete, select
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -63,9 +63,16 @@ async def read_state(conn: AsyncConnection) -> HeartbeatState:
     return _parsed(raw)
 
 
-async def record_ping(conn: AsyncConnection, now_ms: int, problem: str | None) -> HeartbeatState:
-    """Record a ping that was answered (`problem` None) or failed, and return the new state."""
-    if problem is None:
+async def record_ping(
+    conn: AsyncConnection, now_ms: int, problem: str | None, *, test: bool = False
+) -> HeartbeatState:
+    """Record a ping that was answered (`problem` None) or failed, and return the new state. A
+    test ping is shown like any other but leaves the streak alone, so that the owner's tests
+    neither raise the "Heartbeat failing" notice nor end the run a pass's pings are in."""
+    if test:
+        current = await read_state(conn)
+        recorded = replace(current, last_ms=now_ms, ok=problem is None, problem=problem)
+    elif problem is None:
         recorded = HeartbeatState(last_ms=now_ms, ok=True)
     else:
         current = await read_state(conn)

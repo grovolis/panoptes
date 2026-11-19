@@ -89,7 +89,9 @@ async def delete_heartbeat(request: Request) -> Response:
 async def test_heartbeat(request: Request) -> JSONResponse:
     state = request.app.state
     try:
-        pinged = await heartbeat.ping_stored(state.engine, state.box, state.clock, heartbeat.ping)
+        pinged = await heartbeat.ping_stored(
+            state.engine, state.box, state.clock, heartbeat.ping, test=True
+        )
     except SecretUnreadable:
         raise HTTPException(status_code=409, detail=UNREADABLE) from None
     if pinged is None:

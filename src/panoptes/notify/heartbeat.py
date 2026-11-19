@@ -113,18 +113,23 @@ async def ping(url: str) -> str | None:
 
 
 async def ping_stored(
-    engine: AsyncEngine, box: SecretBox, clock: Callable[[], int], send: Send
+    engine: AsyncEngine,
+    box: SecretBox,
+    clock: Callable[[], int],
+    send: Send,
+    *,
+    test: bool = False,
 ) -> tuple[bool, str | None] | None:
-    """Ping the stored address and record how it went: None when no address is stored, else
-    whether it was answered and the failure's key. The key opening the address is the
-    caller's to handle."""
+    """Ping the stored address and record how it went (as a test ping, which counts towards no
+    notice, when `test`): None when no address is stored, else whether it was answered and the
+    failure's key. The key opening the address is the caller's to handle."""
     async with engine.connect() as conn:
         url = await get_secret(conn, box, SECRET)
     if url is None:
         return None
     problem = await send(url)
     async with engine.begin() as conn:
-        await record_ping(conn, clock(), problem)
+        await record_ping(conn, clock(), problem, test=test)
     return problem is None, problem
 
 
