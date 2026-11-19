@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from panoptes.db.schema import issue_events, issues, sources
+from panoptes.db.schema import issue_events, issues, sources, streams
 
 PERIODS = (7, 30, 90)
 
@@ -35,8 +35,10 @@ def _rank(value: sa.ColumnElement[str | None], missing: int) -> sa.ColumnElement
     return sa.case(*((value == name, rank) for name, rank in _RANK.items()), else_=missing)
 
 
-def _flags() -> sa.Subquery:
-    """One row for each issue that has events, saying which kinds of them it has."""
+def _flags(since_ms: int, now_ms: int) -> sa.Subquery:
+    """One row for each issue first seen in the period that has events, saying which kinds of
+    them it has. Only those issues are read, so that the cost follows the period and not all the
+    history that is stored."""
     e = issue_events.c
     by_owner = sa.func.json_extract(e.detail, "$.by") == "owner"
     owner_acted = sa.or_(e.type.in_(_OWNER_EVENTS), sa.and_(e.type == "resolved", by_owner))
@@ -52,6 +54,13 @@ def _flags() -> sa.Subquery:
             has(e.type == "ignored").label("ignored"),
             has(owner_acted).label("owner_acted"),
         )
+        .where(
+            e.issue_id.in_(
+                sa.select(issues.c.id).where(
+                    issues.c.first_seen_ms >= since_ms, issues.c.first_seen_ms <= now_ms
+                )
+            )
+        )
         .group_by(e.issue_id)
         .subquery("flags")
     )
@@ -59,13 +68,16 @@ def _flags() -> sa.Subquery:
 
 async def read_noise(conn: AsyncConnection, *, now_ms: int, days: int) -> list[SourceNoise]:
     """Every source, in id order, with the issues first seen in the last `days` days counted by
-    how they ended up. A pin counts as pinning down when it ranks below the verdict's base, which
-    is a digest for an issue with no verdict."""
+    how they ended up. The effective pin, the issue's or else its stream's, counts as pinning
+    down when it ranks below the verdict's base, which is a digest for an issue with no verdict."""
     i = issues.c
-    f = _flags()
+    since_ms = now_ms - days * _DAY_MS
+    f = _flags(since_ms, now_ms)
     flags = f.c
     base = _rank(sa.func.coalesce(sa.func.json_extract(i.verdict, "$.base"), "digest"), 1)
-    pinned_down = sa.and_(i.pin.is_not(None), _rank(i.pin, 2) < base)
+    # The issue's pin, else its stream's, as `severity.pinned` reads them. With neither, the
+    # rank is the highest, which is never below a base.
+    pinned_down = _rank(sa.func.coalesce(i.pin, streams.c.pin), 2) < base
     untouched = sa.and_(i.status == "resolved", sa.func.coalesce(flags.owner_acted, 0) == 0)
 
     def count(condition: sa.ColumnElement[bool]) -> sa.ColumnElement[int]:
@@ -73,7 +85,7 @@ async def read_noise(conn: AsyncConnection, *, now_ms: int, days: int) -> list[S
 
     in_period = sa.and_(
         i.source_id == sources.c.id,
-        i.first_seen_ms >= now_ms - days * _DAY_MS,
+        i.first_seen_ms >= since_ms,
         i.first_seen_ms <= now_ms,
     )
     result = await conn.execute(
@@ -88,7 +100,11 @@ async def read_noise(conn: AsyncConnection, *, now_ms: int, days: int) -> list[S
             count(pinned_down),
             count(untouched),
         )
-        .select_from(sources.outerjoin(issues, in_period).outerjoin(f, flags.issue_id == i.id))
+        .select_from(
+            sources.outerjoin(issues, in_period)
+            .outerjoin(streams, streams.c.id == i.stream_id)
+            .outerjoin(f, flags.issue_id == i.id)
+        )
         .group_by(sources.c.id)
         .order_by(sources.c.id)
     )

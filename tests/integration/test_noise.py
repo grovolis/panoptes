@@ -175,3 +175,54 @@ async def test_an_issue_of_one_source_is_counted_for_that_source_only(
 
     found = await noise(engine)
     assert [(r.source_id, r.raised, r.alerted) for r in found] == [(first, 1, 1), (second, 1, 0)]
+
+
+@pytest.mark.parametrize(
+    ("issue_pin", "stream_pin", "base", "down"),
+    [
+        (None, "ignore", "alert", 1),
+        (None, "digest", "alert", 1),
+        (None, "alert", "digest", 0),
+        (None, "digest", "digest", 0),
+        ("alert", "ignore", "digest", 0),
+        ("digest", "alert", "alert", 1),
+        ("digest", None, "alert", 1),
+    ],
+)
+async def test_the_effective_pin_is_the_issues_or_failing_that_its_streams(
+    engine: AsyncEngine,
+    seed: Seed,
+    issue_pin: str | None,
+    stream_pin: str | None,
+    base: str,
+    down: int,
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "web", pin=stream_pin)
+    await seed.issue(
+        source, stream, "pinned", pin=issue_pin, verdict={"base": base, "summary": "x"}
+    )
+
+    assert [r.pinned_down for r in await noise(engine)] == [down]
+
+
+async def test_an_issue_of_a_source_as_a_whole_has_no_stream_pin_to_count(
+    engine: AsyncEngine, seed: Seed
+) -> None:
+    source = await seed.source()
+    await seed.stream(source, "web", pin="ignore")
+    await raised(seed, source, "whole source", verdict={"base": "alert", "summary": "x"})
+
+    assert [r.pinned_down for r in await noise(engine)] == [0]
+
+
+async def test_events_of_issues_outside_the_period_do_not_count(
+    engine: AsyncEngine, seed: Seed
+) -> None:
+    source = await seed.source()
+    old = await raised(seed, source, "old", first_seen_ms=NOW - 60 * DAY, status="resolved")
+    await event(seed, old, "alert_sent", notification_id=1)
+    await event(seed, old, "muted", by="owner", until_ms=None)
+
+    assert await noise(engine, 30) == [row(source)]
+    assert await noise(engine, 90) == [row(source, raised=1, alerted=1, muted=1)]
