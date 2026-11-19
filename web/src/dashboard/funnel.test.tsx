@@ -2,7 +2,7 @@ import { render, screen, within } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import type { ModelStatus } from "../model-status";
-import { bandPath, Funnel, halfThickness } from "./funnel";
+import { Funnel } from "./funnel";
 
 const OFF: ModelStatus = {
   state: "off",
@@ -33,34 +33,14 @@ function pipeline(overrides: Record<string, unknown> = {}) {
   };
 }
 
-test("half thickness is 1 for nothing and 36 for the largest, never NaN", () => {
-  expect(halfThickness(0, 0)).toBe(1);
-  expect(halfThickness(48210, 48210)).toBe(36);
-  expect(halfThickness(0, 48210)).toBe(1);
-  for (const [v, largest] of [
-    [0, 0],
-    [5, 0],
-    [-1, 10],
-    [1, 1],
-  ] as const) {
-    expect(Number.isNaN(halfThickness(v, largest))).toBe(false);
-  }
-});
+function width(stage: Element): number {
+  const fill = stage.querySelector<HTMLElement>(".track i");
+  return Number.parseFloat(fill?.style.width ?? "NaN");
+}
 
-test("the band's path holds no NaN for six zeros or for a real day", () => {
-  for (const values of [
-    [0, 0, 0, 0, 0, 0],
-    [48210, 312, 41, 9, 6, 2],
-  ]) {
-    const path = bandPath(values);
-    expect(path).not.toContain("NaN");
-    expect(path.startsWith("M0,")).toBe(true);
-    expect(path.endsWith("Z")).toBe(true);
-  }
-  // Six zeros draw a hairline: 1 above and 1 below the middle.
-  expect(bandPath([0, 0, 0, 0, 0, 0])).toContain("M0,39 ");
-  expect(bandPath([0, 0, 0, 0, 0, 0])).toContain("V41 ");
-});
+function expected(value: number, largest: number): number {
+  return Math.max(1.5, (Math.log10(value + 1) / Math.log10(largest + 1)) * 100);
+}
 
 test("the six stages read in order, whole, with the cost beside the model's", () => {
   render(<Funnel pipeline={pipeline({ events_read: 12345678 })} model={ON} />);
@@ -78,26 +58,77 @@ test("the six stages read in order, whole, with the cost beside the model's", ()
   ]);
 });
 
-test("with the model on, the last three stages are lit and the caption says nothing left", () => {
+test("a line sits between the patterns and the model, and the stages after it are out", () => {
   render(<Funnel pipeline={pipeline()} model={ON} />);
-  const lit = Array.from(document.querySelectorAll(".stage")).map((s) =>
-    s.classList.contains("lit"),
+  const items = Array.from(document.querySelectorAll(".stages > li"));
+  expect(items.map((item) => item.className)).toEqual([
+    "stage",
+    "stage",
+    "stage",
+    "boundary",
+    "stage out",
+    "stage out",
+    "stage out",
+  ]);
+  const line = items[3] as HTMLElement;
+  expect(line).toHaveTextContent("Below this line, sent off your network");
+  expect(items[2]).toHaveTextContent("Distinct patterns");
+  expect(items[4]).toHaveTextContent("Sent to the model");
+});
+
+test("each bar is drawn on a log scale of the largest, never under 1.5 per cent", () => {
+  const values = [48210, 312, 41, 9, 6, 2];
+  render(<Funnel pipeline={pipeline()} model={ON} />);
+  const stages = Array.from(document.querySelectorAll(".stage"));
+  stages.forEach((stage, index) => {
+    expect(width(stage)).toBeCloseTo(expected(values[index] ?? 0, 48210), 1);
+  });
+  expect(width(stages[0] as Element)).toBeCloseTo(100, 1);
+});
+
+test("a day of nothing draws every bar at the floor, with no NaN", () => {
+  render(
+    <Funnel
+      pipeline={pipeline({
+        events_read: 0,
+        candidates: 0,
+        patterns: 0,
+        triaged: 0,
+        digest_items: 0,
+        alerts: 0,
+      })}
+      model={OFF}
+    />,
   );
-  expect(lit).toEqual([false, false, false, true, true, true]);
-  expect(document.querySelector(".band-lit")).not.toBeNull();
+  for (const stage of document.querySelectorAll(".stage")) {
+    expect(width(stage)).toBe(1.5);
+  }
+  expect(document.body.innerHTML).not.toContain("NaN");
+});
+
+test("the bars fill in order, 70 ms apart, counting the line as a place", () => {
+  render(<Funnel pipeline={pipeline()} model={ON} />);
+  const delays = Array.from(
+    document.querySelectorAll<HTMLElement>(".track i"),
+  ).map((fill) => fill.style.animationDelay);
+  expect(delays).toEqual(["0ms", "70ms", "140ms", "280ms", "350ms", "420ms"]);
+});
+
+test("the caption says what stayed on the hub while the model is used", () => {
+  render(<Funnel pipeline={pipeline()} model={ON} />);
   expect(
-    screen.getByText("Filtered on the hub. Nothing in grey left your network."),
+    screen.getByText(
+      "Filtered on the hub. Nothing above the line left your network.",
+    ),
   ).toBeInTheDocument();
   expect(
     screen.getByText("32 patterns were already known or ignored."),
   ).toBeInTheDocument();
 });
 
-test("without the model and nothing sent, nothing is lit and the caption says why", () => {
+test("without the model and nothing sent, the caption says why", () => {
   render(<Funnel pipeline={pipeline({ triaged: 0 })} model={OFF} />);
-  expect(document.querySelectorAll(".stage.lit")).toHaveLength(0);
-  expect(document.querySelector(".band-lit")).toBeNull();
-  expect(screen.queryByText(/Nothing in grey/)).toBeNull();
+  expect(screen.queryByText(/Nothing above the line/)).toBeNull();
   expect(screen.getByText(/No model provider is set up/)).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Model providers" })).toHaveAttribute(
     "href",
@@ -105,20 +136,53 @@ test("without the model and nothing sent, nothing is lit and the caption says wh
   );
 });
 
-test("the model's stages stay lit once it has sent today, even when off now", () => {
-  render(<Funnel pipeline={pipeline({ triaged: 2 })} model={OFF} />);
-  expect(document.querySelectorAll(".stage.lit")).toHaveLength(3);
-});
-
-test("the list states all six figures once, and the band is hidden", () => {
+test("the list states all six figures once, and no band is drawn", () => {
   render(<Funnel pipeline={pipeline()} model={ON} />);
   const items = within(screen.getByRole("list")).getAllByRole("listitem");
   expect(
-    items.map((item) => item.querySelector(".v")?.firstChild?.textContent),
+    items
+      .filter((item) => item.classList.contains("stage"))
+      .map((item) => item.querySelector(".v")?.firstChild?.textContent),
   ).toEqual(["48,210", "312", "41", "9", "6", "2"]);
-  expect(screen.queryByRole("img")).toBeNull();
-  const band = document.querySelector(".funnel svg");
-  expect(band).toHaveAttribute("aria-hidden", "true");
-  expect(band).not.toHaveAttribute("aria-label");
-  expect(band).not.toHaveAttribute("role");
+  expect(document.querySelector(".funnel svg")).toBeNull();
+  // The bars say nothing the figures do not.
+  for (const track of document.querySelectorAll(".track")) {
+    expect(track).toHaveAttribute("aria-hidden", "true");
+  }
+});
+
+test("the list has six items, the line between them being no item of its own", () => {
+  render(<Funnel pipeline={pipeline()} model={ON} />);
+  const items = within(screen.getByRole("list")).getAllByRole("listitem");
+  expect(items).toHaveLength(6);
+  expect(screen.getByRole("list")).toHaveTextContent(
+    "Below this line, sent off your network",
+  );
+});
+
+test("the funnel is a region named for what it counts, headed Today", () => {
+  render(<Funnel pipeline={pipeline()} model={ON} />);
+  const region = screen.getByRole("region", {
+    name: "Since midnight, from log lines to alerts",
+  });
+  expect(
+    within(region).getByRole("heading", { level: 2, name: "Today" }),
+  ).toBeInTheDocument();
+});
+
+test("a later read moves the bars without drawing them again", () => {
+  const { rerender } = render(<Funnel pipeline={pipeline()} model={ON} />);
+  const before = Array.from(document.querySelectorAll(".track i"));
+  rerender(<Funnel pipeline={pipeline({ candidates: 400 })} model={ON} />);
+  const after = Array.from(document.querySelectorAll(".track i"));
+  // The same elements, so the fill animation, which runs when one is added,
+  // is not started again by every read.
+  expect(after).toHaveLength(6);
+  after.forEach((fill, index) => {
+    expect(fill).toBe(before[index]);
+  });
+  expect(Number.parseFloat((after[1] as HTMLElement).style.width)).toBeCloseTo(
+    expected(400, 48210),
+    1,
+  );
 });

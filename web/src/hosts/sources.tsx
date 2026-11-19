@@ -917,7 +917,7 @@ export function HostsPage() {
           {failed && (
             <p class="muted">The hosts' activity could not be read.</p>
           )}
-          <div class="host-table">
+          <div class="host-table window">
             <div class="hrow hrow-h" aria-hidden="true">
               <span>Host</span>
               <Ticks lanes={lanes} now={now} />

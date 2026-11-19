@@ -2,30 +2,46 @@ import { describe, expect, test } from "vitest";
 
 import html from "../index.html?raw";
 import licence from "../public/fonts/OFL.txt?raw";
-import font from "../public/fonts/archivo.woff2?inline";
+import mono from "../public/fonts/geist-mono.woff2?inline";
+import sans from "../public/fonts/geist.woff2?inline";
 import css from "./style.css?raw";
 import { DELETED_CLASSES } from "./test-helpers";
 
 const TOKENS = {
-  page: ["#ffffff", "#0e131c"],
-  wash: ["#f5f7fb", "#151b27"],
-  ink: ["#111b2e", "#e9edf5"],
-  ink2: ["#56617a", "#98a3b8"],
-  rule: ["#e3e7ef", "#222a39"],
-  rule2: ["#c9d0de", "#36405a"],
-  edge: ["#8a93a8", "#5f6b85"],
-  blue: ["#1552e0", "#7ea6ff"],
-  amber: ["#955200", "#f3b455"],
-  "amber-mark": ["#c47a00", "#e8a23a"],
-  "amber-dim": ["#f1d3a2", "#6f5222"],
-  red: ["#b93026", "#ff8278"],
-  cell: ["#eef1f7", "#19202e"],
-  cell2: ["#d3dbec", "#2a3550"],
-  cell3: ["#a7b4d1", "#46557f"],
-  band: ["#d9e1f1", "#263249"],
+  page: ["#f6f6f7", "#0a0b0d"],
+  surface: ["#ffffff", "#121316"],
+  raised: ["#ffffff", "#181a1e"],
+  sunk: ["#f0f1f3", "#0e0f12"],
+  line: ["#e8e9eb", "#1d1f23"],
+  line2: ["#dcdee1", "#2a2d32"],
+  edge: ["#868b94", "#5f646c"],
+  ink: ["#121417", "#eef0f2"],
+  ink2: ["#585d66", "#a2a7af"],
+  ink3: ["#868b94", "#6c7179"],
+  link: ["#1f5fd1", "#8fb2ff"],
+  focus: ["#2f6fed", "#7aa5ff"],
+  amber: ["#8a4b00", "#ffc266"],
+  "amber-mark": ["#c47a00", "#f5a524"],
+  "amber-wash": ["#fdf3e1", "#2a2010"],
+  red: ["#b93026", "#ff6b5e"],
+  win: ["#ffffff", "#0f1013"],
+  "win-edge": ["#e6e7ea", "#1f2125"],
+  "win-ink2": ["#6a6f78", "#8d929a"],
 };
 
+// Defined in both blocks but not as a hex colour: the cells' rgb, the window's
+// top highlight and the three depths.
+const OTHER = ["cell", "win-top", "sh-1", "sh-2", "sh-pop"];
+
 const OLD = [
+  "wash",
+  "rule",
+  "rule2",
+  "blue",
+  "amber-dim",
+  "cell2",
+  "cell3",
+  "band",
   "bg",
   "panel",
   "border",
@@ -92,16 +108,22 @@ function contrast(a: string, b: string): number {
 }
 
 const FLOORS: [string, string, number][] = [
-  ...["ink", "ink2", "blue", "amber", "red"].flatMap(
+  ...["ink", "ink2", "link", "amber", "red"].flatMap(
     (fg): [string, string, number][] => [
       [fg, "page", 4.5],
-      [fg, "wash", 4.5],
+      [fg, "surface", 4.5],
+      [fg, "sunk", 4.5],
     ],
   ),
+  ["amber", "amber-wash", 4.5],
+  ["win-ink2", "win", 4.5],
   ["page", "ink", 4.5],
-  ["edge", "page", 3],
-  ["amber-mark", "page", 3],
-  ["red", "page", 3],
+  ...["edge", "ink3", "amber-mark", "red"].flatMap(
+    (fg): [string, string, number][] => [
+      [fg, "page", 3],
+      [fg, "win", 3],
+    ],
+  ),
 ];
 
 describe.each([
@@ -127,7 +149,36 @@ test("the dark block defines nothing but the colour tokens", () => {
     /:root\s*\{/,
   );
   const names = [...body.matchAll(/--([\w-]+)\s*:/g)].map((m) => m[1]);
-  expect(names.sort()).toEqual(Object.keys(TOKENS).sort());
+  expect(names.sort()).toEqual([...Object.keys(TOKENS), ...OTHER].sort());
+});
+
+test("the cells' colour is an rgb triple in both themes", () => {
+  const triple = /--cell:\s*\d+, \d+, \d+;/;
+  expect(block(css, /^:root\s*\{/m)).toMatch(triple);
+  expect(
+    block(
+      block(css, /@media \(prefers-color-scheme: dark\)\s*\{/),
+      /:root\s*\{/,
+    ),
+  ).toMatch(triple);
+});
+
+test("every font size is on the scale", () => {
+  // The number inside a setup step's 22 px circle is a mark, not text.
+  const allowed = [".steps .n"];
+  for (const rule of rules(css)) {
+    // A relative size would slip past the scale, so it is refused outright.
+    expect(rule.body, rule.selectors.join(", ")).not.toMatch(
+      /font(-size)?:\s*[^;]*?\d(em|rem)\b/,
+    );
+    const size = /font-size:\s*(\d+(?:\.\d+)?)px/.exec(rule.body)?.[1];
+    if (size === undefined) continue;
+    if (rule.selectors.every((s) => allowed.includes(s))) continue;
+    expect(
+      ["13", "14", "16", "20", "28", "44"],
+      rule.selectors.join(", "),
+    ).toContain(size);
+  }
 });
 
 test("no old token name is left", () => {
@@ -136,9 +187,27 @@ test("no old token name is left", () => {
   }
 });
 
-test("no uppercase labels and no shadows", () => {
+test("no uppercase labels", () => {
   expect(css).not.toMatch(/text-transform:\s*uppercase/);
-  expect(css).not.toMatch(/box-shadow/);
+});
+
+test("a shadow is a depth token, an inset ring or the window's highlight", () => {
+  for (const rule of rules(css)) {
+    const shadow = /box-shadow:\s*([^;]+);/.exec(rule.body)?.[1]?.trim();
+    if (shadow === undefined || shadow === "none") continue;
+    expect(shadow, rule.selectors.join(", ")).toMatch(
+      /^(var\(--sh-(1|2|pop)\)|inset 0 0 0 [\d.]+px [^,]+|inset 0 1px 0 var\(--win-top\), var\(--sh-2\))$/,
+    );
+  }
+});
+
+// The third ink reaches 3:1 for a mark and no more, so text is never set in it.
+test("no rule sets text in the third ink", () => {
+  for (const rule of rules(css)) {
+    expect(rule.body, rule.selectors.join(", ")).not.toMatch(
+      /(^|[;\s])color:\s*var\(--ink3\)/,
+    );
+  }
 });
 
 test("no rule is left for a class the redesign deleted", () => {
@@ -197,15 +266,8 @@ test("secondary text is never smaller than 13 px", () => {
   }
 });
 
-test("every width of the typeface is one the design names", () => {
-  const widths = [...css.matchAll(/font-stretch:\s*([^;]+);/g)].map((m) =>
-    (m[1] ?? "").trim(),
-  );
-  expect(widths.length).toBeGreaterThan(0);
-  for (const width of widths) {
-    // The range is the font file's own, declared once in @font-face.
-    expect(["96%", "110%", "88%", "88% 112%"]).toContain(width);
-  }
+test("no width is asked of a typeface that has none", () => {
+  expect(css).not.toMatch(/font-stretch/);
 });
 
 test("no triangle is drawn with borders but the worse mark", () => {
@@ -251,35 +313,114 @@ test("a pressed toggle keeps its state under a forced palette", () => {
   );
 });
 
+// Every rule inside the forced-colours blocks, whitespace folded.
+function forcedRules(): { selectors: string[]; body: string }[] {
+  const found: { selectors: string[]; body: string }[] = [];
+  const opening = /@media \(forced-colors: active\)\s*\{/g;
+  for (const match of css.matchAll(opening)) {
+    const body = block(css.slice(match.index), /@media[^{]*\{/);
+    for (const rule of body.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
+      found.push({
+        selectors: (rule[1] ?? "")
+          .replace(/\/\*[\s\S]*?\*\//g, "")
+          .split(",")
+          .map((part) => part.replace(/\s+/g, " ").trim()),
+        body: (rule[2] ?? "").replace(/\s+/g, " "),
+      });
+    }
+  }
+  return found;
+}
+
+function forcedAdjust(selector: string): string | null {
+  let value: string | null = null;
+  for (const rule of forcedRules()) {
+    if (!rule.selectors.includes(selector)) continue;
+    const said = /forced-color-adjust: (\w+)/.exec(rule.body)?.[1];
+    if (said !== undefined) value = said;
+  }
+  return value;
+}
+
+test("a window keeps its own colours for its ground and drawings, not its controls", () => {
+  // The window's ground and what is drawn on it keep their colours ...
+  expect(forcedAdjust(".window")).toBe("none");
+  expect(forcedAdjust(".window .tile")).toBe("none");
+  // ... while what is inside it takes the system's palette, at no weight, so
+  // that the rules for the cells and marks still win.
+  expect(forcedAdjust(":where(.window) *")).toBe("auto");
+  const plain = css.replace(/\s+/g, " ");
+  expect(plain).toMatch(/\.cells i,[^{]*\{ forced-color-adjust: none;/);
+  expect(plain).toMatch(/\.mark \{[^}]*forced-color-adjust: none;/);
+});
+
 test("nothing is fetched from another site", () => {
   expect(css).not.toMatch(/url\(\s*["']?\s*(https?:)?\/\//i);
   expect(html).not.toMatch(/(href|src)\s*=\s*["']?\s*(https?:)?\/\//i);
 });
 
-test("the typeface is declared as bundled", () => {
-  const face = block(css, /@font-face\s*\{/);
-  expect(face).toMatch(/font-family:\s*"Archivo";/);
-  expect(face).toMatch(/font-weight:\s*400 700;/);
-  expect(face).toMatch(/font-stretch:\s*88% 112%;/);
+test.each([
+  ["Geist", "geist"],
+  ["Geist Mono", "geist-mono"],
+])("%s is declared as bundled", (family, file) => {
+  const faces = [...css.matchAll(/@font-face\s*\{([^}]*)\}/g)].map(
+    (m) => m[1] ?? "",
+  );
+  const face = faces.find((f) => f.includes(`font-family: "${family}";`));
+  expect(face, family).toBeDefined();
+  expect(face).toMatch(/font-weight:\s*100 900;/);
   expect(face).toMatch(/font-display:\s*swap;/);
-  expect(face).toMatch(
-    /src:\s*url\("\/fonts\/archivo\.woff2"\) format\("woff2"\);/,
-  );
-  expect(css).toMatch(/--sans:\s*"Archivo", system-ui, sans-serif;/);
+  expect(face).toContain(`src: url("/fonts/${file}.woff2") format("woff2");`);
 });
 
-test("the page preloads the font and names the dark page colour", () => {
-  expect(html).toMatch(
-    /<link\s+rel="preload"\s+href="\/fonts\/archivo\.woff2"\s+as="font"\s+type="font\/woff2"\s+crossorigin\s*\/>/,
-  );
-  expect(html).toMatch(
-    /content="#0e131c"\s+media="\(prefers-color-scheme: dark\)"/,
+test("text is set in Geist and log text in Geist Mono", () => {
+  expect(css).toMatch(/--sans:\s*"Geist", system-ui, sans-serif;/);
+  expect(css).toMatch(
+    /--mono:\s*"Geist Mono", ui-monospace, Menlo, Consolas, monospace;/,
   );
 });
 
-test("the font file is a WOFF2 of at most 200 KB, with its licence", () => {
-  const bytes = atob(font.slice(font.indexOf(",") + 1));
+test("the page preloads the text face and names the dark page colour", () => {
+  expect(html).toMatch(
+    /<link\s+rel="preload"\s+href="\/fonts\/geist\.woff2"\s+as="font"\s+type="font\/woff2"\s+crossorigin\s*\/>/,
+  );
+  expect(html).not.toMatch(/archivo/);
+  expect(html).toMatch(
+    /content="#0a0b0d"\s+media="\(prefers-color-scheme: dark\)"/,
+  );
+});
+
+test.each([
+  ["geist", sans],
+  ["geist-mono", mono],
+])("%s is a WOFF2 of at most 200 KB", (_, file) => {
+  const bytes = atob(file.slice(file.indexOf(",") + 1));
   expect(bytes.slice(0, 4)).toBe("wOF2");
   expect(bytes.length).toBeLessThanOrEqual(200 * 1024);
+});
+
+test("the fonts' licence ships with them", () => {
   expect(licence).toContain("SIL OPEN FONT LICENSE Version 1.1");
+  expect(licence).toContain("Vercel");
+});
+
+test("controls take their type longhand and inherit the root's features", () => {
+  // The font shorthand, the browsers' own for buttons and inputs included,
+  // sets ss01 and the tabular figures back to normal.
+  for (const rule of rules(css)) {
+    if (
+      !rule.selectors.some((s) =>
+        /^(\.menu-button|\.btn|\.input|\.tok)$/.test(s),
+      )
+    )
+      continue;
+    expect(rule.body, rule.selectors.join(", ")).not.toMatch(/(^|[\s;])font:/);
+  }
+  const reset = rules(css).find((rule) =>
+    ["button", "input", "select", "textarea"].every((tag) =>
+      rule.selectors.includes(tag),
+    ),
+  );
+  expect(reset?.body).toMatch(/font-feature-settings:\s*inherit/);
+  expect(reset?.body).toMatch(/font-variant-numeric:\s*inherit/);
 });

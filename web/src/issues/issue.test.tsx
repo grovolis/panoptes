@@ -162,10 +162,10 @@ test("shows the issue as the design lays it out", async () => {
     "/issues",
   );
   expect(crumbs.textContent).toBe("Issues/nas/app");
-  expect(screen.getAllByText("Worse")[0]).toHaveClass("state", "worse");
+  expect(within(line()).getByText("Worse")).toHaveClass("pill");
   // Since the newest change of state, here the escalation 50 minutes ago.
   expect(line()).toHaveTextContent(
-    `Worse since ${clock(Date.now() - 50 * MIN)}. First seen 3 Nov 09:12, 41 times since.`,
+    `Worse since ${clock(Date.now() - 50 * MIN)} First seen 3 Nov 09:12 41 times since`,
   );
 
   const assessment = screen.getByRole("region", { name: "Assessment" });
@@ -243,7 +243,7 @@ test("says when a backlog was logged beside when it was seen", async () => {
   );
   await screen.findByRole("heading", { level: 1 });
   expect(line()).toHaveTextContent(
-    "First logged 15 Oct 22:33, seen 2 times since.",
+    "First logged 15 Oct 22:33 seen 2 times since",
   );
   const details = screen.getByRole("region", { name: "Details" });
   const value = (label: string) =>
@@ -270,7 +270,7 @@ test("an issue with no samples shows only when it was seen", async () => {
   expect(within(details).queryByText("Last logged")).toBeNull();
   expect(within(details).getByText("First seen")).toBeInTheDocument();
   expect(within(details).getByText("Last seen")).toBeInTheDocument();
-  expect(line()).toHaveTextContent("First seen 3 Nov 09:12, 41 times since.");
+  expect(line()).toHaveTextContent("First seen 3 Nov 09:12 41 times since");
   const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
   expect(crumbs.textContent).toBe("Issues/nas");
 });
@@ -389,7 +389,7 @@ test("ignore asks to confirm, then posts and shows the result", async () => {
     "This pattern is ignored on app from now on, and the issue is resolved.",
   );
   expect(fetched.to("POST /api/issues/42/ignore")).toHaveLength(1);
-  expect(screen.getAllByText("Resolved")[0]).toHaveClass("state", "done");
+  expect(within(line()).getByText("Resolved")).toHaveClass("pill", "done");
   expect(screen.queryByRole("button", { name: "Mark resolved" })).toBeNull();
 });
 
@@ -452,10 +452,10 @@ test("an observation has no pattern to ignore and no chart", async () => {
   });
   // A hard rule's state is red whatever its status; the fact names why.
   expect(screen.getByText("Serious")).toHaveClass("fact");
-  expect(screen.getAllByText("New")[0]).toHaveClass("state", "down");
+  expect(within(line()).getByText("New")).toHaveClass("pill", "down");
   // A new issue entered its state when it was first seen, said once.
   expect(line()).toHaveTextContent(
-    /^New\. First seen 3 Nov 09:12, 41 times since\. Serious$/,
+    /^New First seen 3 Nov 09:12 41 times since Serious$/,
   );
   expect(
     screen.queryByRole("button", { name: "Ignore this pattern" }),
@@ -499,8 +499,8 @@ test("shows the verdict and who decided it", async () => {
   const next = within(panel).getByText("Next step");
   expect(next.nextSibling).toHaveTextContent("Check the sensor's battery.");
   expect(next.closest("div")).toHaveClass("next");
-  // Who wrote it is the heading's aside.
-  expect(panel.querySelector("header")).toHaveTextContent(
+  // Who wrote it ends the panel, as its byline.
+  expect(panel.querySelector(".byline")).toHaveTextContent(
     `Assessed by claude-haiku-5-5 ${clock(VERDICT.at_ms)}.`,
   );
   expect(panel).not.toHaveTextContent("Not assessed yet");
@@ -736,7 +736,10 @@ test("pins, flapping and learning show as words", async () => {
   open(detail({ pin: "ignore", flapping: true, during_learning: true }));
   expect(await screen.findByText("Pinned to ignore")).toHaveClass("fact");
   expect(screen.getByText("Keeps coming back")).toHaveClass("fact");
-  expect(screen.getByText("Seen while learning")).toHaveClass("fact");
+  // Learning is a part of the line under the title, with its icon, not a tag.
+  const learning = screen.getByText("Seen while learning");
+  expect(learning).not.toHaveClass("fact");
+  expect(learning.querySelector("svg.icon")).not.toBeNull();
 });
 
 test("no model, spend or alert figures appear anywhere", async () => {
@@ -761,7 +764,7 @@ test("hostile text from the API renders as text and wraps", async () => {
   );
   await screen.findByRole("heading", { level: 1, name: hostile });
   expect(document.querySelector("script")).toBeNull();
-  const sample = document.querySelector("pre.sample");
+  const sample = document.querySelector("pre.sample .txt");
   expect(sample?.textContent).toBe(long);
 });
 
@@ -1046,9 +1049,12 @@ test("the issue page sets its prose, chips and secondary text to the design's si
   expect(block(".issue-page .assess dd")).toContain("font-size: 16px;");
   expect(block(".issue-page .assess dd")).toContain("max-width: 68ch;");
   // A redaction stands out from the sample text around it: the text is on
-  // the page, the chip on the wash inside a control's border.
-  expect(block(".issue-page .sample")).toContain("background: var(--page);");
-  expect(block(".issue-page .redacted")).toContain("background: var(--wash);");
+  // the code block's wash, the chip on a card's white inside a control's
+  // border.
+  expect(block(".issue-page .sample")).not.toContain("background");
+  expect(block(".issue-page .redacted")).toContain(
+    "background: var(--surface);",
+  );
   expect(block(".issue-page .redacted")).toContain(
     "border: 1px solid var(--edge);",
   );
@@ -1059,9 +1065,6 @@ test("the issue page sets its prose, chips and secondary text to the design's si
   ]) {
     expect(block(selector)).toContain("font-size: 13px;");
   }
-  expect(block(".issue-page .panel > header h2")).toContain(
-    "font-stretch: 96%;",
-  );
   // A long title of one word breaks inside itself, and the head's columns
   // let it.
   expect(block(".page-head h1")).toContain("overflow-wrap: anywhere;");
@@ -1255,4 +1258,431 @@ test("an action that settles after the owner moved to another issue changes noth
   expect(screen.queryByText("Marked resolved.")).toBeNull();
   // Issue 42 is not read again over the page of issue 43.
   expect(fetched.to("GET /api/issues/42")).toHaveLength(1);
+});
+
+const TOKENS_TITLE = "WARN ExchangeManager [server-<n>-<hex>] unknown session";
+
+test("the title is a pattern, with its varying parts as chips", async () => {
+  open(detail({ title: TOKENS_TITLE }));
+  const heading = await screen.findByRole("heading", { level: 1 });
+  expect(
+    [...heading.querySelectorAll(".tok")].map((tok) => tok.textContent),
+  ).toEqual(["n", "hex"]);
+  // The tab keeps the raw title.
+  expect(document.title).toBe(`${TOKENS_TITLE} · Panoptes`);
+});
+
+test("the state is a pill, amber until the issue is resolved", async () => {
+  open(detail({ status: "new" }));
+  await screen.findByRole("heading", { level: 1 });
+  const pill = within(line()).getByText("New");
+  expect(pill).toHaveClass("pill");
+  expect(pill).not.toHaveClass("done", "down");
+  expect(pill.querySelector("i")).not.toBeNull();
+});
+
+test("a resolved issue's pill is quiet", async () => {
+  open(detail({ status: "resolved" }));
+  await screen.findByRole("heading", { level: 1 });
+  expect(within(line()).getByText("Resolved")).toHaveClass("pill", "done");
+});
+
+test("the pill is red for a hard rule", async () => {
+  open(detail({ status: "worse", hard_rule: true }));
+  await screen.findByRole("heading", { level: 1 });
+  expect(within(line()).getByText("Worse")).toHaveClass("pill", "down");
+});
+
+test("first seen, the count and learning sit on one line, each with its icon", async () => {
+  open(detail({ during_learning: true }));
+  await screen.findByRole("heading", { level: 1 });
+  const items = [...line().querySelectorAll(".meta-item")];
+  expect(items.map((item) => item.textContent)).toEqual([
+    "First seen 3 Nov 09:12",
+    "41 times since",
+    "Seen while learning",
+  ]);
+  for (const item of items) {
+    expect(item.querySelector("svg.icon")).not.toBeNull();
+  }
+});
+
+test("the actions carry their icons", async () => {
+  open(detail());
+  await screen.findByRole("heading", { level: 1 });
+  for (const name of ["Mark resolved", "Mute…", "Ignore this pattern"]) {
+    const button = screen.getByRole("button", { name });
+    expect(button.querySelector("svg.icon"), name).not.toBeNull();
+  }
+});
+
+// What the toaster holds: one message, which the page's own live region
+// already announces, so a screen reader does not hear it twice.
+function toasted(): HTMLElement {
+  const toast = document.querySelector<HTMLElement>(".toaster .toast");
+  if (toast === null) throw new Error("No toast is shown");
+  return toast;
+}
+
+test("a result is raised as a toast with the sentence the live region says", async () => {
+  open([{ body: detail() }, { body: detail({ status: "resolved" }) }], {
+    "POST /api/issues/42/resolve": { body: row({ status: "resolved" }) },
+  });
+  await screen.findByRole("heading", { level: 1 });
+  expect(document.querySelector(".toaster .toast")).toBeNull();
+  press("Mark resolved");
+  await result("Marked resolved.");
+  expect(toasted()).toHaveTextContent("Marked resolved.");
+  // The live region announces it, so the toast's words are hidden from a
+  // screen reader; resolving cannot be taken back, so it offers no Undo.
+  expect(toasted().querySelector("span")).toHaveAttribute(
+    "aria-hidden",
+    "true",
+  );
+  expect(within(toasted()).queryByRole("button")).toBeNull();
+});
+
+test("a result is said only to a screen reader, the toast being what shows", async () => {
+  open([{ body: detail() }, { body: detail({ status: "resolved" }) }], {
+    "POST /api/issues/42/resolve": { body: row({ status: "resolved" }) },
+  });
+  await screen.findByRole("heading", { level: 1 });
+  const region = screen.getByRole("status");
+  expect(region).toHaveClass("result", "sr");
+  press("Mark resolved");
+  await result("Marked resolved.");
+  expect(region).toHaveClass("result", "sr");
+  expect(region).not.toHaveClass("notice");
+  expect(toasted()).toHaveTextContent("Marked resolved.");
+});
+
+test("a refusal stays on the page, not hidden", async () => {
+  open(detail(), {
+    "POST /api/issues/42/resolve": {
+      status: 404,
+      body: { detail: "No such issue." },
+    },
+  });
+  await screen.findByRole("heading", { level: 1 });
+  press("Mark resolved");
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("No such issue.");
+  expect(alert).not.toHaveClass("sr");
+  expect(alert.closest(".sr")).toBeNull();
+});
+
+test("a mute's toast offers Undo, which unmutes", async () => {
+  const until = Date.now() + 1440 * MIN;
+  const fetched = open(
+    [
+      { body: detail() },
+      { body: detail({ muted: true, muted_until_ms: until }) },
+      { body: detail() },
+    ],
+    {
+      "POST /api/issues/42/mute": {
+        body: row({ muted: true, muted_until_ms: until }),
+      },
+      "POST /api/issues/42/unmute": { body: row() },
+    },
+  );
+  await screen.findByRole("heading", { level: 1 });
+  press("Mute…");
+  press("1 day");
+  await result(`Muted until ${clock(until)}.`);
+  expect(toasted()).toHaveTextContent(`Muted until ${clock(until)}.`);
+  const undo = within(toasted()).getByRole("button", { name: "Undo" });
+  expect(fetched.to("POST /api/issues/42/unmute")).toHaveLength(0);
+  fireEvent.click(undo);
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/42/unmute")).toHaveLength(1);
+  });
+  await result("Unmuted.");
+  expect(
+    await screen.findByRole("button", { name: "Mute…" }),
+  ).toBeInTheDocument();
+});
+
+test("after Undo the focus rests on Mute, where the state now shows", async () => {
+  const until = Date.now() + 1440 * MIN;
+  open(
+    [
+      { body: detail() },
+      { body: detail({ muted: true, muted_until_ms: until }) },
+      { body: detail() },
+    ],
+    {
+      "POST /api/issues/42/mute": {
+        body: row({ muted: true, muted_until_ms: until }),
+      },
+      "POST /api/issues/42/unmute": { body: row() },
+    },
+  );
+  await screen.findByRole("heading", { level: 1 });
+  press("Mute…");
+  press("1 day");
+  await result(`Muted until ${clock(until)}.`);
+  // The mute's own focus has settled before the owner reaches for Undo.
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "Unmute" })).toHaveFocus();
+  });
+  const undo = within(toasted()).getByRole("button", { name: "Undo" });
+  undo.focus();
+  fireEvent.click(undo);
+  expect(document.body).toHaveFocus();
+  await result("Unmuted.");
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "Mute…" })).toHaveFocus();
+  });
+});
+
+test("the copy button is a 44 px target on a coarse pointer", () => {
+  // Its 28 px must not out-rank the coarse rule, so it is set for a fine
+  // pointer only.
+  const plain = css.replace(/@media[^{]*\{(?:[^{}]*\{[^}]*\})*[^}]*\}/g, "");
+  expect(plain).not.toMatch(/\.issue-page \.code-h \.btn \{[^}]*min-height/);
+  expect(css).toMatch(
+    /@media \(pointer: fine\) \{\s*\.issue-page \.code-h \.btn \{[^}]*min-height: 28px;/,
+  );
+});
+
+test("unmuting raises a toast and offers no Undo", async () => {
+  open(
+    [
+      { body: detail({ muted: true, muted_until_ms: null }) },
+      { body: detail() },
+    ],
+    { "POST /api/issues/42/unmute": { body: row() } },
+  );
+  await screen.findByRole("heading", { level: 1 });
+  press("Unmute");
+  await result("Unmuted.");
+  expect(toasted()).toHaveTextContent("Unmuted.");
+  expect(within(toasted()).queryByRole("button")).toBeNull();
+});
+
+test("ignoring raises a toast with its sentence and no Undo", async () => {
+  open([{ body: detail() }, { body: detail({ status: "resolved" }) }], {
+    "POST /api/issues/42/ignore": { body: row({ status: "resolved" }) },
+  });
+  await screen.findByRole("heading", { level: 1 });
+  press("Ignore this pattern");
+  press("Ignore the pattern");
+  const said =
+    "This pattern is ignored on app from now on, and the issue is resolved.";
+  await result(said);
+  expect(toasted()).toHaveTextContent(said);
+  expect(within(toasted()).queryByRole("button")).toBeNull();
+});
+
+test("a pin raises a toast too", async () => {
+  open([{ body: detail() }, { body: detail({ pin: "alert" }) }], {
+    "POST /api/issues/42/pin": { body: row({ pin: "alert" }) },
+  });
+  await screen.findByRole("heading", { level: 1 });
+  fireEvent.change(screen.getByLabelText("Severity for this issue"), {
+    target: { value: "alert" },
+  });
+  await result("Pinned to always alert.");
+  expect(toasted()).toHaveTextContent("Pinned to always alert.");
+});
+
+test("a refused action raises no toast", async () => {
+  open(detail(), {
+    "POST /api/issues/42/resolve": {
+      status: 404,
+      body: { detail: "No such issue." },
+    },
+  });
+  await screen.findByRole("heading", { level: 1 });
+  press("Mark resolved");
+  await screen.findByRole("alert");
+  expect(document.querySelector(".toaster .toast")).toBeNull();
+});
+
+test("the assessment ends in its byline", async () => {
+  open(assessed({ note: "The reply was cut short." }));
+  const panel = await screen.findByRole("region", { name: "Assessment" });
+  const byline = panel.querySelector(".byline");
+  expect(byline).not.toBeNull();
+  expect(panel.lastElementChild).toBe(byline);
+  expect(
+    [...(byline?.querySelectorAll("p") ?? [])].map((line) => line.textContent),
+  ).toEqual([
+    `Assessed by claude-haiku-5-5 ${clock(VERDICT.at_ms)}.`,
+    "The reply was cut short.",
+  ]);
+  // It is no longer the heading's aside.
+  expect(panel.querySelector("header")).not.toHaveTextContent("Assessed by");
+});
+
+test("an issue with no byline to give has none", async () => {
+  open(assessed({ by: null, note: null }));
+  const panel = await screen.findByRole("region", { name: "Assessment" });
+  expect(panel.querySelector(".byline")).toBeNull();
+});
+
+test("the history is a timeline on the left, beside the assessment", async () => {
+  open(detail());
+  await screen.findByRole("heading", { level: 1 });
+  const main = document.querySelector(".issue-main");
+  const side = document.querySelector(".issue-side");
+  const history = screen.getByRole("region", { name: "History" });
+  expect(main).toContainElement(history);
+  expect(side).not.toContainElement(history);
+  expect(side).toContainElement(
+    screen.getByRole("region", { name: "Details" }),
+  );
+  expect(
+    [...(main?.querySelectorAll("section > header h2") ?? [])].map(
+      (h) => h.textContent,
+    ),
+  ).toEqual(["Assessment", "Occurrences", "History", "Samples"]);
+  const [worse, first] = within(history).getAllByRole("listitem");
+  for (const item of [worse, first]) {
+    expect(item?.querySelector("time")).not.toBeNull();
+    expect(item?.querySelector(".mark")).not.toBeNull();
+    expect(item?.querySelector(".said")).not.toBeNull();
+  }
+  expect(said(history)).toEqual(["Got worse", "First seen"]);
+});
+
+function lines(): { no: string; text: string }[] {
+  return [...document.querySelectorAll(".code .ln")].map((ln) => ({
+    no: ln.querySelector(".no")?.textContent ?? "",
+    text: ln.querySelector(".txt")?.textContent ?? "",
+  }));
+}
+
+test("the samples are numbered lines in one code block", async () => {
+  open(detail());
+  const samples = await screen.findByRole("region", { name: "Samples" });
+  expect(samples.querySelectorAll(".code")).toHaveLength(1);
+  expect(lines()).toEqual([
+    { no: "1", text: "error: publish to 'hallway' failed" },
+    { no: "2", text: "info: publish to the bridge, token [redacted] sent" },
+    { no: "3", text: "info: retrying" },
+  ]);
+  for (const no of document.querySelectorAll(".code .no")) {
+    expect(no).toHaveAttribute("aria-hidden", "true");
+  }
+});
+
+test("a sample of several lines is numbered line by line, on through the next", async () => {
+  open(
+    detail({
+      samples: [
+        { at_ms: NEWEST, slot: "first", text: "boom\n  at one\n  at two\n" },
+        { at_ms: NEWEST + 1_000, slot: "recent", text: "again" },
+      ],
+    }),
+  );
+  await screen.findByRole("region", { name: "Samples" });
+  expect(lines()).toEqual([
+    { no: "1", text: "boom" },
+    { no: "2", text: "  at one" },
+    { no: "3", text: "  at two" },
+    { no: "4", text: "again" },
+  ]);
+});
+
+function clipboard(write: (text: string) => Promise<void>) {
+  vi.stubGlobal("navigator", { clipboard: { writeText: write } });
+}
+
+test("Copy puts the sample text on the clipboard without its numbers and says how many lines", async () => {
+  const write = vi.fn(() => Promise.resolve());
+  clipboard(write);
+  open(detail());
+  const samples = await screen.findByRole("region", { name: "Samples" });
+  fireEvent.click(within(samples).getByRole("button", { name: "Copy" }));
+  await waitFor(() => {
+    expect(toasted()).toHaveTextContent("Copied 3 sample lines");
+  });
+  expect(write).toHaveBeenCalledWith(
+    [
+      "error: publish to 'hallway' failed",
+      "info: publish to the bridge, token [redacted] sent",
+      "info: retrying",
+    ].join("\n"),
+  );
+  // No second live region of its own: the toast announces it.
+  expect(screen.getAllByRole("status")).toHaveLength(1);
+  expect(toasted().querySelector("[aria-hidden]")).toBeNull();
+});
+
+test("one copied line is not plural", async () => {
+  clipboard(() => Promise.resolve());
+  open(
+    detail({ samples: [{ at_ms: NEWEST, slot: "first", text: "only one" }] }),
+  );
+  const samples = await screen.findByRole("region", { name: "Samples" });
+  fireEvent.click(within(samples).getByRole("button", { name: "Copy" }));
+  await waitFor(() => {
+    expect(toasted()).toHaveTextContent("Copied 1 sample line");
+  });
+  expect(toasted()).not.toHaveTextContent("lines");
+});
+
+test("a page that cannot copy says so in a toast", async () => {
+  clipboard(() => Promise.reject(new Error("denied")));
+  open(detail());
+  const samples = await screen.findByRole("region", { name: "Samples" });
+  fireEvent.click(within(samples).getByRole("button", { name: "Copy" }));
+  await waitFor(() => {
+    expect(toasted()).toHaveTextContent(
+      "This page cannot copy. Select the text and copy it yourself.",
+    );
+  });
+});
+
+test("no samples, no copy button", async () => {
+  open(detail({ samples: [] }));
+  const samples = await screen.findByRole("region", { name: "Samples" });
+  expect(within(samples).queryByRole("button", { name: "Copy" })).toBeNull();
+  expect(samples.querySelector(".code")).toBeNull();
+});
+
+test("the code block, the grid and the pill are set as the design has them", () => {
+  const block = (selector: string) => {
+    const start = css.indexOf(`\n${selector} {`);
+    return start < 0 ? "" : css.slice(start, css.indexOf("}", start));
+  };
+  const code = block(".issue-page .code");
+  expect(code).toContain("background: var(--sunk);");
+  expect(code).toContain("border-radius: var(--r-control);");
+  expect(code).toContain("font-family: var(--mono);");
+  expect(code).toContain("font-size: 13px;");
+  // Long lines scroll inside the block, never the page.
+  expect(block(".issue-page .code-body")).toContain("overflow-x: auto;");
+  expect(block(".issue-page .code .ln")).toContain(
+    "grid-template-columns: 36px auto;",
+  );
+  expect(block(".issue-page .code .no")).toContain("user-select: none;");
+  expect(css).toMatch(
+    /\.issue-cols \{[^}]*grid-template-columns: minmax\(0, 1fr\) 300px;/,
+  );
+  expect(block(".pill")).toContain("background: var(--amber-wash);");
+  expect(block(".pill")).toContain("color: var(--amber);");
+  expect(block(".pill.done")).toContain("background: var(--sunk);");
+  expect(block(".pill.down")).toContain("color: var(--red);");
+});
+
+test("a forced palette keeps the pill, the timeline and the numbers readable", () => {
+  const start = css.indexOf("@media (forced-colors: active)");
+  const forced = css.slice(start, css.indexOf("\n}\n", start));
+  expect(forced).toMatch(/\.pill i[^{]*\{[^}]*forced-color-adjust: none;/);
+  expect(forced).toMatch(
+    /\.issue-page \.history li::after[^{]*\{[^}]*background: GrayText;/,
+  );
+  // The pill's edge is drawn in a transparent border, which a forced palette
+  // turns into a line.
+  expect(css).toMatch(/\n\.pill \{[^}]*border: 1px solid transparent;/);
+});
+
+test("the chips in the page's heading are set on the scale, not at body size", () => {
+  const plain = css.replace(/\s+/g, " ");
+  expect(plain).toMatch(
+    /\.page-head h1 \.tok \{[^}]*font-size: var\(--t-20\);/,
+  );
 });

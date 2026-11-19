@@ -787,7 +787,7 @@ test("a row's boxes with nothing to show add no gap and keep their live regions"
   ).toBe(true);
 });
 
-test("a long name and network wrap", async () => {
+test("a long name ends in an ellipsis and a long network wraps", async () => {
   // Every block whose selector list ends with this selector.
   const rule = (selector: string) => {
     const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -795,9 +795,10 @@ test("a long name and network wrap", async () => {
       .map((m) => m[1] ?? "")
       .join("");
   };
-  // A 60-character name or network breaks rather than widening the row.
+  // A 60-character name is cut to one line, and a network breaks, rather
+  // than widening the row.
   expect(rule(".hosts-page .hrow .name a")).toContain(
-    "overflow-wrap: anywhere;",
+    "text-overflow: ellipsis;",
   );
   expect(rule(".hosts-page .hrow .name")).toContain("min-width: 0;");
   expect(rule(".net h2,\n.net h3")).toContain("overflow-wrap: anywhere;");
@@ -819,4 +820,18 @@ test("a long name and network wrap", async () => {
   expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(
     "w".repeat(60),
   );
+});
+
+test("a long host name keeps to one line and carries its whole self as a title", async () => {
+  const name = "production-database-replica-in-the-far-cupboard-01";
+  await openPage([docker({ name })]);
+  const link = row(name).querySelector(".hrow .name a");
+  expect(link).toHaveAttribute("title", name);
+  const plain = css.replace(/\s+/g, " ");
+  const rule =
+    /\.hosts-page \.hrow \.name a \{([^}]*)\}/.exec(plain)?.[1] ?? "";
+  expect(rule).toMatch(/overflow: hidden;/);
+  expect(rule).toMatch(/text-overflow: ellipsis;/);
+  expect(rule).toMatch(/white-space: nowrap;/);
+  expect(rule).not.toMatch(/overflow-wrap: anywhere/);
 });

@@ -46,7 +46,7 @@ export const PAGES: { title: string; href: string; sentence: string }[] = [
 
 export function SettingsIndex() {
   return (
-    <nav class="panel" aria-label="Settings pages">
+    <nav class="panel surface" aria-label="Settings pages">
       <ul class="settings-index">
         {PAGES.map((page) => (
           <li key={page.href}>

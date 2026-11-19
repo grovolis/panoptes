@@ -1,30 +1,41 @@
-import type { ComponentChildren } from "preact";
-import { useId, useLayoutEffect, useState } from "preact/hooks";
+import type { ComponentChildren, JSX } from "preact";
+import { useContext, useId, useLayoutEffect, useState } from "preact/hooks";
 
 import { ApiError } from "./api";
+import { NeedsContext, tabTitle } from "./tab";
+import { useToast } from "./toast";
 
 // Checked in the page, since the API takes the new password once.
 export const PASSWORDS_DIFFER = "The two passwords differ.";
 
 export function useTitle(title: string) {
+  const needs = useContext(NeedsContext);
   useLayoutEffect(() => {
-    document.title = `${title} · Panoptes`;
-  }, [title]);
+    document.title = tabTitle(title, needs);
+  }, [title, needs]);
 }
 
 // The crumbs, if any, go above the title and the meta line under it. The tab
 // names the page when its heading is a sentence that changes, as a verdict is.
 export function PageHead(props: {
   title: string;
+  // What the heading shows in place of the title, when it is more than text,
+  // as a pattern with chips in it is; the title still names the tab.
+  heading?: ComponentChildren;
   tab?: string;
   children?: ComponentChildren;
   meta?: ComponentChildren;
+  // A mark before the title, decorative and left out of its name.
+  lead?: ComponentChildren;
 }) {
   useTitle(props.tab ?? props.title);
   return (
     <div class="page-head">
       {props.children}
-      <h1>{props.title}</h1>
+      <h1>
+        {props.lead}
+        {props.heading ?? props.title}
+      </h1>
       {props.meta !== undefined && <p class="meta">{props.meta}</p>}
     </div>
   );
@@ -152,10 +163,17 @@ export function Button(props: {
   disabled?: boolean;
   primary?: boolean;
   quiet?: boolean;
+  // Fills the width of its form, as the one button of a card does.
+  block?: boolean;
+  icon?: JSX.Element;
 }) {
   const disabled = props.disabled ?? false;
   const variant =
-    props.primary === true ? " primary" : props.quiet === true ? " quiet" : "";
+    (props.primary === true
+      ? " primary"
+      : props.quiet === true
+        ? " quiet"
+        : "") + (props.block === true ? " block" : "");
   // aria-disabled rather than disabled, so that a button that was just
   // pressed keeps the focus while its form is busy.
   return (
@@ -171,6 +189,7 @@ export function Button(props: {
         props.onClick?.();
       }}
     >
+      {props.icon}
       {props.children}
     </button>
   );
@@ -233,7 +252,7 @@ export function Panel(props: {
 }) {
   const id = useId();
   return (
-    <section class="panel" aria-labelledby={id}>
+    <section class="panel surface" aria-labelledby={id}>
       <header>
         <h2 id={id}>{props.title}</h2>
         {props.aside !== undefined && <div class="aside">{props.aside}</div>}
@@ -243,20 +262,36 @@ export function Panel(props: {
   );
 }
 
-export function CopyButton(props: { text: string; label: string }) {
+const CANNOT_COPY =
+  "This page cannot copy. Select the text and copy it yourself.";
+
+// With `copied`, the outcome is a toast, whose sentence that is, and the
+// button has no status of its own beside it.
+export function CopyButton(props: {
+  text: string;
+  label: string;
+  copied?: string;
+  icon?: JSX.Element;
+  quiet?: boolean;
+}) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const toast = useToast();
   async function copy() {
     try {
       await navigator.clipboard.writeText(props.text);
-      setState("copied");
+      if (props.copied === undefined) setState("copied");
+      else toast(props.copied);
     } catch {
       // No clipboard on a page served over plain HTTP from another machine.
-      setState("failed");
+      if (props.copied === undefined) setState("failed");
+      else toast(CANNOT_COPY);
     }
   }
   return (
     <>
       <Button
+        icon={props.icon}
+        quiet={props.quiet}
         onClick={() => {
           void copy();
         }}
@@ -270,7 +305,7 @@ export function CopyButton(props: { text: string; label: string }) {
       )}
       {state === "failed" && (
         <span role="status" class="inline-status">
-          This page cannot copy. Select the text and copy it yourself.
+          {CANNOT_COPY}
         </span>
       )}
     </>

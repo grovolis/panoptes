@@ -291,7 +291,7 @@ function levelFact(level: number | null) {
 function Events(props: { events: Shown[] }) {
   const now = Date.now();
   return (
-    <ol class="log" aria-label="Events">
+    <ol class="code log" aria-label="Events">
       {props.events.map((event) => {
         const ms = millis(event.ts_ns);
         return (
@@ -521,7 +521,7 @@ export function Logs() {
         )}
       </form>
       {choice.stream === "" ? (
-        <section class="panel headless">
+        <section class="panel surface headless">
           <p class="body muted">
             {noStreams
               ? "There are no streams to read yet."

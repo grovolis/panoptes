@@ -50,7 +50,7 @@ export function Deliveries(props: {
   const heading = useId();
   const { deliveries } = props;
   return (
-    <section class="panel" aria-labelledby={heading}>
+    <section class="panel surface" aria-labelledby={heading}>
       <header>
         <h2 id={heading}>{props.heading ?? "Recent deliveries"}</h2>
       </header>

@@ -4,17 +4,20 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { api, ApiError } from "../api";
 import type { Ref } from "../dashboard/dashboard";
 import { clock, count, rate, times } from "../format";
+import { BarsIcon, ClockIcon, CopyIcon, EyeIcon } from "../icons";
+import { Pattern } from "../pattern";
 import { Link } from "../router";
 import { issueState, statusWord } from "../states";
+import { useToast } from "../toast";
 import type { Mark } from "../ui";
 import {
   Button,
+  CopyButton,
   ErrorAlert,
   Fact,
   messageOf,
   PageHead,
   Panel,
-  State,
   useAction,
   useTitle,
 } from "../ui";
@@ -201,32 +204,67 @@ export function Redacted(props: { text: string }) {
 // when the first pass reads a backlog.
 const LOGGED_EARLIER_MS = 5 * 60_000;
 
+// The pill is amber while the issue wants the owner, quiet once it does not,
+// and red only where the state mapping says the issue is serious.
+function pillClass(mark: Mark): string {
+  if (mark === "down") return "pill down";
+  return mark === "done" || mark === "quiet" ? "pill done" : "pill";
+}
+
 // The line under the title: the state and since when, first seen and how
-// often, then what else is true of the issue.
+// often with their icons, then what else is true of the issue.
 function Line(props: { issue: IssueDetail }) {
   const { issue } = props;
   const [mark, word] = issueState(issue);
   const entered = ENTERED[issue.status];
   const since = issue.events.find((event) => event.type === entered);
   const logged = issue.first_logged_ms;
-  const first =
+  const backlog =
     logged !== null && logged < issue.first_seen_ms - LOGGED_EARLIER_MS
-      ? `First logged ${clock(logged)}, seen ${times(issue.count)} since.`
-      : `First seen ${clock(issue.first_seen_ms)}, ${times(issue.count)} since.`;
+      ? logged
+      : null;
   const facts = [
     issue.hard_rule && <Fact>Serious</Fact>,
     issue.muted && <Fact>{mutedWord(issue)}</Fact>,
     issue.pin !== null && <Fact>{`Pinned to ${issue.pin}`}</Fact>,
     issue.flapping && <Fact>Keeps coming back</Fact>,
-    issue.during_learning && <Fact>Seen while learning</Fact>,
     issue.alert_sent_ms !== null && (
       <Fact sent>{`Alert sent ${clock(issue.alert_sent_ms)}`}</Fact>
     ),
   ].filter((fact) => fact !== false);
   return (
     <>
-      <State mark={mark}>{word}</State>
-      {since === undefined ? "." : ` since ${clock(since.at_ms)}.`} {first}
+      <span class={pillClass(mark)}>
+        <i aria-hidden="true" />
+        {word}
+      </span>
+      {since !== undefined && (
+        <>
+          {" "}
+          <span>since {clock(since.at_ms)}</span>
+        </>
+      )}{" "}
+      <span class="meta-item">
+        <ClockIcon />
+        {backlog === null
+          ? `First seen ${clock(issue.first_seen_ms)}`
+          : `First logged ${clock(backlog)}`}
+      </span>{" "}
+      <span class="meta-item">
+        <BarsIcon />
+        {backlog === null
+          ? `${times(issue.count)} since`
+          : `seen ${times(issue.count)} since`}
+      </span>
+      {issue.during_learning && (
+        <>
+          {" "}
+          <span class="meta-item">
+            <EyeIcon />
+            Seen while learning
+          </span>
+        </>
+      )}
       {facts.map((fact, index) => (
         <Fragment key={index}> {fact}</Fragment>
       ))}
@@ -315,12 +353,7 @@ function AssessmentPanel(props: { issue: IssueDetail }) {
     <Panel
       title="Assessment"
       aside={
-        severityName === undefined && who === undefined ? undefined : (
-          <>
-            {severityName !== undefined && <Fact>{severityName}</Fact>}
-            {who !== undefined && <span>{who}</span>}
-          </>
-        )
+        severityName === undefined ? undefined : <Fact>{severityName}</Fact>
       }
     >
       {severity === null && (
@@ -329,9 +362,9 @@ function AssessmentPanel(props: { issue: IssueDetail }) {
         </p>
       )}
       <Terms verdict={verdict} />
-      {more.length > 0 && (
-        <div class="provenance">
-          {more.map((line) => (
+      {who !== undefined && (
+        <div class="provenance byline">
+          {[who, ...more].map((line) => (
             <p key={line}>{line}</p>
           ))}
         </div>
@@ -395,8 +428,14 @@ function newestRecent(samples: Sample[]): number {
   return newest;
 }
 
+// A sample is as many lines as it holds; a final newline ends the last one
+// rather than starting another.
+function linesOf(text: string): string[] {
+  return text.replace(/\n+$/, "").split("\n");
+}
+
 function Samples(props: { issue: IssueDetail }) {
-  const { samples } = props.issue;
+  const { samples, stream, source } = props.issue;
   const newest = newestRecent(samples);
   const why = (sample: Sample, index: number) =>
     sample.slot === "first"
@@ -404,6 +443,13 @@ function Samples(props: { issue: IssueDetail }) {
       : index === newest
         ? "Most recent"
         : "Recent";
+  const lines = samples.map((sample) => linesOf(sample.text));
+  // Numbers run on from one sample to the next, so that a line is found by
+  // its number alone.
+  const firsts = lines.map((_, index) =>
+    lines.slice(0, index).reduce((n, own) => n + own.length, 0),
+  );
+  const total = lines.reduce((n, own) => n + own.length, 0);
   return (
     <Panel
       title="Samples"
@@ -412,22 +458,45 @@ function Samples(props: { issue: IssueDetail }) {
       {samples.length === 0 ? (
         <p class="body muted">No samples were kept.</p>
       ) : (
-        samples.map((sample, index) => (
-          <div
-            class="issue-sample"
-            key={`${String(sample.at_ms)}-${String(index)}`}
-          >
-            <p class="when">
-              <time dateTime={new Date(sample.at_ms).toISOString()}>
-                {clock(sample.at_ms)}
-              </time>
-              <span class="why">{why(sample, index)}</span>
-            </p>
-            <pre class="sample">
-              <Redacted text={sample.text} />
-            </pre>
+        <div class="code">
+          <div class="code-h">
+            <span>{stream?.name ?? source.name}</span>
+            <CopyButton
+              text={lines.flat().join("\n")}
+              label="Copy"
+              copied={`Copied ${count(total)} sample ${total === 1 ? "line" : "lines"}`}
+              icon={<CopyIcon />}
+              quiet
+            />
           </div>
-        ))
+          <div class="code-body">
+            {samples.map((sample, index) => (
+              <div
+                class="issue-sample"
+                key={`${String(sample.at_ms)}-${String(index)}`}
+              >
+                <p class="when">
+                  <time dateTime={new Date(sample.at_ms).toISOString()}>
+                    {clock(sample.at_ms)}
+                  </time>
+                  <span class="why">{why(sample, index)}</span>
+                </p>
+                <pre class="sample">
+                  {(lines[index] ?? []).map((line, at) => (
+                    <span class="ln" key={at}>
+                      <span class="no" aria-hidden="true">
+                        {(firsts[index] ?? 0) + at + 1}
+                      </span>
+                      <span class="txt">
+                        <Redacted text={line} />
+                      </span>
+                    </span>
+                  ))}
+                </pre>
+              </div>
+            ))}
+          </div>
+        </div>
       )}
     </Panel>
   );
@@ -447,7 +516,7 @@ function Details(props: {
   busy: boolean;
   onStart: () => boolean;
   onSettled: () => void;
-  onDone: (row: IssueRow, text: string) => void;
+  onDone: (row: IssueRow, text: string, undo?: () => void) => void;
   onStreamPinned: (pin: Pin | null) => void;
 }) {
   const { issue } = props;
@@ -614,7 +683,7 @@ function Crumbs(props: { issue?: IssueRow }) {
 function Loaded(props: {
   issue: IssueDetail;
   onStart: () => void;
-  onDone: (row: IssueRow, text: string) => void;
+  onDone: (row: IssueRow, text: string, undo?: () => void) => void;
   onStreamPinned: (pin: Pin | null) => void;
   result: string | null;
 }) {
@@ -639,7 +708,11 @@ function Loaded(props: {
     <div class="issue-page">
       <Crumbs issue={issue} />
       <div class="issue-head">
-        <PageHead title={issue.title} meta={<Line issue={issue} />} />
+        <PageHead
+          title={issue.title}
+          heading={<Pattern text={issue.title} />}
+          meta={<Line issue={issue} />}
+        />
         <Actions
           issue={issue}
           busy={busy}
@@ -648,18 +721,17 @@ function Loaded(props: {
           onDone={props.onDone}
         />
       </div>
-      {/* One region, always present, so that each result is announced. */}
-      <p
-        role="status"
-        aria-live="polite"
-        class={props.result === null ? "result" : "result notice ok"}
-      >
+      {/* One region, always present, so that each result is announced. The
+          toast shows it, so the region itself is never seen; a refusal is an
+          alert of its own and stays visible. */}
+      <p role="status" aria-live="polite" class="result sr">
         {props.result}
       </p>
       <div class="issue-cols">
         <div class="issue-main">
           <AssessmentPanel issue={issue} />
           {issue.kind === "log" && <Occurrences issue={issue} />}
+          <History events={issue.events} />
           <Samples issue={issue} />
         </div>
         <div class="issue-side">
@@ -672,7 +744,6 @@ function Loaded(props: {
             onStreamPinned={props.onStreamPinned}
           />
           {issue.stream !== null && <Changes changes={issue.changes} />}
-          <History events={issue.events} />
         </div>
       </div>
     </div>
@@ -687,6 +758,7 @@ function Plain(props: { title: string }) {
 export function Issue(props: { id: string }) {
   const [shown, setShown] = useState<Shown>({ kind: "loading" });
   const [result, setResult] = useState<string | null>(null);
+  const toast = useToast();
   const live = useRef(true);
   // The issue the page is on now. A request for another, started before the
   // owner moved on, must not write over it.
@@ -739,7 +811,7 @@ export function Issue(props: { id: string }) {
           <PageHead title="No such issue">
             <Crumbs />
           </PageHead>
-          <section class="panel">
+          <section class="panel surface">
             <p class="body muted">
               There is no issue at this address.{" "}
               <Link href="/issues">Go to the issues</Link>
@@ -780,12 +852,15 @@ export function Issue(props: { id: string }) {
               issue: { ...shown.issue, stream_pin: pin },
             });
             setResult(pinned(pin));
+            // The live region says it, so the toast does not.
+            toast(pinned(pin), undefined, { announce: false });
             void load(true);
           }}
-          onDone={(row, text) => {
+          onDone={(row, text, undo) => {
             if (!here()) return;
             setShown({ kind: "shown", issue: { ...shown.issue, ...row } });
             setResult(text);
+            toast(text, undo, { announce: false });
             // The history and the counts move with the action.
             void load(true);
           }}

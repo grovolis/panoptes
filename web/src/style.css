@@ -1,35 +1,73 @@
-/* Archivo, served by the hub, limited to the widths and weights the page uses. */
+/* Geist and Geist Mono, served by the hub; both are variable in weight. */
 @font-face {
-  font-family: "Archivo";
+  font-family: "Geist";
   font-style: normal;
-  font-weight: 400 700;
-  font-stretch: 88% 112%;
+  font-weight: 100 900;
   font-display: swap;
-  src: url("/fonts/archivo.woff2") format("woff2");
+  src: url("/fonts/geist.woff2") format("woff2");
 }
 
-/* One token set: light by default, dark when the system asks for it. The
-   contrast floors are checked in tokens.test.ts. */
+@font-face {
+  font-family: "Geist Mono";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/fonts/geist-mono.woff2") format("woff2");
+}
+
+/* Graphite: one token set, light by default, dark when the system asks for
+   it. The contrast floors are checked in tokens.test.ts. Amber says that
+   something needs attention and red that a host is out of reach; nothing
+   else uses either. */
 :root {
   color-scheme: light dark;
-  --page: #ffffff;
-  --wash: #f5f7fb;
-  --ink: #111b2e;
-  --ink2: #56617a;
-  --rule: #e3e7ef;
-  --rule2: #c9d0de;
-  /* A control's border, which needs 3:1 where a rule does not. */
-  --edge: #8a93a8;
-  --blue: #1552e0;
-  --amber: #955200;
+  /* Surfaces, from the page up. */
+  --page: #f6f6f7;
+  --surface: #ffffff;
+  --raised: #ffffff;
+  --sunk: #f0f1f3;
+  --line: #e8e9eb;
+  --line2: #dcdee1;
+  /* A control's border, which needs 3:1 where a line does not. */
+  --edge: #868b94;
+  --ink: #121417;
+  --ink2: #585d66;
+  /* For marks only: it reaches 3:1, not the 4.5:1 text needs. */
+  --ink3: #868b94;
+  --link: #1f5fd1;
+  --focus: #2f6fed;
+  --amber: #8a4b00;
   /* Dark enough for 3:1 on the page, which a mark needs to be seen. */
   --amber-mark: #c47a00;
-  --amber-dim: #f1d3a2;
+  --amber-wash: #fdf3e1;
   --red: #b93026;
-  --cell: #eef1f7;
-  --cell2: #d3dbec;
-  --cell3: #a7b4d1;
-  --band: #d9e1f1;
+  /* The watch window, which holds the lanes. */
+  --win: #ffffff;
+  --win-edge: #e6e7ea;
+  --win-ink2: #6a6f78;
+  --win-top: rgba(255, 255, 255, 1);
+  /* The cells' colour as rgb, taken at 0.05, 0.14, 0.30 and 0.58. */
+  --cell: 18, 20, 23;
+  /* Depth, each in two layers: a card, the watch window, what pops up. */
+  --sh-1: 0 1px 1px rgba(16, 18, 22, 0.03), 0 1px 3px rgba(16, 18, 22, 0.04);
+  --sh-2:
+    0 1px 2px rgba(16, 18, 22, 0.04), 0 10px 30px -12px rgba(16, 18, 22, 0.12),
+    0 30px 60px -30px rgba(16, 18, 22, 0.1);
+  --sh-pop:
+    0 2px 4px rgba(16, 18, 22, 0.06), 0 16px 40px -8px rgba(16, 18, 22, 0.22);
+
+  /* The type scale; nothing is set smaller than 13 px. */
+  --t-13: 13px;
+  --t-14: 14px;
+  --t-16: 16px;
+  --t-20: 20px;
+  --t-28: 28px;
+  --t-44: 44px;
+  /* One radius for each level. */
+  --r-window: 16px;
+  --r-card: 14px;
+  --r-control: 9px;
+  --r-tag: 6px;
 
   --s1: 4px;
   --s2: 8px;
@@ -38,35 +76,43 @@
   --s5: 24px;
   --s6: 32px;
   --s7: 48px;
-  --r: 8px;
 
-  --sans: "Archivo", system-ui, sans-serif;
-  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --sans: "Geist", system-ui, sans-serif;
+  --mono: "Geist Mono", ui-monospace, Menlo, Consolas, monospace;
 
-  /* The font's own default weight is 600, so every weight is named. */
   font: 400 14px/1.45 var(--sans);
-  font-stretch: 96%;
+  /* The single-storey a and the plain zero of Geist's first stylistic set. */
+  font-feature-settings: "ss01";
   font-variant-numeric: tabular-nums;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --page: #0e131c;
-    --wash: #151b27;
-    --ink: #e9edf5;
-    --ink2: #98a3b8;
-    --rule: #222a39;
-    --rule2: #36405a;
-    --edge: #5f6b85;
-    --blue: #7ea6ff;
-    --amber: #f3b455;
-    --amber-mark: #e8a23a;
-    --amber-dim: #6f5222;
-    --red: #ff8278;
-    --cell: #19202e;
-    --cell2: #2a3550;
-    --cell3: #46557f;
-    --band: #263249;
+    --page: #0a0b0d;
+    --surface: #121316;
+    --raised: #181a1e;
+    --sunk: #0e0f12;
+    --line: #1d1f23;
+    --line2: #2a2d32;
+    --edge: #5f646c;
+    --ink: #eef0f2;
+    --ink2: #a2a7af;
+    --ink3: #6c7179;
+    --link: #8fb2ff;
+    --focus: #7aa5ff;
+    --amber: #ffc266;
+    --amber-mark: #f5a524;
+    --amber-wash: #2a2010;
+    --red: #ff6b5e;
+    --win: #0f1013;
+    --win-edge: #1f2125;
+    --win-ink2: #8d929a;
+    --win-top: rgba(255, 255, 255, 0.06);
+    --cell: 232, 235, 240;
+    --sh-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --sh-2: 0 1px 2px rgba(0, 0, 0, 0.5), 0 20px 50px -20px rgba(0, 0, 0, 0.7);
+    --sh-pop:
+      0 2px 6px rgba(0, 0, 0, 0.5), 0 20px 50px -10px rgba(0, 0, 0, 0.8);
   }
 }
 
@@ -74,6 +120,16 @@
 *::before,
 *::after {
   box-sizing: border-box;
+}
+
+/* The browsers' own rule for these sets the features back to normal on the
+   element, which would drop ss01 and the tabular figures of :root. */
+button,
+input,
+select,
+textarea {
+  font-feature-settings: inherit;
+  font-variant-numeric: inherit;
 }
 
 body {
@@ -90,7 +146,7 @@ p {
 }
 
 a {
-  color: var(--blue);
+  color: var(--link);
   text-decoration: none;
 }
 
@@ -105,7 +161,7 @@ p a {
 }
 
 :focus-visible {
-  outline: 2px solid var(--blue);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 
@@ -141,16 +197,69 @@ pre,
   gap: var(--s5);
   height: 56px;
   padding: 0 var(--s6);
-  border-bottom: 1px solid var(--rule);
+  border-bottom: 1px solid var(--line);
   background: var(--page);
 }
 
 .brand {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 9px;
   color: var(--ink);
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 700;
-  font-stretch: 110%;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.035em;
+}
+
+.brand-mark {
+  display: block;
+  width: auto;
+  height: 20px;
+  overflow: visible;
+}
+
+/* The mark's centre is the read ring: a track, and over it the share of the
+   interval gone. Amber while something needs attention. */
+.brand .track {
+  stroke: var(--line2);
+}
+
+.brand .run {
+  stroke: var(--ink);
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.9s linear;
+}
+
+.brand.attention .run {
+  stroke: var(--amber-mark);
+}
+
+.brand.reading .run {
+  animation: blink 1s ease-in-out 2;
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+.read-label {
+  flex: none;
+  margin-left: auto;
+  color: var(--ink2);
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+/* The count is Panoptes's own amber tag, not the grey one a fact gets. */
+.tag.needs-count {
+  padding: 0 6px;
+  border-color: transparent;
+  border-radius: var(--r-tag);
+  background: var(--amber-wash);
+  color: var(--amber);
 }
 
 .topbar-label {
@@ -168,11 +277,13 @@ pre,
   margin-left: auto;
   padding: 0 var(--s3);
   border: 1px solid var(--edge);
-  border-radius: var(--r);
+  border-radius: var(--r-control);
   background: var(--page);
   color: var(--ink);
-  font: 500 14px/1 var(--sans);
-  font-stretch: 96%;
+  font-family: var(--sans);
+  font-size: var(--t-14);
+  font-weight: 500;
+  line-height: 1;
   cursor: pointer;
 }
 
@@ -215,12 +326,6 @@ pre,
 
 .topbar nav a[aria-current="page"] {
   border-bottom-color: var(--ink);
-}
-
-.needs-count {
-  color: var(--amber);
-  font-size: 13px;
-  font-weight: 600;
 }
 
 /* Shell: the top bar, the page, then a line for the hub at the foot. */
@@ -269,7 +374,7 @@ footer.hub {
   min-height: 48px;
   margin: 0 calc(-1 * var(--s4));
   padding: 0 var(--s4) var(--s2);
-  border-bottom: 1px solid var(--rule);
+  border-bottom: 1px solid var(--line);
 }
 
 .sheet nav {
@@ -285,12 +390,12 @@ footer.hub {
   font-weight: 500;
   min-height: 44px;
   padding: 7px var(--s3);
-  border-radius: var(--r);
+  border-radius: var(--r-control);
 }
 
 .sheet nav a:hover,
 .sheet nav a[aria-current="page"] {
-  background: var(--wash);
+  background: var(--sunk);
   color: var(--ink);
 }
 
@@ -316,6 +421,12 @@ footer.hub {
 
   .topbar .menu-button {
     display: inline-flex;
+  }
+}
+
+@media (max-width: 859px) {
+  .read-label {
+    display: none;
   }
 }
 
@@ -353,18 +464,17 @@ footer.hub {
 .page-head h1,
 .narrow h1,
 .intro h1 {
-  font-size: 30px;
+  font-size: 28px;
   font-weight: 650;
-  font-stretch: 110%;
   line-height: 1.15;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.03em;
 }
 
 @media (max-width: 719px) {
   .page-head h1,
   .narrow h1,
   .intro h1 {
-    font-size: 24px;
+    font-size: 28px;
   }
 }
 
@@ -396,7 +506,15 @@ footer.hub {
   max-width: 720px;
 }
 
-/* A section is a heading over an ink rule, then rows on hairlines; no box. */
+/* A surface is the one box: a raised ground on a hairline, with the lowest
+   depth. */
+.surface {
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  background: var(--surface);
+  box-shadow: var(--sh-1);
+}
+
 .panel {
   min-width: 0;
 }
@@ -406,14 +524,13 @@ footer.hub {
   flex-wrap: wrap;
   align-items: baseline;
   gap: var(--s3);
-  padding: var(--s2) var(--s4) var(--s3);
-  border-bottom: 1px solid var(--ink);
+  padding: 16px 20px 12px;
+  border-bottom: 1px solid var(--line);
 }
 
 .panel > header h2 {
   font-size: 16px;
   font-weight: 650;
-  font-stretch: 96%;
 }
 
 .panel > header .aside {
@@ -428,21 +545,13 @@ footer.hub {
 
 .panel-foot {
   padding: var(--s3) var(--s4);
-  border-top: 1px solid var(--rule);
+  border-top: 1px solid var(--line);
   color: var(--ink2);
   font-size: 13px;
 }
 
 .panel-foot > * + * {
   margin-top: var(--s1);
-}
-
-.row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--s2) var(--s4);
 }
 
 .stack {
@@ -478,6 +587,51 @@ footer.hub {
 .state.done {
   color: var(--ink2);
   font-weight: 500;
+}
+
+/* An issue's state on its own page: amber while it wants the owner, quiet once
+   resolved, red only for what the state mapping calls serious. The word says
+   it; the dot repeats it. The border is transparent so that a forced palette
+   draws the pill's edge. */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 26px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--amber-wash);
+  color: var(--amber);
+  font-size: var(--t-13);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pill i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--amber-mark);
+}
+
+.pill.done {
+  background: var(--sunk);
+  color: var(--ink2);
+}
+
+.pill.done i {
+  border: 1.5px solid var(--ink2);
+  background: transparent;
+}
+
+.pill.down {
+  background: var(--sunk);
+  color: var(--red);
+}
+
+.pill.down i {
+  background: var(--red);
 }
 
 /* The hub's whole sentence is the state when it cannot say who is signed in,
@@ -528,8 +682,8 @@ footer.hub {
 .tag {
   display: inline-block;
   padding: 1px 7px;
-  border: 1px solid var(--rule2);
-  border-radius: 4px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-tag);
   color: var(--ink2);
   font-size: 13px;
   font-weight: 600;
@@ -538,9 +692,79 @@ footer.hub {
 
 /* What Panoptes sent out, such as "Alert sent 13:12". */
 .fact.sent {
-  border-color: color-mix(in srgb, var(--blue) 35%, transparent);
-  color: var(--blue);
+  border-color: color-mix(in srgb, var(--link) 35%, transparent);
+  color: var(--link);
   font-weight: 500;
+}
+
+/* A part of a pattern that varies, such as an address or a number. */
+.tok {
+  display: inline-block;
+  margin: 0 1px;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-tag);
+  background: var(--sunk);
+  color: var(--ink2);
+  font-family: var(--mono);
+  font-size: var(--t-13);
+  font-weight: 500;
+  line-height: 1.5;
+  vertical-align: 1px;
+}
+
+/* One message, held a few seconds, with Undo where the change can be taken
+   back. */
+.toaster {
+  position: fixed;
+  z-index: 30;
+  bottom: calc(var(--s5) + env(safe-area-inset-bottom, 0px));
+  left: 50%;
+  display: flex;
+  justify-content: center;
+  width: max-content;
+  max-width: calc(100vw - 2 * var(--s4));
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.toast {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 10px 10px var(--s4);
+  border-radius: var(--r-control);
+  background: var(--ink);
+  box-shadow: var(--sh-pop);
+  color: var(--page);
+  font-size: var(--t-14);
+  font-weight: 500;
+  pointer-events: auto;
+  animation: toast-in 0.25s ease-out;
+}
+
+.toast button {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-tag);
+  background: color-mix(in srgb, var(--page) 16%, transparent);
+  color: var(--page);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.toast button:focus-visible {
+  outline: 2px solid var(--page);
+  outline-offset: 2px;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
 }
 
 /* Buttons */
@@ -551,18 +775,29 @@ footer.hub {
   gap: var(--s2);
   min-height: 34px;
   padding: 0 14px;
-  border: 1px solid var(--edge);
-  border-radius: 8px;
-  background: var(--page);
+  border: 1px solid var(--line2);
+  border-radius: var(--r-control);
+  background: var(--surface);
+  box-shadow: var(--sh-1);
   color: var(--ink);
-  font: 500 14px/1 var(--sans);
-  font-stretch: 96%;
+  font-family: var(--sans);
+  font-size: var(--t-14);
+  font-weight: 550;
+  line-height: 1;
   white-space: nowrap;
   cursor: pointer;
+  transition:
+    background 0.12s,
+    border-color 0.12s,
+    transform 0.08s;
 }
 
 .btn:hover {
-  border-color: var(--ink2);
+  border-color: color-mix(in srgb, var(--ink) 28%, transparent);
+}
+
+.btn:active {
+  transform: translateY(1px);
 }
 
 /* Filled in ink: what completes a form or a step it asked to confirm, such
@@ -573,19 +808,31 @@ footer.hub {
   color: var(--page);
 }
 
+.btn.primary:hover {
+  background: color-mix(in srgb, var(--ink) 88%, var(--page));
+}
+
 .btn.quiet {
   border-color: transparent;
   background: transparent;
+  box-shadow: none;
   color: var(--ink2);
+}
+
+.btn.quiet:hover {
+  background: var(--sunk);
+  color: var(--ink);
 }
 
 /* Disabled reads as its own state, in colours rather than a fade. */
 .btn[aria-disabled="true"],
 .btn[aria-disabled="true"]:hover {
-  border-color: var(--rule);
-  background: var(--wash);
+  border-color: var(--line);
+  background: var(--sunk);
+  box-shadow: none;
   color: var(--ink2);
   cursor: not-allowed;
+  transform: none;
 }
 
 .actions {
@@ -619,30 +866,34 @@ footer.hub {
 }
 
 a.hint {
-  color: var(--blue);
+  color: var(--link);
 }
 
 .input {
   width: 100%;
-  min-height: 34px;
+  min-height: 36px;
   padding: 0 var(--s3);
   border: 1px solid var(--edge);
-  border-radius: 8px;
-  background: var(--page);
+  border-radius: var(--r-control);
+  background: var(--surface);
+  box-shadow: var(--sh-1);
   color: var(--ink);
-  font: 400 14px var(--sans);
-  font-stretch: 96%;
+  font-family: var(--sans);
+  font-size: var(--t-14);
+  font-weight: 400;
+  line-height: normal;
 }
 
 .input:focus {
-  outline: 2px solid var(--blue);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 
 .input:disabled,
 .input[aria-disabled="true"] {
   border-style: dashed;
-  background: var(--wash);
+  background: var(--sunk);
+  box-shadow: none;
   color: var(--ink2);
   cursor: not-allowed;
 }
@@ -674,7 +925,7 @@ a.hint {
 .code-input {
   max-width: 200px;
   font-family: var(--mono);
-  font-size: 18px;
+  font-size: 20px;
   letter-spacing: 0.3em;
   text-align: center;
 }
@@ -704,7 +955,7 @@ a.hint {
   width: 18px;
   height: 18px;
   margin: 0;
-  accent-color: var(--blue);
+  accent-color: var(--ink);
 }
 
 textarea.input {
@@ -763,7 +1014,7 @@ textarea.input {
   gap: var(--s3);
   max-width: 480px;
   padding-top: var(--s4);
-  border-top: 1px solid var(--rule);
+  border-top: 1px solid var(--line);
 }
 
 @media (max-width: 719px) {
@@ -782,11 +1033,11 @@ textarea.input {
 .settings-index li {
   display: grid;
   gap: 2px;
-  padding: var(--s3) var(--s4);
+  padding: 14px 20px;
 }
 
 .settings-index li + li {
-  border-top: 1px solid var(--rule);
+  border-top: 1px solid var(--line);
 }
 
 .settings-index a {
@@ -818,23 +1069,26 @@ textarea.input {
   position: sticky;
   top: var(--s5);
   display: grid;
+  gap: 2px;
 }
 
 .settings-nav a {
-  padding: var(--s2) 0;
-  border-bottom: 1px solid var(--rule);
+  padding: 7px var(--s3);
+  border-radius: var(--r-control);
   color: var(--ink2);
   font-weight: 500;
 }
 
 .settings-nav a:hover {
+  background: var(--sunk);
   color: var(--ink);
   text-decoration: none;
 }
 
 .settings-nav a[aria-current="page"] {
+  background: var(--sunk);
   color: var(--ink);
-  font-weight: 650;
+  font-weight: 600;
 }
 
 @media (max-width: 879px) {
@@ -864,8 +1118,8 @@ textarea.input {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s2) var(--s4);
-  padding: var(--s4);
-  border-top: 1px solid var(--ink);
+  padding: var(--s4) 20px;
+  border-top: 1px solid var(--line);
 }
 
 .save-bar p {
@@ -888,8 +1142,8 @@ textarea.input {
   justify-content: space-between;
   gap: var(--s3);
   padding: var(--s3) 0;
-  border-top: 1px solid var(--rule);
-  border-bottom: 1px solid var(--rule);
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
 }
 
 .secret-row > p {
@@ -912,8 +1166,8 @@ textarea.input {
 .notice,
 .error {
   padding: var(--s3) var(--s4);
-  border-radius: var(--r);
-  background: var(--wash);
+  border-radius: var(--r-control);
+  background: var(--sunk);
   color: var(--ink);
   font-size: 13px;
 }
@@ -956,8 +1210,9 @@ textarea.input {
   gap: var(--s2) var(--s4);
   margin: 0;
   padding: var(--s4);
-  border-radius: var(--r);
-  background: var(--wash);
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--sunk);
   list-style: none;
 }
 
@@ -967,39 +1222,178 @@ textarea.input {
   overflow-wrap: anywhere;
 }
 
-/* A section with no heading of its own, under the page title: the ink rule
-   still opens it. */
-.panel.headless {
-  border-top: 1px solid var(--ink);
+/* Sign-in and the first setup step: one centred column, the mark over the
+   name and what the hub does, then a narrow card. There is no top bar, since
+   nothing is signed in to navigate. */
+.auth {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  padding: var(--s7) max(var(--s4), env(safe-area-inset-right, 0px)) var(--s7)
+    max(var(--s4), env(safe-area-inset-left, 0px));
 }
 
-/* Sign-in: the page title, then the fields under an ink rule and the one
-   filled button at their foot. */
-.sign-in {
+.auth-col {
+  display: grid;
+  gap: 28px;
+  width: 100%;
+  max-width: 360px;
+}
+
+.auth-brand {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  text-align: center;
+}
+
+.auth-mark {
+  display: block;
+  color: var(--ink);
+  overflow: visible;
+}
+
+.auth-mark .idle {
+  stroke: var(--line2);
+}
+
+.auth-brand .wordmark {
+  margin: 0;
+  font-size: var(--t-28);
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  line-height: 1;
+}
+
+.auth-brand .tagline {
+  max-width: 30ch;
+  margin: 0;
+  color: var(--ink2);
+  font-size: var(--t-14);
+  text-wrap: balance;
+}
+
+.auth-card {
   min-width: 0;
-  border-top: 1px solid var(--ink);
+  border-radius: var(--r-card);
+  box-shadow: var(--sh-2);
 }
 
-.sign-in-fields {
+.auth-card form {
   display: grid;
   gap: var(--s4);
-  padding: var(--s4) 0;
+  padding: var(--s5);
 }
 
-.sign-in-foot {
-  display: flex;
-  padding: var(--s4) 0 0;
-  border-top: 1px solid var(--rule);
+.auth-card h1 {
+  margin: 0;
+  font-size: var(--t-20);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
 }
 
-@media (max-width: 719px) {
-  .sign-in-foot .btn {
-    flex: 1;
+.auth-card .lead {
+  margin: calc(-1 * var(--s2)) 0 0;
+  color: var(--ink2);
+}
+
+/* Only where a pointer is precise: a touch screen's 44 px target, set for
+   every button further down, is more specific than a bare .btn and must not
+   lose to this. */
+@media (pointer: fine) {
+  .auth-card .btn {
+    min-height: 40px;
   }
 }
 
-/* Setup: the steps at the side, and each step a ruled section in a narrow
-   column, its heading over an ink rule and what completes it at its foot. */
+.btn.block {
+  width: 100%;
+}
+
+.auth-card .part {
+  display: grid;
+  gap: var(--s4);
+}
+
+/* Edge to edge, out through the form's own padding. */
+.auth-card .rule {
+  margin: 4px calc(-1 * var(--s5));
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.auth-card .linkbtn {
+  justify-self: start;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--link);
+  cursor: pointer;
+  font-family: var(--sans);
+  font-size: var(--t-13);
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+.auth-card .linkbtn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Information, not a warning: amber and red are kept for what needs the owner
+   and what is out of reach, and a refused sign-in is neither. */
+.auth-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  padding: 10px var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--sunk);
+  color: var(--ink);
+  font-size: var(--t-14);
+  overflow-wrap: anywhere;
+}
+
+.auth-notice svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+}
+
+.auth-foot {
+  margin: 0;
+  color: var(--ink2);
+  font-size: var(--t-13);
+  text-align: center;
+}
+
+.auth-foot b {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+@media (pointer: coarse) {
+  .auth-card .input {
+    min-height: 44px;
+  }
+
+  .auth-card .linkbtn {
+    min-height: 44px;
+  }
+}
+
+/* Setup: the steps at the side, and each step a surface in a narrow column,
+   its heading at the top and what completes it at its foot. */
 .setup {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1021,14 +1415,13 @@ textarea.input {
 .setup-step > header {
   display: grid;
   gap: 6px;
-  padding-bottom: var(--s3);
-  border-bottom: 1px solid var(--ink);
+  padding: 20px 24px var(--s4);
+  border-bottom: 1px solid var(--line);
 }
 
 .setup-step > header h2 {
   font-size: 16px;
   font-weight: 650;
-  font-stretch: 96%;
 }
 
 .setup-step > header p {
@@ -1038,7 +1431,7 @@ textarea.input {
 .setup-body {
   display: grid;
   gap: var(--s4);
-  padding: var(--s4) 0 var(--s5);
+  padding: 20px 24px var(--s5);
 }
 
 .setup-step > footer {
@@ -1047,8 +1440,8 @@ textarea.input {
   align-items: center;
   justify-content: flex-end;
   gap: var(--s2) var(--s3);
-  padding-top: var(--s4);
-  border-top: 1px solid var(--rule);
+  padding: var(--s4) 24px;
+  border-top: 1px solid var(--line);
 }
 
 .setup-step > footer .left {
@@ -1068,10 +1461,16 @@ textarea.input {
 }
 
 .setup-step .channels {
-  border-block: 1px solid var(--rule);
+  border-block: 1px solid var(--line);
 }
 
 @media (max-width: 719px) {
+  .setup-step > header,
+  .setup-body,
+  .setup-step > footer {
+    padding-inline: var(--s4);
+  }
+
   .setup-step > footer .btn {
     flex: 1;
   }
@@ -1120,8 +1519,8 @@ textarea.input {
 }
 
 .steps li.done .n {
-  border-color: var(--ink2);
-  background: var(--ink2);
+  border-color: var(--ink);
+  background: var(--ink);
   color: var(--page);
 }
 
@@ -1136,8 +1535,8 @@ textarea.input {
 }
 
 .steps li.now .n {
-  border: 2px solid var(--blue);
-  color: var(--blue);
+  border: 2px solid var(--ink);
+  color: var(--ink);
 }
 
 .progress {
@@ -1150,11 +1549,11 @@ textarea.input {
   flex: 1;
   height: 4px;
   border-radius: 2px;
-  background: var(--rule);
+  background: var(--line2);
 }
 
 .progress span.on {
-  background: var(--blue);
+  background: var(--ink);
 }
 
 .intro .progress-label {
@@ -1213,7 +1612,7 @@ textarea.input {
   width: 196px;
   height: 196px;
   padding: 10px;
-  border-radius: var(--r);
+  border-radius: var(--r-control);
   background: #ffffff;
 }
 
@@ -1234,8 +1633,8 @@ textarea.input {
 .secret code {
   flex: 1 1 12em;
   padding: var(--s2) var(--s3);
-  border-radius: var(--r);
-  background: var(--wash);
+  border-radius: var(--r-control);
+  background: var(--sunk);
   letter-spacing: 0.08em;
   overflow-wrap: anywhere;
 }
@@ -1246,11 +1645,13 @@ textarea.input {
   align-items: center;
   gap: var(--s2) var(--s4);
   padding: var(--s4);
-  border-block: 1px solid var(--rule);
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--sunk);
 }
 
 .host .name {
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 650;
   overflow-wrap: anywhere;
 }
@@ -1289,19 +1690,23 @@ textarea.input {
   align-items: start;
   gap: var(--s3);
   padding: var(--s3) var(--s4);
-  border: 1px solid var(--rule2);
-  border-radius: var(--r);
+  border: 1px solid var(--line2);
+  border-radius: var(--r-control);
   cursor: pointer;
 }
 
+/* Chosen: an ink edge drawn twice as thick, which an outline keeps under a
+   forced palette, where a shadow would be dropped. */
 .choice label.chosen {
-  border-color: var(--blue);
-  background: var(--wash);
+  border-color: var(--ink);
+  background: var(--sunk);
+  outline: 1px solid var(--ink);
+  outline-offset: -2px;
 }
 
 .choice input {
   margin-top: 3px;
-  accent-color: var(--blue);
+  accent-color: var(--ink);
 }
 
 .choice input[aria-disabled="true"] {
@@ -1410,79 +1815,125 @@ textarea.input {
   font-size: 13px;
 }
 
+/* The day as a sieve: a label and a figure on each row over a track that
+   shows how much of the largest it is. What stays on the hub is faint; what
+   goes past the line is solid. */
 .funnel {
   min-width: 0;
 }
 
+.funnel > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s3);
+  padding: 16px 20px 12px;
+}
+
+.funnel > header h2 {
+  font-size: var(--t-16);
+  font-weight: 650;
+}
+
+.funnel > header .aside {
+  margin-left: auto;
+  color: var(--ink2);
+  font-size: var(--t-13);
+}
+
 .funnel .stages {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: var(--s3) var(--s4);
+  gap: var(--s3);
   margin: 0;
-  padding: 0;
+  padding: 4px 20px 0;
   list-style: none;
 }
 
 .funnel .stage {
   display: grid;
-  align-content: start;
-  gap: var(--s1);
+  gap: 6px;
   min-width: 0;
 }
 
+.funnel .top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.funnel .l {
+  min-width: 0;
+  color: var(--ink2);
+  font-size: var(--t-13);
+}
+
 .funnel .v {
-  font-size: 30px;
-  font-weight: 600;
-  font-stretch: 88%;
-  line-height: 1.1;
+  font-size: var(--t-16);
+  font-weight: 650;
   letter-spacing: -0.02em;
+  text-align: right;
   overflow-wrap: anywhere;
 }
 
 .funnel .v small {
+  margin-left: 6px;
   color: var(--ink2);
-  font-size: 14px;
-  font-weight: 500;
-  font-stretch: 96%;
+  font-size: var(--t-13);
+  font-weight: 450;
   letter-spacing: 0;
 }
 
-.funnel .l {
-  color: var(--ink2);
-}
-
-/* The model's stages are grey until it is used, and blue once it is. */
-.funnel .stage:nth-child(n + 4) .v {
-  color: var(--ink2);
-}
-
-.funnel .stage.lit .v {
-  color: var(--blue);
-}
-
-.funnel svg {
+.funnel .track {
   display: block;
-  width: 100%;
-  height: 84px;
-  margin-top: 14px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--sunk);
+  overflow: hidden;
 }
 
-.funnel .band {
-  fill: var(--band);
+.funnel .track i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--ink) 22%, transparent);
+  transform-origin: left;
+  animation: fill 0.9s ease-out both;
 }
 
-.funnel .band-lit {
-  fill: var(--blue);
+.funnel .stage.out .track i {
+  background: var(--ink);
+}
+
+@keyframes fill {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+.funnel .boundary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink2);
+  font-size: var(--t-13);
+}
+
+.funnel .boundary::before,
+.funnel .boundary::after {
+  content: "";
+  flex: 1;
+  height: 0;
+  border-top: 1px dashed var(--line2);
 }
 
 .funnel .cap {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: var(--s1) var(--s4);
-  margin-top: 10px;
+  display: grid;
+  gap: var(--s1);
+  padding: var(--s3) 20px 18px;
   color: var(--ink2);
-  font-size: 13px;
+  font-size: var(--t-13);
 }
 
 .overview,
@@ -1506,8 +1957,18 @@ textarea.input {
     grid-template-columns: minmax(0, 1fr) 340px;
   }
 
-  .overview.list .tr {
-    grid-template-columns: 100px minmax(0, 1fr) 120px 48px 88px;
+  .overview.across .overview-issues {
+    grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
+    grid-template-areas: "needs funnel";
+    align-items: start;
+  }
+
+  .overview.across .overview-issues > :first-child {
+    grid-area: needs;
+  }
+
+  .overview.across .overview-issues > .funnel {
+    grid-area: funnel;
   }
 
   .overview.list .host-axis,
@@ -1532,10 +1993,6 @@ textarea.input {
     gap: 56px;
   }
 
-  .overview.list .tr {
-    grid-template-columns: 116px minmax(0, 1fr) 150px 64px 96px;
-  }
-
   .overview.list .host-axis,
   .overview.list .host-row {
     grid-template-columns: minmax(0, 1fr) 148px 78px;
@@ -1548,6 +2005,177 @@ textarea.input {
   list-style: none;
 }
 
+/* A need is one link: the host's tile, what is wrong and where, and how many
+   times since when. */
+.need {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 2px 14px;
+  padding: 14px 20px;
+  color: var(--ink);
+  transition: background 0.12s;
+}
+
+.rows li + li .need {
+  border-top: 1px solid var(--line);
+}
+
+.need:hover {
+  background: color-mix(in srgb, var(--sunk) 70%, transparent);
+  text-decoration: none;
+}
+
+.panel > .rows:last-child li:last-child .need {
+  border-radius: 0 0 var(--r-card) var(--r-card);
+}
+
+.need .tile {
+  position: relative;
+  margin-top: 1px;
+  background: var(--sunk);
+  border-color: var(--line);
+  color: var(--ink2);
+}
+
+/* The dot sits on the corner, ringed in the surface so that it reads on the
+   tile and on the hover. */
+.need .tile::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--amber-mark);
+  forced-color-adjust: none;
+}
+
+.need .tile.down::after {
+  background: var(--red);
+}
+
+.need .tile.off::after {
+  display: none;
+}
+
+.need .words {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.need .t {
+  font-size: var(--t-14);
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.need .t .fact {
+  max-width: 100%;
+  margin-left: var(--s2);
+  vertical-align: 1px;
+  white-space: normal;
+}
+
+.need .s {
+  color: var(--ink2);
+  font-size: var(--t-13);
+  overflow-wrap: anywhere;
+}
+
+.need .m {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-top: 4px;
+  color: var(--ink2);
+  font-size: var(--t-13);
+}
+
+.need .where {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  min-width: 0;
+}
+
+.need .where span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.need .c {
+  display: grid;
+  justify-items: end;
+  padding-top: 2px;
+  font-size: var(--t-13);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.need .seen:empty {
+  display: none;
+}
+
+.need .since {
+  color: var(--ink2);
+  font-size: var(--t-13);
+  font-weight: 400;
+}
+
+/* The card's last line: how many can wait, and for which digest. */
+.foot-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: var(--s3) 20px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 var(--r-card) var(--r-card);
+  color: var(--ink2);
+  font-size: var(--t-13);
+  overflow-wrap: anywhere;
+}
+
+.foot-link:hover {
+  background: color-mix(in srgb, var(--sunk) 70%, transparent);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.foot-link b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.foot-link svg {
+  flex: none;
+}
+
+@media (pointer: coarse) {
+  .foot-link {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 719px) {
+  .need {
+    grid-template-columns: 28px minmax(0, 1fr);
+    padding: var(--s3) var(--s4);
+  }
+
+  .need .c {
+    grid-column: 2;
+    grid-auto-flow: column;
+    justify-content: start;
+    gap: var(--s3);
+  }
+}
+
 /* A ruled row that is one link: state, what, where, seen, since. */
 .tr {
   display: grid;
@@ -1556,12 +2184,12 @@ textarea.input {
   gap: var(--s4);
   min-height: 48px;
   padding: 6px var(--s4);
-  border-bottom: 1px solid var(--rule);
+  border-bottom: 1px solid var(--line);
   color: var(--ink);
 }
 
 a.tr:hover {
-  background: var(--wash);
+  background: var(--sunk);
   text-decoration: none;
 }
 
@@ -1582,7 +2210,7 @@ a.tr:hover {
 
 .what .t {
   display: block;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -1599,11 +2227,6 @@ a.tr:hover {
   color: var(--ink2);
   font-size: 13px;
   overflow-wrap: anywhere;
-}
-
-.tr.wait .what .t {
-  font-size: 14px;
-  font-weight: 500;
 }
 
 .tr .where {
@@ -1630,7 +2253,7 @@ a.tr:hover {
   align-items: center;
   gap: var(--s4);
   padding: var(--s2) var(--s4);
-  border-bottom: 1px solid var(--rule);
+  border-bottom: 1px solid var(--line);
 }
 
 .host-axis {
@@ -1649,7 +2272,7 @@ a.tr:hover {
 }
 
 a.host-row:hover {
-  background: var(--wash);
+  background: var(--sunk);
   text-decoration: none;
 }
 
@@ -1687,7 +2310,7 @@ a.host-row:hover {
   flex: 1;
   min-height: 2px;
   border-radius: 1px;
-  background: var(--cell3);
+  background: rgba(var(--cell), 0.58);
 }
 
 .spark i.none {
@@ -1696,7 +2319,7 @@ a.host-row:hover {
 }
 
 .spark i.o {
-  background: var(--amber-dim);
+  background: var(--amber-wash);
 }
 
 .spark i.a {
@@ -1708,7 +2331,7 @@ a.host-row:hover {
 }
 
 .spark i.x {
-  border: 1px solid var(--rule2);
+  border: 1px solid var(--line2);
   background: transparent;
 }
 
@@ -1718,7 +2341,7 @@ a.host-row:hover {
   align-items: baseline;
   gap: var(--s1) 10px;
   padding: 18px var(--s4) var(--s2);
-  border-bottom: 1px solid var(--rule2);
+  border-bottom: 1px solid var(--line2);
 }
 
 .net h2,
@@ -1726,7 +2349,6 @@ a.host-row:hover {
   min-width: 0;
   font-size: 14px;
   font-weight: 650;
-  font-stretch: 96%;
   overflow-wrap: anywhere;
 }
 
@@ -1735,67 +2357,184 @@ a.host-row:hover {
   font-size: 13px;
 }
 
-/* The Lanes / List control in the Hosts heading. */
+/* The Lanes / List control: two buttons in a sunk pill, the pressed one
+   raised. It sits in the verdict's row. */
 .view-switch {
   display: inline-flex;
-  margin-left: var(--s3);
-  vertical-align: middle;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--sunk);
 }
 
 .view-switch button {
-  min-height: 34px;
+  min-height: 28px;
   padding: 0 12px;
-  border: 1px solid var(--edge);
+  border: 0;
+  border-radius: 7px;
   background: transparent;
   color: var(--ink2);
-  font: inherit;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 500;
   cursor: pointer;
 }
 
-.view-switch button:first-child {
-  border-radius: 8px 0 0 8px;
-}
-
-.view-switch button + button {
-  margin-left: -1px;
-  border-radius: 0 8px 8px 0;
-}
-
 .view-switch button[aria-pressed="true"] {
-  background: var(--ink);
-  color: var(--page);
+  background: var(--raised);
+  color: var(--ink);
+  box-shadow: var(--sh-1);
+}
+
+/* The verdict is the title, with the view's switch at the end of its row. */
+.verdict-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--s3) var(--s5);
+}
+
+.verdict-head .page-head {
+  min-width: 0;
+}
+
+.verdict-head .page-head h1 {
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+
+@media (min-width: 900px) {
+  .verdict-head .page-head h1 {
+    font-size: 44px;
+    line-height: 1.05;
+  }
+}
+
+/* Amber while something needs attention, and only then. The ring spreading
+   from it is a second dot, so that no shadow is animated. */
+.pulse {
+  position: relative;
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 14px;
+  border-radius: 50%;
+  background: var(--amber-mark);
+  vertical-align: 0.18em;
+}
+
+.pulse::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--amber-mark);
+  animation: ping 2.4s ease-out infinite;
+}
+
+@keyframes ping {
+  70%,
+  100% {
+    opacity: 0;
+    transform: scale(2.6);
+  }
+}
+
+/* The watch window: every host's last three days on a ground of its own. */
+.window {
+  position: relative;
+  min-width: 0;
+  padding: 20px 24px 18px;
+  border: 1px solid var(--win-edge);
+  border-radius: var(--r-window);
+  background: var(--win);
+  color: var(--ink);
+  /* Kept on one line, which the design tests read it as. */
+  /* prettier-ignore */
+  box-shadow: inset 0 1px 0 var(--win-top), var(--sh-2);
+}
+
+.win-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px 24px;
+  padding-bottom: 14px;
+}
+
+.win-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
+}
+
+.win-title h2 {
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.win-title span {
+  color: var(--win-ink2);
+  font-size: 13px;
+}
+
+.window .net {
+  gap: 8px;
+  margin-top: 6px;
+  padding: 14px 0 4px;
+  border-top: 1px solid var(--win-edge);
+  border-bottom: 0;
+}
+
+.window .net h2,
+.window .net h3 {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.window .net span {
+  color: var(--win-ink2);
+}
+
+.lanes {
+  position: relative;
 }
 
 /* A lane: the host, an hour a cell for the last three days, lines an hour
    and the state in words. The oldest cells give way on narrower screens. */
 .lane {
   display: grid;
-  grid-template-columns: 150px minmax(0, 1fr) 88px 190px;
+  grid-template-columns: 184px minmax(0, 1fr) 76px 148px;
   align-items: center;
-  gap: var(--s4);
-  min-height: 36px;
-  padding: var(--s1) var(--s4);
-  border-bottom: 1px solid var(--rule);
+  gap: 0 20px;
+  margin-inline: -10px;
+  padding: 7px 10px;
+  border-radius: 10px;
   color: var(--ink);
 }
 
 a.lane:hover {
-  background: var(--wash);
+  background: rgba(var(--cell), 0.035);
   text-decoration: none;
 }
 
 .lane.lane-head {
-  min-height: 34px;
-  color: var(--ink2);
+  padding-block: 0 4px;
+  color: var(--win-ink2);
   font-size: 13px;
 }
 
 .lane.lane-head .ticks {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: var(--s2);
+  min-height: 22px;
 }
 
 .lane.lane-head .from-48,
@@ -1803,13 +2542,62 @@ a.lane:hover {
   display: none;
 }
 
-.lane .name {
-  min-width: 0;
+/* A dark tag at the end of the strip with the time of the last read. */
+.ticks .read-tag {
+  padding: 1px 7px;
+  border-radius: var(--r-tag);
+  background: var(--ink);
+  color: var(--win);
   font-weight: 600;
-  overflow-wrap: anywhere;
+}
+
+.lane .name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.tile {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--win-edge);
+  border-radius: 8px;
+  background: rgba(var(--cell), 0.06);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.lane .who {
+  min-width: 0;
+}
+
+.lane .name b {
+  display: block;
+  overflow: hidden;
+  font-weight: 600;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lane .who small {
+  display: block;
+  overflow: hidden;
+  color: var(--win-ink2);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .lane .rate {
+  font-size: 14px;
+  font-weight: 500;
   text-align: right;
 }
 
@@ -1823,45 +2611,55 @@ a.lane:hover {
   overflow-wrap: anywhere;
 }
 
+.lane .cells-gap {
+  display: block;
+  height: 22px;
+}
+
 .cells {
+  position: relative;
   display: grid;
   grid-auto-columns: minmax(0, 1fr);
   grid-auto-flow: column;
-  align-items: end;
   gap: 2px;
-  height: 16px;
+  height: 22px;
 }
 
 .cells i,
 .lane-key i {
   height: 100%;
-  border-radius: 2px;
-  background: var(--cell);
+  border-radius: 2.5px;
+  background: rgba(var(--cell), 0.05);
 }
 
-/* An hour watched with no lines is a stub, unlike an hour before the host
-   was watched, which is nothing at all. */
-.cells i.s0 {
-  height: 3px;
-}
-
+/* An hour before the host was watched is dotted, unlike a watched hour with
+   no lines, which is the palest cell. */
 .cells i.none {
-  background: transparent;
+  background: radial-gradient(
+    circle,
+    rgba(var(--cell), 0.2) 1px,
+    transparent 1.5px
+  );
+}
+
+.cells i.s1,
+.lane-key i.s1 {
+  background: rgba(var(--cell), 0.14);
 }
 
 .cells i.s2,
 .lane-key i.s2 {
-  background: var(--cell2);
+  background: rgba(var(--cell), 0.3);
 }
 
 .cells i.s3,
 .lane-key i.s3 {
-  background: var(--cell3);
+  background: rgba(var(--cell), 0.58);
 }
 
 .cells i.earlier,
 .lane-key i.earlier {
-  background: var(--amber-dim);
+  background: color-mix(in srgb, var(--amber-mark) 38%, transparent);
 }
 
 .cells i.now,
@@ -1876,17 +2674,132 @@ a.lane:hover {
 
 .cells i.alerted,
 .lane-key i.alerted {
-  border: 1px solid var(--edge);
+  border: 1.5px solid rgba(var(--cell), 0.55);
   background: transparent;
+}
+
+/* Written over the dotted hours: the first hour the host was watched. Its
+   width is those hours of the cells shown, set below for each width. */
+.cells .since {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: max(0px, calc(100% * var(--n, 0) / 72));
+  padding-left: 6px;
+  overflow: hidden;
+  color: var(--win-ink2);
+  font-size: 13px;
+  pointer-events: none;
+  text-overflow: clip;
+  transform: translateY(-50%);
+  white-space: nowrap;
+}
+
+/* The crosshair is one column over an hour across every lane, and the readout
+   gives that hour's figures. Both follow the pointer and nothing else, so they
+   move without a transition and are left out where there is no hover. */
+.cross-layer {
+  position: absolute;
+  z-index: 3;
+  inset: 0;
+  pointer-events: none;
+}
+
+.cross {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px solid rgba(var(--cell), 0.35);
+  border-radius: 3px;
+  background: rgba(var(--cell), 0.06);
+  pointer-events: none;
+}
+
+.readout {
+  position: absolute;
+  z-index: 1;
+  /* Never wider than the lanes, whatever a host is called. */
+  min-width: min(190px, 100%);
+  max-width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-control);
+  background: var(--raised);
+  box-shadow: var(--sh-pop);
+  color: var(--ink);
+  font-size: 13px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.readout b {
+  display: block;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.readout .when {
+  color: var(--ink2);
+}
+
+.readout .figs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.readout .state {
+  color: var(--ink2);
+}
+
+.readout .state.warm {
+  color: var(--amber);
+  font-weight: 600;
+}
+
+.readout .state.red {
+  color: var(--red);
+  font-weight: 600;
+}
+
+/* The lanes sweep in once in a visit, each cell a little after the one before
+   it, and the newest hour is marked with each read after that. */
+.lanes:not(.settled) .cells i {
+  animation: sweep 0.6s ease-out both;
+  animation-delay: calc(var(--c, 0) * 7ms);
+}
+
+.lanes .cells i.fresh {
+  animation: fresh 1.6s ease-out;
+}
+
+@keyframes sweep {
+  from {
+    opacity: 0.06;
+  }
+}
+
+@keyframes fresh {
+  0%,
+  25% {
+    box-shadow: inset 0 0 0 2px var(--ink);
+  }
 }
 
 .lane-key {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 20px;
-  padding: var(--s3) var(--s4);
+  gap: 4px 16px;
   color: var(--ink2);
   font-size: 13px;
+}
+
+.window .lane-key {
+  color: var(--win-ink2);
 }
 
 .lane-key span {
@@ -1897,8 +2810,9 @@ a.lane:hover {
 
 .lane-key i {
   display: inline-block;
-  width: 9px;
+  width: 8px;
   height: 12px;
+  border-radius: 2px;
 }
 
 .lane-key i + i {
@@ -1907,15 +2821,16 @@ a.lane:hover {
 
 @media (max-width: 1179px) {
   .lane {
-    grid-template-columns: 120px minmax(0, 1fr) 72px 150px;
-  }
-
-  .cells {
-    gap: 1px;
+    grid-template-columns: 148px minmax(0, 1fr) 64px 132px;
+    gap: 0 16px;
   }
 
   .cells i:nth-last-child(n + 49) {
     display: none;
+  }
+
+  .cells .since {
+    width: max(0px, calc(100% * (var(--n, 0) - 24) / 48));
   }
 
   .lane.lane-head .from-72 {
@@ -2088,7 +3003,15 @@ a.lane:hover {
     grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
     row-gap: 6px;
     min-height: 44px;
-    padding: var(--s2) var(--s4);
+    padding: var(--s2) 10px;
+  }
+
+  .window {
+    padding: 16px 16px 14px;
+  }
+
+  .cells .since {
+    width: max(0px, calc(100% * (var(--n, 0) - 48) / 24));
   }
 
   .lane .name {
@@ -2138,7 +3061,7 @@ table {
 
 th {
   padding: var(--s2) var(--s4);
-  border-bottom: 1px solid var(--rule);
+  border-bottom: 1px solid var(--line);
   color: var(--ink2);
   font-size: 13px;
   font-weight: 600;
@@ -2148,7 +3071,7 @@ th {
 
 td {
   padding: 10px var(--s4);
-  border-bottom: 1px solid var(--rule);
+  border-bottom: 1px solid var(--line);
   vertical-align: top;
   overflow-wrap: anywhere;
 }
@@ -2177,7 +3100,7 @@ td .sub.problem {
 
 td.title a {
   color: var(--ink);
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
 }
 
@@ -2189,42 +3112,120 @@ td.title a {
   color: var(--ink2);
 }
 
-/* The issues: one row of controls over a strong rule, then the rows under
-   their host or state headings. */
+/* The issues: the filters are a sentence whose choices are native selects set
+   as text, over one card for each host. */
 .issue-tools {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 10px;
+  gap: var(--s2) var(--s5);
   margin-top: var(--s5);
-  padding-bottom: var(--s4);
-  border-bottom: 1px solid var(--ink);
 }
 
-/* A select as wide as its longest host name is held to the row. */
-.issue-tools .input {
-  width: auto;
+.sentence {
   min-width: 0;
-  max-width: 100%;
+  color: var(--ink2);
+  font-size: var(--t-16);
+  line-height: 2;
 }
 
-.issue-tools .search {
-  flex: 1 1 220px;
-  max-width: 300px;
+.pick {
+  max-width: 100%;
+  margin: 0 1px;
+  padding: 0 2px;
+  border: 0;
+  border-bottom: 1px dashed var(--edge);
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: 600;
+  line-height: inherit;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  appearance: none;
+  field-sizing: content;
+}
+
+.pick:hover {
+  border-bottom-style: solid;
+  border-bottom-color: var(--ink);
+}
+
+.pick:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--r-tag);
+}
+
+.pick option {
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.searchbox {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  width: min(320px, 100%);
+  padding: 0 var(--s3);
+  border: 1px solid var(--edge);
+  border-radius: var(--r-control);
+  background: var(--surface);
+  box-shadow: var(--sh-1);
+  color: var(--ink2);
+}
+
+.searchbox:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.searchbox input {
+  flex: 1;
+  min-width: 0;
+  min-height: 34px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: var(--t-14);
+}
+
+.searchbox kbd {
+  padding: 0 6px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-tag);
+  color: var(--ink2);
+  font-family: var(--mono);
+  font-size: var(--t-13);
+  line-height: 1.5;
 }
 
 .more-filters {
-  max-width: 100%;
+  grid-column: 1 / -1;
+  min-width: 0;
 }
 
 .more-filters summary {
   display: inline-flex;
   align-items: center;
   min-height: 34px;
+  padding: 0 10px;
+  margin-left: -10px;
+  border-radius: var(--r-control);
   color: var(--ink2);
-  font-size: 13px;
+  font-size: var(--t-13);
   font-weight: 500;
   cursor: pointer;
+}
+
+.more-filters summary:hover {
+  background: var(--sunk);
+  color: var(--ink);
 }
 
 .more-filters .more {
@@ -2234,103 +3235,239 @@ td.title a {
   margin-top: var(--s2);
 }
 
-.group-by {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-left: auto;
-  color: var(--ink2);
-  font-size: 13px;
-  font-weight: 500;
+.more-filters .input {
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
 }
 
-.group-by .view-switch {
-  margin-left: 0;
+.issue-list {
+  margin-top: var(--s4);
 }
 
-/* Three buttons in the switch: the one in the middle has square corners. */
-.group-by .view-switch button + button:not(:last-child) {
-  border-radius: 0;
-}
-
-/* State, issue and summary, stream, kind, seen, last seen. */
-.tr.itr {
-  grid-template-columns: 116px minmax(0, 1fr) 150px 96px 64px 96px;
-}
-
-.tr.itr .kind {
-  color: var(--ink2);
-  font-size: 13px;
-}
-
-/* Under a host heading only the stream is said, so there is nothing to put
-   a separator after; the host page's rows never name the host. */
-.tr.itr .where span:first-child::before,
+/* The host page's rows never name the host, so there is nothing to put a
+   separator after. */
 .host-page .tr.hiss .where span:first-child::before {
   content: none;
 }
 
-.grp {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--s1) 10px;
-  padding: 26px var(--s4) 10px;
-  border-bottom: 1px solid var(--rule2);
+.igroups,
+.issue-list .net-group {
+  display: grid;
+  gap: 14px;
 }
 
-.grp h2,
-.grp h3 {
+.issue-list .net {
+  padding: var(--s3) var(--s1) 0;
+  margin-bottom: -6px;
+  border-bottom: 0;
+}
+
+/* Corners are the card's, so a row's hover stops at them; a row's focus ring
+   is drawn inside it for the same reason. */
+.igroup {
+  overflow: hidden;
+}
+
+.ig-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) 14px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+/* The host's tile: the need rows' own, with its dot on the corner. */
+.ig-head .tile {
+  position: relative;
+  background: var(--sunk);
+  border-color: var(--line);
+  color: var(--ink2);
+}
+
+.ig-head .tile::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--amber-mark);
+  forced-color-adjust: none;
+}
+
+.ig-head .tile.down::after {
+  background: var(--red);
+}
+
+.ig-head .tile.off::after {
+  display: none;
+}
+
+.ig-name {
+  display: flex;
+  flex: 1 1 160px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  min-width: 0;
+}
+
+.ig-name h2,
+.ig-name h3 {
   display: inline-flex;
   align-items: center;
   gap: var(--s2);
   min-width: 0;
-  font-size: 16px;
+  font-size: var(--t-16);
   font-weight: 650;
   overflow-wrap: anywhere;
 }
 
-.grp h2 a,
-.grp h3 a {
+.ig-name a {
   min-width: 0;
-  color: inherit;
+  color: var(--ink);
 }
 
-.grp .dim {
+.ig-name .dim {
   color: var(--ink2);
-  font-size: 13px;
+  font-size: var(--t-13);
 }
 
-.grp .state {
-  margin-left: auto;
-  font-size: 13px;
+.ig-head .state {
+  font-size: var(--t-13);
   white-space: normal;
 }
 
-/* A fold is a button laid out as a row. */
-button.tr {
+/* The host's last day at a glance: the overview's shades and marks, smaller. */
+.cells.mini {
+  flex: none;
+  width: 168px;
+  height: 14px;
+}
+
+.cells.mini i {
+  border-radius: 2px;
+  /* Colour is all they are, which a forced palette would otherwise erase. */
+  forced-color-adjust: none;
+}
+
+.igroup .rows li + li,
+.igroup .rows .rows {
+  border-top: 1px solid var(--line);
+}
+
+/* A row is one link of two lines: the title over where it stands, with the
+   count and the last sighting at the right. */
+.irow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 2px 14px;
   width: 100%;
-  border: 0;
-  border-bottom: 1px solid var(--rule);
-  background: transparent;
+  padding: 14px 20px;
   color: var(--ink);
-  font: inherit;
+  transition: background 0.12s;
+}
+
+a.irow:hover,
+button.irow:hover {
+  background: color-mix(in srgb, var(--sunk) 70%, transparent);
+  text-decoration: none;
+}
+
+.irow:focus-visible {
+  outline-offset: -2px;
+}
+
+button.irow {
+  border: 0;
+  background: transparent;
+  font-family: var(--sans);
+  font-size: var(--t-14);
   text-align: left;
   cursor: pointer;
 }
 
-button.tr:hover {
-  background: var(--wash);
+.irow-words {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
 }
 
-.what .count {
+.irow .t {
+  font-size: var(--t-14);
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.irow .t .fact {
+  max-width: 100%;
+  margin-left: var(--s2);
+  vertical-align: 1px;
+  white-space: normal;
+}
+
+.irow .s {
+  color: var(--ink2);
+  font-size: var(--t-13);
+  overflow-wrap: anywhere;
+}
+
+.irow .m {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+  margin-top: 4px;
+  color: var(--ink2);
+  font-size: var(--t-13);
+}
+
+.irow .where {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  min-width: 0;
+}
+
+.irow .where b {
+  color: var(--ink);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.irow .where span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.irow .c {
+  display: grid;
+  justify-items: end;
+  padding-top: 2px;
+  font-size: var(--t-13);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.irow .since {
+  color: var(--ink2);
+  font-weight: 400;
+}
+
+.irow .count {
   display: inline-block;
   margin-left: var(--s2);
   padding: 1px 7px;
-  border: 1px solid var(--rule2);
-  border-radius: 4px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-tag);
   color: var(--ink2);
-  font-size: 13px;
+  font-size: var(--t-13);
   font-weight: 600;
   vertical-align: 1px;
 }
@@ -2352,21 +3489,17 @@ button.tr:hover {
   transform: rotate(90deg);
 }
 
-.tr.nested {
-  background: var(--wash);
+.irow.nested {
+  padding-left: 40px;
+  background: var(--sunk);
 }
 
-.tr.nested .what {
-  padding-left: 20px;
-}
-
-.tr.nested .what .t {
-  font-size: 14px;
+.irow.nested .t {
   font-weight: 500;
 }
 
-.tr.rest .what .t {
-  color: var(--blue);
+.irow.rest .t {
+  color: var(--link);
 }
 
 .list-foot {
@@ -2374,47 +3507,29 @@ button.tr:hover {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s3);
-  padding: var(--s4);
+  padding: var(--s4) 0;
   color: var(--ink2);
 }
 
-/* Between a phone and a wide screen the kind gives its room to the title. */
-@media (max-width: 1023px) {
-  .tr.itr {
-    grid-template-columns: 116px minmax(0, 1fr) 130px 56px 88px;
-  }
-
-  .tr.itr .kind {
-    display: none;
-  }
-}
-
 @media (max-width: 819px) {
-  .issue-tools .search {
-    flex-basis: 100%;
-    max-width: none;
+  .issue-tools {
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .group-by {
-    justify-content: space-between;
+  .searchbox {
     width: 100%;
-    margin-left: 0;
   }
 }
 
 @media (max-width: 719px) {
-  .tr.itr {
-    grid-template-columns: minmax(0, 1fr) auto;
+  .ig-head,
+  .irow {
+    padding-right: var(--s4);
+    padding-left: var(--s4);
   }
 
-  .tr.nested .st {
-    display: none;
-  }
-
-  .tr.nested .what {
-    grid-row: 1;
-    grid-column: 1;
-    padding-left: var(--s3);
+  .irow.nested {
+    padding-left: var(--s5);
   }
 }
 
@@ -2427,6 +3542,11 @@ button.tr:hover {
 
 .page-head h1 {
   overflow-wrap: anywhere;
+}
+
+/* A title's chips are read against its 28 px words, not the body's. */
+.page-head h1 .tok {
+  font-size: var(--t-20);
 }
 
 a.btn:hover {
@@ -2443,8 +3563,9 @@ a.btn.quiet:hover {
   gap: var(--s3);
   max-width: 560px;
   padding: var(--s3);
-  border-radius: var(--r);
-  background: var(--wash);
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--sunk);
 }
 
 .menu {
@@ -2469,7 +3590,7 @@ a.btn.quiet:hover {
 }
 
 .confirm h3:focus-visible {
-  outline: 2px solid var(--blue);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 
@@ -2489,8 +3610,8 @@ a.btn.quiet:hover {
 
 .redacted {
   padding: 0 3px;
-  border-radius: 3px;
-  background: var(--wash);
+  border-radius: var(--r-tag);
+  background: var(--sunk);
   color: var(--ink2);
 }
 
@@ -2516,7 +3637,7 @@ a.btn.quiet:hover {
 .issue-head {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  align-items: end;
+  align-items: start;
   gap: var(--s4);
 }
 
@@ -2525,9 +3646,21 @@ a.btn.quiet:hover {
 }
 
 .issue-page .page-head .meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+  margin-top: var(--s2);
   color: var(--ink2);
   font-size: 14px;
-  line-height: 1.8;
+  line-height: 1.5;
+}
+
+/* First seen, how often and learning: a line of facts, each with its icon. */
+.issue-page .meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .issue-page .issue-actions {
@@ -2544,22 +3677,9 @@ a.btn.quiet:hover {
   font-weight: 500;
 }
 
-@media (min-width: 820px) {
-  .issue-head {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: var(--s5);
-  }
-
-  /* Held to this width, an open menu or confirmation wraps inside the row
-     rather than taking the title's room. */
-  .issue-head .issue-actions {
-    justify-self: end;
-    max-width: 520px;
-  }
-
-  .issue-head .issue-actions > .actions {
-    justify-content: flex-end;
-  }
+/* Held to this width, an open menu or confirmation wraps inside the row. */
+.issue-page .issue-actions {
+  max-width: 560px;
 }
 
 @media (max-width: 819px) {
@@ -2580,7 +3700,7 @@ a.btn.quiet:hover {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  gap: var(--s6);
+  gap: var(--s4);
   min-width: 0;
 }
 
@@ -2588,16 +3708,12 @@ a.btn.quiet:hover {
   margin-top: var(--s2);
 }
 
-@media (min-width: 1100px) {
+@media (min-width: 1040px) {
   .issue-cols {
-    grid-template-columns: minmax(0, 1fr) 360px;
+    grid-template-columns: minmax(0, 1fr) 300px;
     align-items: start;
-    gap: var(--s7);
+    gap: var(--s5);
   }
-}
-
-.issue-page .panel > header h2 {
-  font-stretch: 96%;
 }
 
 .issue-page .panel > header .aside {
@@ -2679,13 +3795,13 @@ a.btn.quiet:hover {
   align-items: end;
   gap: 3px;
   height: 96px;
-  border-bottom: 1px solid var(--rule2);
+  border-bottom: 1px solid var(--line2);
 }
 
 .issue-page .bar {
   min-height: 1px;
   border-radius: 2px 2px 0 0;
-  background: var(--cell3);
+  background: rgba(var(--cell), 0.58);
 }
 
 .issue-page .bar.hot {
@@ -2720,22 +3836,76 @@ a.btn.quiet:hover {
   color: var(--ink2);
 }
 
-/* Samples: each with its time and why it was kept, then the redacted text on
-   the page, where a redaction stands out as a chip. */
-.issue-page .issue-sample {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--s1);
-  padding: var(--s3) var(--s4);
-  border-bottom: 1px solid var(--rule);
+/* Log text sits in one well: the issue's samples and the logs view. On the
+   issue, a block of numbered lines; each sample says when it was logged and
+   why it was kept, and the numbers run on through them. A long line scrolls
+   inside the block, never the page, and the numbers are not selected, so that
+   a copy is the log's own text. */
+.log.code,
+.issue-page .code {
+  margin: 0 var(--s4) var(--s4);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--sunk);
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.8;
 }
 
+.issue-page .code-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: var(--s1) var(--s1) var(--s1) var(--s3);
+  border-bottom: 1px solid var(--line);
+  color: var(--ink2);
+  font-family: var(--sans);
+}
+
+.issue-page .code-h > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.issue-page .code-h .btn {
+  padding: 0 var(--s2);
+}
+
+/* Compact only where a pointer is precise; a touch screen keeps its 44 px. */
+@media (pointer: fine) {
+  .issue-page .code-h .btn {
+    min-height: 28px;
+  }
+}
+
+.issue-page .code-body {
+  overflow-x: auto;
+}
+
+.issue-page .issue-sample {
+  width: max-content;
+  min-width: 100%;
+  padding: var(--s2) 0;
+}
+
+.issue-page .issue-sample + .issue-sample {
+  border-top: 1px solid var(--line);
+}
+
+/* Kept in view while a long line scrolls under it. */
 .issue-page .when {
+  position: sticky;
+  left: 0;
   display: flex;
   flex-wrap: wrap;
   gap: 0 var(--s2);
+  width: fit-content;
+  max-width: 100%;
+  padding: 0 var(--s3);
   color: var(--ink2);
-  font-weight: 500;
+  font-family: var(--sans);
 }
 
 .issue-page .when time {
@@ -2743,33 +3913,36 @@ a.btn.quiet:hover {
   font-weight: 600;
 }
 
-@media (min-width: 820px) {
-  .issue-page .issue-sample {
-    grid-template-columns: 128px minmax(0, 1fr);
-    gap: var(--s5);
-  }
-
-  .issue-page .when {
-    display: grid;
-    align-content: start;
-    gap: 2px;
-  }
-}
-
 .issue-page .sample {
   margin: 0;
-  background: var(--page);
-  font-size: 13px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  padding: var(--s1) 0 0;
+  font: inherit;
+  white-space: pre;
+}
+
+.issue-page .code .ln {
+  display: grid;
+  grid-template-columns: 36px auto;
+  min-width: max-content;
+  padding-right: var(--s3);
+}
+
+.issue-page .code .ln:hover {
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+
+.issue-page .code .no {
+  padding-right: var(--s3);
+  color: var(--ink2);
+  text-align: right;
+  user-select: none;
 }
 
 .issue-page .redacted {
   padding: 0 4px;
   border: 1px solid var(--edge);
   border-radius: 4px;
-  background: var(--wash);
+  background: var(--surface);
   color: var(--ink2);
   font-family: var(--sans);
   font-size: 13px;
@@ -2788,7 +3961,7 @@ a.btn.quiet:hover {
   gap: var(--s4);
   min-height: 36px;
   padding: var(--s1) 0;
-  border-bottom: 1px solid var(--rule);
+  border-bottom: 1px solid var(--line);
 }
 
 .issue-page .facts dt {
@@ -2821,7 +3994,7 @@ a.btn.quiet:hover {
   display: grid;
   gap: 2px;
   padding: var(--s3) 0;
-  border-bottom: 1px solid var(--rule);
+  border-bottom: 1px solid var(--line);
   overflow-wrap: anywhere;
 }
 
@@ -2834,15 +4007,26 @@ a.btn.quiet:hover {
   font-size: 13px;
 }
 
-/* History, newest first: when, a mark for what kind of step, and what. */
+/* History, newest first, as a timeline: when, a mark for what kind of step,
+   and what, with a line running from each mark to the next. */
 .issue-page .history li {
+  position: relative;
   display: grid;
   grid-template-columns: 7.5em 12px minmax(0, 1fr);
   align-items: center;
   gap: var(--s3);
   min-height: 36px;
   padding: var(--s1) 0;
-  border-bottom: 1px solid var(--rule);
+}
+
+.issue-page .history li:not(:last-child)::after {
+  position: absolute;
+  top: calc(50% + 9px);
+  bottom: calc(-50% + 9px);
+  left: calc(7.5em + var(--s3) + 5.5px);
+  width: 1px;
+  background: var(--line2);
+  content: "";
 }
 
 .issue-page .history time {
@@ -2893,19 +4077,117 @@ a.btn.quiet:hover {
 }
 
 .btn[aria-pressed="true"] {
-  border-color: var(--blue);
-  background: var(--wash);
+  border-color: var(--link);
+  background: var(--sunk);
 }
 
 .btn[aria-pressed="true"]::before {
-  border-color: var(--blue);
-  background: var(--blue);
+  border-color: var(--link);
+  background: var(--link);
 }
 
 /* A forced palette replaces the fills that tell a pressed toggle from one that
    is not, so a pressed one takes the system's selection colours, and the Live
    dot is filled in the text colour that reads on them. */
 @media (forced-colors: active) {
+  /* The pill's dot and the timeline's line are colour and nothing else, so
+     they keep their own; the code's numbers are text and take the system's. */
+  .pill i {
+    forced-color-adjust: none;
+  }
+
+  .issue-page .history li::after {
+    forced-color-adjust: none;
+    background: GrayText;
+  }
+
+  /* The cells' shades, the marks and the pulse are colour and nothing else,
+     and the window they are drawn on keeps its own ground to read against.
+     The property is inherited, so what else is inside a window, its links,
+     forms and words, takes the system's palette again; at no weight, so that
+     the rules for the cells and marks still keep theirs. */
+  .window,
+  .window .tile,
+  .pulse {
+    forced-color-adjust: none;
+  }
+
+  :where(.window) * {
+    forced-color-adjust: auto;
+  }
+
+  /* The ring's two strokes are all that tells how far off the read is, so a
+     forced palette keeps them apart. */
+  .brand .track {
+    stroke: GrayText;
+  }
+
+  .auth-mark {
+    color: CanvasText;
+  }
+
+  .auth-mark .idle {
+    stroke: GrayText;
+  }
+
+  /* The window keeps its own ground, but the readout is read on the system's. */
+  .readout {
+    forced-color-adjust: auto;
+  }
+
+  /* The bars' fill is what tells how much of the day is left; the faint one
+     before the line keeps its own ink, and the track a rule round it. */
+  .funnel .track,
+  .funnel .track i {
+    forced-color-adjust: none;
+  }
+
+  .funnel .track {
+    background: Canvas;
+    outline: 1px solid GrayText;
+  }
+
+  .funnel .track i {
+    background: GrayText;
+  }
+
+  .funnel .stage.out .track i {
+    background: CanvasText;
+  }
+
+  .cross {
+    outline: 2px solid Highlight;
+    background: transparent;
+  }
+
+  .brand .run,
+  .brand.attention .run {
+    stroke: CanvasText;
+  }
+
+  /* Outside the window, the cells, the mini lanes and the bars keep their own
+     colours too, each with a rule round its track so that an empty one shows. */
+  .cells i,
+  .lane-key i,
+  .spark i,
+  .meter .track,
+  .meter .fill,
+  .progress span {
+    forced-color-adjust: none;
+  }
+
+  .meter .track {
+    outline: 1px solid GrayText;
+  }
+
+  /* The current settings page, told by its ground, takes the system's
+     selection colours. */
+  .settings-nav a[aria-current="page"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
   .view-switch button[aria-pressed="true"],
   .btn[aria-pressed="true"] {
     forced-color-adjust: none;
@@ -2921,26 +4203,29 @@ a.btn.quiet:hover {
 
 .panel-note {
   padding: var(--s2) var(--s4);
-  border-bottom: 1px solid var(--rule);
+  border-bottom: 1px solid var(--line);
   color: var(--ink2);
   font-size: 13px;
 }
 
-/* Logs: redacted log text, shown as text and wrapped, on the sample wash. */
-.log {
-  margin: 0;
+/* Logs: redacted log text, shown as text and wrapped, in the samples' well,
+   with each event's time as its gutter. */
+.panel > .log.code {
+  margin-top: var(--s4);
   padding: 0;
   list-style: none;
-  background: var(--wash);
-  border-radius: 0 0 var(--r) var(--r);
 }
 
 .log li {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 2px var(--s3);
-  padding: var(--s2) var(--s4);
-  border-bottom: 1px solid var(--rule);
+  padding: 6px var(--s3);
+  border-bottom: 1px solid var(--line);
+}
+
+.log li:hover {
+  background: rgba(var(--cell), 0.04);
 }
 
 .log li:last-child {
@@ -2962,11 +4247,19 @@ a.btn.quiet:hover {
 
 .log-meta .fact {
   padding: 0 6px;
+  font-family: var(--sans);
+}
+
+.log .redacted {
+  border: 1px solid var(--edge);
+  background: var(--surface);
+  font-family: var(--sans);
+  font-size: 13px;
 }
 
 .log-text {
   margin: 0;
-  line-height: 1.55;
+  line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -3007,7 +4300,7 @@ td.act {
 
 .confirm-row td {
   padding-top: 0;
-  background: var(--page);
+  background: var(--sunk);
 }
 
 .rule-problem {
@@ -3020,9 +4313,9 @@ td.act {
 }
 
 .rules code {
-  padding: 0 3px;
-  border-radius: 3px;
-  background: var(--wash);
+  padding: 0 4px;
+  border-radius: var(--r-tag);
+  background: var(--sunk);
   overflow-wrap: anywhere;
 }
 
@@ -3031,7 +4324,7 @@ td.act {
 }
 
 [tabindex="-1"]:focus-visible {
-  outline: 2px solid var(--blue);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 
@@ -3051,7 +4344,7 @@ td.act {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--s1);
     padding: var(--s3) var(--s4);
-    border-bottom: 1px solid var(--rule);
+    border-bottom: 1px solid var(--line);
   }
 
   .stack-sm tbody tr:last-child {
@@ -3100,7 +4393,8 @@ td.act {
 
 /* On a touch screen every control is a 44 px target. */
 @media (pointer: coarse) {
-  .btn {
+  .btn,
+  .toast button {
     min-height: 44px;
   }
 
@@ -3112,13 +4406,26 @@ td.act {
     min-height: 44px;
   }
 
+  .pick {
+    min-height: 44px;
+  }
+
+  .searchbox input {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .searchbox kbd {
+    display: none;
+  }
+
   .input {
     min-height: 44px;
     font-size: 16px;
   }
 
   .code-input {
-    font-size: 18px;
+    font-size: 20px;
   }
 
   .settings-index a {
@@ -3133,10 +4440,6 @@ td.act {
     min-height: 44px;
   }
 
-  .toggle {
-    min-height: 44px;
-  }
-
   .digests td.kind a,
   .digest-items a,
   .learned td.title a,
@@ -3144,6 +4447,13 @@ td.act {
     display: inline-flex;
     align-items: center;
     min-height: 44px;
+  }
+}
+
+@media (hover: none) {
+  .cross,
+  .readout {
+    display: none;
   }
 }
 
@@ -3173,8 +4483,9 @@ td.act {
 
 .figures dd {
   margin: var(--s1) 0 0;
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 650;
+  letter-spacing: -0.02em;
 }
 
 .meter {
@@ -3190,18 +4501,18 @@ td.act {
   height: 6px;
   overflow: hidden;
   border-radius: 3px;
-  background: var(--wash);
+  background: var(--sunk);
 }
 
 .meter .fill {
   display: block;
   height: 100%;
   border-radius: 3px;
-  background: var(--cell2);
+  background: rgba(var(--cell), 0.3);
 }
 
 .meter .fill.lit {
-  background: var(--amber);
+  background: var(--amber-mark);
 }
 
 /* Diagnostics: a run's own sentences sit under its row, not in a row of their own. */
@@ -3218,7 +4529,7 @@ td.act {
   /* Each run is a tbody of its own, so the stacked rows' last-row rule would
      strip the separator of every run. */
   .runs tbody {
-    border-bottom: 1px solid var(--rule);
+    border-bottom: 1px solid var(--line);
   }
 
   .runs tbody:last-child {
@@ -3249,7 +4560,7 @@ td.act {
 }
 
 .channel + .channel {
-  border-top: 1px solid var(--rule);
+  border-top: 1px solid var(--line);
 }
 
 .channel-head,
@@ -3292,8 +4603,9 @@ td.act {
   max-width: 100%;
   margin: 0;
   padding: var(--s3) var(--s4);
-  border-radius: var(--r);
-  background: var(--wash);
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--sunk);
   line-height: 1.55;
   white-space: pre;
   overflow-x: auto;
@@ -3314,8 +4626,8 @@ td.act {
 
 .pair-found .fingerprint {
   padding: var(--s2) var(--s3);
-  border-radius: var(--r);
-  background: var(--wash);
+  border-radius: var(--r-control);
+  background: var(--sunk);
 }
 
 .assignment {
@@ -3360,7 +4672,7 @@ td.act {
 }
 
 .digest-items li + li {
-  border-top: 1px solid var(--rule);
+  border-top: 1px solid var(--line);
 }
 
 .digest-what {
@@ -3445,14 +4757,15 @@ td.act {
   align-items: center;
   gap: var(--s2) 20px;
   min-height: 52px;
-  padding: 6px var(--s4);
-  border-bottom: 1px solid var(--rule);
+  margin-inline: -10px;
+  padding: 6px 10px;
+  border-radius: 10px;
 }
 
 .hosts-page .hrow-h {
-  min-height: 34px;
-  border-bottom-color: var(--ink);
-  color: var(--ink2);
+  min-height: 0;
+  padding-block: 0 4px;
+  color: var(--win-ink2);
   font-size: 13px;
   font-weight: 500;
 }
@@ -3469,19 +4782,28 @@ td.act {
 }
 
 .hosts-page .hrow .name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.hosts-page .hrow .who {
   min-width: 0;
 }
 
 .hosts-page .hrow .name a {
+  display: block;
+  overflow: hidden;
   color: var(--ink);
-  font-size: 15px;
   font-weight: 600;
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .hosts-page .hrow .name .k {
   display: block;
-  color: var(--ink2);
+  color: var(--win-ink2);
   font-size: 13px;
   overflow-wrap: anywhere;
 }
@@ -3500,13 +4822,16 @@ td.act {
   text-align: right;
 }
 
+/* Opened, a host's details are a well inside the window, under its row. */
 .hosts-page .hrow-open {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 300px;
   gap: 14px 40px;
-  padding: 18px var(--s4) 20px;
-  border-bottom: 1px solid var(--rule);
-  background: var(--wash);
+  margin: 2px -10px 10px;
+  padding: 18px 20px 20px;
+  border: 1px solid var(--win-edge);
+  border-radius: var(--r-card);
+  background: var(--sunk);
 }
 
 .hosts-page .hrow-open dl {
@@ -3519,7 +4844,7 @@ td.act {
 .hosts-page .hrow-open dl > div {
   display: grid;
   grid-template-columns: 150px minmax(0, 1fr);
-  border-bottom: 1px solid var(--rule);
+  border-bottom: 1px solid var(--line);
 }
 
 .hosts-page .hrow-open dt,
@@ -3584,27 +4909,28 @@ td.act {
   position: absolute;
 }
 
-/* On the row's own wash, a box takes the page's ground. */
+/* In the well, a box takes the surface's ground. */
 .hosts-page .hrow-open .confirm {
-  background: var(--page);
+  background: var(--surface);
 }
 
-/* A host's own page: its lane, larger, with the ticks and what it shows. */
+/* A host's own page: its lane in a watch window of its own, larger, with the
+   ticks and what it shows. */
 .host-lane .cells {
-  height: 28px;
+  height: 40px;
 }
 
 .host-lane .cells-gap {
   display: block;
-  height: 28px;
+  height: 40px;
 }
 
 .host-lane .ticks {
   display: flex;
   justify-content: space-between;
   gap: var(--s2);
-  margin-top: 6px;
-  color: var(--ink2);
+  margin-top: var(--s2);
+  color: var(--win-ink2);
   font-size: 13px;
 }
 
@@ -3615,8 +4941,8 @@ td.act {
 
 .host-lane .says {
   max-width: 68ch;
-  margin-top: 10px;
-  color: var(--ink2);
+  margin-top: var(--s3);
+  color: var(--win-ink2);
   font-size: 13px;
 }
 
@@ -3653,7 +4979,7 @@ td.act {
   .hosts-page .hrow {
     grid-template-columns: minmax(0, 1fr) auto;
     row-gap: 6px;
-    padding: var(--s3) var(--s4);
+    padding: var(--s3) 10px;
   }
 
   .hosts-page .hrow-h {
@@ -3684,6 +5010,7 @@ td.act {
   .hosts-page .hrow-open {
     grid-template-columns: minmax(0, 1fr);
     gap: 20px;
+    margin-inline: -6px;
     padding: var(--s4);
   }
 
@@ -3705,10 +5032,15 @@ td.act {
 }
 
 @media (pointer: coarse) {
-  .hosts-page .hrow .name a,
   .host-foot a {
     display: inline-flex;
     align-items: center;
     min-height: 44px;
+  }
+
+  /* A block, so that a long name still ends in its ellipsis. */
+  .hosts-page .hrow .name a {
+    min-height: 44px;
+    line-height: 44px;
   }
 }

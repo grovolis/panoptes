@@ -2,6 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { ApiError, api } from "../api";
+import { AuthFrame, AuthNotice } from "../brand";
 import { CheckIcon } from "../icons";
 import { RecoveryCodes } from "../recovery-codes";
 import { Link } from "../router";
@@ -153,52 +154,48 @@ function Account(props: { onPending: (pending: Pending) => void }) {
 
   const id = useId();
   return (
-    <form class="setup-step" aria-labelledby={id} onSubmit={submit}>
-      <StepHead
-        id={id}
-        title="Create your account"
-        lead="This is the only account. You will add a second factor next."
+    <form aria-labelledby={id} onSubmit={submit}>
+      <h1 id={id}>Create the owner's account</h1>
+      <p class="lead">
+        Step 1 of {String(STEPS.length)}. This is the only account, and the
+        hub's settings are reached through it.
+      </p>
+      <AuthNotice message={error} />
+      <TextField
+        label="Setup code"
+        value={setupCode}
+        onInput={setSetupCode}
+        autocomplete="off"
+        hint="The hub prints it in its log when it starts. To read it, run docker compose logs panoptes."
+        required
       />
-      <div class="setup-body">
-        <TextField
-          label="Setup code"
-          value={setupCode}
-          onInput={setSetupCode}
-          autocomplete="off"
-          hint="The hub prints it in its log when it starts. To read it, run docker compose logs panoptes."
-          required
-        />
-        <TextField
-          label="User name"
-          value={username}
-          onInput={setUsername}
-          autocomplete="username"
-          required
-        />
-        <TextField
-          label="Password"
-          type="password"
-          value={password}
-          onInput={setPassword}
-          autocomplete="new-password"
-          hint="12 to 256 characters. A few unrelated words make a good password."
-          required
-        />
-        <TextField
-          label="Repeat the password"
-          type="password"
-          value={again}
-          onInput={setAgain}
-          autocomplete="new-password"
-          required
-        />
-        <ErrorAlert message={error} />
-      </div>
-      <footer>
-        <Button type="submit" primary disabled={busy}>
-          Continue
-        </Button>
-      </footer>
+      <TextField
+        label="User name"
+        value={username}
+        onInput={setUsername}
+        autocomplete="username"
+        required
+      />
+      <TextField
+        label="Password"
+        type="password"
+        value={password}
+        onInput={setPassword}
+        autocomplete="new-password"
+        hint="12 to 256 characters. A few unrelated words make a good password."
+        required
+      />
+      <TextField
+        label="Repeat the password"
+        type="password"
+        value={again}
+        onInput={setAgain}
+        autocomplete="new-password"
+        required
+      />
+      <Button type="submit" primary block disabled={busy}>
+        Continue
+      </Button>
     </form>
   );
 }
@@ -231,7 +228,7 @@ function SecondFactor(props: {
 
   const id = useId();
   return (
-    <form class="setup-step" aria-labelledby={id} onSubmit={submit}>
+    <form class="setup-step surface" aria-labelledby={id} onSubmit={submit}>
       <StepHead
         id={id}
         title="Add a second factor"
@@ -294,7 +291,7 @@ function Codes(props: { codes: string[]; onContinue: () => void }) {
   const [saved, setSaved] = useState(false);
   const id = useId();
   return (
-    <section class="setup-step" aria-labelledby={id}>
+    <section class="setup-step surface" aria-labelledby={id}>
       <StepHead
         id={id}
         title="Save your recovery codes"
@@ -384,7 +381,7 @@ function DockerHost(props: { resumed: boolean; onContinue: () => void }) {
   }
 
   return (
-    <section class="setup-step" aria-labelledby={id}>
+    <section class="setup-step surface" aria-labelledby={id}>
       <StepHead
         id={id}
         title="Confirm the Docker host"
@@ -498,7 +495,7 @@ function HomeAssistant(props: { onContinue: () => void }) {
   }, []);
 
   return (
-    <section class="setup-step" aria-labelledby={id}>
+    <section class="setup-step surface" aria-labelledby={id}>
       <StepHead
         id={id}
         title="Add Home Assistant"
@@ -630,7 +627,12 @@ function ModelProvider(props: { onContinue: () => void }) {
 
   const addressShown = preset !== undefined && takesAddress(preset);
   return (
-    <form class="setup-step" aria-labelledby={id} onSubmit={submit} noValidate>
+    <form
+      class="setup-step surface"
+      aria-labelledby={id}
+      onSubmit={submit}
+      noValidate
+    >
       <StepHead
         id={id}
         title="Choose a model provider"
@@ -738,7 +740,7 @@ function VolumeAndPrivacy(props: { onContinue: () => void }) {
   const saving = v.choosing.busy || v.protecting.busy;
 
   return (
-    <section class="setup-step" aria-labelledby={id}>
+    <section class="setup-step surface" aria-labelledby={id}>
       <StepHead
         id={id}
         title="Choose volume and privacy"
@@ -827,7 +829,7 @@ function NotificationChannels(props: { onDone: () => void }) {
   const loaded = !channels.loading && channels.error === null;
   const none = loaded && channels.channels.length === 0;
   return (
-    <section class="setup-step" aria-labelledby={id}>
+    <section class="setup-step surface" aria-labelledby={id}>
       <StepHead
         id={id}
         title="Add a notification channel"
@@ -984,6 +986,15 @@ export function Wizard(props: { from: 1 | 4; onDone: () => void }) {
     case "notifications":
       body = <NotificationChannels onDone={props.onDone} />;
       break;
+  }
+  // The first step is the owner's first sight of the hub, so it opens like
+  // sign-in; the steps that follow carry the list of what is left.
+  if (step.kind === "account") {
+    return (
+      <AuthFrame title="Set up" firstStart>
+        {body}
+      </AuthFrame>
+    );
   }
   return <SetupLayout now={NOW[step.kind]}>{body}</SetupLayout>;
 }

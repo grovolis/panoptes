@@ -5,12 +5,17 @@ import { api } from "../api";
 import type { SourceView } from "../dashboard/dashboard";
 import {
   hostWords,
+  type Lane,
+  type LaneMark,
   type LanesBody,
   lanesById,
   useLanes,
 } from "../dashboard/hosts";
+import { shades } from "../dashboard/lanes";
+import { hostInitials } from "../dashboard/tiles";
 import { ago, count, kindName, plural, sourceLabel } from "../format";
 import { byNetwork } from "../networks";
+import { Pattern } from "../pattern";
 import { Link, navigate, useQuery } from "../router";
 import { issueState } from "../states";
 import { StreamOptions, useSources } from "../streams";
@@ -63,22 +68,24 @@ type Item =
   | { kind: "issue"; issue: IssueRow }
   | { kind: "fold"; fold: Fold; members: IssueRow[] };
 
+// The choices of the filter sentence read in the middle of it, so they are
+// written as its words.
 const STATUSES: [Status, string][] = [
-  ["open", "Open"],
-  ["resolved", "Resolved"],
-  ["all", "All"],
+  ["open", "open"],
+  ["resolved", "resolved"],
+  ["all", "all"],
 ];
 
 const MIN_LEVELS: [string, string][] = [
-  ["", "Any level"],
-  ["30", "Warning or worse"],
-  ["40", "Error or worse"],
+  ["", "any level"],
+  ["30", "warning or worse"],
+  ["40", "error or worse"],
 ];
 
 const KINDS: [string, string][] = [
-  ["", "Every kind"],
-  ["log", "Log patterns"],
-  ["observation", "Observations"],
+  ["", "every kind"],
+  ["log", "log patterns"],
+  ["observation", "observations"],
 ];
 
 const SEVERITIES: [string, string][] = [
@@ -89,15 +96,17 @@ const SEVERITIES: [string, string][] = [
 ];
 
 const GROUPS: [Group, string][] = [
-  ["host", "Host"],
-  ["state", "State"],
-  ["none", "None"],
+  ["host", "by host"],
+  ["state", "by state"],
+  ["none", "not at all"],
 ];
 
 const MARK_ORDER: Mark[] = ["down", "worse", "new", "quiet", "done"];
 const TROUBLE: ReadonlySet<Mark> = new Set(["down", "worse", "new"]);
 
 const PAGE_SIZE = 50;
+// The hours of a host's mini lane.
+const MINI_HOURS = 24;
 // How long the search waits for the owner to stop typing before it reads again.
 const TYPING_MS = 300;
 // The hub refuses a longer search.
@@ -216,6 +225,8 @@ function Select(props: {
   value: string;
   options: [string, string][];
   onChange: (value: string) => void;
+  // Set as text inside the filter sentence rather than as a field.
+  inline?: boolean;
 }) {
   const id = useId();
   return (
@@ -225,7 +236,7 @@ function Select(props: {
       </label>
       <select
         id={id}
-        class="input"
+        class={props.inline === true ? "pick" : "input"}
         value={props.value}
         onChange={(event) => {
           props.onChange(event.currentTarget.value);
@@ -274,11 +285,23 @@ function StreamSelect(props: {
   );
 }
 
+// A slash anywhere on the page, outside a field, goes to the search; a
+// key meant for text or for the browser is left alone.
+function typing(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return (
+    target.closest(
+      'input, select, textarea, [contenteditable]:not([contenteditable="false"])',
+    ) !== null
+  );
+}
+
 function SearchField(props: {
   value: string;
   onChange: (value: string) => void;
 }) {
   const id = useId();
+  const field = useRef<HTMLInputElement>(null);
   const [text, setText] = useState(props.value);
   // The latest handler, so that a filter chosen while the owner types is not undone.
   const onChange = useRef(props.onChange);
@@ -296,16 +319,45 @@ function SearchField(props: {
       window.clearTimeout(timer);
     };
   }, [text]);
+  useEffect(() => {
+    function key(event: KeyboardEvent) {
+      if (event.key !== "/" || event.defaultPrevented) return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (typing(event.target)) return;
+      event.preventDefault();
+      field.current?.focus();
+    }
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("keydown", key);
+    };
+  }, []);
   return (
-    <>
+    <div class="searchbox">
+      <svg
+        class="icon"
+        width="16"
+        height="16"
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.6"
+        stroke-linecap="round"
+        aria-hidden="true"
+        focusable="false"
+      >
+        <circle cx="7" cy="7" r="4.5" />
+        <path d="M10.5 10.5L14 14" />
+      </svg>
       <label class="sr" for={id}>
         Search
       </label>
       <input
+        ref={field}
         id={id}
-        class="input search"
         type="search"
         placeholder="Search titles"
+        aria-keyshortcuts="/"
         maxLength={MAX_SEARCH}
         spellcheck={false}
         autocapitalize="off"
@@ -314,7 +366,8 @@ function SearchField(props: {
           setText(event.currentTarget.value);
         }}
       />
-    </>
+      <kbd aria-hidden="true">/</kbd>
+    </div>
   );
 }
 
@@ -338,51 +391,35 @@ function MoreFilters(props: { set: boolean; children: ComponentChildren }) {
   );
 }
 
-function GroupBy(props: { group: Group; onChange: (group: Group) => void }) {
-  return (
-    <div class="group-by">
-      <span aria-hidden="true">Group by</span>
-      <div class="view-switch" role="group" aria-label="Group by">
-        {GROUPS.map(([value, label]) => (
-          <button
-            key={value}
-            type="button"
-            aria-pressed={props.group === value}
-            onClick={() => {
-              props.onChange(value);
-            }}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 function Empty(props: { filters: Filters }) {
   const { filters } = props;
   const noun = NOUNS[filters.status];
   if (!narrowed(filters)) {
-    return <p class="body muted">No {noun}.</p>;
+    return (
+      <div class="surface">
+        <p class="empty">No {noun}.</p>
+      </div>
+    );
   }
   return (
-    <p class="body muted">
-      No {noun} match these filters.{" "}
-      <Link
-        href={address({
-          ...filters,
-          source: "",
-          stream: "",
-          q: "",
-          level: "",
-          kind: "",
-          severity: "",
-        })}
-      >
-        Clear the filters
-      </Link>
-    </p>
+    <div class="surface">
+      <p class="empty">
+        <span>No {noun} match these filters.</span>
+        <Link
+          href={address({
+            ...filters,
+            source: "",
+            stream: "",
+            q: "",
+            level: "",
+            kind: "",
+            severity: "",
+          })}
+        >
+          Clear the filters
+        </Link>
+      </p>
+    </div>
   );
 }
 
@@ -411,13 +448,13 @@ type RowContext = {
 
 function Where(props: { issue: IssueRow; context: RowContext }) {
   const { issue, context } = props;
+  const host = sourceLabel(
+    context.kinds.get(issue.source.id),
+    issue.source.name,
+  );
   return (
     <span class="where">
-      {!context.named && (
-        <b>
-          {sourceLabel(context.kinds.get(issue.source.id), issue.source.name)}
-        </b>
-      )}
+      {!context.named && <b title={host}>{host}</b>}
       <span>{streamText(issue, context.kinds)}</span>
     </span>
   );
@@ -425,9 +462,24 @@ function Where(props: { issue: IssueRow; context: RowContext }) {
 
 function Since(props: { ms: number; now: number }) {
   return (
-    <span class="num since">
+    <span class="since">
       <span class="sr">last seen </span>
       <span>{ago(props.ms, props.now)}</span>
+    </span>
+  );
+}
+
+// The second line of a row: how it stands, where it is and what it is.
+function Under(props: {
+  issue: IssueRow;
+  context: RowContext;
+  state: [Mark, string];
+}) {
+  return (
+    <span class="m">
+      <State mark={props.state[0]}>{props.state[1]}</State>
+      <Where issue={props.issue} context={props.context} />
+      <span class="kind">{kindText(props.issue)}</span>
     </span>
   );
 }
@@ -443,13 +495,14 @@ function IssueLink(props: {
   return (
     <li>
       <Link
-        class={nested ? "tr itr nested" : "tr itr"}
+        class={nested ? "irow nested" : "irow"}
         href={`/issues/${String(issue.id)}`}
       >
-        <span class="st">{!nested && <State mark={mark}>{word}</State>}</span>
-        <span class="what">
+        <span class="irow-words">
           <span class="t">
-            <span class="title">{issue.title}</span>
+            <span class="title">
+              <Pattern text={issue.title} />
+            </span>
             {issue.hard_rule && <Fact>Serious</Fact>}
             {issue.muted && <Fact>Muted</Fact>}
             {/* An open digest issue's state already says so. */}
@@ -458,21 +511,18 @@ function IssueLink(props: {
                 <Fact>{severityWord(issue.severity)}</Fact>
               )}
           </span>
-          {issue.summary !== null && <span class="d">{issue.summary}</span>}
+          {issue.summary !== null && <span class="s">{issue.summary}</span>}
+          {!nested && (
+            <Under issue={issue} context={context} state={[mark, word]} />
+          )}
         </span>
-        {nested ? (
-          <span class="where" />
-        ) : (
-          <Where issue={issue} context={context} />
-        )}
-        <span class="kind">{nested ? "" : kindText(issue)}</span>
-        {/* The column heads are hidden from assistive technology, which
-            reads each row as one link, so the figures carry their own. */}
-        <span class="num seen">
-          <span class="sr">Seen </span>
-          {count(issue.count)}
+        <span class="c">
+          <span class="seen">
+            <span class="sr">Seen </span>
+            {count(issue.count)}
+          </span>
+          <Since ms={issue.last_seen_ms} now={context.now} />
         </span>
-        <Since ms={issue.last_seen_ms} now={context.now} />
       </Link>
     </li>
   );
@@ -489,34 +539,35 @@ function FoldRows(props: {
   const [open, setOpen] = useState(false);
   const id = useId();
   const lead = members[0] as IssueRow;
-  const [mark, word] = issueState(lead);
+  const state = issueState(lead);
   const rest = fold.count - members.length;
   const last = Math.max(...members.map((m) => m.last_seen_ms));
   return (
     <li>
       <button
         type="button"
-        class="tr itr fold-row"
+        class="irow fold-row"
         aria-expanded={open}
         aria-controls={id}
         onClick={() => {
           setOpen(!open);
         }}
       >
-        <span class="st">
-          <State mark={mark}>{word}</State>
-        </span>
-        <span class="what">
+        <span class="irow-words">
           <span class="t">
             <span class="tw" aria-hidden="true" />
             <span class="title">{fold.label}</span>
             <span class="count">{count(fold.count)}</span>
           </span>
+          <span class="m">
+            <State mark={state[0]}>{state[1]}</State>
+            <Where issue={lead} context={context} />
+            <span class="kind">Observation</span>
+          </span>
         </span>
-        <Where issue={lead} context={context} />
-        <span class="kind">Observation</span>
-        <span class="num seen" />
-        <Since ms={last} now={context.now} />
+        <span class="c">
+          <Since ms={last} now={context.now} />
+        </span>
       </button>
       <ul id={id} class="rows" hidden={!open}>
         {members.map((member) => (
@@ -525,11 +576,10 @@ function FoldRows(props: {
         {rest > 0 && (
           <li>
             <Link
-              class="tr itr nested rest"
+              class="irow nested rest"
               href={`/issues?source=${String(lead.source.id)}&kind=observation&group=none`}
             >
-              <span class="st" />
-              <span class="what">
+              <span class="irow-words">
                 <span class="t">and {count(rest)} more of the same kind</span>
               </span>
             </Link>
@@ -563,19 +613,6 @@ function ItemRows(props: { items: Item[]; context: RowContext }) {
   );
 }
 
-function Head(props: { named: boolean }) {
-  return (
-    <div class="tr itr h" aria-hidden="true">
-      <span>State</span>
-      <span>Issue</span>
-      <span>{props.named ? "Stream" : "Where"}</span>
-      <span class="kind">Kind</span>
-      <span class="num seen">Seen</span>
-      <span class="num since">Last seen</span>
-    </div>
-  );
-}
-
 type Host = {
   id: number;
   name: string;
@@ -583,6 +620,7 @@ type Host = {
   kind: string | null;
   state: [Mark, string] | null;
   open: number;
+  lane: Lane | null;
   items: Item[];
 };
 
@@ -607,6 +645,7 @@ function hostsOf(
         kind: view?.kind ?? null,
         state: view === undefined ? null : hostWords(view, byId.get(source.id)),
         open: view?.open_issues ?? 0,
+        lane: byId.get(source.id) ?? null,
         items: [],
       };
       hosts.set(source.id, host);
@@ -616,20 +655,52 @@ function hostsOf(
   return [...hosts.values()];
 }
 
+function cellClass(shade: number | null, mark: LaneMark | null): string {
+  if (mark !== null) return mark;
+  return shade === null ? "none" : `s${String(shade)}`;
+}
+
+// The host's last day, drawn as the overview's lanes are and as short.
+function MiniLane(props: { lane: Lane }) {
+  const events = props.lane.events.slice(-MINI_HOURS);
+  const marks = props.lane.marks.slice(-MINI_HOURS);
+  const shaded = shades(events);
+  return (
+    <span class="cells mini" aria-hidden="true">
+      {Array.from({ length: MINI_HOURS - events.length }, (_, i) => (
+        <i key={`pad-${String(i)}`} class="none" />
+      ))}
+      {shaded.map((shade, i) => (
+        <i key={i} class={cellClass(shade, marks[i] ?? null)} />
+      ))}
+    </span>
+  );
+}
+
+// The tile's dot says how the host is held: amber for what needs attention,
+// red for a host out of reach or a hard rule, none when it is quiet.
+function tone(mark: Mark | undefined): string {
+  if (mark === "down") return "down";
+  return mark !== undefined && TROUBLE.has(mark) ? "attn" : "off";
+}
+
 function HostGroup(props: { host: Host; level: 2 | 3; context: RowContext }) {
   const { host } = props;
   const Heading = props.level === 2 ? "h2" : "h3";
   const id = useId();
   return (
-    <section class="issue-group" aria-labelledby={id}>
-      <div class="grp">
-        <Heading id={id}>
-          {host.state !== null && (
-            <span class={`mark ${host.state[0]}`} aria-hidden="true" />
-          )}
-          <Link href={`/hosts/${String(host.id)}`}>{host.name}</Link>
-        </Heading>
-        {host.kind !== null && <span class="dim">{kindName(host.kind)}</span>}
+    <section class="surface igroup" aria-labelledby={id}>
+      <div class="ig-head">
+        <span class={`tile ${tone(host.state?.[0])}`} aria-hidden="true">
+          {hostInitials(host.name)}
+        </span>
+        <div class="ig-name">
+          <Heading id={id}>
+            <Link href={`/hosts/${String(host.id)}`}>{host.name}</Link>
+          </Heading>
+          {host.kind !== null && <span class="dim">{kindName(host.kind)}</span>}
+        </div>
+        {host.lane !== null && <MiniLane lane={host.lane} />}
         {host.state !== null && (
           <span class={`state ${host.state[0]}`}>
             {`${host.state[1]} · ${count(host.open)} open`}
@@ -723,22 +794,24 @@ function StateGroup(props: {
 }) {
   const id = useId();
   return (
-    <section class="issue-group" aria-labelledby={id}>
-      <div class="grp">
-        <h2 id={id}>
-          <span class={`mark ${props.mark}`} aria-hidden="true" />
-          {props.word}
-        </h2>
-        <span class="dim">
-          {plural(
-            props.items.reduce(
-              (n, item) =>
-                n + (item.kind === "issue" ? 1 : item.members.length),
-              0,
-            ),
-            "issue",
-          )}
-        </span>
+    <section class="surface igroup" aria-labelledby={id}>
+      <div class="ig-head">
+        <div class="ig-name">
+          <h2 id={id}>
+            <span class={`mark ${props.mark}`} aria-hidden="true" />
+            {props.word}
+          </h2>
+          <span class="dim">
+            {plural(
+              props.items.reduce(
+                (n, item) =>
+                  n + (item.kind === "issue" ? 1 : item.members.length),
+                0,
+              ),
+              "issue",
+            )}
+          </span>
+        </div>
       </div>
       <ItemRows items={props.items} context={props.context} />
     </section>
@@ -751,8 +824,8 @@ export function IssueList() {
   // The grouping is the page's own, so a change of it reads nothing again.
   const key = address({ ...filters, group: "host" });
   const sources = useSources();
-  // Only for each host's words, which are the same at any number of hours.
-  const { lanes } = useLanes(1);
+  // For each host's words and its mini lane.
+  const { lanes } = useLanes(MINI_HOURS);
   const [shown, setShown] = useState<Shown>({ kind: "loading" });
   const [result, setResult] = useState<string | null>(null);
   const more = useAction();
@@ -839,7 +912,7 @@ export function IssueList() {
 
   const kinds = new Map((sources ?? []).map((s) => [s.id, s.kind]));
   const sourceOptions: [string, string][] = [
-    ["", "Every host"],
+    ["", "every host"],
     ...(sources ?? []).map((s): [string, string] => [
       String(s.id),
       sourceLabel(s.kind, s.name),
@@ -869,45 +942,66 @@ export function IssueList() {
           event.preventDefault();
         }}
       >
+        <p class="sentence">
+          Showing{" "}
+          <Select
+            inline
+            label="Status"
+            value={filters.status}
+            options={STATUSES}
+            onChange={(status) => {
+              choose({ status: status as Status });
+            }}
+          />{" "}
+          issues of{" "}
+          <Select
+            inline
+            label="Kind"
+            value={filters.kind}
+            options={KINDS}
+            onChange={(kind) => {
+              choose({ kind });
+            }}
+          />{" "}
+          on{" "}
+          <Select
+            inline
+            label="Host"
+            value={filters.source}
+            options={sourceOptions}
+            onChange={(source) => {
+              choose({ source });
+            }}
+          />
+          , at{" "}
+          <Select
+            inline
+            label="Level"
+            value={filters.level}
+            options={MIN_LEVELS}
+            onChange={(level) => {
+              choose({ level });
+            }}
+          />
+          , grouped{" "}
+          <Select
+            inline
+            label="Group by"
+            value={filters.group}
+            options={GROUPS}
+            onChange={(group) => {
+              choose({ group: group as Group });
+            }}
+          />
+          .
+        </p>
         <SearchField
           value={filters.q}
           onChange={(q) => {
             choose({ q });
           }}
         />
-        <Select
-          label="Status"
-          value={filters.status}
-          options={STATUSES}
-          onChange={(status) => {
-            choose({ status: status as Status });
-          }}
-        />
-        <Select
-          label="Host"
-          value={filters.source}
-          options={sourceOptions}
-          onChange={(source) => {
-            choose({ source });
-          }}
-        />
-        <Select
-          label="Severity"
-          value={filters.severity}
-          options={SEVERITIES}
-          onChange={(severity) => {
-            choose({ severity });
-          }}
-        />
-        <Select
-          label="Kind"
-          value={filters.kind}
-          options={KINDS}
-          onChange={(kind) => {
-            choose({ kind });
-          }}
-        />
-        <MoreFilters set={filters.stream !== "" || filters.level !== ""}>
+        <MoreFilters set={filters.stream !== "" || filters.severity !== ""}>
           <StreamSelect
             value={filters.stream}
             sources={sources}
@@ -916,20 +1010,14 @@ export function IssueList() {
             }}
           />
           <Select
-            label="Level"
-            value={filters.level}
-            options={MIN_LEVELS}
-            onChange={(level) => {
-              choose({ level });
+            label="Severity"
+            value={filters.severity}
+            options={SEVERITIES}
+            onChange={(severity) => {
+              choose({ severity });
             }}
           />
         </MoreFilters>
-        <GroupBy
-          group={filters.group}
-          onChange={(group) => {
-            choose({ group });
-          }}
-        />
       </form>
       {/* One region, always present, so that each result is announced. */}
       <p role="status" aria-live="polite" class="result">
@@ -1003,10 +1091,8 @@ function Listed(props: {
     props.group === "none" ? [] : props.page.folds,
   );
   const base = { kinds: props.kinds, now: props.now };
-  const named = props.group === "host";
   return (
-    <>
-      <Head named={named} />
+    <div class="igroups">
       {props.group === "host" && (
         <ByHost
           items={items}
@@ -1019,8 +1105,10 @@ function Listed(props: {
         <ByState items={items} context={{ ...base, named: false }} />
       )}
       {props.group === "none" && (
-        <ItemRows items={items} context={{ ...base, named: false }} />
+        <div class="surface igroup">
+          <ItemRows items={items} context={{ ...base, named: false }} />
+        </div>
       )}
-    </>
+    </div>
   );
 }

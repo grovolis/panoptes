@@ -26,7 +26,9 @@ import { Spending } from "./settings/spending";
 import { VolumePrivacy } from "./settings/volume";
 import { Watching } from "./settings/watching";
 import { Wizard } from "./setup/wizard";
+import type { RunTiming } from "./run";
 import { Bare, type Section, Shell } from "./shell";
+import { Toaster } from "./toast";
 import { Button, PageHead, State, useTitle } from "./ui";
 
 type AuthState = {
@@ -64,7 +66,7 @@ function Unavailable(props: { onRetry: () => void }) {
       <div class="page-head">
         <h1>Panoptes</h1>
       </div>
-      <section class="panel headless" aria-label="The hub">
+      <section class="panel surface headless" aria-label="The hub">
         <div class="body stack">
           <p role="status" class="hub-down">
             <State mark="new">{text}</State>
@@ -94,12 +96,17 @@ function pageFor(
   recoveryCodesLeft: number | null,
   onLeave: () => void,
   onNeeds: (n: number) => void,
+  onRun: (t: RunTiming) => void,
 ): Page {
   if (match("/", path) !== null) {
     return {
       current: "overview",
       body: (
-        <Dashboard recoveryCodesLeft={recoveryCodesLeft} onNeeds={onNeeds} />
+        <Dashboard
+          recoveryCodesLeft={recoveryCodesLeft}
+          onNeeds={onNeeds}
+          onRun={onRun}
+        />
       ),
     };
   }
@@ -245,7 +252,7 @@ function pageFor(
     body: (
       <>
         <PageHead title="No such page" />
-        <section class="panel headless">
+        <section class="panel surface headless">
           <p class="body muted">
             There is no page at this address.{" "}
             <Link href="/">Go to the overview</Link>
@@ -275,13 +282,15 @@ function SetupAccount(props: { onLeave: () => void }) {
   );
 }
 
-export function App() {
+function Screens() {
   const [screen, setScreen] = useState<Screen>({ kind: "loading" });
   const [recoveryCodesLeft, setRecoveryCodesLeft] = useState<number | null>(
     null,
   );
   // Known once the overview has been read.
   const [needs, setNeeds] = useState<number | undefined>(undefined);
+  // Likewise the hub's last and next read, which the bar counts by.
+  const [run, setRun] = useState<RunTiming | undefined>(undefined);
   const path = usePath();
   // Several requests refused at once would each ask for the state again.
   const loading = useRef(false);
@@ -303,12 +312,23 @@ export function App() {
       });
   }
 
+  function forget() {
+    setNeeds(undefined);
+    setRun(undefined);
+  }
+
   useEffect(() => {
     onSignedOut(() => {
+      forget();
       load("Your session has ended. Sign in again.");
     });
     load();
   }, []);
+
+  // What the overview said belongs to the session that read it.
+  useEffect(() => {
+    if (screen.kind !== "home") forget();
+  }, [screen.kind]);
 
   function leave() {
     setRecoveryCodesLeft(null);
@@ -360,12 +380,21 @@ export function App() {
         />
       );
     case "home": {
-      const page = pageFor(path, recoveryCodesLeft, leave, setNeeds);
+      const page = pageFor(path, recoveryCodesLeft, leave, setNeeds, setRun);
       return (
-        <Shell current={page.current} needs={needs}>
+        <Shell current={page.current} needs={needs} run={run}>
           {page.body}
         </Shell>
       );
     }
   }
+}
+
+export function App() {
+  return (
+    <>
+      <Screens />
+      <Toaster />
+    </>
+  );
 }

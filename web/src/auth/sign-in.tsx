@@ -1,8 +1,8 @@
-import { useState } from "preact/hooks";
+import { useId, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
-import { Bare } from "../shell";
-import { Button, ErrorAlert, TextField, useAction, useTitle } from "../ui";
+import { AuthFrame, AuthNotice } from "../brand";
+import { Button, TextField, useAction } from "../ui";
 
 type SignedIn = { csrf: string; recovery_codes_left: number };
 
@@ -19,8 +19,10 @@ export function SignIn(props: {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
+  const [recovery, setRecovery] = useState(false);
+  const codePart = useRef<HTMLDivElement>(null);
   const { busy, error, run } = useAction();
-  useTitle("Sign in");
+  const heading = useId();
 
   function submit(event: Event) {
     event.preventDefault();
@@ -43,50 +45,64 @@ export function SignIn(props: {
     });
   }
 
+  // The value is emptied because a six-digit code is not a recovery code and
+  // the other kind would only be refused; focus follows so that typing goes on.
+  function swap() {
+    setRecovery(!recovery);
+    setCode("");
+    codePart.current?.querySelector("input")?.focus();
+  }
+
   return (
-    <Bare>
-      <main class="narrow">
-        <div class="page-head">
-          <h1>Sign in</h1>
-        </div>
+    <AuthFrame title="Sign in">
+      <form aria-labelledby={heading} onSubmit={submit}>
+        <h1 id={heading}>Sign in</h1>
         {props.notice !== undefined && (
-          <p class="notice neutral" role="status">
-            {props.notice}
-          </p>
+          <AuthNotice message={props.notice} role="status" />
         )}
-        <form class="sign-in" aria-label="Sign in" onSubmit={submit}>
-          <div class="sign-in-fields">
-            <TextField
-              label="User name"
-              value={username}
-              onInput={setUsername}
-              autocomplete="username"
-              required
-            />
-            <TextField
-              label="Password"
-              type="password"
-              value={password}
-              onInput={setPassword}
-              autocomplete="current-password"
-              required
-            />
-            <TextField
-              label="Code from your authenticator, or a recovery code"
-              value={code}
-              onInput={setCode}
-              autocomplete="one-time-code"
-              required
-            />
-            <ErrorAlert message={error} />
-          </div>
-          <div class="sign-in-foot">
-            <Button type="submit" primary disabled={busy}>
-              Sign in
-            </Button>
-          </div>
-        </form>
-      </main>
-    </Bare>
+        <AuthNotice message={error} />
+        <div class="part">
+          <TextField
+            label="User name"
+            value={username}
+            onInput={setUsername}
+            autocomplete="username"
+            required
+          />
+          <TextField
+            label="Password"
+            type="password"
+            value={password}
+            onInput={setPassword}
+            autocomplete="current-password"
+            required
+          />
+        </div>
+        <hr class="rule" aria-hidden="true" />
+        <div class="part" ref={codePart}>
+          <TextField
+            label={recovery ? "Recovery code" : "Code from your authenticator"}
+            hint={
+              recovery
+                ? "One of the codes you saved when you set up Panoptes. Each works once."
+                : "The six digits your authenticator app shows for Panoptes."
+            }
+            value={code}
+            onInput={setCode}
+            inputmode={recovery ? "text" : "numeric"}
+            autocomplete={recovery ? "off" : "one-time-code"}
+            required
+          />
+          <button type="button" class="linkbtn" onClick={swap}>
+            {recovery
+              ? "Use your authenticator instead"
+              : "Use a recovery code instead"}
+          </button>
+        </div>
+        <Button type="submit" primary block disabled={busy}>
+          Sign in
+        </Button>
+      </form>
+    </AuthFrame>
   );
 }

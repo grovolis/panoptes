@@ -4,11 +4,18 @@ import { api } from "../api";
 import { clock, count, midnight, plural } from "../format";
 import type { ModelStatus } from "../model-status";
 import { Link } from "../router";
+import type { RunTiming } from "../run";
 import { Button, ErrorAlert, messageOf, PageHead, State } from "../ui";
 import { Funnel } from "./funnel";
 import { type LanesBody, useLanes } from "./hosts";
-import { type HostsView, HostsSection, useHostsView, viewHours } from "./lanes";
-import { CanWait, NeedsTable } from "./needs";
+import {
+  type HostsView,
+  HostsSection,
+  useHostsView,
+  ViewSwitch,
+  viewHours,
+} from "./lanes";
+import { NeedsTable } from "./needs";
 
 export type Ref = { id: number; name: string };
 
@@ -103,10 +110,19 @@ const READ_TIMEOUT_MS = 15_000;
 // The page's own clock, so that ages and the stale note move on even while
 // no read is answered.
 const TICK_MS = 15_000;
+// The hub writes its next run only once a pass has finished, so the overview
+// looks again shortly after the time it was given, and then on a short beat
+// while that time is still past, a limited number of times.
+const AFTER_DUE_MS = 5_000;
+const RETRY_MS = 15_000;
+const MAX_RETRIES = 8;
 
 // Reads the dashboard now, every interval and whenever the window comes back
 // into focus, keeping the last answer while a refresh fails.
-function useDashboard(onNeeds: (n: number) => void) {
+function useDashboard(
+  onNeeds: (n: number) => void,
+  onRun: (t: RunTiming) => void,
+) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now);
@@ -117,6 +133,10 @@ function useDashboard(onNeeds: (n: number) => void) {
   // dashboard is read again with each of them.
   const [round, setRound] = useState(0);
   const started = useRef(false);
+  // Counts the reads that have ended, answered or not, so that the follow-up
+  // read is planned again after each.
+  const [settled, setSettled] = useState(0);
+  const retries = useRef(0);
 
   async function load() {
     if (busy.current) return;
@@ -139,6 +159,11 @@ function useDashboard(onNeeds: (n: number) => void) {
       setLoaded({ body, at: Date.now() });
       setError(null);
       onNeeds(body.verdict.needs);
+      onRun({
+        lastMs: body.verdict.last_run_ms,
+        nextMs: body.verdict.next_run_ms,
+        intervalS: body.interval_seconds,
+      });
     } catch (caught) {
       if (live.current) {
         setError(
@@ -151,7 +176,10 @@ function useDashboard(onNeeds: (n: number) => void) {
       window.clearTimeout(timer);
       busy.current = false;
       reading.current = null;
-      if (live.current) setNow(Date.now());
+      if (live.current) {
+        setNow(Date.now());
+        setSettled((n) => n + 1);
+      }
     }
   }
 
@@ -183,6 +211,27 @@ function useDashboard(onNeeds: (n: number) => void) {
       window.clearInterval(timer);
     };
   }, [interval]);
+
+  const nextRun = loaded?.body.verdict.next_run_ms ?? null;
+  useEffect(() => {
+    if (nextRun === null) return;
+    const left = nextRun - Date.now();
+    let delay: number;
+    if (left > 0) {
+      retries.current = 0;
+      delay = left + AFTER_DUE_MS;
+    } else {
+      if (retries.current >= MAX_RETRIES) return;
+      retries.current += 1;
+      delay = RETRY_MS;
+    }
+    const timer = window.setTimeout(() => {
+      void load();
+    }, delay);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [nextRun, settled]);
 
   return { loaded, error, now, load, round };
 }
@@ -289,8 +338,12 @@ function recoveryNotice(left: number): string {
 export function Dashboard(props: {
   recoveryCodesLeft: number | null;
   onNeeds: (n: number) => void;
+  onRun: (t: RunTiming) => void;
 }) {
-  const { loaded, error, now, load, round } = useDashboard(props.onNeeds);
+  const { loaded, error, now, load, round } = useDashboard(
+    props.onNeeds,
+    props.onRun,
+  );
   // Read beside the dashboard, not after it, and again with each of its reads.
   const [view, setView] = useHostsView();
   const { lanes, failed } = useLanes(viewHours(view), round);
@@ -298,11 +351,19 @@ export function Dashboard(props: {
   const body = loaded?.body;
   return (
     <>
-      <PageHead
-        title={body === undefined ? "Overview" : sentence(body.verdict)}
-        tab="Overview"
-        meta={body === undefined ? undefined : readLine(body.verdict, now)}
-      />
+      <div class="verdict-head">
+        <PageHead
+          title={body === undefined ? "Overview" : sentence(body.verdict)}
+          tab="Overview"
+          meta={body === undefined ? undefined : readLine(body.verdict, now)}
+          lead={
+            body?.verdict.state === "attention" ? (
+              <span class="pulse" aria-hidden="true" />
+            ) : undefined
+          }
+        />
+        {body !== undefined && <ViewSwitch view={view} onChange={setView} />}
+      </div>
       {loaded === null && error === null && (
         <p role="status" class="muted">
           Reading the hub
@@ -344,7 +405,6 @@ export function Dashboard(props: {
           body={loaded.body}
           now={now}
           view={view}
-          onView={setView}
           lanes={lanes}
           failed={failed}
         />
@@ -357,7 +417,6 @@ function Overview(props: {
   body: DashboardBody;
   now: number;
   view: HostsView;
-  onView: (view: HostsView) => void;
   lanes: LanesBody | null;
   failed: boolean;
 }) {
@@ -367,14 +426,13 @@ function Overview(props: {
     body.verdict.state !== "reading" && body.verdict.state !== "empty";
   return (
     <>
-      <Funnel pipeline={body.pipeline} model={body.model} />
       <HostsSection
         sources={body.sources}
         now={now}
         view={props.view}
-        onView={props.onView}
         lanes={props.lanes}
         failed={props.failed}
+        lastReadMs={body.verdict.last_run_ms}
       >
         <div class="overview-issues">
           <NeedsTable
@@ -383,14 +441,10 @@ function Overview(props: {
             kinds={kinds}
             now={now}
             read={read}
-          />
-          <CanWait
-            issues={body.can_wait}
-            more={body.can_wait_more}
-            kinds={kinds}
+            canWait={body.can_wait.length + body.can_wait_more}
             nextDigestMs={body.next_digest_ms}
-            now={now}
           />
+          <Funnel pipeline={body.pipeline} model={body.model} />
         </div>
       </HostsSection>
     </>

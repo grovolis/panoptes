@@ -1,117 +1,91 @@
-import { useId } from "preact/hooks";
-
 import { costText, count } from "../format";
 import { ModelLine, type ModelStatus } from "../model-status";
 import type { DashboardBody } from "./dashboard";
 
-const MIDDLE = 40;
-const THICKEST = 36;
-const COLUMN = 200;
-const FLAT = 140;
-const PULL = 30;
+const LEFT_THE_HUB =
+  "Filtered on the hub. Nothing above the line left your network.";
 
-const LEFT_THE_HUB = "Filtered on the hub. Nothing in grey left your network.";
+// How far the bars fill apart, so that the day reads down the page.
+const STEP_MS = 70;
+const FLOOR = 1.5;
 
 // A log scale, so that a day's millions of lines and its two alerts share a
-// band; nothing still draws a hairline.
-export function halfThickness(value: number, largest: number): number {
+// track; nothing still shows a sliver.
+function share(value: number, largest: number): number {
   const v = Math.max(0, value);
-  if (!(largest > 0)) return 1;
-  const share = Math.log10(v + 1) / Math.log10(largest + 1);
-  const half = THICKEST * share;
-  return Number.isFinite(half) ? Math.max(1, Math.min(THICKEST, half)) : 1;
+  const whole = Math.log10(largest + 1);
+  const part = whole > 0 ? (Math.log10(v + 1) / whole) * 100 : 0;
+  if (!Number.isFinite(part)) return FLOOR;
+  return Math.round(Math.max(FLOOR, Math.min(100, part)) * 100) / 100;
 }
 
-function n(value: number): string {
-  return String(Number(value.toFixed(2)));
-}
-
-// Each stage holds its thickness for most of its column, then eases into the
-// next; the last stage runs flat to the end.
-export function bandPath(values: number[]): string {
-  const largest = Math.max(0, ...values);
-  const halves = values.map((v) => halfThickness(v, largest));
-  const top = halves.map((h) => n(MIDDLE - h));
-  const bottom = halves.map((h) => n(MIDDLE + h));
-  const last = values.length - 1;
-  const parts = [`M0,${top[0] ?? n(MIDDLE - 1)}`];
-  for (let i = 1; i <= last; i += 1) {
-    const x = COLUMN * i;
-    parts.push(
-      `H${n(x - COLUMN + FLAT)}`,
-      `C${n(x - PULL)},${top[i - 1] ?? ""} ${n(x - PULL)},${top[i] ?? ""} ${n(x)},${top[i] ?? ""}`,
-    );
-  }
-  parts.push(
-    `H${n(COLUMN * values.length)}`,
-    `V${bottom[last] ?? n(MIDDLE + 1)}`,
-  );
-  for (let i = last; i >= 1; i -= 1) {
-    const x = COLUMN * i;
-    parts.push(
-      `H${n(x)}`,
-      `C${n(x - PULL)},${bottom[i] ?? ""} ${n(x - PULL)},${bottom[i - 1] ?? ""} ${n(x - COLUMN + FLAT)},${bottom[i - 1] ?? ""}`,
-    );
-  }
-  parts.push("H0", "Z");
-  return parts.join(" ");
-}
-
-type Stage = { label: string; value: number; lit: boolean; cost?: string };
+type Stage = { label: string; value: number; out: boolean; cost?: string };
 
 export function Funnel(props: {
   pipeline: DashboardBody["pipeline"];
   model: ModelStatus;
 }) {
   const p = props.pipeline;
-  const clip = useId();
-  // The model's stages are lit once it is used, or has been today; a digest
-  // item or an alert alone comes from rules and templates.
-  const lit = props.model.state === "on" || p.triaged > 0;
   const stages: Stage[] = [
-    { label: "Log lines read", value: p.events_read, lit: false },
-    { label: "Warnings or errors", value: p.candidates, lit: false },
-    { label: "Distinct patterns", value: p.patterns, lit: false },
+    { label: "Log lines read", value: p.events_read, out: false },
+    { label: "Warnings or errors", value: p.candidates, out: false },
+    { label: "Distinct patterns", value: p.patterns, out: false },
     {
       label: "Sent to the model",
       value: p.triaged,
-      lit,
+      out: true,
       cost: costText(p.model_cost_usd, p.model_cost_known),
     },
-    { label: "For the digest", value: p.digest_items, lit },
-    { label: "Alerts sent", value: p.alerts, lit },
+    { label: "For the digest", value: p.digest_items, out: true },
+    { label: "Alerts sent", value: p.alerts, out: true },
   ];
-  const path = bandPath(stages.map((s) => s.value));
+  const largest = Math.max(0, ...stages.map((s) => s.value));
+  // The line takes a place of its own, so that the fill reaches the model's
+  // stages a beat after the last of the ones kept on the hub.
+  const places = stages.map((_, index) => (index < 3 ? index : index + 1));
   const unused = props.model.state !== "on" && props.model.sentence !== null;
   const known = p.known_or_ignored;
   return (
     <section
-      class="funnel"
+      class="funnel surface"
       aria-label="Since midnight, from log lines to alerts"
     >
+      <header>
+        <h2>Today</h2>
+        <span class="aside">Since midnight</span>
+      </header>
       <ol class="stages">
-        {stages.map((stage) => (
-          <li key={stage.label} class={stage.lit ? "stage lit" : "stage"}>
-            <span class="v">
-              {count(stage.value)}
-              {stage.cost !== undefined && <small> {stage.cost}</small>}
-            </span>
-            <span class="l">{stage.label}</span>
-          </li>
-        ))}
+        {stages.flatMap((stage, index) => {
+          const row = (
+            <li key={stage.label} class={stage.out ? "stage out" : "stage"}>
+              <span class="top">
+                <span class="l">{stage.label}</span>
+                <b class="v">
+                  {count(stage.value)}
+                  {stage.cost !== undefined && <small> {stage.cost}</small>}
+                </b>
+              </span>
+              <span class="track" aria-hidden="true">
+                <i
+                  style={{
+                    width: `${String(share(stage.value, largest))}%`,
+                    animationDelay: `${String((places[index] ?? index) * STEP_MS)}ms`,
+                  }}
+                />
+              </span>
+            </li>
+          );
+          return index === 3
+            ? [
+                // Read as a sentence between the stages, not as a seventh.
+                <li key="line" class="boundary" role="presentation">
+                  Below this line, sent off your network
+                </li>,
+                row,
+              ]
+            : [row];
+        })}
       </ol>
-      {/* The list above is the band's text, so the band is not read again. */}
-      <svg viewBox="0 0 1200 80" preserveAspectRatio="none" aria-hidden="true">
-        {lit && (
-          <defs>
-            <clipPath id={clip}>
-              <rect x="600" y="0" width="600" height="80" />
-            </clipPath>
-          </defs>
-        )}
-        <path class="band" d={path} />
-        {lit && <path class="band-lit" clip-path={`url(#${clip})`} d={path} />}
-      </svg>
       <div class="cap">
         {unused ? <ModelLine status={props.model} /> : <p>{LEFT_THE_HUB}</p>}
         <p>

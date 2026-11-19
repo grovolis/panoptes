@@ -75,7 +75,7 @@ test("try again reads the state once more", async () => {
   await screen.findByRole("button", { name: "Try again" });
   press("Try again");
   expect(
-    await screen.findByRole("heading", { name: "Create your account" }),
+    await screen.findByRole("heading", { name: "Create the owner's account" }),
   ).toBeInTheDocument();
 });
 
@@ -255,7 +255,7 @@ test("a sign-in after sign-out sends the new CSRF token", async () => {
   await screen.findByRole("heading", { level: 1, name: "Sign in" });
   fill("User name", "owner");
   fill("Password", "a long synthetic passphrase");
-  fill("Code from your authenticator, or a recovery code", "123456");
+  fill("Code from your authenticator", "123456");
   press("Sign in");
   await screen.findByRole("heading", {
     level: 1,

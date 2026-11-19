@@ -98,6 +98,12 @@ function open(
   return fetched;
 }
 
+function optionsOf(select: HTMLElement): string[] {
+  return Array.from((select as HTMLSelectElement).options).map(
+    (o) => o.textContent,
+  );
+}
+
 function issueLink(name: string): Promise<HTMLElement> {
   return screen.findByRole("link", { name: new RegExp(name) });
 }
@@ -130,16 +136,8 @@ test("issue filters build the query and Load more uses the cursor", async () => 
     status: "open",
     limit: "50",
   });
-  const head = document.querySelector(".tr.h") as HTMLElement;
-  expect(head).toHaveAttribute("aria-hidden", "true");
-  expect(Array.from(head.children).map((cell) => cell.textContent)).toEqual([
-    "State",
-    "Issue",
-    "Stream",
-    "Kind",
-    "Seen",
-    "Last seen",
-  ]);
+  // Two-line rows carry no column heads.
+  expect(document.querySelector(".tr.h")).toBeNull();
 
   await screen.findByRole("option", { name: "docker · nas" });
   fireEvent.change(screen.getByLabelText("Status"), {
@@ -280,6 +278,8 @@ test("test_grouped_by_host_under_networks", async () => {
   const db = screen.getByRole("heading", { level: 3, name: "db-1" });
   expect(within(db).getByRole("link")).toHaveAttribute("href", "/hosts/1");
   const group = db.closest("section") as HTMLElement;
+  // Each host is a card of its own.
+  expect(group).toHaveClass("surface");
   expect(within(group).getByText("Docker")).toBeInTheDocument();
   expect(within(group).getByText("Attention · 2 open")).toHaveClass(
     "state",
@@ -291,7 +291,7 @@ test("test_grouped_by_host_under_networks", async () => {
       .getAllByRole("link", { name: /Slow|Replication/ })
       .map((a) => a.querySelector(".title")?.textContent),
   ).toEqual(["Slow queries", "Replication behind"]);
-  expect(group.querySelector("a.tr .where")).toHaveTextContent(/^postgres$/);
+  expect(group.querySelector("a.irow .where")).toHaveTextContent(/^postgres$/);
   const backup = screen
     .getByRole("heading", { level: 3, name: "backup-1" })
     .closest("section") as HTMLElement;
@@ -299,14 +299,14 @@ test("test_grouped_by_host_under_networks", async () => {
     "state",
     "down",
   );
-  expect(backup.querySelector("a.tr .where")).toHaveTextContent(
+  expect(backup.querySelector("a.irow .where")).toHaveTextContent(
     "the whole host",
   );
-  expect(backup.querySelector("a.tr .kind")).toHaveTextContent("Hard rule");
+  expect(backup.querySelector("a.irow .kind")).toHaveTextContent("Hard rule");
   const ha = screen
     .getByRole("heading", { level: 3, name: "ha-frontdesk" })
     .closest("section") as HTMLElement;
-  expect(ha.querySelector("a.tr .where")).toHaveTextContent(
+  expect(ha.querySelector("a.irow .where")).toHaveTextContent(
     "the whole instance",
   );
 });
@@ -347,9 +347,13 @@ test("a host's heading reads as the overview and the Hosts page read it", async 
     "state",
     mark,
   );
-  expect(group.querySelector(".grp h2 .mark")).toHaveClass(mark);
+  // The tile's dot says the same, in colour: red for a hard rule.
+  expect(group.querySelector(".ig-head .tile")).toHaveClass("down");
+  expect(group.querySelector(".ig-head .tile")).toHaveTextContent("D1");
+  // One read of the lanes serves the words and the mini lane.
+  expect(fetched.to("GET /api/sources/lanes")).toHaveLength(1);
   expect(fetched.to("GET /api/sources/lanes")[0]?.path).toBe(
-    "/api/sources/lanes?hours=1",
+    "/api/sources/lanes?hours=24",
   );
 });
 
@@ -374,18 +378,13 @@ test("test_group_by_state_and_none", async () => {
     ]),
   );
   await issueLink("Quiet one");
-  const group = screen.getByRole("group", { name: "Group by" });
-  expect(within(group).getByRole("button", { name: "Host" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  const group = screen.getByLabelText("Group by");
+  expect(group).toHaveValue("host");
+  expect(optionsOf(group)).toEqual(["by host", "by state", "not at all"]);
 
-  fireEvent.click(within(group).getByRole("button", { name: "State" }));
+  fireEvent.change(group, { target: { value: "state" } });
   expect(window.location.search).toBe("?group=state");
-  expect(within(group).getByRole("button", { name: "State" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  expect(group).toHaveValue("state");
   const headings = screen
     .getAllByRole("heading", { level: 2 })
     .map((h) => h.textContent);
@@ -399,15 +398,13 @@ test("test_group_by_state_and_none", async () => {
       .map((a) => a.querySelector(".title")?.textContent),
   ).toEqual(["New one", "Another new"]);
   // Without a host heading, a row names its host beside its stream.
-  expect(fresh.querySelector("a.tr .where")).toHaveTextContent("nasapp");
-  const head = document.querySelector(".tr.h") as HTMLElement;
-  expect(head.children[2]).toHaveTextContent("Where");
+  expect(fresh.querySelector("a.irow .where")).toHaveTextContent("nasapp");
 
-  fireEvent.click(within(group).getByRole("button", { name: "None" }));
+  fireEvent.change(group, { target: { value: "none" } });
   expect(window.location.search).toBe("?group=none");
   expect(screen.queryAllByRole("heading", { level: 2 })).toHaveLength(0);
   expect(
-    Array.from(document.querySelectorAll("a.tr .title")).map(
+    Array.from(document.querySelectorAll("a.irow .title")).map(
       (t) => t.textContent,
     ),
   ).toEqual([
@@ -419,7 +416,7 @@ test("test_group_by_state_and_none", async () => {
     "Another new",
   ]);
 
-  fireEvent.click(within(group).getByRole("button", { name: "Host" }));
+  fireEvent.change(group, { target: { value: "host" } });
   expect(window.location.search).toBe("");
   // Grouping is the page's own; the hub is not asked again.
   expect(fetched.to("GET /api/issues")).toHaveLength(1);
@@ -429,19 +426,15 @@ test("a grouping in the address opens the list on it, and anything else is by ho
   open(() => page([row()]), "/issues?kind=log&group=none");
   await issueLink("Device not responding");
   expect(screen.queryAllByRole("heading", { level: 2 })).toHaveLength(0);
-  expect(screen.getByRole("button", { name: "None" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  expect(screen.getByLabelText("Group by")).toHaveValue("none");
+  // Ungrouped, the rows still sit in one card.
+  expect(document.querySelectorAll(".surface.igroup")).toHaveLength(1);
 });
 
 test("a grouping the page does not know is by host", async () => {
   open(() => page([row()]), "/issues?group=sideways");
   await issueLink("Device not responding");
-  expect(screen.getByRole("button", { name: "Host" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  expect(screen.getByLabelText("Group by")).toHaveValue("host");
   expect(
     screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent),
   ).toEqual(["nas"]);
@@ -582,7 +575,7 @@ test("test_one_member_left_is_an_ordinary_row", async () => {
     "/issues/30",
   );
   expect(screen.queryByRole("button", { name: /repairs/ })).toBeNull();
-  expect(document.querySelector("button.tr")).toBeNull();
+  expect(document.querySelector("button.irow")).toBeNull();
 });
 
 test("ungrouped, a fold's members are rows of their own, so its link to the rest lists them", async () => {
@@ -621,7 +614,9 @@ test("the count of rows shown stays below the last page in every grouping", asyn
   const list = screen.getByRole("region", { name: "open issues" });
   expect(list.querySelector(".list-foot")).toHaveTextContent("2 issues shown.");
   expect(within(list).queryByRole("button", { name: "Load more" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "None" }));
+  fireEvent.change(screen.getByLabelText("Group by"), {
+    target: { value: "none" },
+  });
   expect(list.querySelector(".list-foot")).toHaveTextContent("2 issues shown.");
 });
 
@@ -649,47 +644,267 @@ test("without a host heading, a row names its host as the hub does", async () =>
       "Home Assistant · ha-frontdesk",
     );
   });
-  fireEvent.click(screen.getByRole("button", { name: "Host" }));
+  fireEvent.change(screen.getByLabelText("Group by"), {
+    target: { value: "host" },
+  });
   // Under its heading the host is not named again.
   expect(
     (await issueLink("Unit changed")).querySelector(".where b"),
   ).toBeNull();
 });
 
+test("the filters read as one sentence of inline selects, each kept labelled", async () => {
+  const fetched = open(() => page([row()]));
+  await issueLink("Device not responding");
+  const sentence = document.querySelector("p.sentence") as HTMLElement;
+  const picks = within(sentence).getAllByRole("combobox");
+  expect(
+    picks.map((p) => (p as HTMLSelectElement).selectedOptions[0]?.textContent),
+  ).toEqual(["open", "every kind", "every host", "any level", "by host"]);
+  expect(picks.map((p) => p.getAttribute("aria-label") ?? "")).toEqual(
+    picks.map(() => ""),
+  );
+  // Each keeps its label for a screen reader, and is styled as text.
+  for (const [label, pick] of [
+    ["Status", picks[0]],
+    ["Kind", picks[1]],
+    ["Host", picks[2]],
+    ["Level", picks[3]],
+    ["Group by", picks[4]],
+  ] as const) {
+    expect(screen.getByLabelText(label)).toBe(pick);
+    expect(pick).toHaveClass("pick");
+  }
+  expect(sentence.textContent.startsWith("Showing")).toBe(true);
+  expect(sentence.textContent.trim().endsWith(".")).toBe(true);
+  expect(optionsOf(picks[0] as HTMLElement)).toEqual([
+    "open",
+    "resolved",
+    "all",
+  ]);
+  expect(optionsOf(picks[1] as HTMLElement)).toEqual([
+    "every kind",
+    "log patterns",
+    "observations",
+  ]);
+  expect(optionsOf(picks[3] as HTMLElement)).toEqual([
+    "any level",
+    "warning or worse",
+    "error or worse",
+  ]);
+  // Level is part of the sentence, not behind More filters.
+  expect(
+    within(
+      screen.getByText("More filters").closest("details") as HTMLElement,
+    ).queryByLabelText("Level"),
+  ).toBeNull();
+
+  fireEvent.change(picks[3] as HTMLElement, { target: { value: "30" } });
+  fireEvent.change(picks[4] as HTMLElement, { target: { value: "none" } });
+  expect(window.location.search).toBe("?level=30&group=none");
+  await waitFor(() => {
+    expect(query(fetched.to("GET /api/issues").at(-1) as Call)).toEqual({
+      status: "open",
+      min_level: "30",
+      limit: "50",
+    });
+  });
+});
+
+test("a row is two lines, its title through the pattern", async () => {
+  open(() =>
+    page([
+      row({
+        title: "Failed to connect to <ip> after <n> tries",
+        summary: "The printer does not answer.",
+      }),
+    ]),
+  );
+  const link = await issueLink("Failed to connect");
+  const title = link.querySelector(".title") as HTMLElement;
+  expect(
+    Array.from(title.querySelectorAll(".tok")).map((t) => t.textContent),
+  ).toEqual(["ip", "n"]);
+  expect(title).toHaveTextContent("Failed to connect to ip after n tries");
+  // The second line holds the state, the stream and the level.
+  const under = link.querySelector(".m") as HTMLElement;
+  expect(under).toHaveTextContent("New");
+  expect(under.querySelector(".where")).toHaveTextContent("app");
+  expect(under.querySelector(".kind")).toHaveTextContent("Error");
+  // The count and the last sighting are at the right.
+  const right = link.querySelector(".c") as HTMLElement;
+  expect(right.querySelector(".seen")).toHaveTextContent("Seen 5");
+  expect(right.querySelector(".since")).toHaveTextContent("3 min ago");
+  expect(link.querySelector(".s")).toHaveTextContent(
+    "The printer does not answer.",
+  );
+});
+
+test("a host's card has a mini lane of its last day, and a host with no lane has none", async () => {
+  const events = Array.from({ length: 24 }, (_, i) => (i < 4 ? null : i % 5));
+  const marks = events.map((_, i) =>
+    i === 23 ? "now" : i === 10 ? "down" : null,
+  );
+  stubApi(
+    signedInRoutes({
+      "GET /api/dashboard": streamsDashboard([
+        source({ id: 1, name: "db-1" }),
+        source({ id: 2, name: "web-1" }),
+      ]),
+      "GET /api/issues": page([
+        row({ id: 2, source: { id: 1, name: "db-1" } }),
+        row({ id: 1, title: "Other", source: { id: 2, name: "web-1" } }),
+      ]),
+      "GET /api/sources/lanes": {
+        body: {
+          first_hour_ms: 0,
+          hours: 24,
+          lanes: [{ source_id: 1, events, marks, need: null, can_wait: 0 }],
+        },
+      },
+    }),
+  );
+  window.history.replaceState(null, "", "/issues");
+  render(<App />);
+  const db = (
+    await screen.findByRole("heading", { level: 2, name: "db-1" })
+  ).closest("section") as HTMLElement;
+  const mini = await waitFor(() => {
+    const found = db.querySelector(".cells.mini");
+    expect(found).not.toBeNull();
+    return found as HTMLElement;
+  });
+  // Decorative: the host's words say the same.
+  expect(mini).toHaveAttribute("aria-hidden", "true");
+  const cells = Array.from(mini.children);
+  expect(cells).toHaveLength(24);
+  expect(cells[0]).toHaveClass("none");
+  expect(cells[10]).toHaveClass("down");
+  expect(cells[23]).toHaveClass("now");
+  expect(cells[5]?.className).toMatch(/^s[0-3]$/);
+  const web = screen
+    .getByRole("heading", { level: 2, name: "web-1" })
+    .closest("section") as HTMLElement;
+  expect(web.querySelector(".mini")).toBeNull();
+});
+
+test("the search field shows its shortcut and the slash focuses it", async () => {
+  open(() => page([row()]));
+  await issueLink("Device not responding");
+  const search = screen.getByLabelText("Search");
+  expect(search).toHaveAttribute("aria-keyshortcuts", "/");
+  const hint = document.querySelector(".searchbox kbd") as HTMLElement;
+  expect(hint).toHaveTextContent("/");
+  expect(hint).toHaveAttribute("aria-hidden", "true");
+
+  // preventDefault only where the key acts, so that the slash types elsewhere.
+  expect(fireEvent.keyDown(document.body, { key: "/" })).toBe(false);
+  expect(search).toHaveFocus();
+});
+
+test("the slash is left alone in a field, with a modifier, or while the owner edits text", async () => {
+  open(() => page([row()]));
+  await issueLink("Device not responding");
+  const search = screen.getByLabelText("Search");
+  const select = screen.getByLabelText("Status");
+
+  select.focus();
+  expect(fireEvent.keyDown(select, { key: "/" })).toBe(true);
+  expect(select).toHaveFocus();
+
+  search.focus();
+  expect(fireEvent.keyDown(search, { key: "/" })).toBe(true);
+
+  const area = document.createElement("textarea");
+  document.body.append(area);
+  expect(fireEvent.keyDown(area, { key: "/" })).toBe(true);
+  const editable = document.createElement("div");
+  editable.setAttribute("contenteditable", "true");
+  document.body.append(editable);
+  expect(fireEvent.keyDown(editable, { key: "/" })).toBe(true);
+  const inside = document.createElement("span");
+  editable.append(inside);
+  expect(fireEvent.keyDown(inside, { key: "/" })).toBe(true);
+  area.remove();
+  editable.remove();
+
+  (document.activeElement as HTMLElement).blur();
+  for (const modifier of ["ctrlKey", "metaKey", "altKey"]) {
+    expect(
+      fireEvent.keyDown(document.body, { key: "/", [modifier]: true }),
+    ).toBe(true);
+  }
+  expect(search).not.toHaveFocus();
+  expect(fireEvent.keyDown(document.body, { key: "a" })).toBe(true);
+});
+
+test("the shortcut is taken off when the list is left", async () => {
+  stubApi(signedInRoutes({ "GET /api/issues": page([row()]) }));
+  window.history.replaceState(null, "", "/issues");
+  const added = vi.spyOn(document, "addEventListener");
+  const removed = vi.spyOn(document, "removeEventListener");
+  const { unmount } = render(<App />);
+  await issueLink("Device not responding");
+  const handlers = added.mock.calls
+    .filter(([type]) => type === "keydown")
+    .map(([, handler]) => handler);
+  expect(handlers).toHaveLength(1);
+  unmount();
+  // Effects are cleaned up after the paint.
+  await waitFor(() => {
+    expect(removed).toHaveBeenCalledWith("keydown", handlers[0]);
+  });
+  added.mockRestore();
+  removed.mockRestore();
+});
+
 test("the list's own rules are held to its rows and a touch screen", () => {
   const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  // Rules the Issues list added reach no other screen's rows or switch.
+  // Rules for the list's rows reach no other screen's rows.
   expect(plain).not.toMatch(/(^|[},]\s*)\.tr \.where span:first-child/m);
-  expect(plain).not.toMatch(/(^|[},]\s*)\.view-switch button \+ button:not/m);
-  expect(plain).toMatch(/\.tr\.itr \.where span:first-child::before/);
-  expect(plain).toMatch(
-    /\.group-by \.view-switch button \+ button:not\(:last-child\)/,
-  );
+  expect(plain).toMatch(/\.irow \.m/);
   const coarse = [...plain.matchAll(/@media \(pointer: coarse\) \{/g)].map(
     (m) => plain.slice(m.index, plain.indexOf("\n}", m.index)),
   );
+  // The inline selects and the quiet button are 44 px targets on a touch screen.
   expect(
     coarse.some((block) =>
       /[,\s]\.more-filters summary\s*\{[^}]*min-height: 44px;/.test(block),
     ),
   ).toBe(true);
+  expect(
+    coarse.some((block) => /\.pick\s*\{[^}]*min-height: 44px;/.test(block)),
+  ).toBe(true);
+  // Each inline select keeps a ring when it has focus, and the mini lane's
+  // colours survive a forced palette.
+  expect(plain).toMatch(/\.pick:focus-visible\s*\{[^}]*outline: 2px solid/);
+  expect(plain).toMatch(/\.cells\.mini i\s*\{[^}]*forced-color-adjust: none;/);
 });
 
-test("test_more_filters_holds_stream_and_level", async () => {
+test("test_more_filters_holds_stream_and_severity", async () => {
   open(() => page([row()]));
   await issueLink("Device not responding");
   const more = screen.getByText("More filters").closest("details");
   expect(more).not.toHaveAttribute("open");
   expect(within(more as HTMLElement).getByLabelText("Stream")).toBeTruthy();
-  expect(within(more as HTMLElement).getByLabelText("Level")).toBeTruthy();
+  expect(within(more as HTMLElement).getByLabelText("Severity")).toBeTruthy();
 });
 
-test("more filters are open when the address has a stream or a level", async () => {
-  open(() => page([]), "/issues?level=30");
+test("more filters are open when the address has a stream or a severity", async () => {
+  open(() => page([]), "/issues?severity=alert");
   await screen.findByText("No open issues match these filters.");
   expect(screen.getByText("More filters").closest("details")).toHaveAttribute(
     "open",
   );
+});
+
+test("a level in the address is read in the sentence and does not open more filters", async () => {
+  open(() => page([]), "/issues?level=30");
+  await screen.findByText("No open issues match these filters.");
+  expect(screen.getByLabelText("Level")).toHaveValue("30");
+  expect(
+    screen.getByText("More filters").closest("details"),
+  ).not.toHaveAttribute("open");
 });
 
 test("test_a_long_title_wraps", () => {
@@ -699,15 +914,17 @@ test("test_a_long_title_wraps", () => {
   };
   // A title of one long word breaks inside itself rather than widening the
   // page; so do a summary, a host heading and a network heading.
-  expect(block("\n.what .t")).toContain("overflow-wrap: anywhere;");
-  expect(block("\n.what .d")).toContain("overflow-wrap: anywhere;");
-  expect(block("\n.what")).toContain("min-width: 0;");
-  expect(block("\n.grp h2,\n.grp h3")).toContain("overflow-wrap: anywhere;");
-  expect(block("\n.grp h2,\n.grp h3")).toContain("min-width: 0;");
+  expect(block("\n.irow .t")).toContain("overflow-wrap: anywhere;");
+  expect(block("\n.irow .s")).toContain("overflow-wrap: anywhere;");
+  expect(block("\n.irow-words")).toContain("min-width: 0;");
+  expect(block("\n.ig-name h2,\n.ig-name h3")).toContain(
+    "overflow-wrap: anywhere;",
+  );
+  expect(block("\n.ig-name h2,\n.ig-name h3")).toContain("min-width: 0;");
   expect(block("\n.net h2,\n.net h3")).toContain("overflow-wrap: anywhere;");
-  // A select as wide as its longest host name stays inside the row.
-  expect(block("\n.issue-tools .input")).toContain("max-width: 100%;");
-  expect(css).not.toMatch(/\.what \.t \{[^}]*nowrap/);
+  // A select as wide as its longest host name stays inside the sentence.
+  expect(block("\n.pick")).toContain("max-width: 100%;");
+  expect(css).not.toMatch(/\.irow \.t \{[^}]*nowrap/);
 });
 
 test("filters in the address open the list on them, and an empty list says so per filter", async () => {
@@ -761,7 +978,7 @@ test("a row shows its state in words, its summary, and hostile text as text", as
   expect(document.querySelector("script")).toBeNull();
   expect(document.querySelector("img")).toBeNull();
   expect(link.querySelector(".title")).toHaveTextContent(hostile);
-  expect(link.querySelector(".d")).toHaveTextContent(
+  expect(link.querySelector(".s")).toHaveTextContent(
     "<img src=x> The disk is nearly full.",
   );
   expect(within(link).getByText("Worse")).toBeInTheDocument();
@@ -933,4 +1150,22 @@ test("a stream or a search the hub would refuse is no filter", async () => {
     status: "open",
     limit: "50",
   });
+});
+
+test("a card's host name carries its whole self as a title", async () => {
+  const name = "production-database-replica-in-the-far-cupboard-01";
+  open(
+    () =>
+      page([row({ id: 3, title: "Unit changed", source: { id: 4, name } })]),
+    "/issues?group=state",
+    streamsDashboard([source({ id: 4, name })]),
+  );
+  const link = await issueLink("Unit changed");
+  await waitFor(() => {
+    expect(link.querySelector(".where b")).toHaveAttribute(
+      "title",
+      link.querySelector(".where b")?.textContent ?? "",
+    );
+  });
+  expect(link.querySelector(".where b")).toHaveTextContent(name);
 });

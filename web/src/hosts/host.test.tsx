@@ -331,3 +331,21 @@ test("a host whose issues or lane cannot be read still shows its streams", async
   ).toBeInTheDocument();
   expect(screen.getByRole("region", { name: "Streams" })).toBeInTheDocument();
 });
+
+test("an open issue's title shows its varying parts as chips", async () => {
+  openWith({
+    [ISSUES]: {
+      body: {
+        issues: [issue({ title: "Connection from <ip> refused <n> times" })],
+        next: null,
+      },
+    },
+  });
+  const section = await screen.findByRole("region", { name: "Open issues" });
+  const link = await within(section).findByRole("link", {
+    name: /Connection from ip refused n times/,
+  });
+  const chips = Array.from(link.querySelectorAll(".t .tok"));
+  expect(chips.map((c) => c.textContent)).toEqual(["ip", "n"]);
+  expect(link).not.toHaveTextContent("<ip>");
+});

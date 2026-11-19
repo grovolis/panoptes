@@ -309,3 +309,35 @@ test("a rule says how many open issues it resolved", async () => {
   press("Add the rule");
   await screen.findByText("Added. It resolved 1 open issue.");
 });
+
+test("a pattern rule's issue title shows chips, and a written pattern stays as typed", async () => {
+  open({
+    "GET /api/ignore-rules": rules([
+      rule({ value: String.raw`timeout <n> on (\S+)` }),
+      rule({
+        id: 3,
+        kind: "fingerprint",
+        value: "abc123",
+        stream: { id: 12, name: "db" },
+        note: null,
+        issue: { id: 42, title: "Lost <ip> after <n> tries" },
+      }),
+    ]),
+  });
+  const table = await screen.findByRole("table");
+  const [regex, pattern] = within(table).getAllByRole("row").slice(1) as [
+    HTMLElement,
+    HTMLElement,
+  ];
+  // What the owner wrote is a regular expression, not a log template.
+  expect(within(regex).getByText(String.raw`timeout <n> on (\S+)`)).toHaveClass(
+    "mono",
+  );
+  expect(regex.querySelector(".tok")).toBeNull();
+  const link = within(pattern).getByRole("link", {
+    name: "Lost ip after n tries",
+  });
+  expect(
+    Array.from(link.querySelectorAll(".tok")).map((c) => c.textContent),
+  ).toEqual(["ip", "n"]);
+});
