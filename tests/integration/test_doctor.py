@@ -40,7 +40,7 @@ from panoptes.store.notify import Assignment, add_channel
 from panoptes.store.secrets import put_secret
 from panoptes.store.settings import set_setting
 
-PROVIDER_KEY = "sk-synthetic-doctor-key-0123456789"
+PROVIDER_KEY = "test-doctor-key-not-real"
 CHANNEL_PASSWORD = "not-a-real-channel-password"  # noqa: S105  (made up for the tests)
 HEARTBEAT = "http://127.0.0.1:9/ping/test-heartbeat-not-real"
 GIB = 1024**3
