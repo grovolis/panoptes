@@ -1,4 +1,4 @@
-"""The email layout: a message as Panoptes's own HTML, in the web app's look and verdict first.
+"""The email layout: a message as Panoptes's own HTML, in the web app's look, verdict first.
 
 Mail clients keep inline styles and little else, so the layout is tables in a 600 px column with
 every style inline, the system fonts, no images, no remote resources and no script. It has no dark
@@ -31,21 +31,20 @@ from panoptes.notify.message import (
     safe_link,
 )
 
-# The light theme's tokens in web/src/style.css.
-INK = "#111827"  # --ink
-MUTED = "#5b6270"  # --muted
-PAGE = "#f3f4f6"  # --bg
-PANEL = "#ffffff"  # --panel
-RULE = "#e3e5e8"  # --border
-ACCENT = "#2f4fb5"  # --accent
-ACCENT_BG = "#eef2fc"  # --accent-bg
-ON_ACCENT = "#ffffff"  # --on-accent
-# --att-bar: the ochre for a mark, where --att is the ochre for text.
+# The light theme's tokens in web/src/style.css. Archivo is not sent (no remote resources), so the
+# system fonts stand in for it.
+INK = "#111b2e"  # --ink
+INK2 = "#56617a"  # --ink2
+PAGE = "#ffffff"  # --page
+WASH = "#f5f7fb"  # --wash
+RULE = "#e3e7ef"  # --rule
+BLUE = "#1552e0"  # --blue
+ON_BLUE = "#ffffff"
+# --amber-mark: the amber for a mark, where --amber is the amber for text.
 OCHRE = "#c47a00"
-SLATE = "#4b5260"  # --neu
-FONT = "system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif"  # --sans
+FONT = "system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif"
 
-# The marker before each label Panoptes writes: ochre for what needs attention, slate for what
+# The marker before each label Panoptes writes: ochre for what needs attention, grey for what
 # can wait or is over. It is keyed on the label because a message carries no tone of its own, and
 # without one a hard-rule alert cannot be told from another, so no label takes brick, which the web
 # app keeps for hard rules and hosts that cannot be read.
@@ -56,10 +55,10 @@ MARKS = {
     "New": OCHRE,
     "Worse": OCHRE,
     "Still open": OCHRE,
-    "Can wait": SLATE,
-    "Fixed": SLATE,
+    "Can wait": INK2,
+    "Fixed": INK2,
 }
-# The label whose text is the one action recommended, on the indigo wash as in the web app.
+# The label whose text is the one action recommended, on the wash.
 _ACTION = "Next step"
 MAX_HEADLINE = 200
 # Below this much room for what the frame holds, the layout would show too little of it.
@@ -69,12 +68,12 @@ _TABLE = 'role="presentation" cellpadding="0" cellspacing="0" border="0"'
 _OPEN = (
     f'<table {_TABLE} width="100%" style="background:{PAGE}">'
     '<tr><td align="center" style="padding:24px 8px">'
-    f'<table {_TABLE} width="600" style="width:100%;max-width:600px;background:{PANEL};'
-    f"border:1px solid {RULE};border-radius:6px;font-family:{FONT};font-size:15px;"
+    f'<table {_TABLE} width="600" style="width:100%;max-width:600px;background:{PAGE};'
+    f"font-family:{FONT};font-size:15px;"
     f'line-height:1.5;color:{INK};text-align:left">'
 )
 _CLOSE = "</table></td></tr></table>"
-_SMALL = f"font-size:13px;color:{MUTED}"
+_SMALL = f"font-size:13px;color:{INK2}"
 
 
 def _row(content: str, style: str = "padding:8px 24px") -> str:
@@ -91,10 +90,10 @@ def _head(title: str, headline: str | None) -> str:
         kicker = f'<div style="{_SMALL}">{escape(title, "html")}</div>'
         heading = clean_text(Section(None, headline[:MAX_HEADLINE], True), "html")
     h1 = (
-        '<h1 style="margin:0;font-size:20px;line-height:1.3;font-weight:600">'
+        '<h1 style="margin:0;font-size:22px;line-height:1.25;font-weight:600">'
         f"{escape(heading, 'html')}</h1>"
     )
-    return _row(kicker + h1, "padding:24px 24px 8px")
+    return _row(kicker + h1, "padding:24px 24px 12px")
 
 
 def _label(label: str) -> str:
@@ -102,7 +101,7 @@ def _label(label: str) -> str:
     dot = ""
     if mark is not None:
         dot = (
-            '<span style="display:inline-block;width:8px;height:8px;border-radius:2px;'
+            '<span style="display:inline-block;width:8px;height:8px;'
             f'margin-right:8px;background:{mark}"></span>'
         )
     return (
@@ -114,7 +113,7 @@ def _label(label: str) -> str:
 def _section_frame(section: Section) -> tuple[str, str]:
     style = ""
     if section.label == _ACTION:
-        style = f' style="padding:8px 12px;border-radius:6px;background:{ACCENT_BG}"'
+        style = f' style="padding:8px 12px;background:{WASH}"'
     label = "" if section.label is None else _label(section.label)
     return f'<tr><td style="padding:8px 24px">{label}<div{style}>', "</div></td></tr>"
 
@@ -141,7 +140,7 @@ def _href(link: str) -> str:
 def _item(item: Item) -> str:
     title = _untrusted(item.title)
     if item.link is not None:
-        title = f'<a href="{_href(item.link)}" style="color:{ACCENT};font-weight:600">{title}</a>'
+        title = f'<a href="{_href(item.link)}" style="color:{BLUE};font-weight:600">{title}</a>'
     else:
         title = f"<b>{title}</b>"
     where = [_untrusted(item.where)] if item.where else []
@@ -160,7 +159,7 @@ _GROUP_CLOSE = "</table></td></tr>"
 
 
 def _more(count: int) -> str:
-    return _row(f'<div style="color:{MUTED}">And {count} more.</div>')
+    return _row(f'<div style="color:{INK2}">And {count} more.</div>')
 
 
 def _items(groups: tuple[ItemGroup, ...], room: int) -> str:
@@ -203,7 +202,7 @@ def _counts(counts: tuple[tuple[str, ...], ...]) -> str:
     rule = f' style="border-bottom:1px solid {RULE}"'
     table = (
         '<table width="100%" cellpadding="4" cellspacing="0" border="0" style="font-size:13px">'
-        f'<tr style="color:{MUTED}">{cells(header, "th", rule)}</tr>'
+        f'<tr style="color:{INK2}">{cells(header, "th", rule)}</tr>'
         + "".join(f"<tr>{cells(row, 'td')}</tr>" for row in rows if len(row) > 1)
         + "</table>"
     )
@@ -242,8 +241,8 @@ def _notes_row(counts: tuple[tuple[str, ...], ...], room: int) -> str:
 def _link(link: str) -> str:
     href = _href(link)
     button = (
-        f'<a href="{href}" style="display:inline-block;padding:10px 16px;border-radius:6px;'
-        f'background:{ACCENT};color:{ON_ACCENT};font-weight:600;text-decoration:none">'
+        f'<a href="{href}" style="display:inline-block;padding:10px 16px;'
+        f'background:{BLUE};color:{ON_BLUE};font-weight:600;text-decoration:none">'
         f"{LINK_TEXT}</a>"
     )
     # The address in words too, for the plain-text part, which keeps a link's words alone.
