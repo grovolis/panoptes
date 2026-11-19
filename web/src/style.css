@@ -1686,7 +1686,7 @@ textarea.input {
 
 .funnel .v small {
   margin-left: 6px;
-  color: var(--ink3);
+  color: var(--ink2);
   font-size: var(--t-13);
   font-weight: 450;
   letter-spacing: 0;
@@ -1723,7 +1723,7 @@ textarea.input {
   display: flex;
   align-items: center;
   gap: 10px;
-  color: var(--ink3);
+  color: var(--ink2);
   font-size: var(--t-13);
 }
 
@@ -1739,7 +1739,7 @@ textarea.input {
   display: grid;
   gap: var(--s1);
   padding: var(--s3) 20px 18px;
-  color: var(--ink3);
+  color: var(--ink2);
   font-size: var(--t-13);
 }
 
@@ -1868,7 +1868,7 @@ textarea.input {
   display: none;
 }
 
-.need .body {
+.need .words {
   display: grid;
   gap: 2px;
   min-width: 0;
@@ -1899,7 +1899,7 @@ textarea.input {
   flex-wrap: wrap;
   gap: 2px 12px;
   margin-top: 4px;
-  color: var(--ink3);
+  color: var(--ink2);
   font-size: var(--t-13);
 }
 
@@ -1929,7 +1929,7 @@ textarea.input {
 }
 
 .need .since {
-  color: var(--ink3);
+  color: var(--ink2);
   font-size: var(--t-13);
   font-weight: 400;
 }
@@ -1961,6 +1961,12 @@ textarea.input {
 
 .foot-link svg {
   flex: none;
+}
+
+@media (pointer: coarse) {
+  .foot-link {
+    min-height: 44px;
+  }
 }
 
 @media (max-width: 719px) {

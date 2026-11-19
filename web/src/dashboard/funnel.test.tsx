@@ -160,3 +160,20 @@ test("the funnel is a region named for what it counts, headed Today", () => {
     within(region).getByRole("heading", { level: 2, name: "Today" }),
   ).toBeInTheDocument();
 });
+
+test("a later read moves the bars without drawing them again", () => {
+  const { rerender } = render(<Funnel pipeline={pipeline()} model={ON} />);
+  const before = Array.from(document.querySelectorAll(".track i"));
+  rerender(<Funnel pipeline={pipeline({ candidates: 400 })} model={ON} />);
+  const after = Array.from(document.querySelectorAll(".track i"));
+  // The same elements, so the fill animation, which runs when one is added,
+  // is not started again by every read.
+  expect(after).toHaveLength(6);
+  after.forEach((fill, index) => {
+    expect(fill).toBe(before[index]);
+  });
+  expect(Number.parseFloat((after[1] as HTMLElement).style.width)).toBeCloseTo(
+    expected(400, 48210),
+    1,
+  );
+});

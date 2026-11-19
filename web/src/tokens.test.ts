@@ -201,6 +201,15 @@ test("a shadow is a depth token, an inset ring or the window's highlight", () =>
   }
 });
 
+// The third ink reaches 3:1 for a mark and no more, so text is never set in it.
+test("no rule sets text in the third ink", () => {
+  for (const rule of rules(css)) {
+    expect(rule.body, rule.selectors.join(", ")).not.toMatch(
+      /(^|[;\s])color:\s*var\(--ink3\)/,
+    );
+  }
+});
+
 test("no rule is left for a class the redesign deleted", () => {
   for (const name of DELETED_CLASSES) {
     expect(css, name).not.toMatch(new RegExp(`\\.${name}(?![\\w-])`));

@@ -54,7 +54,7 @@ function Row(props: { need: Need; kinds: Map<number, string>; now: number }) {
         <span class={`tile ${tone(mark)}`} aria-hidden="true">
           {hostInitials(need.source.name)}
         </span>
-        <span class="body">
+        <span class="words">
           <span class="t">
             <Pattern text={need.title} />
             {need.muted && <Fact>Muted</Fact>}

@@ -464,6 +464,9 @@ test("a need row is one link with its host tile, title, summary, state, where, c
   expect(down.querySelector(".tile")).toHaveClass("down");
   expect(urgent.querySelector(".tile")).toHaveClass("attn");
   expect(worse.querySelector(".head")).toBeNull();
+  // The text column is not the page's padded .body.
+  expect(worse.querySelector(".body")).toBeNull();
+  expect(worse.querySelector(".words")).not.toBeNull();
   expect(within(worse).getByText("Worse")).toHaveClass("state", "worse");
   expect(
     within(worse).getByText("Replication is falling further behind"),
@@ -1022,7 +1025,12 @@ test("long titles and names shrink inside their cells, never widening the page",
   expect(rule(".host-row .n")).toContain("min-width: 0;");
   expect(rule(".need .where")).toContain("min-width: 0;");
   expect(rule(".need .where span")).toContain("overflow-wrap: anywhere;");
-  expect(rule(".need .body")).toContain("min-width: 0;");
+  expect(rule(".need .words")).toContain("min-width: 0;");
+  expect(rule(".need .words")).not.toContain("padding");
+  expect(css).not.toMatch(/\.need \.body/);
+  expect(css).toMatch(
+    /@media \(pointer: coarse\) \{\s*\.foot-link \{\s*min-height: 44px;/,
+  );
   expect(rule(".need .t")).toContain("overflow-wrap: anywhere;");
   expect(rule(".need .tile")).toContain("position: relative;");
 });
