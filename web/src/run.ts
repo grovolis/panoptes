@@ -8,12 +8,27 @@ export type RunTiming = {
   intervalS: number | null;
 };
 
+// The interval the timing spans. The gap between the two runs stands in for a
+// setting that has not been read.
+function spanOf(t: RunTiming): number {
+  if (t.intervalS !== null) return t.intervalS * 1000;
+  if (t.lastMs !== null && t.nextMs !== null) return t.nextMs - t.lastMs;
+  return 0;
+}
+
+// The hub's next read is only written once a pass finishes, so a time more
+// than an interval past due says nothing about when the next read will be.
+function isStale(t: RunTiming, now: number): boolean {
+  const span = spanOf(t);
+  return t.nextMs !== null && span > 0 && now - t.nextMs > span;
+}
+
 export function isReading(t: RunTiming | null, now: number): boolean {
-  return t !== null && t.nextMs !== null && now >= t.nextMs;
+  return t !== null && t.nextMs !== null && now >= t.nextMs && !isStale(t, now);
 }
 
 export function nextReadLabel(t: RunTiming | null, now: number): string | null {
-  if (t === null || t.nextMs === null) return null;
+  if (t === null || t.nextMs === null || isStale(t, now)) return null;
   if (isReading(t, now)) return "Reading your hosts";
   // Rounded up so that the count never shows 0:00 before the read begins.
   const left = Math.ceil((t.nextMs - now) / 1000);
@@ -21,16 +36,10 @@ export function nextReadLabel(t: RunTiming | null, now: number): string | null {
   return `Next read in ${String(Math.floor(left / 60))}:${seconds}`;
 }
 
-// The share of the interval gone, from 0 to 1. The gap between the two runs
-// stands in for a setting that has not been read.
+// The share of the interval gone, from 0 to 1.
 export function ringProgress(t: RunTiming | null, now: number): number {
-  if (t === null || t.nextMs === null) return 0;
-  const span =
-    t.intervalS !== null
-      ? t.intervalS * 1000
-      : t.lastMs !== null
-        ? t.nextMs - t.lastMs
-        : 0;
+  if (t === null || t.nextMs === null || isStale(t, now)) return 0;
+  const span = spanOf(t);
   if (span <= 0) return 0;
   return Math.min(1, Math.max(0, 1 - (t.nextMs - now) / span));
 }

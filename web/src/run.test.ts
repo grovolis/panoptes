@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { nextReadLabel, ringProgress } from "./run";
+import { isReading, nextReadLabel, ringProgress } from "./run";
 
 const t = { lastMs: 0, nextMs: 300_000, intervalS: 300 };
 
@@ -38,4 +38,13 @@ test("takes the interval from the two runs when the setting is not known", () =>
   expect(
     ringProgress({ lastMs: null, nextMs: 600_000, intervalS: null }, 150_000),
   ).toBe(0);
+});
+
+test("says nothing and empties the ring once the timing is more than an interval old", () => {
+  // Due at 300 s with a 300 s interval, so stale from 600 s on.
+  expect(nextReadLabel(t, 600_000)).toBe("Reading your hosts");
+  expect(ringProgress(t, 600_000)).toBe(1);
+  expect(nextReadLabel(t, 600_001)).toBeNull();
+  expect(ringProgress(t, 600_001)).toBe(0);
+  expect(isReading(t, 600_001)).toBe(false);
 });

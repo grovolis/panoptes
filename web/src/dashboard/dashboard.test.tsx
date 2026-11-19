@@ -11,7 +11,15 @@ import { afterEach, expect, test, vi } from "vitest";
 import { App } from "../app";
 import { clock } from "../format";
 import css from "../style.css?raw";
-import { authState, healthy, stubApi, type Reply } from "../test-helpers";
+import { navigate } from "../router";
+import {
+  authState,
+  fill,
+  healthy,
+  press,
+  stubApi,
+  type Reply,
+} from "../test-helpers";
 
 const MIN = 60_000;
 const H = 60 * MIN;
@@ -920,6 +928,146 @@ test("refreshes every interval and on focus, and the stale note still shows", as
   });
   expect(screen.getByText("Nothing needs your attention")).toBeInTheDocument();
   expect(screen.getByText(/could not be refreshed/)).toBeInTheDocument();
+});
+
+test("reads again five seconds after the next run is due, then every 15 s while it is still due", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const start = Date.now();
+  const fetched = open([
+    { body: dashboard({ verdict: { next_run_ms: start + 20_000 } }) },
+    // The pass has not written its row yet, so the next run is still past.
+    { body: dashboard({ verdict: { next_run_ms: start + 20_000 } }) },
+    { body: dashboard({ verdict: { next_run_ms: start + 320_000 } }) },
+  ]);
+  await screen.findByText("Nothing needs your attention");
+  expect(fetched.to("GET /api/dashboard")).toHaveLength(1);
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(24_000);
+  });
+  expect(fetched.to("GET /api/dashboard")).toHaveLength(1);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1_500);
+  });
+  expect(fetched.to("GET /api/dashboard")).toHaveLength(2);
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(15_500);
+  });
+  expect(fetched.to("GET /api/dashboard")).toHaveLength(3);
+
+  // The answer is no longer due, so nothing more until its own time.
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(60_000);
+  });
+  expect(fetched.to("GET /api/dashboard")).toHaveLength(3);
+});
+
+test("a next run that stays due is read again at most eight times", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const fetched = open(
+    dashboard({ verdict: { next_run_ms: Date.now() - 1_000 } }),
+  );
+  await screen.findByText("Nothing needs your attention");
+  // A step at a time, so that each answer is in before the next is planned.
+  for (let step = 0; step < 18; step += 1) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_500);
+    });
+  }
+  // Nine reads in all, and none from the interval's own beat at 300 s yet.
+  expect(fetched.to("GET /api/dashboard")).toHaveLength(9);
+});
+
+test("leaving the overview stops its extra reads", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const fetched = open(
+    dashboard({ verdict: { next_run_ms: Date.now() + 20_000 } }),
+  );
+  await screen.findByText("Nothing needs your attention");
+  cleanup();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(60_000);
+  });
+  expect(fetched.to("GET /api/dashboard")).toHaveLength(1);
+});
+
+async function signInAgain() {
+  await screen.findByRole("heading", { level: 1, name: "Sign in" });
+  fill("User name", "owner");
+  fill("Password", "a long synthetic passphrase");
+  fill("Code from your authenticator, or a recovery code", "123456");
+  press("Sign in");
+}
+
+function topBar(): HTMLElement {
+  const found = document.querySelector<HTMLElement>("header.topbar");
+  if (found === null) throw new Error("the page has no top bar");
+  return found;
+}
+
+function expectBarForgotten() {
+  const bar = topBar();
+  expect(bar.querySelector(".needs-count")).toBeNull();
+  expect(bar).not.toHaveTextContent(/Next read|Reading/);
+  expect(document.querySelector(".read-label")).toBeNull();
+  expect(document.title).not.toMatch(/^\(3\)/);
+}
+
+const ATTENTION = {
+  verdict: { state: "attention", needs: 3 },
+  needs: [need(), need({ issue_id: 43 }), need({ issue_id: 44 })],
+};
+
+test("signing out forgets the count and the run, so the next session starts without them", async () => {
+  open([{ body: dashboard(ATTENTION) }, { hang: true }], {
+    "GET /api/auth/state": [
+      authState({ signed_in: true, csrf: "token-session" }),
+      authState({ csrf: "token-after" }),
+      authState({ signed_in: true, csrf: "token-again" }),
+    ],
+    "POST /api/auth/sign-out": { status: 204 },
+    "POST /api/auth/sign-in": {
+      body: { csrf: "token-again", recovery_codes_left: 10 },
+    },
+  });
+  await screen.findByText("3 issues need your attention");
+  const bar = topBar();
+  expect(bar.querySelector(".needs-count")).toHaveTextContent("3");
+  expect(bar).toHaveTextContent(/Next read in/);
+
+  await act(() => {
+    navigate("/settings/account");
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+  await signInAgain();
+  await screen.findByRole("heading", {
+    level: 1,
+    name: "Account and security",
+  });
+  expectBarForgotten();
+});
+
+test("a session that ends with a 401 forgets the count and the run", async () => {
+  open([{ body: dashboard(ATTENTION) }, { status: 401 }, { hang: true }], {
+    "GET /api/auth/state": [
+      authState({ signed_in: true, csrf: "token-session" }),
+      authState({ csrf: "token-after" }),
+      authState({ signed_in: true, csrf: "token-again" }),
+    ],
+    "POST /api/auth/sign-in": {
+      body: { csrf: "token-again", recovery_codes_left: 10 },
+    },
+  });
+  await screen.findByText("3 issues need your attention");
+  await act(() => {
+    fireEvent.focus(window);
+  });
+  await signInAgain();
+  // The overview's read after signing in never answers, so whatever the bar
+  // shows is left over from the session before.
+  await screen.findByRole("heading", { level: 1, name: "Overview" });
+  expectBarForgotten();
 });
 
 test("a verdict from a run more than two intervals old says so", async () => {

@@ -312,12 +312,23 @@ function Screens() {
       });
   }
 
+  function forget() {
+    setNeeds(undefined);
+    setRun(undefined);
+  }
+
   useEffect(() => {
     onSignedOut(() => {
+      forget();
       load("Your session has ended. Sign in again.");
     });
     load();
   }, []);
+
+  // What the overview said belongs to the session that read it.
+  useEffect(() => {
+    if (screen.kind !== "home") forget();
+  }, [screen.kind]);
 
   function leave() {
     setRecoveryCodesLeft(null);

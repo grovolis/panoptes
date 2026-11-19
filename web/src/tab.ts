@@ -9,6 +9,9 @@ export function tabTitle(title: string, needs: number | undefined): string {
   return `${count}${title} · Panoptes`;
 }
 
-export function faviconHref(needs: number): string {
-  return needs > 0 ? "/favicon-attention.svg" : "/favicon.svg";
+export function faviconHref(
+  needs: number,
+  kind: "svg" | "ico" = "svg",
+): string {
+  return needs > 0 ? `/favicon-attention.${kind}` : `/favicon.${kind}`;
 }

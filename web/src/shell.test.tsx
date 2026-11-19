@@ -26,6 +26,7 @@ function pageIcons() {
   const ico = document.createElement("link");
   ico.rel = "icon";
   ico.href = "/favicon.ico";
+  ico.setAttribute("sizes", "48x48");
   const svg = document.createElement("link");
   svg.rel = "icon";
   svg.type = "image/svg+xml";
@@ -337,6 +338,18 @@ test("the ring blinks while the hub reads and stops counting", async () => {
   expect(offset()).toBe(0);
 });
 
+test("a timing more than an interval past due hides the label and empties the ring", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  vi.setSystemTime(START);
+  renderShell({ run: RUN });
+  await act(() => {
+    vi.advanceTimersByTime(192_000 + 301_000);
+  });
+  expect(screen.getByRole("banner")).not.toHaveTextContent(/Next read|Reading/);
+  expect(offset()).toBe(100);
+  expect(ring().closest(".brand")).not.toHaveClass("reading");
+});
+
 test("with no run known the ring sits empty and there is no countdown", () => {
   renderShell();
   expect(offset()).toBe(100);
@@ -388,22 +401,24 @@ test("the tab has no count before the overview has been read", () => {
   );
 });
 
-test("the attention icon is the SVG link, and the .ico link is left alone", () => {
+test("the attention icon swaps both the SVG and the .ico link", () => {
   const { ico, svg } = pageIcons();
   renderShell({ needs: 2 });
   expect(svg).toHaveAttribute("href", "/favicon-attention.svg");
-  expect(ico).toHaveAttribute("href", "/favicon.ico");
+  expect(ico).toHaveAttribute("href", "/favicon-attention.ico");
   expect(document.head.querySelectorAll('link[rel="icon"]')).toHaveLength(2);
 });
 
-test("the tab's icon goes back to the plain one when the shell is gone", async () => {
-  const { svg } = pageIcons();
+test("the tab's icons go back to the plain ones when the shell is gone", async () => {
+  const { ico, svg } = pageIcons();
   const view = renderShell({ needs: 2 });
   expect(svg).toHaveAttribute("href", "/favicon-attention.svg");
+  expect(ico).toHaveAttribute("href", "/favicon-attention.ico");
   await act(() => {
     view.unmount();
   });
   expect(svg).toHaveAttribute("href", "/favicon.svg");
+  expect(ico).toHaveAttribute("href", "/favicon.ico");
 });
 
 test("the ring stops its blink under reduced motion and keeps its colours when forced", () => {

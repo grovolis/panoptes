@@ -110,6 +110,12 @@ const READ_TIMEOUT_MS = 15_000;
 // The page's own clock, so that ages and the stale note move on even while
 // no read is answered.
 const TICK_MS = 15_000;
+// The hub writes its next run only once a pass has finished, so the overview
+// looks again shortly after the time it was given, and then on a short beat
+// while that time is still past, a limited number of times.
+const AFTER_DUE_MS = 5_000;
+const RETRY_MS = 15_000;
+const MAX_RETRIES = 8;
 
 // Reads the dashboard now, every interval and whenever the window comes back
 // into focus, keeping the last answer while a refresh fails.
@@ -127,6 +133,10 @@ function useDashboard(
   // dashboard is read again with each of them.
   const [round, setRound] = useState(0);
   const started = useRef(false);
+  // Counts the reads that have ended, answered or not, so that the follow-up
+  // read is planned again after each.
+  const [settled, setSettled] = useState(0);
+  const retries = useRef(0);
 
   async function load() {
     if (busy.current) return;
@@ -166,7 +176,10 @@ function useDashboard(
       window.clearTimeout(timer);
       busy.current = false;
       reading.current = null;
-      if (live.current) setNow(Date.now());
+      if (live.current) {
+        setNow(Date.now());
+        setSettled((n) => n + 1);
+      }
     }
   }
 
@@ -198,6 +211,27 @@ function useDashboard(
       window.clearInterval(timer);
     };
   }, [interval]);
+
+  const nextRun = loaded?.body.verdict.next_run_ms ?? null;
+  useEffect(() => {
+    if (nextRun === null) return;
+    const left = nextRun - Date.now();
+    let delay: number;
+    if (left > 0) {
+      retries.current = 0;
+      delay = left + AFTER_DUE_MS;
+    } else {
+      if (retries.current >= MAX_RETRIES) return;
+      retries.current += 1;
+      delay = RETRY_MS;
+    }
+    const timer = window.setTimeout(() => {
+      void load();
+    }, delay);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [nextRun, settled]);
 
   return { loaded, error, now, load, round };
 }

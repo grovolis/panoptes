@@ -290,30 +290,36 @@ function Sheet(props: {
   );
 }
 
-// The tab's icon is the page's own SVG link in index.html (the .ico beside it
-// is the fallback for browsers that read no SVG); one is made when a page has
-// none. It goes back to the plain icon when the shell leaves, so that the
-// sign-in page never keeps the attention one.
+// The tab's icons are the page's own links in index.html: the SVG, and the
+// .ico beside it for browsers that read no SVG. An SVG link is made when a
+// page has none. Both go back to the plain icon when the shell leaves, so that
+// the sign-in page never keeps the attention one.
+const SVG_ICON = 'link[rel="icon"][type="image/svg+xml"]';
+const ICO_ICON = 'link[rel="icon"][sizes="48x48"]';
+
+function setIcons(needs: number) {
+  document.head
+    .querySelector<HTMLLinkElement>(SVG_ICON)
+    ?.setAttribute("href", faviconHref(needs));
+  document.head
+    .querySelector<HTMLLinkElement>(ICO_ICON)
+    ?.setAttribute("href", faviconHref(needs, "ico"));
+}
+
 function useFavicon(needs: number) {
   useEffect(() => {
-    let link = document.head.querySelector<HTMLLinkElement>(
-      'link[rel="icon"][type="image/svg+xml"]',
-    );
-    if (link === null) {
-      link = document.createElement("link");
+    if (document.head.querySelector(SVG_ICON) === null) {
+      const link = document.createElement("link");
       link.rel = "icon";
       link.type = "image/svg+xml";
       document.head.appendChild(link);
     }
-    link.href = faviconHref(needs);
+    setIcons(needs);
   }, [needs]);
 
   useEffect(
     () => () => {
-      const link = document.head.querySelector<HTMLLinkElement>(
-        'link[rel="icon"][type="image/svg+xml"]',
-      );
-      if (link !== null) link.href = faviconHref(0);
+      setIcons(0);
     },
     [],
   );
