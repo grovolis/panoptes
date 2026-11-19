@@ -145,6 +145,8 @@ def default_verdicts(data: str) -> str:
                     "summary": "A synthetic problem.",
                     "cause": "A synthetic cause.",
                     "next_step": "A synthetic next step.",
+                    "action": "none",
+                    "action_reason": "A synthetic reason.",
                 }
                 for group in group_ids(data)
             ]

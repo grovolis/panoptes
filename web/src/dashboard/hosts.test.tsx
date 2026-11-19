@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
+import { clock } from "../format";
 import type { SourceView } from "./dashboard";
 import { HostList, hostWords, type Lane } from "./hosts";
 
@@ -94,4 +95,36 @@ test("a List row says what its figure counts", () => {
   const row = screen.getByRole("link", { name: /db-1/ });
   expect(row).toHaveAccessibleName(/1,234 lines an hour/);
   expect(row.querySelector(".rate .sr")).toHaveTextContent(/^lines an hour$/);
+});
+
+const NOW = Date.parse("2026-11-19T22:46:00");
+const UNTIL = Date.parse("2026-11-21T10:00:00");
+
+test("a learning host with nothing to show says until when it learns", () => {
+  const words = ["quiet", `Learning until ${clock(UNTIL, NOW)}`];
+  expect(hostWords(source({ learning_until_ms: UNTIL }), lane(), NOW)).toEqual(
+    words,
+  );
+  expect(
+    hostWords(source({ learning_until_ms: UNTIL }), lane({ can_wait: 2 }), NOW),
+  ).toEqual(words);
+});
+
+test("a need and a source state still win over learning", () => {
+  expect(
+    hostWords(
+      source({ state: "attention", learning_until_ms: UNTIL }),
+      lane({ need: { reason: "worse", title: "t", stream: "postgres" } }),
+      NOW,
+    ),
+  ).toEqual(["worse", "Worse, postgres"]);
+  expect(
+    hostWords(source({ state: "off", learning_until_ms: UNTIL }), lane(), NOW),
+  ).toEqual(["quiet", "Off"]);
+});
+
+test("a host that finished learning is Quiet again", () => {
+  expect(
+    hostWords(source({ learning_until_ms: NOW - 1 }), lane(), NOW),
+  ).toEqual(["quiet", "Quiet"]);
 });

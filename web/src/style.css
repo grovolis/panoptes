@@ -228,6 +228,10 @@ pre,
   letter-spacing: -0.035em;
 }
 
+a.brand {
+  text-decoration: none;
+}
+
 .brand-mark {
   display: block;
   width: auto;
@@ -5301,4 +5305,24 @@ td.act {
 
 .noise-table th {
   white-space: normal;
+}
+
+.suggestion strong {
+  font-weight: 600;
+}
+
+.suggestion .agent-details {
+  width: 100%;
+  margin-top: 8px;
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+.field.pin.suggested .select-box {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+}
+
+.assess {
+  padding: 0 var(--s4) var(--s4);
 }

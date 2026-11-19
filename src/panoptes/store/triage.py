@@ -3,6 +3,7 @@ decided, and keeping each issue's effective severity in step with the owner's pi
 
 from collections.abc import Collection
 from dataclasses import dataclass
+from typing import Any
 
 from sqlalchemy import func, insert, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -20,6 +21,7 @@ from panoptes.db.schema import (
 from panoptes.db.schema import stream_changes as stream_changes_table
 from panoptes.pipeline.lifecycle import AWAITING_VERDICT, Status
 from panoptes.pipeline.types import Level
+from panoptes.triage.actions import Action
 from panoptes.triage.request import Change, Sample
 from panoptes.triage.severity import Severity
 
@@ -72,16 +74,14 @@ def _level(value: int | None) -> str | None:
         return None
 
 
-async def pending_issues(conn: AsyncConnection, hour_ms: int) -> list[PendingIssue]:
-    """The issues waiting for a verdict (new, returned, worse and untriaged), hard rules first and
-    then the oldest, at most `MAX_PENDING`, with what triage needs to decide about them."""
+def _pending_select(hour_ms: int) -> Any:
     i = issues.c
     this_hour = (
         select(issue_hours.c.count)
         .where(issue_hours.c.issue_id == i.id, issue_hours.c.hour_ms == hour_ms)
         .scalar_subquery()
     )
-    rows = await conn.execute(
+    return (
         select(
             i.id,
             i.source_id,
@@ -111,40 +111,58 @@ async def pending_issues(conn: AsyncConnection, hour_ms: int) -> list[PendingIss
         )
         .join(sources, sources.c.id == i.source_id)
         .outerjoin(streams, streams.c.id == i.stream_id)
+    )
+
+
+def _pending(row: Any) -> PendingIssue:
+    return PendingIssue(
+        id=row.id,
+        source_id=row.source_id,
+        source_name=row.source_name,
+        source_learning_until_ms=row.learning_until_ms,
+        stream_id=row.stream_id,
+        stream_name=row.stream_name,
+        image=row.image,
+        stream_pin=row.stream_pin,
+        kind=row.kind,
+        key=row.key,
+        title=row.title,
+        level=_level(row.level),
+        hard_rule=row.hard_rule,
+        status=Status(row.status),
+        flapping=row.flapping,
+        during_learning=row.during_learning,
+        first_seen_ms=row.first_seen_ms,
+        last_seen_ms=row.last_seen_ms,
+        count=row.occurrences,
+        baseline_per_hour=row.baseline_per_hour,
+        muted_until_ms=row.muted_until_ms,
+        pin=row.pin,
+        this_hour=row.this_hour,
+        episode_started_ms=row.episode_started_ms,
+        escalated_ms=row.escalated_ms,
+    )
+
+
+async def pending_issues(conn: AsyncConnection, hour_ms: int) -> list[PendingIssue]:
+    """The issues waiting for a verdict (new, returned, worse and untriaged), hard rules first and
+    then the oldest, at most `MAX_PENDING`, with what triage needs to decide about them."""
+    i = issues.c
+    rows = await conn.execute(
+        _pending_select(hour_ms)
         .where(i.status.in_(_PENDING))
         .order_by(i.hard_rule.desc(), i.first_seen_ms, i.id)
         .limit(MAX_PENDING)
     )
-    return [
-        PendingIssue(
-            id=row.id,
-            source_id=row.source_id,
-            source_name=row.source_name,
-            source_learning_until_ms=row.learning_until_ms,
-            stream_id=row.stream_id,
-            stream_name=row.stream_name,
-            image=row.image,
-            stream_pin=row.stream_pin,
-            kind=row.kind,
-            key=row.key,
-            title=row.title,
-            level=_level(row.level),
-            hard_rule=row.hard_rule,
-            status=Status(row.status),
-            flapping=row.flapping,
-            during_learning=row.during_learning,
-            first_seen_ms=row.first_seen_ms,
-            last_seen_ms=row.last_seen_ms,
-            count=row.occurrences,
-            baseline_per_hour=row.baseline_per_hour,
-            muted_until_ms=row.muted_until_ms,
-            pin=row.pin,
-            this_hour=row.this_hour,
-            episode_started_ms=row.episode_started_ms,
-            escalated_ms=row.escalated_ms,
-        )
-        for row in rows
-    ]
+    return [_pending(row) for row in rows]
+
+
+async def issue_for_triage(
+    conn: AsyncConnection, issue_id: int, hour_ms: int
+) -> PendingIssue | None:
+    """One issue in any status, with what triage needs, for an assessment the owner asked for."""
+    row = (await conn.execute(_pending_select(hour_ms).where(issues.c.id == issue_id))).first()
+    return None if row is None else _pending(row)
 
 
 async def recent_samples(
@@ -203,6 +221,9 @@ class Verdict:
     model: str | None
     # The severity before any pin, kept so that a pin can change without another triage.
     base: Severity
+    # What the model suggested the owner does, for a verdict a model wrote.
+    action: Action | None = None
+    action_reason: str = ""
 
 
 @dataclass(frozen=True)
@@ -252,6 +273,7 @@ async def write_verdict(
     reason: str,
     baseline: bool,
     now_ms: int,
+    queue_alert: bool = True,
 ) -> Written | None:
     """Keep a verdict, only if the issue's status is still the one triage read, and say what was
     kept, or None if it was not. A pending issue becomes open. Whether it alerts is decided from
@@ -269,6 +291,8 @@ async def write_verdict(
         "model": verdict.model,
         "at_ms": now_ms,
         "base": str(verdict.base),
+        "action": None if verdict.action is None else str(verdict.action),
+        "action_reason": verdict.action_reason,
     }
     # The pins are read in the same statement, so that one set meanwhile is not written over.
     result = await conn.execute(
@@ -289,7 +313,8 @@ async def write_verdict(
     muted = (row.muted_until_ms or 0) > now_ms
     # The baseline was there before anyone was watching, and a mute set during the request is
     # the owner's last word.
-    alert = severity is Severity.ALERT and not baseline and not muted
+    # An assessment the owner asked for is one they are already looking at.
+    alert = severity is Severity.ALERT and not baseline and not muted and queue_alert
     detail = {
         "severity": str(severity),
         "by": verdict.by,

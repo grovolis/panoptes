@@ -16,6 +16,7 @@ import { hostInitials } from "../dashboard/tiles";
 import { ago, count, kindName, plural, sourceLabel } from "../format";
 import { byNetwork } from "../networks";
 import { Pattern } from "../pattern";
+import { LearnMore } from "../learning-note";
 import { Link, navigate, useQuery } from "../router";
 import { issueState } from "../states";
 import { StreamOptions, useSources } from "../streams";
@@ -934,6 +935,14 @@ export function IssueList() {
         title="Issues"
         meta={totals === null ? undefined : totalsSentence(totals)}
       />
+      {(sources ?? []).some((s) => s.learning_until_ms > Date.now()) && (
+        <p class="muted learning-note">
+          {
+            "Issues from sources that are still learning are listed here but not yet assessed or alerted on, so the Overview shows fewer. "
+          }
+          <LearnMore />
+        </p>
+      )}
       <form
         class="issue-tools"
         role="search"

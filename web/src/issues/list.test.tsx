@@ -1173,3 +1173,29 @@ test("a card's host name carries its whole self as a title", async () => {
   });
   expect(link.querySelector(".where b")).toHaveTextContent(name);
 });
+
+const LEARNING_LINE =
+  "Issues from sources that are still learning are listed here but not yet assessed or alerted on, so the Overview shows fewer.";
+
+test("while a source learns, the Issues page says why it holds more than the Overview", async () => {
+  open(
+    () => page([]),
+    "/issues",
+    streamsDashboard([
+      source({ learning_until_ms: Date.now() + 24 * 3_600_000 }),
+    ]),
+  );
+  const line = await screen.findByText(
+    /^Issues from sources that are still learning/,
+  );
+  expect(line).toHaveTextContent(LEARNING_LINE);
+  expect(
+    within(line).getByRole("link", { name: "What learning does" }),
+  ).toHaveAttribute("href", "/learning");
+});
+
+test("no learning line once every source has finished", async () => {
+  open(() => page([row()]), "/issues", streamsDashboard([source({})]));
+  await issueLink("Device not responding");
+  expect(screen.queryByText(/still learning/)).toBeNull();
+});

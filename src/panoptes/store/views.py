@@ -324,6 +324,10 @@ class IssueDetail:
     last_logged_ms: int | None
     # Exactly as stored; only the detail reads it, and the API shapes it.
     verdict: Any
+    source_learning_until_ms: int
+    source_kind: str
+    network: str | None
+    image: str | None
 
 
 def source_label(kind: str, name: str) -> str:
@@ -1550,7 +1554,17 @@ async def issue_row(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> Iss
 
 
 async def issue_detail(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> IssueDetail | None:
-    query = _row_query().add_columns(issues.c.verdict).where(issues.c.id == issue_id)
+    query = (
+        _row_query()
+        .add_columns(
+            issues.c.verdict,
+            sources.c.learning_until_ms,
+            sources.c.kind.label("source_kind"),
+            sources.c.network,
+            streams.c.image,
+        )
+        .where(issues.c.id == issue_id)
+    )
     row = (await conn.execute(query)).first()
     if row is None:
         return None
@@ -1610,6 +1624,10 @@ async def issue_detail(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> 
         first_logged_ms=logged[0],
         last_logged_ms=logged[1],
         verdict=row.verdict,
+        source_learning_until_ms=row.learning_until_ms,
+        source_kind=row.source_kind,
+        network=row.network,
+        image=row.image,
     )
 
 

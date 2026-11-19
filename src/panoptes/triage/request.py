@@ -69,7 +69,7 @@ class TriageGroup:
     first_seen_ms: int
     last_seen_ms: int
     rate_vs_baseline: float | None
-    reason: Literal["new", "worse", "returned", "untriaged", "baseline", "hard_rule"]
+    reason: Literal["new", "worse", "returned", "untriaged", "baseline", "hard_rule", "asked"]
     samples: Sequence[Sample]
     changes: Sequence[Change]
 

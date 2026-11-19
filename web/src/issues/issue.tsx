@@ -5,6 +5,8 @@ import { api, ApiError } from "../api";
 import type { Ref } from "../dashboard/dashboard";
 import { clock, count, rate, times } from "../format";
 import { BarsIcon, ClockIcon, CopyIcon, EyeIcon } from "../icons";
+import { LearnMore } from "../learning-note";
+import { type ModelStatus, ModelLine } from "../model-status";
 import { Pattern } from "../pattern";
 import { Link } from "../router";
 import { issueState, statusWord } from "../states";
@@ -62,6 +64,9 @@ export type Assessment = {
   at_ms: number | null;
   model_severity: Pin | null;
   base: Pin | null;
+  // One the page can act on, else null; never applied by the page.
+  action: string | null;
+  action_reason: string | null;
 };
 
 type Sample = { at_ms: number; slot: string; text: string };
@@ -82,6 +87,9 @@ export type IssueDetail = IssueRow & {
   first_logged_ms: number | null;
   last_logged_ms: number | null;
   assessment: Assessment | null;
+  source_learning_until_ms: number;
+  model?: ModelStatus;
+  agent_details?: string | null;
 };
 
 type Shown =
@@ -335,8 +343,124 @@ function Terms(props: { verdict: Assessment }) {
   );
 }
 
-function AssessmentPanel(props: { issue: IssueDetail }) {
+const SUGGESTIONS: Record<string, string> = {
+  mute_hour: "Mute for an hour",
+  mute_day: "Mute for a day",
+  mute_week: "Mute for a week",
+  ignore_pattern: "Ignore this pattern",
+  pin_ignore: "Set severity to Ignore",
+  pin_digest: "Set severity to Digest only",
+  pin_alert: "Set severity to Always alert",
+  resolve: "Mark resolved",
+  fix: "Fix the cause",
+};
+
+const AGENT_NOTE =
+  "Holds this issue's host and container names and sample log lines. It leaves Panoptes only when you paste it somewhere.";
+
+// Off or a dry run sends nothing; a failing provider may still answer.
+function canAssess(model: ModelStatus | undefined): boolean {
+  return (
+    model === undefined || model.state === "on" || model.state === "failing"
+  );
+}
+
+function AssessButton(props: {
+  issue: IssueDetail;
+  again: boolean;
+  onAssessed: (issue: IssueDetail) => void;
+}) {
+  const action = useAction();
+  const { model } = props.issue;
+  const able = canAssess(model);
+  return (
+    <div class="assess">
+      <div class="actions">
+        <Button
+          disabled={!able || action.busy}
+          onClick={() => {
+            void action.run(async () => {
+              const issue = await api<IssueDetail>(
+                "POST",
+                `/api/issues/${String(props.issue.id)}/assess`,
+              );
+              props.onAssessed(issue);
+            });
+          }}
+        >
+          {action.busy
+            ? "Assessing…"
+            : props.again
+              ? "Assess again"
+              : "Assess now"}
+        </Button>
+      </div>
+      {!able && model?.state === "dry_run" && (
+        <p class="muted model-line">
+          Dry run is on, so Assess now sends nothing to the model. See{" "}
+          <Link href="/settings/dry-run">Dry run</Link>.
+        </p>
+      )}
+      {!able && model !== undefined && model.state !== "dry_run" && (
+        <ModelLine status={model} />
+      )}
+      <ErrorAlert message={action.error} />
+    </div>
+  );
+}
+
+function Suggestion(props: { issue: IssueDetail; verdict: Assessment }) {
+  const { action, action_reason: reason } = props.verdict;
+  const said = action === null ? undefined : SUGGESTIONS[action];
+  if (said === undefined) return null;
+  const details = props.issue.agent_details ?? null;
+  return (
+    <div class="body suggestion">
+      <p>
+        <strong>{`Suggested: ${said}`}</strong>
+        {reason !== null && reason !== "" && <> {reason}</>}
+      </p>
+      {action === "fix" && details !== null && (
+        <>
+          <CopyButton text={details} label="Copy details for your agent" />
+          <p class="hint">{AGENT_NOTE}</p>
+          <textarea
+            class="agent-details"
+            aria-label="Details for your agent"
+            readOnly
+            rows={6}
+            value={details}
+          />
+        </>
+      )}
+    </div>
+  );
+}
+
+function AssessmentPanel(props: {
+  issue: IssueDetail;
+  onAssessed: (issue: IssueDetail) => void;
+}) {
   const { severity, assessment: verdict } = props.issue;
+  const until = props.issue.source_learning_until_ms;
+  const button = (
+    <AssessButton
+      issue={props.issue}
+      again={verdict !== null}
+      onAssessed={props.onAssessed}
+    />
+  );
+  if (verdict === null && until > Date.now()) {
+    return (
+      <Panel title="Assessment">
+        <p class="body">
+          {`Not assessed yet. ${props.issue.source.name} is still learning until ${clock(until)}: what its logs show is recorded but not sent to the model until then. Once learning ends this is assessed, and it alerts only if it gets worse or comes back. `}
+          <LearnMore />
+        </p>
+        {button}
+      </Panel>
+    );
+  }
   if (verdict === null) {
     return (
       <Panel title="Assessment">
@@ -344,6 +468,7 @@ function AssessmentPanel(props: { issue: IssueDetail }) {
           Not assessed yet. It is assessed when a run uses the model. See{" "}
           <Link href="/settings/model">Settings</Link>.
         </p>
+        {button}
       </Panel>
     );
   }
@@ -362,6 +487,8 @@ function AssessmentPanel(props: { issue: IssueDetail }) {
         </p>
       )}
       <Terms verdict={verdict} />
+      <Suggestion issue={props.issue} verdict={verdict} />
+      {button}
       {who !== undefined && (
         <div class="provenance byline">
           {[who, ...more].map((line) => (
@@ -586,6 +713,7 @@ function Details(props: {
         <PinSelect
           label="Severity for this issue"
           value={issue.pin as Pin | null}
+          suggested={issue.assessment?.action?.startsWith("pin_") === true}
           busy={props.busy}
           onChange={pinIssue}
         />
@@ -685,6 +813,7 @@ function Loaded(props: {
   onStart: () => void;
   onDone: (row: IssueRow, text: string, undo?: () => void) => void;
   onStreamPinned: (pin: Pin | null) => void;
+  onAssessed: (issue: IssueDetail) => void;
   result: string | null;
 }) {
   const { issue } = props;
@@ -729,7 +858,7 @@ function Loaded(props: {
       </p>
       <div class="issue-cols">
         <div class="issue-main">
-          <AssessmentPanel issue={issue} />
+          <AssessmentPanel issue={issue} onAssessed={props.onAssessed} />
           {issue.kind === "log" && <Occurrences issue={issue} />}
           <History events={issue.events} />
           <Samples issue={issue} />
@@ -855,6 +984,12 @@ export function Issue(props: { id: string }) {
             // The live region says it, so the toast does not.
             toast(pinned(pin), undefined, { announce: false });
             void load(true);
+          }}
+          onAssessed={(issue) => {
+            if (!here()) return;
+            setShown({ kind: "shown", issue });
+            setResult("Assessed.");
+            toast("Assessed.", undefined, { announce: false });
           }}
           onDone={(row, text, undo) => {
             if (!here()) return;

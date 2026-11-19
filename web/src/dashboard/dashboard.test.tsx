@@ -386,9 +386,10 @@ test("each verdict state shows its sentence as the page title", async () => {
     });
     const main = screen.getByRole("main");
     if (verdict.state === "learning") {
-      expect(within(main).getByText(/nas learns/)).toHaveTextContent(
-        `nas learns until ${clock(LEARNS_UNTIL)}`,
+      expect(within(main).getByText(/^Learning until/)).toHaveTextContent(
+        `Learning until ${clock(LEARNS_UNTIL)} (nas).`,
       );
+      expect(within(main).queryByText(/not raised as issues/)).toBeNull();
     }
     if (verdict.state === "empty") {
       expect(within(main).getByRole("link", { name: "Hosts" })).toHaveAttribute(
@@ -1247,4 +1248,44 @@ test("a failing heartbeat is said on the overview, with a link to its page", asy
   expect(line.textContent).toContain(clock(since));
   const link = within(line.closest("p") as HTMLElement).getByRole("link");
   expect(link).toHaveAttribute("href", "/settings/heartbeat");
+});
+
+const LEARNING_NOTE =
+  "Problems their logs show are recorded on the Issues page, but kept off this page and not sent to the model or alerted on until then. Health checks and crashes still show here.";
+
+test("the learning note shows while something needs attention", async () => {
+  const other = LEARNS_UNTIL + 12 * H;
+  open(
+    dashboard({
+      verdict: {
+        state: "attention",
+        needs: 3,
+        learning: [
+          { source_id: 1, name: "nas", until_ms: LEARNS_UNTIL },
+          { source_id: 2, name: "pi", until_ms: other },
+        ],
+      },
+      needs: [need(), need({ issue_id: 43 }), need({ issue_id: 44 })],
+    }),
+  );
+  await screen.findByRole("heading", {
+    level: 1,
+    name: "3 issues need your attention",
+  });
+  const note = screen.getByText(/^Learning until/);
+  expect(note).toHaveTextContent(
+    `Learning until ${clock(LEARNS_UNTIL)} (nas) and ${clock(other)} (pi). ${LEARNING_NOTE}`,
+  );
+  expect(
+    within(note).getByRole("link", { name: "What learning does" }),
+  ).toHaveAttribute("href", "/learning");
+});
+
+test("no learning note once no source learns", async () => {
+  open(dashboard({ verdict: { state: "quiet", learning: [] } }));
+  await screen.findByRole("heading", {
+    level: 1,
+    name: "Nothing needs your attention",
+  });
+  expect(screen.queryByText(/^Learning until/)).toBeNull();
 });

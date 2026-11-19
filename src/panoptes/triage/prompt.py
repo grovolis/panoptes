@@ -7,6 +7,7 @@ that varies goes in the data section, which `request.py` builds."""
 from collections.abc import Mapping
 from typing import Any
 
+from panoptes.triage.actions import Action
 from panoptes.triage.severity import Severity
 
 FIXED = """\
@@ -34,7 +35,8 @@ when, in UTC.
 or a health problem that got more serious. "returned" is a problem that had been resolved and \
 came back. "untriaged" is one first seen while no model was available. "baseline" is one of the \
 patterns learned when Panoptes was first installed. "hard_rule" is an observation that is always \
-reported whatever you say, so describe it as well as you can.
+reported whatever you say, so describe it as well as you can. "asked" is one the owner asked you \
+to assess; it may have been assessed before, and it may have stopped.
 - "samples": a few redacted example lines with the time of each, and the lines around them when \
 they are available.
 - "changes": recent changes to the same stream, such as an image that changed or a container that \
@@ -90,6 +92,16 @@ cause, say that. If a change is the likely cause, name it.
 and safe: where to look, what to check, what to change. Give an empty string for an "ignore" \
 group that needs no action. Do not tell the owner to do something risky or hard to undo without \
 saying so.
+- "action": the one thing the owner could do about the group in Panoptes itself, from this list. \
+"none": nothing needs doing in Panoptes. "mute_hour", "mute_day" or "mute_week": it is expected \
+for a while, such as during maintenance or a known slow recovery, and the owner can stop hearing \
+about it for that long. "ignore_pattern": log noise that will never matter, so that Panoptes \
+should stop recording the pattern; only for a group of kind "log". "pin_ignore", "pin_digest" or \
+"pin_alert": this group should always have that severity, whatever later assessments say. \
+"resolve": it has already stopped and needs nothing more. "fix": the cause needs changing on the \
+owner's system; "next_step" says what to do first. Choose "fix" for a real problem the owner \
+should put right, and a mute or an ignore only when you are confident nothing is lost by it.
+- "action_reason": one plain sentence of at most 200 characters on why that action fits.
 Write each group's verdict about that group alone; do not refer to other groups. The owner reads \
 each verdict on its own, without the other groups beside it. Do not quote clock times or dates; \
 say how long or how often instead. "For about an hour" and "since this morning" are fine. Write \
@@ -101,10 +113,11 @@ The shape of the answer
 Answer with one JSON object and nothing else, with no text before or after it and no code \
 fences. It has one key, "verdicts", whose value is a list with exactly one entry for each group \
 in the data, in any order, and no entry for any other label. Each entry is an object with exactly \
-these five keys and no others: "group", the label of the group as given in the data; "severity", \
-one of "ignore", "digest" or "alert"; "summary"; "cause"; and "next_step", all three strings as \
-described above. Every key is required in every entry. If you cannot assess a group, still give \
-it an entry, with severity "digest", and say in the summary that you could not assess it.
+these seven keys and no others: "group", the label of the group as given in the data; "severity", \
+one of "ignore", "digest" or "alert"; "summary"; "cause"; "next_step"; "action", one of the \
+actions listed above; and "action_reason", the strings as described above. Every key is \
+required in every entry. If you cannot assess a group, still give it an entry, with severity \
+"digest" and action "none", and say in the summary that you could not assess it.
 """
 
 _STRING: Mapping[str, str] = {"type": "string"}
@@ -122,8 +135,18 @@ SCHEMA: Mapping[str, Any] = {
                     "summary": _STRING,
                     "cause": _STRING,
                     "next_step": _STRING,
+                    "action": {"type": "string", "enum": [action.value for action in Action]},
+                    "action_reason": _STRING,
                 },
-                "required": ["group", "severity", "summary", "cause", "next_step"],
+                "required": [
+                    "group",
+                    "severity",
+                    "summary",
+                    "cause",
+                    "next_step",
+                    "action",
+                    "action_reason",
+                ],
                 "additionalProperties": False,
             },
         }

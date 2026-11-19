@@ -1,4 +1,5 @@
 import {
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -1688,5 +1689,209 @@ test("the chips in the page's heading are set on the scale, not at body size", (
   const plain = css.replace(/\s+/g, " ");
   expect(plain).toMatch(
     /\.page-head h1 \.tok \{[^}]*font-size: var\(--t-20\);/,
+  );
+});
+
+test("an unassessed issue of a learning source says why and what comes next", async () => {
+  const until = Date.now() + 2 * 24 * H;
+  open(detail({ source_learning_until_ms: until }));
+  const panel = await screen.findByRole("region", { name: "Assessment" });
+  expect(panel).toHaveTextContent(
+    `Not assessed yet. nas is still learning until ${clock(until)}: what its logs show is recorded but not sent to the model until then. Once learning ends this is assessed, and it alerts only if it gets worse or comes back.`,
+  );
+  expect(
+    within(panel).getByRole("link", { name: "What learning does" }),
+  ).toHaveAttribute("href", "/learning");
+  expect(within(panel).queryByRole("link", { name: "Settings" })).toBeNull();
+});
+
+test("an unassessed issue of a source that finished learning keeps the Settings sentence", async () => {
+  open(detail({ source_learning_until_ms: Date.now() - H }));
+  const panel = await screen.findByRole("region", { name: "Assessment" });
+  expect(panel).toHaveTextContent(
+    "Not assessed yet. It is assessed when a run uses the model. See Settings.",
+  );
+  expect(within(panel).queryByText(/still learning/)).toBeNull();
+});
+
+const MODEL_ON = {
+  state: "on",
+  reason: null,
+  sentence: null,
+  preset: "anthropic",
+  model: "claude-haiku-5-5",
+  priced: true,
+  last_error: null,
+};
+
+test("Assess now asks the hub and shows the assessment it returns", async () => {
+  const fetched = open(detail({ model: MODEL_ON }), {
+    "POST /api/issues/42/assess": {
+      body: assessed(
+        { action: "mute_day", action_reason: "A nightly retry." },
+        { model: MODEL_ON },
+      ),
+    },
+  });
+  const panel = await screen.findByRole("region", { name: "Assessment" });
+  fireEvent.click(within(panel).getByRole("button", { name: "Assess now" }));
+  expect(
+    await within(panel).findByText("Suggested: Mute for a day"),
+  ).toBeInTheDocument();
+  expect(panel).toHaveTextContent("A nightly retry.");
+  expect(fetched.to("POST /api/issues/42/assess")).toHaveLength(1);
+  // Nothing is applied.
+  expect(fetched.to("POST /api/issues/42/mute")).toHaveLength(0);
+  expect(screen.getByRole("button", { name: "Mute…" })).toHaveClass("primary");
+});
+
+test("while it is out the button says so", async () => {
+  open(detail({ model: MODEL_ON }), {
+    "POST /api/issues/42/assess": { hang: true },
+  });
+  const panel = await screen.findByRole("region", { name: "Assessment" });
+  fireEvent.click(within(panel).getByRole("button", { name: "Assess now" }));
+  expect(
+    await within(panel).findByRole("button", { name: "Assessing…" }),
+  ).toBeInTheDocument();
+});
+
+test("an assessed issue offers Assess again", async () => {
+  open(assessed({}, { model: MODEL_ON }));
+  const panel = await screen.findByRole("region", { name: "Assessment" });
+  expect(
+    within(panel).getByRole("button", { name: "Assess again" }),
+  ).toBeInTheDocument();
+});
+
+test("without the model the button is disabled and says why", async () => {
+  open(
+    detail({
+      model: {
+        ...MODEL_ON,
+        state: "off",
+        reason: "no_provider",
+        sentence:
+          "No model provider is set up, so Panoptes runs without the model.",
+      },
+    }),
+  );
+  const panel = await screen.findByRole("region", { name: "Assessment" });
+  expect(
+    within(panel).getByRole("button", { name: "Assess now" }),
+  ).toHaveAttribute("aria-disabled", "true");
+  expect(panel).toHaveTextContent(
+    "No model provider is set up, so Panoptes runs without the model.",
+  );
+});
+
+test("a refusal shows the hub's sentence and keeps the panel", async () => {
+  open(detail({ model: MODEL_ON }), {
+    "POST /api/issues/42/assess": {
+      status: 422,
+      body: {
+        detail: "The monthly spending cap was reached, so nothing was sent.",
+      },
+    },
+  });
+  const panel = await screen.findByRole("region", { name: "Assessment" });
+  fireEvent.click(within(panel).getByRole("button", { name: "Assess now" }));
+  expect(
+    await within(panel).findByText(
+      "The monthly spending cap was reached, so nothing was sent.",
+    ),
+  ).toBeInTheDocument();
+  expect(
+    within(panel).getByRole("button", { name: "Assess now" }),
+  ).toBeInTheDocument();
+});
+
+test("each action is said in the page's own words", async () => {
+  const words: [string, string][] = [
+    ["mute_hour", "Mute for an hour"],
+    ["mute_day", "Mute for a day"],
+    ["mute_week", "Mute for a week"],
+    ["ignore_pattern", "Ignore this pattern"],
+    ["pin_ignore", "Set severity to Ignore"],
+    ["pin_digest", "Set severity to Digest only"],
+    ["pin_alert", "Set severity to Always alert"],
+    ["resolve", "Mark resolved"],
+    ["fix", "Fix the cause"],
+  ];
+  for (const [action, said] of words) {
+    cleanup();
+    open(assessed({ action, action_reason: "Why." }, { model: MODEL_ON }));
+    const panel = await screen.findByRole("region", { name: "Assessment" });
+    expect(within(panel).getByText(`Suggested: ${said}`)).toBeInTheDocument();
+  }
+  for (const action of ["none", null]) {
+    cleanup();
+    open(assessed({ action, action_reason: "" }, { model: MODEL_ON }));
+    const panel = await screen.findByRole("region", { name: "Assessment" });
+    expect(within(panel).queryByText(/^Suggested:/)).toBeNull();
+  }
+});
+
+test("a fix offers the details for your agent", async () => {
+  const writeText = vi.fn(() => Promise.resolve());
+  Object.assign(navigator, { clipboard: { writeText } });
+  open(
+    assessed(
+      { action: "fix", action_reason: "It will not recover." },
+      { model: MODEL_ON, agent_details: "Panoptes found the problem below." },
+    ),
+  );
+  const panel = await screen.findByRole("region", { name: "Assessment" });
+  expect(panel).toHaveTextContent(
+    "Holds this issue's host and container names and sample log lines. It leaves Panoptes only when you paste it somewhere.",
+  );
+  expect(
+    within(panel).getByRole("textbox", { name: "Details for your agent" }),
+  ).toHaveValue("Panoptes found the problem below.");
+  fireEvent.click(
+    within(panel).getByRole("button", { name: "Copy details for your agent" }),
+  );
+  await waitFor(() => {
+    expect(writeText).toHaveBeenCalledWith("Panoptes found the problem below.");
+  });
+});
+
+test("no agent details, no copy button", async () => {
+  open(
+    assessed(
+      { action: "fix", action_reason: "Why." },
+      { model: MODEL_ON, agent_details: null },
+    ),
+  );
+  const panel = await screen.findByRole("region", { name: "Assessment" });
+  expect(
+    within(panel).queryByRole("button", {
+      name: "Copy details for your agent",
+    }),
+  ).toBeNull();
+});
+
+test("under a dry run the button says Assess now sends nothing", async () => {
+  open(
+    detail({
+      model: {
+        ...MODEL_ON,
+        state: "dry_run",
+        reason: "dry_run",
+        sentence:
+          "Dry run is on: requests are written to the hub's log instead of being sent.",
+      },
+    }),
+  );
+  const panel = await screen.findByRole("region", { name: "Assessment" });
+  const button = within(panel).getByRole("button", { name: "Assess now" });
+  expect(button).toHaveAttribute("aria-disabled", "true");
+  expect(panel).toHaveTextContent(
+    "Dry run is on, so Assess now sends nothing to the model.",
+  );
+  expect(panel).not.toHaveTextContent("written to the hub's log");
+  expect(within(panel).getByRole("link", { name: "Dry run" })).toHaveAttribute(
+    "href",
+    "/settings/dry-run",
   );
 });

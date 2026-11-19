@@ -92,6 +92,8 @@ async def test_owner_sets_up_the_model_and_reads_a_verdict(
         "summary": SUMMARY,
         "cause": "A synthetic cause.",
         "next_step": "A synthetic next step.",
+        "action": "none",
+        "action_reason": "A synthetic reason.",
     }
     provider.script(WithUsage(Verdicts([group]), {"input_tokens": 12_000, "output_tokens": 500}))
     summary = await run_once(engine, {source_id: source}, now_ms=clock.now_ms, box=BOX)

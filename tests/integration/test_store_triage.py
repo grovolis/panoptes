@@ -15,6 +15,8 @@ from panoptes.store.pipeline import update_issue
 from panoptes.store.triage import (
     Verdict,
     Written,
+    issue_for_triage,
+    pending_issues,
     refresh_severity,
     settle_untriaged,
     write_verdict,
@@ -104,6 +106,8 @@ async def test_a_verdict_opens_the_issue_and_is_kept(seed: Seed) -> None:
         "model": "example-model",
         "at_ms": seed.now_ms,
         "base": "alert",
+        "action": None,
+        "action_reason": "",
     }
     assert await events(seed.engine, issue) == [
         (
@@ -209,3 +213,32 @@ async def test_an_issue_that_stays_open_keeps_its_severity(seed: Seed) -> None:
     async with seed.engine.begin() as conn:
         await update_issue(conn, issue_id, state)
     assert (await row(seed.engine, issue_id)).severity == "digest"
+
+
+async def test_issue_for_triage_reads_one_issue_in_any_status(seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    pending = await seed.issue(source, stream, "ERROR pending", status="untriaged")
+    opened = await seed.issue(source, stream, "ERROR open", status="open")
+    done = await seed.issue(source, None, "ERROR done", status="resolved")
+    async with seed.engine.connect() as conn:
+        (expected,) = await pending_issues(conn, 0)
+        assert await issue_for_triage(conn, pending, 0) == expected
+        found_open = await issue_for_triage(conn, opened, 0)
+        found_done = await issue_for_triage(conn, done, 0)
+        assert await issue_for_triage(conn, 999_999, 0) is None
+    assert found_open is not None and found_open.status is Status.OPEN
+    assert found_open.stream_name == "app"
+    assert found_done is not None and found_done.status is Status.RESOLVED
+    assert found_done.stream_id is None
+
+
+async def test_a_verdict_can_be_written_without_queuing_an_alert(seed: Seed) -> None:
+    source = await seed.source()
+    issue = await seed.issue(source, None, "ERROR x", status="untriaged")
+    written = await write(seed.engine, issue, "untriaged", verdict(), queue_alert=False)
+    assert written == Written(Severity.ALERT, False)
+    async with seed.engine.connect() as conn:
+        queued = (await conn.execute(sa.select(schema.alert_queue))).all()
+    assert queued == []
+    assert (await events(seed.engine, issue))[-1][1]["alert"] is False

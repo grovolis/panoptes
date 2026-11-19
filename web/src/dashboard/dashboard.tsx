@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { clock, count, midnight, plural } from "../format";
+import { LearningNote, type LearningSource } from "../learning-note";
 import type { ModelStatus } from "../model-status";
 import { Link } from "../router";
 import { type DashboardHeartbeat, HeartbeatLine } from "../settings/heartbeat";
@@ -29,7 +30,7 @@ type Verdict = {
   sources: number;
   last_run_ms: number | null;
   next_run_ms: number | null;
-  learning: { source_id: number; name: string; until_ms: number }[];
+  learning: LearningSource[];
 };
 
 export type Need = {
@@ -256,8 +257,8 @@ function sentence(verdict: Verdict): string {
 }
 
 // The line under the title already says when the hub read and reads next.
-function Explanation(props: { verdict: Verdict; needs: Need[]; now: number }) {
-  const { verdict, now } = props;
+function Explanation(props: { verdict: Verdict; needs: Need[] }) {
+  const { verdict } = props;
   switch (verdict.state) {
     case "quiet":
       return null;
@@ -273,21 +274,7 @@ function Explanation(props: { verdict: Verdict; needs: Need[]; now: number }) {
       );
     }
     case "learning":
-      return (
-        <>
-          <p class="muted">
-            The log patterns a source shows while it learns are taken as normal,
-            not raised as issues.
-          </p>
-          <ul class="learning">
-            {verdict.learning.map((s) => (
-              <li key={s.source_id}>
-                {s.name} learns until {clock(s.until_ms, now)}
-              </li>
-            ))}
-          </ul>
-        </>
-      );
+      return null;
     case "reading":
       return <p class="muted">The first run has not finished yet.</p>;
     case "empty":
@@ -376,8 +363,8 @@ export function Dashboard(props: {
           <Explanation
             verdict={loaded.body.verdict}
             needs={loaded.body.needs}
-            now={now}
           />
+          <LearningNote learning={loaded.body.verdict.learning} now={now} />
           <Stale loaded={loaded} error={error} now={now} />
           <HeartbeatLine heartbeat={loaded.body.heartbeat} now={now} />
         </div>

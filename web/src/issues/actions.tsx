@@ -46,12 +46,14 @@ export function PinSelect(props: {
   value: Pin | null;
   busy?: boolean;
   hint?: string;
+  // The pin the model suggested, which marks the field.
+  suggested?: boolean;
   onChange: (pin: Pin | null) => void;
 }) {
   const id = useId();
   const hintId = useId();
   return (
-    <div class="field pin">
+    <div class={props.suggested === true ? "field pin suggested" : "field pin"}>
       <label for={id}>{props.label}</label>
       <Select
         id={id}
@@ -116,6 +118,8 @@ export function Actions(props: {
   const logs = surrounding(issue);
   const resolved = issue.status === "resolved";
   const ignorable = issue.kind === "log" && issue.stream !== null && !resolved;
+  // The model's suggestion marks its control; nothing is done until it is used.
+  const suggested = issue.assessment?.action ?? null;
 
   useEffect(() => {
     if (menu === "mute") {
@@ -275,6 +279,7 @@ export function Actions(props: {
         {!resolved && (
           <Button
             icon={<CheckIcon />}
+            primary={suggested === "resolve"}
             disabled={props.busy}
             onClick={() => {
               post("resolve", () => "Marked resolved.");
@@ -299,7 +304,9 @@ export function Actions(props: {
           <button
             ref={first}
             type="button"
-            class="btn"
+            class={
+              suggested?.startsWith("mute_") === true ? "btn primary" : "btn"
+            }
             aria-expanded={menu === "mute" ? "true" : "false"}
             aria-controls={menuId}
             aria-disabled={props.busy ? "true" : undefined}
@@ -318,7 +325,7 @@ export function Actions(props: {
           <button
             ref={ignoreButton}
             type="button"
-            class="btn"
+            class={suggested === "ignore_pattern" ? "btn primary" : "btn"}
             aria-expanded={menu === "ignore" ? "true" : "false"}
             aria-controls={confirmId}
             aria-disabled={props.busy ? "true" : undefined}

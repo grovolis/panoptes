@@ -144,7 +144,15 @@ def test_schema_asks_for_exactly_the_keys_the_parser_takes() -> None:
     assert SCHEMA["additionalProperties"] is False
     assert SCHEMA["required"] == ["verdicts"]
     assert item["additionalProperties"] is False
-    assert item["required"] == ["group", "severity", "summary", "cause", "next_step"]
+    assert item["required"] == [
+        "group",
+        "severity",
+        "summary",
+        "cause",
+        "next_step",
+        "action",
+        "action_reason",
+    ]
     assert item["properties"]["severity"]["enum"] == ["ignore", "digest", "alert"]
 
 

@@ -9,16 +9,22 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, StrictInt, StrictStr
 
 from panoptes.api.params import MAX_ID, choice, path_id, whole_number
+from panoptes.model.status import model_status
 from panoptes.pipeline.patterns import PatternProblem, compile_user_pattern
+from panoptes.pipeline.types import Level
 from panoptes.store import actions
 from panoptes.store.views import (
     MAX_LIST,
     MUTED_FOREVER,
+    IssueDetail,
     IssueRow,
     issue_detail,
     issue_row,
     list_issues,
 )
+from panoptes.triage.actions import Action, fits
+from panoptes.triage.agent_text import AgentFacts, agent_text
+from panoptes.triage.assess import ALREADY_ASSESSING, assess_issue
 
 NO_SUCH_ISSUE = "No such issue."
 NO_SUCH_RULE = "No such rule."
@@ -44,6 +50,8 @@ ASSESSMENT_KEYS = (
     "at_ms",
     "model_severity",
     "base",
+    "action",
+    "action_reason",
 )
 
 router = APIRouter()
@@ -58,6 +66,57 @@ def assessment_body(verdict: Any) -> dict[str, Any] | None:
     if not isinstance(verdict, dict):
         return None
     return {key: verdict.get(key) for key in ASSESSMENT_KEYS}
+
+
+def _shown_action(found: IssueDetail) -> Action | None:
+    """The suggestion to show: one the issue's page can act on, else none. The stored verdict
+    keeps what the model said."""
+    raw = found.verdict.get("action") if isinstance(found.verdict, dict) else None
+    try:
+        action = None if raw is None else Action(raw)
+    except ValueError:
+        return None
+    row = found.issue
+    stream_id = None if row.stream is None else row.stream.id
+    shown = fits(action, kind=row.kind, stream_id=stream_id, status=row.status, muted=row.muted)
+    return action if shown else None
+
+
+def _level_name(level: int | None) -> str | None:
+    try:
+        return None if level is None else Level(level).name.lower()
+    except ValueError:
+        return None
+
+
+def _agent_details(found: IssueDetail) -> str | None:
+    verdict = found.verdict
+    if _shown_action(found) is not Action.FIX or not isinstance(verdict, dict):
+        return None
+    row = found.issue
+    last_hour = found.hours[-1].count if found.hours else 0
+    usual = found.baseline_per_hour
+    return agent_text(
+        AgentFacts(
+            source_kind=found.source_kind,
+            issue_kind=row.kind,
+            level=_level_name(row.level),
+            count=row.count,
+            first_seen_ms=row.first_seen_ms,
+            last_seen_ms=row.last_seen_ms,
+            rate_vs_baseline=last_hour / usual if usual else None,
+            source_name=row.source.name,
+            network=found.network,
+            stream_name=None if row.stream is None else row.stream.name,
+            image=found.image,
+            title=row.title,
+            changes=[(c.at_ms, c.kind, c.detail) for c in found.changes],
+            summary=str(verdict.get("summary") or ""),
+            cause=str(verdict.get("cause") or ""),
+            next_step=str(verdict.get("next_step") or ""),
+            samples=[s.text for s in found.samples],
+        )
+    )
 
 
 def parse_issue_id(raw: str) -> int:
@@ -120,13 +179,17 @@ async def issues(request: Request) -> JSONResponse:
     )
 
 
-@router.get("/api/issues/{issue_id}")
-async def issue(request: Request, issue_id: str) -> JSONResponse:
-    wanted = parse_issue_id(issue_id)
+async def _detail(request: Request, wanted: int) -> JSONResponse:
+    now_ms = request.app.state.clock()
     async with request.app.state.engine.connect() as conn:
-        found = await issue_detail(conn, wanted, now_ms=request.app.state.clock())
+        found = await issue_detail(conn, wanted, now_ms=now_ms)
+        status = await model_status(conn, request.app.state.box, now_ms)
     if found is None:
         raise HTTPException(status_code=404, detail=NO_SUCH_ISSUE)
+    assessment = assessment_body(found.verdict)
+    if assessment is not None:
+        shown = _shown_action(found)
+        assessment["action"] = None if shown is None else str(shown)
     body = issue_body(found.issue)
     body.update(
         samples=[dataclasses.asdict(s) for s in found.samples],
@@ -136,9 +199,38 @@ async def issue(request: Request, issue_id: str) -> JSONResponse:
         changes=[dataclasses.asdict(c) for c in found.changes],
         first_logged_ms=found.first_logged_ms,
         last_logged_ms=found.last_logged_ms,
-        assessment=assessment_body(found.verdict),
+        assessment=assessment,
+        source_learning_until_ms=found.source_learning_until_ms,
+        model=dataclasses.asdict(status),
+        agent_details=_agent_details(found),
     )
     return JSONResponse(body)
+
+
+@router.get("/api/issues/{issue_id}")
+async def issue(request: Request, issue_id: str) -> JSONResponse:
+    return await _detail(request, parse_issue_id(issue_id))
+
+
+@router.post("/api/issues/{issue_id}/assess")
+async def assess(request: Request, issue_id: str) -> JSONResponse:
+    wanted = parse_issue_id(issue_id)
+    state = request.app.state
+    found = await assess_issue(
+        state.engine,
+        state.box,
+        wanted,
+        state.clock(),
+        redactor=state.redactor,
+        assessing=state.assessing,
+    )
+    if found.refused == NO_SUCH_ISSUE:
+        raise HTTPException(status_code=404, detail=NO_SUCH_ISSUE)
+    if found.refused == ALREADY_ASSESSING:
+        raise HTTPException(status_code=409, detail=ALREADY_ASSESSING)
+    if found.refused is not None:
+        raise HTTPException(status_code=422, detail=found.refused)
+    return await _detail(request, wanted)
 
 
 # --- actions -----------------------------------------------------------------------------------

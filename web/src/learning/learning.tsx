@@ -404,6 +404,26 @@ export function Learning() {
   return (
     <>
       <PageHead title="Learning" />
+      <Panel title="What learning does">
+        <div class="body">
+          <h3>While a source learns</h3>
+          <p>
+            Panoptes records every problem a learning source&apos;s logs show
+            and lists it on the Issues page, but keeps it off the Overview, does
+            not send it to the model and never alerts on it. Health checks, such
+            as Home Assistant&apos;s repairs and offline devices, and crashes,
+            restart loops and running out of memory are reported straight away.
+          </p>
+          <h3>When learning ends</h3>
+          <p>
+            Problems still open from learning are assessed by the model a few at
+            a time and never alert on their own: they were there before Panoptes
+            was watching. One that gets worse or comes back after learning ends
+            is a real change, and alerts as usual. New problems are assessed as
+            they appear.
+          </p>
+        </div>
+      </Panel>
       <p role="status" aria-live="polite" class="result notice ok">
         {result}
       </p>
