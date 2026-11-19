@@ -559,6 +559,8 @@ function ModelProvider(props: { onContinue: () => void }) {
   const { busy, error, setError, run } = useAction();
   const id = useId();
   const pendingKey = useRef<(() => Promise<boolean>) | null>(null);
+  // A key typed and not yet saved lets the step go on: Continue saves it first.
+  const [keyTyped, setKeyTyped] = useState(false);
 
   useEffect(() => {
     Promise.all([
@@ -593,7 +595,7 @@ function ModelProvider(props: { onContinue: () => void }) {
   const blocked =
     presets === null ||
     (preset !== undefined &&
-      ((preset.key_required && keys[preset.id] !== true) ||
+      ((preset.key_required && keys[preset.id] !== true && !keyTyped) ||
         (needsAddress(preset) && value.base_url === null) ||
         (modelShown && value.model === null)));
 
@@ -685,6 +687,7 @@ function ModelProvider(props: { onContinue: () => void }) {
                 preset={preset}
                 keySet={keys[preset.id] ?? false}
                 pending={pendingKey}
+                onTyped={setKeyTyped}
                 usedBy={["triage", "digest"]}
                 onChanged={(keySet) => {
                   setKeys((was) => ({ ...was, [preset.id]: keySet }));

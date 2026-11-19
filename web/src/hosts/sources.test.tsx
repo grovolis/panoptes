@@ -757,6 +757,36 @@ test("known networks are offered", async () => {
   expect(offered()).toEqual(["Office", "Warehouse"]);
 });
 
+test("says once when the hosts' activity cannot be read, and still lists them", async () => {
+  await openPage([docker(), home()], {
+    "GET /api/sources/lanes": { status: 500, body: { detail: "Busy." } },
+  });
+  expect(
+    await screen.findByText("The hosts' activity could not be read."),
+  ).toHaveClass("muted");
+  expect(
+    screen.getAllByText("The hosts' activity could not be read."),
+  ).toHaveLength(1);
+  expect(row("nas")).toBeInTheDocument();
+  expect(row("Home Assistant")).toBeInTheDocument();
+});
+
+test("a row's boxes with nothing to show add no gap and keep their live regions", async () => {
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  // An empty live region is not :empty's kind of empty box, so the rule
+  // looks for a child with something in it.
+  expect(plain).toMatch(
+    /\.hosts-page \.hrow-boxes:not\(:has\(> :not\(:empty\)\)\) \{\s*position: absolute;\s*\}/,
+  );
+  expect(plain).not.toMatch(/\.hrow-boxes:empty/);
+  await openPage([docker(), home()]);
+  const boxes = manage("Home Assistant").querySelector(".hrow-boxes");
+  expect(boxes?.querySelectorAll('[role="status"]').length).toBeGreaterThan(0);
+  expect(
+    [...(boxes?.children ?? [])].every((child) => child.textContent === ""),
+  ).toBe(true);
+});
+
 test("a long name and network wrap", async () => {
   // Every block whose selector list ends with this selector.
   const rule = (selector: string) => {

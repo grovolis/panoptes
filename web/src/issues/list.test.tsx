@@ -542,6 +542,96 @@ test("test_one_member_left_is_an_ordinary_row", async () => {
   expect(document.querySelector("button.tr")).toBeNull();
 });
 
+test("ungrouped, a fold's members are rows of their own, so its link to the rest lists them", async () => {
+  const key = "4:repair:new";
+  open(
+    () =>
+      page(
+        [0, 1, 2].map((n) =>
+          row({
+            id: 30 - n,
+            title: `Repair ${String(n)}`,
+            source: { id: 4, name: "ha-frontdesk" },
+            stream: null,
+            kind: "observation",
+            level: null,
+            fold: key,
+          }),
+        ),
+        {
+          folds: [
+            { key, label: "12 repairs are open in Home Assistant", count: 12 },
+          ],
+        },
+      ),
+    "/issues?source=4&kind=observation&group=none",
+  );
+  expect(await issueLink("Repair 0")).toHaveAttribute("href", "/issues/30");
+  expect(await issueLink("Repair 2")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /repairs are open/ })).toBeNull();
+  expect(screen.queryByText(/more of the same kind/)).toBeNull();
+});
+
+test("the count of rows shown stays below the last page in every grouping", async () => {
+  open(() => page([row({ id: 2 }), row({ id: 1, title: "Second" })]));
+  await issueLink("Second");
+  const list = screen.getByRole("region", { name: "open issues" });
+  expect(list.querySelector(".list-foot")).toHaveTextContent("2 issues shown.");
+  expect(within(list).queryByRole("button", { name: "Load more" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "None" }));
+  expect(list.querySelector(".list-foot")).toHaveTextContent("2 issues shown.");
+});
+
+test("without a host heading, a row names its host as the hub does", async () => {
+  open(
+    () =>
+      page([
+        row({
+          id: 3,
+          title: "Unit changed",
+          source: { id: 4, name: "ha-frontdesk" },
+          stream: null,
+          kind: "observation",
+          level: null,
+        }),
+      ]),
+    "/issues?group=state",
+    streamsDashboard([
+      source({ id: 4, name: "ha-frontdesk", kind: "home_assistant" }),
+    ]),
+  );
+  const link = await issueLink("Unit changed");
+  await waitFor(() => {
+    expect(link.querySelector(".where b")).toHaveTextContent(
+      "Home Assistant · ha-frontdesk",
+    );
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Host" }));
+  // Under its heading the host is not named again.
+  expect(
+    (await issueLink("Unit changed")).querySelector(".where b"),
+  ).toBeNull();
+});
+
+test("the list's own rules are held to its rows and a touch screen", () => {
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  // Rules the Issues list added reach no other screen's rows or switch.
+  expect(plain).not.toMatch(/(^|[},]\s*)\.tr \.where span:first-child/m);
+  expect(plain).not.toMatch(/(^|[},]\s*)\.view-switch button \+ button:not/m);
+  expect(plain).toMatch(/\.tr\.itr \.where span:first-child::before/);
+  expect(plain).toMatch(
+    /\.group-by \.view-switch button \+ button:not\(:last-child\)/,
+  );
+  const coarse = [...plain.matchAll(/@media \(pointer: coarse\) \{/g)].map(
+    (m) => plain.slice(m.index, plain.indexOf("\n}", m.index)),
+  );
+  expect(
+    coarse.some((block) =>
+      /[,\s]\.more-filters summary\s*\{[^}]*min-height: 44px;/.test(block),
+    ),
+  ).toBe(true);
+});
+
 test("test_more_filters_holds_stream_and_level", async () => {
   open(() => page([row()]));
   await issueLink("Device not responding");

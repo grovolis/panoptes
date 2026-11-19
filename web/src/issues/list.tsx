@@ -407,7 +407,11 @@ function Where(props: { issue: IssueRow; context: RowContext }) {
   const { issue, context } = props;
   return (
     <span class="where">
-      {!context.named && <b>{issue.source.name}</b>}
+      {!context.named && (
+        <b>
+          {sourceLabel(context.kinds.get(issue.source.id), issue.source.name)}
+        </b>
+      )}
       <span>{streamText(issue, context.kinds)}</span>
     </span>
   );
@@ -945,18 +949,22 @@ export function IssueList() {
               now={now}
             />
           )}
-          {shown.page.next !== null && (
+          {shown.page.issues.length > 0 && (
             <div class="list-foot">
               <span>{plural(shown.page.issues.length, "issue")} shown.</span>
-              <ErrorAlert message={more.error} />
-              <Button
-                disabled={more.busy}
-                onClick={() => {
-                  loadMore(shown.page);
-                }}
-              >
-                Load more
-              </Button>
+              {shown.page.next !== null && (
+                <>
+                  <ErrorAlert message={more.error} />
+                  <Button
+                    disabled={more.busy}
+                    onClick={() => {
+                      loadMore(shown.page);
+                    }}
+                  >
+                    Load more
+                  </Button>
+                </>
+              )}
             </div>
           )}
         </section>
@@ -972,7 +980,12 @@ function Listed(props: {
   kinds: Map<number, string>;
   now: number;
 }) {
-  const items = itemsOf(props.page.issues, props.page.folds);
+  // Ungrouped, every member is its own row: that is where a fold's link to
+  // the rest of its kind leads.
+  const items = itemsOf(
+    props.page.issues,
+    props.group === "none" ? [] : props.page.folds,
+  );
   const base = { kinds: props.kinds, now: props.now };
   const named = props.group === "host";
   return (

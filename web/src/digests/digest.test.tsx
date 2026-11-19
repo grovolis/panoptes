@@ -207,13 +207,15 @@ test("each item leads with its state as a mark and a word", async () => {
   );
   await screen.findByRole("heading", { level: 1, name: /^Digest for/ });
   const stateIn = (region: string) =>
-    screen.getByRole("region", { name: region }).querySelector("li .state");
+    screen.getByRole("region", { name: region }).querySelector("li > .state");
   expect(stateIn("New")).toHaveClass("new");
   expect(stateIn("New")).toHaveTextContent("New");
   expect(stateIn("Worse")).toHaveClass("worse");
   expect(stateIn("Still open")).toHaveClass("quiet");
   expect(stateIn("Still open")).toHaveTextContent("Still open");
   expect(stateIn("Fixed")).toHaveClass("done");
+  // The state is the row's first cell, with no wrapper that has no rule.
+  expect(document.querySelector(".digest-st")).toBeNull();
   expect(deletedClassesIn()).toEqual([]);
 });
 

@@ -2,6 +2,7 @@ import { render, screen, within } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import { App } from "../app";
+import css from "../style.css?raw";
 import { signedInRoutes, stubApi } from "../test-helpers";
 
 const MIN = 60_000;
@@ -285,6 +286,26 @@ test("a host lists its open issues and links to all of them", async () => {
   expect(
     within(section).getByRole("link", { name: "All issues on this host" }),
   ).toHaveAttribute("href", "/issues?source=3&status=all");
+});
+
+test("the host page's rows are styled under its own class", async () => {
+  openWith({ [ISSUES]: { body: { issues: [issue()], next: null } } });
+  const first = await screen.findByRole("link", {
+    name: /Replication is falling further behind/,
+  });
+  expect(first.closest(".host-page")).not.toBeNull();
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  // Every rule for these rows is under the page's class.
+  for (const found of plain.matchAll(/([^{}]*)\.tr\.hiss[^{]*\{/g)) {
+    expect(
+      found[1]
+        ?.trim()
+        .split(/[\s,]+/)
+        .at(-1),
+    ).toBe(".host-page");
+  }
+  // The wrapper adds no box of its own, so the page's gaps stay as they were.
+  expect(plain).toMatch(/\n\.host-page \{\s*display: contents;\s*\}/);
 });
 
 test("a host with nothing open says so", async () => {

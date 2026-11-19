@@ -427,6 +427,37 @@ test("a refused key is cleared and the reason shown under the field", async () =
   expect(document.body.innerHTML).not.toContain(KEY);
 });
 
+test("a refused key still counts as not saved, and is not sent again empty", async () => {
+  const fetched = await openModel(
+    {
+      "PUT /api/settings/model/keys/anthropic": {
+        status: 422,
+        body: {
+          detail: "Some settings are not valid.",
+          fields: {
+            key: "Must be 1 to 500 ASCII letters, digits or symbols, with no spaces.",
+          },
+        },
+      },
+    },
+    settings({ triage: job({ preset: "anthropic", key_set: false }) }),
+  );
+  expect(saveSentence()).toBe("Nothing has changed yet.");
+  fill("Key", KEY);
+  press("Save key");
+  await screen.findByText(
+    "Must be 1 to 500 ASCII letters, digits or symbols, with no spaces.",
+  );
+  expect(saveSentence()).toBe("You have unsaved changes.");
+  press("Save changes");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The key was not saved, so nothing else was.",
+  );
+  expect(fetched.to("PUT /api/settings/model/keys/anthropic")).toHaveLength(1);
+  expect(saveSentence()).toBe("You have unsaved changes.");
+  expect(document.body.innerHTML).not.toContain(KEY);
+});
+
 test("says a key is set and removes it after confirming", async () => {
   const fetched = await openModel({
     "DELETE /api/settings/model/keys/anthropic": { body: { key_set: false } },

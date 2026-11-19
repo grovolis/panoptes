@@ -458,15 +458,19 @@ export function KeyField(props: {
   }
 
   async function send(): Promise<boolean> {
-    // Out of the field before the request goes, whatever comes back.
+    // A refused key left the field empty and is still not saved: there is
+    // nothing to send until one is typed again.
+    if (typed && (field.current?.value ?? "") === "") return false;
+    // Out of the field before the request goes, whatever comes back. Until
+    // the hub takes it, the key still counts as typed and not saved.
     const sent = take(field);
-    noteTyped(false);
     setRefusal(undefined);
     setError(null);
     try {
       const answer = await api<{ key_set: boolean }>("PUT", path, {
         key: sent,
       });
+      noteTyped(false);
       setReplacing(false);
       props.onChanged(answer.key_set);
       return true;

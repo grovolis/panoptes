@@ -181,6 +181,8 @@ test("shows the hub's refusal beside the field", async () => {
   expect(screen.getByRole("alert")).toHaveTextContent(
     "Those settings are not valid.",
   );
+  // Nothing was saved, so the change is still the owner's to save.
+  expect(saveSentence()).toBe("You have unsaved changes.");
 });
 
 test("shows the gate's reason", async () => {

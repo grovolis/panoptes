@@ -987,6 +987,32 @@ function ChannelRow(props: {
     });
   }
 
+  // Beside the stored address while there is one, else with the other actions.
+  const replaceButton = (
+    <RowButton
+      label={`Replace address of ${channel.name}`}
+      expanded={open === "replace"}
+      buttonRef={triggers.replace}
+      onClick={() => {
+        toggle("replace");
+      }}
+    >
+      Replace address
+    </RowButton>
+  );
+  const removeButton = (
+    <RowButton
+      label={`Remove ${channel.name}`}
+      expanded={open === "remove"}
+      buttonRef={triggers.remove}
+      onClick={() => {
+        toggle("remove");
+      }}
+    >
+      Remove
+    </RowButton>
+  );
+
   return (
     <li class="channel">
       <div class="channel-head">
@@ -996,11 +1022,7 @@ function ChannelRow(props: {
       </div>
       <p class="channel-meta">
         <span>{assignmentWords(channel)}</span>
-        {channel.address_set ? (
-          <span class="muted">Address set</span>
-        ) : (
-          <State mark="new">No address</State>
-        )}
+        {!channel.address_set && <State mark="new">No address</State>}
       </p>
       {!channel.enabled && (
         <p class="hint">
@@ -1032,27 +1054,21 @@ function ChannelRow(props: {
         >
           Change assignment
         </RowButton>
-        <RowButton
-          label={`Replace address of ${channel.name}`}
-          expanded={open === "replace"}
-          buttonRef={triggers.replace}
-          onClick={() => {
-            toggle("replace");
-          }}
-        >
-          Replace address
-        </RowButton>
-        <RowButton
-          label={`Remove ${channel.name}`}
-          expanded={open === "remove"}
-          buttonRef={triggers.remove}
-          onClick={() => {
-            toggle("remove");
-          }}
-        >
-          Remove
-        </RowButton>
+        {!channel.address_set && replaceButton}
+        {!channel.address_set && removeButton}
       </div>
+      {channel.address_set && (
+        <div class="secret-row">
+          <p>
+            <b>An address is stored.</b>
+            <span>It is sealed on the hub and never shown again.</span>
+          </p>
+          <div class="actions">
+            {replaceButton}
+            {removeButton}
+          </div>
+        </div>
+      )}
       <TestResult outcome={outcome} />
       <ErrorAlert message={testing.error} />
       <p role="status" aria-live="polite" class="result notice ok">

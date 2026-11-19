@@ -285,6 +285,38 @@ test("the custom values' save bar says whether anything has changed", async () =
   expect(saveSentence("Save values")).toBe("You have unsaved changes.");
 });
 
+test("a custom value that waits for a restart is announced", async () => {
+  await open({
+    "GET /api/settings/pipeline": {
+      body: { ...pipeline, after_restart: ["triage_samples"] },
+    },
+    "PATCH /api/settings/pipeline": {
+      body: {
+        ...pipeline,
+        values: { ...VALUES, triage_samples: 5 },
+        after_restart: ["triage_samples"],
+      },
+    },
+  });
+  const form = screen
+    .getByRole("button", { name: "Save values" })
+    .closest("form") as HTMLElement;
+  // The region is there before the note, so that a screen reader hears it.
+  const note = within(form)
+    .getAllByRole("status")
+    .find((region) => region.classList.contains("notice"));
+  expect(note).toBeDefined();
+  expect(note?.textContent).toBe("");
+  fill("Sample lines sent with each problem", "5");
+  press("Save values");
+  await waitFor(() => {
+    expect(note).toHaveTextContent(
+      "The change to sample lines sent with each problem applies after the hub restarts.",
+    );
+  });
+  expect(note).toHaveAttribute("aria-live", "polite");
+});
+
 test("shows the hub's sentence under a custom field it refused", async () => {
   await open({
     "PATCH /api/settings/pipeline": {
