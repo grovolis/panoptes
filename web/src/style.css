@@ -2303,7 +2303,9 @@ a.lane:hover {
 .readout {
   position: absolute;
   z-index: 1;
-  min-width: 190px;
+  /* Never wider than the lanes, whatever a host is called. */
+  min-width: min(190px, 100%);
+  max-width: 100%;
   padding: 10px 12px;
   border: 1px solid var(--line2);
   border-radius: var(--r-control);
@@ -2317,7 +2319,9 @@ a.lane:hover {
 
 .readout b {
   display: block;
+  overflow: hidden;
   font-weight: 600;
+  text-overflow: ellipsis;
 }
 
 .readout .when {
@@ -2326,6 +2330,7 @@ a.lane:hover {
 
 .readout .figs {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 16px;
   margin-top: 6px;

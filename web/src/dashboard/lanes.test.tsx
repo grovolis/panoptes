@@ -811,7 +811,7 @@ test("when the lanes cannot be read the page still shows, and each host keeps it
 // Boxes for the elements the readout measures, as a browser would lay them
 // out: the lanes 1 000 px wide from 100, each cell 8 px at a 13 px pitch from
 // 110, the readout 210 by 80.
-function stubGeometry() {
+function stubGeometry(sizes = { lanes: 1000, readout: 210 }) {
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
     function (this: Element) {
       const box = (left: number, top: number, width: number, height: number) =>
@@ -826,8 +826,10 @@ function stubGeometry() {
           y: top,
           toJSON: () => ({}),
         }) as DOMRect;
-      if (this.classList.contains("lanes")) return box(100, 50, 1000, 300);
-      if (this.classList.contains("readout")) return box(0, 0, 210, 80);
+      if (this.classList.contains("lanes"))
+        return box(100, 50, sizes.lanes, 300);
+      if (this.classList.contains("readout"))
+        return box(0, 0, sizes.readout, 80);
       if (this.matches("a.lane")) {
         const row = Array.from(document.querySelectorAll("a.lane")).indexOf(
           this,
@@ -1053,4 +1055,27 @@ test("the stylesheet draws the readout raised, hides it without hover, keeps it 
   const forced = withinMedia("(forced-colors: active)");
   expect(forced).toMatch(/\.readout \{[^}]*forced-color-adjust: auto;/);
   expect(forced).toMatch(/\.cross \{[^}]*outline: [^;]*Highlight;/);
+});
+
+test("a long unbroken host name leaves the readout inside the lanes", async () => {
+  // As a browser would size it: no wider than the lanes it sits in.
+  stubGeometry({ lanes: 240, readout: 240 });
+  const name = "d".repeat(60);
+  section([source({ name })], fixedHours([lane(1)]));
+  await hover(`${name}: Quiet`, 71);
+  const tip = screen.getByRole("tooltip");
+  expect(within(tip).getByText(name)).toBeInTheDocument();
+  expect(tip.style.left).toBe("0px");
+  fireEvent.pointerMove(document.querySelector('[data-hour="0"]') as Element);
+  expect(screen.getByRole("tooltip").style.left).toBe("0px");
+});
+
+test("the stylesheet cuts a long name inside the readout instead of widening it", () => {
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const readout = /(?:^|[{}]\s*)\.readout \{([^}]*)\}/.exec(plain)?.[1] ?? "";
+  expect(readout).toContain("max-width: 100%;");
+  expect(readout).toContain("min-width: min(190px, 100%);");
+  const name = /(?:^|[{}]\s*)\.readout b \{([^}]*)\}/.exec(plain)?.[1] ?? "";
+  expect(name).toContain("overflow: hidden;");
+  expect(name).toContain("text-overflow: ellipsis;");
 });

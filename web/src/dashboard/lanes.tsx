@@ -257,10 +257,13 @@ export function Crosshair(props: {
   useLayoutEffect(() => {
     const tip = readout.current;
     if (tip === null || at === null) return;
-    const { width, height } = tip.getBoundingClientRect();
+    const rect = tip.getBoundingClientRect();
+    const height = rect.height;
+    // The stylesheet keeps it no wider than the lanes; so does this.
+    const width = Math.min(rect.width, at.room);
     const left = Math.min(
       Math.max(at.left + at.width / 2 - width / 2, 0),
-      Math.max(0, at.room - width),
+      at.room - width,
     );
     const above = at.top - height - GAP;
     tip.style.left = `${String(left)}px`;
