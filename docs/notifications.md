@@ -117,7 +117,7 @@ Give Panoptes that address with `PUT /api/settings/heartbeat` and `{"url": "<add
 - a pass stopped early, because of an error or because another run took over its lease;
 - the hub's notification loop has not started or ended a step for more than 11 minutes, so alerts and the digest would not be sent;
 - one of the notification loop's steps, such as sending the deliveries that are due, has done nothing but fail for more than 11 minutes;
-- the day's digest has failed long or often enough for the **Digest not sent** notice, until a digest is made;
+- the day's digest has failed long or often enough for the **Digest not sent** notice, until a digest is made. The hub remembers this only while it runs, so after a restart it pings again until the digest fails long or often enough again;
 - no address is stored.
 
 `panoptes run-once` never pings. When three pings running fail, the notice channels are told once with **Heartbeat failing**, and a ping that is answered ends the run. The reason is one of these sentences:
