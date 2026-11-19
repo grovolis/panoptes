@@ -321,3 +321,17 @@ test("learning says nothing of cost when nothing is left to triage", async () =>
   await screen.findByRole("table", { name: "Sources" });
   expect(screen.queryByText(/Triaging the rest/)).not.toBeInTheDocument();
 });
+
+test("a pattern's title shows its varying parts as chips", async () => {
+  open({
+    "GET /api/learning": review({
+      patterns: [pattern({ title: "WARN cache miss for <key> after <n> ms" })],
+    }),
+  });
+  const link = await screen.findByRole("link", {
+    name: "WARN cache miss for key after n ms",
+  });
+  expect(
+    Array.from(link.querySelectorAll(".tok")).map((c) => c.textContent),
+  ).toEqual(["key", "n"]);
+});

@@ -10,6 +10,7 @@ import {
 import { api, ApiError } from "../api";
 import type { Ref } from "../dashboard/dashboard";
 import { clock, plural } from "../format";
+import { Pattern } from "../pattern";
 import { Link } from "../router";
 import { ruleState } from "../states";
 import { StreamOptions, useSources } from "../streams";
@@ -78,7 +79,9 @@ function Matches(props: { rule: Rule }) {
   if (rule.kind === "stream") return <span>Every line</span>;
   if (rule.issue !== null) {
     return (
-      <Link href={`/issues/${String(rule.issue.id)}`}>{rule.issue.title}</Link>
+      <Link href={`/issues/${String(rule.issue.id)}`}>
+        <Pattern text={rule.issue.title} />
+      </Link>
     );
   }
   return <span>The pattern of an issue no longer kept</span>;

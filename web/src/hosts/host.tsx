@@ -11,6 +11,7 @@ import {
 import { Cells, Ticks } from "../dashboard/lanes";
 import { ago, clock, count, kindName, midnight, plural } from "../format";
 import type { IssueRow } from "../issues/issue";
+import { Pattern } from "../pattern";
 import { Link } from "../router";
 import { issueState, sourceState, streamState } from "../states";
 import { ErrorAlert, messageOf, PageHead, Panel, State } from "../ui";
@@ -218,7 +219,9 @@ function OpenIssues(props: { source: SourceView; now: number }) {
                         <State mark={mark}>{word}</State>
                       </span>
                       <span class="what">
-                        <span class="t">{issue.title}</span>
+                        <span class="t">
+                          <Pattern text={issue.title} />
+                        </span>
                         {issue.summary !== null && (
                           <span class="d">{issue.summary}</span>
                         )}

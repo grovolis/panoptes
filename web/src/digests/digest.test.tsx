@@ -300,3 +300,13 @@ test("a digest the hub cannot read says so and can be read again", async () => {
   ).toBeInTheDocument();
   expect(fetched.to("GET /api/digests/7")).toHaveLength(2);
 });
+
+test("an item's title shows its varying parts as chips", async () => {
+  open(digest({ items: [item({ title: "Retry <n> to <ip> failed" })] }));
+  const link = await screen.findByRole("link", {
+    name: "Retry n to ip failed",
+  });
+  expect(
+    Array.from(link.querySelectorAll(".tok")).map((c) => c.textContent),
+  ).toEqual(["n", "ip"]);
+});

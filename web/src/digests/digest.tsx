@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { api, ApiError } from "../api";
 import { clock, count, dateOf, times } from "../format";
+import { Pattern } from "../pattern";
 import { Link } from "../router";
 import { digestItemState } from "../states";
 import { Button, ErrorAlert, messageOf, PageHead, Panel, State } from "../ui";
@@ -110,7 +111,7 @@ function Category(props: { title: string; items: Item[] }) {
             <ItemState item={item} />
             <div class="digest-what">
               <Link href={`/issues/${String(item.issue_id)}`}>
-                {item.title}
+                <Pattern text={item.title} />
               </Link>
               <span class="sub">
                 {[

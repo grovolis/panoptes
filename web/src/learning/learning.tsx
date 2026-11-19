@@ -11,6 +11,7 @@ import { api } from "../api";
 import type { Ref } from "../dashboard/dashboard";
 import { ago, approx, clock, count, plural } from "../format";
 import { LEVELS } from "../issues/issue";
+import { Pattern } from "../pattern";
 import { Link } from "../router";
 import { COST_UNKNOWN } from "../settings/volume";
 import { learningState } from "../states";
@@ -314,7 +315,7 @@ function Patterns(props: {
             <tr key={pattern.issue_id}>
               <td class="title">
                 <Link href={`/issues/${String(pattern.issue_id)}`}>
-                  {pattern.title}
+                  <Pattern text={pattern.title} />
                 </Link>
                 {pattern.level !== null && (
                   <span class="sub">
