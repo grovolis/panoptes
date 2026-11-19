@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from accounts import Clock
@@ -21,6 +22,7 @@ from panoptes.model.anthropic_api import AnthropicProvider
 from panoptes.model.base import Provider
 from panoptes.model.openai_api import OpenAIProvider
 from panoptes.pipeline.redact import Redactor
+from panoptes.store import triage as store_triage
 from panoptes.store.model import key_name, set_model_settings
 from panoptes.store.secrets import put_secret
 from panoptes.store.triage import Verdict, write_verdict
@@ -200,9 +202,8 @@ async def test_a_provider_failure_is_a_fixed_sentence_and_no_key_is_logged(
     hub.model.script(Status(500))
     with caplog.at_level(logging.DEBUG):
         found = await hub.assess(issue)
-    assert found.refused is not None and found.refused.startswith(
-        "The model provider could not be reached"
-    )
+    assert found.refused is not None and found.refused.endswith("Nothing was changed.")
+    assert "(" not in found.refused
     assert KEY not in caplog.text
     assert (await hub.row(issue)).verdict is None
 
@@ -309,3 +310,49 @@ async def test_it_works_over_an_openai_compatible_provider(
     hub.model.script(answer(action="pin_digest"))
     assert await hub.assess(issue) == Assessed(None)
     assert (await hub.row(issue)).verdict["action"] == "pin_digest"
+
+
+def test_a_refused_key_is_not_called_unreachable() -> None:
+    sentence = assess.provider_refused("auth")
+    assert "refused the key" in sentence and "reached" not in sentence
+    assert "(auth)" not in sentence
+    assert assess.provider_refused("unknown-kind").endswith("Nothing was changed.")
+
+
+async def test_an_unexpected_failure_is_a_fixed_sentence_logged_by_its_type(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    await hub.configure()
+    issue = await hub.issue()
+
+    async def broken(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("a message that quotes ERROR db down at nas.example.org")
+
+    monkeypatch.setattr(assess, "_attempt", broken)
+    with caplog.at_level(logging.DEBUG):
+        found = await hub.assess(issue)
+    assert found.refused == assess.UNEXPECTED
+    assert "RuntimeError" in caplog.text
+    assert "nas.example.org" not in caplog.text
+    assert hub.assessing.claim(issue)
+
+
+async def test_a_busy_store_at_the_write_is_tried_once_more(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await hub.configure()
+    issue = await hub.issue()
+    hub.model.script(answer())
+    real = store_triage.write_verdict
+    calls: list[int] = []
+
+    async def busy_once(*args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        if len(calls) == 1:
+            raise OperationalError("UPDATE issues", {}, Exception("database is locked"))
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(store_triage, "write_verdict", busy_once)
+    assert await hub.assess(issue) == Assessed(None)
+    assert len(calls) == 2
+    assert (await hub.row(issue)).verdict["by"] == "model"

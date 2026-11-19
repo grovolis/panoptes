@@ -9,11 +9,16 @@ looking at the issue; and an issue with nothing pending is sent with the reason 
 
 import contextlib
 import functools
+import logging
 from dataclasses import dataclass
+from typing import get_args
 
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from panoptes.crypto import SecretBox
+from panoptes.errors import log_unexpected
+from panoptes.model.base import ErrorKind, error_sentence
 from panoptes.model.factory import build_provider
 from panoptes.model.spend import triage_gate
 from panoptes.model.status import GATE_SENTENCES
@@ -49,11 +54,14 @@ from panoptes.triage.request import (
 )
 from panoptes.triage.response import CAUSE_LIMIT, NEXT_STEP_LIMIT, SUMMARY_LIMIT, GroupVerdict, tidy
 
+logger = logging.getLogger(__name__)
+
 _HOUR_MS = 3_600_000
 
 NO_SUCH_ISSUE = "No such issue."
 ALREADY_ASSESSING = "This issue is already being assessed."
 UNUSABLE = "The model's answer could not be used. Nothing was changed."
+UNEXPECTED = "The assessment could not be made. Try again in a moment."
 TOO_LARGE = "This issue's request is too large to send, even with one sample."
 TOO_MANY_PLACEHOLDERS = (
     "Strict privacy has numbered as many private values as it keeps, so nothing was sent."
@@ -70,7 +78,12 @@ REFUSED: dict[str, str] = {
 
 
 def provider_refused(kind: str) -> str:
-    return f"The model provider could not be reached ({kind}). Nothing was changed."
+    """The provider's failure in its own fixed sentence, never its kind's code."""
+    sentence = _ERROR_SENTENCES.get(kind, "The model provider could not be used.")
+    return f"{sentence} Nothing was changed."
+
+
+_ERROR_SENTENCES: dict[str, str] = {kind: error_sentence(kind) for kind in get_args(ErrorKind)}
 
 
 class Assessing:
@@ -108,6 +121,10 @@ async def assess_issue(
         return Assessed(ALREADY_ASSESSING)
     try:
         return await _assess(engine, box, issue_id, now_ms, redactor)
+    except Exception as exc:
+        # By its type alone, as a pass logs one: the message could quote a log line or a reply.
+        log_unexpected(logger, "an assessment the owner asked for", exc)
+        return Assessed(UNEXPECTED)
     finally:
         assessing.release(issue_id)
 
@@ -211,18 +228,26 @@ async def _assess(
     await _clear_error(engine)
     kept = _revealed(answer[issue.id], placeholders)
     verdict = _verdict(issue, "model", answer=kept, model=gate.model)
-    async with engine.begin() as conn:
-        # None when a pass settled the issue meanwhile: its verdict stands.
-        await store.write_verdict(
-            conn,
-            issue.id,
-            str(issue.status),
-            verdict,
-            reason=reason,
-            baseline=baseline,
-            now_ms=now_ms,
-            queue_alert=False,
-        )
+    for attempt in range(2):
+        try:
+            async with engine.begin() as conn:
+                # None when a pass settled the issue meanwhile: its verdict stands.
+                await store.write_verdict(
+                    conn,
+                    issue.id,
+                    str(issue.status),
+                    verdict,
+                    reason=reason,
+                    baseline=baseline,
+                    now_ms=now_ms,
+                    queue_alert=False,
+                )
+        except OperationalError:
+            # A pass holding the writer: the answer is paid for, so it is worth one more try.
+            if attempt == 1:
+                raise
+            continue
+        break
     return Assessed(None)
 
 

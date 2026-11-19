@@ -50,3 +50,10 @@ def test_the_prompt_names_every_action_and_the_asked_reason() -> None:
     item = SCHEMA["properties"]["verdicts"]["items"]
     assert item["properties"]["action"]["enum"] == ALL
     assert {"action", "action_reason"} <= set(item["required"])
+
+
+def test_no_ignore_on_a_resolved_issue_and_no_mute_on_a_muted_one() -> None:
+    assert not fits(Action.IGNORE_PATTERN, kind="log", stream_id=1, status="resolved")
+    for mute in (Action.MUTE_HOUR, Action.MUTE_DAY, Action.MUTE_WEEK):
+        assert not fits(mute, kind="log", stream_id=1, status="open", muted=True)
+        assert fits(mute, kind="log", stream_id=1, status="open", muted=False)

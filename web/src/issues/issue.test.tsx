@@ -1870,3 +1870,28 @@ test("no agent details, no copy button", async () => {
     }),
   ).toBeNull();
 });
+
+test("under a dry run the button says Assess now sends nothing", async () => {
+  open(
+    detail({
+      model: {
+        ...MODEL_ON,
+        state: "dry_run",
+        reason: "dry_run",
+        sentence:
+          "Dry run is on: requests are written to the hub's log instead of being sent.",
+      },
+    }),
+  );
+  const panel = await screen.findByRole("region", { name: "Assessment" });
+  const button = within(panel).getByRole("button", { name: "Assess now" });
+  expect(button).toHaveAttribute("aria-disabled", "true");
+  expect(panel).toHaveTextContent(
+    "Dry run is on, so Assess now sends nothing to the model.",
+  );
+  expect(panel).not.toHaveTextContent("written to the hub's log");
+  expect(within(panel).getByRole("link", { name: "Dry run" })).toHaveAttribute(
+    "href",
+    "/settings/dry-run",
+  );
+});

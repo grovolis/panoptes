@@ -19,13 +19,26 @@ class Action(StrEnum):
     FIX = "fix"
 
 
-def fits(action: Action | None, *, kind: str, stream_id: int | None, status: str) -> bool:
-    """Whether a suggestion names something the issue's page can do: an ignore rule needs a log
-    pattern of a stream, and only an issue still open can be marked resolved."""
+_MUTES = frozenset({Action.MUTE_HOUR, Action.MUTE_DAY, Action.MUTE_WEEK})
+
+
+def fits(
+    action: Action | None,
+    *,
+    kind: str,
+    stream_id: int | None,
+    status: str,
+    muted: bool = False,
+) -> bool:
+    """Whether a suggestion names a control the issue's page shows: an ignore rule needs a log
+    pattern of a stream not resolved, only an issue not resolved can be marked resolved, and a
+    muted issue shows Unmute in place of Mute."""
     if action is None or action is Action.NONE:
         return False
     if action is Action.IGNORE_PATTERN:
-        return kind == "log" and stream_id is not None
+        return kind == "log" and stream_id is not None and status != "resolved"
     if action is Action.RESOLVE:
         return status != "resolved"
+    if action in _MUTES:
+        return not muted
     return True

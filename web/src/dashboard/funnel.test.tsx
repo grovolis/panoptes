@@ -123,7 +123,7 @@ test("the caption says what stayed on the hub while the model is used", () => {
   ).toBeInTheDocument();
   expect(
     screen.getByText(
-      "32 patterns repeated an open issue or matched an ignore rule.",
+      "32 patterns repeated an issue already recorded or matched an ignore rule.",
     ),
   ).toBeInTheDocument();
 });
@@ -132,7 +132,7 @@ test("one repeated pattern is said in the singular", () => {
   render(<Funnel pipeline={pipeline({ known_or_ignored: 1 })} model={ON} />);
   expect(
     screen.getByText(
-      "1 pattern repeated an open issue or matched an ignore rule.",
+      "1 pattern repeated an issue already recorded or matched an ignore rule.",
     ),
   ).toBeInTheDocument();
 });

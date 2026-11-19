@@ -395,7 +395,15 @@ function AssessButton(props: {
               : "Assess now"}
         </Button>
       </div>
-      {!able && model !== undefined && <ModelLine status={model} />}
+      {!able && model?.state === "dry_run" && (
+        <p class="muted model-line">
+          Dry run is on, so Assess now sends nothing to the model. See{" "}
+          <Link href="/settings/dry-run">Dry run</Link>.
+        </p>
+      )}
+      {!able && model !== undefined && model.state !== "dry_run" && (
+        <ModelLine status={model} />
+      )}
       <ErrorAlert message={action.error} />
     </div>
   );

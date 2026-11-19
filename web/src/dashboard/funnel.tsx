@@ -89,7 +89,7 @@ export function Funnel(props: {
       <div class="cap">
         {unused ? <ModelLine status={props.model} /> : <p>{LEFT_THE_HUB}</p>}
         <p>
-          {`${count(known)} ${known === 1 ? "pattern" : "patterns"} repeated an open issue or matched an ignore rule.`}
+          {`${count(known)} ${known === 1 ? "pattern" : "patterns"} repeated an issue already recorded or matched an ignore rule.`}
         </p>
       </div>
     </section>
