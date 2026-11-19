@@ -137,6 +137,7 @@ async def issue(request: Request, issue_id: str) -> JSONResponse:
         first_logged_ms=found.first_logged_ms,
         last_logged_ms=found.last_logged_ms,
         assessment=assessment_body(found.verdict),
+        source_learning_until_ms=found.source_learning_until_ms,
     )
     return JSONResponse(body)
 

@@ -396,3 +396,14 @@ async def test_issues_filter_by_stream_and_text(signed_in: AsyncClient, seed: Se
     assert plain not in (await ids(signed_in, q="job_id"))[0]
     assert await ids(signed_in, q="\\") == ([slash], None)
     assert await ids(signed_in, q="x" * 100) == ([], None)
+
+
+async def test_detail_carries_the_sources_learning_end(
+    signed_in: AsyncClient, seed: Seed, clock: Clock
+) -> None:
+    until = clock.now_ms + 2 * DAY
+    source = await seed.source(learning_until_ms=until)
+    stream = await seed.stream(source, "app")
+    issue = await seed.issue(source, stream, "ERROR x")
+    body = (await signed_in.get(f"/api/issues/{issue}")).json()
+    assert body["source_learning_until_ms"] == until
