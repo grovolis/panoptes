@@ -1,7 +1,7 @@
 import asyncio
 import time
 import weakref
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -70,6 +70,7 @@ def hub_notifier(
     *,
     database_path: Path,
     digest_state: DigestState | None = None,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> Notifier:
     """The hub's notification loop: the digest, then notices, so that what they make on a tick
     goes out on it, then the deliveries that are due, then the nightly copy of the database."""
@@ -100,7 +101,9 @@ def hub_notifier(
             engine, box, now_ms, clock=clock, on_failed=report_failures(engine, clock)
         )
 
-    return Notifier(engine, box, clock=clock, steps=[digest, notices, deliver, nightly])
+    return Notifier(
+        engine, box, clock=clock, sleep=sleep, steps=[digest, notices, deliver, nightly]
+    )
 
 
 def create_app(

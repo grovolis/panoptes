@@ -65,8 +65,8 @@ HEARTBEAT_GRACE_MS = 10 * 60_000
 
 # The source's own sentence says what is wrong and, where known, what to do.
 _SOURCE_FIX = "Open it on the Hosts page to test it or change how it is reached."
-_MODEL_PAGE = "on the model settings page"
-_CHANNEL_FIX = "Enter its address again on the notifications settings page."
+_MODEL_PAGE = "in Settings, Model providers"
+_CHANNEL_FIX = "Enter its address again in Settings, Notifications."
 
 
 @dataclass(frozen=True)
@@ -85,6 +85,10 @@ async def run_checks(settings: Settings, *, now_ms: int) -> list[Check]:
     watched: list[Check] = []
     if box is not None and database_ready:
         engine = create_engine(database_path, read_only=True)
+        # Stands until the comparison has answered, so that a read that fails is not an ok.
+        key = Check(
+            "secret key", "warn", "Loaded, but not compared: the database could not be read."
+        )
         try:
             key, usable = await _compare_key(engine, box, settings)
             if usable:
@@ -350,7 +354,7 @@ async def _model(name: str, gate: Gate) -> Check:
                 name,
                 "warn",
                 GATE_SENTENCES["capped"],
-                "Raise the cap on the spending settings page if the month should go on.",
+                "Raise the cap in Settings, Spending if the month should go on.",
             )
         reason = gate.reason or "no_provider"
         return Check(name, "warn", GATE_SENTENCES[reason], f"Change it {_MODEL_PAGE}.")
@@ -439,7 +443,7 @@ async def _heartbeat(conn: AsyncConnection, now_ms: int) -> Check:
             name,
             "warn",
             f"The last ping, {age} ago, failed. {problem}",
-            "Check the monitor, and its address on the heartbeat settings page.",
+            "Check the monitor, and its address in Settings, Heartbeat.",
         )
     if now_ms - state.last_ms > 2 * interval_ms + HEARTBEAT_GRACE_MS:
         return Check(
@@ -485,8 +489,8 @@ def _database_size(database_bytes: int) -> Check:
             "database size",
             "warn",
             summary,
-            "Shorten how long runs, resolved issues and digests are kept on the watching "
-            "settings page, so that housekeeping keeps less.",
+            "Shorten how long runs, resolved issues and digests are kept in Settings, "
+            "Watching, so that housekeeping keeps less.",
         )
     return Check("database size", "ok", summary)
 

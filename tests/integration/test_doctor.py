@@ -2,8 +2,11 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import shutil
+import sqlite3
 import time
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -11,6 +14,7 @@ from typing import Any, NamedTuple
 import pytest
 from fastapi import FastAPI
 from sqlalchemy import delete, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from fakes.anthropic import FakeAnthropic
@@ -34,6 +38,7 @@ from panoptes.store.heartbeat import record_ping
 from panoptes.store.model import key_name, set_model_settings
 from panoptes.store.notify import Assignment, add_channel
 from panoptes.store.secrets import put_secret
+from panoptes.store.settings import set_setting
 
 PROVIDER_KEY = "sk-synthetic-doctor-key-0123456789"
 CHANNEL_PASSWORD = "not-a-real-channel-password"  # noqa: S105  (made up for the tests)
@@ -251,6 +256,25 @@ async def test_an_unchecked_key_is_a_warning(settings: Settings, engine: AsyncEn
     assert (key.status, key.summary) == ("warn", "The hub has not yet checked this key.")
 
 
+def writes_seen(watcher: sqlite3.Connection) -> int:
+    # SQLite moves this on a connection whenever another connection commits, the hub's writes
+    # into the WAL included, which leave the main file as it was.
+    version: int = watcher.execute("PRAGMA data_version").fetchone()[0]
+    return version
+
+
+async def quiet(watcher: sqlite3.Connection) -> int:
+    """The write counter once the hub has gone a quarter of a second without writing."""
+    seen = writes_seen(watcher)
+    for _ in range(100):
+        await asyncio.sleep(0.25)
+        now = writes_seen(watcher)
+        if now == seen:
+            return now
+        seen = now
+    raise AssertionError("the hub kept writing")
+
+
 async def test_does_not_change_the_database(
     world: World, app: FastAPI, engine: AsyncEngine
 ) -> None:
@@ -260,10 +284,45 @@ async def test_does_not_change_the_database(
                 if (await conn.execute(select(schema.runs.c.id))).first() is not None:
                     break
             await asyncio.sleep(0.05)
-        before = fingerprint(world.settings.database_path)
-        await doctor.run_checks(world.settings, now_ms=now_ms())
-        after = fingerprint(world.settings.database_path)
+        with closing(sqlite3.connect(world.settings.database_path)) as watcher:
+            before_writes = await quiet(watcher)
+            before = fingerprint(world.settings.database_path)
+            await doctor.run_checks(world.settings, now_ms=now_ms())
+            after = fingerprint(world.settings.database_path)
+            after_writes = writes_seen(watcher)
+            # The counter does see a write from another connection, such as doctor's would be.
+            async with engine.begin() as conn:
+                await set_setting(conn, "doctor.test", True)
+            written = writes_seen(watcher)
     assert after == before
+    assert after_writes == before_writes
+    assert written != after_writes
+
+
+async def test_a_key_not_compared_is_a_warning(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def unreadable(conn: Any, box: Any) -> bool:
+        raise OperationalError("SELECT", {}, sqlite3.OperationalError("disk I/O error"))
+
+    monkeypatch.setattr(doctor, "key_matches", unreadable)
+    found = by_name(await doctor.run_checks(world.settings, now_ms=now_ms()))
+    assert (found["secret key"].status, found["secret key"].summary) == (
+        "warn",
+        "Loaded, but not compared: the database could not be read.",
+    )
+    assert found["reading the database"].status == "fail"
+
+
+def test_every_settings_page_a_fix_names_is_one_of_the_web_apps() -> None:
+    index = Path(__file__).parents[2] / "web" / "src" / "settings" / "index.tsx"
+    titles = set(re.findall(r'title: "([^"]+)"', index.read_text()))
+    # With string literals split over lines joined again.
+    source = re.sub(r'"\n\s*"', "", Path(doctor.__file__).read_text())
+    named = [source[at.end() :] for at in re.finditer("in Settings, ", source)]
+    assert len(named) == 5
+    for rest in named:
+        assert any(rest.startswith(title) for title in titles), rest[:40]
 
 
 async def test_heartbeat_url_and_channel_password_in_no_output(
