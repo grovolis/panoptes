@@ -1,11 +1,12 @@
-import { Fragment } from "preact";
-import { useEffect, useId, useRef, useState } from "preact/hooks";
+import { type ComponentChildren, Fragment } from "preact";
+import { useEffect, useRef, useState } from "preact/hooks";
 
 import { api, ApiError } from "../api";
 import type { Ref } from "../dashboard/dashboard";
 import { clock, count, rate, times } from "../format";
 import { Link } from "../router";
 import { issueState, statusWord } from "../states";
+import type { Mark } from "../ui";
 import {
   Button,
   ErrorAlert,
@@ -17,6 +18,7 @@ import {
   useAction,
   useTitle,
 } from "../ui";
+import { Actions, pinned, PinSelect } from "./actions";
 
 export type Pin = "alert" | "digest" | "ignore";
 
@@ -99,25 +101,27 @@ const SEVERITIES: Record<Pin, string> = {
   ignore: "Ignore",
 };
 
-const PINS: [string, string][] = [
-  ["", "No pin"],
-  ["alert", "Always alert"],
-  ["digest", "Always digest"],
-  ["ignore", "Ignore"],
-];
-
-const MUTES: [string, number | null][] = [
-  ["1 hour", 60],
-  ["1 day", 1440],
-  ["1 week", 10080],
-  ["Until I unmute", null],
-];
-
 const CHANGES: Record<string, string> = {
   created: "Started as a new container",
   image_changed: "Image changed",
   checkpoint_reset: "Log read again from its last event",
   updated: "Updated",
+};
+
+// The event that put an issue in its status, where the status has one: an
+// issue triaged from new to open records none, and a new one's is its first
+// sighting, which the line already gives.
+const ENTERED: Record<string, string> = {
+  worse: "escalated",
+  returned: "returned",
+  resolved: "resolved",
+};
+
+// A history's marks: a worsening, a sighting, and every other finished step.
+const HISTORY_MARKS: Record<string, Mark> = {
+  escalated: "worse",
+  created: "new",
+  returned: "new",
 };
 
 // What the change says of itself: an update names the versions it moved
@@ -136,17 +140,8 @@ function changeWords(change: Change): string {
   return CHANGES[change.kind] ?? change.kind;
 }
 
-// Five minutes either side of the newest sample.
-const AROUND_MS = 5 * 60_000;
-
 export function severityWord(severity: Pin): string {
   return SEVERITIES[severity];
-}
-
-function pinned(pin: Pin | null): string {
-  if (pin === null) return "Pin removed.";
-  const label = (PINS.find(([value]) => value === pin) ?? ["", pin])[1];
-  return `Pinned to ${label.charAt(0).toLowerCase()}${label.slice(1)}.`;
 }
 
 function mutedWord(issue: IssueRow): string {
@@ -202,311 +197,40 @@ export function Redacted(props: { text: string }) {
   );
 }
 
-function Tags(props: { issue: IssueRow }) {
-  const { issue } = props;
-  const [mark, word] = issueState(issue);
-  return (
-    <div class="badges">
-      <State mark={mark}>{word}</State>
-      {issue.hard_rule && <Fact>Serious</Fact>}
-      {issue.muted && <Fact>{mutedWord(issue)}</Fact>}
-      {issue.pin !== null && <Fact>{`Pinned to ${issue.pin}`}</Fact>}
-      {issue.flapping && <Fact>Keeps coming back</Fact>}
-      {issue.during_learning && <Fact>Seen while learning</Fact>}
-      {issue.alert_sent_ms !== null && (
-        <Fact sent>{`Alert sent ${clock(issue.alert_sent_ms)}`}</Fact>
-      )}
-    </div>
-  );
-}
-
 // Lines are logged a little before a pass sees them; only a longer gap is worth saying, as
 // when the first pass reads a backlog.
 const LOGGED_EARLIER_MS = 5 * 60_000;
 
-function Where(props: { issue: IssueDetail }) {
+// The line under the title: the state and since when, first seen and how
+// often, then what else is true of the issue.
+function Line(props: { issue: IssueDetail }) {
   const { issue } = props;
+  const [mark, word] = issueState(issue);
+  const entered = ENTERED[issue.status];
+  const since = issue.events.find((event) => event.type === entered);
   const logged = issue.first_logged_ms;
   const first =
     logged !== null && logged < issue.first_seen_ms - LOGGED_EARLIER_MS
-      ? `first logged ${clock(logged)}, seen ${times(issue.count)} since`
-      : `first seen ${clock(issue.first_seen_ms)}, ${times(issue.count)} since`;
-  if (issue.stream === null) {
-    return (
-      <>
-        <b>{issue.source.name}</b> · {first}
-      </>
-    );
-  }
+      ? `First logged ${clock(logged)}, seen ${times(issue.count)} since.`
+      : `First seen ${clock(issue.first_seen_ms)}, ${times(issue.count)} since.`;
+  const facts = [
+    issue.hard_rule && <Fact>Serious</Fact>,
+    issue.muted && <Fact>{mutedWord(issue)}</Fact>,
+    issue.pin !== null && <Fact>{`Pinned to ${issue.pin}`}</Fact>,
+    issue.flapping && <Fact>Keeps coming back</Fact>,
+    issue.during_learning && <Fact>Seen while learning</Fact>,
+    issue.alert_sent_ms !== null && (
+      <Fact sent>{`Alert sent ${clock(issue.alert_sent_ms)}`}</Fact>
+    ),
+  ].filter((fact) => fact !== false);
   return (
     <>
-      <b>{issue.stream.name}</b> on {issue.source.name} · {first}
-    </>
-  );
-}
-
-function surrounding(issue: IssueDetail): string | null {
-  if (issue.stream === null || issue.samples.length === 0) return null;
-  const newest = Math.max(...issue.samples.map((s) => s.at_ms));
-  const query = new URLSearchParams({
-    stream: String(issue.stream.id),
-    from: String(newest - AROUND_MS),
-    to: String(newest + AROUND_MS),
-  });
-  return `/logs?${query.toString()}`;
-}
-
-function PinSelect(props: {
-  label: string;
-  value: Pin | null;
-  busy?: boolean;
-  hint?: string;
-  onChange: (pin: Pin | null) => void;
-}) {
-  const id = useId();
-  const hintId = useId();
-  return (
-    <div class="field pin">
-      <label for={id}>{props.label}</label>
-      <select
-        id={id}
-        class="input"
-        value={props.value ?? ""}
-        aria-disabled={props.busy === true ? "true" : undefined}
-        aria-describedby={props.hint === undefined ? undefined : hintId}
-        onChange={(event) => {
-          // Left enabled so that it keeps the focus; the change is not taken,
-          // and the select goes back to the pin as it is.
-          if (props.busy === true) {
-            event.currentTarget.value = props.value ?? "";
-            return;
-          }
-          const chosen = event.currentTarget.value;
-          props.onChange(chosen === "" ? null : (chosen as Pin));
-        }}
-      >
-        {PINS.map(([value, label]) => (
-          <option key={value} value={value}>
-            {label}
-          </option>
-        ))}
-      </select>
-      {props.hint !== undefined && (
-        <p id={hintId} class="hint">
-          {props.hint}
-        </p>
-      )}
-    </div>
-  );
-}
-
-function Actions(props: {
-  issue: IssueDetail;
-  onStart: () => void;
-  onDone: (row: IssueRow, text: string) => void;
-}) {
-  const { issue } = props;
-  const action = useAction();
-  const [menu, setMenu] = useState<"mute" | "ignore" | null>(null);
-  // The first button of the row is always there, as Mute… or Unmute, so the
-  // focus can rest on it when the control that had it goes away.
-  const first = useRef<HTMLButtonElement>(null);
-  const ignoreButton = useRef<HTMLButtonElement>(null);
-  const firstChoice = useRef<HTMLDivElement>(null);
-  const confirmHeading = useRef<HTMLHeadingElement>(null);
-  const settled = useRef(false);
-  const menuId = useId();
-  const confirmId = useId();
-  const headingId = useId();
-  const path = `/api/issues/${String(issue.id)}`;
-  const logs = surrounding(issue);
-  const resolved = issue.status === "resolved";
-  const ignorable = issue.kind === "log" && issue.stream !== null && !resolved;
-
-  useEffect(() => {
-    if (menu === "mute") {
-      firstChoice.current?.querySelector<HTMLElement>("button")?.focus();
-    } else if (menu === "ignore") {
-      confirmHeading.current?.focus();
-    }
-  }, [menu]);
-
-  // After an action the button that was pressed may have gone (a menu item,
-  // Mute… turned into Unmute, Mark resolved once resolved).
-  useEffect(() => {
-    if (action.busy || !settled.current) return;
-    settled.current = false;
-    const active = document.activeElement;
-    if (active === null || active === document.body || !active.isConnected) {
-      first.current?.focus();
-    }
-  });
-
-  function close() {
-    const trigger = menu === "ignore" ? ignoreButton.current : first.current;
-    setMenu(null);
-    trigger?.focus();
-  }
-
-  function post(what: string, text: (row: IssueRow) => string, body?: unknown) {
-    if (menu !== null) close();
-    props.onStart();
-    settled.current = true;
-    void action.run(async () => {
-      const row = await api<IssueRow>("POST", `${path}/${what}`, body);
-      props.onDone(row, text(row));
-    });
-  }
-
-  function onKeyDown(event: KeyboardEvent) {
-    if (event.key !== "Escape" || menu === null) return;
-    event.preventDefault();
-    close();
-  }
-
-  const muteMenu = menu === "mute" && (
-    <div
-      id={menuId}
-      ref={firstChoice}
-      class="menu"
-      role="group"
-      aria-label="Mute for"
-    >
-      {MUTES.map(([label, minutes]) => (
-        <Button
-          key={label}
-          onClick={() => {
-            post(
-              "mute",
-              (row) =>
-                row.muted_until_ms === null
-                  ? "Muted until you unmute."
-                  : `Muted until ${clock(row.muted_until_ms)}.`,
-              { for_minutes: minutes },
-            );
-          }}
-        >
-          {label}
-        </Button>
+      <State mark={mark}>{word}</State>
+      {since === undefined ? "." : ` since ${clock(since.at_ms)}.`} {first}
+      {facts.map((fact, index) => (
+        <Fragment key={index}> {fact}</Fragment>
       ))}
-    </div>
-  );
-
-  const confirm = menu === "ignore" && issue.stream !== null && (
-    <div
-      id={confirmId}
-      class="confirm"
-      role="group"
-      aria-labelledby={headingId}
-    >
-      <h3 id={headingId} ref={confirmHeading} tabIndex={-1}>
-        Ignore this pattern?
-      </h3>
-      <p>
-        Panoptes stops raising this pattern on {issue.stream.name} and resolves
-        this issue. The rule can be removed in{" "}
-        <Link href="/ignore-rules">Ignore rules</Link>.
-      </p>
-      <div class="actions">
-        <Button
-          primary
-          onClick={() => {
-            const name = issue.stream?.name ?? "";
-            post(
-              "ignore",
-              () =>
-                `This pattern is ignored on ${name} from now on, and the issue is resolved.`,
-            );
-          }}
-        >
-          Ignore the pattern
-        </Button>
-        <Button quiet onClick={close}>
-          Cancel
-        </Button>
-      </div>
-    </div>
-  );
-
-  return (
-    <div class="issue-actions" onKeyDown={onKeyDown}>
-      {/* Each menu comes straight after its button, so that it is next in the
-          tab order; it takes a line of its own in the row. */}
-      <div class="actions">
-        {issue.muted ? (
-          <button
-            ref={first}
-            type="button"
-            class="btn primary"
-            aria-disabled={action.busy ? "true" : undefined}
-            onClick={() => {
-              if (!action.busy) post("unmute", () => "Unmuted.");
-            }}
-          >
-            Unmute
-          </button>
-        ) : (
-          <button
-            ref={first}
-            type="button"
-            class="btn primary"
-            aria-expanded={menu === "mute" ? "true" : "false"}
-            aria-controls={menuId}
-            aria-disabled={action.busy ? "true" : undefined}
-            onClick={() => {
-              if (action.busy) return;
-              if (menu === "mute") close();
-              else setMenu("mute");
-            }}
-          >
-            Mute…
-          </button>
-        )}
-        {muteMenu}
-        {ignorable && (
-          <button
-            ref={ignoreButton}
-            type="button"
-            class="btn"
-            aria-expanded={menu === "ignore" ? "true" : "false"}
-            aria-controls={confirmId}
-            aria-disabled={action.busy ? "true" : undefined}
-            onClick={() => {
-              if (action.busy) return;
-              if (menu === "ignore") close();
-              else setMenu("ignore");
-            }}
-          >
-            Ignore this pattern
-          </button>
-        )}
-        {confirm}
-        {!resolved && (
-          <Button
-            disabled={action.busy}
-            onClick={() => {
-              post("resolve", () => "Marked resolved.");
-            }}
-          >
-            Mark resolved
-          </Button>
-        )}
-        {logs !== null && (
-          <Link href={logs} class="btn quiet">
-            Surrounding logs
-          </Link>
-        )}
-        <PinSelect
-          label="Pin"
-          value={issue.pin as Pin | null}
-          busy={action.busy}
-          onChange={(pin) => {
-            post("pin", () => pinned(pin), { pin });
-          }}
-        />
-      </div>
-      <ErrorAlert message={action.error} />
-    </div>
+    </>
   );
 }
 
@@ -548,7 +272,7 @@ function provenance(verdict: Assessment): string[] {
 function Terms(props: { verdict: Assessment }) {
   const { summary, cause, next_step: next } = props.verdict;
   return (
-    <dl class="body assess">
+    <dl class="assess">
       {summary !== null && (
         <div>
           <dt>What happened</dt>
@@ -564,7 +288,9 @@ function Terms(props: { verdict: Assessment }) {
       {next !== null && next.trim() !== "" && (
         <div class="next">
           <dt>Next step</dt>
-          <dd>{next}</dd>
+          <dd>
+            <strong>{next}</strong>
+          </dd>
         </div>
       )}
     </dl>
@@ -584,11 +310,18 @@ function AssessmentPanel(props: { issue: IssueDetail }) {
     );
   }
   const severityName = severity === null ? undefined : severityWord(severity);
-  const lines = provenance(verdict);
+  const [who, ...more] = provenance(verdict);
   return (
     <Panel
       title="Assessment"
-      aside={severityName && <Fact>{severityName}</Fact>}
+      aside={
+        severityName === undefined && who === undefined ? undefined : (
+          <>
+            {severityName !== undefined && <Fact>{severityName}</Fact>}
+            {who !== undefined && <span>{who}</span>}
+          </>
+        )
+      }
     >
       {severity === null && (
         <p class="notice assess-stale">
@@ -596,9 +329,9 @@ function AssessmentPanel(props: { issue: IssueDetail }) {
         </p>
       )}
       <Terms verdict={verdict} />
-      {lines.length > 0 && (
+      {more.length > 0 && (
         <div class="provenance">
-          {lines.map((line) => (
+          {more.map((line) => (
             <p key={line}>{line}</p>
           ))}
         </div>
@@ -615,10 +348,11 @@ function Occurrences(props: { issue: IssueDetail }) {
   const last = counts[counts.length - 1] ?? 0;
   const first = hours[0];
   const label = `Occurrences per hour over the last 24 hours: ${count(total)} in all, ${count(last)} in the last hour.`;
-  // Only the hours that made it worse take colour.
+  // Only the hours that made it worse take colour, so that an issue that is
+  // not worse leaves the chart grey.
   const hot = (n: number) => status === "worse" && usual !== null && n > usual;
   return (
-    <Panel title="Occurrences" aside="last 24 hours">
+    <Panel title="Occurrences" aside="the last 24 hours">
       <div class="chart">
         <div class="bars" role="img" aria-label={label}>
           {hours.map((h) => (
@@ -635,7 +369,7 @@ function Occurrences(props: { issue: IssueDetail }) {
             />
           )}
         </div>
-        <div class="axis" aria-hidden="true">
+        <div class="occ-axis" aria-hidden="true">
           <span>{first === undefined ? "" : clock(first.hour_ms)}</span>
           <span>now</span>
         </div>
@@ -649,28 +383,46 @@ function Occurrences(props: { issue: IssueDetail }) {
   );
 }
 
+// The index of the newest of the recent samples, which alone says it is the
+// most recent.
+function newestRecent(samples: Sample[]): number {
+  let newest = -1;
+  samples.forEach((sample, index) => {
+    if (sample.slot === "first") return;
+    const best = samples[newest];
+    if (best === undefined || sample.at_ms >= best.at_ms) newest = index;
+  });
+  return newest;
+}
+
 function Samples(props: { issue: IssueDetail }) {
   const { samples } = props.issue;
+  const newest = newestRecent(samples);
+  const why = (sample: Sample, index: number) =>
+    sample.slot === "first"
+      ? "First seen"
+      : index === newest
+        ? "Most recent"
+        : "Recent";
   return (
     <Panel
       title="Samples"
-      aside={`redacted · ${count(samples.length)} of ${count(props.issue.count)}`}
+      aside={`redacted on the hub, ${count(samples.length)} of ${count(props.issue.count)} kept`}
     >
       {samples.length === 0 ? (
         <p class="body muted">No samples were kept.</p>
       ) : (
         samples.map((sample, index) => (
-          <div key={`${String(sample.at_ms)}-${String(index)}`}>
-            <div class="slabel">
-              {samples[index - 1]?.slot !== sample.slot && (
-                <span>
-                  {sample.slot === "first" ? "First seen" : "Most recent"}
-                </span>
-              )}
+          <div
+            class="issue-sample"
+            key={`${String(sample.at_ms)}-${String(index)}`}
+          >
+            <p class="when">
               <time dateTime={new Date(sample.at_ms).toISOString()}>
                 {clock(sample.at_ms)}
               </time>
-            </div>
+              <span class="why">{why(sample, index)}</span>
+            </p>
             <pre class="sample">
               <Redacted text={sample.text} />
             </pre>
@@ -681,86 +433,104 @@ function Samples(props: { issue: IssueDetail }) {
   );
 }
 
+function Row(props: { label: string; children: ComponentChildren }) {
+  return (
+    <div>
+      <dt>{props.label}</dt>
+      <dd>{props.children}</dd>
+    </div>
+  );
+}
+
 function Details(props: {
   issue: IssueDetail;
-  onStart: () => void;
-  onPinned: (pin: Pin | null) => void;
+  busy: boolean;
+  onStart: () => boolean;
+  onSettled: () => void;
+  onDone: (row: IssueRow, text: string) => void;
+  onStreamPinned: (pin: Pin | null) => void;
 }) {
   const { issue } = props;
-  const word = statusWord(issue.status);
   const action = useAction();
+  const stream = issue.stream;
+
+  function pinIssue(pin: Pin | null) {
+    if (!props.onStart()) return;
+    void action
+      .run(async () => {
+        const row = await api<IssueRow>(
+          "POST",
+          `/api/issues/${String(issue.id)}/pin`,
+          { pin },
+        );
+        props.onDone(row, pinned(pin));
+      })
+      .then(props.onSettled);
+  }
+
+  function pinStream(pin: Pin | null) {
+    if (stream === null || !props.onStart()) return;
+    void action
+      .run(async () => {
+        await api("POST", `/api/streams/${String(stream.id)}/pin`, { pin });
+        props.onStreamPinned(pin);
+      })
+      .then(props.onSettled);
+  }
+
   return (
     <Panel title="Details">
       <dl class="facts">
-        <dt>Status</dt>
-        <dd>{word}</dd>
-        <dt>Kind</dt>
-        <dd>{issue.kind === "log" ? "Log pattern" : "Observation"}</dd>
-        {issue.level !== null && (
-          <>
-            <dt>Level</dt>
-            <dd>{LEVELS[issue.level] ?? String(issue.level)}</dd>
-          </>
+        <Row label="Host">
+          <Link href={`/hosts/${String(issue.source.id)}`}>
+            {issue.source.name}
+          </Link>
+        </Row>
+        {stream !== null && (
+          <Row label="Stream">
+            <Link href={`/logs?stream=${String(stream.id)}`}>
+              {stream.name}
+            </Link>
+          </Row>
         )}
-        <dt>Occurrences</dt>
-        <dd>{count(issue.count)}</dd>
+        <Row label="Status">{statusWord(issue.status)}</Row>
+        <Row label="Kind">
+          {issue.kind === "log" ? "Log pattern" : "Observation"}
+        </Row>
+        {issue.level !== null && (
+          <Row label="Level">{LEVELS[issue.level] ?? String(issue.level)}</Row>
+        )}
+        <Row label="Occurrences">{count(issue.count)}</Row>
         {issue.kind === "log" && (
-          <>
-            <dt>Usual rate</dt>
-            <dd>{rate(issue.baseline_per_hour)}</dd>
-          </>
+          <Row label="Usual rate">{rate(issue.baseline_per_hour)}</Row>
         )}
         {issue.first_logged_ms !== null && (
-          <>
-            <dt>First logged</dt>
-            <dd>{clock(issue.first_logged_ms)}</dd>
-          </>
+          <Row label="First logged">{clock(issue.first_logged_ms)}</Row>
         )}
         {issue.last_logged_ms !== null && (
-          <>
-            <dt>Last logged</dt>
-            <dd>{clock(issue.last_logged_ms)}</dd>
-          </>
+          <Row label="Last logged">{clock(issue.last_logged_ms)}</Row>
         )}
-        <dt>First seen</dt>
-        <dd>{clock(issue.first_seen_ms)}</dd>
-        <dt>Last seen</dt>
-        <dd>{clock(issue.last_seen_ms)}</dd>
-        {issue.stream !== null && (
-          <>
-            <dt>Stream</dt>
-            <dd>
-              <Link href={`/logs?stream=${String(issue.stream.id)}`}>
-                {issue.stream.name}
-              </Link>
-            </dd>
-          </>
-        )}
-        <dt>Source</dt>
-        <dd>{issue.source.name}</dd>
+        <Row label="First seen">{clock(issue.first_seen_ms)}</Row>
+        <Row label="Last seen">{clock(issue.last_seen_ms)}</Row>
       </dl>
-      {issue.stream !== null && (
-        <div class="pin-stream">
+      <div class="severity">
+        <PinSelect
+          label="Severity for this issue"
+          value={issue.pin as Pin | null}
+          busy={props.busy}
+          onChange={pinIssue}
+        />
+        {stream !== null && (
           <PinSelect
-            label="Stream pin"
+            label={`Severity for everything on ${stream.name}`}
             value={issue.stream_pin}
-            busy={action.busy}
-            hint={`Applies to every issue on ${issue.stream.name}. A pin on the issue beats it.`}
-            onChange={(pin) => {
-              const stream = issue.stream;
-              if (stream === null) return;
-              props.onStart();
-              void action.run(async () => {
-                await api("POST", `/api/streams/${String(stream.id)}/pin`, {
-                  pin,
-                });
-                props.onPinned(pin);
-              });
-            }}
+            busy={props.busy}
+            hint="The issue's own choice wins over the stream's."
+            onChange={pinStream}
           />
-          <ErrorAlert message={action.error} />
-        </div>
-      )}
+        )}
+        <ErrorAlert message={action.error} />
+      </div>
     </Panel>
   );
 }
@@ -793,28 +563,23 @@ function Changes(props: { changes: Change[] }) {
   );
 }
 
-// Ochre marks a worsening and indigo an alert Panoptes sent.
-const DOTS: Record<string, string> = {
-  escalated: " att",
-  alert_sent: " acc",
-};
-
 function History(props: { events: Happening[] }) {
   return (
     <Panel title="History">
       {props.events.length === 0 ? (
         <p class="body muted">Nothing has happened to this issue yet.</p>
       ) : (
-        <ol class="timeline">
+        <ol class="history">
           {props.events.map((event, index) => (
             <li key={`${String(event.at_ms)}-${String(index)}`}>
-              <span class={`dot${DOTS[event.type] ?? ""}`} aria-hidden="true" />
-              <span>
-                <span>{happened(event)}</span>
-                <time dateTime={new Date(event.at_ms).toISOString()}>
-                  {clock(event.at_ms)}
-                </time>
-              </span>
+              <time dateTime={new Date(event.at_ms).toISOString()}>
+                {clock(event.at_ms)}
+              </time>
+              <span
+                class={`mark ${HISTORY_MARKS[event.type] ?? "done"}`}
+                aria-hidden="true"
+              />
+              <span class="said">{happened(event)}</span>
             </li>
           ))}
         </ol>
@@ -823,12 +588,25 @@ function History(props: { events: Happening[] }) {
   );
 }
 
-function Crumbs(props: { here?: string }) {
+function Crumbs(props: { issue?: IssueRow }) {
+  const { issue } = props;
   return (
     <nav class="crumbs" aria-label="Breadcrumb">
       <Link href="/issues">Issues</Link>
-      <span aria-hidden="true">/</span>
-      {props.here !== undefined && <span class="here">{props.here}</span>}
+      {issue !== undefined && (
+        <>
+          <span aria-hidden="true">/</span>
+          <Link href={`/hosts/${String(issue.source.id)}`}>
+            {issue.source.name}
+          </Link>
+          {issue.stream !== null && (
+            <>
+              <span aria-hidden="true">/</span>
+              <span class="here">{issue.stream.name}</span>
+            </>
+          )}
+        </>
+      )}
     </nav>
   );
 }
@@ -841,40 +619,63 @@ function Loaded(props: {
   result: string | null;
 }) {
   const { issue } = props;
+  // One request at a time across the actions and the severity choices, so
+  // that no result is written over another's. The ref answers at once, for
+  // a second start within the same event.
+  const [busy, setBusy] = useState(false);
+  const running = useRef(false);
+  function start(): boolean {
+    if (running.current) return false;
+    running.current = true;
+    setBusy(true);
+    props.onStart();
+    return true;
+  }
+  function settled() {
+    running.current = false;
+    setBusy(false);
+  }
   return (
-    <>
-      <PageHead title={issue.title} meta={<Where issue={issue} />}>
-        <Crumbs here={issue.stream?.name ?? issue.source.name} />
-        <Tags issue={issue} />
-      </PageHead>
+    <div class="issue-page">
+      <Crumbs issue={issue} />
       <div class="issue-head">
-        <Actions issue={issue} onStart={props.onStart} onDone={props.onDone} />
-        {/* One region, always present, so that each result is announced. */}
-        <p
-          role="status"
-          aria-live="polite"
-          class={props.result === null ? "result" : "result notice ok"}
-        >
-          {props.result}
-        </p>
+        <PageHead title={issue.title} meta={<Line issue={issue} />} />
+        <Actions
+          issue={issue}
+          busy={busy}
+          onStart={start}
+          onSettled={settled}
+          onDone={props.onDone}
+        />
       </div>
-      <div class="columns">
-        <div class="col">
+      {/* One region, always present, so that each result is announced. */}
+      <p
+        role="status"
+        aria-live="polite"
+        class={props.result === null ? "result" : "result notice ok"}
+      >
+        {props.result}
+      </p>
+      <div class="issue-cols">
+        <div class="issue-main">
           <AssessmentPanel issue={issue} />
           {issue.kind === "log" && <Occurrences issue={issue} />}
           <Samples issue={issue} />
         </div>
-        <div class="col">
+        <div class="issue-side">
           <Details
             issue={issue}
-            onStart={props.onStart}
-            onPinned={props.onStreamPinned}
+            busy={busy}
+            onStart={start}
+            onSettled={settled}
+            onDone={props.onDone}
+            onStreamPinned={props.onStreamPinned}
           />
           {issue.stream !== null && <Changes changes={issue.changes} />}
           <History events={issue.events} />
         </div>
       </div>
-    </>
+    </div>
   );
 }
 

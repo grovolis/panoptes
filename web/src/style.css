@@ -579,7 +579,8 @@ footer.hub {
   border-color: var(--ink2);
 }
 
-/* The one filled button is a form's Save. */
+/* Filled in ink: what completes a form or a step it asked to confirm, such
+   as Save. An issue's own actions are equals, and none is filled. */
 .btn.primary {
   border-color: var(--ink);
   background: var(--ink);
@@ -1680,8 +1681,6 @@ a.lane:hover {
   text-decoration: none;
 }
 
-/* Not `.axis`, whose flex row for the issue page's chart would undo the
-   lane's grid. */
 .lane.lane-head {
   min-height: 34px;
   color: var(--ink2);
@@ -2312,7 +2311,9 @@ button.tr:hover {
   }
 }
 
-/* An issue */
+/* An issue: the head, then the assessment and its evidence beside the details.
+   Its rules are scoped to the page, since several of its class names are
+   common words that other screens use too. */
 .crumbs .here {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -2320,20 +2321,6 @@ button.tr:hover {
 
 .page-head h1 {
   overflow-wrap: anywhere;
-}
-
-.page-head .badges {
-  margin: var(--s2) 0 var(--s1);
-}
-
-.issue-head {
-  display: grid;
-  gap: var(--s3);
-}
-
-.issue-actions {
-  display: grid;
-  gap: var(--s3);
 }
 
 a.btn:hover {
@@ -2394,89 +2381,6 @@ a.btn.quiet:hover {
   overflow-wrap: anywhere;
 }
 
-/* Occurrences: the last 24 hours by hour, against the usual rate. */
-.chart {
-  display: grid;
-  gap: var(--s2);
-  padding: var(--s4);
-}
-
-.bars {
-  position: relative;
-  display: grid;
-  grid-template-columns: repeat(24, minmax(0, 1fr));
-  grid-template-rows: 100%;
-  align-items: end;
-  gap: 3px;
-  height: 96px;
-}
-
-.bar {
-  min-height: 2px;
-  border-radius: 2px 2px 0 0;
-  background: var(--edge);
-  opacity: 0.45;
-}
-
-.bar.hot {
-  background: var(--amber-mark);
-  opacity: 1;
-}
-
-.baseline {
-  position: absolute;
-  right: 0;
-  left: 0;
-  border-top: 1px dashed var(--ink2);
-}
-
-.baseline::after {
-  position: absolute;
-  top: -16px;
-  right: 0;
-  color: var(--ink2);
-  font-size: 11px;
-  font-style: normal;
-  content: "usual";
-}
-
-.axis {
-  display: flex;
-  justify-content: space-between;
-  color: var(--ink2);
-  font-size: 11px;
-}
-
-.legend {
-  color: var(--ink2);
-  font-size: 13px;
-}
-
-/* Samples: redacted log text, shown as text and wrapped. */
-.slabel {
-  display: flex;
-  gap: var(--s3);
-  padding: var(--s2) var(--s4);
-  border-bottom: 1px solid var(--rule);
-  color: var(--ink2);
-  font-size: 12px;
-}
-
-.sample {
-  margin: 0;
-  padding: var(--s3) var(--s4);
-  border-bottom: 1px solid var(--rule);
-  background: var(--wash);
-  line-height: 1.55;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.panel > div:last-child > .sample {
-  border-bottom: 0;
-  border-radius: 0 0 var(--r) var(--r);
-}
-
 .redacted {
   padding: 0 3px;
   border-radius: 3px;
@@ -2484,140 +2388,361 @@ a.btn.quiet:hover {
   color: var(--ink2);
 }
 
-/* The assessment: what happened, why, what to do. */
-.assess {
+.issue-page {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s4);
-  margin: 0;
-}
-
-.assess dt {
-  margin-bottom: var(--s1);
-  color: var(--ink2);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.assess dd {
-  margin: 0;
-  font-size: 15px;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-
-.assess .next {
-  padding: var(--s3) var(--s4);
-  border-radius: var(--r);
-  background: var(--wash);
-}
-
-.assess .next dd {
-  font-weight: 500;
-}
-
-.assess-stale {
-  margin: var(--s4) var(--s4) 0;
-}
-
-.provenance {
-  display: grid;
-  gap: var(--s1);
-  padding: var(--s3) var(--s4);
-  border-top: 1px solid var(--rule);
-  color: var(--ink2);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-
-/* A pin sits in the actions row and in the details, beside or under its label. */
-.field.pin {
   min-width: 0;
 }
 
-.actions .field.pin {
-  display: flex;
+.issue-page .crumbs {
+  flex-wrap: wrap;
+}
+
+.issue-page .crumbs a {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.issue-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: end;
+  gap: var(--s4);
+}
+
+.issue-head > * {
+  min-width: 0;
+}
+
+.issue-page .page-head .meta {
+  color: var(--ink2);
+  font-size: 14px;
+  line-height: 1.8;
+}
+
+.issue-page .issue-actions {
+  display: grid;
+  gap: var(--s3);
+}
+
+/* Surrounding logs is a link among the buttons, as tall as they are. */
+.issue-logs {
+  display: inline-flex;
   align-items: center;
-  gap: var(--s2);
+  min-height: 34px;
+  padding: 0 var(--s2);
+  font-weight: 500;
 }
 
-.actions .field.pin .input {
-  width: auto;
+@media (min-width: 820px) {
+  .issue-head {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--s5);
+  }
+
+  /* Held to this width, an open menu or confirmation wraps inside the row
+     rather than taking the title's room. */
+  .issue-head .issue-actions {
+    justify-self: end;
+    max-width: 520px;
+  }
+
+  .issue-head .issue-actions > .actions {
+    justify-content: flex-end;
+  }
 }
 
-.pin-stream {
+@media (max-width: 819px) {
+  .issue-page .issue-actions > .actions > .btn {
+    flex: 1 1 40%;
+  }
+}
+
+@media (pointer: coarse) {
+  .issue-logs {
+    min-height: 44px;
+  }
+}
+
+.issue-cols,
+.issue-main,
+.issue-side {
   display: grid;
-  gap: var(--s2);
-  padding: 0 var(--s4) var(--s4);
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--s6);
+  min-width: 0;
 }
 
-.facts {
+.issue-cols {
+  margin-top: var(--s2);
+}
+
+@media (min-width: 1100px) {
+  .issue-cols {
+    grid-template-columns: minmax(0, 1fr) 360px;
+    align-items: start;
+    gap: var(--s7);
+  }
+}
+
+.issue-page .panel > header h2 {
+  font-stretch: 96%;
+}
+
+.issue-page .panel > header .aside {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The assessment: what happened, why and what to do, as labelled prose. */
+.issue-page .assess {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: var(--s2) var(--s4);
+  gap: var(--s3);
   margin: 0;
-  padding: var(--s4);
+  padding: var(--s4) var(--s4) 0;
+}
+
+.issue-page .assess > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s1);
+}
+
+.issue-page .assess dt {
+  color: var(--ink2);
+  font-weight: 500;
+}
+
+.issue-page .assess dd {
+  max-width: 68ch;
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.issue-page .assess strong {
+  font-weight: 600;
+}
+
+@media (min-width: 820px) {
+  .issue-page .assess > div {
+    grid-template-columns: 128px minmax(0, 68ch);
+    gap: var(--s5);
+  }
+
+  .issue-page .assess dt {
+    padding-top: 2px;
+  }
+}
+
+.issue-page .assess-stale {
+  margin: var(--s4) var(--s4) 0;
+}
+
+.issue-page .provenance {
+  display: grid;
+  gap: var(--s1);
+  padding: var(--s3) var(--s4) 0;
+  color: var(--ink2);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+/* Occurrences: the last 24 hours by hour, against the usual rate. */
+.issue-page .chart {
+  display: grid;
+  gap: var(--s2);
+  padding: var(--s5) var(--s4) 0;
+}
+
+.issue-page .bars {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  grid-template-rows: 100%;
+  align-items: end;
+  gap: 3px;
+  height: 96px;
+  border-bottom: 1px solid var(--rule2);
+}
+
+.issue-page .bar {
+  min-height: 1px;
+  border-radius: 2px 2px 0 0;
+  background: var(--cell3);
+}
+
+.issue-page .bar.hot {
+  background: var(--amber-mark);
+}
+
+.issue-page .baseline {
+  position: absolute;
+  right: 0;
+  left: 0;
+  border-top: 1px dashed var(--ink2);
+}
+
+.issue-page .baseline::after {
+  position: absolute;
+  top: -18px;
+  right: 0;
+  color: var(--ink2);
+  font-size: 13px;
+  font-style: normal;
+  content: "usual";
+}
+
+.issue-page .occ-axis {
+  display: flex;
+  justify-content: space-between;
+  color: var(--ink2);
   font-size: 13px;
 }
 
-.facts dt {
+.issue-page .legend {
   color: var(--ink2);
 }
 
-.facts dd {
+/* Samples: each with its time and why it was kept, then the redacted text on
+   the page, where a redaction stands out as a chip. */
+.issue-page .issue-sample {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s1);
+  padding: var(--s3) var(--s4);
+  border-bottom: 1px solid var(--rule);
+}
+
+.issue-page .when {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--s2);
+  color: var(--ink2);
+  font-weight: 500;
+}
+
+.issue-page .when time {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+@media (min-width: 820px) {
+  .issue-page .issue-sample {
+    grid-template-columns: 128px minmax(0, 1fr);
+    gap: var(--s5);
+  }
+
+  .issue-page .when {
+    display: grid;
+    align-content: start;
+    gap: 2px;
+  }
+}
+
+.issue-page .sample {
   margin: 0;
+  background: var(--page);
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.issue-page .redacted {
+  padding: 0 4px;
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  background: var(--wash);
+  color: var(--ink2);
+  font-family: var(--sans);
+  font-size: 12.5px;
+}
+
+/* Details: ruled rows of a label and its value, then the two severities. */
+.issue-page .facts {
+  margin: 0;
+  padding: 0 var(--s4);
+}
+
+.issue-page .facts > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s4);
+  min-height: 36px;
+  padding: var(--s1) 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.issue-page .facts dt {
+  flex: none;
+  color: var(--ink2);
+}
+
+.issue-page .facts dd {
+  min-width: 0;
+  margin: 0;
+  font-weight: 500;
   text-align: right;
   overflow-wrap: anywhere;
 }
 
-.changes,
-.timeline {
+.issue-page .severity {
   display: grid;
-  gap: var(--s3);
-  margin: 0;
-  padding: var(--s3) var(--s4);
-  list-style: none;
-  font-size: 13px;
+  gap: var(--s4);
+  padding: var(--s4);
 }
 
-.changes li {
+.issue-page .changes,
+.issue-page .history {
+  margin: 0;
+  padding: 0 var(--s4);
+  list-style: none;
+}
+
+.issue-page .changes li {
   display: grid;
   gap: 2px;
+  padding: var(--s3) 0;
+  border-bottom: 1px solid var(--rule);
   overflow-wrap: anywhere;
 }
 
-.timeline li {
-  display: grid;
-  grid-template-columns: 12px minmax(0, 1fr);
-  gap: var(--s3);
+.issue-page .changes b {
+  font-weight: 500;
 }
 
-.timeline .dot {
-  width: 8px;
-  height: 8px;
-  margin-top: 6px;
-  border-radius: 50%;
-  background: var(--edge);
-}
-
-.timeline .dot.att {
-  background: var(--amber-mark);
-}
-
-/* An alert that went out: the colour of what Panoptes did. */
-.timeline .dot.acc {
-  background: var(--blue);
-}
-
-.timeline time {
-  display: block;
+.issue-page .changes time {
   color: var(--ink2);
-  font-size: 12px;
+  font-size: 13px;
 }
 
-@media (max-width: 719px) {
-  .issue-actions .actions .btn {
-    flex: 1 1 auto;
-  }
+/* History, newest first: when, a mark for what kind of step, and what. */
+.issue-page .history li {
+  display: grid;
+  grid-template-columns: 7.5em 12px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--s3);
+  min-height: 36px;
+  padding: var(--s1) 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.issue-page .history time {
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.issue-page .history .said {
+  overflow-wrap: anywhere;
 }
 
 /* Filters: a row of fields above a list, wrapping onto more rows as the

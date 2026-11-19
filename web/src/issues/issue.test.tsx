@@ -9,6 +9,7 @@ import { expect, test } from "vitest";
 
 import { App } from "../app";
 import { clock } from "../format";
+import css from "../style.css?raw";
 import {
   authState,
   healthy,
@@ -105,6 +106,20 @@ async function result(text: string) {
   });
 }
 
+// The line under the title: the state, since when, first seen and how often.
+function line(): HTMLElement {
+  const meta = document.querySelector<HTMLElement>(".page-head .meta");
+  if (meta === null) throw new Error("No line under the title");
+  return meta;
+}
+
+// What each entry of a history says, newest first.
+function said(history: HTMLElement): (string | null)[] {
+  return within(history)
+    .getAllByRole("listitem")
+    .map((item) => item.querySelector(".said")?.textContent ?? null);
+}
+
 function open(
   body: Body | Reply | Reply[],
   extra: Parameters<typeof stubApi>[0] = {},
@@ -145,10 +160,11 @@ test("shows the issue as the design lays it out", async () => {
     "href",
     "/issues",
   );
-  expect(crumbs).toHaveTextContent("app");
+  expect(crumbs.textContent).toBe("Issues/nas/app");
   expect(screen.getAllByText("Worse")[0]).toHaveClass("state", "worse");
-  expect(screen.getByText(/on nas/)).toHaveTextContent(
-    "app on nas · first seen 3 Nov 09:12, 41 times since",
+  // Since the newest change of state, here the escalation 50 minutes ago.
+  expect(line()).toHaveTextContent(
+    `Worse since ${clock(Date.now() - 50 * MIN)}. First seen 3 Nov 09:12, 41 times since.`,
   );
 
   const assessment = screen.getByRole("region", { name: "Assessment" });
@@ -165,9 +181,20 @@ test("shows the issue as the design lays it out", async () => {
   expect(occurrences).toHaveTextContent("against a usual about 1 a day");
 
   const samples = screen.getByRole("region", { name: "Samples" });
-  expect(within(samples).getByText("redacted · 3 of 41")).toBeInTheDocument();
-  expect(within(samples).getByText("First seen")).toBeInTheDocument();
-  expect(within(samples).getByText("Most recent")).toBeInTheDocument();
+  expect(
+    within(samples).getByText("redacted on the hub, 3 of 41 kept"),
+  ).toBeInTheDocument();
+  // Each sample says when it was logged and why it was kept.
+  expect(
+    [...samples.querySelectorAll(".why")].map((why) => why.textContent),
+  ).toEqual(["First seen", "Recent", "Most recent"]);
+  expect(
+    [...samples.querySelectorAll(".when time")].map((t) => t.textContent),
+  ).toEqual([
+    clock(new Date(2026, 10, 3, 9, 12, 41).getTime()),
+    clock(NEWEST),
+    clock(NEWEST + 1_000),
+  ]);
   expect(within(samples).getByText("[redacted]")).toHaveClass("redacted");
 
   const details = screen.getByRole("region", { name: "Details" });
@@ -180,6 +207,10 @@ test("shows the issue as the design lays it out", async () => {
   expect(within(details).getByRole("link", { name: "app" })).toHaveAttribute(
     "href",
     "/logs?stream=11",
+  );
+  expect(within(details).getByRole("link", { name: "nas" })).toHaveAttribute(
+    "href",
+    "/hosts/1",
   );
 
   const changes = screen.getByRole("region", { name: "Related changes" });
@@ -195,10 +226,7 @@ test("shows the issue as the design lays it out", async () => {
   expect(within(changes).getAllByText("Updated")).toHaveLength(1);
 
   const history = screen.getByRole("region", { name: "History" });
-  const items = within(history).getAllByRole("listitem");
-  expect(
-    items.map((item) => item.firstChild?.nextSibling?.firstChild?.textContent),
-  ).toEqual(["Got worse", "First seen"]);
+  expect(said(history)).toEqual(["Got worse", "First seen"]);
 });
 
 test("says when a backlog was logged beside when it was seen", async () => {
@@ -213,8 +241,8 @@ test("says when a backlog was logged beside when it was seen", async () => {
     }),
   );
   await screen.findByRole("heading", { level: 1 });
-  expect(screen.getByText(/on nas/)).toHaveTextContent(
-    "app on nas · first logged 15 Oct 22:33, seen 2 times since",
+  expect(line()).toHaveTextContent(
+    "First logged 15 Oct 22:33, seen 2 times since.",
   );
   const details = screen.getByRole("region", { name: "Details" });
   const value = (label: string) =>
@@ -241,9 +269,9 @@ test("an issue with no samples shows only when it was seen", async () => {
   expect(within(details).queryByText("Last logged")).toBeNull();
   expect(within(details).getByText("First seen")).toBeInTheDocument();
   expect(within(details).getByText("Last seen")).toBeInTheDocument();
-  expect(screen.getByText(/first seen 3 Nov 09:12/)).toHaveTextContent(
-    "nas · first seen 3 Nov 09:12, 41 times since",
-  );
+  expect(line()).toHaveTextContent("First seen 3 Nov 09:12, 41 times since.");
+  const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
+  expect(crumbs.textContent).toBe("Issues/nas");
 });
 
 test("issue history marks alert sent", async () => {
@@ -268,9 +296,9 @@ test("issue history marks alert sent", async () => {
   const history = screen.getByRole("region", { name: "History" });
   const [alerted, worse] = within(history).getAllByRole("listitem");
   expect(alerted).toHaveTextContent("Alert sent");
-  expect(alerted?.querySelector(".dot")).toHaveClass("acc");
-  expect(worse?.querySelector(".dot")).toHaveClass("att");
-  expect(worse?.querySelector(".dot")).not.toHaveClass("acc");
+  // A finished step is a filled dot; a worsening is the worse mark.
+  expect(alerted?.querySelector(".mark")).toHaveClass("done");
+  expect(worse?.querySelector(".mark")).toHaveClass("worse");
 });
 
 test("an issue without a sent alert has no tag", async () => {
@@ -424,6 +452,10 @@ test("an observation has no pattern to ignore and no chart", async () => {
   // A hard rule's state is red whatever its status; the fact names why.
   expect(screen.getByText("Serious")).toHaveClass("fact");
   expect(screen.getAllByText("New")[0]).toHaveClass("state", "down");
+  // A new issue entered its state when it was first seen, said once.
+  expect(line()).toHaveTextContent(
+    /^New\. First seen 3 Nov 09:12, 41 times since\. Serious$/,
+  );
   expect(
     screen.queryByRole("button", { name: "Ignore this pattern" }),
   ).toBeNull();
@@ -466,7 +498,8 @@ test("shows the verdict and who decided it", async () => {
   const next = within(panel).getByText("Next step");
   expect(next.nextSibling).toHaveTextContent("Check the sensor's battery.");
   expect(next.closest("div")).toHaveClass("next");
-  expect(panel).toHaveTextContent(
+  // Who wrote it is the heading's aside.
+  expect(panel.querySelector("header")).toHaveTextContent(
     `Assessed by claude-haiku-5-5 ${clock(VERDICT.at_ms)}.`,
   );
   expect(panel).not.toHaveTextContent("Not assessed yet");
@@ -585,12 +618,12 @@ test("pins the issue and reloads it", async () => {
     level: 1,
     name: "Device not responding",
   });
-  const pin = screen.getByLabelText("Pin");
+  const pin = screen.getByLabelText("Severity for this issue");
   expect(
     within(pin)
       .getAllByRole("option")
       .map((o) => o.textContent),
-  ).toEqual(["No pin", "Always alert", "Always digest", "Ignore"]);
+  ).toEqual(["As assessed", "Always alert", "Digest only", "Ignore"]);
   expect(pin).toHaveValue("");
   fireEvent.change(pin, { target: { value: "alert" } });
   await result("Pinned to always alert.");
@@ -600,7 +633,7 @@ test("pins the issue and reloads it", async () => {
   await waitFor(() => {
     expect(fetched.to("GET /api/issues/42")).toHaveLength(2);
   });
-  expect(screen.getByLabelText("Pin")).toHaveValue("alert");
+  expect(screen.getByLabelText("Severity for this issue")).toHaveValue("alert");
 });
 
 test("a pin chosen while another is being sent is not shown", async () => {
@@ -611,15 +644,15 @@ test("a pin chosen while another is being sent is not shown", async () => {
     level: 1,
     name: "Device not responding",
   });
-  const pin = screen.getByLabelText("Pin");
+  const pin = screen.getByLabelText("Severity for this issue");
   fireEvent.change(pin, { target: { value: "alert" } });
   await waitFor(() => {
     expect(fetched.to("POST /api/issues/42/pin")).toHaveLength(1);
   });
-  fireEvent.change(screen.getByLabelText("Pin"), {
+  fireEvent.change(screen.getByLabelText("Severity for this issue"), {
     target: { value: "digest" },
   });
-  expect(screen.getByLabelText("Pin")).toHaveValue("");
+  expect(screen.getByLabelText("Severity for this issue")).toHaveValue("");
   expect(fetched.to("POST /api/issues/42/pin")).toHaveLength(1);
 });
 
@@ -631,7 +664,7 @@ test("removing the pin sends null and says so", async () => {
     level: 1,
     name: "Device not responding",
   });
-  const pin = screen.getByLabelText("Pin");
+  const pin = screen.getByLabelText("Severity for this issue");
   expect(pin).toHaveValue("digest");
   fireEvent.change(pin, { target: { value: "" } });
   await result("Pin removed.");
@@ -649,11 +682,14 @@ test("pins the stream", async () => {
   });
   const details = screen.getByRole("region", { name: "Details" });
   expect(details).toHaveTextContent(
-    "Applies to every issue on app. A pin on the issue beats it.",
+    "The issue's own choice wins over the stream's.",
   );
-  fireEvent.change(within(details).getByLabelText("Stream pin"), {
-    target: { value: "ignore" },
-  });
+  fireEvent.change(
+    within(details).getByLabelText("Severity for everything on app"),
+    {
+      target: { value: "ignore" },
+    },
+  );
   await result("Pinned to ignore.");
   expect(fetched.to("POST /api/streams/11/pin")[0]?.body).toEqual({
     pin: "ignore",
@@ -661,7 +697,9 @@ test("pins the stream", async () => {
   await waitFor(() => {
     expect(fetched.to("GET /api/issues/42")).toHaveLength(2);
   });
-  expect(within(details).getByLabelText("Stream pin")).toHaveValue("ignore");
+  expect(
+    within(details).getByLabelText("Severity for everything on app"),
+  ).toHaveValue("ignore");
 });
 
 test("an issue without a stream has no stream pin", async () => {
@@ -670,8 +708,8 @@ test("an issue without a stream has no stream pin", async () => {
     level: 1,
     name: "Device not responding",
   });
-  expect(screen.queryByLabelText("Stream pin")).toBeNull();
-  expect(screen.getByLabelText("Pin")).toBeInTheDocument();
+  expect(screen.queryByLabelText(/Severity for everything/)).toBeNull();
+  expect(screen.getByLabelText("Severity for this issue")).toBeInTheDocument();
 });
 
 test("a pin the hub refuses shows its sentence", async () => {
@@ -685,7 +723,7 @@ test("a pin the hub refuses shows its sentence", async () => {
     level: 1,
     name: "Device not responding",
   });
-  fireEvent.change(screen.getByLabelText("Pin"), {
+  fireEvent.change(screen.getByLabelText("Severity for this issue"), {
     target: { value: "ignore" },
   });
   expect(await screen.findByRole("alert")).toHaveTextContent(
@@ -823,12 +861,14 @@ test("the ignore step takes the focus, closes on Escape and leaves it on the row
   const ignore = screen.getByRole("button", { name: "Ignore this pattern" });
   fireEvent.click(ignore);
   const confirm = screen.getByRole("group", { name: "Ignore this pattern?" });
-  const resolve = screen.getByRole("button", { name: "Mark resolved" });
+  const logs = screen.getByRole("link", { name: "Surrounding logs" });
+  // In the row, next in the tab order after its button, before the link.
+  expect(confirm.closest(".issue-actions")).not.toBeNull();
   expect(
     ignore.compareDocumentPosition(confirm) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
   expect(
-    confirm.compareDocumentPosition(resolve) & Node.DOCUMENT_POSITION_FOLLOWING,
+    confirm.compareDocumentPosition(logs) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
   expect(
     within(confirm).getByRole("heading", { name: "Ignore this pattern?" }),
@@ -908,8 +948,233 @@ test("issue history says when a mute began and ended", async () => {
   );
   await screen.findByRole("heading", { level: 1 });
   const history = screen.getByRole("region", { name: "History" });
-  const items = within(history).getAllByRole("listitem");
+  expect(said(history)).toEqual([
+    "Unmuted",
+    "Muted until 13:02",
+    "Muted until you unmute",
+  ]);
+});
+
+test("the crumbs lead to the issues and to the issue's host", async () => {
+  open(detail());
+  await screen.findByRole("heading", { level: 1 });
+  const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
+  expect(within(crumbs).getByRole("link", { name: "nas" })).toHaveAttribute(
+    "href",
+    "/hosts/1",
+  );
+  // The stream is where the issue is, not a link of the crumbs.
+  expect(within(crumbs).queryByRole("link", { name: "app" })).toBeNull();
+  expect(within(crumbs).getByText("app")).toHaveClass("here");
+});
+
+test("the two severity choices say what each applies to", async () => {
+  open(detail());
+  await screen.findByRole("heading", { level: 1 });
+  const details = screen.getByRole("region", { name: "Details" });
   expect(
-    items.map((item) => item.firstChild?.nextSibling?.firstChild?.textContent),
-  ).toEqual(["Unmuted", "Muted until 13:02", "Muted until you unmute"]);
+    within(details).getByLabelText("Severity for this issue"),
+  ).toBeInTheDocument();
+  expect(
+    within(details).getByLabelText("Severity for everything on app"),
+  ).toBeInTheDocument();
+  expect(screen.queryByLabelText("Pin")).toBeNull();
+  expect(screen.queryByLabelText("Stream pin")).toBeNull();
+  const labels = [...document.querySelectorAll("label")].map(
+    (label) => label.textContent,
+  );
+  expect(labels).toEqual([
+    "Severity for this issue",
+    "Severity for everything on app",
+  ]);
+});
+
+test("no action of the issue is a filled button", async () => {
+  open(detail());
+  await screen.findByRole("heading", { level: 1 });
+  for (const name of ["Mute…", "Ignore this pattern", "Mark resolved"]) {
+    expect(screen.getByRole("button", { name })).not.toHaveClass("primary");
+  }
+  expect(document.querySelector(".issue-actions .btn.primary")).toBeNull();
+});
+
+test("unmute is not a filled button either", async () => {
+  open(detail({ muted: true, muted_until_ms: null }));
+  const unmute = await screen.findByRole("button", { name: "Unmute" });
+  expect(unmute).not.toHaveClass("primary");
+});
+
+test("surrounding logs is a link, not a button", async () => {
+  open(detail());
+  const link = await screen.findByRole("link", { name: "Surrounding logs" });
+  expect(link.tagName).toBe("A");
+  expect(link).not.toHaveClass("btn");
+});
+
+test("without a usual rate no hour is hot and no baseline is drawn", async () => {
+  open(detail({ baseline_per_hour: null }));
+  const occurrences = await screen.findByRole("region", {
+    name: "Occurrences",
+  });
+  const chart = within(occurrences).getByRole("img");
+  expect(chart.querySelectorAll(".bar")).toHaveLength(24);
+  expect(chart.querySelectorAll(".bar.hot")).toHaveLength(0);
+  expect(chart.querySelector(".baseline")).toBeNull();
+  expect(occurrences).toHaveTextContent(
+    "5 in the last hour. No usual rate is known yet.",
+  );
+});
+
+test("the next step is marked strong", async () => {
+  open(assessed());
+  const panel = await screen.findByRole("region", { name: "Assessment" });
+  const next = within(panel).getByText("Next step").nextElementSibling;
+  expect(next?.querySelector("strong")).toHaveTextContent(
+    "Check the sensor's battery.",
+  );
+  const happened = within(panel).getByText("What happened").nextElementSibling;
+  expect(happened?.querySelector("strong")).toBeNull();
+});
+
+test("the issue page sets its prose, chips and secondary text to the design's sizes", () => {
+  const block = (selector: string) => {
+    const start = css.indexOf(`\n${selector} {`);
+    return start < 0 ? "" : css.slice(start, css.indexOf("}", start));
+  };
+  // The assessment reads at 16 px over at most 68 characters.
+  expect(block(".issue-page .assess dd")).toContain("font-size: 16px;");
+  expect(block(".issue-page .assess dd")).toContain("max-width: 68ch;");
+  // A redaction stands out from the sample text around it: the text is on
+  // the page, the chip on the wash inside a control's border.
+  expect(block(".issue-page .sample")).toContain("background: var(--page);");
+  expect(block(".issue-page .redacted")).toContain("background: var(--wash);");
+  expect(block(".issue-page .redacted")).toContain(
+    "border: 1px solid var(--edge);",
+  );
+  for (const selector of [
+    ".issue-page .provenance",
+    ".issue-page .history time",
+    ".issue-page .changes time",
+  ]) {
+    expect(block(selector)).toContain("font-size: 13px;");
+  }
+  expect(block(".issue-page .panel > header h2")).toContain(
+    "font-stretch: 96%;",
+  );
+  // A long title of one word breaks inside itself, and the head's columns
+  // let it.
+  expect(block(".page-head h1")).toContain("overflow-wrap: anywhere;");
+  expect(block(".issue-head > *")).toContain("min-width: 0;");
+});
+
+test("the actions read Mark resolved, Mute, Ignore this pattern, then Surrounding logs", async () => {
+  open(detail());
+  await screen.findByRole("heading", { level: 1 });
+  const row = document.querySelector(".issue-actions > .actions");
+  expect([...(row?.children ?? [])].map((child) => child.textContent)).toEqual([
+    "Mark resolved",
+    "Mute…",
+    "Ignore this pattern",
+    "Surrounding logs",
+  ]);
+});
+
+test("once Mark resolved has gone, the focus rests on Mute", async () => {
+  open([{ body: detail() }, { body: detail({ status: "resolved" }) }], {
+    "POST /api/issues/42/resolve": { body: row({ status: "resolved" }) },
+  });
+  const resolve = await screen.findByRole("button", { name: "Mark resolved" });
+  resolve.focus();
+  fireEvent.click(resolve);
+  await result("Marked resolved.");
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "Mute…" })).toHaveFocus();
+  });
+  expect(screen.queryByRole("button", { name: "Mark resolved" })).toBeNull();
+});
+
+test("a severity choice waits while an action is being sent", async () => {
+  const fetched = open(detail(), {
+    "POST /api/issues/42/resolve": { hang: true },
+  });
+  await screen.findByRole("heading", { level: 1 });
+  press("Mark resolved");
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/42/resolve")).toHaveLength(1);
+  });
+  const pin = screen.getByLabelText("Severity for this issue");
+  const streamPin = screen.getByLabelText("Severity for everything on app");
+  expect(pin).toHaveAttribute("aria-disabled", "true");
+  expect(streamPin).toHaveAttribute("aria-disabled", "true");
+  fireEvent.change(pin, { target: { value: "alert" } });
+  fireEvent.change(streamPin, { target: { value: "ignore" } });
+  expect(pin).toHaveValue("");
+  expect(streamPin).toHaveValue("");
+  expect(fetched.to("POST /api/issues/42/pin")).toHaveLength(0);
+  expect(fetched.to("POST /api/streams/11/pin")).toHaveLength(0);
+});
+
+test("an action waits while a severity choice is being sent", async () => {
+  const fetched = open(detail(), {
+    "POST /api/issues/42/pin": { hang: true },
+  });
+  await screen.findByRole("heading", { level: 1 });
+  fireEvent.change(screen.getByLabelText("Severity for this issue"), {
+    target: { value: "alert" },
+  });
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/42/pin")).toHaveLength(1);
+  });
+  for (const name of ["Mark resolved", "Mute…", "Ignore this pattern"]) {
+    expect(screen.getByRole("button", { name })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  }
+  press("Mark resolved");
+  press("Mute…");
+  press("Ignore this pattern");
+  expect(fetched.to("POST /api/issues/42/resolve")).toHaveLength(0);
+  expect(screen.queryByRole("group", { name: "Mute for" })).toBeNull();
+  expect(
+    screen.queryByRole("group", { name: "Ignore this pattern?" }),
+  ).toBeNull();
+});
+
+test("choosing a severity closes an open mute menu or ignore step", async () => {
+  open(
+    [
+      { body: detail() },
+      { body: detail({ pin: "alert" }) },
+      { body: detail() },
+    ],
+    {
+      "POST /api/issues/42/pin": [
+        { body: row({ pin: "alert" }) },
+        { body: row({ pin: null }) },
+      ],
+    },
+  );
+  await screen.findByRole("heading", { level: 1 });
+  press("Mute…");
+  expect(screen.getByRole("group", { name: "Mute for" })).toBeInTheDocument();
+  const pin = screen.getByLabelText("Severity for this issue");
+  pin.focus();
+  fireEvent.change(pin, { target: { value: "alert" } });
+  expect(screen.queryByRole("group", { name: "Mute for" })).toBeNull();
+  // The choice keeps the focus; the menu closing does not take it.
+  expect(pin).toHaveFocus();
+  await result("Pinned to always alert.");
+
+  press("Ignore this pattern");
+  expect(
+    screen.getByRole("group", { name: "Ignore this pattern?" }),
+  ).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Severity for this issue"), {
+    target: { value: "" },
+  });
+  expect(
+    screen.queryByRole("group", { name: "Ignore this pattern?" }),
+  ).toBeNull();
+  await result("Pin removed.");
 });
