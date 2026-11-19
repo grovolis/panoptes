@@ -15,8 +15,10 @@ T = 1_800_000_000_000
 URL = "http://127.0.0.1:9/ping/test-heartbeat-not-real"
 
 
-def summary(run_id: int | None = 1, errors: tuple[str, ...] = ()) -> RunSummary:
-    return RunSummary(run_id, T, T, 0, 0, 0, 0, 0, 0, errors)
+def summary(
+    run_id: int | None = 1, errors: tuple[str, ...] = (), *, completed: bool = True
+) -> RunSummary:
+    return RunSummary(run_id, T, T, 0, 0, 0, 0, 0, 0, errors, completed=completed)
 
 
 class Sender:
@@ -57,6 +59,16 @@ async def test_no_ping_when_the_pass_was_not_recorded(engine: AsyncEngine, box: 
     await store_url(engine, box)
     send = Sender()
     await heartbeat(engine, box, send).after_pass(summary(run_id=None))
+    assert send.sent == []
+    assert await state(engine) == HeartbeatState()
+
+
+async def test_no_ping_when_the_pass_did_not_run_to_its_end(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    await store_url(engine, box)
+    send = Sender()
+    await heartbeat(engine, box, send).after_pass(summary(completed=False))
     assert send.sent == []
     assert await state(engine) == HeartbeatState()
 

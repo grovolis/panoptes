@@ -145,9 +145,10 @@ class Heartbeat:
         self._send = send
 
     async def after_pass(self, summary: RunSummary) -> None:
-        """The scheduler's hook. A pass that was not recorded, or a hub whose notifier or digest
-        is stuck, sends nothing, so that the monitor sees the hub as down. Never raises."""
-        if summary.run_id is None:
+        """The scheduler's hook. A pass that was not recorded or did not run to its end holding
+        the run lease, or a hub whose notifier or digest is stuck, sends nothing, so that the
+        monitor sees the hub as down. Never raises."""
+        if summary.run_id is None or not summary.completed:
             return
         try:
             if not self._healthy(self._clock()):
