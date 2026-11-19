@@ -66,6 +66,14 @@ export function HeartbeatLine(props: {
   );
 }
 
+function Outcome(props: { ok: boolean | null; problem: string | null }) {
+  return props.ok === true ? (
+    <State mark="done">Answered</State>
+  ) : (
+    <State mark="new">{props.problem ?? "Did not answer"}</State>
+  );
+}
+
 function LastPing(props: { body: HeartbeatBody }) {
   const { last_ms: last, ok, problem } = props.body;
   return (
@@ -76,11 +84,7 @@ function LastPing(props: { body: HeartbeatBody }) {
       ) : (
         <p class="heartbeat-last">
           <time dateTime={new Date(last).toISOString()}>{clock(last)}</time>
-          {ok === true ? (
-            <State mark="done">Answered</State>
-          ) : (
-            <State mark="new">{problem ?? "Did not answer"}</State>
-          )}
+          <Outcome ok={ok} problem={problem} />
         </p>
       )}
     </div>
@@ -114,7 +118,8 @@ function Stored(props: {
           await api<HeartbeatBody>("GET", "/api/settings/heartbeat"),
         );
       } catch {
-        // The answer above stands on its own.
+        // The answer above stands, but the last ping shown is out of date.
+        setError("The last ping could not be read again.");
       }
     });
   }
@@ -177,15 +182,12 @@ function Stored(props: {
           <Button disabled={busy} onClick={test}>
             Send a test ping
           </Button>
-          {tested !== null && (
-            <p role="status" aria-live="polite" class="heartbeat-test">
-              {tested.ok ? (
-                <State mark="done">Answered</State>
-              ) : (
-                <State mark="new">{tested.problem ?? "Did not answer"}</State>
-              )}
-            </p>
-          )}
+          {/* Mounted empty, so that a screen reader announces what fills it. */}
+          <p role="status" aria-live="polite" class="heartbeat-test">
+            {tested !== null && (
+              <Outcome ok={tested.ok} problem={tested.problem} />
+            )}
+          </p>
         </div>
         <ErrorAlert message={error} />
         <LastPing body={props.body} />
@@ -201,7 +203,6 @@ function AddressForm(props: {
 }) {
   const field = useRef<HTMLInputElement>(null);
   const [typed, setTyped] = useState(false);
-  const [saved, setSaved] = useState(false);
   const { busy, error, setError, run } = useAction();
 
   function submit(event: FormEvent) {
@@ -210,12 +211,10 @@ function AddressForm(props: {
     // Out of the field before the request goes, whatever comes back.
     const url = take(field);
     setTyped(false);
-    setSaved(false);
     void run(async () => {
       const body = await api<HeartbeatBody>("PUT", "/api/settings/heartbeat", {
         url,
       });
-      setSaved(true);
       props.onSaved(body);
     });
   }
@@ -237,7 +236,7 @@ function AddressForm(props: {
           <SaveBar
             changed={typed}
             busy={busy}
-            saved={saved}
+            saved={false}
             label="Save address"
           />
           {props.replacing && (

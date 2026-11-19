@@ -124,6 +124,39 @@ test("replacing the address sends the new one", async () => {
   });
 });
 
+test("the test ping's live region is there before the test and filled after it", async () => {
+  await openPage({
+    "GET /api/settings/heartbeat": { body: stored() },
+    "POST /api/settings/heartbeat/test": { body: { ok: true, problem: null } },
+  });
+  await screen.findByText("Address set");
+  const region = document.querySelector<HTMLElement>(".heartbeat-test");
+  expect(region).not.toBeNull();
+  expect(region?.getAttribute("role")).toBe("status");
+  expect(region?.textContent).toBe("");
+  press("Send a test ping");
+  await waitFor(() => {
+    expect(region?.textContent).toBe("Answered");
+  });
+  expect(document.querySelector(".heartbeat-test")).toBe(region);
+});
+
+test("a test whose result cannot be read back says so and keeps the answer", async () => {
+  await openPage({
+    "GET /api/settings/heartbeat": [
+      { body: stored() },
+      { status: 500, body: { detail: "The hub could not answer." } },
+    ],
+    "POST /api/settings/heartbeat/test": { body: { ok: true, problem: null } },
+  });
+  await screen.findByText("Address set");
+  press("Send a test ping");
+  expect(
+    await screen.findByText("The last ping could not be read again."),
+  ).toBeInTheDocument();
+  expect(screen.getByText("Answered")).toBeInTheDocument();
+});
+
 test("a test ping shows the answer", async () => {
   await openPage({
     "GET /api/settings/heartbeat": {
