@@ -35,15 +35,25 @@ def head_revision() -> str:
     return str(ScriptDirectory.from_config(_bare_config()).get_current_head())
 
 
+def _open_read_only(database_path: Path) -> sqlite3.Connection:
+    # Read-only, so that refusing a database leaves it exactly as it was found.
+    return sqlite3.connect(f"{database_path.resolve().as_uri()}?mode=ro", uri=True)
+
+
 def stored_revision(database_path: Path) -> str | None:
     if not database_path.exists():
         return None
-    # Read-only, so that refusing a database leaves it exactly as it was found.
-    connection = sqlite3.connect(f"{database_path.resolve().as_uri()}?mode=ro", uri=True)
+    connection = _open_read_only(database_path)
+    # Only a database with no revision table is fresh. Any other error, a lock or a failed read
+    # among them, is raised, since taking an old database as fresh would skip the copy made
+    # before an upgrade.
     try:
+        table = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'alembic_version'"
+        ).fetchone()
+        if table is None:
+            return None
         row = connection.execute("SELECT version_num FROM alembic_version").fetchone()
-    except sqlite3.OperationalError:
-        return None
     finally:
         connection.close()
     return None if row is None else str(row[0])

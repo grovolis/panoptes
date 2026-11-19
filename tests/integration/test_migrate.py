@@ -17,6 +17,7 @@ from panoptes.auth import passwords
 from panoptes.config import load_settings
 from panoptes.crypto import SecretBox
 from panoptes.db.engine import create_engine
+from panoptes.db import migrate
 from panoptes.db.migrate import _config, head_revision, stored_revision, upgrade_to_head
 from panoptes.errors import StartupError
 
@@ -127,6 +128,38 @@ def test_stored_revision_reads_without_writing(tmp_path: Path) -> None:
     upgrade_to(db, "0011")
     assert stored_revision(db) == "0011"
     assert not (tmp_path / "panoptes.db-wal").exists()
+
+
+class _FailingConnection:
+    def __init__(self, message: str) -> None:
+        self.message = message
+
+    def execute(self, *args: object) -> None:
+        raise sqlite3.OperationalError(self.message)
+
+    def close(self) -> None:
+        pass
+
+
+@pytest.mark.parametrize("message", ["database is locked", "disk I/O error"])
+def test_a_revision_that_cannot_be_read_refuses_rather_than_skipping_the_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, message: str
+) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0011")
+    monkeypatch.setattr(migrate, "_open_read_only", lambda path: _FailingConnection(message))
+    with pytest.raises(StartupError) as e:
+        upgrade_to_head(db, KEY)
+    assert "could not be migrated" in str(e.value) and message not in str(e.value)
+    assert current_revision(db) == "0011"
+    assert not (tmp_path / "backups").exists()
+
+
+def test_a_database_without_a_revision_table_reads_as_fresh(tmp_path: Path) -> None:
+    db = tmp_path / "panoptes.db"
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("CREATE TABLE other (id INTEGER)")
+    assert stored_revision(db) is None
 
 
 def test_file_that_is_not_a_database_is_one_plain_sentence(tmp_path: Path) -> None:
