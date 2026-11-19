@@ -789,7 +789,7 @@ type Adding = "host" | "home" | null;
 export function HostsPage() {
   const found = useSourceList();
   const hosts = useHosts(found);
-  const { lanes } = useLanes(LANE_HOURS);
+  const { lanes, failed } = useLanes(LANE_HOURS);
   const reads = useLastReads();
   const [adding, setAdding] = useState<Adding>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -913,74 +913,79 @@ export function HostsPage() {
       ) : sources.length === 0 ? (
         <p class="muted">No hosts yet.</p>
       ) : (
-        <div class="host-table">
-          <div class="hrow hrow-h" aria-hidden="true">
-            <span>Host</span>
-            <Ticks lanes={lanes} now={now} />
-            <span>State</span>
-            <span />
+        <>
+          {failed && (
+            <p class="muted">The hosts' activity could not be read.</p>
+          )}
+          <div class="host-table">
+            <div class="hrow hrow-h" aria-hidden="true">
+              <span>Host</span>
+              <Ticks lanes={lanes} now={now} />
+              <span>State</span>
+              <span />
+            </div>
+            {groups.map((group) => {
+              const label = group.network ?? (named ? "No network" : "Hosts");
+              return (
+                <div key={group.network ?? ""} class="net-group">
+                  {named && (
+                    <div class="net">
+                      <h2>{label}</h2>
+                      <span>{plural(group.hosts.length, "host")}</span>
+                    </div>
+                  )}
+                  <ul class="rows" aria-label={label}>
+                    {group.hosts.map((source) => {
+                      const waiting = isWaiting(source);
+                      const context: RowContext = {
+                        lane: byId.get(source.id),
+                        words: waiting
+                          ? ["quiet", "Waiting for pairing"]
+                          : (words.get(source.id) ?? ["quiet", ""]),
+                        lastRead: reads?.has(source.id)
+                          ? reads.get(source.id)
+                          : undefined,
+                        networks,
+                        now,
+                      };
+                      return source.kind === HOST_KIND ? (
+                        <HostRow
+                          key={source.id}
+                          source={source}
+                          context={context}
+                          hosts={hosts}
+                          onChange={found.change}
+                          onNetwork={told}
+                          onRemove={remove}
+                          onRevoked={(name, heard) => {
+                            tell(
+                              heard
+                                ? `${name} is revoked.`
+                                : `${name} is revoked. ${AGENT_NOT_TOLD}`,
+                              !heard,
+                            );
+                          }}
+                        />
+                      ) : (
+                        <SourceRow
+                          key={source.id}
+                          source={source}
+                          context={context}
+                          onChange={found.change}
+                          onNetwork={told}
+                          onReplaceToken={found.replaceToken}
+                          onRemove={remove}
+                          onTest={found.test}
+                        />
+                      );
+                    })}
+                  </ul>
+                </div>
+              );
+            })}
+            <LaneKey />
           </div>
-          {groups.map((group) => {
-            const label = group.network ?? (named ? "No network" : "Hosts");
-            return (
-              <div key={group.network ?? ""} class="net-group">
-                {named && (
-                  <div class="net">
-                    <h2>{label}</h2>
-                    <span>{plural(group.hosts.length, "host")}</span>
-                  </div>
-                )}
-                <ul class="rows" aria-label={label}>
-                  {group.hosts.map((source) => {
-                    const waiting = isWaiting(source);
-                    const context: RowContext = {
-                      lane: byId.get(source.id),
-                      words: waiting
-                        ? ["new", "Waiting for pairing"]
-                        : (words.get(source.id) ?? ["quiet", ""]),
-                      lastRead: reads?.has(source.id)
-                        ? reads.get(source.id)
-                        : undefined,
-                      networks,
-                      now,
-                    };
-                    return source.kind === HOST_KIND ? (
-                      <HostRow
-                        key={source.id}
-                        source={source}
-                        context={context}
-                        hosts={hosts}
-                        onChange={found.change}
-                        onNetwork={told}
-                        onRemove={remove}
-                        onRevoked={(name, heard) => {
-                          tell(
-                            heard
-                              ? `${name} is revoked.`
-                              : `${name} is revoked. ${AGENT_NOT_TOLD}`,
-                            !heard,
-                          );
-                        }}
-                      />
-                    ) : (
-                      <SourceRow
-                        key={source.id}
-                        source={source}
-                        context={context}
-                        onChange={found.change}
-                        onNetwork={told}
-                        onReplaceToken={found.replaceToken}
-                        onRemove={remove}
-                        onTest={found.test}
-                      />
-                    );
-                  })}
-                </ul>
-              </div>
-            );
-          })}
-          <LaneKey />
-        </div>
+        </>
       )}
     </div>
   );

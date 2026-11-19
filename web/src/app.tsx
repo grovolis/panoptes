@@ -27,7 +27,7 @@ import { VolumePrivacy } from "./settings/volume";
 import { Watching } from "./settings/watching";
 import { Wizard } from "./setup/wizard";
 import { Bare, type Section, Shell } from "./shell";
-import { Button, PageHead, useTitle } from "./ui";
+import { Button, PageHead, State, useTitle } from "./ui";
 
 type AuthState = {
   account: boolean;
@@ -66,7 +66,9 @@ function Unavailable(props: { onRetry: () => void }) {
       </div>
       <section class="panel headless" aria-label="The hub">
         <div class="body stack">
-          <p role="status">{text}</p>
+          <p role="status" class="hub-down">
+            <State mark="new">{text}</State>
+          </p>
           <div class="actions">
             <Button onClick={props.onRetry}>Try again</Button>
           </div>

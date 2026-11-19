@@ -5,10 +5,11 @@ import {
   waitFor,
   within,
 } from "@testing-library/preact";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import { App } from "../app";
 import { clock } from "../format";
+import { navigate } from "../router";
 import css from "../style.css?raw";
 import {
   authState,
@@ -1177,4 +1178,81 @@ test("choosing a severity closes an open mute menu or ignore step", async () => 
     screen.queryByRole("group", { name: "Ignore this pattern?" }),
   ).toBeNull();
   await result("Pin removed.");
+});
+
+test("an action the hub refuses leaves the focus on its button", async () => {
+  open(detail(), {
+    "POST /api/issues/42/resolve": {
+      status: 409,
+      body: { detail: "The issue changed meanwhile." },
+    },
+  });
+  const resolve = await screen.findByRole("button", { name: "Mark resolved" });
+  resolve.focus();
+  fireEvent.click(resolve);
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The issue changed meanwhile.",
+  );
+  expect(screen.getByRole("button", { name: "Mark resolved" })).toHaveFocus();
+});
+
+test("the focus stays on a severity choice once its pin has settled", async () => {
+  const fetched = open(
+    [{ body: detail() }, { body: detail({ pin: "digest" }) }],
+    { "POST /api/issues/42/pin": { body: row({ pin: "digest" }) } },
+  );
+  const pin = await screen.findByLabelText("Severity for this issue");
+  pin.focus();
+  fireEvent.change(pin, { target: { value: "digest" } });
+  await result("Pinned to digest only.");
+  await waitFor(() => {
+    expect(fetched.to("GET /api/issues/42")).toHaveLength(2);
+  });
+  await waitFor(() => {
+    expect(screen.getByLabelText("Severity for this issue")).toHaveValue(
+      "digest",
+    );
+  });
+  expect(screen.getByLabelText("Severity for this issue")).toHaveFocus();
+});
+
+test("an action that settles after the owner moved to another issue changes nothing there", async () => {
+  const fetched = open(detail(), {
+    "GET /api/issues/43": {
+      body: detail({ id: 43, title: "Another problem" }),
+    },
+  });
+  // The resolve of issue 42 is held until the owner is on issue 43.
+  let settle: (response: Response) => void = () => undefined;
+  const stubbed = globalThis.fetch;
+  vi.stubGlobal("fetch", (input: string, init?: RequestInit) => {
+    if (input === "/api/issues/42/resolve") {
+      return new Promise<Response>((resolve) => {
+        settle = resolve;
+      });
+    }
+    return stubbed(input, init);
+  });
+  await screen.findByRole("heading", {
+    level: 1,
+    name: "Device not responding",
+  });
+  press("Mark resolved");
+  navigate("/issues/43");
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "Another problem" }),
+  ).toBeInTheDocument();
+  settle(
+    new Response(JSON.stringify(row({ status: "resolved" })), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }),
+  );
+  await new Promise((done) => setTimeout(done, 20));
+  expect(
+    screen.getByRole("heading", { level: 1, name: "Another problem" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByText("Marked resolved.")).toBeNull();
+  // Issue 42 is not read again over the page of issue 43.
+  expect(fetched.to("GET /api/issues/42")).toHaveLength(1);
 });

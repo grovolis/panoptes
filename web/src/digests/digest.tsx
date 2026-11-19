@@ -98,11 +98,7 @@ function ItemState(props: { item: Item }) {
     props.item.category,
     props.item.severity,
   );
-  return (
-    <span class="digest-st">
-      <State mark={mark}>{word}</State>
-    </span>
-  );
+  return <State mark={mark}>{word}</State>;
 }
 
 function Category(props: { title: string; items: Item[] }) {

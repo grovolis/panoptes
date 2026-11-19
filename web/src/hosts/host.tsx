@@ -249,7 +249,7 @@ function Host(props: { source: SourceView; now: number }) {
   const [mark, word] = sourceState(source.state);
   const { lanes, failed } = useLanes(LANE_HOURS);
   return (
-    <>
+    <div class="host-page">
       <div class="host-head">
         <PageHead
           title={source.name}
@@ -278,7 +278,7 @@ function Host(props: { source: SourceView; now: number }) {
       <HostLane source={source} lanes={lanes} failed={failed} now={now} />
       <OpenIssues source={source} now={now} />
       <Streams source={source} now={now} />
-    </>
+    </div>
   );
 }
 

@@ -304,10 +304,12 @@ test("a waiting host shows its snippet again, fetched afresh, and hides it", asy
     "GET /api/sources/hosts/5/snippet": { body: { snippet: SNIPPET } },
   });
   const host = manage("media-box");
+  // Nothing is wrong with a host that waits, so it is quiet.
   expect(within(host).getByText("Waiting for pairing")).toHaveClass(
     "state",
-    "new",
+    "quiet",
   );
+  expect(document.querySelector(".hosts-page .mark.new")).toBeNull();
   expect(within(host).getByText("Port").nextElementSibling).toHaveTextContent(
     "7267",
   );

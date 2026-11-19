@@ -20,6 +20,18 @@ test("says so when the hub cannot be reached", async () => {
   expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
 });
 
+test("the unavailable sentence is a state with the amber mark", async () => {
+  stubApi({});
+  render(<App />);
+  const said = await screen.findByText("Hub is not responding");
+  expect(said).toHaveClass("state", "new");
+  expect(said.querySelector(".mark.new")).toHaveAttribute(
+    "aria-hidden",
+    "true",
+  );
+  expect(screen.getByRole("status")).toHaveTextContent("Hub is not responding");
+});
+
 test("the unavailable page is a ruled section under its title", async () => {
   stubApi({});
   render(<App />);

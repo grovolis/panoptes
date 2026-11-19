@@ -1,7 +1,14 @@
-import { fireEvent, render, screen, within } from "@testing-library/preact";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/preact";
 import { expect, test, vi } from "vitest";
 
 import { App } from "../app";
+import css from "../style.css?raw";
 import {
   authState,
   deletedClassesIn,
@@ -829,6 +836,82 @@ test("sets one provider for both jobs and a key", async () => {
   });
   expect(document.body.innerHTML).not.toContain(KEY);
   expect(screen.queryByLabelText("Key")).not.toBeInTheDocument();
+});
+
+test("a required key typed and not saved lets Continue save it and go on", async () => {
+  const fetched = await reachModel({
+    "PUT /api/settings/model/keys/anthropic": { body: { key_set: true } },
+    "PATCH /api/settings/model": { body: model() },
+  });
+  chooseProvider("anthropic");
+  const next = screen.getByRole("button", { name: "Continue" });
+  expect(next).toHaveAttribute("aria-disabled", "true");
+  fill("Key", KEY);
+  expect(next).not.toHaveAttribute("aria-disabled");
+  fireEvent.click(next);
+  await screen.findByRole("heading", { name: "Choose volume and privacy" });
+  const order = fetched.calls
+    .map((c) => `${c.method} ${c.path}`)
+    .filter((c) => c.startsWith("PUT") || c.startsWith("PATCH"));
+  expect(order).toEqual([
+    "PUT /api/settings/model/keys/anthropic",
+    "PATCH /api/settings/model",
+  ]);
+  expect(document.body.innerHTML).not.toContain(KEY);
+});
+
+test("a required key refused on Continue keeps the step, with Continue waiting for another", async () => {
+  const fetched = await reachModel({
+    "PUT /api/settings/model/keys/anthropic": {
+      status: 422,
+      body: {
+        detail: "Some settings are not valid.",
+        fields: {
+          key: "Must be 1 to 500 ASCII letters, digits or symbols, with no spaces.",
+        },
+      },
+    },
+  });
+  chooseProvider("anthropic");
+  fill("Key", KEY);
+  press("Continue");
+  await screen.findByText(
+    "Must be 1 to 500 ASCII letters, digits or symbols, with no spaces.",
+  );
+  const next = screen.getByRole("button", { name: "Continue" });
+  await waitFor(() => {
+    expect(next).toHaveAttribute("aria-disabled", "true");
+  });
+  fireEvent.click(next);
+  expect(fetched.to("PUT /api/settings/model/keys/anthropic")).toHaveLength(1);
+  expect(fetched.to("PATCH /api/settings/model")).toHaveLength(0);
+  expect(
+    screen.getByRole("heading", { name: "Choose a model provider" }),
+  ).toBeInTheDocument();
+  // A key typed again lets it go on.
+  fill("Key", KEY);
+  expect(next).not.toHaveAttribute("aria-disabled");
+});
+
+test("Continue waits while a key is on its way to the hub", async () => {
+  const fetched = await reachModel({
+    "PUT /api/settings/model/keys/custom": { hang: true },
+  });
+  chooseProvider("custom");
+  fill("Address", "https://llm.example.org");
+  fill("Model", "custom-model");
+  fill("Key", KEY);
+  press("Save key");
+  const next = screen.getByRole("button", { name: "Continue" });
+  await waitFor(() => {
+    expect(next).toHaveAttribute("aria-disabled", "true");
+  });
+  fireEvent.click(next);
+  expect(fetched.to("PATCH /api/settings/model")).toHaveLength(0);
+});
+
+test("a step's empty sentences sit on the column's edge", () => {
+  expect(css).toMatch(/\n\.setup-body \.empty \{\s*padding-inline: 0;\s*\}/);
 });
 
 test("none and continue runs both jobs without a model", async () => {

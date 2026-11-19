@@ -107,7 +107,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test("lists channels with Address set and never an address", async () => {
+test("lists channels with a stored address and never the address", async () => {
   await openPage(
     body({
       channels: [
@@ -135,7 +135,18 @@ test("lists channels with Address set and never an address", async () => {
   expect(
     within(phone).getByText("Alerts and system notices"),
   ).toBeInTheDocument();
-  expect(within(phone).getByText("Address set")).toBeInTheDocument();
+  // A stored address is a ruled row, as a stored key is, with its actions.
+  const stored = within(phone).getByText("An address is stored.");
+  const secret = stored.closest(".secret-row") as HTMLElement;
+  expect(secret).not.toBeNull();
+  expect(
+    within(secret).getByText("It is sealed on the hub and never shown again."),
+  ).toBeInTheDocument();
+  expect(
+    within(secret)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual(["Replace address", "Remove"]);
   const mail = channelRow("Mail");
   expect(within(mail).getByText("Email")).toBeInTheDocument();
   expect(within(mail).getByText("The digest")).toBeInTheDocument();
@@ -145,6 +156,11 @@ test("lists channels with Address set and never an address", async () => {
     within(chat).getByText("Alerts, the digest and system notices"),
   ).toBeInTheDocument();
   expect(within(chat).getByText("No address")).toHaveClass("state", "new");
+  // Without an address there is no stored row; its actions stay with the rest.
+  expect(chat.querySelector(".secret-row")).toBeNull();
+  expect(
+    within(chat).getByRole("button", { name: "Replace address of Chat" }),
+  ).toBeInTheDocument();
 });
 
 test("adds an email channel and empties the password field", async () => {
@@ -181,7 +197,7 @@ test("adds an email channel and empties the password field", async () => {
   );
   press("Add channel");
   expect(await screen.findByText("Mail is added.")).toBeInTheDocument();
-  expect(screen.getByText("Address set")).toBeInTheDocument();
+  expect(screen.getByText("An address is stored.")).toBeInTheDocument();
   // The created channel joins the list without the page reading it again.
   expect(fetched.to("GET /api/settings/notifications")).toHaveLength(1);
   expect(
@@ -274,7 +290,7 @@ test("adds a Pushover channel and an Apprise URL with their secrets emptied", as
     target: { value: "1" },
   });
   press("Add channel");
-  await screen.findByText("Address set");
+  await screen.findByText("An address is stored.");
   expect(
     fetched.to("POST /api/settings/notifications/channels")[0]?.body,
   ).toMatchObject({

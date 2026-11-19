@@ -113,7 +113,7 @@ code,
 pre,
 .mono {
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .muted {
@@ -226,7 +226,7 @@ pre,
 
 .needs-count {
   color: var(--amber);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
 }
 
@@ -424,7 +424,7 @@ footer.hub {
 .panel > header h2 {
   font-size: 16px;
   font-weight: 650;
-  font-stretch: 104%;
+  font-stretch: 96%;
 }
 
 .panel > header .aside {
@@ -491,6 +491,12 @@ footer.hub {
   font-weight: 500;
 }
 
+/* The hub's whole sentence is the state when it cannot say who is signed in,
+   so it wraps on a phone. */
+.hub-down .state {
+  white-space: normal;
+}
+
 .mark {
   display: inline-block;
   flex: none;
@@ -536,7 +542,7 @@ footer.hub {
   border: 1px solid var(--rule2);
   border-radius: 4px;
   color: var(--ink2);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -771,6 +777,12 @@ textarea.input {
   border-top: 1px solid var(--rule);
 }
 
+@media (max-width: 719px) {
+  .key-field .actions .btn {
+    flex: 1;
+  }
+}
+
 /* Settings index: one row per page, the title a link and the sentence under it. */
 .settings-index {
   margin: 0;
@@ -992,8 +1004,7 @@ textarea.input {
 }
 
 @media (max-width: 719px) {
-  .sign-in-foot .btn,
-  .key-field .actions .btn {
+  .sign-in-foot .btn {
     flex: 1;
   }
 }
@@ -1028,7 +1039,7 @@ textarea.input {
 .setup-step > header h2 {
   font-size: 16px;
   font-weight: 650;
-  font-stretch: 104%;
+  font-stretch: 96%;
 }
 
 .setup-step > header p {
@@ -1061,6 +1072,10 @@ textarea.input {
    the column's own edge does that work. */
 .setup-body > .body {
   padding: 0;
+}
+
+.setup-body .empty {
+  padding-inline: 0;
 }
 
 .setup-step .channels {
@@ -1344,9 +1359,6 @@ textarea.input {
   overflow-wrap: anywhere;
 }
 
-/* Dashboard and issue pages: a main column and a side column from 1180 px.
-   Every column is minmax(0, …), so a long log line wraps rather than
-   widening the page. */
 .page-head .meta {
   color: var(--ink2);
   font-size: 13px;
@@ -1567,7 +1579,7 @@ a.tr:hover {
 .tr.h {
   min-height: 34px;
   color: var(--ink2);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
 }
 
@@ -1634,7 +1646,7 @@ a.tr:hover {
 
 .host-axis {
   color: var(--ink2);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .host-axis .ticks {
@@ -1672,7 +1684,7 @@ a.host-row:hover {
 .host-row .rate span {
   display: block;
   color: var(--ink2);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .spark {
@@ -1725,7 +1737,7 @@ a.host-row:hover {
   min-width: 0;
   font-size: 14px;
   font-weight: 650;
-  font-stretch: 104%;
+  font-stretch: 96%;
   overflow-wrap: anywhere;
 }
 
@@ -1788,7 +1800,7 @@ a.lane:hover {
 .lane.lane-head {
   min-height: 34px;
   color: var(--ink2);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .lane.lane-head .ticks {
@@ -2139,7 +2151,7 @@ th {
   padding: var(--s2) var(--s4);
   border-bottom: 1px solid var(--rule);
   color: var(--ink2);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   text-align: left;
   white-space: nowrap;
@@ -2248,7 +2260,7 @@ td.title a {
 }
 
 /* Three buttons in the switch: the one in the middle has square corners. */
-.view-switch button + button:not(:last-child) {
+.group-by .view-switch button + button:not(:last-child) {
   border-radius: 0;
 }
 
@@ -2263,8 +2275,9 @@ td.title a {
 }
 
 /* Under a host heading only the stream is said, so there is nothing to put
-   a separator after. */
-.tr .where span:first-child::before {
+   a separator after; the host page's rows never name the host. */
+.tr.itr .where span:first-child::before,
+.host-page .tr.hiss .where span:first-child::before {
   content: none;
 }
 
@@ -2328,7 +2341,7 @@ button.tr:hover {
   border: 1px solid var(--rule2);
   border-radius: 4px;
   color: var(--ink2);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   vertical-align: 1px;
 }
@@ -2336,13 +2349,14 @@ button.tr:hover {
 /* Points right while the fold is closed and down while it is open. */
 .tw {
   display: inline-block;
-  width: 0;
-  height: 0;
+  width: 6px;
+  height: 9px;
   margin-right: var(--s2);
-  border-top: 4.5px solid transparent;
-  border-bottom: 4.5px solid transparent;
-  border-left: 6px solid var(--ink2);
+  background: var(--ink2);
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
   vertical-align: 1px;
+  /* A shape drawn in colour, which a forced palette would otherwise erase. */
+  forced-color-adjust: none;
 }
 
 [aria-expanded="true"] .tw {
@@ -2767,7 +2781,7 @@ a.btn.quiet:hover {
   background: var(--wash);
   color: var(--ink2);
   font-family: var(--sans);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 /* Details: ruled rows of a label and its value, then the two severities. */
@@ -2935,7 +2949,7 @@ a.btn.quiet:hover {
 .log-meta time {
   color: var(--ink2);
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .log-meta .fact {
@@ -3058,7 +3072,7 @@ td.act {
   .stack-sm td[data-label]::before {
     margin-right: var(--s2);
     color: var(--ink2);
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 600;
     content: attr(data-label);
   }
@@ -3083,6 +3097,10 @@ td.act {
   }
 
   .view-switch button {
+    min-height: 44px;
+  }
+
+  .more-filters summary {
     min-height: 44px;
   }
 
@@ -3141,7 +3159,7 @@ td.act {
 
 .figures dt {
   color: var(--ink2);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
 }
 
@@ -3252,6 +3270,11 @@ td.act {
 
 .channel .actions {
   margin-top: var(--s1);
+}
+
+/* Beside the stored address the buttons sit on its line. */
+.channel .secret-row .actions {
+  margin-top: 0;
 }
 
 /* A host's Compose snippet keeps its lines as YAML needs them, so it scrolls inside its own box
@@ -3422,7 +3445,7 @@ td.act {
   min-height: 34px;
   border-bottom-color: var(--ink);
   color: var(--ink2);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
 }
 
@@ -3510,7 +3533,7 @@ td.act {
 .hosts-page .hrow-open dd .mono,
 .hosts-page .hrow-open dd .fingerprint {
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .hosts-page .hrow-err {
@@ -3547,8 +3570,10 @@ td.act {
   min-width: 0;
 }
 
-.hosts-page .hrow-boxes:empty {
-  display: none;
+/* With nothing to show, the box leaves the row's grid, so that it adds no
+   gap, and keeps its live regions in the page for the next result. */
+.hosts-page .hrow-boxes:not(:has(> :not(:empty))) {
+  position: absolute;
 }
 
 /* On the row's own wash, a box takes the page's ground. */
@@ -3572,7 +3597,7 @@ td.act {
   gap: var(--s2);
   margin-top: 6px;
   color: var(--ink2);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .host-lane .from-48,
@@ -3587,7 +3612,11 @@ td.act {
   font-size: 13px;
 }
 
-.tr.hiss {
+.host-page {
+  display: contents;
+}
+
+.host-page .tr.hiss {
   grid-template-columns: 116px minmax(0, 1fr) 120px 64px 96px;
 }
 
@@ -3662,7 +3691,7 @@ td.act {
     display: inline;
   }
 
-  .tr.hiss {
+  .host-page .tr.hiss {
     grid-template-columns: minmax(0, 1fr) auto;
   }
 }

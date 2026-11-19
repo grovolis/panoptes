@@ -147,21 +147,86 @@ test("no rule is left for a class the redesign deleted", () => {
   }
 });
 
+// Every rule as its selectors and body, the comments left out; a rule inside
+// an at-rule is listed on its own.
+function rules(text: string): { selectors: string[]; body: string }[] {
+  const plain = text.replace(/\/\*[\s\S]*?\*\//g, "");
+  return [...plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({
+    selectors: (m[1] ?? "").split(",").map((s) => s.trim()),
+    body: m[2] ?? "",
+  }));
+}
+
+// The last compound of a selector: what the rule styles.
+function subject(selector: string): string {
+  return (
+    selector
+      .split(/\s+|>|\+|~/)
+      .filter(Boolean)
+      .at(-1) ?? ""
+  );
+}
+
 test("the page itself never scrolls sideways", () => {
-  for (const selector of ["html", "body", "main", ".page"]) {
-    const rules = [
-      ...css.matchAll(
-        new RegExp(
-          `(?:^|[},])\\s*${selector.replace(".", "\\.")}\\s*\\{`,
-          "gm",
-        ),
-      ),
-    ];
-    for (const found of rules) {
-      const body = block(css.slice(found.index), /\{/);
-      expect(body, selector).not.toMatch(/overflow(-x)?\s*:\s*(scroll|auto)/);
+  const page = /^(html|body|main)(?![\w-])|^\.page(?![\w-])/;
+  const found = new Set<string>();
+  for (const rule of rules(css)) {
+    for (const selector of rule.selectors) {
+      const root = page.exec(subject(selector));
+      if (root === null) continue;
+      found.add(root[0]);
+      expect(rule.body, selector).not.toMatch(
+        /overflow(-x)?\s*:\s*(scroll|auto)/,
+      );
     }
   }
+  // A test that matched nothing would pass whatever the stylesheet says.
+  expect(found).toContain("body");
+  expect(found).toContain(".page");
+});
+
+test("secondary text is never smaller than 13 px", () => {
+  // The number inside a setup step's 22 px circle is a mark, not text.
+  const allowed = [".steps .n"];
+  for (const rule of rules(css)) {
+    const size = /font-size:\s*(\d+(?:\.\d+)?)px/.exec(rule.body);
+    if (size === null || Number(size[1]) >= 13) continue;
+    for (const selector of rule.selectors) {
+      expect(allowed, `${selector} at ${size[1] ?? ""} px`).toContain(selector);
+    }
+  }
+});
+
+test("every width of the typeface is one the design names", () => {
+  const widths = [...css.matchAll(/font-stretch:\s*([^;]+);/g)].map((m) =>
+    (m[1] ?? "").trim(),
+  );
+  expect(widths.length).toBeGreaterThan(0);
+  for (const width of widths) {
+    // The range is the font file's own, declared once in @font-face.
+    expect(["96%", "110%", "88%", "88% 112%"]).toContain(width);
+  }
+});
+
+test("no triangle is drawn with borders but the worse mark", () => {
+  for (const rule of rules(css)) {
+    // Two opposite sides left transparent: an underline has only one.
+    const clear = (side: string) =>
+      new RegExp(`border-${side}:\\s*[\\d.]+px solid transparent`).test(
+        rule.body,
+      );
+    const triangle =
+      (clear("top") && clear("bottom")) || (clear("left") && clear("right"));
+    if (triangle) expect(rule.selectors).toEqual([".mark.worse"]);
+  }
+  const fold = rules(css).filter((r) => r.selectors.includes(".tw"));
+  expect(fold).toHaveLength(1);
+  const body = fold[0]?.body ?? "";
+  expect(body).not.toMatch(/border-left/);
+  expect(body).toMatch(/clip-path:\s*polygon\(/);
+  expect(body).toMatch(/width:\s*6px;/);
+  expect(body).toMatch(/height:\s*9px;/);
+  expect(body).toMatch(/background:\s*var\(--ink2\);/);
 });
 
 test("nothing is fetched from another site", () => {

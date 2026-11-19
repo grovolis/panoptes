@@ -434,7 +434,10 @@ function CustomValues(props: {
             </div>
           )}
           <ErrorAlert message={error} />
-          {restart !== "" && <p class="notice">{restart}</p>}
+          {/* Present before it is filled, so that the note is announced. */}
+          <p role="status" aria-live="polite" class="result notice">
+            {restart}
+          </p>
         </div>
         <SaveBar
           changed={Object.keys(changes).length > 0}

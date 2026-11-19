@@ -688,17 +688,23 @@ export function Issue(props: { id: string }) {
   const [shown, setShown] = useState<Shown>({ kind: "loading" });
   const [result, setResult] = useState<string | null>(null);
   const live = useRef(true);
+  // The issue the page is on now. A request for another, started before the
+  // owner moved on, must not write over it.
+  const current = useRef(props.id);
+  current.current = props.id;
+  const id = props.id;
+  const here = () => live.current && current.current === id;
 
   async function load(quiet = false) {
     if (!quiet) setShown({ kind: "loading" });
     try {
       const issue = await api<IssueDetail>(
         "GET",
-        `/api/issues/${encodeURIComponent(props.id)}`,
+        `/api/issues/${encodeURIComponent(id)}`,
       );
-      if (live.current) setShown({ kind: "shown", issue });
+      if (here()) setShown({ kind: "shown", issue });
     } catch (caught) {
-      if (!live.current || quiet) return;
+      if (!here() || quiet) return;
       if (caught instanceof ApiError && caught.status === 404) {
         setShown({ kind: "missing" });
       } else {
@@ -768,6 +774,7 @@ export function Issue(props: { id: string }) {
             setResult(null);
           }}
           onStreamPinned={(pin) => {
+            if (!here()) return;
             setShown({
               kind: "shown",
               issue: { ...shown.issue, stream_pin: pin },
@@ -776,6 +783,7 @@ export function Issue(props: { id: string }) {
             void load(true);
           }}
           onDone={(row, text) => {
+            if (!here()) return;
             setShown({ kind: "shown", issue: { ...shown.issue, ...row } });
             setResult(text);
             // The history and the counts move with the action.
