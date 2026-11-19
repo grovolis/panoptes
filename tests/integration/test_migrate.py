@@ -1,19 +1,22 @@
+import hashlib
 import json
 import sqlite3
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 import pytest
 from alembic import command
 from httpx import ASGITransport, AsyncClient
 
+import panoptes
 from accounts import KEY, PASSWORD, SECRET, USERNAME, Clock, Owner, sign_in
 from panoptes.api.app import create_app
 from panoptes.auth import passwords
 from panoptes.config import load_settings
 from panoptes.crypto import SecretBox
 from panoptes.db.engine import create_engine
-from panoptes.db.migrate import _config, upgrade_to_head
+from panoptes.db.migrate import _config, head_revision, stored_revision, upgrade_to_head
 from panoptes.errors import StartupError
 
 
@@ -50,8 +53,79 @@ def test_refuses_database_from_newer_version(tmp_path: Path) -> None:
     before = db.read_bytes()
     with pytest.raises(StartupError) as e:
         upgrade_to_head(db, KEY)
-    assert "newer" in str(e.value) and "9999" in str(e.value)
+    sentence = str(e.value)
+    assert "newer" in sentence and "9999" in sentence
+    assert panoptes.__version__ in sentence and f"newest revision {head_revision()}" in sentence
+    assert "docs/backups.md" in sentence
     assert db.read_bytes() == before
+    assert not (tmp_path / "backups").exists()
+
+
+def premigrate_copies(db: Path) -> list[Path]:
+    folder = db.parent / "backups"
+    return sorted(folder.glob("panoptes-premigrate-*.db")) if folder.exists() else []
+
+
+def test_migrating_an_old_database_takes_a_backup_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0011")
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("PRAGMA journal_mode=WAL")
+    seen: list[list[Path]] = []
+    real_upgrade = command.upgrade
+
+    def recording_upgrade(*args: Any, **kwargs: Any) -> None:
+        seen.append(premigrate_copies(db))
+        real_upgrade(*args, **kwargs)
+
+    monkeypatch.setattr(command, "upgrade", recording_upgrade)
+    upgrade_to_head(db, KEY)
+    head = head_revision()
+    assert len(seen) == 1 and len(seen[0]) == 1
+    (copy,) = seen[0]
+    assert copy.name.startswith("panoptes-premigrate-")
+    assert copy.name.endswith(f"-r0011-to-r{head}.db")
+    assert current_revision(copy) == "0011"
+    assert current_revision(db) == head
+    assert copy.stat().st_mode & 0o777 == 0o600
+
+
+def test_backup_failure_refuses_to_migrate(tmp_path: Path) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0011")
+    (tmp_path / "backups").write_text("not a folder")
+    before = hashlib.sha256(db.read_bytes()).hexdigest()
+    with pytest.raises(StartupError) as e:
+        upgrade_to_head(db, KEY)
+    sentence = str(e.value)
+    assert "could not be written" in sentence and "/backups" in sentence
+    assert str(db) in sentence and "\n" not in sentence
+    assert current_revision(db) == "0011"
+    assert hashlib.sha256(db.read_bytes()).hexdigest() == before
+    assert list(tmp_path.rglob("*.partial")) == []
+
+
+def test_fresh_database_takes_no_backup(tmp_path: Path) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to_head(db, KEY)
+    assert not (tmp_path / "backups").exists()
+
+
+def test_at_head_takes_no_backup(tmp_path: Path) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to_head(db, KEY)
+    upgrade_to_head(db, KEY)
+    assert not (tmp_path / "backups").exists()
+
+
+def test_stored_revision_reads_without_writing(tmp_path: Path) -> None:
+    db = tmp_path / "panoptes.db"
+    assert stored_revision(db) is None
+    upgrade_to(db, "0011")
+    assert stored_revision(db) == "0011"
+    assert not (tmp_path / "panoptes.db-wal").exists()
 
 
 def test_file_that_is_not_a_database_is_one_plain_sentence(tmp_path: Path) -> None:
@@ -63,7 +137,9 @@ def test_file_that_is_not_a_database_is_one_plain_sentence(tmp_path: Path) -> No
 
 
 def files_holding(directory: Path, text: bytes) -> list[str]:
-    return [path.name for path in directory.iterdir() if text in path.read_bytes()]
+    return [
+        path.name for path in directory.iterdir() if path.is_file() and text in path.read_bytes()
+    ]
 
 
 def upgrade_to(db: Path, revision: str) -> None:
@@ -98,6 +174,10 @@ async def test_upgrade_from_0006_seals_the_totp_secret(tmp_path: Path) -> None:
     assert box.open(json.loads(check), purpose="check") == "panoptes"
     # Nothing of the plaintext is left in the files, not even in a freed page.
     assert files_holding(tmp_path, SECRET.encode()) == []
+    # Except the copy taken before the upgrade, which is the database as it was.
+    assert [copy.name for copy in premigrate_copies(db)] == files_holding(
+        tmp_path / "backups", SECRET.encode()
+    )
     engine = create_engine(db)
     try:
         app = create_app(load_settings(_env(tmp_path)), engine, box=box, clock=clock)
