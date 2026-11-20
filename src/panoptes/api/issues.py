@@ -21,6 +21,7 @@ from panoptes.store.notify import get_notification_settings
 from panoptes.store.views import (
     MAX_LIST,
     MUTED_FOREVER,
+    TYPES,
     IssueDetail,
     IssueRow,
     issue_detail,
@@ -166,6 +167,12 @@ async def issues(request: Request) -> JSONResponse:
         raise HTTPException(
             status_code=422, detail=f"topic must be 1 to {MAX_TOPIC_CHARS} characters."
         )
+    type_ = choice(
+        request,
+        "type",
+        TYPES,
+        "type must be observation, critical, error, warning, info, debug or other.",
+    )
     bucket = choice(
         request, "bucket", BUCKETS, "bucket must be needs, live, wait, stopped or aside."
     )
@@ -188,6 +195,7 @@ async def issues(request: Request) -> JSONResponse:
                 kind=kind,
                 severity=severity,
                 topic=topic,
+                type_=type_,
                 limit=DEFAULT_LIMIT if limit is None else limit,
                 before_id=before_id,
                 bucket=bucket,

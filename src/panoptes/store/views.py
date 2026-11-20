@@ -301,6 +301,8 @@ class Totals:
     down: int = 0
     # Set aside log patterns whose assessment suggests an ignore rule.
     suggested_ignores: int = 0
+    # Issues under the list's filters, all but the type, counted by type.
+    types: dict[str, int] = field(default_factory=dict)
     # Open issues under the list's filters counted by the group they are shown under.
     buckets: dict[str, int] = field(default_factory=dict)
 
@@ -1517,6 +1519,20 @@ def _source_wide(kind: str, stream_id: int | None, key: str) -> bool:
     return kind == "observation" and stream_id is None and key.startswith("obs:")
 
 
+# An issue's type: an observation, or a log pattern by its level.
+TYPES = ("observation", "critical", "error", "warning", "info", "debug", "other")
+_TYPE_LEVELS = {"critical": 50, "error": 40, "warning": 30, "info": 20, "debug": 10}
+
+
+def _type_of() -> Any:
+    c = issues.c
+    return case(
+        (c.kind == "observation", "observation"),
+        *((c.level == level, name) for name, level in _TYPE_LEVELS.items()),
+        else_="other",
+    )
+
+
 def _list_filters(
     *,
     status: str,
@@ -1665,7 +1681,23 @@ async def _suggested_ignores(conn: AsyncConnection, filters: list[Any], now_ms: 
     )
 
 
-async def _totals(conn: AsyncConnection, now_ms: int, filters: list[Any], scope: _Scope) -> Totals:
+async def _type_counts(conn: AsyncConnection, filters: list[Any]) -> dict[str, int]:
+    counted = dict.fromkeys(TYPES, 0)
+    kind = _type_of()
+    for name, n in await conn.execute(
+        select(kind, func.count()).select_from(issues).where(*filters).group_by(kind)
+    ):
+        counted[name] = n
+    return counted
+
+
+async def _totals(
+    conn: AsyncConnection,
+    now_ms: int,
+    filters: list[Any],
+    scope: _Scope,
+    type_free: list[Any] | None = None,
+) -> Totals:
     c = issues.c
     open_, hosts = (
         await conn.execute(
@@ -1690,6 +1722,7 @@ async def _totals(conn: AsyncConnection, now_ms: int, filters: list[Any], scope:
         down=await _down_without_issue(conn, all_needs, scope),
         buckets=await bucket_counts(conn, filters, now_ms),
         suggested_ignores=await _suggested_ignores(conn, filters, now_ms),
+        types=await _type_counts(conn, filters if type_free is None else type_free),
     )
 
 
@@ -1705,6 +1738,7 @@ async def list_issues(
     kind: str | None = None,
     severity: str | None = None,
     topic: str | None = None,
+    type_: str | None = None,
     limit: int = 50,
     before_id: int | None = None,
     bucket: str | None = None,
@@ -1713,7 +1747,7 @@ async def list_issues(
     """A page of the list; with `bucket`, a page of one group of open issues in that group's
     order, continued from `after`, a cursor an earlier page gave (ValueError for any other)."""
     c = issues.c
-    filters = _list_filters(
+    type_free = _list_filters(
         status=status,
         source_id=source_id,
         stream_id=stream_id,
@@ -1723,13 +1757,15 @@ async def list_issues(
         severity=severity,
         topic=topic,
     )
+    # The type's own counts are taken without it, so that each chip says what it would show.
+    filters = [*type_free, *([] if type_ is None else [_type_of() == type_])]
     limit = max(1, min(limit, MAX_LIST))
     scope = _Scope(
         source_id=source_id,
         stream_id=stream_id,
-        issues_only=any(f is not None for f in (q, min_level, kind, severity, topic)),
+        issues_only=any(f is not None for f in (q, min_level, kind, severity, topic, type_)),
     )
-    totals = await _totals(conn, now_ms, filters, scope)
+    totals = await _totals(conn, now_ms, filters, scope, type_free)
     if bucket is not None:
         return await _bucket_page(conn, filters, now_ms, bucket, after, limit, totals)
     query = _row_query(now_ms).where(*filters)
