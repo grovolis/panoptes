@@ -423,11 +423,13 @@ async def ignore(request: Request, issue_id: str, body: Reason | None = None) ->
     wanted = parse_issue_id(issue_id)
     reason = _reason(body)
     async with request.app.state.engine.begin() as conn:
-        outcome = await actions.ignore(conn, wanted, request.app.state.clock(), reason=reason)
+        outcome, rule_id = await actions.ignore(
+            conn, wanted, request.app.state.clock(), reason=reason
+        )
     _found(outcome is not actions.Ignored.NO_SUCH_ISSUE)
     if outcome is actions.Ignored.NOT_A_LOG_PATTERN:
         raise HTTPException(status_code=409, detail=NOT_A_LOG_PATTERN)
-    return await _answer(request, wanted)
+    return JSONResponse(await _row_body(request, wanted) | {"rule_id": rule_id})
 
 
 # --- ignore rules ------------------------------------------------------------------------------
