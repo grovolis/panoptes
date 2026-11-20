@@ -4369,6 +4369,11 @@ a.btn.quiet:hover {
   font-size: var(--t-13);
 }
 
+.issue-page .related-more {
+  margin: 0;
+  padding: 0 var(--s4) var(--s4);
+}
+
 .related-offer {
   display: grid;
   gap: var(--s2);
