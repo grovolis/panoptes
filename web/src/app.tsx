@@ -28,6 +28,7 @@ import { VolumePrivacy } from "./settings/volume";
 import { Watching } from "./settings/watching";
 import { Wizard } from "./setup/wizard";
 import type { RunTiming } from "./run";
+import { RunContext } from "./tab";
 import { Bare, type Section, Shell } from "./shell";
 import { Toaster } from "./toast";
 import { Button, PageHead, State, useTitle } from "./ui";
@@ -293,6 +294,72 @@ function SetupAccount(props: { onLeave: () => void }) {
   );
 }
 
+type AttentionBody = {
+  needs: number;
+  last_run_ms: number | null;
+  next_run_ms: number | null;
+  interval_seconds: number;
+};
+
+// A read a little after the hub's next one, so that it has finished.
+const AFTER_READ_MS = 5_000;
+
+// The top bar's own read of what needs attention and when the hub reads, on
+// every page: again after each of the hub's reads and whenever the tab comes
+// back. A failed read keeps what was shown; a page that reads the dashboard
+// still reports at once.
+function useAttention(
+  on: boolean,
+  setNeeds: (n: number) => void,
+  setRun: (t: RunTiming) => void,
+) {
+  useEffect(() => {
+    if (!on) return;
+    const controller = new AbortController();
+    let timer: number | undefined;
+    async function read() {
+      window.clearTimeout(timer);
+      let wait = 60_000;
+      try {
+        const body = await api<AttentionBody>(
+          "GET",
+          "/api/attention",
+          undefined,
+          controller.signal,
+        );
+        setNeeds(body.needs);
+        setRun({
+          lastMs: body.last_run_ms,
+          nextMs: body.next_run_ms,
+          intervalS: body.interval_seconds,
+        });
+        wait =
+          body.next_run_ms === null
+            ? body.interval_seconds * 1000
+            : Math.max(
+                AFTER_READ_MS,
+                body.next_run_ms + AFTER_READ_MS - Date.now(),
+              );
+      } catch {
+        if (controller.signal.aborted) return;
+      }
+      timer = window.setTimeout(() => void read(), wait);
+    }
+    function again() {
+      if (document.visibilityState !== "hidden") void read();
+    }
+    void read();
+    window.addEventListener("focus", again);
+    document.addEventListener("visibilitychange", again);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", again);
+      document.removeEventListener("visibilitychange", again);
+    };
+  }, [on]);
+}
+
 function Screens() {
   const [screen, setScreen] = useState<Screen>({ kind: "loading" });
   const [recoveryCodesLeft, setRecoveryCodesLeft] = useState<number | null>(
@@ -335,6 +402,8 @@ function Screens() {
     });
     load();
   }, []);
+
+  useAttention(screen.kind === "home", setNeeds, setRun);
 
   // What the overview said belongs to the session that read it.
   useEffect(() => {
@@ -394,7 +463,7 @@ function Screens() {
       const page = pageFor(path, recoveryCodesLeft, leave, setNeeds, setRun);
       return (
         <Shell current={page.current} needs={needs} run={run}>
-          {page.body}
+          <RunContext.Provider value={run}>{page.body}</RunContext.Provider>
         </Shell>
       );
     }

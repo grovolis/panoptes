@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, within } from "@testing-library/preact";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import { App } from "./app";
@@ -306,4 +312,59 @@ test("the old sources address opens the Hosts page at its new address", async ()
     "aria-current",
     "page",
   );
+});
+
+function attention(needs: number) {
+  return {
+    body: {
+      needs,
+      last_run_ms: 1_000,
+      next_run_ms: 301_000,
+      interval_seconds: 300,
+    },
+  };
+}
+
+function svgIcon(): string | null {
+  return (
+    document.head
+      .querySelector('link[rel="icon"][type="image/svg+xml"]')
+      ?.getAttribute("href") ?? null
+  );
+}
+
+test("opened on a page that reads no needs, the icon, title and ring follow the attention route", async () => {
+  window.history.replaceState(null, "", "/settings");
+  stubApi(
+    signedInRoutes({ "GET /api/attention": [attention(2), attention(0)] }),
+  );
+  render(<App />);
+  await waitFor(() => {
+    expect(svgIcon()).toBe("/favicon-attention.svg");
+  });
+  expect(document.title.startsWith("(2) ")).toBe(true);
+  expect(document.querySelector(".brand.attention")).not.toBeNull();
+  // Coming back to the tab reads it again.
+  fireEvent.focus(window);
+  await waitFor(() => {
+    expect(svgIcon()).toBe("/favicon.svg");
+  });
+  expect(document.title.startsWith("(")).toBe(false);
+  expect(document.querySelector(".brand.attention")).toBeNull();
+});
+
+test("a failed attention read keeps what was shown", async () => {
+  window.history.replaceState(null, "", "/settings");
+  stubApi(
+    signedInRoutes({
+      "GET /api/attention": [attention(1), { status: 500, body: {} }],
+    }),
+  );
+  render(<App />);
+  await waitFor(() => {
+    expect(svgIcon()).toBe("/favicon-attention.svg");
+  });
+  fireEvent.focus(window);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(svgIcon()).toBe("/favicon-attention.svg");
 });
