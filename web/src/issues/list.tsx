@@ -21,7 +21,6 @@ import { Pattern } from "../pattern";
 import { ConfirmBox } from "../settings/channels";
 import { RunContext } from "../tab";
 import { useToast } from "../toast";
-import { issueState } from "../states";
 import { StreamOptions, useSources } from "../streams";
 import {
   Button,
@@ -34,17 +33,14 @@ import {
 } from "../ui";
 import { type IssueRow, relatedHref } from "./issue";
 import {
-  Chevron,
+  type Fold,
+  FoldRow,
   LedgerRow,
   type RowContext,
-  StateWord,
-  TypeWord,
-  Where,
+  stateObject,
+  worstOf,
 } from "./ledger";
 import { type Depths, OpenedRow, ShownCards, ShownRows } from "./opened";
-import { rateWords } from "./rate";
-import { isLive, rowState } from "./row";
-import { Strip, sumHours } from "./strip";
 import {
   BUCKETS,
   type Bucket,
@@ -85,8 +81,6 @@ type Filters = {
   topic: string;
   group: Group;
 };
-
-type Fold = { key: string; label: string; count: number };
 
 type Totals = {
   open: number;
@@ -160,7 +154,6 @@ const GROUPS: [Group, string][] = [
   ["none", "not at all"],
 ];
 
-const MARK_ORDER: Mark[] = ["down", "worse", "new", "quiet", "done"];
 const TROUBLE: ReadonlySet<Mark> = new Set(["down", "worse", "new"]);
 
 const PAGE_SIZE = 50;
@@ -168,7 +161,6 @@ const PAGE_SIZE = 50;
 const MAX_LIST = 200;
 // The hours of a host's mini lane.
 const MINI_HOURS = 24;
-const QUIET_DAY = Array<number>(MINI_HOURS).fill(0);
 // How long the search waits for the owner to stop typing before it reads again.
 const TYPING_MS = 300;
 // The hub refuses a longer search.
@@ -299,34 +291,6 @@ function tickedRows(
   return out;
 }
 
-// Every open issue of a fold, those not on the page included: one pattern's
-// on several hosts by its exact title, a topic's by its topic, a check's by
-// its host's observations of that kind.
-async function readFold(fold: Fold, lead: IssueRow): Promise<IssueRow[]> {
-  if (fold.key.startsWith("hosts:")) {
-    const query = new URLSearchParams({
-      status: "open",
-      kind: "log",
-      title: lead.title,
-      limit: String(MAX_LIST),
-    });
-    const found = await api<Page>("GET", `/api/issues?${query.toString()}`);
-    return found.issues.filter((r) => r.fold === fold.key);
-  }
-  const topical = fold.key.startsWith("topic:");
-  const query = new URLSearchParams({
-    status: "open",
-    source_id: String(lead.source.id),
-    limit: String(MAX_LIST),
-  });
-  if (topical) query.set("topic", lead.topic ?? "");
-  else query.set("kind", "observation");
-  const found = await api<Page>("GET", `/api/issues?${query.toString()}`);
-  return topical
-    ? found.issues
-    : found.issues.filter((r) => r.fold === fold.key);
-}
-
 function pageOfCards(
   cards: Cards,
   folds: Fold[],
@@ -452,15 +416,6 @@ function itemsOf(issues: IssueRow[], folds: Fold[]): Item[] {
 
 function leadOf(item: Item): IssueRow {
   return item.kind === "issue" ? item.issue : worstOf(item.members);
-}
-
-// The member whose state matters most, which a fold is grouped and marked by,
-// so that a serious issue is never put away under a quieter heading.
-function worstOf(members: IssueRow[]): IssueRow {
-  const rank = (issue: IssueRow) => MARK_ORDER.indexOf(issueState(issue)[0]);
-  return members.reduce((worst, issue) =>
-    rank(issue) < rank(worst) ? issue : worst,
-  );
 }
 
 function keyOf(item: Item): string {
@@ -740,29 +695,6 @@ function depthsShown(cards: Cards): Depths {
   );
 }
 
-function stateObject(state: unknown): Record<string, unknown> {
-  return typeof state === "object" && state !== null
-    ? (state as Record<string, unknown>)
-    : {};
-}
-
-// The folds open in the list, kept in its entry for the way back.
-function openFolds(state: unknown): string[] {
-  const { folds } = stateObject(state);
-  return Array.isArray(folds)
-    ? folds.filter((f): f is string => typeof f === "string")
-    : [];
-}
-
-function keepFold(key: string, open: boolean) {
-  const state = stateObject(window.history.state);
-  const rest = openFolds(state).filter((f) => f !== key);
-  window.history.replaceState(
-    { ...state, folds: open ? [...rest, key] : rest },
-    "",
-  );
-}
-
 // The place is used once: left in the entry it would bring back an old offset
 // and row count after a later visit by another way.
 function dropPlace() {
@@ -812,136 +744,6 @@ function ListRow(props: {
   );
 }
 
-// One row for the fold, which opens in place to its members on the page and
-// says where the rest are.
-function FoldRows(props: {
-  fold: Fold;
-  members: IssueRow[];
-  context: RowContext;
-  grouped: boolean;
-}) {
-  const { fold, members, context } = props;
-  const [open, setOpen] = useState(() =>
-    openFolds(window.history.state).includes(fold.key),
-  );
-  const id = useId();
-  const lead = worstOf(members);
-  const state = rowState(lead);
-  const topical = fold.key.startsWith("topic:");
-  const rest = fold.count - members.length;
-  const summary = members.find((m) => m.summary !== null)?.summary ?? null;
-  const activity = sumHours(
-    members.map((m) => ({
-      hours: m.last_day ?? QUIET_DAY,
-      present: m.present ?? null,
-    })),
-  );
-  const last = Math.max(...members.map((m) => m.last_seen_ms));
-  const { rate, aside } = rateWords(
-    {
-      ...lead,
-      last_seen_ms: last,
-      last_day: activity.hours,
-      present: activity.present,
-    },
-    context.now,
-    { members: fold.count },
-  );
-  function toggle() {
-    setOpen(!open);
-    keepFold(fold.key, !open);
-  }
-  return (
-    <li class="lrow" data-fold={fold.key}>
-      <div class="lrow-main">
-        <GroupCheck
-          label={`Select all ${count(fold.count)} in ${fold.label}`}
-          rows={members}
-          total={fold.count}
-          more={rest > 0 ? () => readFold(fold, lead) : undefined}
-        />
-        <button
-          type="button"
-          class="lrow-words"
-          aria-expanded={open ? "true" : "false"}
-          aria-controls={id}
-          onClick={toggle}
-        >
-          <span class="lrow-l1">
-            {!(props.grouped && state[1] === "Digest") && (
-              <StateWord state={state} />
-            )}
-            <span class="lrow-headline">
-              <span>{fold.label}</span>
-            </span>
-            <span class="fact">{count(fold.count)}</span>
-          </span>
-          <span class="lrow-l2">
-            {topical ? (
-              <span class="lrow-type">Related issues</span>
-            ) : (
-              <TypeWord issue={lead} />
-            )}
-            {topical && (
-              <span class="lrow-summary">
-                {`${count(fold.count)} related issues.`}
-                {summary !== null && ` ${summary}`}
-              </span>
-            )}
-          </span>
-        </button>
-        <Where issue={lead} context={context} />
-        <div class="lrow-activity">
-          <Strip
-            hours={activity.hours}
-            present={activity.present}
-            live={isLive(last, context.now)}
-          />
-          <div class="lrow-counts">
-            <span class="lrow-rate">{rate}</span>
-            <span class="lrow-aside">{aside}</span>
-          </div>
-        </div>
-        <div class="lrow-do">
-          <Chevron
-            open={open}
-            label={fold.label}
-            controls={id}
-            onToggle={toggle}
-          />
-        </div>
-      </div>
-      <ul id={id} class="rows" hidden={!open}>
-        {members.map((member) => (
-          <ListRow
-            key={member.id}
-            issue={member}
-            context={context}
-            grouped={props.grouped}
-          />
-        ))}
-        {rest > 0 && (
-          <li class="lrow lfold-rest">
-            <p class="lrow-under">
-              <Link
-                href={
-                  topical
-                    ? relatedHref(lead)
-                    : `/issues?source=${String(lead.source.id)}&type=observation&group=none`
-                }
-              >
-                {topical
-                  ? `and ${count(rest)} more related`
-                  : `and ${count(rest)} more of the same kind`}
-              </Link>
-            </p>
-          </li>
-        )}
-      </ul>
-    </li>
-  );
-}
-
 function ItemRows(props: {
   items: Item[];
   context: RowContext;
@@ -959,7 +761,7 @@ function ItemRows(props: {
             grouped={props.grouped}
           />
         ) : (
-          <FoldRows
+          <FoldRow
             key={keyOf(item)}
             fold={item.fold}
             members={item.members}
@@ -1143,10 +945,7 @@ type Refocus = {
 };
 
 function rowItems(): HTMLElement[] {
-  // A fold's line for the rest is a link, not a row to land on.
-  return Array.from(
-    document.querySelectorAll<HTMLElement>("li.lrow:not(.lfold-rest)"),
-  );
+  return Array.from(document.querySelectorAll<HTMLElement>("li.lrow"));
 }
 
 function applyRefocus(want: Refocus) {

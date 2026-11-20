@@ -590,7 +590,7 @@ test("test_a_fold_is_one_row_that_opens", async () => {
   );
   const fold = await rowWords("12 repairs are open in Home Assistant");
   expect(fold).toHaveAttribute("aria-expanded", "false");
-  expect(fold.querySelector(".fact")).toHaveTextContent("12");
+  expect(fold.querySelector(".lrow-count")).toHaveTextContent("12");
   // The fold takes its first member's place, and the members are not rows.
   expect(
     rows().map(
@@ -602,31 +602,40 @@ test("test_a_fold_is_one_row_that_opens", async () => {
     "12 repairs are open in Home Assistant",
     "Between them",
   ]);
-  expect(screen.getByText("Unit changed on sensor 0")).not.toBeVisible();
+  expect(screen.queryByText("Unit changed on sensor 0")).toBeNull();
 
   fireEvent.click(fold);
   expect(fold).toHaveAttribute("aria-expanded", "true");
   const list = document.getElementById(
     fold.getAttribute("aria-controls") ?? "",
   ) as HTMLElement;
+  // Its members are lines, each a link to its page, then a link to the rest.
   expect(
-    [...list.querySelectorAll("li[data-issue]")].map((li) =>
-      li.getAttribute("data-issue"),
+    [...list.querySelectorAll(".lfold-name")].map((a) =>
+      a.getAttribute("href"),
     ),
-  ).toEqual(["30", "29", "28", "27", "26"]);
-  expect(screen.getByText("Unit changed on sensor 0")).toBeVisible();
-  const links = within(list).getAllByRole("link");
-  expect(links.map((a) => a.textContent)).toEqual([
-    "and 7 more of the same kind",
+  ).toEqual([
+    "/issues/30",
+    "/issues/29",
+    "/issues/28",
+    "/issues/27",
+    "/issues/26",
   ]);
-  expect(links[0]).toHaveAttribute(
+  expect(screen.getByText("Unit changed on sensor 0")).toBeVisible();
+  const rest = screen.getByRole("link", {
+    name: "and 7 more of the same kind",
+  });
+  expect(rest).toHaveAttribute(
     "href",
     "/issues?source=4&type=observation&group=none",
   );
 
   fireEvent.click(fold);
   expect(fold).toHaveAttribute("aria-expanded", "false");
-  expect(list).not.toBeVisible();
+  expect(list).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("link", { name: /more of the same kind/ }),
+  ).toBeNull();
 });
 
 test("a fold with every member loaded has no line for the rest", async () => {
@@ -653,7 +662,7 @@ test("a fold with every member loaded has no line for the rest", async () => {
     "/issues?group=host",
   );
   fireEvent.click(await rowWords("3 repairs are open"));
-  expect(await rowWords("Repair 2")).toBeVisible();
+  expect(screen.getByRole("link", { name: "Repair 2" })).toBeVisible();
   expect(screen.queryByText(/more of the same kind/)).toBeNull();
 });
 
@@ -1712,7 +1721,7 @@ test("after a row's action the focus goes on to the next row, or stays on the ro
   });
 });
 
-test("after the last row's action the focus skips a fold's line for the rest", async () => {
+test("after the last row's action the focus goes to the fold before it, not into its lines", async () => {
   const key = "4:repair:new";
   const members = [0, 1].map((n) =>
     row({
@@ -1748,10 +1757,12 @@ test("after the last row's action the focus skips a fold's line for the rest", a
   fireEvent.click(
     within(rowOf("Disk is slow")).getByRole("button", { name: "Resolve" }),
   );
-  // The last row left is the fold's last member, not its line for the rest.
+  // The last row left is the fold itself: its members are lines, not rows.
   await waitFor(() => {
     expect(document.activeElement).toBe(
-      screen.getByRole("checkbox", { name: "Select Repair 1" }),
+      screen.getByRole("checkbox", {
+        name: "Select 5 repairs are open",
+      }),
     );
   });
 });
@@ -1938,11 +1949,14 @@ test("a host's issues with one topic are one row that opens", async () => {
   );
   const fold = await foldWords(TOPIC_KEY);
   expect(fold).toHaveTextContent("Apple TV connection");
-  expect(fold).toHaveTextContent("Related issues");
   expect(fold).toHaveAttribute("aria-expanded", "false");
-  expect(document.querySelector('li[data-issue="9"]')).not.toBeVisible();
+  expect(document.querySelector('li[data-issue="9"]')).toBeNull();
+  expect(document.querySelector('a[href="/issues/9"]')).toBeNull();
   fireEvent.click(fold);
-  expect(document.querySelector('li[data-issue="9"]')).toBeVisible();
+  expect(screen.getByRole("link", { name: "Connection lost" })).toHaveAttribute(
+    "href",
+    "/issues/9",
+  );
   expect(
     screen.getByRole("link", { name: "and 1 more related" }),
   ).toHaveAttribute(
@@ -2286,7 +2300,7 @@ test("copy details for your agent reads them and copies them", async () => {
   });
 });
 
-test("a fold row leads with its topic and counts its related issues", async () => {
+test("a fold row leads with its topic and its lead's summary over the members' hours", async () => {
   const now = Date.now();
   const members = [
     row({
@@ -2314,8 +2328,10 @@ test("a fold row leads with its topic and counts its related issues", async () =
     "/issues?group=host",
   );
   const fold = (await foldWords("topic:1:tunnel")).closest("li") as HTMLElement;
-  expect(fold.querySelector(".lrow-summary")).toHaveTextContent(
-    "2 related issues. The tunnel dropped.",
+  expect(fold.querySelector(".lrow-headline")).toHaveTextContent("Tunnel");
+  expect(fold.querySelector(".lrow-count")).toHaveTextContent("2");
+  expect(fold.querySelector(".lrow-summary")?.textContent).toBe(
+    "The tunnel dropped.",
   );
   expect(fold.querySelector(".strip .h:last-child")).toHaveClass("s3");
 });
@@ -3278,7 +3294,7 @@ test("a fold's tick box selects all its issues without opening it", async () => 
     ),
   );
   fireEvent.click(
-    await screen.findByRole("checkbox", { name: "Select all 3 in Tunnel" }),
+    await screen.findByRole("checkbox", { name: "Select Tunnel" }),
   );
   const bar = await screen.findByRole("group", { name: "Selected issues" });
   await waitFor(() => {
@@ -3329,7 +3345,7 @@ test("ticking a hosts fold reads the members not shown by exact title", async ()
     )(call);
   }, "/issues");
   fireEvent.click(
-    await screen.findByRole("checkbox", { name: `Select all 3 in ${title}` }),
+    await screen.findByRole("checkbox", { name: `Select ${title}` }),
   );
   const bar = await screen.findByRole("group", { name: "Selected issues" });
   await waitFor(() => {

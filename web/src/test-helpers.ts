@@ -158,6 +158,8 @@ export const DELETED_CLASSES = [
   "tw",
   "nested",
   "rest",
+  // A fold's members before they were lines.
+  "lfold-rest",
   "ig-line",
   "ig-more",
   "ig-unread",

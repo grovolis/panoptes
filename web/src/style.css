@@ -3711,6 +3711,17 @@ td.title a {
   flex: none;
 }
 
+/* How many issues a fold holds, beside its headline. */
+.lrow-count {
+  flex: none;
+  padding: 1px 7px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-tag);
+  color: var(--ink2);
+  font-size: var(--t-13);
+  font-weight: 600;
+}
+
 .lrow-l2 {
   display: flex;
   align-items: center;
@@ -3857,6 +3868,61 @@ td.title a {
    from the tick column. */
 .lrow-under {
   margin: 0 var(--s3) 14px 60px;
+}
+
+/* A fold opened: its members as lines in a sunk box under it, set in from
+   the tick column, with a hairline between them. */
+.lfold-members {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0 var(--s3) 14px 60px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--line2);
+}
+
+.lfold-member {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+  padding: 10px var(--s4);
+  background: var(--sunk);
+}
+
+/* An issue's name is longer than a host's. */
+.lfold-name {
+  flex: 0 0 300px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lfold-members.hosts .lfold-name {
+  flex-basis: 120px;
+}
+
+.lfold-summary {
+  flex: 999 1 280px;
+  min-width: 0;
+  color: var(--ink2);
+  font-size: var(--t-13);
+}
+
+.lfold-member > .strip {
+  flex: none;
+}
+
+.lfold-count {
+  flex: 0 0 150px;
+  color: var(--ink2);
+  font-size: var(--t-13);
+  text-align: right;
 }
 
 /* A row opened in place: a sunk well under it, its assessment beside its

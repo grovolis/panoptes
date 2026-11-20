@@ -1,21 +1,32 @@
 import type { ComponentChildren } from "preact";
 import { useId, useRef, useState } from "preact/hooks";
 
-import { dateOf, plural } from "../format";
+import { api } from "../api";
+import { count, dateOf, plural } from "../format";
+import { Link } from "../router";
+import { issueState } from "../states";
 import { useToast } from "../toast";
 import type { Mark } from "../ui";
-import { type IssueRow, LEVELS } from "./issue";
+import { type IssueRow, LEVELS, relatedHref } from "./issue";
 import {
   copyDetails,
+  GroupCheck,
   RowCheck,
   RowControls,
   rowSuggestion,
   useListActions,
 } from "./list-actions";
-import { RowHeadline } from "./opened";
+import { IssuePageLink, RowHeadline } from "./opened";
 import { rateWords } from "./rate";
 import { Headline, headlineText, isLive, rowState } from "./row";
-import { Strip } from "./strip";
+import { Strip, sumHours } from "./strip";
+
+// One row for several issues, as the hub counts them on the page's query.
+export type Fold = { key: string; label: string; count: number };
+
+const MARK_ORDER: Mark[] = ["down", "worse", "new", "quiet", "done"];
+// The most the hub lists at once.
+const MAX_LIST = 200;
 
 export type RowContext = {
   kinds: Map<number, string>;
@@ -315,6 +326,298 @@ export function LedgerRow(props: {
             {props.children}
           </RowHeadline.Provider>
         </div>
+      )}
+    </li>
+  );
+}
+
+export function stateObject(state: unknown): Record<string, unknown> {
+  return typeof state === "object" && state !== null
+    ? (state as Record<string, unknown>)
+    : {};
+}
+
+// The folds open in the list, kept in its entry for the way back.
+function openFolds(state: unknown): string[] {
+  const { folds } = stateObject(state);
+  return Array.isArray(folds)
+    ? folds.filter((f): f is string => typeof f === "string")
+    : [];
+}
+
+function keepFold(key: string, open: boolean) {
+  const state = stateObject(window.history.state);
+  const rest = openFolds(state).filter((f) => f !== key);
+  window.history.replaceState(
+    { ...state, folds: open ? [...rest, key] : rest },
+    "",
+  );
+}
+
+// The page tells its folds apart by how the hub's key starts.
+export function foldKind(key: string): "hosts" | "topic" | "check" {
+  if (key.startsWith("hosts:")) return "hosts";
+  if (key.startsWith("topic:")) return "topic";
+  return "check";
+}
+
+// The member whose state matters most, which a fold is grouped and marked by,
+// so that a serious issue is never put away under a quieter heading.
+export function worstOf(members: IssueRow[]): IssueRow {
+  const rank = (issue: IssueRow) => MARK_ORDER.indexOf(issueState(issue)[0]);
+  return members.reduce((worst, issue) =>
+    rank(issue) < rank(worst) ? issue : worst,
+  );
+}
+
+// Every open issue of a fold, those not on the page included: one pattern's
+// on several hosts by its exact title, a topic's by its topic, a check's by
+// its host's observations of that kind.
+export async function readFold(
+  fold: Fold,
+  lead: IssueRow,
+): Promise<IssueRow[]> {
+  const kind = foldKind(fold.key);
+  const query = new URLSearchParams({ status: "open" });
+  if (kind === "hosts") {
+    query.set("kind", "log");
+    query.set("title", lead.title);
+  } else {
+    query.set("source_id", String(lead.source.id));
+    if (kind === "topic") query.set("topic", lead.topic ?? "");
+    else query.set("kind", "observation");
+  }
+  query.set("limit", String(MAX_LIST));
+  const found = await api<{ issues: IssueRow[] }>(
+    "GET",
+    `/api/issues?${query.toString()}`,
+  );
+  return kind === "topic"
+    ? found.issues
+    : found.issues.filter((r) => r.fold === fold.key);
+}
+
+// The pattern with each placeholder by its name, without the topic, which
+// the members of a topic's fold share.
+function patternText(issue: IssueRow): string {
+  return headlineText({ ...issue, topic: null });
+}
+
+function restOf(kind: "hosts" | "topic" | "check", lead: IssueRow, n: number) {
+  if (kind === "topic") {
+    return { href: relatedHref(lead), text: `and ${count(n)} more related` };
+  }
+  if (kind === "hosts") {
+    const query = new URLSearchParams({ q: lead.title, group: "none" });
+    return {
+      href: `/issues?${query.toString()}`,
+      text: `and ${count(n)} more of the same pattern`,
+    };
+  }
+  return {
+    href: `/issues?source=${String(lead.source.id)}&type=observation&group=none`,
+    text: `and ${count(n)} more of the same kind`,
+  };
+}
+
+// What a fold spans: the hosts of one pattern, a host's issues of one topic,
+// or a host's check, which is about the host as a whole.
+function FoldWhere(props: {
+  kind: "hosts" | "topic" | "check";
+  fold: Fold;
+  members: IssueRow[];
+  lead: IssueRow;
+  context: RowContext;
+}) {
+  const { kind, lead, context } = props;
+  if (kind === "check") return <Where issue={lead} context={context} />;
+  if (kind === "topic") {
+    return (
+      <div class="lrow-where">
+        {!context.named && <b class="lrow-host">{lead.source.name}</b>}
+        <span class="lrow-stream">{plural(props.fold.count, "issue")}</span>
+      </div>
+    );
+  }
+  const hosts = [...new Set(props.members.map((m) => m.source.name))];
+  return (
+    <div class="lrow-where">
+      <b class="lrow-host">{plural(hosts.length, "host")}</b>
+      <span class="lrow-stream">{hosts.join(", ")}</span>
+    </div>
+  );
+}
+
+// One line for each member: its name, which leads to its page, its summary,
+// its hours and its count. Acting on one member alone is done on its page.
+function FoldMember(props: {
+  issue: IssueRow;
+  kind: "hosts" | "topic" | "check";
+  now: number;
+}) {
+  const { issue, kind, now } = props;
+  const name =
+    kind === "hosts"
+      ? issue.source.name
+      : kind === "topic"
+        ? patternText(issue)
+        : headlineText(issue);
+  return (
+    <div class="lfold-member" role="listitem">
+      <IssuePageLink issue={issue} class="lfold-name">
+        {name}
+      </IssuePageLink>
+      <span class="lfold-summary">{issue.summary ?? ""}</span>
+      <Strip
+        hours={issue.last_day ?? QUIET_DAY}
+        present={issue.present ?? null}
+        live={isLive(issue.last_seen_ms, now)}
+      />
+      <span class="lfold-count">{rateWords(issue, now).aside}</span>
+    </div>
+  );
+}
+
+// Several issues about one thing as one row: the lead's headline and type,
+// what the fold spans, its members' hours added up, and no suggestion. Its
+// tick box ticks every member, reading those not on the page.
+export function FoldRow(props: {
+  fold: Fold;
+  members: IssueRow[];
+  context: RowContext;
+  // Inside a group by what to do, which says a quiet Digest for its rows.
+  grouped?: boolean;
+}) {
+  const { fold, context } = props;
+  // The busiest first, in the lines and among the hosts named; the most
+  // serious of them leads.
+  const members = [...props.members].sort((a, b) => b.count - a.count);
+  const [open, setOpen] = useState(() =>
+    openFolds(window.history.state).includes(fold.key),
+  );
+  const id = useId();
+  const kind = foldKind(fold.key);
+  const lead = worstOf(members);
+  const state = rowState(lead);
+  const rest = fold.count - members.length;
+  const summary =
+    lead.summary ?? members.find((m) => m.summary !== null)?.summary ?? null;
+  const activity = sumHours(
+    members.map((m) => ({
+      hours: m.last_day ?? QUIET_DAY,
+      present: m.present ?? null,
+    })),
+  );
+  const last = Math.max(...members.map((m) => m.last_seen_ms));
+  const alerts = members
+    .map((m) => m.alert_sent_ms)
+    .filter((ms): ms is number => ms != null);
+  const { rate, aside } = rateWords(
+    {
+      ...lead,
+      // How much worse one member got says nothing of the others.
+      status: "open",
+      last_seen_ms: last,
+      last_day: activity.hours,
+      present: activity.present,
+      count: members.reduce((sum, m) => sum + m.count, 0),
+      alert_sent_ms: alerts.length > 0 ? Math.max(...alerts) : null,
+    },
+    context.now,
+    kind === "check" ? { members: fold.count } : undefined,
+  );
+  const more = rest > 0 ? restOf(kind, lead, rest) : null;
+  // What the row is called in its controls' names, as its headline reads.
+  const label = kind === "check" ? fold.label : headlineText(lead);
+  function toggle() {
+    setOpen(!open);
+    keepFold(fold.key, !open);
+  }
+  return (
+    <li class="lrow" data-fold={fold.key}>
+      <div class="lrow-main">
+        <GroupCheck
+          label={`Select ${label}`}
+          rows={members}
+          total={fold.count}
+          more={rest > 0 ? () => readFold(fold, lead) : undefined}
+        />
+        <button
+          type="button"
+          class="lrow-words"
+          aria-expanded={open ? "true" : "false"}
+          aria-controls={open ? id : undefined}
+          onClick={toggle}
+        >
+          <span class="lrow-l1">
+            {stateShown(state, props.grouped === true) && (
+              <StateWord state={state} />
+            )}
+            {kind === "check" ? (
+              <span class="lrow-headline">
+                <span>{fold.label}</span>
+              </span>
+            ) : (
+              <Headline issue={lead} />
+            )}
+            {kind !== "hosts" && (
+              <span class="lrow-count">{count(fold.count)}</span>
+            )}
+          </span>
+          <span class="lrow-l2">
+            <TypeWord issue={lead} />
+            {summary !== null && summary !== "" && (
+              <span class="lrow-summary">{summary}</span>
+            )}
+          </span>
+        </button>
+        <FoldWhere
+          kind={kind}
+          fold={fold}
+          members={members}
+          lead={lead}
+          context={context}
+        />
+        <div class="lrow-activity">
+          <Strip
+            hours={activity.hours}
+            present={activity.present}
+            live={isLive(last, context.now)}
+          />
+          <div class="lrow-counts">
+            <span class="lrow-rate">{rate}</span>
+            <span class="lrow-aside">{aside}</span>
+          </div>
+        </div>
+        <div class="lrow-do">
+          <Chevron
+            open={open}
+            label={label}
+            controls={open ? id : undefined}
+            onToggle={toggle}
+          />
+        </div>
+      </div>
+      {open && (
+        <div
+          id={id}
+          class={kind === "hosts" ? "lfold-members hosts" : "lfold-members"}
+          role="list"
+        >
+          {members.map((member) => (
+            <FoldMember
+              key={member.id}
+              issue={member}
+              kind={kind}
+              now={context.now}
+            />
+          ))}
+        </div>
+      )}
+      {open && more !== null && (
+        <p class="lrow-under">
+          <Link href={more.href}>{more.text}</Link>
+        </p>
       )}
     </li>
   );

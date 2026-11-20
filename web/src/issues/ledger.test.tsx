@@ -2,8 +2,16 @@ import { fireEvent, render, screen, within } from "@testing-library/preact";
 import type { ComponentChildren } from "preact";
 import { expect, test, vi } from "vitest";
 
+import { stubApi } from "../test-helpers";
 import type { IssueRow } from "./issue";
-import { GroupHead, LedgerRow, type RowContext } from "./ledger";
+import {
+  type Fold,
+  FoldRow,
+  foldKind,
+  GroupHead,
+  LedgerRow,
+  type RowContext,
+} from "./ledger";
 import { ListActions, type ListActionsValue } from "./list-actions";
 
 const NOW = new Date(2026, 10, 20, 14, 55).getTime();
@@ -384,4 +392,350 @@ test("a group's head holds its tick box, name, count, line and action in one row
   );
   expect(needs.container.querySelector(".lhead")).toHaveClass("needs");
   expect(needs.container.querySelector(".lhead")).toHaveTextContent("1 issue");
+});
+
+// --- folds ---------------------------------------------------------------------------------
+
+function showFold(
+  fold: Fold,
+  members: IssueRow[],
+  opts: { value?: ListActionsValue; context?: Partial<RowContext> } = {},
+) {
+  return render(
+    <ListActions.Provider value={opts.value ?? actions()}>
+      <ul>
+        <FoldRow
+          fold={fold}
+          members={members}
+          context={{ ...CONTEXT, ...opts.context }}
+          grouped
+        />
+      </ul>
+    </ListActions.Provider>,
+  );
+}
+
+const REGISTRY = "ERR query timed out table=<str>";
+
+function registry(): IssueRow[] {
+  const db = Array<number>(24).fill(0);
+  db[23] = 2;
+  db[20] = 1;
+  const store = Array<number>(24).fill(0);
+  store[23] = 3;
+  return [
+    issue({
+      id: 21,
+      title: REGISTRY,
+      level: 40,
+      topic: null,
+      count: 17,
+      summary: "Hourly at times.",
+      source: { id: 2, name: "db-1" },
+      stream: { id: 21, name: "registry-agent" },
+      fold: `hosts:${REGISTRY}`,
+      last_day: db,
+      last_seen_ms: NOW - 35 * MIN,
+    }),
+    issue({
+      id: 22,
+      title: REGISTRY,
+      level: 40,
+      topic: null,
+      count: 6,
+      summary: "About every five hours.",
+      source: { id: 3, name: "store-2" },
+      stream: { id: 22, name: "registry-agent" },
+      fold: `hosts:${REGISTRY}`,
+      last_day: store,
+      last_seen_ms: NOW - 24 * MIN,
+    }),
+  ];
+}
+
+const HOSTS_FOLD: Fold = {
+  key: `hosts:${REGISTRY}`,
+  label: REGISTRY,
+  count: 2,
+};
+
+function media(): IssueRow[] {
+  return [
+    "Connection lost",
+    "Error setting up connection",
+    "Closed by peer",
+  ].map((title, n) =>
+    issue({
+      id: 31 + n,
+      title: `${title} id=<n>`,
+      count: 12 - n,
+      topic: "Media player reconnects",
+      summary: `Member ${String(n)}.`,
+      source: { id: 4, name: "Home Assistant" },
+      stream: { id: 41, name: "Core" },
+      fold: "topic:4:media player reconnects",
+    }),
+  );
+}
+
+const TOPIC_FOLD: Fold = {
+  key: "topic:4:media player reconnects",
+  label: "Media player reconnects",
+  count: 3,
+};
+
+const CHECK_FOLD: Fold = {
+  key: "4:device_offline:open",
+  label: "Devices are offline in Home Assistant",
+  count: 14,
+};
+
+function devices(): IssueRow[] {
+  return [0, 1, 2].map((n) =>
+    issue({
+      id: 51 + n,
+      title: `Device offline: sensor-${String(n)}`,
+      kind: "observation",
+      level: null,
+      topic: null,
+      count: 1,
+      summary: null,
+      source: { id: 4, name: "Home Assistant" },
+      stream: null,
+      fold: CHECK_FOLD.key,
+      present: Array<boolean>(24).fill(true),
+    }),
+  );
+}
+
+const HA_CONTEXT = { kinds: new Map([[4, "home_assistant"]]) };
+
+test("the kind of a fold is told by its key", () => {
+  expect(foldKind(`hosts:${REGISTRY}`)).toBe("hosts");
+  expect(foldKind("topic:4:media player reconnects")).toBe("topic");
+  expect(foldKind("4:device_offline:open")).toBe("check");
+});
+
+test("a hosts fold says how many hosts and names them", () => {
+  const { container } = showFold(HOSTS_FOLD, registry());
+  const row = container.querySelector("li.lrow") as HTMLElement;
+  expect(row).toHaveAttribute("data-fold", HOSTS_FOLD.key);
+  expect(part(row, "host")).toHaveTextContent("2 hosts");
+  expect(part(row, "stream")).toHaveTextContent("db-1, store-2");
+  // The lead's headline: no topic here, so its pattern with chips.
+  expect(part(row, "headline")).toHaveTextContent(
+    "ERR query timed out table=str",
+  );
+  expect(row.querySelectorAll(".lrow-headline .tok")).toHaveLength(1);
+  // Where already counts the hosts, and the board draws no count chip.
+  expect(row.querySelector(".lrow-count")).toBeNull();
+  expect(part(row, "type")).toHaveTextContent("Error");
+  // The members are equally quiet, so the first on the page leads.
+  expect(part(row, "summary")).toHaveTextContent("Hourly at times.");
+  expect(part(row, "aside")).toHaveTextContent("23 seen");
+  // No suggestion: only the chevron.
+  const buttons = row.querySelectorAll(".lrow-do button");
+  expect(buttons).toHaveLength(1);
+  expect(buttons[0]).toHaveClass("lrow-chev");
+});
+
+test("a hosts fold leads with the topic when its lead has one", () => {
+  const [db, store] = registry() as [IssueRow, IssueRow];
+  const { container } = showFold(HOSTS_FOLD, [
+    { ...db, topic: "Registry agent database timeouts" },
+    { ...store, topic: "Registry agent database timeouts" },
+  ]);
+  expect(part(container, "headline")).toHaveTextContent(
+    "Registry agent database timeouts",
+  );
+  expect(container.querySelector(".lrow-headline .tok")).toBeNull();
+});
+
+test("a topic fold names its host over how many issues", () => {
+  const listed = showFold(TOPIC_FOLD, media(), { context: HA_CONTEXT });
+  const row = listed.container.querySelector("li.lrow") as HTMLElement;
+  expect(part(row, "headline")).toHaveTextContent("Media player reconnects");
+  expect(row.querySelector(".lrow-count")).toHaveTextContent("3");
+  expect(part(row, "host")).toHaveTextContent("Home Assistant");
+  expect(part(row, "stream")).toHaveTextContent("3 issues");
+  expect(part(row, "type")).toHaveTextContent("Warning");
+  expect(part(row, "summary")?.textContent).toBe("Member 0.");
+  expect(part(row, "aside")).toHaveTextContent("33 seen");
+  listed.unmount();
+
+  const named = showFold(TOPIC_FOLD, media(), {
+    context: { ...HA_CONTEXT, named: true },
+  });
+  expect(part(named.container, "host")).toBeNull();
+  expect(part(named.container, "stream")).toHaveTextContent("3 issues");
+});
+
+test("a check's fold keeps the hub's label", () => {
+  const { container } = showFold(CHECK_FOLD, devices(), {
+    context: HA_CONTEXT,
+  });
+  expect(part(container, "headline")).toHaveTextContent(
+    "Devices are offline in Home Assistant",
+  );
+  expect(container.querySelector(".lrow-count")).toHaveTextContent("14");
+  expect(part(container, "type")).toHaveTextContent("Observation");
+  expect(part(container, "host")).toHaveTextContent("Home Assistant");
+  expect(part(container, "stream")).toHaveTextContent("The whole instance");
+  expect(part(container, "rate")).toHaveTextContent("All day");
+  expect(part(container, "aside")).toHaveTextContent("14 issues");
+});
+
+test("a fold's hours are its members' added up", () => {
+  const { container } = showFold(HOSTS_FOLD, registry());
+  const cells = container.querySelectorAll(".lrow-activity .strip .h");
+  expect(cells).toHaveLength(24);
+  // 5 in the last hour is the peak; 1 three hours before is a fifth of it.
+  expect(cells[23]).toHaveClass("s3");
+  expect(cells[20]).toHaveClass("s1");
+  expect(part(container, "rate")).toHaveTextContent("About every 4 h");
+});
+
+test("opened, its members are lines that link to their pages", () => {
+  const hosts = showFold(HOSTS_FOLD, registry());
+  expect(hosts.container.querySelector(".lfold-members")).toBeNull();
+  const words = part(hosts.container, "words") as HTMLElement;
+  expect(words).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(words);
+  expect(words).toHaveAttribute("aria-expanded", "true");
+  const box = hosts.container.querySelector(".lfold-members") as HTMLElement;
+  expect(words).toHaveAttribute("aria-controls", box.id);
+  expect(window.history.state).toEqual({ folds: [HOSTS_FOLD.key] });
+  const lines = box.querySelectorAll(".lfold-member");
+  expect(lines).toHaveLength(2);
+  const first = lines[0] as HTMLElement;
+  const name = first.querySelector(".lfold-name") as HTMLElement;
+  expect(name.tagName).toBe("A");
+  expect(name).toHaveTextContent("db-1");
+  expect(name).toHaveAttribute("href", "/issues/21");
+  expect(first.querySelector(".lfold-summary")).toHaveTextContent(
+    "Hourly at times.",
+  );
+  expect(first.querySelectorAll(".strip .h")).toHaveLength(24);
+  expect(first.querySelector(".lfold-count")).toHaveTextContent("17 seen");
+  // A member is a line: no tick box and no button of its own.
+  expect(box.querySelector("input, button")).toBeNull();
+  expect(box.querySelector("li.lrow, .lrow-main")).toBeNull();
+  hosts.unmount();
+  window.history.replaceState(null, "", "/");
+
+  const topic = showFold(TOPIC_FOLD, media(), { context: HA_CONTEXT });
+  fireEvent.click(part(topic.container, "chev") as HTMLElement);
+  const names = [...topic.container.querySelectorAll(".lfold-name")];
+  // The members share the topic, so each is named by its pattern.
+  expect(names.map((a) => a.textContent)).toEqual([
+    "Connection lost id=n",
+    "Error setting up connection id=n",
+    "Closed by peer id=n",
+  ]);
+  expect(names[1]).toHaveAttribute("href", "/issues/32");
+});
+
+test("a fold's lines and hosts come busiest first, whatever the page's order", () => {
+  window.history.replaceState({ folds: [HOSTS_FOLD.key] }, "", "/issues");
+  const { container } = showFold(HOSTS_FOLD, [...registry()].reverse());
+  expect(part(container, "stream")).toHaveTextContent("db-1, store-2");
+  expect(
+    [...container.querySelectorAll(".lfold-name")].map((a) => a.textContent),
+  ).toEqual(["db-1", "store-2"]);
+  // Equally quiet, so the busiest leads.
+  expect(part(container, "summary")).toHaveTextContent("Hourly at times.");
+});
+
+test("a member's link keeps the list's place for the way back", () => {
+  window.history.replaceState({ folds: [HOSTS_FOLD.key] }, "", "/issues?q=x");
+  const { container } = showFold(HOSTS_FOLD, registry());
+  fireEvent.click(container.querySelector(".lfold-name") as HTMLElement);
+  expect(window.location.pathname).toBe("/issues/21");
+  expect(window.history.state).toEqual({ from: "/issues?q=x" });
+});
+
+test("ticking a fold ticks every member", () => {
+  const value = actions();
+  showFold(TOPIC_FOLD, media(), { value, context: HA_CONTEXT });
+  fireEvent.click(
+    screen.getByRole("checkbox", {
+      name: "Select Media player reconnects",
+    }),
+  );
+  expect(value.selectAll).toHaveBeenCalledWith(media(), undefined);
+});
+
+test("ticking a hosts fold reads the members not shown by exact title", async () => {
+  const shown = registry();
+  const elsewhere = issue({
+    id: 23,
+    title: REGISTRY,
+    source: { id: 5, name: "edge-3" },
+    fold: HOSTS_FOLD.key,
+  });
+  const apart = issue({ id: 24, title: REGISTRY, fold: null });
+  const fetched = stubApi({
+    "GET /api/issues": {
+      body: { issues: [...shown, elsewhere, apart], next: null, folds: [] },
+    },
+  });
+  const value = actions();
+  showFold({ ...HOSTS_FOLD, count: 3 }, shown, { value });
+  fireEvent.click(
+    screen.getByRole("checkbox", {
+      name: "Select ERR query timed out table=str",
+    }),
+  );
+  const more = vi.mocked(value.selectAll).mock.calls[0]?.[1];
+  expect(more).toBeTypeOf("function");
+  const read = await (more as () => Promise<IssueRow[]>)();
+  expect(read.map((r) => r.id)).toEqual([21, 22, 23]);
+  const call = fetched.to("GET /api/issues")[0];
+  expect(
+    Object.fromEntries(new URLSearchParams(call?.path.split("?")[1] ?? "")),
+  ).toEqual({ status: "open", kind: "log", title: REGISTRY, limit: "200" });
+});
+
+test("the rest of a fold is said and linked as built", () => {
+  window.history.replaceState({ folds: [CHECK_FOLD.key] }, "", "/issues");
+  const check = showFold(CHECK_FOLD, devices(), { context: HA_CONTEXT });
+  expect(
+    screen.getByRole("link", { name: "and 11 more of the same kind" }),
+  ).toHaveAttribute("href", "/issues?source=4&type=observation&group=none");
+  check.unmount();
+
+  window.history.replaceState({ folds: [TOPIC_FOLD.key] }, "", "/issues");
+  const topic = showFold({ ...TOPIC_FOLD, count: 5 }, media(), {
+    context: HA_CONTEXT,
+  });
+  expect(
+    screen.getByRole("link", { name: "and 2 more related" }),
+  ).toHaveAttribute(
+    "href",
+    "/issues?source=4&topic=Media+player+reconnects&group=none",
+  );
+  topic.unmount();
+
+  window.history.replaceState({ folds: [HOSTS_FOLD.key] }, "", "/issues");
+  showFold({ ...HOSTS_FOLD, count: 4 }, registry());
+  const rest = screen.getByRole("link", {
+    name: "and 2 more of the same pattern",
+  });
+  expect(rest).toHaveAttribute(
+    "href",
+    `/issues?${new URLSearchParams({ q: REGISTRY, group: "none" }).toString()}`,
+  );
+  expect(rest.closest(".lfold-members")).toBeNull();
+});
+
+test("text from the hub in a member is shown as text", () => {
+  const [db, store] = registry() as [IssueRow, IssueRow];
+  window.history.replaceState({ folds: [HOSTS_FOLD.key] }, "", "/issues");
+  const { container } = showFold(HOSTS_FOLD, [
+    { ...db, summary: "<img src=x>", source: { id: 2, name: "<b>db</b>" } },
+    store,
+  ]);
+  const box = container.querySelector(".lfold-members") as HTMLElement;
+  expect(box.querySelector("img, b")).toBeNull();
+  expect(box.querySelector(".lfold-name")).toHaveTextContent("<b>db</b>");
 });

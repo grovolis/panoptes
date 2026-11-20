@@ -1,4 +1,4 @@
-import { createContext, Fragment } from "preact";
+import { type ComponentChildren, createContext, Fragment } from "preact";
 import { useContext, useEffect, useState } from "preact/hooks";
 
 import { api } from "../api";
@@ -58,7 +58,11 @@ function keepPlace(rows: number, cards?: Depths) {
 
 // The way to an issue's own page, which keeps the list's place for the way
 // back and the list's address as where it came from.
-export function IssuePageLink(props: { issue: IssueRow; class?: string }) {
+export function IssuePageLink(props: {
+  issue: IssueRow;
+  class?: string;
+  children?: ComponentChildren;
+}) {
   const rows = useContext(ShownRows);
   const cards = useContext(ShownCards);
   return (
@@ -72,7 +76,7 @@ export function IssuePageLink(props: { issue: IssueRow; class?: string }) {
         }
       }}
     >
-      Open the issue
+      {props.children ?? "Open the issue"}
     </Link>
   );
 }
