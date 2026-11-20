@@ -1,5 +1,6 @@
 """What the dashboard and the issue pages read, from rows written straight into the database."""
 
+import dataclasses
 from typing import Any
 
 import pytest
@@ -1248,8 +1249,14 @@ async def test_totals_are_the_hubs_whatever_the_filters(seed: Seed) -> None:
     await seed.issue(docker, stream, "ERROR muted", muted_until_ms=MUTED_FOREVER)
     await seed.issue(docker, stream, "ERROR done", status="resolved")
     want = Totals(open=6, hosts=2, needs=4, can_wait=1)
-    assert (await page_of(seed)).totals == want
-    assert (await page_of(seed, status="resolved", source_id=house, q="none")).totals == want
+
+    def whole(totals: Totals) -> Totals:
+        # The counts by group follow the filters; the rest are the hub's.
+        return dataclasses.replace(totals, buckets={})
+
+    assert whole((await page_of(seed)).totals) == want
+    filtered = await page_of(seed, status="resolved", source_id=house, q="none")
+    assert whole(filtered.totals) == want
 
 
 async def test_totals_count_the_needs_the_dashboard_counts(seed: Seed) -> None:

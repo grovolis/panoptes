@@ -1,10 +1,11 @@
 """Read-only queries behind the dashboard and the issue pages. Every list is bounded, and "now" is
 always the caller's, so that what the pages say follows the app's clock."""
 
-from dataclasses import dataclass
+import dataclasses
+from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import and_, case, func, not_, or_, select
+from sqlalchemy import and_, case, func, not_, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.db.schema import (
@@ -24,6 +25,15 @@ from panoptes.db.schema import (
 )
 from panoptes.model.spend import usd_text
 from panoptes.pipeline.lifecycle import Status
+from panoptes.store.activity import HOURS, row_hours, row_presence
+from panoptes.store.buckets import (
+    bucket_case,
+    bucket_counts,
+    decode_cursor,
+    encode_cursor,
+    order_key,
+    placed_subquery,
+)
 from panoptes.store.folds import FOLD_AT, MAX_FOLD_SCAN, fold_key, fold_label
 from panoptes.store.lanes import (
     MAX_LANE_HOURS,
@@ -52,6 +62,7 @@ from panoptes.store.read import (
     hour_events,
     no_logs_reason,
 )
+from panoptes.triage.actions import Action, fits
 from panoptes.triage.response import tidy
 
 # Stored for an issue muted until the owner unmutes it. It is past what JavaScript holds exactly,
@@ -259,6 +270,14 @@ class IssueRow:
     topic: str | None
     # How many other issues of its source share its topic and are not resolved.
     related: int
+    # The group of the Issues page the issue belongs to by its own state; None once resolved.
+    bucket: str | None = None
+    # Its last 24 clock hours, the current one last: sightings of a log pattern by hour.
+    last_day: list[int] = field(default_factory=lambda: [0] * HOURS)
+    # For an observation, whether its condition held in each of those hours.
+    present: list[bool] | None = None
+    # The model's suggestion when the row can act on it, else None.
+    action: str | None = None
 
 
 @dataclass(frozen=True)
@@ -276,6 +295,10 @@ class Totals:
     hosts: int
     needs: int
     can_wait: int
+    # Streams not read, the dashboard's need that has no issue of its own.
+    unread: int = 0
+    # Open issues under the list's filters counted by the group they are shown under.
+    buckets: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -286,6 +309,8 @@ class IssuePage:
     # The folds of every page under the same filters, so that paging never splits a count.
     folds: list[Fold]
     totals: Totals
+    # For a read of one group: where the next page starts, or None on the last.
+    cursor: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1349,10 +1374,16 @@ def topic_fold_key(source_id: int, topic_key: str) -> str:
     return f"{_TOPIC_PREFIX}{source_id}:{topic_key}"
 
 
-def _row_query() -> Any:
+def _row_query(now_ms: int | None = None) -> Any:
     c = issues.c
+    own = (
+        []
+        if now_ms is None
+        else [case((c.status == _RESOLVED, None), else_=bucket_case(now_ms)).label("own_bucket")]
+    )
     return (
         select(
+            *own,
             c.id,
             c.title,
             c.kind,
@@ -1376,6 +1407,7 @@ def _row_query() -> Any:
             _alert_sent_ms().label("alert_sent_ms"),
             c.key,
             func.json_extract(c.verdict, "$.summary").label("summary"),
+            func.json_extract(c.verdict, "$.action").label("action_raw"),
             c.topic,
             # SQLite's lower, so that the key matches the folds counted in SQL.
             func.lower(c.topic).label("topic_key"),
@@ -1412,7 +1444,30 @@ def _issue_row(row: Any, now_ms: int) -> IssueRow:
         fold=_fold_of(row),
         topic=row.topic,
         related=row.related,
+        bucket=getattr(row, "own_bucket", None),
+        action=_row_action(row, is_muted(until, now_ms)),
     )
+
+
+def _row_action(row: Any, muted: bool) -> str | None:
+    try:
+        action = None if row.action_raw is None else Action(row.action_raw)
+    except ValueError:
+        return None
+    shown = fits(action, kind=row.kind, stream_id=row.stream_id, status=row.status, muted=muted)
+    return str(action) if shown and action is not None else None
+
+
+async def _with_activity(
+    conn: AsyncConnection, rows: list[IssueRow], now_ms: int
+) -> list[IssueRow]:
+    ids = [row.id for row in rows]
+    hours = await row_hours(conn, ids, now_ms)
+    present = await row_presence(conn, ids, now_ms)
+    return [
+        dataclasses.replace(row, last_day=hours[row.id], present=present.get(row.id))
+        for row in rows
+    ]
 
 
 def _fold_of(row: Any) -> str | None:
@@ -1525,7 +1580,7 @@ async def _topic_folds(conn: AsyncConnection, filters: list[Any]) -> list[Fold]:
     return [Fold(topic_fold_key(source_id, key), label, n) for source_id, key, label, n in rows]
 
 
-async def _totals(conn: AsyncConnection, now_ms: int) -> Totals:
+async def _totals(conn: AsyncConnection, now_ms: int, filters: list[Any]) -> Totals:
     c = issues.c
     open_, hosts = (
         await conn.execute(
@@ -1540,8 +1595,15 @@ async def _totals(conn: AsyncConnection, now_ms: int) -> Totals:
     can_wait = (
         await conn.execute(select(func.count()).select_from(joined).where(*can_wait_filter(now_ms)))
     ).scalar_one()
-    needs = (await _all_needs(conn, await _sources(conn), now_ms)).total
-    return Totals(open=open_, hosts=hosts, needs=needs, can_wait=can_wait)
+    all_needs = await _all_needs(conn, await _sources(conn), now_ms)
+    return Totals(
+        open=open_,
+        hosts=hosts,
+        needs=all_needs.total,
+        can_wait=can_wait,
+        unread=len(all_needs.unread),
+        buckets=await bucket_counts(conn, filters, now_ms),
+    )
 
 
 async def list_issues(
@@ -1558,7 +1620,11 @@ async def list_issues(
     topic: str | None = None,
     limit: int = 50,
     before_id: int | None = None,
+    bucket: str | None = None,
+    after: str | None = None,
 ) -> IssuePage:
+    """A page of the list; with `bucket`, a page of one group of open issues in that group's
+    order, continued from `after`, a cursor an earlier page gave (ValueError for any other)."""
     c = issues.c
     filters = _list_filters(
         status=status,
@@ -1570,28 +1636,66 @@ async def list_issues(
         severity=severity,
         topic=topic,
     )
-    query = _row_query().where(*filters)
+    limit = max(1, min(limit, MAX_LIST))
+    totals = await _totals(conn, now_ms, filters)
+    if bucket is not None:
+        return await _bucket_page(conn, filters, now_ms, bucket, after, limit, totals)
+    query = _row_query(now_ms).where(*filters)
     if before_id is not None:
         query = query.where(c.id < before_id)
-    limit = max(1, min(limit, MAX_LIST))
     rows = list(await conn.execute(query.order_by(c.id.desc()).limit(limit + 1)))
     page = [_issue_row(row, now_ms) for row in rows[:limit]]
     return IssuePage(
-        page,
+        await _with_activity(conn, page, now_ms),
         page[-1].id if len(rows) > limit else None,
         await _folds(conn, filters),
-        await _totals(conn, now_ms),
+        totals,
+    )
+
+
+async def _bucket_page(
+    conn: AsyncConnection,
+    filters: list[Any],
+    now_ms: int,
+    bucket: str,
+    after: str | None,
+    limit: int,
+    totals: Totals,
+) -> IssuePage:
+    c = issues.c
+    placed = placed_subquery(filters, now_ms)
+    key = order_key(placed, bucket)
+    query = (
+        _row_query(now_ms)
+        .add_columns(*(k.label(f"k{n}") for n, k in enumerate(key)))
+        .join(placed, placed.c.id == c.id)
+        .where(placed.c.placed == bucket)
+    )
+    if after is not None:
+        query = query.where(tuple_(*key) > tuple_(*decode_cursor(after, bucket)))
+    rows = list(await conn.execute(query.order_by(*key).limit(limit + 1)))
+    page = [_issue_row(row, now_ms) for row in rows[:limit]]
+    last = rows[limit - 1] if len(rows) > limit else None
+    in_bucket = c.id.in_(select(placed.c.id).where(placed.c.placed == bucket))
+    return IssuePage(
+        await _with_activity(conn, page, now_ms),
+        None,
+        await _folds(conn, [*filters, in_bucket]),
+        totals,
+        None if last is None else encode_cursor([last._mapping[f"k{n}"] for n in range(len(key))]),
     )
 
 
 async def issue_row(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> IssueRow | None:
-    row = (await conn.execute(_row_query().where(issues.c.id == issue_id))).first()
-    return None if row is None else _issue_row(row, now_ms)
+    row = (await conn.execute(_row_query(now_ms).where(issues.c.id == issue_id))).first()
+    if row is None:
+        return None
+    return (await _with_activity(conn, [_issue_row(row, now_ms)], now_ms))[0]
 
 
 async def issue_detail(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> IssueDetail | None:
     query = (
-        _row_query()
+        _row_query(now_ms)
         .add_columns(
             issues.c.verdict,
             sources.c.learning_until_ms,
@@ -1666,7 +1770,7 @@ async def issue_detail(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> 
         )
         related = [_issue_row(r, now_ms) for r in found_related]
     return IssueDetail(
-        issue=_issue_row(row, now_ms),
+        issue=(await _with_activity(conn, [_issue_row(row, now_ms)], now_ms))[0],
         samples=samples,
         hours=hours,
         baseline_per_hour=row.baseline_per_hour,

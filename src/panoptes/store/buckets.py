@@ -2,6 +2,9 @@
 still happening, what can wait, what has stopped and what is set aside, worked out in SQL so that
 every count and every page is the hub's."""
 
+import base64
+import json
+from collections.abc import Sequence
 from typing import Any
 
 from sqlalchemy import Subquery, and_, case, func, not_, or_, select
@@ -147,3 +150,40 @@ async def bucket_counts(conn: AsyncConnection, filters: list[Any], now_ms: int) 
     for name, n in await conn.execute(select(q.c.placed, func.count()).group_by(q.c.placed)):
         counted[name] = n
     return counted
+
+
+def order_key(q: Subquery, bucket: str) -> list[ColumnElement[Any]]:
+    """A bucket's order as ascending columns, so that a page continues strictly after a cursor:
+    the needs as the dashboard ranks them (a host that is down first), the others by their set's
+    newest sighting with each set kept together."""
+    if bucket == "needs":
+        return [
+            func.coalesce(q.c.need_rank, 0),
+            -q.c.level_first,
+            -q.c.last_seen_ms,
+            -q.c.id,
+        ]
+    return [-q.c.set_seen, q.c.set_key, -q.c.last_seen_ms, -q.c.id]
+
+
+def encode_cursor(values: Sequence[Any]) -> str:
+    return base64.urlsafe_b64encode(json.dumps(list(values)).encode()).decode().rstrip("=")
+
+
+def decode_cursor(text: str, bucket: str) -> list[Any]:
+    """The order key a page ended at; ValueError for anything this list did not give."""
+    try:
+        values = json.loads(base64.urlsafe_b64decode(text + "=" * (-len(text) % 4)))
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise ValueError(text) from exc
+    shapes = (int, int, int, int) if bucket == "needs" else (int, str, int, int)
+    if (
+        not isinstance(values, list)
+        or len(values) != len(shapes)
+        or not all(
+            isinstance(v, t) and not isinstance(v, bool)
+            for v, t in zip(values, shapes, strict=True)
+        )
+    ):
+        raise ValueError(text)
+    return values
