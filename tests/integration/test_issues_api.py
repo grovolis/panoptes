@@ -734,6 +734,7 @@ async def test_bucket_parameters_are_refused_plainly(
         ({"suggested": "1"}, "suggested can only be given with bucket."),
         ({"bucket": "live", "suggested": "true"}, "suggested must be 1."),
         ({"bucket": "live", "suggested": "0"}, "suggested must be 1."),
+        ({"bucket": "aside", "suggested": "1"}, "suggested cannot be given with bucket=aside."),
     ],
 )
 async def test_suggested_is_refused_plainly(

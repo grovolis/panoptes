@@ -188,6 +188,8 @@ async def issues(request: Request) -> JSONResponse:
         raise HTTPException(status_code=422, detail="suggested must be 1.")
     if suggested is not None and bucket is None:
         raise HTTPException(status_code=422, detail="suggested can only be given with bucket.")
+    if suggested is not None and bucket == "aside":
+        raise HTTPException(status_code=422, detail="suggested cannot be given with bucket=aside.")
     now_ms = request.app.state.clock()
     async with request.app.state.engine.connect() as conn:
         try:
