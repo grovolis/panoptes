@@ -6,7 +6,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/preact";
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 
 import { App } from "../app";
 import { hostWords } from "../dashboard/hosts";
@@ -967,6 +967,17 @@ test("the list's own rules are held to its rows and a touch screen", () => {
   ).toBe(true);
   expect(
     coarse.some((block) => /\.pick\s*\{[^}]*min-height: 44px;/.test(block)),
+  ).toBe(true);
+  // The band's Review them and the type chips are 44 px targets too.
+  expect(
+    coarse.some((block) =>
+      /\.suggest-band \.btn\s*\{[^}]*min-height: 44px;/.test(block),
+    ),
+  ).toBe(true);
+  expect(
+    coarse.some((block) =>
+      /\.type-chips \.chip\s*\{[^}]*min-height: 44px;/.test(block),
+    ),
   ).toBe(true);
   // Each inline select keeps a ring when it has focus, and the mini lane's
   // colours survive a forced palette.
@@ -2484,6 +2495,84 @@ test("there is no since line on the first visit", async () => {
   ).toBe(false);
 });
 
+test("a look that moves since reads the list again, but not while a row is ticked", async () => {
+  const later = LOOKED + 3 * 60 * MIN;
+  const fetched = open(
+    byBucket({ live: [row({ id: 2, title: "Live one", status: "open" })] }),
+    "/issues",
+    streamsDashboard(),
+    {
+      "POST /api/issues/looked": [
+        { body: { since_ms: LOOKED } },
+        { body: { since_ms: later } },
+      ],
+    },
+  );
+  const sinceReads = () =>
+    fetched
+      .to("GET /api/issues")
+      .filter((c) => query(c).since === String(later));
+  await rowWords("Live one");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Live one" }));
+  document.dispatchEvent(new Event("visibilitychange"));
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/looked")).toHaveLength(2);
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(sinceReads()).toHaveLength(0);
+  // Once the tick is taken off, the read that waited is made.
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Live one" }));
+  await waitFor(() => {
+    expect(sinceReads()).toHaveLength(1);
+  });
+});
+
+test("a list read under an old look is read again for the new one", async () => {
+  const later = LOOKED + 3 * 60 * MIN;
+  const fetched = open(
+    byBucket({ live: [row({ id: 2, title: "Live one", status: "open" })] }),
+    "/issues",
+    streamsDashboard(),
+    {
+      "POST /api/issues/looked": [
+        { body: { since_ms: LOOKED } },
+        { body: { since_ms: later } },
+      ],
+    },
+  );
+  // The first reads are held until the second look has been answered.
+  const stubbed = globalThis.fetch;
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let held = 0;
+  vi.stubGlobal("fetch", (input: string, init?: RequestInit) => {
+    if (input.startsWith("/api/issues?") && held >= 0) {
+      held += 1;
+      return gate.then(() => stubbed(input, init));
+    }
+    return stubbed(input, init);
+  });
+  await waitFor(() => {
+    expect(held).toBeGreaterThan(0);
+  });
+  document.dispatchEvent(new Event("visibilitychange"));
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/looked")).toHaveLength(2);
+  });
+  held = -1;
+  release();
+  await rowWords("Live one");
+  await waitFor(() => {
+    expect(
+      fetched
+        .to("GET /api/issues")
+        .some((c) => query(c).since === String(later)),
+    ).toBe(true);
+  });
+});
+
 test("the page looks on arrival and when its tab is shown again", async () => {
   const fetched = open(
     byBucket({ live: [row({ id: 2, title: "Live one", status: "open" })] }),
@@ -2619,6 +2708,10 @@ test("the search field reads Search issues", async () => {
   await rowWords("Device not responding");
   const field = screen.getByLabelText("Search issues");
   expect(field).toHaveAttribute("placeholder", "Search issues");
+  // The filters are a search landmark with a name.
+  expect(screen.getByRole("search", { name: "Filter the issues" })).toHaveClass(
+    "itools",
+  );
   expect(field.closest("label")).toHaveClass("searchbox");
 });
 
@@ -3011,6 +3104,8 @@ test("hosts out of reach before their issue is raised are said under Needs you",
   expect(link.closest(".needs-empty")).toHaveTextContent(
     "Needs you · 1 host cannot be reached",
   );
+  // Something needs the owner, so the title has its amber dot.
+  expect(document.querySelector(".ihead h1 .ihead-dot")).not.toBeNull();
 });
 
 test("resolve all acts only on what is still stopped when it is confirmed", async () => {
@@ -3694,6 +3789,14 @@ const TYPE_COUNTS = {
 };
 
 test("the types are chips with their counts, and one narrows the list", async () => {
+  // With the app's stylesheet, so that a name is worked out as a browser does: the
+  // out-of-sight space between a chip's type and its count is a block of its own.
+  const sheet = document.createElement("style");
+  sheet.textContent = css;
+  document.head.append(sheet);
+  onTestFinished(() => {
+    sheet.remove();
+  });
   const fetched = open(
     () =>
       page([row()], {
@@ -3706,9 +3809,12 @@ test("the types are chips with their counts, and one narrows the list", async ()
   expect(
     within(chips)
       .getAllByRole("button")
-      .map((b) => b.textContent),
-    // Each chip's count is set apart by the chip's gap, as the board draws it.
-  ).toEqual(["All76", "Observations6", "Errors47", "Warnings22", "Info1"]);
+      .map((b) => b.textContent.replace(/\s+/g, " ")),
+    // The count is set apart by the chip's gap, and by a space for a screen reader.
+  ).toEqual(["All 76", "Observations 6", "Errors 47", "Warnings 22", "Info 1"]);
+  expect(
+    within(chips).getByRole("button", { name: "Errors 47" }),
+  ).toBeInTheDocument();
   // Each type's glyph is drawn in the chip, in its colour.
   expect(within(chips).getByRole("button", { name: /^Errors/ })).toHaveClass(
     "type-error",

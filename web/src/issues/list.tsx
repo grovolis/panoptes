@@ -706,7 +706,8 @@ function TypeChips(props: {
     ([type]) => (counts[type] ?? 0) > 0 || type === props.value,
   );
   // Spaces between the chips, as the board sets them; the chips' gap lays
-  // them out.
+  // them out. Inside a chip the gap sets the count apart, and a space out of
+  // sight keeps the name and count apart for a screen reader.
   return (
     <div class="type-chips" role="group" aria-label="Type">
       <button
@@ -717,7 +718,9 @@ function TypeChips(props: {
           props.onChange("");
         }}
       >
-        All<span class="n">{count(all)}</span>
+        All
+        <span class="sr"> </span>
+        <span class="n">{count(all)}</span>
       </button>
       {shown.map(([type, label]) => (
         <Fragment key={type}>
@@ -732,6 +735,7 @@ function TypeChips(props: {
           >
             <TypeGlyph type={type} />
             {label}
+            <span class="sr"> </span>
             <span class="n">{count(counts[type] ?? 0)}</span>
           </button>
         </Fragment>
@@ -1046,6 +1050,7 @@ function applyRefocus(want: Refocus) {
 export function IssueList(props: { onNeeds?: (n: number) => void }) {
   // The heading is a verdict that changes; the tab names the page.
   useTitle("Issues");
+  const toolsName = useId();
   const query = useQuery();
   const filters = filtersOf(query);
   // The grouping is the page's own, so a change of it reads nothing again.
@@ -1161,14 +1166,14 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
     void load();
   }, [key, look.answered]);
 
-  // A look that starts a new visit moves "since"; the rows shown are read
-  // again for what changed since then.
+  // A look that starts a new visit moves "since", and a read can land that
+  // began under the look before: the rows shown are read again for what
+  // changed since then, held as every automatic read is.
   useEffect(() => {
-    const now = shownNow.current;
-    if (look.since === null || now.kind !== "shown") return;
-    if (now.page.sinceFor === look.since) return;
-    void refresh();
-  }, [look.since]);
+    if (look.since === null || shown.kind !== "shown") return;
+    if (shown.page.sinceFor === look.since) return;
+    again();
+  }, [look.since, shown]);
 
   // Kept in step as it is drawn, since a click can come before the effects
   // of the render that drew it.
@@ -1706,7 +1711,10 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
       )}
       {/* The filters, one sentence of picks set as words, as the board sets
           them, and the type chips at the right. */}
-      <div class="itools" role="search">
+      <div class="itools" role="search" aria-labelledby={toolsName}>
+        <span id={toolsName} class="sr">
+          Filter the issues
+        </span>
         <p class="sentence">
           {/* Spaces keep the words apart when read as text; the gap lays them out. */}
           <span>Showing</span>{" "}

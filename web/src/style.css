@@ -3534,7 +3534,9 @@ td.title a {
   outline-offset: 2px;
 }
 
-/* Out of sight, the field's name for a screen reader. */
+/* Out of sight, the field's name for a screen reader. Not .sr, which keeps
+   its words on one line: the board draws this name as a span of its own that
+   wraps, and the comparer holds it to that. */
 .searchbox-name {
   position: absolute;
   width: 1px;
@@ -5356,6 +5358,16 @@ td.act {
 
   .ihead-jumps a,
   .add-filter {
+    min-height: 44px;
+  }
+
+  /* Above the band's own 36 px, which would otherwise outrank the rule for
+     every button. */
+  .suggest-band .btn {
+    min-height: 44px;
+  }
+
+  .type-chips .chip {
     min-height: 44px;
   }
 
