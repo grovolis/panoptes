@@ -1895,3 +1895,13 @@ test("under a dry run the button says Assess now sends nothing", async () => {
     "/settings/dry-run",
   );
 });
+
+test("Assess now sits in its own block, not the assessment's prose styles", async () => {
+  // `.issue-page .assess` pads the assessment's prose with no bottom edge,
+  // which left the button flush with the panel's foot.
+  open(detail({ model: MODEL_ON }));
+  const panel = await screen.findByRole("region", { name: "Assessment" });
+  const button = within(panel).getByRole("button", { name: "Assess now" });
+  expect(button.closest(".assess-now")).not.toBeNull();
+  expect(button.closest(".assess")).toBeNull();
+});

@@ -3911,7 +3911,7 @@ a.btn.quiet:hover {
   display: grid;
   gap: var(--s3);
   margin: 0;
-  padding: var(--s4) var(--s4) 0;
+  padding: var(--s4);
 }
 
 .issue-page .assess > div {
@@ -3955,7 +3955,7 @@ a.btn.quiet:hover {
 .issue-page .provenance {
   display: grid;
   gap: var(--s1);
-  padding: var(--s3) var(--s4) 0;
+  padding: 0 var(--s4) var(--s4);
   color: var(--ink2);
   font-size: 13px;
   overflow-wrap: anywhere;
@@ -3965,7 +3965,7 @@ a.btn.quiet:hover {
 .issue-page .chart {
   display: grid;
   gap: var(--s2);
-  padding: var(--s5) var(--s4) 0;
+  padding: var(--s5) var(--s4) var(--s4);
 }
 
 .issue-page .bars {
@@ -5307,15 +5307,39 @@ td.act {
   white-space: normal;
 }
 
+/* The suggestion follows the assessment's terms, which keep its bottom edge;
+   the button keeps its own width. */
+.suggestion {
+  display: grid;
+  justify-items: start;
+  gap: var(--s2);
+  padding-top: 0;
+}
+
 .suggestion strong {
   font-weight: 600;
 }
 
+/* Read-only text to copy, in the snippet's well rather than the browser's
+   field. */
 .suggestion .agent-details {
+  justify-self: stretch;
   width: 100%;
-  margin-top: 8px;
+  min-height: 120px;
+  padding: var(--s3) var(--s4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--sunk);
+  color: var(--ink);
   font-family: var(--mono);
   font-size: 13px;
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.suggestion .agent-details:focus {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 
 .field.pin.suggested .select-box {
@@ -5323,6 +5347,11 @@ td.act {
   outline-offset: 2px;
 }
 
-.assess {
+/* After the terms, the suggestion or the learning sentence, each of which
+   ends on its own bottom edge. */
+.assess-now {
+  display: grid;
+  justify-items: start;
+  gap: var(--s2);
   padding: 0 var(--s4) var(--s4);
 }

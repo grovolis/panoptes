@@ -374,7 +374,7 @@ function AssessButton(props: {
   const { model } = props.issue;
   const able = canAssess(model);
   return (
-    <div class="assess">
+    <div class="assess-now">
       <div class="actions">
         <Button
           disabled={!able || action.busy}
