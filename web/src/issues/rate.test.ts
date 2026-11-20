@@ -77,6 +77,14 @@ describe("a log issue seen in the last hour", () => {
     [6, "About every 4 h"],
     [3, "3 in 24 h"],
     [1, "1 in 24 h"],
+    [720, "Every 2 min"],
+    [192, "Every 5 min"],
+    [48, "Every 30 min"],
+    [28, "Every 45 min"],
+    [27, "About hourly"],
+    [17, "About hourly"],
+    [16, "About every 2 h"],
+    [5, "5 in 24 h"],
   ];
   for (const [n, words] of cases) {
     it(`reads ${String(n)} sightings as ${words}`, () => {
@@ -85,6 +93,16 @@ describe("a log issue seen in the last hour", () => {
       expect(got.aside).toBe("1,234 seen");
     });
   }
+
+  it("is live exactly an hour after it was last seen", () => {
+    const got = rateWords(row({ last_seen_ms: NOW - HOUR }), NOW);
+    expect(got.rate).toBe("Every 15 min");
+  });
+
+  it("is live when dated ahead of the clock, with no negative age", () => {
+    const got = rateWords(row({ last_seen_ms: NOW + 5 * MIN }), NOW);
+    expect(got.rate).toBe("Every 15 min");
+  });
 
   it("reads a row with no hours as seen once", () => {
     expect(rateWords(row({ last_day: undefined }), NOW).rate).toBe("1 in 24 h");
@@ -113,6 +131,29 @@ describe("a worse issue", () => {
     expect(nulled.aside).toBe("1,234 seen");
   });
 
+  it("says under 1 for a baseline that rounds to nothing", () => {
+    const got = rateWords(
+      row({ status: "worse", last_day: hours, baseline_per_hour: 0.4 }),
+      NOW,
+    );
+    expect(got.aside).toBe("Was under 1 an hour");
+    const half = rateWords(
+      row({ status: "worse", last_day: hours, baseline_per_hour: 0.5 }),
+      NOW,
+    );
+    expect(half.aside).toBe("Was 1 an hour");
+  });
+
+  it("uses the ordinary words when the last hour is empty", () => {
+    const quiet = spread(96);
+    quiet[23] = 0;
+    const got = rateWords(
+      row({ status: "worse", last_day: quiet, baseline_per_hour: 3.2 }),
+      NOW,
+    );
+    expect(got).toEqual({ rate: "Every 15 min", aside: "1,234 seen" });
+  });
+
   it("puts the baseline before the alert", () => {
     const got = rateWords(
       row({
@@ -131,6 +172,19 @@ describe("the count slot", () => {
   it("says when an alert was sent, and rates by the sightings", () => {
     const got = rateWords(row({ alert_sent_ms: NOW - 12 * MIN }), NOW);
     expect(got).toEqual({ rate: "Every 15 min", aside: "Alerted 12 min ago" });
+  });
+
+  it("says just now for an alert dated ahead of the clock", () => {
+    const got = rateWords(row({ alert_sent_ms: NOW + 3 * MIN }), NOW);
+    expect(got.aside).toBe("Alerted just now");
+  });
+
+  it("reads a missing alert time as none", () => {
+    const got = rateWords(
+      row({ alert_sent_ms: undefined as unknown as null }),
+      NOW,
+    );
+    expect(got.aside).toBe("1,234 seen");
   });
 
   it("counts the issues of a fold", () => {

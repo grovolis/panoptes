@@ -26,7 +26,8 @@ function every(n: number): string {
 }
 
 // The start of the clock hour `back` hours before the one `now` is in, by the
-// browser's clock, which is also what the hub's hours are laid out against.
+// browser's clock. The hub's hours start on the UTC hour, which is the same
+// instant as a local hour only in zones of whole hours.
 function hourStart(now: number, back: number): number {
   const at = new Date(now);
   at.setMinutes(0, 0, 0);
@@ -59,9 +60,7 @@ export function rateWords(
 ): { rate: string; aside: string } {
   const seen = `${count(row.count)} seen`;
   const alerted =
-    row.alert_sent_ms === null
-      ? null
-      : `Alerted ${ago(row.alert_sent_ms, now)}`;
+    row.alert_sent_ms == null ? null : `Alerted ${ago(row.alert_sent_ms, now)}`;
   const aside = fold ? `${count(fold.members)} issues` : (alerted ?? seen);
 
   if (!isLive(row.last_seen_ms, now)) {
@@ -72,15 +71,18 @@ export function rateWords(
   }
 
   const hours = row.last_day ?? [];
-  if (row.status === "worse" && !fold) {
+  const lastHour = hours[hours.length - 1] ?? 0;
+  // An hour with nothing in it says nothing of how bad it got, so the
+  // ordinary words stand.
+  if (row.status === "worse" && !fold && lastHour > 0) {
     const baseline = row.baseline_per_hour;
-    return {
-      rate: `${count(hours[hours.length - 1] ?? 0)} an hour`,
-      aside:
-        baseline === null || baseline === undefined
-          ? aside
-          : `Was ${count(Math.round(baseline))} an hour`,
-    };
+    const was =
+      baseline == null
+        ? aside
+        : baseline < 0.5
+          ? "Was under 1 an hour"
+          : `Was ${count(Math.round(baseline))} an hour`;
+    return { rate: `${count(lastHour)} an hour`, aside: was };
   }
   // A row the hub has not counted hours for was still seen at least once.
   const n = Math.max(
