@@ -26,16 +26,24 @@ import { StreamOptions, useSources } from "../streams";
 import {
   Button,
   ErrorAlert,
-  Fact,
   type Mark,
   messageOf,
   PageHead,
   Select as BaseSelect,
-  State,
   useAction,
 } from "../ui";
-import { type IssueRow, LEVELS, relatedHref } from "./issue";
-import { Headline, rowState, When } from "./row";
+import { type IssueRow, relatedHref } from "./issue";
+import {
+  Chevron,
+  LedgerRow,
+  type RowContext,
+  StateWord,
+  TypeWord,
+  Where,
+} from "./ledger";
+import { rateWords } from "./rate";
+import { isLive, rowState } from "./row";
+import { Strip, sumHours } from "./strip";
 import {
   BUCKETS,
   type Bucket,
@@ -56,9 +64,7 @@ import {
   ListActions,
   type ListActionsValue,
   outcomeText,
-  RowActions,
   GroupCheck,
-  RowCheck,
   runAction,
 } from "./list-actions";
 
@@ -161,6 +167,7 @@ const PAGE_SIZE = 50;
 const MAX_LIST = 200;
 // The hours of a host's mini lane.
 const MINI_HOURS = 24;
+const QUIET_DAY = Array<number>(MINI_HOURS).fill(0);
 // How long the search waits for the owner to stop typing before it reads again.
 const TYPING_MS = 300;
 // The hub refuses a longer search.
@@ -291,9 +298,20 @@ function tickedRows(
   return out;
 }
 
-// Every open issue of a fold, those not on the page included: a topic's by
-// its topic, a check's by its host's observations of that kind.
+// Every open issue of a fold, those not on the page included: one pattern's
+// on several hosts by its exact title, a topic's by its topic, a check's by
+// its host's observations of that kind.
 async function readFold(fold: Fold, lead: IssueRow): Promise<IssueRow[]> {
+  if (fold.key.startsWith("hosts:")) {
+    const query = new URLSearchParams({
+      status: "open",
+      kind: "log",
+      title: lead.title,
+      limit: String(MAX_LIST),
+    });
+    const found = await api<Page>("GET", `/api/issues?${query.toString()}`);
+    return found.issues.filter((r) => r.fold === fold.key);
+  }
   const topical = fold.key.startsWith("topic:");
   const query = new URLSearchParams({
     status: "open",
@@ -650,29 +668,6 @@ function Empty(props: { filters: Filters }) {
   );
 }
 
-function kindText(issue: IssueRow): string {
-  if (issue.kind === "observation") {
-    return issue.hard_rule ? "Hard rule" : "Observation";
-  }
-  return (issue.level === null ? undefined : LEVELS[issue.level]) ?? "Log";
-}
-
-// The type a row's tag is tinted by, as the hub names types.
-const LEVEL_TYPES: Record<number, string> = {
-  50: "critical",
-  40: "error",
-  30: "warning",
-  20: "info",
-  10: "debug",
-};
-
-function typeOf(issue: IssueRow): string {
-  if (issue.kind === "observation") return "observation";
-  return (
-    (issue.level === null ? undefined : LEVEL_TYPES[issue.level]) ?? "other"
-  );
-}
-
 // The types the hub counted, each a chip; one pressed narrows the list to
 // it, and All takes the narrowing off.
 function TypeChips(props: {
@@ -713,53 +708,6 @@ function TypeChips(props: {
         </button>
       ))}
     </div>
-  );
-}
-
-// Without a stream an issue is about the host, or the Home Assistant
-// instance, as a whole.
-function streamText(issue: IssueRow, kinds: Map<number, string>): string {
-  if (issue.stream !== null) return issue.stream.name;
-  return kinds.get(issue.source.id) === "home_assistant"
-    ? "the whole instance"
-    : "the whole host";
-}
-
-type RowContext = {
-  kinds: Map<number, string>;
-  // Under a host heading the row need not name the host again.
-  named: boolean;
-  now: number;
-};
-
-function Where(props: { issue: IssueRow; context: RowContext }) {
-  const { issue, context } = props;
-  const host = sourceLabel(
-    context.kinds.get(issue.source.id),
-    issue.source.name,
-  );
-  return (
-    <span class="where">
-      {!context.named && <b title={host}>{host}</b>}
-      <span>{streamText(issue, context.kinds)}</span>
-    </span>
-  );
-}
-
-// The second line of a row: how it stands, where it is and what it is.
-function Under(props: {
-  issue: IssueRow;
-  context: RowContext;
-  state: [Mark, string];
-}) {
-  return (
-    <span class="m">
-      <State mark={props.state[0]}>{props.state[1]}</State>
-      <Where issue={props.issue} context={props.context} />
-      <span class={`kind type-tag type-${typeOf(props.issue)}`}>
-        {kindText(props.issue)}
-      </span>
-    </span>
   );
 }
 
@@ -849,49 +797,48 @@ function keepPlace(rows: number, cards?: Depths) {
   );
 }
 
-function IssueLink(props: {
-  issue: IssueRow;
-  context: RowContext;
-  nested?: boolean;
-}) {
-  const { issue, context } = props;
-  const nested = props.nested === true;
-  const [mark, word] = rowState(issue);
+// The way to an issue's own page, which keeps the list's place for the way
+// back and the list's address as where it came from.
+function IssuePageLink(props: { issue: IssueRow }) {
   const rows = useContext(Shown);
   const cards = useContext(ShownCards);
-  const titleId = useId();
   return (
-    <li
-      class={nested ? "irow-item nested" : "irow-item"}
-      data-issue={String(issue.id)}
+    <Link
+      href={`/issues/${String(props.issue.id)}`}
+      state={{ from: window.location.pathname + window.location.search }}
+      onClick={(event) => {
+        if (event.button === 0 && !event.metaKey && !event.ctrlKey) {
+          keepPlace(rows, cards);
+        }
+      }}
     >
-      <RowCheck issue={issue} />
-      <Link
-        class={nested ? "irow nested" : "irow"}
-        href={`/issues/${String(issue.id)}`}
-        state={{ from: window.location.pathname + window.location.search }}
-        onClick={(event) => {
-          if (event.button === 0 && !event.metaKey && !event.ctrlKey) {
-            keepPlace(rows, cards);
-          }
-        }}
-      >
-        <span class="irow-words">
-          <span class="t">
-            <Headline issue={issue} id={titleId} />
-            {issue.muted && <Fact>Muted</Fact>}
-          </span>
-          {issue.summary !== null && <span class="s">{issue.summary}</span>}
-          {!nested && (
-            <Under issue={issue} context={context} state={[mark, word]} />
-          )}
-        </span>
-        <span class="c">
-          <When rows={[issue]} now={context.now} seen={issue.count} />
-        </span>
-      </Link>
-      <RowActions issue={issue} describedBy={titleId} />
-    </li>
+      Open the issue
+    </Link>
+  );
+}
+
+function ListRow(props: {
+  issue: IssueRow;
+  context: RowContext;
+  grouped: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <LedgerRow
+      issue={props.issue}
+      context={props.context}
+      grouped={props.grouped}
+      open={open}
+      onToggle={() => {
+        setOpen(!open);
+      }}
+    >
+      {open && (
+        <p class="lrow-under">
+          <IssuePageLink issue={props.issue} />
+        </p>
+      )}
+    </LedgerRow>
   );
 }
 
@@ -901,6 +848,7 @@ function FoldRows(props: {
   fold: Fold;
   members: IssueRow[];
   context: RowContext;
+  grouped: boolean;
 }) {
   const { fold, members, context } = props;
   const [open, setOpen] = useState(() =>
@@ -912,70 +860,106 @@ function FoldRows(props: {
   const topical = fold.key.startsWith("topic:");
   const rest = fold.count - members.length;
   const summary = members.find((m) => m.summary !== null)?.summary ?? null;
+  const activity = sumHours(
+    members.map((m) => ({
+      hours: m.last_day ?? QUIET_DAY,
+      present: m.present ?? null,
+    })),
+  );
+  const last = Math.max(...members.map((m) => m.last_seen_ms));
+  const { rate, aside } = rateWords(
+    {
+      ...lead,
+      last_seen_ms: last,
+      last_day: activity.hours,
+      present: activity.present,
+    },
+    context.now,
+    { members: fold.count },
+  );
+  function toggle() {
+    setOpen(!open);
+    keepFold(fold.key, !open);
+  }
   return (
-    <li class="irow-item fold-item">
-      <GroupCheck
-        label={`Select all ${count(fold.count)} in ${fold.label}`}
-        rows={members}
-        total={fold.count}
-        more={rest > 0 ? () => readFold(fold, lead) : undefined}
-      />
-      <button
-        type="button"
-        class="irow fold-row"
-        aria-expanded={open}
-        aria-controls={id}
-        onClick={() => {
-          setOpen(!open);
-          keepFold(fold.key, !open);
-        }}
-      >
-        <span class="irow-words">
-          <span class="t">
-            <span class="tw" aria-hidden="true" />
-            <span class="title headline">{fold.label}</span>
-            <span class="count">{count(fold.count)}</span>
-          </span>
-          {topical && (
-            <span class="s">
-              {`${count(fold.count)} related issues.`}
-              {summary !== null && ` ${summary}`}
+    <li class="lrow" data-fold={fold.key}>
+      <div class="lrow-main">
+        <GroupCheck
+          label={`Select all ${count(fold.count)} in ${fold.label}`}
+          rows={members}
+          total={fold.count}
+          more={rest > 0 ? () => readFold(fold, lead) : undefined}
+        />
+        <button
+          type="button"
+          class="lrow-words"
+          aria-expanded={open ? "true" : "false"}
+          aria-controls={id}
+          onClick={toggle}
+        >
+          <span class="lrow-l1">
+            {!(props.grouped && state[1] === "Digest") && (
+              <StateWord state={state} />
+            )}
+            <span class="lrow-headline">
+              <span>{fold.label}</span>
             </span>
-          )}
-          <span class="m">
-            <State mark={state[0]}>{state[1]}</State>
-            <Where issue={lead} context={context} />
-            <span class="kind">
-              {topical ? "Related issues" : "Observation"}
-            </span>
+            <span class="fact">{count(fold.count)}</span>
           </span>
-        </span>
-        <span class="c">
-          <When rows={members} now={context.now} />
-        </span>
-      </button>
+          <span class="lrow-l2">
+            {topical ? (
+              <span class="lrow-type">Related issues</span>
+            ) : (
+              <TypeWord issue={lead} />
+            )}
+            {topical && (
+              <span class="lrow-summary">
+                {`${count(fold.count)} related issues.`}
+                {summary !== null && ` ${summary}`}
+              </span>
+            )}
+          </span>
+        </button>
+        <Where issue={lead} context={context} />
+        <div class="lrow-activity">
+          <Strip
+            hours={activity.hours}
+            present={activity.present}
+            live={isLive(last, context.now)}
+          />
+          <div class="lrow-counts">
+            <span class="lrow-rate">{rate}</span>
+            <span class="lrow-aside">{aside}</span>
+          </div>
+        </div>
+        <div class="lrow-do">
+          <Chevron open={open} label={fold.label} onToggle={toggle} />
+        </div>
+      </div>
       <ul id={id} class="rows" hidden={!open}>
         {members.map((member) => (
-          <IssueLink key={member.id} issue={member} context={context} nested />
+          <ListRow
+            key={member.id}
+            issue={member}
+            context={context}
+            grouped={props.grouped}
+          />
         ))}
         {rest > 0 && (
-          <li>
-            <Link
-              class="irow nested rest"
-              href={
-                topical
-                  ? relatedHref(lead)
-                  : `/issues?source=${String(lead.source.id)}&type=observation&group=none`
-              }
-            >
-              <span class="irow-words">
-                <span class="t">
-                  {topical
-                    ? `and ${count(rest)} more related`
-                    : `and ${count(rest)} more of the same kind`}
-                </span>
-              </span>
-            </Link>
+          <li class="lrow">
+            <p class="lrow-under">
+              <Link
+                href={
+                  topical
+                    ? relatedHref(lead)
+                    : `/issues?source=${String(lead.source.id)}&type=observation&group=none`
+                }
+              >
+                {topical
+                  ? `and ${count(rest)} more related`
+                  : `and ${count(rest)} more of the same kind`}
+              </Link>
+            </p>
           </li>
         )}
       </ul>
@@ -983,15 +967,21 @@ function FoldRows(props: {
   );
 }
 
-function ItemRows(props: { items: Item[]; context: RowContext }) {
+function ItemRows(props: {
+  items: Item[];
+  context: RowContext;
+  // Inside a group by what to do, which says a quiet Digest for its rows.
+  grouped: boolean;
+}) {
   return (
     <ul class="rows">
       {props.items.map((item) =>
         item.kind === "issue" ? (
-          <IssueLink
+          <ListRow
             key={keyOf(item)}
             issue={item.issue}
             context={props.context}
+            grouped={props.grouped}
           />
         ) : (
           <FoldRows
@@ -999,6 +989,7 @@ function ItemRows(props: { items: Item[]; context: RowContext }) {
             fold={item.fold}
             members={item.members}
             context={props.context}
+            grouped={props.grouped}
           />
         ),
       )}
@@ -1100,7 +1091,7 @@ function HostGroup(props: { host: Host; level: 2 | 3; context: RowContext }) {
           </span>
         )}
       </div>
-      <ItemRows items={host.items} context={props.context} />
+      <ItemRows items={host.items} context={props.context} grouped={false} />
     </section>
   );
 }
@@ -1174,21 +1165,17 @@ type Refocus = {
   scope: "row" | "bulk";
   id: number;
   index: number;
-  mute: boolean;
 };
 
 function rowItems(): HTMLElement[] {
-  return Array.from(document.querySelectorAll<HTMLElement>("li.irow-item"));
+  return Array.from(document.querySelectorAll<HTMLElement>("li.lrow"));
 }
 
 function applyRefocus(want: Refocus) {
   const items = rowItems();
   const same = items.find((li) => li.dataset.issue === String(want.id));
   if (same !== undefined && want.scope === "row") {
-    const target = want.mute
-      ? same.querySelector<HTMLElement>('[data-action="mute"]')
-      : same.querySelector<HTMLElement>("input[type=checkbox]");
-    target?.focus();
+    same.querySelector<HTMLElement>("input[type=checkbox]")?.focus();
     return;
   }
   const active = document.activeElement;
@@ -1446,7 +1433,6 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
           0,
           rowItems().findIndex((li) => li.dataset.issue === String(lead.id)),
         ),
-        mute: action.kind === "mute",
       };
       await refresh();
       if (offered) {
@@ -1970,7 +1956,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
                     page={shown.page}
                     cards={shown.page.cards}
                     filters={filters}
-                    context={{ kinds, now, named: false }}
+                    context={{ kinds, now, named: false, since: null }}
                     busy={more.busy || acting}
                     error={more.error}
                     onMore={(bucket) => {
@@ -2197,9 +2183,10 @@ function ByTodo(props: {
       <ItemRows
         items={itemsOf(cards[bucket].rows, cards[bucket].folds)}
         context={context}
+        grouped
       />
       {bucket === "needs" && unread + down > 0 && (
-        <p class="ig-unread">
+        <p class="lfoot">
           <Elsewhere unread={unread} down={down} />
         </p>
       )}
@@ -2236,7 +2223,7 @@ function Listed(props: {
     props.page.issues,
     props.group === "none" ? [] : props.page.folds,
   );
-  const base = { kinds: props.kinds, now: props.now };
+  const base = { kinds: props.kinds, now: props.now, since: null };
   return (
     <div class="igroups">
       {props.group === "host" && (
@@ -2249,7 +2236,11 @@ function Listed(props: {
       )}
       {props.group !== "host" && (
         <div class="surface igroup">
-          <ItemRows items={items} context={{ ...base, named: false }} />
+          <ItemRows
+            items={items}
+            context={{ ...base, named: false }}
+            grouped={false}
+          />
         </div>
       )}
     </div>

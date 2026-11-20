@@ -3578,214 +3578,42 @@ td.title a {
   forced-color-adjust: none;
 }
 
-.igroup .rows li + li,
-.igroup .rows .rows {
+/* A row of the ledger: a rule above it, then its tick box, its two lines,
+   where it is, how often it is seen and what to do, on one line that wraps. */
+.lrow {
   border-top: 1px solid var(--line);
 }
 
-/* A row is one link of two lines: the title over where it stands, with the
-   count and the last sighting at the right. */
-.irow {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 2px 14px;
-  width: 100%;
-  padding: 14px 20px;
-  color: var(--ink);
-  transition: background 0.12s;
+/* The card's own edge, or a host's heading, is the first row's rule. */
+.igroup > .rows:first-child > .lrow:first-child,
+.ig-head + .rows > .lrow:first-child {
+  border-top: 0;
 }
 
-a.irow:hover,
-button.irow:hover {
-  text-decoration: none;
-}
-
-/* The whole row shades under the pointer, its tick box and actions with it,
-   so that it reads as one thing; a fold's member rows shade on their own. */
-.irow-item:hover,
-.rows > li:has(> button.irow:hover) {
-  background: color-mix(in srgb, var(--sunk) 70%, transparent);
-}
-
-.irow:focus-visible {
-  outline-offset: -2px;
-}
-
-/* A fold's arrow sits in the column the tick boxes take, so that its title
-   lines up with the titles of the issue rows around it. */
-button.irow.fold-row {
-  position: relative;
-  padding-left: 72px;
-}
-
-.fold-row .tw {
-  position: absolute;
-  top: 21px;
-  left: 28px;
-  margin-right: 0;
-}
-
-button.irow {
-  border: 0;
-  background: transparent;
-  font-family: var(--sans);
-  font-size: var(--t-14);
-  text-align: left;
-  cursor: pointer;
-}
-
-.irow-words {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
-  min-width: 0;
-}
-
-.irow .t {
-  font-size: var(--t-14);
-  font-weight: 600;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-
-.irow .t .fact {
-  max-width: 100%;
-  margin-left: var(--s2);
-  vertical-align: 1px;
-  white-space: normal;
-}
-
-.irow .s {
-  color: var(--ink2);
-  font-size: var(--t-13);
-  overflow-wrap: anywhere;
-}
-
-.irow .m {
+.lrow-main {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px 12px;
-  margin-top: 4px;
-  color: var(--ink2);
-  font-size: var(--t-13);
+  gap: var(--s2) var(--s4);
+  padding: 10px var(--s3) 10px var(--s2);
+  transition: background 0.12s;
 }
 
-.irow .where {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 12px;
-  min-width: 0;
+/* The whole row shades under the pointer, its tick box and its action with
+   it, so that it reads as one thing. */
+.lrow-main:hover {
+  background: color-mix(in srgb, var(--sunk) 70%, transparent);
 }
 
-.irow .where b {
-  color: var(--ink);
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
-.irow .where span {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.irow .c {
+/* A row's, a fold's and a group's tick boxes share one column, wide and
+   tall enough that a near miss does not open the row. */
+.lrow-main > .row-check,
+.lhead > .row-check {
   display: grid;
-  justify-items: end;
-  padding-top: 2px;
-  font-size: var(--t-13);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.irow .since {
-  color: var(--ink2);
-  font-weight: 400;
-}
-
-.irow .count {
-  display: inline-block;
-  margin-left: var(--s2);
-  padding: 1px 7px;
-  border: 1px solid var(--line2);
-  border-radius: var(--r-tag);
-  color: var(--ink2);
-  font-size: var(--t-13);
-  font-weight: 600;
-  vertical-align: 1px;
-}
-
-/* Points right while the fold is closed and down while it is open. */
-.tw {
-  display: inline-block;
-  width: 6px;
-  height: 9px;
-  margin-right: var(--s2);
-  background: var(--ink2);
-  clip-path: polygon(0 0, 100% 50%, 0 100%);
-  vertical-align: 1px;
-  /* A shape drawn in colour, which a forced palette would otherwise erase. */
-  forced-color-adjust: none;
-}
-
-[aria-expanded="true"] .tw {
-  transform: rotate(90deg);
-}
-
-.irow.nested {
-  padding-left: 40px;
-  background: var(--sunk);
-}
-
-.irow.nested .t {
-  font-weight: 500;
-}
-
-.irow.rest .t {
-  color: var(--link);
-}
-
-/* A row of the list holds its tick box, its link and its actions, the last
-   under the words, so that no control sits inside the link. */
-.irow-item {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
-}
-
-/* A fold has its tick box in the same gutter as an issue's, its arrow in
-   its own padding, and its members' list across the whole row; it shades
-   only while its own row is under the pointer. */
-.fold-item > button.irow.fold-row {
-  padding-left: var(--s5);
-}
-
-.fold-item > .fold-row .tw {
-  left: 6px;
-}
-
-.fold-item > .rows {
-  grid-column: 1 / -1;
-}
-
-.fold-item:hover {
-  background: transparent;
-}
-
-.ig-name .group-check {
-  display: inline-grid;
+  flex: none;
   place-items: center;
-  margin-right: var(--s2);
-  cursor: pointer;
-}
-
-.irow-item > .row-check {
-  display: grid;
-  place-items: center;
-  width: 44px;
-  min-height: 48px;
-  margin-left: 8px;
+  width: 36px;
+  height: 44px;
   cursor: pointer;
 }
 
@@ -3793,7 +3621,295 @@ button.irow {
   width: 18px;
   height: 18px;
   margin: 0;
+  accent-color: var(--ink);
   cursor: pointer;
+}
+
+/* The two lines are one toggle; they clip what overflows them, so the focus
+   ring is drawn inside. */
+.lrow-words {
+  display: flex;
+  flex: 999 1 380px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  outline-offset: -2px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.lrow-words:focus-visible {
+  outline-offset: -2px;
+}
+
+.lrow-l1 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.lrow-state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--t-13);
+  font-weight: 600;
+}
+
+/* Shapes drawn in colour, which a forced palette would otherwise erase. */
+.lrow-state svg,
+.lrow-glyph {
+  flex: none;
+  forced-color-adjust: none;
+}
+
+.lrow-state.down {
+  color: var(--red);
+}
+
+.lrow-state.down path {
+  fill: var(--red);
+}
+
+.lrow-state.worse,
+.lrow-state.new {
+  color: var(--amber);
+}
+
+.lrow-state.worse path,
+.lrow-state.new path {
+  fill: var(--amber-mark);
+}
+
+.lrow-state.quiet,
+.lrow-state.done {
+  color: var(--ink2);
+}
+
+.lrow-state.quiet path,
+.lrow-state.done path {
+  fill: var(--ink2);
+}
+
+.lrow-headline {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lrow-l1 > .fact {
+  flex: none;
+}
+
+.lrow-l2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--ink2);
+  font-size: var(--t-13);
+}
+
+.lrow-glyph path {
+  fill: var(--ink2);
+}
+
+.lrow-glyph.type-observation path {
+  fill: var(--type-obs);
+}
+
+.lrow-glyph.type-error path,
+.lrow-glyph.type-critical path {
+  fill: var(--type-error);
+}
+
+.lrow-glyph.type-warning path {
+  fill: var(--type-warning);
+}
+
+.lrow-type {
+  flex: none;
+  font-weight: 550;
+}
+
+.lrow-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lrow-where {
+  display: flex;
+  flex: 0 0 170px;
+  flex-direction: column;
+  min-width: 0;
+  font-size: var(--t-13);
+}
+
+.lrow-host {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lrow-stream {
+  overflow: hidden;
+  color: var(--ink2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lrow-activity {
+  display: flex;
+  flex: 0 0 190px;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.lrow-counts {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s2);
+  color: var(--ink2);
+  font-size: var(--t-13);
+}
+
+.lrow-rate {
+  color: var(--ink);
+  font-weight: 550;
+}
+
+.lrow-do {
+  display: flex;
+  flex: 0 0 252px;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* The small button of a row and of a group's head. */
+.lrow-suggest {
+  min-height: 32px;
+  padding: 0 var(--s3);
+  border: 1px solid var(--line2);
+  border-radius: var(--r-control);
+  background: var(--surface);
+  box-shadow: var(--sh-1);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--t-13);
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.lrow-suggest:hover {
+  border-color: color-mix(in srgb, var(--ink) 28%, transparent);
+}
+
+.lrow-suggest[aria-disabled="true"] {
+  border-color: var(--line);
+  background: var(--sunk);
+  box-shadow: none;
+  color: var(--ink2);
+  cursor: not-allowed;
+}
+
+.lrow-chev {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--ink2);
+  cursor: pointer;
+}
+
+.lrow-chev path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.lrow-chev svg.open {
+  transform: rotate(180deg);
+}
+
+/* What a row shows under itself, a question or the way to its page, set in
+   from the tick column. */
+.lrow-under {
+  margin: 0 var(--s3) 14px 60px;
+}
+
+/* A group's head is one line: its tick box in the rows' column, its name and
+   count, what it means, and its own action; Needs you is the only amber. */
+.lhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s4);
+  min-height: 44px;
+  padding: var(--s1) var(--s3) var(--s1) var(--s2);
+}
+
+.lhead.needs {
+  background: var(--amber-wash);
+}
+
+.lhead h2 {
+  font-size: var(--t-16);
+  font-weight: 650;
+}
+
+.lhead-count {
+  margin-left: calc(-1 * var(--s1));
+  color: var(--ink2);
+}
+
+.lhead-line {
+  flex: 1 1 260px;
+  color: var(--ink2);
+  font-size: var(--t-13);
+}
+
+/* The group's own action is a small button, its words set at the line
+   height of the head. */
+.lhead > .btn {
+  display: block;
+  min-height: 32px;
+  padding: 0 var(--s3);
+  font-size: var(--t-13);
+  line-height: inherit;
+}
+
+.lfoot {
+  margin: 0;
+  padding: var(--s3) 20px;
+  border-top: 1px solid var(--line);
+}
+
+.lfoot > .btn {
+  display: inline-block;
+  line-height: inherit;
+  white-space: normal;
 }
 
 .row-failure {
@@ -3803,40 +3919,12 @@ button.irow {
   font-size: var(--t-13);
 }
 
-.irow-item > .row-actions {
-  display: flex;
-  flex-wrap: wrap;
-  grid-column: 2;
-  gap: var(--s1) var(--s2);
-  margin-top: -8px;
-  /* A quiet button's own padding is taken off, so that its icon lines up
-     with the title above it. */
-  padding: 0 20px 12px 10px;
-}
-
-.irow-item.nested {
-  background: var(--sunk);
-}
-
-.irow-item.nested > .row-check {
-  margin-left: 28px;
-}
-
-/* The tick box takes the indent a nested row had. */
-.irow-item.nested > .irow.nested {
-  padding-left: 20px;
-  background: transparent;
-}
-
-.row-actions .btn,
 .bulk-actions .btn {
   min-height: 32px;
   padding: 4px 10px;
   font-size: var(--t-13);
 }
 
-.row-actions > .menu,
-.row-actions > .confirm,
 .bulk-actions > .menu,
 .bulk-actions > .confirm {
   flex-basis: 100%;
@@ -3916,35 +4004,9 @@ button.irow {
 }
 
 @media (max-width: 719px) {
-  .ig-head,
-  .irow {
+  .ig-head {
     padding-right: var(--s4);
     padding-left: var(--s4);
-  }
-
-  .irow.nested {
-    padding-left: var(--s5);
-  }
-
-  .irow-item > .row-check {
-    margin-left: 0;
-  }
-
-  button.irow.fold-row {
-    padding-left: 60px;
-  }
-
-  .fold-row .tw {
-    left: 19px;
-  }
-
-  .irow-item.nested > .irow.nested {
-    padding-left: var(--s4);
-  }
-
-  .irow-item > .row-actions {
-    padding-right: var(--s4);
-    padding-left: 6px;
   }
 }
 
@@ -5505,12 +5567,12 @@ td.act {
 /* An issue's last 24 hours: one cell an hour, oldest first, shaded as the
    lanes are, or a band while an observation's condition held. */
 .strip {
-  display: grid;
-  grid-template-columns: repeat(24, 6px);
+  display: flex;
   gap: 2px;
 }
 
 .strip .h {
+  width: 6px;
   height: 16px;
   border-radius: 2px;
   background: rgba(var(--cell), 0.06);
@@ -5537,42 +5599,9 @@ td.act {
 }
 
 @media (max-width: 719px) {
-  .strip {
-    grid-template-columns: repeat(12, 6px);
-  }
-
   .strip .h:nth-child(-n + 12) {
     display: none;
   }
-}
-
-/* Grouped by what to do: each group says what it means under its name;
-   what needs the owner is the only one in amber. */
-.igroup.todo .ig-head {
-  justify-content: space-between;
-}
-
-.igroup.todo .ig-line {
-  flex-basis: 100%;
-  margin: 2px 0 0;
-  color: var(--ink2);
-  font-size: var(--t-13);
-}
-
-.igroup.todo .ig-name {
-  flex-wrap: wrap;
-}
-
-.igroup.needs .ig-head {
-  border-radius: var(--r-card) var(--r-card) 0 0;
-  background: var(--amber-wash);
-}
-
-.igroup.todo .ig-more,
-.igroup.todo .ig-unread {
-  margin: 0;
-  padding: var(--s3) 20px;
-  border-top: 1px solid var(--line);
 }
 
 .needs-empty {
@@ -5727,6 +5756,21 @@ td.act {
   background: transparent;
 }
 
+/* A row's type is its colour and word alone, after the glyph the row draws
+   itself. */
+.lrow-l2 > .lrow-type.type-tag {
+  display: block;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  font-weight: 550;
+  line-height: inherit;
+}
+
+.lrow-l2 > .lrow-type.type-tag::before {
+  content: none;
+}
+
 @media (max-width: 719px) {
   /* On a phone, the host and its button, a day of cells, then its state. */
   .hosts-page .hrow {
@@ -5864,60 +5908,4 @@ td.act {
   justify-items: start;
   gap: var(--s2);
   padding: 0 var(--s4) var(--s4);
-}
-
-/* The row's headline is the topic; the pattern it came from sits under it,
-   small and on one line. */
-.irow .headline {
-  font-weight: 600;
-}
-
-.irow .tmpl {
-  display: block;
-  overflow: hidden;
-  color: var(--ink2);
-  font-family: var(--mono);
-  font-size: var(--t-13);
-  line-height: 1.6;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.irow .s {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
-.irow .c {
-  gap: var(--s1);
-}
-
-.irow .when {
-  display: flex;
-  gap: var(--s2);
-  color: var(--ink2);
-  font-size: var(--t-13);
-  font-weight: 400;
-}
-
-.irow .when .now {
-  color: var(--ink);
-  font-weight: 550;
-}
-
-/* The model's suggestion leads the row's actions, outlined, with a rule
-   before the plain ones. */
-.row-actions .sug-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s2);
-  padding-right: var(--s3);
-  border-right: 1px solid var(--line2);
-  font-size: var(--t-13);
-}
-
-.row-actions .btn.sug {
-  font-weight: 550;
 }

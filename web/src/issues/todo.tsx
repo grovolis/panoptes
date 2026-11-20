@@ -1,10 +1,11 @@
 import type { ComponentChildren } from "preact";
 import { useId } from "preact/hooks";
 
-import { clock, count, plural } from "../format";
+import { clock, count } from "../format";
 import { Link } from "../router";
 import { Button } from "../ui";
 import type { IssueRow } from "./issue";
+import { GroupHead } from "./ledger";
 
 export type Bucket = "needs" | "live" | "wait" | "stopped" | "aside";
 
@@ -35,6 +36,13 @@ export const TITLES: Record<Bucket, string> = {
   aside: "Set aside",
 };
 
+// The digest is daily, so its time alone says which one, even tomorrow's.
+function digestCovers(nextDigestMs: number | null): string {
+  return nextDigestMs === null
+    ? "The digest covers them."
+    : `The digest at ${clock(nextDigestMs, nextDigestMs)} covers them.`;
+}
+
 export function bucketLine(
   bucket: Bucket,
   nextDigestMs: number | null,
@@ -43,13 +51,11 @@ export function bucketLine(
     case "needs":
       return "You were alerted about these, or they changed since triage.";
     case "live":
-      return "Going to the digest, seen in the last hour.";
+      return `Seen in the last hour. ${digestCovers(nextDigestMs)}`;
     case "wait":
-      return nextDigestMs === null
-        ? "Seen today and quiet now. The digest covers them."
-        : `Seen today and quiet now. The digest at ${clock(nextDigestMs)} covers them.`;
+      return `Seen today and quiet now. ${digestCovers(nextDigestMs)}`;
     case "stopped":
-      return "Not seen for 12 hours or more. Resolve them if they're done; any that come back will say so.";
+      return "Not seen for 12 hours or more. Any that come back will say so.";
     case "aside":
       return "Judged harmless, muted, or on a host you turned off. They never alert.";
   }
@@ -115,22 +121,22 @@ export function TodoCard(props: {
   const shown = card.rows.length;
   const left = Math.max(0, props.total - shown);
   return (
-    <section class={`surface igroup todo ${bucket}`} aria-labelledby={id}>
-      <div class="ig-head">
-        <div class="ig-name">
-          {props.select}
-          <h2 id={id}>{TITLES[bucket]}</h2>
-          <span class="dim">{plural(props.total, "issue")}</span>
-          <p class="ig-line">{props.line}</p>
-        </div>
-        {props.head}
-      </div>
+    <section class={`surface igroup ${bucket}`} aria-labelledby={id}>
+      <GroupHead
+        id={id}
+        name={TITLES[bucket]}
+        count={props.total}
+        line={props.line}
+        select={props.select}
+        action={props.head}
+        needs={bucket === "needs"}
+      />
       {props.confirm}
       {card.read ? (
         <>
           {props.children}
           {card.cursor !== null && (
-            <div class="ig-more">
+            <div class="lfoot">
               <Button disabled={props.busy} onClick={props.onMore}>
                 {left > 0
                   ? `Show ${count(Math.min(left, MORE_ROWS))} more`
@@ -141,7 +147,7 @@ export function TodoCard(props: {
         </>
       ) : (
         props.onOpen !== undefined && (
-          <div class="ig-more">
+          <div class="lfoot">
             <Button disabled={props.busy} onClick={props.onOpen}>
               Show them
             </Button>

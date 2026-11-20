@@ -27,16 +27,21 @@ test("each group says what it means", () => {
     "You were alerted about these, or they changed since triage.",
   );
   expect(bucketLine("live", null)).toBe(
-    "Going to the digest, seen in the last hour.",
+    "Seen in the last hour. The digest covers them.",
   );
   expect(bucketLine("wait", null)).toBe(
     "Seen today and quiet now. The digest covers them.",
   );
-  expect(bucketLine("wait", new Date(2026, 10, 21, 8, 0).getTime())).toMatch(
-    /^Seen today and quiet now\. The digest at .*08:00.* covers them\.$/,
+  // The digest is daily, so its time alone, even when it is tomorrow's.
+  const tomorrow = new Date(2026, 10, 21, 8, 0).getTime();
+  expect(bucketLine("live", tomorrow)).toBe(
+    "Seen in the last hour. The digest at 08:00 covers them.",
+  );
+  expect(bucketLine("wait", tomorrow)).toBe(
+    "Seen today and quiet now. The digest at 08:00 covers them.",
   );
   expect(bucketLine("stopped", null)).toBe(
-    "Not seen for 12 hours or more. Resolve them if they're done; any that come back will say so.",
+    "Not seen for 12 hours or more. Any that come back will say so.",
   );
   expect(bucketLine("aside", null)).toBe(
     "Judged harmless, muted, or on a host you turned off. They never alert.",

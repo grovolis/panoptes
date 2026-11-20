@@ -293,14 +293,6 @@ test("no triangle is drawn with borders but the worse mark", () => {
       (clear("top") && clear("bottom")) || (clear("left") && clear("right"));
     if (triangle) expect(rule.selectors).toEqual([".mark.worse"]);
   }
-  const fold = rules(css).filter((r) => r.selectors.includes(".tw"));
-  expect(fold).toHaveLength(1);
-  const body = fold[0]?.body ?? "";
-  expect(body).not.toMatch(/border-left/);
-  expect(body).toMatch(/clip-path:\s*polygon\(/);
-  expect(body).toMatch(/width:\s*6px;/);
-  expect(body).toMatch(/height:\s*9px;/);
-  expect(body).toMatch(/background:\s*var\(--ink2\);/);
 });
 
 test("a pressed toggle keeps its state under a forced palette", () => {

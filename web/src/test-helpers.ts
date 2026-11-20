@@ -144,6 +144,23 @@ export const DELETED_CLASSES = [
   "wait",
   "row",
   "toggle",
+  // The Issues page's rows before the ledger.
+  "irow",
+  "irow-item",
+  "irow-words",
+  "headline",
+  "tmpl",
+  "row-actions",
+  "sug",
+  "sug-wrap",
+  "fold-row",
+  "fold-item",
+  "tw",
+  "nested",
+  "rest",
+  "ig-line",
+  "ig-more",
+  "ig-unread",
 ];
 
 export function deletedClassesIn(root: ParentNode = document): string[] {
