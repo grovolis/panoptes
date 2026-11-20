@@ -169,8 +169,9 @@ async def reopen(conn: AsyncConnection, issue_id: int, now_ms: int) -> bool | No
             .limit(1)
         )
     ).scalar()
+    raw = detail.get("from") if isinstance(detail, dict) else None
     try:
-        before = Status(detail.get("from")) if isinstance(detail, dict) else Status.OPEN
+        before = Status(raw) if isinstance(raw, str) else Status.OPEN
     except ValueError:
         before = Status.OPEN
     if before is Status.RESOLVED:
