@@ -3583,6 +3583,20 @@ button.irow:hover {
   outline-offset: -2px;
 }
 
+/* A fold's arrow sits in the column the tick boxes take, so that its title
+   lines up with the titles of the issue rows around it. */
+button.irow.fold-row {
+  position: relative;
+  padding-left: 72px;
+}
+
+.fold-row .tw {
+  position: absolute;
+  top: 21px;
+  left: 28px;
+  margin-right: 0;
+}
+
 button.irow {
   border: 0;
   background: transparent;
@@ -3839,6 +3853,14 @@ button.irow {
 
   .irow-item > .row-check {
     margin-left: 0;
+  }
+
+  button.irow.fold-row {
+    padding-left: 60px;
+  }
+
+  .fold-row .tw {
+    left: 19px;
   }
 
   .irow-item.nested > .irow.nested {
