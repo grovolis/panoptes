@@ -297,6 +297,8 @@ class Totals:
     can_wait: int
     # Streams not read, the dashboard's need that has no issue of its own.
     unread: int = 0
+    # Hosts out of reach whose issue is not raised yet, which the dashboard counts by the host.
+    down: int = 0
     # Open issues under the list's filters counted by the group they are shown under.
     buckets: dict[str, int] = field(default_factory=dict)
 
@@ -1601,6 +1603,27 @@ async def _topic_folds(conn: AsyncConnection, filters: list[Any]) -> list[Fold]:
     return [Fold(topic_fold_key(source_id, key), label, n) for source_id, key, label, n in rows]
 
 
+async def _down_without_issue(conn: AsyncConnection, all_needs: _AllNeeds) -> int:
+    """The unreachable hosts the dashboard counts that have no open `obs:unreachable` issue yet,
+    which is raised only once a host has been out of reach for a while."""
+    down = {n.source.id for n in all_needs.first if n.reason == "unreachable"}
+    if not down:
+        return 0
+    c = issues.c
+    raised = set(
+        await conn.scalars(
+            select(c.source_id).where(
+                c.source_id.in_(down),
+                c.kind == "observation",
+                c.key == UNREACHABLE_KEY,
+                c.stream_id.is_(None),
+                c.status != _RESOLVED,
+            )
+        )
+    )
+    return len(down - raised)
+
+
 async def _totals(conn: AsyncConnection, now_ms: int, filters: list[Any]) -> Totals:
     c = issues.c
     open_, hosts = (
@@ -1623,6 +1646,7 @@ async def _totals(conn: AsyncConnection, now_ms: int, filters: list[Any]) -> Tot
         needs=all_needs.total,
         can_wait=can_wait,
         unread=len(all_needs.unread),
+        down=await _down_without_issue(conn, all_needs),
         buckets=await bucket_counts(conn, filters, now_ms),
     )
 

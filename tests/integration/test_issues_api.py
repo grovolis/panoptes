@@ -796,3 +796,30 @@ async def test_bucket_folds_count_within_the_bucket(signed_in: AsyncClient, seed
 
     assert await folds("live") == [f"topic:{source}:tunnel"]
     assert await folds("stopped") == []
+
+
+async def test_a_host_down_before_its_issue_is_raised_is_counted(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    # Unreachable for less than the time before its issue is raised.
+    await seed.source("far", unreachable_since_ms=seed.now_ms - 2 * MIN, last_error="Gone.")
+    totals = (await signed_in.get("/api/issues")).json()["totals"]
+    dashboard = (await signed_in.get("/api/dashboard")).json()
+    assert totals["down"] == 1
+    assert (
+        totals["buckets"]["needs"] + totals["unread"] + totals["down"]
+        == dashboard["verdict"]["needs"]
+        == 1
+    )
+
+
+async def test_a_host_down_and_turned_off_is_set_aside(signed_in: AsyncClient, seed: Seed) -> None:
+    off = await seed.source(
+        "off", enabled=False, unreachable_since_ms=seed.now_ms - H, last_error="Gone."
+    )
+    await seed.observation(off, None, "unreachable", status="open", hard_rule=True)
+    totals = (await signed_in.get("/api/issues")).json()["totals"]
+    dashboard = (await signed_in.get("/api/dashboard")).json()
+    assert totals["buckets"]["needs"] == 0 and totals["buckets"]["aside"] == 1
+    assert totals["down"] == 0
+    assert dashboard["verdict"]["needs"] == 0

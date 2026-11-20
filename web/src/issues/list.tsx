@@ -44,10 +44,10 @@ import {
   type Cards,
   FIRST_ROWS,
   MORE_ROWS,
+  Elsewhere,
   NeedsLine,
   titleSentence,
   TodoCard,
-  Unread,
 } from "./todo";
 import {
   BulkBar,
@@ -85,6 +85,7 @@ type Totals = {
   needs: number;
   can_wait: number;
   unread?: number;
+  down?: number;
   buckets?: Record<Bucket, number>;
   next_digest_ms?: number | null;
 };
@@ -244,7 +245,12 @@ function todoMode(filters: Filters): boolean {
 }
 
 function emptyCards(): Cards {
-  const card = (): Card => ({ rows: [], cursor: null, read: false });
+  const card = (): Card => ({
+    rows: [],
+    cursor: null,
+    read: false,
+    folds: [],
+  });
   return {
     needs: card(),
     live: card(),
@@ -293,7 +299,12 @@ async function readCards(
   wanted.forEach((b, i) => {
     const page = pages[i];
     if (page !== undefined) {
-      cards[b] = { rows: page.issues, cursor: page.cursor ?? null, read: true };
+      cards[b] = {
+        rows: page.issues,
+        cursor: page.cursor ?? null,
+        read: true,
+        folds: page.folds,
+      };
     }
   });
   const [first] = pages;
@@ -1200,10 +1211,15 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
     targets: IssueRow[],
     action: ListAction,
     scope: "row" | "bulk",
+    // Left out before the action began, said with its outcome.
+    skipped = 0,
   ) {
     if (acting) return;
     const lead = targets[0];
-    if (lead === undefined) return;
+    if (lead === undefined) {
+      if (skipped > 0) setResult(`${count(skipped)} skipped.`);
+      return;
+    }
     // The filters the owner sees when the action ends are the ones read; one
     // changed meanwhile has started its own read.
     const startedUnder = readKey(currentFilters());
@@ -1213,6 +1229,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
     setOffer(null);
     try {
       const outcome = await runAction(targets, action);
+      outcome.skipped += skipped;
       const text = outcomeText(action, outcome);
       setResult(text);
       toast(text, undefined, { announce: false });
@@ -1428,6 +1445,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
           rows: [...latest.page.cards[bucket].rows, ...added],
           cursor: next.cursor ?? null,
           read: true,
+          folds: unionFolds(latest.page.cards[bucket].folds, next.folds),
         },
       };
       setShown({
@@ -1484,14 +1502,28 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
     });
   }
 
+  // The group is read again as the owner confirms, and only what is still in
+  // it is acted on: an issue a pass saw again meanwhile is left as it is and
+  // counted as skipped.
   async function confirmClear() {
     const now = clearing;
     if (now === null) return;
     setClearing(null);
+    let still: Map<number, IssueRow>;
+    try {
+      still = new Map((await readAll(now.bucket)).rows.map((r) => [r.id, r]));
+    } catch (caught) {
+      setResult(messageOf(caught));
+      return;
+    }
+    const kept = now.rows
+      .map((r) => still.get(r.id))
+      .filter((r): r is IssueRow => r !== undefined);
     await act(
-      now.rows,
+      kept,
       now.bucket === "stopped" ? { kind: "resolve" } : { kind: "ignore" },
       "bulk",
+      now.rows.length - kept.length,
     );
   }
 
@@ -1521,7 +1553,11 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
           totals === null
             ? undefined
             : todoMode(filters) && totals.buckets !== undefined
-              ? titleSentence(totals.buckets, totals.unread ?? 0)
+              ? titleSentence(
+                  totals.buckets,
+                  totals.unread ?? 0,
+                  totals.down ?? 0,
+                )
               : totalsSentence(totals)
         }
       />
@@ -1853,6 +1889,7 @@ function ByTodo(props: {
   const { page, cards, context } = props;
   const buckets = page.totals.buckets ?? NO_BUCKETS;
   const unread = page.totals.unread ?? 0;
+  const down = page.totals.down ?? 0;
   const digest = page.totals.next_digest_ms ?? null;
   const suggested = cards.aside.rows.filter(
     (r) => r.action === "ignore_pattern",
@@ -1906,12 +1943,12 @@ function ByTodo(props: {
         />
       )}
       <ItemRows
-        items={itemsOf(cards[bucket].rows, page.folds)}
+        items={itemsOf(cards[bucket].rows, cards[bucket].folds)}
         context={context}
       />
-      {bucket === "needs" && unread > 0 && (
+      {bucket === "needs" && unread + down > 0 && (
         <p class="ig-unread">
-          <Unread n={unread} />
+          <Elsewhere unread={unread} down={down} />
         </p>
       )}
     </TodoCard>
@@ -1919,7 +1956,11 @@ function ByTodo(props: {
   const anything = BUCKETS.some((b) => buckets[b] > 0);
   return (
     <div class="igroups">
-      {buckets.needs === 0 ? <NeedsLine unread={unread} /> : card("needs")}
+      {buckets.needs === 0 ? (
+        <NeedsLine unread={unread} down={down} />
+      ) : (
+        card("needs")
+      )}
       {(["live", "wait", "stopped", "aside"] as const)
         .filter((b) => buckets[b] > 0)
         .map(card)}

@@ -13,7 +13,10 @@ test("the title sentence says whether anything needs the owner, then the rest", 
   ).toBe("2 issues need you. 1 can wait for the digest.");
   expect(
     titleSentence({ needs: 0, live: 1, wait: 0, stopped: 1, aside: 0 }, 1),
-  ).toBe("1 issue needs you. 1 is still happening and 1 has stopped.");
+  ).toBe("1 needs you. 1 is still happening and 1 has stopped.");
+  expect(
+    titleSentence({ needs: 1, live: 0, wait: 0, stopped: 0, aside: 0 }, 0, 1),
+  ).toBe("2 need you.");
   expect(
     titleSentence({ needs: 0, live: 0, wait: 0, stopped: 0, aside: 0 }, 0),
   ).toBe("Nothing needs you.");

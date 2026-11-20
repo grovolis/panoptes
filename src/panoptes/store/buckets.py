@@ -39,6 +39,7 @@ def bucket_case(now_ms: int) -> ColumnElement[str]:
                 c.key == UNREACHABLE_KEY,
                 c.stream_id.is_(None),
                 sources.c.unreachable_since_ms.is_not(None),
+                sources.c.enabled,
             ),
             "needs",
         ),

@@ -126,20 +126,44 @@ export function rowSuggestion(issue: IssueRow): Suggested | null {
 const CANNOT_COPY_DETAILS =
   "The details could not be copied here. Open the issue to copy them.";
 
-async function copyDetails(issue: IssueRow): Promise<string> {
-  try {
-    const detail = await api<{ agent_details?: string | null }>(
-      "GET",
-      `/api/issues/${String(issue.id)}`,
-    );
+const COPIED_DETAILS = "Copied the details for your agent.";
+
+function detailsOf(issue: IssueRow): Promise<string> {
+  return api<{ agent_details?: string | null }>(
+    "GET",
+    `/api/issues/${String(issue.id)}`,
+  ).then((detail) => {
     const text = detail.agent_details ?? null;
-    if (text === null) return CANNOT_COPY_DETAILS;
-    await navigator.clipboard.writeText(text);
-    return "Copied the details for your agent.";
+    if (text === null) throw new Error("No details to copy.");
+    return text;
+  });
+}
+
+// Safari lets a page write to the clipboard only within the click itself, so
+// the write is asked for at once with the text still on its way; a browser
+// without ClipboardItem writes it once it has come.
+function copyDetails(issue: IssueRow): Promise<string> {
+  const text = detailsOf(issue);
+  let done: Promise<void>;
+  try {
+    done =
+      typeof ClipboardItem === "undefined"
+        ? text.then((t) => navigator.clipboard.writeText(t))
+        : navigator.clipboard.write([
+            new ClipboardItem({
+              "text/plain": text.then(
+                (t) => new Blob([t], { type: "text/plain" }),
+              ),
+            }),
+          ]);
   } catch {
-    // No clipboard on a page served over plain HTTP from another machine.
-    return CANNOT_COPY_DETAILS;
+    done = Promise.reject(new Error("No clipboard."));
   }
+  // No clipboard on a page served over plain HTTP from another machine.
+  return done.then(
+    () => COPIED_DETAILS,
+    () => CANNOT_COPY_DETAILS,
+  );
 }
 
 // A failure leads, since it is what the owner has still to deal with.

@@ -2583,3 +2583,146 @@ test("set aside offers no rules when none are suggested", async () => {
     screen.queryByRole("button", { name: /suggested ignore rules/ }),
   ).toBeNull();
 });
+
+// --- after review ---------------------------------------------------------------------------
+
+test("a need with relatives in another group is its own row, not a fold of theirs", async () => {
+  const key = "topic:1:tunnel";
+  const needs = [
+    row({
+      id: 1,
+      title: "Need X",
+      hard_rule: true,
+      status: "open",
+      topic: "Tunnel",
+      related: 2,
+      fold: key,
+    }),
+  ];
+  const live = [
+    row({
+      id: 2,
+      title: "Live A",
+      status: "open",
+      topic: "Tunnel",
+      related: 2,
+      fold: key,
+    }),
+    row({
+      id: 3,
+      title: "Live B",
+      status: "open",
+      topic: "Tunnel",
+      related: 2,
+      fold: key,
+    }),
+  ];
+  const totals = {
+    ...TOTALS,
+    unread: 0,
+    buckets: { needs: 1, live: 2, wait: 0, stopped: 0, aside: 0 },
+    next_digest_ms: null,
+  };
+  open((call) => {
+    const b = query(call).bucket;
+    if (b === "needs") return page(needs, { cursor: null, totals, folds: [] });
+    if (b === "live") {
+      return page(live, {
+        cursor: null,
+        totals,
+        folds: [{ key, label: "Tunnel", count: 2 }],
+      });
+    }
+    return page([], { cursor: null, totals });
+  }, "/issues");
+  // The need is a link of its own under Needs you.
+  const need = await issueLink("Need X");
+  expect(need.closest("section")).toHaveTextContent("Needs you");
+  expect(need).toBeVisible();
+});
+
+test("hosts out of reach before their issue is raised are said under Needs you", async () => {
+  open((call) => {
+    const reply = byBucket({ live: [row({ status: "open" })] })(call);
+    const body = reply.body as Body;
+    return {
+      body: { ...body, totals: { ...(body.totals as Body), down: 1 } },
+    };
+  }, "/issues");
+  const link = await screen.findByRole("link", {
+    name: "1 host cannot be reached",
+  });
+  expect(link).toHaveAttribute("href", "/hosts");
+  expect(document.querySelector(".page-head")).toHaveTextContent(
+    "1 needs you.",
+  );
+});
+
+test("resolve all acts only on what is still stopped when it is confirmed", async () => {
+  let reads = 0;
+  const totals = {
+    ...TOTALS,
+    unread: 0,
+    buckets: { needs: 0, live: 0, wait: 0, stopped: 3, aside: 0 },
+    next_digest_ms: null,
+  };
+  const fetched = open(
+    (call) => {
+      const q = query(call);
+      if (q.bucket !== "stopped") return page([], { cursor: null, totals });
+      if (q.limit === "50") reads += 1;
+      // By the time the owner confirms, a pass has seen 2 again.
+      const ids = reads >= 2 ? [1, 3] : [1, 2, 3];
+      return page(stoppedRows(ids), { cursor: null, totals });
+    },
+    "/issues",
+    streamsDashboard(),
+    {
+      "POST /api/issues/1/resolve": {
+        body: row({ id: 1, status: "resolved" }),
+      },
+      "POST /api/issues/3/resolve": {
+        body: row({ id: 3, status: "resolved" }),
+      },
+    },
+  );
+  await issueLink("Stopped 1");
+  press("Resolve all 3");
+  const box = (
+    await screen.findByRole("heading", { name: "Resolve 3 stopped issues?" })
+  ).closest(".confirm") as HTMLElement;
+  fireEvent.click(within(box).getByRole("button", { name: "Resolve them" }));
+  expect(
+    await screen.findByText("Resolved 2. 1 skipped.", { selector: ".result" }),
+  ).toBeInTheDocument();
+  expect(
+    fetched.calls.filter((c) => c.method === "POST").map((c) => c.path),
+  ).toEqual(["/api/issues/1/resolve", "/api/issues/3/resolve"]);
+});
+
+test("copy details writes to the clipboard within the click, as Safari needs", async () => {
+  const write = vi.fn<(items: unknown[]) => Promise<void>>(() =>
+    Promise.resolve(),
+  );
+  class Item {
+    constructor(public items: Record<string, Promise<Blob>>) {}
+  }
+  vi.stubGlobal("ClipboardItem", Item);
+  Object.defineProperty(navigator, "clipboard", {
+    value: { write, writeText: vi.fn() },
+    configurable: true,
+  });
+  ungrouped([row({ id: 7, title: "fix me", status: "open", action: "fix" })], {
+    "GET /api/issues/7": {
+      body: { ...row({ id: 7 }), agent_details: "The details." },
+    },
+  });
+  const button = (await findRow("fix me")).querySelector(".sug") as HTMLElement;
+  fireEvent.click(button);
+  // Asked for at once, with the text still on its way.
+  expect(write).toHaveBeenCalledTimes(1);
+  const [item] = write.mock.calls[0]?.[0] as Item[];
+  const blob = await (item as Item).items["text/plain"];
+  expect(await blob?.text()).toBe("The details.");
+  vi.unstubAllGlobals();
+});
