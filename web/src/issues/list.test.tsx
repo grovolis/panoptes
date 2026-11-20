@@ -979,6 +979,20 @@ test("the list's own rules are held to its rows and a touch screen", () => {
       /\.type-chips \.chip\s*\{[^}]*min-height: 44px;/.test(block),
     ),
   ).toBe(true);
+  // The chip's own 30 px rule has the same specificity, so the touch rule has
+  // to come after every rule that sets the chip's height.
+  const touchChip = Math.max(
+    ...[
+      ...plain.matchAll(/\n\s+\.type-chips \.chip\s*\{[^}]*min-height: 44px;/g),
+    ].map((m) => m.index),
+  );
+  const baseChips = [
+    ...plain.matchAll(/\n\.type-chips \.chip\s*\{[^}]*min-height/g),
+  ];
+  expect(baseChips.length).toBeGreaterThan(0);
+  for (const base of baseChips) {
+    expect(touchChip).toBeGreaterThan(base.index);
+  }
   // Each inline select keeps a ring when it has focus, and the mini lane's
   // colours survive a forced palette.
   expect(plain).toMatch(/\.pick:focus-visible\s*\{[^}]*outline: 2px solid/);

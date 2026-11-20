@@ -5367,10 +5367,6 @@ td.act {
     min-height: 44px;
   }
 
-  .type-chips .chip {
-    min-height: 44px;
-  }
-
   .ihead-jumps a {
     display: inline-flex;
     align-items: center;
@@ -6149,6 +6145,14 @@ td.act {
   font-size: var(--t-13);
   font-weight: 550;
   cursor: pointer;
+}
+
+/* After the base rule above, which has the same specificity and would
+   otherwise keep the chip at 30 px under a finger. */
+@media (pointer: coarse) {
+  .type-chips .chip {
+    min-height: 44px;
+  }
 }
 
 .type-chips .chip .n {
