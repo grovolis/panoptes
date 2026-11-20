@@ -5471,6 +5471,52 @@ td.act {
   }
 }
 
+/* Grouped by what to do: each group says what it means under its name;
+   what needs the owner is the only one in amber. */
+.igroup.todo .ig-head {
+  justify-content: space-between;
+}
+
+.igroup.todo .ig-line {
+  flex-basis: 100%;
+  margin: 2px 0 0;
+  color: var(--ink2);
+  font-size: var(--t-13);
+}
+
+.igroup.todo .ig-name {
+  flex-wrap: wrap;
+}
+
+.igroup.needs .ig-head {
+  border-radius: var(--r-card) var(--r-card) 0 0;
+  background: var(--amber-wash);
+}
+
+.igroup.todo .ig-more,
+.igroup.todo .ig-unread {
+  margin: 0;
+  padding: var(--s3) 20px;
+  border-top: 1px solid var(--line);
+}
+
+.needs-empty {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  margin-bottom: 14px;
+  padding: 14px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  background: var(--surface);
+  color: var(--ink2);
+}
+
+.needs-empty b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
 @media (max-width: 719px) {
   /* On a phone, the host and its button, a day of cells, then its state. */
   .hosts-page .hrow {
