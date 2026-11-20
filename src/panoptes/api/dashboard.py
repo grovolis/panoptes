@@ -5,6 +5,7 @@ import dataclasses
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
+from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.api.heartbeat import read_summary
 from panoptes.api.params import whole_number
@@ -21,6 +22,15 @@ _LOOK_BACK_MS = 2 * _DAY_MS
 router = APIRouter()
 
 
+async def current_interval(request: Request, conn: AsyncConnection) -> int:
+    """The interval the schedule is sleeping for, which may be the one before a change that it
+    has not read yet; the setting when no schedule runs."""
+    scheduler = getattr(request.app.state, "scheduler", None)
+    if scheduler is None:
+        return (await get_pipeline_settings(conn)).interval_seconds
+    return int(scheduler.interval_seconds)
+
+
 @router.get("/api/dashboard")
 async def dashboard(request: Request) -> JSONResponse:
     now_ms: int = request.app.state.clock()
@@ -33,11 +43,7 @@ async def dashboard(request: Request) -> JSONResponse:
     async with request.app.state.engine.connect() as conn:
         # The next run follows the interval the schedule is sleeping for, which may be the one
         # before a change that it has not read yet.
-        scheduler = getattr(request.app.state, "scheduler", None)
-        if scheduler is None:
-            interval = (await get_pipeline_settings(conn)).interval_seconds
-        else:
-            interval = scheduler.interval_seconds
+        interval = await current_interval(request, conn)
         found = await read_dashboard(
             conn, now_ms=now_ms, day_start_ms=day_start_ms, interval_seconds=interval
         )

@@ -1146,6 +1146,27 @@ async def _all_needs(conn: AsyncConnection, found: list[_Source], now_ms: int) -
     return _AllNeeds(unreachable + unread, unread, counts)
 
 
+@dataclass(frozen=True)
+class Attention:
+    """What the top bar shows on every page: the dashboard's needs count and its run timing."""
+
+    needs: int
+    last_run_ms: int | None
+    next_run_ms: int | None
+    interval_seconds: int
+
+
+async def read_attention(conn: AsyncConnection, *, now_ms: int, interval_seconds: int) -> Attention:
+    needs = (await _all_needs(conn, await _sources(conn), now_ms)).total
+    last_run = await _last_run(conn)
+    return Attention(
+        needs=needs,
+        last_run_ms=None if last_run is None else last_run[1],
+        next_run_ms=None if last_run is None else last_run[0] + interval_seconds * 1000,
+        interval_seconds=interval_seconds,
+    )
+
+
 async def read_dashboard(
     conn: AsyncConnection, *, now_ms: int, day_start_ms: int, interval_seconds: int
 ) -> Dashboard:
