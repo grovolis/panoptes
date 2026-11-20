@@ -1896,3 +1896,80 @@ test("resolving a row with related issues offers to resolve them too", async () 
     screen.queryByRole("group", { name: "Related issues still open" }),
   ).toBeNull();
 });
+
+test("a topic's fold stands under its most serious member's state", async () => {
+  open(() =>
+    page(
+      [
+        row({
+          id: 9,
+          title: "Crash logged",
+          status: "open",
+          severity: "digest",
+          topic: "App crash loop",
+          related: 1,
+          fold: "topic:1:app crash loop",
+        }),
+        row({
+          id: 8,
+          title: "Keeps restarting",
+          kind: "observation",
+          hard_rule: true,
+          topic: "App crash loop",
+          related: 1,
+          fold: "topic:1:app crash loop",
+        }),
+      ],
+      {
+        folds: [
+          { key: "topic:1:app crash loop", label: "App crash loop", count: 2 },
+        ],
+      },
+    ),
+  );
+  const fold = await screen.findByRole("button", { name: /App crash loop/ });
+  const group = fold.closest("section") as HTMLElement;
+  expect(within(group).getByRole("heading", { level: 2 })).toHaveTextContent(
+    "Serious",
+  );
+  expect(
+    screen.queryByRole("heading", { level: 2, name: "Digest" }),
+  ).toBeNull();
+});
+
+test("the offer to resolve related issues is announced", async () => {
+  let reads = 0;
+  open(
+    () => {
+      reads += 1;
+      return page(
+        reads === 1
+          ? [
+              row({
+                id: 9,
+                title: "Connection lost",
+                topic: "Apple TV connection",
+                related: 2,
+              }),
+            ]
+          : [],
+      );
+    },
+    "/issues",
+    streamsDashboard(),
+    {
+      "POST /api/issues/9/resolve": {
+        body: row({ id: 9, status: "resolved" }),
+      },
+    },
+  );
+  await issueLink("Connection lost");
+  fireEvent.click(
+    within(rowOf("Connection lost")).getByRole("button", { name: "Resolve" }),
+  );
+  await waitFor(() => {
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Resolved 1. 2 related issues are still open.",
+    );
+  });
+});

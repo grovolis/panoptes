@@ -138,8 +138,12 @@ const NOUNS: Record<Status, string> = {
 // The hub refuses a longer topic.
 const MAX_TOPIC = 60;
 
+// Counted in characters, as the hub counts them.
 function topicOf(value: string | null): string {
-  return value !== null && value.length <= MAX_TOPIC ? value : "";
+  if (value === null) return "";
+  // A pair of surrogates is one character to the hub.
+  const length = value.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, "_").length;
+  return length <= MAX_TOPIC ? value : "";
 }
 
 function oneOf(value: string | null, allowed: [string, string][]): string {
@@ -245,7 +249,16 @@ function itemsOf(issues: IssueRow[], folds: Fold[]): Item[] {
 }
 
 function leadOf(item: Item): IssueRow {
-  return item.kind === "issue" ? item.issue : (item.members[0] as IssueRow);
+  return item.kind === "issue" ? item.issue : worstOf(item.members);
+}
+
+// The member whose state matters most, which a fold is grouped and marked by,
+// so that a serious issue is never put away under a quieter heading.
+function worstOf(members: IssueRow[]): IssueRow {
+  const rank = (issue: IssueRow) => MARK_ORDER.indexOf(issueState(issue)[0]);
+  return members.reduce((worst, issue) =>
+    rank(issue) < rank(worst) ? issue : worst,
+  );
 }
 
 function keyOf(item: Item): string {
@@ -645,7 +658,7 @@ function FoldRows(props: {
     openFolds(window.history.state).includes(fold.key),
   );
   const id = useId();
-  const lead = members[0] as IssueRow;
+  const lead = worstOf(members);
   const state = issueState(lead);
   const topical = fold.key.startsWith("topic:");
   const rest = fold.count - members.length;
@@ -948,6 +961,12 @@ function readKey(filters: Filters): string {
   return address({ ...filters, group: "state" });
 }
 
+function relatedText(n: number): string {
+  return n === 1
+    ? "1 related issue is still open."
+    : `${count(n)} related issues are still open.`;
+}
+
 // Where the focus goes once the rows are read again after an action.
 type Refocus = {
   scope: "row" | "bulk";
@@ -1137,7 +1156,11 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
         mute: action.kind === "mute",
       };
       await refresh();
-      if (offered) setOffer(lead);
+      if (offered) {
+        setOffer(lead);
+        // Said with the outcome, since a bar appearing is not heard.
+        setResult(`${text} ${relatedText(lead.related)}`);
+      }
     } finally {
       setActing(false);
     }
@@ -1386,43 +1409,41 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
         <ListActions.Provider value={actions}>
           <Shown.Provider value={shown.page.issues.length}>
             <section class="issue-list" aria-label={NOUNS[filters.status]}>
-              {offer !== null && (
-                <div
-                  class="bulk-bar surface"
-                  role="group"
-                  aria-label="Related issues still open"
-                >
-                  <span class="bulk-count">
-                    {offer.related === 1
-                      ? "1 related issue is still open."
-                      : `${count(offer.related)} related issues are still open.`}
-                  </span>
-                  <Button
-                    disabled={acting}
-                    onClick={() => {
-                      void resolveRelated(offer);
-                    }}
+              <div class="list-bars">
+                {offer !== null && (
+                  <div
+                    class="bulk-bar surface"
+                    role="group"
+                    aria-label="Related issues still open"
                   >
-                    Resolve them too
-                  </Button>
-                  <Link href={relatedHref(offer)}>Show them</Link>
-                  <Button
-                    quiet
-                    onClick={() => {
-                      setOffer(null);
-                    }}
-                  >
-                    Dismiss
-                  </Button>
-                </div>
-              )}
-              <BulkBar
-                issues={shown.page.issues.filter((i) => selected.has(i.id))}
-                onClear={() => {
-                  setSelected(new Set());
-                  setResult(null);
-                }}
-              />
+                    <span class="bulk-count">{relatedText(offer.related)}</span>
+                    <Button
+                      disabled={acting}
+                      onClick={() => {
+                        void resolveRelated(offer);
+                      }}
+                    >
+                      Resolve them too
+                    </Button>
+                    <Link href={relatedHref(offer)}>Show them</Link>
+                    <Button
+                      quiet
+                      onClick={() => {
+                        setOffer(null);
+                      }}
+                    >
+                      Dismiss
+                    </Button>
+                  </div>
+                )}
+                <BulkBar
+                  issues={shown.page.issues.filter((i) => selected.has(i.id))}
+                  onClear={() => {
+                    setSelected(new Set());
+                    setResult(null);
+                  }}
+                />
+              </div>
               {shown.page.issues.length === 0 ? (
                 <Empty filters={filters} />
               ) : (

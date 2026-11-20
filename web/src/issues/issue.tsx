@@ -241,7 +241,9 @@ function Line(props: { issue: IssueDetail }) {
       : null;
   const facts = [
     issue.hard_rule && <Fact>Serious</Fact>,
-    issue.topic !== null && issue.topic !== "" && <Fact>{issue.topic}</Fact>,
+    typeof issue.topic === "string" && issue.topic !== "" && (
+      <Fact>{`Topic: ${issue.topic}`}</Fact>
+    ),
     issue.muted && <Fact>{mutedWord(issue)}</Fact>,
     issue.pin !== null && <Fact>{`Pinned to ${issue.pin}`}</Fact>,
     issue.flapping && <Fact>Keeps coming back</Fact>,
@@ -761,7 +763,7 @@ function Related(props: {
   const { issue } = props;
   const related = issue.related_issues ?? [];
   const action = useAction();
-  if (related.length === 0 || issue.topic === null) return null;
+  if (related.length === 0 || !issue.topic) return null;
   const offer = issue.status === "resolved";
   return (
     <Panel title="Related issues" aside={issue.topic}>
@@ -1106,7 +1108,14 @@ export function Issue(props: { id: string }) {
             if (!here()) return;
             setResult(text);
             toast(text, undefined, { announce: false });
-            void load(true);
+            // The panel and its button go once the others are resolved, so the focus
+            // goes to the page's heading rather than nowhere.
+            void load(true).then(() => {
+              const heading =
+                document.querySelector<HTMLElement>(".page-head h1");
+              heading?.setAttribute("tabindex", "-1");
+              heading?.focus();
+            });
           }}
           onAssessed={(issue) => {
             if (!here()) return;

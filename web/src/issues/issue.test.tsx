@@ -1971,7 +1971,8 @@ test("an issue with a topic shows it and lists its related issues", async () => 
       .getAllByRole("link")
       .map((a) => a.getAttribute("href")),
   ).toEqual(["/issues/43", "/issues/44"]);
-  expect(line()).toHaveTextContent("Apple TV connection");
+  // Labelled, since a model wrote it: never mistaken for one of Panoptes's own tags.
+  expect(line()).toHaveTextContent("Topic: Apple TV connection");
 });
 
 test("an issue with no related issues has no panel for them", async () => {
