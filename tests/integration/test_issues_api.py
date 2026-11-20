@@ -651,6 +651,22 @@ async def test_a_topic_fold_counts_exactly_the_rows_that_carry_its_key(
     assert rows[down]["fold"] is None
 
 
+async def test_title_is_an_exact_filter(signed_in: AsyncClient, seed: Seed) -> None:
+    db = await seed.source("db-1")
+    app = await seed.stream(db, "web-1")
+    exact = await seed.issue(db, app, "a%b")
+    await seed.issue(db, app, "axb")
+    await seed.issue(db, app, "A%B")
+    body = (await signed_in.get("/api/issues", params={"title": "a%b"})).json()
+    assert [i["id"] for i in body["issues"]] == [exact]
+    for title in ("", "x" * 2001):
+        r = await signed_in.get("/api/issues", params={"title": title})
+        assert r.status_code == 422
+        assert r.json()["detail"] == "title must be 1 to 2000 characters."
+    ok = await signed_in.get("/api/issues", params={"title": "x" * 2000})
+    assert ok.status_code == 200
+
+
 # --- by what to do ----------------------------------------------------------------------------
 
 

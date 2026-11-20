@@ -22,6 +22,8 @@ BUCKETS = ("needs", "live", "wait", "stopped", "aside")
 
 _RESOLVED = str(Status.RESOLVED)
 _ACTIVITY = ("live", "wait", "stopped")
+# Defined here rather than in `views.py`, which imports this module.
+HOSTS_PREFIX = "hosts:"
 
 
 def bucket_case(now_ms: int) -> ColumnElement[str]:
@@ -118,13 +120,47 @@ def placed_subquery(filters: list[Any], now_ms: int) -> Subquery:
             case((need_rank == _NEW_RANK, func.coalesce(c.level, -1)), else_=0).label(
                 "level_first"
             ),
-            func.coalesce(_check_key(), _topic_key()).label("related_key"),
+            _check_key().label("check_key"),
+            _topic_key().label("topic_key"),
+            c.kind,
+            c.source_id,
+            c.title,
         )
         .join(sources, sources.c.id == c.source_id)
         .outerjoin(streams, streams.c.id == c.stream_id)
         .where(c.status != _RESOLVED, *filters)
-        .subquery("own")
+        .subquery("own_keys")
     )
+    # One issue is in one set, by this order: a check's; its host's topic when two or more share
+    # it; its log pattern when that is on two or more hosts.
+    shared_topic = and_(
+        own.c.topic_key.is_not(None),
+        func.count().over(partition_by=own.c.topic_key) >= 2,
+    )
+    topical = select(own, shared_topic.label("shared_topic")).subquery("topical")
+    by_title = case(
+        (and_(topical.c.kind == "log", not_(topical.c.shared_topic)), topical.c.title),
+        else_=None,
+    )
+    # SQLite has no distinct count in a window, so two hosts show as a smallest and a largest id
+    # that differ.
+    on_hosts = and_(
+        by_title.is_not(None),
+        func.min(topical.c.source_id).over(partition_by=by_title)
+        != func.max(topical.c.source_id).over(partition_by=by_title),
+    )
+    own = select(
+        topical.c.id,
+        topical.c.last_seen_ms,
+        topical.c.bucket,
+        topical.c.need_rank,
+        topical.c.level_first,
+        func.coalesce(
+            topical.c.check_key,
+            case((topical.c.shared_topic, topical.c.topic_key), else_=None),
+            case((on_hosts, HOSTS_PREFIX + topical.c.title), else_=None),
+        ).label("related_key"),
+    ).subquery("own")
     # A related set is formed among the activity groups only: a need stands alone and a
     # set-aside issue never rises into amber.
     in_activity = own.c.bucket.in_(_ACTIVITY)

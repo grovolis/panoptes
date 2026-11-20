@@ -118,6 +118,31 @@ async def test_sets_never_reach_needs_or_aside(seed: Seed) -> None:
     assert await shown(seed) == {need: "needs", muted: "aside", stopped: "stopped"}
 
 
+async def test_a_hosts_set_is_placed_with_its_newest_member(seed: Seed) -> None:
+    db = await seed.source("db-1")
+    store = await seed.source("store-2")
+    now = seed.now_ms
+    title = "ERROR connection reset by peer"
+    recent = await open_issue(
+        seed, db, await seed.stream(db, "web-1"), title, last_seen_ms=now - 10 * MIN
+    )
+    old = await open_issue(
+        seed, store, await seed.stream(store, "web-1"), title, last_seen_ms=now - 20 * H
+    )
+    assert await placed(seed) == {recent: ("live", "live"), old: ("stopped", "live")}
+
+
+async def test_one_title_on_one_host_is_no_set(seed: Seed) -> None:
+    db = await seed.source("db-1")
+    now = seed.now_ms
+    title = "ERROR connection reset by peer"
+    await open_issue(seed, db, await seed.stream(db, "web-1"), title, last_seen_ms=now - 10 * MIN)
+    old = await open_issue(
+        seed, db, await seed.stream(db, "web-2"), title, last_seen_ms=now - 20 * H
+    )
+    assert (await shown(seed))[old] == "stopped"
+
+
 async def test_a_check_fold_is_placed_together(seed: Seed) -> None:
     source = await seed.source()
     now = seed.now_ms

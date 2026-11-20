@@ -18,6 +18,7 @@ from panoptes.store.views import (
     Need,
     Ref,
     Totals,
+    hosts_fold_key,
     issue_detail,
     issue_row,
     list_issues,
@@ -1415,19 +1416,20 @@ async def event(seed: Seed, issue: int, kind: str, at_ms: int) -> None:
     await seed.insert(schema.issue_events, issue_id=issue, at_ms=at_ms, type=kind, detail={})
 
 
-async def test_since_counts_each_issue_once(seed: Seed) -> None:
+@pytest.mark.parametrize("news", ["escalated", "returned", "alert_sent"])
+async def test_since_counts_each_issue_once(seed: Seed, news: str) -> None:
     source = await seed.source()
     app = await seed.stream(source, "app")
     since = seed.now_ms - 2 * H
     seen = seed.now_ms - 5 * MIN
-    # Needs: one first seen after the look, one that got worse after it.
+    # Needs: one first seen after the look, one with news after it.
     await seed.issue(
         source, app, "ERROR fresh", hard_rule=True, status="open", first_seen_ms=since + MIN
     )
     worse = await seed.issue(
         source, app, "ERROR worse", hard_rule=True, status="open", first_seen_ms=since - 3 * DAY
     )
-    await event(seed, worse, "escalated", since + 5 * MIN)
+    await event(seed, worse, news, since + 5 * MIN)
     # Needs with nothing new since: an old escalation, and an event that is not news.
     old = await seed.issue(
         source, app, "ERROR old", hard_rule=True, status="open", first_seen_ms=since - 3 * DAY
@@ -1495,3 +1497,99 @@ async def test_since_follows_the_lists_filters(seed: Seed) -> None:
 
 async def test_the_list_has_no_since_unless_asked(seed: Seed) -> None:
     assert (await page_of(seed)).totals.since is None
+
+
+# --- one pattern on several hosts -------------------------------------------------------------
+
+PATTERN = "ERROR connection reset by peer"
+
+
+async def hosts_open(seed: Seed, title: str, *names: str, **values: Any) -> list[int]:
+    """One open log issue of `title` on each named host, in a stream of its own."""
+    found = []
+    for name in names:
+        source = await seed.source(name)
+        stream = await seed.stream(source, "web-1")
+        found.append(await seed.issue(source, stream, title, **({"status": "open"} | values)))
+    return found
+
+
+async def test_one_pattern_on_two_hosts_is_one_set(seed: Seed) -> None:
+    db = await seed.source("db-1")
+    store = await seed.source("store-2")
+    now_issue = await seed.issue(
+        db, await seed.stream(db, "web-1"), PATTERN, status="open", last_seen_ms=seed.now_ms
+    )
+    old = await seed.issue(
+        store,
+        await seed.stream(store, "web-1"),
+        PATTERN,
+        status="open",
+        last_seen_ms=seed.now_ms - 5 * H,
+    )
+    key = hosts_fold_key(PATTERN)
+    assert key == "hosts:" + PATTERN
+    page = await page_of(seed)
+    assert {row.id: row.fold for row in page.issues} == {now_issue: key, old: key}
+    assert [f for f in page.folds if f.key.startswith("hosts:")] == [Fold(key, PATTERN, 2)]
+    live = await page_of(seed, bucket="live")
+    assert [row.id for row in live.issues] == [now_issue, old]
+    assert Fold(key, PATTERN, 2) in live.folds
+    assert (await page_of(seed, bucket="wait")).issues == []
+
+
+async def test_a_topic_shared_on_its_host_wins(seed: Seed) -> None:
+    db = await seed.source("db-1")
+    store = await seed.source("store-2")
+    db_app = await seed.stream(db, "web-1")
+    t1 = await seed.issue(db, db_app, "ERROR t1", status="open", topic="Pool")
+    t2 = await seed.issue(db, db_app, "ERROR t2", status="open", topic="Pool")
+    other = await seed.issue(store, await seed.stream(store, "web-1"), "ERROR t1", status="open")
+    page = await page_of(seed)
+    topic = f"topic:{db}:pool"
+    assert {row.id: row.fold for row in page.issues} == {t1: topic, t2: topic, other: None}
+    assert not [f for f in page.folds if f.key.startswith("hosts:")]
+    live = await page_of(seed, bucket="live")
+    assert not [f for f in live.folds if f.key.startswith("hosts:")]
+
+
+async def test_a_hosts_fold_never_reaches_into_needs_or_aside(seed: Seed) -> None:
+    [muted] = await hosts_open(seed, PATTERN, "db-1", muted_until_ms=seed.now_ms + H)
+    [need] = await hosts_open(seed, PATTERN, "store-2", hard_rule=True)
+    [live] = await hosts_open(seed, PATTERN, "web-1", last_seen_ms=seed.now_ms - 20 * H)
+    pages = {b: await page_of(seed, bucket=b) for b in ("needs", "aside", "stopped", "live")}
+    assert [row.id for row in pages["needs"].issues] == [need]
+    assert [row.id for row in pages["aside"].issues] == [muted]
+    assert [row.id for row in pages["stopped"].issues] == [live]
+    assert pages["live"].issues == []
+    for page in pages.values():
+        assert not [f for f in page.folds if f.key.startswith("hosts:")]
+
+
+async def test_two_streams_of_one_host_do_not_fold_by_title(seed: Seed) -> None:
+    db = await seed.source("db-1")
+    for name in ("web-1", "web-2"):
+        await seed.issue(db, await seed.stream(db, name), PATTERN, status="open")
+    page = await page_of(seed)
+    assert [row.fold for row in page.issues] == [None, None]
+    assert page.folds == []
+
+
+async def test_observations_never_fold_across_hosts(seed: Seed) -> None:
+    for name in ("db-1", "store-2"):
+        source = await seed.source(name)
+        stream = await seed.stream(source, "web-1")
+        await seed.observation(source, stream, "restart_loop", status="open")
+        await seed.observation(source, None, "integration:mqtt", status="open")
+    page = await page_of(seed)
+    assert not [row for row in page.issues if (row.fold or "").startswith("hosts:")]
+    assert page.folds == []
+
+
+async def test_filtered_to_one_host_there_is_no_hosts_fold(seed: Seed) -> None:
+    db = await seed.source("db-1")
+    store = await seed.source("store-2")
+    await seed.issue(db, await seed.stream(db, "web-1"), PATTERN, status="open")
+    await seed.issue(store, await seed.stream(store, "web-1"), PATTERN, status="open")
+    for query in ({"source_id": db}, {"source_id": db, "bucket": "live"}):
+        assert (await page_of(seed, **query)).folds == []
