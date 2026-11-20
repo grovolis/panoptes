@@ -1,4 +1,5 @@
 import sqlite3
+import warnings
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
@@ -117,7 +118,7 @@ def declared(table: sa.Table) -> dict[str, Any]:
             (
                 (
                     i.name,
-                    [column.name for column in i.columns],
+                    [_part(part) for part in i.expressions],
                     bool(i.unique),
                     _condition(i.dialect_options["sqlite"].get("where")),
                 )
@@ -162,19 +163,20 @@ def reflected(connection: sa.Connection, inspector: sa.Inspector, name: str) -> 
         },
         "primary_key": inspector.get_pk_constraint(name)["constrained_columns"],
         "unique": sorted(
-            ((u["name"], list(u["column_names"])) for u in inspector.get_unique_constraints(name)),
+            ((u["name"], list(u["column_names"])) for u in _uniques(inspector, name)),
             key=repr,
         ),
         "indexes": sorted(
-            (
+            [
                 (
                     i["name"],
                     list(i["column_names"]),
                     bool(i["unique"]),
                     _condition(i.get("dialect_options", {}).get("sqlite_where")),
                 )
-                for i in inspector.get_indexes(name)
-            ),
+                for i in _indexes(inspector, name)
+            ]
+            + _expression_indexes(connection, name),
             key=repr,
         ),
         "foreign_keys": sorted(
@@ -201,6 +203,63 @@ def facet_differences(label: str, left: Any, right: Any) -> list[str]:
             if left.get(key) != right.get(key)
         ]
     return [f"{label}: declared {left!r}, migrated {right!r}"] if left != right else []
+
+
+def _indexes(inspector: sa.Inspector, name: str) -> list[Any]:
+    # Reflection warns that it skips an index on an expression; `_expression_indexes` reads it.
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", "Skipped unsupported reflection", sa.exc.SAWarning)
+        return list(inspector.get_indexes(name))
+
+
+def _uniques(inspector: sa.Inspector, name: str) -> list[Any]:
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", "Skipped unsupported reflection", sa.exc.SAWarning)
+        return list(inspector.get_unique_constraints(name))
+
+
+def _part(part: Any) -> str:
+    """A declared index's column by its name, or its expression as written."""
+    return part.name if isinstance(part, sa.Column) else str(part.text)
+
+
+def _expression_indexes(connection: Any, table: str) -> list[Any]:
+    """The indexes on an expression, which SQLAlchemy's reflection skips, read from SQLite's own
+    record of them: their parts as written, uniqueness and any condition."""
+    found = []
+    rows = connection.exec_driver_sql(
+        "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? "
+        "AND sql IS NOT NULL",
+        (table,),
+    )
+    for name, sql in rows:
+        body = sql[sql.index("(", sql.upper().index(" ON ")) + 1 :]
+        depth, parts, current = 0, [], ""
+        for char in body:
+            if char == "(":
+                depth += 1
+            elif char == ")":
+                if depth == 0:
+                    break
+                depth -= 1
+            if char == "," and depth == 0:
+                parts.append(current.strip())
+                current = ""
+            else:
+                current += char
+        parts.append(current.strip())
+        if all("(" not in part for part in parts):
+            continue
+        where = sql.upper().split(" WHERE ", 1)
+        found.append(
+            (
+                name,
+                parts,
+                sql.upper().startswith("CREATE UNIQUE"),
+                _condition(where[1] if len(where) > 1 else None),
+            )
+        )
+    return found
 
 
 def differences(db: Path, metadata: sa.MetaData) -> list[str]:
@@ -252,6 +311,7 @@ def test_migration_creates_exactly_the_declared_schema(tmp_path: Path) -> None:
         ("DROP INDEX ix_issues_status", "issues.indexes"),
         ("DROP INDEX ix_issue_samples_issue_id", "issue_samples.indexes"),
         ("DROP INDEX ix_issues_stream_id", "issues.indexes"),
+        ("DROP INDEX ix_issues_source_id_lower_topic", "issues.indexes"),
         ("CREATE INDEX ix_extra ON runs (started_ms)", "runs.indexes"),
         ("DROP INDEX ux_issues_source_kind_key", "issues.indexes"),
         (

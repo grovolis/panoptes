@@ -135,6 +135,7 @@ def verdict(group: str, severity: str, summary: str = "A synthetic problem.") ->
         "next_step": "A synthetic next step.",
         "action": "none",
         "action_reason": "A synthetic reason.",
+        "topic": f"Topic {group}",
     }
 
 

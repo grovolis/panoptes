@@ -25,6 +25,8 @@ from panoptes.pipeline.redact import REDACTED, Redactor
 from panoptes.triage.prompt import FIXED, SCHEMA
 
 SAMPLE_BYTES = 2_048
+# A topic is a model's short phrase; one longer than this is not one.
+TOPIC_BYTES = 256
 _ABOUT_BYTES = 8_192
 _BASE_TOKENS = 400
 _TOKENS_PER_GROUP = 300
@@ -69,7 +71,9 @@ class TriageGroup:
     first_seen_ms: int
     last_seen_ms: int
     rate_vs_baseline: float | None
-    reason: Literal["new", "worse", "returned", "untriaged", "baseline", "hard_rule", "asked"]
+    reason: Literal[
+        "new", "worse", "returned", "untriaged", "baseline", "hard_rule", "asked", "topic"
+    ]
     samples: Sequence[Sample]
     changes: Sequence[Change]
 
@@ -92,6 +96,21 @@ class BuiltRequest:
     @property
     def data_bytes(self) -> int:
         return len(self.request.data.encode("utf-8"))
+
+
+def _topic(
+    topic: str,
+    source: str,
+    redacted: Callable[[str], str],
+    hide: Callable[[str], str],
+    hide_name: Callable[[str], str] | None,
+) -> str:
+    """A topic as sent. A model wrote it from text it saw hidden, and Strict maps it back, so
+    the source's name can be in it, which only `hide_name` knows to hide."""
+    value = redacted(topic)
+    if hide_name is not None and source:
+        value = re.sub(re.escape(source), lambda _: hide_name(source), value, flags=re.IGNORECASE)
+    return _cut(hide(value), TOPIC_BYTES)
 
 
 def redact_for_model(value: str, redactor: Redactor) -> str:
@@ -118,8 +137,11 @@ def build_request(
     redactor: Redactor,
     hide: Callable[[str], str] = lambda text: text,
     hide_name: Callable[[str], str] | None = None,
+    topics: Sequence[str] = (),
 ) -> BuiltRequest:
-    """`hide_name`, when given, hides the source's name whole in place of `hide`."""
+    """`hide_name`, when given, hides the source's name whole in place of `hide`. `topics` are
+    the topics in use on the source, which a model wrote after reading its logs and so are
+    treated as any other string from outside."""
     if not groups:
         raise ValueError("A triage request needs at least one group.")
 
@@ -155,6 +177,10 @@ def build_request(
         "stream": optional(stream.stream),
         "image": optional(stream.image),
     }
+    if topics:
+        data["topics"] = [
+            _topic(topic, stream.source, redacted, hide, hide_name) for topic in topics
+        ]
     data["groups"] = [
         _group(label, group, text, lines) for label, group in zip(ids, groups, strict=True)
     ]

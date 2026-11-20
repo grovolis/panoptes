@@ -68,6 +68,7 @@ def verdict(group: str, severity: str, summary: str = "A synthetic problem.") ->
         "next_step": "A synthetic next step.",
         "action": "none",
         "action_reason": "A synthetic reason.",
+        "topic": f"Topic {group}",
     }
 
 
@@ -1502,3 +1503,124 @@ async def test_alerts_are_planned_at_the_time_of_planning(
     assert s.errors == ()
     [message] = await alert_rows(world)
     assert T0 < message.created_ms < s.finished_ms
+
+
+# --- topics ----------------------------------------------------------------------------------
+
+
+async def set_topic(world: World, issue_id: int, topic: str | None) -> None:
+    async with world.engine.begin() as conn:
+        await conn.execute(
+            sa.update(schema.issues).where(schema.issues.c.id == issue_id).values(topic=topic)
+        )
+
+
+async def test_a_model_verdict_names_its_topic(world: World) -> None:
+    await world.configure()
+    world.add("app", [err("worker crashed: queue refused the connection")])
+    await world.run(T0)
+    [issue] = await world.issues()
+    assert issue.topic == "Synthetic topic g1"
+
+
+async def test_the_request_lists_the_topics_of_the_source_still_open(world: World) -> None:
+    await world.configure()
+    app = world.add("app", [err("app cannot reach its database")])
+    await world.run(T0)
+    [first] = await world.issues()
+    await set_topic(world, first.id, "Database unreachable")
+    world.log(app, [err("app lost its queue")], at_ms=T0 + MIN)
+    await world.run(T0 + 5 * MIN)
+    assert len(world.model.requests) == 2
+    assert world.data(1)["topics"] == ["Database unreachable"]
+    # A resolved issue's topic is not offered again.
+    async with world.engine.begin() as conn:
+        await conn.execute(
+            sa.update(schema.issues).where(schema.issues.c.id == first.id).values(status="resolved")
+        )
+    world.log(app, [err("app cannot write its cache")], at_ms=T0 + 6 * MIN)
+    await world.run(T0 + 10 * MIN)
+    assert "topics" not in world.data(2) or "Database unreachable" not in world.data(2)["topics"]
+
+
+async def test_open_issues_without_a_topic_get_one_and_nothing_else_changes(world: World) -> None:
+    await world.configure()
+    world.add("app", [err("app cannot reach its database")])
+    await world.run(T0)
+    [issue] = await world.issues()
+    # As an issue assessed before topics were asked for.
+    await set_topic(world, issue.id, None)
+    events_before = await world.verdict_events(issue.id)
+    world.model.script(Verdicts([verdict("g1", "alert", "A different summary.")]))
+    s = await world.run(T0 + 5 * MIN)
+    assert s.errors == ()
+    assert len(world.model.requests) == 2
+    [group] = world.data(1)["groups"]
+    assert group["reason"] == "topic"
+    after = await world.issue(issue.key)
+    # Only the topic is kept: the verdict, its severity and the history stand as they were.
+    assert after.topic == "Topic g1"
+    assert (after.status, after.severity, after.verdict) == ("open", issue.severity, issue.verdict)
+    assert await world.verdict_events(issue.id) == events_before
+    async with world.engine.connect() as conn:
+        queued = await conn.execute(sa.select(sa.func.count()).select_from(schema.alert_queue))
+        assert queued.scalar_one() == 0
+    # Once named, it is not sent again.
+    await world.run(T0 + 10 * MIN)
+    assert len(world.model.requests) == 2
+
+
+async def test_the_catch_up_leaves_issues_alone_when_no_model_answers(world: World) -> None:
+    await world.configure()
+    world.add("app", [err("app cannot reach its database")])
+    await world.run(T0)
+    [issue] = await world.issues()
+    await set_topic(world, issue.id, None)
+    before = issue.verdict
+    # Two answers that cannot be used, after which a pending issue would get a fallback.
+    world.model.script(RawText("not json"), RawText("not json"))
+    await world.run(T0 + 5 * MIN)
+    after = await world.issue(issue.key)
+    assert (after.verdict, after.status) == (before, "open")
+    # Tried and failed, it is not paid for again on every pass.
+    assert after.topic == ""
+    sent = len(world.model.requests)
+    await world.run(T0 + 10 * MIN)
+    assert len(world.model.requests) == sent
+
+
+async def test_the_catch_up_sends_nothing_the_owner_ignored_or_muted(world: World) -> None:
+    await world.configure()
+    world.add("app", [err("app cannot reach its database")])
+    world.add("web", [err("web cannot render the page")])
+    await world.run(T0)
+    app, web = await world.issues()
+    for issue in (app, web):
+        await set_topic(world, issue.id, None)
+    async with world.engine.begin() as conn:
+        await conn.execute(
+            sa.update(schema.issues).where(schema.issues.c.id == app.id).values(pin="ignore")
+        )
+        await conn.execute(
+            sa.update(schema.issues)
+            .where(schema.issues.c.id == web.id)
+            .values(muted_until_ms=T0 + DAY)
+        )
+    sent = len(world.model.requests)
+    await world.run(T0 + 5 * MIN)
+    assert len(world.model.requests) == sent
+
+
+async def test_the_catch_up_waits_its_turn_behind_new_issues(world: World) -> None:
+    await world.configure()
+    await world.setting("pipeline.triage_max_groups", 1)
+    world.add("app", [err("app cannot reach its database")])
+    await world.run(T0)
+    [old] = await world.issues()
+    await set_topic(world, old.id, None)
+    world.add("web", [err("web cannot render the page")])
+    await world.run(T0 + 5 * MIN)
+    # The one place went to the new issue.
+    assert len(world.model.requests) == 2
+    assert [g["reason"] for g in world.data(1)["groups"]] == ["new"]
+    assert (await world.issue(old.key)).topic is None

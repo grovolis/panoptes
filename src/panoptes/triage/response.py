@@ -17,6 +17,7 @@ from panoptes.triage.severity import Severity
 SUMMARY_LIMIT = 200
 CAUSE_LIMIT = 400
 NEXT_STEP_LIMIT = 400
+TOPIC_LIMIT = 60
 
 # 50 groups of the longest verdicts, each at its worst with every character escaped, is well
 # under this; a reply past it is not an answer to the request.
@@ -24,7 +25,9 @@ _MAX_REPLY = 256 * 1024
 # The reply is an object holding a list of objects: three levels, with room for a provider that
 # wraps it once. Python's parser recurses, so deeper input is refused before it sees it.
 _MAX_DEPTH = 6
-_KEYS = frozenset({"group", "severity", "summary", "cause", "next_step", "action", "action_reason"})
+_KEYS = frozenset(
+    {"group", "severity", "summary", "cause", "next_step", "action", "action_reason", "topic"}
+)
 
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x9b[0-?]*[ -/]*[@-~]")
 _SPACES = re.compile(r"[\n\t\u2028\u2029]")
@@ -46,6 +49,8 @@ class GroupVerdict:
     # Defaults for the verdicts Panoptes words itself, which suggest nothing.
     action: Action = Action.NONE
     action_reason: str = ""
+    # The model's name for the underlying problem, shared by the groups that are one problem.
+    topic: str = ""
 
 
 def tidy(text: str, limit: int) -> str:
@@ -56,6 +61,16 @@ def tidy(text: str, limit: int) -> str:
     text = _SPACES.sub(" ", text)
     text = _REMOVED.sub("", text)
     return text[:limit].strip()
+
+
+def revealed_topic(text: str) -> str:
+    """A topic once Strict has put its private values back, which makes it longer: cut between
+    words, so that no value is kept, shown or sent again in part."""
+    text = " ".join(tidy(text, len(text) + 1).split())
+    if len(text) <= TOPIC_LIMIT:
+        return text
+    cut = text[: TOPIC_LIMIT + 1].rsplit(" ", 1)[0]
+    return cut if len(cut) <= TOPIC_LIMIT else ""
 
 
 def parse_verdicts(text: str, ids: Mapping[str, int]) -> dict[int, GroupVerdict]:
@@ -110,6 +125,7 @@ def _entry(entry: Any) -> tuple[str, GroupVerdict]:
         tidy(entry["next_step"], NEXT_STEP_LIMIT),
         action,
         tidy(entry["action_reason"], ACTION_REASON_LIMIT),
+        " ".join(tidy(entry["topic"], TOPIC_LIMIT).split()),
     )
 
 

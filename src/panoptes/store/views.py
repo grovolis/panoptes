@@ -254,6 +254,10 @@ class IssueRow:
     summary: str | None
     # The key of the fold the issue would be shown in, whether or not there are enough to fold.
     fold: str | None
+    # The model's name for the underlying problem, written by a model and so shown only as text.
+    topic: str | None
+    # How many other issues of its source share its topic and are not resolved.
+    related: int
 
 
 @dataclass(frozen=True)
@@ -328,6 +332,8 @@ class IssueDetail:
     source_kind: str
     network: str | None
     image: str | None
+    # The other issues of its source with its topic, not resolved, at most `MAX_RELATED`.
+    related: list[IssueRow]
 
 
 def source_label(kind: str, name: str) -> str:
@@ -1363,6 +1369,36 @@ async def read_lanes(conn: AsyncConnection, *, now_ms: int, hours: int = MAX_LAN
 # --- issues ------------------------------------------------------------------------------------
 
 
+# The related issues an issue's page lists.
+MAX_RELATED = 50
+_TOPIC_PREFIX = "topic:"
+
+
+def _related_count() -> Any:
+    """How many other issues of the row's source share its topic, in any case, unresolved."""
+    c = issues.c
+    alias = issues.alias("other")
+    other = alias.c
+    return (
+        select(func.count())
+        .select_from(alias)
+        .where(
+            other.source_id == c.source_id,
+            other.topic.is_not(None),
+            other.topic != "",
+            func.lower(other.topic) == func.lower(c.topic),
+            other.status != _RESOLVED,
+            other.id != c.id,
+        )
+        .scalar_subquery()
+    )
+
+
+def topic_fold_key(source_id: int, topic_key: str) -> str:
+    """The fold of a source's issues with one topic, `topic:<source_id>:<topic in lower case>`."""
+    return f"{_TOPIC_PREFIX}{source_id}:{topic_key}"
+
+
 def _row_query() -> Any:
     c = issues.c
     return (
@@ -1390,6 +1426,10 @@ def _row_query() -> Any:
             _alert_sent_ms().label("alert_sent_ms"),
             c.key,
             func.json_extract(c.verdict, "$.summary").label("summary"),
+            c.topic,
+            # SQLite's lower, so that the key matches the folds counted in SQL.
+            func.lower(c.topic).label("topic_key"),
+            _related_count().label("related"),
         )
         .join(sources, sources.c.id == c.source_id)
         .outerjoin(streams, streams.c.id == c.stream_id)
@@ -1419,14 +1459,32 @@ def _issue_row(row: Any, now_ms: int) -> IssueRow:
         stream_pin=row.stream_pin,
         alert_sent_ms=row.alert_sent_ms,
         summary=_summary_line(row.summary),
-        fold=fold_key(
-            source_id=row.source_id,
-            stream_id=row.stream_id,
-            kind=row.kind,
-            key=row.key,
-            status=row.status,
-        ),
+        fold=_fold_of(row),
+        topic=row.topic,
+        related=row.related,
     )
+
+
+def _fold_of(row: Any) -> str | None:
+    """A check's fold first; else, for an issue with others of its topic, the topic's."""
+    checked = fold_key(
+        source_id=row.source_id,
+        stream_id=row.stream_id,
+        kind=row.kind,
+        key=row.key,
+        status=row.status,
+    )
+    if checked is not None or not row.topic or row.related == 0:
+        return checked
+    # The same issues `_topic_folds` counts: none resolved, and no observation of the source as
+    # a whole, which the checks' folds keep to themselves.
+    if row.status == _RESOLVED or _source_wide(row.kind, row.stream_id, row.key):
+        return None
+    return topic_fold_key(row.source_id, row.topic_key)
+
+
+def _source_wide(kind: str, stream_id: int | None, key: str) -> bool:
+    return kind == "observation" and stream_id is None and key.startswith("obs:")
 
 
 def _list_filters(
@@ -1438,9 +1496,12 @@ def _list_filters(
     min_level: int | None,
     kind: str | None,
     severity: str | None,
+    topic: str | None = None,
 ) -> list[Any]:
     c = issues.c
     found: list[Any] = []
+    if topic is not None:
+        found.append(func.lower(c.topic) == func.lower(topic))
     if status == "open":
         found.append(c.status != _RESOLVED)
     elif status == "resolved":
@@ -1488,7 +1549,30 @@ async def _folds(conn: AsyncConnection, filters: list[Any]) -> list[Fold]:
         )
         if key is not None:
             counts[key] = counts.get(key, 0) + 1
-    return [Fold(key, fold_label(key, n), n) for key, n in counts.items() if n >= FOLD_AT]
+    folds = [Fold(key, fold_label(key, n), n) for key, n in counts.items() if n >= FOLD_AT]
+    return folds + await _topic_folds(conn, filters)
+
+
+async def _topic_folds(conn: AsyncConnection, filters: list[Any]) -> list[Fold]:
+    """Each source's issues of one topic, two or more under the filters and not resolved. An
+    issue a check's fold holds stays in that one."""
+    c = issues.c
+    topic_key = func.lower(c.topic)
+    rows = await conn.execute(
+        select(c.source_id, topic_key.label("topic_key"), func.min(c.topic), func.count())
+        .where(
+            *filters,
+            c.status != _RESOLVED,
+            c.topic.is_not(None),
+            c.topic != "",
+            not_(and_(c.kind == "observation", c.stream_id.is_(None), c.key.startswith("obs:"))),
+        )
+        .group_by(c.source_id, topic_key)
+        .having(func.count() >= 2)
+        .order_by(func.max(c.id).desc())
+        .limit(MAX_FOLD_SCAN)
+    )
+    return [Fold(topic_fold_key(source_id, key), label, n) for source_id, key, label, n in rows]
 
 
 async def _totals(conn: AsyncConnection, now_ms: int) -> Totals:
@@ -1521,6 +1605,7 @@ async def list_issues(
     min_level: int | None = None,
     kind: str | None = None,
     severity: str | None = None,
+    topic: str | None = None,
     limit: int = 50,
     before_id: int | None = None,
 ) -> IssuePage:
@@ -1533,6 +1618,7 @@ async def list_issues(
         min_level=min_level,
         kind=kind,
         severity=severity,
+        topic=topic,
     )
     query = _row_query().where(*filters)
     if before_id is not None:
@@ -1614,6 +1700,21 @@ async def issue_detail(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> 
                 .limit(MAX_CHANGES)
             )
         ]
+    related: list[IssueRow] = []
+    if row.topic:
+        c = issues.c
+        found_related = await conn.execute(
+            _row_query()
+            .where(
+                c.source_id == row.source_id,
+                func.lower(c.topic) == func.lower(row.topic),
+                c.status != _RESOLVED,
+                c.id != row.id,
+            )
+            .order_by(c.last_seen_ms.desc(), c.id.desc())
+            .limit(MAX_RELATED)
+        )
+        related = [_issue_row(r, now_ms) for r in found_related]
     return IssueDetail(
         issue=_issue_row(row, now_ms),
         samples=samples,
@@ -1628,6 +1729,7 @@ async def issue_detail(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> 
         source_kind=row.source_kind,
         network=row.network,
         image=row.image,
+        related=related,
     )
 
 

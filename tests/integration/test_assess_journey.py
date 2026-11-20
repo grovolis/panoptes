@@ -95,6 +95,7 @@ async def test_the_owner_assesses_an_issue_found_while_learning(
                     "next_step": "Check who owns /data/app.db.",
                     "action": "fix",
                     "action_reason": "It will not recover until the permissions are fixed.",
+                    "topic": "A synthetic topic",
                 }
             ]
         )

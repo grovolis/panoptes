@@ -152,6 +152,7 @@ def test_schema_asks_for_exactly_the_keys_the_parser_takes() -> None:
         "next_step",
         "action",
         "action_reason",
+        "topic",
     ]
     assert item["properties"]["severity"]["enum"] == ["ignore", "digest", "alert"]
 
@@ -412,3 +413,30 @@ def test_a_key_line_masked_into_a_title_is_not_sent_in_pieces() -> None:
         sent = json.dumps(data_of(group(title=template(line))))
         pieces = {line[i : i + 12] for i in range(len(line) - 11)}
         assert not any(piece in sent for piece in pieces), line
+
+
+def test_the_topics_in_use_are_sent_redacted_hidden_and_cut() -> None:
+    made = build(
+        group(),
+        topics=["Disk filling up", "password=hunter2hunter2", "x" * 1_000],
+        hide=lambda s: s.replace("Disk", "<thing-1>"),
+    )
+    topics = json.loads(made.request.data)["topics"]
+    assert topics[0] == "<thing-1> filling up"
+    assert "hunter2hunter2" not in topics[1]
+    assert len(topics[2].encode()) <= 256
+
+
+def test_no_topics_means_no_topics_key() -> None:
+    assert "topics" not in json.loads(build(group()).request.data)
+
+
+def test_a_topic_never_carries_the_source_name_a_strict_request_hides() -> None:
+    made = build(
+        group(),
+        topics=["Docker-Host disk nearly full"],
+        hide_name=lambda name: "host-1",
+    )
+    sent = json.loads(made.request.data)
+    assert sent["stream"]["source"] == "host-1"
+    assert sent["topics"] == ["host-1 disk nearly full"]

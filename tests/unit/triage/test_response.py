@@ -19,6 +19,7 @@ def entry(group: Any = "g1", **changes: Any) -> dict[str, Any]:
         "next_step": "Look at the logs.",
         "action": "none",
         "action_reason": "Nothing to do in Panoptes.",
+        "topic": "Disk filling up",
     } | changes
 
 
@@ -36,6 +37,7 @@ def test_parse_accepts_a_valid_reply() -> None:
             "Look at the logs.",
             Action.NONE,
             "Nothing to do in Panoptes.",
+            "Disk filling up",
         ),
         12: GroupVerdict(
             Severity.ALERT,
@@ -44,6 +46,7 @@ def test_parse_accepts_a_valid_reply() -> None:
             "Look at the logs.",
             Action.NONE,
             "Nothing to do in Panoptes.",
+            "Disk filling up",
         ),
     }
 
@@ -175,6 +178,7 @@ def test_a_reply_is_read_against_the_groups_of_its_own_request() -> None:
             "Look at the logs.",
             Action.NONE,
             "Nothing to do in Panoptes.",
+            "Disk filling up",
         )
     }
 
@@ -208,3 +212,30 @@ def test_the_actions_reason_is_tidied_and_cut() -> None:
     found = parse_verdicts(reply(entry(action_reason="x\n" + "y" * 300), entry("g2")), IDS)
     assert len(found[11].action_reason) == 200
     assert "\n" not in found[11].action_reason
+
+
+def test_a_topic_is_tidied_to_one_short_line() -> None:
+    found = parse_verdicts(
+        reply(entry(topic="Apple TV\nconnection " + "x" * 100), entry("g2", topic="")), IDS
+    )
+    assert "\n" not in found[11].topic
+    assert len(found[11].topic) <= 60
+    assert found[11].topic.startswith("Apple TV connection")
+    # An empty topic is an answer: the issue is related to nothing.
+    assert found[12].topic == ""
+
+
+def test_a_verdict_without_a_topic_is_refused() -> None:
+    without = {k: v for k, v in entry().items() if k != "topic"}
+    with pytest.raises(InvalidVerdicts):
+        parse_verdicts(reply(without, entry("g2")), IDS)
+
+
+def test_a_revealed_topic_is_cut_between_words_never_inside_a_value() -> None:
+    from panoptes.triage.response import revealed_topic
+
+    long = "Certificate renewal failing for the reverse proxy storage-node-1.lan"
+    kept = revealed_topic(long)
+    assert len(kept) <= 60
+    assert kept == "Certificate renewal failing for the reverse proxy"
+    assert revealed_topic("Disk filling up") == "Disk filling up"

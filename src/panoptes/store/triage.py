@@ -5,7 +5,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import func, insert, or_, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
@@ -157,6 +157,80 @@ async def pending_issues(conn: AsyncConnection, hour_ms: int) -> list[PendingIss
     return [_pending(row) for row in rows]
 
 
+# The topics a request names, newest first: enough to reuse, few enough to read.
+MAX_TOPICS = 30
+
+
+async def open_topics(conn: AsyncConnection, source_ids: Collection[int]) -> dict[int, list[str]]:
+    """Each source's topics among its issues not resolved, newest first, each once whatever its
+    case, at most `MAX_TOPICS`."""
+    i = issues.c
+    found: dict[int, list[str]] = {}
+    if not source_ids:
+        return found
+    newest = func.max(i.last_seen_ms)
+    rows = await conn.execute(
+        select(i.source_id, func.min(i.topic).label("topic"), newest)
+        .where(
+            i.source_id.in_(list(source_ids)),
+            i.status != str(Status.RESOLVED),
+            i.topic.is_not(None),
+            i.topic != "",
+        )
+        .group_by(i.source_id, func.lower(i.topic))
+        .order_by(i.source_id, newest.desc())
+    )
+    for row in rows:
+        kept = found.setdefault(row.source_id, [])
+        if len(kept) < MAX_TOPICS:
+            kept.append(row.topic)
+    return found
+
+
+async def topic_less_issues(
+    conn: AsyncConnection, hour_ms: int, now_ms: int, limit: int
+) -> list[PendingIssue]:
+    """Open issues a model assessed before topics were asked for, of sources no longer
+    learning, the most recently seen first, at most `limit`. One the owner pinned to ignore, on
+    its own or through its stream, or muted is never sent, as a pass sends neither."""
+    i = issues.c
+    rows = await conn.execute(
+        _pending_select(hour_ms)
+        .where(
+            i.status == str(Status.OPEN),
+            i.topic.is_(None),
+            func.json_extract(i.verdict, "$.by") == "model",
+            sources.c.learning_until_ms <= now_ms,
+            func.coalesce(i.pin, streams.c.pin, "") != "ignore",
+            or_(i.muted_until_ms.is_(None), i.muted_until_ms <= now_ms),
+        )
+        .order_by(i.last_seen_ms.desc(), i.id.desc())
+        .limit(max(0, limit))
+    )
+    return [_pending(row) for row in rows]
+
+
+async def keep_topic(conn: AsyncConnection, issue_id: int, topic: str) -> bool:
+    """Give an open issue with no topic yet the one named for it, leaving its verdict as it
+    is; whether it was written. One changed meanwhile keeps what it has."""
+    i = issues.c
+    result = await conn.execute(
+        update(issues)
+        .where(i.id == issue_id, i.topic.is_(None), i.status == str(Status.OPEN))
+        .values(topic=topic_text(topic))
+    )
+    return result.rowcount > 0
+
+
+async def give_up_topics(conn: AsyncConnection, issue_ids: Collection[int]) -> None:
+    """Mark issues whose topic could not be had as having none, so that they are not paid for
+    again on every pass."""
+    for chunk in _chunks(issue_ids):
+        await conn.execute(
+            update(issues).where(issues.c.id.in_(chunk), issues.c.topic.is_(None)).values(topic="")
+        )
+
+
 async def issue_for_triage(
     conn: AsyncConnection, issue_id: int, hour_ms: int
 ) -> PendingIssue | None:
@@ -224,6 +298,14 @@ class Verdict:
     # What the model suggested the owner does, for a verdict a model wrote.
     action: Action | None = None
     action_reason: str = ""
+    # The model's name for the underlying problem; None for a verdict no model wrote, which
+    # leaves the issue's topic as it was.
+    topic: str | None = None
+
+
+def topic_text(topic: str) -> str:
+    """A topic as kept and compared: its words, one space apart."""
+    return " ".join(topic.split())
 
 
 @dataclass(frozen=True)
@@ -303,6 +385,7 @@ async def write_verdict(
             verdict=body,
             severity=_effective(str(verdict.base)),
             triaged_ms=now_ms,
+            **({} if verdict.topic is None else {"topic": topic_text(verdict.topic)}),
         )
         .returning(issues.c.severity, issues.c.muted_until_ms)
     )

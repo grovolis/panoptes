@@ -93,6 +93,8 @@ async def test_issue_row_has_every_field(signed_in: AsyncClient, seed: Seed) -> 
         "alert_sent_ms": None,
         "summary": None,
         "fold": None,
+        "topic": None,
+        "related": 0,
     }
     first = body["issues"][0]
     assert (first["id"], first["stream"], first["hard_rule"], first["level"]) == (
@@ -452,6 +454,7 @@ def answered(action: str) -> Verdicts:
                 "next_step": "Restart it.",
                 "action": action,
                 "action_reason": "A reason.",
+                "topic": "A synthetic topic",
             }
         ]
     )
@@ -525,3 +528,95 @@ async def test_agent_details_only_for_fix(signed_in: AsyncClient, seed: Seed) ->
     assert "ERROR fix" in fixed["agent_details"].split("untrusted", 2)[2]
     assert (await signed_in.get(f"/api/issues/{mute}")).json()["agent_details"] is None
     assert "model" in fixed
+
+
+async def test_issues_of_one_host_with_the_same_topic_are_related_and_fold(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    nas = await seed.source("nas")
+    other = await seed.source("other")
+    app = await seed.stream(nas, "app")
+    lib = await seed.stream(nas, "lib")
+    elsewhere = await seed.stream(other, "app")
+    a = await seed.issue(nas, app, "ERROR connection lost", topic="Apple TV connection")
+    b = await seed.issue(nas, lib, "WARNING response without request", topic="apple tv connection")
+    c = await seed.issue(nas, app, "ERROR reconnected", topic="Apple TV connection")
+    done = await seed.issue(nas, app, "ERROR old", topic="Apple TV connection", status="resolved")
+    alone = await seed.issue(nas, app, "ERROR disk", topic="Disk filling up")
+    blank = await seed.issue(nas, app, "ERROR blank", topic="")
+    far = await seed.issue(other, elsewhere, "ERROR far", topic="Apple TV connection")
+    body = (await signed_in.get("/api/issues")).json()
+    rows = {i["id"]: i for i in body["issues"]}
+    key = f"topic:{nas}:apple tv connection"
+    # Related: same host, same topic whatever its case, not resolved, not itself.
+    assert [rows[i]["related"] for i in (a, b, c)] == [2, 2, 2]
+    assert [rows[i]["fold"] for i in (a, b, c)] == [key] * 3
+    assert rows[b]["topic"] == "apple tv connection"
+    assert (rows[alone]["related"], rows[alone]["fold"]) == (0, None)
+    assert (rows[blank]["related"], rows[blank]["fold"]) == (0, None)
+    assert rows[far]["related"] == 0
+    [fold] = [f for f in body["folds"] if f["key"].startswith("topic:")]
+    assert fold["key"] == key and fold["count"] == 3
+    assert fold["label"].lower() == "apple tv connection"
+    # The filter by topic lists a host's set, as the fold's link to the rest does.
+    listed = (
+        await signed_in.get(
+            "/api/issues", params={"source_id": nas, "topic": "APPLE TV connection"}
+        )
+    ).json()
+    assert sorted(i["id"] for i in listed["issues"]) == sorted([a, b, c])
+    with_resolved = (
+        await signed_in.get(
+            "/api/issues",
+            params={"source_id": nas, "topic": "Apple TV connection", "status": "all"},
+        )
+    ).json()
+    assert done in [i["id"] for i in with_resolved["issues"]]
+    # Under a filter that leaves one of the set, there is nothing to fold.
+    one = (await signed_in.get("/api/issues", params={"q": "reconnected"})).json()
+    assert [f for f in one["folds"] if f["key"].startswith("topic:")] == []
+
+
+async def test_the_detail_lists_the_related_issues(signed_in: AsyncClient, seed: Seed) -> None:
+    nas = await seed.source("nas")
+    app = await seed.stream(nas, "app")
+    a = await seed.issue(nas, app, "ERROR connection lost", topic="Apple TV connection")
+    b = await seed.issue(nas, app, "ERROR reconnected", topic="Apple TV connection")
+    await seed.issue(nas, app, "ERROR old", topic="Apple TV connection", status="resolved")
+    body = (await signed_in.get(f"/api/issues/{a}")).json()
+    assert body["related"] == 1
+    assert [r["id"] for r in body["related_issues"]] == [b]
+    assert body["related_issues"][0]["title"] == "ERROR reconnected"
+    lone = await seed.issue(nas, app, "ERROR disk")
+    assert (await signed_in.get(f"/api/issues/{lone}")).json()["related_issues"] == []
+
+
+async def test_a_topic_filter_out_of_bounds_is_refused(signed_in: AsyncClient) -> None:
+    r = await signed_in.get("/api/issues", params={"topic": "x" * 61})
+    assert r.status_code == 422
+    assert r.json()["detail"] == "topic must be 1 to 60 characters."
+
+
+async def test_a_topic_fold_counts_exactly_the_rows_that_carry_its_key(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    nas = await seed.source("nas")
+    app = await seed.stream(nas, "app")
+    topic = "Apple TV connection"
+    a = await seed.issue(nas, app, "ERROR one", topic=topic)
+    b = await seed.issue(nas, app, "ERROR two", topic=topic)
+    gone = [
+        await seed.issue(nas, app, f"ERROR gone {n}", topic=topic, status="resolved")
+        for n in range(3)
+    ]
+    # A check of the host as a whole that no fold words describe.
+    down = await seed.observation(nas, None, "unreachable", topic=topic)
+    body = (await signed_in.get("/api/issues", params={"status": "all"})).json()
+    key = f"topic:{nas}:apple tv connection"
+    carrying = sorted(i["id"] for i in body["issues"] if i["fold"] == key)
+    assert carrying == sorted([a, b])
+    [fold] = [f for f in body["folds"] if f["key"] == key]
+    assert fold["count"] == len(carrying)
+    rows = {i["id"]: i for i in body["issues"]}
+    assert all(rows[g]["fold"] is None for g in gone)
+    assert rows[down]["fold"] is None

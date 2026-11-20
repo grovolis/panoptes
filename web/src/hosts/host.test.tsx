@@ -196,6 +196,8 @@ function issue(overrides: Record<string, unknown> = {}) {
     alert_sent_ms: null,
     summary: "The standby is behind and the gap has grown for an hour.",
     fold: null,
+    topic: null,
+    related: 0,
     ...overrides,
   };
 }

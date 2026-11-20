@@ -3773,16 +3773,26 @@ button.irow {
 }
 
 /* What is ticked is acted on from a bar before the rows, held at the top of
-   the window while the list runs on under it. */
-.bulk-bar {
+   the window while the list runs on under it; the offer to resolve related
+   issues stacks with it rather than over it. */
+.list-bars {
   position: sticky;
   top: var(--s3);
   z-index: 2;
+  display: grid;
+  gap: var(--s2);
+  margin-bottom: var(--s4);
+}
+
+.list-bars:empty {
+  display: none;
+}
+
+.bulk-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s2) var(--s3);
-  margin-bottom: var(--s4);
   padding: var(--s3) var(--s4);
 }
 
@@ -4298,6 +4308,67 @@ a.btn.quiet:hover {
 .issue-page .changes time {
   color: var(--ink2);
   font-size: 13px;
+}
+
+/* The other issues of the host with this one's topic. The list ends with
+   room of its own, since the panel is a boxed card. */
+.issue-page .related {
+  margin: 0;
+  padding: 0 var(--s4) var(--s2);
+  list-style: none;
+}
+
+.issue-page .related li {
+  display: grid;
+  gap: 2px;
+  padding: var(--s3) 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.issue-page .related li:last-child {
+  border-bottom: 0;
+}
+
+.issue-page .related a {
+  font-weight: 600;
+}
+
+.issue-page .related .m {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  color: var(--ink2);
+  font-size: var(--t-13);
+}
+
+.issue-page .related .s {
+  color: var(--ink2);
+  font-size: var(--t-13);
+}
+
+.related-offer {
+  display: grid;
+  gap: var(--s2);
+  margin: 0 var(--s4) var(--s2);
+  padding: var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--sunk);
+}
+
+.related-offer p {
+  margin: 0;
+  font-weight: 600;
+}
+
+.related-offer .actions {
+  align-items: center;
+}
+
+.topic-filter {
+  grid-column: 1 / -1;
+  margin: 0;
 }
 
 /* History, newest first, as a timeline: when, a mark for what kind of step,
