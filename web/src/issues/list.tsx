@@ -139,7 +139,7 @@ function filtersOf(query: URLSearchParams): Filters {
     level: oneOf(query.get("level"), MIN_LEVELS),
     kind: oneOf(query.get("kind"), KINDS),
     severity: oneOf(query.get("severity"), SEVERITIES),
-    group: group === "state" || group === "none" ? group : "host",
+    group: group === "host" || group === "none" ? group : "state",
   };
 }
 
@@ -152,7 +152,7 @@ function address(filters: Filters): string {
   if (filters.level !== "") query.set("level", filters.level);
   if (filters.kind !== "") query.set("kind", filters.kind);
   if (filters.severity !== "") query.set("severity", filters.severity);
-  if (filters.group !== "host") query.set("group", filters.group);
+  if (filters.group !== "state") query.set("group", filters.group);
   const search = query.toString();
   return search === "" ? "/issues" : `/issues?${search}`;
 }
@@ -823,7 +823,7 @@ export function IssueList() {
   const query = useQuery();
   const filters = filtersOf(query);
   // The grouping is the page's own, so a change of it reads nothing again.
-  const key = address({ ...filters, group: "host" });
+  const key = address({ ...filters, group: "state" });
   const sources = useSources();
   // For each host's words and its mini lane.
   const { lanes } = useLanes(MINI_HOURS);

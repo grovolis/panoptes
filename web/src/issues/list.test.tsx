@@ -263,7 +263,7 @@ test("test_grouped_by_host_under_networks", async () => {
           severity: "digest",
         }),
       ]),
-    "/issues",
+    "/issues?group=host",
     streamsDashboard(sources),
   );
   await issueLink("Slow queries");
@@ -337,7 +337,7 @@ test("a host's heading reads as the overview and the Hosts page read it", async 
       },
     }),
   );
-  window.history.replaceState(null, "", "/issues");
+  window.history.replaceState(null, "", "/issues?group=host");
   render(<App />);
   const [mark, word] = hostWords({ state: "attention" }, lane);
   expect([mark, word]).toEqual(["down", "Serious, app"]);
@@ -359,7 +359,7 @@ test("a host's heading reads as the overview and the Hosts page read it", async 
 });
 
 test("hosts without a network are headed by host alone", async () => {
-  open(() => page([row()]));
+  open(() => page([row()]), "/issues?group=host");
   await issueLink("Device not responding");
   expect(
     screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent),
@@ -380,12 +380,10 @@ test("test_group_by_state_and_none", async () => {
   );
   await issueLink("Quiet one");
   const group = screen.getByLabelText("Group by");
-  expect(group).toHaveValue("host");
-  expect(optionsOf(group)).toEqual(["by host", "by state", "not at all"]);
-
-  fireEvent.change(group, { target: { value: "state" } });
-  expect(window.location.search).toBe("?group=state");
+  // By state is the default, so what needs attention leads whatever was recorded since.
   expect(group).toHaveValue("state");
+  expect(window.location.search).toBe("");
+  expect(optionsOf(group)).toEqual(["by host", "by state", "not at all"]);
   const headings = screen
     .getAllByRole("heading", { level: 2 })
     .map((h) => h.textContent);
@@ -418,12 +416,19 @@ test("test_group_by_state_and_none", async () => {
   ]);
 
   fireEvent.change(group, { target: { value: "host" } });
+  expect(window.location.search).toBe("?group=host");
+  expect(group).toHaveValue("host");
+  expect(
+    screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent),
+  ).toEqual(["nas"]);
+
+  fireEvent.change(group, { target: { value: "state" } });
   expect(window.location.search).toBe("");
   // Grouping is the page's own; the hub is not asked again.
   expect(fetched.to("GET /api/issues")).toHaveLength(1);
 });
 
-test("a grouping in the address opens the list on it, and anything else is by host", async () => {
+test("a grouping in the address opens the list on it, and anything else is by state", async () => {
   open(() => page([row()]), "/issues?kind=log&group=none");
   await issueLink("Device not responding");
   expect(screen.queryAllByRole("heading", { level: 2 })).toHaveLength(0);
@@ -432,13 +437,13 @@ test("a grouping in the address opens the list on it, and anything else is by ho
   expect(document.querySelectorAll(".surface.igroup")).toHaveLength(1);
 });
 
-test("a grouping the page does not know is by host", async () => {
+test("a grouping the page does not know is by state", async () => {
   open(() => page([row()]), "/issues?group=sideways");
   await issueLink("Device not responding");
-  expect(screen.getByLabelText("Group by")).toHaveValue("host");
+  expect(screen.getByLabelText("Group by")).toHaveValue("state");
   expect(
     screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent),
-  ).toEqual(["nas"]);
+  ).toEqual(["New"]);
 });
 
 test("test_a_fold_is_one_row_that_opens", async () => {
@@ -661,7 +666,7 @@ test("the filters read as one sentence of inline selects, each kept labelled", a
   const picks = within(sentence).getAllByRole("combobox");
   expect(
     picks.map((p) => (p as HTMLSelectElement).selectedOptions[0]?.textContent),
-  ).toEqual(["open", "every kind", "every host", "any level", "by host"]);
+  ).toEqual(["open", "every kind", "every host", "any level", "by state"]);
   expect(picks.map((p) => p.getAttribute("aria-label") ?? "")).toEqual(
     picks.map(() => ""),
   );
@@ -766,7 +771,7 @@ test("a host's card has a mini lane of its last day, and a host with no lane has
       },
     }),
   );
-  window.history.replaceState(null, "", "/issues");
+  window.history.replaceState(null, "", "/issues?group=host");
   render(<App />);
   const db = (
     await screen.findByRole("heading", { level: 2, name: "db-1" })
@@ -956,12 +961,12 @@ test("filters in the address open the list on them, and an empty list says so pe
 });
 
 test("clearing the filters keeps the grouping", async () => {
-  open(() => page([]), "/issues?kind=log&group=state");
+  open(() => page([]), "/issues?kind=log&group=host");
   fireEvent.click(
     await screen.findByRole("link", { name: "Clear the filters" }),
   );
   expect(await screen.findByText("No open issues.")).toBeInTheDocument();
-  expect(window.location.search).toBe("?group=state");
+  expect(window.location.search).toBe("?group=host");
 });
 
 test("a row shows its state in words, its summary, and hostile text as text", async () => {
