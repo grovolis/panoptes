@@ -76,6 +76,8 @@ function need(overrides: Body = {}): Body {
     alert_sent_ms: null,
     summary: null,
     fold: null,
+    topic: null,
+    related: 0,
     folded: 1,
     ...overrides,
   };

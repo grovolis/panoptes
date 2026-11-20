@@ -20,10 +20,12 @@ import {
   messageOf,
   PageHead,
   Panel,
+  State,
   useAction,
   useTitle,
 } from "../ui";
 import { Actions, pinned, PinSelect } from "./actions";
+import { type ListAction, outcomeText, runAction } from "./list-actions";
 
 export type Pin = "alert" | "digest" | "ignore";
 
@@ -51,6 +53,10 @@ export type IssueRow = {
   summary: string | null;
   // The fold the issue would be shown in when there are enough of its kind.
   fold: string | null;
+  // The model's name for the underlying problem, shown only as text.
+  topic: string | null;
+  // How many other issues of its host share its topic and are not resolved.
+  related: number;
 };
 
 // Every key can be null: the hub passes on what the stored verdict holds.
@@ -90,6 +96,8 @@ export type IssueDetail = IssueRow & {
   source_learning_until_ms: number;
   model?: ModelStatus;
   agent_details?: string | null;
+  // The other issues of its host with its topic, not resolved.
+  related_issues?: IssueRow[];
 };
 
 type Shown =
@@ -233,6 +241,7 @@ function Line(props: { issue: IssueDetail }) {
       : null;
   const facts = [
     issue.hard_rule && <Fact>Serious</Fact>,
+    issue.topic !== null && issue.topic !== "" && <Fact>{issue.topic}</Fact>,
     issue.muted && <Fact>{mutedWord(issue)}</Fact>,
     issue.pin !== null && <Fact>{`Pinned to ${issue.pin}`}</Fact>,
     issue.flapping && <Fact>Keeps coming back</Fact>,
@@ -732,6 +741,80 @@ function Details(props: {
   );
 }
 
+// Where the related issues are listed as a set.
+export function relatedHref(issue: IssueRow): string {
+  const query = new URLSearchParams({
+    source: String(issue.source.id),
+    topic: issue.topic ?? "",
+    group: "none",
+  });
+  return `/issues?${query.toString()}`;
+}
+
+// The other issues of the host the model gave the same topic. Once this one
+// is resolved, those still open are offered for resolving too, never done
+// without the owner's word.
+function Related(props: {
+  issue: IssueDetail;
+  onResolved: (text: string) => void;
+}) {
+  const { issue } = props;
+  const related = issue.related_issues ?? [];
+  const action = useAction();
+  if (related.length === 0 || issue.topic === null) return null;
+  const offer = issue.status === "resolved";
+  return (
+    <Panel title="Related issues" aside={issue.topic}>
+      {offer && (
+        <div
+          class="related-offer"
+          role="group"
+          aria-label="Related issues still open"
+        >
+          <p>
+            {related.length === 1
+              ? "1 related issue is still open."
+              : `${count(related.length)} related issues are still open.`}
+          </p>
+          <div class="actions">
+            <Button
+              disabled={action.busy}
+              onClick={() => {
+                void action.run(async () => {
+                  const resolve: ListAction = { kind: "resolve" };
+                  const outcome = await runAction(related, resolve);
+                  props.onResolved(outcomeText(resolve, outcome));
+                });
+              }}
+            >
+              Resolve them too
+            </Button>
+            <Link href={relatedHref(issue)}>Show them</Link>
+          </div>
+          <ErrorAlert message={action.error} />
+        </div>
+      )}
+      <ul class="related">
+        {related.map((other) => {
+          const [mark, word] = issueState(other);
+          return (
+            <li key={other.id}>
+              <Link href={`/issues/${String(other.id)}`}>
+                <Pattern text={other.title} />
+              </Link>
+              <span class="m">
+                <State mark={mark}>{word}</State>
+                {other.stream !== null && <span>{other.stream.name}</span>}
+              </span>
+              {other.summary !== null && <span class="s">{other.summary}</span>}
+            </li>
+          );
+        })}
+      </ul>
+    </Panel>
+  );
+}
+
 function Changes(props: { changes: Change[] }) {
   return (
     <Panel title="Related changes">
@@ -846,6 +929,7 @@ function Loaded(props: {
   onDone: (row: IssueRow, text: string, undo?: () => void) => void;
   onStreamPinned: (pin: Pin | null) => void;
   onAssessed: (issue: IssueDetail) => void;
+  onRelatedResolved: (text: string) => void;
   result: string | null;
 }) {
   const { issue } = props;
@@ -904,6 +988,7 @@ function Loaded(props: {
             onDone={props.onDone}
             onStreamPinned={props.onStreamPinned}
           />
+          <Related issue={issue} onResolved={props.onRelatedResolved} />
           {issue.stream !== null && <Changes changes={issue.changes} />}
         </div>
       </div>
@@ -1015,6 +1100,12 @@ export function Issue(props: { id: string }) {
             setResult(pinned(pin));
             // The live region says it, so the toast does not.
             toast(pinned(pin), undefined, { announce: false });
+            void load(true);
+          }}
+          onRelatedResolved={(text) => {
+            if (!here()) return;
+            setResult(text);
+            toast(text, undefined, { announce: false });
             void load(true);
           }}
           onAssessed={(issue) => {

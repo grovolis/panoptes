@@ -49,6 +49,8 @@ function row(overrides: Body = {}): Body {
     alert_sent_ms: null,
     summary: null,
     fold: null,
+    topic: null,
+    related: 0,
     ...overrides,
   };
 }
@@ -1758,4 +1760,139 @@ test("ticks given before the list draws again all count", async () => {
   expect(
     screen.getByRole("group", { name: "Selected issues" }),
   ).toHaveTextContent("2 selected");
+});
+
+// --- related issues -------------------------------------------------------------------
+
+const TOPIC_KEY = "topic:1:apple tv connection";
+
+test("a host's issues with one topic are one row that opens", async () => {
+  open(() =>
+    page(
+      [
+        row({
+          id: 9,
+          title: "Connection lost",
+          topic: "Apple TV connection",
+          related: 2,
+          fold: TOPIC_KEY,
+        }),
+        row({
+          id: 8,
+          title: "Response without a request",
+          topic: "Apple TV connection",
+          related: 2,
+          fold: TOPIC_KEY,
+        }),
+      ],
+      { folds: [{ key: TOPIC_KEY, label: "Apple TV connection", count: 3 }] },
+    ),
+  );
+  const fold = await screen.findByRole("button", {
+    name: /Apple TV connection/,
+  });
+  expect(fold).toHaveTextContent("Related issues");
+  expect(fold).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(fold);
+  expect(screen.getByRole("link", { name: /Connection lost/ })).toBeVisible();
+  expect(
+    screen.getByRole("link", { name: "and 1 more related" }),
+  ).toHaveAttribute(
+    "href",
+    "/issues?source=1&topic=Apple+TV+connection&group=none",
+  );
+});
+
+test("a topic in the address narrows the list and says how to widen it", async () => {
+  const fetched = open(
+    () =>
+      page([
+        row({ id: 9, title: "Connection lost", topic: "Apple TV connection" }),
+      ]),
+    "/issues?source=1&topic=Apple+TV+connection&group=none",
+  );
+  await issueLink("Connection lost");
+  expect(query(fetched.to("GET /api/issues")[0] as Call).topic).toBe(
+    "Apple TV connection",
+  );
+  const note = screen.getByText(/Only issues about/);
+  expect(note).toHaveTextContent("Only issues about Apple TV connection.");
+  expect(
+    within(note).getByRole("link", { name: "Show every topic" }),
+  ).toHaveAttribute("href", "/issues?source=1&group=none");
+});
+
+test("resolving a row with related issues offers to resolve them too", async () => {
+  let reads = 0;
+  const fetched = open(
+    (call) => {
+      if (query(call).topic === "Apple TV connection") {
+        return page([
+          row({
+            id: 8,
+            title: "Response without a request",
+            topic: "Apple TV connection",
+          }),
+          row({ id: 7, title: "Reconnected", topic: "Apple TV connection" }),
+        ]);
+      }
+      reads += 1;
+      return page(
+        reads === 1
+          ? [
+              row({
+                id: 9,
+                title: "Connection lost",
+                topic: "Apple TV connection",
+                related: 2,
+              }),
+            ]
+          : [],
+      );
+    },
+    "/issues",
+    streamsDashboard(),
+    {
+      "POST /api/issues/9/resolve": {
+        body: row({ id: 9, status: "resolved" }),
+      },
+      "POST /api/issues/8/resolve": {
+        body: row({ id: 8, status: "resolved" }),
+      },
+      "POST /api/issues/7/resolve": {
+        body: row({ id: 7, status: "resolved" }),
+      },
+    },
+  );
+  await issueLink("Connection lost");
+  fireEvent.click(
+    within(rowOf("Connection lost")).getByRole("button", { name: "Resolve" }),
+  );
+  const offer = await screen.findByRole("group", {
+    name: "Related issues still open",
+  });
+  expect(offer).toHaveTextContent("2 related issues are still open.");
+  expect(fetched.to("POST /api/issues/8/resolve")).toHaveLength(0);
+  expect(
+    within(offer).getByRole("link", { name: "Show them" }),
+  ).toHaveAttribute(
+    "href",
+    "/issues?source=1&topic=Apple+TV+connection&group=none",
+  );
+  fireEvent.click(
+    within(offer).getByRole("button", { name: "Resolve them too" }),
+  );
+  await waitFor(() => {
+    expect(screen.getByRole("status")).toHaveTextContent("Resolved 2.");
+  });
+  expect(
+    fetched.calls.filter((c) => c.method === "POST").map((c) => c.path),
+  ).toEqual([
+    "/api/issues/9/resolve",
+    "/api/issues/8/resolve",
+    "/api/issues/7/resolve",
+  ]);
+  expect(
+    screen.queryByRole("group", { name: "Related issues still open" }),
+  ).toBeNull();
 });

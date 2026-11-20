@@ -37,6 +37,8 @@ function issue(overrides: Partial<IssueRow> = {}): IssueRow {
     alert_sent_ms: null,
     summary: null,
     fold: null,
+    topic: null,
+    related: 0,
     ...overrides,
   };
 }

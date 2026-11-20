@@ -98,6 +98,7 @@ function detail(overrides: Body = {}): Body {
     first_logged_ms: new Date(2026, 10, 3, 9, 12, 41).getTime(),
     last_logged_ms: NEWEST + 1_000,
     assessment: null,
+    related_issues: [],
     ...overrides,
   };
 }
@@ -1937,4 +1938,85 @@ test("a modified click on Issues opens the list as any link would", async () => 
   });
   expect(spy).not.toHaveBeenCalled();
   spy.mockRestore();
+});
+
+// --- related issues ----------------------------------------------------------------------
+
+const RELATED = [
+  row({
+    id: 43,
+    title: "Connection lost to the Apple TV",
+    topic: "Apple TV connection",
+  }),
+  row({
+    id: 44,
+    title: "Response without a request",
+    topic: "Apple TV connection",
+    status: "open",
+  }),
+];
+
+test("an issue with a topic shows it and lists its related issues", async () => {
+  open(
+    detail({
+      topic: "Apple TV connection",
+      related: 2,
+      related_issues: RELATED,
+    }),
+  );
+  const panel = await screen.findByRole("region", { name: "Related issues" });
+  expect(panel).toHaveTextContent("Apple TV connection");
+  expect(
+    within(panel)
+      .getAllByRole("link")
+      .map((a) => a.getAttribute("href")),
+  ).toEqual(["/issues/43", "/issues/44"]);
+  expect(line()).toHaveTextContent("Apple TV connection");
+});
+
+test("an issue with no related issues has no panel for them", async () => {
+  open(detail({ topic: "Disk filling up", related: 0, related_issues: [] }));
+  await screen.findByRole("heading", { level: 1 });
+  expect(screen.queryByRole("region", { name: "Related issues" })).toBeNull();
+});
+
+test("resolving an issue offers to resolve its related ones, and does only when asked", async () => {
+  const before = detail({
+    topic: "Apple TV connection",
+    related: 2,
+    related_issues: RELATED,
+  });
+  const after = { ...before, status: "resolved" };
+  const fetched = open([{ body: before }, { body: after }, { body: after }], {
+    "POST /api/issues/42/resolve": { body: { ...row(), status: "resolved" } },
+    "POST /api/issues/43/resolve": {
+      body: { ...RELATED[0], status: "resolved" },
+    },
+    "POST /api/issues/44/resolve": {
+      body: { ...RELATED[1], status: "resolved" },
+    },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Mark resolved" }));
+  const offer = await screen.findByRole("group", {
+    name: "Related issues still open",
+  });
+  expect(offer).toHaveTextContent("2 related issues are still open.");
+  expect(fetched.to("POST /api/issues/43/resolve")).toHaveLength(0);
+  expect(
+    within(offer).getByRole("link", { name: "Show them" }),
+  ).toHaveAttribute(
+    "href",
+    "/issues?source=1&topic=Apple+TV+connection&group=none",
+  );
+  fireEvent.click(
+    within(offer).getByRole("button", { name: "Resolve them too" }),
+  );
+  await result("Resolved 2.");
+  expect(
+    fetched.calls.filter((c) => c.method === "POST").map((c) => c.path),
+  ).toEqual([
+    "/api/issues/42/resolve",
+    "/api/issues/43/resolve",
+    "/api/issues/44/resolve",
+  ]);
 });
