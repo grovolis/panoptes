@@ -196,7 +196,8 @@ export function FiltersToggle(props: {
       type="button"
       class="filters-toggle"
       aria-expanded={props.open ? "true" : "false"}
-      aria-controls={props.controls}
+      // Only what is on the page can be named as what it shows.
+      aria-controls={props.open ? props.controls : undefined}
       onClick={props.onToggle}
     >
       Filters

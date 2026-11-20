@@ -234,18 +234,29 @@ test("below 720 px the list drops its tick boxes, its counts and its hint line",
   }
 });
 
-test("on the narrowest phones a row cuts its stream first and keeps a few characters of its host", () => {
+test("on a phone a row cuts its stream first and keeps a few characters of its host, and the narrowest wrap its strip under", () => {
   const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  const narrow = block(text, /@media \(max-width: 359px\) \{/);
-  // The strip and the rate wrap under rather than squeeze the host away.
-  expect(narrow).toMatch(/\.lrow-meta\s*\{[^}]*flex-wrap:\s*wrap;/);
-  expect(narrow).toMatch(
+  // Every phone width, not only the narrowest: a long host name never runs
+  // under the strip.
+  const phone = [...text.matchAll(/@media \(max-width: 719px\) \{/g)]
+    .map((m) => block(text.slice(m.index), /@media \(max-width: 719px\) \{/))
+    .join("\n");
+  expect(phone).toMatch(
     /\.lrow-what > \.lrow-stream\s*\{[^}]*flex-shrink:\s*100000;/,
   );
-  const host = /\.lrow-what > \.lrow-host\s*\{([^}]*)\}/.exec(narrow)?.[1];
+  const host = /\.lrow-what > \.lrow-host\s*\{([^}]*)\}/.exec(phone)?.[1];
+  expect(host).toMatch(/flex:\s*0 1 auto;/);
   expect(host).toMatch(/min-width:\s*[3-9]ch;/);
+  expect(host).toMatch(
+    /min-width:\s*calc-size\(max-content, min\(size, [3-9]ch\)\);/,
+  );
   expect(host).toMatch(/text-overflow:\s*ellipsis;/);
-  expect(host).toMatch(/overflow:\s*hidden;/);
+  expect(host).toMatch(/(^|[^-])overflow:\s*hidden;/);
+  expect(host).toMatch(/white-space:\s*nowrap;/);
+  // Only below 360 px do the strip and the rate wrap under.
+  expect(phone).not.toMatch(/\.lrow-meta\s*\{[^}]*flex-wrap:\s*wrap;/);
+  const narrow = block(text, /@media \(max-width: 359px\) \{/);
+  expect(narrow).toMatch(/\.lrow-meta\s*\{[^}]*flex-wrap:\s*wrap;/);
 });
 
 // The board's 32 px controls are for a fine pointer; a finger gets 44.

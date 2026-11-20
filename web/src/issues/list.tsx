@@ -68,7 +68,7 @@ import {
   SuggestBand,
   useLook,
 } from "./head";
-import { usePhone } from "./phone";
+import { OnPhone, usePhone } from "./phone";
 import {
   BulkBar,
   COPIED_DETAILS,
@@ -618,6 +618,8 @@ function SearchField(props: {
     };
   }, [text]);
   useEffect(() => {
+    // A phone has no keys to listen for.
+    if (phone) return;
     function key(event: KeyboardEvent) {
       if (event.key !== "/" || event.defaultPrevented) return;
       if (event.ctrlKey || event.metaKey || event.altKey) return;
@@ -629,7 +631,7 @@ function SearchField(props: {
     return () => {
       document.removeEventListener("keydown", key);
     };
-  }, []);
+  }, [phone]);
   return (
     <label class="searchbox">
       <svg
@@ -665,7 +667,7 @@ function SearchField(props: {
         aria-labelledby={nameId}
         type="search"
         placeholder="Search issues"
-        aria-keyshortcuts="/"
+        aria-keyshortcuts={phone ? undefined : "/"}
         maxLength={MAX_SEARCH}
         spellcheck={false}
         autocapitalize="off"
@@ -1062,7 +1064,8 @@ function applyRefocus(want: Refocus) {
     (
       same.querySelector<HTMLElement>(".lrow-undo") ??
       same.querySelector<HTMLElement>(".lrow-suggest") ??
-      same.querySelector<HTMLElement>("input[type=checkbox]")
+      same.querySelector<HTMLElement>("input[type=checkbox]") ??
+      same.querySelector<HTMLElement>(".lrow-words")
     )?.focus();
     return;
   }
@@ -1076,8 +1079,11 @@ function applyRefocus(want: Refocus) {
     return;
   }
   const next = items[Math.min(want.index, items.length - 1)];
-  const box = next?.querySelector<HTMLElement>("input[type=checkbox]");
-  if (box !== undefined && box !== null) box.focus();
+  // A phone's rows have no tick box; their words take the focus instead.
+  const target =
+    next?.querySelector<HTMLElement>("input[type=checkbox]") ??
+    next?.querySelector<HTMLElement>(".lrow-words");
+  if (target !== undefined && target !== null) target.focus();
   else document.querySelector<HTMLElement>(".issue-list .result")?.focus();
 }
 
@@ -1637,6 +1643,12 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   // reads and when the tab comes back, but never under the owner's hand.
   const run = useContext(RunContext);
   const waiting = useRef(false);
+  // Nothing is ticked on a phone: ticks given on a wider window would be
+  // out of sight and hold every read, so they go, with the bar's menus.
+  const phone = usePhone();
+  useEffect(() => {
+    if (phone) setSelected(new Set());
+  }, [phone]);
   const holding =
     selected.size > 0 || acting || clearing !== null || menus.size > 0;
   function again() {
@@ -1904,7 +1916,6 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   const extras = extraSet || adding;
   // On a phone the sentence and the chips sit behind Filters, open from the
   // start when a filter is set so that the list never hides why it is short.
-  const phone = usePhone();
   const [filtersOpen, setFiltersOpen] = useState(() => filtersSet(filters));
   const anySet = filtersSet(filters);
   useEffect(() => {
@@ -1912,7 +1923,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   }, [anySet]);
 
   return (
-    <>
+    <OnPhone.Provider value={phone}>
       <IssuesHead
         verdict={
           buckets === null
@@ -2189,7 +2200,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
           </OpenRow.Provider>
         </ListActions.Provider>
       )}
-    </>
+    </OnPhone.Provider>
   );
 }
 

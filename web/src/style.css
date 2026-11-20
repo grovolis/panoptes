@@ -4547,11 +4547,22 @@ td.title a {
     min-width: 0;
   }
 
+  /* The stream is cut first: against its factor the host's share of a cut
+     is below layout's rounding, so the host shows no ellipsis until the
+     stream is gone. The host then keeps a few characters, or the whole name
+     where it is shorter; calc-size is Chromium's alone, and Safari and
+     Firefox take the four characters before it. */
+  .lrow-what > .lrow-stream {
+    flex-shrink: 100000;
+  }
+
   .lrow-what > .lrow-host {
-    flex: none;
-    overflow: visible;
-    text-overflow: clip;
-    white-space: normal;
+    flex: 0 1 auto;
+    min-width: 4ch;
+    min-width: calc-size(max-content, min(size, 6ch));
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .lrow-meta > .lrow-activity {
@@ -4694,29 +4705,11 @@ td.title a {
 }
 
 /* On the narrowest phones the strip and the rate go under the type and the
-   host when they do not fit beside them; the stream is cut first, then the
-   host, which always keeps a few characters before its ellipsis. */
+   host when they do not fit beside them. */
 @media (max-width: 359px) {
   .lrow-meta {
     flex-wrap: wrap;
     row-gap: var(--s1);
-  }
-
-  .lrow-what > .lrow-stream {
-    flex-shrink: 100000;
-  }
-
-  /* Against the stream's factor the host's share of a cut is below layout's
-     rounding, so it shows no ellipsis until the stream is gone. */
-  .lrow-what > .lrow-host {
-    flex: 0 1 auto;
-    /* A few characters, or the whole name where it is shorter; a browser
-       without calc-size keeps four. */
-    min-width: 4ch;
-    min-width: calc-size(max-content, min(size, 6ch));
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 }
 

@@ -186,6 +186,8 @@ test("Filters says whether the filters show, and is offered only on a phone", ()
   );
   const button = screen.getByRole("button", { name: "Filters" });
   expect(button).toHaveAttribute("aria-expanded", "false");
+  // Closed, the filters are not on the page to be named.
+  expect(button).not.toHaveAttribute("aria-controls");
   fireEvent.click(button);
   expect(toggle).toHaveBeenCalledTimes(1);
   rerender(<FiltersToggle open controls="tools" onToggle={toggle} />);

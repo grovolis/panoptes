@@ -895,6 +895,95 @@ test("on a phone the filters start hidden while none is set, and the search offe
   expect(document.querySelector(".searchbox kbd")).toBeNull();
 });
 
+// A width that can change, as a window resized across 720 px does.
+function resizable() {
+  const listeners: (() => void)[] = [];
+  const media = {
+    matches: false,
+    addEventListener: (_: string, fn: () => void) => {
+      listeners.push(fn);
+    },
+    removeEventListener: (_: string, fn: () => void) => {
+      listeners.splice(listeners.indexOf(fn), 1);
+    },
+  };
+  vi.stubGlobal("matchMedia", () => media);
+  return {
+    listeners,
+    set(phone: boolean) {
+      media.matches = phone;
+      for (const fn of [...listeners]) fn();
+    },
+  };
+}
+
+test("rows ticked on a wide window are let go when it narrows to a phone, and the list reads again", async () => {
+  const width = resizable();
+  const fetched = open(() => page([row(), row({ id: 43, title: "Fan" })]));
+  await rowWords("Device not responding");
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: "Select Device not responding" }),
+  );
+  expect(screen.getByRole("group", { name: "Selected issues" })).toBeVisible();
+  width.set(true);
+  await waitFor(() => {
+    expect(screen.queryByRole("group", { name: "Selected issues" })).toBeNull();
+  });
+  // Nothing is held any more: a read of the hub's reads the rows again.
+  const reads = fetched.to("GET /api/issues").length;
+  window.dispatchEvent(new Event("focus"));
+  await waitFor(() => {
+    expect(fetched.to("GET /api/issues").length).toBeGreaterThan(reads);
+  });
+  width.set(false);
+  await waitFor(() => {
+    expect(
+      screen.getByRole("checkbox", { name: "Select Device not responding" }),
+    ).not.toBeChecked();
+  });
+});
+
+test("the list reads the width once, not once for each row", async () => {
+  const width = resizable();
+  open(() =>
+    page([
+      row(),
+      row({ id: 43, title: "Fan" }),
+      row({ id: 44, title: "Disk" }),
+    ]),
+  );
+  await rowWords("Disk");
+  expect(width.listeners).toHaveLength(1);
+});
+
+test("on a phone the search has no key, and the slash is left alone", async () => {
+  onPhone();
+  open(() => page([row()]));
+  await rowWords("Device not responding");
+  const search = screen.getByRole("searchbox", { name: "Search issues" });
+  expect(search).not.toHaveAttribute("aria-keyshortcuts");
+  fireEvent.keyDown(document.body, { key: "/" });
+  expect(document.activeElement).not.toBe(search);
+});
+
+test("on a phone, after resolving a whole group the focus goes to a row's words", async () => {
+  onPhone();
+  open(stoppedPages([stoppedRows([1, 2])], 2), "/issues", streamsDashboard(), {
+    "POST /api/issues/1/resolve": { body: row({ id: 1, status: "resolved" }) },
+    "POST /api/issues/2/resolve": { body: row({ id: 2, status: "resolved" }) },
+  });
+  await rowWords("Stopped 1");
+  press("Resolve all 2");
+  const box = (
+    await screen.findByRole("heading", { name: "Resolve 2 stopped issues?" })
+  ).closest(".confirm") as HTMLElement;
+  fireEvent.click(within(box).getByRole("button", { name: "Resolve them" }));
+  await screen.findByText("Resolved 2.", { selector: ".result" });
+  await waitFor(() => {
+    expect(document.activeElement).toHaveClass("lrow-words");
+  });
+});
+
 test("above 720 px there is no Filters button and the sentence always shows", async () => {
   open(() => page([row()]));
   await rowWords("Device not responding");
