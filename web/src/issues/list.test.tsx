@@ -1321,3 +1321,120 @@ test("ignoring from a row asks first and sends nothing until confirmed", async (
   });
   expect(fetched.to("POST /api/issues/9/ignore")).toHaveLength(1);
 });
+
+test("ticked rows are acted on together from the bar, in the order shown", async () => {
+  let reads = 0;
+  const fetched = open(
+    () => {
+      reads += 1;
+      return page(
+        reads === 1
+          ? [
+              row({ id: 9, title: "Disk is slow" }),
+              row({ id: 8, title: "Fan is loud" }),
+              row({ id: 7, title: "Left alone" }),
+            ]
+          : [row({ id: 7, title: "Left alone" })],
+      );
+    },
+    "/issues",
+    streamsDashboard(),
+    {
+      "POST /api/issues/9/resolve": {
+        body: row({ id: 9, status: "resolved" }),
+      },
+      "POST /api/issues/8/resolve": {
+        body: row({ id: 8, status: "resolved" }),
+      },
+    },
+  );
+  await issueLink("Disk is slow");
+  expect(screen.queryByRole("group", { name: "Selected issues" })).toBeNull();
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: "Select Disk is slow" }),
+  );
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Fan is loud" }));
+  const bar = screen.getByRole("group", { name: "Selected issues" });
+  expect(bar).toHaveTextContent("2 selected");
+  for (const name of ["Resolve", "Mute…", "Ignore patterns…", "Clear"]) {
+    expect(within(bar).getByRole("button", { name })).toBeInTheDocument();
+  }
+  fireEvent.click(within(bar).getByRole("button", { name: "Resolve" }));
+  await waitFor(() => {
+    expect(screen.getByRole("status")).toHaveTextContent("Resolved 2.");
+  });
+  expect(
+    fetched.calls.filter((c) => c.method === "POST").map((c) => c.path),
+  ).toEqual(["/api/issues/9/resolve", "/api/issues/8/resolve"]);
+  expect(screen.queryByRole("group", { name: "Selected issues" })).toBeNull();
+});
+
+test("ignoring ticked rows asks for the patterns it fits, skips the rest and names a failure", async () => {
+  const fetched = open(
+    () =>
+      page([
+        row({ id: 9, title: "Disk is slow" }),
+        row({ id: 8, title: "Fan is loud" }),
+        row({
+          id: 7,
+          title: "Lobby sensor",
+          kind: "observation",
+          stream: null,
+        }),
+      ]),
+    "/issues",
+    streamsDashboard(),
+    {
+      "POST /api/issues/9/ignore": { body: row({ id: 9, status: "resolved" }) },
+      "POST /api/issues/8/ignore": {
+        status: 409,
+        body: { detail: "This issue has no log pattern to ignore." },
+      },
+    },
+  );
+  await issueLink("Disk is slow");
+  for (const title of ["Disk is slow", "Fan is loud", "Lobby sensor"]) {
+    fireEvent.click(screen.getByRole("checkbox", { name: `Select ${title}` }));
+  }
+  const bar = screen.getByRole("group", { name: "Selected issues" });
+  fireEvent.click(
+    within(bar).getByRole("button", { name: "Ignore patterns…" }),
+  );
+  const confirm = within(bar).getByRole("group", {
+    name: "Ignore 2 patterns?",
+  });
+  expect(confirm).toHaveTextContent(/1 ticked issue is not a log pattern/);
+  expect(fetched.calls.filter((c) => c.method === "POST")).toHaveLength(0);
+  fireEvent.click(
+    within(confirm).getByRole("button", { name: "Ignore the patterns" }),
+  );
+  await waitFor(() => {
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Ignored 1 pattern. 1 skipped. 1 failed: This issue has no log pattern to ignore.",
+    );
+  });
+  expect(
+    fetched.calls.filter((c) => c.method === "POST").map((c) => c.path),
+  ).toEqual(["/api/issues/9/ignore", "/api/issues/8/ignore"]);
+});
+
+test("a change of filter or Clear empties the selection", async () => {
+  open(() => page([row({ id: 9, title: "Disk is slow" })]));
+  await issueLink("Disk is slow");
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: "Select Disk is slow" }),
+  );
+  const bar = screen.getByRole("group", { name: "Selected issues" });
+  fireEvent.click(within(bar).getByRole("button", { name: "Clear" }));
+  expect(screen.queryByRole("group", { name: "Selected issues" })).toBeNull();
+
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: "Select Disk is slow" }),
+  );
+  fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "log" } });
+  await issueLink("Disk is slow");
+  expect(
+    screen.getByRole("checkbox", { name: "Select Disk is slow" }),
+  ).not.toBeChecked();
+  expect(screen.queryByRole("group", { name: "Selected issues" })).toBeNull();
+});
