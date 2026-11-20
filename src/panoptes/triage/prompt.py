@@ -37,7 +37,8 @@ came back. "untriaged" is one first seen while no model was available. "baseline
 patterns learned when Panoptes was first installed. "hard_rule" is an observation that is always \
 reported whatever you say, so describe it as well as you can. "asked" is one the owner asked you \
 to assess; it may have been assessed before, and it may have stopped. "topic" is one assessed \
-before that is sent again only so that it gets a topic; assess it afresh all the same.
+before that is sent again only so that it gets a topic; assess it afresh all the same. "retry" \
+is one whose earlier assessment could not be read; assess it afresh.
 - "samples": a few redacted example lines with the time of each, and the lines around them when \
 they are available.
 - "changes": recent changes to the same stream, such as an image that changed or a container that \
