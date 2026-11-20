@@ -1635,6 +1635,50 @@ test("after a row's action the focus goes on to the next row, or stays on the ro
   });
 });
 
+test("after the last row's action the focus skips a fold's line for the rest", async () => {
+  const key = "4:repair:new";
+  const members = [0, 1].map((n) =>
+    row({
+      id: 30 - n,
+      title: `Repair ${String(n)}`,
+      stream: null,
+      kind: "observation",
+      level: null,
+      fold: key,
+    }),
+  );
+  const last = row({ id: 9, title: "Disk is slow", action: "resolve" });
+  let reads = 0;
+  open(
+    () => {
+      reads += 1;
+      return page(reads === 1 ? [...members, last] : members, {
+        folds: [{ key, label: "5 repairs are open", count: 5 }],
+      });
+    },
+    "/issues?group=host",
+    streamsDashboard(),
+    {
+      "POST /api/issues/9/resolve": {
+        body: row({ id: 9, status: "resolved" }),
+      },
+    },
+  );
+  fireEvent.click(await foldWords(key));
+  expect(
+    screen.getByRole("link", { name: "and 3 more of the same kind" }),
+  ).toBeVisible();
+  fireEvent.click(
+    within(rowOf("Disk is slow")).getByRole("button", { name: "Resolve" }),
+  );
+  // The last row left is the fold's last member, not its line for the rest.
+  await waitFor(() => {
+    expect(document.activeElement).toBe(
+      screen.getByRole("checkbox", { name: "Select Repair 1" }),
+    );
+  });
+});
+
 test("the bar comes before the rows and the count of ticked rows is announced", async () => {
   open(() =>
     page([

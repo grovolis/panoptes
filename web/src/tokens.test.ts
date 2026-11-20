@@ -222,6 +222,46 @@ test("no rule sets text in the third ink", () => {
   }
 });
 
+// The board's 32 px controls are for a fine pointer; a finger gets 44.
+test("the ledger's row and group buttons are touch-sized on a touch screen that nothing more specific undoes", () => {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const starts = [...text.matchAll(/@media \(pointer: coarse\) \{/g)].map(
+    (m) => m.index,
+  );
+  const coarse = starts
+    .map((at) => text.slice(at, text.indexOf("\n}", at)))
+    .join("\n");
+  expect(coarse).toMatch(
+    /\.lrow-suggest,\s*\.lhead > \.btn\s*\{[^}]*min-height:\s*44px;/,
+  );
+  expect(coarse).toMatch(
+    /\.lrow-chev\s*\{[^}]*width:\s*44px;[^}]*height:\s*44px;/,
+  );
+  // The touch rules come after the rules they override.
+  const touch = text.lastIndexOf("  .lrow-chev {");
+  for (const base of [
+    "\n.lrow-suggest {",
+    "\n.lrow-chev {",
+    "\n.lhead > .btn {",
+  ]) {
+    expect(text.indexOf(base), base).toBeGreaterThan(0);
+    expect(touch, base).toBeGreaterThan(text.indexOf(base));
+  }
+  // No more specific rule sets their size.
+  for (const rule of rules(css)) {
+    for (const selector of rule.selectors) {
+      if (!/\.lrow-suggest|\.lrow-chev|\.lhead > \.btn/.test(selector))
+        continue;
+      if (/^(\.lrow-suggest|\.lrow-chev|\.lhead > \.btn)$/.test(selector)) {
+        continue;
+      }
+      expect(rule.body, selector).not.toMatch(
+        /(^|[\s;])(min-)?(height|width):/,
+      );
+    }
+  }
+});
+
 test("no rule is left for a class the redesign deleted", () => {
   for (const name of DELETED_CLASSES) {
     expect(css, name).not.toMatch(new RegExp(`\\.${name}(?![\\w-])`));

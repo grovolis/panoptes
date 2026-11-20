@@ -314,6 +314,28 @@ test("the words and the chevron toggle and are not links", () => {
   expect(screen.getByText("Under").closest(".lrow-main")).toBeNull();
 });
 
+test("both toggles say whether the row is open, and the words name what they open", () => {
+  const closed = show(issue());
+  expect(part(closed.container, "chev")).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+  expect(part(closed.container, "words")).not.toHaveAttribute("aria-controls");
+  closed.unmount();
+
+  const opened = show(issue(), { open: true, children: <p>Under</p> });
+  expect(part(opened.container, "chev")).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+  const controls = part(opened.container, "words")?.getAttribute(
+    "aria-controls",
+  );
+  expect(document.getElementById(controls ?? "")).toContainElement(
+    screen.getByText("Under"),
+  );
+});
+
 test("a failure the hub gave for the row is said under it", () => {
   const { container } = show(issue(), {
     value: actions({ failures: new Map([[7, "The hub refused it."]]) }),

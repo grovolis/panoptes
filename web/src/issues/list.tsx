@@ -933,7 +933,12 @@ function FoldRows(props: {
           </div>
         </div>
         <div class="lrow-do">
-          <Chevron open={open} label={fold.label} onToggle={toggle} />
+          <Chevron
+            open={open}
+            label={fold.label}
+            controls={id}
+            onToggle={toggle}
+          />
         </div>
       </div>
       <ul id={id} class="rows" hidden={!open}>
@@ -946,7 +951,7 @@ function FoldRows(props: {
           />
         ))}
         {rest > 0 && (
-          <li class="lrow">
+          <li class="lrow lfold-rest">
             <p class="lrow-under">
               <Link
                 href={
@@ -1168,7 +1173,10 @@ type Refocus = {
 };
 
 function rowItems(): HTMLElement[] {
-  return Array.from(document.querySelectorAll<HTMLElement>("li.lrow"));
+  // A fold's line for the rest is a link, not a row to land on.
+  return Array.from(
+    document.querySelectorAll<HTMLElement>("li.lrow:not(.lfold-rest)"),
+  );
 }
 
 function applyRefocus(want: Refocus) {

@@ -3912,9 +3912,22 @@ td.title a {
   white-space: normal;
 }
 
+/* The board's 32 px controls are for a fine pointer; a finger gets 44. */
+@media (pointer: coarse) {
+  .lrow-suggest,
+  .lhead > .btn {
+    min-height: 44px;
+  }
+
+  .lrow-chev {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+/* Set in from the tick column, as what else a row shows under itself is. */
 .row-failure {
-  grid-column: 2;
-  margin: -6px 20px 12px;
+  margin: 0 var(--s3) 14px 60px;
   color: var(--red);
   font-size: var(--t-13);
 }

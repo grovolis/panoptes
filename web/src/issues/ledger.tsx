@@ -124,6 +124,7 @@ export function TypeWord(props: { issue: IssueRow }) {
 export function Chevron(props: {
   open: boolean;
   label: string;
+  controls?: string;
   onToggle: () => void;
 }) {
   return (
@@ -131,6 +132,8 @@ export function Chevron(props: {
       type="button"
       class="lrow-chev"
       aria-label={`${props.open ? "Close" : "Open"} ${props.label}`}
+      aria-expanded={props.open ? "true" : "false"}
+      aria-controls={props.controls}
       onClick={props.onToggle}
     >
       <svg
@@ -229,6 +232,10 @@ export function LedgerRow(props: {
   const { issue, context } = props;
   const value = useListActions();
   const headlineId = useId();
+  const openedId = useId();
+  // Only what is drawn under an open row can be named as what it opens.
+  const opened =
+    props.open && props.children != null && props.children !== false;
   const [ignoring, setIgnoring] = useState(false);
   const suggest = useRef<HTMLButtonElement>(null);
   const state = rowState(issue);
@@ -245,6 +252,7 @@ export function LedgerRow(props: {
           type="button"
           class="lrow-words"
           aria-expanded={props.open ? "true" : "false"}
+          aria-controls={opened ? openedId : undefined}
           onClick={props.onToggle}
         >
           <span class="lrow-l1">
@@ -280,7 +288,12 @@ export function LedgerRow(props: {
             onIgnore={setIgnoring}
             button={suggest}
           />
-          <Chevron open={props.open} label={label} onToggle={props.onToggle} />
+          <Chevron
+            open={props.open}
+            label={label}
+            controls={opened ? openedId : undefined}
+            onToggle={props.onToggle}
+          />
         </div>
       </div>
       {ignoring && (
@@ -293,7 +306,7 @@ export function LedgerRow(props: {
         />
       )}
       {failure !== undefined && <p class="row-failure">{failure}</p>}
-      {props.children}
+      {opened && <div id={openedId}>{props.children}</div>}
     </li>
   );
 }
