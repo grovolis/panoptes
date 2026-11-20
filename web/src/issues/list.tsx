@@ -71,8 +71,8 @@ type Filters = {
   source: string;
   stream: string;
   q: string;
-  level: string;
-  kind: string;
+  // An observation, or a log pattern by its level; "" for every type.
+  type: string;
   severity: string;
   // A host's issues of one topic, reached from a fold or the issue page.
   topic: string;
@@ -91,6 +91,7 @@ type Totals = {
   suggested_ignores?: number;
   buckets?: Record<Bucket, number>;
   next_digest_ms?: number | null;
+  types?: Record<string, number>;
 };
 
 type Page = {
@@ -128,16 +129,15 @@ const STATUSES: [Status, string][] = [
   ["all", "all"],
 ];
 
-const MIN_LEVELS: [string, string][] = [
-  ["", "any level"],
-  ["30", "warning or worse"],
-  ["40", "error or worse"],
-];
-
-const KINDS: [string, string][] = [
-  ["", "every kind"],
-  ["log", "log patterns"],
-  ["observation", "observations"],
+// The types in the order the chips show them, each as a chip names it.
+const TYPES: [string, string][] = [
+  ["observation", "Observations"],
+  ["critical", "Critical"],
+  ["error", "Errors"],
+  ["warning", "Warnings"],
+  ["info", "Info"],
+  ["debug", "Debug"],
+  ["other", "Other"],
 ];
 
 const SEVERITIES: [string, string][] = [
@@ -199,8 +199,10 @@ function filtersOf(query: URLSearchParams): Filters {
     source: /^[1-9]\d{0,15}$/.test(source) ? source : "",
     stream: /^[1-9]\d{0,15}$/.test(stream) ? stream : "",
     q: q.length <= MAX_SEARCH ? q : "",
-    level: oneOf(query.get("level"), MIN_LEVELS),
-    kind: oneOf(query.get("kind"), KINDS),
+    // An old address by kind keeps what it showed where it can.
+    type:
+      oneOf(query.get("type"), TYPES) ||
+      (query.get("kind") === "observation" ? "observation" : ""),
     severity: oneOf(query.get("severity"), SEVERITIES),
     topic: topicOf(query.get("topic")),
     // An old address grouped by state reads as by what to do, which took
@@ -215,8 +217,7 @@ function address(filters: Filters): string {
   if (filters.source !== "") query.set("source", filters.source);
   if (filters.stream !== "") query.set("stream", filters.stream);
   if (filters.q !== "") query.set("q", filters.q);
-  if (filters.level !== "") query.set("level", filters.level);
-  if (filters.kind !== "") query.set("kind", filters.kind);
+  if (filters.type !== "") query.set("type", filters.type);
   if (filters.severity !== "") query.set("severity", filters.severity);
   if (filters.topic !== "") query.set("topic", filters.topic);
   if (filters.group !== "todo") query.set("group", filters.group);
@@ -235,8 +236,7 @@ function request(
   if (filters.source !== "") query.set("source_id", filters.source);
   if (filters.stream !== "") query.set("stream_id", filters.stream);
   if (filters.q !== "") query.set("q", filters.q);
-  if (filters.level !== "") query.set("min_level", filters.level);
-  if (filters.kind !== "") query.set("kind", filters.kind);
+  if (filters.type !== "") query.set("type", filters.type);
   if (filters.severity !== "") query.set("severity", filters.severity);
   if (filters.topic !== "") query.set("topic", filters.topic);
   query.set("limit", String(limit));
@@ -392,8 +392,7 @@ function narrowed(filters: Filters): boolean {
     filters.source !== "" ||
     filters.stream !== "" ||
     filters.q !== "" ||
-    filters.level !== "" ||
-    filters.kind !== "" ||
+    filters.type !== "" ||
     filters.severity !== "" ||
     filters.topic !== ""
   );
@@ -639,8 +638,7 @@ function Empty(props: { filters: Filters }) {
             source: "",
             stream: "",
             q: "",
-            level: "",
-            kind: "",
+            type: "",
             severity: "",
             topic: "",
           })}
@@ -657,6 +655,65 @@ function kindText(issue: IssueRow): string {
     return issue.hard_rule ? "Hard rule" : "Observation";
   }
   return (issue.level === null ? undefined : LEVELS[issue.level]) ?? "Log";
+}
+
+// The type a row's tag is tinted by, as the hub names types.
+const LEVEL_TYPES: Record<number, string> = {
+  50: "critical",
+  40: "error",
+  30: "warning",
+  20: "info",
+  10: "debug",
+};
+
+function typeOf(issue: IssueRow): string {
+  if (issue.kind === "observation") return "observation";
+  return (
+    (issue.level === null ? undefined : LEVEL_TYPES[issue.level]) ?? "other"
+  );
+}
+
+// The types the hub counted, each a chip; one pressed narrows the list to
+// it, and All takes the narrowing off.
+function TypeChips(props: {
+  value: string;
+  counts: Record<string, number> | undefined;
+  onChange: (type: string) => void;
+}) {
+  if (props.counts === undefined) return null;
+  const counts = props.counts;
+  const all = Object.values(counts).reduce((a, b) => a + b, 0);
+  const shown = TYPES.filter(
+    ([type]) => (counts[type] ?? 0) > 0 || type === props.value,
+  );
+  return (
+    <div class="type-chips" role="group" aria-label="Type">
+      <button
+        type="button"
+        class="chip"
+        aria-pressed={props.value === "" ? "true" : "false"}
+        onClick={() => {
+          props.onChange("");
+        }}
+      >
+        All <span class="n">{count(all)}</span>
+      </button>
+      {shown.map(([type, label]) => (
+        <button
+          key={type}
+          type="button"
+          class="chip"
+          aria-pressed={props.value === type ? "true" : "false"}
+          onClick={() => {
+            props.onChange(type);
+          }}
+        >
+          <span class={`type-tag type-${type}`}>{label}</span>{" "}
+          <span class="n">{count(counts[type] ?? 0)}</span>
+        </button>
+      ))}
+    </div>
+  );
 }
 
 // Without a stream an issue is about the host, or the Home Assistant
@@ -699,7 +756,9 @@ function Under(props: {
     <span class="m">
       <State mark={props.state[0]}>{props.state[1]}</State>
       <Where issue={props.issue} context={props.context} />
-      <span class="kind">{kindText(props.issue)}</span>
+      <span class={`kind type-tag type-${typeOf(props.issue)}`}>
+        {kindText(props.issue)}
+      </span>
     </span>
   );
 }
@@ -906,7 +965,7 @@ function FoldRows(props: {
               href={
                 topical
                   ? relatedHref(lead)
-                  : `/issues?source=${String(lead.source.id)}&kind=observation&group=none`
+                  : `/issues?source=${String(lead.source.id)}&type=observation&group=none`
               }
             >
               <span class="irow-words">
@@ -1726,6 +1785,10 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   const now =
     Date.now() + (shown.kind === "shown" ? (shown.page.offset ?? 0) : 0);
   const totals = shown.kind === "shown" ? shown.page.totals : null;
+  // Kept through a read, so that the chips do not blink while one is made.
+  const lastTypes = useRef<Record<string, number> | undefined>(undefined);
+  if (totals?.types !== undefined) lastTypes.current = totals.types;
+  const typeCounts = totals?.types ?? lastTypes.current;
 
   return (
     <>
@@ -1770,17 +1833,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
               choose({ status: status as Status });
             }}
           />{" "}
-          issues of{" "}
-          <Select
-            inline
-            label="Kind"
-            value={filters.kind}
-            options={KINDS}
-            onChange={(kind) => {
-              choose({ kind });
-            }}
-          />{" "}
-          on{" "}
+          issues on{" "}
           <Select
             inline
             label="Host"
@@ -1788,16 +1841,6 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
             options={sourceOptions}
             onChange={(source) => {
               choose({ source });
-            }}
-          />
-          , at{" "}
-          <Select
-            inline
-            label="Level"
-            value={filters.level}
-            options={MIN_LEVELS}
-            onChange={(level) => {
-              choose({ level });
             }}
           />
           , grouped{" "}
@@ -1812,6 +1855,13 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
           />
           .
         </p>
+        <TypeChips
+          value={filters.type}
+          counts={typeCounts}
+          onChange={(type) => {
+            choose({ type });
+          }}
+        />
         {filters.topic !== "" && (
           <p class="topic-filter muted">
             Only issues about <b>{filters.topic}</b>.{" "}

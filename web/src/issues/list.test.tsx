@@ -25,7 +25,30 @@ const MIN = 60_000;
 
 type Body = Record<string, unknown>;
 
-const TOTALS = { open: 9, hosts: 5, needs: 3, can_wait: 6 };
+const TOTALS = {
+  open: 9,
+  hosts: 5,
+  needs: 3,
+  can_wait: 6,
+  types: {
+    observation: 1,
+    critical: 0,
+    error: 1,
+    warning: 1,
+    info: 0,
+    debug: 0,
+    other: 0,
+  },
+};
+
+// Presses the type chip whose name begins so.
+function chooseType(name: string) {
+  fireEvent.click(
+    within(screen.getByRole("group", { name: "Type" })).getByRole("button", {
+      name: new RegExp(`^${name}`),
+    }),
+  );
+}
 
 function row(overrides: Body = {}): Body {
   return {
@@ -154,22 +177,16 @@ test("issue filters build the query and Load more uses the cursor", async () => 
   fireEvent.change(screen.getByLabelText("Host"), {
     target: { value: "1" },
   });
-  fireEvent.change(screen.getByLabelText("Level"), {
-    target: { value: "40" },
-  });
-  fireEvent.change(screen.getByLabelText("Kind"), {
-    target: { value: "observation" },
-  });
+  chooseType("Observations");
   expect(window.location.search).toBe(
-    "?status=all&source=1&level=40&kind=observation&group=none",
+    "?status=all&source=1&type=observation&group=none",
   );
   await issueLink("Disk almost full");
   const calls = fetched.to("GET /api/issues");
   expect(query(calls[calls.length - 1] as Call)).toEqual({
     status: "all",
     source_id: "1",
-    min_level: "40",
-    kind: "observation",
+    type: "observation",
     limit: "50",
   });
 
@@ -453,7 +470,7 @@ test("the list is grouped by what to do unless another grouping is chosen", asyn
 });
 
 test("a grouping in the address opens the list on it", async () => {
-  open(() => page([row()]), "/issues?kind=log&group=none");
+  open(() => page([row()]), "/issues?type=error&group=none");
   await issueLink("Device not responding");
   expect(screen.queryAllByRole("heading", { level: 2 })).toHaveLength(0);
   expect(screen.getByLabelText("Group by")).toHaveValue("none");
@@ -554,7 +571,7 @@ test("test_a_fold_is_one_row_that_opens", async () => {
   expect(links[0]).toHaveAttribute("href", "/issues/30");
   expect(links[5]).toHaveAttribute(
     "href",
-    "/issues?source=4&kind=observation&group=none",
+    "/issues?source=4&type=observation&group=none",
   );
 
   fireEvent.click(fold);
@@ -635,7 +652,7 @@ test("ungrouped, a fold's members are rows of their own, so its link to the rest
           ],
         },
       ),
-    "/issues?source=4&kind=observation&group=none",
+    "/issues?source=4&type=observation&group=none",
   );
   expect(await issueLink("Repair 0")).toHaveAttribute("href", "/issues/30");
   expect(await issueLink("Repair 2")).toBeVisible();
@@ -696,17 +713,15 @@ test("the filters read as one sentence of inline selects, each kept labelled", a
   const picks = within(sentence).getAllByRole("combobox");
   expect(
     picks.map((p) => (p as HTMLSelectElement).selectedOptions[0]?.textContent),
-  ).toEqual(["open", "every kind", "every host", "any level", "not at all"]);
+  ).toEqual(["open", "every host", "not at all"]);
   expect(picks.map((p) => p.getAttribute("aria-label") ?? "")).toEqual(
     picks.map(() => ""),
   );
   // Each keeps its label for a screen reader, and is styled as text.
   for (const [label, pick] of [
     ["Status", picks[0]],
-    ["Kind", picks[1]],
-    ["Host", picks[2]],
-    ["Level", picks[3]],
-    ["Group by", picks[4]],
+    ["Host", picks[1]],
+    ["Group by", picks[2]],
   ] as const) {
     expect(screen.getByLabelText(label)).toBe(pick);
     expect(pick).toHaveClass("pick");
@@ -719,30 +734,13 @@ test("the filters read as one sentence of inline selects, each kept labelled", a
     "resolved",
     "all",
   ]);
-  expect(optionsOf(picks[1] as HTMLElement)).toEqual([
-    "every kind",
-    "log patterns",
-    "observations",
-  ]);
-  expect(optionsOf(picks[3] as HTMLElement)).toEqual([
-    "any level",
-    "warning or worse",
-    "error or worse",
-  ]);
-  // Level is part of the sentence, not behind More filters.
-  expect(
-    within(
-      screen.getByText("More filters").closest("details") as HTMLElement,
-    ).queryByLabelText("Level"),
-  ).toBeNull();
-
-  fireEvent.change(picks[3] as HTMLElement, { target: { value: "30" } });
-  fireEvent.change(picks[4] as HTMLElement, { target: { value: "none" } });
-  expect(window.location.search).toBe("?level=30&group=none");
+  // The type is a row of chips under the sentence, not behind More filters.
+  chooseType("Warnings");
+  expect(window.location.search).toBe("?type=warning&group=none");
   await waitFor(() => {
     expect(query(fetched.to("GET /api/issues").at(-1) as Call)).toEqual({
       status: "open",
-      min_level: "30",
+      type: "warning",
       limit: "50",
     });
   });
@@ -939,10 +937,14 @@ test("more filters are open when the address has a stream or a severity", async 
   );
 });
 
-test("a level in the address is read in the sentence and does not open more filters", async () => {
-  open(() => page([]), "/issues?level=30");
+test("a type in the address is pressed among the chips and does not open more filters", async () => {
+  open(() => page([]), "/issues?type=warning");
   await screen.findByText("No open issues match these filters.");
-  expect(screen.getByLabelText("Level")).toHaveValue("30");
+  expect(
+    within(screen.getByRole("group", { name: "Type" })).getByRole("button", {
+      name: /^Warnings/,
+    }),
+  ).toHaveAttribute("aria-pressed", "true");
   expect(
     screen.getByText("More filters").closest("details"),
   ).not.toHaveAttribute("open");
@@ -981,9 +983,7 @@ test("filters in the address open the list on them, and an empty list says so pe
   });
   expect(await screen.findByText("No open issues.")).toBeInTheDocument();
 
-  fireEvent.change(screen.getByLabelText("Kind"), {
-    target: { value: "log" },
-  });
+  chooseType("Errors");
   expect(
     await screen.findByText("No open issues match these filters."),
   ).toBeInTheDocument();
@@ -993,7 +993,7 @@ test("filters in the address open the list on them, and an empty list says so pe
 });
 
 test("clearing the filters keeps the grouping", async () => {
-  open(() => page([]), "/issues?kind=log&group=host");
+  open(() => page([]), "/issues?type=error&group=host");
   fireEvent.click(
     await screen.findByRole("link", { name: "Clear the filters" }),
   );
@@ -1049,14 +1049,14 @@ test("a page asked for under old filters never lands under new ones", async () =
   const fetched = open((call) => {
     const q = query(call);
     if (q.before_id === "40") return { hang: true };
-    if (q.kind === "log") {
+    if (q.type === "error") {
       return page([row({ id: 5, title: "Log only" })]);
     }
     return page([row({ id: 40, title: "Disk almost full" })], { next: 40 });
   });
   await issueLink("Disk almost full");
   press("Load more");
-  fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "log" } });
+  chooseType("Errors");
   expect(await issueLink("Log only")).toBeVisible();
   expect(fetched.calls.some((c) => c.path.includes("before_id=40"))).toBe(true);
   // The page asked for under the old filters is given up.
@@ -1470,7 +1470,7 @@ test("a change of filter or Clear empties the selection", async () => {
   fireEvent.click(
     screen.getByRole("checkbox", { name: "Select Disk is slow" }),
   );
-  fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "log" } });
+  chooseType("Errors");
   await issueLink("Disk is slow");
   expect(
     screen.getByRole("checkbox", { name: "Select Disk is slow" }),
@@ -1481,7 +1481,7 @@ test("a change of filter or Clear empties the selection", async () => {
 test("opening an issue keeps the list's place for the way back", async () => {
   open(
     () => page([row({ id: 9, title: "Disk is slow" })]),
-    "/issues?kind=log&group=none",
+    "/issues?type=error&group=none",
   );
   const link = await issueLink("Disk is slow");
   Object.defineProperty(window, "scrollY", { value: 640, configurable: true });
@@ -1493,7 +1493,7 @@ test("opening an issue keeps the list's place for the way back", async () => {
   );
   expect(window.location.pathname).toBe("/issues/9");
   expect(window.history.state).toEqual({
-    from: "/issues?kind=log&group=none",
+    from: "/issues?type=error&group=none",
   });
   replace.mockRestore();
   Object.defineProperty(window, "scrollY", { value: 0, configurable: true });
@@ -1544,7 +1544,7 @@ test("a filter changed while an action runs is the one the list ends on", async 
   const fetched = open(
     (call) =>
       page(
-        query(call).kind === "log"
+        query(call).type === "error"
           ? [row({ id: 5, title: "Only logs" })]
           : [row({ id: 9, title: "Disk is slow" })],
       ),
@@ -1553,9 +1553,7 @@ test("a filter changed while an action runs is the one the list ends on", async 
     {
       "POST /api/issues/9/resolve": () => {
         // The owner changes the filter while the hub is still answering.
-        fireEvent.change(screen.getByLabelText("Kind"), {
-          target: { value: "log" },
-        });
+        chooseType("Errors");
         return { body: row({ id: 9, status: "resolved" }) };
       },
     },
@@ -1569,15 +1567,15 @@ test("a filter changed while an action runs is the one the list ends on", async 
   });
   expect(await issueLink("Only logs")).toBeInTheDocument();
   expect(screen.queryByRole("link", { name: /Disk is slow/ })).toBeNull();
-  expect(window.location.search).toBe("?kind=log&group=none");
+  expect(window.location.search).toBe("?type=error&group=none");
   const after = fetched.calls.slice(
     fetched.calls.findIndex((c) => c.method === "POST"),
   );
   expect(
     after
       .filter((c) => c.path.startsWith("/api/issues?"))
-      .map((c) => query(c).kind),
-  ).toEqual(["log"]);
+      .map((c) => query(c).type),
+  ).toEqual(["error"]);
 });
 
 test("an issue that failed in a bulk action stays ticked and says why on its row", async () => {
@@ -2361,7 +2359,7 @@ test("set aside is read only when it is opened", async () => {
 });
 
 test("shows the empty sentence when every group is empty", async () => {
-  open(byBucket({}), "/issues?kind=log");
+  open(byBucket({}), "/issues?type=error");
   expect(
     await screen.findByText("No open issues match these filters."),
   ).toBeInTheDocument();
@@ -3269,4 +3267,82 @@ test("a reason for a resolve can be added from its toast", async () => {
       reason: "Replaced the disk.",
     });
   });
+});
+
+// --- types ---------------------------------------------------------------------------------
+
+const TYPE_COUNTS = {
+  observation: 6,
+  critical: 0,
+  error: 47,
+  warning: 22,
+  info: 1,
+  debug: 0,
+  other: 0,
+};
+
+test("the types are chips with their counts, and one narrows the list", async () => {
+  const fetched = open(
+    () =>
+      page([row()], {
+        totals: { ...TOTALS, types: TYPE_COUNTS },
+      }),
+    "/issues?group=none",
+  );
+  await issueLink("Device not responding");
+  const chips = screen.getByRole("group", { name: "Type" });
+  expect(
+    within(chips)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual(["All 76", "Observations 6", "Errors 47", "Warnings 22", "Info 1"]);
+  expect(within(chips).getByRole("button", { name: "All 76" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  fireEvent.click(within(chips).getByRole("button", { name: "Errors 47" }));
+  expect(window.location.search).toBe("?type=error&group=none");
+  await waitFor(() => {
+    const calls = fetched.to("GET /api/issues");
+    expect(query(calls[calls.length - 1] as Call).type).toBe("error");
+  });
+  expect(
+    within(screen.getByRole("group", { name: "Type" })).getByRole("button", {
+      name: "Errors 47",
+    }),
+  ).toHaveAttribute("aria-pressed", "true");
+  // The sentence no longer asks for a kind or a level.
+  expect(screen.queryByLabelText("Kind")).toBeNull();
+  expect(screen.queryByLabelText("Level")).toBeNull();
+});
+
+test("an old address by kind reads as its type", async () => {
+  const fetched = open(
+    () => page([row()]),
+    "/issues?kind=observation&group=none",
+  );
+  await issueLink("Device not responding");
+  expect(query(fetched.to("GET /api/issues")[0] as Call).type).toBe(
+    "observation",
+  );
+});
+
+test("each row says its type as a tinted tag", async () => {
+  ungrouped([
+    row({ id: 1, title: "an error", level: 40 }),
+    row({ id: 2, title: "a warning", level: 30 }),
+    row({
+      id: 3,
+      title: "an observation",
+      kind: "observation",
+      level: null,
+      stream: null,
+    }),
+  ]);
+  const tag = async (t: string) =>
+    (await findRow(t)).querySelector(".type-tag") as HTMLElement;
+  expect(await tag("an error")).toHaveClass("type-error");
+  expect(await tag("an error")).toHaveTextContent("Error");
+  expect(await tag("a warning")).toHaveClass("type-warning");
+  expect(await tag("an observation")).toHaveClass("type-observation");
 });
