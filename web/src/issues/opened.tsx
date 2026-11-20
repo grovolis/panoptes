@@ -229,12 +229,15 @@ function Assessed(props: {
         />
       )}
       <RowControls issue={props.issue} describedBy={headline} ask={asked}>
-        <AssessButton
-          issue={detail}
-          again
-          onAssessed={props.onAssessed}
-          bare="lopen-btn"
-        />
+        {/* Not assessed yet, the left side offers Assess now instead. */}
+        {verdict !== null && (
+          <AssessButton
+            issue={detail}
+            again
+            onAssessed={props.onAssessed}
+            bare="lopen-btn"
+          />
+        )}
         <IssuePageLink issue={props.issue} class="lopen-open" />
       </RowControls>
     </>

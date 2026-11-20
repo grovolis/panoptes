@@ -255,6 +255,10 @@ test("an issue not assessed says so and offers Assess now", async () => {
   expect(opened.querySelector(".lopen-prose")).toHaveTextContent(
     "Not assessed yet. Its host is still learning what is normal, so Panoptes has not asked the model about it.",
   );
+  // One way to assess it: the actions offer Assess again only once assessed.
+  expect(
+    within(opened).queryByRole("button", { name: "Assess again" }),
+  ).toBeNull();
   fireEvent.click(within(opened).getByRole("button", { name: "Assess now" }));
   await waitFor(() => {
     expect(document.querySelector(".lopen-terms")).not.toBeNull();
