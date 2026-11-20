@@ -3056,3 +3056,16 @@ test("hovering a row shades the whole row, its tick box and actions included", (
     /\na\.irow:hover,\nbutton\.irow:hover \{[^}]*background/,
   );
 });
+
+test("a long pattern under a topic ends in an ellipsis inside its row", () => {
+  // The words' one column shrinks to the row, so a line that will not wrap
+  // is cut rather than running under the right-hand column.
+  expect(css).toMatch(
+    /\n\.irow-words \{[^}]*grid-template-columns: minmax\(0, 1fr\);/,
+  );
+  expect(css).toMatch(/\n\.irow \.tmpl \{[^}]*text-overflow: ellipsis;/);
+});
+
+test("the bar for ticked rows sits at the foot of the window", () => {
+  expect(css).toMatch(/\n\.bulk-dock \{[^}]*position: fixed;[^}]*bottom:/);
+});

@@ -3614,6 +3614,7 @@ button.irow {
 
 .irow-words {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   min-width: 0;
 }
@@ -3806,6 +3807,25 @@ button.irow {
 
 .list-bars:empty {
   display: none;
+}
+
+/* The ticked rows' bar is held at the foot of the window, over the list,
+   and the list leaves room under its last row for it. */
+.bulk-dock {
+  position: fixed;
+  bottom: var(--s4);
+  left: 50%;
+  z-index: 5;
+  width: min(960px, calc(100% - 2 * var(--s4)));
+  transform: translateX(-50%);
+}
+
+.bulk-dock .bulk-bar {
+  box-shadow: var(--sh-pop);
+}
+
+.issue-list:has(.bulk-dock) {
+  padding-bottom: 96px;
 }
 
 .bulk-bar {

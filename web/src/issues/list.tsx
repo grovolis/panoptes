@@ -1813,13 +1813,19 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
                       </Button>
                     </div>
                   )}
-                  <BulkBar
-                    issues={shown.page.issues.filter((i) => selected.has(i.id))}
-                    onClear={() => {
-                      setSelected(new Set());
-                      setResult(null);
-                    }}
-                  />
+                  {selected.size > 0 && (
+                    <div class="bulk-dock">
+                      <BulkBar
+                        issues={shown.page.issues.filter((i) =>
+                          selected.has(i.id),
+                        )}
+                        onClear={() => {
+                          setSelected(new Set());
+                          setResult(null);
+                        }}
+                      />
+                    </div>
+                  )}
                 </div>
                 {shown.page.cards !== undefined ? (
                   <ByTodo
