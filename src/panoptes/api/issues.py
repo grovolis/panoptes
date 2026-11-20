@@ -9,10 +9,13 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, StrictInt, StrictStr
 
 from panoptes.api.params import MAX_ID, choice, path_id, whole_number
+from panoptes.digest.schedule import next_digest_ms
 from panoptes.model.status import model_status
 from panoptes.pipeline.patterns import PatternProblem, compile_user_pattern
 from panoptes.pipeline.types import Level
 from panoptes.store import actions
+from panoptes.store.buckets import BUCKETS
+from panoptes.store.notify import get_notification_settings
 from panoptes.store.views import (
     MAX_LIST,
     MUTED_FOREVER,
@@ -161,27 +164,45 @@ async def issues(request: Request) -> JSONResponse:
         raise HTTPException(
             status_code=422, detail=f"topic must be 1 to {MAX_TOPIC_CHARS} characters."
         )
+    bucket = choice(
+        request, "bucket", BUCKETS, "bucket must be needs, live, wait, stopped or aside."
+    )
+    after = request.query_params.get("after")
+    if bucket is not None and (status or "open") != "open":
+        raise HTTPException(status_code=422, detail="bucket can only be given with status=open.")
+    if after is not None and bucket is None:
+        raise HTTPException(status_code=422, detail="after can only be given with bucket.")
+    now_ms = request.app.state.clock()
     async with request.app.state.engine.connect() as conn:
-        page = await list_issues(
-            conn,
-            now_ms=request.app.state.clock(),
-            status=status or "open",
-            source_id=source_id,
-            stream_id=stream_id,
-            q=q,
-            min_level=min_level,
-            kind=kind,
-            severity=severity,
-            topic=topic,
-            limit=DEFAULT_LIMIT if limit is None else limit,
-            before_id=before_id,
-        )
+        try:
+            page = await list_issues(
+                conn,
+                now_ms=now_ms,
+                status=status or "open",
+                source_id=source_id,
+                stream_id=stream_id,
+                q=q,
+                min_level=min_level,
+                kind=kind,
+                severity=severity,
+                topic=topic,
+                limit=DEFAULT_LIMIT if limit is None else limit,
+                before_id=before_id,
+                bucket=bucket,
+                after=after,
+            )
+        except ValueError:
+            raise HTTPException(
+                status_code=422, detail="after is not a cursor this list gave."
+            ) from None
+        digest_ms = next_digest_ms(now_ms, await get_notification_settings(conn))
     return JSONResponse(
         {
             "issues": [issue_body(row) for row in page.issues],
             "next": page.next,
             "folds": [dataclasses.asdict(fold) for fold in page.folds],
-            "totals": dataclasses.asdict(page.totals),
+            "cursor": page.cursor,
+            "totals": dataclasses.asdict(page.totals) | {"next_digest_ms": digest_ms},
         }
     )
 

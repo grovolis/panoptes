@@ -16,7 +16,7 @@ def test_hard_rule_templates_cover_every_hard_rule_key() -> None:
 
 
 def test_the_hard_rule_keys_are_the_ones_the_pipeline_raises() -> None:
-    from panoptes.store.views import UNREACHABLE_KEY
+    from panoptes.store.needs import UNREACHABLE_KEY
 
     assert UNREACHABLE_KEY in HARD_RULE_KEYS
 

@@ -129,6 +129,6 @@ export function issueState(issue: {
   if (issue.hard_rule) return ["down", word];
   if (status === "worse") return ["worse", word];
   if (status === "open" && severity === "digest") return ["quiet", "Digest"];
-  if (status === "open" && severity === "ignore") return ["quiet", word];
+  if (status === "open" && severity === "ignore") return ["quiet", "Noise"];
   return ["new", word];
 }

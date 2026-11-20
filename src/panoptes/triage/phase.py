@@ -16,6 +16,7 @@ sentences are Panoptes's own, never a provider's message, a key or text from a l
 """
 
 import asyncio
+import dataclasses
 import functools
 import json
 import logging
@@ -94,7 +95,9 @@ TAKEN_OVER_AFTER = "Another run took over while this run was triaging."
 _HOUR_MS = 3_600_000
 _SILENT = "obs:silent"
 
-Reason = Literal["new", "worse", "returned", "untriaged", "baseline", "hard_rule", "asked", "topic"]
+Reason = Literal[
+    "new", "worse", "returned", "untriaged", "baseline", "hard_rule", "asked", "topic", "retry"
+]
 DryRunSink = Callable[[StreamRef, BuiltRequest], None]
 # Renew the pass's lease; whether it is still the pass's own.
 Renew = Callable[[], Awaitable[bool]]
@@ -168,6 +171,7 @@ class _Request:
     baseline: set[int]
     sighted: set[int] = field(default_factory=set)
     recheck: set[int] = field(default_factory=set)
+    retry: set[int] = field(default_factory=set)
     built: BuiltRequest | None = None
     placeholders: Placeholders | None = None
     # Each group with its newest sample alone and no lines around it, for a group that does not
@@ -191,6 +195,8 @@ class _Plan:
     # Open issues assessed before topics were asked for, sent again only for their topic, and
     # left as they are when no answer comes.
     recheck: set[int] = field(default_factory=set)
+    # Open issues whose earlier answer could not be read, sent once more as whole triage.
+    retry: set[int] = field(default_factory=set)
 
 
 class _Outcome(Enum):
@@ -281,13 +287,21 @@ async def _triage(
             if gate.available
             else []
         )
-    if not pending and not untopiced:
+        retrying = (
+            await store.retry_issues(
+                conn, now_ms - now_ms % _HOUR_MS, now_ms, settings.triage_max_groups
+            )
+            if gate.available
+            else []
+        )
+    if not pending and not untopiced and not retrying:
         return
     sending = gate.available
     dry_run = gate.reason == "dry_run" and sink is not None
     plan = _plan(pending, now_ms, settings, reads_badly, asking=sending or dry_run)
     if sending:
-        _add_recheck(plan, untopiced, settings.triage_max_groups)
+        _add_room(plan, retrying, plan.retry, settings.triage_max_groups)
+        _add_room(plan, untopiced, plan.recheck, settings.triage_max_groups)
     if not sending and not dry_run:
         # As milestone 2 did, but a hard rule still alerts.
         for issue in plan.chosen:
@@ -380,18 +394,18 @@ def _plan(
     return plan
 
 
-def _add_recheck(plan: _Plan, untopiced: Sequence[PendingIssue], limit: int) -> None:
-    """The open issues still without a topic, in whatever room the pending ones left under the
-    limit on groups."""
+def _add_room(plan: _Plan, issues: Sequence[PendingIssue], marked: set[int], limit: int) -> None:
+    """Open issues sent again (a retry, or a topic), in whatever room the issues already chosen
+    left under the limit on groups."""
     room = limit - len(plan.chosen)
     taken = {issue.id for issue in plan.chosen}
-    for issue in untopiced:
+    for issue in issues:
         if room <= 0:
             return
         if issue.id in taken:
             continue
         plan.chosen.append(issue)
-        plan.recheck.add(issue.id)
+        marked.add(issue.id)
         room -= 1
 
 
@@ -456,9 +470,11 @@ def _pinned_ignore(issue: PendingIssue) -> bool:
     return (issue.pin or issue.stream_pin) == Severity.IGNORE
 
 
-def _fall_back(plan: _Plan, issue: PendingIssue, *, fallback: bool) -> None:
+def _fall_back(plan: _Plan, issue: PendingIssue, *, fallback: bool, retried: bool = False) -> None:
     if fallback:
-        verdict = _verdict(issue, "fallback", note=FALLBACK_NOTE)
+        verdict = dataclasses.replace(
+            _verdict(issue, "fallback", note=FALLBACK_NOTE), retried=retried
+        )
         plan.writes.append(_Write(issue, verdict, issue.id in plan.baseline))
     elif issue.hard_rule:
         plan.writes.append(_Write(issue, _verdict(issue, "template"), issue.id in plan.baseline))
@@ -526,6 +542,7 @@ def _worded(write: _Write, samples: dict[int, list[Sample]]) -> _Write:
         note=verdict.note,
         model=verdict.model,
         base=verdict.base,
+        retried=verdict.retried,
     )
     return _Write(issue, worded, write.baseline)
 
@@ -576,7 +593,11 @@ _REASONS: dict[Status, Reason] = {
 }
 
 
-def _reason(issue: PendingIssue, baseline: bool, recheck: bool = False) -> Reason:
+def _reason(
+    issue: PendingIssue, baseline: bool, recheck: bool = False, retry: bool = False
+) -> Reason:
+    if retry:
+        return "retry"
     if recheck:
         return "topic"
     if issue.hard_rule:
@@ -612,7 +633,12 @@ def _groups(
             first_seen_ms=issue.first_seen_ms,
             last_seen_ms=issue.last_seen_ms,
             rate_vs_baseline=_rate(issue),
-            reason=_reason(issue, issue.id in request.baseline, issue.id in request.recheck),
+            reason=_reason(
+                issue,
+                issue.id in request.baseline,
+                issue.id in request.recheck,
+                issue.id in request.retry,
+            ),
             samples=kept(issue),
             changes=[] if issue.stream_id is None else changes.get(issue.stream_id, []),
         )
@@ -626,7 +652,9 @@ def _requests(plan: _Plan) -> list[_Request]:
         where = (issue.source_id, issue.stream_id)
         if where not in by_stream:
             stream = StreamRef(issue.source_name, issue.stream_name, issue.image)
-            by_stream[where] = _Request(stream, [], plan.baseline, plan.sighted, plan.recheck)
+            by_stream[where] = _Request(
+                stream, [], plan.baseline, plan.sighted, plan.recheck, plan.retry
+            )
         by_stream[where].issues.append(issue)
     return list(by_stream.values())
 
@@ -733,6 +761,7 @@ def _split(request: _Request, made: BuiltRequest) -> list[_Request]:
             request.baseline,
             request.sighted,
             request.recheck,
+            request.retry,
             lean=request.lean,
         )
         for part in parts
@@ -760,6 +789,13 @@ async def _settle_unsent(
                 # Its verdict stands. Unsent, it is asked for its topic on a later pass; tried,
                 # it has none, rather than cost a request on every pass.
                 if tried or fallback:
+                    given_up.append(issue.id)
+                continue
+            if issue.id in request.retry:
+                # Its one retry is spent only by a request that was made: an outage leaves it
+                # for a later pass.
+                if tried or fallback:
+                    _fall_back(plan, issue, fallback=True, retried=True)
                     given_up.append(issue.id)
                 continue
             if issue.id in request.sighted and not fallback:

@@ -18,11 +18,12 @@ from panoptes.store.triage import (
     issue_for_triage,
     pending_issues,
     refresh_severity,
+    retry_issues,
     settle_untriaged,
     write_verdict,
 )
 from panoptes.triage.severity import Severity
-from seed import MIN, Seed
+from seed import DAY, MIN, Seed
 
 
 @pytest.fixture
@@ -258,3 +259,36 @@ async def test_a_model_verdict_keeps_its_topic_and_one_without_leaves_it(seed: S
     # One the model gave empty is kept empty, so that it is not asked for again.
     assert await write(seed.engine, issue, "open", verdict(topic=""), now_ms=seed.now_ms)
     assert (await row(seed.engine, issue)).topic == ""
+
+
+FALLBACK = {"by": "fallback", "summary": "Triage failed.", "base": "digest"}
+
+
+async def retried_ids(seed: Seed) -> list[int]:
+    async with seed.engine.connect() as conn:
+        found = await retry_issues(conn, seed.now_ms - seed.now_ms % 3_600_000, seed.now_ms, 10)
+        return [issue.id for issue in found]
+
+
+async def test_retry_issues_takes_fallback_verdicts_once(seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    failed = await seed.issue(source, stream, "a", status="open", verdict=FALLBACK)
+    await seed.issue(source, stream, "b", status="open", verdict=FALLBACK | {"retried": True})
+    await seed.issue(source, stream, "c", status="open", verdict=FALLBACK | {"by": "model"})
+    assert await retried_ids(seed) == [failed]
+
+
+async def test_retry_issues_skips_muted_ignored_and_learning(seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    quiet = await seed.stream(source, "quiet", pin="ignore")
+    learning = await seed.source("new", learning_until_ms=seed.now_ms + DAY)
+    young = await seed.stream(learning, "young")
+    base = {"status": "open", "verdict": FALLBACK}
+    await seed.issue(source, stream, "muted", muted_until_ms=seed.now_ms + 60 * MIN, **base)
+    await seed.issue(source, stream, "pinned", pin="ignore", **base)
+    await seed.issue(source, quiet, "in an ignored stream", **base)
+    await seed.issue(learning, young, "learning", **base)
+    ended = await seed.issue(source, stream, "mute ended", muted_until_ms=seed.now_ms - MIN, **base)
+    assert await retried_ids(seed) == [ended]
