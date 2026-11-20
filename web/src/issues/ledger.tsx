@@ -115,19 +115,26 @@ export function StateWord(props: { state: [Mark, string] }) {
   );
 }
 
+// A type's glyph in its colour, as a row and a type chip draw it.
+export function TypeGlyph(props: { type: string }) {
+  return (
+    <svg
+      class={`type-glyph type-${props.type}`}
+      width="10"
+      height="10"
+      viewBox="0 0 10 10"
+      aria-hidden="true"
+    >
+      <path d={TYPE_PATHS[props.type] ?? DOT} />
+    </svg>
+  );
+}
+
 export function TypeWord(props: { issue: IssueRow }) {
   const type = typeOf(props.issue);
   return (
     <>
-      <svg
-        class={`lrow-glyph type-${type}`}
-        width="10"
-        height="10"
-        viewBox="0 0 10 10"
-        aria-hidden="true"
-      >
-        <path d={TYPE_PATHS[type] ?? DOT} />
-      </svg>
+      <TypeGlyph type={type} />
       <span class={`lrow-type type-tag type-${type}`}>
         {kindText(props.issue)}
       </span>
@@ -646,7 +653,10 @@ export function GroupHead(props: {
   return (
     <div class={props.needs === true ? "lhead needs" : "lhead"}>
       {props.select}
-      <h2 id={props.id}>{props.name}</h2>
+      {/* Focusable by script, for the head's jump links. */}
+      <h2 id={props.id} tabIndex={-1}>
+        {props.name}
+      </h2>
       <span class="lhead-count">{plural(props.count, "issue")}</span>
       <span class="lhead-line">{props.line}</span>
       {props.action}

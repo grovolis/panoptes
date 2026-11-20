@@ -1,4 +1,4 @@
-import { type ComponentChildren, createContext } from "preact";
+import { createContext, Fragment } from "preact";
 import { useContext, useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
@@ -27,9 +27,9 @@ import {
   ErrorAlert,
   type Mark,
   messageOf,
-  PageHead,
   Select as BaseSelect,
   useAction,
+  useTitle,
 } from "../ui";
 import { type IssueRow, relatedHref } from "./issue";
 import {
@@ -41,6 +41,7 @@ import {
   MAX_SEARCH,
   type RowContext,
   stateObject,
+  TypeGlyph,
 } from "./ledger";
 import { type Depths, OpenedRow, ShownCards, ShownRows } from "./opened";
 import {
@@ -50,13 +51,22 @@ import {
   type Card,
   type Cards,
   FIRST_ROWS,
+  jumpsOf,
   MORE_ROWS,
   Elsewhere,
   NeedsLine,
-  titleSentence,
   TITLES,
   TodoCard,
+  verdictOf,
 } from "./todo";
+import {
+  FilterAdder,
+  IssuesHead,
+  type SinceCounts,
+  sinceSentence,
+  SuggestBand,
+  useLook,
+} from "./head";
 import {
   BulkBar,
   type ListAction,
@@ -95,6 +105,10 @@ type Totals = {
   buckets?: Record<Bucket, number>;
   next_digest_ms?: number | null;
   types?: Record<string, number>;
+  // Open issues outside Set aside whose suggestion a row shows.
+  suggestions?: number;
+  // What changed since the time the read gave as `since`.
+  since?: SinceCounts;
 };
 
 type Page = {
@@ -111,6 +125,8 @@ type Page = {
   // How far the hub's clock is ahead of this browser's, worked out as the
   // answer came.
   offset?: number;
+  // The look `totals.since` counts from, when the read asked for it.
+  sinceFor?: number | null;
 };
 
 type Shown =
@@ -144,10 +160,10 @@ const TYPES: [string, string][] = [
 ];
 
 const SEVERITIES: [string, string][] = [
-  ["", "Any severity"],
-  ["alert", "Alert"],
-  ["digest", "Digest"],
-  ["ignore", "Noise"],
+  ["", "any severity"],
+  ["alert", "alert severity"],
+  ["digest", "digest severity"],
+  ["ignore", "noise severity"],
 ];
 
 const GROUPS: [Group, string][] = [
@@ -229,6 +245,9 @@ function request(
   limit = PAGE_SIZE,
   bucket?: Bucket,
   after?: string | null,
+  // The owner's last look, for what changed since; each count costs the
+  // hub a little, so only one read of a page asks.
+  since?: number | null,
 ): string {
   const query = new URLSearchParams({ status: filters.status });
   if (filters.source !== "") query.set("source_id", filters.source);
@@ -241,7 +260,23 @@ function request(
   if (before !== null) query.set("before_id", String(before));
   if (bucket !== undefined) query.set("bucket", bucket);
   if (after !== undefined && after !== null) query.set("after", after);
+  if (since !== undefined && since !== null) {
+    query.set("since", String(since));
+  }
   return `/api/issues?${query.toString()}`;
+}
+
+// The review of the suggestions, under the list's own filters.
+function reviewHref(filters: Filters): string {
+  const query = new URLSearchParams();
+  if (filters.source !== "") query.set("source", filters.source);
+  if (filters.stream !== "") query.set("stream", filters.stream);
+  if (filters.q !== "") query.set("q", filters.q);
+  if (filters.type !== "") query.set("type", filters.type);
+  if (filters.severity !== "") query.set("severity", filters.severity);
+  if (filters.topic !== "") query.set("topic", filters.topic);
+  const search = query.toString();
+  return search === "" ? "/issues/review" : `/issues/review?${search}`;
 }
 
 // Grouped by what to do, the open issues are read group by group; resolved
@@ -305,6 +340,17 @@ function pageOfCards(
   };
 }
 
+// A further page is read without the counts since the last look, so it
+// keeps those the page had.
+function keepSince(next: Page, had: Page): Page {
+  if (had.totals.since === undefined) return next;
+  return {
+    ...next,
+    totals: { ...next.totals, since: had.totals.since },
+    sinceFor: had.sinceFor ?? null,
+  };
+}
+
 function offsetOf(page: Page): number {
   return page.now_ms === undefined ? 0 : page.now_ms - Date.now();
 }
@@ -315,6 +361,7 @@ async function readCard(
   bucket: Bucket,
   depth: number,
   signal: AbortSignal,
+  since: number | null = null,
 ): Promise<{ card: Card; last: Page }> {
   const rows: IssueRow[] = [];
   let folds: Fold[] = [];
@@ -329,6 +376,7 @@ async function readCard(
         Math.min(MAX_LIST, Math.max(1, depth - rows.length)),
         bucket,
         cursor,
+        since,
       ),
       undefined,
       signal,
@@ -348,10 +396,21 @@ async function readCards(
   depth: Partial<Record<Bucket, number>>,
   signal: AbortSignal,
   had: Cards = emptyCards(),
+  since: number | null = null,
 ): Promise<Page> {
   const wanted = BUCKETS.filter((b) => depth[b] !== undefined);
+  // Only the first group's read asks for what changed since the last look;
+  // the answer is the same on all of them. Its totals are the page's.
   const read = await Promise.all(
-    wanted.map((b) => readCard(filters, b, depth[b] ?? FIRST_ROWS, signal)),
+    wanted.map((b, i) =>
+      readCard(
+        filters,
+        b,
+        depth[b] ?? FIRST_ROWS,
+        signal,
+        i === 0 ? since : null,
+      ),
+    ),
   );
   const cards: Cards = { ...had };
   wanted.forEach((b, i) => {
@@ -360,12 +419,31 @@ async function readCards(
   });
   const [first] = read;
   if (first === undefined) throw new Error("No group was read.");
-  return pageOfCards(
-    cards,
-    unionFolds(...read.map((r) => r.card.folds)),
-    first.last.totals,
-    offsetOf(first.last),
+  return {
+    ...pageOfCards(
+      cards,
+      unionFolds(...read.map((r) => r.card.folds)),
+      first.last.totals,
+      offsetOf(first.last),
+    ),
+    sinceFor: since,
+  };
+}
+
+// A list not grouped by what to do, in one read.
+async function readList(
+  filters: Filters,
+  limit: number,
+  signal: AbortSignal,
+  since: number | null,
+): Promise<Page> {
+  const page = await api<Page>(
+    "GET",
+    request(filters, null, limit, undefined, undefined, since),
+    undefined,
+    signal,
   );
+  return { ...page, offset: offsetOf(page), sinceFor: since };
 }
 
 function narrowed(filters: Filters): boolean {
@@ -468,15 +546,16 @@ function StreamSelect(props: {
       </label>
       <BaseSelect
         id={id}
+        inline
         value={props.value}
         onChange={(event) => {
           props.onChange(event.currentTarget.value);
         }}
       >
-        <option value="">Every stream</option>
+        <option value="">every stream</option>
         {/* A stream in the address that the list does not have yet is still chosen. */}
         {props.value !== "" && !known && (
-          <option value={props.value}>Stream {props.value}</option>
+          <option value={props.value}>stream {props.value}</option>
         )}
         {props.sources !== null && <StreamOptions sources={props.sources} />}
       </BaseSelect>
@@ -499,7 +578,7 @@ function SearchField(props: {
   value: string;
   onChange: (value: string) => void;
 }) {
-  const id = useId();
+  const nameId = useId();
   const field = useRef<HTMLInputElement>(null);
   const [text, setText] = useState(props.value);
   // The latest handler, so that a filter chosen while the owner types is not undone.
@@ -532,30 +611,40 @@ function SearchField(props: {
     };
   }, []);
   return (
-    <div class="searchbox">
+    <label class="searchbox">
       <svg
         class="icon"
         width="16"
         height="16"
         viewBox="0 0 16 16"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.6"
-        stroke-linecap="round"
         aria-hidden="true"
         focusable="false"
       >
-        <circle cx="7" cy="7" r="4.5" />
-        <path d="M10.5 10.5L14 14" />
+        <circle
+          cx="7"
+          cy="7"
+          r="4.5"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.6"
+        />
+        <path
+          d="M10.5 10.5 14 14"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.6"
+          stroke-linecap="round"
+        />
       </svg>
-      <label class="sr" for={id}>
-        Search
-      </label>
+      <span id={nameId} class="searchbox-name">
+        Search issues
+      </span>
       <input
         ref={field}
-        id={id}
+        // Named by the words alone, not the shortcut's key in the label.
+        aria-labelledby={nameId}
         type="search"
-        placeholder="Search titles"
+        placeholder="Search issues"
         aria-keyshortcuts="/"
         maxLength={MAX_SEARCH}
         spellcheck={false}
@@ -565,28 +654,9 @@ function SearchField(props: {
           setText(event.currentTarget.value);
         }}
       />
+      {/* A space, as between any words, which the flex gap does not show. */}{" "}
       <kbd aria-hidden="true">/</kbd>
-    </div>
-  );
-}
-
-// Open when the address holds one of its filters, and as the owner leaves it.
-function MoreFilters(props: { set: boolean; children: ComponentChildren }) {
-  const [open, setOpen] = useState(props.set);
-  useEffect(() => {
-    if (props.set) setOpen(true);
-  }, [props.set]);
-  return (
-    <details
-      class="more-filters"
-      open={open}
-      onToggle={(event) => {
-        setOpen(event.currentTarget.open);
-      }}
-    >
-      <summary>More filters</summary>
-      <div class="more">{props.children}</div>
-    </details>
+    </label>
   );
 }
 
@@ -635,8 +705,10 @@ function TypeChips(props: {
   const shown = TYPES.filter(
     ([type]) => (counts[type] ?? 0) > 0 || type === props.value,
   );
+  // Spaces between the chips, as the board sets them; the chips' gap lays
+  // them out.
   return (
-    <div class="type-chips" role="group" aria-label="Type">
+    <div class="type-chips" role="group">
       <button
         type="button"
         class="chip"
@@ -645,21 +717,24 @@ function TypeChips(props: {
           props.onChange("");
         }}
       >
-        All <span class="n">{count(all)}</span>
+        All<span class="n">{count(all)}</span>
       </button>
       {shown.map(([type, label]) => (
-        <button
-          key={type}
-          type="button"
-          class="chip"
-          aria-pressed={props.value === type ? "true" : "false"}
-          onClick={() => {
-            props.onChange(type);
-          }}
-        >
-          <span class={`type-tag type-${type}`}>{label}</span>{" "}
-          <span class="n">{count(counts[type] ?? 0)}</span>
-        </button>
+        <Fragment key={type}>
+          {" "}
+          <button
+            type="button"
+            class={`chip type-${type}`}
+            aria-pressed={props.value === type ? "true" : "false"}
+            onClick={() => {
+              props.onChange(type);
+            }}
+          >
+            <TypeGlyph type={type} />
+            {label}
+            <span class="n">{count(counts[type] ?? 0)}</span>
+          </button>
+        </Fragment>
       ))}
     </div>
   );
@@ -969,6 +1044,8 @@ function applyRefocus(want: Refocus) {
 }
 
 export function IssueList(props: { onNeeds?: (n: number) => void }) {
+  // The heading is a verdict that changes; the tab names the page.
+  useTitle("Issues");
   const query = useQuery();
   const filters = filtersOf(query);
   // The grouping is the page's own, so a change of it reads nothing again.
@@ -1016,6 +1093,11 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   const first = useRef(true);
   // Coming back from an issue: the rows that were shown and where.
   const back = useRef(placeOf(window.history.state));
+  // The owner's look, told to the hub on arrival and on coming back; the
+  // first read waits for its answer so that it can ask what changed since.
+  const look = useLook();
+  const sinceNow = useRef(look.since);
+  sinceNow.current = look.since;
 
   function markRead(page: Page) {
     if (page.cards === undefined) return;
@@ -1031,6 +1113,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
     const controller = new AbortController();
     reading.current = controller;
     const quiet = actingNow.current;
+    const since = sinceNow.current;
     setShown({ kind: "loading" });
     try {
       const place = first.current ? back.current : null;
@@ -1048,13 +1131,10 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
               stopped: FIRST_ROWS,
             },
             controller.signal,
-          )
-        : await api<Page>(
-            "GET",
-            request(filters, null, limit),
             undefined,
-            controller.signal,
-          ).then((p) => ({ ...p, offset: offsetOf(p) }));
+            since,
+          )
+        : await readList(filters, limit, controller.signal, since);
       if (controller.signal.aborted) return;
       markRead(page);
       setShown({ kind: "shown", page });
@@ -1072,13 +1152,23 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   }
 
   useEffect(() => {
+    if (!look.answered) return;
     setResult(null);
     // Ticked rows belong to the filters they were ticked under.
     setSelected(new Set());
     setFailures(new Map());
     setOffer(null);
     void load();
-  }, [key]);
+  }, [key, look.answered]);
+
+  // A look that starts a new visit moves "since"; the rows shown are read
+  // again for what changed since then.
+  useEffect(() => {
+    const now = shownNow.current;
+    if (look.since === null || now.kind !== "shown") return;
+    if (now.page.sinceFor === look.since) return;
+    void refresh();
+  }, [look.since]);
 
   // Kept in step as it is drawn, since a click can come before the effects
   // of the render that drew it.
@@ -1104,6 +1194,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
     reading.current = controller;
     const limit = Math.min(MAX_LIST, Math.max(PAGE_SIZE, rows));
     const filtersNow = currentFilters();
+    const since = sinceNow.current;
     try {
       const cards = now.kind === "shown" ? now.page.cards : undefined;
       const page =
@@ -1118,13 +1209,9 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
               ),
               controller.signal,
               cards,
+              since,
             )
-          : await api<Page>(
-              "GET",
-              request(filtersNow, null, limit),
-              undefined,
-              controller.signal,
-            ).then((p) => ({ ...p, offset: offsetOf(p) }));
+          : await readList(filtersNow, limit, controller.signal, since);
       if (!controller.signal.aborted) {
         markRead(page);
         setShown({ kind: "shown", page });
@@ -1381,10 +1468,13 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
       if (controller.signal.aborted) return;
       setShown({
         kind: "shown",
-        page: {
-          ...next,
-          issues: [...page.issues, ...next.issues],
-        },
+        page: keepSince(
+          {
+            ...next,
+            issues: [...page.issues, ...next.issues],
+          },
+          page,
+        ),
       });
       setResult(
         `${plural(next.issues.length, "more issue", "more issues")} shown.`,
@@ -1456,11 +1546,14 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
       const added = card.rows.length - latest.page.cards[bucket].rows.length;
       setShown({
         kind: "shown",
-        page: pageOfCards(
-          cards,
-          unionFolds(...BUCKETS.map((b) => cards[b].folds)),
-          last.totals,
-          offsetOf(last),
+        page: keepSince(
+          pageOfCards(
+            cards,
+            unionFolds(...BUCKETS.map((b) => cards[b].folds)),
+            last.totals,
+            offsetOf(last),
+          ),
+          latest.page,
         ),
       });
       setResult(
@@ -1558,22 +1651,51 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   if (totals?.types !== undefined) lastTypes.current = totals.types;
   const typeCounts = totals?.types ?? lastTypes.current;
 
+  const page = shown.kind === "shown" ? shown.page : null;
+  const buckets =
+    todoMode(filters) && totals?.buckets !== undefined ? totals.buckets : null;
+  const needing =
+    buckets === null
+      ? 0
+      : buckets.needs + (totals?.unread ?? 0) + (totals?.down ?? 0);
+  const sinceFor = page?.sinceFor ?? null;
+  const sinceLine =
+    sinceFor !== null && totals?.since !== undefined
+      ? sinceSentence(totals.since, sinceFor, now)
+      : null;
+  // The stream and severity picks show while either is set, or once asked
+  // for; asked for, they stay until the owner hides them again.
+  const extraSet = filters.stream !== "" || filters.severity !== "";
+  const [adding, setAdding] = useState(extraSet);
+  useEffect(() => {
+    if (extraSet) setAdding(true);
+  }, [extraSet]);
+  const extras = extraSet || adding;
+
   return (
     <>
-      <PageHead
-        title="Issues"
-        meta={
-          totals === null
-            ? undefined
-            : todoMode(filters) && totals.buckets !== undefined
-              ? titleSentence(
-                  totals.buckets,
-                  totals.unread ?? 0,
-                  totals.down ?? 0,
-                )
-              : totalsSentence(totals)
+      <IssuesHead
+        verdict={
+          buckets === null
+            ? "Issues"
+            : verdictOf(buckets, totals?.unread ?? 0, totals?.down ?? 0)
         }
-      />
+        needs={needing > 0}
+        jumps={buckets === null ? [] : jumpsOf(buckets)}
+        meta={
+          buckets === null && totals !== null
+            ? totalsSentence(totals)
+            : undefined
+        }
+        since={sinceLine}
+      >
+        <SearchField
+          value={filters.q}
+          onChange={(q) => {
+            choose({ q });
+          }}
+        />
+      </IssuesHead>
       {(sources ?? []).some((s) => s.learning_until_ms > Date.now()) && (
         <p class="muted learning-note">
           {
@@ -1582,16 +1704,11 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
           <LearnMore />
         </p>
       )}
-      <form
-        class="issue-tools"
-        role="search"
-        aria-label="Filter the issues"
-        onSubmit={(event) => {
-          event.preventDefault();
-        }}
-      >
+      {/* The filters, one sentence of picks set as words, as the board sets
+          them, and the type chips at the right. */}
+      <div class="itools" role="search">
         <p class="sentence">
-          Showing{" "}
+          <span>Showing</span>
           <Select
             inline
             label="Status"
@@ -1600,8 +1717,8 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
             onChange={(status) => {
               choose({ status: status as Status });
             }}
-          />{" "}
-          issues on{" "}
+          />
+          <span>issues on</span>
           <Select
             inline
             label="Host"
@@ -1611,7 +1728,29 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
               choose({ source });
             }}
           />
-          , grouped{" "}
+          {extras && (
+            <>
+              <span>in</span>
+              <StreamSelect
+                value={filters.stream}
+                sources={sources}
+                onChange={(stream) => {
+                  choose({ stream });
+                }}
+              />
+              <span>of</span>
+              <Select
+                inline
+                label="Severity"
+                value={filters.severity}
+                options={SEVERITIES}
+                onChange={(severity) => {
+                  choose({ severity });
+                }}
+              />
+            </>
+          )}
+          <span>grouped</span>
           <Select
             inline
             label="Group by"
@@ -1621,7 +1760,13 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
               choose({ group: group as Group });
             }}
           />
-          .
+          <FilterAdder
+            shown={extras}
+            set={extraSet}
+            onToggle={() => {
+              setAdding(!extras);
+            }}
+          />
         </p>
         <TypeChips
           value={filters.type}
@@ -1638,30 +1783,10 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
             </Link>
           </p>
         )}
-        <SearchField
-          value={filters.q}
-          onChange={(q) => {
-            choose({ q });
-          }}
-        />
-        <MoreFilters set={filters.stream !== "" || filters.severity !== ""}>
-          <StreamSelect
-            value={filters.stream}
-            sources={sources}
-            onChange={(stream) => {
-              choose({ stream });
-            }}
-          />
-          <Select
-            label="Severity"
-            value={filters.severity}
-            options={SEVERITIES}
-            onChange={(severity) => {
-              choose({ severity });
-            }}
-          />
-        </MoreFilters>
-      </form>
+      </div>
+      {totals !== null && (
+        <SuggestBand n={totals.suggestions ?? 0} href={reviewHref(filters)} />
+      )}
       {/* One region, always present, so that each result is announced. */}
       <p role="status" aria-live="polite" class="result" tabIndex={-1}>
         {result}
@@ -1743,7 +1868,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
                       page={shown.page}
                       cards={shown.page.cards}
                       filters={filters}
-                      context={{ kinds, now, named: false, since: null }}
+                      context={{ kinds, now, named: false, since: sinceFor }}
                       busy={more.busy || acting}
                       error={more.error}
                       onMore={(bucket) => {
@@ -1771,6 +1896,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
                       sources={sources}
                       lanes={lanes}
                       kinds={kinds}
+                      since={sinceFor}
                       now={now}
                     />
                   )}
@@ -1970,7 +2096,9 @@ function ByTodo(props: {
     >
       <ItemRows
         items={itemsOf(cards[bucket].rows, cards[bucket].folds)}
-        context={context}
+        // A need is counted as one in the since line, not as new, so its row
+        // does not say it is new either.
+        context={bucket === "needs" ? { ...context, since: null } : context}
         grouped
       />
       {bucket === "needs" && unread + down > 0 && (
@@ -1983,11 +2111,9 @@ function ByTodo(props: {
   const anything = BUCKETS.some((b) => buckets[b] > 0);
   return (
     <div class="igroups">
-      {buckets.needs === 0 ? (
-        <NeedsLine unread={unread} down={down} />
-      ) : (
-        card("needs")
-      )}
+      {buckets.needs > 0
+        ? card("needs")
+        : unread + down > 0 && <NeedsLine unread={unread} down={down} />}
       {(["live", "wait", "stopped", "aside"] as const)
         .filter((b) => buckets[b] > 0)
         .map(card)}
@@ -2003,6 +2129,7 @@ function Listed(props: {
   sources: SourceView[] | null;
   lanes: LanesBody | null;
   kinds: Map<number, string>;
+  since: number | null;
   now: number;
 }) {
   // Ungrouped, every member is its own row: that is where a fold's link to
@@ -2011,7 +2138,7 @@ function Listed(props: {
     props.page.issues,
     props.group === "none" ? [] : props.page.folds,
   );
-  const base = { kinds: props.kinds, now: props.now, since: null };
+  const base = { kinds: props.kinds, now: props.now, since: props.since };
   return (
     <div class="igroups">
       {props.group === "host" && (

@@ -41,10 +41,24 @@ const TOTALS = {
   },
 };
 
+// A request that changes an issue; the page's own look on arrival is not one.
+function isAction(call: Call): boolean {
+  return call.method === "POST" && call.path !== "/api/issues/looked";
+}
+
+function posted(fetched: { calls: Call[] }): Call[] {
+  return fetched.calls.filter(isAction);
+}
+
+// The type chips, which the board draws with no name of their own.
+function chipsGroup(): HTMLElement {
+  return document.querySelector(".type-chips") as HTMLElement;
+}
+
 // Presses the type chip whose name begins so.
 function chooseType(name: string) {
   fireEvent.click(
-    within(screen.getByRole("group", { name: "Type" })).getByRole("button", {
+    within(chipsGroup()).getByRole("button", {
       name: new RegExp(`^${name}`),
     }),
   );
@@ -787,7 +801,8 @@ test("the filters read as one sentence of inline selects, each kept labelled", a
   }
   expect(selectsOutOfSystem()).toEqual([]);
   expect(sentence.textContent.startsWith("Showing")).toBe(true);
-  expect(sentence.textContent.trim().endsWith(".")).toBe(true);
+  // Set as the board sets it, with no stop at its end.
+  expect(sentence.textContent).not.toMatch(/\./);
   expect(optionsOf(picks[0] as HTMLElement)).toEqual([
     "open",
     "resolved",
@@ -856,7 +871,7 @@ test("a host's card has a mini lane of its last day, and a host with no lane has
 test("the search field shows its shortcut and the slash focuses it", async () => {
   open(() => page([row()]));
   await rowWords("Device not responding");
-  const search = screen.getByLabelText("Search");
+  const search = screen.getByLabelText("Search issues");
   expect(search).toHaveAttribute("aria-keyshortcuts", "/");
   const hint = document.querySelector(".searchbox kbd") as HTMLElement;
   expect(hint).toHaveTextContent("/");
@@ -870,7 +885,7 @@ test("the search field shows its shortcut and the slash focuses it", async () =>
 test("the slash is left alone in a field, with a modifier, or while the owner edits text", async () => {
   open(() => page([row()]));
   await rowWords("Device not responding");
-  const search = screen.getByLabelText("Search");
+  const search = screen.getByLabelText("Search issues");
   const select = screen.getByLabelText("Status");
 
   select.focus();
@@ -934,7 +949,7 @@ test("the list's own rules are held to its rows and a touch screen", () => {
   // The inline selects and the quiet button are 44 px targets on a touch screen.
   expect(
     coarse.some((block) =>
-      /[,\s]\.more-filters summary\s*\{[^}]*min-height: 44px;/.test(block),
+      /[,\s]\.add-filter\s*\{[^}]*min-height: 44px;/.test(block),
     ),
   ).toBe(true);
   expect(
@@ -946,36 +961,18 @@ test("the list's own rules are held to its rows and a touch screen", () => {
   expect(plain).toMatch(/\.cells\.mini i\s*\{[^}]*forced-color-adjust: none;/);
 });
 
-test("test_more_filters_holds_stream_and_severity", async () => {
-  open(() => page([row()]));
-  await rowWords("Device not responding");
-  const more = screen.getByText("More filters").closest("details");
-  expect(more).not.toHaveAttribute("open");
-  expect(within(more as HTMLElement).getByLabelText("Stream")).toBeTruthy();
-  expect(within(more as HTMLElement).getByLabelText("Severity")).toBeTruthy();
-  expect(more?.querySelectorAll("select.select")).toHaveLength(2);
-  expect(selectsOutOfSystem()).toEqual([]);
-});
-
-test("more filters are open when the address has a stream or a severity", async () => {
-  open(() => page([]), "/issues?severity=alert");
-  await screen.findByText("No open issues match these filters.");
-  expect(screen.getByText("More filters").closest("details")).toHaveAttribute(
-    "open",
-  );
-});
-
-test("a type in the address is pressed among the chips and does not open more filters", async () => {
+test("a type in the address is pressed among the chips and shows no more picks", async () => {
   open(() => page([]), "/issues?type=warning");
   await screen.findByText("No open issues match these filters.");
   expect(
-    within(screen.getByRole("group", { name: "Type" })).getByRole("button", {
+    within(chipsGroup()).getByRole("button", {
       name: /^Warnings/,
     }),
   ).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByLabelText("Stream")).toBeNull();
   expect(
-    screen.getByText("More filters").closest("details"),
-  ).not.toHaveAttribute("open");
+    screen.getByRole("button", { name: "Add a filter" }),
+  ).toBeInTheDocument();
 });
 
 test("a long headline is cut with an ellipsis, and a heading wraps", () => {
@@ -1139,12 +1136,18 @@ test("filters the list by severity and shows each row's word", async () => {
     ]),
   );
   const first = await rowWords("Device not responding");
+  fireEvent.click(screen.getByRole("button", { name: "Add a filter" }));
   const severity = screen.getByLabelText("Severity");
   expect(
     within(severity)
       .getAllByRole("option")
       .map((o) => o.textContent),
-  ).toEqual(["Any severity", "Alert", "Digest", "Noise"]);
+  ).toEqual([
+    "any severity",
+    "alert severity",
+    "digest severity",
+    "noise severity",
+  ]);
   expect(within(first).getByText("Digest")).toHaveClass("lrow-state");
   expect(
     within(await rowWords("Disk almost full")).getByText("Alert"),
@@ -1173,18 +1176,19 @@ test("a severity in the address the hub would refuse is no filter", async () => 
   expect(
     query(fetched.to("GET /api/issues")[0] as Call).severity,
   ).toBeUndefined();
-  expect(screen.getByLabelText("Severity")).toHaveValue("");
+  expect(screen.queryByLabelText("Severity")).toBeNull();
 });
 
 test("the stream and the text filter are kept in the address and sent to the hub", async () => {
   const fetched = open(() => page([row()]));
   await rowWords("Device not responding");
+  fireEvent.click(screen.getByRole("button", { name: "Add a filter" }));
   await screen.findByRole("option", { name: "db" });
 
   fireEvent.change(screen.getByLabelText("Stream"), {
     target: { value: "12" },
   });
-  fireEvent.input(screen.getByLabelText("Search"), {
+  fireEvent.input(screen.getByLabelText("Search issues"), {
     target: { value: "timed out" },
   });
   await waitFor(() => {
@@ -1206,12 +1210,10 @@ test("a stream and a search in the address open the list on them, and are cleare
   expect(
     await screen.findByText("No open issues match these filters."),
   ).toBeInTheDocument();
-  expect(screen.getByLabelText("Search")).toHaveValue("refused");
+  expect(screen.getByLabelText("Search issues")).toHaveValue("refused");
   await screen.findByRole("option", { name: "app" });
   expect(screen.getByLabelText("Stream")).toHaveValue("11");
-  expect(screen.getByText("More filters").closest("details")).toHaveAttribute(
-    "open",
-  );
+  expect(document.querySelector(".add-filter")).toBeNull();
   expect(query(fetched.to("GET /api/issues")[0] as Call)).toMatchObject({
     stream_id: "11",
     q: "refused",
@@ -1390,9 +1392,10 @@ test("ticked rows are acted on together from the bar, in the order shown", async
   await waitFor(() => {
     expect(screen.getByRole("status")).toHaveTextContent("Resolved 2.");
   });
-  expect(
-    fetched.calls.filter((c) => c.method === "POST").map((c) => c.path),
-  ).toEqual(["/api/issues/9/resolve", "/api/issues/8/resolve"]);
+  expect(posted(fetched).map((c) => c.path)).toEqual([
+    "/api/issues/9/resolve",
+    "/api/issues/8/resolve",
+  ]);
   expect(screen.queryByRole("group", { name: "Selected issues" })).toBeNull();
 });
 
@@ -1431,7 +1434,7 @@ test("ignoring ticked rows asks for the patterns it fits, skips the rest and nam
     name: "Ignore 2 patterns?",
   });
   expect(confirm).toHaveTextContent(/1 ticked issue is not a log pattern/);
-  expect(fetched.calls.filter((c) => c.method === "POST")).toHaveLength(0);
+  expect(posted(fetched)).toHaveLength(0);
   fireEvent.click(
     within(confirm).getByRole("button", { name: "Ignore the patterns" }),
   );
@@ -1440,9 +1443,10 @@ test("ignoring ticked rows asks for the patterns it fits, skips the rest and nam
       "1 failed: This issue has no log pattern to ignore. Ignored 1 pattern. 1 skipped.",
     );
   });
-  expect(
-    fetched.calls.filter((c) => c.method === "POST").map((c) => c.path),
-  ).toEqual(["/api/issues/9/ignore", "/api/issues/8/ignore"]);
+  expect(posted(fetched).map((c) => c.path)).toEqual([
+    "/api/issues/9/ignore",
+    "/api/issues/8/ignore",
+  ]);
 });
 
 test("a change of filter or Clear empties the selection", async () => {
@@ -1614,9 +1618,7 @@ test("a filter changed while an action runs is the one the list ends on", async 
   expect(await rowWords("Only logs")).toBeInTheDocument();
   expect(screen.queryByRole("link", { name: /Disk is slow/ })).toBeNull();
   expect(window.location.search).toBe("?type=error&group=none");
-  const after = fetched.calls.slice(
-    fetched.calls.findIndex((c) => c.method === "POST"),
-  );
+  const after = fetched.calls.slice(fetched.calls.findIndex(isAction));
   expect(
     after
       .filter((c) => c.path.startsWith("/api/issues?"))
@@ -2051,9 +2053,7 @@ test("resolving a row with related issues offers to resolve them too", async () 
   await waitFor(() => {
     expect(screen.getByRole("status")).toHaveTextContent("Resolved 2.");
   });
-  expect(
-    fetched.calls.filter((c) => c.method === "POST").map((c) => c.path),
-  ).toEqual([
+  expect(posted(fetched).map((c) => c.path)).toEqual([
     "/api/issues/9/resolve",
     "/api/issues/8/resolve",
     "/api/issues/7/resolve",
@@ -2339,7 +2339,7 @@ test("a fold row leads with its topic and its lead's summary over the members' h
 
 // --- by what to do ------------------------------------------------------------------------
 
-test("each group has its heading, count and line; an empty Needs you is one line", async () => {
+test("each group has its heading, count and line; an empty Needs you is not shown", async () => {
   open(
     byBucket({
       live: [
@@ -2357,10 +2357,8 @@ test("each group has its heading, count and line; an empty Needs you is one line
     "/issues",
   );
   await rowWords("Live one");
-  expect(screen.getByText(/Needs you/).closest(".needs-empty")).not.toBeNull();
-  expect(document.querySelector(".needs-empty")).toHaveTextContent(
-    "Needs you · nothing right now. Alerts and anything that gets worse appear here first.",
-  );
+  expect(document.querySelector(".needs-empty")).toBeNull();
+  expect(screen.queryByText(/Needs you/)).toBeNull();
   const live = screen
     .getByRole("heading", { level: 2, name: "Still happening" })
     .closest("section") as HTMLElement;
@@ -2368,15 +2366,247 @@ test("each group has its heading, count and line; an empty Needs you is one line
   expect(live.querySelector(".lhead-line")).toHaveTextContent(
     "Seen in the last hour. The digest covers them.",
   );
-  expect(
-    screen
-      .getByRole("heading", { level: 1, name: "Issues" })
-      .closest(".page-head"),
-  ).toHaveTextContent(
-    "Nothing needs you. 1 is still happening and 1 can wait for the digest.",
-  );
+  // The title is the verdict, with no dot on a quiet day.
+  const title = screen.getByRole("heading", { level: 1 });
+  expect(title).toHaveTextContent(/^Nothing needs you\.$/);
+  expect(document.querySelector(".ihead-dot")).toBeNull();
+  expect(document.title).toMatch(/^(\(\d+\) )?Issues · Panoptes$/);
   // A quiet day has no amber on the page.
   expect(document.querySelector(".igroup.needs")).toBeNull();
+});
+
+test("the title is the verdict, with the amber dot when issues need the owner", async () => {
+  open(
+    byBucket({
+      needs: [row({ id: 1, title: "Loop", hard_rule: true }), row({ id: 2 })],
+      live: [row({ id: 3, title: "Live one", status: "open" })],
+    }),
+    "/issues",
+  );
+  await rowWords("Loop");
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+    /^2 issues need you\.$/,
+  );
+  expect(document.querySelector(".ihead h1 .ihead-dot")).not.toBeNull();
+});
+
+test("the groups that hold anything are jump links in order, Needs you left out", async () => {
+  open(
+    byBucket({
+      needs: [row({ id: 1, title: "Loop" })],
+      live: [row({ id: 2, title: "Live one", status: "open" })],
+      stopped: [row({ id: 3, title: "Stopped one", status: "open" })],
+      aside: [row({ id: 4, title: "Aside one", status: "open" })],
+    }),
+    "/issues",
+  );
+  await rowWords("Loop");
+  const jumps = document.querySelector(".ihead-jumps") as HTMLElement;
+  expect(
+    within(jumps)
+      .getAllByRole("link")
+      .map((a) => a.textContent),
+  ).toEqual(["1 still happening", "1 stopped", "1 set aside"]);
+});
+
+test("a jump moves focus to its group's heading", async () => {
+  open(
+    byBucket({
+      live: [row({ id: 2, title: "Live one", status: "open" })],
+      wait: [row({ id: 3, title: "Waiting one", status: "open" })],
+    }),
+    "/issues",
+  );
+  await rowWords("Live one");
+  fireEvent.click(screen.getByRole("link", { name: "1 can wait" }));
+  expect(document.activeElement).toBe(
+    screen.getByRole("heading", { level: 2, name: "Can wait" }),
+  );
+  // The address keeps the filters, not an anchor.
+  expect(window.location.hash).toBe("");
+});
+
+const LOOKED = new Date(2026, 10, 19, 18, 4).getTime();
+
+function withTotals(
+  base: (call: Call) => Reply,
+  more: Body,
+): (call: Call) => Reply {
+  return (call) => {
+    const body = base(call).body as Body;
+    return { body: { ...body, totals: { ...(body.totals as Body), ...more } } };
+  };
+}
+
+test("the list asks for the counts since that look, on one of its reads", async () => {
+  const fetched = open(
+    withTotals(
+      byBucket({ live: [row({ id: 2, title: "Live one", status: "open" })] }),
+      { since: { needs: 2, new: 1, stopped: 2 } },
+    ),
+    "/issues",
+    streamsDashboard(),
+    { "POST /api/issues/looked": { body: { since_ms: LOOKED } } },
+  );
+  await rowWords("Live one");
+  const reads = fetched.to("GET /api/issues").map(query);
+  expect(reads.filter((q) => q.since === String(LOOKED))).toHaveLength(1);
+  expect(reads.filter((q) => q.since !== undefined)).toHaveLength(1);
+  expect(
+    (await screen.findByText(/^Since you last looked/)).textContent,
+  ).toMatch(/: 2 need you, 1 is new and 2 have stopped\.$/);
+});
+
+test("there is no since line on the first visit", async () => {
+  const fetched = open(
+    byBucket({ live: [row({ id: 2, title: "Live one", status: "open" })] }),
+    "/issues",
+    streamsDashboard(),
+    { "POST /api/issues/looked": { body: { since_ms: null } } },
+  );
+  await rowWords("Live one");
+  expect(document.querySelector(".ihead-since")).toBeNull();
+  expect(
+    fetched.to("GET /api/issues").some((c) => query(c).since !== undefined),
+  ).toBe(false);
+});
+
+test("the page looks on arrival and when its tab is shown again", async () => {
+  const fetched = open(
+    byBucket({ live: [row({ id: 2, title: "Live one", status: "open" })] }),
+    "/issues",
+    streamsDashboard(),
+    { "POST /api/issues/looked": { body: { since_ms: LOOKED } } },
+  );
+  await rowWords("Live one");
+  expect(fetched.to("POST /api/issues/looked")).toHaveLength(1);
+  document.dispatchEvent(new Event("visibilitychange"));
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/looked")).toHaveLength(2);
+  });
+});
+
+test("a row first seen since the look says New since you looked", async () => {
+  open(
+    byBucket({
+      live: [
+        row({
+          id: 2,
+          title: "Fresh one",
+          status: "open",
+          first_seen_ms: Date.now() - 5 * MIN,
+        }),
+        row({
+          id: 3,
+          title: "Old one",
+          status: "open",
+          first_seen_ms: LOOKED - 60 * MIN,
+        }),
+      ],
+    }),
+    "/issues",
+    streamsDashboard(),
+    { "POST /api/issues/looked": { body: { since_ms: LOOKED } } },
+  );
+  expect(await rowWords("Fresh one")).toHaveTextContent("New since you looked");
+  expect(await rowWords("Old one")).not.toHaveTextContent(
+    "New since you looked",
+  );
+});
+
+test("a need first seen since the look is counted as a need, and its row does not say it is new", async () => {
+  open(
+    byBucket({
+      needs: [
+        row({
+          id: 2,
+          title: "Fresh need",
+          hard_rule: true,
+          first_seen_ms: Date.now() - 5 * MIN,
+        }),
+      ],
+    }),
+    "/issues",
+    streamsDashboard(),
+    { "POST /api/issues/looked": { body: { since_ms: LOOKED } } },
+  );
+  expect(await rowWords("Fresh need")).not.toHaveTextContent(
+    "New since you looked",
+  );
+});
+
+test("the band shows while suggestions wait and links to the review with the list's filters", async () => {
+  open(
+    withTotals(
+      byBucket({ live: [row({ id: 2, title: "Live one", status: "open" })] }),
+      { suggestions: 3 },
+    ),
+    "/issues?source=3&type=error",
+  );
+  await rowWords("Live one");
+  expect(document.querySelector(".suggest-band b")).toHaveTextContent(
+    "3 suggestions are waiting.",
+  );
+  expect(screen.getByRole("link", { name: "Review them" })).toHaveAttribute(
+    "href",
+    "/issues/review?source=3&type=error",
+  );
+});
+
+test("the band reads 1 suggestion is waiting for one, and is gone at zero", async () => {
+  let n = 1;
+  open(
+    (call) =>
+      withTotals(
+        byBucket({
+          live: [row({ id: 2, title: "Live one", status: "open" })],
+        }),
+        { suggestions: n },
+      )(call),
+    "/issues",
+  );
+  await rowWords("Live one");
+  expect(document.querySelector(".suggest-band b")).toHaveTextContent(
+    /^1 suggestion is waiting\.$/,
+  );
+  n = 0;
+  window.dispatchEvent(new Event("focus"));
+  await waitFor(() => {
+    expect(document.querySelector(".suggest-band")).toBeNull();
+  });
+});
+
+test("Add a filter shows the stream and severity picks, and Fewer filters hides them", async () => {
+  open(() => page([row()]));
+  await rowWords("Device not responding");
+  const sentence = document.querySelector(".itools .sentence") as HTMLElement;
+  expect(within(sentence).queryByLabelText("Stream")).toBeNull();
+  expect(within(sentence).queryByLabelText("Severity")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Add a filter" }));
+  expect(within(sentence).getByLabelText("Stream")).toHaveClass("pick");
+  expect(within(sentence).getByLabelText("Severity")).toHaveClass("pick");
+  expect(selectsOutOfSystem()).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: "Fewer filters" }));
+  expect(within(sentence).queryByLabelText("Stream")).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Add a filter" }),
+  ).toBeInTheDocument();
+});
+
+test("with a filter set its picks show from the start and there is no button", async () => {
+  open(() => page([]), "/issues?severity=alert&group=none");
+  await screen.findByText("No open issues match these filters.");
+  expect(screen.getByLabelText("Severity")).toHaveValue("alert");
+  expect(screen.getByLabelText("Stream")).toHaveValue("");
+  expect(document.querySelector(".add-filter")).toBeNull();
+});
+
+test("the search field reads Search issues", async () => {
+  open(() => page([row()]));
+  await rowWords("Device not responding");
+  const field = screen.getByLabelText("Search issues");
+  expect(field).toHaveAttribute("placeholder", "Search issues");
+  expect(field.closest("label")).toHaveClass("searchbox");
 });
 
 test("streams not read are said at the end of Needs you, with the way to the hosts", async () => {
@@ -2465,7 +2695,8 @@ test("shows the empty sentence when every group is empty", async () => {
   expect(
     await screen.findByText("No open issues match these filters."),
   ).toBeInTheDocument();
-  expect(document.querySelector(".needs-empty")).not.toBeNull();
+  // Nothing needs the owner and nothing is out of reach: no Needs you line.
+  expect(document.querySelector(".needs-empty")).toBeNull();
 });
 
 test("coming back to the tab reads the groups again, but not while a row is ticked", async () => {
@@ -2572,9 +2803,7 @@ test("resolve all reads the whole group, asks first and resolves each in order",
   expect(fetched.to("POST /api/issues/1/resolve")).toHaveLength(0);
   fireEvent.click(within(box).getByRole("button", { name: "Resolve them" }));
   await waitFor(() => {
-    expect(
-      fetched.calls.filter((c) => c.method === "POST").map((c) => c.path),
-    ).toEqual([
+    expect(posted(fetched).map((c) => c.path)).toEqual([
       "/api/issues/1/resolve",
       "/api/issues/2/resolve",
       "/api/issues/3/resolve",
@@ -2616,7 +2845,7 @@ test("cancelling resolve all sends nothing", async () => {
   ).closest(".confirm") as HTMLElement;
   fireEvent.click(within(box).getByRole("button", { name: "Cancel" }));
   expect(screen.queryByRole("heading", { name: /stopped issue/ })).toBeNull();
-  expect(fetched.calls.filter((c) => c.method === "POST")).toHaveLength(0);
+  expect(posted(fetched)).toHaveLength(0);
 });
 
 test("resolve all says when only the first thousand are taken", async () => {
@@ -2667,9 +2896,10 @@ test("add suggested ignore rules lists exactly those patterns and adds each", as
   expect(box).not.toHaveTextContent("Muted c");
   fireEvent.click(within(box).getByRole("button", { name: "Add the rules" }));
   await waitFor(() => {
-    expect(
-      fetched.calls.filter((c) => c.method === "POST").map((c) => c.path),
-    ).toEqual(["/api/issues/1/ignore", "/api/issues/2/ignore"]);
+    expect(posted(fetched).map((c) => c.path)).toEqual([
+      "/api/issues/1/ignore",
+      "/api/issues/2/ignore",
+    ]);
   });
 });
 
@@ -2761,8 +2991,12 @@ test("hosts out of reach before their issue is raised are said under Needs you",
     name: "1 host cannot be reached",
   });
   expect(link).toHaveAttribute("href", "/hosts");
-  expect(document.querySelector(".page-head")).toHaveTextContent(
-    "1 needs you.",
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+    /^1 needs you\.$/,
+  );
+  // The quiet line below, kept as built, holds the link.
+  expect(link.closest(".needs-empty")).toHaveTextContent(
+    "Needs you · 1 host cannot be reached",
   );
 });
 
@@ -2803,9 +3037,10 @@ test("resolve all acts only on what is still stopped when it is confirmed", asyn
   expect(
     await screen.findByText("Resolved 2. 1 skipped.", { selector: ".result" }),
   ).toBeInTheDocument();
-  expect(
-    fetched.calls.filter((c) => c.method === "POST").map((c) => c.path),
-  ).toEqual(["/api/issues/1/resolve", "/api/issues/3/resolve"]);
+  expect(posted(fetched).map((c) => c.path)).toEqual([
+    "/api/issues/1/resolve",
+    "/api/issues/3/resolve",
+  ]);
 });
 
 test("copy details writes to the clipboard within the click, as Safari needs", async () => {
@@ -3454,25 +3689,35 @@ test("the types are chips with their counts, and one narrows the list", async ()
     "/issues?group=none",
   );
   await rowWords("Device not responding");
-  const chips = screen.getByRole("group", { name: "Type" });
+  const chips = chipsGroup();
   expect(
     within(chips)
       .getAllByRole("button")
       .map((b) => b.textContent),
-  ).toEqual(["All 76", "Observations 6", "Errors 47", "Warnings 22", "Info 1"]);
-  expect(within(chips).getByRole("button", { name: "All 76" })).toHaveAttribute(
+    // Each chip's count is set apart by the chip's gap, as the board draws it.
+  ).toEqual(["All76", "Observations6", "Errors47", "Warnings22", "Info1"]);
+  // Each type's glyph is drawn in the chip, in its colour.
+  expect(within(chips).getByRole("button", { name: /^Errors/ })).toHaveClass(
+    "type-error",
+  );
+  expect(
+    within(chips)
+      .getByRole("button", { name: /^Errors/ })
+      .querySelector("svg"),
+  ).toHaveAttribute("aria-hidden", "true");
+  expect(within(chips).getByRole("button", { name: /^All/ })).toHaveAttribute(
     "aria-pressed",
     "true",
   );
-  fireEvent.click(within(chips).getByRole("button", { name: "Errors 47" }));
+  fireEvent.click(within(chips).getByRole("button", { name: /^Errors/ }));
   expect(window.location.search).toBe("?type=error&group=none");
   await waitFor(() => {
     const calls = fetched.to("GET /api/issues");
     expect(query(calls[calls.length - 1] as Call).type).toBe("error");
   });
   expect(
-    within(screen.getByRole("group", { name: "Type" })).getByRole("button", {
-      name: "Errors 47",
+    within(chipsGroup()).getByRole("button", {
+      name: /^Errors/,
     }),
   ).toHaveAttribute("aria-pressed", "true");
   // The sentence no longer asks for a kind or a level.

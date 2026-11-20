@@ -490,6 +490,7 @@ footer.hub {
 
 /* Every page title, inside the shell or not. */
 .page-head h1,
+.ihead h1,
 .narrow h1,
 .intro h1 {
   font-size: 28px;
@@ -500,6 +501,7 @@ footer.hub {
 
 @media (max-width: 719px) {
   .page-head h1,
+  .ihead h1,
   .narrow h1,
   .intro h1 {
     font-size: 28px;
@@ -3248,21 +3250,145 @@ td.title a {
   color: var(--ink2);
 }
 
-/* The issues: the filters are a sentence whose choices are native selects set
-   as text, over one card for each host. */
-.issue-tools {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+/* The Issues page is a column, as the board lays it out. */
+.page:has(> .ihead) {
+  display: flex;
+  flex-direction: column;
+}
+
+/* The Issues page leads with its verdict, the groups as jump links and what
+   changed since the last look, with the search at the right. */
+.ihead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s4) var(--s5);
+}
+
+.ihead-main {
+  display: flex;
+  flex: 999 1 420px;
+  flex-direction: column;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.ihead h1 {
+  display: flex;
   align-items: center;
+  gap: var(--s3);
+}
+
+.ihead-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--amber-mark);
+  forced-color-adjust: none;
+}
+
+.ihead-jumps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) 20px;
+}
+
+.ihead-jumps a {
+  color: var(--ink2);
+  text-decoration: underline;
+  text-decoration-color: var(--line2);
+  text-underline-offset: 4px;
+}
+
+.ihead-jumps a:hover {
+  color: var(--ink);
+  text-decoration-color: currentColor;
+}
+
+.ihead-jumps b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.ihead-since {
+  color: var(--ink2);
+  font-size: var(--t-13);
+}
+
+/* The filters are one sentence whose choices are native selects set as
+   text, with the type chips at the right of the same line. */
+.itools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
   gap: var(--s2) var(--s5);
-  margin-top: var(--s5);
+}
+
+.itools .topic-filter {
+  flex-basis: 100%;
 }
 
 .sentence {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 6px;
   min-width: 0;
   color: var(--ink2);
   font-size: var(--t-16);
   line-height: 2;
+}
+
+/* Dashed, as a place where something more can go. */
+.add-filter {
+  min-height: 30px;
+  margin-left: 10px;
+  padding: 0 10px;
+  border: 1px dashed var(--edge);
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--ink2);
+  font: inherit;
+  font-size: var(--t-13);
+  cursor: pointer;
+}
+
+.add-filter:hover {
+  border-color: var(--ink2);
+  color: var(--ink);
+}
+
+.add-filter:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* The suggestions waiting, over the groups, with the way to their review. */
+.suggest-band {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s4);
+  padding: var(--s3) var(--s3) var(--s3) 20px;
+}
+
+.suggest-band b {
+  font-weight: 600;
+}
+
+.suggest-band span {
+  color: var(--ink2);
+}
+
+/* Set in the band's line rather than raised off it. */
+.suggest-band .btn {
+  min-height: 36px;
+  box-shadow: none;
+  line-height: inherit;
 }
 
 /* A choice in a sentence stays text, with a chevron after the value to say
@@ -3292,10 +3418,12 @@ td.title a {
   color: var(--ink);
 }
 
+/* The value, then room for the chevron: 4 px and 12 px, as the board draws a
+   pick. */
 .pick {
   max-width: 100%;
-  margin: 0 1px;
-  padding: 0 16px 0 2px;
+  margin: 0;
+  padding: 0 16px 0 0;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -3388,9 +3516,11 @@ td.title a {
 
 .searchbox {
   display: flex;
+  flex: 1 1 260px;
   align-items: center;
   gap: var(--s2);
-  width: min(320px, 100%);
+  max-width: 320px;
+  height: 36px;
   padding: 0 var(--s3);
   border: 1px solid var(--edge);
   border-radius: var(--r-control);
@@ -3404,17 +3534,24 @@ td.title a {
   outline-offset: 2px;
 }
 
+/* Out of sight, the field's name for a screen reader. */
+.searchbox-name {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
 .searchbox input {
   flex: 1;
   min-width: 0;
-  min-height: 34px;
   padding: 0;
   border: 0;
   outline: 0;
   background: transparent;
   color: var(--ink);
-  font-family: inherit;
-  font-size: var(--t-14);
+  font: inherit;
 }
 
 .searchbox kbd {
@@ -3427,54 +3564,18 @@ td.title a {
   line-height: 1.5;
 }
 
-.more-filters {
-  grid-column: 1 / -1;
-  min-width: 0;
-}
-
-.more-filters summary {
-  display: inline-flex;
-  align-items: center;
-  min-height: 34px;
-  padding: 0 10px;
-  margin-left: -10px;
-  border-radius: var(--r-control);
-  color: var(--ink2);
-  font-size: var(--t-13);
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.more-filters summary:hover {
-  background: var(--sunk);
-  color: var(--ink);
-}
-
-.more-filters .more {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: var(--s2);
-}
-
-.more-filters .input,
-.more-filters .select {
-  width: auto;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.issue-list {
-  margin-top: var(--s4);
-}
-
 /* The host page's rows never name the host, so there is nothing to put a
    separator after. */
 .host-page .tr.hiss .where span:first-child::before {
   content: none;
 }
 
-.igroups,
+.igroups {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
 .issue-list .net-group {
   display: grid;
   gap: 14px;
@@ -3667,7 +3768,7 @@ td.title a {
 
 /* Shapes drawn in colour, which a forced palette would otherwise erase. */
 .lrow-state svg,
-.lrow-glyph {
+.type-glyph {
   flex: none;
   forced-color-adjust: none;
 }
@@ -3732,20 +3833,20 @@ td.title a {
   font-size: var(--t-13);
 }
 
-.lrow-glyph path {
+.type-glyph path {
   fill: var(--ink2);
 }
 
-.lrow-glyph.type-observation path {
+.type-glyph.type-observation path {
   fill: var(--type-obs);
 }
 
-.lrow-glyph.type-error path,
-.lrow-glyph.type-critical path {
+.type-glyph.type-error path,
+.type-glyph.type-critical path {
   fill: var(--type-error);
 }
 
-.lrow-glyph.type-warning path {
+.type-glyph.type-warning path {
   fill: var(--type-warning);
 }
 
@@ -4282,12 +4383,8 @@ td.title a {
 }
 
 @media (max-width: 819px) {
-  .issue-tools {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   .searchbox {
-    width: 100%;
+    max-width: none;
   }
 }
 
@@ -5257,8 +5354,14 @@ td.act {
     min-height: 44px;
   }
 
-  .more-filters summary {
+  .ihead-jumps a,
+  .add-filter {
     min-height: 44px;
+  }
+
+  .ihead-jumps a {
+    display: inline-flex;
+    align-items: center;
   }
 
   .pick {
@@ -5275,8 +5378,11 @@ td.act {
     min-height: 44px;
   }
 
+  .searchbox {
+    height: 44px;
+  }
+
   .searchbox input {
-    min-height: 44px;
     font-size: 16px;
   }
 
@@ -6010,12 +6116,11 @@ td.act {
   clip-path: polygon(50% 0, 100% 100%, 0 100%);
 }
 
-/* The types as chips under the filter sentence, each with its count. */
+/* The types as chips beside the filter sentence, each with its count. */
 .type-chips {
   display: flex;
   flex-wrap: wrap;
   gap: var(--s2);
-  margin-top: var(--s3);
 }
 
 .type-chips .chip {
@@ -6044,9 +6149,23 @@ td.act {
   box-shadow: inset 0 0 0 1px var(--ink);
 }
 
-.type-chips .chip .type-tag {
-  padding: 0;
-  background: transparent;
+/* A type's chip is in its colour, after its glyph. */
+.type-chips .chip[class*="type-"] {
+  gap: 6px;
+  color: var(--ink2);
+}
+
+.type-chips .chip.type-observation {
+  color: var(--type-obs);
+}
+
+.type-chips .chip.type-error,
+.type-chips .chip.type-critical {
+  color: var(--type-error);
+}
+
+.type-chips .chip.type-warning {
+  color: var(--type-warning);
 }
 
 /* A row's type is its colour and word alone, after the glyph the row draws

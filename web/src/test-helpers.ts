@@ -163,6 +163,10 @@ export const DELETED_CLASSES = [
   "ig-line",
   "ig-more",
   "ig-unread",
+  // The Issues page's tools before its head and toolbar line.
+  "issue-tools",
+  "more-filters",
+  "lrow-glyph",
 ];
 
 export function deletedClassesIn(root: ParentNode = document): string[] {
