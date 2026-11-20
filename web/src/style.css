@@ -793,6 +793,17 @@ footer.hub {
   animation: toast-in 0.25s ease-out;
 }
 
+/* A reason typed into the toast, which holds still meanwhile. */
+.toast-reason {
+  display: flex;
+  gap: var(--s2);
+}
+
+.toast-reason .input {
+  width: min(320px, 50vw);
+  min-height: 30px;
+}
+
 .toast button {
   min-height: 28px;
   padding: 0 10px;

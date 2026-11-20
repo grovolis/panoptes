@@ -1334,14 +1334,34 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
       setResult(text);
       // What a resolve closed can be opened again from the toast.
       const undone = outcome.done;
+      const resolvedSome = action.kind === "resolve" && undone.length > 0;
       toast(
         text,
-        action.kind === "resolve" && undone.length > 0
+        resolvedSome
           ? () => {
               void act(undone, { kind: "reopen" }, "bulk");
             }
           : undefined,
-        { announce: false },
+        {
+          announce: false,
+          // A reason given after the resolve, kept with each it resolved.
+          ...(resolvedSome
+            ? {
+                reason: async (why: string) => {
+                  for (const issue of undone) {
+                    await api(
+                      "POST",
+                      `/api/issues/${String(issue.id)}/reason`,
+                      {
+                        reason: why,
+                      },
+                    );
+                  }
+                  return "Reason kept.";
+                },
+              }
+            : {}),
+        },
       );
       setFailures(new Map(outcome.failed.map((f) => [f.issue.id, f.message])));
       // What failed stays ticked, to be tried again or looked at.

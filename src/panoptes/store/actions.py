@@ -166,6 +166,35 @@ async def resolve(
     return True
 
 
+async def give_reason(conn: AsyncConnection, issue_id: int, reason: str) -> bool | None:
+    """Keep a reason with the owner's latest resolve, mute or ignore of an issue, given after
+    it; whether there was one, None when there is no such issue."""
+    if not await _lock(conn, issue_id):
+        return None
+    e = issue_events.c
+    latest = (
+        await conn.execute(
+            select(e.id, e.type, e.detail)
+            .where(e.issue_id == issue_id)
+            .order_by(e.at_ms.desc(), e.id.desc())
+            .limit(1)
+        )
+    ).first()
+    if (
+        latest is None
+        or latest.type not in ("resolved", "muted", "ignored")
+        or not isinstance(latest.detail, dict)
+        or latest.detail.get("by") != BY_OWNER["by"]
+    ):
+        return False
+    await conn.execute(
+        update(issue_events)
+        .where(e.id == latest.id)
+        .values(detail=latest.detail | {"reason": reason})
+    )
+    return True
+
+
 async def reopen(conn: AsyncConnection, issue_id: int, now_ms: int) -> bool | None:
     """Take back a resolution: the issue as it was before the owner resolved it, or open when it
     was resolved some other way. True when it was reopened, False when it was not resolved,

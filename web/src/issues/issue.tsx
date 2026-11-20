@@ -670,7 +670,12 @@ function Details(props: {
   busy: boolean;
   onStart: () => boolean;
   onSettled: () => void;
-  onDone: (row: IssueRow, text: string, undo?: () => void) => void;
+  onDone: (
+    row: IssueRow,
+    text: string,
+    undo?: () => void,
+    reason?: (why: string) => Promise<string>,
+  ) => void;
   onStreamPinned: (pin: Pin | null) => void;
 }) {
   const { issue } = props;
@@ -956,7 +961,12 @@ function Crumbs(props: { issue?: IssueRow }) {
 function Loaded(props: {
   issue: IssueDetail;
   onStart: () => void;
-  onDone: (row: IssueRow, text: string, undo?: () => void) => void;
+  onDone: (
+    row: IssueRow,
+    text: string,
+    undo?: () => void,
+    reason?: (why: string) => Promise<string>,
+  ) => void;
   onStreamPinned: (pin: Pin | null) => void;
   onAssessed: (issue: IssueDetail) => void;
   onRelatedResolved: (text: string) => void;
@@ -1151,11 +1161,14 @@ export function Issue(props: { id: string }) {
             setResult("Assessed.");
             toast("Assessed.", undefined, { announce: false });
           }}
-          onDone={(row, text, undo) => {
+          onDone={(row, text, undo, reason) => {
             if (!here()) return;
             setShown({ kind: "shown", issue: { ...shown.issue, ...row } });
             setResult(text);
-            toast(text, undo, { announce: false });
+            toast(text, undo, {
+              announce: false,
+              ...(reason === undefined ? {} : { reason }),
+            });
             // The history and the counts move with the action.
             void load(true);
           }}

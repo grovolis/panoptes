@@ -486,3 +486,32 @@ async def test_a_reason_is_optional_and_bounded(signed_in: AsyncClient, seed: Se
     other = await seed.issue(source, stream, "ERROR b", status="open")
     r = await act(signed_in, other, "resolve", {"reason": "x" * 301})
     assert (r.status_code, r.json()) == (422, {"detail": "reason must be at most 300 characters."})
+
+
+async def test_a_reason_can_be_added_to_the_last_resolve_afterwards(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    issue = await seed.issue(source, await seed.stream(source, "app"), "ERROR a", status="open")
+    await act(signed_in, issue, "resolve")
+    r = await act(signed_in, issue, "reason", {"reason": "Replaced the disk."})
+    assert r.status_code == 200
+    assert (await events(seed.engine, issue))[-1] == (
+        "resolved",
+        {"by": "owner", "from": "open", "reason": "Replaced the disk."},
+    )
+
+
+async def test_a_reason_needs_an_action_of_the_owners_to_go_with(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    issue = await seed.issue(source, await seed.stream(source, "app"), "ERROR a", status="open")
+    r = await act(signed_in, issue, "reason", {"reason": "Why"})
+    assert (r.status_code, r.json()) == (
+        409,
+        {"detail": "There is no resolve, mute or ignore of yours to give a reason for."},
+    )
+    assert (await act(signed_in, 999, "reason", {"reason": "Why"})).status_code == 404
+    empty = await act(signed_in, issue, "reason", {"reason": " "})
+    assert empty.status_code == 422

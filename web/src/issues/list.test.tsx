@@ -3246,3 +3246,27 @@ test("an ignore from a row can carry a reason", async () => {
     });
   });
 });
+
+test("a reason for a resolve can be added from its toast", async () => {
+  const fetched = ungrouped(
+    [row({ id: 9, title: "Disk is slow", status: "open" })],
+    {
+      "POST /api/issues/9/resolve": {
+        body: { ...row({ id: 9, status: "resolved" }), changed: true },
+      },
+      "POST /api/issues/9/reason": { body: row({ id: 9, status: "resolved" }) },
+    },
+  );
+  const li = await findRow("Disk is slow");
+  fireEvent.click(within(li).getByRole("button", { name: "Resolve" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Add a reason" }));
+  fireEvent.input(screen.getByRole("textbox", { name: "Reason" }), {
+    target: { value: "Replaced the disk." },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Keep reason" }));
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/9/reason")[0]?.body).toEqual({
+      reason: "Replaced the disk.",
+    });
+  });
+});

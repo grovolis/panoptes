@@ -2137,3 +2137,25 @@ test("a mute from the issue page can carry a reason", async () => {
     });
   });
 });
+
+test("a reason for marking resolved can be added from its toast", async () => {
+  const fetched = open(
+    [{ body: detail() }, { body: detail({ status: "resolved" }) }],
+    {
+      "POST /api/issues/42/resolve": { body: row({ status: "resolved" }) },
+      "POST /api/issues/42/reason": { body: row({ status: "resolved" }) },
+    },
+  );
+  await screen.findByRole("heading", { level: 1 });
+  press("Mark resolved");
+  fireEvent.click(await screen.findByRole("button", { name: "Add a reason" }));
+  fireEvent.input(screen.getByRole("textbox", { name: "Reason" }), {
+    target: { value: "Fixed the cable." },
+  });
+  press("Keep reason");
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/42/reason")[0]?.body).toEqual({
+      reason: "Fixed the cable.",
+    });
+  });
+});

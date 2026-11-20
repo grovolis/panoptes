@@ -96,7 +96,12 @@ export function Actions(props: {
   busy: boolean;
   onStart: () => boolean;
   onSettled: () => void;
-  onDone: (row: IssueRow, text: string, undo?: () => void) => void;
+  onDone: (
+    row: IssueRow,
+    text: string,
+    undo?: () => void,
+    reason?: (why: string) => Promise<string>,
+  ) => void;
 }) {
   const { issue } = props;
   const action = useAction();
@@ -167,6 +172,8 @@ export function Actions(props: {
     text: (row: IssueRow) => string,
     body?: unknown,
     undo?: Undo,
+    // Whether the toast offers a reason to keep with what was done.
+    askReason = false,
   ) {
     if (!props.onStart()) return;
     if (menu !== null) close();
@@ -182,6 +189,12 @@ export function Actions(props: {
             : () => {
                 takeBack(path, undo);
               },
+          askReason
+            ? async (why: string) => {
+                await api("POST", `${path}/reason`, { reason: why });
+                return "Reason kept.";
+              }
+            : undefined,
         );
       })
       .then(props.onSettled);
@@ -296,10 +309,13 @@ export function Actions(props: {
             primary={suggested === "resolve"}
             disabled={props.busy}
             onClick={() => {
-              post("resolve", () => "Marked resolved.", undefined, {
-                what: "reopen",
-                text: "Reopened.",
-              });
+              post(
+                "resolve",
+                () => "Marked resolved.",
+                undefined,
+                { what: "reopen", text: "Reopened." },
+                true,
+              );
             }}
           >
             Mark resolved

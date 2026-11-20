@@ -362,6 +362,24 @@ async def resolve(request: Request, issue_id: str, body: Reason | None = None) -
     return JSONResponse(await _row_body(request, wanted) | {"changed": was != "resolved"})
 
 
+NO_ACTION_FOR_REASON = "There is no resolve, mute or ignore of yours to give a reason for."
+
+
+@router.post("/api/issues/{issue_id}/reason")
+async def reason(request: Request, issue_id: str, body: Reason) -> JSONResponse:
+    """A reason given after the action, as its toast offers."""
+    wanted = parse_issue_id(issue_id)
+    text = _reason(body)
+    if text is None:
+        raise HTTPException(status_code=422, detail="reason must not be empty.")
+    async with request.app.state.engine.begin() as conn:
+        done = await actions.give_reason(conn, wanted, text)
+    _found(done is not None)
+    if not done:
+        raise HTTPException(status_code=409, detail=NO_ACTION_FOR_REASON)
+    return await _answer(request, wanted)
+
+
 @router.post("/api/issues/{issue_id}/reopen")
 async def reopen(request: Request, issue_id: str) -> JSONResponse:
     wanted = parse_issue_id(issue_id)

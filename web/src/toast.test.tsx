@@ -124,3 +124,58 @@ test("hides its message from a screen reader when something else says it, and ke
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   expect(undo).toHaveBeenCalledTimes(1);
 });
+
+function ReasonTrigger(props: { reason: (text: string) => Promise<string> }) {
+  const toast = useToast();
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        toast("Resolved 1.", undefined, { reason: props.reason });
+      }}
+    >
+      Go reason
+    </button>
+  );
+}
+
+test("a reason can be added from the toast, which stays while it is typed", async () => {
+  const reason = vi.fn(() => Promise.resolve("Reason kept."));
+  render(
+    <>
+      <ReasonTrigger reason={reason} />
+      <Toaster />
+    </>,
+  );
+  fireEvent.click(screen.getByText("Go reason"));
+  fireEvent.click(screen.getByRole("button", { name: "Add a reason" }));
+  const field = screen.getByRole("textbox", { name: "Reason" });
+  expect(field).toHaveFocus();
+  await act(() => {
+    vi.advanceTimersByTime(10_000);
+  });
+  fireEvent.input(field, { target: { value: "Replaced the disk." } });
+  fireEvent.click(screen.getByRole("button", { name: "Keep reason" }));
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(reason).toHaveBeenCalledWith("Replaced the disk.");
+  expect(document.querySelector(".toaster")).toHaveTextContent("Reason kept.");
+});
+
+test("escape leaves the reason unsaid", () => {
+  const reason = vi.fn(() => Promise.resolve("Reason kept."));
+  render(
+    <>
+      <ReasonTrigger reason={reason} />
+      <Toaster />
+    </>,
+  );
+  fireEvent.click(screen.getByText("Go reason"));
+  fireEvent.click(screen.getByRole("button", { name: "Add a reason" }));
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Reason" }), {
+    key: "Escape",
+  });
+  expect(document.querySelector(".toaster")).toBeEmptyDOMElement();
+  expect(reason).not.toHaveBeenCalled();
+});
