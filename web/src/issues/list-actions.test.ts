@@ -93,7 +93,7 @@ describe("outcomeText", () => {
       failed: [{ issue: issue({ id: 9 }), message: "Not a log pattern." }],
     };
     expect(outcomeText(RESOLVE, failed)).toBe(
-      "Resolved 2. 1 failed: Not a log pattern.",
+      "1 failed: Not a log pattern. Resolved 2.",
     );
     const two = {
       ...done(0),
@@ -102,9 +102,7 @@ describe("outcomeText", () => {
         { issue: issue({ id: 9 }), message: "Second." },
       ],
     };
-    expect(outcomeText(RESOLVE, two)).toBe(
-      "Resolved 0. 2 failed, the first: First.",
-    );
+    expect(outcomeText(RESOLVE, two)).toBe("2 failed, the first: First.");
   });
 });
 

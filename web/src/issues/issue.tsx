@@ -803,8 +803,18 @@ function Crumbs(props: { issue?: IssueRow }) {
       <Link
         href={from ?? "/issues"}
         onClick={(event) => {
-          // Back to the very entry the list left, with its rows and place.
-          if (from === null) return;
+          // Back to the very entry the list left, with its rows and place. A
+          // modified click opens the list elsewhere, as any link does.
+          if (
+            from === null ||
+            event.button !== 0 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.shiftKey ||
+            event.altKey
+          ) {
+            return;
+          }
           event.preventDefault();
           window.history.back();
         }}

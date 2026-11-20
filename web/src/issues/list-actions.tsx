@@ -70,9 +70,9 @@ function doneText(action: ListAction, n: number): string {
   }
 }
 
+// A failure leads, since it is what the owner has still to deal with.
 export function outcomeText(action: ListAction, outcome: Outcome): string {
-  const parts = [doneText(action, outcome.done.length)];
-  if (outcome.skipped > 0) parts.push(`${count(outcome.skipped)} skipped.`);
+  const parts: string[] = [];
   const [first] = outcome.failed;
   if (first !== undefined) {
     parts.push(
@@ -81,14 +81,24 @@ export function outcomeText(action: ListAction, outcome: Outcome): string {
         : `${count(outcome.failed.length)} failed, the first: ${first.message}`,
     );
   }
+  if (outcome.done.length > 0 || first === undefined) {
+    parts.push(doneText(action, outcome.done.length));
+  }
+  if (outcome.skipped > 0) parts.push(`${count(outcome.skipped)} skipped.`);
   return parts.join(" ");
 }
 
 export type ListActionsValue = {
   selected: ReadonlySet<number>;
   toggle: (id: number) => void;
-  act: (issues: IssueRow[], action: ListAction) => Promise<void>;
+  act: (
+    issues: IssueRow[],
+    action: ListAction,
+    scope: "row" | "bulk",
+  ) => Promise<void>;
   busy: boolean;
+  // The hub's sentence for each issue the last action failed on.
+  failures: ReadonlyMap<number, string>;
 };
 
 // The list's selection and actions, reached by its rows whatever groups they
@@ -106,8 +116,10 @@ function Controls(props: {
   issues: IssueRow[];
   scope: "row" | "bulk";
   value: ListActionsValue;
+  // The row's title, which tells its buttons from every other row's.
+  describedBy?: string;
 }) {
-  const { issues, scope, value } = props;
+  const { issues, scope, value, describedBy } = props;
   const [open, setOpen] = useState<Open>(null);
   const muteButton = useRef<HTMLButtonElement>(null);
   const ignoreButton = useRef<HTMLButtonElement>(null);
@@ -134,7 +146,7 @@ function Controls(props: {
   function act(action: ListAction) {
     if (busy) return;
     setOpen(null);
-    void value.act(issues, action);
+    void value.act(issues, action, scope);
   }
 
   function toggle(which: Exclude<Open, null>) {
@@ -146,6 +158,7 @@ function Controls(props: {
   // A row offers only what fits it; the bar offers all three, and skips the
   // ticked issues an action does not fit.
   const showResolve = scope === "bulk" || resolvable.length > 0;
+  const showMute = showResolve;
   const showIgnore = scope === "bulk" || ignorable.length > 0;
   const many = ignorable.length !== 1;
   const stream = ignorable[0]?.stream?.name ?? "";
@@ -160,36 +173,45 @@ function Controls(props: {
       }}
     >
       {showResolve && (
-        <Button
-          quiet
-          icon={<CheckIcon />}
-          disabled={busy || resolvable.length === 0}
+        <button
+          type="button"
+          class="btn quiet"
+          data-action="resolve"
+          aria-describedby={describedBy}
+          aria-disabled={busy || resolvable.length === 0 ? "true" : undefined}
           onClick={() => {
-            act({ kind: "resolve" });
+            if (resolvable.length > 0) act({ kind: "resolve" });
           }}
         >
+          <CheckIcon />
           Resolve
-        </Button>
+        </button>
       )}
-      <button
-        ref={muteButton}
-        type="button"
-        class="btn quiet"
-        aria-expanded={open === "mute" ? "true" : "false"}
-        aria-controls={menuId}
-        aria-disabled={busy || resolvable.length === 0 ? "true" : undefined}
-        onClick={() => {
-          if (resolvable.length > 0) toggle("mute");
-        }}
-      >
-        <BellOffIcon />
-        Mute…
-      </button>
+      {showMute && (
+        <button
+          ref={muteButton}
+          type="button"
+          class="btn quiet"
+          data-action="mute"
+          aria-describedby={describedBy}
+          aria-expanded={open === "mute" ? "true" : "false"}
+          aria-controls={menuId}
+          aria-disabled={busy || resolvable.length === 0 ? "true" : undefined}
+          onClick={() => {
+            if (resolvable.length > 0) toggle("mute");
+          }}
+        >
+          <BellOffIcon />
+          Mute…
+        </button>
+      )}
       {showIgnore && (
         <button
           ref={ignoreButton}
           type="button"
           class="btn quiet"
+          data-action="ignore"
+          aria-describedby={describedBy}
           aria-expanded={open === "ignore" ? "true" : "false"}
           aria-controls={confirmId}
           aria-disabled={busy || ignorable.length === 0 ? "true" : undefined}
@@ -235,8 +257,8 @@ function Controls(props: {
           </h3>
           <p>
             {scope === "row"
-              ? `Panoptes stops raising this pattern on ${stream} and resolves this issue, and any other open issue the rule matches.`
-              : `Each adds a rule that stops Panoptes raising its pattern on its stream and resolves its issue, and any other open issue the rule matches.${
+              ? `Panoptes stops raising this pattern on ${stream} and resolves this issue.`
+              : `Panoptes stops raising each pattern on its stream and resolves its issue.${
                   issues.length > ignorable.length
                     ? ` ${count(issues.length - ignorable.length)} ticked ${issues.length - ignorable.length === 1 ? "issue is" : "issues are"} not a log pattern and will be skipped.`
                     : ""
@@ -263,25 +285,39 @@ function Controls(props: {
   );
 }
 
-export function RowActions(props: { issue: IssueRow }) {
+export function RowActions(props: { issue: IssueRow; describedBy: string }) {
   const value = useListActions();
   if (value === null) return null;
-  return <Controls issues={[props.issue]} scope="row" value={value} />;
+  const failure = value.failures.get(props.issue.id);
+  return (
+    <>
+      <Controls
+        issues={[props.issue]}
+        scope="row"
+        value={value}
+        describedBy={props.describedBy}
+      />
+      {failure !== undefined && <p class="row-failure">{failure}</p>}
+    </>
+  );
 }
 
+// The box sits in a label that fills the row's gutter, so that it is easy to
+// hit and a near miss does not open the issue.
 export function RowCheck(props: { issue: IssueRow }) {
   const value = useListActions();
   if (value === null) return null;
   return (
-    <input
-      type="checkbox"
-      class="row-check"
-      aria-label={`Select ${props.issue.title}`}
-      checked={value.selected.has(props.issue.id)}
-      onChange={() => {
-        value.toggle(props.issue.id);
-      }}
-    />
+    <label class="row-check">
+      <input
+        type="checkbox"
+        aria-label={`Select ${props.issue.title}`}
+        checked={value.selected.has(props.issue.id)}
+        onChange={() => {
+          value.toggle(props.issue.id);
+        }}
+      />
+    </label>
   );
 }
 

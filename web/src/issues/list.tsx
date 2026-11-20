@@ -516,6 +516,38 @@ function placeOf(state: unknown): Place | null {
     : null;
 }
 
+function stateObject(state: unknown): Record<string, unknown> {
+  return typeof state === "object" && state !== null
+    ? (state as Record<string, unknown>)
+    : {};
+}
+
+// The folds open in the list, kept in its entry for the way back.
+function openFolds(state: unknown): string[] {
+  const { folds } = stateObject(state);
+  return Array.isArray(folds)
+    ? folds.filter((f): f is string => typeof f === "string")
+    : [];
+}
+
+function keepFold(key: string, open: boolean) {
+  const state = stateObject(window.history.state);
+  const rest = openFolds(state).filter((f) => f !== key);
+  window.history.replaceState(
+    { ...state, folds: open ? [...rest, key] : rest },
+    "",
+  );
+}
+
+// The place is used once: left in the entry it would bring back an old offset
+// and row count after a later visit by another way.
+function dropPlace() {
+  const rest = { ...stateObject(window.history.state) };
+  delete rest.scroll;
+  delete rest.rows;
+  window.history.replaceState(rest, "");
+}
+
 // The list's own entry keeps where it was; the issue's entry, where it came
 // from.
 function keepPlace(rows: number) {
@@ -539,8 +571,12 @@ function IssueLink(props: {
   const nested = props.nested === true;
   const [mark, word] = issueState(issue);
   const rows = useContext(Shown);
+  const titleId = useId();
   return (
-    <li class={nested ? "irow-item nested" : "irow-item"}>
+    <li
+      class={nested ? "irow-item nested" : "irow-item"}
+      data-issue={String(issue.id)}
+    >
       <RowCheck issue={issue} />
       <Link
         class={nested ? "irow nested" : "irow"}
@@ -554,7 +590,7 @@ function IssueLink(props: {
       >
         <span class="irow-words">
           <span class="t">
-            <span class="title">
+            <span class="title" id={titleId}>
               <Pattern text={issue.title} />
             </span>
             {issue.hard_rule && <Fact>Serious</Fact>}
@@ -578,7 +614,7 @@ function IssueLink(props: {
           <Since ms={issue.last_seen_ms} now={context.now} />
         </span>
       </Link>
-      <RowActions issue={issue} />
+      <RowActions issue={issue} describedBy={titleId} />
     </li>
   );
 }
@@ -591,7 +627,9 @@ function FoldRows(props: {
   context: RowContext;
 }) {
   const { fold, members, context } = props;
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(() =>
+    openFolds(window.history.state).includes(fold.key),
+  );
   const id = useId();
   const lead = members[0] as IssueRow;
   const state = issueState(lead);
@@ -606,6 +644,7 @@ function FoldRows(props: {
         aria-controls={id}
         onClick={() => {
           setOpen(!open);
+          keepFold(fold.key, !open);
         }}
       >
         <span class="irow-words">
@@ -873,18 +912,74 @@ function StateGroup(props: {
   );
 }
 
-export function IssueList() {
+// The filters in the address now, which an action that ends after the owner
+// changed them must read rather than those it began under.
+function currentFilters(): Filters {
+  return filtersOf(new URLSearchParams(window.location.search));
+}
+
+// What a read depends on: everything but the grouping, which is the page's own.
+function readKey(filters: Filters): string {
+  return address({ ...filters, group: "state" });
+}
+
+// Where the focus goes once the rows are read again after an action.
+type Refocus = {
+  scope: "row" | "bulk";
+  id: number;
+  index: number;
+  mute: boolean;
+};
+
+function rowItems(): HTMLElement[] {
+  return Array.from(document.querySelectorAll<HTMLElement>("li.irow-item"));
+}
+
+function applyRefocus(want: Refocus) {
+  const items = rowItems();
+  const same = items.find((li) => li.dataset.issue === String(want.id));
+  if (same !== undefined && want.scope === "row") {
+    const target = want.mute
+      ? same.querySelector<HTMLElement>('[data-action="mute"]')
+      : same.querySelector<HTMLElement>("input[type=checkbox]");
+    target?.focus();
+    return;
+  }
+  const active = document.activeElement;
+  if (
+    want.scope === "bulk" &&
+    active !== null &&
+    active !== document.body &&
+    active.isConnected
+  ) {
+    return;
+  }
+  const next = items[Math.min(want.index, items.length - 1)];
+  const box = next?.querySelector<HTMLElement>("input[type=checkbox]");
+  if (box !== undefined && box !== null) box.focus();
+  else document.querySelector<HTMLElement>(".issue-list .result")?.focus();
+}
+
+export function IssueList(props: { onNeeds?: (n: number) => void }) {
   const query = useQuery();
   const filters = filtersOf(query);
   // The grouping is the page's own, so a change of it reads nothing again.
-  const key = address({ ...filters, group: "state" });
-  const sources = useSources();
+  const key = readKey(filters);
+  // Read again after an action, so the hosts' words and counts stay true.
+  const [sourcesRead, setSourcesRead] = useState(0);
+  const sources = useSources(sourcesRead);
   // For each host's words and its mini lane.
   const { lanes } = useLanes(MINI_HOURS);
   const [shown, setShown] = useState<Shown>({ kind: "loading" });
   const [result, setResult] = useState<string | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
   const [acting, setActing] = useState(false);
+  const [failures, setFailures] = useState<ReadonlyMap<number, string>>(
+    new Map(),
+  );
+  const refocus = useRef<Refocus | null>(null);
+  // The rows shown as they are now, for an action that ends after a render.
+  const shownNow = useRef<Shown>({ kind: "loading" });
   const toast = useToast();
   const more = useAction();
   const reading = useRef<AbortController | null>(null);
@@ -929,13 +1024,25 @@ export function IssueList() {
     setResult(null);
     // Ticked rows belong to the filters they were ticked under.
     setSelected(new Set());
+    setFailures(new Map());
     void load();
   }, [key]);
+
+  useEffect(() => {
+    shownNow.current = shown;
+    if (shown.kind === "shown") props.onNeeds?.(shown.page.totals.needs);
+    const want = refocus.current;
+    if (shown.kind !== "shown" || want === null) return;
+    refocus.current = null;
+    applyRefocus(want);
+  }, [shown]);
 
   // After an action, the rows shown are read again in place, as many as were
   // shown, so that groups, counts and states are the hub's and the place in
   // the list is kept.
-  async function refresh(rows: number) {
+  async function refresh() {
+    const now = shownNow.current;
+    const rows = now.kind === "shown" ? now.page.issues.length : 0;
     paging.current?.abort();
     const controller = new AbortController();
     reading.current?.abort();
@@ -944,7 +1051,7 @@ export function IssueList() {
     try {
       const page = await api<Page>(
         "GET",
-        request(filters, null, limit),
+        request(currentFilters(), null, limit),
         undefined,
         controller.signal,
       );
@@ -954,18 +1061,44 @@ export function IssueList() {
     }
   }
 
-  async function act(targets: IssueRow[], action: ListAction) {
+  async function act(
+    targets: IssueRow[],
+    action: ListAction,
+    scope: "row" | "bulk",
+  ) {
     if (acting) return;
+    const lead = targets[0];
+    if (lead === undefined) return;
+    // The filters the owner sees when the action ends are the ones read; one
+    // changed meanwhile has started its own read.
+    const startedUnder = readKey(currentFilters());
     setActing(true);
     setResult(null);
+    setFailures(new Map());
     try {
       const outcome = await runAction(targets, action);
       const text = outcomeText(action, outcome);
       setResult(text);
       toast(text, undefined, { announce: false });
-      const acted = new Set(targets.map((t) => t.id));
+      setFailures(new Map(outcome.failed.map((f) => [f.issue.id, f.message])));
+      // What failed stays ticked, to be tried again or looked at.
+      const failed = new Set(outcome.failed.map((f) => f.issue.id));
+      const acted = new Set(
+        targets.map((t) => t.id).filter((id) => !failed.has(id)),
+      );
       setSelected((now) => new Set([...now].filter((id) => !acted.has(id))));
-      await refresh(shown.kind === "shown" ? shown.page.issues.length : 0);
+      setSourcesRead((n) => n + 1);
+      if (readKey(currentFilters()) !== startedUnder) return;
+      refocus.current = {
+        scope,
+        id: lead.id,
+        index: Math.max(
+          0,
+          rowItems().findIndex((li) => li.dataset.issue === String(lead.id)),
+        ),
+        mute: action.kind === "mute",
+      };
+      await refresh();
     } finally {
       setActing(false);
     }
@@ -974,13 +1107,13 @@ export function IssueList() {
   const actions: ListActionsValue = {
     selected,
     busy: acting,
+    failures,
     act,
     toggle: (id) => {
-      setSelected((now) => {
-        const next = new Set(now);
-        if (!next.delete(id)) next.add(id);
-        return next;
-      });
+      const next = new Set(selected);
+      if (!next.delete(id)) next.add(id);
+      setSelected(next);
+      setResult(next.size === 0 ? null : `${count(next.size)} selected.`);
     },
   };
 
@@ -988,6 +1121,7 @@ export function IssueList() {
     const place = back.current;
     if (shown.kind !== "shown" || place === null) return;
     back.current = null;
+    dropPlace();
     window.scrollTo(0, place.scroll);
   }, [shown]);
 
@@ -1154,7 +1288,7 @@ export function IssueList() {
         </MoreFilters>
       </form>
       {/* One region, always present, so that each result is announced. */}
-      <p role="status" aria-live="polite" class="result">
+      <p role="status" aria-live="polite" class="result" tabIndex={-1}>
         {result}
       </p>
       {shown.kind === "loading" && <p class="muted">Reading the issues</p>}
@@ -1176,6 +1310,13 @@ export function IssueList() {
         <ListActions.Provider value={actions}>
           <Shown.Provider value={shown.page.issues.length}>
             <section class="issue-list" aria-label={NOUNS[filters.status]}>
+              <BulkBar
+                issues={shown.page.issues.filter((i) => selected.has(i.id))}
+                onClear={() => {
+                  setSelected(new Set());
+                  setResult(null);
+                }}
+              />
               {shown.page.issues.length === 0 ? (
                 <Empty filters={filters} />
               ) : (
@@ -1188,12 +1329,6 @@ export function IssueList() {
                   now={now}
                 />
               )}
-              <BulkBar
-                issues={shown.page.issues.filter((i) => selected.has(i.id))}
-                onClear={() => {
-                  setSelected(new Set());
-                }}
-              />
               {shown.page.issues.length > 0 && (
                 <div class="list-foot">
                   <span>
@@ -1203,7 +1338,7 @@ export function IssueList() {
                     <>
                       <ErrorAlert message={more.error} />
                       <Button
-                        disabled={more.busy}
+                        disabled={more.busy || acting}
                         onClick={() => {
                           loadMore(shown.page);
                         }}

@@ -1261,7 +1261,7 @@ test("resolving from a row asks the hub, reads the list again and says so", asyn
   expect(fetched.to("POST /api/issues/9/resolve")).toHaveLength(1);
   const gets = fetched.to("GET /api/issues");
   expect(gets).toHaveLength(2);
-  expect(Number(query(gets[1] as Call).limit)).toBeGreaterThanOrEqual(1);
+  expect(query(gets[1] as Call).limit).toBe("50");
   expect(screen.getByRole("status")).toHaveTextContent("Resolved 1.");
 });
 
@@ -1410,7 +1410,7 @@ test("ignoring ticked rows asks for the patterns it fits, skips the rest and nam
   );
   await waitFor(() => {
     expect(screen.getByRole("status")).toHaveTextContent(
-      "Ignored 1 pattern. 1 skipped. 1 failed: This issue has no log pattern to ignore.",
+      "1 failed: This issue has no log pattern to ignore. Ignored 1 pattern. 1 skipped.",
     );
   });
   expect(
@@ -1484,4 +1484,257 @@ test("the rows read on the way back never pass the hub's limit", async () => {
   render(<App />);
   await issueLink("Device not responding");
   expect(query(fetched.to("GET /api/issues")[0] as Call).limit).toBe("200");
+});
+
+// --- after review -------------------------------------------------------------
+
+test("a filter changed while an action runs is the one the list ends on", async () => {
+  const fetched = open(
+    (call) =>
+      page(
+        query(call).kind === "log"
+          ? [row({ id: 5, title: "Only logs" })]
+          : [row({ id: 9, title: "Disk is slow" })],
+      ),
+    "/issues",
+    streamsDashboard(),
+    {
+      "POST /api/issues/9/resolve": () => {
+        // The owner changes the filter while the hub is still answering.
+        fireEvent.change(screen.getByLabelText("Kind"), {
+          target: { value: "log" },
+        });
+        return { body: row({ id: 9, status: "resolved" }) };
+      },
+    },
+  );
+  await issueLink("Disk is slow");
+  fireEvent.click(
+    within(rowOf("Disk is slow")).getByRole("button", { name: "Resolve" }),
+  );
+  await waitFor(() => {
+    expect(screen.getByRole("status")).toHaveTextContent("Resolved 1.");
+  });
+  expect(await issueLink("Only logs")).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: /Disk is slow/ })).toBeNull();
+  expect(window.location.search).toBe("?kind=log");
+  const after = fetched.calls.slice(
+    fetched.calls.findIndex((c) => c.method === "POST"),
+  );
+  expect(
+    after
+      .filter((c) => c.path.startsWith("/api/issues?"))
+      .map((c) => query(c).kind),
+  ).toEqual(["log"]);
+});
+
+test("an issue that failed in a bulk action stays ticked and says why on its row", async () => {
+  open(
+    () =>
+      page([
+        row({ id: 9, title: "Disk is slow" }),
+        row({ id: 8, title: "Fan is loud" }),
+      ]),
+    "/issues",
+    streamsDashboard(),
+    {
+      "POST /api/issues/9/resolve": {
+        status: 409,
+        body: { detail: "The issue changed meanwhile." },
+      },
+      "POST /api/issues/8/resolve": {
+        body: row({ id: 8, status: "resolved" }),
+      },
+    },
+  );
+  await issueLink("Disk is slow");
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: "Select Disk is slow" }),
+  );
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Fan is loud" }));
+  const bar = screen.getByRole("group", { name: "Selected issues" });
+  fireEvent.click(within(bar).getByRole("button", { name: "Resolve" }));
+  await waitFor(() => {
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "1 failed: The issue changed meanwhile. Resolved 1.",
+    );
+  });
+  expect(
+    screen.getByRole("checkbox", { name: "Select Disk is slow" }),
+  ).toBeChecked();
+  expect(
+    screen.getByRole("checkbox", { name: "Select Fan is loud" }),
+  ).not.toBeChecked();
+  expect(rowOf("Disk is slow")).toHaveTextContent(
+    "The issue changed meanwhile.",
+  );
+});
+
+test("after a row's action the focus goes on to the next row, or back to Mute…", async () => {
+  let reads = 0;
+  open(
+    () => {
+      reads += 1;
+      return page(
+        reads === 1
+          ? [
+              row({ id: 9, title: "Disk is slow" }),
+              row({ id: 8, title: "Fan is loud" }),
+            ]
+          : [row({ id: 8, title: "Fan is loud", muted: reads > 2 })],
+      );
+    },
+    "/issues",
+    streamsDashboard(),
+    {
+      "POST /api/issues/9/resolve": {
+        body: row({ id: 9, status: "resolved" }),
+      },
+      "POST /api/issues/8/mute": { body: row({ id: 8, muted: true }) },
+    },
+  );
+  await issueLink("Disk is slow");
+  const resolve = within(rowOf("Disk is slow")).getByRole("button", {
+    name: "Resolve",
+  });
+  resolve.focus();
+  fireEvent.click(resolve);
+  await waitFor(() => {
+    expect(document.activeElement).toBe(
+      screen.getByRole("checkbox", { name: "Select Fan is loud" }),
+    );
+  });
+  fireEvent.click(
+    within(rowOf("Fan is loud")).getByRole("button", { name: "Mute…" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "1 hour" }));
+  await waitFor(() => {
+    expect(screen.getByRole("status")).toHaveTextContent("Muted 1");
+  });
+  await waitFor(() => {
+    expect(document.activeElement).toBe(
+      within(rowOf("Fan is loud")).getByRole("button", { name: "Mute…" }),
+    );
+  });
+});
+
+test("the bar comes before the rows and the count of ticked rows is announced", async () => {
+  open(() =>
+    page([
+      row({ id: 9, title: "Disk is slow" }),
+      row({ id: 8, title: "Fan is loud" }),
+    ]),
+  );
+  await issueLink("Disk is slow");
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: "Select Disk is slow" }),
+  );
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Fan is loud" }));
+  const bar = screen.getByRole("group", { name: "Selected issues" });
+  const first = screen.getByRole("checkbox", { name: "Select Disk is slow" });
+  expect(
+    bar.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(screen.getByRole("status")).toHaveTextContent("2 selected.");
+});
+
+test("each row's buttons are described by the row's title", async () => {
+  open(() => page([row({ id: 9, title: "Disk is slow" })]));
+  await issueLink("Disk is slow");
+  const resolve = within(rowOf("Disk is slow")).getByRole("button", {
+    name: "Resolve",
+  });
+  expect(resolve).toHaveAccessibleDescription("Disk is slow");
+});
+
+test("a resolved row offers nothing it cannot do", async () => {
+  open(
+    () => page([row({ id: 9, title: "Fixed one", status: "resolved" })]),
+    "/issues?status=resolved",
+  );
+  await issueLink("Fixed one");
+  expect(within(rowOf("Fixed one")).queryAllByRole("button")).toHaveLength(0);
+});
+
+test("the ignore question says only what the hub does", async () => {
+  open(() => page([row({ id: 9, title: "Disk is slow" })]));
+  await issueLink("Disk is slow");
+  fireEvent.click(
+    within(rowOf("Disk is slow")).getByRole("button", { name: "Ignore…" }),
+  );
+  const confirm = screen.getByRole("group", { name: "Ignore this pattern?" });
+  expect(confirm).toHaveTextContent(
+    "Panoptes stops raising this pattern on app and resolves this issue.",
+  );
+  expect(confirm.textContent).not.toMatch(/any other open issue/);
+});
+
+test("an open fold is open again on the way back, and the place is used once", async () => {
+  const key = "4:repair:new";
+  const members = [0, 1, 2].map((n) =>
+    row({
+      id: 30 - n,
+      title: `Unit changed on sensor ${String(n)}`,
+      source: { id: 4, name: "ha-frontdesk" },
+      stream: null,
+      kind: "observation",
+      level: null,
+      fold: key,
+    }),
+  );
+  const routes = signedInRoutes({
+    "GET /api/dashboard": streamsDashboard(),
+    "GET /api/issues": () =>
+      page(members, {
+        folds: [{ key, label: "12 repairs are open", count: 12 }],
+      }),
+  });
+  stubApi(routes);
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  window.history.replaceState(
+    { scroll: 300, rows: 3, folds: [key] },
+    "",
+    "/issues",
+  );
+  render(<App />);
+  const fold = await screen.findByRole("button", {
+    name: /12 repairs are open/,
+  });
+  expect(fold).toHaveAttribute("aria-expanded", "true");
+  await waitFor(() => {
+    expect(window.history.state).toEqual({ folds: [key] });
+  });
+  fireEvent.click(fold);
+  expect(window.history.state).toEqual({ folds: [] });
+  vi.restoreAllMocks();
+});
+
+test("the tab's count follows the list after an action", async () => {
+  let reads = 0;
+  open(
+    () => {
+      reads += 1;
+      return page(reads === 1 ? [row({ id: 9, title: "Disk is slow" })] : [], {
+        totals: { ...TOTALS, needs: reads === 1 ? 1 : 0 },
+      });
+    },
+    "/issues",
+    streamsDashboard(),
+    {
+      "POST /api/issues/9/resolve": {
+        body: row({ id: 9, status: "resolved" }),
+      },
+    },
+  );
+  await issueLink("Disk is slow");
+  await waitFor(() => {
+    expect(document.querySelector(".needs-count")).toHaveTextContent("1");
+  });
+  fireEvent.click(
+    within(rowOf("Disk is slow")).getByRole("button", { name: "Resolve" }),
+  );
+  await screen.findByText("No open issues.");
+  await waitFor(() => {
+    expect(document.querySelector(".needs-count")).toBeNull();
+  });
 });

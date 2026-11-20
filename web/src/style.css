@@ -3711,7 +3711,26 @@ button.irow {
 }
 
 .irow-item > .row-check {
-  margin: 17px 0 0 20px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  min-height: 48px;
+  margin-left: 8px;
+  cursor: pointer;
+}
+
+.row-check input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  cursor: pointer;
+}
+
+.row-failure {
+  grid-column: 2;
+  margin: -6px 20px 12px;
+  color: var(--red);
+  font-size: var(--t-13);
 }
 
 .irow-item > .row-actions {
@@ -3720,7 +3739,7 @@ button.irow {
   grid-column: 2;
   gap: var(--s1) var(--s2);
   margin-top: -8px;
-  padding: 0 20px 12px;
+  padding: 0 20px 12px 0;
 }
 
 .irow-item.nested {
@@ -3728,7 +3747,7 @@ button.irow {
 }
 
 .irow-item.nested > .row-check {
-  margin-left: 40px;
+  margin-left: 28px;
 }
 
 /* The tick box takes the indent a nested row had. */
@@ -3751,17 +3770,17 @@ button.irow {
   flex-basis: 100%;
 }
 
-/* What is ticked is acted on from a bar held at the foot of the window while
-   the list runs on below it. */
+/* What is ticked is acted on from a bar before the rows, held at the top of
+   the window while the list runs on under it. */
 .bulk-bar {
   position: sticky;
-  bottom: var(--s4);
+  top: var(--s3);
   z-index: 2;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s2) var(--s3);
-  margin-top: var(--s4);
+  margin-bottom: var(--s4);
   padding: var(--s3) var(--s4);
 }
 
@@ -3807,7 +3826,7 @@ button.irow {
   }
 
   .irow-item > .row-check {
-    margin-left: var(--s4);
+    margin-left: 0;
   }
 
   .irow-item.nested > .irow.nested {
@@ -3816,7 +3835,6 @@ button.irow {
 
   .irow-item > .row-actions {
     padding-right: var(--s4);
-    padding-left: var(--s4);
   }
 }
 

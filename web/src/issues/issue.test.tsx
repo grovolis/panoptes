@@ -1927,3 +1927,14 @@ test("opened from anywhere else, Issues opens the list afresh", async () => {
   expect(window.location.pathname).toBe("/issues");
   spy.mockRestore();
 });
+
+test("a modified click on Issues opens the list as any link would", async () => {
+  open(detail(), {}, "/issues/42", { from: "/issues?kind=log" });
+  const crumbs = await screen.findByRole("navigation", { name: "Breadcrumb" });
+  const spy = vi.spyOn(window.history, "back").mockImplementation(() => {});
+  fireEvent.click(within(crumbs).getByRole("link", { name: "Issues" }), {
+    metaKey: true,
+  });
+  expect(spy).not.toHaveBeenCalled();
+  spy.mockRestore();
+});

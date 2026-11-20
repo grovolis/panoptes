@@ -5,7 +5,8 @@ import type { SourceView } from "./dashboard/dashboard";
 import { midnight, sourceLabel } from "./format";
 
 // The dashboard is the one answer that lists every source with its streams.
-export function useSources(): SourceView[] | null {
+// A change of `version` reads it again, as after the owner changed an issue.
+export function useSources(version = 0): SourceView[] | null {
   const [sources, setSources] = useState<SourceView[] | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -26,7 +27,7 @@ export function useSources(): SourceView[] | null {
     return () => {
       controller.abort();
     };
-  }, []);
+  }, [version]);
   return sources;
 }
 
