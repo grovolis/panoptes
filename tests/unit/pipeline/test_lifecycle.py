@@ -12,6 +12,7 @@ from panoptes.pipeline.lifecycle import (
     baseline,
     observe,
     quiet,
+    reopen_by_owner,
     resolve_by_owner,
     settle_after_triage,
     settle_without_model,
@@ -564,3 +565,15 @@ def test_resolve_by_owner(status: Status) -> None:
 
 def test_resolve_by_owner_leaves_a_resolved_issue_alone() -> None:
     assert resolve_by_owner(resolved, now_ms=T0 + H) == (resolved, [])
+
+
+@pytest.mark.parametrize("before", [s for s in Status if s is not Status.RESOLVED])
+def test_reopen_by_owner_puts_back_the_status_it_had(before: Status) -> None:
+    opened = state(before)
+    done, _ = resolve_by_owner(opened, now_ms=T0 + H)
+    assert reopen_by_owner(done, before) == replace(opened, clear_runs=0)
+
+
+def test_reopen_by_owner_leaves_an_issue_not_resolved_alone() -> None:
+    opened = state(Status.OPEN)
+    assert reopen_by_owner(opened, Status.WORSE) == opened

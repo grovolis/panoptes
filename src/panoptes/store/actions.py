@@ -22,7 +22,7 @@ from panoptes.db.schema import (
     streams,
 )
 from panoptes.pipeline import patterns
-from panoptes.pipeline.lifecycle import Status, resolve_by_owner
+from panoptes.pipeline.lifecycle import Status, reopen_by_owner, resolve_by_owner
 from panoptes.store import pipeline as store
 from panoptes.store.triage import refresh_severity
 from panoptes.store.views import Ref
@@ -143,8 +143,40 @@ async def _resolve(conn: AsyncConnection, issue_id: int, now_ms: int) -> bool:
 async def resolve(conn: AsyncConnection, issue_id: int, now_ms: int) -> bool:
     if not await _lock(conn, issue_id):
         return False
+    stored = await store.get_issue(conn, issue_id)
+    before = None if stored is None else stored.state.status
     if await _resolve(conn, issue_id, now_ms):
-        await _event(conn, issue_id, now_ms, "resolved", BY_OWNER)
+        # The status it had is kept, so that a reopen can put it back.
+        await _event(conn, issue_id, now_ms, "resolved", BY_OWNER | {"from": str(before)})
+    return True
+
+
+async def reopen(conn: AsyncConnection, issue_id: int, now_ms: int) -> bool | None:
+    """Take back a resolution: the issue as it was before the owner resolved it, or open when it
+    was resolved some other way. True when it was reopened, False when it was not resolved,
+    None when there is no such issue."""
+    if not await _lock(conn, issue_id):
+        return None
+    stored = await store.get_issue(conn, issue_id)
+    if stored is None or stored.state.status is not Status.RESOLVED:
+        return False
+    e = issue_events.c
+    detail = (
+        await conn.execute(
+            select(e.detail)
+            .where(e.issue_id == issue_id, e.type == "resolved")
+            .order_by(e.at_ms.desc(), e.id.desc())
+            .limit(1)
+        )
+    ).scalar()
+    try:
+        before = Status(detail.get("from")) if isinstance(detail, dict) else Status.OPEN
+    except ValueError:
+        before = Status.OPEN
+    if before is Status.RESOLVED:
+        before = Status.OPEN
+    await store.update_issue(conn, issue_id, reopen_by_owner(stored.state, before))
+    await _event(conn, issue_id, now_ms, "reopened", BY_OWNER)
     return True
 
 

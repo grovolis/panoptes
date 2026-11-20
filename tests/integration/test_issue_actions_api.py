@@ -189,7 +189,7 @@ async def test_resolve_by_hand(signed_in: AsyncClient, seed: Seed, clock: Clock)
     # Resolving again leaves it as it is, and says it changed nothing.
     assert body["changed"] is True
     assert (await act(signed_in, issue, "resolve")).json() == body | {"changed": False}
-    assert await events(seed.engine, issue) == [("resolved", {"by": "owner"})]
+    assert await events(seed.engine, issue) == [("resolved", {"by": "owner", "from": "untriaged"})]
 
 
 # --- with the pipeline -------------------------------------------------------------------------
@@ -400,3 +400,53 @@ async def test_unmuting_a_mute_that_has_lapsed_writes_nothing(
     await act(signed_in, issue, "unmute")
     assert [t for t, _ in await events(seed.engine, issue)] == ["muted"]
     assert (await row(seed.engine, issue)).muted_until_ms is None
+
+
+async def test_reopen_puts_a_resolved_issue_back_as_it_was(
+    signed_in: AsyncClient, seed: Seed, clock: Clock
+) -> None:
+    source = await seed.source()
+    issue = await seed.issue(source, await seed.stream(source, "app"), "ERROR x", status="worse")
+    before = await row(seed.engine, issue)
+    await act(signed_in, issue, "resolve")
+    body = (await act(signed_in, issue, "reopen")).json()
+    assert (body["status"], body["changed"]) == ("worse", True)
+    stored = await row(seed.engine, issue)
+    assert (stored.status, stored.resolved_ms, stored.episode_started_ms) == (
+        "worse",
+        None,
+        before.episode_started_ms,
+    )
+    assert await events(seed.engine, issue) == [
+        ("resolved", {"by": "owner", "from": "worse"}),
+        ("reopened", {"by": "owner"}),
+    ]
+    # Reopening is not news: nothing waits to alert.
+    async with seed.engine.connect() as conn:
+        queued = await conn.execute(sa.select(sa.func.count()).select_from(schema.alert_queue))
+        assert queued.scalar_one() == 0
+
+
+async def test_reopen_of_an_issue_not_resolved_changes_nothing(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    issue = await seed.issue(source, await seed.stream(source, "app"), "ERROR x", status="open")
+    body = (await act(signed_in, issue, "reopen")).json()
+    assert (body["status"], body["changed"]) == ("open", False)
+    assert await events(seed.engine, issue) == []
+
+
+async def test_reopen_of_an_issue_resolved_another_way_opens_it(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    issue = await seed.issue(
+        source, await seed.stream(source, "app"), "ERROR x", status="resolved", resolved_ms=1
+    )
+    body = (await act(signed_in, issue, "reopen")).json()
+    assert body["status"] == "open"
+
+
+async def test_reopen_of_no_such_issue_is_404(signed_in: AsyncClient) -> None:
+    assert (await act(signed_in, 999, "reopen")).status_code == 404

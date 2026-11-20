@@ -340,6 +340,15 @@ async def resolve(request: Request, issue_id: str) -> JSONResponse:
     return JSONResponse(await _row_body(request, wanted) | {"changed": was != "resolved"})
 
 
+@router.post("/api/issues/{issue_id}/reopen")
+async def reopen(request: Request, issue_id: str) -> JSONResponse:
+    wanted = parse_issue_id(issue_id)
+    async with request.app.state.engine.begin() as conn:
+        done = await actions.reopen(conn, wanted, request.app.state.clock())
+    _found(done is not None)
+    return JSONResponse(await _row_body(request, wanted) | {"changed": done is True})
+
+
 @router.post("/api/issues/{issue_id}/ignore")
 async def ignore(request: Request, issue_id: str) -> JSONResponse:
     wanted = parse_issue_id(issue_id)

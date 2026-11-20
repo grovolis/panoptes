@@ -197,6 +197,14 @@ def resolve_by_owner(state: IssueState, *, now_ms: int) -> tuple[IssueState, lis
     return resolved, [Transition.RESOLVED]
 
 
+def reopen_by_owner(state: IssueState, before: Status) -> IssueState:
+    """Take back the owner's resolution: the status it had before, in the same episode, so that
+    reopening is neither a return nor news."""
+    if state.status is not Status.RESOLVED:
+        return state
+    return replace(state, status=before, resolved_ms=None, clear_runs=0)
+
+
 def settle_without_model(state: IssueState) -> IssueState:
     if state.status in (Status.NEW, Status.RETURNED):
         return replace(state, status=Status.UNTRIAGED)
