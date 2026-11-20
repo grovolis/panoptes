@@ -35,6 +35,8 @@ from panoptes.store.buckets import (
     encode_cursor,
     order_key,
     placed_subquery,
+    shares_topic,
+    source_wide,
 )
 from panoptes.store.folds import FOLD_AT, MAX_FOLD_SCAN, fold_key, fold_label
 from panoptes.store.lanes import (
@@ -1414,29 +1416,6 @@ def _related_count() -> Any:
     )
 
 
-def _shares_topic(table: Any) -> Any:
-    """Whether another unresolved issue of the same source, not one of the source as a whole,
-    has `table`'s topic, which puts it in its host's topic fold."""
-    alias = issues.alias("same_topic")
-    other = alias.c
-    return (
-        select(1)
-        .where(
-            other.source_id == table.c.source_id,
-            func.lower(other.topic) == func.lower(table.c.topic),
-            other.topic != "",
-            other.status != _RESOLVED,
-            other.id != table.c.id,
-            not_(_source_wide_sql(other)),
-        )
-        .exists()
-    )
-
-
-def _source_wide_sql(c: Any) -> Any:
-    return and_(c.kind == "observation", c.stream_id.is_(None), c.key.startswith("obs:"))
-
-
 def _on_hosts_count() -> Any:
     """How many unresolved log issues of other sources have the row's title, leaving out those
     their own host's topic fold holds."""
@@ -1451,7 +1430,7 @@ def _on_hosts_count() -> Any:
             other.source_id != c.source_id,
             other.kind == "log",
             other.status != _RESOLVED,
-            not_(_shares_topic(alias)),
+            not_(shares_topic(alias)),
         )
         .scalar_subquery()
     )
@@ -1506,6 +1485,7 @@ def _row_query(now_ms: int | None = None) -> Any:
             # SQLite's lower, so that the key matches the folds counted in SQL.
             func.lower(c.topic).label("topic_key"),
             _related_count().label("related"),
+            shares_topic(issues).label("shares_topic"),
             _on_hosts_count().label("on_hosts"),
         )
         .join(sources, sources.c.id == c.source_id)
@@ -1580,17 +1560,12 @@ def _fold_of(row: Any) -> str | None:
     )
     if checked is not None or row.status == _RESOLVED:
         return checked
-    # The same issues `_topic_folds` counts: none resolved, and no observation of the source as
-    # a whole, which the checks' folds keep to themselves.
-    if row.topic and row.related > 0 and not _source_wide(row.kind, row.stream_id, row.key):
+    # Never an observation of the source as a whole, which the checks' folds keep to themselves.
+    if row.shares_topic:
         return topic_fold_key(row.source_id, row.topic_key)
     if row.kind == "log" and row.on_hosts > 0:
         return hosts_fold_key(row.title)
     return None
-
-
-def _source_wide(kind: str, stream_id: int | None, key: str) -> bool:
-    return kind == "observation" and stream_id is None and key.startswith("obs:")
 
 
 # An issue's type: an observation, or a log pattern by its level.
@@ -1693,7 +1668,7 @@ async def _topic_folds(conn: AsyncConnection, filters: list[Any]) -> list[Fold]:
             c.status != _RESOLVED,
             c.topic.is_not(None),
             c.topic != "",
-            not_(_source_wide_sql(c)),
+            not_(source_wide(c)),
         )
         .group_by(c.source_id, topic_key)
         .having(func.count() >= 2)
@@ -1705,23 +1680,17 @@ async def _topic_folds(conn: AsyncConnection, filters: list[Any]) -> list[Fold]:
 
 async def _hosts_folds(conn: AsyncConnection, filters: list[Any]) -> list[Fold]:
     """Each log pattern on two or more sources under the filters and not resolved, leaving out
-    the issues their host's topic fold holds, as `_topic_folds` counts it."""
+    the issues their host's topic fold holds."""
     c = issues.c
-    topic_key = func.lower(c.topic)
-    shared = and_(
-        c.topic.is_not(None),
-        c.topic != "",
-        not_(_source_wide_sql(c)),
-        func.count().over(partition_by=(c.source_id, topic_key)) >= 2,
-    )
+    # Exactly the rows whose key is the fold's: under the filters they carry it whenever they
+    # span two sources, since each then has another source's issue of its title.
     under = (
-        select(c.id, c.kind, c.source_id, c.title, shared.label("shared"))
-        .where(*filters, c.status != _RESOLVED)
+        select(c.id, c.source_id, c.title)
+        .where(*filters, c.status != _RESOLVED, c.kind == "log", not_(shares_topic(issues)))
         .subquery("under")
     )
     rows = await conn.execute(
         select(under.c.title, func.count())
-        .where(under.c.kind == "log", not_(under.c.shared))
         .group_by(under.c.title)
         .having(func.count(func.distinct(under.c.source_id)) >= 2)
         .order_by(func.max(under.c.id).desc())

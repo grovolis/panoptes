@@ -82,13 +82,40 @@ def _check_key() -> ColumnElement[str | None]:
 
 def _topic_key() -> ColumnElement[str | None]:
     c = issues.c
-    source_wide = and_(c.kind == "observation", c.stream_id.is_(None), c.key.startswith("obs:"))
     return case(
         (
-            and_(c.topic.is_not(None), c.topic != "", not_(source_wide)),
+            and_(c.topic.is_not(None), c.topic != "", not_(source_wide(c))),
             "topic:" + func.cast(c.source_id, type_=c.key.type) + ":" + func.lower(c.topic),
         ),
         else_=None,
+    )
+
+
+def source_wide(c: Any) -> ColumnElement[bool]:
+    """An observation of a source as a whole, which only a check's fold may hold."""
+    return and_(c.kind == "observation", c.stream_id.is_(None), c.key.startswith("obs:"))
+
+
+def shares_topic(table: Any) -> ColumnElement[bool]:
+    """Whether `table`'s issue is in its host's topic fold: it and another unresolved issue of its
+    source, neither of the source as a whole, have one topic in any case. Counted over the whole
+    hub, whatever a list's filters, so that a row's key, its placement and the folds agree."""
+    t = table.c
+    alias = issues.alias("same_topic")
+    other = alias.c
+    sibling = (
+        select(1)
+        .where(
+            other.source_id == t.source_id,
+            func.lower(other.topic) == func.lower(t.topic),
+            other.status != _RESOLVED,
+            other.id != t.id,
+            not_(source_wide(other)),
+        )
+        .exists()
+    )
+    return and_(
+        t.topic.is_not(None), t.topic != "", t.status != _RESOLVED, not_(source_wide(t)), sibling
     )
 
 
@@ -122,6 +149,7 @@ def placed_subquery(filters: list[Any], now_ms: int) -> Subquery:
             ),
             _check_key().label("check_key"),
             _topic_key().label("topic_key"),
+            shares_topic(issues).label("shared_topic"),
             c.kind,
             c.source_id,
             c.title,
@@ -133,32 +161,27 @@ def placed_subquery(filters: list[Any], now_ms: int) -> Subquery:
     )
     # One issue is in one set, by this order: a check's; its host's topic when two or more share
     # it; its log pattern when that is on two or more hosts.
-    shared_topic = and_(
-        own.c.topic_key.is_not(None),
-        func.count().over(partition_by=own.c.topic_key) >= 2,
-    )
-    topical = select(own, shared_topic.label("shared_topic")).subquery("topical")
     by_title = case(
-        (and_(topical.c.kind == "log", not_(topical.c.shared_topic)), topical.c.title),
+        (and_(own.c.kind == "log", not_(own.c.shared_topic)), own.c.title),
         else_=None,
     )
     # SQLite has no distinct count in a window, so two hosts show as a smallest and a largest id
     # that differ.
     on_hosts = and_(
         by_title.is_not(None),
-        func.min(topical.c.source_id).over(partition_by=by_title)
-        != func.max(topical.c.source_id).over(partition_by=by_title),
+        func.min(own.c.source_id).over(partition_by=by_title)
+        != func.max(own.c.source_id).over(partition_by=by_title),
     )
     own = select(
-        topical.c.id,
-        topical.c.last_seen_ms,
-        topical.c.bucket,
-        topical.c.need_rank,
-        topical.c.level_first,
+        own.c.id,
+        own.c.last_seen_ms,
+        own.c.bucket,
+        own.c.need_rank,
+        own.c.level_first,
         func.coalesce(
-            topical.c.check_key,
-            case((topical.c.shared_topic, topical.c.topic_key), else_=None),
-            case((on_hosts, HOSTS_PREFIX + topical.c.title), else_=None),
+            own.c.check_key,
+            case((own.c.shared_topic, own.c.topic_key), else_=None),
+            case((on_hosts, HOSTS_PREFIX + own.c.title), else_=None),
         ).label("related_key"),
     ).subquery("own")
     # A related set is formed among the activity groups only: a need stands alone and a

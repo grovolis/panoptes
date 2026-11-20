@@ -1593,3 +1593,44 @@ async def test_filtered_to_one_host_there_is_no_hosts_fold(seed: Seed) -> None:
     await seed.issue(store, await seed.stream(store, "web-1"), PATTERN, status="open")
     for query in ({"source_id": db}, {"source_id": db, "bucket": "live"}):
         assert (await page_of(seed, **query)).folds == []
+
+
+@pytest.mark.parametrize("hidden", ["muted", "severity"])
+async def test_a_hosts_fold_counts_exactly_the_rows_that_carry_its_key(
+    seed: Seed, hidden: str
+) -> None:
+    a, b = await hosts_open(seed, PATTERN, "db-1", "store-2", severity="digest")
+    c_source = await seed.source("web-1")
+    c_stream = await seed.stream(c_source, "web-1")
+    c = await seed.issue(
+        c_source, c_stream, PATTERN, status="open", severity="digest", topic="Pool"
+    )
+    # The sibling that puts c in its host's topic fold, out of the page's sight.
+    sibling = {"muted_until_ms": seed.now_ms + H} if hidden == "muted" else {"severity": "alert"}
+    await seed.issue(
+        c_source, c_stream, "ERROR pool exhausted", status="open", topic="Pool", **sibling
+    )
+    query: dict[str, Any] = {"bucket": "live"}
+    if hidden == "severity":
+        query["severity"] = "digest"
+    page = await page_of(seed, **query)
+    key = hosts_fold_key(PATTERN)
+    carrying = sorted(row.id for row in page.issues if row.fold == key)
+    assert carrying == sorted([a, b])
+    assert {row.id: row.fold for row in page.issues}[c] == f"topic:{c_source}:pool"
+    [fold] = [f for f in page.folds if f.key == key]
+    assert fold.count == len(carrying)
+
+
+async def test_a_source_wide_observation_does_not_share_a_topic(seed: Seed) -> None:
+    db = await seed.source("db-1")
+    store = await seed.source("store-2")
+    a = await seed.issue(db, await seed.stream(db, "web-1"), PATTERN, status="open", topic="Pool")
+    b = await seed.issue(store, await seed.stream(store, "web-1"), PATTERN, status="open")
+    await seed.observation(db, None, "unreachable", status="open", topic="Pool")
+    key = hosts_fold_key(PATTERN)
+    for query in ({}, {"bucket": "live"}):
+        page = await page_of(seed, **query)
+        folds = {row.id: row.fold for row in page.issues}
+        assert (folds[a], folds[b]) == (key, key)
+        assert Fold(key, PATTERN, 2) in page.folds
