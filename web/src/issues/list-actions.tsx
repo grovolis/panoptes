@@ -8,12 +8,13 @@ import { Link } from "../router";
 import { useToast } from "../toast";
 import { Button, messageOf } from "../ui";
 import { MUTES } from "./actions";
+import { ReasonField, reasonOf } from "./reason";
 import type { IssueRow, Pin } from "./issue";
 
 export type ListAction =
   | { kind: "resolve" }
-  | { kind: "mute"; minutes: number | null; label: string }
-  | { kind: "ignore" }
+  | { kind: "mute"; minutes: number | null; label: string; reason?: string }
+  | { kind: "ignore"; reason?: string }
   | { kind: "pin"; pin: Pin; label: string }
   | { kind: "reopen" };
 
@@ -50,12 +51,19 @@ export async function runAction(
       outcome.skipped += 1;
       continue;
     }
+    const why =
+      (action.kind === "mute" || action.kind === "ignore") &&
+      action.reason !== undefined
+        ? { reason: action.reason }
+        : {};
     const body =
       action.kind === "mute"
-        ? { for_minutes: action.minutes }
+        ? { for_minutes: action.minutes, ...why }
         : action.kind === "pin"
           ? { pin: action.pin }
-          : undefined;
+          : action.kind === "ignore" && action.reason !== undefined
+            ? why
+            : undefined;
     try {
       const after = await api<IssueRow & { changed?: boolean }>(
         "POST",
@@ -265,6 +273,7 @@ function Controls(props: {
 }) {
   const { issues, scope, value, describedBy } = props;
   const [open, setOpen] = useState<Open>(null);
+  const [reason, setReason] = useState("");
   const muteButton = useRef<HTMLButtonElement>(null);
   const ignoreButton = useRef<HTMLButtonElement>(null);
   const suggestButton = useRef<HTMLButtonElement>(null);
@@ -320,6 +329,7 @@ function Controls(props: {
   function act(action: ListAction) {
     if (busy) return;
     setOpen(null);
+    setReason("");
     void value.act(issues, action, scope);
   }
 
@@ -453,12 +463,18 @@ function Controls(props: {
             <Button
               key={label}
               onClick={() => {
-                act({ kind: "mute", minutes, label: label.toLowerCase() });
+                act({
+                  kind: "mute",
+                  minutes,
+                  label: label.toLowerCase(),
+                  reason: reasonOf(reason),
+                });
               }}
             >
               {label}
             </Button>
           ))}
+          <ReasonField value={reason} onInput={setReason} />
         </div>
       )}
       {open === "ignore" && (
@@ -484,11 +500,12 @@ function Controls(props: {
             {many ? "Rules" : "The rule"} can be removed in{" "}
             <Link href="/ignore-rules">Ignore rules</Link>.
           </p>
+          <ReasonField value={reason} onInput={setReason} />
           <div class="actions">
             <Button
               primary
               onClick={() => {
-                act({ kind: "ignore" });
+                act({ kind: "ignore", reason: reasonOf(reason) });
               }}
             >
               {many ? "Ignore the patterns" : "Ignore the pattern"}

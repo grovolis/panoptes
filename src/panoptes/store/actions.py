@@ -84,8 +84,17 @@ async def _event(
     )
 
 
+def _why(reason: str | None) -> dict[str, Any]:
+    return {} if reason is None else {"reason": reason}
+
+
 async def set_mute(
-    conn: AsyncConnection, issue_id: int, until_ms: int | None, *, now_ms: int
+    conn: AsyncConnection,
+    issue_id: int,
+    until_ms: int | None,
+    *,
+    now_ms: int,
+    reason: str | None = None,
 ) -> bool:
     if not await _lock(conn, issue_id):
         return False
@@ -98,7 +107,9 @@ async def set_mute(
         update(issues).where(issues.c.id == issue_id).values(muted_until_ms=until_ms)
     )
     if until_ms is not None:
-        await _event(conn, issue_id, now_ms, "muted", BY_OWNER | {"until_ms": until_ms})
+        await _event(
+            conn, issue_id, now_ms, "muted", BY_OWNER | {"until_ms": until_ms} | _why(reason)
+        )
     elif current is not None and current > now_ms:
         # A mute that had run out was holding nothing back, so there is nothing to record.
         await _event(conn, issue_id, now_ms, "unmuted", BY_OWNER)
@@ -140,14 +151,18 @@ async def _resolve(conn: AsyncConnection, issue_id: int, now_ms: int) -> bool:
     return bool(transitions)
 
 
-async def resolve(conn: AsyncConnection, issue_id: int, now_ms: int) -> bool:
+async def resolve(
+    conn: AsyncConnection, issue_id: int, now_ms: int, reason: str | None = None
+) -> bool:
     if not await _lock(conn, issue_id):
         return False
     stored = await store.get_issue(conn, issue_id)
     before = None if stored is None else stored.state.status
     if await _resolve(conn, issue_id, now_ms):
         # The status it had is kept, so that a reopen can put it back.
-        await _event(conn, issue_id, now_ms, "resolved", BY_OWNER | {"from": str(before)})
+        await _event(
+            conn, issue_id, now_ms, "resolved", BY_OWNER | {"from": str(before)} | _why(reason)
+        )
     return True
 
 
@@ -181,7 +196,9 @@ async def reopen(conn: AsyncConnection, issue_id: int, now_ms: int) -> bool | No
     return True
 
 
-async def ignore(conn: AsyncConnection, issue_id: int, now_ms: int) -> Ignored:
+async def ignore(
+    conn: AsyncConnection, issue_id: int, now_ms: int, reason: str | None = None
+) -> Ignored:
     """Ignore a log issue's pattern from now on, on its stream, and resolve it."""
     if not await _lock(conn, issue_id):
         return Ignored.NO_SUCH_ISSUE
@@ -201,13 +218,17 @@ async def ignore(conn: AsyncConnection, issue_id: int, now_ms: int) -> Ignored:
     if existing is None:
         await conn.execute(
             insert(ignore_rules).values(
-                kind="fingerprint", stream_id=stream_id, value=key, created_ms=now_ms
+                kind="fingerprint",
+                stream_id=stream_id,
+                value=key,
+                created_ms=now_ms,
+                note=reason,
             )
         )
     # With the rule already there, an issue still open (one the owner reopened, or that a run
     # wrote just before the rule) is resolved all the same.
     if await _resolve(conn, issue_id, now_ms) or existing is None:
-        await _event(conn, issue_id, now_ms, "ignored", BY_OWNER)
+        await _event(conn, issue_id, now_ms, "ignored", BY_OWNER | _why(reason))
     return Ignored.DONE
 
 

@@ -2096,3 +2096,44 @@ test("the related panel names each issue by its summary and lists five, linking 
     "/issues?source=1&topic=Remote+agent+tunnel+unavailable&group=none",
   );
 });
+
+test("the history shows the reason given, as text", async () => {
+  open(
+    detail({
+      events: [
+        {
+          at_ms: Date.now() - 5 * MIN,
+          type: "resolved",
+          detail: { by: "owner", reason: "<b>Fixed</b> the cable." },
+        },
+      ],
+    }),
+  );
+  await screen.findByRole("heading", { level: 1 });
+  const history = screen.getByRole("region", { name: "History" });
+  expect(history.querySelector(".why")).toHaveTextContent(
+    "<b>Fixed</b> the cable.",
+  );
+  expect(history.querySelector(".why b")).toBeNull();
+});
+
+test("a mute from the issue page can carry a reason", async () => {
+  const fetched = open(
+    [{ body: detail() }, { body: detail({ muted: true }) }],
+    {
+      "POST /api/issues/42/mute": { body: row({ muted: true }) },
+    },
+  );
+  await screen.findByRole("heading", { level: 1 });
+  press("Mute…");
+  fireEvent.input(screen.getByLabelText("Reason (optional)"), {
+    target: { value: "Planned work" },
+  });
+  press("1 hour");
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/42/mute")[0]?.body).toEqual({
+      for_minutes: 60,
+      reason: "Planned work",
+    });
+  });
+});

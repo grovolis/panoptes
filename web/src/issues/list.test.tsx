@@ -3207,3 +3207,42 @@ test("a fold's tick box selects all its issues without opening it", async () => 
     ]);
   });
 });
+
+// --- reasons ---------------------------------------------------------------------------------
+
+test("a mute from a row can carry a reason", async () => {
+  const fetched = ungrouped([row({ id: 9, title: "Disk is slow" })], {
+    "POST /api/issues/9/mute": { body: row({ id: 9, muted: true }) },
+  });
+  const line = await findRow("Disk is slow");
+  fireEvent.click(within(line).getByRole("button", { name: "Mute…" }));
+  fireEvent.input(within(line).getByLabelText("Reason (optional)"), {
+    target: { value: "Planned work" },
+  });
+  fireEvent.click(within(line).getByRole("button", { name: "1 day" }));
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/9/mute")[0]?.body).toEqual({
+      for_minutes: 1440,
+      reason: "Planned work",
+    });
+  });
+});
+
+test("an ignore from a row can carry a reason", async () => {
+  const fetched = ungrouped([row({ id: 9, title: "Disk is slow" })], {
+    "POST /api/issues/9/ignore": { body: row({ id: 9, status: "resolved" }) },
+  });
+  const line = await findRow("Disk is slow");
+  fireEvent.click(within(line).getByRole("button", { name: "Ignore…" }));
+  fireEvent.input(within(line).getByLabelText("Reason (optional)"), {
+    target: { value: "Vendor noise" },
+  });
+  fireEvent.click(
+    within(line).getByRole("button", { name: "Ignore the pattern" }),
+  );
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/9/ignore")[0]?.body).toEqual({
+      reason: "Vendor noise",
+    });
+  });
+});

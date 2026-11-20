@@ -5579,6 +5579,30 @@ td.act {
   font-size: var(--t-13);
 }
 
+/* An optional reason for a mute or an ignore, under its choices, and the
+   reason shown under its line of an issue's history. */
+.reason-field {
+  display: grid;
+  flex-basis: 100%;
+  gap: var(--s1);
+  margin: var(--s2) 0;
+  color: var(--ink2);
+  font-size: var(--t-13);
+}
+
+.reason-field .input {
+  width: 100%;
+  max-width: 420px;
+}
+
+.why {
+  display: block;
+  grid-column: 3 / -1;
+  color: var(--ink2);
+  font-size: var(--t-13);
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 719px) {
   /* On a phone, the host and its button, a day of cells, then its state. */
   .hosts-page .hrow {

@@ -450,3 +450,39 @@ async def test_reopen_of_an_issue_resolved_another_way_opens_it(
 
 async def test_reopen_of_no_such_issue_is_404(signed_in: AsyncClient) -> None:
     assert (await act(signed_in, 999, "reopen")).status_code == 404
+
+
+async def test_a_reason_is_kept_with_a_resolve_a_mute_and_an_ignore(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    resolved = await seed.issue(source, stream, "ERROR a", status="open")
+    muted = await seed.issue(source, stream, "ERROR b", status="open")
+    ignored = await seed.issue(source, stream, "ERROR c", status="open")
+    assert (
+        await act(signed_in, resolved, "resolve", {"reason": "  Fixed the cable.  "})
+    ).status_code == 200
+    assert (
+        await act(signed_in, muted, "mute", {"for_minutes": 60, "reason": "Planned work"})
+    ).status_code == 200
+    assert (await act(signed_in, ignored, "ignore", {"reason": "Vendor noise"})).status_code == 200
+    assert (await events(seed.engine, resolved))[0][1]["reason"] == "Fixed the cable."
+    assert (await events(seed.engine, muted))[0][1]["reason"] == "Planned work"
+    assert [d.get("reason") for t, d in await events(seed.engine, ignored) if t == "ignored"] == [
+        "Vendor noise"
+    ]
+    async with seed.engine.connect() as conn:
+        note = await conn.scalar(sa.select(schema.ignore_rules.c.note))
+    assert note == "Vendor noise"
+
+
+async def test_a_reason_is_optional_and_bounded(signed_in: AsyncClient, seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    issue = await seed.issue(source, stream, "ERROR a", status="open")
+    assert (await act(signed_in, issue, "resolve", {"reason": "   "})).status_code == 200
+    assert "reason" not in (await events(seed.engine, issue))[0][1]
+    other = await seed.issue(source, stream, "ERROR b", status="open")
+    r = await act(signed_in, other, "resolve", {"reason": "x" * 301})
+    assert (r.status_code, r.json()) == (422, {"detail": "reason must be at most 300 characters."})

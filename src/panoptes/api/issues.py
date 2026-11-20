@@ -274,9 +274,29 @@ class _Body(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class Mute(_Body):
+# The owner's own words for why, kept with the event so that they remember later.
+MAX_REASON = 300
+
+
+class Reason(_Body):
+    reason: StrictStr | None = None
+
+
+class Mute(Reason):
     # Required, so that a page that forgets it does not mute for ever.
     for_minutes: StrictInt | None
+
+
+def _reason(body: Reason | None) -> str | None:
+    raw = None if body is None else body.reason
+    if raw is None:
+        return None
+    text = " ".join(raw.split())
+    if len(text) > MAX_REASON:
+        raise HTTPException(
+            status_code=422, detail=f"reason must be at most {MAX_REASON} characters."
+        )
+    return text or None
 
 
 class Pin(_Body):
@@ -308,8 +328,9 @@ async def mute(request: Request, issue_id: str, body: Mute) -> JSONResponse:
         raise HTTPException(status_code=422, detail=MUTE_RANGE)
     now_ms: int = request.app.state.clock()
     until = MUTED_FOREVER if minutes is None else now_ms + minutes * _MINUTE_MS
+    reason = _reason(body)
     async with request.app.state.engine.begin() as conn:
-        _found(await actions.set_mute(conn, wanted, until, now_ms=now_ms))
+        _found(await actions.set_mute(conn, wanted, until, now_ms=now_ms, reason=reason))
     return await _answer(request, wanted)
 
 
@@ -330,11 +351,12 @@ async def pin(request: Request, issue_id: str, body: Pin) -> JSONResponse:
 
 
 @router.post("/api/issues/{issue_id}/resolve")
-async def resolve(request: Request, issue_id: str) -> JSONResponse:
+async def resolve(request: Request, issue_id: str, body: Reason | None = None) -> JSONResponse:
     wanted = parse_issue_id(issue_id)
+    reason = _reason(body)
     async with request.app.state.engine.begin() as conn:
         was = await conn.scalar(select(issues_table.c.status).where(issues_table.c.id == wanted))
-        _found(await actions.resolve(conn, wanted, request.app.state.clock()))
+        _found(await actions.resolve(conn, wanted, request.app.state.clock(), reason=reason))
     # Whether this request resolved it, so that a list acting on many does not count one a pass
     # or another tab resolved first.
     return JSONResponse(await _row_body(request, wanted) | {"changed": was != "resolved"})
@@ -350,10 +372,11 @@ async def reopen(request: Request, issue_id: str) -> JSONResponse:
 
 
 @router.post("/api/issues/{issue_id}/ignore")
-async def ignore(request: Request, issue_id: str) -> JSONResponse:
+async def ignore(request: Request, issue_id: str, body: Reason | None = None) -> JSONResponse:
     wanted = parse_issue_id(issue_id)
+    reason = _reason(body)
     async with request.app.state.engine.begin() as conn:
-        outcome = await actions.ignore(conn, wanted, request.app.state.clock())
+        outcome = await actions.ignore(conn, wanted, request.app.state.clock(), reason=reason)
     _found(outcome is not actions.Ignored.NO_SUCH_ISSUE)
     if outcome is actions.Ignored.NOT_A_LOG_PATTERN:
         raise HTTPException(status_code=409, detail=NOT_A_LOG_PATTERN)

@@ -6,6 +6,7 @@ import { BanIcon, BellOffIcon, CheckIcon, UndoIcon } from "../icons";
 import { Link } from "../router";
 import { Button, ErrorAlert, GoLink, Select, useAction } from "../ui";
 import type { IssueDetail, IssueRow, Pin } from "./issue";
+import { ReasonField, reasonOf } from "./reason";
 
 const PINS: [string, string][] = [
   ["", "As assessed"],
@@ -104,6 +105,7 @@ export function Actions(props: {
   const current = useRef(props);
   current.current = props;
   const [menu, setMenu] = useState<"mute" | "ignore" | null>(null);
+  const [reason, setReason] = useState("");
   // Mute… or Unmute is always in the row, so the focus can rest on it when
   // the control that had it goes away.
   const first = useRef<HTMLButtonElement>(null);
@@ -227,7 +229,12 @@ export function Actions(props: {
                 row.muted_until_ms === null
                   ? "Muted until you unmute."
                   : `Muted until ${clock(row.muted_until_ms)}.`,
-              { for_minutes: minutes },
+              {
+                for_minutes: minutes,
+                ...(reasonOf(reason) === undefined
+                  ? {}
+                  : { reason: reasonOf(reason) }),
+              },
               { what: "unmute", text: "Unmuted." },
             );
           }}
@@ -235,6 +242,7 @@ export function Actions(props: {
           {label}
         </Button>
       ))}
+      <ReasonField value={reason} onInput={setReason} />
     </div>
   );
 
@@ -253,15 +261,18 @@ export function Actions(props: {
         this issue. The rule can be removed in{" "}
         <Link href="/ignore-rules">Ignore rules</Link>.
       </p>
+      <ReasonField value={reason} onInput={setReason} />
       <div class="actions">
         <Button
           primary
           onClick={() => {
             const name = issue.stream?.name ?? "";
+            const why = reasonOf(reason);
             post(
               "ignore",
               () =>
                 `This pattern is ignored on ${name} from now on, and the issue is resolved.`,
+              why === undefined ? undefined : { reason: why },
             );
           }}
         >

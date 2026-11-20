@@ -887,6 +887,9 @@ function History(props: { events: Happening[] }) {
                 aria-hidden="true"
               />
               <span class="said">{happened(event)}</span>
+              {typeof event.detail.reason === "string" && (
+                <q class="why">{event.detail.reason}</q>
+              )}
             </li>
           ))}
         </ol>
