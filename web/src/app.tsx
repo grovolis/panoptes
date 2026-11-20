@@ -304,6 +304,20 @@ type AttentionBody = {
 // A read a little after the hub's next one, so that it has finished.
 const AFTER_READ_MS = 5_000;
 
+// When to read again: just after the hub's next read, or, while that read is
+// late, after 5 s doubling with each late answer, never past the interval.
+export function attentionWait(
+  body: Pick<AttentionBody, "next_run_ms" | "interval_seconds">,
+  now: number,
+  late: number,
+): number {
+  const interval = body.interval_seconds * 1000;
+  if (body.next_run_ms === null) return interval;
+  const due = body.next_run_ms + AFTER_READ_MS - now;
+  if (due >= AFTER_READ_MS) return due;
+  return Math.min(interval, AFTER_READ_MS * 2 ** late);
+}
+
 // The top bar's own read of what needs attention and when the hub reads, on
 // every page: again after each of the hub's reads and whenever the tab comes
 // back. A failed read keeps what was shown; a page that reads the dashboard
@@ -317,6 +331,7 @@ function useAttention(
     if (!on) return;
     const controller = new AbortController();
     let timer: number | undefined;
+    let late = 0;
     async function read() {
       window.clearTimeout(timer);
       let wait = 60_000;
@@ -333,13 +348,12 @@ function useAttention(
           nextMs: body.next_run_ms,
           intervalS: body.interval_seconds,
         });
-        wait =
-          body.next_run_ms === null
-            ? body.interval_seconds * 1000
-            : Math.max(
-                AFTER_READ_MS,
-                body.next_run_ms + AFTER_READ_MS - Date.now(),
-              );
+        const now = Date.now();
+        wait = attentionWait(body, now, late);
+        const overdue =
+          body.next_run_ms !== null &&
+          body.next_run_ms + AFTER_READ_MS - now < AFTER_READ_MS;
+        late = overdue ? late + 1 : 0;
       } catch {
         if (controller.signal.aborted) return;
       }

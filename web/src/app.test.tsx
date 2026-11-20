@@ -7,7 +7,7 @@ import {
 } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
-import { App } from "./app";
+import { App, attentionWait } from "./app";
 import {
   authState,
   deletedClassesIn,
@@ -367,4 +367,14 @@ test("a failed attention read keeps what was shown", async () => {
   fireEvent.focus(window);
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(svgIcon()).toBe("/favicon-attention.svg");
+});
+
+test("the top bar reads again just after the hub's next read, and backs off while it is late", () => {
+  const body = { last_run_ms: 0, next_run_ms: 100_000, interval_seconds: 300 };
+  expect(attentionWait(body, 40_000, 0)).toBe(65_000);
+  // Late: 5 s, then doubling, never past the interval.
+  expect(attentionWait(body, 200_000, 0)).toBe(5_000);
+  expect(attentionWait(body, 200_000, 3)).toBe(40_000);
+  expect(attentionWait(body, 200_000, 10)).toBe(300_000);
+  expect(attentionWait({ ...body, next_run_ms: null }, 0, 0)).toBe(300_000);
 });
