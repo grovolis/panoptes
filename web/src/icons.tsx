@@ -90,3 +90,11 @@ export const CopyIcon = () => (
     <path d="M3 10.5V4a1 1 0 011-1h6.5" />
   </Icon>
 );
+
+// An arrow turning back, for taking a resolution back.
+export const UndoIcon = () => (
+  <Icon>
+    <path d="M5.5 3.5L2.5 6.5l3 3" />
+    <path d="M2.5 6.5H9.5a3.5 3.5 0 010 7H7" />
+  </Icon>
+);

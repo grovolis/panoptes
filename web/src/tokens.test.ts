@@ -27,6 +27,14 @@ const TOKENS = {
   win: ["#ffffff", "#0f1013"],
   "win-edge": ["#e6e7ea", "#1f2125"],
   "win-ink2": ["#6a6f78", "#8d929a"],
+  // An issue's type, in soft hues that are neither amber nor red, so that
+  // types are told apart without reading as attention.
+  "type-obs": ["#2d5b8a", "#8fb4dd"],
+  "type-obs-wash": ["#eaf1f8", "#16202b"],
+  "type-error": ["#6b3fa0", "#c4a6f0"],
+  "type-error-wash": ["#f2ecf9", "#221a2e"],
+  "type-warning": ["#1d6763", "#7fcfc8"],
+  "type-warning-wash": ["#e5f2f1", "#132624"],
 };
 
 // Defined in both blocks but not as a hex colour: the cells' rgb, the window's
@@ -116,6 +124,10 @@ const FLOORS: [string, string, number][] = [
     ],
   ),
   ["amber", "amber-wash", 4.5],
+  ...["obs", "error", "warning"].flatMap((type): [string, string, number][] => [
+    [`type-${type}`, "surface", 4.5],
+    [`type-${type}`, `type-${type}-wash`, 4.5],
+  ]),
   ["win-ink2", "win", 4.5],
   ["page", "ink", 4.5],
   ...["edge", "ink3", "amber-mark", "red"].flatMap(

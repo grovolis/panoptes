@@ -13,7 +13,7 @@ PERIODS = (7, 30, 90)
 _DAY_MS = 86_400_000
 # What only the owner does to an issue. A `resolved` event is the owner's only when it says so,
 # since the pipeline records one too when the quiet period ends.
-_OWNER_EVENTS = ("muted", "unmuted", "pinned", "ignored")
+_OWNER_EVENTS = ("muted", "unmuted", "pinned", "ignored", "reopened")
 # Rank for `ignore < digest < alert`, the order of `triage.severity.Severity`.
 _RANK = {"ignore": 0, "digest": 1, "alert": 2}
 

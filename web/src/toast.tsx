@@ -1,9 +1,18 @@
 import type { JSX } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 
 const SHOWN_MS = 5000;
 
-type Toast = { message: string; undo?: () => void; announce: boolean };
+// `reason` keeps the owner's reason for what was just done and answers what
+// to say once it is kept.
+type Reason = (text: string) => Promise<string>;
+
+type Toast = {
+  message: string;
+  undo?: () => void;
+  reason?: Reason;
+  announce: boolean;
+};
 
 // One message at a time, held outside the components so that any screen can
 // raise it and the one Toaster in App shows it.
@@ -11,11 +20,11 @@ let current: Toast | null = null;
 let timer: ReturnType<typeof setTimeout> | undefined;
 const listeners = new Set<(toast: Toast | null) => void>();
 
-function set(toast: Toast | null) {
+function set(toast: Toast | null, stay = false) {
   current = toast;
   clearTimeout(timer);
   timer =
-    toast === null
+    toast === null || stay
       ? undefined
       : setTimeout(() => {
           set(null);
@@ -29,10 +38,67 @@ function set(toast: Toast | null) {
 function show(
   message: string,
   undo?: () => void,
-  options: { announce?: boolean } = {},
+  options: { announce?: boolean; reason?: Reason } = {},
 ) {
   const announce = options.announce ?? true;
-  set(undo === undefined ? { message, announce } : { message, undo, announce });
+  set({
+    message,
+    announce,
+    ...(undo === undefined ? {} : { undo }),
+    ...(options.reason === undefined ? {} : { reason: options.reason }),
+  });
+}
+
+// The toast holds still while a reason is typed into it.
+function ReasonForm(props: { reason: Reason }) {
+  const field = useRef<HTMLInputElement>(null);
+  const [text, setText] = useState("");
+  useEffect(() => {
+    field.current?.focus();
+  }, []);
+  function keep() {
+    const said = text.trim();
+    if (said === "") return;
+    void props.reason(said).then(
+      (message) => {
+        set({ message, announce: true });
+      },
+      (caught: unknown) => {
+        set({
+          message: caught instanceof Error ? caught.message : String(caught),
+          announce: true,
+        });
+      },
+    );
+  }
+  return (
+    <form
+      class="toast-reason"
+      onSubmit={(event) => {
+        event.preventDefault();
+        keep();
+      }}
+    >
+      <input
+        ref={field}
+        class="input"
+        type="text"
+        aria-label="Reason"
+        maxLength={300}
+        value={text}
+        onInput={(event) => {
+          setText(event.currentTarget.value);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            set(null);
+          }
+        }}
+      />
+      <button type="submit">Keep reason</button>
+    </form>
+  );
 }
 
 export function useToast(): typeof show {
@@ -41,11 +107,16 @@ export function useToast(): typeof show {
 
 export function Toaster(): JSX.Element {
   const [toast, setToast] = useState<Toast | null>(current);
+  const [typing, setTyping] = useState(false);
   useEffect(() => {
-    listeners.add(setToast);
+    const take = (next: Toast | null) => {
+      setTyping(false);
+      setToast(next);
+    };
+    listeners.add(take);
     setToast(current);
     return () => {
-      listeners.delete(setToast);
+      listeners.delete(take);
       if (listeners.size === 0) set(null);
     };
   }, []);
@@ -58,7 +129,22 @@ export function Toaster(): JSX.Element {
           <span aria-hidden={toast.announce ? undefined : "true"}>
             {toast.message}
           </span>
-          {toast.undo !== undefined && (
+          {toast.reason !== undefined && typing && (
+            <ReasonForm reason={toast.reason} />
+          )}
+          {toast.reason !== undefined && !typing && (
+            <button
+              type="button"
+              onClick={() => {
+                // Held while the reason is typed.
+                set(toast, true);
+                setTyping(true);
+              }}
+            >
+              Add a reason
+            </button>
+          )}
+          {toast.undo !== undefined && !typing && (
             <button
               type="button"
               onClick={() => {

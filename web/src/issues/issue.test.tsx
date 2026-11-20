@@ -1347,12 +1347,49 @@ test("a result is raised as a toast with the sentence the live region says", asy
   await result("Marked resolved.");
   expect(toasted()).toHaveTextContent("Marked resolved.");
   // The live region announces it, so the toast's words are hidden from a
-  // screen reader; resolving cannot be taken back, so it offers no Undo.
+  // screen reader.
   expect(toasted().querySelector("span")).toHaveAttribute(
     "aria-hidden",
     "true",
   );
-  expect(within(toasted()).queryByRole("button")).toBeNull();
+});
+
+test("a resolve is taken back by the toast's Undo", async () => {
+  const fetched = open(
+    [
+      { body: detail() },
+      { body: detail({ status: "resolved" }) },
+      { body: detail() },
+    ],
+    {
+      "POST /api/issues/42/resolve": { body: row({ status: "resolved" }) },
+      "POST /api/issues/42/reopen": {
+        body: { ...row({ status: "open" }), changed: true },
+      },
+    },
+  );
+  await screen.findByRole("heading", { level: 1 });
+  press("Mark resolved");
+  await result("Marked resolved.");
+  fireEvent.click(within(toasted()).getByRole("button", { name: "Undo" }));
+  await result("Reopened.");
+  expect(fetched.to("POST /api/issues/42/reopen")).toHaveLength(1);
+});
+
+test("a resolved issue can be reopened from its page", async () => {
+  const fetched = open(
+    [{ body: detail({ status: "resolved" }) }, { body: detail() }],
+    {
+      "POST /api/issues/42/reopen": {
+        body: { ...row({ status: "open" }), changed: true },
+      },
+    },
+  );
+  await screen.findByRole("heading", { level: 1 });
+  expect(screen.queryByRole("button", { name: "Mark resolved" })).toBeNull();
+  press("Reopen");
+  await result("Reopened.");
+  expect(fetched.to("POST /api/issues/42/reopen")).toHaveLength(1);
 });
 
 test("a result is said only to a screen reader, the toast being what shows", async () => {
@@ -2058,4 +2095,67 @@ test("the related panel names each issue by its summary and lists five, linking 
     "href",
     "/issues?source=1&topic=Remote+agent+tunnel+unavailable&group=none",
   );
+});
+
+test("the history shows the reason given, as text", async () => {
+  open(
+    detail({
+      events: [
+        {
+          at_ms: Date.now() - 5 * MIN,
+          type: "resolved",
+          detail: { by: "owner", reason: "<b>Fixed</b> the cable." },
+        },
+      ],
+    }),
+  );
+  await screen.findByRole("heading", { level: 1 });
+  const history = screen.getByRole("region", { name: "History" });
+  expect(history.querySelector(".why")).toHaveTextContent(
+    "<b>Fixed</b> the cable.",
+  );
+  expect(history.querySelector(".why b")).toBeNull();
+});
+
+test("a mute from the issue page can carry a reason", async () => {
+  const fetched = open(
+    [{ body: detail() }, { body: detail({ muted: true }) }],
+    {
+      "POST /api/issues/42/mute": { body: row({ muted: true }) },
+    },
+  );
+  await screen.findByRole("heading", { level: 1 });
+  press("Mute…");
+  fireEvent.input(screen.getByLabelText("Reason (optional)"), {
+    target: { value: "Planned work" },
+  });
+  press("1 hour");
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/42/mute")[0]?.body).toEqual({
+      for_minutes: 60,
+      reason: "Planned work",
+    });
+  });
+});
+
+test("a reason for marking resolved can be added from its toast", async () => {
+  const fetched = open(
+    [{ body: detail() }, { body: detail({ status: "resolved" }) }],
+    {
+      "POST /api/issues/42/resolve": { body: row({ status: "resolved" }) },
+      "POST /api/issues/42/reason": { body: row({ status: "resolved" }) },
+    },
+  );
+  await screen.findByRole("heading", { level: 1 });
+  press("Mark resolved");
+  fireEvent.click(await screen.findByRole("button", { name: "Add a reason" }));
+  fireEvent.input(screen.getByRole("textbox", { name: "Reason" }), {
+    target: { value: "Fixed the cable." },
+  });
+  press("Keep reason");
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/42/reason")[0]?.body).toEqual({
+      reason: "Fixed the cable.",
+    });
+  });
 });

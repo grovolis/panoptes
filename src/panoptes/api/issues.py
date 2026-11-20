@@ -21,6 +21,7 @@ from panoptes.store.notify import get_notification_settings
 from panoptes.store.views import (
     MAX_LIST,
     MUTED_FOREVER,
+    TYPES,
     IssueDetail,
     IssueRow,
     issue_detail,
@@ -166,6 +167,12 @@ async def issues(request: Request) -> JSONResponse:
         raise HTTPException(
             status_code=422, detail=f"topic must be 1 to {MAX_TOPIC_CHARS} characters."
         )
+    type_ = choice(
+        request,
+        "type",
+        TYPES,
+        "type must be observation, critical, error, warning, info, debug or other.",
+    )
     bucket = choice(
         request, "bucket", BUCKETS, "bucket must be needs, live, wait, stopped or aside."
     )
@@ -188,6 +195,7 @@ async def issues(request: Request) -> JSONResponse:
                 kind=kind,
                 severity=severity,
                 topic=topic,
+                type_=type_,
                 limit=DEFAULT_LIMIT if limit is None else limit,
                 before_id=before_id,
                 bucket=bucket,
@@ -274,9 +282,29 @@ class _Body(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class Mute(_Body):
+# The owner's own words for why, kept with the event so that they remember later.
+MAX_REASON = 300
+
+
+class Reason(_Body):
+    reason: StrictStr | None = None
+
+
+class Mute(Reason):
     # Required, so that a page that forgets it does not mute for ever.
     for_minutes: StrictInt | None
+
+
+def _reason(body: Reason | None) -> str | None:
+    raw = None if body is None else body.reason
+    if raw is None:
+        return None
+    text = " ".join(raw.split())
+    if len(text) > MAX_REASON:
+        raise HTTPException(
+            status_code=422, detail=f"reason must be at most {MAX_REASON} characters."
+        )
+    return text or None
 
 
 class Pin(_Body):
@@ -308,8 +336,9 @@ async def mute(request: Request, issue_id: str, body: Mute) -> JSONResponse:
         raise HTTPException(status_code=422, detail=MUTE_RANGE)
     now_ms: int = request.app.state.clock()
     until = MUTED_FOREVER if minutes is None else now_ms + minutes * _MINUTE_MS
+    reason = _reason(body)
     async with request.app.state.engine.begin() as conn:
-        _found(await actions.set_mute(conn, wanted, until, now_ms=now_ms))
+        _found(await actions.set_mute(conn, wanted, until, now_ms=now_ms, reason=reason))
     return await _answer(request, wanted)
 
 
@@ -330,21 +359,50 @@ async def pin(request: Request, issue_id: str, body: Pin) -> JSONResponse:
 
 
 @router.post("/api/issues/{issue_id}/resolve")
-async def resolve(request: Request, issue_id: str) -> JSONResponse:
+async def resolve(request: Request, issue_id: str, body: Reason | None = None) -> JSONResponse:
     wanted = parse_issue_id(issue_id)
+    reason = _reason(body)
     async with request.app.state.engine.begin() as conn:
         was = await conn.scalar(select(issues_table.c.status).where(issues_table.c.id == wanted))
-        _found(await actions.resolve(conn, wanted, request.app.state.clock()))
+        _found(await actions.resolve(conn, wanted, request.app.state.clock(), reason=reason))
     # Whether this request resolved it, so that a list acting on many does not count one a pass
     # or another tab resolved first.
     return JSONResponse(await _row_body(request, wanted) | {"changed": was != "resolved"})
 
 
-@router.post("/api/issues/{issue_id}/ignore")
-async def ignore(request: Request, issue_id: str) -> JSONResponse:
+NO_ACTION_FOR_REASON = "There is no resolve, mute or ignore of yours to give a reason for."
+
+
+@router.post("/api/issues/{issue_id}/reason")
+async def reason(request: Request, issue_id: str, body: Reason) -> JSONResponse:
+    """A reason given after the action, as its toast offers."""
+    wanted = parse_issue_id(issue_id)
+    text = _reason(body)
+    if text is None:
+        raise HTTPException(status_code=422, detail="reason must not be empty.")
+    async with request.app.state.engine.begin() as conn:
+        done = await actions.give_reason(conn, wanted, text)
+    _found(done is not None)
+    if not done:
+        raise HTTPException(status_code=409, detail=NO_ACTION_FOR_REASON)
+    return await _answer(request, wanted)
+
+
+@router.post("/api/issues/{issue_id}/reopen")
+async def reopen(request: Request, issue_id: str) -> JSONResponse:
     wanted = parse_issue_id(issue_id)
     async with request.app.state.engine.begin() as conn:
-        outcome = await actions.ignore(conn, wanted, request.app.state.clock())
+        done = await actions.reopen(conn, wanted, request.app.state.clock())
+    _found(done is not None)
+    return JSONResponse(await _row_body(request, wanted) | {"changed": done is True})
+
+
+@router.post("/api/issues/{issue_id}/ignore")
+async def ignore(request: Request, issue_id: str, body: Reason | None = None) -> JSONResponse:
+    wanted = parse_issue_id(issue_id)
+    reason = _reason(body)
+    async with request.app.state.engine.begin() as conn:
+        outcome = await actions.ignore(conn, wanted, request.app.state.clock(), reason=reason)
     _found(outcome is not actions.Ignored.NO_SUCH_ISSUE)
     if outcome is actions.Ignored.NOT_A_LOG_PATTERN:
         raise HTTPException(status_code=409, detail=NOT_A_LOG_PATTERN)

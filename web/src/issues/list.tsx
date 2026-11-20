@@ -47,6 +47,7 @@ import {
   Elsewhere,
   NeedsLine,
   titleSentence,
+  TITLES,
   TodoCard,
 } from "./todo";
 import {
@@ -56,6 +57,7 @@ import {
   type ListActionsValue,
   outcomeText,
   RowActions,
+  GroupCheck,
   RowCheck,
   runAction,
 } from "./list-actions";
@@ -69,8 +71,8 @@ type Filters = {
   source: string;
   stream: string;
   q: string;
-  level: string;
-  kind: string;
+  // An observation, or a log pattern by its level; "" for every type.
+  type: string;
   severity: string;
   // A host's issues of one topic, reached from a fold or the issue page.
   topic: string;
@@ -89,6 +91,7 @@ type Totals = {
   suggested_ignores?: number;
   buckets?: Record<Bucket, number>;
   next_digest_ms?: number | null;
+  types?: Record<string, number>;
 };
 
 type Page = {
@@ -126,16 +129,15 @@ const STATUSES: [Status, string][] = [
   ["all", "all"],
 ];
 
-const MIN_LEVELS: [string, string][] = [
-  ["", "any level"],
-  ["30", "warning or worse"],
-  ["40", "error or worse"],
-];
-
-const KINDS: [string, string][] = [
-  ["", "every kind"],
-  ["log", "log patterns"],
-  ["observation", "observations"],
+// The types in the order the chips show them, each as a chip names it.
+const TYPES: [string, string][] = [
+  ["observation", "Observations"],
+  ["critical", "Critical"],
+  ["error", "Errors"],
+  ["warning", "Warnings"],
+  ["info", "Info"],
+  ["debug", "Debug"],
+  ["other", "Other"],
 ];
 
 const SEVERITIES: [string, string][] = [
@@ -197,8 +199,10 @@ function filtersOf(query: URLSearchParams): Filters {
     source: /^[1-9]\d{0,15}$/.test(source) ? source : "",
     stream: /^[1-9]\d{0,15}$/.test(stream) ? stream : "",
     q: q.length <= MAX_SEARCH ? q : "",
-    level: oneOf(query.get("level"), MIN_LEVELS),
-    kind: oneOf(query.get("kind"), KINDS),
+    // An old address by kind keeps what it showed where it can.
+    type:
+      oneOf(query.get("type"), TYPES) ||
+      (query.get("kind") === "observation" ? "observation" : ""),
     severity: oneOf(query.get("severity"), SEVERITIES),
     topic: topicOf(query.get("topic")),
     // An old address grouped by state reads as by what to do, which took
@@ -213,8 +217,7 @@ function address(filters: Filters): string {
   if (filters.source !== "") query.set("source", filters.source);
   if (filters.stream !== "") query.set("stream", filters.stream);
   if (filters.q !== "") query.set("q", filters.q);
-  if (filters.level !== "") query.set("level", filters.level);
-  if (filters.kind !== "") query.set("kind", filters.kind);
+  if (filters.type !== "") query.set("type", filters.type);
   if (filters.severity !== "") query.set("severity", filters.severity);
   if (filters.topic !== "") query.set("topic", filters.topic);
   if (filters.group !== "todo") query.set("group", filters.group);
@@ -233,8 +236,7 @@ function request(
   if (filters.source !== "") query.set("source_id", filters.source);
   if (filters.stream !== "") query.set("stream_id", filters.stream);
   if (filters.q !== "") query.set("q", filters.q);
-  if (filters.level !== "") query.set("min_level", filters.level);
-  if (filters.kind !== "") query.set("kind", filters.kind);
+  if (filters.type !== "") query.set("type", filters.type);
   if (filters.severity !== "") query.set("severity", filters.severity);
   if (filters.topic !== "") query.set("topic", filters.topic);
   query.set("limit", String(limit));
@@ -270,6 +272,40 @@ function unionFolds(...lists: Fold[][]): Fold[] {
   const byKey = new Map<string, Fold>();
   for (const fold of lists.flat()) byKey.set(fold.key, fold);
   return [...byKey.values()];
+}
+
+// The ticked rows in the order shown, then those read for a whole group.
+function tickedRows(
+  shown: IssueRow[],
+  extra: ReadonlyMap<number, IssueRow>,
+  selected: ReadonlySet<number>,
+): IssueRow[] {
+  const seen = new Set<number>();
+  const out: IssueRow[] = [];
+  for (const row of [...shown, ...extra.values()]) {
+    if (selected.has(row.id) && !seen.has(row.id)) {
+      seen.add(row.id);
+      out.push(row);
+    }
+  }
+  return out;
+}
+
+// Every open issue of a fold, those not on the page included: a topic's by
+// its topic, a check's by its host's observations of that kind.
+async function readFold(fold: Fold, lead: IssueRow): Promise<IssueRow[]> {
+  const topical = fold.key.startsWith("topic:");
+  const query = new URLSearchParams({
+    status: "open",
+    source_id: String(lead.source.id),
+    limit: String(MAX_LIST),
+  });
+  if (topical) query.set("topic", lead.topic ?? "");
+  else query.set("kind", "observation");
+  const found = await api<Page>("GET", `/api/issues?${query.toString()}`);
+  return topical
+    ? found.issues
+    : found.issues.filter((r) => r.fold === fold.key);
 }
 
 function pageOfCards(
@@ -356,8 +392,7 @@ function narrowed(filters: Filters): boolean {
     filters.source !== "" ||
     filters.stream !== "" ||
     filters.q !== "" ||
-    filters.level !== "" ||
-    filters.kind !== "" ||
+    filters.type !== "" ||
     filters.severity !== "" ||
     filters.topic !== ""
   );
@@ -603,8 +638,7 @@ function Empty(props: { filters: Filters }) {
             source: "",
             stream: "",
             q: "",
-            level: "",
-            kind: "",
+            type: "",
             severity: "",
             topic: "",
           })}
@@ -621,6 +655,65 @@ function kindText(issue: IssueRow): string {
     return issue.hard_rule ? "Hard rule" : "Observation";
   }
   return (issue.level === null ? undefined : LEVELS[issue.level]) ?? "Log";
+}
+
+// The type a row's tag is tinted by, as the hub names types.
+const LEVEL_TYPES: Record<number, string> = {
+  50: "critical",
+  40: "error",
+  30: "warning",
+  20: "info",
+  10: "debug",
+};
+
+function typeOf(issue: IssueRow): string {
+  if (issue.kind === "observation") return "observation";
+  return (
+    (issue.level === null ? undefined : LEVEL_TYPES[issue.level]) ?? "other"
+  );
+}
+
+// The types the hub counted, each a chip; one pressed narrows the list to
+// it, and All takes the narrowing off.
+function TypeChips(props: {
+  value: string;
+  counts: Record<string, number> | undefined;
+  onChange: (type: string) => void;
+}) {
+  if (props.counts === undefined) return null;
+  const counts = props.counts;
+  const all = Object.values(counts).reduce((a, b) => a + b, 0);
+  const shown = TYPES.filter(
+    ([type]) => (counts[type] ?? 0) > 0 || type === props.value,
+  );
+  return (
+    <div class="type-chips" role="group" aria-label="Type">
+      <button
+        type="button"
+        class="chip"
+        aria-pressed={props.value === "" ? "true" : "false"}
+        onClick={() => {
+          props.onChange("");
+        }}
+      >
+        All <span class="n">{count(all)}</span>
+      </button>
+      {shown.map(([type, label]) => (
+        <button
+          key={type}
+          type="button"
+          class="chip"
+          aria-pressed={props.value === type ? "true" : "false"}
+          onClick={() => {
+            props.onChange(type);
+          }}
+        >
+          <span class={`type-tag type-${type}`}>{label}</span>{" "}
+          <span class="n">{count(counts[type] ?? 0)}</span>
+        </button>
+      ))}
+    </div>
+  );
 }
 
 // Without a stream an issue is about the host, or the Home Assistant
@@ -663,7 +756,9 @@ function Under(props: {
     <span class="m">
       <State mark={props.state[0]}>{props.state[1]}</State>
       <Where issue={props.issue} context={props.context} />
-      <span class="kind">{kindText(props.issue)}</span>
+      <span class={`kind type-tag type-${typeOf(props.issue)}`}>
+        {kindText(props.issue)}
+      </span>
     </span>
   );
 }
@@ -818,7 +913,13 @@ function FoldRows(props: {
   const rest = fold.count - members.length;
   const summary = members.find((m) => m.summary !== null)?.summary ?? null;
   return (
-    <li>
+    <li class="irow-item fold-item">
+      <GroupCheck
+        label={`Select all ${count(fold.count)} in ${fold.label}`}
+        rows={members}
+        total={fold.count}
+        more={rest > 0 ? () => readFold(fold, lead) : undefined}
+      />
       <button
         type="button"
         class="irow fold-row"
@@ -864,7 +965,7 @@ function FoldRows(props: {
               href={
                 topical
                   ? relatedHref(lead)
-                  : `/issues?source=${String(lead.source.id)}&kind=observation&group=none`
+                  : `/issues?source=${String(lead.source.id)}&type=observation&group=none`
               }
             >
               <span class="irow-words">
@@ -1130,6 +1231,8 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   const [clearing, setClearing] = useState<Clearing | null>(null);
   // The rows' menus and confirms open now.
   const [menus, setMenus] = useState<ReadonlySet<string>>(new Set());
+  // Rows read only so that a whole group could be ticked.
+  const [extra, setExtra] = useState<ReadonlyMap<number, IssueRow>>(new Map());
   // The hub's read each group was last read after.
   const readRuns = useRef<Partial<Record<Bucket, number | null>>>({});
   const runNow = useRef<number | null>(null);
@@ -1288,7 +1391,37 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
       outcome.skipped += skipped;
       const text = outcomeText(action, outcome);
       setResult(text);
-      toast(text, undefined, { announce: false });
+      // What a resolve closed can be opened again from the toast.
+      const undone = outcome.done;
+      const resolvedSome = action.kind === "resolve" && undone.length > 0;
+      toast(
+        text,
+        resolvedSome
+          ? () => {
+              void act(undone, { kind: "reopen" }, "bulk");
+            }
+          : undefined,
+        {
+          announce: false,
+          // A reason given after the resolve, kept with each it resolved.
+          ...(resolvedSome
+            ? {
+                reason: async (why: string) => {
+                  for (const issue of undone) {
+                    await api(
+                      "POST",
+                      `/api/issues/${String(issue.id)}/reason`,
+                      {
+                        reason: why,
+                      },
+                    );
+                  }
+                  return "Reason kept.";
+                },
+              }
+            : {}),
+        },
+      );
       setFailures(new Map(outcome.failed.map((f) => [f.issue.id, f.message])));
       // What failed stays ticked, to be tried again or looked at.
       const failed = new Set(outcome.failed.map((f) => f.issue.id));
@@ -1349,6 +1482,32 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
     busy: acting,
     failures,
     act,
+    selectAll: (rows, loadMore) => {
+      ticked.current = true;
+      const ids = rows.map((r) => r.id);
+      const every = ids.length > 0 && ids.every((id) => selected.has(id));
+      setSelected((now) => {
+        const next = new Set(now);
+        for (const id of ids) {
+          if (every && loadMore === undefined) next.delete(id);
+          else next.add(id);
+        }
+        return next;
+      });
+      if (loadMore === undefined) return;
+      void loadMore().then(
+        (found) => {
+          setExtra(
+            (now) => new Map([...now, ...found.map((r) => [r.id, r] as const)]),
+          );
+          ticked.current = true;
+          setSelected((now) => new Set([...now, ...found.map((r) => r.id)]));
+        },
+        (caught: unknown) => {
+          setResult(messageOf(caught));
+        },
+      );
+    },
     opened: (menu, isOpen) => {
       setMenus((now) => {
         if (now.has(menu) === isOpen) return now;
@@ -1626,6 +1785,10 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   const now =
     Date.now() + (shown.kind === "shown" ? (shown.page.offset ?? 0) : 0);
   const totals = shown.kind === "shown" ? shown.page.totals : null;
+  // Kept through a read, so that the chips do not blink while one is made.
+  const lastTypes = useRef<Record<string, number> | undefined>(undefined);
+  if (totals?.types !== undefined) lastTypes.current = totals.types;
+  const typeCounts = totals?.types ?? lastTypes.current;
 
   return (
     <>
@@ -1670,17 +1833,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
               choose({ status: status as Status });
             }}
           />{" "}
-          issues of{" "}
-          <Select
-            inline
-            label="Kind"
-            value={filters.kind}
-            options={KINDS}
-            onChange={(kind) => {
-              choose({ kind });
-            }}
-          />{" "}
-          on{" "}
+          issues on{" "}
           <Select
             inline
             label="Host"
@@ -1688,16 +1841,6 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
             options={sourceOptions}
             onChange={(source) => {
               choose({ source });
-            }}
-          />
-          , at{" "}
-          <Select
-            inline
-            label="Level"
-            value={filters.level}
-            options={MIN_LEVELS}
-            onChange={(level) => {
-              choose({ level });
             }}
           />
           , grouped{" "}
@@ -1712,6 +1855,13 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
           />
           .
         </p>
+        <TypeChips
+          value={filters.type}
+          counts={typeCounts}
+          onChange={(type) => {
+            choose({ type });
+          }}
+        />
         {filters.topic !== "" && (
           <p class="topic-filter muted">
             Only issues about <b>{filters.topic}</b>.{" "}
@@ -1803,13 +1953,17 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
                       </Button>
                     </div>
                   )}
-                  <BulkBar
-                    issues={shown.page.issues.filter((i) => selected.has(i.id))}
-                    onClear={() => {
-                      setSelected(new Set());
-                      setResult(null);
-                    }}
-                  />
+                  {selected.size > 0 && (
+                    <div class="bulk-dock">
+                      <BulkBar
+                        issues={tickedRows(shown.page.issues, extra, selected)}
+                        onClear={() => {
+                          setSelected(new Set());
+                          setResult(null);
+                        }}
+                      />
+                    </div>
+                  )}
                 </div>
                 {shown.page.cards !== undefined ? (
                   <ByTodo
@@ -1833,6 +1987,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
                     onCancel={() => {
                       setClearing(null);
                     }}
+                    readGroup={async (bucket) => (await readAll(bucket)).rows}
                   />
                 ) : shown.page.issues.length === 0 ? (
                   <Empty filters={filters} />
@@ -1967,6 +2122,7 @@ function ByTodo(props: {
   onClear: (bucket: "stopped" | "aside") => void;
   onConfirm: () => void;
   onCancel: () => void;
+  readGroup: (bucket: Bucket) => Promise<IssueRow[]>;
 }) {
   const { page, cards, context } = props;
   const buckets = page.totals.buckets ?? NO_BUCKETS;
@@ -2015,6 +2171,18 @@ function ByTodo(props: {
         props.onMore(bucket);
       }}
       onOpen={bucket === "aside" ? props.onOpen : undefined}
+      select={
+        <GroupCheck
+          label={`Select every issue in ${TITLES[bucket]}`}
+          rows={cards[bucket].rows}
+          total={buckets[bucket]}
+          more={
+            buckets[bucket] > cards[bucket].rows.length || !cards[bucket].read
+              ? () => props.readGroup(bucket)
+              : undefined
+          }
+        />
+      }
       head={head(bucket)}
       confirm={
         props.clearing?.bucket === bucket ? (

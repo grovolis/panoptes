@@ -45,6 +45,12 @@
   --win: #ffffff;
   --win-edge: #e6e7ea;
   --win-ink2: #6a6f78;
+  --type-obs: #2d5b8a;
+  --type-obs-wash: #eaf1f8;
+  --type-error: #6b3fa0;
+  --type-error-wash: #f2ecf9;
+  --type-warning: #1d6763;
+  --type-warning-wash: #e5f2f1;
   --win-top: rgba(255, 255, 255, 1);
   /* The cells' colour as rgb, taken at 0.05, 0.14, 0.30 and 0.58. */
   --cell: 18, 20, 23;
@@ -107,6 +113,12 @@
     --win: #0f1013;
     --win-edge: #1f2125;
     --win-ink2: #8d929a;
+    --type-obs: #8fb4dd;
+    --type-obs-wash: #16202b;
+    --type-error: #c4a6f0;
+    --type-error-wash: #221a2e;
+    --type-warning: #7fcfc8;
+    --type-warning-wash: #132624;
     --win-top: rgba(255, 255, 255, 0.06);
     --cell: 232, 235, 240;
     --sh-1: 0 1px 2px rgba(0, 0, 0, 0.4);
@@ -791,6 +803,17 @@ footer.hub {
   font-weight: 500;
   pointer-events: auto;
   animation: toast-in 0.25s ease-out;
+}
+
+/* A reason typed into the toast, which holds still meanwhile. */
+.toast-reason {
+  display: flex;
+  gap: var(--s2);
+}
+
+.toast-reason .input {
+  width: min(320px, 50vw);
+  min-height: 30px;
 }
 
 .toast button {
@@ -3575,8 +3598,14 @@ td.title a {
 
 a.irow:hover,
 button.irow:hover {
-  background: color-mix(in srgb, var(--sunk) 70%, transparent);
   text-decoration: none;
+}
+
+/* The whole row shades under the pointer, its tick box and actions with it,
+   so that it reads as one thing; a fold's member rows shade on their own. */
+.irow-item:hover,
+.rows > li:has(> button.irow:hover) {
+  background: color-mix(in srgb, var(--sunk) 70%, transparent);
 }
 
 .irow:focus-visible {
@@ -3608,6 +3637,7 @@ button.irow {
 
 .irow-words {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   min-width: 0;
 }
@@ -3724,6 +3754,32 @@ button.irow {
   align-items: start;
 }
 
+/* A fold has its tick box in the same gutter as an issue's, its arrow in
+   its own padding, and its members' list across the whole row; it shades
+   only while its own row is under the pointer. */
+.fold-item > button.irow.fold-row {
+  padding-left: var(--s5);
+}
+
+.fold-item > .fold-row .tw {
+  left: 6px;
+}
+
+.fold-item > .rows {
+  grid-column: 1 / -1;
+}
+
+.fold-item:hover {
+  background: transparent;
+}
+
+.ig-name .group-check {
+  display: inline-grid;
+  place-items: center;
+  margin-right: var(--s2);
+  cursor: pointer;
+}
+
 .irow-item > .row-check {
   display: grid;
   place-items: center;
@@ -3800,6 +3856,25 @@ button.irow {
 
 .list-bars:empty {
   display: none;
+}
+
+/* The ticked rows' bar is held at the foot of the window, over the list,
+   and the list leaves room under its last row for it. */
+.bulk-dock {
+  position: fixed;
+  bottom: var(--s4);
+  left: 50%;
+  z-index: 5;
+  width: min(960px, calc(100% - 2 * var(--s4)));
+  transform: translateX(-50%);
+}
+
+.bulk-dock .bulk-bar {
+  box-shadow: var(--sh-pop);
+}
+
+.issue-list:has(.bulk-dock) {
+  padding-bottom: 96px;
 }
 
 .bulk-bar {
@@ -5525,6 +5600,131 @@ td.act {
   padding-left: var(--s5);
   overflow-y: auto;
   font-size: var(--t-13);
+}
+
+/* An optional reason for a mute or an ignore, under its choices, and the
+   reason shown under its line of an issue's history. */
+.reason-field {
+  display: grid;
+  flex-basis: 100%;
+  gap: var(--s1);
+  margin: var(--s2) 0;
+  color: var(--ink2);
+  font-size: var(--t-13);
+}
+
+.reason-field .input {
+  width: 100%;
+  max-width: 420px;
+}
+
+.why {
+  display: block;
+  grid-column: 3 / -1;
+  color: var(--ink2);
+  font-size: var(--t-13);
+  overflow-wrap: anywhere;
+}
+
+/* An issue's type: a tag with a glyph, in a soft hue of its own that is
+   neither amber nor red, so that types are told apart at a glance without
+   reading as something that needs attention. */
+.type-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 7px;
+  border-radius: var(--r-tag);
+  background: var(--sunk);
+  color: var(--ink2);
+  font-size: var(--t-13);
+  font-weight: 500;
+  line-height: 1.6;
+}
+
+.type-tag::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.type-tag.type-observation {
+  background: var(--type-obs-wash);
+  color: var(--type-obs);
+}
+
+.type-tag.type-observation::before {
+  width: 5px;
+  height: 5px;
+  border: 1.5px solid currentColor;
+  background: transparent;
+}
+
+.type-tag.type-error,
+.type-tag.type-critical {
+  background: var(--type-error-wash);
+  color: var(--type-error);
+}
+
+.type-tag.type-error::before,
+.type-tag.type-critical::before {
+  border-radius: 1px;
+  transform: rotate(45deg);
+}
+
+.type-tag.type-critical {
+  font-weight: 650;
+}
+
+.type-tag.type-warning {
+  background: var(--type-warning-wash);
+  color: var(--type-warning);
+}
+
+.type-tag.type-warning::before {
+  border-radius: 1px;
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+
+/* The types as chips under the filter sentence, each with its count. */
+.type-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin-top: var(--s3);
+}
+
+.type-chips .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 30px;
+  padding: 2px 12px;
+  border: 1px solid var(--line2);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--t-13);
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.type-chips .chip .n {
+  color: var(--ink2);
+  font-weight: 400;
+}
+
+.type-chips .chip[aria-pressed="true"] {
+  border-color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+
+.type-chips .chip .type-tag {
+  padding: 0;
+  background: transparent;
 }
 
 @media (max-width: 719px) {
