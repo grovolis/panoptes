@@ -785,11 +785,33 @@ function History(props: { events: Happening[] }) {
   );
 }
 
+// The list this issue was opened from, which the list keeps with the page.
+function cameFrom(): string | null {
+  const state: unknown = window.history.state;
+  if (typeof state !== "object" || state === null || !("from" in state)) {
+    return null;
+  }
+  const { from } = state;
+  return typeof from === "string" && /^\/issues(\?|$)/.test(from) ? from : null;
+}
+
 function Crumbs(props: { issue?: IssueRow }) {
   const { issue } = props;
+  const from = cameFrom();
   return (
     <nav class="crumbs" aria-label="Breadcrumb">
-      <Link href="/issues">Issues</Link>
+      <Link
+        href={from ?? "/issues"}
+        onClick={(event) => {
+          // Back to the very entry the list left, with its rows and place.
+          if (from === null) return;
+          event.preventDefault();
+          window.history.back();
+        }}
+      >
+        <span aria-hidden="true">←</span>
+        Issues
+      </Link>
       {issue !== undefined && (
         <>
           <span aria-hidden="true">/</span>

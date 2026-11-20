@@ -138,11 +138,8 @@ describe("runAction", () => {
     ]);
     expect(outcome.done.map((i) => i.id)).toEqual([1, 4]);
     expect(outcome.skipped).toBe(1);
-    expect(outcome.failed).toEqual([
-      {
-        issue: expect.objectContaining({ id: 2 }),
-        message: "The pattern changed.",
-      },
+    expect(outcome.failed.map((f) => [f.issue.id, f.message])).toEqual([
+      [2, "The pattern changed."],
     ]);
   });
 

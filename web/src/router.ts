@@ -48,12 +48,16 @@ export function useQuery(): URLSearchParams {
   return new URLSearchParams(window.location.search);
 }
 
-export function navigate(path: string, opts: { replace?: boolean } = {}): void {
+export function navigate(
+  path: string,
+  opts: { replace?: boolean; state?: unknown } = {},
+): void {
   const before = current();
+  const state = opts.state ?? null;
   if (opts.replace === true) {
-    window.history.replaceState(null, "", path);
+    window.history.replaceState(state, "", path);
   } else {
-    window.history.pushState(null, "", path);
+    window.history.pushState(state, "", path);
   }
   // A new page starts at its top, as after a load; a new query keeps the reader's place.
   if (current() !== before) window.scrollTo(0, 0);
@@ -64,10 +68,12 @@ type LinkProps = Omit<AnchorHTMLAttributes, "href"> & {
   href: string;
   class?: string;
   children: ComponentChildren;
+  // Kept with the page the link opens, for that page to read.
+  state?: unknown;
 };
 
 export function Link(props: LinkProps): JSX.Element {
-  const { onClick, ...rest } = props;
+  const { onClick, state, ...rest } = props;
   return h("a", {
     ...rest,
     onClick: (event: TargetedMouseEvent<HTMLAnchorElement>) => {
@@ -87,7 +93,7 @@ export function Link(props: LinkProps): JSX.Element {
         return;
       }
       event.preventDefault();
-      if (props.href !== address()) navigate(props.href);
+      if (props.href !== address()) navigate(props.href, { state });
     },
   });
 }

@@ -1,5 +1,5 @@
-import type { ComponentChildren } from "preact";
-import { useEffect, useId, useRef, useState } from "preact/hooks";
+import { type ComponentChildren, createContext } from "preact";
+import { useContext, useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
 import type { SourceView } from "../dashboard/dashboard";
@@ -502,6 +502,34 @@ function Under(props: {
   );
 }
 
+// How many rows the list shows, which an issue opened from it keeps for the
+// way back.
+const Shown = createContext(0);
+
+type Place = { scroll: number; rows: number };
+
+function placeOf(state: unknown): Place | null {
+  if (typeof state !== "object" || state === null) return null;
+  const { scroll, rows } = state as Partial<Place>;
+  return typeof scroll === "number" && typeof rows === "number"
+    ? { scroll, rows }
+    : null;
+}
+
+// The list's own entry keeps where it was; the issue's entry, where it came
+// from.
+function keepPlace(rows: number) {
+  const state: unknown = window.history.state;
+  window.history.replaceState(
+    {
+      ...(typeof state === "object" && state !== null ? state : {}),
+      scroll: window.scrollY,
+      rows,
+    },
+    "",
+  );
+}
+
 function IssueLink(props: {
   issue: IssueRow;
   context: RowContext;
@@ -510,12 +538,19 @@ function IssueLink(props: {
   const { issue, context } = props;
   const nested = props.nested === true;
   const [mark, word] = issueState(issue);
+  const rows = useContext(Shown);
   return (
     <li class={nested ? "irow-item nested" : "irow-item"}>
       <RowCheck issue={issue} />
       <Link
         class={nested ? "irow nested" : "irow"}
         href={`/issues/${String(issue.id)}`}
+        state={{ from: window.location.pathname + window.location.search }}
+        onClick={(event) => {
+          if (event.button === 0 && !event.metaKey && !event.ctrlKey) {
+            keepPlace(rows);
+          }
+        }}
       >
         <span class="irow-words">
           <span class="t">
@@ -855,6 +890,8 @@ export function IssueList() {
   const reading = useRef<AbortController | null>(null);
   const paging = useRef<AbortController | null>(null);
   const first = useRef(true);
+  // Coming back from an issue: the rows that were shown and where.
+  const back = useRef(placeOf(window.history.state));
 
   async function load() {
     reading.current?.abort();
@@ -864,9 +901,14 @@ export function IssueList() {
     reading.current = controller;
     setShown({ kind: "loading" });
     try {
+      const place = first.current ? back.current : null;
+      const limit =
+        place === null
+          ? PAGE_SIZE
+          : Math.min(MAX_LIST, Math.max(PAGE_SIZE, place.rows));
       const page = await api<Page>(
         "GET",
-        request(filters, null),
+        request(filters, null, limit),
         undefined,
         controller.signal,
       );
@@ -941,6 +983,13 @@ export function IssueList() {
       });
     },
   };
+
+  useEffect(() => {
+    const place = back.current;
+    if (shown.kind !== "shown" || place === null) return;
+    back.current = null;
+    window.scrollTo(0, place.scroll);
+  }, [shown]);
 
   useEffect(
     () => () => {
@@ -1125,44 +1174,48 @@ export function IssueList() {
       )}
       {shown.kind === "shown" && (
         <ListActions.Provider value={actions}>
-          <section class="issue-list" aria-label={NOUNS[filters.status]}>
-            {shown.page.issues.length === 0 ? (
-              <Empty filters={filters} />
-            ) : (
-              <Listed
-                page={shown.page}
-                group={filters.group}
-                sources={sources}
-                lanes={lanes}
-                kinds={kinds}
-                now={now}
+          <Shown.Provider value={shown.page.issues.length}>
+            <section class="issue-list" aria-label={NOUNS[filters.status]}>
+              {shown.page.issues.length === 0 ? (
+                <Empty filters={filters} />
+              ) : (
+                <Listed
+                  page={shown.page}
+                  group={filters.group}
+                  sources={sources}
+                  lanes={lanes}
+                  kinds={kinds}
+                  now={now}
+                />
+              )}
+              <BulkBar
+                issues={shown.page.issues.filter((i) => selected.has(i.id))}
+                onClear={() => {
+                  setSelected(new Set());
+                }}
               />
-            )}
-            <BulkBar
-              issues={shown.page.issues.filter((i) => selected.has(i.id))}
-              onClear={() => {
-                setSelected(new Set());
-              }}
-            />
-            {shown.page.issues.length > 0 && (
-              <div class="list-foot">
-                <span>{plural(shown.page.issues.length, "issue")} shown.</span>
-                {shown.page.next !== null && (
-                  <>
-                    <ErrorAlert message={more.error} />
-                    <Button
-                      disabled={more.busy}
-                      onClick={() => {
-                        loadMore(shown.page);
-                      }}
-                    >
-                      Load more
-                    </Button>
-                  </>
-                )}
-              </div>
-            )}
-          </section>
+              {shown.page.issues.length > 0 && (
+                <div class="list-foot">
+                  <span>
+                    {plural(shown.page.issues.length, "issue")} shown.
+                  </span>
+                  {shown.page.next !== null && (
+                    <>
+                      <ErrorAlert message={more.error} />
+                      <Button
+                        disabled={more.busy}
+                        onClick={() => {
+                          loadMore(shown.page);
+                        }}
+                      >
+                        Load more
+                      </Button>
+                    </>
+                  )}
+                </div>
+              )}
+            </section>
+          </Shown.Provider>
         </ListActions.Provider>
       )}
     </>

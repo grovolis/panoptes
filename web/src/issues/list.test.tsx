@@ -1438,3 +1438,50 @@ test("a change of filter or Clear empties the selection", async () => {
   ).not.toBeChecked();
   expect(screen.queryByRole("group", { name: "Selected issues" })).toBeNull();
 });
+
+test("opening an issue keeps the list's place for the way back", async () => {
+  open(() => page([row({ id: 9, title: "Disk is slow" })]), "/issues?kind=log");
+  const link = await issueLink("Disk is slow");
+  Object.defineProperty(window, "scrollY", { value: 640, configurable: true });
+  const replace = vi.spyOn(window.history, "replaceState");
+  fireEvent.click(link);
+  expect(replace).toHaveBeenCalledWith(
+    expect.objectContaining({ scroll: 640, rows: 1 }),
+    "",
+  );
+  expect(window.location.pathname).toBe("/issues/9");
+  expect(window.history.state).toEqual({ from: "/issues?kind=log" });
+  replace.mockRestore();
+  Object.defineProperty(window, "scrollY", { value: 0, configurable: true });
+});
+
+test("coming back, the list reads as many rows as were shown and returns to its place", async () => {
+  const scroll = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  const fetched = stubApi(
+    signedInRoutes({
+      "GET /api/dashboard": streamsDashboard(),
+      "GET /api/issues": () => page([row({ id: 9, title: "Disk is slow" })]),
+    }),
+  );
+  window.history.replaceState({ scroll: 900, rows: 120 }, "", "/issues");
+  render(<App />);
+  await issueLink("Disk is slow");
+  expect(query(fetched.to("GET /api/issues")[0] as Call).limit).toBe("120");
+  await waitFor(() => {
+    expect(scroll).toHaveBeenCalledWith(0, 900);
+  });
+  scroll.mockRestore();
+});
+
+test("the rows read on the way back never pass the hub's limit", async () => {
+  const fetched = stubApi(
+    signedInRoutes({
+      "GET /api/dashboard": streamsDashboard(),
+      "GET /api/issues": () => page([row()]),
+    }),
+  );
+  window.history.replaceState({ scroll: 0, rows: 5000 }, "", "/issues");
+  render(<App />);
+  await issueLink("Device not responding");
+  expect(query(fetched.to("GET /api/issues")[0] as Call).limit).toBe("200");
+});

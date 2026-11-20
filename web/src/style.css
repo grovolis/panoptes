@@ -509,6 +509,10 @@ footer.hub {
   color: var(--ink);
 }
 
+.crumbs a > [aria-hidden="true"] {
+  margin-right: var(--s1);
+}
+
 /* A single column for sign-in and the pages around setup. */
 .narrow {
   display: grid;
