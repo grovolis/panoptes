@@ -590,7 +590,8 @@ test("test_a_fold_is_one_row_that_opens", async () => {
   );
   const fold = await rowWords("12 repairs are open in Home Assistant");
   expect(fold).toHaveAttribute("aria-expanded", "false");
-  expect(fold.querySelector(".lrow-count")).toHaveTextContent("12");
+  // The hub's sentence counts it, so it has no chip.
+  expect(fold.querySelector(".lrow-count")).toBeNull();
   // The fold takes its first member's place, and the members are not rows.
   expect(
     rows().map(

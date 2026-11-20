@@ -27,6 +27,8 @@ export type Fold = { key: string; label: string; count: number };
 const MARK_ORDER: Mark[] = ["down", "worse", "new", "quiet", "done"];
 // The most the hub lists at once.
 const MAX_LIST = 200;
+// The hub refuses a longer search.
+const MAX_SEARCH = 100;
 
 export type RowContext = {
   kinds: Map<number, string>;
@@ -408,7 +410,11 @@ function restOf(kind: "hosts" | "topic" | "check", lead: IssueRow, n: number) {
     return { href: relatedHref(lead), text: `and ${count(n)} more related` };
   }
   if (kind === "hosts") {
-    const query = new URLSearchParams({ q: lead.title, group: "none" });
+    // The search takes no more; a part of the title still finds it.
+    const query = new URLSearchParams({
+      q: lead.title.slice(0, MAX_SEARCH),
+      group: "none",
+    });
     return {
       href: `/issues?${query.toString()}`,
       text: `and ${count(n)} more of the same pattern`,
@@ -560,7 +566,7 @@ export function FoldRow(props: {
             ) : (
               <Headline issue={lead} />
             )}
-            {kind !== "hosts" && (
+            {kind === "topic" && (
               <span class="lrow-count">{count(fold.count)}</span>
             )}
           </span>

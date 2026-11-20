@@ -486,7 +486,7 @@ const TOPIC_FOLD: Fold = {
 
 const CHECK_FOLD: Fold = {
   key: "4:device_offline:open",
-  label: "Devices are offline in Home Assistant",
+  label: "14 devices are offline in Home Assistant",
   count: 14,
 };
 
@@ -570,14 +570,14 @@ test("a topic fold names its host over how many issues", () => {
   expect(part(named.container, "stream")).toHaveTextContent("3 issues");
 });
 
-test("a check's fold keeps the hub's label", () => {
+test("a check's fold is the hub's sentence, which counts it, with no chip", () => {
   const { container } = showFold(CHECK_FOLD, devices(), {
     context: HA_CONTEXT,
   });
-  expect(part(container, "headline")).toHaveTextContent(
-    "Devices are offline in Home Assistant",
+  expect(part(container, "headline")?.textContent).toBe(
+    "14 devices are offline in Home Assistant",
   );
-  expect(container.querySelector(".lrow-count")).toHaveTextContent("14");
+  expect(container.querySelector(".lrow-count")).toBeNull();
   expect(part(container, "type")).toHaveTextContent("Observation");
   expect(part(container, "host")).toHaveTextContent("Home Assistant");
   expect(part(container, "stream")).toHaveTextContent("The whole instance");
@@ -726,6 +726,23 @@ test("the rest of a fold is said and linked as built", () => {
     `/issues?${new URLSearchParams({ q: REGISTRY, group: "none" }).toString()}`,
   );
   expect(rest.closest(".lfold-members")).toBeNull();
+});
+
+test("the rest of a hosts fold searches for its title within the search's limit", () => {
+  const long = `ERR ${"x".repeat(120)}`;
+  const [db, store] = registry() as [IssueRow, IssueRow];
+  window.history.replaceState({ folds: [`hosts:${long}`] }, "", "/issues");
+  showFold({ key: `hosts:${long}`, label: long, count: 3 }, [
+    { ...db, title: long },
+    { ...store, title: long },
+  ]);
+  const rest = screen.getByRole("link", {
+    name: "and 1 more of the same pattern",
+  });
+  const q = new URLSearchParams(
+    rest.getAttribute("href")?.split("?")[1] ?? "",
+  ).get("q");
+  expect(q).toBe(long.slice(0, 100));
 });
 
 test("text from the hub in a member is shown as text", () => {
