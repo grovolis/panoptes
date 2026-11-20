@@ -1,5 +1,5 @@
-import type { ComponentChildren } from "preact";
-import { useEffect, useId, useRef, useState } from "preact/hooks";
+import { type ComponentChildren, createContext } from "preact";
+import { useContext, useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
 import type { SourceView } from "../dashboard/dashboard";
@@ -18,6 +18,7 @@ import { byNetwork } from "../networks";
 import { Pattern } from "../pattern";
 import { LearnMore } from "../learning-note";
 import { Link, navigate, useQuery } from "../router";
+import { useToast } from "../toast";
 import { issueState } from "../states";
 import { StreamOptions, useSources } from "../streams";
 import {
@@ -32,6 +33,16 @@ import {
   useAction,
 } from "../ui";
 import { type IssueRow, LEVELS, severityWord } from "./issue";
+import {
+  BulkBar,
+  type ListAction,
+  ListActions,
+  type ListActionsValue,
+  outcomeText,
+  RowActions,
+  RowCheck,
+  runAction,
+} from "./list-actions";
 
 type Status = "open" | "resolved" | "all";
 
@@ -107,6 +118,8 @@ const MARK_ORDER: Mark[] = ["down", "worse", "new", "quiet", "done"];
 const TROUBLE: ReadonlySet<Mark> = new Set(["down", "worse", "new"]);
 
 const PAGE_SIZE = 50;
+// The most the hub lists at once, which reading the shown rows again keeps to.
+const MAX_LIST = 200;
 // The hours of a host's mini lane.
 const MINI_HOURS = 24;
 // How long the search waits for the owner to stop typing before it reads again.
@@ -139,7 +152,7 @@ function filtersOf(query: URLSearchParams): Filters {
     level: oneOf(query.get("level"), MIN_LEVELS),
     kind: oneOf(query.get("kind"), KINDS),
     severity: oneOf(query.get("severity"), SEVERITIES),
-    group: group === "state" || group === "none" ? group : "host",
+    group: group === "host" || group === "none" ? group : "state",
   };
 }
 
@@ -152,12 +165,16 @@ function address(filters: Filters): string {
   if (filters.level !== "") query.set("level", filters.level);
   if (filters.kind !== "") query.set("kind", filters.kind);
   if (filters.severity !== "") query.set("severity", filters.severity);
-  if (filters.group !== "host") query.set("group", filters.group);
+  if (filters.group !== "state") query.set("group", filters.group);
   const search = query.toString();
   return search === "" ? "/issues" : `/issues?${search}`;
 }
 
-function request(filters: Filters, before: number | null): string {
+function request(
+  filters: Filters,
+  before: number | null,
+  limit = PAGE_SIZE,
+): string {
   const query = new URLSearchParams({ status: filters.status });
   if (filters.source !== "") query.set("source_id", filters.source);
   if (filters.stream !== "") query.set("stream_id", filters.stream);
@@ -165,7 +182,7 @@ function request(filters: Filters, before: number | null): string {
   if (filters.level !== "") query.set("min_level", filters.level);
   if (filters.kind !== "") query.set("kind", filters.kind);
   if (filters.severity !== "") query.set("severity", filters.severity);
-  query.set("limit", String(PAGE_SIZE));
+  query.set("limit", String(limit));
   if (before !== null) query.set("before_id", String(before));
   return `/api/issues?${query.toString()}`;
 }
@@ -485,6 +502,66 @@ function Under(props: {
   );
 }
 
+// How many rows the list shows, which an issue opened from it keeps for the
+// way back.
+const Shown = createContext(0);
+
+type Place = { scroll: number; rows: number };
+
+function placeOf(state: unknown): Place | null {
+  if (typeof state !== "object" || state === null) return null;
+  const { scroll, rows } = state as Partial<Place>;
+  return typeof scroll === "number" && typeof rows === "number"
+    ? { scroll, rows }
+    : null;
+}
+
+function stateObject(state: unknown): Record<string, unknown> {
+  return typeof state === "object" && state !== null
+    ? (state as Record<string, unknown>)
+    : {};
+}
+
+// The folds open in the list, kept in its entry for the way back.
+function openFolds(state: unknown): string[] {
+  const { folds } = stateObject(state);
+  return Array.isArray(folds)
+    ? folds.filter((f): f is string => typeof f === "string")
+    : [];
+}
+
+function keepFold(key: string, open: boolean) {
+  const state = stateObject(window.history.state);
+  const rest = openFolds(state).filter((f) => f !== key);
+  window.history.replaceState(
+    { ...state, folds: open ? [...rest, key] : rest },
+    "",
+  );
+}
+
+// The place is used once: left in the entry it would bring back an old offset
+// and row count after a later visit by another way.
+function dropPlace() {
+  const rest = { ...stateObject(window.history.state) };
+  delete rest.scroll;
+  delete rest.rows;
+  window.history.replaceState(rest, "");
+}
+
+// The list's own entry keeps where it was; the issue's entry, where it came
+// from.
+function keepPlace(rows: number) {
+  const state: unknown = window.history.state;
+  window.history.replaceState(
+    {
+      ...(typeof state === "object" && state !== null ? state : {}),
+      scroll: window.scrollY,
+      rows,
+    },
+    "",
+  );
+}
+
 function IssueLink(props: {
   issue: IssueRow;
   context: RowContext;
@@ -493,15 +570,27 @@ function IssueLink(props: {
   const { issue, context } = props;
   const nested = props.nested === true;
   const [mark, word] = issueState(issue);
+  const rows = useContext(Shown);
+  const titleId = useId();
   return (
-    <li>
+    <li
+      class={nested ? "irow-item nested" : "irow-item"}
+      data-issue={String(issue.id)}
+    >
+      <RowCheck issue={issue} />
       <Link
         class={nested ? "irow nested" : "irow"}
         href={`/issues/${String(issue.id)}`}
+        state={{ from: window.location.pathname + window.location.search }}
+        onClick={(event) => {
+          if (event.button === 0 && !event.metaKey && !event.ctrlKey) {
+            keepPlace(rows);
+          }
+        }}
       >
         <span class="irow-words">
           <span class="t">
-            <span class="title">
+            <span class="title" id={titleId}>
               <Pattern text={issue.title} />
             </span>
             {issue.hard_rule && <Fact>Serious</Fact>}
@@ -525,6 +614,7 @@ function IssueLink(props: {
           <Since ms={issue.last_seen_ms} now={context.now} />
         </span>
       </Link>
+      <RowActions issue={issue} describedBy={titleId} />
     </li>
   );
 }
@@ -537,7 +627,9 @@ function FoldRows(props: {
   context: RowContext;
 }) {
   const { fold, members, context } = props;
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(() =>
+    openFolds(window.history.state).includes(fold.key),
+  );
   const id = useId();
   const lead = members[0] as IssueRow;
   const state = issueState(lead);
@@ -552,6 +644,7 @@ function FoldRows(props: {
         aria-controls={id}
         onClick={() => {
           setOpen(!open);
+          keepFold(fold.key, !open);
         }}
       >
         <span class="irow-words">
@@ -819,20 +912,81 @@ function StateGroup(props: {
   );
 }
 
-export function IssueList() {
+// The filters in the address now, which an action that ends after the owner
+// changed them must read rather than those it began under.
+function currentFilters(): Filters {
+  return filtersOf(new URLSearchParams(window.location.search));
+}
+
+// What a read depends on: everything but the grouping, which is the page's own.
+function readKey(filters: Filters): string {
+  return address({ ...filters, group: "state" });
+}
+
+// Where the focus goes once the rows are read again after an action.
+type Refocus = {
+  scope: "row" | "bulk";
+  id: number;
+  index: number;
+  mute: boolean;
+};
+
+function rowItems(): HTMLElement[] {
+  return Array.from(document.querySelectorAll<HTMLElement>("li.irow-item"));
+}
+
+function applyRefocus(want: Refocus) {
+  const items = rowItems();
+  const same = items.find((li) => li.dataset.issue === String(want.id));
+  if (same !== undefined && want.scope === "row") {
+    const target = want.mute
+      ? same.querySelector<HTMLElement>('[data-action="mute"]')
+      : same.querySelector<HTMLElement>("input[type=checkbox]");
+    target?.focus();
+    return;
+  }
+  const active = document.activeElement;
+  if (
+    want.scope === "bulk" &&
+    active !== null &&
+    active !== document.body &&
+    active.isConnected
+  ) {
+    return;
+  }
+  const next = items[Math.min(want.index, items.length - 1)];
+  const box = next?.querySelector<HTMLElement>("input[type=checkbox]");
+  if (box !== undefined && box !== null) box.focus();
+  else document.querySelector<HTMLElement>(".issue-list .result")?.focus();
+}
+
+export function IssueList(props: { onNeeds?: (n: number) => void }) {
   const query = useQuery();
   const filters = filtersOf(query);
   // The grouping is the page's own, so a change of it reads nothing again.
-  const key = address({ ...filters, group: "host" });
-  const sources = useSources();
+  const key = readKey(filters);
+  // Read again after an action, so the hosts' words and counts stay true.
+  const [sourcesRead, setSourcesRead] = useState(0);
+  const sources = useSources(sourcesRead);
   // For each host's words and its mini lane.
   const { lanes } = useLanes(MINI_HOURS);
   const [shown, setShown] = useState<Shown>({ kind: "loading" });
   const [result, setResult] = useState<string | null>(null);
+  const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
+  const [acting, setActing] = useState(false);
+  const [failures, setFailures] = useState<ReadonlyMap<number, string>>(
+    new Map(),
+  );
+  const refocus = useRef<Refocus | null>(null);
+  // The rows shown as they are now, for an action that ends after a render.
+  const shownNow = useRef<Shown>({ kind: "loading" });
+  const toast = useToast();
   const more = useAction();
   const reading = useRef<AbortController | null>(null);
   const paging = useRef<AbortController | null>(null);
   const first = useRef(true);
+  // Coming back from an issue: the rows that were shown and where.
+  const back = useRef(placeOf(window.history.state));
 
   async function load() {
     reading.current?.abort();
@@ -842,9 +996,14 @@ export function IssueList() {
     reading.current = controller;
     setShown({ kind: "loading" });
     try {
+      const place = first.current ? back.current : null;
+      const limit =
+        place === null
+          ? PAGE_SIZE
+          : Math.min(MAX_LIST, Math.max(PAGE_SIZE, place.rows));
       const page = await api<Page>(
         "GET",
-        request(filters, null),
+        request(filters, null, limit),
         undefined,
         controller.signal,
       );
@@ -863,8 +1022,108 @@ export function IssueList() {
 
   useEffect(() => {
     setResult(null);
+    // Ticked rows belong to the filters they were ticked under.
+    setSelected(new Set());
+    setFailures(new Map());
     void load();
   }, [key]);
+
+  useEffect(() => {
+    shownNow.current = shown;
+    if (shown.kind === "shown") props.onNeeds?.(shown.page.totals.needs);
+    const want = refocus.current;
+    if (shown.kind !== "shown" || want === null) return;
+    refocus.current = null;
+    applyRefocus(want);
+  }, [shown]);
+
+  // After an action, the rows shown are read again in place, as many as were
+  // shown, so that groups, counts and states are the hub's and the place in
+  // the list is kept.
+  async function refresh() {
+    const now = shownNow.current;
+    const rows = now.kind === "shown" ? now.page.issues.length : 0;
+    paging.current?.abort();
+    const controller = new AbortController();
+    reading.current?.abort();
+    reading.current = controller;
+    const limit = Math.min(MAX_LIST, Math.max(PAGE_SIZE, rows));
+    try {
+      const page = await api<Page>(
+        "GET",
+        request(currentFilters(), null, limit),
+        undefined,
+        controller.signal,
+      );
+      if (!controller.signal.aborted) setShown({ kind: "shown", page });
+    } catch (caught) {
+      if (!controller.signal.aborted) toast(messageOf(caught));
+    }
+  }
+
+  async function act(
+    targets: IssueRow[],
+    action: ListAction,
+    scope: "row" | "bulk",
+  ) {
+    if (acting) return;
+    const lead = targets[0];
+    if (lead === undefined) return;
+    // The filters the owner sees when the action ends are the ones read; one
+    // changed meanwhile has started its own read.
+    const startedUnder = readKey(currentFilters());
+    setActing(true);
+    setResult(null);
+    setFailures(new Map());
+    try {
+      const outcome = await runAction(targets, action);
+      const text = outcomeText(action, outcome);
+      setResult(text);
+      toast(text, undefined, { announce: false });
+      setFailures(new Map(outcome.failed.map((f) => [f.issue.id, f.message])));
+      // What failed stays ticked, to be tried again or looked at.
+      const failed = new Set(outcome.failed.map((f) => f.issue.id));
+      const acted = new Set(
+        targets.map((t) => t.id).filter((id) => !failed.has(id)),
+      );
+      setSelected((now) => new Set([...now].filter((id) => !acted.has(id))));
+      setSourcesRead((n) => n + 1);
+      if (readKey(currentFilters()) !== startedUnder) return;
+      refocus.current = {
+        scope,
+        id: lead.id,
+        index: Math.max(
+          0,
+          rowItems().findIndex((li) => li.dataset.issue === String(lead.id)),
+        ),
+        mute: action.kind === "mute",
+      };
+      await refresh();
+    } finally {
+      setActing(false);
+    }
+  }
+
+  const actions: ListActionsValue = {
+    selected,
+    busy: acting,
+    failures,
+    act,
+    toggle: (id) => {
+      const next = new Set(selected);
+      if (!next.delete(id)) next.add(id);
+      setSelected(next);
+      setResult(next.size === 0 ? null : `${count(next.size)} selected.`);
+    },
+  };
+
+  useEffect(() => {
+    const place = back.current;
+    if (shown.kind !== "shown" || place === null) return;
+    back.current = null;
+    dropPlace();
+    window.scrollTo(0, place.scroll);
+  }, [shown]);
 
   useEffect(
     () => () => {
@@ -1029,7 +1288,7 @@ export function IssueList() {
         </MoreFilters>
       </form>
       {/* One region, always present, so that each result is announced. */}
-      <p role="status" aria-live="polite" class="result">
+      <p role="status" aria-live="polite" class="result" tabIndex={-1}>
         {result}
       </p>
       {shown.kind === "loading" && <p class="muted">Reading the issues</p>}
@@ -1048,38 +1307,51 @@ export function IssueList() {
         </>
       )}
       {shown.kind === "shown" && (
-        <section class="issue-list" aria-label={NOUNS[filters.status]}>
-          {shown.page.issues.length === 0 ? (
-            <Empty filters={filters} />
-          ) : (
-            <Listed
-              page={shown.page}
-              group={filters.group}
-              sources={sources}
-              lanes={lanes}
-              kinds={kinds}
-              now={now}
-            />
-          )}
-          {shown.page.issues.length > 0 && (
-            <div class="list-foot">
-              <span>{plural(shown.page.issues.length, "issue")} shown.</span>
-              {shown.page.next !== null && (
-                <>
-                  <ErrorAlert message={more.error} />
-                  <Button
-                    disabled={more.busy}
-                    onClick={() => {
-                      loadMore(shown.page);
-                    }}
-                  >
-                    Load more
-                  </Button>
-                </>
+        <ListActions.Provider value={actions}>
+          <Shown.Provider value={shown.page.issues.length}>
+            <section class="issue-list" aria-label={NOUNS[filters.status]}>
+              <BulkBar
+                issues={shown.page.issues.filter((i) => selected.has(i.id))}
+                onClear={() => {
+                  setSelected(new Set());
+                  setResult(null);
+                }}
+              />
+              {shown.page.issues.length === 0 ? (
+                <Empty filters={filters} />
+              ) : (
+                <Listed
+                  page={shown.page}
+                  group={filters.group}
+                  sources={sources}
+                  lanes={lanes}
+                  kinds={kinds}
+                  now={now}
+                />
               )}
-            </div>
-          )}
-        </section>
+              {shown.page.issues.length > 0 && (
+                <div class="list-foot">
+                  <span>
+                    {plural(shown.page.issues.length, "issue")} shown.
+                  </span>
+                  {shown.page.next !== null && (
+                    <>
+                      <ErrorAlert message={more.error} />
+                      <Button
+                        disabled={more.busy || acting}
+                        onClick={() => {
+                          loadMore(shown.page);
+                        }}
+                      >
+                        Load more
+                      </Button>
+                    </>
+                  )}
+                </div>
+              )}
+            </section>
+          </Shown.Provider>
+        </ListActions.Provider>
       )}
     </>
   );

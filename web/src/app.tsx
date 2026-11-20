@@ -112,7 +112,7 @@ function pageFor(
     };
   }
   if (match("/issues", path) !== null) {
-    return { current: "issues", body: <IssueList /> };
+    return { current: "issues", body: <IssueList onNeeds={onNeeds} /> };
   }
   const issue = match("/issues/:id", path);
   if (issue !== null) {

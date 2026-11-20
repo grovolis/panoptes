@@ -127,6 +127,7 @@ function open(
   body: Body | Reply | Reply[],
   extra: Parameters<typeof stubApi>[0] = {},
   path = "/issues/42",
+  state: unknown = null,
 ) {
   const fetched = stubApi({
     "GET /api/health": healthy,
@@ -144,7 +145,7 @@ function open(
         : { body },
     ...extra,
   });
-  window.history.replaceState(null, "", path);
+  window.history.replaceState(state, "", path);
   render(<App />);
   return fetched;
 }
@@ -163,7 +164,7 @@ test("shows the issue as the design lays it out", async () => {
     "href",
     "/issues",
   );
-  expect(crumbs.textContent).toBe("Issues/nas/app");
+  expect(crumbs.textContent).toBe("←Issues/nas/app");
   expect(within(line()).getByText("Worse")).toHaveClass("pill");
   // Since the newest change of state, here the escalation 50 minutes ago.
   expect(line()).toHaveTextContent(
@@ -274,7 +275,7 @@ test("an issue with no samples shows only when it was seen", async () => {
   expect(within(details).getByText("Last seen")).toBeInTheDocument();
   expect(line()).toHaveTextContent("First seen 3 Nov 09:12 41 times since");
   const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
-  expect(crumbs.textContent).toBe("Issues/nas");
+  expect(crumbs.textContent).toBe("←Issues/nas");
 });
 
 test("issue history marks alert sent", async () => {
@@ -1904,4 +1905,36 @@ test("Assess now sits in its own block, not the assessment's prose styles", asyn
   const button = within(panel).getByRole("button", { name: "Assess now" });
   expect(button.closest(".assess-now")).not.toBeNull();
   expect(button.closest(".assess")).toBeNull();
+});
+
+test("opened from the list, Issues goes back to the list as it was", async () => {
+  open(detail(), {}, "/issues/42", { from: "/issues?kind=log&group=host" });
+  const crumbs = await screen.findByRole("navigation", { name: "Breadcrumb" });
+  const back = within(crumbs).getByRole("link", { name: "Issues" });
+  expect(back).toHaveAttribute("href", "/issues?kind=log&group=host");
+  const spy = vi.spyOn(window.history, "back").mockImplementation(() => {});
+  fireEvent.click(back);
+  expect(spy).toHaveBeenCalledTimes(1);
+  spy.mockRestore();
+});
+
+test("opened from anywhere else, Issues opens the list afresh", async () => {
+  open(detail());
+  const crumbs = await screen.findByRole("navigation", { name: "Breadcrumb" });
+  const spy = vi.spyOn(window.history, "back");
+  fireEvent.click(within(crumbs).getByRole("link", { name: "Issues" }));
+  expect(spy).not.toHaveBeenCalled();
+  expect(window.location.pathname).toBe("/issues");
+  spy.mockRestore();
+});
+
+test("a modified click on Issues opens the list as any link would", async () => {
+  open(detail(), {}, "/issues/42", { from: "/issues?kind=log" });
+  const crumbs = await screen.findByRole("navigation", { name: "Breadcrumb" });
+  const spy = vi.spyOn(window.history, "back").mockImplementation(() => {});
+  fireEvent.click(within(crumbs).getByRole("link", { name: "Issues" }), {
+    metaKey: true,
+  });
+  expect(spy).not.toHaveBeenCalled();
+  spy.mockRestore();
 });
