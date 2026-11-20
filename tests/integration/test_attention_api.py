@@ -39,7 +39,11 @@ async def test_attention_matches_the_dashboard(signed_in: AsyncClient, seed: See
 
 async def test_attention_on_an_empty_hub(signed_in: AsyncClient) -> None:
     attention = (await signed_in.get("/api/attention")).json()
-    assert (attention["needs"], attention["last_run_ms"], attention["next_run_ms"]) == (0, None, None)
+    assert (attention["needs"], attention["last_run_ms"], attention["next_run_ms"]) == (
+        0,
+        None,
+        None,
+    )
 
 
 async def test_attention_needs_a_session(account: Owner, client: AsyncClient) -> None:
