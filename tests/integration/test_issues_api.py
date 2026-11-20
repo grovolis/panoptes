@@ -728,6 +728,40 @@ async def test_bucket_parameters_are_refused_plainly(
     assert (r.status_code, r.json()) == (422, {"detail": detail})
 
 
+@pytest.mark.parametrize(
+    ("query", "detail"),
+    [
+        ({"suggested": "1"}, "suggested can only be given with bucket."),
+        ({"bucket": "live", "suggested": "true"}, "suggested must be 1."),
+        ({"bucket": "live", "suggested": "0"}, "suggested must be 1."),
+    ],
+)
+async def test_suggested_is_refused_plainly(
+    signed_in: AsyncClient, query: dict[str, str], detail: str
+) -> None:
+    r = await signed_in.get("/api/issues", params=query)
+    assert (r.status_code, r.json()) == (422, {"detail": detail})
+
+
+async def test_a_suggested_read_gives_the_rows_with_a_suggestion_and_the_count(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    app = await seed.stream(source, "app")
+    quiet = await seed.issue(source, app, "ERROR quiet", status="open")
+    said = await seed.issue(
+        source,
+        app,
+        "ERROR said",
+        status="open",
+        verdict={"by": "model", "action": "mute_day"},
+    )
+    body = (await signed_in.get("/api/issues", params={"bucket": "live", "suggested": "1"})).json()
+    assert [row["id"] for row in body["issues"]] == [said]
+    assert body["totals"]["suggestions"] == 1
+    assert quiet not in [row["id"] for row in body["issues"]]
+
+
 async def test_totals_count_buckets_under_filters_and_unread(
     signed_in: AsyncClient, seed: Seed
 ) -> None:

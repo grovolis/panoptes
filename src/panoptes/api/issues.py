@@ -181,6 +181,11 @@ async def issues(request: Request) -> JSONResponse:
         raise HTTPException(status_code=422, detail="bucket can only be given with status=open.")
     if after is not None and bucket is None:
         raise HTTPException(status_code=422, detail="after can only be given with bucket.")
+    suggested = request.query_params.get("suggested")
+    if suggested is not None and suggested != "1":
+        raise HTTPException(status_code=422, detail="suggested must be 1.")
+    if suggested is not None and bucket is None:
+        raise HTTPException(status_code=422, detail="suggested can only be given with bucket.")
     now_ms = request.app.state.clock()
     async with request.app.state.engine.connect() as conn:
         try:
@@ -200,6 +205,7 @@ async def issues(request: Request) -> JSONResponse:
                 before_id=before_id,
                 bucket=bucket,
                 after=after,
+                suggested=suggested is not None,
             )
         except ValueError:
             raise HTTPException(

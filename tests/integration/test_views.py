@@ -4,6 +4,7 @@ import dataclasses
 from typing import Any
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from accounts import Clock
@@ -23,6 +24,7 @@ from panoptes.store.views import (
     read_dashboard,
     source_states,
 )
+from panoptes.triage.actions import Action, fits
 from seed import DAY, MIN, H, Seed
 
 
@@ -1253,7 +1255,7 @@ async def test_totals_are_the_hubs_whatever_the_filters(seed: Seed) -> None:
     def whole(totals: Totals) -> Totals:
         # The counts by group follow the filters; the rest are the hub's.
         return dataclasses.replace(
-            totals, buckets={}, types={}, suggested_ignores=0, unread=0, down=0
+            totals, buckets={}, types={}, suggested_ignores=0, suggestions=0, unread=0, down=0
         )
 
     assert whole((await page_of(seed)).totals) == want
@@ -1317,3 +1319,93 @@ async def test_a_row_carries_its_baseline(seed: Seed) -> None:
         without = await issue_row(conn, unset, now_ms=seed.now_ms)
     assert with_baseline is not None and without is not None
     assert (with_baseline.baseline_per_hour, without.baseline_per_hour) == (3.0, None)
+
+
+@pytest.mark.parametrize("action", list(Action))
+@pytest.mark.parametrize("kind", ["log", "observation"])
+@pytest.mark.parametrize("has_stream", [True, False])
+@pytest.mark.parametrize("muted", [True, False])
+async def test_the_sql_twin_agrees_with_fits(
+    seed: Seed, action: Action, kind: str, has_stream: bool, muted: bool
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app") if has_stream else None
+    values: dict[str, Any] = {"status": "open", "verdict": {"by": "model", "action": action.value}}
+    if muted:
+        values["muted_until_ms"] = seed.now_ms + H
+    if kind == "log":
+        issue = await seed.issue(source, stream, "ERROR x", **values)
+    else:
+        issue = await seed.observation(source, stream, "unhealthy", **values)
+    async with seed.engine.connect() as conn:
+        chosen = set(
+            (
+                await conn.execute(select(schema.issues.c.id).where(views._suggested(seed.now_ms)))
+            ).scalars()
+        )
+    want = fits(action, kind=kind, stream_id=stream, status="open", muted=muted)
+    assert (issue in chosen) == want
+
+
+async def test_the_sql_twin_never_suggests_a_value_that_is_not_an_action(seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    await seed.issue(
+        source, stream, "ERROR x", status="open", verdict={"by": "model", "action": "reboot"}
+    )
+    async with seed.engine.connect() as conn:
+        chosen = (
+            await conn.execute(select(schema.issues.c.id).where(views._suggested(seed.now_ms)))
+        ).all()
+    assert chosen == []
+
+
+async def test_suggestions_leave_set_aside_out(seed: Seed) -> None:
+    source = await seed.source()
+    app = await seed.stream(source, "app")
+    now = seed.now_ms
+
+    def verdict(action: str) -> dict[str, str]:
+        return {"by": "model", "action": action}
+
+    for n, action in enumerate(["mute_day", "pin_alert", "resolve"]):
+        await seed.issue(
+            source, app, f"ERROR {n}", status="open", severity="digest", verdict=verdict(action)
+        )
+    await seed.issue(
+        source,
+        app,
+        "ERROR muted",
+        status="open",
+        verdict=verdict("pin_digest"),
+        muted_until_ms=now + H,
+    )
+    await seed.issue(
+        source,
+        app,
+        "ERROR noise",
+        status="open",
+        severity="ignore",
+        verdict=verdict("ignore_pattern"),
+    )
+    totals = (await page_of(seed)).totals
+    assert (totals.suggestions, totals.suggested_ignores) == (3, 1)
+
+
+async def test_a_suggested_page_keeps_each_row_in_its_group(seed: Seed) -> None:
+    source = await seed.source()
+    app = await seed.stream(source, "app")
+    now = seed.now_ms
+    await seed.issue(source, app, "ERROR a", status="open", topic="Tunnel", last_seen_ms=now - MIN)
+    older = await seed.issue(
+        source,
+        app,
+        "ERROR b",
+        status="open",
+        topic="Tunnel",
+        last_seen_ms=now - 5 * H,
+        verdict={"by": "model", "action": "mute_week"},
+    )
+    page = await page_of(seed, bucket="live", suggested=True)
+    assert [row.id for row in page.issues] == [older]
+    assert len((await page_of(seed, bucket="live")).issues) == 2
