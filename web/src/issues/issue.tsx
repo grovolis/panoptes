@@ -66,6 +66,9 @@ export type IssueRow = {
   present?: boolean[] | null;
   // The model's suggestion when the row can act on it.
   action?: string | null;
+  action_reason?: string | null;
+  // Sightings an hour before the issue got worse.
+  baseline_per_hour?: number | null;
 };
 
 // Every key can be null: the hub passes on what the stored verdict holds.
