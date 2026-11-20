@@ -1409,3 +1409,89 @@ async def test_a_suggested_page_keeps_each_row_in_its_group(seed: Seed) -> None:
     page = await page_of(seed, bucket="live", suggested=True)
     assert [row.id for row in page.issues] == [older]
     assert len((await page_of(seed, bucket="live")).issues) == 2
+
+
+async def event(seed: Seed, issue: int, kind: str, at_ms: int) -> None:
+    await seed.insert(schema.issue_events, issue_id=issue, at_ms=at_ms, type=kind, detail={})
+
+
+async def test_since_counts_each_issue_once(seed: Seed) -> None:
+    source = await seed.source()
+    app = await seed.stream(source, "app")
+    since = seed.now_ms - 2 * H
+    seen = seed.now_ms - 5 * MIN
+    # Needs: one first seen after the look, one that got worse after it.
+    await seed.issue(
+        source, app, "ERROR fresh", hard_rule=True, status="open", first_seen_ms=since + MIN
+    )
+    worse = await seed.issue(
+        source, app, "ERROR worse", hard_rule=True, status="open", first_seen_ms=since - 3 * DAY
+    )
+    await event(seed, worse, "escalated", since + 5 * MIN)
+    # Needs with nothing new since: an old escalation, and an event that is not news.
+    old = await seed.issue(
+        source, app, "ERROR old", hard_rule=True, status="open", first_seen_ms=since - 3 * DAY
+    )
+    await event(seed, old, "escalated", since - H)
+    await event(seed, old, "created", since + MIN)
+    # New: placed live, and not set aside.
+    await seed.issue(
+        source,
+        app,
+        "WARNING new",
+        status="open",
+        severity="digest",
+        first_seen_ms=since + 30 * MIN,
+        last_seen_ms=seen,
+    )
+    await seed.issue(
+        source,
+        app,
+        "WARNING noise",
+        status="open",
+        pin="ignore",
+        first_seen_ms=since + 30 * MIN,
+        last_seen_ms=seen,
+    )
+    # Stopped: past 12 hours only after the look, and long before it.
+    await seed.issue(
+        source, app, "WARNING lately", status="open", severity="digest", last_seen_ms=since - 11 * H
+    )
+    await seed.issue(
+        source, app, "WARNING ages", status="open", severity="digest", last_seen_ms=since - 3 * DAY
+    )
+    page = await page_of(seed, since=since)
+    assert page.totals.since == {"needs": 2, "new": 1, "stopped": 1}
+
+
+async def test_since_in_the_future_counts_nothing(seed: Seed) -> None:
+    source = await seed.source()
+    app = await seed.stream(source, "app")
+    await seed.issue(source, app, "ERROR need", hard_rule=True, status="open")
+    await seed.issue(
+        source,
+        app,
+        "WARNING stopped",
+        status="open",
+        severity="digest",
+        last_seen_ms=seed.now_ms - 13 * H,
+    )
+    page = await page_of(seed, since=seed.now_ms + H)
+    assert page.totals.since == {"needs": 0, "new": 0, "stopped": 0}
+
+
+async def test_since_follows_the_lists_filters(seed: Seed) -> None:
+    near = await seed.source("near")
+    far = await seed.source("far")
+    since = seed.now_ms - 2 * H
+    for source in (near, far):
+        stream = await seed.stream(source, "app")
+        await seed.issue(
+            source, stream, "ERROR fresh", hard_rule=True, status="open", first_seen_ms=since + MIN
+        )
+    page = await page_of(seed, since=since, source_id=near)
+    assert page.totals.since == {"needs": 1, "new": 0, "stopped": 0}
+
+
+async def test_the_list_has_no_since_unless_asked(seed: Seed) -> None:
+    assert (await page_of(seed)).totals.since is None

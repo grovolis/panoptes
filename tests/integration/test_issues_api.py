@@ -978,3 +978,37 @@ async def test_the_list_filters_by_type_and_counts_each(signed_in: AsyncClient, 
     assert bad.json() == {
         "detail": "type must be observation, critical, error, warning, info, debug or other."
     }
+
+
+async def test_looked_answers_since(signed_in: AsyncClient, clock: Clock) -> None:
+    first = clock.now_ms
+    headers = await csrf_headers(signed_in)
+    r = await signed_in.post("/api/issues/looked", headers=headers)
+    assert (r.status_code, r.json()) == (200, {"since_ms": None})
+    clock.advance(31 * MIN)
+    r = await signed_in.post("/api/issues/looked", headers=await csrf_headers(signed_in))
+    assert (r.status_code, r.json()) == (200, {"since_ms": first})
+
+
+async def test_looked_needs_the_csrf_token(signed_in: AsyncClient) -> None:
+    r = await signed_in.post("/api/issues/looked")
+    assert r.status_code == 403
+
+
+async def test_since_counts_arrive_only_when_asked(signed_in: AsyncClient, seed: Seed) -> None:
+    source = await seed.source()
+    app = await seed.stream(source, "app")
+    since = seed.now_ms - 2 * H
+    await seed.issue(
+        source, app, "ERROR fresh", hard_rule=True, status="open", first_seen_ms=since + MIN
+    )
+    plain = (await signed_in.get("/api/issues")).json()
+    assert "since" not in plain["totals"]
+    asked = (await signed_in.get("/api/issues", params={"since": since})).json()
+    assert asked["totals"]["since"] == {"needs": 1, "new": 0, "stopped": 0}
+
+
+@pytest.mark.parametrize("since", ["0", "-1", "soon", "1.5", "", "9" * 30])
+async def test_since_must_be_a_positive_whole_number(signed_in: AsyncClient, since: str) -> None:
+    r = await signed_in.get("/api/issues", params={"since": since})
+    assert (r.status_code, r.json()) == (422, {"detail": "since must be a positive whole number."})

@@ -27,6 +27,7 @@ from panoptes.model.spend import usd_text
 from panoptes.pipeline.lifecycle import Status
 from panoptes.store.activity import HOURS, row_hours, row_presence
 from panoptes.store.buckets import (
+    STOPPED_MS,
     bucket_case,
     bucket_counts,
     decode_cursor,
@@ -313,6 +314,8 @@ class Totals:
     types: dict[str, int] = field(default_factory=dict)
     # Open issues under the list's filters counted by the group they are shown under.
     buckets: dict[str, int] = field(default_factory=dict)
+    # What changed since a time the owner gave, when they gave one: `needs`, `new` and `stopped`.
+    since: dict[str, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -1720,6 +1723,45 @@ async def _suggestions(conn: AsyncConnection, filters: list[Any], now_ms: int) -
     )
 
 
+# What counts as news about an issue that is already a need.
+_NEWS_EVENTS = ("escalated", "returned", "alert_sent")
+
+
+async def since_counts(
+    conn: AsyncConnection, filters: list[Any], now_ms: int, since_ms: int
+) -> dict[str, int]:
+    """What changed since `since_ms` among the open issues under `filters`, each issue counted in
+    the first that fits: a need that is new or got worse, came back or alerted since; a new issue
+    not set aside; an issue that crossed into Stopped since."""
+    c = issues.c
+    placed = placed_subquery(filters, now_ms)
+    news = (
+        select(1)
+        .where(
+            issue_events.c.issue_id == c.id,
+            issue_events.c.type.in_(_NEWS_EVENTS),
+            issue_events.c.at_ms > since_ms,
+        )
+        .exists()
+    )
+    kind = case(
+        (and_(placed.c.placed == "needs", or_(c.first_seen_ms > since_ms, news)), "needs"),
+        (and_(placed.c.placed != "aside", c.first_seen_ms > since_ms), "new"),
+        (and_(placed.c.placed == "stopped", c.last_seen_ms + STOPPED_MS > since_ms), "stopped"),
+        else_=None,
+    )
+    counted = dict.fromkeys(("needs", "new", "stopped"), 0)
+    rows = await conn.execute(
+        select(kind, func.count())
+        .select_from(issues.join(placed, placed.c.id == c.id))
+        .group_by(kind)
+    )
+    for name, n in rows:
+        if name is not None:
+            counted[name] = n
+    return counted
+
+
 async def _suggested_ignores(conn: AsyncConnection, filters: list[Any], now_ms: int) -> int:
     """Set aside log patterns of a stream whose assessment suggests ignoring them, which the page
     offers to add rules for together."""
@@ -1757,6 +1799,7 @@ async def _totals(
     filters: list[Any],
     scope: _Scope,
     type_free: list[Any] | None = None,
+    since: int | None = None,
 ) -> Totals:
     c = issues.c
     open_, hosts = (
@@ -1784,6 +1827,7 @@ async def _totals(
         suggested_ignores=await _suggested_ignores(conn, filters, now_ms),
         suggestions=await _suggestions(conn, filters, now_ms),
         types=await _type_counts(conn, filters if type_free is None else type_free),
+        since=None if since is None else await since_counts(conn, filters, now_ms, since),
     )
 
 
@@ -1805,10 +1849,12 @@ async def list_issues(
     bucket: str | None = None,
     after: str | None = None,
     suggested: bool = False,
+    since: int | None = None,
 ) -> IssuePage:
     """A page of the list; with `bucket`, a page of one group of open issues in that group's
     order, continued from `after`, a cursor an earlier page gave (ValueError for any other), and,
-    with `suggested`, only the rows whose assessment suggests something the page can do."""
+    with `suggested`, only the rows whose assessment suggests something the page can do. With
+    `since`, the totals also say what changed since then."""
     c = issues.c
     type_free = _list_filters(
         status=status,
@@ -1828,7 +1874,7 @@ async def list_issues(
         stream_id=stream_id,
         issues_only=any(f is not None for f in (q, min_level, kind, severity, topic, type_)),
     )
-    totals = await _totals(conn, now_ms, filters, scope, type_free)
+    totals = await _totals(conn, now_ms, filters, scope, type_free, since)
     if bucket is not None:
         return await _bucket_page(conn, filters, now_ms, bucket, after, limit, totals, suggested)
     query = _row_query(now_ms).where(*filters)
