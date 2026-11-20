@@ -50,9 +50,9 @@ function posted(fetched: { calls: Call[] }): Call[] {
   return fetched.calls.filter(isAction);
 }
 
-// The type chips, which the board draws with no name of their own.
+// The type chips, a group named for a screen reader.
 function chipsGroup(): HTMLElement {
-  return document.querySelector(".type-chips") as HTMLElement;
+  return screen.getByRole("group", { name: "Type" });
 }
 
 // Presses the type chip whose name begins so.

@@ -708,7 +708,7 @@ function TypeChips(props: {
   // Spaces between the chips, as the board sets them; the chips' gap lays
   // them out.
   return (
-    <div class="type-chips" role="group">
+    <div class="type-chips" role="group" aria-label="Type">
       <button
         type="button"
         class="chip"
