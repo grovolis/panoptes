@@ -104,6 +104,8 @@ export function TodoCard(props: {
   onMore: () => void;
   onOpen?: () => void;
   head?: ComponentChildren;
+  // The tick box that selects the whole group.
+  select?: ComponentChildren;
   // Asked before a whole group is acted on, whether or not its rows are read.
   confirm?: ComponentChildren;
   children: ComponentChildren;
@@ -116,6 +118,7 @@ export function TodoCard(props: {
     <section class={`surface igroup todo ${bucket}`} aria-labelledby={id}>
       <div class="ig-head">
         <div class="ig-name">
+          {props.select}
           <h2 id={id}>{TITLES[bucket]}</h2>
           <span class="dim">{plural(props.total, "issue")}</span>
           <p class="ig-line">{props.line}</p>

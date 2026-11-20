@@ -888,3 +888,45 @@ async def test_a_host_that_is_down_leads_needs_you(signed_in: AsyncClient, seed:
     )
     got = await bucket_ids(signed_in, "needs")
     assert got == [down, crash]
+
+
+async def test_the_list_filters_by_type_and_counts_each(signed_in: AsyncClient, seed: Seed) -> None:
+    source = await seed.source()
+    app = await seed.stream(source, "app")
+    error = await seed.issue(source, app, "e", status="open", level=40)
+    await seed.issue(source, app, "e2", status="open", level=40)
+    warning = await seed.issue(source, app, "w", status="open", level=30)
+    info = await seed.issue(source, app, "i", status="open", level=20)
+    crit = await seed.issue(source, app, "c", status="open", level=50)
+    odd = await seed.issue(source, app, "x", status="open", level=None)
+    obs = await seed.observation(source, None, "x:y", status="open")
+    await seed.issue(source, app, "gone", status="resolved", level=40)
+    totals = (await signed_in.get("/api/issues")).json()["totals"]
+    assert totals["types"] == {
+        "observation": 1,
+        "critical": 1,
+        "error": 2,
+        "warning": 1,
+        "info": 1,
+        "debug": 0,
+        "other": 1,
+    }
+    got = {
+        t: sorted((await ids(signed_in, type=t))[0])
+        for t in ("observation", "critical", "warning", "info", "other")
+    }
+    assert got == {
+        "observation": [obs],
+        "critical": [crit],
+        "warning": [warning],
+        "info": [info],
+        "other": [odd],
+    }
+    assert error in (await ids(signed_in, type="error"))[0]
+    # The counts follow the other filters but not the type itself.
+    one = (await signed_in.get("/api/issues", params={"type": "error"})).json()["totals"]
+    assert one["types"]["warning"] == 1
+    bad = await signed_in.get("/api/issues", params={"type": "loud"})
+    assert bad.json() == {
+        "detail": "type must be observation, critical, error, warning, info, debug or other."
+    }

@@ -3,18 +3,20 @@ import { useContext, useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { count, plural } from "../format";
-import { BanIcon, BellOffIcon, CheckIcon } from "../icons";
+import { BanIcon, BellOffIcon, CheckIcon, UndoIcon } from "../icons";
 import { Link } from "../router";
 import { useToast } from "../toast";
 import { Button, messageOf } from "../ui";
 import { MUTES } from "./actions";
+import { ReasonField, reasonOf } from "./reason";
 import type { IssueRow, Pin } from "./issue";
 
 export type ListAction =
   | { kind: "resolve" }
-  | { kind: "mute"; minutes: number | null; label: string }
-  | { kind: "ignore" }
-  | { kind: "pin"; pin: Pin; label: string };
+  | { kind: "mute"; minutes: number | null; label: string; reason?: string }
+  | { kind: "ignore"; reason?: string }
+  | { kind: "pin"; pin: Pin; label: string }
+  | { kind: "reopen" };
 
 export type Outcome = {
   done: IssueRow[];
@@ -25,6 +27,7 @@ export type Outcome = {
 // The same rules as the issue page's own controls: an ignore needs a log
 // pattern of a stream, and nothing is done to an issue already resolved.
 export function fits(issue: IssueRow, action: ListAction): boolean {
+  if (action.kind === "reopen") return issue.status === "resolved";
   if (issue.status === "resolved") return false;
   if (action.kind === "ignore") {
     return issue.kind === "log" && issue.stream !== null;
@@ -48,12 +51,19 @@ export async function runAction(
       outcome.skipped += 1;
       continue;
     }
+    const why =
+      (action.kind === "mute" || action.kind === "ignore") &&
+      action.reason !== undefined
+        ? { reason: action.reason }
+        : {};
     const body =
       action.kind === "mute"
-        ? { for_minutes: action.minutes }
+        ? { for_minutes: action.minutes, ...why }
         : action.kind === "pin"
           ? { pin: action.pin }
-          : undefined;
+          : action.kind === "ignore" && action.reason !== undefined
+            ? why
+            : undefined;
     try {
       const after = await api<IssueRow & { changed?: boolean }>(
         "POST",
@@ -82,6 +92,8 @@ function doneText(action: ListAction, n: number): string {
       return `Ignored ${plural(n, "pattern")}.`;
     case "pin":
       return `Set ${count(n)} to ${action.label}.`;
+    case "reopen":
+      return `Reopened ${count(n)}.`;
   }
 }
 
@@ -205,7 +217,41 @@ export type ListActionsValue = {
   // A row's menu or confirm opening or closing, which holds the list's own
   // reads while it is open.
   opened: (key: string, open: boolean) => void;
+  // Ticks every row given, or takes the ticks off when all are ticked; `more`
+  // reads the rest of a group not yet shown, which are ticked as they come.
+  selectAll: (rows: IssueRow[], more?: () => Promise<IssueRow[]>) => void;
 };
+
+// A tick box over a whole group of rows: ticked when every row is, mixed
+// when some are.
+export function GroupCheck(props: {
+  label: string;
+  rows: IssueRow[];
+  total: number;
+  more?: () => Promise<IssueRow[]>;
+}) {
+  const value = useListActions();
+  const box = useRef<HTMLInputElement>(null);
+  const ticked = props.rows.filter((r) => value?.selected.has(r.id)).length;
+  const all = ticked > 0 && ticked >= props.total;
+  useEffect(() => {
+    if (box.current !== null) box.current.indeterminate = ticked > 0 && !all;
+  }, [ticked, all]);
+  if (value === null || props.total === 0) return null;
+  return (
+    <label class="row-check group-check">
+      <input
+        ref={box}
+        type="checkbox"
+        aria-label={props.label}
+        checked={all}
+        onChange={() => {
+          value.selectAll(props.rows, all ? undefined : props.more);
+        }}
+      />
+    </label>
+  );
+}
 
 // The list's selection and actions, reached by its rows whatever groups they
 // sit in; null anywhere else a row is drawn.
@@ -227,6 +273,7 @@ function Controls(props: {
 }) {
   const { issues, scope, value, describedBy } = props;
   const [open, setOpen] = useState<Open>(null);
+  const [reason, setReason] = useState("");
   const muteButton = useRef<HTMLButtonElement>(null);
   const ignoreButton = useRef<HTMLButtonElement>(null);
   const suggestButton = useRef<HTMLButtonElement>(null);
@@ -241,6 +288,7 @@ function Controls(props: {
   const confirmId = useId();
   const headingId = useId();
   const resolvable = issues.filter((i) => fits(i, { kind: "resolve" }));
+  const reopenable = issues.filter((i) => fits(i, { kind: "reopen" }));
   const ignorable = issues.filter((i) => fits(i, { kind: "ignore" }));
   const busy = value.busy;
 
@@ -281,6 +329,7 @@ function Controls(props: {
   function act(action: ListAction) {
     if (busy) return;
     setOpen(null);
+    setReason("");
     void value.act(issues, action, scope);
   }
 
@@ -296,6 +345,7 @@ function Controls(props: {
     (scope === "bulk" || resolvable.length > 0) &&
     suggested?.label !== "Resolve";
   const showMute = scope === "bulk" || resolvable.length > 0;
+  const showReopen = reopenable.length > 0;
   const showIgnore =
     (scope === "bulk" || ignorable.length > 0) && suggested?.run !== "ignore";
   const many = ignorable.length !== 1;
@@ -334,6 +384,21 @@ function Controls(props: {
             {suggested.label}
           </button>
         </span>
+      )}
+      {showReopen && (
+        <button
+          type="button"
+          class="btn quiet"
+          data-action="reopen"
+          aria-describedby={describedBy}
+          aria-disabled={busy ? "true" : undefined}
+          onClick={() => {
+            act({ kind: "reopen" });
+          }}
+        >
+          <UndoIcon />
+          Reopen
+        </button>
       )}
       {showResolve && (
         <button
@@ -398,12 +463,18 @@ function Controls(props: {
             <Button
               key={label}
               onClick={() => {
-                act({ kind: "mute", minutes, label: label.toLowerCase() });
+                act({
+                  kind: "mute",
+                  minutes,
+                  label: label.toLowerCase(),
+                  reason: reasonOf(reason),
+                });
               }}
             >
               {label}
             </Button>
           ))}
+          <ReasonField value={reason} onInput={setReason} />
         </div>
       )}
       {open === "ignore" && (
@@ -429,11 +500,12 @@ function Controls(props: {
             {many ? "Rules" : "The rule"} can be removed in{" "}
             <Link href="/ignore-rules">Ignore rules</Link>.
           </p>
+          <ReasonField value={reason} onInput={setReason} />
           <div class="actions">
             <Button
               primary
               onClick={() => {
-                act({ kind: "ignore" });
+                act({ kind: "ignore", reason: reasonOf(reason) });
               }}
             >
               {many ? "Ignore the patterns" : "Ignore the pattern"}

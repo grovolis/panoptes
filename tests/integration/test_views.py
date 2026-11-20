@@ -1252,7 +1252,9 @@ async def test_totals_are_the_hubs_whatever_the_filters(seed: Seed) -> None:
 
     def whole(totals: Totals) -> Totals:
         # The counts by group follow the filters; the rest are the hub's.
-        return dataclasses.replace(totals, buckets={})
+        return dataclasses.replace(
+            totals, buckets={}, types={}, suggested_ignores=0, unread=0, down=0
+        )
 
     assert whole((await page_of(seed)).totals) == want
     filtered = await page_of(seed, status="resolved", source_id=house, q="none")
