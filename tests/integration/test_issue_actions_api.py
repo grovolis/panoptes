@@ -186,8 +186,9 @@ async def test_resolve_by_hand(signed_in: AsyncClient, seed: Seed, clock: Clock)
     stored = await row(seed.engine, issue)
     assert (stored.resolved_ms, stored.clear_runs) == (clock.now_ms, 0)
     assert await needs(signed_in) == []
-    # Resolving again leaves it as it is.
-    assert (await act(signed_in, issue, "resolve")).json() == body
+    # Resolving again leaves it as it is, and says it changed nothing.
+    assert body["changed"] is True
+    assert (await act(signed_in, issue, "resolve")).json() == body | {"changed": False}
     assert await events(seed.engine, issue) == [("resolved", {"by": "owner"})]
 
 

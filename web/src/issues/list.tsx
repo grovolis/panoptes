@@ -86,6 +86,7 @@ type Totals = {
   can_wait: number;
   unread?: number;
   down?: number;
+  suggested_ignores?: number;
   buckets?: Record<Bucket, number>;
   next_digest_ms?: number | null;
 };
@@ -99,6 +100,11 @@ type Page = {
   cursor?: string | null;
   // Grouped by what to do: each group's rows, which `issues` joins.
   cards?: Cards;
+  // The hub's clock when it answered.
+  now_ms?: number;
+  // How far the hub's clock is ahead of this browser's, worked out as the
+  // answer came.
+  offset?: number;
 };
 
 type Shown =
@@ -266,14 +272,56 @@ function unionFolds(...lists: Fold[][]): Fold[] {
   return [...byKey.values()];
 }
 
-function pageOfCards(cards: Cards, folds: Fold[], totals: Totals): Page {
+function pageOfCards(
+  cards: Cards,
+  folds: Fold[],
+  totals: Totals,
+  offset = 0,
+): Page {
   return {
     issues: BUCKETS.flatMap((b) => cards[b].rows),
     next: null,
     folds,
     totals,
     cards,
+    offset,
   };
+}
+
+function offsetOf(page: Page): number {
+  return page.now_ms === undefined ? 0 : page.now_ms - Date.now();
+}
+
+// One group to a depth, as many pages as the hub's limit on one read needs.
+async function readCard(
+  filters: Filters,
+  bucket: Bucket,
+  depth: number,
+  signal: AbortSignal,
+): Promise<{ card: Card; last: Page }> {
+  const rows: IssueRow[] = [];
+  let folds: Fold[] = [];
+  let cursor: string | null = null;
+  let last: Page;
+  do {
+    last = await api<Page>(
+      "GET",
+      request(
+        filters,
+        null,
+        Math.min(MAX_LIST, Math.max(1, depth - rows.length)),
+        bucket,
+        cursor,
+      ),
+      undefined,
+      signal,
+    );
+    const seen = new Set(rows.map((r) => r.id));
+    rows.push(...last.issues.filter((r) => !seen.has(r.id)));
+    folds = unionFolds(folds, last.folds);
+    cursor = last.cursor ?? null;
+  } while (cursor !== null && rows.length < depth);
+  return { card: { rows, cursor, read: true, folds }, last };
 }
 
 // Each group asked for is read to the depth given, at once; one not asked
@@ -285,34 +333,21 @@ async function readCards(
   had: Cards = emptyCards(),
 ): Promise<Page> {
   const wanted = BUCKETS.filter((b) => depth[b] !== undefined);
-  const pages = await Promise.all(
-    wanted.map((b) =>
-      api<Page>(
-        "GET",
-        request(filters, null, Math.min(MAX_LIST, depth[b] ?? FIRST_ROWS), b),
-        undefined,
-        signal,
-      ),
-    ),
+  const read = await Promise.all(
+    wanted.map((b) => readCard(filters, b, depth[b] ?? FIRST_ROWS, signal)),
   );
   const cards: Cards = { ...had };
   wanted.forEach((b, i) => {
-    const page = pages[i];
-    if (page !== undefined) {
-      cards[b] = {
-        rows: page.issues,
-        cursor: page.cursor ?? null,
-        read: true,
-        folds: page.folds,
-      };
-    }
+    const found = read[i];
+    if (found !== undefined) cards[b] = found.card;
   });
-  const [first] = pages;
+  const [first] = read;
   if (first === undefined) throw new Error("No group was read.");
   return pageOfCards(
     cards,
-    unionFolds(...pages.map((p) => p.folds)),
-    first.totals,
+    unionFolds(...read.map((r) => r.card.folds)),
+    first.last.totals,
+    offsetOf(first.last),
   );
 }
 
@@ -649,7 +684,7 @@ function depthsOf(value: unknown): Depths | undefined {
   for (const bucket of BUCKETS) {
     const n = (value as Record<string, unknown>)[bucket];
     if (typeof n === "number" && Number.isInteger(n) && n >= 0) {
-      found[bucket] = Math.min(MAX_LIST, Math.max(FIRST_ROWS, n));
+      found[bucket] = Math.min(MAX_BULK, Math.max(FIRST_ROWS, n));
     }
   }
   return found;
@@ -1093,6 +1128,12 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   // A group being cleared at once, read whole and waiting for the owner's
   // word.
   const [clearing, setClearing] = useState<Clearing | null>(null);
+  // The rows' menus and confirms open now.
+  const [menus, setMenus] = useState<ReadonlySet<string>>(new Set());
+  // The hub's read each group was last read after.
+  const readRuns = useRef<Partial<Record<Bucket, number | null>>>({});
+  const runNow = useRef<number | null>(null);
+  const actingNow = useRef(false);
   const ticked = useRef(false);
   // The rows shown as they are now, for an action that ends after a render.
   const shownNow = useRef<Shown>({ kind: "loading" });
@@ -1104,12 +1145,20 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   // Coming back from an issue: the rows that were shown and where.
   const back = useRef(placeOf(window.history.state));
 
+  function markRead(page: Page) {
+    if (page.cards === undefined) return;
+    for (const bucket of BUCKETS) {
+      if (page.cards[bucket].read) readRuns.current[bucket] = runNow.current;
+    }
+  }
+
   async function load() {
     reading.current?.abort();
     // A next page asked for under other filters must not land under these.
     paging.current?.abort();
     const controller = new AbortController();
     reading.current = controller;
+    const quiet = actingNow.current;
     setShown({ kind: "loading" });
     try {
       const place = first.current ? back.current : null;
@@ -1133,10 +1182,13 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
             request(filters, null, limit),
             undefined,
             controller.signal,
-          );
+          ).then((p) => ({ ...p, offset: offsetOf(p) }));
       if (controller.signal.aborted) return;
+      markRead(page);
       setShown({ kind: "shown", page });
-      if (!first.current) {
+      // An action's outcome is what the owner is waiting to hear: a read that
+      // began while one ran does not talk over it.
+      if (!first.current && !quiet) {
         setResult(`${plural(page.issues.length, "issue")} shown.`);
       }
       first.current = false;
@@ -1200,8 +1252,11 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
               request(filtersNow, null, limit),
               undefined,
               controller.signal,
-            );
-      if (!controller.signal.aborted) setShown({ kind: "shown", page });
+            ).then((p) => ({ ...p, offset: offsetOf(p) }));
+      if (!controller.signal.aborted) {
+        markRead(page);
+        setShown({ kind: "shown", page });
+      }
     } catch (caught) {
       if (!controller.signal.aborted) toast(messageOf(caught));
     }
@@ -1224,6 +1279,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
     // changed meanwhile has started its own read.
     const startedUnder = readKey(currentFilters());
     setActing(true);
+    actingNow.current = true;
     setResult(null);
     setFailures(new Map());
     setOffer(null);
@@ -1267,6 +1323,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
       }
     } finally {
       setActing(false);
+      actingNow.current = false;
     }
   }
 
@@ -1292,6 +1349,15 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
     busy: acting,
     failures,
     act,
+    opened: (menu, isOpen) => {
+      setMenus((now) => {
+        if (now.has(menu) === isOpen) return now;
+        const next = new Set(now);
+        if (isOpen) next.add(menu);
+        else next.delete(menu);
+        return next;
+      });
+    },
     // From the selection as it is, not as it was drawn, so that ticks given
     // before the next render all count.
     toggle: (id) => {
@@ -1332,16 +1398,15 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   // reads and when the tab comes back, but never under the owner's hand.
   const run = useContext(RunContext);
   const waiting = useRef(false);
-  const holding = selected.size > 0 || acting || clearing !== null;
+  const holding =
+    selected.size > 0 || acting || clearing !== null || menus.size > 0;
   function again() {
     if (shownNow.current.kind !== "shown") return;
-    const open = document.querySelector(
-      ".issue-list .confirm, .issue-list .menu",
-    );
-    if (holding || open !== null) waiting.current = true;
+    if (holding) waiting.current = true;
     else void refresh();
   }
   const lastRun = run?.lastMs ?? null;
+  runNow.current = lastRun;
   const seenRun = useRef(lastRun);
   useEffect(() => {
     if (lastRun === seenRun.current) return;
@@ -1400,31 +1465,45 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
     });
   }
 
-  // One group's next rows, after the last it showed; a row a pass moved
-  // into the group meanwhile is not shown twice.
+  // One group's next rows, after the last it showed. Once the hub has read
+  // again since the group was read, the group is read afresh to its new depth
+  // instead, so that a row a pass moved is neither missed nor shown twice; a
+  // row shown here leaves any other group it was still shown in.
   function moreOf(bucket: Bucket, opening = false) {
     const now = shownNow.current;
     if (now.kind !== "shown" || now.page.cards === undefined) return;
     const had = now.page.cards[bucket];
     if (!opening && had.cursor === null) return;
+    const afresh = !opening && readRuns.current[bucket] !== lastRun;
     setResult(null);
     const controller = new AbortController();
     paging.current = controller;
     void more.run(async () => {
-      let next: Page;
+      let card: Card;
+      let last: Page;
       try {
-        next = await api<Page>(
-          "GET",
-          request(
+        if (afresh || opening) {
+          ({ card, last } = await readCard(
             filters,
-            null,
-            opening ? FIRST_ROWS : MORE_ROWS,
             bucket,
-            opening ? null : had.cursor,
-          ),
-          undefined,
-          controller.signal,
-        );
+            opening ? FIRST_ROWS : had.rows.length + MORE_ROWS,
+            controller.signal,
+          ));
+        } else {
+          last = await api<Page>(
+            "GET",
+            request(filters, null, MORE_ROWS, bucket, had.cursor),
+            undefined,
+            controller.signal,
+          );
+          const seen = new Set(had.rows.map((r) => r.id));
+          card = {
+            rows: [...had.rows, ...last.issues.filter((r) => !seen.has(r.id))],
+            cursor: last.cursor ?? null,
+            read: true,
+            folds: unionFolds(had.folds, last.folds),
+          };
+        }
       } catch (caught) {
         if (controller.signal.aborted) return;
         throw caught;
@@ -1437,29 +1516,30 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
       ) {
         return;
       }
-      const seen = new Set(latest.page.cards[bucket].rows.map((r) => r.id));
-      const added = next.issues.filter((r) => !seen.has(r.id));
-      const cards: Cards = {
-        ...latest.page.cards,
-        [bucket]: {
-          rows: [...latest.page.cards[bucket].rows, ...added],
-          cursor: next.cursor ?? null,
-          read: true,
-          folds: unionFolds(latest.page.cards[bucket].folds, next.folds),
-        },
-      };
+      readRuns.current[bucket] = lastRun;
+      const here = new Set(card.rows.map((r) => r.id));
+      const cards = { ...latest.page.cards, [bucket]: card };
+      for (const other of BUCKETS) {
+        if (other === bucket) continue;
+        const rows = cards[other].rows.filter((r) => !here.has(r.id));
+        if (rows.length !== cards[other].rows.length) {
+          cards[other] = { ...cards[other], rows };
+        }
+      }
+      const added = card.rows.length - latest.page.cards[bucket].rows.length;
       setShown({
         kind: "shown",
         page: pageOfCards(
           cards,
-          unionFolds(latest.page.folds, next.folds),
-          next.totals,
+          unionFolds(...BUCKETS.map((b) => cards[b].folds)),
+          last.totals,
+          offsetOf(last),
         ),
       });
       setResult(
         opening
-          ? `${plural(added.length, "issue")} shown.`
-          : `${plural(added.length, "more issue", "more issues")} shown.`,
+          ? `${plural(card.rows.length, "issue")} shown.`
+          : `${plural(Math.max(0, added), "more issue", "more issues")} shown.`,
       );
     });
   }
@@ -1542,7 +1622,9 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   ) {
     sourceOptions.push([filters.source, `Host ${filters.source}`]);
   }
-  const now = Date.now();
+  // By the hub's clock, which chose each row's group.
+  const now =
+    Date.now() + (shown.kind === "shown" ? (shown.page.offset ?? 0) : 0);
   const totals = shown.kind === "shown" ? shown.page.totals : null;
 
   return (
@@ -1891,9 +1973,9 @@ function ByTodo(props: {
   const unread = page.totals.unread ?? 0;
   const down = page.totals.down ?? 0;
   const digest = page.totals.next_digest_ms ?? null;
-  const suggested = cards.aside.rows.filter(
-    (r) => r.action === "ignore_pattern",
-  ).length;
+  const suggested =
+    page.totals.suggested_ignores ??
+    cards.aside.rows.filter((r) => r.action === "ignore_pattern").length;
   const head = (bucket: Bucket) => {
     if (bucket === "stopped" && buckets.stopped > 0) {
       return (
@@ -1934,14 +2016,16 @@ function ByTodo(props: {
       }}
       onOpen={bucket === "aside" ? props.onOpen : undefined}
       head={head(bucket)}
+      confirm={
+        props.clearing?.bucket === bucket ? (
+          <ClearBox
+            clearing={props.clearing}
+            onConfirm={props.onConfirm}
+            onCancel={props.onCancel}
+          />
+        ) : undefined
+      }
     >
-      {props.clearing?.bucket === bucket && (
-        <ClearBox
-          clearing={props.clearing}
-          onConfirm={props.onConfirm}
-          onCancel={props.onCancel}
-        />
-      )}
       <ItemRows
         items={itemsOf(cards[bucket].rows, cards[bucket].folds)}
         context={context}

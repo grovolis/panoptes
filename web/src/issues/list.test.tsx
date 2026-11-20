@@ -396,9 +396,18 @@ function byBucket(
       bucket === undefined
         ? Object.values(cards).flatMap((r) => r ?? [])
         : (cards[bucket] ?? []);
+    const suggested = (cards.aside ?? []).filter(
+      (r) => r.action === "ignore_pattern",
+    ).length;
     return page(rows, {
       cursor: null,
-      totals: { ...TOTALS, unread: 0, buckets, next_digest_ms: null },
+      totals: {
+        ...TOTALS,
+        unread: 0,
+        buckets,
+        next_digest_ms: null,
+        suggested_ignores: suggested,
+      },
       ...extra,
     });
   };
@@ -2543,15 +2552,8 @@ test("add suggested ignore rules lists exactly those patterns and adds each", as
     "POST /api/issues/1/ignore": { body: row({ id: 1, status: "resolved" }) },
     "POST /api/issues/2/ignore": { body: row({ id: 2, status: "resolved" }) },
   });
-  const card = (
-    await screen.findByRole("heading", { level: 2, name: "Set aside" })
-  ).closest("section") as HTMLElement;
-  // Counted once the group is read.
-  expect(
-    within(card).queryByRole("button", { name: /suggested ignore rules/ }),
-  ).toBeNull();
-  fireEvent.click(within(card).getByRole("button", { name: "Show them" }));
-  await issueLink("Noisy a");
+  await screen.findByRole("heading", { level: 2, name: "Set aside" });
+  // Counted by the hub, so offered before the group is read.
   press("Add 2 suggested ignore rules");
   const box = (
     await screen.findByRole("heading", { name: "Add 2 ignore rules?" })
@@ -2725,4 +2727,230 @@ test("copy details writes to the clipboard within the click, as Safari needs", a
   const blob = await (item as Item).items["text/plain"];
   expect(await blob?.text()).toBe("The details.");
   vi.unstubAllGlobals();
+});
+
+// --- the minors ---------------------------------------------------------------------------
+
+test("a group with more to read but none counted says Show more", async () => {
+  const rows = Array.from({ length: 10 }, (_, i) =>
+    row({ id: 100 - i, title: `Live ${String(i)}`, status: "open" }),
+  );
+  const totals = {
+    ...TOTALS,
+    unread: 0,
+    buckets: { needs: 0, live: 10, wait: 0, stopped: 0, aside: 0 },
+    next_digest_ms: null,
+  };
+  open(
+    (call) =>
+      query(call).bucket === "live"
+        ? page(rows, { cursor: "c1", totals })
+        : page([], { cursor: null, totals }),
+    "/issues",
+  );
+  await issueLink("Live 9");
+  expect(screen.getByRole("button", { name: "Show more" })).toBeInTheDocument();
+});
+
+test("a row shown by show more in one group leaves the group it was in", async () => {
+  const totals = {
+    ...TOTALS,
+    unread: 0,
+    buckets: { needs: 0, live: 1, wait: 11, stopped: 0, aside: 0 },
+    next_digest_ms: null,
+  };
+  const moved = row({ id: 5, title: "Aged one", status: "open" });
+  open((call) => {
+    const q = query(call);
+    if (q.bucket === "live") return page([moved], { cursor: null, totals });
+    if (q.bucket === "wait") {
+      // As the hub does, a page holds as many rows as were asked for while
+      // more remain.
+      return q.after === "w1"
+        ? page([moved], { cursor: null, totals })
+        : page(
+            Array.from({ length: Number(q.limit) }, (_, i) =>
+              row({
+                id: 20 + i,
+                title: `Waiting ${String(i)}`,
+                status: "open",
+              }),
+            ),
+            { cursor: "w1", totals },
+          );
+    }
+    return page([], { cursor: null, totals });
+  }, "/issues");
+  await issueLink("Waiting 9");
+  press(/^Show \d+ more$/);
+  await waitFor(() => {
+    const wait = screen
+      .getByRole("heading", { level: 2, name: "Can wait" })
+      .closest("section") as HTMLElement;
+    expect(
+      within(wait).queryByRole("link", { name: /Aged one/ }),
+    ).not.toBeNull();
+  });
+  expect(document.querySelectorAll('[data-issue="5"]')).toHaveLength(1);
+});
+
+test("closing a row's menu makes the read that waited for it", async () => {
+  let reads = 0;
+  open((call) => {
+    if (query(call).bucket === "live") reads += 1;
+    return byBucket({
+      live: [row({ id: 1, title: "Live one", status: "open" })],
+    })(call);
+  }, "/issues");
+  const link = await issueLink("Live one");
+  const li = link.closest("li") as HTMLElement;
+  fireEvent.click(li.querySelector('[data-action="mute"]') as HTMLElement);
+  fireEvent.focus(window);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(reads).toBe(1);
+  fireEvent.keyDown(li.querySelector(".menu") as HTMLElement, {
+    key: "Escape",
+  });
+  await waitFor(() => {
+    expect(reads).toBe(2);
+  });
+});
+
+test("a row says it is still happening by the hub's clock", async () => {
+  const now = Date.now();
+  open((call) => {
+    const reply = byBucket({
+      live: [
+        row({
+          id: 1,
+          title: "Clock one",
+          status: "open",
+          last_seen_ms: now - 90 * MIN,
+        }),
+      ],
+    })(call);
+    return { body: { ...(reply.body as Body), now_ms: now - 2 * H } };
+  }, "/issues");
+  const link = await issueLink("Clock one");
+  expect(link.querySelector(".when")).toHaveTextContent("Still happening");
+});
+
+test("coming back to a group longer than the hub reads at once reads it in pages", async () => {
+  const totals = {
+    ...TOTALS,
+    unread: 0,
+    buckets: { needs: 0, live: 260, wait: 0, stopped: 0, aside: 0 },
+    next_digest_ms: null,
+  };
+  const fetched = stubApi(
+    signedInRoutes({
+      "GET /api/dashboard": streamsDashboard(),
+      "GET /api/issues": (call) => {
+        const q = query(call);
+        if (q.bucket !== "live") return page([], { cursor: null, totals });
+        const start = q.after === undefined ? 0 : 200;
+        const n = Number(q.limit);
+        return page(
+          Array.from({ length: n }, (_, i) =>
+            row({
+              id: 10_000 - start - i,
+              title: `Row ${String(start + i)}`,
+              status: "open",
+            }),
+          ),
+          { cursor: start === 0 ? "l200" : null, totals },
+        );
+      },
+    }),
+  );
+  window.history.replaceState(
+    {
+      scroll: 0,
+      rows: 290,
+      cards: { needs: 10, live: 260, wait: 10, stopped: 10 },
+    },
+    "",
+    "/issues",
+  );
+  render(<App />);
+  await issueLink("Row 259");
+  const live = fetched
+    .to("GET /api/issues")
+    .map(query)
+    .filter((q) => q.bucket === "live");
+  expect(live.map((q) => [q.limit, q.after])).toEqual([
+    ["200", undefined],
+    ["60", "l200"],
+  ]);
+});
+
+test("an issue resolved before the request came is counted as skipped", async () => {
+  open(stoppedPages([stoppedRows([1, 2])], 2), "/issues", streamsDashboard(), {
+    "POST /api/issues/1/resolve": {
+      body: { ...row({ id: 1, status: "resolved" }), changed: true },
+    },
+    "POST /api/issues/2/resolve": {
+      body: { ...row({ id: 2, status: "resolved" }), changed: false },
+    },
+  });
+  await issueLink("Stopped 1");
+  press("Resolve all 2");
+  const box = (
+    await screen.findByRole("heading", { name: "Resolve 2 stopped issues?" })
+  ).closest(".confirm") as HTMLElement;
+  fireEvent.click(within(box).getByRole("button", { name: "Resolve them" }));
+  expect(
+    await screen.findByText("Resolved 1. 1 skipped.", { selector: ".result" }),
+  ).toBeInTheDocument();
+});
+
+test("show more after the hub has read again reads the group afresh, not after its cursor", async () => {
+  const attention = (last: number) => ({
+    body: {
+      needs: 0,
+      last_run_ms: last,
+      next_run_ms: Date.now() + 10 * 60_000,
+      interval_seconds: 300,
+    },
+  });
+  const totals = {
+    ...TOTALS,
+    unread: 0,
+    buckets: { needs: 0, live: 30, wait: 0, stopped: 0, aside: 0 },
+    next_digest_ms: null,
+  };
+  const fetched = open(
+    (call) => {
+      const q = query(call);
+      if (q.bucket !== "live") return page([], { cursor: null, totals });
+      return page(
+        Array.from({ length: Math.min(30, Number(q.limit)) }, (_, i) =>
+          row({ id: 500 - i, title: `Live ${String(i)}`, status: "open" }),
+        ),
+        { cursor: Number(q.limit) < 30 ? "c" : null, totals },
+      );
+    },
+    "/issues",
+    streamsDashboard(),
+    { "GET /api/attention": [attention(1_000), attention(2_000)] },
+  );
+  await issueLink("Live 9");
+  // Held by a tick, the hub reads again.
+  fireEvent.click(
+    screen.getAllByRole("checkbox", { name: /Select/ })[0] as HTMLElement,
+  );
+  fireEvent.focus(window);
+  await waitFor(() => {
+    expect(fetched.to("GET /api/attention").length).toBeGreaterThanOrEqual(2);
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  press(/^Show \d+ more$/);
+  await issueLink("Live 29");
+  const last = fetched
+    .to("GET /api/issues")
+    .map(query)
+    .filter((q) => q.bucket === "live")
+    .pop();
+  expect(last).toMatchObject({ limit: "60" });
+  expect(last?.after).toBeUndefined();
 });

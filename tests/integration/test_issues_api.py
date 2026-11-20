@@ -823,3 +823,68 @@ async def test_a_host_down_and_turned_off_is_set_aside(signed_in: AsyncClient, s
     assert totals["buckets"]["needs"] == 0 and totals["buckets"]["aside"] == 1
     assert totals["down"] == 0
     assert dashboard["verdict"]["needs"] == 0
+
+
+async def test_a_filtered_list_counts_only_its_own_unread_streams_and_down_hosts(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    near = await seed.source("near")
+    await seed.stream(near, "broken", last_error="The log broke off.")
+    await seed.source("far", unreachable_since_ms=seed.now_ms - 2 * MIN, last_error="Gone.")
+    every = (await signed_in.get("/api/issues")).json()["totals"]
+    assert (every["unread"], every["down"]) == (1, 1)
+    one = (await signed_in.get("/api/issues", params={"source_id": near})).json()["totals"]
+    assert (one["unread"], one["down"]) == (1, 0)
+    # A search is about issues, which neither is.
+    searched = (await signed_in.get("/api/issues", params={"q": "disk"})).json()["totals"]
+    assert (searched["unread"], searched["down"]) == (0, 0)
+    # The tab's count stays the hub's.
+    assert one["needs"] == every["needs"] == 2
+
+
+async def test_totals_count_the_suggested_ignore_rules_set_aside(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    app = await seed.stream(source, "app")
+    suggest = {"by": "model", "base": "ignore", "summary": "s", "action": "ignore_pattern"}
+    for n in range(12):
+        await seed.issue(
+            source, app, f"noise {n}", status="open", severity="ignore", verdict=suggest
+        )
+    await seed.issue(source, app, "plain noise", status="open", severity="ignore")
+    await seed.observation(source, None, "x:y", status="open", severity="ignore", verdict=suggest)
+    totals = (await signed_in.get("/api/issues")).json()["totals"]
+    assert totals["suggested_ignores"] == 12
+
+
+async def test_the_list_gives_the_hubs_clock(signed_in: AsyncClient, seed: Seed) -> None:
+    body = (await signed_in.get("/api/issues")).json()
+    assert body["now_ms"] == seed.now_ms
+
+
+async def test_resolving_says_whether_it_changed_anything(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    app = await seed.stream(source, "app")
+    issue = await seed.issue(source, app, "x", status="open")
+    first = await signed_in.post(
+        f"/api/issues/{issue}/resolve", headers=await csrf_headers(signed_in)
+    )
+    again = await signed_in.post(
+        f"/api/issues/{issue}/resolve", headers=await csrf_headers(signed_in)
+    )
+    assert (first.json()["changed"], again.json()["changed"]) == (True, False)
+
+
+async def test_a_host_that_is_down_leads_needs_you(signed_in: AsyncClient, seed: Seed) -> None:
+    near = await seed.source("near")
+    app = await seed.stream(near, "app")
+    crash = await seed.issue(near, app, "crash", status="open", hard_rule=True)
+    far = await seed.source("far", unreachable_since_ms=seed.now_ms - H, last_error="Gone.")
+    down = await seed.observation(
+        far, None, "unreachable", status="open", hard_rule=True, last_seen_ms=seed.now_ms - 3 * H
+    )
+    got = await bucket_ids(signed_in, "needs")
+    assert got == [down, crash]

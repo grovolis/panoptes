@@ -104,6 +104,8 @@ export function TodoCard(props: {
   onMore: () => void;
   onOpen?: () => void;
   head?: ComponentChildren;
+  // Asked before a whole group is acted on, whether or not its rows are read.
+  confirm?: ComponentChildren;
   children: ComponentChildren;
 }) {
   const id = useId();
@@ -120,13 +122,16 @@ export function TodoCard(props: {
         </div>
         {props.head}
       </div>
+      {props.confirm}
       {card.read ? (
         <>
           {props.children}
           {card.cursor !== null && (
             <div class="ig-more">
               <Button disabled={props.busy} onClick={props.onMore}>
-                {`Show ${count(Math.min(left, MORE_ROWS))} more`}
+                {left > 0
+                  ? `Show ${count(Math.min(left, MORE_ROWS))} more`
+                  : "Show more"}
               </Button>
             </div>
           )}

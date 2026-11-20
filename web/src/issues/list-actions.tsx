@@ -55,7 +55,14 @@ export async function runAction(
           ? { pin: action.pin }
           : undefined;
     try {
-      outcome.done.push(await api<IssueRow>("POST", path(issue, action), body));
+      const after = await api<IssueRow & { changed?: boolean }>(
+        "POST",
+        path(issue, action),
+        body,
+      );
+      // Resolved by a pass or another tab before this request came.
+      if (after.changed === false) outcome.skipped += 1;
+      else outcome.done.push(after);
     } catch (caught) {
       outcome.failed.push({ issue, message: messageOf(caught) });
     }
@@ -195,6 +202,9 @@ export type ListActionsValue = {
   busy: boolean;
   // The hub's sentence for each issue the last action failed on.
   failures: ReadonlyMap<number, string>;
+  // A row's menu or confirm opening or closing, which holds the list's own
+  // reads while it is open.
+  opened: (key: string, open: boolean) => void;
 };
 
 // The list's selection and actions, reached by its rows whatever groups they
@@ -233,6 +243,17 @@ function Controls(props: {
   const resolvable = issues.filter((i) => fits(i, { kind: "resolve" }));
   const ignorable = issues.filter((i) => fits(i, { kind: "ignore" }));
   const busy = value.busy;
+
+  const openedKey = useId();
+  useEffect(() => {
+    value.opened(openedKey, open !== null);
+  }, [open]);
+  useEffect(
+    () => () => {
+      value.opened(openedKey, false);
+    },
+    [],
+  );
 
   useEffect(() => {
     if (open === "mute") menu.current?.querySelector("button")?.focus();
