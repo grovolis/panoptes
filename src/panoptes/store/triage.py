@@ -210,6 +210,30 @@ async def topic_less_issues(
     return [_pending(row) for row in rows]
 
 
+async def retry_issues(
+    conn: AsyncConnection, hour_ms: int, now_ms: int, limit: int
+) -> list[PendingIssue]:
+    """Open issues whose triage answer was unusable twice and that have not been sent again
+    since, of sources no longer learning, the most recently seen first, at most `limit`. The
+    model was paid but never judged them; the owner's ignore and mute are kept as a pass keeps
+    them."""
+    i = issues.c
+    rows = await conn.execute(
+        _pending_select(hour_ms)
+        .where(
+            i.status == str(Status.OPEN),
+            func.json_extract(i.verdict, "$.by") == "fallback",
+            func.coalesce(func.json_extract(i.verdict, "$.retried"), 0) == 0,
+            sources.c.learning_until_ms <= now_ms,
+            func.coalesce(i.pin, streams.c.pin, "") != "ignore",
+            or_(i.muted_until_ms.is_(None), i.muted_until_ms <= now_ms),
+        )
+        .order_by(i.last_seen_ms.desc(), i.id.desc())
+        .limit(max(0, limit))
+    )
+    return [_pending(row) for row in rows]
+
+
 async def keep_topic(conn: AsyncConnection, issue_id: int, topic: str) -> bool:
     """Give an open issue with no topic yet the one named for it, leaving its verdict as it
     is; whether it was written. One changed meanwhile keeps what it has."""
@@ -301,6 +325,8 @@ class Verdict:
     # The model's name for the underlying problem; None for a verdict no model wrote, which
     # leaves the issue's topic as it was.
     topic: str | None = None
+    # A fallback written after the one retry, which no pass sends again.
+    retried: bool = False
 
 
 def topic_text(topic: str) -> str:
@@ -375,6 +401,7 @@ async def write_verdict(
         "base": str(verdict.base),
         "action": None if verdict.action is None else str(verdict.action),
         "action_reason": verdict.action_reason,
+        **({"retried": True} if verdict.retried else {}),
     }
     # The pins are read in the same statement, so that one set meanwhile is not written over.
     result = await conn.execute(

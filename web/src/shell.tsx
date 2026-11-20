@@ -12,7 +12,7 @@ import {
   type RunTiming,
   useNow,
 } from "./run";
-import { faviconHref, NeedsContext } from "./tab";
+import { faviconHref, NeedsContext, setBadge } from "./tab";
 import { State } from "./ui";
 
 export type Section =
@@ -314,6 +314,7 @@ function setIcons(needs: number) {
   document.head
     .querySelector<HTMLLinkElement>(ICO_ICON)
     ?.setAttribute("href", faviconHref(needs, "ico"));
+  setBadge(needs);
 }
 
 function useFavicon(needs: number) {

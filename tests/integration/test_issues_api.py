@@ -95,6 +95,10 @@ async def test_issue_row_has_every_field(signed_in: AsyncClient, seed: Seed) -> 
         "fold": None,
         "topic": None,
         "related": 0,
+        "bucket": "aside",
+        "last_day": [0] * 24,
+        "present": None,
+        "action": None,
     }
     first = body["issues"][0]
     assert (first["id"], first["stream"], first["hard_rule"], first["level"]) == (
@@ -129,16 +133,27 @@ async def test_the_list_folds_over_every_page_and_gives_the_hubs_totals(
     assert body["folds"] == [
         {"key": key, "label": "12 repairs are open in Home Assistant", "count": 12}
     ]
-    want = {"open": 13, "hosts": 2, "needs": 13, "can_wait": 0}
-    assert body["totals"] == want
+    want = {"open": 13, "hosts": 2, "needs": 13, "can_wait": 0, "unread": 0}
+
+    def whole(totals: dict[str, Any]) -> dict[str, Any]:
+        return {k: totals[k] for k in want}
+
+    assert whole(body["totals"]) == want
+    assert body["totals"]["buckets"] == {
+        "needs": 13,
+        "live": 0,
+        "wait": 0,
+        "stopped": 0,
+        "aside": 0,
+    }
     two = (await signed_in.get("/api/issues", params={"q": "issue_1"})).json()
     # issue_1, issue_10 and issue_11 are still three of a kind.
     assert [f["count"] for f in two["folds"]] == [3]
     one = (await signed_in.get("/api/issues", params={"q": "issue_2"})).json()
     assert one["folds"] == []
-    assert one["totals"] == want
+    assert whole(one["totals"]) == want
     resolved = (await signed_in.get("/api/issues", params={"status": "resolved"})).json()
-    assert (resolved["issues"], resolved["folds"], resolved["totals"]) == ([], [], want)
+    assert (resolved["issues"], resolved["folds"], whole(resolved["totals"])) == ([], [], want)
 
 
 async def test_the_totals_count_an_unreachable_host_and_an_unread_stream(
@@ -620,3 +635,191 @@ async def test_a_topic_fold_counts_exactly_the_rows_that_carry_its_key(
     rows = {i["id"]: i for i in body["issues"]}
     assert all(rows[g]["fold"] is None for g in gone)
     assert rows[down]["fold"] is None
+
+
+# --- by what to do ----------------------------------------------------------------------------
+
+
+async def bucket_ids(client: AsyncClient, bucket: str, **query: str | int) -> list[int]:
+    """Every id of a bucket, read to the end through its cursor."""
+    found: list[int] = []
+    cursor: str | None = None
+    while True:
+        params: dict[str, str | int] = {"status": "open", "bucket": bucket, **query}
+        if cursor is not None:
+            params["after"] = cursor
+        body = (await client.get("/api/issues", params=params)).json()
+        found += [i["id"] for i in body["issues"]]
+        cursor = body["cursor"]
+        if cursor is None:
+            return found
+
+
+async def test_bucket_reads_page_to_the_end(signed_in: AsyncClient, seed: Seed) -> None:
+    source = await seed.source()
+    app = await seed.stream(source, "app")
+    live = [
+        await seed.issue(
+            source, app, f"live {n}", status="open", last_seen_ms=seed.now_ms - n * MIN
+        )
+        for n in range(7)
+    ]
+    for n in range(5):
+        await seed.issue(source, app, f"old {n}", status="open", last_seen_ms=seed.now_ms - DAY)
+    got = await bucket_ids(signed_in, "live", limit=3)
+    assert got == live
+
+
+async def test_bucket_paging_survives_a_pass_between_pages(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    app = await seed.stream(source, "app")
+    waiting = [
+        await seed.issue(
+            source, app, f"w {n}", status="open", last_seen_ms=seed.now_ms - (2 + n) * H
+        )
+        for n in range(6)
+    ]
+    first = (
+        await signed_in.get("/api/issues", params={"status": "open", "bucket": "wait", "limit": 3})
+    ).json()
+    shown = [i["id"] for i in first["issues"]]
+    # A pass sees one not yet shown again, which moves it to the live group.
+    await seed.update(schema.issues, waiting[4], last_seen_ms=seed.now_ms)
+    rest = (
+        await signed_in.get(
+            "/api/issues",
+            params={"status": "open", "bucket": "wait", "limit": 3, "after": first["cursor"]},
+        )
+    ).json()
+    later = [i["id"] for i in rest["issues"]]
+    assert not set(shown) & set(later)
+    assert sorted(shown + later) == sorted(i for i in waiting if i != waiting[4])
+
+
+@pytest.mark.parametrize(
+    ("query", "detail"),
+    [
+        ({"status": "resolved", "bucket": "live"}, "bucket can only be given with status=open."),
+        ({"bucket": "soon"}, "bucket must be needs, live, wait, stopped or aside."),
+        ({"bucket": "live", "after": "@@"}, "after is not a cursor this list gave."),
+        ({"after": "abc"}, "after can only be given with bucket."),
+    ],
+)
+async def test_bucket_parameters_are_refused_plainly(
+    signed_in: AsyncClient, query: dict[str, str], detail: str
+) -> None:
+    r = await signed_in.get("/api/issues", params=query)
+    assert (r.status_code, r.json()) == (422, {"detail": detail})
+
+
+async def test_totals_count_buckets_under_filters_and_unread(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    other = await seed.source("other")
+    app = await seed.stream(source, "app")
+    await seed.stream(other, "broken", last_error="The log broke off.")
+    await seed.issue(source, app, "a", status="open", last_seen_ms=seed.now_ms - MIN)
+    await seed.issue(source, app, "b", status="open", last_seen_ms=seed.now_ms - DAY)
+    await seed.issue(other, None, "c", status="open", severity="ignore")
+    every = (await signed_in.get("/api/issues")).json()["totals"]
+    assert every["buckets"] == {"needs": 0, "live": 1, "wait": 0, "stopped": 1, "aside": 1}
+    assert every["unread"] == 1
+    one = (await signed_in.get("/api/issues", params={"source_id": source})).json()["totals"]
+    assert one["buckets"] == {"needs": 0, "live": 1, "wait": 0, "stopped": 1, "aside": 0}
+    dashboard = (await signed_in.get("/api/dashboard")).json()
+    assert every["next_digest_ms"] == dashboard["next_digest_ms"]
+
+
+async def test_needs_and_unread_equal_the_dashboard(signed_in: AsyncClient, seed: Seed) -> None:
+    far = await seed.source("far", unreachable_since_ms=seed.now_ms - 20 * MIN, last_error="Gone.")
+    await seed.observation(far, None, "unreachable", status="open", hard_rule=True)
+    near = await seed.source("near")
+    app = await seed.stream(near, "app")
+    await seed.stream(near, "broken", last_error="The log broke off.")
+    await seed.issue(near, app, "crash", status="open", hard_rule=True)
+    totals = (await signed_in.get("/api/issues")).json()["totals"]
+    dashboard = (await signed_in.get("/api/dashboard")).json()
+    assert totals["buckets"]["needs"] + totals["unread"] == dashboard["verdict"]["needs"] == 3
+
+
+async def test_rows_carry_bucket_hours_presence_and_action(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    app = await seed.stream(source, "app")
+    now = seed.now_ms
+    action = {"by": "model", "base": "digest", "summary": "s", "action": "ignore_pattern"}
+    log = await seed.issue(source, app, "log", status="open", verdict=action)
+    await seed.put(schema.issue_hours, issue_id=log, hour_ms=now - now % H, count=5)
+    obs = await seed.observation(
+        source,
+        None,
+        "devices_offline:a",
+        status="open",
+        verdict=action,
+        episode_started_ms=now - 3 * H,
+        last_seen_ms=now,
+    )
+    await seed.insert(
+        schema.issue_events, issue_id=obs, at_ms=now - 3 * H, type="created", detail={}
+    )
+    done = await seed.issue(source, app, "done", status="resolved")
+    rows = {
+        i["id"]: i
+        for i in (await signed_in.get("/api/issues", params={"status": "all"})).json()["issues"]
+    }
+    assert (rows[log]["bucket"], rows[log]["last_day"][23], rows[log]["present"]) == (
+        "live",
+        5,
+        None,
+    )
+    assert rows[log]["action"] == "ignore_pattern"
+    assert rows[obs]["present"][-4:] == [True] * 4 and rows[obs]["present"][:19] == [False] * 19
+    assert rows[obs]["action"] is None
+    assert (rows[done]["bucket"], len(rows[done]["last_day"])) == (None, 24)
+
+
+async def test_bucket_folds_count_within_the_bucket(signed_in: AsyncClient, seed: Seed) -> None:
+    source = await seed.source()
+    app = await seed.stream(source, "app")
+    now = seed.now_ms
+    await seed.issue(source, app, "a", status="open", topic="Tunnel", last_seen_ms=now - MIN)
+    await seed.issue(source, app, "b", status="open", topic="Tunnel", last_seen_ms=now - DAY)
+
+    async def folds(bucket: str) -> list[str]:
+        params = {"status": "open", "bucket": bucket}
+        body = (await signed_in.get("/api/issues", params=params)).json()
+        return [f["key"] for f in body["folds"]]
+
+    assert await folds("live") == [f"topic:{source}:tunnel"]
+    assert await folds("stopped") == []
+
+
+async def test_a_host_down_before_its_issue_is_raised_is_counted(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    # Unreachable for less than the time before its issue is raised.
+    await seed.source("far", unreachable_since_ms=seed.now_ms - 2 * MIN, last_error="Gone.")
+    totals = (await signed_in.get("/api/issues")).json()["totals"]
+    dashboard = (await signed_in.get("/api/dashboard")).json()
+    assert totals["down"] == 1
+    assert (
+        totals["buckets"]["needs"] + totals["unread"] + totals["down"]
+        == dashboard["verdict"]["needs"]
+        == 1
+    )
+
+
+async def test_a_host_down_and_turned_off_is_set_aside(signed_in: AsyncClient, seed: Seed) -> None:
+    off = await seed.source(
+        "off", enabled=False, unreachable_since_ms=seed.now_ms - H, last_error="Gone."
+    )
+    await seed.observation(off, None, "unreachable", status="open", hard_rule=True)
+    totals = (await signed_in.get("/api/issues")).json()["totals"]
+    dashboard = (await signed_in.get("/api/dashboard")).json()
+    assert totals["buckets"]["needs"] == 0 and totals["buckets"]["aside"] == 1
+    assert totals["down"] == 0
+    assert dashboard["verdict"]["needs"] == 0

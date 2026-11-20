@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 import panoptes
 from panoptes.api import (
+    attention,
     auth,
     dashboard,
     diagnostics,
@@ -234,6 +235,7 @@ def create_app(
     app.include_router(hosts.router)
     app.include_router(source_routes.router)
     app.include_router(dashboard.router)
+    app.include_router(attention.router)
     app.include_router(diagnostics.router)
     app.include_router(digests.router)
     app.include_router(issues.router)

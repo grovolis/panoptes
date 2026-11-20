@@ -57,6 +57,15 @@ export type IssueRow = {
   topic: string | null;
   // How many other issues of its host share its topic and are not resolved.
   related: number;
+  // The group of the Issues page it belongs to by its own state; null once
+  // resolved.
+  bucket?: string | null;
+  // Its last 24 clock hours, oldest first: sightings of a log pattern.
+  last_day?: number[];
+  // For an observation, whether its condition held in each of those hours.
+  present?: boolean[] | null;
+  // The model's suggestion when the row can act on it.
+  action?: string | null;
 };
 
 // Every key can be null: the hub passes on what the stored verdict holds.
@@ -117,7 +126,7 @@ export const LEVELS: Record<number, string> = {
 const SEVERITIES: Record<Pin, string> = {
   alert: "Alert",
   digest: "Digest",
-  ignore: "Ignore",
+  ignore: "Noise",
 };
 
 const CHANGES: Record<string, string> = {
@@ -163,6 +172,13 @@ export function severityWord(severity: Pin): string {
   return SEVERITIES[severity];
 }
 
+// A pin as a severity in a sentence; one the hub added later in its own words.
+function pinWord(pin: string): string {
+  return Object.hasOwn(SEVERITIES, pin)
+    ? SEVERITIES[pin as Pin].toLowerCase()
+    : pin;
+}
+
 function mutedWord(issue: IssueRow): string {
   return issue.muted_until_ms === null
     ? "Muted until you unmute"
@@ -183,7 +199,7 @@ function happened(event: Happening): string {
       return "Keeps coming back";
     case "pinned":
       return typeof event.detail.pin === "string"
-        ? `Pinned to ${event.detail.pin}`
+        ? `Pinned to ${pinWord(event.detail.pin)}`
         : "Unpinned";
     case "ignored":
       return "Pattern ignored";
@@ -245,7 +261,7 @@ function Line(props: { issue: IssueDetail }) {
       <Fact>{`Topic: ${issue.topic}`}</Fact>
     ),
     issue.muted && <Fact>{mutedWord(issue)}</Fact>,
-    issue.pin !== null && <Fact>{`Pinned to ${issue.pin}`}</Fact>,
+    issue.pin !== null && <Fact>{`Pinned to ${pinWord(issue.pin)}`}</Fact>,
     issue.flapping && <Fact>Keeps coming back</Fact>,
     issue.alert_sent_ms !== null && (
       <Fact sent>{`Alert sent ${clock(issue.alert_sent_ms)}`}</Fact>
@@ -359,7 +375,7 @@ const SUGGESTIONS: Record<string, string> = {
   mute_day: "Mute for a day",
   mute_week: "Mute for a week",
   ignore_pattern: "Ignore this pattern",
-  pin_ignore: "Set severity to Ignore",
+  pin_ignore: "Set severity to Noise",
   pin_digest: "Set severity to Digest only",
   pin_alert: "Set severity to Always alert",
   resolve: "Mark resolved",

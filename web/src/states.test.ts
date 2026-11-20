@@ -70,7 +70,7 @@ test.each([
   [{ status: "worse", hard_rule: true, severity: "alert" }, "down", "Worse"],
   [{ status: "worse", hard_rule: false, severity: "alert" }, "worse", "Worse"],
   [{ status: "open", hard_rule: false, severity: "digest" }, "quiet", "Digest"],
-  [{ status: "open", hard_rule: false, severity: "ignore" }, "quiet", "Open"],
+  [{ status: "open", hard_rule: false, severity: "ignore" }, "quiet", "Noise"],
   [{ status: "open", hard_rule: false, severity: "alert" }, "new", "Open"],
   [{ status: "open", hard_rule: false, severity: null }, "new", "Open"],
   [{ status: "new", hard_rule: false, severity: null }, "new", "New"],

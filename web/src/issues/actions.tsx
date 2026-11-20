@@ -11,7 +11,7 @@ const PINS: [string, string][] = [
   ["", "As assessed"],
   ["alert", "Always alert"],
   ["digest", "Digest only"],
-  ["ignore", "Ignore"],
+  ["ignore", "Noise"],
 ];
 
 export const MUTES: [string, number | null][] = [

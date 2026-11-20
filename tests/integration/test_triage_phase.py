@@ -1624,3 +1624,76 @@ async def test_the_catch_up_waits_its_turn_behind_new_issues(world: World) -> No
     assert len(world.model.requests) == 2
     assert [g["reason"] for g in world.data(1)["groups"]] == ["new"]
     assert (await world.issue(old.key)).topic is None
+
+
+# --- retry of a failed triage ------------------------------------------------------------------
+
+
+async def failed_issue(world: World) -> Any:
+    """An issue whose triage answer was unusable twice, as a pass leaves it."""
+    await world.configure()
+    world.add("app", [err("app cannot reach its database")])
+    world.model.script(RawText("not json"), RawText("not json"))
+    await world.run(T0)
+    [issue] = await world.issues()
+    assert issue.verdict["by"] == "fallback"
+    return issue
+
+
+async def test_a_failed_issue_is_triaged_again_and_gets_its_topic(world: World) -> None:
+    issue = await failed_issue(world)
+    sent = len(world.model.requests)
+    world.model.script(Verdicts([verdict("g1", "digest")]))
+    await world.run(T0 + 5 * MIN)
+    assert len(world.model.requests) == sent + 1
+    [group] = world.data(sent)["groups"]
+    assert group["reason"] == "retry"
+    after = await world.issue(issue.key)
+    assert (after.verdict["by"], after.topic) == ("model", "Topic g1")
+
+
+async def test_a_retry_that_fails_again_is_marked_and_never_sent_again(world: World) -> None:
+    issue = await failed_issue(world)
+    world.model.script(RawText("not json"), RawText("not json"))
+    await world.run(T0 + 5 * MIN)
+    after = await world.issue(issue.key)
+    assert (after.verdict["by"], after.verdict.get("retried"), after.topic) == (
+        "fallback",
+        True,
+        "",
+    )
+    sent = len(world.model.requests)
+    await world.run(T0 + 10 * MIN)
+    assert len(world.model.requests) == sent
+
+
+async def test_an_outage_does_not_use_up_the_retry(world: World) -> None:
+    issue = await failed_issue(world)
+    world.model.script(Status(503))
+    await world.run(T0 + 5 * MIN)
+    assert (await world.issue(issue.key)).verdict == issue.verdict
+    world.model.script(Verdicts([verdict("g1", "digest")]))
+    await world.run(T0 + 10 * MIN)
+    assert (await world.issue(issue.key)).verdict["by"] == "model"
+
+
+async def test_a_retried_alert_is_queued(world: World) -> None:
+    issue = await failed_issue(world)
+    world.model.script(Verdicts([verdict("g1", "alert")]))
+    await world.run(T0 + 5 * MIN)
+    after = await world.issue(issue.key)
+    assert after.severity == "alert"
+    assert len(await alert_rows(world)) == 1
+
+
+async def test_retries_take_room_before_topic_rechecks(world: World) -> None:
+    failed = await failed_issue(world)
+    await world.setting("pipeline.triage_max_groups", 1)
+    world.add("web", [err("web cannot render the page")])
+    world.model.script(Verdicts([verdict("g1", "digest")]))
+    await world.run(T0 + 5 * MIN)
+    # The one place went to the new issue, so the failed one waits.
+    assert (await world.issue(failed.key)).verdict["by"] == "fallback"
+    world.model.script(Verdicts([verdict("g1", "digest")]))
+    await world.run(T0 + 10 * MIN)
+    assert (await world.issue(failed.key)).verdict["by"] == "model"

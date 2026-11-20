@@ -518,6 +518,12 @@ test("a digest or ignore verdict is a fact like any other", async () => {
   expect(within(panel).getByText("Digest")).toHaveClass("fact");
 });
 
+test("an ignore verdict is called Noise, not the Ignore action", async () => {
+  open(assessed({}, { severity: "ignore" }));
+  const panel = await screen.findByRole("region", { name: "Assessment" });
+  expect(within(panel).getByText("Noise")).toHaveClass("fact");
+});
+
 test("renders verdict as text", async () => {
   const hostile = "<img src=x onerror=alert(1)>";
   open(assessed({ summary: hostile, cause: hostile, note: hostile }));
@@ -629,7 +635,7 @@ test("pins the issue and reloads it", async () => {
     within(pin)
       .getAllByRole("option")
       .map((o) => o.textContent),
-  ).toEqual(["As assessed", "Always alert", "Digest only", "Ignore"]);
+  ).toEqual(["As assessed", "Always alert", "Digest only", "Noise"]);
   expect(pin).toHaveValue("");
   expect(document.querySelectorAll("select.select").length).toBeGreaterThan(0);
   expect(selectsOutOfSystem()).toEqual([]);
@@ -698,7 +704,7 @@ test("pins the stream", async () => {
       target: { value: "ignore" },
     },
   );
-  await result("Pinned to ignore.");
+  await result("Pinned to noise.");
   expect(fetched.to("POST /api/streams/11/pin")[0]?.body).toEqual({
     pin: "ignore",
   });
@@ -741,7 +747,7 @@ test("a pin the hub refuses shows its sentence", async () => {
 
 test("pins, flapping and learning show as words", async () => {
   open(detail({ pin: "ignore", flapping: true, during_learning: true }));
-  expect(await screen.findByText("Pinned to ignore")).toHaveClass("fact");
+  expect(await screen.findByText("Pinned to noise")).toHaveClass("fact");
   expect(screen.getByText("Keeps coming back")).toHaveClass("fact");
   // Learning is a part of the line under the title, with its icon, not a tag.
   const learning = screen.getByText("Seen while learning");
@@ -1814,7 +1820,7 @@ test("each action is said in the page's own words", async () => {
     ["mute_day", "Mute for a day"],
     ["mute_week", "Mute for a week"],
     ["ignore_pattern", "Ignore this pattern"],
-    ["pin_ignore", "Set severity to Ignore"],
+    ["pin_ignore", "Set severity to Noise"],
     ["pin_digest", "Set severity to Digest only"],
     ["pin_alert", "Set severity to Always alert"],
     ["resolve", "Mark resolved"],

@@ -183,6 +183,9 @@ export function signedInRoutes(routes: Routes): Routes {
     "GET /api/sources/lanes": {
       body: { first_hour_ms: 0, hours: 24, lanes: [] },
     },
+    // Unanswered unless a test answers it, so that the top bar's own read
+    // never overrides what a page reports.
+    "GET /api/attention": { hang: true },
     ...routes,
   };
 }
