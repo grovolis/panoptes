@@ -209,7 +209,41 @@ export type ListActionsValue = {
   // A row's menu or confirm opening or closing, which holds the list's own
   // reads while it is open.
   opened: (key: string, open: boolean) => void;
+  // Ticks every row given, or takes the ticks off when all are ticked; `more`
+  // reads the rest of a group not yet shown, which are ticked as they come.
+  selectAll: (rows: IssueRow[], more?: () => Promise<IssueRow[]>) => void;
 };
+
+// A tick box over a whole group of rows: ticked when every row is, mixed
+// when some are.
+export function GroupCheck(props: {
+  label: string;
+  rows: IssueRow[];
+  total: number;
+  more?: () => Promise<IssueRow[]>;
+}) {
+  const value = useListActions();
+  const box = useRef<HTMLInputElement>(null);
+  const ticked = props.rows.filter((r) => value?.selected.has(r.id)).length;
+  const all = ticked > 0 && ticked >= props.total;
+  useEffect(() => {
+    if (box.current !== null) box.current.indeterminate = ticked > 0 && !all;
+  }, [ticked, all]);
+  if (value === null || props.total === 0) return null;
+  return (
+    <label class="row-check group-check">
+      <input
+        ref={box}
+        type="checkbox"
+        aria-label={props.label}
+        checked={all}
+        onChange={() => {
+          value.selectAll(props.rows, all ? undefined : props.more);
+        }}
+      />
+    </label>
+  );
+}
 
 // The list's selection and actions, reached by its rows whatever groups they
 // sit in; null anywhere else a row is drawn.

@@ -47,6 +47,7 @@ import {
   Elsewhere,
   NeedsLine,
   titleSentence,
+  TITLES,
   TodoCard,
 } from "./todo";
 import {
@@ -56,6 +57,7 @@ import {
   type ListActionsValue,
   outcomeText,
   RowActions,
+  GroupCheck,
   RowCheck,
   runAction,
 } from "./list-actions";
@@ -270,6 +272,40 @@ function unionFolds(...lists: Fold[][]): Fold[] {
   const byKey = new Map<string, Fold>();
   for (const fold of lists.flat()) byKey.set(fold.key, fold);
   return [...byKey.values()];
+}
+
+// The ticked rows in the order shown, then those read for a whole group.
+function tickedRows(
+  shown: IssueRow[],
+  extra: ReadonlyMap<number, IssueRow>,
+  selected: ReadonlySet<number>,
+): IssueRow[] {
+  const seen = new Set<number>();
+  const out: IssueRow[] = [];
+  for (const row of [...shown, ...extra.values()]) {
+    if (selected.has(row.id) && !seen.has(row.id)) {
+      seen.add(row.id);
+      out.push(row);
+    }
+  }
+  return out;
+}
+
+// Every open issue of a fold, those not on the page included: a topic's by
+// its topic, a check's by its host's observations of that kind.
+async function readFold(fold: Fold, lead: IssueRow): Promise<IssueRow[]> {
+  const topical = fold.key.startsWith("topic:");
+  const query = new URLSearchParams({
+    status: "open",
+    source_id: String(lead.source.id),
+    limit: String(MAX_LIST),
+  });
+  if (topical) query.set("topic", lead.topic ?? "");
+  else query.set("kind", "observation");
+  const found = await api<Page>("GET", `/api/issues?${query.toString()}`);
+  return topical
+    ? found.issues
+    : found.issues.filter((r) => r.fold === fold.key);
 }
 
 function pageOfCards(
@@ -818,7 +854,13 @@ function FoldRows(props: {
   const rest = fold.count - members.length;
   const summary = members.find((m) => m.summary !== null)?.summary ?? null;
   return (
-    <li>
+    <li class="irow-item fold-item">
+      <GroupCheck
+        label={`Select all ${count(fold.count)} in ${fold.label}`}
+        rows={members}
+        total={fold.count}
+        more={rest > 0 ? () => readFold(fold, lead) : undefined}
+      />
       <button
         type="button"
         class="irow fold-row"
@@ -1130,6 +1172,8 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   const [clearing, setClearing] = useState<Clearing | null>(null);
   // The rows' menus and confirms open now.
   const [menus, setMenus] = useState<ReadonlySet<string>>(new Set());
+  // Rows read only so that a whole group could be ticked.
+  const [extra, setExtra] = useState<ReadonlyMap<number, IssueRow>>(new Map());
   // The hub's read each group was last read after.
   const readRuns = useRef<Partial<Record<Bucket, number | null>>>({});
   const runNow = useRef<number | null>(null);
@@ -1359,6 +1403,32 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
     busy: acting,
     failures,
     act,
+    selectAll: (rows, loadMore) => {
+      ticked.current = true;
+      const ids = rows.map((r) => r.id);
+      const every = ids.length > 0 && ids.every((id) => selected.has(id));
+      setSelected((now) => {
+        const next = new Set(now);
+        for (const id of ids) {
+          if (every && loadMore === undefined) next.delete(id);
+          else next.add(id);
+        }
+        return next;
+      });
+      if (loadMore === undefined) return;
+      void loadMore().then(
+        (found) => {
+          setExtra(
+            (now) => new Map([...now, ...found.map((r) => [r.id, r] as const)]),
+          );
+          ticked.current = true;
+          setSelected((now) => new Set([...now, ...found.map((r) => r.id)]));
+        },
+        (caught: unknown) => {
+          setResult(messageOf(caught));
+        },
+      );
+    },
     opened: (menu, isOpen) => {
       setMenus((now) => {
         if (now.has(menu) === isOpen) return now;
@@ -1816,9 +1886,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
                   {selected.size > 0 && (
                     <div class="bulk-dock">
                       <BulkBar
-                        issues={shown.page.issues.filter((i) =>
-                          selected.has(i.id),
-                        )}
+                        issues={tickedRows(shown.page.issues, extra, selected)}
                         onClear={() => {
                           setSelected(new Set());
                           setResult(null);
@@ -1849,6 +1917,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
                     onCancel={() => {
                       setClearing(null);
                     }}
+                    readGroup={async (bucket) => (await readAll(bucket)).rows}
                   />
                 ) : shown.page.issues.length === 0 ? (
                   <Empty filters={filters} />
@@ -1983,6 +2052,7 @@ function ByTodo(props: {
   onClear: (bucket: "stopped" | "aside") => void;
   onConfirm: () => void;
   onCancel: () => void;
+  readGroup: (bucket: Bucket) => Promise<IssueRow[]>;
 }) {
   const { page, cards, context } = props;
   const buckets = page.totals.buckets ?? NO_BUCKETS;
@@ -2031,6 +2101,18 @@ function ByTodo(props: {
         props.onMore(bucket);
       }}
       onOpen={bucket === "aside" ? props.onOpen : undefined}
+      select={
+        <GroupCheck
+          label={`Select every issue in ${TITLES[bucket]}`}
+          rows={cards[bucket].rows}
+          total={buckets[bucket]}
+          more={
+            buckets[bucket] > cards[bucket].rows.length || !cards[bucket].read
+              ? () => props.readGroup(bucket)
+              : undefined
+          }
+        />
+      }
       head={head(bucket)}
       confirm={
         props.clearing?.bucket === bucket ? (

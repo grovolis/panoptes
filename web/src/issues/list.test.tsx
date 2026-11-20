@@ -2382,12 +2382,12 @@ test("coming back to the tab reads the groups again, but not while a row is tick
   await waitFor(() => {
     expect(reads).toBe(2);
   });
-  fireEvent.click(screen.getByRole("checkbox", { name: /Select/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Live one" }));
   fireEvent.focus(window);
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(reads).toBe(2);
   // Once the tick is taken off, the read that waited is made.
-  fireEvent.click(screen.getByRole("checkbox", { name: /Select/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Live one" }));
   await waitFor(() => {
     expect(reads).toBe(3);
   });
@@ -3068,4 +3068,142 @@ test("a long pattern under a topic ends in an ellipsis inside its row", () => {
 
 test("the bar for ticked rows sits at the foot of the window", () => {
   expect(css).toMatch(/\n\.bulk-dock \{[^}]*position: fixed;[^}]*bottom:/);
+});
+
+// --- group actions --------------------------------------------------------------------------
+
+test("a group's tick box selects every issue in it, those not yet shown too", async () => {
+  const rows = Array.from({ length: 12 }, (_, i) =>
+    row({ id: 300 - i, title: `Live ${String(i)}`, status: "open" }),
+  );
+  const totals = {
+    ...TOTALS,
+    unread: 0,
+    buckets: { needs: 0, live: 12, wait: 0, stopped: 0, aside: 0 },
+    next_digest_ms: null,
+  };
+  const fetched = open(
+    (call) => {
+      const q = query(call);
+      if (q.bucket !== "live") return page([], { cursor: null, totals });
+      const n = Number(q.limit);
+      return page(rows.slice(0, n), {
+        cursor: n < rows.length ? "c" : null,
+        totals,
+      });
+    },
+    "/issues",
+    streamsDashboard(),
+    Object.fromEntries(
+      rows.map((r) => [
+        `POST /api/issues/${String(r.id)}/resolve`,
+        { body: { ...r, status: "resolved", changed: true } },
+      ]),
+    ),
+  );
+  await issueLink("Live 9");
+  fireEvent.click(
+    screen.getByRole("checkbox", {
+      name: "Select every issue in Still happening",
+    }),
+  );
+  const bar = await screen.findByRole("group", { name: "Selected issues" });
+  await waitFor(() => {
+    expect(bar).toHaveTextContent("12 selected");
+  });
+  fireEvent.click(within(bar).getByRole("button", { name: "Resolve" }));
+  await waitFor(() => {
+    expect(
+      fetched.calls.filter((c) => c.path.endsWith("/resolve")),
+    ).toHaveLength(12);
+  });
+});
+
+test("ticking a group's box again clears it", async () => {
+  open(
+    byBucket({
+      live: [
+        row({ id: 1, title: "Live a", status: "open" }),
+        row({ id: 2, title: "Live b", status: "open" }),
+      ],
+    }),
+    "/issues",
+  );
+  await issueLink("Live a");
+  const box = screen.getByRole("checkbox", {
+    name: "Select every issue in Still happening",
+  });
+  fireEvent.click(box);
+  await screen.findByRole("group", { name: "Selected issues" });
+  fireEvent.click(box);
+  await waitFor(() => {
+    expect(screen.queryByRole("group", { name: "Selected issues" })).toBeNull();
+  });
+});
+
+test("a fold's tick box selects all its issues without opening it", async () => {
+  const key = "topic:1:tunnel";
+  const members = [
+    row({
+      id: 1,
+      title: "Tunnel a",
+      status: "open",
+      topic: "Tunnel",
+      related: 2,
+      fold: key,
+    }),
+    row({
+      id: 2,
+      title: "Tunnel b",
+      status: "open",
+      topic: "Tunnel",
+      related: 2,
+      fold: key,
+    }),
+  ];
+  const third = row({
+    id: 3,
+    title: "Tunnel c",
+    status: "open",
+    topic: "Tunnel",
+    related: 2,
+    fold: key,
+  });
+  const fetched = open(
+    (call) => {
+      const q = query(call);
+      if (q.topic === "Tunnel") return page([...members, third]);
+      return byBucket(
+        { live: members },
+        { folds: [{ key, label: "Tunnel", count: 3 }] },
+      )(call);
+    },
+    "/issues",
+    streamsDashboard(),
+    Object.fromEntries(
+      [...members, third].map((r) => [
+        `POST /api/issues/${String(r.id as number)}/resolve`,
+        { body: { ...r, status: "resolved", changed: true } },
+      ]),
+    ),
+  );
+  fireEvent.click(
+    await screen.findByRole("checkbox", { name: "Select all 3 in Tunnel" }),
+  );
+  const bar = await screen.findByRole("group", { name: "Selected issues" });
+  await waitFor(() => {
+    expect(bar).toHaveTextContent("3 selected");
+  });
+  fireEvent.click(within(bar).getByRole("button", { name: "Resolve" }));
+  await waitFor(() => {
+    expect(
+      fetched.calls
+        .filter((c) => c.path.endsWith("/resolve"))
+        .map((c) => c.path),
+    ).toEqual([
+      "/api/issues/1/resolve",
+      "/api/issues/2/resolve",
+      "/api/issues/3/resolve",
+    ]);
+  });
 });

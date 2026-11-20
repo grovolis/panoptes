@@ -3731,6 +3731,32 @@ button.irow {
   align-items: start;
 }
 
+/* A fold has its tick box in the same gutter as an issue's, its arrow in
+   its own padding, and its members' list across the whole row; it shades
+   only while its own row is under the pointer. */
+.fold-item > button.irow.fold-row {
+  padding-left: var(--s5);
+}
+
+.fold-item > .fold-row .tw {
+  left: 6px;
+}
+
+.fold-item > .rows {
+  grid-column: 1 / -1;
+}
+
+.fold-item:hover {
+  background: transparent;
+}
+
+.ig-name .group-check {
+  display: inline-grid;
+  place-items: center;
+  margin-right: var(--s2);
+  cursor: pointer;
+}
+
 .irow-item > .row-check {
   display: grid;
   place-items: center;
