@@ -3698,6 +3698,80 @@ button.irow {
   color: var(--link);
 }
 
+/* A row of the list holds its tick box, its link and its actions, the last
+   under the words, so that no control sits inside the link. */
+.irow-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+}
+
+.irow-item > .row-check {
+  margin: 17px 0 0 20px;
+}
+
+.irow-item > .row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 2;
+  gap: var(--s1) var(--s2);
+  margin-top: -8px;
+  padding: 0 20px 12px;
+}
+
+.irow-item.nested {
+  background: var(--sunk);
+}
+
+.irow-item.nested > .row-check {
+  margin-left: 40px;
+}
+
+/* The tick box takes the indent a nested row had. */
+.irow-item.nested > .irow.nested {
+  padding-left: 20px;
+  background: transparent;
+}
+
+.row-actions .btn,
+.bulk-actions .btn {
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: var(--t-13);
+}
+
+.row-actions > .menu,
+.row-actions > .confirm,
+.bulk-actions > .menu,
+.bulk-actions > .confirm {
+  flex-basis: 100%;
+}
+
+/* What is ticked is acted on from a bar held at the foot of the window while
+   the list runs on below it. */
+.bulk-bar {
+  position: sticky;
+  bottom: var(--s4);
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  margin-top: var(--s4);
+  padding: var(--s3) var(--s4);
+}
+
+.bulk-count {
+  font-weight: 600;
+}
+
+.bulk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+}
+
 .list-foot {
   display: flex;
   flex-wrap: wrap;
@@ -3726,6 +3800,19 @@ button.irow {
 
   .irow.nested {
     padding-left: var(--s5);
+  }
+
+  .irow-item > .row-check {
+    margin-left: var(--s4);
+  }
+
+  .irow-item.nested > .irow.nested {
+    padding-left: var(--s4);
+  }
+
+  .irow-item > .row-actions {
+    padding-right: var(--s4);
+    padding-left: var(--s4);
   }
 }
 

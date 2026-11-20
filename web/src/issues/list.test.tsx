@@ -87,11 +87,13 @@ function open(
   issues: (call: Call) => Reply,
   path = "/issues",
   dashboard: Reply = streamsDashboard(),
+  more: Parameters<typeof stubApi>[0] = {},
 ) {
   const fetched = stubApi(
     signedInRoutes({
       "GET /api/dashboard": dashboard,
       "GET /api/issues": issues,
+      ...more,
     }),
   );
   window.history.replaceState(null, "", path);
@@ -1203,4 +1205,119 @@ test("no learning line once every source has finished", async () => {
   open(() => page([row()]), "/issues", streamsDashboard([source({})]));
   await issueLink("Device not responding");
   expect(screen.queryByText(/still learning/)).toBeNull();
+});
+
+// --- acting from the list ---------------------------------------------------
+
+function rowOf(title: string): HTMLElement {
+  const link = screen.getByRole("link", { name: new RegExp(title) });
+  return link.closest("li") as HTMLElement;
+}
+
+test("a row's actions sit beside its link, and an observation has no ignore", async () => {
+  open(() =>
+    page([
+      row({ id: 9, title: "Disk is slow" }),
+      row({ id: 8, title: "Lobby sensor", kind: "observation", stream: null }),
+    ]),
+  );
+  await issueLink("Disk is slow");
+  const log = rowOf("Disk is slow");
+  const link = within(log).getByRole("link", { name: /Disk is slow/ });
+  for (const name of ["Resolve", "Mute…", "Ignore…"]) {
+    const button = within(log).getByRole("button", { name });
+    expect(link.contains(button)).toBe(false);
+  }
+  expect(
+    within(log).getByRole("checkbox", { name: "Select Disk is slow" }),
+  ).not.toBeChecked();
+  const obs = rowOf("Lobby sensor");
+  expect(
+    within(obs).getByRole("button", { name: "Resolve" }),
+  ).toBeInTheDocument();
+  expect(within(obs).queryByRole("button", { name: "Ignore…" })).toBeNull();
+});
+
+test("resolving from a row asks the hub, reads the list again and says so", async () => {
+  let reads = 0;
+  const fetched = open(
+    () => {
+      reads += 1;
+      return page(reads === 1 ? [row({ id: 9, title: "Disk is slow" })] : []);
+    },
+    "/issues",
+    streamsDashboard(),
+    {
+      "POST /api/issues/9/resolve": {
+        body: row({ id: 9, title: "Disk is slow", status: "resolved" }),
+      },
+    },
+  );
+  await issueLink("Disk is slow");
+  fireEvent.click(
+    within(rowOf("Disk is slow")).getByRole("button", { name: "Resolve" }),
+  );
+  expect(await screen.findByText("No open issues.")).toBeInTheDocument();
+  expect(fetched.to("POST /api/issues/9/resolve")).toHaveLength(1);
+  const gets = fetched.to("GET /api/issues");
+  expect(gets).toHaveLength(2);
+  expect(Number(query(gets[1] as Call).limit)).toBeGreaterThanOrEqual(1);
+  expect(screen.getByRole("status")).toHaveTextContent("Resolved 1.");
+});
+
+test("muting from a row offers the issue page's choices and sends the one chosen", async () => {
+  const fetched = open(
+    () => page([row({ id: 9, title: "Disk is slow" })]),
+    "/issues",
+    streamsDashboard(),
+    {
+      "POST /api/issues/9/mute": {
+        body: row({ id: 9, title: "Disk is slow", muted: true }),
+      },
+    },
+  );
+  await issueLink("Disk is slow");
+  const line = rowOf("Disk is slow");
+  fireEvent.click(within(line).getByRole("button", { name: "Mute…" }));
+  const menu = within(line).getByRole("group", { name: "Mute for" });
+  expect(
+    within(menu)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual(["1 hour", "1 day", "1 week", "Until I unmute"]);
+  fireEvent.click(within(menu).getByRole("button", { name: "1 day" }));
+  await waitFor(() => {
+    expect(screen.getByRole("status")).toHaveTextContent("Muted 1 for 1 day.");
+  });
+  expect(fetched.to("POST /api/issues/9/mute")[0]?.body).toEqual({
+    for_minutes: 1440,
+  });
+});
+
+test("ignoring from a row asks first and sends nothing until confirmed", async () => {
+  const fetched = open(
+    () => page([row({ id: 9, title: "Disk is slow" })]),
+    "/issues",
+    streamsDashboard(),
+    {
+      "POST /api/issues/9/ignore": {
+        body: row({ id: 9, title: "Disk is slow", status: "resolved" }),
+      },
+    },
+  );
+  await issueLink("Disk is slow");
+  const line = rowOf("Disk is slow");
+  fireEvent.click(within(line).getByRole("button", { name: "Ignore…" }));
+  const confirm = within(line).getByRole("group", {
+    name: "Ignore this pattern?",
+  });
+  expect(confirm).toHaveTextContent(/on app and resolves this issue/);
+  expect(fetched.to("POST /api/issues/9/ignore")).toHaveLength(0);
+  fireEvent.click(
+    within(confirm).getByRole("button", { name: "Ignore the pattern" }),
+  );
+  await waitFor(() => {
+    expect(screen.getByRole("status")).toHaveTextContent("Ignored 1 pattern.");
+  });
+  expect(fetched.to("POST /api/issues/9/ignore")).toHaveLength(1);
 });

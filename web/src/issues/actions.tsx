@@ -14,7 +14,7 @@ const PINS: [string, string][] = [
   ["ignore", "Ignore"],
 ];
 
-const MUTES: [string, number | null][] = [
+export const MUTES: [string, number | null][] = [
   ["1 hour", 60],
   ["1 day", 1440],
   ["1 week", 10080],

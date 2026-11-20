@@ -18,6 +18,7 @@ import { byNetwork } from "../networks";
 import { Pattern } from "../pattern";
 import { LearnMore } from "../learning-note";
 import { Link, navigate, useQuery } from "../router";
+import { useToast } from "../toast";
 import { issueState } from "../states";
 import { StreamOptions, useSources } from "../streams";
 import {
@@ -32,6 +33,16 @@ import {
   useAction,
 } from "../ui";
 import { type IssueRow, LEVELS, severityWord } from "./issue";
+import {
+  BulkBar,
+  type ListAction,
+  ListActions,
+  type ListActionsValue,
+  outcomeText,
+  RowActions,
+  RowCheck,
+  runAction,
+} from "./list-actions";
 
 type Status = "open" | "resolved" | "all";
 
@@ -107,6 +118,8 @@ const MARK_ORDER: Mark[] = ["down", "worse", "new", "quiet", "done"];
 const TROUBLE: ReadonlySet<Mark> = new Set(["down", "worse", "new"]);
 
 const PAGE_SIZE = 50;
+// The most the hub lists at once, which reading the shown rows again keeps to.
+const MAX_LIST = 200;
 // The hours of a host's mini lane.
 const MINI_HOURS = 24;
 // How long the search waits for the owner to stop typing before it reads again.
@@ -157,7 +170,11 @@ function address(filters: Filters): string {
   return search === "" ? "/issues" : `/issues?${search}`;
 }
 
-function request(filters: Filters, before: number | null): string {
+function request(
+  filters: Filters,
+  before: number | null,
+  limit = PAGE_SIZE,
+): string {
   const query = new URLSearchParams({ status: filters.status });
   if (filters.source !== "") query.set("source_id", filters.source);
   if (filters.stream !== "") query.set("stream_id", filters.stream);
@@ -165,7 +182,7 @@ function request(filters: Filters, before: number | null): string {
   if (filters.level !== "") query.set("min_level", filters.level);
   if (filters.kind !== "") query.set("kind", filters.kind);
   if (filters.severity !== "") query.set("severity", filters.severity);
-  query.set("limit", String(PAGE_SIZE));
+  query.set("limit", String(limit));
   if (before !== null) query.set("before_id", String(before));
   return `/api/issues?${query.toString()}`;
 }
@@ -494,7 +511,8 @@ function IssueLink(props: {
   const nested = props.nested === true;
   const [mark, word] = issueState(issue);
   return (
-    <li>
+    <li class={nested ? "irow-item nested" : "irow-item"}>
+      <RowCheck issue={issue} />
       <Link
         class={nested ? "irow nested" : "irow"}
         href={`/issues/${String(issue.id)}`}
@@ -525,6 +543,7 @@ function IssueLink(props: {
           <Since ms={issue.last_seen_ms} now={context.now} />
         </span>
       </Link>
+      <RowActions issue={issue} />
     </li>
   );
 }
@@ -829,6 +848,9 @@ export function IssueList() {
   const { lanes } = useLanes(MINI_HOURS);
   const [shown, setShown] = useState<Shown>({ kind: "loading" });
   const [result, setResult] = useState<string | null>(null);
+  const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
+  const [acting, setActing] = useState(false);
+  const toast = useToast();
   const more = useAction();
   const reading = useRef<AbortController | null>(null);
   const paging = useRef<AbortController | null>(null);
@@ -863,8 +885,62 @@ export function IssueList() {
 
   useEffect(() => {
     setResult(null);
+    // Ticked rows belong to the filters they were ticked under.
+    setSelected(new Set());
     void load();
   }, [key]);
+
+  // After an action, the rows shown are read again in place, as many as were
+  // shown, so that groups, counts and states are the hub's and the place in
+  // the list is kept.
+  async function refresh(rows: number) {
+    paging.current?.abort();
+    const controller = new AbortController();
+    reading.current?.abort();
+    reading.current = controller;
+    const limit = Math.min(MAX_LIST, Math.max(PAGE_SIZE, rows));
+    try {
+      const page = await api<Page>(
+        "GET",
+        request(filters, null, limit),
+        undefined,
+        controller.signal,
+      );
+      if (!controller.signal.aborted) setShown({ kind: "shown", page });
+    } catch (caught) {
+      if (!controller.signal.aborted) toast(messageOf(caught));
+    }
+  }
+
+  async function act(targets: IssueRow[], action: ListAction) {
+    if (acting) return;
+    setActing(true);
+    setResult(null);
+    try {
+      const outcome = await runAction(targets, action);
+      const text = outcomeText(action, outcome);
+      setResult(text);
+      toast(text, undefined, { announce: false });
+      const acted = new Set(targets.map((t) => t.id));
+      setSelected((now) => new Set([...now].filter((id) => !acted.has(id))));
+      await refresh(shown.kind === "shown" ? shown.page.issues.length : 0);
+    } finally {
+      setActing(false);
+    }
+  }
+
+  const actions: ListActionsValue = {
+    selected,
+    busy: acting,
+    act,
+    toggle: (id) => {
+      setSelected((now) => {
+        const next = new Set(now);
+        if (!next.delete(id)) next.add(id);
+        return next;
+      });
+    },
+  };
 
   useEffect(
     () => () => {
@@ -1048,38 +1124,46 @@ export function IssueList() {
         </>
       )}
       {shown.kind === "shown" && (
-        <section class="issue-list" aria-label={NOUNS[filters.status]}>
-          {shown.page.issues.length === 0 ? (
-            <Empty filters={filters} />
-          ) : (
-            <Listed
-              page={shown.page}
-              group={filters.group}
-              sources={sources}
-              lanes={lanes}
-              kinds={kinds}
-              now={now}
+        <ListActions.Provider value={actions}>
+          <section class="issue-list" aria-label={NOUNS[filters.status]}>
+            {shown.page.issues.length === 0 ? (
+              <Empty filters={filters} />
+            ) : (
+              <Listed
+                page={shown.page}
+                group={filters.group}
+                sources={sources}
+                lanes={lanes}
+                kinds={kinds}
+                now={now}
+              />
+            )}
+            <BulkBar
+              issues={shown.page.issues.filter((i) => selected.has(i.id))}
+              onClear={() => {
+                setSelected(new Set());
+              }}
             />
-          )}
-          {shown.page.issues.length > 0 && (
-            <div class="list-foot">
-              <span>{plural(shown.page.issues.length, "issue")} shown.</span>
-              {shown.page.next !== null && (
-                <>
-                  <ErrorAlert message={more.error} />
-                  <Button
-                    disabled={more.busy}
-                    onClick={() => {
-                      loadMore(shown.page);
-                    }}
-                  >
-                    Load more
-                  </Button>
-                </>
-              )}
-            </div>
-          )}
-        </section>
+            {shown.page.issues.length > 0 && (
+              <div class="list-foot">
+                <span>{plural(shown.page.issues.length, "issue")} shown.</span>
+                {shown.page.next !== null && (
+                  <>
+                    <ErrorAlert message={more.error} />
+                    <Button
+                      disabled={more.busy}
+                      onClick={() => {
+                        loadMore(shown.page);
+                      }}
+                    >
+                      Load more
+                    </Button>
+                  </>
+                )}
+              </div>
+            )}
+          </section>
+        </ListActions.Provider>
       )}
     </>
   );
