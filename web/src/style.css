@@ -5427,6 +5427,50 @@ td.act {
   }
 }
 
+/* An issue's last 24 hours: one cell an hour, oldest first, shaded as the
+   lanes are, or a band while an observation's condition held. */
+.strip {
+  display: grid;
+  grid-template-columns: repeat(24, 6px);
+  gap: 2px;
+}
+
+.strip .h {
+  height: 16px;
+  border-radius: 2px;
+  background: rgba(var(--cell), 0.06);
+}
+
+.strip .h.s1 {
+  background: rgba(var(--cell), 0.28);
+}
+
+.strip .h.s2 {
+  background: rgba(var(--cell), 0.5);
+}
+
+.strip .h.s3 {
+  background: rgba(var(--cell), 0.78);
+}
+
+.strip .h.band {
+  background: rgba(var(--cell), 0.22);
+}
+
+.strip.live .h.band {
+  background: rgba(var(--cell), 0.36);
+}
+
+@media (max-width: 719px) {
+  .strip {
+    grid-template-columns: repeat(12, 6px);
+  }
+
+  .strip .h:nth-child(-n + 12) {
+    display: none;
+  }
+}
+
 @media (max-width: 719px) {
   /* On a phone, the host and its button, a day of cells, then its state. */
   .hosts-page .hrow {
@@ -5564,50 +5608,6 @@ td.act {
   justify-items: start;
   gap: var(--s2);
   padding: 0 var(--s4) var(--s4);
-}
-
-/* An issue's last 24 hours: one cell an hour, oldest first, shaded as the
-   lanes are, or a band while an observation's condition held. */
-.strip {
-  display: grid;
-  grid-template-columns: repeat(24, 6px);
-  gap: 2px;
-}
-
-.strip .h {
-  height: 16px;
-  border-radius: 2px;
-  background: rgba(var(--cell), 0.06);
-}
-
-.strip .h.s1 {
-  background: rgba(var(--cell), 0.28);
-}
-
-.strip .h.s2 {
-  background: rgba(var(--cell), 0.5);
-}
-
-.strip .h.s3 {
-  background: rgba(var(--cell), 0.78);
-}
-
-.strip .h.band {
-  background: rgba(var(--cell), 0.22);
-}
-
-.strip.live .h.band {
-  background: rgba(var(--cell), 0.36);
-}
-
-@media (max-width: 719px) {
-  .strip {
-    grid-template-columns: repeat(12, 6px);
-  }
-
-  .strip .h:nth-child(-n + 12) {
-    display: none;
-  }
 }
 
 /* The row's headline is the topic; the pattern it came from sits under it,
