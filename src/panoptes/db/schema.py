@@ -176,7 +176,11 @@ issues = Table(
     # before any pin, so that a pin can change without the issue being triaged again.
     Column("verdict", JSON),
     Column("triaged_ms", BigInteger),
+    # The model's name for the underlying problem; issues of one source with the same topic are
+    # related. None where no model has named one, "" where it named none.
+    Column("topic", Text),
     Index("ix_issues_source_id_stream_id_key", "source_id", "stream_id", "key"),
+    Index("ix_issues_source_id_topic", "source_id", "topic"),
     # One issue for each key of a stream, and of a source as a whole, which has no stream.
     Index(
         "ux_issues_stream_kind_key",

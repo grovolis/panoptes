@@ -242,3 +242,19 @@ async def test_a_verdict_can_be_written_without_queuing_an_alert(seed: Seed) -> 
         queued = (await conn.execute(sa.select(schema.alert_queue))).all()
     assert queued == []
     assert (await events(seed.engine, issue))[-1][1]["alert"] is False
+
+
+async def test_a_model_verdict_keeps_its_topic_and_one_without_leaves_it(seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    issue = await seed.issue(source, stream, "ERROR x", status="new")
+    assert await write(
+        seed.engine, issue, "new", verdict(topic="  Apple TV \t connection "), now_ms=seed.now_ms
+    )
+    assert (await row(seed.engine, issue)).topic == "Apple TV connection"
+    # A verdict with no topic (a rule's, a pin's) leaves the model's where it was.
+    assert await write(seed.engine, issue, "open", verdict(by="owner"), now_ms=seed.now_ms)
+    assert (await row(seed.engine, issue)).topic == "Apple TV connection"
+    # One the model gave empty is kept empty, so that it is not asked for again.
+    assert await write(seed.engine, issue, "open", verdict(topic=""), now_ms=seed.now_ms)
+    assert (await row(seed.engine, issue)).topic == ""

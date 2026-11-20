@@ -52,7 +52,14 @@ from panoptes.triage.request import (
     TriageGroup,
     build_request,
 )
-from panoptes.triage.response import CAUSE_LIMIT, NEXT_STEP_LIMIT, SUMMARY_LIMIT, GroupVerdict, tidy
+from panoptes.triage.response import (
+    CAUSE_LIMIT,
+    NEXT_STEP_LIMIT,
+    SUMMARY_LIMIT,
+    TOPIC_LIMIT,
+    GroupVerdict,
+    tidy,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -155,6 +162,7 @@ async def _assess(
         if issue.stream_id is not None:
             found = await store.recent_changes(conn, {issue.stream_id}, CHANGES_PER_STREAM)
             changes = found.get(issue.stream_id, [])
+        topics = (await store.open_topics(conn, {issue.source_id})).get(issue.source_id, [])
     # Found during learning: there before anyone was watching, so it never alerts, as a pass
     # treats it once learning ends.
     baseline = issue.source_learning_until_ms > now_ms or _of_baseline(issue)
@@ -189,6 +197,7 @@ async def _assess(
             model=str(gate.model),
             timeout_s=float(gate.settings.timeout_seconds),
             redactor=redactor,
+            topics=topics,
         )
         if gate.settings.privacy != "strict":
             return build(), None
@@ -268,4 +277,5 @@ def _revealed(answer: GroupVerdict, placeholders: Placeholders | None) -> GroupV
         tidy(reveal(answer.next_step), NEXT_STEP_LIMIT),
         answer.action,
         tidy(reveal(answer.action_reason), ACTION_REASON_LIMIT),
+        tidy(reveal(answer.topic), TOPIC_LIMIT),
     )

@@ -68,6 +68,7 @@ def verdict(group: str, severity: str, summary: str = "A synthetic problem.") ->
         "next_step": "A synthetic next step.",
         "action": "none",
         "action_reason": "A synthetic reason.",
+        "topic": f"Topic {group}",
     }
 
 
@@ -1502,3 +1503,97 @@ async def test_alerts_are_planned_at_the_time_of_planning(
     assert s.errors == ()
     [message] = await alert_rows(world)
     assert T0 < message.created_ms < s.finished_ms
+
+
+# --- topics ----------------------------------------------------------------------------------
+
+
+async def set_topic(world: World, issue_id: int, topic: str | None) -> None:
+    async with world.engine.begin() as conn:
+        await conn.execute(
+            sa.update(schema.issues).where(schema.issues.c.id == issue_id).values(topic=topic)
+        )
+
+
+async def test_a_model_verdict_names_its_topic(world: World) -> None:
+    await world.configure()
+    world.add("app", [err("worker crashed: queue refused the connection")])
+    await world.run(T0)
+    [issue] = await world.issues()
+    assert issue.topic == "Synthetic topic g1"
+
+
+async def test_the_request_lists_the_topics_of_the_source_still_open(world: World) -> None:
+    await world.configure()
+    app = world.add("app", [err("app cannot reach its database")])
+    await world.run(T0)
+    [first] = await world.issues()
+    await set_topic(world, first.id, "Database unreachable")
+    world.log(app, [err("app lost its queue")], at_ms=T0 + MIN)
+    await world.run(T0 + 5 * MIN)
+    assert len(world.model.requests) == 2
+    assert world.data(1)["topics"] == ["Database unreachable"]
+    # A resolved issue's topic is not offered again.
+    async with world.engine.begin() as conn:
+        await conn.execute(
+            sa.update(schema.issues).where(schema.issues.c.id == first.id).values(status="resolved")
+        )
+    world.log(app, [err("app cannot write its cache")], at_ms=T0 + 6 * MIN)
+    await world.run(T0 + 10 * MIN)
+    assert "topics" not in world.data(2) or "Database unreachable" not in world.data(2)["topics"]
+
+
+async def test_open_issues_without_a_topic_get_one_quietly(world: World) -> None:
+    await world.configure()
+    world.add("app", [err("app cannot reach its database")])
+    await world.run(T0)
+    [issue] = await world.issues()
+    # As an issue assessed before topics were asked for.
+    await set_topic(world, issue.id, None)
+    world.model.script(Verdicts([verdict("g1", "alert")]))
+    s = await world.run(T0 + 5 * MIN)
+    assert s.errors == ()
+    assert len(world.model.requests) == 2
+    [group] = world.data(1)["groups"]
+    assert group["reason"] == "topic"
+    after = await world.issue(issue.key)
+    assert (after.status, after.topic) == ("open", "Topic g1")
+    # Rated an alert, it still alerts no one: it was assessed before.
+    events = await world.verdict_events(issue.id)
+    assert events[-1]["reason"] == "topic" and events[-1]["alert"] is False
+    async with world.engine.connect() as conn:
+        assert (
+            await conn.execute(sa.select(sa.func.count()).select_from(schema.alert_queue))
+        ).scalar_one() == 0
+    # Once named, it is not sent again.
+    await world.run(T0 + 10 * MIN)
+    assert len(world.model.requests) == 2
+
+
+async def test_the_catch_up_leaves_issues_alone_when_no_model_answers(world: World) -> None:
+    await world.configure()
+    world.add("app", [err("app cannot reach its database")])
+    await world.run(T0)
+    [issue] = await world.issues()
+    await set_topic(world, issue.id, None)
+    before = issue.verdict
+    # Two answers that cannot be used, after which a pending issue would get a fallback.
+    world.model.script(RawText("not json"), RawText("not json"))
+    await world.run(T0 + 5 * MIN)
+    after = await world.issue(issue.key)
+    assert (after.verdict, after.topic, after.status) == (before, None, "open")
+
+
+async def test_the_catch_up_waits_its_turn_behind_new_issues(world: World) -> None:
+    await world.configure()
+    await world.setting("pipeline.triage_max_groups", 1)
+    world.add("app", [err("app cannot reach its database")])
+    await world.run(T0)
+    [old] = await world.issues()
+    await set_topic(world, old.id, None)
+    world.add("web", [err("web cannot render the page")])
+    await world.run(T0 + 5 * MIN)
+    # The one place went to the new issue.
+    assert len(world.model.requests) == 2
+    assert [g["reason"] for g in world.data(1)["groups"]] == ["new"]
+    assert (await world.issue(old.key)).topic is None

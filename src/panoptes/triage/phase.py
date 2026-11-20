@@ -55,6 +55,7 @@ from panoptes.triage.response import (
     CAUSE_LIMIT,
     NEXT_STEP_LIMIT,
     SUMMARY_LIMIT,
+    TOPIC_LIMIT,
     GroupVerdict,
     InvalidVerdicts,
     parse_verdicts,
@@ -89,7 +90,7 @@ TAKEN_OVER_AFTER = "Another run took over while this run was triaging."
 _HOUR_MS = 3_600_000
 _SILENT = "obs:silent"
 
-Reason = Literal["new", "worse", "returned", "untriaged", "baseline", "hard_rule", "asked"]
+Reason = Literal["new", "worse", "returned", "untriaged", "baseline", "hard_rule", "asked", "topic"]
 DryRunSink = Callable[[StreamRef, BuiltRequest], None]
 # Renew the pass's lease; whether it is still the pass's own.
 Renew = Callable[[], Awaitable[bool]]
@@ -154,6 +155,8 @@ class _Write:
     issue: PendingIssue
     verdict: Verdict
     baseline: bool
+    # Sent again only for its topic: it was assessed before, so it alerts no one.
+    quiet: bool = False
 
 
 @dataclass
@@ -162,6 +165,7 @@ class _Request:
     issues: list[PendingIssue]
     baseline: set[int]
     sighted: set[int] = field(default_factory=set)
+    recheck: set[int] = field(default_factory=set)
     built: BuiltRequest | None = None
     placeholders: Placeholders | None = None
     # Each group with its newest sample alone and no lines around it, for a group that does not
@@ -182,6 +186,9 @@ class _Plan:
     # Below the triage level and chosen only as first sightings, so that a pass that does not
     # send them puts them in the digest as it does every other issue below the level.
     sighted: set[int] = field(default_factory=set)
+    # Open issues assessed before topics were asked for, sent again only for their topic, and
+    # left as they are when no answer comes.
+    recheck: set[int] = field(default_factory=set)
 
 
 class _Outcome(Enum):
@@ -264,11 +271,21 @@ async def _triage(
         gate = await triage_gate(conn, box, now_ms, dry_run=force_dry_run)
         pending = await store.pending_issues(conn, now_ms - now_ms % _HOUR_MS)
         reads_badly = await _reads_badly(conn, pending, settings)
-    if not pending:
+        # Only a pass that sends takes them: one that cannot leaves them as they are.
+        untopiced = (
+            await store.topic_less_issues(
+                conn, now_ms - now_ms % _HOUR_MS, now_ms, settings.triage_max_groups
+            )
+            if gate.available
+            else []
+        )
+    if not pending and not untopiced:
         return
     sending = gate.available
     dry_run = gate.reason == "dry_run" and sink is not None
     plan = _plan(pending, now_ms, settings, reads_badly, asking=sending or dry_run)
+    if sending:
+        _add_recheck(plan, untopiced, settings.triage_max_groups)
     if not sending and not dry_run:
         # As milestone 2 did, but a hard rule still alerts.
         for issue in plan.chosen:
@@ -285,11 +302,14 @@ async def _triage(
             {i.stream_id for i in plan.chosen if i.stream_id is not None},
             CHANGES_PER_STREAM,
         )
+        topics = await store.open_topics(conn, {i.source_id for i in plan.chosen})
     writes = [_worded(w, samples) for w in plan.writes]
     await _settle(engine, plan.settle, writes, now_ms, count)
     if not plan.chosen:
         return
-    requests = await _build(engine, gate, plan, samples, changes, redactor, now_ms, count, dry_run)
+    requests = await _build(
+        engine, gate, plan, samples, changes, topics, redactor, now_ms, count, dry_run
+    )
     if dry_run:
         for request in requests:
             if request.built is not None and sink is not None:
@@ -356,6 +376,21 @@ def _plan(
         if _below_level(issue, settings, sightings=False) and issue.id not in reads_badly:
             plan.sighted.add(issue.id)
     return plan
+
+
+def _add_recheck(plan: _Plan, untopiced: Sequence[PendingIssue], limit: int) -> None:
+    """The open issues still without a topic, in whatever room the pending ones left under the
+    limit on groups."""
+    room = limit - len(plan.chosen)
+    taken = {issue.id for issue in plan.chosen}
+    for issue in untopiced:
+        if room <= 0:
+            return
+        if issue.id in taken:
+            continue
+        plan.chosen.append(issue)
+        plan.recheck.add(issue.id)
+        room -= 1
 
 
 def _below_level_write(issue: PendingIssue) -> _Write:
@@ -463,6 +498,7 @@ def _verdict(
         base=base,
         action=None if answer is None else answer.action,
         action_reason="" if answer is None else answer.action_reason,
+        topic=None if answer is None else answer.topic,
     )
 
 
@@ -511,9 +547,10 @@ async def _settle(
                 write.issue.id,
                 str(write.issue.status),
                 write.verdict,
-                reason=str(write.issue.status),
+                reason="topic" if write.quiet else str(write.issue.status),
                 baseline=write.baseline,
                 now_ms=now_ms,
+                queue_alert=not write.quiet,
             )
             if written is not None:
                 kept.append((write, written))
@@ -538,7 +575,9 @@ _REASONS: dict[Status, Reason] = {
 }
 
 
-def _reason(issue: PendingIssue, baseline: bool) -> Reason:
+def _reason(issue: PendingIssue, baseline: bool, recheck: bool = False) -> Reason:
+    if recheck:
+        return "topic"
     if issue.hard_rule:
         return "hard_rule"
     if baseline:
@@ -572,7 +611,7 @@ def _groups(
             first_seen_ms=issue.first_seen_ms,
             last_seen_ms=issue.last_seen_ms,
             rate_vs_baseline=_rate(issue),
-            reason=_reason(issue, issue.id in request.baseline),
+            reason=_reason(issue, issue.id in request.baseline, issue.id in request.recheck),
             samples=kept(issue),
             changes=[] if issue.stream_id is None else changes.get(issue.stream_id, []),
         )
@@ -586,7 +625,7 @@ def _requests(plan: _Plan) -> list[_Request]:
         where = (issue.source_id, issue.stream_id)
         if where not in by_stream:
             stream = StreamRef(issue.source_name, issue.stream_name, issue.image)
-            by_stream[where] = _Request(stream, [], plan.baseline, plan.sighted)
+            by_stream[where] = _Request(stream, [], plan.baseline, plan.sighted, plan.recheck)
         by_stream[where].issues.append(issue)
     return list(by_stream.values())
 
@@ -597,6 +636,7 @@ async def _build(
     plan: _Plan,
     samples: dict[int, list[Sample]],
     changes: dict[int, list[Change]],
+    topics: dict[int, list[str]],
     redactor: Redactor,
     now_ms: int,
     count: _Count,
@@ -619,6 +659,7 @@ async def _build(
             model=model,
             timeout_s=float(settings.timeout_seconds),
             redactor=redactor,
+            topics=topics.get(request.issues[0].source_id, []),
         )
         if settings.privacy != "strict":
             request.built = build()
@@ -685,7 +726,14 @@ def _split(request: _Request, made: BuiltRequest) -> list[_Request]:
             parts.append([issue])
             used = size
     return [
-        _Request(request.stream, part, request.baseline, request.sighted, lean=request.lean)
+        _Request(
+            request.stream,
+            part,
+            request.baseline,
+            request.sighted,
+            request.recheck,
+            lean=request.lean,
+        )
         for part in parts
     ]
 
@@ -703,6 +751,9 @@ async def _settle_unsent(
     plan = _Plan(baseline=baseline)
     for request in requests:
         for issue in request.issues:
+            if issue.id in request.recheck:
+                # Its verdict stands; it is asked for its topic again on a later pass.
+                continue
             if issue.id in request.sighted and not fallback:
                 plan.writes.append(_below_level_write(issue))
             else:
@@ -902,9 +953,17 @@ async def _keep(sender: _Sender, request: _Request, answers: dict[int, GroupVerd
                 tidy(reveal(answer.next_step), NEXT_STEP_LIMIT),
                 answer.action,
                 tidy(reveal(answer.action_reason), ACTION_REASON_LIMIT),
+                tidy(reveal(answer.topic), TOPIC_LIMIT),
             )
         verdict = _verdict(issue, "model", answer=answer, model=sender.gate.model)
-        writes.append(_Write(issue, verdict, issue.id in request.baseline))
+        writes.append(
+            _Write(
+                issue,
+                verdict,
+                issue.id in request.baseline,
+                quiet=issue.id in request.recheck,
+            )
+        )
     await _settle(sender.engine, [], writes, sender.now_ms, sender.count)
 
 

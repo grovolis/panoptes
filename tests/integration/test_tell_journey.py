@@ -187,6 +187,7 @@ def verdict(group: str, summary: str) -> dict[str, str]:
         "next_step": "A synthetic next step.",
         "action": "none",
         "action_reason": "A synthetic reason.",
+        "topic": f"Topic {group}",
     }
 
 

@@ -45,6 +45,7 @@ def answer(severity: str = "digest", action: str = "fix", summary: str = "It bro
                 "next_step": "Restart it.",
                 "action": action,
                 "action_reason": "It will not recover by itself.",
+                "topic": "A synthetic topic",
             }
         ]
     )
@@ -356,3 +357,21 @@ async def test_a_busy_store_at_the_write_is_tried_once_more(
     assert await hub.assess(issue) == Assessed(None)
     assert len(calls) == 2
     assert (await hub.row(issue)).verdict["by"] == "model"
+
+
+async def test_an_assessment_sends_the_topics_in_use_and_keeps_its_own(hub: Hub) -> None:
+    await hub.configure()
+    source = await hub.seed.source("nas")
+    cache = await hub.seed.stream(source, "cache")
+    other = await hub.seed.issue(source, cache, "ERROR cache gone", status="open")
+    async with hub.engine.begin() as conn:
+        await conn.execute(
+            sa.update(schema.issues)
+            .where(schema.issues.c.id == other)
+            .values(topic="Cache unavailable")
+        )
+    issue = await hub.issue(source=source)
+    hub.model.script(answer())
+    assert await hub.assess(issue) == Assessed(None)
+    assert hub.data()["topics"] == ["Cache unavailable"]
+    assert (await hub.row(issue)).topic == "A synthetic topic"

@@ -25,6 +25,8 @@ from panoptes.pipeline.redact import REDACTED, Redactor
 from panoptes.triage.prompt import FIXED, SCHEMA
 
 SAMPLE_BYTES = 2_048
+# A topic is a model's short phrase; one longer than this is not one.
+TOPIC_BYTES = 256
 _ABOUT_BYTES = 8_192
 _BASE_TOKENS = 400
 _TOKENS_PER_GROUP = 300
@@ -69,7 +71,9 @@ class TriageGroup:
     first_seen_ms: int
     last_seen_ms: int
     rate_vs_baseline: float | None
-    reason: Literal["new", "worse", "returned", "untriaged", "baseline", "hard_rule", "asked"]
+    reason: Literal[
+        "new", "worse", "returned", "untriaged", "baseline", "hard_rule", "asked", "topic"
+    ]
     samples: Sequence[Sample]
     changes: Sequence[Change]
 
@@ -118,8 +122,11 @@ def build_request(
     redactor: Redactor,
     hide: Callable[[str], str] = lambda text: text,
     hide_name: Callable[[str], str] | None = None,
+    topics: Sequence[str] = (),
 ) -> BuiltRequest:
-    """`hide_name`, when given, hides the source's name whole in place of `hide`."""
+    """`hide_name`, when given, hides the source's name whole in place of `hide`. `topics` are
+    the topics in use on the source, which a model wrote after reading its logs and so are
+    treated as any other string from outside."""
     if not groups:
         raise ValueError("A triage request needs at least one group.")
 
@@ -155,6 +162,8 @@ def build_request(
         "stream": optional(stream.stream),
         "image": optional(stream.image),
     }
+    if topics:
+        data["topics"] = [text(topic, TOPIC_BYTES) for topic in topics]
     data["groups"] = [
         _group(label, group, text, lines) for label, group in zip(ids, groups, strict=True)
     ]

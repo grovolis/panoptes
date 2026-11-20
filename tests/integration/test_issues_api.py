@@ -452,6 +452,7 @@ def answered(action: str) -> Verdicts:
                 "next_step": "Restart it.",
                 "action": action,
                 "action_reason": "A reason.",
+                "topic": "A synthetic topic",
             }
         ]
     )

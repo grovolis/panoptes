@@ -147,6 +147,9 @@ def default_verdicts(data: str) -> str:
                     "next_step": "A synthetic next step.",
                     "action": "none",
                     "action_reason": "A synthetic reason.",
+                    # One of its own for each group, so that nothing is related unless a test
+                    # says so.
+                    "topic": f"Synthetic topic {group}",
                 }
                 for group in group_ids(data)
             ]
