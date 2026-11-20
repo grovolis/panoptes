@@ -107,7 +107,7 @@ const SEVERITIES: [string, string][] = [
   ["", "Any severity"],
   ["alert", "Alert"],
   ["digest", "Digest"],
-  ["ignore", "Ignore"],
+  ["ignore", "Noise"],
 ];
 
 const GROUPS: [Group, string][] = [

@@ -1076,7 +1076,7 @@ test("filters the list by severity and shows each row's word", async () => {
     within(severity)
       .getAllByRole("option")
       .map((o) => o.textContent),
-  ).toEqual(["Any severity", "Alert", "Digest", "Ignore"]);
+  ).toEqual(["Any severity", "Alert", "Digest", "Noise"]);
   expect(within(first).getByText("Digest")).toHaveClass("fact");
   expect(
     within(await issueLink("Disk almost full")).getByText("Alert"),
