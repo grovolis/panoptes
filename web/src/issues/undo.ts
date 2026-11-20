@@ -30,7 +30,7 @@ export function doneWords(action: ListAction | "copy" | "ignore"): string {
       return "Ignore rule added";
     case "mute":
       return action.minutes === null
-        ? "Muted"
+        ? "Muted until you unmute"
         : (MUTED[action.minutes] ?? "Muted");
     case "pin":
       return PINNED[action.pin] ?? `Set to ${action.label}`;
@@ -45,12 +45,25 @@ function post(issue: IssueRow, what: string, body?: unknown): Promise<void> {
   ).then(() => undefined);
 }
 
+// A mute is taken back to the mute the row had: until unmuted, or for the
+// minutes it had left, rounded up; none, or one run out since, is an unmute.
+function remute(before: IssueRow, now: () => number): Promise<void> {
+  if (!before.muted) return post(before, "unmute");
+  const until = before.muted_until_ms;
+  if (until === null) return post(before, "mute", { for_minutes: null });
+  const left = Math.ceil((until - now()) / 60_000);
+  return left > 0
+    ? post(before, "mute", { for_minutes: left })
+    : post(before, "unmute");
+}
+
 // The requests that take back what one action did to one row, as it was
-// before; null when there is nothing to take back.
+// before; null when there is nothing to take back. `now` is the hub's clock.
 export function undoOf(
   action: ListAction | "copy",
   before: IssueRow,
   answer: { rule_id?: number | null },
+  now: () => number = Date.now,
 ): (() => Promise<void>) | null {
   if (action === "copy") return null;
   switch (action.kind) {
@@ -59,16 +72,18 @@ export function undoOf(
     case "reopen":
       return () => post(before, "resolve");
     case "mute":
-      return () => post(before, "unmute");
+      return () => remute(before, now);
     case "pin":
       return () => post(before, "pin", { pin: before.pin });
     case "ignore": {
       // A rule that was there before this press is not this press's to
-      // remove.
-      const rule = answer.rule_id;
+      // remove. Once removed it is forgotten, so that an undo whose reopen
+      // failed can be tried again.
+      let rule = answer.rule_id;
       return async () => {
         if (typeof rule === "number") {
           await api<unknown>("DELETE", `/api/ignore-rules/${String(rule)}`);
+          rule = null;
         }
         await post(before, "reopen");
       };

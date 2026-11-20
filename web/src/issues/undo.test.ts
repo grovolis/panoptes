@@ -69,6 +69,9 @@ describe("doneWords", () => {
     expect(doneWords({ kind: "mute", minutes: 10080, label: "a week" })).toBe(
       "Muted for a week",
     );
+    expect(
+      doneWords({ kind: "mute", minutes: null, label: "until i unmute" }),
+    ).toBe("Muted until you unmute");
     expect(doneWords({ kind: "resolve" })).toBe("Resolved");
     expect(doneWords({ kind: "reopen" })).toBe("Reopened");
     expect(doneWords({ kind: "ignore" })).toBe("Ignore rule added");
@@ -133,6 +136,58 @@ describe("undoOf", () => {
 
   test("an ignore whose rule was already there only reopens", async () => {
     expect(await sent({ kind: "ignore" }, issue(), { rule_id: null })).toEqual([
+      "POST /api/issues/7/reopen",
+    ]);
+  });
+
+  test("a mute's Undo when the row was already muted puts that mute back", async () => {
+    const week: ListAction = { kind: "mute", minutes: 10080, label: "a week" };
+    const routes = { ...ROUTES, "POST /api/issues/7/mute": { body: {} } };
+    const forever = stubApi(routes);
+    await undoOf(week, issue({ muted: true, muted_until_ms: null }), {})?.();
+    expect(forever.calls.map((c) => [c.path, c.body])).toEqual([
+      ["/api/issues/7/mute", { for_minutes: null }],
+    ]);
+    // 90.5 minutes left at the hub's clock, rounded up.
+    const now = 1_000_000_000;
+    const left = stubApi(routes);
+    await undoOf(
+      week,
+      issue({ muted: true, muted_until_ms: now + 90.5 * 60_000 }),
+      {},
+      () => now,
+    )?.();
+    expect(left.calls.map((c) => [c.path, c.body])).toEqual([
+      ["/api/issues/7/mute", { for_minutes: 91 }],
+    ]);
+    // A mute that has run out since is not put back.
+    const over = stubApi(routes);
+    await undoOf(
+      week,
+      issue({ muted: true, muted_until_ms: now - 1 }),
+      {},
+      () => now,
+    )?.();
+    expect(over.calls.map((c) => c.path)).toEqual(["/api/issues/7/unmute"]);
+  });
+
+  test("an ignore's Undo whose reopen failed can be tried again", async () => {
+    let reopens = 0;
+    const fetched = stubApi({
+      "DELETE /api/ignore-rules/31": { status: 204 },
+      "POST /api/issues/7/reopen": () => {
+        reopens += 1;
+        return reopens === 1
+          ? { status: 500, body: { error: "No." } }
+          : { body: { changed: true } };
+      },
+    });
+    const undo = undoOf({ kind: "ignore" }, issue(), { rule_id: 31 });
+    await expect(undo?.()).rejects.toThrow();
+    await undo?.();
+    expect(fetched.calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+      "DELETE /api/ignore-rules/31",
+      "POST /api/issues/7/reopen",
       "POST /api/issues/7/reopen",
     ]);
   });

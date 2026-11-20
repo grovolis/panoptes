@@ -175,6 +175,7 @@ function Assessed(props: {
   const [asked, setAsked] = useState(0);
   const learning = detail.source_learning_until_ms > now;
   const observed = props.issue.kind === "observation";
+  const { acted, held } = useActedOn(props.issue);
   return (
     <>
       <div class="lopen-sides">
@@ -219,7 +220,7 @@ function Assessed(props: {
           <Lines issue={detail} now={now} />
         )}
       </div>
-      {verdict !== null && (
+      {verdict !== null && !held && (
         <Suggested
           issue={props.issue}
           verdict={verdict}
@@ -229,7 +230,7 @@ function Assessed(props: {
           }}
         />
       )}
-      <RowControls issue={props.issue} describedBy={headline} ask={asked}>
+      <RowControls issue={acted} describedBy={headline} ask={asked}>
         {/* Not assessed yet, the left side offers Assess now instead. */}
         {verdict !== null && (
           <AssessButton
@@ -246,6 +247,14 @@ function Assessed(props: {
   );
 }
 
+// A row that says what was done is drawn as it was but acted on as the hub
+// answered, so that its controls fit what it is now; its suggestion has
+// been taken.
+function useActedOn(issue: IssueRow): { acted: IssueRow; held: boolean } {
+  const answer = useListActions()?.done.get(issue.id)?.answer;
+  return { acted: answer ?? issue, held: answer !== undefined };
+}
+
 // What a row shows once opened: its assessment and latest lines, read when
 // it opens, with what can be done about it. The read is dropped if the row
 // closes first.
@@ -253,6 +262,7 @@ export function OpenedRow(props: { issue: IssueRow; now: number }) {
   const { issue } = props;
   const [read, setRead] = useState<Read>({ kind: "reading" });
   const headline = useContext(RowHeadline);
+  const { acted } = useActedOn(issue);
   useEffect(() => {
     // Another issue's detail is never shown under this one while it is read.
     setRead({ kind: "reading" });
@@ -287,7 +297,7 @@ export function OpenedRow(props: { issue: IssueRow; now: number }) {
       {read.kind === "failed" && (
         <>
           <ErrorAlert message={read.message} />
-          <RowControls issue={issue} describedBy={headline}>
+          <RowControls issue={acted} describedBy={headline}>
             <IssuePageLink issue={issue} class="lopen-open" />
           </RowControls>
         </>

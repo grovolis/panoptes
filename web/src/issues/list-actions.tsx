@@ -221,8 +221,9 @@ export type ListActionsValue = {
   // reads the rest of a group not yet shown, which are ticked as they come.
   selectAll: (rows: IssueRow[], more?: () => Promise<IssueRow[]>) => void;
   // What a row's own action did, said where its suggestion was until the
-  // row's group is read again after a later read of the hub's.
-  done: ReadonlyMap<number, Done>;
+  // row's group is read again after a later read of the hub's, with the
+  // hub's answer, which what is done to the row next acts on.
+  done: ReadonlyMap<number, Done & { answer: IssueRow }>;
   undo: (id: number) => void;
   // Takes back the latest change that can be taken back.
   undoLast: () => void;

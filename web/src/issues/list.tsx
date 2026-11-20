@@ -1114,7 +1114,9 @@ function placeKept(page: Page, kept: ReadonlyMap<number, Kept>): Page {
     const out = rows.filter((r) => !kept.has(r.id));
     for (const k of order) {
       if (k.bucket === bucket) {
-        out.splice(Math.min(k.index, out.length), 0, k.row);
+        // Drawn as a row of its own, it is not taken into a fold a later
+        // read makes of its relatives.
+        out.splice(Math.min(k.index, out.length), 0, { ...k.row, fold: null });
       }
     }
     return out;
@@ -1371,19 +1373,28 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
     setOffer(null);
     // The latest the hub said of a row acted on again, to take back to.
     const before = doneNow.current.get(lead.id)?.answer ?? lead;
-    // Acted on again, a row no longer says what was done before.
-    dropDone(targets.map((t) => t.id));
+    // The row as its closed line is drawn, which an action from its opened
+    // well, made on the hub's answer, leaves as it is.
+    const drawn = doneNow.current.get(lead.id)?.row ?? lead;
     try {
       const outcome = await runAction(targets, action);
       outcome.skipped += skipped;
       const text = outcomeText(action, outcome);
       setResult(text);
+      // Changed again, a row no longer says what was done before; one the
+      // action failed on or skipped keeps its slot and its Undo.
+      dropDone(outcome.done.map((d) => d.id));
       // A row's own action is said on the row, which stays where it is.
       const [answer] = outcome.done;
       if (scope === "row" && answer !== undefined) {
-        putDone(lead, answer, {
+        putDone(drawn, answer, {
           words: doneWords(action),
-          undo: undoOf(action, before, answer),
+          undo: undoOf(action, before, answer, () => {
+            const page = shownNow.current;
+            return (
+              Date.now() + (page.kind === "shown" ? (page.page.offset ?? 0) : 0)
+            );
+          }),
         });
       }
       // What a resolve closed can be opened again from the toast.
@@ -1515,8 +1526,11 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
       void copyDetails(issue).then((message) => {
         toast(message);
         if (message !== COPIED_DETAILS) return;
-        const answer = doneNow.current.get(issue.id)?.answer ?? issue;
-        putDone(issue, answer, { words: doneWords("copy"), undo: null });
+        const held = doneNow.current.get(issue.id);
+        putDone(held?.row ?? issue, held?.answer ?? issue, {
+          words: doneWords("copy"),
+          undo: null,
+        });
       });
     },
     act,

@@ -6,6 +6,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/preact";
+import { options, type VNode } from "preact";
 import { expect, onTestFinished, test, vi } from "vitest";
 
 import { App } from "../app";
@@ -20,6 +21,7 @@ import {
   type Call,
   type Reply,
 } from "../test-helpers";
+import { ListActions, type ListActionsValue } from "./list-actions";
 
 const MIN = 60_000;
 
@@ -2632,6 +2634,10 @@ function movingHub(): MovingHub {
         muted = true;
         return { body: proxy() };
       },
+      "POST /api/issues/9/unmute": () => {
+        muted = false;
+        return { body: proxy() };
+      },
     },
   );
   return { fetched, liveReads: () => live };
@@ -2690,6 +2696,270 @@ test("the next read after that clears the slot", async () => {
   });
   expect(titlesIn("wait")).toEqual(["Proxy drops"]);
   expect(document.querySelector(".lrow-done")).toBeNull();
+});
+
+const VERDICT = {
+  summary: "It stopped.",
+  cause: null,
+  next_step: null,
+  by: "model",
+  model: "m",
+  note: null,
+  at_ms: null,
+  model_severity: null,
+  base: "digest",
+  action: "resolve",
+  action_reason: "It stopped.",
+};
+
+// A row resolved from its suggestion, then opened in place.
+async function resolvedThenOpened(
+  more: Parameters<typeof stubApi>[0] = {},
+): Promise<{ fetched: ReturnType<typeof open>; well: HTMLElement }> {
+  const fetched = ungrouped(
+    [row({ id: 9, title: "Disk is slow", status: "open", action: "resolve" })],
+    {
+      "GET /api/issues/9": detailOf({
+        id: 9,
+        title: "Disk is slow",
+        assessment: VERDICT,
+      }),
+      "POST /api/issues/9/resolve": {
+        body: { ...row({ id: 9, status: "resolved" }), changed: true },
+      },
+      ...more,
+    },
+  );
+  fireEvent.click(
+    within(await findRow("Disk is slow")).getByRole("button", {
+      name: "Resolve",
+    }),
+  );
+  await waitFor(() => {
+    expect(doneOf(rowOf("Disk is slow"))).toHaveTextContent("Resolved");
+  });
+  await waitFor(() => {
+    expect(
+      within(rowOf("Disk is slow")).getByRole("button", { name: /^Undo/ }),
+    ).not.toHaveAttribute("aria-disabled");
+  });
+  fireEvent.click(await rowWords("Disk is slow"));
+  const well = await waitFor(() => {
+    const found =
+      rowOf("Disk is slow").querySelector<HTMLElement>(".lopen-actions");
+    if (found === null) throw new Error("not opened");
+    return found;
+  });
+  return { fetched, well };
+}
+
+test("a kept row's opened well acts on what the hub answered, and offers no suggestion", async () => {
+  const { well } = await resolvedThenOpened();
+  expect(within(well).getByRole("button", { name: "Reopen" })).toBeVisible();
+  expect(within(well).queryByRole("button", { name: "Resolve" })).toBeNull();
+  expect(within(well).queryByRole("button", { name: "Mute…" })).toBeNull();
+  expect(rowOf("Disk is slow").querySelector(".lopen-suggested")).toBeNull();
+  // The closed line is still drawn as it was.
+  expect(
+    rowOf("Disk is slow").querySelector(".lrow-state"),
+  ).not.toHaveTextContent("Resolved");
+});
+
+test("an action on a kept row that changes nothing keeps its slot and its Undo", async () => {
+  const { fetched, well } = await resolvedThenOpened({
+    "POST /api/issues/9/reopen": {
+      body: { ...row({ id: 9, status: "resolved" }), changed: false },
+    },
+  });
+  fireEvent.click(within(well).getByRole("button", { name: "Reopen" }));
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/9/reopen")).toHaveLength(1);
+  });
+  await waitFor(() => {
+    expect(screen.getByRole("status")).toHaveTextContent("1 skipped.");
+  });
+  expect(doneOf(rowOf("Disk is slow"))).toHaveTextContent("Resolved");
+  expect(
+    within(rowOf("Disk is slow")).getByRole("button", { name: /^Undo/ }),
+  ).toBeVisible();
+});
+
+test("an action on a kept row that fails keeps its slot and its Undo", async () => {
+  const { fetched, well } = await resolvedThenOpened({
+    "POST /api/issues/9/reopen": { status: 500, body: { detail: "No." } },
+  });
+  fireEvent.click(within(well).getByRole("button", { name: "Reopen" }));
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/9/reopen")).toHaveLength(1);
+  });
+  await waitFor(() => {
+    expect(screen.getByRole("status")).toHaveTextContent("1 failed");
+  });
+  expect(doneOf(rowOf("Disk is slow"))).toHaveTextContent("Resolved");
+  expect(
+    within(rowOf("Disk is slow")).getByRole("button", { name: /^Undo/ }),
+  ).toBeVisible();
+});
+
+test("a mute's Undo when the row was already muted puts that mute back", async () => {
+  const fetched = ungrouped(
+    [
+      row({
+        id: 9,
+        title: "Proxy drops",
+        action: "mute_week",
+        muted: true,
+        muted_until_ms: null,
+      }),
+    ],
+    {
+      "POST /api/issues/9/mute": {
+        body: row({ id: 9, muted: true, muted_until_ms: Date.now() }),
+      },
+    },
+  );
+  fireEvent.click(
+    within(await findRow("Proxy drops")).getByRole("button", {
+      name: "Mute for a week",
+    }),
+  );
+  await pressUndo("Proxy drops");
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/9/mute")).toHaveLength(2);
+  });
+  expect(fetched.to("POST /api/issues/9/mute")[1]?.body).toEqual({
+    for_minutes: null,
+  });
+  expect(fetched.to("POST /api/issues/9/unmute")).toHaveLength(0);
+});
+
+test("an Undo pressed after one of the hub's reads still works", async () => {
+  const hub = movingHub();
+  await muteProxy(hub);
+  await hubReads(hub, 2);
+  await pressUndo("Proxy drops");
+  await waitFor(() => {
+    expect(hub.fetched.to("POST /api/issues/9/unmute")).toHaveLength(1);
+  });
+  await waitFor(() => {
+    expect(document.querySelector(".lrow-done")).toBeNull();
+  });
+});
+
+test("a kept row is held out of a fold a later read makes of its relatives", async () => {
+  const key = "topic:1:tunnel";
+  const member = (id: number, title: string) =>
+    row({ id, title, topic: null, fold: key, action: "resolve" });
+  let resolved = false;
+  const fetched = open(
+    () =>
+      resolved
+        ? page(
+            [member(9, "ERROR a"), member(8, "ERROR b"), member(7, "ERROR c")],
+            { folds: [{ key, label: "Tunnel", count: 3 }] },
+          )
+        : page([member(9, "ERROR a"), member(8, "ERROR b")]),
+    "/issues?group=host",
+    streamsDashboard(),
+    {
+      "POST /api/issues/9/resolve": () => {
+        resolved = true;
+        return {
+          body: { ...row({ id: 9, status: "resolved" }), changed: true },
+        };
+      },
+      "POST /api/issues/9/reopen": {
+        body: { ...row({ id: 9 }), changed: true },
+      },
+    },
+  );
+  fireEvent.click(
+    within(await findRow("ERROR a")).getByRole("button", { name: "Resolve" }),
+  );
+  await waitFor(() => {
+    expect(fetched.to("GET /api/issues")).toHaveLength(2);
+  });
+  await waitFor(() => {
+    expect(document.querySelector(`li[data-fold="${key}"]`)).not.toBeNull();
+  });
+  const kept = document.querySelector<HTMLElement>('li.lrow[data-issue="9"]');
+  expect(kept).not.toBeNull();
+  expect(doneOf(kept as HTMLElement)).toHaveTextContent("Resolved");
+  await pressUndo("ERROR a");
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/9/reopen")).toHaveLength(1);
+  });
+});
+
+test("undoLast takes back the latest change, then the one before", async () => {
+  let value: ListActionsValue | null = null;
+  // The list's own value is read as Preact makes its provider; the hook
+  // that was there is kept, called and put back.
+  const saved = Object.getOwnPropertyDescriptor(options, "vnode");
+  const before = saved?.value as ((vnode: VNode) => void) | undefined;
+  options.vnode = (vnode) => {
+    if (vnode.type === ListActions.Provider) {
+      value = (vnode.props as unknown as { value: ListActionsValue }).value;
+    }
+    before?.(vnode);
+  };
+  onTestFinished(() => {
+    if (saved === undefined) delete options.vnode;
+    else Object.defineProperty(options, "vnode", saved);
+  });
+  const fetched = ungrouped(
+    [
+      row({ id: 9, title: "Disk is slow", action: "resolve" }),
+      row({ id: 8, title: "Fan is loud", action: "mute_hour" }),
+    ],
+    {
+      "POST /api/issues/9/resolve": {
+        body: { ...row({ id: 9, status: "resolved" }), changed: true },
+      },
+      "POST /api/issues/9/reopen": {
+        body: { ...row({ id: 9 }), changed: true },
+      },
+      "POST /api/issues/8/mute": { body: row({ id: 8, muted: true }) },
+      "POST /api/issues/8/unmute": { body: row({ id: 8 }) },
+    },
+  );
+  const ready = async (title: string) => {
+    await waitFor(() => {
+      expect(
+        within(rowOf(title)).getByRole("button", { name: /^Undo/ }),
+      ).not.toHaveAttribute("aria-disabled");
+    });
+  };
+  fireEvent.click(
+    within(await findRow("Disk is slow")).getByRole("button", {
+      name: "Resolve",
+    }),
+  );
+  await ready("Disk is slow");
+  fireEvent.click(
+    within(rowOf("Fan is loud")).getByRole("button", {
+      name: "Mute for an hour",
+    }),
+  );
+  await ready("Fan is loud");
+  const take = () => {
+    value?.undoLast();
+  };
+  take();
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/8/unmute")).toHaveLength(1);
+  });
+  await waitFor(() => {
+    expect(doneOf(rowOf("Fan is loud"))).toBeNull();
+  });
+  expect(fetched.to("POST /api/issues/9/reopen")).toHaveLength(0);
+  await waitFor(() => {
+    expect(value?.busy).toBe(false);
+  });
+  take();
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/9/reopen")).toHaveLength(1);
+  });
 });
 
 test("a fold row leads with its topic and its lead's summary over the members' hours", async () => {
