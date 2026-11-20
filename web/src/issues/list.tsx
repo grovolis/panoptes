@@ -1288,7 +1288,17 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
       outcome.skipped += skipped;
       const text = outcomeText(action, outcome);
       setResult(text);
-      toast(text, undefined, { announce: false });
+      // What a resolve closed can be opened again from the toast.
+      const undone = outcome.done;
+      toast(
+        text,
+        action.kind === "resolve" && undone.length > 0
+          ? () => {
+              void act(undone, { kind: "reopen" }, "bulk");
+            }
+          : undefined,
+        { announce: false },
+      );
       setFailures(new Map(outcome.failed.map((f) => [f.issue.id, f.message])));
       // What failed stays ticked, to be tried again or looked at.
       const failed = new Set(outcome.failed.map((f) => f.issue.id));

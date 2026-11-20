@@ -3575,8 +3575,14 @@ td.title a {
 
 a.irow:hover,
 button.irow:hover {
-  background: color-mix(in srgb, var(--sunk) 70%, transparent);
   text-decoration: none;
+}
+
+/* The whole row shades under the pointer, its tick box and actions with it,
+   so that it reads as one thing; a fold's member rows shade on their own. */
+.irow-item:hover,
+.rows > li:has(> button.irow:hover) {
+  background: color-mix(in srgb, var(--sunk) 70%, transparent);
 }
 
 .irow:focus-visible {

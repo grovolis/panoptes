@@ -1699,13 +1699,17 @@ test("each row's buttons are described by the row's title", async () => {
   expect(resolve).toHaveAccessibleDescription("Disk is slow");
 });
 
-test("a resolved row offers nothing it cannot do", async () => {
+test("a resolved row offers nothing it cannot do, only Reopen", async () => {
   open(
     () => page([row({ id: 9, title: "Fixed one", status: "resolved" })]),
     "/issues?status=resolved&group=none",
   );
   await issueLink("Fixed one");
-  expect(within(rowOf("Fixed one")).queryAllByRole("button")).toHaveLength(0);
+  expect(
+    within(rowOf("Fixed one"))
+      .queryAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual(["Reopen"]);
 });
 
 test("the ignore question says only what the hub does", async () => {
@@ -2953,4 +2957,102 @@ test("show more after the hub has read again reads the group afresh, not after i
     .pop();
   expect(last).toMatchObject({ limit: "60" });
   expect(last?.after).toBeUndefined();
+});
+
+// --- reopening -----------------------------------------------------------------------------
+
+function toast(): HTMLElement {
+  const found = document.querySelector<HTMLElement>(".toaster .toast");
+  if (found === null) throw new Error("No toast is shown");
+  return found;
+}
+
+test("a resolve from a row is taken back by the toast's Undo", async () => {
+  const fetched = ungrouped(
+    [row({ id: 9, title: "Disk is slow", status: "open" })],
+    {
+      "POST /api/issues/9/resolve": {
+        body: { ...row({ id: 9, status: "resolved" }), changed: true },
+      },
+      "POST /api/issues/9/reopen": {
+        body: { ...row({ id: 9, status: "open" }), changed: true },
+      },
+    },
+  );
+  const li = await findRow("Disk is slow");
+  fireEvent.click(within(li).getByRole("button", { name: "Resolve" }));
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Resolved 1.");
+  });
+  fireEvent.click(within(toast()).getByRole("button", { name: "Undo" }));
+  expect(
+    await screen.findByText("Reopened 1.", { selector: ".result" }),
+  ).toBeInTheDocument();
+  expect(fetched.to("POST /api/issues/9/reopen")).toHaveLength(1);
+});
+
+test("resolve all is taken back by Undo for every issue it resolved", async () => {
+  const fetched = open(
+    stoppedPages([stoppedRows([1, 2])], 2),
+    "/issues",
+    streamsDashboard(),
+    {
+      "POST /api/issues/1/resolve": {
+        body: { ...row({ id: 1, status: "resolved" }), changed: true },
+      },
+      "POST /api/issues/2/resolve": {
+        body: { ...row({ id: 2, status: "resolved" }), changed: true },
+      },
+      "POST /api/issues/1/reopen": {
+        body: { ...row({ id: 1, status: "open" }), changed: true },
+      },
+      "POST /api/issues/2/reopen": {
+        body: { ...row({ id: 2, status: "open" }), changed: true },
+      },
+    },
+  );
+  await issueLink("Stopped 1");
+  press("Resolve all 2");
+  const box = (
+    await screen.findByRole("heading", { name: "Resolve 2 stopped issues?" })
+  ).closest(".confirm") as HTMLElement;
+  fireEvent.click(within(box).getByRole("button", { name: "Resolve them" }));
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Resolved 2.");
+  });
+  fireEvent.click(within(toast()).getByRole("button", { name: "Undo" }));
+  await waitFor(() => {
+    expect(
+      fetched.calls
+        .filter((c) => c.path.endsWith("/reopen"))
+        .map((c) => c.path),
+    ).toEqual(["/api/issues/1/reopen", "/api/issues/2/reopen"]);
+  });
+});
+
+test("a resolved row offers Reopen in place of Resolve and Mute", async () => {
+  const fetched = open(
+    () => page([row({ id: 9, title: "Old one", status: "resolved" })]),
+    "/issues?status=resolved",
+    streamsDashboard(),
+    {
+      "POST /api/issues/9/reopen": {
+        body: { ...row({ id: 9, status: "open" }), changed: true },
+      },
+    },
+  );
+  const li = await findRow("Old one");
+  expect(within(li).queryByRole("button", { name: "Resolve" })).toBeNull();
+  expect(within(li).queryByRole("button", { name: /Mute/ })).toBeNull();
+  fireEvent.click(within(li).getByRole("button", { name: "Reopen" }));
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/9/reopen")).toHaveLength(1);
+  });
+});
+
+test("hovering a row shades the whole row, its tick box and actions included", () => {
+  expect(css).toMatch(/\.irow-item:hover[^{]*\{[^}]*background/);
+  expect(css).not.toMatch(
+    /\na\.irow:hover,\nbutton\.irow:hover \{[^}]*background/,
+  );
 });

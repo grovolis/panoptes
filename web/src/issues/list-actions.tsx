@@ -3,7 +3,7 @@ import { useContext, useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { count, plural } from "../format";
-import { BanIcon, BellOffIcon, CheckIcon } from "../icons";
+import { BanIcon, BellOffIcon, CheckIcon, UndoIcon } from "../icons";
 import { Link } from "../router";
 import { useToast } from "../toast";
 import { Button, messageOf } from "../ui";
@@ -14,7 +14,8 @@ export type ListAction =
   | { kind: "resolve" }
   | { kind: "mute"; minutes: number | null; label: string }
   | { kind: "ignore" }
-  | { kind: "pin"; pin: Pin; label: string };
+  | { kind: "pin"; pin: Pin; label: string }
+  | { kind: "reopen" };
 
 export type Outcome = {
   done: IssueRow[];
@@ -25,6 +26,7 @@ export type Outcome = {
 // The same rules as the issue page's own controls: an ignore needs a log
 // pattern of a stream, and nothing is done to an issue already resolved.
 export function fits(issue: IssueRow, action: ListAction): boolean {
+  if (action.kind === "reopen") return issue.status === "resolved";
   if (issue.status === "resolved") return false;
   if (action.kind === "ignore") {
     return issue.kind === "log" && issue.stream !== null;
@@ -82,6 +84,8 @@ function doneText(action: ListAction, n: number): string {
       return `Ignored ${plural(n, "pattern")}.`;
     case "pin":
       return `Set ${count(n)} to ${action.label}.`;
+    case "reopen":
+      return `Reopened ${count(n)}.`;
   }
 }
 
@@ -241,6 +245,7 @@ function Controls(props: {
   const confirmId = useId();
   const headingId = useId();
   const resolvable = issues.filter((i) => fits(i, { kind: "resolve" }));
+  const reopenable = issues.filter((i) => fits(i, { kind: "reopen" }));
   const ignorable = issues.filter((i) => fits(i, { kind: "ignore" }));
   const busy = value.busy;
 
@@ -296,6 +301,7 @@ function Controls(props: {
     (scope === "bulk" || resolvable.length > 0) &&
     suggested?.label !== "Resolve";
   const showMute = scope === "bulk" || resolvable.length > 0;
+  const showReopen = reopenable.length > 0;
   const showIgnore =
     (scope === "bulk" || ignorable.length > 0) && suggested?.run !== "ignore";
   const many = ignorable.length !== 1;
@@ -334,6 +340,21 @@ function Controls(props: {
             {suggested.label}
           </button>
         </span>
+      )}
+      {showReopen && (
+        <button
+          type="button"
+          class="btn quiet"
+          data-action="reopen"
+          aria-describedby={describedBy}
+          aria-disabled={busy ? "true" : undefined}
+          onClick={() => {
+            act({ kind: "reopen" });
+          }}
+        >
+          <UndoIcon />
+          Reopen
+        </button>
       )}
       {showResolve && (
         <button

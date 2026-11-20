@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { clock } from "../format";
-import { BanIcon, BellOffIcon, CheckIcon } from "../icons";
+import { BanIcon, BellOffIcon, CheckIcon, UndoIcon } from "../icons";
 import { Link } from "../router";
 import { Button, ErrorAlert, GoLink, Select, useAction } from "../ui";
 import type { IssueDetail, IssueRow, Pin } from "./issue";
@@ -156,11 +156,15 @@ export function Actions(props: {
     trigger?.focus();
   }
 
+  // The way back from an action, offered by the toast: what to post and what
+  // to say once it is done.
+  type Undo = { what: string; text: string };
+
   function post(
     what: string,
     text: (row: IssueRow) => string,
     body?: unknown,
-    undoable = false,
+    undo?: Undo,
   ) {
     if (!props.onStart()) return;
     if (menu !== null) close();
@@ -171,20 +175,19 @@ export function Actions(props: {
         props.onDone(
           row,
           text(row),
-          undoable
-            ? () => {
-                unmute(path);
-              }
-            : undefined,
+          undo === undefined
+            ? undefined
+            : () => {
+                takeBack(path, undo);
+              },
         );
       })
       .then(props.onSettled);
   }
 
-  // The API has no reopen, so only a mute can be taken back. It goes to the
-  // issue that was muted, and the page takes the result only if it is still
-  // on that issue.
-  function unmute(undoPath: string) {
+  // The way back goes to the issue the action was taken on, and the page
+  // takes the result only if it is still on that issue.
+  function takeBack(undoPath: string, undo: Undo) {
     const page = current.current;
     if (!page.onStart()) return;
     // Undo's own button has gone with the toast, so the focus is looked for
@@ -192,9 +195,9 @@ export function Actions(props: {
     sent.current = "sent";
     void action
       .run(async () => {
-        const row = await api<IssueRow>("POST", `${undoPath}/unmute`);
+        const row = await api<IssueRow>("POST", `${undoPath}/${undo.what}`);
         if (row.id === current.current.issue.id) {
-          current.current.onDone(row, "Unmuted.");
+          current.current.onDone(row, undo.text);
         }
       })
       .then(page.onSettled);
@@ -225,7 +228,7 @@ export function Actions(props: {
                   ? "Muted until you unmute."
                   : `Muted until ${clock(row.muted_until_ms)}.`,
               { for_minutes: minutes },
-              true,
+              { what: "unmute", text: "Unmuted." },
             );
           }}
         >
@@ -282,10 +285,27 @@ export function Actions(props: {
             primary={suggested === "resolve"}
             disabled={props.busy}
             onClick={() => {
-              post("resolve", () => "Marked resolved.");
+              post("resolve", () => "Marked resolved.", undefined, {
+                what: "reopen",
+                text: "Reopened.",
+              });
             }}
           >
             Mark resolved
+          </Button>
+        )}
+        {resolved && (
+          <Button
+            icon={<UndoIcon />}
+            disabled={props.busy}
+            onClick={() => {
+              post("reopen", () => "Reopened.", undefined, {
+                what: "resolve",
+                text: "Marked resolved.",
+              });
+            }}
+          >
+            Reopen
           </Button>
         )}
         {issue.muted ? (

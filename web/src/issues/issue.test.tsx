@@ -1347,12 +1347,49 @@ test("a result is raised as a toast with the sentence the live region says", asy
   await result("Marked resolved.");
   expect(toasted()).toHaveTextContent("Marked resolved.");
   // The live region announces it, so the toast's words are hidden from a
-  // screen reader; resolving cannot be taken back, so it offers no Undo.
+  // screen reader.
   expect(toasted().querySelector("span")).toHaveAttribute(
     "aria-hidden",
     "true",
   );
-  expect(within(toasted()).queryByRole("button")).toBeNull();
+});
+
+test("a resolve is taken back by the toast's Undo", async () => {
+  const fetched = open(
+    [
+      { body: detail() },
+      { body: detail({ status: "resolved" }) },
+      { body: detail() },
+    ],
+    {
+      "POST /api/issues/42/resolve": { body: row({ status: "resolved" }) },
+      "POST /api/issues/42/reopen": {
+        body: { ...row({ status: "open" }), changed: true },
+      },
+    },
+  );
+  await screen.findByRole("heading", { level: 1 });
+  press("Mark resolved");
+  await result("Marked resolved.");
+  fireEvent.click(within(toasted()).getByRole("button", { name: "Undo" }));
+  await result("Reopened.");
+  expect(fetched.to("POST /api/issues/42/reopen")).toHaveLength(1);
+});
+
+test("a resolved issue can be reopened from its page", async () => {
+  const fetched = open(
+    [{ body: detail({ status: "resolved" }) }, { body: detail() }],
+    {
+      "POST /api/issues/42/reopen": {
+        body: { ...row({ status: "open" }), changed: true },
+      },
+    },
+  );
+  await screen.findByRole("heading", { level: 1 });
+  expect(screen.queryByRole("button", { name: "Mark resolved" })).toBeNull();
+  press("Reopen");
+  await result("Reopened.");
+  expect(fetched.to("POST /api/issues/42/reopen")).toHaveLength(1);
 });
 
 test("a result is said only to a screen reader, the toast being what shows", async () => {
