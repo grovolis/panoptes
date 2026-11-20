@@ -38,6 +38,7 @@ NOTE_TOO_LONG = f"Keep the note to {MAX_NOTE_CHARS} characters."
 DEFAULT_LIMIT = 50
 MAX_LEVEL = 50
 MAX_SEARCH_CHARS = 100
+MAX_TOPIC_CHARS = 60
 _MINUTE_MS = 60_000
 
 ASSESSMENT_KEYS = (
@@ -155,6 +156,11 @@ async def issues(request: Request) -> JSONResponse:
         raise HTTPException(
             status_code=422, detail=f"q must be 1 to {MAX_SEARCH_CHARS} characters."
         )
+    topic = request.query_params.get("topic")
+    if topic is not None and not 1 <= len(topic) <= MAX_TOPIC_CHARS:
+        raise HTTPException(
+            status_code=422, detail=f"topic must be 1 to {MAX_TOPIC_CHARS} characters."
+        )
     async with request.app.state.engine.connect() as conn:
         page = await list_issues(
             conn,
@@ -166,6 +172,7 @@ async def issues(request: Request) -> JSONResponse:
             min_level=min_level,
             kind=kind,
             severity=severity,
+            topic=topic,
             limit=DEFAULT_LIMIT if limit is None else limit,
             before_id=before_id,
         )
@@ -203,6 +210,7 @@ async def _detail(request: Request, wanted: int) -> JSONResponse:
         source_learning_until_ms=found.source_learning_until_ms,
         model=dataclasses.asdict(status),
         agent_details=_agent_details(found),
+        related_issues=[issue_body(row) for row in found.related],
     )
     return JSONResponse(body)
 
