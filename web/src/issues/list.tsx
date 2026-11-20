@@ -34,11 +34,13 @@ import {
 import { type IssueRow, relatedHref } from "./issue";
 import {
   type Fold,
+  foldLead,
   FoldRow,
   LedgerRow,
+  MAX_LIST,
+  MAX_SEARCH,
   type RowContext,
   stateObject,
-  worstOf,
 } from "./ledger";
 import { type Depths, OpenedRow, ShownCards, ShownRows } from "./opened";
 import {
@@ -157,14 +159,10 @@ const GROUPS: [Group, string][] = [
 const TROUBLE: ReadonlySet<Mark> = new Set(["down", "worse", "new"]);
 
 const PAGE_SIZE = 50;
-// The most the hub lists at once, which reading the shown rows again keeps to.
-const MAX_LIST = 200;
 // The hours of a host's mini lane.
 const MINI_HOURS = 24;
 // How long the search waits for the owner to stop typing before it reads again.
 const TYPING_MS = 300;
-// The hub refuses a longer search.
-const MAX_SEARCH = 100;
 
 const NOUNS: Record<Status, string> = {
   open: "open issues",
@@ -415,7 +413,7 @@ function itemsOf(issues: IssueRow[], folds: Fold[]): Item[] {
 }
 
 function leadOf(item: Item): IssueRow {
-  return item.kind === "issue" ? item.issue : worstOf(item.members);
+  return item.kind === "issue" ? item.issue : foldLead(item.members);
 }
 
 function keyOf(item: Item): string {

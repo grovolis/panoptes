@@ -648,10 +648,72 @@ test("a fold's lines and hosts come busiest first, whatever the page's order", (
 
 test("a member's link keeps the list's place for the way back", () => {
   window.history.replaceState({ folds: [HOSTS_FOLD.key] }, "", "/issues?q=x");
+  window.scrollY = 300;
   const { container } = showFold(HOSTS_FOLD, registry());
   fireEvent.click(container.querySelector(".lfold-name") as HTMLElement);
   expect(window.location.pathname).toBe("/issues/21");
   expect(window.history.state).toEqual({ from: "/issues?q=x" });
+  // The list's own entry, one back, kept where it was and its open fold.
+  window.history.back();
+  return vi.waitFor(() => {
+    expect(window.location.pathname).toBe("/issues");
+    expect(window.history.state).toEqual({
+      folds: [HOSTS_FOLD.key],
+      scroll: 300,
+      rows: 0,
+    });
+  });
+});
+
+test("ticking a topic fold reads only its own members", async () => {
+  const shown = media();
+  const rest = issue({
+    id: 34,
+    title: "Reconnected id=<n>",
+    topic: "Media player reconnects",
+    source: { id: 4, name: "Home Assistant" },
+    fold: TOPIC_FOLD.key,
+  });
+  // The same topic, but in a check's fold, and in none.
+  const checked = issue({
+    id: 35,
+    topic: "Media player reconnects",
+    fold: "4:integration:open",
+  });
+  const loose = issue({
+    id: 36,
+    topic: "Media player reconnects",
+    fold: null,
+  });
+  const fetched = stubApi({
+    "GET /api/issues": {
+      body: {
+        issues: [...shown, rest, checked, loose],
+        next: null,
+        folds: [],
+      },
+    },
+  });
+  const value = actions();
+  showFold({ ...TOPIC_FOLD, count: 4 }, shown, {
+    value,
+    context: HA_CONTEXT,
+  });
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: "Select Media player reconnects" }),
+  );
+  const more = vi.mocked(value.selectAll).mock.calls[0]?.[1];
+  const read = await (more as () => Promise<IssueRow[]>)();
+  expect(read.map((r) => r.id)).toEqual([31, 32, 33, 34]);
+  const call = fetched.to("GET /api/issues")[0];
+  expect(
+    Object.fromEntries(new URLSearchParams(call?.path.split("?")[1] ?? "")),
+  ).toEqual({
+    status: "open",
+    source_id: "4",
+    topic: "Media player reconnects",
+    limit: "200",
+  });
 });
 
 test("ticking a fold ticks every member", () => {

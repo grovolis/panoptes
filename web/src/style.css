@@ -4189,6 +4189,15 @@ td.title a {
     width: 44px;
     height: 44px;
   }
+
+  /* One line each, so the line's height centres it and a member's name
+     keeps its ellipsis. */
+  .lfold-name,
+  .lrow-under > a {
+    display: block;
+    min-height: 44px;
+    line-height: 44px;
+  }
 }
 
 /* Set in from the tick column, as what else a row shows under itself is. */

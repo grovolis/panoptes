@@ -26,9 +26,9 @@ export type Fold = { key: string; label: string; count: number };
 
 const MARK_ORDER: Mark[] = ["down", "worse", "new", "quiet", "done"];
 // The most the hub lists at once.
-const MAX_LIST = 200;
+export const MAX_LIST = 200;
 // The hub refuses a longer search.
-const MAX_SEARCH = 100;
+export const MAX_SEARCH = 100;
 
 export type RowContext = {
   kinds: Map<number, string>;
@@ -363,12 +363,18 @@ export function foldKind(key: string): "hosts" | "topic" | "check" {
   return "check";
 }
 
-// The member whose state matters most, which a fold is grouped and marked by,
-// so that a serious issue is never put away under a quieter heading.
-export function worstOf(members: IssueRow[]): IssueRow {
+// A fold's members busiest first, as its lines and the hosts it names go.
+function busiestFirst(members: IssueRow[]): IssueRow[] {
+  return [...members].sort((a, b) => b.count - a.count);
+}
+
+// The member a fold is grouped, marked and named by: the one whose state
+// matters most, so that a serious issue is never put away under a quieter
+// heading, and the busiest of those.
+export function foldLead(members: IssueRow[]): IssueRow {
   const rank = (issue: IssueRow) => MARK_ORDER.indexOf(issueState(issue)[0]);
-  return members.reduce((worst, issue) =>
-    rank(issue) < rank(worst) ? issue : worst,
+  return busiestFirst(members).reduce((lead, issue) =>
+    rank(issue) < rank(lead) ? issue : lead,
   );
 }
 
@@ -394,9 +400,8 @@ export async function readFold(
     "GET",
     `/api/issues?${query.toString()}`,
   );
-  return kind === "topic"
-    ? found.issues
-    : found.issues.filter((r) => r.fold === fold.key);
+  // An issue of the same topic or title can be in another fold, or none.
+  return found.issues.filter((r) => r.fold === fold.key);
 }
 
 // The pattern with each placeholder by its name, without the topic, which
@@ -495,15 +500,13 @@ export function FoldRow(props: {
   grouped?: boolean;
 }) {
   const { fold, context } = props;
-  // The busiest first, in the lines and among the hosts named; the most
-  // serious of them leads.
-  const members = [...props.members].sort((a, b) => b.count - a.count);
+  const members = busiestFirst(props.members);
   const [open, setOpen] = useState(() =>
     openFolds(window.history.state).includes(fold.key),
   );
   const id = useId();
   const kind = foldKind(fold.key);
-  const lead = worstOf(members);
+  const lead = foldLead(members);
   const state = rowState(lead);
   const rest = fold.count - members.length;
   const summary =
