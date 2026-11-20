@@ -1708,7 +1708,8 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
           them, and the type chips at the right. */}
       <div class="itools" role="search">
         <p class="sentence">
-          <span>Showing</span>
+          {/* Spaces keep the words apart when read as text; the gap lays them out. */}
+          <span>Showing</span>{" "}
           <Select
             inline
             label="Status"
@@ -1717,8 +1718,8 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
             onChange={(status) => {
               choose({ status: status as Status });
             }}
-          />
-          <span>issues on</span>
+          />{" "}
+          <span>issues on</span>{" "}
           <Select
             inline
             label="Host"
@@ -1727,18 +1728,18 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
             onChange={(source) => {
               choose({ source });
             }}
-          />
+          />{" "}
           {extras && (
             <>
-              <span>in</span>
+              <span>in</span>{" "}
               <StreamSelect
                 value={filters.stream}
                 sources={sources}
                 onChange={(stream) => {
                   choose({ stream });
                 }}
-              />
-              <span>of</span>
+              />{" "}
+              <span>of</span>{" "}
               <Select
                 inline
                 label="Severity"
@@ -1747,10 +1748,10 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
                 onChange={(severity) => {
                   choose({ severity });
                 }}
-              />
+              />{" "}
             </>
           )}
-          <span>grouped</span>
+          <span>grouped</span>{" "}
           <Select
             inline
             label="Group by"
@@ -1759,7 +1760,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
             onChange={(group) => {
               choose({ group: group as Group });
             }}
-          />
+          />{" "}
           <FilterAdder
             shown={extras}
             set={extraSet}

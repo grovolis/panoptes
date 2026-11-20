@@ -803,6 +803,19 @@ test("the filters read as one sentence of inline selects, each kept labelled", a
   expect(sentence.textContent.startsWith("Showing")).toBe(true);
   // Set as the board sets it, with no stop at its end.
   expect(sentence.textContent).not.toMatch(/\./);
+  // Its words stay apart when read as text, each pick saying its choice.
+  // A clone forgets a select's choice, so the choices are taken first.
+  const chosen = [...sentence.querySelectorAll("select")].map(
+    (s) => s.selectedOptions[0]?.textContent ?? "",
+  );
+  const read = sentence.cloneNode(true) as HTMLElement;
+  for (const label of read.querySelectorAll(".sr")) label.remove();
+  read.querySelectorAll("select").forEach((pick, i) => {
+    pick.replaceWith(chosen[i] ?? "");
+  });
+  expect(read.textContent.replace(/\s+/g, " ").trim()).toBe(
+    "Showing open issues on every host grouped not at all Add a filter",
+  );
   expect(optionsOf(picks[0] as HTMLElement)).toEqual([
     "open",
     "resolved",
