@@ -99,6 +99,8 @@ async def test_issue_row_has_every_field(signed_in: AsyncClient, seed: Seed) -> 
         "last_day": [0] * 24,
         "present": None,
         "action": None,
+        "action_reason": None,
+        "baseline_per_hour": None,
     }
     first = body["issues"][0]
     assert (first["id"], first["stream"], first["hard_rule"], first["level"]) == (
@@ -426,6 +428,18 @@ async def test_issues_filter_by_stream_and_text(signed_in: AsyncClient, seed: Se
     assert plain not in (await ids(signed_in, q="job_id"))[0]
     assert await ids(signed_in, q="\\") == ([slash], None)
     assert await ids(signed_in, q="x" * 100) == ([], None)
+
+
+async def test_search_finds_a_topic(signed_in: AsyncClient, seed: Seed) -> None:
+    source = await seed.source()
+    app = await seed.stream(source, "app")
+    tunnel = await seed.issue(source, app, "ERROR socket closed", topic="Agent tunnel")
+    percent = await seed.issue(source, app, "ERROR disk 100% full", topic="Disk")
+    await seed.issue(source, app, "ERROR unrelated", topic="Other")
+
+    assert await ids(signed_in, q="tunnel") == ([tunnel], None)
+    assert await ids(signed_in, q="TUNNEL") == ([tunnel], None)
+    assert await ids(signed_in, q="100%") == ([percent], None)
 
 
 async def test_detail_carries_the_sources_learning_end(

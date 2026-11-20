@@ -278,6 +278,11 @@ class IssueRow:
     present: list[bool] | None = None
     # The model's suggestion when the row can act on it, else None.
     action: str | None = None
+    # Why the model suggests it, written by a model and so shown only as text; None whenever
+    # `action` is.
+    action_reason: str | None = None
+    # How many sightings an hour the stream's pattern usually has, from learning.
+    baseline_per_hour: float | None = None
 
 
 @dataclass(frozen=True)
@@ -435,6 +440,12 @@ def _summary_line(summary: Any) -> str | None:
     if not isinstance(summary, str):
         return None
     return tidy(summary, MAX_SUMMARY) or None
+
+
+def _reason_line(reason: Any) -> str | None:
+    line = _summary_line(reason)
+    # A line break becomes a space beside any the model wrote, so the runs are closed up.
+    return None if line is None else " ".join(line.split())
 
 
 def _need_reason(row: Any) -> str:
@@ -1435,6 +1446,7 @@ def _row_query(now_ms: int | None = None) -> Any:
             c.key,
             func.json_extract(c.verdict, "$.summary").label("summary"),
             func.json_extract(c.verdict, "$.action").label("action_raw"),
+            func.json_extract(c.verdict, "$.action_reason").label("action_reason_raw"),
             c.topic,
             # SQLite's lower, so that the key matches the folds counted in SQL.
             func.lower(c.topic).label("topic_key"),
@@ -1447,6 +1459,7 @@ def _row_query(now_ms: int | None = None) -> Any:
 
 def _issue_row(row: Any, now_ms: int) -> IssueRow:
     until = row.muted_until_ms
+    action = _row_action(row, is_muted(until, now_ms))
     return IssueRow(
         id=row.id,
         title=row.title,
@@ -1472,7 +1485,9 @@ def _issue_row(row: Any, now_ms: int) -> IssueRow:
         topic=row.topic,
         related=row.related,
         bucket=getattr(row, "own_bucket", None),
-        action=_row_action(row, is_muted(until, now_ms)),
+        action=action,
+        action_reason=None if action is None else _reason_line(row.action_reason_raw),
+        baseline_per_hour=row.baseline_per_hour,
     )
 
 
@@ -1559,7 +1574,12 @@ def _list_filters(
     if q is not None:
         # The text is the owner's, so its wildcards are escaped and it is matched as typed.
         escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        found.append(c.title.ilike(f"%{escaped}%", escape="\\"))
+        found.append(
+            or_(
+                c.title.ilike(f"%{escaped}%", escape="\\"),
+                c.topic.ilike(f"%{escaped}%", escape="\\"),
+            )
+        )
     if min_level is not None:
         # The level is a log pattern's; an observation has none and is never filtered out by it.
         found.append(or_(c.level >= min_level, c.kind == "observation"))

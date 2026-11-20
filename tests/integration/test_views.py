@@ -1274,3 +1274,46 @@ async def test_totals_count_the_needs_the_dashboard_counts(seed: Seed) -> None:
     assert [n.reason for n in d.needs] == ["unreachable", "unread", "untriaged"]
     totals = (await page_of(seed)).totals
     assert totals.needs == d.verdict.needs == 3
+
+
+async def test_a_row_carries_its_suggestions_reason(seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    issue = await seed.issue(
+        source,
+        stream,
+        "ERROR x",
+        status="open",
+        verdict={"by": "model", "action": "mute_week", "action_reason": "  Client\n disconnects. "},
+    )
+    async with seed.engine.connect() as conn:
+        row = await issue_row(conn, issue, now_ms=seed.now_ms)
+    assert row is not None
+    assert (row.action, row.action_reason) == ("mute_week", "Client disconnects.")
+
+
+async def test_a_reason_is_left_out_when_its_action_is_not_shown(seed: Seed) -> None:
+    source = await seed.source()
+    issue = await seed.observation(
+        source,
+        None,
+        "unhealthy",
+        status="open",
+        verdict={"by": "model", "action": "ignore_pattern", "action_reason": "Noise."},
+    )
+    async with seed.engine.connect() as conn:
+        row = await issue_row(conn, issue, now_ms=seed.now_ms)
+    assert row is not None
+    assert (row.action, row.action_reason) == (None, None)
+
+
+async def test_a_row_carries_its_baseline(seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    set_ = await seed.issue(source, stream, "ERROR a", baseline_per_hour=3.0)
+    unset = await seed.issue(source, stream, "ERROR b")
+    async with seed.engine.connect() as conn:
+        with_baseline = await issue_row(conn, set_, now_ms=seed.now_ms)
+        without = await issue_row(conn, unset, now_ms=seed.now_ms)
+    assert with_baseline is not None and without is not None
+    assert (with_baseline.baseline_per_hour, without.baseline_per_hour) == (3.0, None)
