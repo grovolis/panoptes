@@ -4693,12 +4693,27 @@ td.title a {
   }
 }
 
-/* On the narrowest phones the stream is cut away and the host is cut next,
-   rather than run under the strip. */
+/* On the narrowest phones the strip and the rate go under the type and the
+   host when they do not fit beside them; the stream is cut first, then the
+   host, which always keeps a few characters before its ellipsis. */
 @media (max-width: 359px) {
+  .lrow-meta {
+    flex-wrap: wrap;
+    row-gap: var(--s1);
+  }
+
+  .lrow-what > .lrow-stream {
+    flex-shrink: 100000;
+  }
+
+  /* Against the stream's factor the host's share of a cut is below layout's
+     rounding, so it shows no ellipsis until the stream is gone. */
   .lrow-what > .lrow-host {
     flex: 0 1 auto;
-    min-width: 0;
+    /* A few characters, or the whole name where it is shorter; a browser
+       without calc-size keeps four. */
+    min-width: 4ch;
+    min-width: calc-size(max-content, min(size, 6ch));
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

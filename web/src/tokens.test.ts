@@ -234,6 +234,20 @@ test("below 720 px the list drops its tick boxes, its counts and its hint line",
   }
 });
 
+test("on the narrowest phones a row cuts its stream first and keeps a few characters of its host", () => {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const narrow = block(text, /@media \(max-width: 359px\) \{/);
+  // The strip and the rate wrap under rather than squeeze the host away.
+  expect(narrow).toMatch(/\.lrow-meta\s*\{[^}]*flex-wrap:\s*wrap;/);
+  expect(narrow).toMatch(
+    /\.lrow-what > \.lrow-stream\s*\{[^}]*flex-shrink:\s*100000;/,
+  );
+  const host = /\.lrow-what > \.lrow-host\s*\{([^}]*)\}/.exec(narrow)?.[1];
+  expect(host).toMatch(/min-width:\s*[3-9]ch;/);
+  expect(host).toMatch(/text-overflow:\s*ellipsis;/);
+  expect(host).toMatch(/overflow:\s*hidden;/);
+});
+
 // The board's 32 px controls are for a fine pointer; a finger gets 44.
 test("the ledger's row and group buttons are touch-sized on a touch screen that nothing more specific undoes", () => {
   const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
