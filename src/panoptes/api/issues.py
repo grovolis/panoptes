@@ -7,8 +7,10 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, StrictInt, StrictStr
+from sqlalchemy import select
 
 from panoptes.api.params import MAX_ID, choice, path_id, whole_number
+from panoptes.db.schema import issues as issues_table
 from panoptes.digest.schedule import next_digest_ms
 from panoptes.model.status import model_status
 from panoptes.pipeline.patterns import PatternProblem, compile_user_pattern
@@ -202,6 +204,9 @@ async def issues(request: Request) -> JSONResponse:
             "next": page.next,
             "folds": [dataclasses.asdict(fold) for fold in page.folds],
             "cursor": page.cursor,
+            # The hub's clock, so that a row says "Still happening" by the clock that chose its
+            # group.
+            "now_ms": now_ms,
             "totals": dataclasses.asdict(page.totals) | {"next_digest_ms": digest_ms},
         }
     )
@@ -278,12 +283,16 @@ class Pin(_Body):
     pin: Literal["alert", "digest", "ignore"] | None
 
 
-async def _answer(request: Request, issue_id: int) -> JSONResponse:
+async def _row_body(request: Request, issue_id: int) -> dict[str, Any]:
     async with request.app.state.engine.connect() as conn:
         found = await issue_row(conn, issue_id, now_ms=request.app.state.clock())
     if found is None:
         raise HTTPException(status_code=404, detail=NO_SUCH_ISSUE)
-    return JSONResponse(issue_body(found))
+    return issue_body(found)
+
+
+async def _answer(request: Request, issue_id: int) -> JSONResponse:
+    return JSONResponse(await _row_body(request, issue_id))
 
 
 def _found(done: bool) -> None:
@@ -324,8 +333,11 @@ async def pin(request: Request, issue_id: str, body: Pin) -> JSONResponse:
 async def resolve(request: Request, issue_id: str) -> JSONResponse:
     wanted = parse_issue_id(issue_id)
     async with request.app.state.engine.begin() as conn:
+        was = await conn.scalar(select(issues_table.c.status).where(issues_table.c.id == wanted))
         _found(await actions.resolve(conn, wanted, request.app.state.clock()))
-    return await _answer(request, wanted)
+    # Whether this request resolved it, so that a list acting on many does not count one a pass
+    # or another tab resolved first.
+    return JSONResponse(await _row_body(request, wanted) | {"changed": was != "resolved"})
 
 
 @router.post("/api/issues/{issue_id}/ignore")

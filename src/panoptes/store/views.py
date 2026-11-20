@@ -299,6 +299,8 @@ class Totals:
     unread: int = 0
     # Hosts out of reach whose issue is not raised yet, which the dashboard counts by the host.
     down: int = 0
+    # Set aside log patterns whose assessment suggests an ignore rule.
+    suggested_ignores: int = 0
     # Open issues under the list's filters counted by the group they are shown under.
     buckets: dict[str, int] = field(default_factory=dict)
 
@@ -1603,10 +1605,28 @@ async def _topic_folds(conn: AsyncConnection, filters: list[Any]) -> list[Fold]:
     return [Fold(topic_fold_key(source_id, key), label, n) for source_id, key, label, n in rows]
 
 
-async def _down_without_issue(conn: AsyncConnection, all_needs: _AllNeeds) -> int:
+@dataclass(frozen=True)
+class _Scope:
+    """What of the hub a list's counts of needs that are not issues may cover: a host or a stream
+    when filtered to one, and none of them under a filter that only issues can match."""
+
+    source_id: int | None = None
+    stream_id: int | None = None
+    issues_only: bool = False
+
+    def takes(self, need: Need) -> bool:
+        if self.issues_only:
+            return False
+        if self.source_id is not None and need.source.id != self.source_id:
+            return False
+        stream_id = None if need.stream is None else need.stream.id
+        return self.stream_id is None or stream_id == self.stream_id
+
+
+async def _down_without_issue(conn: AsyncConnection, all_needs: _AllNeeds, scope: _Scope) -> int:
     """The unreachable hosts the dashboard counts that have no open `obs:unreachable` issue yet,
     which is raised only once a host has been out of reach for a while."""
-    down = {n.source.id for n in all_needs.first if n.reason == "unreachable"}
+    down = {n.source.id for n in all_needs.first if n.reason == "unreachable" and scope.takes(n)}
     if not down:
         return 0
     c = issues.c
@@ -1624,7 +1644,28 @@ async def _down_without_issue(conn: AsyncConnection, all_needs: _AllNeeds) -> in
     return len(down - raised)
 
 
-async def _totals(conn: AsyncConnection, now_ms: int, filters: list[Any]) -> Totals:
+async def _suggested_ignores(conn: AsyncConnection, filters: list[Any], now_ms: int) -> int:
+    """Set aside log patterns of a stream whose assessment suggests ignoring them, which the page
+    offers to add rules for together."""
+    c = issues.c
+    placed = placed_subquery(filters, now_ms)
+    return int(
+        (
+            await conn.execute(
+                select(func.count())
+                .select_from(issues.join(placed, placed.c.id == c.id))
+                .where(
+                    placed.c.placed == "aside",
+                    c.kind == "log",
+                    c.stream_id.is_not(None),
+                    func.json_extract(c.verdict, "$.action") == "ignore_pattern",
+                )
+            )
+        ).scalar_one()
+    )
+
+
+async def _totals(conn: AsyncConnection, now_ms: int, filters: list[Any], scope: _Scope) -> Totals:
     c = issues.c
     open_, hosts = (
         await conn.execute(
@@ -1645,9 +1686,10 @@ async def _totals(conn: AsyncConnection, now_ms: int, filters: list[Any]) -> Tot
         hosts=hosts,
         needs=all_needs.total,
         can_wait=can_wait,
-        unread=len(all_needs.unread),
-        down=await _down_without_issue(conn, all_needs),
+        unread=sum(1 for n in all_needs.unread if scope.takes(n)),
+        down=await _down_without_issue(conn, all_needs, scope),
         buckets=await bucket_counts(conn, filters, now_ms),
+        suggested_ignores=await _suggested_ignores(conn, filters, now_ms),
     )
 
 
@@ -1682,7 +1724,12 @@ async def list_issues(
         topic=topic,
     )
     limit = max(1, min(limit, MAX_LIST))
-    totals = await _totals(conn, now_ms, filters)
+    scope = _Scope(
+        source_id=source_id,
+        stream_id=stream_id,
+        issues_only=any(f is not None for f in (q, min_level, kind, severity, topic)),
+    )
+    totals = await _totals(conn, now_ms, filters, scope)
     if bucket is not None:
         return await _bucket_page(conn, filters, now_ms, bucket, after, limit, totals)
     query = _row_query(now_ms).where(*filters)

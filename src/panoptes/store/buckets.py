@@ -102,7 +102,19 @@ def placed_subquery(filters: list[Any], now_ms: int) -> Subquery:
             c.id,
             c.last_seen_ms,
             bucket.label("bucket"),
-            need_rank.label("need_rank"),
+            # A host that is down leads, as it does on the dashboard.
+            case(
+                (
+                    and_(
+                        c.kind == "observation",
+                        c.key == UNREACHABLE_KEY,
+                        c.stream_id.is_(None),
+                        sources.c.unreachable_since_ms.is_not(None),
+                    ),
+                    0,
+                ),
+                else_=need_rank,
+            ).label("need_rank"),
             case((need_rank == _NEW_RANK, func.coalesce(c.level, -1)), else_=0).label(
                 "level_first"
             ),
