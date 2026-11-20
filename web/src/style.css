@@ -4113,6 +4113,12 @@ td.title a {
     min-height: 44px;
   }
 
+  .lopen-open {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
   .lrow-chev {
     width: 44px;
     height: 44px;

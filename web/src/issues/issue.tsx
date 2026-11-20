@@ -402,6 +402,8 @@ export function AssessButton(props: {
   // Set among other controls, as an opened row's are: the button alone, in
   // the class given, with its sentences after it.
   bare?: string;
+  // The row's headline, which tells a bare button from every other row's.
+  describedBy?: string;
 }) {
   const action = useAction();
   const { model } = props.issue;
@@ -441,6 +443,7 @@ export function AssessButton(props: {
         <button
           type="button"
           class={props.bare}
+          aria-describedby={props.describedBy}
           aria-disabled={disabled ? "true" : undefined}
           onClick={() => {
             if (!disabled) assess();

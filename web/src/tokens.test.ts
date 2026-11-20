@@ -237,6 +237,7 @@ test("the ledger's row and group buttons are touch-sized on a touch screen that 
   expect(coarse).toMatch(
     /\.lrow-chev\s*\{[^}]*width:\s*44px;[^}]*height:\s*44px;/,
   );
+  expect(coarse).toMatch(/\.lopen-open\s*\{[^}]*min-height:\s*44px;/);
   // The touch rules come after the rules they override.
   const touch = text.lastIndexOf("  .lrow-chev {");
   for (const base of [
@@ -244,6 +245,7 @@ test("the ledger's row and group buttons are touch-sized on a touch screen that 
     "\n.lrow-chev {",
     "\n.lhead > .btn {",
     "\n.lopen-btn {",
+    "\n.lopen-open {",
   ]) {
     expect(text.indexOf(base), base).toBeGreaterThan(0);
     expect(touch, base).toBeGreaterThan(text.indexOf(base));
@@ -252,11 +254,13 @@ test("the ledger's row and group buttons are touch-sized on a touch screen that 
   for (const rule of rules(css)) {
     for (const selector of rule.selectors) {
       if (
-        !/\.lrow-suggest|\.lrow-chev|\.lhead > \.btn|\.lopen-btn/.test(selector)
+        !/\.lrow-suggest|\.lrow-chev|\.lhead > \.btn|\.lopen-btn|\.lopen-open/.test(
+          selector,
+        )
       )
         continue;
       if (
-        /^(\.lrow-suggest|\.lrow-chev|\.lhead > \.btn|\.lopen-btn)$/.test(
+        /^(\.lrow-suggest|\.lrow-chev|\.lhead > \.btn|\.lopen-btn|\.lopen-open)$/.test(
           selector,
         )
       ) {

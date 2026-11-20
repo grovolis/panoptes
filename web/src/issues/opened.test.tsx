@@ -11,7 +11,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { stubApi, type Reply } from "../test-helpers";
 import type { IssueDetail, IssueRow } from "./issue";
 import { ListActions, type ListActionsValue } from "./list-actions";
-import { OpenedRow } from "./opened";
+import { OpenedRow, RowHeadline } from "./opened";
 
 const NOW = new Date(2026, 10, 20, 14, 55).getTime();
 const MIN = 60_000;
@@ -377,20 +377,78 @@ test("while it is read the well says Reading the assessment…", () => {
   show(row, { hang: true });
   const opened = document.querySelector(".lopen");
   expect(opened).toHaveTextContent("Reading the assessment…");
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "Reading the assessment…",
+  );
   expect(opened?.querySelector(".lopen-actions")).toBeNull();
 });
 
-test("a failed read shows the hub's sentence", async () => {
+test("a failed read shows the hub's sentence, announced, and still offers what can be done", async () => {
   const row = issue();
-  show(row, { status: 404, body: { detail: "No such issue." } });
+  const { value } = show(row, {
+    status: 404,
+    body: { detail: "No such issue." },
+  });
+  expect(await screen.findByRole("alert")).toHaveTextContent("No such issue.");
+  const opened = document.querySelector<HTMLElement>(".lopen");
+  expect(opened).not.toHaveTextContent("Reading the assessment…");
+  const bar = opened?.querySelector<HTMLElement>(".lopen-actions");
+  if (bar == null) throw new Error("no actions");
+  expect(
+    within(bar)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual(["Resolve", "Mute…", "Ignore…"]);
+  expect(
+    within(bar).getByRole("link", { name: "Open the issue" }),
+  ).toHaveAttribute("href", "/issues/7");
+  fireEvent.click(within(bar).getByRole("button", { name: "Resolve" }));
+  expect(value.act).toHaveBeenCalledWith([row], { kind: "resolve" }, "row");
+});
+
+test("another issue's well starts reading again rather than show the last one's", async () => {
+  const first = issue();
+  const second = issue({ id: 8, title: "another" });
+  stubApi({
+    "GET /api/issues/7": { body: detail(first) },
+    "GET /api/issues/8": { hang: true },
+  });
+  const view = render(
+    <ListActions.Provider value={actions()}>
+      <OpenedRow issue={first} now={NOW} />
+    </ListActions.Provider>,
+  );
+  await well();
+  view.rerender(
+    <ListActions.Provider value={actions()}>
+      <OpenedRow issue={second} now={NOW} />
+    </ListActions.Provider>,
+  );
   await waitFor(() => {
     expect(document.querySelector(".lopen")).toHaveTextContent(
-      "No such issue.",
+      "Reading the assessment…",
     );
   });
-  expect(document.querySelector(".lopen")).not.toHaveTextContent(
-    "Reading the assessment…",
+  expect(document.querySelector(".lopen-prose")).toBeNull();
+});
+
+test("the well's own buttons are described by the row's headline", async () => {
+  const row = issue();
+  stubApi({ "GET /api/issues/7": { body: detail(row) } });
+  render(
+    <ListActions.Provider value={actions()}>
+      <RowHeadline.Provider value="headline-7">
+        <OpenedRow issue={row} now={NOW} />
+      </RowHeadline.Provider>
+    </ListActions.Provider>,
   );
+  const opened = await well();
+  for (const name of ["Mute for a week", "Assess again", "Resolve"]) {
+    expect(within(opened).getByRole("button", { name })).toHaveAttribute(
+      "aria-describedby",
+      "headline-7",
+    );
+  }
 });
 
 test("a detail that arrives after its row was closed is dropped", async () => {

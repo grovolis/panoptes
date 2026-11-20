@@ -5,7 +5,7 @@ import { api } from "../api";
 import { clock, dayAt } from "../format";
 import { Link } from "../router";
 import { useToast } from "../toast";
-import { messageOf } from "../ui";
+import { ErrorAlert, messageOf } from "../ui";
 import {
   type Assessment,
   AssessButton,
@@ -134,6 +134,7 @@ function Day(props: { issue: IssueRow; now: number }) {
 function Suggested(props: {
   issue: IssueRow;
   verdict: Assessment;
+  describedBy?: string;
   onIgnore: () => void;
 }) {
   const { issue, verdict } = props;
@@ -149,6 +150,7 @@ function Suggested(props: {
       <button
         type="button"
         class="btn primary"
+        aria-describedby={props.describedBy}
         aria-disabled={value.busy ? "true" : undefined}
         onClick={() => {
           if (value.busy) return;
@@ -188,6 +190,7 @@ function Assessed(props: {
                 again={false}
                 onAssessed={props.onAssessed}
                 bare="btn"
+                describedBy={headline}
               />
             </>
           ) : (
@@ -223,6 +226,7 @@ function Assessed(props: {
         <Suggested
           issue={props.issue}
           verdict={verdict}
+          describedBy={headline}
           onIgnore={() => {
             setAsked(asked + 1);
           }}
@@ -236,6 +240,7 @@ function Assessed(props: {
             again
             onAssessed={props.onAssessed}
             bare="lopen-btn"
+            describedBy={headline}
           />
         )}
         <IssuePageLink issue={props.issue} class="lopen-open" />
@@ -250,7 +255,10 @@ function Assessed(props: {
 export function OpenedRow(props: { issue: IssueRow; now: number }) {
   const { issue } = props;
   const [read, setRead] = useState<Read>({ kind: "reading" });
+  const headline = useContext(RowHeadline);
   useEffect(() => {
+    // Another issue's detail is never shown under this one while it is read.
+    setRead({ kind: "reading" });
     const ask = new AbortController();
     api<IssueDetail>(
       "GET",
@@ -274,9 +282,19 @@ export function OpenedRow(props: { issue: IssueRow; now: number }) {
   return (
     <div class="lopen">
       {read.kind === "reading" && (
-        <p class="lopen-note">Reading the assessment…</p>
+        <p class="lopen-note" role="status">
+          Reading the assessment…
+        </p>
       )}
-      {read.kind === "failed" && <p class="lopen-note">{read.message}</p>}
+      {/* What can be done needs no detail, so a failed read still offers it. */}
+      {read.kind === "failed" && (
+        <>
+          <ErrorAlert message={read.message} />
+          <RowControls issue={issue} describedBy={headline}>
+            <IssuePageLink issue={issue} class="lopen-open" />
+          </RowControls>
+        </>
+      )}
       {read.kind === "read" && (
         <Assessed
           issue={issue}
