@@ -1,15 +1,13 @@
 import type { ComponentChildren } from "preact";
-import { useId, useRef, useState } from "preact/hooks";
+import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { count, dateOf, plural } from "../format";
 import { Link } from "../router";
 import { issueState } from "../states";
-import { useToast } from "../toast";
 import type { Mark } from "../ui";
 import { type IssueRow, LEVELS, relatedHref } from "./issue";
 import {
-  copyDetails,
   GroupCheck,
   RowCheck,
   RowControls,
@@ -20,6 +18,7 @@ import { IssuePageLink, RowHeadline } from "./opened";
 import { rateWords } from "./rate";
 import { Headline, headlineText, isLive, rowState } from "./row";
 import { Strip, sumHours } from "./strip";
+import type { Done } from "./undo";
 
 // One row for several issues, as the hub counts them on the page's query.
 export type Fold = { key: string; label: string; count: number };
@@ -193,7 +192,6 @@ function Suggestion(props: {
 }) {
   const { issue } = props;
   const value = useListActions();
-  const toast = useToast();
   if (value === null) return null;
   const busy = value.busy;
   if (issue.status === "resolved") {
@@ -231,12 +229,45 @@ function Suggestion(props: {
       onClick={() => {
         if (busy) return;
         if (run === "ignore") props.onIgnore(!props.ignoring);
-        else if (run === "copy") void copyDetails(issue).then(toast);
+        else if (run === "copy") value.copy(issue);
         else void value.act([issue], run, "row");
       }}
     >
       {suggested.label}
     </button>
+  );
+}
+
+// What the row's own action did, where its suggestion was, with Undo when
+// it can be taken back.
+function DoneSlot(props: {
+  issue: IssueRow;
+  done: Done;
+  describedBy: string;
+  undo: (id: number) => void;
+  busy: boolean;
+}) {
+  const { issue, done } = props;
+  return (
+    <>
+      <span class="lrow-done">
+        <span class="lrow-done-mark" aria-hidden="true" />
+        {done.words}
+      </span>
+      {done.undo !== null && (
+        <button
+          type="button"
+          class="lrow-undo"
+          aria-describedby={props.describedBy}
+          aria-disabled={props.busy ? "true" : undefined}
+          onClick={() => {
+            if (!props.busy) props.undo(issue.id);
+          }}
+        >
+          Undo
+        </button>
+      )}
+    </>
   );
 }
 
@@ -265,6 +296,16 @@ export function LedgerRow(props: {
   const fresh = context.since !== null && issue.first_seen_ms > context.since;
   const { rate, aside } = rateWords(issue, context.now);
   const failure = value?.failures.get(issue.id);
+  const done = value?.done.get(issue.id);
+  const slot = useRef<HTMLDivElement>(null);
+  // The suggestion pressed is gone once the row says what was done, so the
+  // focus it had goes on to Undo, or the chevron beside it.
+  const shown = done !== undefined;
+  useEffect(() => {
+    const active = document.activeElement;
+    if (!shown || (active !== null && active !== document.body)) return;
+    slot.current?.querySelector<HTMLElement>(".lrow-undo, .lrow-chev")?.focus();
+  }, [shown]);
   return (
     <li class="lrow" data-issue={String(issue.id)}>
       <div class="lrow-main">
@@ -301,14 +342,24 @@ export function LedgerRow(props: {
             <span class="lrow-aside">{aside}</span>
           </div>
         </div>
-        <div class="lrow-do">
-          <Suggestion
-            issue={issue}
-            describedBy={headlineId}
-            ignoring={ignoring}
-            onIgnore={setIgnoring}
-            button={suggest}
-          />
+        <div class="lrow-do" ref={slot}>
+          {done !== undefined && value !== null ? (
+            <DoneSlot
+              issue={issue}
+              done={done}
+              describedBy={headlineId}
+              undo={value.undo}
+              busy={value.busy}
+            />
+          ) : (
+            <Suggestion
+              issue={issue}
+              describedBy={headlineId}
+              ignoring={ignoring}
+              onIgnore={setIgnoring}
+              button={suggest}
+            />
+          )}
           <Chevron
             open={props.open}
             label={label}

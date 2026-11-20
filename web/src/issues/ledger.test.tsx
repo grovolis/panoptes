@@ -59,6 +59,10 @@ function actions(over: Partial<ListActionsValue> = {}): ListActionsValue {
     failures: new Map(),
     opened: vi.fn(),
     selectAll: vi.fn(),
+    done: new Map(),
+    undo: vi.fn(),
+    undoLast: vi.fn(),
+    copy: vi.fn(),
     ...over,
   };
 }

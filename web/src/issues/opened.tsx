@@ -4,7 +4,6 @@ import { useContext, useEffect, useState } from "preact/hooks";
 import { api } from "../api";
 import { clock, dayAt } from "../format";
 import { Link } from "../router";
-import { useToast } from "../toast";
 import { ErrorAlert, messageOf } from "../ui";
 import {
   type Assessment,
@@ -14,12 +13,7 @@ import {
   linesOf,
   Redacted,
 } from "./issue";
-import {
-  copyDetails,
-  RowControls,
-  rowSuggestion,
-  useListActions,
-} from "./list-actions";
+import { RowControls, rowSuggestion, useListActions } from "./list-actions";
 import { rateWords } from "./rate";
 import { isLive } from "./row";
 import { Strip } from "./strip";
@@ -143,7 +137,6 @@ function Suggested(props: {
 }) {
   const { issue, verdict } = props;
   const value = useListActions();
-  const toast = useToast();
   const suggested = rowSuggestion({ ...issue, action: verdict.action });
   if (value === null || suggested === null) return null;
   const { run } = suggested;
@@ -159,7 +152,7 @@ function Suggested(props: {
         onClick={() => {
           if (value.busy) return;
           if (run === "ignore") props.onIgnore();
-          else if (run === "copy") void copyDetails(issue).then(toast);
+          else if (run === "copy") value.copy(issue);
           else void value.act([issue], run, "row");
         }}
       >

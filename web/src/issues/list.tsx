@@ -69,6 +69,8 @@ import {
 } from "./head";
 import {
   BulkBar,
+  COPIED_DETAILS,
+  copyDetails,
   type ListAction,
   ListActions,
   type ListActionsValue,
@@ -76,6 +78,7 @@ import {
   GroupCheck,
   runAction,
 } from "./list-actions";
+import { type Done, doneWords, undoOf } from "./undo";
 
 type Status = "open" | "resolved" | "all";
 
@@ -1029,7 +1032,15 @@ function applyRefocus(want: Refocus) {
   const items = rowItems();
   const same = items.find((li) => li.dataset.issue === String(want.id));
   if (same !== undefined && want.scope === "row") {
-    same.querySelector<HTMLElement>("input[type=checkbox]")?.focus();
+    // A row kept in place keeps the focus it has; one whose pressed button
+    // has gone gives it to what took the button's place.
+    const active = document.activeElement;
+    if (active !== null && active.isConnected && same.contains(active)) return;
+    (
+      same.querySelector<HTMLElement>(".lrow-undo") ??
+      same.querySelector<HTMLElement>(".lrow-suggest") ??
+      same.querySelector<HTMLElement>("input[type=checkbox]")
+    )?.focus();
     return;
   }
   const active = document.activeElement;
@@ -1045,6 +1056,77 @@ function applyRefocus(want: Refocus) {
   const box = next?.querySelector<HTMLElement>("input[type=checkbox]");
   if (box !== undefined && box !== null) box.focus();
   else document.querySelector<HTMLElement>(".issue-list .result")?.focus();
+}
+
+// A row that says what its own action did, held where it was shown: its
+// group (null in a list not grouped by what to do), its place there, the row
+// as it was drawn, the hub's answer, and the hub's read it was done after.
+// `through` is the first later read of the hub's its group was read after.
+type Kept = Done & {
+  row: IssueRow;
+  answer: IssueRow;
+  bucket: Bucket | null;
+  index: number;
+  run: number | null;
+  through?: { run: number | null };
+};
+
+function whereShown(
+  shown: Shown,
+  id: number,
+): { bucket: Bucket | null; index: number } | null {
+  if (shown.kind !== "shown") return null;
+  const { cards, issues } = shown.page;
+  if (cards === undefined) {
+    const index = issues.findIndex((r) => r.id === id);
+    return index < 0 ? null : { bucket: null, index };
+  }
+  for (const bucket of BUCKETS) {
+    const index = cards[bucket].rows.findIndex((r) => r.id === id);
+    if (index >= 0) return { bucket, index };
+  }
+  return null;
+}
+
+// What a read of the groups given leaves of the rows held: kept through the
+// first later read of the hub's, so that the owner has a whole read to take
+// it back, and let go at the one after.
+function settleKept(
+  kept: ReadonlyMap<number, Kept>,
+  read: (bucket: Bucket | null) => boolean,
+  run: number | null,
+): ReadonlyMap<number, Kept> {
+  const next = new Map<number, Kept>();
+  for (const [id, k] of kept) {
+    if (!read(k.bucket) || run === k.run) next.set(id, k);
+    else if (k.through === undefined) next.set(id, { ...k, through: { run } });
+    else if (k.through.run === run) next.set(id, k);
+  }
+  return next;
+}
+
+// The rows held, each at its place in its group as drawn, and nowhere else
+// a read put it.
+function placeKept(page: Page, kept: ReadonlyMap<number, Kept>): Page {
+  if (kept.size === 0) return page;
+  const order = [...kept.values()].sort((a, b) => a.index - b.index);
+  const put = (rows: IssueRow[], bucket: Bucket | null): IssueRow[] => {
+    const out = rows.filter((r) => !kept.has(r.id));
+    for (const k of order) {
+      if (k.bucket === bucket) {
+        out.splice(Math.min(k.index, out.length), 0, k.row);
+      }
+    }
+    return out;
+  };
+  if (page.cards === undefined) {
+    return { ...page, issues: put(page.issues, null) };
+  }
+  const cards = { ...page.cards };
+  for (const bucket of BUCKETS) {
+    cards[bucket] = { ...cards[bucket], rows: put(cards[bucket].rows, bucket) };
+  }
+  return { ...page, cards, issues: BUCKETS.flatMap((b) => cards[b].rows) };
 }
 
 export function IssueList(props: { onNeeds?: (n: number) => void }) {
@@ -1068,6 +1150,35 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
     new Map(),
   );
   const refocus = useRef<Refocus | null>(null);
+  // The rows that say what their own action did, latest last; kept in a ref
+  // too for the reads that end after a render.
+  const [done, setDoneState] = useState<ReadonlyMap<number, Kept>>(new Map());
+  const doneNow = useRef<ReadonlyMap<number, Kept>>(new Map());
+  function setDone(next: ReadonlyMap<number, Kept>) {
+    doneNow.current = next;
+    setDoneState(next);
+  }
+  function dropDone(ids: number[]) {
+    if (!ids.some((id) => doneNow.current.has(id))) return;
+    const next = new Map(doneNow.current);
+    for (const id of ids) next.delete(id);
+    setDone(next);
+  }
+  // Said on the row where it is drawn now, as the latest change.
+  function putDone(issue: IssueRow, answer: IssueRow, what: Done) {
+    const place = whereShown(shownNow.current, issue.id);
+    if (place === null) return;
+    const next = new Map(doneNow.current);
+    next.delete(issue.id);
+    next.set(issue.id, {
+      ...what,
+      row: issue,
+      answer,
+      ...place,
+      run: runNow.current,
+    });
+    setDone(next);
+  }
   // A resolved row's related issues still open, offered for resolving too.
   const [offer, setOffer] = useState<IssueRow | null>(null);
   // A group being cleared at once, read whole and waiting for the owner's
@@ -1162,6 +1273,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
     // Ticked rows belong to the filters they were ticked under.
     setSelected(new Set());
     setFailures(new Map());
+    setDone(new Map());
     setOffer(null);
     void load();
   }, [key, look.answered]);
@@ -1200,26 +1312,36 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
     const limit = Math.min(MAX_LIST, Math.max(PAGE_SIZE, rows));
     const filtersNow = currentFilters();
     const since = sinceNow.current;
+    const run = runNow.current;
     try {
       const cards = now.kind === "shown" ? now.page.cards : undefined;
-      const page =
-        todoMode(filtersNow) && cards !== undefined
-          ? await readCards(
-              filtersNow,
-              Object.fromEntries(
-                BUCKETS.filter((b) => cards[b].read).map((b) => [
-                  b,
-                  Math.max(FIRST_ROWS, cards[b].rows.length),
-                ]),
-              ),
-              controller.signal,
-              cards,
-              since,
-            )
-          : await readList(filtersNow, limit, controller.signal, since);
+      const grouped = todoMode(filtersNow) && cards !== undefined;
+      const read = new Set(
+        cards === undefined ? [] : BUCKETS.filter((b) => cards[b].read),
+      );
+      const page = grouped
+        ? await readCards(
+            filtersNow,
+            Object.fromEntries(
+              [...read].map((b) => [
+                b,
+                Math.max(FIRST_ROWS, cards[b].rows.length),
+              ]),
+            ),
+            controller.signal,
+            cards,
+            since,
+          )
+        : await readList(filtersNow, limit, controller.signal, since);
       if (!controller.signal.aborted) {
         markRead(page);
-        setShown({ kind: "shown", page });
+        const kept = settleKept(
+          doneNow.current,
+          (b) => (b === null ? !grouped : read.has(b)),
+          run,
+        );
+        setDone(kept);
+        setShown({ kind: "shown", page: placeKept(page, kept) });
       }
     } catch (caught) {
       if (!controller.signal.aborted) toast(messageOf(caught));
@@ -1247,11 +1369,23 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
     setResult(null);
     setFailures(new Map());
     setOffer(null);
+    // The latest the hub said of a row acted on again, to take back to.
+    const before = doneNow.current.get(lead.id)?.answer ?? lead;
+    // Acted on again, a row no longer says what was done before.
+    dropDone(targets.map((t) => t.id));
     try {
       const outcome = await runAction(targets, action);
       outcome.skipped += skipped;
       const text = outcomeText(action, outcome);
       setResult(text);
+      // A row's own action is said on the row, which stays where it is.
+      const [answer] = outcome.done;
+      if (scope === "row" && answer !== undefined) {
+        putDone(lead, answer, {
+          words: doneWords(action),
+          undo: undoOf(action, before, answer),
+        });
+      }
       // What a resolve closed can be opened again from the toast.
       const undone = outcome.done;
       const resolvedSome = action.kind === "resolve" && undone.length > 0;
@@ -1337,10 +1471,54 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
     }
   }
 
+  // Takes back what a row says was done, then reads the list again with the
+  // row back as the hub has it.
+  async function undo(id: number) {
+    const entry = doneNow.current.get(id);
+    if (entry?.undo == null || actingNow.current) return;
+    setActing(true);
+    actingNow.current = true;
+    setResult(null);
+    setFailures(new Map());
+    setOffer(null);
+    try {
+      await entry.undo();
+      dropDone([id]);
+      setResult("Undone.");
+      setSourcesRead((n) => n + 1);
+      refocus.current = { scope: "row", id, index: entry.index };
+      await refresh();
+    } catch (caught) {
+      setFailures(new Map([[id, messageOf(caught)]]));
+    } finally {
+      setActing(false);
+      actingNow.current = false;
+    }
+  }
+
   const actions: ListActionsValue = {
     selected,
     busy: acting,
     failures,
+    done,
+    undo: (id) => {
+      void undo(id);
+    },
+    undoLast: () => {
+      const latest = [...doneNow.current.entries()]
+        .reverse()
+        .find(([, k]) => k.undo !== null);
+      if (latest !== undefined) void undo(latest[0]);
+    },
+    // The write is asked for within the press, as Safari needs.
+    copy: (issue) => {
+      void copyDetails(issue).then((message) => {
+        toast(message);
+        if (message !== COPIED_DETAILS) return;
+        const answer = doneNow.current.get(issue.id)?.answer ?? issue;
+        putDone(issue, answer, { words: doneWords("copy"), undo: null });
+      });
+    },
     act,
     selectAll: (rows, loadMore) => {
       ticked.current = true;
@@ -1473,12 +1651,15 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
       if (controller.signal.aborted) return;
       setShown({
         kind: "shown",
-        page: keepSince(
-          {
-            ...next,
-            issues: [...page.issues, ...next.issues],
-          },
-          page,
+        page: placeKept(
+          keepSince(
+            {
+              ...next,
+              issues: [...page.issues, ...next.issues],
+            },
+            page,
+          ),
+          doneNow.current,
         ),
       });
       setResult(
@@ -1551,14 +1732,17 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
       const added = card.rows.length - latest.page.cards[bucket].rows.length;
       setShown({
         kind: "shown",
-        page: keepSince(
-          pageOfCards(
-            cards,
-            unionFolds(...BUCKETS.map((b) => cards[b].folds)),
-            last.totals,
-            offsetOf(last),
+        page: placeKept(
+          keepSince(
+            pageOfCards(
+              cards,
+              unionFolds(...BUCKETS.map((b) => cards[b].folds)),
+              last.totals,
+              offsetOf(last),
+            ),
+            latest.page,
           ),
-          latest.page,
+          doneNow.current,
         ),
       });
       setResult(

@@ -1328,12 +1328,18 @@ test("resolving from a row asks the hub, reads the list again and says so", asyn
   fireEvent.click(
     within(rowOf("Disk is slow")).getByRole("button", { name: "Resolve" }),
   );
-  expect(await screen.findByText("No open issues.")).toBeInTheDocument();
+  await waitFor(() => {
+    expect(fetched.to("GET /api/issues")).toHaveLength(2);
+  });
   expect(fetched.to("POST /api/issues/9/resolve")).toHaveLength(1);
   const gets = fetched.to("GET /api/issues");
-  expect(gets).toHaveLength(2);
   expect(query(gets[1] as Call).limit).toBe("50");
-  expect(screen.getByRole("status")).toHaveTextContent("Resolved 1.");
+  await waitFor(() => {
+    expect(screen.getByRole("status")).toHaveTextContent("Resolved 1.");
+  });
+  // Held in place until a later read, so the next row stays where it was.
+  expect(doneOf(rowOf("Disk is slow"))).toHaveTextContent("Resolved");
+  expect(screen.queryByText("No open issues.")).toBeNull();
 });
 
 test("a suggested mute from a row sends the time it names", async () => {
@@ -1706,7 +1712,7 @@ test("an issue that failed in a bulk action stays ticked and says why on its row
   );
 });
 
-test("after a row's action the focus goes on to the next row, or stays on the row", async () => {
+test("after a row's own action the focus goes to its Undo, or stays where it was in the row", async () => {
   let reads = 0;
   open(
     () => {
@@ -1742,27 +1748,40 @@ test("after a row's action the focus goes on to the next row, or stays on the ro
   });
   resolve.focus();
   fireEvent.click(resolve);
+  // The suggestion pressed has gone; Undo is in its place.
   await waitFor(() => {
     expect(document.activeElement).toBe(
-      screen.getByRole("checkbox", { name: "Select Fan is loud" }),
+      within(rowOf("Disk is slow")).getByRole("button", { name: /^Undo/ }),
     );
   });
-  fireEvent.click(
-    within(rowOf("Fan is loud")).getByRole("button", {
-      name: "Mute for an hour",
-    }),
+  await waitFor(() => {
+    expect(screen.getByRole("status")).toHaveTextContent("Resolved 1");
+  });
+  expect(document.activeElement).toBe(
+    within(rowOf("Disk is slow")).getByRole("button", { name: /^Undo/ }),
   );
+  // From the opened row, the focus stays on the button pressed.
+  fireEvent.click(await rowWords("Fan is loud"));
+  const well = await waitFor(() => {
+    const found =
+      rowOf("Fan is loud").querySelector<HTMLElement>(".lopen-actions");
+    if (found === null) throw new Error("not opened");
+    return found;
+  });
+  const mute = within(well).getByRole("button", { name: "Mute…" });
+  mute.focus();
+  fireEvent.click(mute);
+  fireEvent.click(within(well).getByRole("button", { name: "1 hour" }));
   await waitFor(() => {
     expect(screen.getByRole("status")).toHaveTextContent("Muted 1");
   });
   await waitFor(() => {
-    expect(document.activeElement).toBe(
-      screen.getByRole("checkbox", { name: "Select Fan is loud" }),
-    );
+    expect(doneOf(rowOf("Fan is loud"))).toHaveTextContent("Muted for an hour");
   });
+  expect(rowOf("Fan is loud").contains(document.activeElement)).toBe(true);
 });
 
-test("after the last row's action the focus goes to the fold before it, not into its lines", async () => {
+test("after a bulk action on the last row the focus goes to the fold before it, not into its lines", async () => {
   const key = "4:repair:new";
   const members = [0, 1].map((n) =>
     row({
@@ -1796,7 +1815,13 @@ test("after the last row's action the focus goes to the fold before it, not into
     screen.getByRole("link", { name: "and 3 more of the same kind" }),
   ).toBeVisible();
   fireEvent.click(
-    within(rowOf("Disk is slow")).getByRole("button", { name: "Resolve" }),
+    screen.getByRole("checkbox", { name: "Select Disk is slow" }),
+  );
+  fireEvent.click(
+    within(screen.getByRole("group", { name: "Selected issues" })).getByRole(
+      "button",
+      { name: "Resolve" },
+    ),
   );
   // The last row left is the fold itself: its members are lines, not rows.
   await waitFor(() => {
@@ -1933,10 +1958,12 @@ test("the tab's count follows the list after an action", async () => {
   fireEvent.click(
     within(rowOf("Disk is slow")).getByRole("button", { name: "Resolve" }),
   );
-  await screen.findByText("No open issues.");
+  // The row is held where it was, saying what was done, while the counts
+  // are the hub's.
   await waitFor(() => {
     expect(document.querySelector(".needs-count")).toBeNull();
   });
+  expect(doneOf(rowOf("Disk is slow"))).toHaveTextContent("Resolved");
 });
 
 test("ticks given before the list draws again all count", async () => {
@@ -2337,6 +2364,332 @@ test("copy details for your agent reads them and copies them", async () => {
   await waitFor(() => {
     expect(writeText).toHaveBeenCalledWith("The details.");
   });
+});
+
+// --- what was done, and Undo --------------------------------------------------------------
+
+// The titles of a group's rows, in order.
+function titlesIn(bucket: string): string[] {
+  const group = document.querySelector(`.igroup.${bucket}`);
+  return [
+    ...(group?.querySelectorAll(".lrow[data-issue] .lrow-headline") ?? []),
+  ].map((h) => h.textContent);
+}
+
+function doneOf(li: HTMLElement): HTMLElement | null {
+  return li.querySelector<HTMLElement>(".lrow-done");
+}
+
+// Presses a row's Undo once the list has finished what it was doing.
+async function pressUndo(title: string) {
+  const undo = await waitFor(() => {
+    const found = within(rowOf(title)).getByRole("button", { name: /^Undo/ });
+    expect(found).not.toHaveAttribute("aria-disabled");
+    return found;
+  });
+  fireEvent.click(undo);
+}
+
+test("an accepted suggestion shows what was done and Undo, and the row stays where it was", async () => {
+  let reads = 0;
+  const proxy = row({ id: 9, title: "Proxy drops", action: "mute_week" });
+  const fan = row({ id: 8, title: "Fan is loud" });
+  const fetched = open(
+    () => {
+      reads += 1;
+      // Muted, the hub no longer lists it first.
+      return page(reads === 1 ? [proxy, fan] : [fan]);
+    },
+    "/issues?group=none",
+    streamsDashboard(),
+    {
+      "POST /api/issues/9/mute": {
+        body: row({ id: 9, title: "Proxy drops", muted: true }),
+      },
+    },
+  );
+  const li = await findRow("Proxy drops");
+  fireEvent.click(within(li).getByRole("button", { name: "Mute for a week" }));
+  await waitFor(() => {
+    expect(doneOf(rowOf("Proxy drops"))).toHaveTextContent("Muted for a week");
+  });
+  await waitFor(() => {
+    expect(fetched.to("GET /api/issues")).toHaveLength(2);
+  });
+  const kept = rowOf("Proxy drops");
+  expect(
+    [...document.querySelectorAll<HTMLElement>(".lrow[data-issue]")].map(
+      (r) => r.dataset.issue,
+    ),
+  ).toEqual(["9", "8"]);
+  expect(kept.querySelector(".lrow-suggest")).toBeNull();
+  expect(within(kept).getByRole("button", { name: /^Undo/ })).toBeVisible();
+  // As it was before the press: no mute is said beside its headline.
+  expect(kept.querySelector(".lrow-l1 .fact")).toBeNull();
+  // The toast is kept, with its own offer.
+  expect(toast()).toHaveTextContent("Muted 1 for a week.");
+});
+
+test("Undo puts the row back as it was", async () => {
+  let muted = false;
+  const fetched = open(
+    () =>
+      page([row({ id: 9, title: "Proxy drops", action: "mute_week", muted })]),
+    "/issues?group=none",
+    streamsDashboard(),
+    {
+      "POST /api/issues/9/mute": () => {
+        muted = true;
+        return { body: row({ id: 9, title: "Proxy drops", muted: true }) };
+      },
+      "POST /api/issues/9/unmute": () => {
+        muted = false;
+        return { body: row({ id: 9, title: "Proxy drops" }) };
+      },
+    },
+  );
+  fireEvent.click(
+    within(await findRow("Proxy drops")).getByRole("button", {
+      name: "Mute for a week",
+    }),
+  );
+  await pressUndo("Proxy drops");
+  await waitFor(() => {
+    expect(doneOf(rowOf("Proxy drops"))).toBeNull();
+  });
+  expect(fetched.to("POST /api/issues/9/unmute")).toHaveLength(1);
+  await waitFor(() => {
+    expect(fetched.to("GET /api/issues")).toHaveLength(3);
+  });
+  expect(rowOf("Proxy drops").querySelector(".lrow-suggest")).toHaveTextContent(
+    "Mute for a week",
+  );
+});
+
+test("a suggested ignore says the rule was added, and Undo removes it and reopens", async () => {
+  const fetched = ungrouped(
+    [row({ id: 3, title: "ignore me", action: "ignore_pattern" })],
+    {
+      "POST /api/issues/3/ignore": {
+        body: { ...row({ id: 3, status: "resolved" }), rule_id: 31 },
+      },
+      "DELETE /api/ignore-rules/31": { status: 204 },
+      "POST /api/issues/3/reopen": {
+        body: { ...row({ id: 3 }), changed: true },
+      },
+    },
+  );
+  fireEvent.click(
+    (await findRow("ignore me")).querySelector(".lrow-suggest") as HTMLElement,
+  );
+  press("Ignore the pattern");
+  await waitFor(() => {
+    expect(doneOf(rowOf("ignore me"))).toHaveTextContent("Ignore rule added");
+  });
+  await pressUndo("ignore me");
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/3/reopen")).toHaveLength(1);
+  });
+  expect(
+    fetched.calls
+      .filter((c) => c.method !== "GET" && c.path !== "/api/issues/looked")
+      .map((c) => `${c.method} ${c.path}`),
+  ).toEqual([
+    "POST /api/issues/3/ignore",
+    "DELETE /api/ignore-rules/31",
+    "POST /api/issues/3/reopen",
+  ]);
+});
+
+test("a press in the opened row marks the row done the same way", async () => {
+  ungrouped([row({ id: 9, title: "Disk is slow", action: "resolve" })], {
+    "GET /api/issues/9": detailOf({ id: 9, title: "Disk is slow" }),
+    "POST /api/issues/9/resolve": {
+      body: { ...row({ id: 9, status: "resolved" }), changed: true },
+    },
+  });
+  fireEvent.click(await rowWords("Disk is slow"));
+  const well = await waitFor(() => {
+    const found =
+      rowOf("Disk is slow").querySelector<HTMLElement>(".lopen-actions");
+    if (found === null) throw new Error("not opened");
+    return found;
+  });
+  fireEvent.click(within(well).getByRole("button", { name: "Resolve" }));
+  await waitFor(() => {
+    expect(doneOf(rowOf("Disk is slow"))).toHaveTextContent("Resolved");
+  });
+  expect(
+    within(rowOf("Disk is slow")).getByRole("button", { name: /^Undo/ }),
+  ).toBeVisible();
+});
+
+test("a bulk action from the bar marks no row", async () => {
+  ungrouped([row({ id: 9, title: "Disk is slow", action: "resolve" })], {
+    "POST /api/issues/9/resolve": {
+      body: { ...row({ id: 9, status: "resolved" }), changed: true },
+    },
+  });
+  await findRow("Disk is slow");
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: "Select Disk is slow" }),
+  );
+  fireEvent.click(
+    within(screen.getByRole("group", { name: "Selected issues" })).getByRole(
+      "button",
+      { name: "Resolve" },
+    ),
+  );
+  await waitFor(() => {
+    expect(screen.getByRole("status")).toHaveTextContent("Resolved 1.");
+  });
+  expect(document.querySelector(".lrow-done")).toBeNull();
+});
+
+test('a copy shows "Details copied" and no Undo', async () => {
+  const writeText = vi.fn(() => Promise.resolve());
+  Object.defineProperty(navigator, "clipboard", {
+    value: { writeText },
+    configurable: true,
+  });
+  ungrouped([row({ id: 7, title: "fix me", action: "fix" })], {
+    "GET /api/issues/7": {
+      body: { ...row({ id: 7 }), agent_details: "The details." },
+    },
+  });
+  fireEvent.click(
+    (await findRow("fix me")).querySelector(".lrow-suggest") as HTMLElement,
+  );
+  await waitFor(() => {
+    expect(doneOf(rowOf("fix me"))).toHaveTextContent("Details copied");
+  });
+  expect(
+    within(rowOf("fix me")).queryByRole("button", { name: /^Undo/ }),
+  ).toBeNull();
+});
+
+test("details that could not be copied mark nothing done", async () => {
+  Object.defineProperty(navigator, "clipboard", {
+    value: { writeText: () => Promise.reject(new Error("No.")) },
+    configurable: true,
+  });
+  ungrouped([row({ id: 7, title: "fix me", action: "fix" })], {
+    "GET /api/issues/7": {
+      body: { ...row({ id: 7 }), agent_details: "The details." },
+    },
+  });
+  fireEvent.click(
+    (await findRow("fix me")).querySelector(".lrow-suggest") as HTMLElement,
+  );
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("could not be copied");
+  });
+  expect(doneOf(rowOf("fix me"))).toBeNull();
+});
+
+type MovingHub = {
+  fetched: ReturnType<typeof open>;
+  liveReads: () => number;
+};
+
+// Muted, the hub would put the proxy's issue under Can wait.
+function movingHub(): MovingHub {
+  const attention = (last: number) => ({
+    body: {
+      needs: 0,
+      last_run_ms: last,
+      next_run_ms: Date.now() + 10 * 60_000,
+      interval_seconds: 300,
+    },
+  });
+  let muted = false;
+  let live = 0;
+  const proxy = () =>
+    row({
+      id: 9,
+      title: "Proxy drops",
+      status: "open",
+      action: "mute_week",
+      muted,
+    });
+  const fan = row({ id: 8, title: "Fan is loud", status: "open" });
+  const fetched = open(
+    (call) => {
+      if (query(call).bucket === "live") live += 1;
+      return byBucket(
+        muted ? { live: [fan], wait: [proxy()] } : { live: [proxy(), fan] },
+      )(call);
+    },
+    "/issues",
+    streamsDashboard(),
+    {
+      "GET /api/attention": [
+        attention(1_000),
+        attention(2_000),
+        attention(3_000),
+      ],
+      "POST /api/issues/9/mute": () => {
+        muted = true;
+        return { body: proxy() };
+      },
+    },
+  );
+  return { fetched, liveReads: () => live };
+}
+
+async function muteProxy(hub: MovingHub) {
+  await rowWords("Proxy drops");
+  await waitFor(() => {
+    expect(hub.fetched.to("GET /api/attention").length).toBeGreaterThanOrEqual(
+      1,
+    );
+  });
+  fireEvent.click(
+    within(rowOf("Proxy drops")).getByRole("button", {
+      name: "Mute for a week",
+    }),
+  );
+  await waitFor(() => {
+    expect(doneOf(rowOf("Proxy drops"))).toHaveTextContent("Muted for a week");
+  });
+}
+
+// The hub reads once more, and the list after it.
+async function hubReads(hub: MovingHub, times: number) {
+  const before = hub.liveReads();
+  fireEvent.focus(window);
+  await waitFor(() => {
+    expect(hub.fetched.to("GET /api/attention").length).toBeGreaterThanOrEqual(
+      times,
+    );
+  });
+  await waitFor(() => {
+    expect(hub.liveReads()).toBeGreaterThan(before);
+  });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+}
+
+test("a hub read while a row shows what was done neither moves nor doubles it", async () => {
+  const hub = movingHub();
+  await muteProxy(hub);
+  expect(titlesIn("live")).toEqual(["Proxy drops", "Fan is loud"]);
+  await hubReads(hub, 2);
+  expect(titlesIn("live")).toEqual(["Proxy drops", "Fan is loud"]);
+  expect(titlesIn("wait")).toEqual([]);
+  expect(document.querySelectorAll('.lrow[data-issue="9"]')).toHaveLength(1);
+  expect(doneOf(rowOf("Proxy drops"))).toHaveTextContent("Muted for a week");
+});
+
+test("the next read after that clears the slot", async () => {
+  const hub = movingHub();
+  await muteProxy(hub);
+  await hubReads(hub, 2);
+  await hubReads(hub, 3);
+  await waitFor(() => {
+    expect(titlesIn("live")).toEqual(["Fan is loud"]);
+  });
+  expect(titlesIn("wait")).toEqual(["Proxy drops"]);
+  expect(document.querySelector(".lrow-done")).toBeNull();
 });
 
 test("a fold row leads with its topic and its lead's summary over the members' hours", async () => {

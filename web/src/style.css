@@ -3942,6 +3942,40 @@ td.title a {
   cursor: not-allowed;
 }
 
+/* What the row's own action did, in place of its suggestion. */
+.lrow-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink2);
+  font-size: var(--t-13);
+}
+
+.lrow-done-mark {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--ink2);
+}
+
+.lrow-undo {
+  min-height: 32px;
+  padding: 0 var(--s2);
+  border: 0;
+  background: transparent;
+  color: var(--link);
+  font: inherit;
+  font-size: var(--t-13);
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.lrow-undo[aria-disabled="true"] {
+  color: var(--ink2);
+  cursor: not-allowed;
+}
+
 .lrow-chev {
   display: grid;
   flex: none;
@@ -4291,6 +4325,11 @@ td.title a {
   .lrow-chev {
     width: 44px;
     height: 44px;
+  }
+
+  .lrow-undo {
+    min-width: 44px;
+    min-height: 44px;
   }
 
   /* One line each, so the line's height centres it and a member's name

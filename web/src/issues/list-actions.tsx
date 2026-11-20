@@ -9,6 +9,7 @@ import { Button, messageOf } from "../ui";
 import { MUTES } from "./actions";
 import { ReasonField, reasonOf } from "./reason";
 import type { IssueRow, Pin } from "./issue";
+import type { Done } from "./undo";
 
 export type ListAction =
   | { kind: "resolve" }
@@ -17,8 +18,12 @@ export type ListAction =
   | { kind: "pin"; pin: Pin; label: string }
   | { kind: "reopen" };
 
+// The hub's answer to one action on one issue: the row as it is now, with
+// the rule an ignore added, null when the rule was already there.
+export type Answer = IssueRow & { changed?: boolean; rule_id?: number | null };
+
 export type Outcome = {
-  done: IssueRow[];
+  done: Answer[];
   skipped: number;
   failed: { issue: IssueRow; message: string }[];
 };
@@ -64,11 +69,7 @@ export async function runAction(
             ? why
             : undefined;
     try {
-      const after = await api<IssueRow & { changed?: boolean }>(
-        "POST",
-        path(issue, action),
-        body,
-      );
+      const after = await api<Answer>("POST", path(issue, action), body);
       // Resolved by a pass or another tab before this request came.
       if (after.changed === false) outcome.skipped += 1;
       else outcome.done.push(after);
@@ -144,7 +145,7 @@ export function rowSuggestion(issue: IssueRow): Suggested | null {
 const CANNOT_COPY_DETAILS =
   "The details could not be copied here. Open the issue to copy them.";
 
-const COPIED_DETAILS = "Copied the details for your agent.";
+export const COPIED_DETAILS = "Copied the details for your agent.";
 
 function detailsOf(issue: IssueRow): Promise<string> {
   return api<{ agent_details?: string | null }>(
@@ -219,6 +220,14 @@ export type ListActionsValue = {
   // Ticks every row given, or takes the ticks off when all are ticked; `more`
   // reads the rest of a group not yet shown, which are ticked as they come.
   selectAll: (rows: IssueRow[], more?: () => Promise<IssueRow[]>) => void;
+  // What a row's own action did, said where its suggestion was until the
+  // row's group is read again after a later read of the hub's.
+  done: ReadonlyMap<number, Done>;
+  undo: (id: number) => void;
+  // Takes back the latest change that can be taken back.
+  undoLast: () => void;
+  // Copies a row's details for an agent, and says so on the row once copied.
+  copy: (issue: IssueRow) => void;
 };
 
 // A tick box over a whole group of rows: ticked when every row is, mixed

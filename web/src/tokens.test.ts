@@ -238,6 +238,10 @@ test("the ledger's row and group buttons are touch-sized on a touch screen that 
     /\.lrow-chev\s*\{[^}]*width:\s*44px;[^}]*height:\s*44px;/,
   );
   expect(coarse).toMatch(/\.lopen-open\s*\{[^}]*min-height:\s*44px;/);
+  // Undo, beside what a row says was done.
+  expect(coarse).toMatch(
+    /\.lrow-undo\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/,
+  );
   // A fold's member names and the link to its rest, which keep the name's
   // ellipsis.
   expect(coarse).toMatch(
@@ -248,6 +252,7 @@ test("the ledger's row and group buttons are touch-sized on a touch screen that 
   for (const base of [
     "\n.lrow-suggest {",
     "\n.lrow-chev {",
+    "\n.lrow-undo {",
     "\n.lhead > .btn {",
     "\n.lopen-btn {",
     "\n.lopen-open {",
@@ -261,13 +266,13 @@ test("the ledger's row and group buttons are touch-sized on a touch screen that 
   for (const rule of rules(css)) {
     for (const selector of rule.selectors) {
       if (
-        !/\.lrow-suggest|\.lrow-chev|\.lhead > \.btn|\.lopen-btn|\.lopen-open|\.lfold-name|\.lrow-under > a/.test(
+        !/\.lrow-suggest|\.lrow-chev|\.lrow-undo|\.lhead > \.btn|\.lopen-btn|\.lopen-open|\.lfold-name|\.lrow-under > a/.test(
           selector,
         )
       )
         continue;
       if (
-        /^(\.lrow-suggest|\.lrow-chev|\.lhead > \.btn|\.lopen-btn|\.lopen-open|\.lfold-name|\.lrow-under > a)$/.test(
+        /^(\.lrow-suggest|\.lrow-chev|\.lrow-undo|\.lhead > \.btn|\.lopen-btn|\.lopen-open|\.lfold-name|\.lrow-under > a)$/.test(
           selector,
         )
       ) {
