@@ -743,6 +743,9 @@ function Details(props: {
   );
 }
 
+// How many related issues the panel lists before linking to the rest.
+const RELATED_SHOWN = 5;
+
 // Where the related issues are listed as a set.
 export function relatedHref(issue: IssueRow): string {
   const query = new URLSearchParams({
@@ -797,22 +800,28 @@ function Related(props: {
         </div>
       )}
       <ul class="related">
-        {related.map((other) => {
+        {related.slice(0, RELATED_SHOWN).map((other) => {
           const [mark, word] = issueState(other);
           return (
             <li key={other.id}>
+              {/* The assessment's one line reads better in a narrow column
+                  than a masked log line; the title stands in without one. */}
               <Link href={`/issues/${String(other.id)}`}>
-                <Pattern text={other.title} />
+                {other.summary ?? <Pattern text={other.title} />}
               </Link>
               <span class="m">
                 <State mark={mark}>{word}</State>
                 {other.stream !== null && <span>{other.stream.name}</span>}
               </span>
-              {other.summary !== null && <span class="s">{other.summary}</span>}
             </li>
           );
         })}
       </ul>
+      {issue.related > RELATED_SHOWN && (
+        <p class="related-more">
+          <Link href={relatedHref(issue)}>Show all {count(issue.related)}</Link>
+        </p>
+      )}
     </Panel>
   );
 }

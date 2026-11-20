@@ -2021,3 +2021,35 @@ test("resolving an issue offers to resolve its related ones, and does only when 
     "/api/issues/44/resolve",
   ]);
 });
+
+test("the related panel names each issue by its summary and lists five, linking to the rest", async () => {
+  const many = Array.from({ length: 7 }, (_, n) =>
+    row({
+      id: 50 + n,
+      title: `ERR Service Unavailable id=${String(n)}`,
+      summary: n === 0 ? null : `The tunnel was down, time ${String(n)}.`,
+      topic: "Remote agent tunnel unavailable",
+    }),
+  );
+  open(
+    detail({
+      topic: "Remote agent tunnel unavailable",
+      related: 7,
+      related_issues: many,
+    }),
+  );
+  const panel = await screen.findByRole("region", { name: "Related issues" });
+  const links = within(panel).getAllByRole("link");
+  expect(links.map((a) => a.textContent)).toEqual([
+    "ERR Service Unavailable id=0",
+    "The tunnel was down, time 1.",
+    "The tunnel was down, time 2.",
+    "The tunnel was down, time 3.",
+    "The tunnel was down, time 4.",
+    "Show all 7",
+  ]);
+  expect(links[5]).toHaveAttribute(
+    "href",
+    "/issues?source=1&topic=Remote+agent+tunnel+unavailable&group=none",
+  );
+});
