@@ -429,3 +429,14 @@ def test_the_topics_in_use_are_sent_redacted_hidden_and_cut() -> None:
 
 def test_no_topics_means_no_topics_key() -> None:
     assert "topics" not in json.loads(build(group()).request.data)
+
+
+def test_a_topic_never_carries_the_source_name_a_strict_request_hides() -> None:
+    made = build(
+        group(),
+        topics=["Docker-Host disk nearly full"],
+        hide_name=lambda name: "host-1",
+    )
+    sent = json.loads(made.request.data)
+    assert sent["stream"]["source"] == "host-1"
+    assert sent["topics"] == ["host-1 disk nearly full"]

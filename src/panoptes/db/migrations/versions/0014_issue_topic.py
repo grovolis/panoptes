@@ -18,9 +18,12 @@ depends_on: str | Sequence[str] | None = None
 
 def upgrade() -> None:
     op.add_column("issues", sa.Column("topic", sa.Text()))
-    op.create_index("ix_issues_source_id_topic", "issues", ["source_id", "topic"])
+    # Every query compares the topic in lower case, so that is what the index holds.
+    op.create_index(
+        "ix_issues_source_id_lower_topic", "issues", ["source_id", sa.text("lower(topic)")]
+    )
 
 
 def downgrade() -> None:
-    op.drop_index("ix_issues_source_id_topic", table_name="issues")
+    op.drop_index("ix_issues_source_id_lower_topic", table_name="issues")
     op.drop_column("issues", "topic")

@@ -1476,7 +1476,15 @@ def _fold_of(row: Any) -> str | None:
     )
     if checked is not None or not row.topic or row.related == 0:
         return checked
+    # The same issues `_topic_folds` counts: none resolved, and no observation of the source as
+    # a whole, which the checks' folds keep to themselves.
+    if row.status == _RESOLVED or _source_wide(row.kind, row.stream_id, row.key):
+        return None
     return topic_fold_key(row.source_id, row.topic_key)
+
+
+def _source_wide(kind: str, stream_id: int | None, key: str) -> bool:
+    return kind == "observation" and stream_id is None and key.startswith("obs:")
 
 
 def _list_filters(

@@ -63,6 +63,16 @@ def tidy(text: str, limit: int) -> str:
     return text[:limit].strip()
 
 
+def revealed_topic(text: str) -> str:
+    """A topic once Strict has put its private values back, which makes it longer: cut between
+    words, so that no value is kept, shown or sent again in part."""
+    text = " ".join(tidy(text, len(text) + 1).split())
+    if len(text) <= TOPIC_LIMIT:
+        return text
+    cut = text[: TOPIC_LIMIT + 1].rsplit(" ", 1)[0]
+    return cut if len(cut) <= TOPIC_LIMIT else ""
+
+
 def parse_verdicts(text: str, ids: Mapping[str, int]) -> dict[int, GroupVerdict]:
     if len(text) > _MAX_REPLY:
         raise InvalidVerdicts("The reply is too long to be a set of verdicts.")

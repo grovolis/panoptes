@@ -5,7 +5,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import func, insert, or_, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
@@ -191,7 +191,8 @@ async def topic_less_issues(
     conn: AsyncConnection, hour_ms: int, now_ms: int, limit: int
 ) -> list[PendingIssue]:
     """Open issues a model assessed before topics were asked for, of sources no longer
-    learning, the most recently seen first, at most `limit`."""
+    learning, the most recently seen first, at most `limit`. One the owner pinned to ignore, on
+    its own or through its stream, or muted is never sent, as a pass sends neither."""
     i = issues.c
     rows = await conn.execute(
         _pending_select(hour_ms)
@@ -200,11 +201,34 @@ async def topic_less_issues(
             i.topic.is_(None),
             func.json_extract(i.verdict, "$.by") == "model",
             sources.c.learning_until_ms <= now_ms,
+            func.coalesce(i.pin, streams.c.pin, "") != "ignore",
+            or_(i.muted_until_ms.is_(None), i.muted_until_ms <= now_ms),
         )
         .order_by(i.last_seen_ms.desc(), i.id.desc())
         .limit(max(0, limit))
     )
     return [_pending(row) for row in rows]
+
+
+async def keep_topic(conn: AsyncConnection, issue_id: int, topic: str) -> bool:
+    """Give an open issue with no topic yet the one named for it, leaving its verdict as it
+    is; whether it was written. One changed meanwhile keeps what it has."""
+    i = issues.c
+    result = await conn.execute(
+        update(issues)
+        .where(i.id == issue_id, i.topic.is_(None), i.status == str(Status.OPEN))
+        .values(topic=topic_text(topic))
+    )
+    return result.rowcount > 0
+
+
+async def give_up_topics(conn: AsyncConnection, issue_ids: Collection[int]) -> None:
+    """Mark issues whose topic could not be had as having none, so that they are not paid for
+    again on every pass."""
+    for chunk in _chunks(issue_ids):
+        await conn.execute(
+            update(issues).where(issues.c.id.in_(chunk), issues.c.topic.is_(None)).values(topic="")
+        )
 
 
 async def issue_for_triage(

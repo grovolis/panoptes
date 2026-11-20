@@ -11,7 +11,7 @@ Once a provider is set up, a pass of the pipeline sends one request for each str
 - the notes you wrote about your setup, if any;
 - the stream's source, name and image;
 - for each problem, its kind, title, level, counts, times, and a few sample lines, and the changes recorded on the stream, such as a new image;
-- the topics the model gave the source's problems that are still open, at most 30, so that it names one problem the same way twice: words a model wrote after reading the logs, so each is redacted and hidden by the privacy level as any other text is;
+- the topics the model gave the source's problems that are still open, at most 30, so that it names one problem the same way twice: words a model wrote after reading the logs, so each is redacted and hidden by the privacy level as any other text is, and under Strict the source's name in one is hidden as the source's own is;
 - under the thorough volume preset, the lines either side of each sample, whatever their level, and problems the stream has never logged before, whatever their level.
 
 The volume preset decides which problems triage sends: what it puts below the level it sends is not sent in a triage request, though the digest's request lists it (see below), nor is a problem you ignore or one found while its source is still learning.

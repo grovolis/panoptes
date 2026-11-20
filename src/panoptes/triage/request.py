@@ -98,6 +98,21 @@ class BuiltRequest:
         return len(self.request.data.encode("utf-8"))
 
 
+def _topic(
+    topic: str,
+    source: str,
+    redacted: Callable[[str], str],
+    hide: Callable[[str], str],
+    hide_name: Callable[[str], str] | None,
+) -> str:
+    """A topic as sent. A model wrote it from text it saw hidden, and Strict maps it back, so
+    the source's name can be in it, which only `hide_name` knows to hide."""
+    value = redacted(topic)
+    if hide_name is not None and source:
+        value = re.sub(re.escape(source), lambda _: hide_name(source), value, flags=re.IGNORECASE)
+    return _cut(hide(value), TOPIC_BYTES)
+
+
 def redact_for_model(value: str, redactor: Redactor) -> str:
     """Text from outside as it may go to a model: redacted, with key lines taken out."""
     return _without_key_lines(redactor.redact(_encodable(value)))
@@ -163,7 +178,9 @@ def build_request(
         "image": optional(stream.image),
     }
     if topics:
-        data["topics"] = [text(topic, TOPIC_BYTES) for topic in topics]
+        data["topics"] = [
+            _topic(topic, stream.source, redacted, hide, hide_name) for topic in topics
+        ]
     data["groups"] = [
         _group(label, group, text, lines) for label, group in zip(ids, groups, strict=True)
     ]

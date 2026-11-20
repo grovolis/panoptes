@@ -229,3 +229,13 @@ def test_a_verdict_without_a_topic_is_refused() -> None:
     without = {k: v for k, v in entry().items() if k != "topic"}
     with pytest.raises(InvalidVerdicts):
         parse_verdicts(reply(without, entry("g2")), IDS)
+
+
+def test_a_revealed_topic_is_cut_between_words_never_inside_a_value() -> None:
+    from panoptes.triage.response import revealed_topic
+
+    long = "Certificate renewal failing for the reverse proxy storage-node-1.lan"
+    kept = revealed_topic(long)
+    assert len(kept) <= 60
+    assert kept == "Certificate renewal failing for the reverse proxy"
+    assert revealed_topic("Disk filling up") == "Disk filling up"

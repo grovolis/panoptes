@@ -1543,28 +1543,28 @@ async def test_the_request_lists_the_topics_of_the_source_still_open(world: Worl
     assert "topics" not in world.data(2) or "Database unreachable" not in world.data(2)["topics"]
 
 
-async def test_open_issues_without_a_topic_get_one_quietly(world: World) -> None:
+async def test_open_issues_without_a_topic_get_one_and_nothing_else_changes(world: World) -> None:
     await world.configure()
     world.add("app", [err("app cannot reach its database")])
     await world.run(T0)
     [issue] = await world.issues()
     # As an issue assessed before topics were asked for.
     await set_topic(world, issue.id, None)
-    world.model.script(Verdicts([verdict("g1", "alert")]))
+    events_before = await world.verdict_events(issue.id)
+    world.model.script(Verdicts([verdict("g1", "alert", "A different summary.")]))
     s = await world.run(T0 + 5 * MIN)
     assert s.errors == ()
     assert len(world.model.requests) == 2
     [group] = world.data(1)["groups"]
     assert group["reason"] == "topic"
     after = await world.issue(issue.key)
-    assert (after.status, after.topic) == ("open", "Topic g1")
-    # Rated an alert, it still alerts no one: it was assessed before.
-    events = await world.verdict_events(issue.id)
-    assert events[-1]["reason"] == "topic" and events[-1]["alert"] is False
+    # Only the topic is kept: the verdict, its severity and the history stand as they were.
+    assert after.topic == "Topic g1"
+    assert (after.status, after.severity, after.verdict) == ("open", issue.severity, issue.verdict)
+    assert await world.verdict_events(issue.id) == events_before
     async with world.engine.connect() as conn:
-        assert (
-            await conn.execute(sa.select(sa.func.count()).select_from(schema.alert_queue))
-        ).scalar_one() == 0
+        queued = await conn.execute(sa.select(sa.func.count()).select_from(schema.alert_queue))
+        assert queued.scalar_one() == 0
     # Once named, it is not sent again.
     await world.run(T0 + 10 * MIN)
     assert len(world.model.requests) == 2
@@ -1581,7 +1581,34 @@ async def test_the_catch_up_leaves_issues_alone_when_no_model_answers(world: Wor
     world.model.script(RawText("not json"), RawText("not json"))
     await world.run(T0 + 5 * MIN)
     after = await world.issue(issue.key)
-    assert (after.verdict, after.topic, after.status) == (before, None, "open")
+    assert (after.verdict, after.status) == (before, "open")
+    # Tried and failed, it is not paid for again on every pass.
+    assert after.topic == ""
+    sent = len(world.model.requests)
+    await world.run(T0 + 10 * MIN)
+    assert len(world.model.requests) == sent
+
+
+async def test_the_catch_up_sends_nothing_the_owner_ignored_or_muted(world: World) -> None:
+    await world.configure()
+    world.add("app", [err("app cannot reach its database")])
+    world.add("web", [err("web cannot render the page")])
+    await world.run(T0)
+    app, web = await world.issues()
+    for issue in (app, web):
+        await set_topic(world, issue.id, None)
+    async with world.engine.begin() as conn:
+        await conn.execute(
+            sa.update(schema.issues).where(schema.issues.c.id == app.id).values(pin="ignore")
+        )
+        await conn.execute(
+            sa.update(schema.issues)
+            .where(schema.issues.c.id == web.id)
+            .values(muted_until_ms=T0 + DAY)
+        )
+    sent = len(world.model.requests)
+    await world.run(T0 + 5 * MIN)
+    assert len(world.model.requests) == sent
 
 
 async def test_the_catch_up_waits_its_turn_behind_new_issues(world: World) -> None:

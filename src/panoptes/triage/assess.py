@@ -56,8 +56,8 @@ from panoptes.triage.response import (
     CAUSE_LIMIT,
     NEXT_STEP_LIMIT,
     SUMMARY_LIMIT,
-    TOPIC_LIMIT,
     GroupVerdict,
+    revealed_topic,
     tidy,
 )
 
@@ -277,5 +277,5 @@ def _revealed(answer: GroupVerdict, placeholders: Placeholders | None) -> GroupV
         tidy(reveal(answer.next_step), NEXT_STEP_LIMIT),
         answer.action,
         tidy(reveal(answer.action_reason), ACTION_REASON_LIMIT),
-        tidy(reveal(answer.topic), TOPIC_LIMIT),
+        revealed_topic(reveal(answer.topic)),
     )

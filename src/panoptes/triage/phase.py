@@ -5,7 +5,11 @@ What decides without a model goes first: a mute, a pin to ignore, the silent obs
 source still learning. Hard rules alert whatever happens, with a template's words when no model
 writes them. The rest is sent in order of how much it matters, within the pass's limit on groups,
 one request per stream so that one stream's text cannot sway the verdict on another's, or more
-than one when a stream's would be larger than a provider takes.
+than one when a stream's would be larger than a provider takes. The one way text crosses streams
+is the topics the model gave a source's open issues, which each request of the source carries:
+short phrases a model wrote, redacted and hidden again, and treated as untrusted as the rest.
+Requests built in one pass do not see each other's topics, so a problem first seen on several
+streams at once can be named more than one way.
 
 Like the rest of a pass, the step never raises: each failure is a sentence in its errors. Those
 sentences are Panoptes's own, never a provider's message, a key or text from a log.
@@ -55,10 +59,10 @@ from panoptes.triage.response import (
     CAUSE_LIMIT,
     NEXT_STEP_LIMIT,
     SUMMARY_LIMIT,
-    TOPIC_LIMIT,
     GroupVerdict,
     InvalidVerdicts,
     parse_verdicts,
+    revealed_topic,
     tidy,
 )
 from panoptes.triage.severity import Severity, base_severity, pinned
@@ -155,8 +159,6 @@ class _Write:
     issue: PendingIssue
     verdict: Verdict
     baseline: bool
-    # Sent again only for its topic: it was assessed before, so it alerts no one.
-    quiet: bool = False
 
 
 @dataclass
@@ -547,10 +549,9 @@ async def _settle(
                 write.issue.id,
                 str(write.issue.status),
                 write.verdict,
-                reason="topic" if write.quiet else str(write.issue.status),
+                reason=str(write.issue.status),
                 baseline=write.baseline,
                 now_ms=now_ms,
-                queue_alert=not write.quiet,
             )
             if written is not None:
                 kept.append((write, written))
@@ -705,7 +706,7 @@ async def _build(
     if too_large:
         count.errors.append(TOO_LARGE)
     if unsent:
-        await _settle_unsent(engine, unsent, plan.baseline, samples, now_ms, count)
+        await _settle_unsent(engine, unsent, plan.baseline, samples, now_ms, count, tried=True)
     return built
 
 
@@ -747,18 +748,28 @@ async def _settle_unsent(
     count: _Count,
     *,
     fallback: bool = False,
+    tried: bool = False,
 ) -> None:
+    """`tried` is whether the requests were built or answered and still gave no verdicts, after
+    which an issue sent only for its topic is not sent again."""
     plan = _Plan(baseline=baseline)
+    given_up: list[int] = []
     for request in requests:
         for issue in request.issues:
             if issue.id in request.recheck:
-                # Its verdict stands; it is asked for its topic again on a later pass.
+                # Its verdict stands. Unsent, it is asked for its topic on a later pass; tried,
+                # it has none, rather than cost a request on every pass.
+                if tried or fallback:
+                    given_up.append(issue.id)
                 continue
             if issue.id in request.sighted and not fallback:
                 plan.writes.append(_below_level_write(issue))
             else:
                 _fall_back(plan, issue, fallback=fallback)
     await _settle(engine, plan.settle, [_worded(w, samples) for w in plan.writes], now_ms, count)
+    if given_up:
+        async with engine.begin() as conn:
+            await store.give_up_topics(conn, given_up)
 
 
 # --- sending -----------------------------------------------------------------------------------
@@ -943,6 +954,7 @@ async def _keep(sender: _Sender, request: _Request, answers: dict[int, GroupVerd
     """Write one stream's verdicts in one transaction, with the private values put back."""
     reveal = request.placeholders.reveal if request.placeholders is not None else None
     writes = []
+    topics: dict[int, str] = {}
     for issue in request.issues:
         answer = answers[issue.id]
         if reveal is not None:
@@ -953,18 +965,20 @@ async def _keep(sender: _Sender, request: _Request, answers: dict[int, GroupVerd
                 tidy(reveal(answer.next_step), NEXT_STEP_LIMIT),
                 answer.action,
                 tidy(reveal(answer.action_reason), ACTION_REASON_LIMIT),
-                tidy(reveal(answer.topic), TOPIC_LIMIT),
+                revealed_topic(reveal(answer.topic)),
             )
+        if issue.id in request.recheck:
+            # Sent only for its topic: the verdict it has stands, so nothing it says changes
+            # the issue's severity, its place in the digest or whether it alerts.
+            topics[issue.id] = answer.topic
+            continue
         verdict = _verdict(issue, "model", answer=answer, model=sender.gate.model)
-        writes.append(
-            _Write(
-                issue,
-                verdict,
-                issue.id in request.baseline,
-                quiet=issue.id in request.recheck,
-            )
-        )
+        writes.append(_Write(issue, verdict, issue.id in request.baseline))
     await _settle(sender.engine, [], writes, sender.now_ms, sender.count)
+    if topics:
+        async with sender.engine.begin() as conn:
+            for issue_id, topic in topics.items():
+                await store.keep_topic(conn, issue_id, topic)
 
 
 def _unexpected(exc: Exception, where: str) -> str:

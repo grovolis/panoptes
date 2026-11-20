@@ -595,3 +595,28 @@ async def test_a_topic_filter_out_of_bounds_is_refused(signed_in: AsyncClient) -
     r = await signed_in.get("/api/issues", params={"topic": "x" * 61})
     assert r.status_code == 422
     assert r.json()["detail"] == "topic must be 1 to 60 characters."
+
+
+async def test_a_topic_fold_counts_exactly_the_rows_that_carry_its_key(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    nas = await seed.source("nas")
+    app = await seed.stream(nas, "app")
+    topic = "Apple TV connection"
+    a = await seed.issue(nas, app, "ERROR one", topic=topic)
+    b = await seed.issue(nas, app, "ERROR two", topic=topic)
+    gone = [
+        await seed.issue(nas, app, f"ERROR gone {n}", topic=topic, status="resolved")
+        for n in range(3)
+    ]
+    # A check of the host as a whole that no fold words describe.
+    down = await seed.observation(nas, None, "unreachable", topic=topic)
+    body = (await signed_in.get("/api/issues", params={"status": "all"})).json()
+    key = f"topic:{nas}:apple tv connection"
+    carrying = sorted(i["id"] for i in body["issues"] if i["fold"] == key)
+    assert carrying == sorted([a, b])
+    [fold] = [f for f in body["folds"] if f["key"] == key]
+    assert fold["count"] == len(carrying)
+    rows = {i["id"]: i for i in body["issues"]}
+    assert all(rows[g]["fold"] is None for g in gone)
+    assert rows[down]["fold"] is None
