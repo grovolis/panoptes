@@ -71,3 +71,10 @@ async def test_a_clock_set_back_keeps_the_earlier_since(engine: AsyncEngine) -> 
     await look(engine, T + 2 * H)
     assert await look(engine, T + H) == T
     assert await stored(engine) == (T + 2 * H, T)
+
+
+async def test_the_answer_is_never_later_than_now(engine: AsyncEngine) -> None:
+    await look(engine, T)
+    await look(engine, T + 2 * H)
+    assert await look(engine, T - H) == T - H
+    assert await stored(engine) == (T + 2 * H, T)

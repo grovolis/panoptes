@@ -235,7 +235,7 @@ async def issues(request: Request) -> JSONResponse:
 @router.post("/api/issues/looked")
 async def looked(request: Request) -> JSONResponse:
     """Note that the owner is looking at the issues now, and answer the time they looked before
-    this visit, which the page counts what changed from."""
+    this visit, from which the page counts what changed."""
     async with request.app.state.engine.begin() as conn:
         since_ms = await record_look(conn, request.app.state.clock())
     return JSONResponse({"since_ms": since_ms})

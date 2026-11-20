@@ -11,8 +11,8 @@ LOOK_GAP_MS = 1_800_000
 
 async def record_look(conn: AsyncConnection, now_ms: int) -> int | None:
     """Note a look at `now_ms` and give the time the owner looked before this visit, or None when
-    there was no earlier visit. One statement, so that two looks at once have one order; a clock
-    set back never moves the look."""
+    there was no earlier visit, never later than `now_ms`. One statement, so that two looks at once
+    have one order; a clock set back moves nothing stored, and the answer is held to it."""
     looked = account.c.issues_looked_ms
     before = account.c.issues_looked_before_ms
     result = await conn.execute(
@@ -26,4 +26,5 @@ async def record_look(conn: AsyncConnection, now_ms: int) -> int | None:
         .returning(account.c.issues_looked_before_ms)
     )
     row = result.first()
-    return None if row is None else row[0]
+    stored_before = None if row is None else row[0]
+    return None if stored_before is None else min(stored_before, now_ms)
