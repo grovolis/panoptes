@@ -978,6 +978,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
     new Map(),
   );
   const refocus = useRef<Refocus | null>(null);
+  const ticked = useRef(false);
   // The rows shown as they are now, for an action that ends after a render.
   const shownNow = useRef<Shown>({ kind: "loading" });
   const toast = useToast();
@@ -1109,13 +1110,25 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
     busy: acting,
     failures,
     act,
+    // From the selection as it is, not as it was drawn, so that ticks given
+    // before the next render all count.
     toggle: (id) => {
-      const next = new Set(selected);
-      if (!next.delete(id)) next.add(id);
-      setSelected(next);
-      setResult(next.size === 0 ? null : `${count(next.size)} selected.`);
+      ticked.current = true;
+      setSelected((now) => {
+        const next = new Set(now);
+        if (!next.delete(id)) next.add(id);
+        return next;
+      });
     },
   };
+
+  // A tick is announced with the count it leaves; an action's own sentence
+  // is not overwritten by the unticking it does.
+  useEffect(() => {
+    if (!ticked.current) return;
+    ticked.current = false;
+    setResult(selected.size === 0 ? null : `${count(selected.size)} selected.`);
+  }, [selected]);
 
   useEffect(() => {
     const place = back.current;

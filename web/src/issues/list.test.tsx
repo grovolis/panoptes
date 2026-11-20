@@ -1738,3 +1738,24 @@ test("the tab's count follows the list after an action", async () => {
     expect(document.querySelector(".needs-count")).toBeNull();
   });
 });
+
+test("ticks given before the list draws again all count", async () => {
+  open(() =>
+    page([
+      row({ id: 9, title: "Disk is slow" }),
+      row({ id: 8, title: "Fan is loud" }),
+    ]),
+  );
+  await issueLink("Disk is slow");
+  const first = screen.getByRole("checkbox", { name: "Select Disk is slow" });
+  const second = screen.getByRole("checkbox", { name: "Select Fan is loud" });
+  // Both in one go, as a quick hand or a script does, with no render between.
+  first.click();
+  second.click();
+  await waitFor(() => {
+    expect(screen.getByRole("status")).toHaveTextContent("2 selected.");
+  });
+  expect(
+    screen.getByRole("group", { name: "Selected issues" }),
+  ).toHaveTextContent("2 selected");
+});

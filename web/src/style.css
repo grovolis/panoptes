@@ -3739,7 +3739,9 @@ button.irow {
   grid-column: 2;
   gap: var(--s1) var(--s2);
   margin-top: -8px;
-  padding: 0 20px 12px 0;
+  /* A quiet button's own padding is taken off, so that its icon lines up
+     with the title above it. */
+  padding: 0 20px 12px 10px;
 }
 
 .irow-item.nested {
@@ -3835,6 +3837,7 @@ button.irow {
 
   .irow-item > .row-actions {
     padding-right: var(--s4);
+    padding-left: 6px;
   }
 }
 
