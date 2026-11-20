@@ -13,9 +13,8 @@ import {
 } from "../dashboard/hosts";
 import { shades } from "../dashboard/lanes";
 import { hostInitials } from "../dashboard/tiles";
-import { ago, count, kindName, plural, sourceLabel } from "../format";
+import { count, kindName, plural, sourceLabel } from "../format";
 import { byNetwork } from "../networks";
-import { Pattern } from "../pattern";
 import { LearnMore } from "../learning-note";
 import { Link, navigate, useQuery } from "../router";
 import { useToast } from "../toast";
@@ -32,7 +31,8 @@ import {
   State,
   useAction,
 } from "../ui";
-import { type IssueRow, LEVELS, relatedHref, severityWord } from "./issue";
+import { type IssueRow, LEVELS, relatedHref } from "./issue";
+import { Headline, rowState, When } from "./row";
 import {
   BulkBar,
   type ListAction,
@@ -505,15 +505,6 @@ function Where(props: { issue: IssueRow; context: RowContext }) {
   );
 }
 
-function Since(props: { ms: number; now: number }) {
-  return (
-    <span class="since">
-      <span class="sr">last seen </span>
-      <span>{ago(props.ms, props.now)}</span>
-    </span>
-  );
-}
-
 // The second line of a row: how it stands, where it is and what it is.
 function Under(props: {
   issue: IssueRow;
@@ -596,7 +587,7 @@ function IssueLink(props: {
 }) {
   const { issue, context } = props;
   const nested = props.nested === true;
-  const [mark, word] = issueState(issue);
+  const [mark, word] = rowState(issue);
   const rows = useContext(Shown);
   const titleId = useId();
   return (
@@ -617,16 +608,8 @@ function IssueLink(props: {
       >
         <span class="irow-words">
           <span class="t">
-            <span class="title" id={titleId}>
-              <Pattern text={issue.title} />
-            </span>
-            {issue.hard_rule && <Fact>Serious</Fact>}
+            <Headline issue={issue} id={titleId} />
             {issue.muted && <Fact>Muted</Fact>}
-            {/* An open digest issue's state already says so. */}
-            {issue.severity !== null &&
-              severityWord(issue.severity) !== word && (
-                <Fact>{severityWord(issue.severity)}</Fact>
-              )}
           </span>
           {issue.summary !== null && <span class="s">{issue.summary}</span>}
           {!nested && (
@@ -634,11 +617,7 @@ function IssueLink(props: {
           )}
         </span>
         <span class="c">
-          <span class="seen">
-            <span class="sr">Seen </span>
-            {count(issue.count)}
-          </span>
-          <Since ms={issue.last_seen_ms} now={context.now} />
+          <When rows={[issue]} now={context.now} seen={issue.count} />
         </span>
       </Link>
       <RowActions issue={issue} describedBy={titleId} />
@@ -659,10 +638,10 @@ function FoldRows(props: {
   );
   const id = useId();
   const lead = worstOf(members);
-  const state = issueState(lead);
+  const state = rowState(lead);
   const topical = fold.key.startsWith("topic:");
   const rest = fold.count - members.length;
-  const last = Math.max(...members.map((m) => m.last_seen_ms));
+  const summary = members.find((m) => m.summary !== null)?.summary ?? null;
   return (
     <li>
       <button
@@ -678,9 +657,15 @@ function FoldRows(props: {
         <span class="irow-words">
           <span class="t">
             <span class="tw" aria-hidden="true" />
-            <span class="title">{fold.label}</span>
+            <span class="title headline">{fold.label}</span>
             <span class="count">{count(fold.count)}</span>
           </span>
+          {topical && (
+            <span class="s">
+              {`${count(fold.count)} related issues.`}
+              {summary !== null && ` ${summary}`}
+            </span>
+          )}
           <span class="m">
             <State mark={state[0]}>{state[1]}</State>
             <Where issue={lead} context={context} />
@@ -690,7 +675,7 @@ function FoldRows(props: {
           </span>
         </span>
         <span class="c">
-          <Since ms={last} now={context.now} />
+          <When rows={members} now={context.now} />
         </span>
       </button>
       <ul id={id} class="rows" hidden={!open}>

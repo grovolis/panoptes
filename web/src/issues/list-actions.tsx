@@ -5,14 +5,16 @@ import { api } from "../api";
 import { count, plural } from "../format";
 import { BanIcon, BellOffIcon, CheckIcon } from "../icons";
 import { Link } from "../router";
+import { useToast } from "../toast";
 import { Button, messageOf } from "../ui";
 import { MUTES } from "./actions";
-import type { IssueRow } from "./issue";
+import type { IssueRow, Pin } from "./issue";
 
 export type ListAction =
   | { kind: "resolve" }
   | { kind: "mute"; minutes: number | null; label: string }
-  | { kind: "ignore" };
+  | { kind: "ignore" }
+  | { kind: "pin"; pin: Pin; label: string };
 
 export type Outcome = {
   done: IssueRow[];
@@ -47,7 +49,11 @@ export async function runAction(
       continue;
     }
     const body =
-      action.kind === "mute" ? { for_minutes: action.minutes } : undefined;
+      action.kind === "mute"
+        ? { for_minutes: action.minutes }
+        : action.kind === "pin"
+          ? { pin: action.pin }
+          : undefined;
     try {
       outcome.done.push(await api<IssueRow>("POST", path(issue, action), body));
     } catch (caught) {
@@ -67,6 +73,72 @@ function doneText(action: ListAction, n: number): string {
         : `Muted ${count(n)} for ${action.label}.`;
     case "ignore":
       return `Ignored ${plural(n, "pattern")}.`;
+    case "pin":
+      return `Set ${count(n)} to ${action.label}.`;
+  }
+}
+
+// The model's suggestion as the row's first button, in the page's own words:
+// what it runs, or the ignore that asks first, or the details to copy.
+export type Suggested = {
+  label: string;
+  run: ListAction | "ignore" | "copy";
+};
+
+const SUGGESTED: Record<string, Suggested> = {
+  fix: { label: "Copy details for your agent", run: "copy" },
+  ignore_pattern: { label: "Ignore this pattern…", run: "ignore" },
+  mute_hour: {
+    label: "Mute for an hour",
+    run: { kind: "mute", minutes: 60, label: "an hour" },
+  },
+  mute_day: {
+    label: "Mute for a day",
+    run: { kind: "mute", minutes: 1440, label: "a day" },
+  },
+  mute_week: {
+    label: "Mute for a week",
+    run: { kind: "mute", minutes: 10080, label: "a week" },
+  },
+  pin_ignore: {
+    label: "Set to Noise",
+    run: { kind: "pin", pin: "ignore", label: "Noise" },
+  },
+  pin_digest: {
+    label: "Set to Digest only",
+    run: { kind: "pin", pin: "digest", label: "Digest only" },
+  },
+  pin_alert: {
+    label: "Set to Always alert",
+    run: { kind: "pin", pin: "alert", label: "Always alert" },
+  },
+  resolve: { label: "Resolve", run: { kind: "resolve" } },
+};
+
+export function rowSuggestion(issue: IssueRow): Suggested | null {
+  const action = issue.action ?? null;
+  if (action === null || issue.status === "resolved") return null;
+  return Object.hasOwn(SUGGESTED, action)
+    ? (SUGGESTED[action] as Suggested)
+    : null;
+}
+
+const CANNOT_COPY_DETAILS =
+  "The details could not be copied here. Open the issue to copy them.";
+
+async function copyDetails(issue: IssueRow): Promise<string> {
+  try {
+    const detail = await api<{ agent_details?: string | null }>(
+      "GET",
+      `/api/issues/${String(issue.id)}`,
+    );
+    const text = detail.agent_details ?? null;
+    if (text === null) return CANNOT_COPY_DETAILS;
+    await navigator.clipboard.writeText(text);
+    return "Copied the details for your agent.";
+  } catch {
+    // No clipboard on a page served over plain HTTP from another machine.
+    return CANNOT_COPY_DETAILS;
   }
 }
 
@@ -123,6 +195,12 @@ function Controls(props: {
   const [open, setOpen] = useState<Open>(null);
   const muteButton = useRef<HTMLButtonElement>(null);
   const ignoreButton = useRef<HTMLButtonElement>(null);
+  const suggestButton = useRef<HTMLButtonElement>(null);
+  const toast = useToast();
+  const suggested =
+    scope === "row" && issues[0] !== undefined
+      ? rowSuggestion(issues[0])
+      : null;
   const menu = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const menuId = useId();
@@ -138,9 +216,21 @@ function Controls(props: {
   }, [open]);
 
   function close() {
-    const trigger = open === "ignore" ? ignoreButton : muteButton;
+    const trigger =
+      open === "ignore"
+        ? (ignoreButton.current ?? suggestButton.current)
+        : muteButton.current;
     setOpen(null);
-    trigger.current?.focus();
+    trigger?.focus();
+  }
+
+  function suggest(run: Suggested["run"]) {
+    if (busy) return;
+    if (run === "ignore") toggle("ignore");
+    else if (run === "copy") {
+      const [issue] = issues;
+      if (issue !== undefined) void copyDetails(issue).then(toast);
+    } else act(run);
   }
 
   function act(action: ListAction) {
@@ -157,9 +247,12 @@ function Controls(props: {
 
   // A row offers only what fits it; the bar offers all three, and skips the
   // ticked issues an action does not fit.
-  const showResolve = scope === "bulk" || resolvable.length > 0;
-  const showMute = showResolve;
-  const showIgnore = scope === "bulk" || ignorable.length > 0;
+  const showResolve =
+    (scope === "bulk" || resolvable.length > 0) &&
+    suggested?.label !== "Resolve";
+  const showMute = scope === "bulk" || resolvable.length > 0;
+  const showIgnore =
+    (scope === "bulk" || ignorable.length > 0) && suggested?.run !== "ignore";
   const many = ignorable.length !== 1;
   const stream = ignorable[0]?.stream?.name ?? "";
 
@@ -172,6 +265,31 @@ function Controls(props: {
         close();
       }}
     >
+      {suggested !== null && (
+        <span class="sug-wrap">
+          <span class="muted">Suggested</span>
+          <button
+            ref={suggestButton}
+            type="button"
+            class="btn sug"
+            aria-describedby={describedBy}
+            aria-expanded={
+              suggested.run === "ignore"
+                ? open === "ignore"
+                  ? "true"
+                  : "false"
+                : undefined
+            }
+            aria-controls={suggested.run === "ignore" ? confirmId : undefined}
+            aria-disabled={busy ? "true" : undefined}
+            onClick={() => {
+              suggest(suggested.run);
+            }}
+          >
+            {suggested.label}
+          </button>
+        </span>
+      )}
       {showResolve && (
         <button
           type="button"

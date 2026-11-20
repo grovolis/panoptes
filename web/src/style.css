@@ -5609,3 +5609,59 @@ td.act {
     display: none;
   }
 }
+
+/* The row's headline is the topic; the pattern it came from sits under it,
+   small and on one line. */
+.irow .headline {
+  font-weight: 600;
+}
+
+.irow .tmpl {
+  display: block;
+  overflow: hidden;
+  color: var(--ink2);
+  font-family: var(--mono);
+  font-size: var(--t-13);
+  line-height: 1.6;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.irow .s {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.irow .c {
+  gap: var(--s1);
+}
+
+.irow .when {
+  display: flex;
+  gap: var(--s2);
+  color: var(--ink2);
+  font-size: var(--t-13);
+  font-weight: 400;
+}
+
+.irow .when .now {
+  color: var(--ink);
+  font-weight: 550;
+}
+
+/* The model's suggestion leads the row's actions, outlined, with a rule
+   before the plain ones. */
+.row-actions .sug-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  padding-right: var(--s3);
+  border-right: 1px solid var(--line2);
+  font-size: var(--t-13);
+}
+
+.row-actions .btn.sug {
+  font-weight: 550;
+}

@@ -57,6 +57,15 @@ export type IssueRow = {
   topic: string | null;
   // How many other issues of its host share its topic and are not resolved.
   related: number;
+  // The group of the Issues page it belongs to by its own state; null once
+  // resolved.
+  bucket?: string | null;
+  // Its last 24 clock hours, oldest first: sightings of a log pattern.
+  last_day?: number[];
+  // For an observation, whether its condition held in each of those hours.
+  present?: boolean[] | null;
+  // The model's suggestion when the row can act on it.
+  action?: string | null;
 };
 
 // Every key can be null: the hub passes on what the stored verdict holds.

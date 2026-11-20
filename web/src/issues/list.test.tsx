@@ -742,10 +742,12 @@ test("a row is two lines, its title through the pattern", async () => {
   expect(under).toHaveTextContent("New");
   expect(under.querySelector(".where")).toHaveTextContent("app");
   expect(under.querySelector(".kind")).toHaveTextContent("Error");
-  // The count and the last sighting are at the right.
+  // The last day, whether it is still happening and the count are at the right.
   const right = link.querySelector(".c") as HTMLElement;
-  expect(right.querySelector(".seen")).toHaveTextContent("Seen 5");
-  expect(right.querySelector(".since")).toHaveTextContent("3 min ago");
+  expect(right.querySelectorAll(".strip .h")).toHaveLength(24);
+  expect(right.querySelector(".when")).toHaveTextContent(
+    "Still happening5 seen",
+  );
   expect(link.querySelector(".s")).toHaveTextContent(
     "The printer does not answer.",
   );
@@ -994,12 +996,12 @@ test("a row shows its state in words, its summary, and hostile text as text", as
   expect(link.querySelector(".s")).toHaveTextContent(
     "<img src=x> The disk is nearly full.",
   );
-  expect(within(link).getByText("Worse")).toBeInTheDocument();
-  expect(within(link).getByText("Serious")).toBeInTheDocument();
+  // A hard rule is serious whatever its status says.
+  expect(link.querySelector(".m .state")).toHaveTextContent("Serious");
   expect(within(link).getByText("Muted")).toBeInTheDocument();
   expect(link.querySelector(".kind")).toHaveTextContent("Error");
-  expect(link.querySelector(".seen")).toHaveTextContent("Seen 5");
-  expect(within(link).getByText("3 min ago")).toBeInTheDocument();
+  expect(link.querySelector(".seen")).toHaveTextContent("5 seen");
+  expect(within(link).getByText("Still happening")).toBeInTheDocument();
   const other = await issueLink("Device not responding");
   expect(other.querySelector(".kind")).toHaveTextContent("Observation");
   expect(other.querySelector(".where")).toHaveTextContent("the whole host");
@@ -1054,10 +1056,9 @@ test("each row's state is a mark and a word, with its facts beside it", async ()
   const digest = await issueLink("Device not responding");
   const loop = await issueLink("Restart loop");
   const worse = await issueLink("Disk almost full");
-  // The state already says Digest, so the severity is not said twice.
+  // The severity leads the meta line, and is not said again as a tag.
   expect(within(digest).getByText("Digest")).toHaveClass("state", "quiet");
-  expect(within(loop).getByText("New")).toHaveClass("state", "down");
-  expect(within(loop).getByText("Serious")).toHaveClass("fact");
+  expect(within(loop).getByText("Serious")).toHaveClass("state", "down");
   expect(within(loop).getByText("Muted")).toHaveClass("fact");
   expect(within(worse).getByText("Worse")).toHaveClass("state", "worse");
 });
@@ -1065,8 +1066,13 @@ test("each row's state is a mark and a word, with its facts beside it", async ()
 test("filters the list by severity and shows each row's word", async () => {
   const fetched = open(() =>
     page([
-      row({ severity: "digest" }),
-      row({ id: 43, title: "Disk almost full", severity: "alert" }),
+      row({ status: "open", severity: "digest" }),
+      row({
+        id: 43,
+        title: "Disk almost full",
+        status: "open",
+        severity: "alert",
+      }),
       row({ id: 44, title: "Not assessed", severity: null }),
     ]),
   );
@@ -1077,10 +1083,10 @@ test("filters the list by severity and shows each row's word", async () => {
       .getAllByRole("option")
       .map((o) => o.textContent),
   ).toEqual(["Any severity", "Alert", "Digest", "Noise"]);
-  expect(within(first).getByText("Digest")).toHaveClass("fact");
+  expect(within(first).getByText("Digest")).toHaveClass("state");
   expect(
     within(await issueLink("Disk almost full")).getByText("Alert"),
-  ).toHaveClass("fact");
+  ).toHaveClass("state");
   expect(
     within(await issueLink("Not assessed")).queryByText(
       /^(Alert|Digest|Ignore)$/,
@@ -1972,4 +1978,213 @@ test("the offer to resolve related issues is announced", async () => {
       "Resolved 1. 2 related issues are still open.",
     );
   });
+});
+
+// --- the row ------------------------------------------------------------------------------
+
+const H = 60 * MIN;
+
+function ungrouped(issues: Body[], more: Parameters<typeof stubApi>[0] = {}) {
+  return open(
+    () => page(issues),
+    "/issues?group=none",
+    streamsDashboard(),
+    more,
+  );
+}
+
+async function findRow(title: string): Promise<HTMLElement> {
+  const link = await screen.findByRole("link", { name: new RegExp(title) });
+  return link.closest("li") as HTMLElement;
+}
+
+test("a row's headline is its topic, else its title, always as text", async () => {
+  ungrouped([
+    row({ id: 1, title: "ERROR a <n>", topic: "<b>Tunnel</b> down" }),
+    row({ id: 2, title: "ERROR plain" }),
+  ]);
+  const topical = await findRow("Tunnel");
+  expect(topical.querySelector(".headline")).toHaveTextContent(
+    "<b>Tunnel</b> down",
+  );
+  expect(topical.querySelector(".headline b")).toBeNull();
+  expect(
+    (await findRow("ERROR plain")).querySelector(".headline"),
+  ).toHaveTextContent("ERROR plain");
+});
+
+test("a log row with a topic shows its pattern under it; an observation never does", async () => {
+  ungrouped([
+    row({ id: 1, title: "ERROR a", topic: "Tunnel" }),
+    row({
+      id: 2,
+      kind: "observation",
+      level: null,
+      stream: null,
+      title: "A device is offline in Home Assistant: Amp",
+      topic: "Amp offline",
+    }),
+  ]);
+  expect((await findRow("Tunnel")).querySelector(".tmpl")).toHaveTextContent(
+    "ERROR a",
+  );
+  expect((await findRow("Amp offline")).querySelector(".tmpl")).toBeNull();
+});
+
+test("the meta line leads with the severity as a mark and a word", async () => {
+  ungrouped([
+    row({ id: 1, title: "digest one", status: "open", severity: "digest" }),
+    row({ id: 2, title: "noise one", status: "open", severity: "ignore" }),
+    row({ id: 3, title: "serious one", status: "open", hard_rule: true }),
+    row({ id: 4, title: "worse one", status: "worse", severity: "alert" }),
+    row({ id: 5, title: "alert one", status: "open", severity: "alert" }),
+  ]);
+  const state = async (t: string) =>
+    (await findRow(t)).querySelector(".m .state") as HTMLElement;
+  expect(await state("digest one")).toHaveTextContent("Digest");
+  expect(await state("noise one")).toHaveTextContent("Noise");
+  expect(await state("serious one")).toHaveTextContent("Serious");
+  expect((await state("serious one")).querySelector(".mark")).toHaveClass(
+    "down",
+  );
+  expect(await state("worse one")).toHaveTextContent("Worse");
+  expect(await state("alert one")).toHaveTextContent("Alert");
+  // The severity is no longer a tag beside the title.
+  expect((await findRow("noise one")).querySelector(".t .fact")).toBeNull();
+});
+
+test("the right column says whether it is still happening and how often it was seen", async () => {
+  const now = Date.now();
+  ungrouped([
+    row({ id: 1, title: "live one", last_seen_ms: now - 5 * MIN, count: 591 }),
+    row({ id: 2, title: "ahead one", last_seen_ms: now + 10 * MIN }),
+    row({ id: 3, title: "old one", last_seen_ms: now - 2 * H - MIN }),
+  ]);
+  const when = async (t: string) =>
+    (await findRow(t)).querySelector(".when") as HTMLElement;
+  expect(await when("live one")).toHaveTextContent("Still happening");
+  expect(await when("live one")).toHaveTextContent("591 seen");
+  expect(await when("ahead one")).toHaveTextContent("Still happening");
+  expect(await when("old one")).toHaveTextContent("Last 2 h ago");
+  expect(
+    (await findRow("live one")).querySelectorAll(".strip .h"),
+  ).toHaveLength(24);
+});
+
+test("the model's suggestion is the row's first action, in the page's words", async () => {
+  ungrouped([
+    row({ id: 1, title: "mute me", status: "open", action: "mute_day" }),
+    row({ id: 2, title: "resolve me", status: "open", action: "resolve" }),
+    row({
+      id: 3,
+      title: "ignore me",
+      status: "open",
+      action: "ignore_pattern",
+    }),
+    row({ id: 4, title: "noise me", status: "open", action: "pin_ignore" }),
+    row({ id: 5, title: "plain", status: "open", action: null }),
+  ]);
+  const first = async (t: string) =>
+    (await findRow(t)).querySelector<HTMLElement>(".row-actions .sug");
+  expect(await first("mute me")).toHaveTextContent("Mute for a day");
+  expect(await first("resolve me")).toHaveTextContent("Resolve");
+  expect(
+    (await findRow("resolve me")).querySelector('[data-action="resolve"]'),
+  ).toBeNull();
+  expect(await first("ignore me")).toHaveTextContent("Ignore this pattern…");
+  expect(
+    (await findRow("ignore me")).querySelector('[data-action="ignore"]'),
+  ).toBeNull();
+  expect(await first("noise me")).toHaveTextContent("Set to Noise");
+  expect(await first("plain")).toBeNull();
+  expect(await findRow("plain")).not.toHaveTextContent("Suggested");
+});
+
+test("a suggested ignore asks first", async () => {
+  ungrouped([
+    row({
+      id: 3,
+      title: "ignore me",
+      status: "open",
+      action: "ignore_pattern",
+    }),
+  ]);
+  fireEvent.click(
+    (await findRow("ignore me")).querySelector(".sug") as HTMLElement,
+  );
+  expect(
+    await screen.findByRole("heading", { name: "Ignore this pattern?" }),
+  ).toBeInTheDocument();
+});
+
+test("a suggested pin posts it", async () => {
+  const fetched = ungrouped(
+    [row({ id: 4, title: "noise me", status: "open", action: "pin_ignore" })],
+    {
+      "POST /api/issues/4/pin": { body: row({ id: 4, pin: "ignore" }) },
+    },
+  );
+  fireEvent.click(
+    (await findRow("noise me")).querySelector(".sug") as HTMLElement,
+  );
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/4/pin")[0]?.body).toEqual({
+      pin: "ignore",
+    });
+  });
+});
+
+test("copy details for your agent reads them and copies them", async () => {
+  const writeText = vi.fn(() => Promise.resolve());
+  Object.defineProperty(navigator, "clipboard", {
+    value: { writeText },
+    configurable: true,
+  });
+  ungrouped([row({ id: 7, title: "fix me", status: "open", action: "fix" })], {
+    "GET /api/issues/7": {
+      body: { ...row({ id: 7 }), agent_details: "The details." },
+    },
+  });
+  const button = (await findRow("fix me")).querySelector(".sug") as HTMLElement;
+  expect(button).toHaveTextContent("Copy details for your agent");
+  fireEvent.click(button);
+  await waitFor(() => {
+    expect(writeText).toHaveBeenCalledWith("The details.");
+  });
+});
+
+test("a fold row leads with its topic and counts its related issues", async () => {
+  const now = Date.now();
+  const members = [
+    row({
+      id: 1,
+      title: "ERROR a",
+      topic: "Tunnel",
+      summary: "The tunnel dropped.",
+      fold: "topic:1:tunnel",
+      last_day: [...Array<number>(23).fill(0), 2],
+      last_seen_ms: now - MIN,
+    }),
+    row({
+      id: 2,
+      title: "ERROR b",
+      topic: "Tunnel",
+      fold: "topic:1:tunnel",
+      last_day: [...Array<number>(23).fill(0), 3],
+    }),
+  ];
+  open(
+    () =>
+      page(members, {
+        folds: [{ key: "topic:1:tunnel", label: "Tunnel", count: 2 }],
+      }),
+    "/issues?group=host",
+  );
+  const fold = (await screen.findByRole("button", { name: /Tunnel/ })).closest(
+    "li",
+  ) as HTMLElement;
+  expect(fold.querySelector(".s")).toHaveTextContent(
+    "2 related issues. The tunnel dropped.",
+  );
+  expect(fold.querySelector(".strip .h:last-child")).toHaveClass("s3");
 });
