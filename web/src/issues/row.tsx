@@ -47,12 +47,22 @@ export function headlineText(issue: IssueRow): string {
 
 // The topic names the problem in a few words; without one, the pattern with
 // its placeholders as chips. Both are model or log text: text only.
-export function Headline(props: { issue: IssueRow; id?: string }) {
+export function Headline(props: {
+  issue: IssueRow;
+  id?: string;
+  // A topic as the headline's own text, as a phone's row sets it, where
+  // the desktop's wraps it as one of its parts.
+  bare?: boolean;
+}) {
   const topic = topicOf(props.issue);
   return (
     <span class="lrow-headline" id={props.id}>
       {topic !== null ? (
-        <span>{topic}</span>
+        props.bare === true ? (
+          topic
+        ) : (
+          <span>{topic}</span>
+        )
       ) : (
         patternParts(props.issue.title).map((part, i) =>
           typeof part === "string" ? (

@@ -1,7 +1,13 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/preact";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 
-import { FilterAdder, IssuesHead, sinceSentence, SuggestBand } from "./head";
+import {
+  FilterAdder,
+  FiltersToggle,
+  IssuesHead,
+  sinceSentence,
+  SuggestBand,
+} from "./head";
 
 afterEach(cleanup);
 
@@ -156,4 +162,62 @@ test("the filter adder reads Add a filter, then Fewer filters, and is gone while
   );
   rerender(<FilterAdder shown set onToggle={toggle} />);
   expect(container.querySelector(".add-filter")).toBeNull();
+});
+
+// A phone's width, as the page reads it through matchMedia.
+function onPhone() {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(max-width: 719px)",
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
+}
+
+test("Filters says whether the filters show, and is offered only on a phone", () => {
+  const toggle = vi.fn();
+  const desk = render(
+    <FiltersToggle open={false} controls="tools" onToggle={toggle} />,
+  );
+  expect(desk.container.querySelector("button")).toBeNull();
+  desk.unmount();
+  onPhone();
+  const { rerender } = render(
+    <FiltersToggle open={false} controls="tools" onToggle={toggle} />,
+  );
+  const button = screen.getByRole("button", { name: "Filters" });
+  expect(button).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(button);
+  expect(toggle).toHaveBeenCalledTimes(1);
+  rerender(<FiltersToggle open controls="tools" onToggle={toggle} />);
+  expect(button).toHaveAttribute("aria-expanded", "true");
+  expect(button).toHaveAttribute("aria-controls", "tools");
+});
+
+test("on a phone the head stacks the verdict, the jumps and the since line, and the search goes under it", () => {
+  onPhone();
+  const { container } = render(
+    <IssuesHead
+      verdict="2 issues need you."
+      needs
+      jumps={[{ bucket: "live", n: 5, words: "still happening" }]}
+      since="Since you last looked, yesterday at 18:04: nothing changed."
+    >
+      <input type="search" aria-label="Search issues" />
+    </IssuesHead>,
+  );
+  const head = container.querySelector(".ihead") as HTMLElement;
+  expect([...head.children].map((c) => c.tagName)).toEqual(["H1", "DIV", "P"]);
+  const find = container.querySelector(".ifind") as HTMLElement;
+  expect(find).toContainElement(screen.getByRole("searchbox"));
+  // The count and the words stay apart for a screen reader.
+  expect(head.querySelector(".ihead-jumps a")).toHaveTextContent(
+    "5 still happening",
+  );
+});
+
+test("on a phone the band is its title and its button", () => {
+  onPhone();
+  const { container } = render(<SuggestBand n={5} href="/issues/review" />);
+  const band = container.querySelector(".suggest-band") as HTMLElement;
+  expect(band).toHaveTextContent(/^5 suggestions are waiting\.Review them$/);
 });

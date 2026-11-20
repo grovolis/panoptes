@@ -4349,6 +4349,362 @@ td.title a {
   font-size: var(--t-13);
 }
 
+/* On a phone the Issues page runs down the screen as Phone.dc.html draws it:
+   the head, the search beside Filters, the band on one line, and each row a
+   column of its words, where it is with its latest hours, and its
+   suggestion. Nothing is ticked there, so there are no tick boxes, and no
+   keys or counts beside the rate. */
+@media (max-width: 719px) {
+  .page:has(> .ihead) {
+    display: flex;
+    flex-direction: column;
+    padding: 20px var(--s4) 0;
+  }
+
+  .page:has(> .ihead) > * {
+    min-width: 0;
+  }
+
+  .ihead {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .ihead h1 {
+    gap: 10px;
+  }
+
+  .ihead-jumps {
+    gap: 2px var(--s4);
+  }
+
+  .ihead-jumps a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 32px;
+  }
+
+  .ihead-jumps b {
+    margin-right: var(--s1);
+  }
+
+  .ifind {
+    display: flex;
+    gap: var(--s2);
+  }
+
+  .ifind .searchbox {
+    flex: 1;
+    min-width: 0;
+    max-width: none;
+    height: 44px;
+  }
+
+  .filters-toggle {
+    flex: none;
+    min-height: 44px;
+    padding: 0 14px;
+    border: 1px solid var(--line2);
+    border-radius: var(--r-control);
+    background: var(--surface);
+    box-shadow: var(--sh-1);
+    color: var(--ink);
+    font: inherit;
+    font-weight: 550;
+    cursor: pointer;
+  }
+
+  .filters-toggle:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  .suggest-band {
+    flex-wrap: nowrap;
+    gap: var(--s3);
+    padding: var(--s2) var(--s2) var(--s2) var(--s4);
+  }
+
+  .suggest-band .suggest-band-title {
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  .suggest-band .btn {
+    flex: none;
+    min-height: 44px;
+    padding: 0 var(--s4);
+    border: 0;
+    white-space: normal;
+  }
+
+  .row-check,
+  .lrow-aside,
+  .lrow-l1 > .fact,
+  .keys-hint,
+  .bulk-dock {
+    display: none;
+  }
+
+  .lhead {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: flex-start;
+    gap: var(--s1);
+    padding: var(--s3) var(--s4);
+  }
+
+  .lhead-name {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+  }
+
+  .lhead-count {
+    margin-left: 0;
+  }
+
+  .lhead-line {
+    flex: none;
+  }
+
+  .lhead > .btn {
+    min-height: 44px;
+    margin-top: 6px;
+    padding: 0 14px;
+    font-size: var(--t-14);
+    white-space: normal;
+  }
+
+  .lfoot {
+    padding: var(--s3) var(--s4);
+  }
+
+  .lfoot > .btn {
+    min-height: 44px;
+  }
+
+  /* The rule is the row's own, since its well is drawn inside it. */
+  .lrow,
+  .igroup > .rows:first-child > .lrow:first-child > .lrow-main,
+  .ig-head + .rows > .lrow:first-child > .lrow-main {
+    border-top: 0;
+  }
+
+  .lrow-main {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: var(--s2);
+    padding: var(--s3) var(--s4) 14px;
+    border-top: 1px solid var(--line);
+  }
+
+  .lrow-words {
+    flex: none;
+    overflow: visible;
+  }
+
+  .lrow-l1 {
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px var(--s2);
+  }
+
+  /* The headline wraps rather than being cut. */
+  .lrow-headline {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+  }
+
+  .lrow-words > .lrow-summary {
+    display: -webkit-box;
+    overflow: hidden;
+    color: var(--ink2);
+    font-size: var(--t-13);
+    text-overflow: clip;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+
+  .lrow-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s3);
+    font-size: var(--t-13);
+  }
+
+  /* The stream is cut first. */
+  .lrow-what {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .lrow-what > .lrow-host {
+    flex: none;
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+  }
+
+  .lrow-meta > .lrow-activity {
+    display: inline-flex;
+    flex: none;
+    flex-direction: row;
+    align-items: center;
+    gap: var(--s2);
+  }
+
+  .lrow-do {
+    flex: none;
+    justify-content: normal;
+    gap: var(--s2);
+  }
+
+  .lrow-do:has(.lrow-done) {
+    justify-content: space-between;
+    gap: var(--s3);
+    min-height: 44px;
+  }
+
+  .lrow-suggest {
+    flex: 1;
+    min-height: 44px;
+    font-size: var(--t-14);
+    white-space: normal;
+  }
+
+  .lrow-more {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 44px;
+    min-height: 44px;
+    border: 1px solid var(--line2);
+    border-radius: var(--r-control);
+    background: var(--surface);
+    color: var(--ink2);
+    cursor: pointer;
+  }
+
+  .lrow-more path {
+    fill: currentColor;
+  }
+
+  .lrow-done {
+    font-size: var(--t-14);
+  }
+
+  .lrow-undo {
+    min-width: 44px;
+    min-height: 44px;
+    font-size: var(--t-14);
+  }
+
+  /* The well is the row's width, its parts stacked. */
+  .lopen,
+  .lfold-members,
+  .lrow-under,
+  .row-failure {
+    margin: 0;
+  }
+
+  .lopen {
+    gap: 14px;
+    padding: 14px var(--s4);
+  }
+
+  .lopen-lines,
+  .lopen-day,
+  .lopen-reason {
+    flex: none;
+  }
+
+  .lopen-suggested {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: var(--s2);
+  }
+
+  .lopen-suggested > .btn {
+    min-height: 44px;
+    white-space: normal;
+  }
+
+  .lopen-actions {
+    gap: var(--s2);
+  }
+
+  .lopen-btn {
+    min-height: 44px;
+    padding: 0 14px;
+    font-size: var(--t-14);
+  }
+
+  .lopen-open {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    margin-left: 0;
+  }
+
+  .lfold-member {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: var(--s1);
+    padding: 10px 14px;
+  }
+
+  .lfold-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s3);
+    min-height: 24px;
+  }
+
+  .lfold-members .lfold-name,
+  .lfold-members.hosts .lfold-name {
+    flex: 0 1 auto;
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+  }
+
+  .lfold-count {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: var(--s2);
+    text-align: start;
+  }
+
+  .lfold-summary {
+    flex: none;
+  }
+}
+
+/* On the narrowest phones the stream is cut away and the host is cut next,
+   rather than run under the strip. */
+@media (max-width: 359px) {
+  .lrow-what > .lrow-host {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
 .bulk-actions .btn {
   min-height: 32px;
   padding: 4px 10px;
@@ -6039,17 +6395,6 @@ td.act {
   background: rgba(var(--cell), 0.36);
 }
 
-@media (max-width: 719px) {
-  .strip .h:nth-child(-n + 12) {
-    display: none;
-  }
-
-  /* The opened day has the width for all 24. */
-  .lopen-day > .strip .h:nth-child(-n + 12) {
-    display: block;
-  }
-}
-
 .needs-empty {
   display: flex;
   align-items: center;
@@ -6225,7 +6570,7 @@ td.act {
 
 /* A row's type is its colour and word alone, after the glyph the row draws
    itself. */
-.lrow-l2 > .lrow-type.type-tag {
+.lrow-type.type-tag {
   display: block;
   padding: 0;
   border-radius: 0;
@@ -6234,7 +6579,7 @@ td.act {
   line-height: inherit;
 }
 
-.lrow-l2 > .lrow-type.type-tag::before {
+.lrow-type.type-tag::before {
   content: none;
 }
 

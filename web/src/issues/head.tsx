@@ -1,9 +1,10 @@
-import type { ComponentChildren } from "preact";
+import { type ComponentChildren, Fragment } from "preact";
 import { useEffect, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { count, dayAt } from "../format";
 import { Link } from "../router";
+import { usePhone } from "./phone";
 import type { Bucket } from "./todo";
 
 export type SinceCounts = { needs: number; new: number; stopped: number };
@@ -108,8 +109,41 @@ export function groupAnchor(bucket: Bucket): string {
   return `issues-${bucket}`;
 }
 
+function Jumps(props: { jumps: Jump[]; phone: boolean }) {
+  return (
+    <div class="ihead-jumps">
+      {props.jumps.map((jump, i) => (
+        <Fragment key={jump.bucket}>
+          {/* Apart when read as text; the gap lays them out. */}
+          {props.phone && i > 0 && " "}
+          <a
+            href={`#${groupAnchor(jump.bucket)}`}
+            onClick={(event) => {
+              const heading = document
+                .getElementById(groupAnchor(jump.bucket))
+                ?.querySelector<HTMLElement>("h2");
+              if (heading === null || heading === undefined) return;
+              // Kept out of the address, which holds the filters.
+              event.preventDefault();
+              // Focus brings the heading into view.
+              heading.focus();
+            }}
+          >
+            <b>{count(jump.n)}</b>
+            {/* On a phone the count's margin sets the words apart, and the
+                space is kept for a screen reader alone. */}
+            {props.phone ? <span class="sr"> </span> : " "}
+            {jump.words}
+          </a>
+        </Fragment>
+      ))}
+    </div>
+  );
+}
+
 // The page's head: the verdict, the groups as jump links, what changed since
-// the last look, and the search at the right.
+// the last look, and the search at the right; on a phone the search goes on a
+// line of its own under the head.
 export function IssuesHead(props: {
   verdict: string;
   needs: boolean;
@@ -120,53 +154,78 @@ export function IssuesHead(props: {
   meta?: string;
   children: ComponentChildren;
 }) {
+  const phone = usePhone();
+  const lines = (
+    <>
+      <h1>
+        {props.needs && <span class="ihead-dot" aria-hidden="true" />}
+        <span>{props.verdict}</span>
+      </h1>
+      {props.jumps.length > 0 && <Jumps jumps={props.jumps} phone={phone} />}
+      {props.meta !== undefined && <p class="ihead-since">{props.meta}</p>}
+      {props.since !== null && <p class="ihead-since">{props.since}</p>}
+    </>
+  );
+  if (phone) {
+    return (
+      <>
+        <div class="ihead">{lines}</div>
+        <div class="ifind">{props.children}</div>
+      </>
+    );
+  }
   return (
     <div class="ihead">
-      <div class="ihead-main">
-        <h1>
-          {props.needs && <span class="ihead-dot" aria-hidden="true" />}
-          <span>{props.verdict}</span>
-        </h1>
-        {props.jumps.length > 0 && (
-          <div class="ihead-jumps">
-            {props.jumps.map((jump) => (
-              <a
-                key={jump.bucket}
-                href={`#${groupAnchor(jump.bucket)}`}
-                onClick={(event) => {
-                  const heading = document
-                    .getElementById(groupAnchor(jump.bucket))
-                    ?.querySelector<HTMLElement>("h2");
-                  if (heading === null || heading === undefined) return;
-                  // Kept out of the address, which holds the filters.
-                  event.preventDefault();
-                  // Focus brings the heading into view.
-                  heading.focus();
-                }}
-              >
-                <b>{count(jump.n)}</b> {jump.words}
-              </a>
-            ))}
-          </div>
-        )}
-        {props.meta !== undefined && <p class="ihead-since">{props.meta}</p>}
-        {props.since !== null && <p class="ihead-since">{props.since}</p>}
-      </div>
+      <div class="ihead-main">{lines}</div>
       {props.children}
     </div>
   );
 }
 
+// Below 720 px the filter sentence and the type chips sit behind this
+// button beside the search.
+export function FiltersToggle(props: {
+  open: boolean;
+  controls: string;
+  onToggle: () => void;
+}) {
+  const phone = usePhone();
+  if (!phone) return null;
+  return (
+    <button
+      type="button"
+      class="filters-toggle"
+      aria-expanded={props.open ? "true" : "false"}
+      aria-controls={props.controls}
+      onClick={props.onToggle}
+    >
+      Filters
+    </button>
+  );
+}
+
 export function SuggestBand(props: { n: number; href: string }) {
+  const phone = usePhone();
   if (props.n <= 0) return null;
+  const title =
+    props.n === 1
+      ? "1 suggestion is waiting."
+      : `${count(props.n)} suggestions are waiting.`;
+  // A phone has room for the title alone.
+  if (phone) {
+    return (
+      <div class="surface suggest-band">
+        <span class="suggest-band-title">{title}</span>
+        <Link class="btn primary" href={props.href}>
+          Review them
+        </Link>
+      </div>
+    );
+  }
   return (
     <div class="surface suggest-band">
       <p>
-        <b>
-          {props.n === 1
-            ? "1 suggestion is waiting."
-            : `${count(props.n)} suggestions are waiting.`}
-        </b>{" "}
+        <b>{title}</b>{" "}
         <span>
           Each takes one press here or in its row, and nothing is applied until
           you say so.

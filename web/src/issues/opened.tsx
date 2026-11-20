@@ -15,6 +15,7 @@ import {
 } from "./issue";
 import { RowControls, rowSuggestion, useListActions } from "./list-actions";
 import { rateWords } from "./rate";
+import { usePhone } from "./phone";
 import { isLive } from "./row";
 import { Strip } from "./strip";
 import type { Bucket } from "./todo";
@@ -176,50 +177,59 @@ function Assessed(props: {
   const learning = detail.source_learning_until_ms > now;
   const observed = props.issue.kind === "observation";
   const { acted, held } = useActedOn(props.issue);
-  return (
-    <>
-      <div class="lopen-sides">
-        <div class="lopen-left">
-          {verdict === null ? (
+  const phone = usePhone();
+  const left =
+    verdict === null ? (
+      <>
+        <p class="lopen-prose">{learning ? LEARNING : WAITING}</p>
+        <AssessButton
+          issue={detail}
+          again={false}
+          onAssessed={props.onAssessed}
+          bare="btn"
+          describedBy={headline}
+        />
+      </>
+    ) : (
+      <>
+        {verdict.summary !== null && (
+          <p class="lopen-prose">{verdict.summary}</p>
+        )}
+        <div class="lopen-terms">
+          {verdict.cause !== null && (
             <>
-              <p class="lopen-prose">{learning ? LEARNING : WAITING}</p>
-              <AssessButton
-                issue={detail}
-                again={false}
-                onAssessed={props.onAssessed}
-                bare="btn"
-                describedBy={headline}
-              />
+              <span>Cause</span>
+              <span>{verdict.cause}</span>{" "}
             </>
-          ) : (
+          )}
+          {verdict.next_step !== null && verdict.next_step.trim() !== "" && (
             <>
-              {verdict.summary !== null && (
-                <p class="lopen-prose">{verdict.summary}</p>
-              )}
-              <div class="lopen-terms">
-                {verdict.cause !== null && (
-                  <>
-                    <span>Cause</span>
-                    <span>{verdict.cause}</span>{" "}
-                  </>
-                )}
-                {verdict.next_step !== null &&
-                  verdict.next_step.trim() !== "" && (
-                    <>
-                      <span>Next step</span>
-                      <span>{verdict.next_step}</span>
-                    </>
-                  )}
-              </div>
+              <span>Next step</span>
+              <span>{verdict.next_step}</span>
             </>
           )}
         </div>
-        {observed ? (
-          <Day issue={props.issue} now={now} />
-        ) : (
-          <Lines issue={detail} now={now} />
-        )}
-      </div>
+      </>
+    );
+  const evidence = observed ? (
+    <Day issue={props.issue} now={now} />
+  ) : (
+    <Lines issue={detail} now={now} />
+  );
+  return (
+    <>
+      {/* A phone stacks the parts that a desktop sets side by side. */}
+      {phone ? (
+        <>
+          {left}
+          {evidence}
+        </>
+      ) : (
+        <div class="lopen-sides">
+          <div class="lopen-left">{left}</div>
+          {evidence}
+        </div>
+      )}
       {verdict !== null && !held && (
         <Suggested
           issue={props.issue}

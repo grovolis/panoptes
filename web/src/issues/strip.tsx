@@ -13,26 +13,38 @@ export function Strip(props: {
   hours: number[];
   present: boolean[] | null;
   live: boolean;
+  // Only the latest hours, as a phone's row has room for; shaded by the
+  // whole day's busiest hour all the same.
+  last?: number;
+  // Set inside a line of text, as a phone's row and fold member set it.
+  inline?: boolean;
 }) {
   const { hours, present } = props;
   const peak = Math.max(1, ...hours);
+  const all = present ?? hours;
+  const from =
+    props.last === undefined ? 0 : Math.max(0, all.length - props.last);
+  const Box = props.inline === true ? "span" : "div";
   // Hidden from a screen reader: the rate beside it says the same in words.
   return (
-    <div class={props.live ? "strip live" : "strip"} aria-hidden="true">
-      {(present ?? hours).map((_, i) => (
-        <span
-          // The hours are a fixed row, oldest first.
-          key={i}
-          class={
-            present === null
-              ? shade(hours[i] ?? 0, peak)
-              : present[i] === true
-                ? "h band"
-                : "h"
-          }
-        />
-      ))}
-    </div>
+    <Box class={props.live ? "strip live" : "strip"} aria-hidden="true">
+      {all.slice(from).map((_, at) => {
+        const i = from + at;
+        return (
+          <span
+            // The hours are a fixed row, oldest first.
+            key={i}
+            class={
+              present === null
+                ? shade(hours[i] ?? 0, peak)
+                : present[i] === true
+                  ? "h band"
+                  : "h"
+            }
+          />
+        );
+      })}
+    </Box>
   );
 }
 

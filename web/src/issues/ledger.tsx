@@ -15,6 +15,7 @@ import {
   useListActions,
 } from "./list-actions";
 import { IssuePageLink, RowHeadline } from "./opened";
+import { usePhone } from "./phone";
 import { rateWords } from "./rate";
 import { Headline, headlineText, isLive, rowState } from "./row";
 import { Strip, sumHours } from "./strip";
@@ -39,6 +40,8 @@ export type RowContext = {
 };
 
 const QUIET_DAY = Array<number>(24).fill(0);
+// The hours a phone's row has room for.
+const PHONE_HOURS = 12;
 
 // The state's mark, drawn in a 10 px box at 9 px.
 const STATE_PATHS: Record<Mark, string> = {
@@ -92,13 +95,85 @@ function streamText(issue: IssueRow, kinds: Map<number, string>): string {
     : "The whole host";
 }
 
-export function Where(props: { issue: IssueRow; context: RowContext }) {
-  const { issue, context } = props;
+// Where a row is: its host, unless a heading over it names the host, and
+// its stream.
+type Place = { host: string | null; stream: string };
+
+function placeOf(issue: IssueRow, context: RowContext): Place {
+  return {
+    host: context.named ? null : issue.source.name,
+    stream: streamText(issue, context.kinds),
+  };
+}
+
+function PlaceColumn(props: { place: Place }) {
+  const { host, stream } = props.place;
   return (
     <div class="lrow-where">
-      {!context.named && <b class="lrow-host">{issue.source.name}</b>}
-      <span class="lrow-stream">{streamText(issue, context.kinds)}</span>
+      {host !== null && <b class="lrow-host">{host}</b>}
+      <span class="lrow-stream">{stream}</span>
     </div>
+  );
+}
+
+export function Where(props: { issue: IssueRow; context: RowContext }) {
+  return <PlaceColumn place={placeOf(props.issue, props.context)} />;
+}
+
+// A phone's line under the words: the type, host and stream at the left, the
+// latest hours and the rate at the right.
+function PhoneMeta(props: {
+  issue: IssueRow;
+  place: Place;
+  hours: number[];
+  present: boolean[] | null;
+  live: boolean;
+  rate: string;
+}) {
+  const { host, stream } = props.place;
+  return (
+    <div class="lrow-meta">
+      <span class="lrow-what">
+        <TypeWord issue={props.issue} />
+        {host !== null && <b class="lrow-host">{host}</b>}
+        <span class="lrow-stream">{stream}</span>
+      </span>
+      <span class="lrow-activity">
+        <Strip
+          hours={props.hours}
+          present={props.present}
+          live={props.live}
+          last={PHONE_HOURS}
+          inline
+        />
+        <span class="lrow-rate">{props.rate}</span>
+      </span>
+    </div>
+  );
+}
+
+// Opens the row in place, as a press on its words does, beside a phone's
+// suggestion.
+function MoreActions(props: {
+  open: boolean;
+  controls?: string;
+  describedBy: string;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      class="lrow-more"
+      aria-label="More actions"
+      aria-describedby={props.describedBy}
+      aria-expanded={props.open ? "true" : "false"}
+      aria-controls={props.controls}
+      onClick={props.onToggle}
+    >
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M3 6.6a1.4 1.4 0 1 1 0 2.8a1.4 1.4 0 1 1 0-2.8ZM8 6.6a1.4 1.4 0 1 1 0 2.8a1.4 1.4 0 1 1 0-2.8ZM13 6.6a1.4 1.4 0 1 1 0 2.8a1.4 1.4 0 1 1 0-2.8Z" />
+      </svg>
+    </button>
   );
 }
 
@@ -189,6 +264,8 @@ function Suggestion(props: {
   ignoring: boolean;
   onIgnore: (open: boolean) => void;
   button: { current: HTMLButtonElement | null };
+  // A title shows under a resting pointer, which a phone has not.
+  titled: boolean;
 }) {
   const { issue } = props;
   const value = useListActions();
@@ -220,7 +297,9 @@ function Suggestion(props: {
       ref={props.button}
       type="button"
       class="lrow-suggest"
-      title={reason !== null && reason !== "" ? reason : undefined}
+      title={
+        props.titled && reason !== null && reason !== "" ? reason : undefined
+      }
       aria-describedby={props.describedBy}
       aria-expanded={
         run === "ignore" ? (props.ignoring ? "true" : "false") : undefined
@@ -297,17 +376,112 @@ export function LedgerRow(props: {
   const { rate, aside } = rateWords(issue, context.now);
   const failure = value?.failures.get(issue.id);
   const done = value?.done.get(issue.id);
-  const slot = useRef<HTMLDivElement>(null);
+  const phone = usePhone();
+  const item = useRef<HTMLLIElement>(null);
   // The suggestion pressed is gone once the row says what was done, so the
-  // focus it had goes on to Undo, or the chevron beside it.
+  // focus it had goes on to Undo, or the chevron beside it, or on a phone,
+  // which has no chevron, the row's words.
   const shown = done !== undefined;
   useEffect(() => {
     const active = document.activeElement;
     if (!shown || (active !== null && active !== document.body)) return;
-    slot.current?.querySelector<HTMLElement>(".lrow-undo, .lrow-chev")?.focus();
+    const row = item.current;
+    const next =
+      row?.querySelector<HTMLElement>(".lrow-undo") ??
+      row?.querySelector<HTMLElement>(".lrow-chev") ??
+      row?.querySelector<HTMLElement>(".lrow-words");
+    next?.focus();
   }, [shown]);
+  const hours = issue.last_day ?? QUIET_DAY;
+  const live = isLive(issue.last_seen_ms, context.now);
+  const question = ignoring && (
+    <RowControls
+      issue={issue}
+      question={{
+        onClose: () => {
+          setIgnoring(false);
+          suggest.current?.focus();
+        },
+      }}
+    />
+  );
+  const failed = failure !== undefined && <p class="row-failure">{failure}</p>;
+  const well = opened && (
+    <div id={openedId} class={phone ? "lrow-opened" : undefined}>
+      <RowHeadline.Provider value={headlineId}>
+        {props.children}
+      </RowHeadline.Provider>
+    </div>
+  );
+  if (phone) {
+    const offered =
+      value !== null &&
+      (issue.status === "resolved" || rowSuggestion(issue) !== null);
+    return (
+      <li class="lrow" data-issue={String(issue.id)} ref={item}>
+        <div class="lrow-main">
+          <button
+            type="button"
+            class="lrow-words"
+            aria-expanded={props.open ? "true" : "false"}
+            aria-controls={opened ? openedId : undefined}
+            onClick={props.onToggle}
+          >
+            <span class="lrow-l1">
+              {stateShown(state, props.grouped) && <StateWord state={state} />}
+              <Headline issue={issue} id={headlineId} bare />
+            </span>
+            {issue.summary !== null && issue.summary !== "" && (
+              <span class="lrow-summary">{issue.summary}</span>
+            )}
+          </button>
+          <PhoneMeta
+            issue={issue}
+            place={placeOf(issue, context)}
+            hours={hours}
+            present={issue.present ?? null}
+            live={live}
+            rate={rate}
+          />
+          {done !== undefined && value !== null ? (
+            <div class="lrow-do">
+              <DoneSlot
+                issue={issue}
+                done={done}
+                describedBy={headlineId}
+                undo={value.undo}
+                busy={value.busy}
+              />
+            </div>
+          ) : (
+            offered && (
+              <div class="lrow-do">
+                <Suggestion
+                  issue={issue}
+                  describedBy={headlineId}
+                  ignoring={ignoring}
+                  onIgnore={setIgnoring}
+                  button={suggest}
+                  titled={false}
+                />
+                <MoreActions
+                  open={props.open}
+                  controls={opened ? openedId : undefined}
+                  describedBy={headlineId}
+                  onToggle={props.onToggle}
+                />
+              </div>
+            )
+          )}
+          {question}
+          {failed}
+          {well}
+        </div>
+      </li>
+    );
+  }
   return (
-    <li class="lrow" data-issue={String(issue.id)}>
+    <li class="lrow" data-issue={String(issue.id)} ref={item}>
       <div class="lrow-main">
         <RowCheck issue={issue} label={label} />
         <button
@@ -332,17 +506,13 @@ export function LedgerRow(props: {
         </button>
         <Where issue={issue} context={context} />
         <div class="lrow-activity">
-          <Strip
-            hours={issue.last_day ?? QUIET_DAY}
-            present={issue.present ?? null}
-            live={isLive(issue.last_seen_ms, context.now)}
-          />
+          <Strip hours={hours} present={issue.present ?? null} live={live} />
           <div class="lrow-counts">
             <span class="lrow-rate">{rate}</span>
             <span class="lrow-aside">{aside}</span>
           </div>
         </div>
-        <div class="lrow-do" ref={slot}>
+        <div class="lrow-do">
           {done !== undefined && value !== null ? (
             <DoneSlot
               issue={issue}
@@ -358,6 +528,7 @@ export function LedgerRow(props: {
               ignoring={ignoring}
               onIgnore={setIgnoring}
               button={suggest}
+              titled
             />
           )}
           <Chevron
@@ -368,25 +539,9 @@ export function LedgerRow(props: {
           />
         </div>
       </div>
-      {ignoring && (
-        <RowControls
-          issue={issue}
-          question={{
-            onClose: () => {
-              setIgnoring(false);
-              suggest.current?.focus();
-            },
-          }}
-        />
-      )}
-      {failure !== undefined && <p class="row-failure">{failure}</p>}
-      {opened && (
-        <div id={openedId}>
-          <RowHeadline.Provider value={headlineId}>
-            {props.children}
-          </RowHeadline.Provider>
-        </div>
-      )}
+      {question}
+      {failed}
+      {well}
     </li>
   );
 }
@@ -491,30 +646,22 @@ function restOf(kind: "hosts" | "topic" | "check", lead: IssueRow, n: number) {
 
 // What a fold spans: the hosts of one pattern, a host's issues of one topic,
 // or a host's check, which is about the host as a whole.
-function FoldWhere(props: {
-  kind: "hosts" | "topic" | "check";
-  fold: Fold;
-  members: IssueRow[];
-  lead: IssueRow;
-  context: RowContext;
-}) {
-  const { kind, lead, context } = props;
-  if (kind === "check") return <Where issue={lead} context={context} />;
+function foldPlace(
+  kind: "hosts" | "topic" | "check",
+  fold: Fold,
+  members: IssueRow[],
+  lead: IssueRow,
+  context: RowContext,
+): Place {
+  if (kind === "check") return placeOf(lead, context);
   if (kind === "topic") {
-    return (
-      <div class="lrow-where">
-        {!context.named && <b class="lrow-host">{lead.source.name}</b>}
-        <span class="lrow-stream">{plural(props.fold.count, "issue")}</span>
-      </div>
-    );
+    return {
+      host: context.named ? null : lead.source.name,
+      stream: plural(fold.count, "issue"),
+    };
   }
-  const hosts = [...new Set(props.members.map((m) => m.source.name))];
-  return (
-    <div class="lrow-where">
-      <b class="lrow-host">{plural(hosts.length, "host")}</b>
-      <span class="lrow-stream">{hosts.join(", ")}</span>
-    </div>
-  );
+  const hosts = [...new Set(members.map((m) => m.source.name))];
+  return { host: plural(hosts.length, "host"), stream: hosts.join(", ") };
 }
 
 // One line for each member: its name, which leads to its page, its summary,
@@ -523,6 +670,7 @@ function FoldMember(props: {
   issue: IssueRow;
   kind: "hosts" | "topic" | "check";
   now: number;
+  phone: boolean;
 }) {
   const { issue, kind, now } = props;
   const name =
@@ -531,6 +679,29 @@ function FoldMember(props: {
       : kind === "topic"
         ? patternText(issue)
         : headlineText(issue);
+  // On a phone the name, strip and count share a line over the summary.
+  if (props.phone) {
+    return (
+      <div class="lfold-member" role="listitem">
+        <div class="lfold-top">
+          <IssuePageLink issue={issue} class="lfold-name">
+            {name}
+          </IssuePageLink>
+          <span class="lfold-count">
+            <Strip
+              hours={issue.last_day ?? QUIET_DAY}
+              present={issue.present ?? null}
+              live={isLive(issue.last_seen_ms, now)}
+              last={PHONE_HOURS}
+              inline
+            />
+            {rateWords(issue, now).aside}
+          </span>
+        </div>
+        <span class="lfold-summary">{issue.summary ?? ""}</span>
+      </div>
+    );
+  }
   return (
     <div class="lfold-member" role="listitem">
       <IssuePageLink issue={issue} class="lfold-name">
@@ -558,6 +729,7 @@ export function FoldRow(props: {
   grouped?: boolean;
 }) {
   const { fold, context } = props;
+  const phone = usePhone();
   const members = busiestFirst(props.members);
   const [open, setOpen] = useState(() =>
     openFolds(window.history.state).includes(fold.key),
@@ -600,6 +772,85 @@ export function FoldRow(props: {
     setOpen(!open);
     keepFold(fold.key, !open);
   }
+  const place = foldPlace(kind, fold, members, lead, context);
+  const live = isLive(last, context.now);
+  const lines = open && (
+    <div
+      id={id}
+      class={kind === "hosts" ? "lfold-members hosts" : "lfold-members"}
+      role="list"
+    >
+      {members.map((member) => (
+        <FoldMember
+          key={member.id}
+          issue={member}
+          kind={kind}
+          now={context.now}
+          phone={phone}
+        />
+      ))}
+    </div>
+  );
+  const under = open && more !== null && (
+    <p class="lrow-under">
+      <Link href={more.href}>{more.text}</Link>
+    </p>
+  );
+  const words = (
+    <button
+      type="button"
+      class="lrow-words"
+      aria-expanded={open ? "true" : "false"}
+      aria-controls={open ? id : undefined}
+      onClick={toggle}
+    >
+      <span class="lrow-l1">
+        {stateShown(state, props.grouped === true) && (
+          <StateWord state={state} />
+        )}
+        {kind === "check" ? (
+          <span class="lrow-headline">
+            {phone ? fold.label : <span>{fold.label}</span>}
+          </span>
+        ) : (
+          <Headline issue={lead} bare={phone} />
+        )}
+        {kind === "topic" && (
+          <span class="lrow-count">{count(fold.count)}</span>
+        )}
+      </span>
+      {phone ? (
+        summary !== null &&
+        summary !== "" && <span class="lrow-summary">{summary}</span>
+      ) : (
+        <span class="lrow-l2">
+          <TypeWord issue={lead} />
+          {summary !== null && summary !== "" && (
+            <span class="lrow-summary">{summary}</span>
+          )}
+        </span>
+      )}
+    </button>
+  );
+  if (phone) {
+    return (
+      <li class="lrow" data-fold={fold.key}>
+        <div class="lrow-main">
+          {words}
+          <PhoneMeta
+            issue={lead}
+            place={place}
+            hours={activity.hours}
+            present={activity.present}
+            live={live}
+            rate={rate}
+          />
+          {lines}
+          {under}
+        </div>
+      </li>
+    );
+  }
   return (
     <li class="lrow" data-fold={fold.key}>
       <div class="lrow-main">
@@ -609,47 +860,13 @@ export function FoldRow(props: {
           total={fold.count}
           more={rest > 0 ? () => readFold(fold, lead) : undefined}
         />
-        <button
-          type="button"
-          class="lrow-words"
-          aria-expanded={open ? "true" : "false"}
-          aria-controls={open ? id : undefined}
-          onClick={toggle}
-        >
-          <span class="lrow-l1">
-            {stateShown(state, props.grouped === true) && (
-              <StateWord state={state} />
-            )}
-            {kind === "check" ? (
-              <span class="lrow-headline">
-                <span>{fold.label}</span>
-              </span>
-            ) : (
-              <Headline issue={lead} />
-            )}
-            {kind === "topic" && (
-              <span class="lrow-count">{count(fold.count)}</span>
-            )}
-          </span>
-          <span class="lrow-l2">
-            <TypeWord issue={lead} />
-            {summary !== null && summary !== "" && (
-              <span class="lrow-summary">{summary}</span>
-            )}
-          </span>
-        </button>
-        <FoldWhere
-          kind={kind}
-          fold={fold}
-          members={members}
-          lead={lead}
-          context={context}
-        />
+        {words}
+        <PlaceColumn place={place} />
         <div class="lrow-activity">
           <Strip
             hours={activity.hours}
             present={activity.present}
-            live={isLive(last, context.now)}
+            live={live}
           />
           <div class="lrow-counts">
             <span class="lrow-rate">{rate}</span>
@@ -665,27 +882,8 @@ export function FoldRow(props: {
           />
         </div>
       </div>
-      {open && (
-        <div
-          id={id}
-          class={kind === "hosts" ? "lfold-members hosts" : "lfold-members"}
-          role="list"
-        >
-          {members.map((member) => (
-            <FoldMember
-              key={member.id}
-              issue={member}
-              kind={kind}
-              now={context.now}
-            />
-          ))}
-        </div>
-      )}
-      {open && more !== null && (
-        <p class="lrow-under">
-          <Link href={more.href}>{more.text}</Link>
-        </p>
-      )}
+      {lines}
+      {under}
     </li>
   );
 }
@@ -701,14 +899,31 @@ export function GroupHead(props: {
   action?: ComponentChildren;
   needs?: boolean;
 }) {
-  return (
-    <div class={props.needs === true ? "lhead needs" : "lhead"}>
-      {props.select}
+  const phone = usePhone();
+  const name = (
+    <>
       {/* Focusable by script, for the head's jump links. */}
       <h2 id={props.id} tabIndex={-1}>
         {props.name}
       </h2>
       <span class="lhead-count">{plural(props.count, "issue")}</span>
+    </>
+  );
+  // On a phone the head stacks, with no tick box, since nothing is ticked
+  // there.
+  if (phone) {
+    return (
+      <div class={props.needs === true ? "lhead needs" : "lhead"}>
+        <div class="lhead-name">{name}</div>
+        <span class="lhead-line">{props.line}</span>
+        {props.action}
+      </div>
+    );
+  }
+  return (
+    <div class={props.needs === true ? "lhead needs" : "lhead"}>
+      {props.select}
+      {name}
       <span class="lhead-line">{props.line}</span>
       {props.action}
     </div>

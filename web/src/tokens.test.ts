@@ -222,6 +222,18 @@ test("no rule sets text in the third ink", () => {
   }
 });
 
+test("below 720 px the list drops its tick boxes, its counts and its hint line", () => {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const phone = [...text.matchAll(/@media \(max-width: 719px\) \{/g)]
+    .map((m) => block(text.slice(m.index), /@media \(max-width: 719px\) \{/))
+    .join("\n");
+  for (const selector of ["\\.row-check", "\\.lrow-aside", "\\.keys-hint"]) {
+    expect(phone).toMatch(
+      new RegExp(`${selector}(,[^{]*)?\\s*\\{[^}]*display:\\s*none;`),
+    );
+  }
+});
+
 // The board's 32 px controls are for a fine pointer; a finger gets 44.
 test("the ledger's row and group buttons are touch-sized on a touch screen that nothing more specific undoes", () => {
   const text = css.replace(/\/\*[\s\S]*?\*\//g, "");

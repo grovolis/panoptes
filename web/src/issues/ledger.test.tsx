@@ -822,3 +822,104 @@ test("text from the hub in a member is shown as text", () => {
   expect(box.querySelector("img, b")).toBeNull();
   expect(box.querySelector(".lfold-name")).toHaveTextContent("<b>db</b>");
 });
+
+// A phone's width, as the page reads it through matchMedia.
+function onPhone() {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(max-width: 719px)",
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
+}
+
+test("More actions opens the row in place", () => {
+  onPhone();
+  const onToggle = vi.fn();
+  const { container } = show(issue({ action: "mute_week" }), { onToggle });
+  const more = screen.getByRole("button", { name: "More actions" });
+  expect(more).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(more);
+  expect(onToggle).toHaveBeenCalledTimes(1);
+  // The suggestion and the button sit together under the row's lines.
+  const buttons = more.parentElement as HTMLElement;
+  expect(within(buttons).getByRole("button", { name: "Mute for a week" })).toBe(
+    container.querySelector(".lrow-suggest"),
+  );
+});
+
+test("on a phone a row with no suggestion has no button row, and a row is a column without its tick box, count, facts or chevron", () => {
+  onPhone();
+  const { container } = show(
+    issue({ muted: true, muted_until_ms: NOW + 60 * MIN }),
+    { context: { since: NOW - 30 * 24 * 60 * MIN } },
+  );
+  expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
+  expect(container.querySelector(".lrow-do")).toBeNull();
+  expect(container.querySelector(".lrow-tick")).toBeNull();
+  expect(container.querySelector(".lrow-aside")).toBeNull();
+  expect(container.querySelector(".fact")).toBeNull();
+  expect(container.querySelector(".lrow-chev")).toBeNull();
+  // The words, then the type, host and stream beside the strip and the rate.
+  const main = container.querySelector(".lrow-main") as HTMLElement;
+  expect([...main.children].map((c) => c.className)).toEqual([
+    "lrow-words",
+    "lrow-meta",
+  ]);
+  const meta = part(container, "meta") as HTMLElement;
+  expect(meta.textContent.startsWith("Warningweb-1caddy")).toBe(true);
+  expect(meta.querySelectorAll(".strip .h")).toHaveLength(12);
+  expect(meta.querySelector(".lrow-rate")).not.toBeNull();
+});
+
+test("on a phone an opened row's well is inside the row", () => {
+  onPhone();
+  const { container } = show(issue(), {
+    open: true,
+    children: <div class="lopen">Well</div>,
+  });
+  const main = container.querySelector(".lrow-main") as HTMLElement;
+  expect(main.querySelector(".lopen")).toHaveTextContent("Well");
+});
+
+test("on a phone a fold's members stack their name, strip and count over the summary", () => {
+  onPhone();
+  const [db, store] = registry() as [IssueRow, IssueRow];
+  window.history.replaceState({ folds: [HOSTS_FOLD.key] }, "", "/issues");
+  const { container } = showFold(HOSTS_FOLD, [db, store]);
+  const main = container.querySelector(".lrow-main") as HTMLElement;
+  expect(main.querySelector(".lfold-members")).not.toBeNull();
+  const member = container.querySelector(".lfold-member") as HTMLElement;
+  expect([...member.children].map((c) => c.className)).toEqual([
+    "lfold-top",
+    "lfold-summary",
+  ]);
+  expect(member.querySelector(".lfold-count .strip")).not.toBeNull();
+  expect(member.querySelectorAll(".strip .h")).toHaveLength(12);
+});
+
+test("on a phone a group's head stacks its name and count, its line and its action, with no tick box", () => {
+  onPhone();
+  const { container } = render(
+    <GroupHead
+      id="g"
+      name="Stopped"
+      count={2}
+      line="Not seen for 12 hours or more."
+      select={<input type="checkbox" aria-label="Select every issue" />}
+      action={<button type="button">Resolve all 2</button>}
+    />,
+  );
+  const head = container.querySelector(".lhead") as HTMLElement;
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect([...head.children].map((c) => c.tagName)).toEqual([
+    "DIV",
+    "SPAN",
+    "BUTTON",
+  ]);
+  expect(head.children[0]).toHaveTextContent("Stopped2 issues");
+});
+
+test("above 720 px a row has no More actions", () => {
+  show(issue({ action: "mute_week" }));
+  expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
+});

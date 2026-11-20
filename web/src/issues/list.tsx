@@ -61,12 +61,14 @@ import {
 } from "./todo";
 import {
   FilterAdder,
+  FiltersToggle,
   IssuesHead,
   type SinceCounts,
   sinceSentence,
   SuggestBand,
   useLook,
 } from "./head";
+import { usePhone } from "./phone";
 import {
   BulkBar,
   COPIED_DETAILS,
@@ -460,6 +462,20 @@ function narrowed(filters: Filters): boolean {
   );
 }
 
+// A choice in the sentence or the chips away from its default; the search
+// is in sight beside Filters, so it is not one.
+function filtersSet(filters: Filters): boolean {
+  return (
+    filters.status !== "open" ||
+    filters.source !== "" ||
+    filters.stream !== "" ||
+    filters.type !== "" ||
+    filters.severity !== "" ||
+    filters.topic !== "" ||
+    filters.group !== "todo"
+  );
+}
+
 function totalsSentence(totals: Totals): string {
   const needs = totals.needs === 1 ? "needs" : "need";
   return (
@@ -584,6 +600,7 @@ function SearchField(props: {
   const nameId = useId();
   const field = useRef<HTMLInputElement>(null);
   const [text, setText] = useState(props.value);
+  const phone = usePhone();
   // The latest handler, so that a filter chosen while the owner types is not undone.
   const onChange = useRef(props.onChange);
   onChange.current = props.onChange;
@@ -657,8 +674,14 @@ function SearchField(props: {
           setText(event.currentTarget.value);
         }}
       />
-      {/* A space, as between any words, which the flex gap does not show. */}{" "}
-      <kbd aria-hidden="true">/</kbd>
+      {/* A space, as between any words, which the flex gap does not show.
+          A phone has no keys to offer. */}
+      {!phone && (
+        <>
+          {" "}
+          <kbd aria-hidden="true">/</kbd>
+        </>
+      )}
     </label>
   );
 }
@@ -1135,6 +1158,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   // The heading is a verdict that changes; the tab names the page.
   useTitle("Issues");
   const toolsName = useId();
+  const toolsId = useId();
   const query = useQuery();
   const filters = filtersOf(query);
   // The grouping is the page's own, so a change of it reads nothing again.
@@ -1146,6 +1170,9 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   const { lanes } = useLanes(MINI_HOURS);
   const [shown, setShown] = useState<Shown>({ kind: "loading" });
   const [result, setResult] = useState<string | null>(null);
+  // A row's own action is said on the row itself, so its result is only
+  // heard.
+  const [heardOnly, setHeardOnly] = useState<string | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
   const [acting, setActing] = useState(false);
   const [failures, setFailures] = useState<ReadonlyMap<number, string>>(
@@ -1381,6 +1408,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
       outcome.skipped += skipped;
       const text = outcomeText(action, outcome);
       setResult(text);
+      setHeardOnly(scope === "row" && outcome.done.length > 0 ? text : null);
       // Changed again, a row no longer says what was done before; one the
       // action failed on or skipped keeps its slot and its Undo.
       dropDone(outcome.done.map((d) => d.id));
@@ -1874,6 +1902,14 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
     if (extraSet) setAdding(true);
   }, [extraSet]);
   const extras = extraSet || adding;
+  // On a phone the sentence and the chips sit behind Filters, open from the
+  // start when a filter is set so that the list never hides why it is short.
+  const phone = usePhone();
+  const [filtersOpen, setFiltersOpen] = useState(() => filtersSet(filters));
+  const anySet = filtersSet(filters);
+  useEffect(() => {
+    if (anySet) setFiltersOpen(true);
+  }, [anySet]);
 
   return (
     <>
@@ -1898,6 +1934,13 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
             choose({ q });
           }}
         />
+        <FiltersToggle
+          open={filtersOpen}
+          controls={toolsId}
+          onToggle={() => {
+            setFiltersOpen(!filtersOpen);
+          }}
+        />
       </IssuesHead>
       {(sources ?? []).some((s) => s.learning_until_ms > Date.now()) && (
         <p class="muted learning-note">
@@ -1909,93 +1952,105 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
       )}
       {/* The filters, one sentence of picks set as words, as the board sets
           them, and the type chips at the right. */}
-      <div class="itools" role="search" aria-labelledby={toolsName}>
-        <span id={toolsName} class="sr">
-          Filter the issues
-        </span>
-        <p class="sentence">
-          {/* Spaces keep the words apart when read as text; the gap lays them out. */}
-          <span>Showing</span>{" "}
-          <Select
-            inline
-            label="Status"
-            value={filters.status}
-            options={STATUSES}
-            onChange={(status) => {
-              choose({ status: status as Status });
-            }}
-          />{" "}
-          <span>issues on</span>{" "}
-          <Select
-            inline
-            label="Host"
-            value={filters.source}
-            options={sourceOptions}
-            onChange={(source) => {
-              choose({ source });
-            }}
-          />{" "}
-          {extras && (
-            <>
-              <span>in</span>{" "}
-              <StreamSelect
-                value={filters.stream}
-                sources={sources}
-                onChange={(stream) => {
-                  choose({ stream });
-                }}
-              />{" "}
-              <span>of</span>{" "}
-              <Select
-                inline
-                label="Severity"
-                value={filters.severity}
-                options={SEVERITIES}
-                onChange={(severity) => {
-                  choose({ severity });
-                }}
-              />{" "}
-            </>
-          )}
-          <span>grouped</span>{" "}
-          <Select
-            inline
-            label="Group by"
-            value={filters.group}
-            options={GROUPS}
-            onChange={(group) => {
-              choose({ group: group as Group });
-            }}
-          />{" "}
-          <FilterAdder
-            shown={extras}
-            set={extraSet}
-            onToggle={() => {
-              setAdding(!extras);
+      {(!phone || filtersOpen) && (
+        <div
+          id={toolsId}
+          class="itools"
+          role="search"
+          aria-labelledby={toolsName}
+        >
+          <span id={toolsName} class="sr">
+            Filter the issues
+          </span>
+          <p class="sentence">
+            {/* Spaces keep the words apart when read as text; the gap lays them out. */}
+            <span>Showing</span>{" "}
+            <Select
+              inline
+              label="Status"
+              value={filters.status}
+              options={STATUSES}
+              onChange={(status) => {
+                choose({ status: status as Status });
+              }}
+            />{" "}
+            <span>issues on</span>{" "}
+            <Select
+              inline
+              label="Host"
+              value={filters.source}
+              options={sourceOptions}
+              onChange={(source) => {
+                choose({ source });
+              }}
+            />{" "}
+            {extras && (
+              <>
+                <span>in</span>{" "}
+                <StreamSelect
+                  value={filters.stream}
+                  sources={sources}
+                  onChange={(stream) => {
+                    choose({ stream });
+                  }}
+                />{" "}
+                <span>of</span>{" "}
+                <Select
+                  inline
+                  label="Severity"
+                  value={filters.severity}
+                  options={SEVERITIES}
+                  onChange={(severity) => {
+                    choose({ severity });
+                  }}
+                />{" "}
+              </>
+            )}
+            <span>grouped</span>{" "}
+            <Select
+              inline
+              label="Group by"
+              value={filters.group}
+              options={GROUPS}
+              onChange={(group) => {
+                choose({ group: group as Group });
+              }}
+            />{" "}
+            <FilterAdder
+              shown={extras}
+              set={extraSet}
+              onToggle={() => {
+                setAdding(!extras);
+              }}
+            />
+          </p>
+          <TypeChips
+            value={filters.type}
+            counts={typeCounts}
+            onChange={(type) => {
+              choose({ type });
             }}
           />
-        </p>
-        <TypeChips
-          value={filters.type}
-          counts={typeCounts}
-          onChange={(type) => {
-            choose({ type });
-          }}
-        />
-        {filters.topic !== "" && (
-          <p class="topic-filter muted">
-            Only issues about <b>{filters.topic}</b>.{" "}
-            <Link href={address({ ...filters, topic: "" })}>
-              Show every topic
-            </Link>
-          </p>
-        )}
-      </div>
+          {filters.topic !== "" && (
+            <p class="topic-filter muted">
+              Only issues about <b>{filters.topic}</b>.{" "}
+              <Link href={address({ ...filters, topic: "" })}>
+                Show every topic
+              </Link>
+            </p>
+          )}
+        </div>
+      )}
       {totals !== null && (
         <SuggestBand n={totals.suggestions ?? 0} href={reviewHref(filters)} />
       )}
       {/* One region, always present, so that each result is announced. */}
-      <p role="status" aria-live="polite" class="result" tabIndex={-1}>
+      <p
+        role="status"
+        aria-live="polite"
+        class={result !== null && result === heardOnly ? "result sr" : "result"}
+        tabIndex={-1}
+      >
         {result}
       </p>
       {shown.kind === "loading" && <p class="muted">Reading the issues</p>}

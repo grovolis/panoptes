@@ -835,6 +835,73 @@ test("the filters read as one sentence of inline selects, each kept labelled", a
   });
 });
 
+// A phone's width, as the page reads it through matchMedia.
+function onPhone() {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(max-width: 719px)",
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
+}
+
+test("Filters shows and hides the sentence and the chips, and starts open when a filter is set", async () => {
+  onPhone();
+  // Ungrouped is a choice in the sentence, so a filter is set.
+  open(() => page([row()]), "/issues?group=none");
+  await rowWords("Device not responding");
+  const filters = screen.getByRole("button", { name: "Filters" });
+  expect(filters).toHaveAttribute("aria-expanded", "true");
+  expect(document.querySelector("p.sentence")).not.toBeNull();
+  expect(chipsGroup()).toBeInTheDocument();
+  // Beside the search, out of the head.
+  const search = screen.getByRole("searchbox", { name: "Search issues" });
+  expect(filters.parentElement).toContainElement(search);
+  expect(document.querySelector(".ihead")).not.toContainElement(search);
+
+  fireEvent.click(filters);
+  expect(filters).toHaveAttribute("aria-expanded", "false");
+  expect(document.querySelector("p.sentence")).toBeNull();
+  expect(screen.queryByRole("group", { name: "Type" })).toBeNull();
+
+  fireEvent.click(filters);
+  expect(filters).toHaveAttribute("aria-expanded", "true");
+  expect(document.querySelector("p.sentence")).not.toBeNull();
+});
+
+test("on a phone the filters start hidden while none is set, and the search offers no key", async () => {
+  onPhone();
+  open(
+    byBucket({
+      live: [
+        row({
+          id: 9,
+          title: "Quiet one",
+          status: "open",
+          severity: "digest",
+          action: "mute_week",
+        }),
+      ],
+    }),
+    "/issues",
+    streamsDashboard(),
+  );
+  await rowWords("Quiet one");
+  expect(screen.getByRole("button", { name: "Filters" })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+  expect(document.querySelector("p.sentence")).toBeNull();
+  // No key is offered where there is no keyboard.
+  expect(document.querySelector(".searchbox kbd")).toBeNull();
+});
+
+test("above 720 px there is no Filters button and the sentence always shows", async () => {
+  open(() => page([row()]));
+  await rowWords("Device not responding");
+  expect(screen.queryByRole("button", { name: "Filters" })).toBeNull();
+  expect(document.querySelector("p.sentence")).not.toBeNull();
+});
+
 test("a host's card has a mini lane of its last day, and a host with no lane has none", async () => {
   const events = Array.from({ length: 24 }, (_, i) => (i < 4 ? null : i % 5));
   const marks = events.map((_, i) =>
@@ -2430,6 +2497,10 @@ test("an accepted suggestion shows what was done and Undo, and the row stays whe
   expect(kept.querySelector(".lrow-l1 .fact")).toBeNull();
   // The toast is kept, with its own offer.
   expect(toast()).toHaveTextContent("Muted 1 for a week.");
+  // The row says it, so the list's own line is only heard.
+  const result = document.querySelector(".result") as HTMLElement;
+  expect(result.textContent).not.toBe("");
+  expect(result).toHaveClass("sr");
 });
 
 test("Undo puts the row back as it was", async () => {
