@@ -41,6 +41,7 @@ import {
   TypeWord,
   Where,
 } from "./ledger";
+import { type Depths, OpenedRow, ShownCards, ShownRows } from "./opened";
 import { rateWords } from "./rate";
 import { isLive, rowState } from "./row";
 import { Strip, sumHours } from "./strip";
@@ -711,14 +712,6 @@ function TypeChips(props: {
   );
 }
 
-// How many rows the list shows, which an issue opened from it keeps for the
-// way back.
-const Shown = createContext(0);
-
-// Grouped by what to do, how many rows each group showed, Set aside only
-// once it was opened.
-type Depths = Partial<Record<Bucket, number>>;
-
 type Place = { scroll: number; rows: number; cards?: Depths };
 
 function depthsOf(value: unknown): Depths | undefined {
@@ -740,9 +733,6 @@ function placeOf(state: unknown): Place | null {
     ? { scroll, rows, cards: depthsOf(cards) }
     : null;
 }
-
-// The depth each group read shows, for the way back.
-const ShownCards = createContext<Depths | undefined>(undefined);
 
 function depthsShown(cards: Cards): Depths {
   return Object.fromEntries(
@@ -782,62 +772,42 @@ function dropPlace() {
   window.history.replaceState(rest, "");
 }
 
-// The list's own entry keeps where it was; the issue's entry, where it came
-// from.
-function keepPlace(rows: number, cards?: Depths) {
-  const state: unknown = window.history.state;
-  window.history.replaceState(
-    {
-      ...(typeof state === "object" && state !== null ? state : {}),
-      scroll: window.scrollY,
-      rows,
-      ...(cards === undefined ? {} : { cards }),
-    },
-    "",
-  );
+// The one row open in place, kept in the list's entry for the way back.
+function openRowOf(state: unknown): number | null {
+  const { open } = stateObject(state);
+  return typeof open === "number" && Number.isInteger(open) ? open : null;
 }
 
-// The way to an issue's own page, which keeps the list's place for the way
-// back and the list's address as where it came from.
-function IssuePageLink(props: { issue: IssueRow }) {
-  const rows = useContext(Shown);
-  const cards = useContext(ShownCards);
-  return (
-    <Link
-      href={`/issues/${String(props.issue.id)}`}
-      state={{ from: window.location.pathname + window.location.search }}
-      onClick={(event) => {
-        if (event.button === 0 && !event.metaKey && !event.ctrlKey) {
-          keepPlace(rows, cards);
-        }
-      }}
-    >
-      Open the issue
-    </Link>
-  );
+function keepOpenRow(id: number | null) {
+  const rest = { ...stateObject(window.history.state) };
+  if (id === null) delete rest.open;
+  else rest.open = id;
+  window.history.replaceState(rest, "");
 }
+
+const OpenRow = createContext<{
+  open: number | null;
+  toggle: (id: number) => void;
+}>({ open: null, toggle: () => {} });
 
 function ListRow(props: {
   issue: IssueRow;
   context: RowContext;
   grouped: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const { open, toggle } = useContext(OpenRow);
+  const opened = open === props.issue.id;
   return (
     <LedgerRow
       issue={props.issue}
       context={props.context}
       grouped={props.grouped}
-      open={open}
+      open={opened}
       onToggle={() => {
-        setOpen(!open);
+        toggle(props.issue.id);
       }}
     >
-      {open && (
-        <p class="lrow-under">
-          <IssuePageLink issue={props.issue} />
-        </p>
-      )}
+      {opened && <OpenedRow issue={props.issue} now={props.context.now} />}
     </LedgerRow>
   );
 }
@@ -1226,6 +1196,13 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   const [clearing, setClearing] = useState<Clearing | null>(null);
   // The rows' menus and confirms open now.
   const [menus, setMenus] = useState<ReadonlySet<string>>(new Set());
+  // The one row opened in place; opening another closes it.
+  const [openRow, setOpenRow] = useState(() => openRowOf(window.history.state));
+  function toggleRow(id: number) {
+    const next = openRow === id ? null : id;
+    setOpenRow(next);
+    keepOpenRow(next);
+  }
   // Rows read only so that a whole group could be ticked.
   const [extra, setExtra] = useState<ReadonlyMap<number, IssueRow>>(new Map());
   // The hub's read each group was last read after.
@@ -1909,116 +1886,122 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
       )}
       {shown.kind === "shown" && (
         <ListActions.Provider value={actions}>
-          <Shown.Provider value={shown.page.issues.length}>
-            <ShownCards.Provider
-              value={
-                shown.page.cards === undefined
-                  ? undefined
-                  : depthsShown(shown.page.cards)
-              }
-            >
-              <section class="issue-list" aria-label={NOUNS[filters.status]}>
-                <div class="list-bars">
-                  {offer !== null && (
-                    <div
-                      class="bulk-bar surface"
-                      role="group"
-                      aria-label="Related issues still open"
-                    >
-                      <span class="bulk-count">
-                        {relatedText(offer.related)}
-                      </span>
-                      <Button
-                        disabled={acting}
-                        onClick={() => {
-                          void resolveRelated(offer);
-                        }}
+          <OpenRow.Provider value={{ open: openRow, toggle: toggleRow }}>
+            <ShownRows.Provider value={shown.page.issues.length}>
+              <ShownCards.Provider
+                value={
+                  shown.page.cards === undefined
+                    ? undefined
+                    : depthsShown(shown.page.cards)
+                }
+              >
+                <section class="issue-list" aria-label={NOUNS[filters.status]}>
+                  <div class="list-bars">
+                    {offer !== null && (
+                      <div
+                        class="bulk-bar surface"
+                        role="group"
+                        aria-label="Related issues still open"
                       >
-                        Resolve them too
-                      </Button>
-                      <Link href={relatedHref(offer)}>Show them</Link>
-                      <Button
-                        quiet
-                        onClick={() => {
-                          setOffer(null);
-                        }}
-                      >
-                        Dismiss
-                      </Button>
-                    </div>
+                        <span class="bulk-count">
+                          {relatedText(offer.related)}
+                        </span>
+                        <Button
+                          disabled={acting}
+                          onClick={() => {
+                            void resolveRelated(offer);
+                          }}
+                        >
+                          Resolve them too
+                        </Button>
+                        <Link href={relatedHref(offer)}>Show them</Link>
+                        <Button
+                          quiet
+                          onClick={() => {
+                            setOffer(null);
+                          }}
+                        >
+                          Dismiss
+                        </Button>
+                      </div>
+                    )}
+                    {selected.size > 0 && (
+                      <div class="bulk-dock">
+                        <BulkBar
+                          issues={tickedRows(
+                            shown.page.issues,
+                            extra,
+                            selected,
+                          )}
+                          onClear={() => {
+                            setSelected(new Set());
+                            setResult(null);
+                          }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                  {shown.page.cards !== undefined ? (
+                    <ByTodo
+                      page={shown.page}
+                      cards={shown.page.cards}
+                      filters={filters}
+                      context={{ kinds, now, named: false, since: null }}
+                      busy={more.busy || acting}
+                      error={more.error}
+                      onMore={(bucket) => {
+                        moreOf(bucket);
+                      }}
+                      onOpen={() => {
+                        moreOf("aside", true);
+                      }}
+                      clearing={clearing}
+                      onClear={startClear}
+                      onConfirm={() => {
+                        void confirmClear();
+                      }}
+                      onCancel={() => {
+                        setClearing(null);
+                      }}
+                      readGroup={async (bucket) => (await readAll(bucket)).rows}
+                    />
+                  ) : shown.page.issues.length === 0 ? (
+                    <Empty filters={filters} />
+                  ) : (
+                    <Listed
+                      page={shown.page}
+                      group={filters.group}
+                      sources={sources}
+                      lanes={lanes}
+                      kinds={kinds}
+                      now={now}
+                    />
                   )}
-                  {selected.size > 0 && (
-                    <div class="bulk-dock">
-                      <BulkBar
-                        issues={tickedRows(shown.page.issues, extra, selected)}
-                        onClear={() => {
-                          setSelected(new Set());
-                          setResult(null);
-                        }}
-                      />
-                    </div>
-                  )}
-                </div>
-                {shown.page.cards !== undefined ? (
-                  <ByTodo
-                    page={shown.page}
-                    cards={shown.page.cards}
-                    filters={filters}
-                    context={{ kinds, now, named: false, since: null }}
-                    busy={more.busy || acting}
-                    error={more.error}
-                    onMore={(bucket) => {
-                      moreOf(bucket);
-                    }}
-                    onOpen={() => {
-                      moreOf("aside", true);
-                    }}
-                    clearing={clearing}
-                    onClear={startClear}
-                    onConfirm={() => {
-                      void confirmClear();
-                    }}
-                    onCancel={() => {
-                      setClearing(null);
-                    }}
-                    readGroup={async (bucket) => (await readAll(bucket)).rows}
-                  />
-                ) : shown.page.issues.length === 0 ? (
-                  <Empty filters={filters} />
-                ) : (
-                  <Listed
-                    page={shown.page}
-                    group={filters.group}
-                    sources={sources}
-                    lanes={lanes}
-                    kinds={kinds}
-                    now={now}
-                  />
-                )}
-                {shown.page.cards === undefined &&
-                  shown.page.issues.length > 0 && (
-                    <div class="list-foot">
-                      <span>
-                        {plural(shown.page.issues.length, "issue")} shown.
-                      </span>
-                      {shown.page.next !== null && (
-                        <>
-                          <ErrorAlert message={more.error} />
-                          <Button
-                            disabled={more.busy || acting}
-                            onClick={() => {
-                              loadMore(shown.page);
-                            }}
-                          >
-                            Load more
-                          </Button>
-                        </>
-                      )}
-                    </div>
-                  )}
-              </section>
-            </ShownCards.Provider>
-          </Shown.Provider>
+                  {shown.page.cards === undefined &&
+                    shown.page.issues.length > 0 && (
+                      <div class="list-foot">
+                        <span>
+                          {plural(shown.page.issues.length, "issue")} shown.
+                        </span>
+                        {shown.page.next !== null && (
+                          <>
+                            <ErrorAlert message={more.error} />
+                            <Button
+                              disabled={more.busy || acting}
+                              onClick={() => {
+                                loadMore(shown.page);
+                              }}
+                            >
+                              Load more
+                            </Button>
+                          </>
+                        )}
+                      </div>
+                    )}
+                </section>
+              </ShownCards.Provider>
+            </ShownRows.Provider>
+          </OpenRow.Provider>
         </ListActions.Provider>
       )}
     </>

@@ -160,11 +160,30 @@ function rowOf(name: string): HTMLElement {
   return found[0] as HTMLElement;
 }
 
+// What a row opened in place reads: its issue's detail.
+function detailOf(overrides: Body = {}): Reply {
+  return {
+    body: {
+      ...row(overrides),
+      samples: [],
+      hours: [],
+      baseline_per_hour: null,
+      events: [],
+      changes: [],
+      first_logged_ms: null,
+      last_logged_ms: null,
+      assessment: null,
+      source_learning_until_ms: 0,
+      related_issues: [],
+    },
+  };
+}
+
 // Opens a row in place and follows the way to its issue's page.
 async function openIssue(name: string): Promise<void> {
   fireEvent.click(await rowWords(name));
   fireEvent.click(
-    within(rowOf(name)).getByRole("link", { name: "Open the issue" }),
+    await within(rowOf(name)).findByRole("link", { name: "Open the issue" }),
   );
 }
 
@@ -1437,10 +1456,68 @@ test("a change of filter or Clear empties the selection", async () => {
   expect(screen.queryByRole("group", { name: "Selected issues" })).toBeNull();
 });
 
+test("opening another row closes the first", async () => {
+  open(
+    () =>
+      page([
+        row({ id: 9, title: "Disk is slow" }),
+        row({ id: 8, title: "Fan is loud" }),
+      ]),
+    "/issues?group=none",
+    streamsDashboard(),
+    {
+      "GET /api/issues/9": detailOf({ id: 9, title: "Disk is slow" }),
+      "GET /api/issues/8": detailOf({ id: 8, title: "Fan is loud" }),
+    },
+  );
+  fireEvent.click(await rowWords("Disk is slow"));
+  await waitFor(() => {
+    expect(rowOf("Disk is slow").querySelector(".lopen")).not.toBeNull();
+  });
+  fireEvent.click(await rowWords("Fan is loud"));
+  await waitFor(() => {
+    expect(rowOf("Fan is loud").querySelector(".lopen")).not.toBeNull();
+  });
+  expect(rowOf("Disk is slow").querySelector(".lopen")).toBeNull();
+  expect(await rowWords("Disk is slow")).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+  expect(document.querySelectorAll(".lopen")).toHaveLength(1);
+});
+
+test("the open row is kept in the history entry and restored on the way back", async () => {
+  const fetched = open(
+    () => page([row({ id: 9, title: "Disk is slow" })]),
+    "/issues?group=none",
+    streamsDashboard(),
+    { "GET /api/issues/9": detailOf({ id: 9, title: "Disk is slow" }) },
+  );
+  fireEvent.click(await rowWords("Disk is slow"));
+  expect(window.history.state).toEqual({ open: 9 });
+  fireEvent.click(await rowWords("Disk is slow"));
+  expect(window.history.state).toEqual({});
+  fireEvent.click(await rowWords("Disk is slow"));
+  cleanup();
+
+  // Back from the issue's page, the list comes up with the row open again.
+  render(<App />);
+  expect(await rowWords("Disk is slow")).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+  await waitFor(() => {
+    expect(rowOf("Disk is slow").querySelector(".lopen")).not.toBeNull();
+  });
+  expect(fetched.to("GET /api/issues/9").length).toBeGreaterThanOrEqual(2);
+});
+
 test("opening an issue keeps the list's place for the way back", async () => {
   open(
     () => page([row({ id: 9, title: "Disk is slow" })]),
     "/issues?type=error&group=none",
+    streamsDashboard(),
+    { "GET /api/issues/9": detailOf({ id: 9, title: "Disk is slow" }) },
   );
   await rowWords("Disk is slow");
   Object.defineProperty(window, "scrollY", { value: 640, configurable: true });

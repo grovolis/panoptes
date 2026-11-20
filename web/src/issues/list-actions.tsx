@@ -1,4 +1,4 @@
-import { createContext } from "preact";
+import { type ComponentChildren, createContext } from "preact";
 import { useContext, useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
@@ -272,9 +272,18 @@ function Controls(props: {
   // The ignore question alone, asked by a row's suggestion; it is gone once
   // answered or cancelled.
   only?: { onClose: () => void };
+  // A count that opens the ignore question each time it goes up, for a
+  // suggestion shown apart from these buttons.
+  ask?: number;
+  // What else a row offers, after these buttons and before a menu or
+  // question, which take a line of their own under them.
+  children?: ComponentChildren;
 }) {
   const { issues, scope, value, describedBy, only } = props;
   const [open, setOpen] = useState<Open>(only === undefined ? null : "ignore");
+  useEffect(() => {
+    if ((props.ask ?? 0) > 0 && !value.busy) setOpen("ignore");
+  }, [props.ask]);
   const [reason, setReason] = useState("");
   const muteButton = useRef<HTMLButtonElement>(null);
   const ignoreButton = useRef<HTMLButtonElement>(null);
@@ -334,20 +343,26 @@ function Controls(props: {
   const showIgnore = buttons && (scope === "bulk" || ignorable.length > 0);
   const many = ignorable.length !== 1;
   const stream = ignorable[0]?.stream?.name ?? "";
+  // A row's are the small buttons of its opened well, in words alone; the
+  // bar's are quiet buttons with their icons.
+  const row = scope === "row";
+  const look = row ? "lopen-btn" : "btn quiet";
 
   return (
     <div
-      class={scope === "row" ? "lrow-under" : "bulk-actions"}
+      class={row ? (buttons ? "lopen-actions" : "lrow-under") : "bulk-actions"}
       onKeyDown={(event) => {
         if (event.key !== "Escape" || open === null) return;
         event.preventDefault();
         close();
       }}
     >
+      {/* A space after each button, so that their words read apart where
+          the buttons' text is taken together. */}
       {showReopen && (
         <button
           type="button"
-          class="btn quiet"
+          class={look}
           data-action="reopen"
           aria-describedby={describedBy}
           aria-disabled={busy ? "true" : undefined}
@@ -355,14 +370,14 @@ function Controls(props: {
             act({ kind: "reopen" });
           }}
         >
-          <UndoIcon />
+          {!row && <UndoIcon />}
           Reopen
         </button>
-      )}
+      )}{" "}
       {showResolve && (
         <button
           type="button"
-          class="btn quiet"
+          class={look}
           data-action="resolve"
           aria-describedby={describedBy}
           aria-disabled={busy || resolvable.length === 0 ? "true" : undefined}
@@ -370,15 +385,15 @@ function Controls(props: {
             if (resolvable.length > 0) act({ kind: "resolve" });
           }}
         >
-          <CheckIcon />
+          {!row && <CheckIcon />}
           Resolve
         </button>
-      )}
+      )}{" "}
       {showMute && (
         <button
           ref={muteButton}
           type="button"
-          class="btn quiet"
+          class={look}
           data-action="mute"
           aria-describedby={describedBy}
           aria-expanded={open === "mute" ? "true" : "false"}
@@ -388,15 +403,15 @@ function Controls(props: {
             if (resolvable.length > 0) toggle("mute");
           }}
         >
-          <BellOffIcon />
+          {!row && <BellOffIcon />}
           Mute…
         </button>
-      )}
+      )}{" "}
       {showIgnore && (
         <button
           ref={ignoreButton}
           type="button"
-          class="btn quiet"
+          class={look}
           data-action="ignore"
           aria-describedby={describedBy}
           aria-expanded={open === "ignore" ? "true" : "false"}
@@ -406,10 +421,11 @@ function Controls(props: {
             if (ignorable.length > 0) toggle("ignore");
           }}
         >
-          <BanIcon />
-          {scope === "row" ? "Ignore…" : "Ignore patterns…"}
+          {!row && <BanIcon />}
+          {row ? "Ignore…" : "Ignore patterns…"}
         </button>
-      )}
+      )}{" "}
+      {buttons && props.children}
       {open === "mute" && (
         <div
           id={menuId}
@@ -479,8 +495,16 @@ function Controls(props: {
   );
 }
 
-// A suggested ignore's question, under its row.
-export function IgnoreConfirm(props: { issue: IssueRow; onClose: () => void }) {
+// One row's Resolve, Mute… and Ignore…, with what else its opened well
+// offers after them; or, with `question`, only the ignore question its
+// suggestion asks, under the row.
+export function RowControls(props: {
+  issue: IssueRow;
+  describedBy?: string;
+  question?: { onClose: () => void };
+  ask?: number;
+  children?: ComponentChildren;
+}) {
   const value = useListActions();
   if (value === null) return null;
   return (
@@ -488,8 +512,12 @@ export function IgnoreConfirm(props: { issue: IssueRow; onClose: () => void }) {
       issues={[props.issue]}
       scope="row"
       value={value}
-      only={{ onClose: props.onClose }}
-    />
+      describedBy={props.describedBy}
+      only={props.question}
+      ask={props.ask}
+    >
+      {props.children}
+    </Controls>
   );
 }
 

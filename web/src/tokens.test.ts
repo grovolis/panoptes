@@ -232,7 +232,7 @@ test("the ledger's row and group buttons are touch-sized on a touch screen that 
     .map((at) => text.slice(at, text.indexOf("\n}", at)))
     .join("\n");
   expect(coarse).toMatch(
-    /\.lrow-suggest,\s*\.lhead > \.btn\s*\{[^}]*min-height:\s*44px;/,
+    /\.lrow-suggest,\s*\.lhead > \.btn,\s*\.lopen-btn\s*\{[^}]*min-height:\s*44px;/,
   );
   expect(coarse).toMatch(
     /\.lrow-chev\s*\{[^}]*width:\s*44px;[^}]*height:\s*44px;/,
@@ -243,6 +243,7 @@ test("the ledger's row and group buttons are touch-sized on a touch screen that 
     "\n.lrow-suggest {",
     "\n.lrow-chev {",
     "\n.lhead > .btn {",
+    "\n.lopen-btn {",
   ]) {
     expect(text.indexOf(base), base).toBeGreaterThan(0);
     expect(touch, base).toBeGreaterThan(text.indexOf(base));
@@ -250,9 +251,15 @@ test("the ledger's row and group buttons are touch-sized on a touch screen that 
   // No more specific rule sets their size.
   for (const rule of rules(css)) {
     for (const selector of rule.selectors) {
-      if (!/\.lrow-suggest|\.lrow-chev|\.lhead > \.btn/.test(selector))
+      if (
+        !/\.lrow-suggest|\.lrow-chev|\.lhead > \.btn|\.lopen-btn/.test(selector)
+      )
         continue;
-      if (/^(\.lrow-suggest|\.lrow-chev|\.lhead > \.btn)$/.test(selector)) {
+      if (
+        /^(\.lrow-suggest|\.lrow-chev|\.lhead > \.btn|\.lopen-btn)$/.test(
+          selector,
+        )
+      ) {
         continue;
       }
       expect(rule.body, selector).not.toMatch(
@@ -260,6 +267,19 @@ test("the ledger's row and group buttons are touch-sized on a touch screen that 
       );
     }
   }
+});
+
+// Inside an opened row the small buttons are 32 px, edged in the second line
+// colour, 13 px at 550, and lie flat.
+test("the opened row's small buttons follow the board", () => {
+  const [base] = rules(css).filter((r) => r.selectors.includes(".lopen-btn"));
+  expect(base).toBeDefined();
+  const body = base?.body ?? "";
+  expect(body).toMatch(/min-height:\s*32px;/);
+  expect(body).toMatch(/border:\s*1px solid var\(--line2\);/);
+  expect(body).toMatch(/font-size:\s*var\(--t-13\);/);
+  expect(body).toMatch(/font-weight:\s*550;/);
+  expect(body).not.toMatch(/box-shadow/);
 });
 
 test("no rule is left for a class the redesign deleted", () => {

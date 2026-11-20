@@ -7,11 +7,12 @@ import type { Mark } from "../ui";
 import { type IssueRow, LEVELS } from "./issue";
 import {
   copyDetails,
-  IgnoreConfirm,
   RowCheck,
+  RowControls,
   rowSuggestion,
   useListActions,
 } from "./list-actions";
+import { RowHeadline } from "./opened";
 import { rateWords } from "./rate";
 import { Headline, headlineText, isLive, rowState } from "./row";
 import { Strip } from "./strip";
@@ -297,16 +298,24 @@ export function LedgerRow(props: {
         </div>
       </div>
       {ignoring && (
-        <IgnoreConfirm
+        <RowControls
           issue={issue}
-          onClose={() => {
-            setIgnoring(false);
-            suggest.current?.focus();
+          question={{
+            onClose: () => {
+              setIgnoring(false);
+              suggest.current?.focus();
+            },
           }}
         />
       )}
       {failure !== undefined && <p class="row-failure">{failure}</p>}
-      {opened && <div id={openedId}>{props.children}</div>}
+      {opened && (
+        <div id={openedId}>
+          <RowHeadline.Provider value={headlineId}>
+            {props.children}
+          </RowHeadline.Provider>
+        </div>
+      )}
     </li>
   );
 }

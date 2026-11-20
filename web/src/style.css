@@ -3859,6 +3859,199 @@ td.title a {
   margin: 0 var(--s3) 14px 60px;
 }
 
+/* A row opened in place: a sunk well under it, its assessment beside its
+   latest lines, then the suggestion and what else can be done. */
+.lopen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  margin: 0 var(--s3) 14px 60px;
+  padding: var(--s4) 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--sunk);
+}
+
+.lopen-note {
+  margin: 0;
+  color: var(--ink2);
+}
+
+.lopen-sides {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s4) var(--s6);
+}
+
+.lopen-left,
+.lopen-lines,
+.lopen-day {
+  display: flex;
+  flex: 1 1 360px;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.lopen-left {
+  align-items: flex-start;
+  gap: var(--s3);
+}
+
+.lopen-prose {
+  max-width: 68ch;
+  margin: 0;
+  font-size: var(--t-16);
+  line-height: 1.55;
+}
+
+.lopen-terms {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 6px var(--s3);
+  max-width: 68ch;
+}
+
+.lopen-terms > :nth-child(odd) {
+  color: var(--ink2);
+  font-size: var(--t-13);
+  line-height: 1.6;
+}
+
+/* The well's buttons set their words at the text's own line height. */
+.lopen-left > .btn,
+.lopen-suggested > .btn {
+  display: block;
+  line-height: inherit;
+}
+
+.lopen-lines,
+.lopen-day {
+  gap: 6px;
+}
+
+.lopen-lines > span,
+.lopen-day > span:first-child,
+.lopen-suggested > span:first-child {
+  color: var(--ink2);
+  font-size: var(--t-13);
+}
+
+/* At most three lines, which scroll sideways rather than wrap. */
+.lopen-lines > pre {
+  margin: 0;
+  padding: 10px 14px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--surface);
+  font-family: var(--mono);
+  font-size: var(--t-13);
+  line-height: 1.8;
+}
+
+/* An observation's day, as the row's strip drawn tall across the side. */
+.lopen-day > .strip {
+  gap: 3px;
+}
+
+.lopen-day > .strip .h {
+  flex: 1;
+  width: auto;
+  height: 28px;
+  border-radius: 3px;
+}
+
+.lopen-day > span:last-child {
+  font-size: var(--t-13);
+}
+
+.lopen-day > span:last-child > b {
+  font-weight: 550;
+}
+
+.lopen-day > span:last-child > span {
+  color: var(--ink2);
+}
+
+.lopen-suggested {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  padding-top: 14px;
+  border-top: 1px solid var(--line2);
+}
+
+.lopen-left > .btn {
+  white-space: normal;
+}
+
+.lopen-suggested > .btn {
+  box-shadow: none;
+}
+
+.lopen-reason {
+  flex: 1 1 320px;
+  color: var(--ink2);
+}
+
+.lopen-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+}
+
+/* Inside the well the small buttons lie flat. */
+.lopen-btn {
+  min-height: 32px;
+  padding: 0 var(--s3);
+  border: 1px solid var(--line2);
+  border-radius: var(--r-control);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--t-13);
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.lopen-btn:hover {
+  border-color: color-mix(in srgb, var(--ink) 28%, transparent);
+}
+
+.lopen-btn[aria-disabled="true"] {
+  border-color: var(--line);
+  background: var(--sunk);
+  color: var(--ink2);
+  cursor: not-allowed;
+}
+
+.lopen-open {
+  margin-left: auto;
+  color: var(--link);
+  font-weight: 550;
+  text-decoration: none;
+}
+
+.lopen-open:hover {
+  text-decoration: underline;
+}
+
+/* A menu, a question or a sentence takes a line of its own under the
+   buttons; a sentence about the model goes last. */
+.lopen-actions > .menu,
+.lopen-actions > .confirm,
+.lopen-actions > .model-line,
+.lopen-actions > .error {
+  flex-basis: 100%;
+}
+
+.lopen-actions > .model-line,
+.lopen-actions > .error {
+  order: 1;
+}
+
 /* A group's head is one line: its tick box in the rows' column, its name and
    count, what it means, and its own action; Needs you is the only amber. */
 .lhead {
@@ -3915,7 +4108,8 @@ td.title a {
 /* The board's 32 px controls are for a fine pointer; a finger gets 44. */
 @media (pointer: coarse) {
   .lrow-suggest,
-  .lhead > .btn {
+  .lhead > .btn,
+  .lopen-btn {
     min-height: 44px;
   }
 
@@ -5614,6 +5808,11 @@ td.act {
 @media (max-width: 719px) {
   .strip .h:nth-child(-n + 12) {
     display: none;
+  }
+
+  /* The opened day has the width for all 24. */
+  .lopen-day > .strip .h:nth-child(-n + 12) {
+    display: block;
   }
 }
 

@@ -7,6 +7,7 @@ import {
   clock,
   count,
   dateOf,
+  dayAt,
   every,
   lasting,
   midnight,
@@ -46,6 +47,16 @@ test("dateOf names the day, with its year only when it is not this one", () => {
   expect(dateOf(new Date(2026, 0, 2, 23, 59).getTime(), now)).toBe("2 Jan");
   expect(dateOf(new Date(2025, 11, 31, 8, 0).getTime(), now)).toBe(
     "31 Dec 2025",
+  );
+});
+
+test("dayAt writes the month out, with its year only when it is not this one", () => {
+  const now = new Date(2026, 10, 20, 14, 55).getTime();
+  expect(dayAt(new Date(2026, 10, 17, 9, 12).getTime(), now)).toBe(
+    "17 November at 09:12",
+  );
+  expect(dayAt(new Date(2025, 8, 3, 23, 5).getTime(), now)).toBe(
+    "3 September 2025 at 23:05",
   );
 });
 

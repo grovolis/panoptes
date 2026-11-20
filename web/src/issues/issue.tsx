@@ -389,42 +389,40 @@ const AGENT_NOTE =
   "Holds this issue's host and container names and sample log lines. It leaves Panoptes only when you paste it somewhere.";
 
 // Off or a dry run sends nothing; a failing provider may still answer.
-function canAssess(model: ModelStatus | undefined): boolean {
+export function canAssess(model: ModelStatus | undefined): boolean {
   return (
     model === undefined || model.state === "on" || model.state === "failing"
   );
 }
 
-function AssessButton(props: {
+export function AssessButton(props: {
   issue: IssueDetail;
   again: boolean;
   onAssessed: (issue: IssueDetail) => void;
+  // Set among other controls, as an opened row's are: the button alone, in
+  // the class given, with its sentences after it.
+  bare?: string;
 }) {
   const action = useAction();
   const { model } = props.issue;
   const able = canAssess(model);
-  return (
-    <div class="assess-now">
-      <div class="actions">
-        <Button
-          disabled={!able || action.busy}
-          onClick={() => {
-            void action.run(async () => {
-              const issue = await api<IssueDetail>(
-                "POST",
-                `/api/issues/${String(props.issue.id)}/assess`,
-              );
-              props.onAssessed(issue);
-            });
-          }}
-        >
-          {action.busy
-            ? "Assessing…"
-            : props.again
-              ? "Assess again"
-              : "Assess now"}
-        </Button>
-      </div>
+  const disabled = !able || action.busy;
+  function assess() {
+    void action.run(async () => {
+      const issue = await api<IssueDetail>(
+        "POST",
+        `/api/issues/${String(props.issue.id)}/assess`,
+      );
+      props.onAssessed(issue);
+    });
+  }
+  const label = action.busy
+    ? "Assessing…"
+    : props.again
+      ? "Assess again"
+      : "Assess now";
+  const lines = (
+    <>
       {!able && model?.state === "dry_run" && (
         <p class="muted model-line">
           Dry run is on, so Assess now sends nothing to the model. See{" "}
@@ -435,6 +433,33 @@ function AssessButton(props: {
         <ModelLine status={model} />
       )}
       <ErrorAlert message={action.error} />
+    </>
+  );
+  if (props.bare !== undefined) {
+    return (
+      <>
+        <button
+          type="button"
+          class={props.bare}
+          aria-disabled={disabled ? "true" : undefined}
+          onClick={() => {
+            if (!disabled) assess();
+          }}
+        >
+          {label}
+        </button>
+        {lines}
+      </>
+    );
+  }
+  return (
+    <div class="assess-now">
+      <div class="actions">
+        <Button disabled={disabled} onClick={assess}>
+          {label}
+        </Button>
+      </div>
+      {lines}
     </div>
   );
 }
@@ -587,7 +612,7 @@ function newestRecent(samples: Sample[]): number {
 
 // A sample is as many lines as it holds; a final newline ends the last one
 // rather than starting another.
-function linesOf(text: string): string[] {
+export function linesOf(text: string): string[] {
   return text.replace(/\n+$/, "").split("\n");
 }
 

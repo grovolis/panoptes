@@ -48,6 +48,31 @@ export function dateOf(ms: number, now: number = Date.now()): string {
   return `${date} ${String(at.getFullYear())}`;
 }
 
+const MONTH_NAMES = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
+// Written out in full, for a sentence: "17 November at 09:12".
+export function dayAt(ms: number, now: number = Date.now()): string {
+  const at = new Date(ms);
+  const year =
+    at.getFullYear() === new Date(now).getFullYear()
+      ? ""
+      : ` ${String(at.getFullYear())}`;
+  return `${String(at.getDate())} ${MONTH_NAMES[at.getMonth()] ?? ""}${year} at ${two(at.getHours())}:${two(at.getMinutes())}`;
+}
+
 function day(at: Date, today: Date): string {
   if (at.toDateString() === today.toDateString()) return "";
   const date = `${String(at.getDate())} ${MONTHS[at.getMonth()] ?? ""}`;
