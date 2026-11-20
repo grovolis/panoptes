@@ -35,6 +35,15 @@ from panoptes.store.lanes import (
     outage_spans,
 )
 from panoptes.store.model import unpriced_call
+from panoptes.store.needs import (
+    _NEW_RANK,
+    _SILENT_RANK,
+    _WORSE_RANK,
+    SILENT_KEY,
+    UNREACHABLE_KEY,
+)
+from panoptes.store.needs import needs_filter as _needs_filter
+from panoptes.store.needs import rank as _rank
 from panoptes.store.pipeline import OVERFLOW, hour_counts
 from panoptes.store.read import (
     MAX_SOURCES,
@@ -58,19 +67,11 @@ MAX_EVENTS = 50
 MAX_CHANGES = 10
 DETAIL_HOURS = 24
 CHANGES_BEFORE_MS = 7 * 86_400_000
-UNREACHABLE_KEY = "obs:unreachable"
-SILENT_KEY = "obs:silent"
 _HOUR_MS = 3_600_000
 
 _RESOLVED = str(Status.RESOLVED)
-_NEW = (str(Status.NEW), str(Status.UNTRIAGED))
 # The needs list's groups, in the order they are shown.
 _REASONS = {1: "hard_rule", 2: "urgent", 3: "worse", 4: "returned", 5: "new", 6: "silent"}
-_SILENT_RANK = 6
-_NEW_RANK = 5
-_WORSE_RANK = 3
-_RETURNED_RANK = 4
-_URGENT_RANK = 2
 
 _KIND_LABELS = {
     "docker_local": "docker",
@@ -362,57 +363,6 @@ def _alert_sent_ms() -> Any:
         )
         .scalar_subquery()
     )
-
-
-def _rank() -> Any:
-    c = issues.c
-    # An open issue that triage settled as an alert keeps the reason of the episode it is in.
-    alert = and_(c.severity == "alert", c.status == str(Status.OPEN))
-    return case(
-        (c.hard_rule, 1),
-        (and_(c.kind == "observation", c.key == SILENT_KEY), _SILENT_RANK),
-        (c.status == str(Status.WORSE), _WORSE_RANK),
-        (c.status == str(Status.RETURNED), _RETURNED_RANK),
-        (c.status.in_(_NEW), _NEW_RANK),
-        # Urgent is an alert the model itself gave; one a pin raised keeps its episode's reason.
-        (
-            and_(
-                alert,
-                func.json_extract(c.verdict, "$.by") == "model",
-                func.json_extract(c.verdict, "$.base") == "alert",
-            ),
-            _URGENT_RANK,
-        ),
-        (and_(alert, c.escalated_ms >= c.episode_started_ms), _WORSE_RANK),
-        (and_(alert, c.episode_started_ms > c.first_seen_ms), _RETURNED_RANK),
-        (alert, _NEW_RANK),
-        else_=None,
-    )
-
-
-def _needs_filter(now_ms: int) -> list[Any]:
-    c = issues.c
-    return [
-        c.status != _RESOLVED,
-        or_(c.muted_until_ms.is_(None), c.muted_until_ms <= now_ms),
-        or_(c.pin.is_(None), c.pin != "ignore"),
-        or_(c.severity.is_(None), c.severity != "ignore"),
-        # A stream pinned to ignore takes its issues with it, except those with a pin of their own.
-        or_(c.pin.is_not(None), streams.c.pin.is_(None), streams.c.pin != "ignore"),
-        # A source turned off is not watched, so what it found last is not news.
-        sources.c.enabled,
-        # Log issues wait for the learning period; hard rules and observations do not.
-        not_(and_(c.kind == "log", sources.c.learning_until_ms > now_ms)),
-        # The source's own row stands for it while the source is still out of reach.
-        not_(
-            and_(
-                c.kind == "observation",
-                c.key == UNREACHABLE_KEY,
-                c.stream_id.is_(None),
-                sources.c.unreachable_since_ms.is_not(None),
-            )
-        ),
-    ]
 
 
 def _needs_query(now_ms: int) -> Any:
