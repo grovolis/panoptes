@@ -5517,6 +5517,16 @@ td.act {
   font-weight: 600;
 }
 
+/* The patterns a clearing of Set aside would add rules for, named before
+   anything is added. */
+.clear-list {
+  max-height: 240px;
+  margin: 0 0 var(--s3);
+  padding-left: var(--s5);
+  overflow-y: auto;
+  font-size: var(--t-13);
+}
+
 @media (max-width: 719px) {
   /* On a phone, the host and its button, a day of cells, then its state. */
   .hosts-page .hrow {

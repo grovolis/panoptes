@@ -17,6 +17,8 @@ import { count, kindName, plural, sourceLabel } from "../format";
 import { byNetwork } from "../networks";
 import { LearnMore } from "../learning-note";
 import { Link, navigate, useQuery } from "../router";
+import { Pattern } from "../pattern";
+import { ConfirmBox } from "../settings/channels";
 import { RunContext } from "../tab";
 import { useToast } from "../toast";
 import { issueState } from "../states";
@@ -1077,6 +1079,9 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   const refocus = useRef<Refocus | null>(null);
   // A resolved row's related issues still open, offered for resolving too.
   const [offer, setOffer] = useState<IssueRow | null>(null);
+  // A group being cleared at once, read whole and waiting for the owner's
+  // word.
+  const [clearing, setClearing] = useState<Clearing | null>(null);
   const ticked = useRef(false);
   // The rows shown as they are now, for an action that ends after a render.
   const shownNow = useRef<Shown>({ kind: "loading" });
@@ -1310,7 +1315,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   // reads and when the tab comes back, but never under the owner's hand.
   const run = useContext(RunContext);
   const waiting = useRef(false);
-  const holding = selected.size > 0 || acting;
+  const holding = selected.size > 0 || acting || clearing !== null;
   function again() {
     if (shownNow.current.kind !== "shown") return;
     const open = document.querySelector(
@@ -1439,6 +1444,55 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
           : `${plural(added.length, "more issue", "more issues")} shown.`,
       );
     });
+  }
+
+  // Every row of a group, a page at a time, up to the most one action takes.
+  async function readAll(
+    bucket: Bucket,
+  ): Promise<{ rows: IssueRow[]; more: boolean }> {
+    const rows: IssueRow[] = [];
+    const seen = new Set<number>();
+    let cursor: string | null = null;
+    do {
+      const next: Page = await api<Page>(
+        "GET",
+        request(currentFilters(), null, MORE_ROWS, bucket, cursor),
+      );
+      for (const issue of next.issues) {
+        if (!seen.has(issue.id)) {
+          seen.add(issue.id);
+          rows.push(issue);
+        }
+      }
+      cursor = next.cursor ?? null;
+    } while (cursor !== null && rows.length < MAX_BULK);
+    return {
+      rows: rows.slice(0, MAX_BULK),
+      more: rows.length > MAX_BULK || cursor !== null,
+    };
+  }
+
+  function startClear(bucket: "stopped" | "aside") {
+    setResult(null);
+    void more.run(async () => {
+      const found = await readAll(bucket);
+      const rows =
+        bucket === "aside"
+          ? found.rows.filter((r) => r.action === "ignore_pattern")
+          : found.rows;
+      setClearing({ bucket, rows, more: found.more });
+    });
+  }
+
+  async function confirmClear() {
+    const now = clearing;
+    if (now === null) return;
+    setClearing(null);
+    await act(
+      now.rows,
+      now.bucket === "stopped" ? { kind: "resolve" } : { kind: "ignore" },
+      "bulk",
+    );
   }
 
   const kinds = new Map((sources ?? []).map((s) => [s.id, s.kind]));
@@ -1653,6 +1707,14 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
                     onOpen={() => {
                       moreOf("aside", true);
                     }}
+                    clearing={clearing}
+                    onClear={startClear}
+                    onConfirm={() => {
+                      void confirmClear();
+                    }}
+                    onCancel={() => {
+                      setClearing(null);
+                    }}
                   />
                 ) : shown.page.issues.length === 0 ? (
                   <Empty filters={filters} />
@@ -1696,6 +1758,76 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   );
 }
 
+// The most rows one clearing of a group acts on.
+const MAX_BULK = 1_000;
+
+type Clearing = {
+  bucket: "stopped" | "aside";
+  rows: IssueRow[];
+  // Whether the group held more than were taken.
+  more: boolean;
+};
+
+function ClearBox(props: {
+  clearing: Clearing;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const { bucket, rows, more } = props.clearing;
+  const n = rows.length;
+  if (bucket === "stopped") {
+    return (
+      <ConfirmBox
+        title={`Resolve ${plural(n, "stopped issue")}?`}
+        onCancel={props.onCancel}
+      >
+        <p>
+          Any that come back will open again and say so.
+          {more && ` Only the first ${count(MAX_BULK)} are resolved.`}
+        </p>
+        <div class="actions">
+          <Button primary onClick={props.onConfirm}>
+            {n === 1 ? "Resolve it" : "Resolve them"}
+          </Button>
+          <Button quiet onClick={props.onCancel}>
+            Cancel
+          </Button>
+        </div>
+      </ConfirmBox>
+    );
+  }
+  return (
+    <ConfirmBox
+      title={`Add ${plural(n, "ignore rule")}?`}
+      onCancel={props.onCancel}
+    >
+      <p>
+        Panoptes stops raising each of these patterns on its stream and resolves
+        its issue. Rules can be removed in{" "}
+        <Link href="/ignore-rules">Ignore rules</Link>.
+      </p>
+      <ul class="clear-list">
+        {rows.map((r) => (
+          <li key={r.id}>
+            <Pattern text={r.title} />
+            {r.stream !== null && (
+              <span class="muted">{` on ${r.stream.name}`}</span>
+            )}
+          </li>
+        ))}
+      </ul>
+      <div class="actions">
+        <Button primary onClick={props.onConfirm}>
+          {n === 1 ? "Add the rule" : "Add the rules"}
+        </Button>
+        <Button quiet onClick={props.onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </ConfirmBox>
+  );
+}
+
 const NO_BUCKETS: Record<Bucket, number> = {
   needs: 0,
   live: 0,
@@ -1713,11 +1845,45 @@ function ByTodo(props: {
   error: string | null;
   onMore: (bucket: Bucket) => void;
   onOpen: () => void;
+  clearing: Clearing | null;
+  onClear: (bucket: "stopped" | "aside") => void;
+  onConfirm: () => void;
+  onCancel: () => void;
 }) {
   const { page, cards, context } = props;
   const buckets = page.totals.buckets ?? NO_BUCKETS;
   const unread = page.totals.unread ?? 0;
   const digest = page.totals.next_digest_ms ?? null;
+  const suggested = cards.aside.rows.filter(
+    (r) => r.action === "ignore_pattern",
+  ).length;
+  const head = (bucket: Bucket) => {
+    if (bucket === "stopped" && buckets.stopped > 0) {
+      return (
+        <Button
+          disabled={props.busy}
+          onClick={() => {
+            props.onClear("stopped");
+          }}
+        >
+          {`Resolve all ${count(buckets.stopped)}`}
+        </Button>
+      );
+    }
+    if (bucket === "aside" && suggested > 0) {
+      return (
+        <Button
+          disabled={props.busy}
+          onClick={() => {
+            props.onClear("aside");
+          }}
+        >
+          {`Add ${plural(suggested, "suggested ignore rule")}`}
+        </Button>
+      );
+    }
+    return undefined;
+  };
   const card = (bucket: Bucket) => (
     <TodoCard
       key={bucket}
@@ -1730,7 +1896,15 @@ function ByTodo(props: {
         props.onMore(bucket);
       }}
       onOpen={bucket === "aside" ? props.onOpen : undefined}
+      head={head(bucket)}
     >
+      {props.clearing?.bucket === bucket && (
+        <ClearBox
+          clearing={props.clearing}
+          onConfirm={props.onConfirm}
+          onCancel={props.onCancel}
+        />
+      )}
       <ItemRows
         items={itemsOf(cards[bucket].rows, page.folds)}
         context={context}

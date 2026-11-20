@@ -2404,3 +2404,182 @@ test("coming back from an issue, each group reads as many rows as it showed", as
     .find((q) => q.bucket === "live");
   expect(live?.limit).toBe("60");
 });
+
+// --- clearing a group -----------------------------------------------------------------------
+
+function stoppedRows(ids: number[], status = "open"): Body[] {
+  return ids.map((id) =>
+    row({ id, title: `Stopped ${String(id)}`, status, severity: "digest" }),
+  );
+}
+
+function stoppedPages(pages: Body[][], total: number): (call: Call) => Reply {
+  const totals = {
+    ...TOTALS,
+    unread: 0,
+    buckets: { needs: 0, live: 0, wait: 0, stopped: total, aside: 0 },
+    next_digest_ms: null,
+  };
+  return (call) => {
+    const q = query(call);
+    if (q.bucket !== "stopped") return page([], { cursor: null, totals });
+    const at = q.after === undefined ? 0 : Number(q.after.slice(1));
+    return page(pages[at] ?? [], {
+      cursor: at + 1 < pages.length ? `p${String(at + 1)}` : null,
+      totals,
+    });
+  };
+}
+
+test("resolve all reads the whole group, asks first and resolves each in order", async () => {
+  const fetched = open(
+    stoppedPages([stoppedRows([1, 2]), stoppedRows([3])], 3),
+    "/issues",
+    streamsDashboard(),
+    {
+      "POST /api/issues/1/resolve": {
+        body: row({ id: 1, status: "resolved" }),
+      },
+      "POST /api/issues/2/resolve": {
+        body: row({ id: 2, status: "resolved" }),
+      },
+      "POST /api/issues/3/resolve": {
+        body: row({ id: 3, status: "resolved" }),
+      },
+    },
+  );
+  await issueLink("Stopped 1");
+  press("Resolve all 3");
+  const box = (
+    await screen.findByRole("heading", { name: "Resolve 3 stopped issues?" })
+  ).closest(".confirm") as HTMLElement;
+  expect(box).toHaveTextContent(
+    "Any that come back will open again and say so.",
+  );
+  expect(fetched.to("POST /api/issues/1/resolve")).toHaveLength(0);
+  fireEvent.click(within(box).getByRole("button", { name: "Resolve them" }));
+  await waitFor(() => {
+    expect(
+      fetched.calls.filter((c) => c.method === "POST").map((c) => c.path),
+    ).toEqual([
+      "/api/issues/1/resolve",
+      "/api/issues/2/resolve",
+      "/api/issues/3/resolve",
+    ]);
+  });
+  expect(
+    await screen.findByText("Resolved 3.", { selector: ".result" }),
+  ).toBeInTheDocument();
+});
+
+test("resolve all skips what is already resolved", async () => {
+  open(
+    stoppedPages([[...stoppedRows([1]), ...stoppedRows([2], "resolved")]], 2),
+    "/issues",
+    streamsDashboard(),
+    {
+      "POST /api/issues/1/resolve": {
+        body: row({ id: 1, status: "resolved" }),
+      },
+    },
+  );
+  await issueLink("Stopped 1");
+  press("Resolve all 2");
+  const box = (
+    await screen.findByRole("heading", { name: "Resolve 2 stopped issues?" })
+  ).closest(".confirm") as HTMLElement;
+  fireEvent.click(within(box).getByRole("button", { name: "Resolve them" }));
+  expect(
+    await screen.findByText("Resolved 1. 1 skipped.", { selector: ".result" }),
+  ).toBeInTheDocument();
+});
+
+test("cancelling resolve all sends nothing", async () => {
+  const fetched = open(stoppedPages([stoppedRows([1])], 1), "/issues");
+  await issueLink("Stopped 1");
+  press("Resolve all 1");
+  const box = (
+    await screen.findByRole("heading", { name: "Resolve 1 stopped issue?" })
+  ).closest(".confirm") as HTMLElement;
+  fireEvent.click(within(box).getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("heading", { name: /stopped issue/ })).toBeNull();
+  expect(fetched.calls.filter((c) => c.method === "POST")).toHaveLength(0);
+});
+
+test("resolve all says when only the first thousand are taken", async () => {
+  const pages = Array.from({ length: 21 }, (_, p) =>
+    stoppedRows(Array.from({ length: 50 }, (_, i) => 10_000 + p * 50 + i)),
+  );
+  open(stoppedPages(pages, 1050), "/issues");
+  await issueLink("Stopped 10000");
+  press("Resolve all 1,050");
+  const box = (
+    await screen.findByRole("heading", {
+      name: "Resolve 1,000 stopped issues?",
+    })
+  ).closest(".confirm") as HTMLElement;
+  expect(box).toHaveTextContent("Only the first 1,000 are resolved.");
+});
+
+test("add suggested ignore rules lists exactly those patterns and adds each", async () => {
+  const aside = [
+    row({
+      id: 1,
+      title: "Noisy a",
+      status: "open",
+      severity: "ignore",
+      action: "ignore_pattern",
+    }),
+    row({
+      id: 2,
+      title: "Noisy b",
+      status: "open",
+      severity: "ignore",
+      action: "ignore_pattern",
+    }),
+    row({ id: 3, title: "Muted c", status: "open", muted: true }),
+  ];
+  const fetched = open(byBucket({ aside }), "/issues", streamsDashboard(), {
+    "POST /api/issues/1/ignore": { body: row({ id: 1, status: "resolved" }) },
+    "POST /api/issues/2/ignore": { body: row({ id: 2, status: "resolved" }) },
+  });
+  const card = (
+    await screen.findByRole("heading", { level: 2, name: "Set aside" })
+  ).closest("section") as HTMLElement;
+  // Counted once the group is read.
+  expect(
+    within(card).queryByRole("button", { name: /suggested ignore rules/ }),
+  ).toBeNull();
+  fireEvent.click(within(card).getByRole("button", { name: "Show them" }));
+  await issueLink("Noisy a");
+  press("Add 2 suggested ignore rules");
+  const box = (
+    await screen.findByRole("heading", { name: "Add 2 ignore rules?" })
+  ).closest(".confirm") as HTMLElement;
+  expect(box).toHaveTextContent("Noisy a");
+  expect(box).toHaveTextContent("Noisy b");
+  expect(box).not.toHaveTextContent("Muted c");
+  fireEvent.click(within(box).getByRole("button", { name: "Add the rules" }));
+  await waitFor(() => {
+    expect(
+      fetched.calls.filter((c) => c.method === "POST").map((c) => c.path),
+    ).toEqual(["/api/issues/1/ignore", "/api/issues/2/ignore"]);
+  });
+});
+
+test("set aside offers no rules when none are suggested", async () => {
+  open(
+    byBucket({
+      aside: [row({ id: 3, title: "Muted c", status: "open", muted: true })],
+    }),
+    "/issues",
+  );
+  const card = (
+    await screen.findByRole("heading", { level: 2, name: "Set aside" })
+  ).closest("section") as HTMLElement;
+  fireEvent.click(within(card).getByRole("button", { name: "Show them" }));
+  await issueLink("Muted c");
+  expect(
+    screen.queryByRole("button", { name: /suggested ignore rules/ }),
+  ).toBeNull();
+});
