@@ -126,12 +126,23 @@ class Answer:
     trickle: float = 0
 
 
-# Task 5 builds the data section; until then a group is anything labelled `g<N>`, which is what
-# the tests write and what the data section is expected to call its groups.
+# A group is labelled `g<N>`. The labels are read from the data section's groups when it is a
+# triage request's JSON, since other strings in it (a topic such as "Topic g2") can look like
+# one; any other text is searched for them.
 _GROUP = re.compile(r"\bg\d+\b")
 
 
 def group_ids(data: str) -> list[str]:
+    try:
+        document = json.loads(data)
+    except ValueError:
+        document = None
+    if isinstance(document, dict) and isinstance(document.get("groups"), list):
+        return [
+            group["id"]
+            for group in document["groups"]
+            if isinstance(group, dict) and isinstance(group.get("id"), str)
+        ]
     return list(dict.fromkeys(_GROUP.findall(data)))
 
 
