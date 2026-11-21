@@ -2941,6 +2941,73 @@ test("the next read after that clears the slot", async () => {
   expect(document.querySelector(".lrow-done")).toBeNull();
 });
 
+test("a row held with what was done does not deepen its group's next reads", async () => {
+  let muted = false;
+  const lives = Array.from({ length: 14 }, (_, n) =>
+    row({
+      id: 100 - n,
+      title: `Live ${String(n)}`,
+      status: "open",
+      action: n === 0 ? "mute_week" : null,
+    }),
+  );
+  const fetched = open(
+    (call) => {
+      const q = query(call);
+      const live = muted ? lives.slice(1) : lives;
+      const wait = muted ? [{ ...lives[0], muted: true }] : [];
+      const rows = q.bucket === "wait" ? wait : q.bucket === "live" ? live : [];
+      const limit = Number(q.limit ?? "50");
+      const body = byBucket({ live, wait })(call).body as Record<
+        string,
+        unknown
+      >;
+      return {
+        body: {
+          ...body,
+          issues: rows.slice(0, limit),
+          cursor: rows.length > limit ? "next" : null,
+        },
+      };
+    },
+    "/issues",
+    streamsDashboard(),
+    {
+      "POST /api/issues/100/mute": () => {
+        muted = true;
+        return { body: { ...lives[0], muted: true } };
+      },
+    },
+  );
+  await rowWords("Live 0");
+  fireEvent.click(
+    within(rowOf("Live 0")).getByRole("button", { name: "Mute for a week" }),
+  );
+  await waitFor(() => {
+    expect(doneOf(rowOf("Live 0"))).toHaveTextContent("Muted for a week");
+  });
+  const liveLimits = () =>
+    fetched
+      .to("GET /api/issues")
+      .map(query)
+      .filter((q) => q.bucket === "live")
+      .map((q) => q.limit);
+  for (let n = 0; n < 2; n++) {
+    const before = liveLimits().length;
+    fireEvent.focus(window);
+    await waitFor(() => {
+      expect(liveLimits().length).toBeGreaterThan(before);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+  }
+  expect(new Set(liveLimits())).toEqual(new Set(["10"]));
+  // The held row and the ten the hub reads; the rest are Show more's.
+  expect(titlesIn("live")).toHaveLength(11);
+  expect(
+    screen.getByRole("button", { name: /^Show 3 more/ }),
+  ).toBeInTheDocument();
+});
+
 test("a group's only row stays with what was done though the hub now counts the group empty", async () => {
   let muted = false;
   const proxy = () =>

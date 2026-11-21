@@ -50,6 +50,7 @@ import {
   bucketLine,
   type Card,
   type Cards,
+  depthOf,
   FIRST_ROWS,
   jumpsOf,
   MORE_ROWS,
@@ -144,6 +145,8 @@ type Page = {
   offset?: number;
   // The look `totals.since` counts from, when the read asked for it.
   sinceFor?: number | null;
+  // Not grouped by what to do: the rows held that the hub did not return.
+  extra?: number[];
 };
 
 type Shown =
@@ -804,7 +807,7 @@ function placeOf(state: unknown): Place | null {
 
 function depthsShown(cards: Cards): Depths {
   return Object.fromEntries(
-    BUCKETS.filter((b) => cards[b].read).map((b) => [b, cards[b].rows.length]),
+    BUCKETS.filter((b) => cards[b].read).map((b) => [b, depthOf(cards[b])]),
   );
 }
 
@@ -1140,27 +1143,43 @@ function settleKept(
 }
 
 // The rows held, each at its place in its group as drawn, and nowhere else
-// a read put it.
+// a read put it, with those the hub's read did not return counted apart.
 function placeKept(page: Page, kept: ReadonlyMap<number, Kept>): Page {
   if (kept.size === 0) return page;
   const order = [...kept.values()].sort((a, b) => a.index - b.index);
-  const put = (rows: IssueRow[], bucket: Bucket | null): IssueRow[] => {
+  const put = (
+    rows: IssueRow[],
+    bucket: Bucket | null,
+    had: number[] = [],
+  ): { rows: IssueRow[]; extra: number[] } => {
+    // A row placed before is the hub's only when it was not held then.
+    const returned = new Set(
+      rows.filter((r) => !had.includes(r.id)).map((r) => r.id),
+    );
     const out = rows.filter((r) => !kept.has(r.id));
+    const extra: number[] = [];
     for (const k of order) {
       if (k.bucket === bucket) {
         // Drawn as a row of its own, it is not taken into a fold a later
         // read makes of its relatives.
         out.splice(Math.min(k.index, out.length), 0, { ...k.row, fold: null });
+        if (!returned.has(k.row.id)) extra.push(k.row.id);
       }
     }
-    return out;
+    return { rows: out, extra };
   };
   if (page.cards === undefined) {
-    return { ...page, issues: put(page.issues, null) };
+    const { rows, extra } = put(page.issues, null, page.extra);
+    return { ...page, issues: rows, extra };
   }
   const cards = { ...page.cards };
   for (const bucket of BUCKETS) {
-    cards[bucket] = { ...cards[bucket], rows: put(cards[bucket].rows, bucket) };
+    const { rows, extra } = put(
+      cards[bucket].rows,
+      bucket,
+      cards[bucket].extra,
+    );
+    cards[bucket] = { ...cards[bucket], rows, extra };
   }
   return { ...page, cards, issues: BUCKETS.flatMap((b) => cards[b].rows) };
 }
@@ -1348,7 +1367,10 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
     // A row's menu a key asked for is not opened under rows read afresh.
     setAsk(null);
     const now = shownNow.current;
-    const rows = now.kind === "shown" ? now.page.issues.length : 0;
+    const rows =
+      now.kind === "shown"
+        ? now.page.issues.length - (now.page.extra?.length ?? 0)
+        : 0;
     paging.current?.abort();
     const controller = new AbortController();
     reading.current?.abort();
@@ -1369,7 +1391,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
             Object.fromEntries(
               [...read].map((b) => [
                 b,
-                Math.max(FIRST_ROWS, cards[b].rows.length),
+                Math.max(FIRST_ROWS, depthOf(cards[b])),
               ]),
             ),
             controller.signal,
@@ -1839,7 +1861,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
           ({ card, last } = await readCard(
             filters,
             bucket,
-            opening ? FIRST_ROWS : had.rows.length + MORE_ROWS,
+            opening ? FIRST_ROWS : depthOf(had) + MORE_ROWS,
             controller.signal,
           ));
         } else {
@@ -1855,6 +1877,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
             cursor: last.cursor ?? null,
             read: true,
             folds: unionFolds(had.folds, last.folds),
+            extra: had.extra,
           };
         }
       } catch (caught) {
@@ -2482,7 +2505,7 @@ function ByTodo(props: {
           rows={cards[bucket].rows}
           total={buckets[bucket]}
           more={
-            buckets[bucket] > cards[bucket].rows.length || !cards[bucket].read
+            buckets[bucket] > depthOf(cards[bucket]) || !cards[bucket].read
               ? () => props.readGroup(bucket)
               : undefined
           }

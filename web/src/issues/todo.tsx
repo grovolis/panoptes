@@ -25,7 +25,16 @@ export type Card = {
   // Counted by the hub within this group only, so that a row is folded only
   // with relatives shown beside it.
   folds: { key: string; label: string; count: number }[];
+  // The rows held with what was done that the hub's read of the group did
+  // not return, which its depth leaves out.
+  extra?: number[];
 };
+
+// How many of the group's rows the hub read, which a further read of it
+// keeps to.
+export function depthOf(card: Card): number {
+  return card.rows.length - (card.extra?.length ?? 0);
+}
 
 export type Cards = Record<Bucket, Card>;
 
@@ -114,8 +123,7 @@ export function TodoCard(props: {
 }) {
   const id = useId();
   const { bucket, card } = props;
-  const shown = card.rows.length;
-  const left = Math.max(0, props.total - shown);
+  const left = Math.max(0, props.total - depthOf(card));
   return (
     <section
       id={groupAnchor(bucket)}
