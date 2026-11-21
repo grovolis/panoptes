@@ -378,3 +378,28 @@ test("the top bar reads again just after the hub's next read, and backs off whil
   expect(attentionWait(body, 200_000, 10)).toBe(300_000);
   expect(attentionWait({ ...body, next_run_ms: null }, 0, 0)).toBe(300_000);
 });
+
+test("/issues/review is the review page, not an issue", async () => {
+  window.history.replaceState(null, "", "/issues/review");
+  const fetched = stubApi(
+    signedInRoutes({
+      "GET /api/dashboard": streamsDashboard(),
+      "GET /api/issues": {
+        body: { issues: [], next: null, folds: [], totals: { open: 0 } },
+      },
+    }),
+  );
+  render(<App />);
+  expect(
+    await screen.findByRole("heading", {
+      level: 1,
+      name: "Review suggestions",
+    }),
+  ).toBeInTheDocument();
+  expect(document.title).toBe("Review suggestions · Panoptes");
+  expect(fetched.to("GET /api/issues/review")).toEqual([]);
+  const bar = screen.getByRole("banner");
+  expect(within(bar).getByRole("link", { current: "page" })).toHaveTextContent(
+    "Issues",
+  );
+});

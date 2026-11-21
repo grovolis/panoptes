@@ -100,7 +100,7 @@ type Status = "open" | "resolved" | "all";
 
 type Group = "todo" | "host" | "none";
 
-type Filters = {
+export type Filters = {
   status: Status;
   source: string;
   stream: string;
@@ -223,7 +223,7 @@ function oneOf(value: string | null, allowed: [string, string][]): string {
 }
 
 // Anything in the address the hub would refuse is read as no filter at all.
-function filtersOf(query: URLSearchParams): Filters {
+export function filtersOf(query: URLSearchParams): Filters {
   const status = query.get("status");
   const source = query.get("source") ?? "";
   const stream = query.get("stream") ?? "";
@@ -246,7 +246,7 @@ function filtersOf(query: URLSearchParams): Filters {
   };
 }
 
-function address(filters: Filters): string {
+export function address(filters: Filters): string {
   const query = new URLSearchParams();
   if (filters.status !== "open") query.set("status", filters.status);
   if (filters.source !== "") query.set("source", filters.source);
@@ -261,7 +261,7 @@ function address(filters: Filters): string {
 }
 
 // The list's filters as the hub reads them.
-function filterParams(filters: Filters): URLSearchParams {
+export function filterParams(filters: Filters): URLSearchParams {
   const query = new URLSearchParams({ status: filters.status });
   if (filters.source !== "") query.set("source_id", filters.source);
   if (filters.stream !== "") query.set("stream_id", filters.stream);

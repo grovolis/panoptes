@@ -491,6 +491,7 @@ footer.hub {
 /* Every page title, inside the shell or not. */
 .page-head h1,
 .ihead h1,
+.review-top h1,
 .narrow h1,
 .intro h1 {
   font-size: 28px;
@@ -3592,6 +3593,440 @@ td.title a {
   color: var(--link);
   font: inherit;
   cursor: pointer;
+}
+
+/* The review of the suggestions, as Review.dc.html draws it: a narrower
+   column, the card beside its side list, which wraps under it on a phone. */
+.page:has(> .review-top) {
+  display: flex;
+  flex-direction: column;
+  /* Ends with its content on a short queue; the shell's row still keeps
+     the hub's line at the foot of the window. */
+  align-self: start;
+  max-width: 1180px;
+}
+
+.review-top {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.review-crumb {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+  color: var(--ink2);
+  font-size: var(--t-13);
+}
+
+.review-top > p {
+  color: var(--ink2);
+}
+
+.review {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.review-card {
+  display: flex;
+  flex: 999 1 560px;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.review-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s4);
+  padding: 14px var(--s5);
+  border-bottom: 1px solid var(--line);
+}
+
+.review-position {
+  color: var(--ink2);
+  font-size: var(--t-13);
+}
+
+/* A long queue's bars wrap rather than push the card sideways. */
+.review-bars {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  min-width: 0;
+}
+
+.review-bars > span {
+  width: 28px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line2);
+}
+
+.review-bars > .now,
+.review-bars > .skipped {
+  background: var(--ink3);
+}
+
+.review-bars > .changed {
+  background: var(--ink);
+}
+
+.review-body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: var(--s5);
+}
+
+.review-intro {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.review-where {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  color: var(--ink2);
+  font-size: var(--t-13);
+}
+
+.review-where > b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.review-type {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 550;
+}
+
+.review-type.type-observation {
+  color: var(--type-obs);
+}
+
+.review-type.type-error,
+.review-type.type-critical {
+  color: var(--type-error);
+}
+
+.review-type.type-warning {
+  color: var(--type-warning);
+}
+
+.review-title,
+.review-action,
+.review-done > h2 {
+  font-size: var(--t-20);
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+/* A topic or a pattern is untrusted and may have no spaces. */
+.review-title,
+.review-side-row span {
+  overflow-wrap: anywhere;
+}
+
+.review-prose,
+.review-done > p {
+  max-width: 68ch;
+  font-size: var(--t-16);
+  line-height: 1.55;
+}
+
+.review-well {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--s4) 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--sunk);
+}
+
+.review-well > span:first-child {
+  color: var(--ink2);
+  font-size: var(--t-13);
+}
+
+.review-well > p {
+  max-width: 68ch;
+}
+
+.review-well > .review-effect {
+  color: var(--ink2);
+}
+
+.review-evidence {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s4) var(--s5);
+}
+
+.review-day,
+.review-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.review-day {
+  flex: 1 1 280px;
+}
+
+.review-lines {
+  flex: 2 1 360px;
+}
+
+.review-day > span:first-child,
+.review-lines > span {
+  color: var(--ink2);
+  font-size: var(--t-13);
+}
+
+.review-day > .strip {
+  gap: 3px;
+}
+
+.review-day > .strip .h {
+  flex: 1;
+  width: auto;
+  height: 28px;
+  border-radius: 3px;
+}
+
+.review-day > span:last-child {
+  font-size: var(--t-13);
+}
+
+.review-day > span:last-child > b {
+  font-weight: 550;
+}
+
+.review-day > span:last-child > span {
+  color: var(--ink2);
+}
+
+/* The lines scroll sideways rather than wrap. */
+.review-lines > pre {
+  margin: 0;
+  padding: 10px 14px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--sunk);
+  font-family: var(--mono);
+  font-size: var(--t-13);
+  line-height: 1.8;
+}
+
+.review-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s4) var(--s5);
+  border-top: 1px solid var(--line);
+}
+
+.review-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-control);
+  background: var(--surface);
+  box-shadow: var(--sh-1);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.review-btn:hover {
+  border-color: color-mix(in srgb, var(--ink) 28%, transparent);
+  text-decoration: none;
+}
+
+.review-btn.primary {
+  border-color: var(--ink);
+  background: var(--ink);
+  box-shadow: none;
+  color: var(--page);
+}
+
+.review-btn.primary:hover {
+  background: color-mix(in srgb, var(--ink) 88%, var(--page));
+}
+
+.review-btn.quiet {
+  display: inline-block;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink2);
+}
+
+.review-btn.quiet:hover {
+  background: var(--sunk);
+  color: var(--ink);
+}
+
+.review-btn kbd {
+  padding: 0 6px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-tag);
+  color: var(--ink2);
+  font-family: var(--mono);
+  font-size: var(--t-13);
+}
+
+.review-btn.primary kbd {
+  border-color: var(--ink2);
+  color: var(--line2);
+}
+
+.review-open {
+  margin-left: auto;
+  color: var(--link);
+  font-weight: 550;
+}
+
+/* The row's own controls, placed under the foot. */
+.review-else {
+  padding: 0 var(--s5) var(--s4);
+}
+
+.review-done {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s3);
+  padding: var(--s7) var(--s5);
+}
+
+.review-done > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+.review-done .review-btn {
+  box-shadow: none;
+}
+
+.review-aside {
+  display: flex;
+  flex: 1 1 300px;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.review-side {
+  overflow: hidden;
+}
+
+.review-side > h2 {
+  padding: 14px 20px;
+  font-size: var(--t-16);
+  font-weight: 650;
+}
+
+.review-side-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s3);
+  padding: var(--s3) 20px;
+  border-top: 1px solid var(--line);
+}
+
+.review-side-row.now {
+  background: var(--sunk);
+}
+
+.review-mark {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  margin-top: 6px;
+  border: 1.5px solid var(--ink2);
+  border-radius: 50%;
+}
+
+.review-side-row.now .review-mark {
+  border-color: var(--ink);
+  background: var(--ink);
+}
+
+.review-side-row.changed .review-mark {
+  background: var(--ink2);
+}
+
+.review-side-row > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.review-side-row > div > span:first-child {
+  font-weight: 600;
+}
+
+.review-side-row > div > span + span {
+  color: var(--ink2);
+  font-size: var(--t-13);
+}
+
+.review-hint {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px var(--s4);
+  padding: 0 4px;
+  color: var(--ink2);
+  font-size: var(--t-13);
+}
+
+.review-hint kbd {
+  padding: 0 6px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-tag);
+  background: var(--surface);
+  font-family: var(--mono);
+}
+
+@media (pointer: coarse) {
+  .review-btn {
+    min-height: 44px;
+  }
+
+  .review-crumb,
+  .review-open {
+    min-height: 44px;
+  }
+
+  .review-open {
+    display: inline-flex;
+    align-items: center;
+  }
 }
 
 /* The host page's rows never name the host, so there is nothing to put a

@@ -10,6 +10,7 @@ import { Digests } from "./digests/digests";
 import { describeHealth, useHealth } from "./health";
 import { Issue } from "./issues/issue";
 import { IssueList } from "./issues/list";
+import { ReviewPage } from "./issues/review";
 import { Learning } from "./learning/learning";
 import { Logs } from "./logs/logs";
 import { Link, match, navigate, usePath } from "./router";
@@ -114,6 +115,10 @@ function pageFor(
   }
   if (match("/issues", path) !== null) {
     return { current: "issues", body: <IssueList onNeeds={onNeeds} /> };
+  }
+  // Before an issue's own address, which would read "review" as its id.
+  if (match("/issues/review", path) !== null) {
+    return { current: "issues", body: <ReviewPage /> };
   }
   const issue = match("/issues/:id", path);
   if (issue !== null) {
