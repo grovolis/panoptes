@@ -2005,11 +2005,48 @@ test("after a bulk action on the last row the focus goes to the fold before it, 
   // The last row left is the fold itself: its members are lines, not rows.
   await waitFor(() => {
     expect(document.activeElement).toBe(
-      screen.getByRole("checkbox", {
-        name: "Select 5 repairs are open",
-      }),
+      rowOf("5 repairs are open").querySelector(".lrow-words"),
     );
   });
+});
+
+test("after a bulk action the focus lands on a row's words, where the keys go on", async () => {
+  const rows = [
+    row({ id: 9, title: "Disk is slow" }),
+    row({ id: 8, title: "Fan is loud" }),
+    row({ id: 7, title: "Pool is full" }),
+  ];
+  let reads = 0;
+  open(
+    () => {
+      reads += 1;
+      return page(reads === 1 ? rows : rows.filter((r) => r.id !== 8));
+    },
+    "/issues?group=none",
+    streamsDashboard(),
+    {
+      "POST /api/issues/8/resolve": {
+        body: row({ id: 8, status: "resolved" }),
+      },
+    },
+  );
+  await rowWords("Fan is loud");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Fan is loud" }));
+  fireEvent.click(
+    within(screen.getByRole("group", { name: "Selected issues" })).getByRole(
+      "button",
+      { name: "Resolve" },
+    ),
+  );
+  await waitFor(() => {
+    expect(document.activeElement).toBe(
+      rowOf("Pool is full").querySelector(".lrow-words"),
+    );
+  });
+  fireEvent.keyDown(document.activeElement as HTMLElement, { key: "k" });
+  expect(document.activeElement).toBe(
+    rowOf("Disk is slow").querySelector(".lrow-words"),
+  );
 });
 
 test("the bar comes before the rows and the count of ticked rows is announced", async () => {

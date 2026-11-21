@@ -255,6 +255,19 @@ test("E resolves the focused row", async () => {
   expect(posted(fetched)).toHaveLength(1);
 });
 
+test("J and E act with the focus on a row's tick box", async () => {
+  const fetched = open();
+  await shown();
+  screen.getByRole("checkbox", { name: "Select Disk is slow" }).focus();
+  key("j");
+  expect(document.activeElement).toBe(wordsOf("Noisy cron"));
+  screen.getByRole("checkbox", { name: "Select Container unhealthy" }).focus();
+  key("e");
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/3/resolve")).toHaveLength(1);
+  });
+});
+
 test("M opens the focused row's Mute menu", async () => {
   const fetched = open();
   await shown();

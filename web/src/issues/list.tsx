@@ -1066,7 +1066,6 @@ function applyRefocus(want: Refocus) {
     (
       same.querySelector<HTMLElement>(".lrow-undo") ??
       same.querySelector<HTMLElement>(".lrow-suggest") ??
-      same.querySelector<HTMLElement>("input[type=checkbox]") ??
       same.querySelector<HTMLElement>(".lrow-words")
     )?.focus();
     return;
@@ -1081,10 +1080,8 @@ function applyRefocus(want: Refocus) {
     return;
   }
   const next = items[Math.min(want.index, items.length - 1)];
-  // A phone's rows have no tick box; their words take the focus instead.
-  const target =
-    next?.querySelector<HTMLElement>("input[type=checkbox]") ??
-    next?.querySelector<HTMLElement>(".lrow-words");
+  // The row's words, from which the keys move on as from any row.
+  const target = next?.querySelector<HTMLElement>(".lrow-words");
   if (target !== undefined && target !== null) target.focus();
   else document.querySelector<HTMLElement>(".issue-list .result")?.focus();
 }

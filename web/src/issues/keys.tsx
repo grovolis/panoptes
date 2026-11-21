@@ -4,12 +4,13 @@ import { useEffect, useRef, useState } from "preact/hooks";
 // Where the choice to turn the keys off is kept in the browser.
 export const KEYS = "panoptes.keys";
 
-// A key meant for text or for the browser is left alone.
+// A key meant for text or for the browser is left alone. A tick box or a
+// radio takes no letters, so the keys go on from one.
 export function typing(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
   return (
     target.closest(
-      'input, select, textarea, [contenteditable]:not([contenteditable="false"])',
+      'input:not([type="checkbox"]):not([type="radio"]), select, textarea, [contenteditable]:not([contenteditable="false"])',
     ) !== null
   );
 }
