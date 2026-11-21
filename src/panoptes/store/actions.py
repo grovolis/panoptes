@@ -227,16 +227,18 @@ async def reopen(conn: AsyncConnection, issue_id: int, now_ms: int) -> bool | No
 
 async def ignore(
     conn: AsyncConnection, issue_id: int, now_ms: int, reason: str | None = None
-) -> Ignored:
-    """Ignore a log issue's pattern from now on, on its stream, and resolve it."""
+) -> tuple[Ignored, int | None]:
+    """Ignore a log issue's pattern from now on, on its stream, and resolve it; with the id of
+    the rule this call added, None when the rule was already there or nothing was done, so that
+    taking the ignore back removes only what it made."""
     if not await _lock(conn, issue_id):
-        return Ignored.NO_SUCH_ISSUE
+        return Ignored.NO_SUCH_ISSUE, None
     c = issues.c
     kind, key, stream_id = (
         await conn.execute(select(c.kind, c.key, c.stream_id).where(c.id == issue_id))
     ).one()
     if kind != "log" or stream_id is None:
-        return Ignored.NOT_A_LOG_PATTERN
+        return Ignored.NOT_A_LOG_PATTERN, None
     r = ignore_rules.c
     # A log issue's key is its fingerprint.
     existing = (
@@ -244,21 +246,26 @@ async def ignore(
             select(r.id).where(r.kind == "fingerprint", r.value == key, r.stream_id == stream_id)
         )
     ).first()
+    rule_id: int | None = None
     if existing is None:
-        await conn.execute(
-            insert(ignore_rules).values(
-                kind="fingerprint",
-                stream_id=stream_id,
-                value=key,
-                created_ms=now_ms,
-                note=reason,
+        rule_id = (
+            await conn.execute(
+                insert(ignore_rules)
+                .values(
+                    kind="fingerprint",
+                    stream_id=stream_id,
+                    value=key,
+                    created_ms=now_ms,
+                    note=reason,
+                )
+                .returning(ignore_rules.c.id)
             )
-        )
+        ).scalar_one()
     # With the rule already there, an issue still open (one the owner reopened, or that a run
     # wrote just before the rule) is resolved all the same.
     if await _resolve(conn, issue_id, now_ms) or existing is None:
         await _event(conn, issue_id, now_ms, "ignored", BY_OWNER | _why(reason))
-    return Ignored.DONE
+    return Ignored.DONE, rule_id
 
 
 async def stream_exists(conn: AsyncConnection, stream_id: int) -> bool:

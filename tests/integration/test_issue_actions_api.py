@@ -261,8 +261,11 @@ async def test_ignore_pattern_stops_counting_next_run(
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["status"] == "resolved"
-    # A second request changes nothing.
-    assert (await act(signed_in, issue.id, "ignore")).json() == body
+    # A second request changes nothing, and adds no rule to name.
+    again = (await act(signed_in, issue.id, "ignore")).json()
+    assert again.pop("rule_id") is None
+    assert body.pop("rule_id") is not None
+    assert again == body
     rules = (await signed_in.get("/api/ignore-rules")).json()["rules"]
     assert [(r["kind"], r["value"], r["stream"]["id"], r["issue"]) for r in rules] == [
         ("fingerprint", issue.key, issue.stream_id, {"id": issue.id, "title": issue.title})
@@ -287,9 +290,34 @@ async def test_ignoring_again_resolves_an_issue_that_is_open(
 
     body = (await act(signed_in, issue, "ignore")).json()
     assert body["status"] == "resolved"
+    assert body["rule_id"] is None
     assert (await act(signed_in, issue, "ignore")).json() == body
     assert len((await signed_in.get("/api/ignore-rules")).json()["rules"]) == 1
     assert await events(seed.engine, issue) == [("ignored", {"by": "owner"})] * 2
+
+
+async def test_ignore_names_the_rule_it_added(signed_in: AsyncClient, seed: Seed) -> None:
+    source = await seed.source()
+    issue = await seed.issue(source, await seed.stream(source, "app"), "ERROR x")
+
+    body = (await act(signed_in, issue, "ignore")).json()
+
+    rules = (await signed_in.get("/api/ignore-rules")).json()["rules"]
+    assert [r["id"] for r in rules] == [body["rule_id"]]
+
+
+async def test_ignore_of_a_pattern_already_ruled_names_none(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    issue = await seed.issue(source, await seed.stream(source, "app"), "ERROR x")
+    assert (await act(signed_in, issue, "ignore")).json()["rule_id"] is not None
+    assert (await act(signed_in, issue, "reopen")).json()["status"] != "resolved"
+
+    body = (await act(signed_in, issue, "ignore")).json()
+
+    assert body["rule_id"] is None
+    assert body["status"] == "resolved"
 
 
 async def test_ignoring_an_observation_is_409(signed_in: AsyncClient, seed: Seed) -> None:

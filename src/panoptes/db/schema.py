@@ -356,6 +356,10 @@ account = Table(
     Column("totp_last_step", Integer),
     Column("created_ms", BigInteger, nullable=False),
     Column("password_changed_ms", BigInteger, nullable=False),
+    # The newest look at the Issues page, and the newest look before the visit it belongs to,
+    # which is what "since you last looked" counts from.
+    Column("issues_looked_ms", BigInteger),
+    Column("issues_looked_before_ms", BigInteger),
     CheckConstraint("id = 1", name="ck_account_single_row"),
 )
 

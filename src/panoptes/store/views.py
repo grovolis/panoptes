@@ -5,7 +5,7 @@ import dataclasses
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import and_, case, func, not_, or_, select, tuple_
+from sqlalchemy import ColumnElement, and_, case, func, not_, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.db.schema import (
@@ -27,6 +27,7 @@ from panoptes.model.spend import usd_text
 from panoptes.pipeline.lifecycle import Status
 from panoptes.store.activity import HOURS, row_hours, row_presence
 from panoptes.store.buckets import (
+    STOPPED_MS,
     bucket_case,
     bucket_counts,
     decode_cursor,
@@ -278,6 +279,11 @@ class IssueRow:
     present: list[bool] | None = None
     # The model's suggestion when the row can act on it, else None.
     action: str | None = None
+    # Why the model suggests it, written by a model and so shown only as text; None whenever
+    # `action` is.
+    action_reason: str | None = None
+    # How many sightings an hour the stream's pattern usually has, from learning.
+    baseline_per_hour: float | None = None
 
 
 @dataclass(frozen=True)
@@ -301,10 +307,15 @@ class Totals:
     down: int = 0
     # Set aside log patterns whose assessment suggests an ignore rule.
     suggested_ignores: int = 0
+    # Open issues under the list's filters, shown outside Set aside, whose assessment suggests
+    # something the page can do.
+    suggestions: int = 0
     # Issues under the list's filters, all but the type, counted by type.
     types: dict[str, int] = field(default_factory=dict)
     # Open issues under the list's filters counted by the group they are shown under.
     buckets: dict[str, int] = field(default_factory=dict)
+    # What changed since a time the owner gave, when they gave one: `needs`, `new` and `stopped`.
+    since: dict[str, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -435,6 +446,12 @@ def _summary_line(summary: Any) -> str | None:
     if not isinstance(summary, str):
         return None
     return tidy(summary, MAX_SUMMARY) or None
+
+
+def _reason_line(reason: Any) -> str | None:
+    line = _summary_line(reason)
+    # A line break becomes a space beside any the model wrote, so the runs are closed up.
+    return None if line is None else " ".join(line.split())
 
 
 def _need_reason(row: Any) -> str:
@@ -1435,6 +1452,7 @@ def _row_query(now_ms: int | None = None) -> Any:
             c.key,
             func.json_extract(c.verdict, "$.summary").label("summary"),
             func.json_extract(c.verdict, "$.action").label("action_raw"),
+            func.json_extract(c.verdict, "$.action_reason").label("action_reason_raw"),
             c.topic,
             # SQLite's lower, so that the key matches the folds counted in SQL.
             func.lower(c.topic).label("topic_key"),
@@ -1447,6 +1465,7 @@ def _row_query(now_ms: int | None = None) -> Any:
 
 def _issue_row(row: Any, now_ms: int) -> IssueRow:
     until = row.muted_until_ms
+    action = _row_action(row, is_muted(until, now_ms))
     return IssueRow(
         id=row.id,
         title=row.title,
@@ -1472,7 +1491,9 @@ def _issue_row(row: Any, now_ms: int) -> IssueRow:
         topic=row.topic,
         related=row.related,
         bucket=getattr(row, "own_bucket", None),
-        action=_row_action(row, is_muted(until, now_ms)),
+        action=action,
+        action_reason=None if action is None else _reason_line(row.action_reason_raw),
+        baseline_per_hour=row.baseline_per_hour,
     )
 
 
@@ -1559,7 +1580,12 @@ def _list_filters(
     if q is not None:
         # The text is the owner's, so its wildcards are escaped and it is matched as typed.
         escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        found.append(c.title.ilike(f"%{escaped}%", escape="\\"))
+        found.append(
+            or_(
+                c.title.ilike(f"%{escaped}%", escape="\\"),
+                c.topic.ilike(f"%{escaped}%", escape="\\"),
+            )
+        )
     if min_level is not None:
         # The level is a log pattern's; an observation has none and is never filtered out by it.
         found.append(or_(c.level >= min_level, c.kind == "observation"))
@@ -1660,6 +1686,82 @@ async def _down_without_issue(conn: AsyncConnection, all_needs: _AllNeeds, scope
     return len(down - raised)
 
 
+_MUTE_ACTIONS = (Action.MUTE_HOUR, Action.MUTE_DAY, Action.MUTE_WEEK)
+
+
+def _suggested(now_ms: int) -> ColumnElement[bool]:
+    """The SQL twin of `fits` over the issues table, for an action the verdict names; a value that
+    is not an `Action` is never suggested, as `_row_action` reads it."""
+    c = issues.c
+    action = func.json_extract(c.verdict, "$.action")
+    named = [a.value for a in Action if a is not Action.NONE]
+    return and_(
+        action.in_(named),
+        or_(
+            action != Action.IGNORE_PATTERN.value,
+            and_(c.kind == "log", c.stream_id.is_not(None), c.status != _RESOLVED),
+        ),
+        or_(action != Action.RESOLVE.value, c.status != _RESOLVED),
+        or_(
+            action.not_in([a.value for a in _MUTE_ACTIONS]),
+            c.muted_until_ms.is_(None),
+            c.muted_until_ms <= now_ms,
+        ),
+    )
+
+
+async def _suggestions(conn: AsyncConnection, filters: list[Any], now_ms: int) -> int:
+    placed = placed_subquery(filters, now_ms)
+    return int(
+        (
+            await conn.execute(
+                select(func.count())
+                .select_from(issues.join(placed, placed.c.id == issues.c.id))
+                .where(placed.c.placed != "aside", _suggested(now_ms))
+            )
+        ).scalar_one()
+    )
+
+
+# What counts as news about an issue that is already a need.
+_NEWS_EVENTS = ("escalated", "returned", "alert_sent")
+
+
+async def since_counts(
+    conn: AsyncConnection, filters: list[Any], now_ms: int, since_ms: int
+) -> dict[str, int]:
+    """What changed since `since_ms` among the open issues under `filters`, each issue counted in
+    the first that fits: a need that is new or got worse, came back or alerted since; a new issue
+    not set aside; an issue that crossed into Stopped since."""
+    c = issues.c
+    placed = placed_subquery(filters, now_ms)
+    news = (
+        select(1)
+        .where(
+            issue_events.c.issue_id == c.id,
+            issue_events.c.type.in_(_NEWS_EVENTS),
+            issue_events.c.at_ms > since_ms,
+        )
+        .exists()
+    )
+    kind = case(
+        (and_(placed.c.placed == "needs", or_(c.first_seen_ms > since_ms, news)), "needs"),
+        (and_(placed.c.placed != "aside", c.first_seen_ms > since_ms), "new"),
+        (and_(placed.c.placed == "stopped", c.last_seen_ms + STOPPED_MS > since_ms), "stopped"),
+        else_=None,
+    )
+    counted = dict.fromkeys(("needs", "new", "stopped"), 0)
+    rows = await conn.execute(
+        select(kind, func.count())
+        .select_from(issues.join(placed, placed.c.id == c.id))
+        .group_by(kind)
+    )
+    for name, n in rows:
+        if name is not None:
+            counted[name] = n
+    return counted
+
+
 async def _suggested_ignores(conn: AsyncConnection, filters: list[Any], now_ms: int) -> int:
     """Set aside log patterns of a stream whose assessment suggests ignoring them, which the page
     offers to add rules for together."""
@@ -1697,6 +1799,7 @@ async def _totals(
     filters: list[Any],
     scope: _Scope,
     type_free: list[Any] | None = None,
+    since: int | None = None,
 ) -> Totals:
     c = issues.c
     open_, hosts = (
@@ -1722,7 +1825,9 @@ async def _totals(
         down=await _down_without_issue(conn, all_needs, scope),
         buckets=await bucket_counts(conn, filters, now_ms),
         suggested_ignores=await _suggested_ignores(conn, filters, now_ms),
+        suggestions=await _suggestions(conn, filters, now_ms),
         types=await _type_counts(conn, filters if type_free is None else type_free),
+        since=None if since is None else await since_counts(conn, filters, now_ms, since),
     )
 
 
@@ -1743,9 +1848,13 @@ async def list_issues(
     before_id: int | None = None,
     bucket: str | None = None,
     after: str | None = None,
+    suggested: bool = False,
+    since: int | None = None,
 ) -> IssuePage:
     """A page of the list; with `bucket`, a page of one group of open issues in that group's
-    order, continued from `after`, a cursor an earlier page gave (ValueError for any other)."""
+    order, continued from `after`, a cursor an earlier page gave (ValueError for any other), and,
+    with `suggested`, only the rows whose assessment suggests something the page can do. With
+    `since`, the totals also say what changed since then."""
     c = issues.c
     type_free = _list_filters(
         status=status,
@@ -1765,9 +1874,9 @@ async def list_issues(
         stream_id=stream_id,
         issues_only=any(f is not None for f in (q, min_level, kind, severity, topic, type_)),
     )
-    totals = await _totals(conn, now_ms, filters, scope, type_free)
+    totals = await _totals(conn, now_ms, filters, scope, type_free, since)
     if bucket is not None:
-        return await _bucket_page(conn, filters, now_ms, bucket, after, limit, totals)
+        return await _bucket_page(conn, filters, now_ms, bucket, after, limit, totals, suggested)
     query = _row_query(now_ms).where(*filters)
     if before_id is not None:
         query = query.where(c.id < before_id)
@@ -1789,6 +1898,7 @@ async def _bucket_page(
     after: str | None,
     limit: int,
     totals: Totals,
+    suggested: bool,
 ) -> IssuePage:
     c = issues.c
     placed = placed_subquery(filters, now_ms)
@@ -1799,6 +1909,9 @@ async def _bucket_page(
         .join(placed, placed.c.id == c.id)
         .where(placed.c.placed == bucket)
     )
+    if suggested:
+        # After placement, so that a row stays in the group the page shows it in.
+        query = query.where(_suggested(now_ms))
     if after is not None:
         query = query.where(tuple_(*key) > tuple_(*decode_cursor(after, bucket)))
     rows = list(await conn.execute(query.order_by(*key).limit(limit + 1)))

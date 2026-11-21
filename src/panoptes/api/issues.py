@@ -17,6 +17,7 @@ from panoptes.pipeline.patterns import PatternProblem, compile_user_pattern
 from panoptes.pipeline.types import Level
 from panoptes.store import actions
 from panoptes.store.buckets import BUCKETS
+from panoptes.store.looked import record_look
 from panoptes.store.notify import get_notification_settings
 from panoptes.store.views import (
     MAX_LIST,
@@ -157,6 +158,7 @@ async def issues(request: Request) -> JSONResponse:
     source_id = whole_number(request, "source_id", 1, MAX_ID, positive.format("source_id"))
     before_id = whole_number(request, "before_id", 1, MAX_ID, positive.format("before_id"))
     stream_id = whole_number(request, "stream_id", 1, MAX_ID, positive.format("stream_id"))
+    since = whole_number(request, "since", 1, MAX_ID, positive.format("since"))
     q = request.query_params.get("q")
     if q is not None and not 1 <= len(q) <= MAX_SEARCH_CHARS:
         raise HTTPException(
@@ -181,6 +183,13 @@ async def issues(request: Request) -> JSONResponse:
         raise HTTPException(status_code=422, detail="bucket can only be given with status=open.")
     if after is not None and bucket is None:
         raise HTTPException(status_code=422, detail="after can only be given with bucket.")
+    suggested = request.query_params.get("suggested")
+    if suggested is not None and suggested != "1":
+        raise HTTPException(status_code=422, detail="suggested must be 1.")
+    if suggested is not None and bucket is None:
+        raise HTTPException(status_code=422, detail="suggested can only be given with bucket.")
+    if suggested is not None and bucket == "aside":
+        raise HTTPException(status_code=422, detail="suggested cannot be given with bucket=aside.")
     now_ms = request.app.state.clock()
     async with request.app.state.engine.connect() as conn:
         try:
@@ -200,12 +209,17 @@ async def issues(request: Request) -> JSONResponse:
                 before_id=before_id,
                 bucket=bucket,
                 after=after,
+                suggested=suggested is not None,
+                since=since,
             )
         except ValueError:
             raise HTTPException(
                 status_code=422, detail="after is not a cursor this list gave."
             ) from None
         digest_ms = next_digest_ms(now_ms, await get_notification_settings(conn))
+    totals = dataclasses.asdict(page.totals) | {"next_digest_ms": digest_ms}
+    if page.totals.since is None:
+        del totals["since"]
     return JSONResponse(
         {
             "issues": [issue_body(row) for row in page.issues],
@@ -215,9 +229,18 @@ async def issues(request: Request) -> JSONResponse:
             # The hub's clock, so that a row says "Still happening" by the clock that chose its
             # group.
             "now_ms": now_ms,
-            "totals": dataclasses.asdict(page.totals) | {"next_digest_ms": digest_ms},
+            "totals": totals,
         }
     )
+
+
+@router.post("/api/issues/looked")
+async def looked(request: Request) -> JSONResponse:
+    """Note that the owner is looking at the issues now, and answer the time they looked before
+    this visit, from which the page counts what changed."""
+    async with request.app.state.engine.begin() as conn:
+        since_ms = await record_look(conn, request.app.state.clock())
+    return JSONResponse({"since_ms": since_ms})
 
 
 async def _detail(request: Request, wanted: int) -> JSONResponse:
@@ -402,11 +425,13 @@ async def ignore(request: Request, issue_id: str, body: Reason | None = None) ->
     wanted = parse_issue_id(issue_id)
     reason = _reason(body)
     async with request.app.state.engine.begin() as conn:
-        outcome = await actions.ignore(conn, wanted, request.app.state.clock(), reason=reason)
+        outcome, rule_id = await actions.ignore(
+            conn, wanted, request.app.state.clock(), reason=reason
+        )
     _found(outcome is not actions.Ignored.NO_SUCH_ISSUE)
     if outcome is actions.Ignored.NOT_A_LOG_PATTERN:
         raise HTTPException(status_code=409, detail=NOT_A_LOG_PATTERN)
-    return await _answer(request, wanted)
+    return JSONResponse(await _row_body(request, wanted) | {"rule_id": rule_id})
 
 
 # --- ignore rules ------------------------------------------------------------------------------
