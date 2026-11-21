@@ -3566,6 +3566,34 @@ td.title a {
   line-height: 1.5;
 }
 
+/* The list's keys, under its groups. */
+.keys-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 20px;
+  margin: 0;
+  color: var(--ink2);
+  font-size: var(--t-13);
+}
+
+.keys-hint kbd {
+  padding: 0 6px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-tag);
+  background: var(--surface);
+  font-family: var(--mono);
+}
+
+.keys-toggle {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--link);
+  font: inherit;
+  cursor: pointer;
+}
+
 /* The host page's rows never name the host, so there is nothing to put a
    separator after. */
 .host-page .tr.hiss .where span:first-child::before {

@@ -68,16 +68,28 @@ import {
   SuggestBand,
   useLook,
 } from "./head";
+import {
+  type Ask,
+  KeyAsk,
+  KeysHint,
+  menuOpen,
+  typing,
+  useFinePointer,
+  useKeysSetting,
+  useListKeys,
+} from "./keys";
 import { OnPhone, usePhone } from "./phone";
 import {
   BulkBar,
   COPIED_DETAILS,
   copyDetails,
+  fits,
   type ListAction,
   ListActions,
   type ListActionsValue,
   outcomeText,
   GroupCheck,
+  rowSuggestion,
   runAction,
 } from "./list-actions";
 import { type Done, doneWords, undoOf } from "./undo";
@@ -582,17 +594,6 @@ function StreamSelect(props: {
   );
 }
 
-// A slash anywhere on the page, outside a field, goes to the search; a
-// key meant for text or for the browser is left alone.
-function typing(target: EventTarget | null): boolean {
-  if (!(target instanceof Element)) return false;
-  return (
-    target.closest(
-      'input, select, textarea, [contenteditable]:not([contenteditable="false"])',
-    ) !== null
-  );
-}
-
 function SearchField(props: {
   value: string;
   onChange: (value: string) => void;
@@ -618,7 +619,8 @@ function SearchField(props: {
     };
   }, [text]);
   useEffect(() => {
-    // A phone has no keys to listen for.
+    // A phone has no keys to listen for. A slash anywhere on the page,
+    // outside a field, goes to the search.
     if (phone) return;
     function key(event: KeyboardEvent) {
       if (event.key !== "/" || event.defaultPrevented) return;
@@ -1227,6 +1229,8 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
     const next = openRow === id ? null : id;
     setOpenRow(next);
     keepOpenRow(next);
+    // A key's ask for a row's menu is for the row as it was opened then.
+    setAsk(null);
   }
   // Rows read only so that a whole group could be ticked.
   const [extra, setExtra] = useState<ReadonlyMap<number, IssueRow>>(new Map());
@@ -1647,8 +1651,84 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   // out of sight and hold every read, so they go, with the bar's menus.
   const phone = usePhone();
   useEffect(() => {
-    if (phone) setSelected(new Set());
+    if (!phone || selected.size === 0) return;
+    setSelected(new Set());
+    // "N selected." would speak of ticks that are gone.
+    setResult(null);
   }, [phone]);
+
+  // The row a key acts on as the hub last answered for it, as its controls do.
+  function keyed(id: number): IssueRow | null {
+    const answer = doneNow.current.get(id)?.answer;
+    if (answer !== undefined) return answer;
+    const page = shownNow.current;
+    if (page.kind !== "shown") return null;
+    return page.page.issues.find((r) => r.id === id) ?? null;
+  }
+
+  // What a key asks of a row's own menus, until the row settles it.
+  const [ask, setAsk] = useState<Ask | null>(null);
+  const fine = useFinePointer();
+  const [keysOn, toggleKeys] = useKeysSetting();
+  const keysOffered = fine && !phone;
+  useListKeys(
+    {
+      accept: (id) => {
+        const issue = keyed(id);
+        // A row that says what was done has had its suggestion taken.
+        if (issue === null || acting || doneNow.current.has(id)) return;
+        const suggested = rowSuggestion(issue);
+        if (suggested === null) return;
+        const { run } = suggested;
+        if (run === "ignore") setAsk({ id, what: "ignore" });
+        else if (run === "copy") actions.copy(issue);
+        else void act([issue], run, "row");
+      },
+      resolve: (id) => {
+        const issue = keyed(id);
+        if (issue !== null && fits(issue, { kind: "resolve" })) {
+          void act([issue], { kind: "resolve" }, "row");
+        }
+      },
+      mute: (id) => {
+        const issue = keyed(id);
+        if (issue === null || acting || !fits(issue, { kind: "resolve" })) {
+          return;
+        }
+        // The Mute menu is in the opened row, which reads its detail first.
+        if (openRow !== id) toggleRow(id);
+        setAsk({ id, what: "mute" });
+      },
+      ignore: (id) => {
+        const issue = keyed(id);
+        if (issue !== null && !acting && fits(issue, { kind: "ignore" })) {
+          setAsk({ id, what: "ignore" });
+        }
+      },
+      tick: (id) => {
+        actions.toggle(id);
+      },
+      undo: () => {
+        actions.undoLast();
+      },
+      close: () => {
+        if (clearing !== null) {
+          setClearing(null);
+        } else if (menus.size > 0 || menuOpen()) {
+          setAsk({ what: "close" });
+        } else if (openRow !== null) {
+          document
+            .querySelector<HTMLElement>(
+              `li.lrow[data-issue="${String(openRow)}"] .lrow-words`,
+            )
+            ?.focus();
+          toggleRow(openRow);
+        }
+      },
+    },
+    keysOffered && keysOn,
+  );
+
   const holding =
     selected.size > 0 || acting || clearing !== null || menus.size > 0;
   function again() {
@@ -2081,124 +2161,141 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
       )}
       {shown.kind === "shown" && (
         <ListActions.Provider value={actions}>
-          <OpenRow.Provider value={{ open: openRow, toggle: toggleRow }}>
-            <ShownRows.Provider value={shown.page.issues.length}>
-              <ShownCards.Provider
-                value={
-                  shown.page.cards === undefined
-                    ? undefined
-                    : depthsShown(shown.page.cards)
-                }
-              >
-                <section class="issue-list" aria-label={NOUNS[filters.status]}>
-                  <div class="list-bars">
-                    {offer !== null && (
-                      <div
-                        class="bulk-bar surface"
-                        role="group"
-                        aria-label="Related issues still open"
-                      >
-                        <span class="bulk-count">
-                          {relatedText(offer.related)}
-                        </span>
-                        <Button
-                          disabled={acting}
-                          onClick={() => {
-                            void resolveRelated(offer);
-                          }}
+          <KeyAsk.Provider
+            value={{
+              ask,
+              settle: () => {
+                setAsk(null);
+              },
+            }}
+          >
+            <OpenRow.Provider value={{ open: openRow, toggle: toggleRow }}>
+              <ShownRows.Provider value={shown.page.issues.length}>
+                <ShownCards.Provider
+                  value={
+                    shown.page.cards === undefined
+                      ? undefined
+                      : depthsShown(shown.page.cards)
+                  }
+                >
+                  <section
+                    class="issue-list"
+                    aria-label={NOUNS[filters.status]}
+                  >
+                    <div class="list-bars">
+                      {offer !== null && (
+                        <div
+                          class="bulk-bar surface"
+                          role="group"
+                          aria-label="Related issues still open"
                         >
-                          Resolve them too
-                        </Button>
-                        <Link href={relatedHref(offer)}>Show them</Link>
-                        <Button
-                          quiet
-                          onClick={() => {
-                            setOffer(null);
-                          }}
-                        >
-                          Dismiss
-                        </Button>
-                      </div>
+                          <span class="bulk-count">
+                            {relatedText(offer.related)}
+                          </span>
+                          <Button
+                            disabled={acting}
+                            onClick={() => {
+                              void resolveRelated(offer);
+                            }}
+                          >
+                            Resolve them too
+                          </Button>
+                          <Link href={relatedHref(offer)}>Show them</Link>
+                          <Button
+                            quiet
+                            onClick={() => {
+                              setOffer(null);
+                            }}
+                          >
+                            Dismiss
+                          </Button>
+                        </div>
+                      )}
+                      {selected.size > 0 && (
+                        <div class="bulk-dock">
+                          <BulkBar
+                            issues={tickedRows(
+                              shown.page.issues,
+                              extra,
+                              selected,
+                            )}
+                            onClear={() => {
+                              setSelected(new Set());
+                              setResult(null);
+                            }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                    {shown.page.cards !== undefined ? (
+                      <ByTodo
+                        page={shown.page}
+                        cards={shown.page.cards}
+                        filters={filters}
+                        context={{ kinds, now, named: false, since: sinceFor }}
+                        busy={more.busy || acting}
+                        error={more.error}
+                        onMore={(bucket) => {
+                          moreOf(bucket);
+                        }}
+                        onOpen={() => {
+                          moreOf("aside", true);
+                        }}
+                        clearing={clearing}
+                        onClear={startClear}
+                        onConfirm={() => {
+                          void confirmClear();
+                        }}
+                        onCancel={() => {
+                          setClearing(null);
+                        }}
+                        readGroup={async (bucket) =>
+                          (await readAll(bucket)).rows
+                        }
+                      />
+                    ) : shown.page.issues.length === 0 ? (
+                      <Empty filters={filters} />
+                    ) : (
+                      <Listed
+                        page={shown.page}
+                        group={filters.group}
+                        sources={sources}
+                        lanes={lanes}
+                        kinds={kinds}
+                        since={sinceFor}
+                        now={now}
+                      />
                     )}
-                    {selected.size > 0 && (
-                      <div class="bulk-dock">
-                        <BulkBar
-                          issues={tickedRows(
-                            shown.page.issues,
-                            extra,
-                            selected,
+                    {shown.page.cards === undefined &&
+                      shown.page.issues.length > 0 && (
+                        <div class="list-foot">
+                          <span>
+                            {plural(shown.page.issues.length, "issue")} shown.
+                          </span>
+                          {shown.page.next !== null && (
+                            <>
+                              <ErrorAlert message={more.error} />
+                              <Button
+                                disabled={more.busy || acting}
+                                onClick={() => {
+                                  loadMore(shown.page);
+                                }}
+                              >
+                                Load more
+                              </Button>
+                            </>
                           )}
-                          onClear={() => {
-                            setSelected(new Set());
-                            setResult(null);
-                          }}
-                        />
-                      </div>
-                    )}
-                  </div>
-                  {shown.page.cards !== undefined ? (
-                    <ByTodo
-                      page={shown.page}
-                      cards={shown.page.cards}
-                      filters={filters}
-                      context={{ kinds, now, named: false, since: sinceFor }}
-                      busy={more.busy || acting}
-                      error={more.error}
-                      onMore={(bucket) => {
-                        moreOf(bucket);
-                      }}
-                      onOpen={() => {
-                        moreOf("aside", true);
-                      }}
-                      clearing={clearing}
-                      onClear={startClear}
-                      onConfirm={() => {
-                        void confirmClear();
-                      }}
-                      onCancel={() => {
-                        setClearing(null);
-                      }}
-                      readGroup={async (bucket) => (await readAll(bucket)).rows}
-                    />
-                  ) : shown.page.issues.length === 0 ? (
-                    <Empty filters={filters} />
-                  ) : (
-                    <Listed
-                      page={shown.page}
-                      group={filters.group}
-                      sources={sources}
-                      lanes={lanes}
-                      kinds={kinds}
-                      since={sinceFor}
-                      now={now}
-                    />
-                  )}
-                  {shown.page.cards === undefined &&
-                    shown.page.issues.length > 0 && (
-                      <div class="list-foot">
-                        <span>
-                          {plural(shown.page.issues.length, "issue")} shown.
-                        </span>
-                        {shown.page.next !== null && (
-                          <>
-                            <ErrorAlert message={more.error} />
-                            <Button
-                              disabled={more.busy || acting}
-                              onClick={() => {
-                                loadMore(shown.page);
-                              }}
-                            >
-                              Load more
-                            </Button>
-                          </>
-                        )}
-                      </div>
-                    )}
-                </section>
-              </ShownCards.Provider>
-            </ShownRows.Provider>
-          </OpenRow.Provider>
+                        </div>
+                      )}
+                  </section>
+                </ShownCards.Provider>
+              </ShownRows.Provider>
+            </OpenRow.Provider>
+          </KeyAsk.Provider>
         </ListActions.Provider>
+      )}
+      {shown.kind === "shown" && keysOffered && (
+        <KeysHint on={keysOn} onToggle={toggleKeys} />
       )}
     </OnPhone.Provider>
   );

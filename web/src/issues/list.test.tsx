@@ -943,6 +943,24 @@ test("rows ticked on a wide window are let go when it narrows to a phone, and th
   });
 });
 
+test("ticks let go on a phone take their count's sentence with them", async () => {
+  const width = resizable();
+  open(() => page([row(), row({ id: 43, title: "Fan" })]));
+  await rowWords("Device not responding");
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: "Select Device not responding" }),
+  );
+  const result = screen.getByRole("status");
+  await waitFor(() => {
+    expect(result).toHaveTextContent("1 selected.");
+  });
+  width.set(true);
+  await waitFor(() => {
+    expect(screen.queryByRole("group", { name: "Selected issues" })).toBeNull();
+  });
+  expect(result.textContent).toBe("");
+});
+
 test("the list reads the width once, not once for each row", async () => {
   const width = resizable();
   open(() =>
@@ -1089,7 +1107,7 @@ test("the slash is left alone in a field, with a modifier, or while the owner ed
   expect(fireEvent.keyDown(document.body, { key: "a" })).toBe(true);
 });
 
-test("the shortcut is taken off when the list is left", async () => {
+test("the shortcuts are taken off when the list is left", async () => {
   stubApi(signedInRoutes({ "GET /api/issues": page([row()]) }));
   window.history.replaceState(null, "", "/issues?group=none");
   const added = vi.spyOn(document, "addEventListener");
@@ -1099,11 +1117,14 @@ test("the shortcut is taken off when the list is left", async () => {
   const handlers = added.mock.calls
     .filter(([type]) => type === "keydown")
     .map(([, handler]) => handler);
-  expect(handlers).toHaveLength(1);
+  // The search's slash and the list's keys.
+  expect(handlers).toHaveLength(2);
   unmount();
   // Effects are cleaned up after the paint.
   await waitFor(() => {
-    expect(removed).toHaveBeenCalledWith("keydown", handlers[0]);
+    for (const handler of handlers) {
+      expect(removed).toHaveBeenCalledWith("keydown", handler);
+    }
   });
   added.mockRestore();
   removed.mockRestore();

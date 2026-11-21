@@ -7,6 +7,7 @@ import { BanIcon, BellOffIcon, CheckIcon, UndoIcon } from "../icons";
 import { Link } from "../router";
 import { Button, messageOf } from "../ui";
 import { MUTES } from "./actions";
+import { KeyAsk } from "./keys";
 import { ReasonField, reasonOf } from "./reason";
 import type { IssueRow, Pin } from "./issue";
 import type { Done } from "./undo";
@@ -317,6 +318,27 @@ function Controls(props: {
     },
     [],
   );
+
+  // A key asks for a row's Mute menu, which only its opened well offers, or
+  // for whatever menu is open to close.
+  const keyAsk = useContext(KeyAsk);
+  useEffect(() => {
+    const { ask } = keyAsk;
+    if (ask === null) return;
+    if (ask.what === "close") {
+      if (open === null) return;
+      close();
+      keyAsk.settle();
+    } else if (
+      ask.what === "mute" &&
+      scope === "row" &&
+      only === undefined &&
+      issues[0]?.id === ask.id
+    ) {
+      keyAsk.settle();
+      if (!busy && resolvable.length > 0) setOpen("mute");
+    }
+  }, [keyAsk.ask]);
 
   useEffect(() => {
     if (open === "mute") menu.current?.querySelector("button")?.focus();

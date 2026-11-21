@@ -1,5 +1,5 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useId, useRef, useState } from "preact/hooks";
+import { useContext, useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { count, dateOf, plural } from "../format";
@@ -14,6 +14,7 @@ import {
   rowSuggestion,
   useListActions,
 } from "./list-actions";
+import { KeyAsk } from "./keys";
 import { IssuePageLink, RowHeadline } from "./opened";
 import { usePhone } from "./phone";
 import { rateWords } from "./rate";
@@ -368,6 +369,14 @@ export function LedgerRow(props: {
   const opened =
     props.open && props.children != null && props.children !== false;
   const [ignoring, setIgnoring] = useState(false);
+  // The Ignore confirm a key asks for is the one the suggestion asks.
+  const keyAsk = useContext(KeyAsk);
+  useEffect(() => {
+    const { ask } = keyAsk;
+    if (ask?.what !== "ignore" || ask.id !== issue.id) return;
+    keyAsk.settle();
+    setIgnoring(true);
+  }, [keyAsk.ask]);
   const suggest = useRef<HTMLButtonElement>(null);
   const state = rowState(issue);
   const label = headlineText(issue);
