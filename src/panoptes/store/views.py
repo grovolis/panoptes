@@ -27,6 +27,7 @@ from panoptes.model.spend import usd_text
 from panoptes.pipeline.lifecycle import Status
 from panoptes.store.activity import HOURS, row_hours, row_presence
 from panoptes.store.buckets import (
+    ACTIVITY,
     HOSTS_PREFIX,
     STOPPED_MS,
     bucket_case,
@@ -1558,7 +1559,8 @@ def _fold_of(row: Any) -> str | None:
         key=row.key,
         status=row.status,
     )
-    if checked is not None or row.status == _RESOLVED:
+    # A topic's or a pattern's set forms among the activity groups only, as the folds do.
+    if checked is not None or getattr(row, "own_bucket", None) not in ACTIVITY:
         return checked
     # Never an observation of the source as a whole, which the checks' folds keep to themselves.
     if row.shares_topic:
@@ -1627,7 +1629,7 @@ def _list_filters(
     return found
 
 
-async def _folds(conn: AsyncConnection, filters: list[Any]) -> list[Fold]:
+async def _folds(conn: AsyncConnection, filters: list[Any], now_ms: int) -> list[Fold]:
     c = issues.c
     rows = await conn.execute(
         select(c.source_id, c.stream_id, c.kind, c.key, c.status)
@@ -1653,7 +1655,16 @@ async def _folds(conn: AsyncConnection, filters: list[Any]) -> list[Fold]:
         if key is not None:
             counts[key] = counts.get(key, 0) + 1
     folds = [Fold(key, fold_label(key, n), n) for key, n in counts.items() if n >= FOLD_AT]
-    return folds + await _topic_folds(conn, filters) + await _hosts_folds(conn, filters)
+    # A need stands alone and a set-aside issue never rises, so a topic or a pattern folds only
+    # among what is still happening, can wait or has stopped.
+    joined = issues.join(sources, sources.c.id == c.source_id).outerjoin(
+        streams, streams.c.id == c.stream_id
+    )
+    active = [
+        *filters,
+        c.id.in_(select(c.id).select_from(joined).where(bucket_case(now_ms).in_(ACTIVITY))),
+    ]
+    return folds + await _topic_folds(conn, active) + await _hosts_folds(conn, active)
 
 
 async def _topic_folds(conn: AsyncConnection, filters: list[Any]) -> list[Fold]:
@@ -1939,7 +1950,7 @@ async def list_issues(
     return IssuePage(
         await _with_activity(conn, page, now_ms),
         page[-1].id if len(rows) > limit else None,
-        await _folds(conn, filters),
+        await _folds(conn, filters, now_ms),
         totals,
     )
 
@@ -1975,7 +1986,7 @@ async def _bucket_page(
     return IssuePage(
         await _with_activity(conn, page, now_ms),
         None,
-        await _folds(conn, [*filters, in_bucket]),
+        await _folds(conn, [*filters, in_bucket], now_ms),
         totals,
         None if last is None else encode_cursor([last._mapping[f"k{n}"] for n in range(len(key))]),
     )
@@ -2053,7 +2064,7 @@ async def issue_detail(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> 
     if row.topic:
         c = issues.c
         found_related = await conn.execute(
-            _row_query()
+            _row_query(now_ms)
             .where(
                 c.source_id == row.source_id,
                 func.lower(c.topic) == func.lower(row.topic),

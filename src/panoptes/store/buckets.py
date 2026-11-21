@@ -21,7 +21,7 @@ STOPPED_MS = 43_200_000
 BUCKETS = ("needs", "live", "wait", "stopped", "aside")
 
 _RESOLVED = str(Status.RESOLVED)
-_ACTIVITY = ("live", "wait", "stopped")
+ACTIVITY = ("live", "wait", "stopped")
 # Defined here rather than in `views.py`, which imports this module.
 HOSTS_PREFIX = "hosts:"
 
@@ -186,7 +186,7 @@ def placed_subquery(filters: list[Any], now_ms: int) -> Subquery:
     ).subquery("own")
     # A related set is formed among the activity groups only: a need stands alone and a
     # set-aside issue never rises into amber.
-    in_activity = own.c.bucket.in_(_ACTIVITY)
+    in_activity = own.c.bucket.in_(ACTIVITY)
     set_key = case(
         (and_(in_activity, own.c.related_key.is_not(None)), own.c.related_key),
         else_="id:" + func.cast(own.c.id, type_=issues.c.key.type),
@@ -198,7 +198,7 @@ def placed_subquery(filters: list[Any], now_ms: int) -> Subquery:
     best = func.min(keyed.c.activity_rank).over(partition_by=keyed.c.set_key)
     placed = case(
         (
-            keyed.c.bucket.in_(_ACTIVITY),
+            keyed.c.bucket.in_(ACTIVITY),
             case((best == 1, "live"), (best == 2, "wait"), else_="stopped"),
         ),
         else_=keyed.c.bucket,

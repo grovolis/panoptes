@@ -1566,6 +1566,34 @@ async def test_a_hosts_fold_never_reaches_into_needs_or_aside(seed: Seed) -> Non
         assert not [f for f in page.folds if f.key.startswith("hosts:")]
 
 
+async def test_two_needs_or_two_set_aside_never_make_a_hosts_fold(seed: Seed) -> None:
+    await hosts_open(seed, PATTERN, "db-1", "store-2", hard_rule=True)
+    await hosts_open(seed, PATTERN, "web-3", "edge-4", muted_until_ms=seed.now_ms + H)
+    for query in ({"bucket": "needs"}, {"bucket": "aside"}, {}):
+        page = await page_of(seed, **query)
+        assert page.issues
+        assert [row.fold for row in page.issues] == [None] * len(page.issues)
+        assert page.folds == []
+
+
+async def test_a_topic_shared_in_needs_or_set_aside_never_folds(seed: Seed) -> None:
+    db = await seed.source("db-1")
+    stream = await seed.stream(db, "web-1")
+    for title in ("ERROR a", "ERROR b"):
+        await seed.issue(db, stream, title, status="open", hard_rule=True, topic="Pool")
+    store = await seed.source("store-2")
+    other = await seed.stream(store, "web-1")
+    for title in ("ERROR c", "ERROR d"):
+        await seed.issue(
+            store, other, title, status="open", topic="Disk", muted_until_ms=seed.now_ms + H
+        )
+    for query in ({"bucket": "needs"}, {"bucket": "aside"}, {}):
+        page = await page_of(seed, **query)
+        assert page.issues
+        assert [row.fold for row in page.issues] == [None] * len(page.issues)
+        assert page.folds == []
+
+
 async def test_two_streams_of_one_host_do_not_fold_by_title(seed: Seed) -> None:
     db = await seed.source("db-1")
     for name in ("web-1", "web-2"):

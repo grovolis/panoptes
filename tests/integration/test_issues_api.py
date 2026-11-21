@@ -567,9 +567,13 @@ async def test_issues_of_one_host_with_the_same_topic_are_related_and_fold(
     app = await seed.stream(nas, "app")
     lib = await seed.stream(nas, "lib")
     elsewhere = await seed.stream(other, "app")
-    a = await seed.issue(nas, app, "ERROR connection lost", topic="Apple TV connection")
-    b = await seed.issue(nas, lib, "WARNING response without request", topic="apple tv connection")
-    c = await seed.issue(nas, app, "ERROR reconnected", topic="Apple TV connection")
+    a = await seed.issue(
+        nas, app, "ERROR connection lost", topic="Apple TV connection", status="open"
+    )
+    b = await seed.issue(
+        nas, lib, "WARNING response without request", topic="apple tv connection", status="open"
+    )
+    c = await seed.issue(nas, app, "ERROR reconnected", topic="Apple TV connection", status="open")
     done = await seed.issue(nas, app, "ERROR old", topic="Apple TV connection", status="resolved")
     alone = await seed.issue(nas, app, "ERROR disk", topic="Disk filling up")
     blank = await seed.issue(nas, app, "ERROR blank", topic="")
@@ -632,8 +636,8 @@ async def test_a_topic_fold_counts_exactly_the_rows_that_carry_its_key(
     nas = await seed.source("nas")
     app = await seed.stream(nas, "app")
     topic = "Apple TV connection"
-    a = await seed.issue(nas, app, "ERROR one", topic=topic)
-    b = await seed.issue(nas, app, "ERROR two", topic=topic)
+    a = await seed.issue(nas, app, "ERROR one", topic=topic, status="open")
+    b = await seed.issue(nas, app, "ERROR two", topic=topic, status="open")
     gone = [
         await seed.issue(nas, app, f"ERROR gone {n}", topic=topic, status="resolved")
         for n in range(3)
