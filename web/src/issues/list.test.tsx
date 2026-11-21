@@ -6,7 +6,8 @@ import {
   waitFor,
   within,
 } from "@testing-library/preact";
-import { expect, test, vi } from "vitest";
+import { options, type VNode } from "preact";
+import { expect, onTestFinished, test, vi } from "vitest";
 
 import { App } from "../app";
 import { hostWords } from "../dashboard/hosts";
@@ -20,6 +21,7 @@ import {
   type Call,
   type Reply,
 } from "../test-helpers";
+import { ListActions, type ListActionsValue } from "./list-actions";
 
 const MIN = 60_000;
 
@@ -41,10 +43,24 @@ const TOTALS = {
   },
 };
 
+// A request that changes an issue; the page's own look on arrival is not one.
+function isAction(call: Call): boolean {
+  return call.method === "POST" && call.path !== "/api/issues/looked";
+}
+
+function posted(fetched: { calls: Call[] }): Call[] {
+  return fetched.calls.filter(isAction);
+}
+
+// The type chips, a group named for a screen reader.
+function chipsGroup(): HTMLElement {
+  return screen.getByRole("group", { name: "Type" });
+}
+
 // Presses the type chip whose name begins so.
 function chooseType(name: string) {
   fireEvent.click(
-    within(screen.getByRole("group", { name: "Type" })).getByRole("button", {
+    within(chipsGroup()).getByRole("button", {
       name: new RegExp(`^${name}`),
     }),
   );
@@ -135,8 +151,67 @@ function optionsOf(select: HTMLElement): string[] {
   );
 }
 
-function issueLink(name: string): Promise<HTMLElement> {
-  return screen.findByRole("link", { name: new RegExp(name) });
+// A row's two lines, the toggle that opens it in place, found by its words.
+function rowWords(name: string): Promise<HTMLElement> {
+  const pattern = new RegExp(name);
+  return waitFor(() => {
+    const found = [
+      ...document.querySelectorAll<HTMLElement>(".lrow-words"),
+    ].filter((words) => pattern.test(words.textContent));
+    const [only] = found;
+    if (found.length !== 1 || only === undefined) {
+      throw new Error(`${String(found.length)} rows read ${name}`);
+    }
+    return only;
+  });
+}
+
+// The row whose words read so, once it is drawn.
+function rowOf(name: string): HTMLElement {
+  const pattern = new RegExp(name);
+  const found = [...document.querySelectorAll<HTMLElement>(".lrow-words")]
+    .filter((words) => pattern.test(words.textContent))
+    .map((words) => words.closest("li.lrow") as HTMLElement);
+  expect(found, name).toHaveLength(1);
+  return found[0] as HTMLElement;
+}
+
+// What a row opened in place reads: its issue's detail.
+function detailOf(overrides: Body = {}): Reply {
+  return {
+    body: {
+      ...row(overrides),
+      samples: [],
+      hours: [],
+      baseline_per_hour: null,
+      events: [],
+      changes: [],
+      first_logged_ms: null,
+      last_logged_ms: null,
+      assessment: null,
+      source_learning_until_ms: 0,
+      related_issues: [],
+    },
+  };
+}
+
+// Opens a row in place and follows the way to its issue's page.
+async function openIssue(name: string): Promise<void> {
+  fireEvent.click(await rowWords(name));
+  fireEvent.click(
+    await within(rowOf(name)).findByRole("link", { name: "Open the issue" }),
+  );
+}
+
+// A fold's two lines, found by its key.
+function foldWords(key: string): Promise<HTMLElement> {
+  return waitFor(() => {
+    const words = document.querySelector<HTMLElement>(
+      `li[data-fold="${key}"] > .lrow-main > .lrow-words`,
+    );
+    if (words === null) throw new Error(`no fold ${key}`);
+    return words;
+  });
 }
 
 // The list's own rows, not those inside a fold.
@@ -159,10 +234,8 @@ test("issue filters build the query and Load more uses the cursor", async () => 
   expect(
     await screen.findByRole("heading", { level: 1, name: "Issues" }),
   ).toBeInTheDocument();
-  expect(await issueLink("Device not responding")).toHaveAttribute(
-    "href",
-    "/issues/42",
-  );
+  await rowWords("Device not responding");
+  expect(rowOf("Device not responding")).toHaveAttribute("data-issue", "42");
   expect(query(fetched.to("GET /api/issues")[0] as Call)).toEqual({
     status: "open",
     limit: "50",
@@ -181,7 +254,7 @@ test("issue filters build the query and Load more uses the cursor", async () => 
   expect(window.location.search).toBe(
     "?status=all&source=1&type=observation&group=none",
   );
-  await issueLink("Disk almost full");
+  await rowWords("Disk almost full");
   const calls = fetched.to("GET /api/issues");
   expect(query(calls[calls.length - 1] as Call)).toEqual({
     status: "all",
@@ -191,11 +264,11 @@ test("issue filters build the query and Load more uses the cursor", async () => 
   });
 
   press("Load more");
-  expect(await issueLink("Older")).toBeVisible();
+  expect(await rowWords("Older")).toBeVisible();
   const last = fetched.to("GET /api/issues").at(-1) as Call;
   expect(query(last)).toMatchObject({ before_id: "40", status: "all" });
   // The earlier rows stay, and there is nothing more to load.
-  expect(await issueLink("Disk almost full")).toBeVisible();
+  expect(await rowWords("Disk almost full")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
   expect(screen.getByRole("status")).toHaveTextContent("1 more issue shown.");
 });
@@ -290,7 +363,7 @@ test("test_grouped_by_host_under_networks", async () => {
     "/issues?group=host",
     streamsDashboard(sources),
   );
-  await issueLink("Slow queries");
+  await rowWords("Slow queries");
   const networks = screen
     .getAllByRole("heading", { level: 2 })
     .map((h) => h.textContent);
@@ -312,11 +385,9 @@ test("test_grouped_by_host_under_networks", async () => {
   );
   // The rows keep the list's order under their host, and say only the stream.
   expect(
-    within(group)
-      .getAllByRole("link", { name: /Slow|Replication/ })
-      .map((a) => a.querySelector(".title")?.textContent),
+    [...group.querySelectorAll(".lrow-headline")].map((h) => h.textContent),
   ).toEqual(["Slow queries", "Replication behind"]);
-  expect(group.querySelector("a.irow .where")).toHaveTextContent(/^postgres$/);
+  expect(group.querySelector(".lrow-where")).toHaveTextContent(/^postgres$/);
   const backup = screen
     .getByRole("heading", { level: 3, name: "backup-1" })
     .closest("section") as HTMLElement;
@@ -324,15 +395,15 @@ test("test_grouped_by_host_under_networks", async () => {
     "state",
     "down",
   );
-  expect(backup.querySelector("a.irow .where")).toHaveTextContent(
-    "the whole host",
+  expect(backup.querySelector(".lrow-where")).toHaveTextContent(
+    /^The whole host$/,
   );
-  expect(backup.querySelector("a.irow .kind")).toHaveTextContent("Hard rule");
+  expect(backup.querySelector(".lrow-state")).toHaveTextContent("Serious");
   const ha = screen
     .getByRole("heading", { level: 3, name: "ha-frontdesk" })
     .closest("section") as HTMLElement;
-  expect(ha.querySelector("a.irow .where")).toHaveTextContent(
-    "the whole instance",
+  expect(ha.querySelector(".lrow-where")).toHaveTextContent(
+    "The whole instance",
   );
 });
 
@@ -384,7 +455,7 @@ test("a host's heading reads as the overview and the Hosts page read it", async 
 
 test("hosts without a network are headed by host alone", async () => {
   open(() => page([row()]), "/issues?group=host");
-  await issueLink("Device not responding");
+  await rowWords("Device not responding");
   expect(
     screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent),
   ).toEqual(["nas"]);
@@ -409,10 +480,14 @@ function byBucket(
   }
   return (call) => {
     const bucket = query(call).bucket;
+    // Each row carries the group it is in, as the hub's rows do.
+    const placed = Object.entries(cards).map(([name, rows]) =>
+      (rows ?? []).map((r) => ({ bucket: name, ...r })),
+    );
     const rows =
       bucket === undefined
-        ? Object.values(cards).flatMap((r) => r ?? [])
-        : (cards[bucket] ?? []);
+        ? placed.flat()
+        : (placed[Object.keys(cards).indexOf(bucket)] ?? []);
     const suggested = (cards.aside ?? []).filter(
       (r) => r.action === "ignore_pattern",
     ).length;
@@ -443,7 +518,7 @@ test("the list is grouped by what to do unless another grouping is chosen", asyn
     }),
     "/issues",
   );
-  await issueLink("Quiet one");
+  await rowWords("Quiet one");
   const group = screen.getByLabelText("Group by");
   expect(group).toHaveValue("todo");
   expect(window.location.search).toBe("");
@@ -452,11 +527,11 @@ test("the list is grouped by what to do unless another grouping is chosen", asyn
     screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent),
   ).toEqual(["Needs you", "Still happening", "Stopped"]);
   // Without a host heading, a row names its host beside its stream.
-  expect(document.querySelector("a.irow .where")).toHaveTextContent("nasapp");
+  expect(document.querySelector(".lrow-where")).toHaveTextContent("nasapp");
 
   fireEvent.change(group, { target: { value: "none" } });
   expect(window.location.search).toBe("?group=none");
-  await issueLink("Quiet one");
+  await rowWords("Quiet one");
   expect(screen.queryAllByRole("heading", { level: 2 })).toHaveLength(0);
 
   fireEvent.change(group, { target: { value: "host" } });
@@ -471,7 +546,7 @@ test("the list is grouped by what to do unless another grouping is chosen", asyn
 
 test("a grouping in the address opens the list on it", async () => {
   open(() => page([row()]), "/issues?type=error&group=none");
-  await issueLink("Device not responding");
+  await rowWords("Device not responding");
   expect(screen.queryAllByRole("heading", { level: 2 })).toHaveLength(0);
   expect(screen.getByLabelText("Group by")).toHaveValue("none");
   // Ungrouped, the rows still sit in one card.
@@ -481,7 +556,7 @@ test("a grouping in the address opens the list on it", async () => {
 test("an old address by state, or a grouping the page does not know, is by what to do", async () => {
   for (const path of ["/issues?group=state", "/issues?group=sideways"]) {
     open(byBucket({ live: [row({ status: "open" })] }), path);
-    await issueLink("Device not responding");
+    await rowWords("Device not responding");
     expect(screen.getByLabelText("Group by")).toHaveValue("todo");
     expect(
       screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent),
@@ -533,50 +608,55 @@ test("test_a_fold_is_one_row_that_opens", async () => {
       source({ id: 4, name: "ha-frontdesk", kind: "home_assistant" }),
     ]),
   );
-  const fold = await screen.findByRole("button", {
-    name: /12 repairs are open in Home Assistant/,
-  });
+  const fold = await rowWords("12 repairs are open in Home Assistant");
   expect(fold).toHaveAttribute("aria-expanded", "false");
-  expect(fold.querySelector(".count")).toHaveTextContent("12");
+  // The hub's sentence counts it, so it has no chip.
+  expect(fold.querySelector(".lrow-count")).toBeNull();
   // The fold takes its first member's place, and the members are not rows.
   expect(
     rows().map(
       (li) =>
-        li.querySelector(":scope > a .title, :scope > button .title")
-          ?.textContent,
+        li.querySelector(":scope > .lrow-main .lrow-headline")?.textContent,
     ),
   ).toEqual([
     "Before the fold",
     "12 repairs are open in Home Assistant",
     "Between them",
   ]);
-  expect(
-    screen.queryByRole("link", { name: /Unit changed on sensor 0/ }),
-  ).toBeNull();
+  expect(screen.queryByText("Unit changed on sensor 0")).toBeNull();
 
   fireEvent.click(fold);
   expect(fold).toHaveAttribute("aria-expanded", "true");
   const list = document.getElementById(
     fold.getAttribute("aria-controls") ?? "",
   ) as HTMLElement;
-  const links = within(list).getAllByRole("link");
-  expect(links.map((a) => a.textContent)).toEqual([
-    expect.stringContaining("Unit changed on sensor 0"),
-    expect.stringContaining("Unit changed on sensor 1"),
-    expect.stringContaining("Unit changed on sensor 2"),
-    expect.stringContaining("Unit changed on sensor 3"),
-    expect.stringContaining("Unit changed on sensor 4"),
-    "and 7 more of the same kind",
+  // Its members are lines, each a link to its page, then a link to the rest.
+  expect(
+    [...list.querySelectorAll(".lfold-name")].map((a) =>
+      a.getAttribute("href"),
+    ),
+  ).toEqual([
+    "/issues/30",
+    "/issues/29",
+    "/issues/28",
+    "/issues/27",
+    "/issues/26",
   ]);
-  expect(links[0]).toHaveAttribute("href", "/issues/30");
-  expect(links[5]).toHaveAttribute(
+  expect(screen.getByText("Unit changed on sensor 0")).toBeVisible();
+  const rest = screen.getByRole("link", {
+    name: "and 7 more of the same kind",
+  });
+  expect(rest).toHaveAttribute(
     "href",
     "/issues?source=4&type=observation&group=none",
   );
 
   fireEvent.click(fold);
   expect(fold).toHaveAttribute("aria-expanded", "false");
-  expect(list).not.toBeVisible();
+  expect(list).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("link", { name: /more of the same kind/ }),
+  ).toBeNull();
 });
 
 test("a fold with every member loaded has no line for the rest", async () => {
@@ -602,10 +682,8 @@ test("a fold with every member loaded has no line for the rest", async () => {
       ),
     "/issues?group=host",
   );
-  fireEvent.click(
-    await screen.findByRole("button", { name: /3 repairs are open/ }),
-  );
-  expect(await issueLink("Repair 2")).toBeVisible();
+  fireEvent.click(await rowWords("3 repairs are open"));
+  expect(screen.getByRole("link", { name: "Repair 2" })).toBeVisible();
   expect(screen.queryByText(/more of the same kind/)).toBeNull();
 });
 
@@ -622,12 +700,10 @@ test("test_one_member_left_is_an_ordinary_row", async () => {
       }),
     ]),
   );
-  expect(await issueLink("Lobby unit changed")).toHaveAttribute(
-    "href",
-    "/issues/30",
-  );
+  await rowWords("Lobby unit changed");
+  expect(rowOf("Lobby unit changed")).toHaveAttribute("data-issue", "30");
   expect(screen.queryByRole("button", { name: /repairs/ })).toBeNull();
-  expect(document.querySelector("button.irow")).toBeNull();
+  expect(document.querySelector("li[data-fold]")).toBeNull();
 });
 
 test("ungrouped, a fold's members are rows of their own, so its link to the rest lists them", async () => {
@@ -654,15 +730,16 @@ test("ungrouped, a fold's members are rows of their own, so its link to the rest
       ),
     "/issues?source=4&type=observation&group=none",
   );
-  expect(await issueLink("Repair 0")).toHaveAttribute("href", "/issues/30");
-  expect(await issueLink("Repair 2")).toBeVisible();
+  await rowWords("Repair 0");
+  expect(rowOf("Repair 0")).toHaveAttribute("data-issue", "30");
+  expect(await rowWords("Repair 2")).toBeVisible();
   expect(screen.queryByRole("button", { name: /repairs are open/ })).toBeNull();
   expect(screen.queryByText(/more of the same kind/)).toBeNull();
 });
 
 test("the count of rows shown stays below the last page in every grouping", async () => {
   open(() => page([row({ id: 2 }), row({ id: 1, title: "Second" })]));
-  await issueLink("Second");
+  await rowWords("Second");
   const list = screen.getByRole("region", { name: "open issues" });
   expect(list.querySelector(".list-foot")).toHaveTextContent("2 issues shown.");
   expect(within(list).queryByRole("button", { name: "Load more" })).toBeNull();
@@ -672,7 +749,7 @@ test("the count of rows shown stays below the last page in every grouping", asyn
   expect(list.querySelector(".list-foot")).toHaveTextContent("2 issues shown.");
 });
 
-test("without a host heading, a row names its host as the hub does", async () => {
+test("without a host heading, a row names its host over its stream", async () => {
   open(
     byBucket({
       live: [
@@ -691,24 +768,26 @@ test("without a host heading, a row names its host as the hub does", async () =>
       source({ id: 4, name: "ha-frontdesk", kind: "home_assistant" }),
     ]),
   );
-  const link = await issueLink("Unit changed");
+  await rowWords("Unit changed");
   await waitFor(() => {
-    expect(link.querySelector(".where b")).toHaveTextContent(
-      "Home Assistant · ha-frontdesk",
-    );
+    expect(
+      rowOf("Unit changed").querySelector(".lrow-stream"),
+    ).toHaveTextContent("The whole instance");
   });
+  expect(rowOf("Unit changed").querySelector(".lrow-host")?.textContent).toBe(
+    "ha-frontdesk",
+  );
   fireEvent.change(screen.getByLabelText("Group by"), {
     target: { value: "host" },
   });
   // Under its heading the host is not named again.
-  expect(
-    (await issueLink("Unit changed")).querySelector(".where b"),
-  ).toBeNull();
+  await rowWords("Unit changed");
+  expect(rowOf("Unit changed").querySelector(".lrow-host")).toBeNull();
 });
 
 test("the filters read as one sentence of inline selects, each kept labelled", async () => {
   const fetched = open(() => page([row()]));
-  await issueLink("Device not responding");
+  await rowWords("Device not responding");
   const sentence = document.querySelector("p.sentence") as HTMLElement;
   const picks = within(sentence).getAllByRole("combobox");
   expect(
@@ -728,7 +807,21 @@ test("the filters read as one sentence of inline selects, each kept labelled", a
   }
   expect(selectsOutOfSystem()).toEqual([]);
   expect(sentence.textContent.startsWith("Showing")).toBe(true);
-  expect(sentence.textContent.trim().endsWith(".")).toBe(true);
+  // Set as the board sets it, with no stop at its end.
+  expect(sentence.textContent).not.toMatch(/\./);
+  // Its words stay apart when read as text, each pick saying its choice.
+  // A clone forgets a select's choice, so the choices are taken first.
+  const chosen = [...sentence.querySelectorAll("select")].map(
+    (s) => s.selectedOptions[0]?.textContent ?? "",
+  );
+  const read = sentence.cloneNode(true) as HTMLElement;
+  for (const label of read.querySelectorAll(".sr")) label.remove();
+  read.querySelectorAll("select").forEach((pick, i) => {
+    pick.replaceWith(chosen[i] ?? "");
+  });
+  expect(read.textContent.replace(/\s+/g, " ").trim()).toBe(
+    "Showing open issues on every host grouped not at all Add a filter",
+  );
   expect(optionsOf(picks[0] as HTMLElement)).toEqual([
     "open",
     "resolved",
@@ -746,35 +839,178 @@ test("the filters read as one sentence of inline selects, each kept labelled", a
   });
 });
 
-test("a row is two lines, its title through the pattern", async () => {
+// A phone's width, as the page reads it through matchMedia.
+function onPhone() {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(max-width: 719px)",
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
+}
+
+test("Filters shows and hides the sentence and the chips, and starts open when a filter is set", async () => {
+  onPhone();
+  // Ungrouped is a choice in the sentence, so a filter is set.
+  open(() => page([row()]), "/issues?group=none");
+  await rowWords("Device not responding");
+  const filters = screen.getByRole("button", { name: "Filters" });
+  expect(filters).toHaveAttribute("aria-expanded", "true");
+  expect(document.querySelector("p.sentence")).not.toBeNull();
+  expect(chipsGroup()).toBeInTheDocument();
+  // Beside the search, out of the head.
+  const search = screen.getByRole("searchbox", { name: "Search issues" });
+  expect(filters.parentElement).toContainElement(search);
+  expect(document.querySelector(".ihead")).not.toContainElement(search);
+
+  fireEvent.click(filters);
+  expect(filters).toHaveAttribute("aria-expanded", "false");
+  expect(document.querySelector("p.sentence")).toBeNull();
+  expect(screen.queryByRole("group", { name: "Type" })).toBeNull();
+
+  fireEvent.click(filters);
+  expect(filters).toHaveAttribute("aria-expanded", "true");
+  expect(document.querySelector("p.sentence")).not.toBeNull();
+});
+
+test("on a phone the filters start hidden while none is set, and the search offers no key", async () => {
+  onPhone();
+  open(
+    byBucket({
+      live: [
+        row({
+          id: 9,
+          title: "Quiet one",
+          status: "open",
+          severity: "digest",
+          action: "mute_week",
+        }),
+      ],
+    }),
+    "/issues",
+    streamsDashboard(),
+  );
+  await rowWords("Quiet one");
+  expect(screen.getByRole("button", { name: "Filters" })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+  expect(document.querySelector("p.sentence")).toBeNull();
+  // No key is offered where there is no keyboard.
+  expect(document.querySelector(".searchbox kbd")).toBeNull();
+});
+
+// A width that can change, as a window resized across 720 px does.
+function resizable() {
+  const listeners: (() => void)[] = [];
+  const media = {
+    matches: false,
+    addEventListener: (_: string, fn: () => void) => {
+      listeners.push(fn);
+    },
+    removeEventListener: (_: string, fn: () => void) => {
+      listeners.splice(listeners.indexOf(fn), 1);
+    },
+  };
+  vi.stubGlobal("matchMedia", () => media);
+  return {
+    listeners,
+    set(phone: boolean) {
+      media.matches = phone;
+      for (const fn of [...listeners]) fn();
+    },
+  };
+}
+
+test("rows ticked on a wide window are let go when it narrows to a phone, and the list reads again", async () => {
+  const width = resizable();
+  const fetched = open(() => page([row(), row({ id: 43, title: "Fan" })]));
+  await rowWords("Device not responding");
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: "Select Device not responding" }),
+  );
+  expect(screen.getByRole("group", { name: "Selected issues" })).toBeVisible();
+  width.set(true);
+  await waitFor(() => {
+    expect(screen.queryByRole("group", { name: "Selected issues" })).toBeNull();
+  });
+  // Nothing is held any more: a read of the hub's reads the rows again.
+  const reads = fetched.to("GET /api/issues").length;
+  window.dispatchEvent(new Event("focus"));
+  await waitFor(() => {
+    expect(fetched.to("GET /api/issues").length).toBeGreaterThan(reads);
+  });
+  width.set(false);
+  await waitFor(() => {
+    expect(
+      screen.getByRole("checkbox", { name: "Select Device not responding" }),
+    ).not.toBeChecked();
+  });
+});
+
+test("ticks let go on a phone take their count's sentence with them", async () => {
+  const width = resizable();
+  open(() => page([row(), row({ id: 43, title: "Fan" })]));
+  await rowWords("Device not responding");
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: "Select Device not responding" }),
+  );
+  const result = screen.getByRole("status");
+  await waitFor(() => {
+    expect(result).toHaveTextContent("1 selected.");
+  });
+  width.set(true);
+  await waitFor(() => {
+    expect(screen.queryByRole("group", { name: "Selected issues" })).toBeNull();
+  });
+  expect(result.textContent).toBe("");
+});
+
+test("the list reads the width once, not once for each row", async () => {
+  const width = resizable();
   open(() =>
     page([
-      row({
-        title: "Failed to connect to <ip> after <n> tries",
-        summary: "The printer does not answer.",
-      }),
+      row(),
+      row({ id: 43, title: "Fan" }),
+      row({ id: 44, title: "Disk" }),
     ]),
   );
-  const link = await issueLink("Failed to connect");
-  const title = link.querySelector(".title") as HTMLElement;
-  expect(
-    Array.from(title.querySelectorAll(".tok")).map((t) => t.textContent),
-  ).toEqual(["ip", "n"]);
-  expect(title).toHaveTextContent("Failed to connect to ip after n tries");
-  // The second line holds the state, the stream and the level.
-  const under = link.querySelector(".m") as HTMLElement;
-  expect(under).toHaveTextContent("New");
-  expect(under.querySelector(".where")).toHaveTextContent("app");
-  expect(under.querySelector(".kind")).toHaveTextContent("Error");
-  // The last day, whether it is still happening and the count are at the right.
-  const right = link.querySelector(".c") as HTMLElement;
-  expect(right.querySelectorAll(".strip .h")).toHaveLength(24);
-  expect(right.querySelector(".when")).toHaveTextContent(
-    "Still happening5 seen",
-  );
-  expect(link.querySelector(".s")).toHaveTextContent(
-    "The printer does not answer.",
-  );
+  await rowWords("Disk");
+  expect(width.listeners).toHaveLength(1);
+});
+
+test("on a phone the search has no key, and the slash is left alone", async () => {
+  onPhone();
+  open(() => page([row()]));
+  await rowWords("Device not responding");
+  const search = screen.getByRole("searchbox", { name: "Search issues" });
+  expect(search).not.toHaveAttribute("aria-keyshortcuts");
+  fireEvent.keyDown(document.body, { key: "/" });
+  expect(document.activeElement).not.toBe(search);
+});
+
+test("on a phone, after resolving a whole group the focus goes to a row's words", async () => {
+  onPhone();
+  open(stoppedPages([stoppedRows([1, 2])], 2), "/issues", streamsDashboard(), {
+    "POST /api/issues/1/resolve": { body: row({ id: 1, status: "resolved" }) },
+    "POST /api/issues/2/resolve": { body: row({ id: 2, status: "resolved" }) },
+  });
+  await rowWords("Stopped 1");
+  press("Resolve all 2");
+  const box = (
+    await screen.findByRole("heading", { name: "Resolve 2 stopped issues?" })
+  ).closest(".confirm") as HTMLElement;
+  fireEvent.click(within(box).getByRole("button", { name: "Resolve them" }));
+  await screen.findByText("Resolved 2.", { selector: ".result" });
+  await waitFor(() => {
+    expect(document.activeElement).toHaveClass("lrow-words");
+  });
+});
+
+test("above 720 px there is no Filters button and the sentence always shows", async () => {
+  open(() => page([row()]));
+  await rowWords("Device not responding");
+  expect(screen.queryByRole("button", { name: "Filters" })).toBeNull();
+  expect(document.querySelector("p.sentence")).not.toBeNull();
 });
 
 test("a host's card has a mini lane of its last day, and a host with no lane has none", async () => {
@@ -827,8 +1063,8 @@ test("a host's card has a mini lane of its last day, and a host with no lane has
 
 test("the search field shows its shortcut and the slash focuses it", async () => {
   open(() => page([row()]));
-  await issueLink("Device not responding");
-  const search = screen.getByLabelText("Search");
+  await rowWords("Device not responding");
+  const search = screen.getByLabelText("Search issues");
   expect(search).toHaveAttribute("aria-keyshortcuts", "/");
   const hint = document.querySelector(".searchbox kbd") as HTMLElement;
   expect(hint).toHaveTextContent("/");
@@ -841,8 +1077,8 @@ test("the search field shows its shortcut and the slash focuses it", async () =>
 
 test("the slash is left alone in a field, with a modifier, or while the owner edits text", async () => {
   open(() => page([row()]));
-  await issueLink("Device not responding");
-  const search = screen.getByLabelText("Search");
+  await rowWords("Device not responding");
+  const search = screen.getByLabelText("Search issues");
   const select = screen.getByLabelText("Status");
 
   select.focus();
@@ -875,21 +1111,24 @@ test("the slash is left alone in a field, with a modifier, or while the owner ed
   expect(fireEvent.keyDown(document.body, { key: "a" })).toBe(true);
 });
 
-test("the shortcut is taken off when the list is left", async () => {
+test("the shortcuts are taken off when the list is left", async () => {
   stubApi(signedInRoutes({ "GET /api/issues": page([row()]) }));
   window.history.replaceState(null, "", "/issues?group=none");
   const added = vi.spyOn(document, "addEventListener");
   const removed = vi.spyOn(document, "removeEventListener");
   const { unmount } = render(<App />);
-  await issueLink("Device not responding");
+  await rowWords("Device not responding");
   const handlers = added.mock.calls
     .filter(([type]) => type === "keydown")
     .map(([, handler]) => handler);
-  expect(handlers).toHaveLength(1);
+  // The search's slash and the list's keys.
+  expect(handlers).toHaveLength(2);
   unmount();
   // Effects are cleaned up after the paint.
   await waitFor(() => {
-    expect(removed).toHaveBeenCalledWith("keydown", handlers[0]);
+    for (const handler of handlers) {
+      expect(removed).toHaveBeenCalledWith("keydown", handler);
+    }
   });
   added.mockRestore();
   removed.mockRestore();
@@ -899,67 +1138,100 @@ test("the list's own rules are held to its rows and a touch screen", () => {
   const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
   // Rules for the list's rows reach no other screen's rows.
   expect(plain).not.toMatch(/(^|[},]\s*)\.tr \.where span:first-child/m);
-  expect(plain).toMatch(/\.irow \.m/);
+  expect(plain).toMatch(/\.lrow-main/);
   const coarse = [...plain.matchAll(/@media \(pointer: coarse\) \{/g)].map(
     (m) => plain.slice(m.index, plain.indexOf("\n}", m.index)),
   );
   // The inline selects and the quiet button are 44 px targets on a touch screen.
   expect(
     coarse.some((block) =>
-      /[,\s]\.more-filters summary\s*\{[^}]*min-height: 44px;/.test(block),
+      /[,\s]\.add-filter\s*\{[^}]*min-height: 44px;/.test(block),
     ),
   ).toBe(true);
   expect(
     coarse.some((block) => /\.pick\s*\{[^}]*min-height: 44px;/.test(block)),
   ).toBe(true);
+  // The band's Review them and the type chips are 44 px targets too.
+  expect(
+    coarse.some((block) =>
+      /\.suggest-band \.btn\s*\{[^}]*min-height: 44px;/.test(block),
+    ),
+  ).toBe(true);
+  expect(
+    coarse.some((block) =>
+      /\.type-chips \.chip\s*\{[^}]*min-height: 44px;/.test(block),
+    ),
+  ).toBe(true);
+  // The chip's own 30 px rule has the same specificity, so the touch rule has
+  // to come after every rule that sets the chip's height.
+  const touchChip = Math.max(
+    ...[
+      ...plain.matchAll(/\n\s+\.type-chips \.chip\s*\{[^}]*min-height: 44px;/g),
+    ].map((m) => m.index),
+  );
+  const baseChips = [
+    ...plain.matchAll(/\n\.type-chips \.chip\s*\{[^}]*min-height/g),
+  ];
+  expect(baseChips.length).toBeGreaterThan(0);
+  for (const base of baseChips) {
+    expect(touchChip).toBeGreaterThan(base.index);
+  }
   // Each inline select keeps a ring when it has focus, and the mini lane's
   // colours survive a forced palette.
   expect(plain).toMatch(/\.pick:focus-visible\s*\{[^}]*outline: 2px solid/);
   expect(plain).toMatch(/\.cells\.mini i\s*\{[^}]*forced-color-adjust: none;/);
 });
 
-test("test_more_filters_holds_stream_and_severity", async () => {
-  open(() => page([row()]));
-  await issueLink("Device not responding");
-  const more = screen.getByText("More filters").closest("details");
-  expect(more).not.toHaveAttribute("open");
-  expect(within(more as HTMLElement).getByLabelText("Stream")).toBeTruthy();
-  expect(within(more as HTMLElement).getByLabelText("Severity")).toBeTruthy();
-  expect(more?.querySelectorAll("select.select")).toHaveLength(2);
-  expect(selectsOutOfSystem()).toEqual([]);
-});
-
-test("more filters are open when the address has a stream or a severity", async () => {
-  open(() => page([]), "/issues?severity=alert");
-  await screen.findByText("No open issues match these filters.");
-  expect(screen.getByText("More filters").closest("details")).toHaveAttribute(
-    "open",
+test("on a touch phone a fold member's wrapped name keeps its own lines in a 44 px target", () => {
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const blocks = (query: string) =>
+    [...plain.matchAll(new RegExp(`@media ${query} \\{`, "g"))].map((m) =>
+      plain.slice(m.index, plain.indexOf("\n}", m.index)),
+    );
+  const name =
+    /\.lfold-members \.lfold-name,\s*\.lfold-members\.hosts \.lfold-name\s*\{[^}]*\}/;
+  const phone = blocks("\\(max-width: 719px\\)")
+    .map((block) => name.exec(block)?.[0])
+    .find((rule) => rule !== undefined);
+  // The touch screen's 44 px line height would give each wrapped line 44 px.
+  expect(phone).toContain("line-height: inherit;");
+  const touchPhone = blocks(
+    "\\(max-width: 719px\\) and \\(pointer: coarse\\)",
+  ).join("\n");
+  expect(touchPhone).toMatch(
+    /\.lfold-members \.lfold-name\s*\{[^}]*display: flex;[^}]*align-items: center;/,
   );
 });
 
-test("a type in the address is pressed among the chips and does not open more filters", async () => {
+test("a type in the address is pressed among the chips and shows no more picks", async () => {
   open(() => page([]), "/issues?type=warning");
   await screen.findByText("No open issues match these filters.");
   expect(
-    within(screen.getByRole("group", { name: "Type" })).getByRole("button", {
+    within(chipsGroup()).getByRole("button", {
       name: /^Warnings/,
     }),
   ).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByLabelText("Stream")).toBeNull();
   expect(
-    screen.getByText("More filters").closest("details"),
-  ).not.toHaveAttribute("open");
+    screen.getByRole("button", { name: "Add a filter" }),
+  ).toBeInTheDocument();
 });
 
-test("test_a_long_title_wraps", () => {
+test("a long headline is cut with an ellipsis, and a heading wraps", () => {
   const block = (selector: string, at = 0) => {
     const start = css.indexOf(`${selector} {`, at);
     return start < 0 ? "" : css.slice(start, css.indexOf("}", start));
   };
-  // A title of one long word breaks inside itself rather than widening the
-  // page; so do a summary, a host heading and a network heading.
-  expect(block("\n.irow .t")).toContain("overflow-wrap: anywhere;");
-  expect(block("\n.irow .s")).toContain("overflow-wrap: anywhere;");
-  expect(block("\n.irow-words")).toContain("min-width: 0;");
+  // A row's headline, summary, host and stream each keep to one line and
+  // end in an ellipsis rather than widen the page.
+  for (const part of ["headline", "summary", "host", "stream"]) {
+    const rule = block(`\n.lrow-${part}`);
+    expect(rule, part).toContain("overflow: hidden;");
+    expect(rule, part).toContain("text-overflow: ellipsis;");
+    expect(rule, part).toContain("white-space: nowrap;");
+  }
+  expect(block("\n.lrow-words")).toContain("min-width: 0;");
+  // A host heading and a network heading break inside a long word.
   expect(block("\n.ig-name h2,\n.ig-name h3")).toContain(
     "overflow-wrap: anywhere;",
   );
@@ -967,7 +1239,6 @@ test("test_a_long_title_wraps", () => {
   expect(block("\n.net h2,\n.net h3")).toContain("overflow-wrap: anywhere;");
   // A select as wide as its longest host name stays inside the sentence.
   expect(block("\n.pick")).toContain("max-width: 100%;");
-  expect(css).not.toMatch(/\.irow \.t \{[^}]*nowrap/);
 });
 
 test("filters in the address open the list on them, and an empty list says so per filter", async () => {
@@ -1015,22 +1286,26 @@ test("a row shows its state in words, its summary, and hostile text as text", as
       row({ id: 7, stream: null, kind: "observation", level: null }),
     ]),
   );
-  const link = await issueLink("script");
+  await rowWords("script");
+  const line = rowOf("script");
   expect(document.querySelector("script")).toBeNull();
   expect(document.querySelector("img")).toBeNull();
-  expect(link.querySelector(".title")).toHaveTextContent(hostile);
-  expect(link.querySelector(".s")).toHaveTextContent(
+  expect(line.querySelector(".lrow-headline")).toHaveTextContent(hostile);
+  expect(line.querySelector(".lrow-summary")).toHaveTextContent(
     "<img src=x> The disk is nearly full.",
   );
   // A hard rule is serious whatever its status says.
-  expect(link.querySelector(".m .state")).toHaveTextContent("Serious");
-  expect(within(link).getByText("Muted")).toBeInTheDocument();
-  expect(link.querySelector(".kind")).toHaveTextContent("Error");
-  expect(link.querySelector(".seen")).toHaveTextContent("5 seen");
-  expect(within(link).getByText("Still happening")).toBeInTheDocument();
-  const other = await issueLink("Device not responding");
-  expect(other.querySelector(".kind")).toHaveTextContent("Observation");
-  expect(other.querySelector(".where")).toHaveTextContent("the whole host");
+  expect(line.querySelector(".lrow-state")).toHaveTextContent("Serious");
+  expect(within(line).getByText("Muted")).toHaveClass("fact");
+  expect(line.querySelector(".lrow-type")).toHaveTextContent("Error");
+  expect(line.querySelector(".lrow-aside")).toHaveTextContent("5 seen");
+  expect(line.querySelector(".lrow-rate")).toHaveTextContent("1 in 24 h");
+  await rowWords("Device not responding");
+  const other = rowOf("Device not responding");
+  expect(other.querySelector(".lrow-type")).toHaveTextContent("Observation");
+  expect(other.querySelector(".lrow-where")).toHaveTextContent(
+    "The whole host",
+  );
 });
 
 test("a list the hub refuses says why and can be read again", async () => {
@@ -1054,10 +1329,10 @@ test("a page asked for under old filters never lands under new ones", async () =
     }
     return page([row({ id: 40, title: "Disk almost full" })], { next: 40 });
   });
-  await issueLink("Disk almost full");
+  await rowWords("Disk almost full");
   press("Load more");
   chooseType("Errors");
-  expect(await issueLink("Log only")).toBeVisible();
+  expect(await rowWords("Log only")).toBeVisible();
   expect(fetched.calls.some((c) => c.path.includes("before_id=40"))).toBe(true);
   // The page asked for under the old filters is given up.
   const init = vi
@@ -1079,14 +1354,14 @@ test("each row's state is a mark and a word, with its facts beside it", async ()
       row({ id: 44, title: "Disk almost full", status: "worse" }),
     ]),
   );
-  const digest = await issueLink("Device not responding");
-  const loop = await issueLink("Restart loop");
-  const worse = await issueLink("Disk almost full");
+  const digest = await rowWords("Device not responding");
+  const loop = await rowWords("Restart loop");
+  const worse = await rowWords("Disk almost full");
   // The severity leads the meta line, and is not said again as a tag.
-  expect(within(digest).getByText("Digest")).toHaveClass("state", "quiet");
-  expect(within(loop).getByText("Serious")).toHaveClass("state", "down");
+  expect(within(digest).getByText("Digest")).toHaveClass("lrow-state", "quiet");
+  expect(within(loop).getByText("Serious")).toHaveClass("lrow-state", "down");
   expect(within(loop).getByText("Muted")).toHaveClass("fact");
-  expect(within(worse).getByText("Worse")).toHaveClass("state", "worse");
+  expect(within(worse).getByText("Worse")).toHaveClass("lrow-state", "worse");
 });
 
 test("filters the list by severity and shows each row's word", async () => {
@@ -1102,19 +1377,25 @@ test("filters the list by severity and shows each row's word", async () => {
       row({ id: 44, title: "Not assessed", severity: null }),
     ]),
   );
-  const first = await issueLink("Device not responding");
+  const first = await rowWords("Device not responding");
+  fireEvent.click(screen.getByRole("button", { name: "Add a filter" }));
   const severity = screen.getByLabelText("Severity");
   expect(
     within(severity)
       .getAllByRole("option")
       .map((o) => o.textContent),
-  ).toEqual(["Any severity", "Alert", "Digest", "Noise"]);
-  expect(within(first).getByText("Digest")).toHaveClass("state");
+  ).toEqual([
+    "any severity",
+    "alert severity",
+    "digest severity",
+    "noise severity",
+  ]);
+  expect(within(first).getByText("Digest")).toHaveClass("lrow-state");
   expect(
-    within(await issueLink("Disk almost full")).getByText("Alert"),
-  ).toHaveClass("state");
+    within(await rowWords("Disk almost full")).getByText("Alert"),
+  ).toHaveClass("lrow-state");
   expect(
-    within(await issueLink("Not assessed")).queryByText(
+    within(await rowWords("Not assessed")).queryByText(
       /^(Alert|Digest|Ignore)$/,
     ),
   ).toBeNull();
@@ -1137,18 +1418,19 @@ test("a severity in the address the hub would refuse is no filter", async () => 
   expect(
     query(fetched.to("GET /api/issues")[0] as Call).severity,
   ).toBeUndefined();
-  expect(screen.getByLabelText("Severity")).toHaveValue("");
+  expect(screen.queryByLabelText("Severity")).toBeNull();
 });
 
 test("the stream and the text filter are kept in the address and sent to the hub", async () => {
   const fetched = open(() => page([row()]));
-  await issueLink("Device not responding");
+  await rowWords("Device not responding");
+  fireEvent.click(screen.getByRole("button", { name: "Add a filter" }));
   await screen.findByRole("option", { name: "db" });
 
   fireEvent.change(screen.getByLabelText("Stream"), {
     target: { value: "12" },
   });
-  fireEvent.input(screen.getByLabelText("Search"), {
+  fireEvent.input(screen.getByLabelText("Search issues"), {
     target: { value: "timed out" },
   });
   await waitFor(() => {
@@ -1170,12 +1452,10 @@ test("a stream and a search in the address open the list on them, and are cleare
   expect(
     await screen.findByText("No open issues match these filters."),
   ).toBeInTheDocument();
-  expect(screen.getByLabelText("Search")).toHaveValue("refused");
+  expect(screen.getByLabelText("Search issues")).toHaveValue("refused");
   await screen.findByRole("option", { name: "app" });
   expect(screen.getByLabelText("Stream")).toHaveValue("11");
-  expect(screen.getByText("More filters").closest("details")).toHaveAttribute(
-    "open",
-  );
+  expect(document.querySelector(".add-filter")).toBeNull();
   expect(query(fetched.to("GET /api/issues")[0] as Call)).toMatchObject({
     stream_id: "11",
     q: "refused",
@@ -1195,25 +1475,6 @@ test("a stream or a search the hub would refuse is no filter", async () => {
     status: "open",
     limit: "50",
   });
-});
-
-test("a card's host name carries its whole self as a title", async () => {
-  const name = "production-database-replica-in-the-far-cupboard-01";
-  open(
-    byBucket({
-      live: [row({ id: 3, title: "Unit changed", source: { id: 4, name } })],
-    }),
-    "/issues",
-    streamsDashboard([source({ id: 4, name })]),
-  );
-  const link = await issueLink("Unit changed");
-  await waitFor(() => {
-    expect(link.querySelector(".where b")).toHaveAttribute(
-      "title",
-      link.querySelector(".where b")?.textContent ?? "",
-    );
-  });
-  expect(link.querySelector(".where b")).toHaveTextContent(name);
 });
 
 const LEARNING_LINE =
@@ -1242,47 +1503,22 @@ test("no learning line once every source has finished", async () => {
     "/issues?group=none",
     streamsDashboard([source({})]),
   );
-  await issueLink("Device not responding");
+  await rowWords("Device not responding");
   expect(screen.queryByText(/still learning/)).toBeNull();
 });
 
 // --- acting from the list ---------------------------------------------------
-
-function rowOf(title: string): HTMLElement {
-  const link = screen.getByRole("link", { name: new RegExp(title) });
-  return link.closest("li") as HTMLElement;
-}
-
-test("a row's actions sit beside its link, and an observation has no ignore", async () => {
-  open(() =>
-    page([
-      row({ id: 9, title: "Disk is slow" }),
-      row({ id: 8, title: "Lobby sensor", kind: "observation", stream: null }),
-    ]),
-  );
-  await issueLink("Disk is slow");
-  const log = rowOf("Disk is slow");
-  const link = within(log).getByRole("link", { name: /Disk is slow/ });
-  for (const name of ["Resolve", "Mute…", "Ignore…"]) {
-    const button = within(log).getByRole("button", { name });
-    expect(link.contains(button)).toBe(false);
-  }
-  expect(
-    within(log).getByRole("checkbox", { name: "Select Disk is slow" }),
-  ).not.toBeChecked();
-  const obs = rowOf("Lobby sensor");
-  expect(
-    within(obs).getByRole("button", { name: "Resolve" }),
-  ).toBeInTheDocument();
-  expect(within(obs).queryByRole("button", { name: "Ignore…" })).toBeNull();
-});
 
 test("resolving from a row asks the hub, reads the list again and says so", async () => {
   let reads = 0;
   const fetched = open(
     () => {
       reads += 1;
-      return page(reads === 1 ? [row({ id: 9, title: "Disk is slow" })] : []);
+      return page(
+        reads === 1
+          ? [row({ id: 9, title: "Disk is slow", action: "resolve" })]
+          : [],
+      );
     },
     "/issues?group=none",
     streamsDashboard(),
@@ -1292,21 +1528,27 @@ test("resolving from a row asks the hub, reads the list again and says so", asyn
       },
     },
   );
-  await issueLink("Disk is slow");
+  await rowWords("Disk is slow");
   fireEvent.click(
     within(rowOf("Disk is slow")).getByRole("button", { name: "Resolve" }),
   );
-  expect(await screen.findByText("No open issues.")).toBeInTheDocument();
+  await waitFor(() => {
+    expect(fetched.to("GET /api/issues")).toHaveLength(2);
+  });
   expect(fetched.to("POST /api/issues/9/resolve")).toHaveLength(1);
   const gets = fetched.to("GET /api/issues");
-  expect(gets).toHaveLength(2);
   expect(query(gets[1] as Call).limit).toBe("50");
-  expect(screen.getByRole("status")).toHaveTextContent("Resolved 1.");
+  await waitFor(() => {
+    expect(screen.getByRole("status")).toHaveTextContent("Resolved 1.");
+  });
+  // Held in place until a later read, so the next row stays where it was.
+  expect(doneOf(rowOf("Disk is slow"))).toHaveTextContent("Resolved");
+  expect(screen.queryByText("No open issues.")).toBeNull();
 });
 
-test("muting from a row offers the issue page's choices and sends the one chosen", async () => {
+test("a suggested mute from a row sends the time it names", async () => {
   const fetched = open(
-    () => page([row({ id: 9, title: "Disk is slow" })]),
+    () => page([row({ id: 9, title: "Disk is slow", action: "mute_day" })]),
     "/issues?group=none",
     streamsDashboard(),
     {
@@ -1315,18 +1557,11 @@ test("muting from a row offers the issue page's choices and sends the one chosen
       },
     },
   );
-  await issueLink("Disk is slow");
+  await rowWords("Disk is slow");
   const line = rowOf("Disk is slow");
-  fireEvent.click(within(line).getByRole("button", { name: "Mute…" }));
-  const menu = within(line).getByRole("group", { name: "Mute for" });
-  expect(
-    within(menu)
-      .getAllByRole("button")
-      .map((b) => b.textContent),
-  ).toEqual(["1 hour", "1 day", "1 week", "Until I unmute"]);
-  fireEvent.click(within(menu).getByRole("button", { name: "1 day" }));
+  fireEvent.click(within(line).getByRole("button", { name: "Mute for a day" }));
   await waitFor(() => {
-    expect(screen.getByRole("status")).toHaveTextContent("Muted 1 for 1 day.");
+    expect(screen.getByRole("status")).toHaveTextContent("Muted 1 for a day.");
   });
   expect(fetched.to("POST /api/issues/9/mute")[0]?.body).toEqual({
     for_minutes: 1440,
@@ -1335,7 +1570,8 @@ test("muting from a row offers the issue page's choices and sends the one chosen
 
 test("ignoring from a row asks first and sends nothing until confirmed", async () => {
   const fetched = open(
-    () => page([row({ id: 9, title: "Disk is slow" })]),
+    () =>
+      page([row({ id: 9, title: "Disk is slow", action: "ignore_pattern" })]),
     "/issues?group=none",
     streamsDashboard(),
     {
@@ -1344,9 +1580,11 @@ test("ignoring from a row asks first and sends nothing until confirmed", async (
       },
     },
   );
-  await issueLink("Disk is slow");
+  await rowWords("Disk is slow");
   const line = rowOf("Disk is slow");
-  fireEvent.click(within(line).getByRole("button", { name: "Ignore…" }));
+  fireEvent.click(
+    within(line).getByRole("button", { name: "Ignore this pattern…" }),
+  );
   const confirm = within(line).getByRole("group", {
     name: "Ignore this pattern?",
   });
@@ -1387,7 +1625,7 @@ test("ticked rows are acted on together from the bar, in the order shown", async
       },
     },
   );
-  await issueLink("Disk is slow");
+  await rowWords("Disk is slow");
   expect(screen.queryByRole("group", { name: "Selected issues" })).toBeNull();
   fireEvent.click(
     screen.getByRole("checkbox", { name: "Select Disk is slow" }),
@@ -1402,9 +1640,10 @@ test("ticked rows are acted on together from the bar, in the order shown", async
   await waitFor(() => {
     expect(screen.getByRole("status")).toHaveTextContent("Resolved 2.");
   });
-  expect(
-    fetched.calls.filter((c) => c.method === "POST").map((c) => c.path),
-  ).toEqual(["/api/issues/9/resolve", "/api/issues/8/resolve"]);
+  expect(posted(fetched).map((c) => c.path)).toEqual([
+    "/api/issues/9/resolve",
+    "/api/issues/8/resolve",
+  ]);
   expect(screen.queryByRole("group", { name: "Selected issues" })).toBeNull();
 });
 
@@ -1431,7 +1670,7 @@ test("ignoring ticked rows asks for the patterns it fits, skips the rest and nam
       },
     },
   );
-  await issueLink("Disk is slow");
+  await rowWords("Disk is slow");
   for (const title of ["Disk is slow", "Fan is loud", "Lobby sensor"]) {
     fireEvent.click(screen.getByRole("checkbox", { name: `Select ${title}` }));
   }
@@ -1443,7 +1682,7 @@ test("ignoring ticked rows asks for the patterns it fits, skips the rest and nam
     name: "Ignore 2 patterns?",
   });
   expect(confirm).toHaveTextContent(/1 ticked issue is not a log pattern/);
-  expect(fetched.calls.filter((c) => c.method === "POST")).toHaveLength(0);
+  expect(posted(fetched)).toHaveLength(0);
   fireEvent.click(
     within(confirm).getByRole("button", { name: "Ignore the patterns" }),
   );
@@ -1452,14 +1691,15 @@ test("ignoring ticked rows asks for the patterns it fits, skips the rest and nam
       "1 failed: This issue has no log pattern to ignore. Ignored 1 pattern. 1 skipped.",
     );
   });
-  expect(
-    fetched.calls.filter((c) => c.method === "POST").map((c) => c.path),
-  ).toEqual(["/api/issues/9/ignore", "/api/issues/8/ignore"]);
+  expect(posted(fetched).map((c) => c.path)).toEqual([
+    "/api/issues/9/ignore",
+    "/api/issues/8/ignore",
+  ]);
 });
 
 test("a change of filter or Clear empties the selection", async () => {
   open(() => page([row({ id: 9, title: "Disk is slow" })]));
-  await issueLink("Disk is slow");
+  await rowWords("Disk is slow");
   fireEvent.click(
     screen.getByRole("checkbox", { name: "Select Disk is slow" }),
   );
@@ -1471,22 +1711,122 @@ test("a change of filter or Clear empties the selection", async () => {
     screen.getByRole("checkbox", { name: "Select Disk is slow" }),
   );
   chooseType("Errors");
-  await issueLink("Disk is slow");
+  await rowWords("Disk is slow");
   expect(
     screen.getByRole("checkbox", { name: "Select Disk is slow" }),
   ).not.toBeChecked();
   expect(screen.queryByRole("group", { name: "Selected issues" })).toBeNull();
 });
 
+test("opening another row closes the first", async () => {
+  open(
+    () =>
+      page([
+        row({ id: 9, title: "Disk is slow" }),
+        row({ id: 8, title: "Fan is loud" }),
+      ]),
+    "/issues?group=none",
+    streamsDashboard(),
+    {
+      "GET /api/issues/9": detailOf({ id: 9, title: "Disk is slow" }),
+      "GET /api/issues/8": detailOf({ id: 8, title: "Fan is loud" }),
+    },
+  );
+  fireEvent.click(await rowWords("Disk is slow"));
+  await waitFor(() => {
+    expect(rowOf("Disk is slow").querySelector(".lopen")).not.toBeNull();
+  });
+  fireEvent.click(await rowWords("Fan is loud"));
+  await waitFor(() => {
+    expect(rowOf("Fan is loud").querySelector(".lopen")).not.toBeNull();
+  });
+  expect(rowOf("Disk is slow").querySelector(".lopen")).toBeNull();
+  expect(await rowWords("Disk is slow")).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+  expect(document.querySelectorAll(".lopen")).toHaveLength(1);
+});
+
+test("the open row is kept in the history entry and restored on the way back", async () => {
+  const fetched = open(
+    () => page([row({ id: 9, title: "Disk is slow" })]),
+    "/issues?group=none",
+    streamsDashboard(),
+    { "GET /api/issues/9": detailOf({ id: 9, title: "Disk is slow" }) },
+  );
+  fireEvent.click(await rowWords("Disk is slow"));
+  expect(window.history.state).toEqual({ open: 9 });
+  fireEvent.click(await rowWords("Disk is slow"));
+  expect(window.history.state).toEqual({});
+  fireEvent.click(await rowWords("Disk is slow"));
+  cleanup();
+
+  // Back from the issue's page, the list comes up with the row open again.
+  render(<App />);
+  expect(await rowWords("Disk is slow")).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+  await waitFor(() => {
+    expect(rowOf("Disk is slow").querySelector(".lopen")).not.toBeNull();
+  });
+  expect(fetched.to("GET /api/issues/9").length).toBeGreaterThanOrEqual(2);
+});
+
+test("a filter chosen keeps the open row and the open folds in the history entry", async () => {
+  let errorsOnly = false;
+  open(
+    (call) => {
+      errorsOnly = query(call).type === "error";
+      return page([
+        row({ id: 9, title: "Disk is slow" }),
+        ...(errorsOnly ? [] : [row({ id: 8, title: "Fan is loud" })]),
+      ]);
+    },
+    "/issues?group=none",
+    streamsDashboard(),
+    {
+      "GET /api/issues/9": detailOf({ id: 9, title: "Disk is slow" }),
+      "GET /api/issues/8": detailOf({ id: 8, title: "Fan is loud" }),
+    },
+  );
+  fireEvent.click(await rowWords("Disk is slow"));
+  window.history.replaceState(
+    { ...(window.history.state as object), folds: ["topic:1:disk"] },
+    "",
+  );
+  chooseType("Errors");
+  await waitFor(() => {
+    expect(window.location.search).toContain("type=error");
+  });
+  expect(window.history.state).toEqual({ open: 9, folds: ["topic:1:disk"] });
+
+  // A row that leaves the list with the next read is no longer the open one.
+  fireEvent.click(await rowWords("Disk is slow"));
+  chooseType("All");
+  fireEvent.click(await rowWords("Fan is loud"));
+  expect(window.history.state).toMatchObject({ open: 8 });
+  chooseType("Errors");
+  await waitFor(() => {
+    expect(document.querySelectorAll(".lrow")).toHaveLength(1);
+  });
+  await waitFor(() => {
+    expect(window.history.state).not.toHaveProperty("open");
+  });
+});
+
 test("opening an issue keeps the list's place for the way back", async () => {
   open(
     () => page([row({ id: 9, title: "Disk is slow" })]),
     "/issues?type=error&group=none",
+    streamsDashboard(),
+    { "GET /api/issues/9": detailOf({ id: 9, title: "Disk is slow" }) },
   );
-  const link = await issueLink("Disk is slow");
+  await rowWords("Disk is slow");
   Object.defineProperty(window, "scrollY", { value: 640, configurable: true });
   const replace = vi.spyOn(window.history, "replaceState");
-  fireEvent.click(link);
+  await openIssue("Disk is slow");
   expect(replace).toHaveBeenCalledWith(
     expect.objectContaining({ scroll: 640, rows: 1 }),
     "",
@@ -1513,7 +1853,7 @@ test("coming back, the list reads as many rows as were shown and returns to its 
     "/issues?group=none",
   );
   render(<App />);
-  await issueLink("Disk is slow");
+  await rowWords("Disk is slow");
   expect(query(fetched.to("GET /api/issues")[0] as Call).limit).toBe("120");
   await waitFor(() => {
     expect(scroll).toHaveBeenCalledWith(0, 900);
@@ -1534,7 +1874,7 @@ test("the rows read on the way back never pass the hub's limit", async () => {
     "/issues?group=none",
   );
   render(<App />);
-  await issueLink("Device not responding");
+  await rowWords("Device not responding");
   expect(query(fetched.to("GET /api/issues")[0] as Call).limit).toBe("200");
 });
 
@@ -1546,7 +1886,7 @@ test("a filter changed while an action runs is the one the list ends on", async 
       page(
         query(call).type === "error"
           ? [row({ id: 5, title: "Only logs" })]
-          : [row({ id: 9, title: "Disk is slow" })],
+          : [row({ id: 9, title: "Disk is slow", action: "resolve" })],
       ),
     "/issues?group=none",
     streamsDashboard(),
@@ -1558,19 +1898,17 @@ test("a filter changed while an action runs is the one the list ends on", async 
       },
     },
   );
-  await issueLink("Disk is slow");
+  await rowWords("Disk is slow");
   fireEvent.click(
     within(rowOf("Disk is slow")).getByRole("button", { name: "Resolve" }),
   );
   await waitFor(() => {
     expect(screen.getByRole("status")).toHaveTextContent("Resolved 1.");
   });
-  expect(await issueLink("Only logs")).toBeInTheDocument();
+  expect(await rowWords("Only logs")).toBeInTheDocument();
   expect(screen.queryByRole("link", { name: /Disk is slow/ })).toBeNull();
   expect(window.location.search).toBe("?type=error&group=none");
-  const after = fetched.calls.slice(
-    fetched.calls.findIndex((c) => c.method === "POST"),
-  );
+  const after = fetched.calls.slice(fetched.calls.findIndex(isAction));
   expect(
     after
       .filter((c) => c.path.startsWith("/api/issues?"))
@@ -1597,7 +1935,7 @@ test("an issue that failed in a bulk action stays ticked and says why on its row
       },
     },
   );
-  await issueLink("Disk is slow");
+  await rowWords("Disk is slow");
   fireEvent.click(
     screen.getByRole("checkbox", { name: "Select Disk is slow" }),
   );
@@ -1620,7 +1958,7 @@ test("an issue that failed in a bulk action stays ticked and says why on its row
   );
 });
 
-test("after a row's action the focus goes on to the next row, or back to Mute…", async () => {
+test("after a row's own action the focus goes to its Undo, or stays where it was in the row", async () => {
   let reads = 0;
   open(
     () => {
@@ -1628,10 +1966,17 @@ test("after a row's action the focus goes on to the next row, or back to Mute…
       return page(
         reads === 1
           ? [
-              row({ id: 9, title: "Disk is slow" }),
-              row({ id: 8, title: "Fan is loud" }),
+              row({ id: 9, title: "Disk is slow", action: "resolve" }),
+              row({ id: 8, title: "Fan is loud", action: "mute_hour" }),
             ]
-          : [row({ id: 8, title: "Fan is loud", muted: reads > 2 })],
+          : [
+              row({
+                id: 8,
+                title: "Fan is loud",
+                action: "mute_hour",
+                muted: reads > 2,
+              }),
+            ],
       );
     },
     "/issues?group=none",
@@ -1643,29 +1988,132 @@ test("after a row's action the focus goes on to the next row, or back to Mute…
       "POST /api/issues/8/mute": { body: row({ id: 8, muted: true }) },
     },
   );
-  await issueLink("Disk is slow");
+  await rowWords("Disk is slow");
   const resolve = within(rowOf("Disk is slow")).getByRole("button", {
     name: "Resolve",
   });
   resolve.focus();
   fireEvent.click(resolve);
+  // The suggestion pressed has gone; Undo is in its place.
   await waitFor(() => {
     expect(document.activeElement).toBe(
-      screen.getByRole("checkbox", { name: "Select Fan is loud" }),
+      within(rowOf("Disk is slow")).getByRole("button", { name: /^Undo/ }),
     );
   });
-  fireEvent.click(
-    within(rowOf("Fan is loud")).getByRole("button", { name: "Mute…" }),
+  await waitFor(() => {
+    expect(screen.getByRole("status")).toHaveTextContent("Resolved 1");
+  });
+  expect(document.activeElement).toBe(
+    within(rowOf("Disk is slow")).getByRole("button", { name: /^Undo/ }),
   );
-  fireEvent.click(screen.getByRole("button", { name: "1 hour" }));
+  // From the opened row, the focus stays on the button pressed.
+  fireEvent.click(await rowWords("Fan is loud"));
+  const well = await waitFor(() => {
+    const found =
+      rowOf("Fan is loud").querySelector<HTMLElement>(".lopen-actions");
+    if (found === null) throw new Error("not opened");
+    return found;
+  });
+  const mute = within(well).getByRole("button", { name: "Mute…" });
+  mute.focus();
+  fireEvent.click(mute);
+  fireEvent.click(within(well).getByRole("button", { name: "1 hour" }));
   await waitFor(() => {
     expect(screen.getByRole("status")).toHaveTextContent("Muted 1");
   });
   await waitFor(() => {
+    expect(doneOf(rowOf("Fan is loud"))).toHaveTextContent("Muted for an hour");
+  });
+  expect(rowOf("Fan is loud").contains(document.activeElement)).toBe(true);
+});
+
+test("after a bulk action on the last row the focus goes to the fold before it, not into its lines", async () => {
+  const key = "4:repair:new";
+  const members = [0, 1].map((n) =>
+    row({
+      id: 30 - n,
+      title: `Repair ${String(n)}`,
+      stream: null,
+      kind: "observation",
+      level: null,
+      fold: key,
+    }),
+  );
+  const last = row({ id: 9, title: "Disk is slow", action: "resolve" });
+  let reads = 0;
+  open(
+    () => {
+      reads += 1;
+      return page(reads === 1 ? [...members, last] : members, {
+        folds: [{ key, label: "5 repairs are open", count: 5 }],
+      });
+    },
+    "/issues?group=host",
+    streamsDashboard(),
+    {
+      "POST /api/issues/9/resolve": {
+        body: row({ id: 9, status: "resolved" }),
+      },
+    },
+  );
+  fireEvent.click(await foldWords(key));
+  expect(
+    screen.getByRole("link", { name: "and 3 more of the same kind" }),
+  ).toBeVisible();
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: "Select Disk is slow" }),
+  );
+  fireEvent.click(
+    within(screen.getByRole("group", { name: "Selected issues" })).getByRole(
+      "button",
+      { name: "Resolve" },
+    ),
+  );
+  // The last row left is the fold itself: its members are lines, not rows.
+  await waitFor(() => {
     expect(document.activeElement).toBe(
-      within(rowOf("Fan is loud")).getByRole("button", { name: "Mute…" }),
+      rowOf("5 repairs are open").querySelector(".lrow-words"),
     );
   });
+});
+
+test("after a bulk action the focus lands on a row's words, where the keys go on", async () => {
+  const rows = [
+    row({ id: 9, title: "Disk is slow" }),
+    row({ id: 8, title: "Fan is loud" }),
+    row({ id: 7, title: "Pool is full" }),
+  ];
+  let reads = 0;
+  open(
+    () => {
+      reads += 1;
+      return page(reads === 1 ? rows : rows.filter((r) => r.id !== 8));
+    },
+    "/issues?group=none",
+    streamsDashboard(),
+    {
+      "POST /api/issues/8/resolve": {
+        body: row({ id: 8, status: "resolved" }),
+      },
+    },
+  );
+  await rowWords("Fan is loud");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Fan is loud" }));
+  fireEvent.click(
+    within(screen.getByRole("group", { name: "Selected issues" })).getByRole(
+      "button",
+      { name: "Resolve" },
+    ),
+  );
+  await waitFor(() => {
+    expect(document.activeElement).toBe(
+      rowOf("Pool is full").querySelector(".lrow-words"),
+    );
+  });
+  fireEvent.keyDown(document.activeElement as HTMLElement, { key: "k" });
+  expect(document.activeElement).toBe(
+    rowOf("Disk is slow").querySelector(".lrow-words"),
+  );
 });
 
 test("the bar comes before the rows and the count of ticked rows is announced", async () => {
@@ -1675,7 +2123,7 @@ test("the bar comes before the rows and the count of ticked rows is announced", 
       row({ id: 8, title: "Fan is loud" }),
     ]),
   );
-  await issueLink("Disk is slow");
+  await rowWords("Disk is slow");
   fireEvent.click(
     screen.getByRole("checkbox", { name: "Select Disk is slow" }),
   );
@@ -1689,8 +2137,8 @@ test("the bar comes before the rows and the count of ticked rows is announced", 
 });
 
 test("each row's buttons are described by the row's title", async () => {
-  open(() => page([row({ id: 9, title: "Disk is slow" })]));
-  await issueLink("Disk is slow");
+  open(() => page([row({ id: 9, title: "Disk is slow", action: "resolve" })]));
+  await rowWords("Disk is slow");
   const resolve = within(rowOf("Disk is slow")).getByRole("button", {
     name: "Resolve",
   });
@@ -1702,19 +2150,24 @@ test("a resolved row offers nothing it cannot do, only Reopen", async () => {
     () => page([row({ id: 9, title: "Fixed one", status: "resolved" })]),
     "/issues?status=resolved&group=none",
   );
-  await issueLink("Fixed one");
+  await rowWords("Fixed one");
+  const slot = rowOf("Fixed one").querySelector(".lrow-do") as HTMLElement;
   expect(
-    within(rowOf("Fixed one"))
+    within(slot)
       .queryAllByRole("button")
-      .map((b) => b.textContent),
-  ).toEqual(["Reopen"]);
+      .map((b) => b.getAttribute("aria-label") ?? b.textContent),
+  ).toEqual(["Reopen", "Open Fixed one"]);
 });
 
 test("the ignore question says only what the hub does", async () => {
-  open(() => page([row({ id: 9, title: "Disk is slow" })]));
-  await issueLink("Disk is slow");
+  open(() =>
+    page([row({ id: 9, title: "Disk is slow", action: "ignore_pattern" })]),
+  );
+  await rowWords("Disk is slow");
   fireEvent.click(
-    within(rowOf("Disk is slow")).getByRole("button", { name: "Ignore…" }),
+    within(rowOf("Disk is slow")).getByRole("button", {
+      name: "Ignore this pattern…",
+    }),
   );
   const confirm = screen.getByRole("group", { name: "Ignore this pattern?" });
   expect(confirm).toHaveTextContent(
@@ -1751,9 +2204,7 @@ test("an open fold is open again on the way back, and the place is used once", a
     "/issues?group=host",
   );
   render(<App />);
-  const fold = await screen.findByRole("button", {
-    name: /12 repairs are open/,
-  });
+  const fold = await rowWords("12 repairs are open");
   expect(fold).toHaveAttribute("aria-expanded", "true");
   await waitFor(() => {
     expect(window.history.state).toEqual({ folds: [key] });
@@ -1768,9 +2219,12 @@ test("the tab's count follows the list after an action", async () => {
   open(
     () => {
       reads += 1;
-      return page(reads === 1 ? [row({ id: 9, title: "Disk is slow" })] : [], {
-        totals: { ...TOTALS, needs: reads === 1 ? 1 : 0 },
-      });
+      return page(
+        reads === 1
+          ? [row({ id: 9, title: "Disk is slow", action: "resolve" })]
+          : [],
+        { totals: { ...TOTALS, needs: reads === 1 ? 1 : 0 } },
+      );
     },
     "/issues?group=none",
     streamsDashboard(),
@@ -1780,17 +2234,19 @@ test("the tab's count follows the list after an action", async () => {
       },
     },
   );
-  await issueLink("Disk is slow");
+  await rowWords("Disk is slow");
   await waitFor(() => {
     expect(document.querySelector(".needs-count")).toHaveTextContent("1");
   });
   fireEvent.click(
     within(rowOf("Disk is slow")).getByRole("button", { name: "Resolve" }),
   );
-  await screen.findByText("No open issues.");
+  // The row is held where it was, saying what was done, while the counts
+  // are the hub's.
   await waitFor(() => {
     expect(document.querySelector(".needs-count")).toBeNull();
   });
+  expect(doneOf(rowOf("Disk is slow"))).toHaveTextContent("Resolved");
 });
 
 test("ticks given before the list draws again all count", async () => {
@@ -1800,7 +2256,7 @@ test("ticks given before the list draws again all count", async () => {
       row({ id: 8, title: "Fan is loud" }),
     ]),
   );
-  await issueLink("Disk is slow");
+  await rowWords("Disk is slow");
   const first = screen.getByRole("checkbox", { name: "Select Disk is slow" });
   const second = screen.getByRole("checkbox", { name: "Select Fan is loud" });
   // Both in one go, as a quick hand or a script does, with no render between.
@@ -1842,13 +2298,16 @@ test("a host's issues with one topic are one row that opens", async () => {
       ),
     "/issues?group=host",
   );
-  const fold = await screen.findByRole("button", {
-    name: /Apple TV connection/,
-  });
-  expect(fold).toHaveTextContent("Related issues");
+  const fold = await foldWords(TOPIC_KEY);
+  expect(fold).toHaveTextContent("Apple TV connection");
   expect(fold).toHaveAttribute("aria-expanded", "false");
+  expect(document.querySelector('li[data-issue="9"]')).toBeNull();
+  expect(document.querySelector('a[href="/issues/9"]')).toBeNull();
   fireEvent.click(fold);
-  expect(screen.getByRole("link", { name: /Connection lost/ })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Connection lost" })).toHaveAttribute(
+    "href",
+    "/issues/9",
+  );
   expect(
     screen.getByRole("link", { name: "and 1 more related" }),
   ).toHaveAttribute(
@@ -1865,7 +2324,7 @@ test("a topic in the address narrows the list and says how to widen it", async (
       ]),
     "/issues?source=1&topic=Apple+TV+connection&group=none",
   );
-  await issueLink("Connection lost");
+  await rowWords("Apple TV connection");
   expect(query(fetched.to("GET /api/issues")[0] as Call).topic).toBe(
     "Apple TV connection",
   );
@@ -1899,6 +2358,7 @@ test("resolving a row with related issues offers to resolve them too", async () 
                 title: "Connection lost",
                 topic: "Apple TV connection",
                 related: 2,
+                action: "resolve",
               }),
             ]
           : [],
@@ -1918,9 +2378,11 @@ test("resolving a row with related issues offers to resolve them too", async () 
       },
     },
   );
-  await issueLink("Connection lost");
+  await rowWords("Apple TV connection");
   fireEvent.click(
-    within(rowOf("Connection lost")).getByRole("button", { name: "Resolve" }),
+    within(rowOf("Apple TV connection")).getByRole("button", {
+      name: "Resolve",
+    }),
   );
   const offer = await screen.findByRole("group", {
     name: "Related issues still open",
@@ -1939,9 +2401,7 @@ test("resolving a row with related issues offers to resolve them too", async () 
   await waitFor(() => {
     expect(screen.getByRole("status")).toHaveTextContent("Resolved 2.");
   });
-  expect(
-    fetched.calls.filter((c) => c.method === "POST").map((c) => c.path),
-  ).toEqual([
+  expect(posted(fetched).map((c) => c.path)).toEqual([
     "/api/issues/9/resolve",
     "/api/issues/8/resolve",
     "/api/issues/7/resolve",
@@ -1987,8 +2447,8 @@ test("a topic's fold stands under its most serious member's state", async () => 
       ),
     "/issues?group=host",
   );
-  const fold = await screen.findByRole("button", { name: /App crash loop/ });
-  expect(fold.querySelector(".m .state")).toHaveTextContent("Serious");
+  const fold = await foldWords("topic:1:app crash loop");
+  expect(fold.querySelector(".lrow-state")).toHaveTextContent("Serious");
 });
 
 test("the offer to resolve related issues is announced", async () => {
@@ -2004,6 +2464,7 @@ test("the offer to resolve related issues is announced", async () => {
                 title: "Connection lost",
                 topic: "Apple TV connection",
                 related: 2,
+                action: "resolve",
               }),
             ]
           : [],
@@ -2017,9 +2478,11 @@ test("the offer to resolve related issues is announced", async () => {
       },
     },
   );
-  await issueLink("Connection lost");
+  await rowWords("Apple TV connection");
   fireEvent.click(
-    within(rowOf("Connection lost")).getByRole("button", { name: "Resolve" }),
+    within(rowOf("Apple TV connection")).getByRole("button", {
+      name: "Resolve",
+    }),
   );
   await waitFor(() => {
     expect(screen.getByRole("status")).toHaveTextContent(
@@ -2042,8 +2505,8 @@ function ungrouped(issues: Body[], more: Parameters<typeof stubApi>[0] = {}) {
 }
 
 async function findRow(title: string): Promise<HTMLElement> {
-  const link = await screen.findByRole("link", { name: new RegExp(title) });
-  return link.closest("li") as HTMLElement;
+  await rowWords(title);
+  return rowOf(title);
 }
 
 test("a row's headline is its topic, else its title, always as text", async () => {
@@ -2052,34 +2515,16 @@ test("a row's headline is its topic, else its title, always as text", async () =
     row({ id: 2, title: "ERROR plain" }),
   ]);
   const topical = await findRow("Tunnel");
-  expect(topical.querySelector(".headline")).toHaveTextContent(
-    "<b>Tunnel</b> down",
+  expect(topical.querySelector(".lrow-headline")).toHaveTextContent(
+    /^<b>Tunnel<\/b> down$/,
   );
-  expect(topical.querySelector(".headline b")).toBeNull();
+  expect(topical.querySelector(".lrow-headline b")).toBeNull();
   expect(
-    (await findRow("ERROR plain")).querySelector(".headline"),
+    (await findRow("ERROR plain")).querySelector(".lrow-headline"),
   ).toHaveTextContent("ERROR plain");
 });
 
-test("a log row with a topic shows its pattern under it; an observation never does", async () => {
-  ungrouped([
-    row({ id: 1, title: "ERROR a", topic: "Tunnel" }),
-    row({
-      id: 2,
-      kind: "observation",
-      level: null,
-      stream: null,
-      title: "A device is offline in Home Assistant: Amp",
-      topic: "Amp offline",
-    }),
-  ]);
-  expect((await findRow("Tunnel")).querySelector(".tmpl")).toHaveTextContent(
-    "ERROR a",
-  );
-  expect((await findRow("Amp offline")).querySelector(".tmpl")).toBeNull();
-});
-
-test("the meta line leads with the severity as a mark and a word", async () => {
+test("the state leads the first line as a mark and a word", async () => {
   ungrouped([
     row({ id: 1, title: "digest one", status: "open", severity: "digest" }),
     row({ id: 2, title: "noise one", status: "open", severity: "ignore" }),
@@ -2088,32 +2533,33 @@ test("the meta line leads with the severity as a mark and a word", async () => {
     row({ id: 5, title: "alert one", status: "open", severity: "alert" }),
   ]);
   const state = async (t: string) =>
-    (await findRow(t)).querySelector(".m .state") as HTMLElement;
+    (await findRow(t)).querySelector(".lrow-l1 .lrow-state") as HTMLElement;
   expect(await state("digest one")).toHaveTextContent("Digest");
   expect(await state("noise one")).toHaveTextContent("Noise");
   expect(await state("serious one")).toHaveTextContent("Serious");
-  expect((await state("serious one")).querySelector(".mark")).toHaveClass(
-    "down",
-  );
+  expect(await state("serious one")).toHaveClass("down");
+  expect((await state("serious one")).querySelector("svg path")).not.toBeNull();
   expect(await state("worse one")).toHaveTextContent("Worse");
   expect(await state("alert one")).toHaveTextContent("Alert");
-  // The severity is no longer a tag beside the title.
-  expect((await findRow("noise one")).querySelector(".t .fact")).toBeNull();
+  // The severity is not a tag beside the headline.
+  expect((await findRow("noise one")).querySelector(".lrow-l1 .fact")).toBe(
+    null,
+  );
 });
 
-test("the right column says whether it is still happening and how often it was seen", async () => {
+test("the rate is read by the hub's clock, and a row last seen hours ago says when", async () => {
   const now = Date.now();
   ungrouped([
     row({ id: 1, title: "live one", last_seen_ms: now - 5 * MIN, count: 591 }),
-    row({ id: 2, title: "ahead one", last_seen_ms: now + 10 * MIN }),
     row({ id: 3, title: "old one", last_seen_ms: now - 2 * H - MIN }),
   ]);
-  const when = async (t: string) =>
-    (await findRow(t)).querySelector(".when") as HTMLElement;
-  expect(await when("live one")).toHaveTextContent("Still happening");
-  expect(await when("live one")).toHaveTextContent("591 seen");
-  expect(await when("ahead one")).toHaveTextContent("Still happening");
-  expect(await when("old one")).toHaveTextContent("Last 2 h ago");
+  const rate = async (t: string) =>
+    (await findRow(t)).querySelector(".lrow-rate") as HTMLElement;
+  expect(await rate("live one")).toHaveTextContent("1 in 24 h");
+  expect(
+    (await findRow("live one")).querySelector(".lrow-aside"),
+  ).toHaveTextContent("591 seen");
+  expect(await rate("old one")).toHaveTextContent("Last 2 h ago");
   expect(
     (await findRow("live one")).querySelectorAll(".strip .h"),
   ).toHaveLength(24);
@@ -2133,7 +2579,7 @@ test("the model's suggestion is the row's first action, in the page's words", as
     row({ id: 5, title: "plain", status: "open", action: null }),
   ]);
   const first = async (t: string) =>
-    (await findRow(t)).querySelector<HTMLElement>(".row-actions .sug");
+    (await findRow(t)).querySelector<HTMLElement>(".lrow-suggest");
   expect(await first("mute me")).toHaveTextContent("Mute for a day");
   expect(await first("resolve me")).toHaveTextContent("Resolve");
   expect(
@@ -2158,7 +2604,7 @@ test("a suggested ignore asks first", async () => {
     }),
   ]);
   fireEvent.click(
-    (await findRow("ignore me")).querySelector(".sug") as HTMLElement,
+    (await findRow("ignore me")).querySelector(".lrow-suggest") as HTMLElement,
   );
   expect(
     await screen.findByRole("heading", { name: "Ignore this pattern?" }),
@@ -2173,7 +2619,7 @@ test("a suggested pin posts it", async () => {
     },
   );
   fireEvent.click(
-    (await findRow("noise me")).querySelector(".sug") as HTMLElement,
+    (await findRow("noise me")).querySelector(".lrow-suggest") as HTMLElement,
   );
   await waitFor(() => {
     expect(fetched.to("POST /api/issues/4/pin")[0]?.body).toEqual({
@@ -2193,7 +2639,9 @@ test("copy details for your agent reads them and copies them", async () => {
       body: { ...row({ id: 7 }), agent_details: "The details." },
     },
   });
-  const button = (await findRow("fix me")).querySelector(".sug") as HTMLElement;
+  const button = (await findRow("fix me")).querySelector(
+    ".lrow-suggest",
+  ) as HTMLElement;
   expect(button).toHaveTextContent("Copy details for your agent");
   fireEvent.click(button);
   await waitFor(() => {
@@ -2201,7 +2649,719 @@ test("copy details for your agent reads them and copies them", async () => {
   });
 });
 
-test("a fold row leads with its topic and counts its related issues", async () => {
+// --- what was done, and Undo --------------------------------------------------------------
+
+// The titles of a group's rows, in order.
+function titlesIn(bucket: string): string[] {
+  const group = document.querySelector(`.igroup.${bucket}`);
+  return [
+    ...(group?.querySelectorAll(".lrow[data-issue] .lrow-headline") ?? []),
+  ].map((h) => h.textContent);
+}
+
+function doneOf(li: HTMLElement): HTMLElement | null {
+  return li.querySelector<HTMLElement>(".lrow-done");
+}
+
+// Presses a row's Undo once the list has finished what it was doing.
+async function pressUndo(title: string) {
+  const undo = await waitFor(() => {
+    const found = within(rowOf(title)).getByRole("button", { name: /^Undo/ });
+    expect(found).not.toHaveAttribute("aria-disabled");
+    return found;
+  });
+  fireEvent.click(undo);
+}
+
+test("an accepted suggestion shows what was done and Undo, and the row stays where it was", async () => {
+  let reads = 0;
+  const proxy = row({ id: 9, title: "Proxy drops", action: "mute_week" });
+  const fan = row({ id: 8, title: "Fan is loud" });
+  const fetched = open(
+    () => {
+      reads += 1;
+      // Muted, the hub no longer lists it first.
+      return page(reads === 1 ? [proxy, fan] : [fan]);
+    },
+    "/issues?group=none",
+    streamsDashboard(),
+    {
+      "POST /api/issues/9/mute": {
+        body: row({ id: 9, title: "Proxy drops", muted: true }),
+      },
+    },
+  );
+  const li = await findRow("Proxy drops");
+  fireEvent.click(within(li).getByRole("button", { name: "Mute for a week" }));
+  await waitFor(() => {
+    expect(doneOf(rowOf("Proxy drops"))).toHaveTextContent("Muted for a week");
+  });
+  await waitFor(() => {
+    expect(fetched.to("GET /api/issues")).toHaveLength(2);
+  });
+  const kept = rowOf("Proxy drops");
+  expect(
+    [...document.querySelectorAll<HTMLElement>(".lrow[data-issue]")].map(
+      (r) => r.dataset.issue,
+    ),
+  ).toEqual(["9", "8"]);
+  expect(kept.querySelector(".lrow-suggest")).toBeNull();
+  expect(within(kept).getByRole("button", { name: /^Undo/ })).toBeVisible();
+  // As it was before the press: no mute is said beside its headline.
+  expect(kept.querySelector(".lrow-l1 .fact")).toBeNull();
+  // The toast is kept, with its own offer.
+  expect(toast()).toHaveTextContent("Muted 1 for a week.");
+  // The row says it, so the list's own line is only heard.
+  const result = document.querySelector(".result") as HTMLElement;
+  expect(result.textContent).not.toBe("");
+  expect(result).toHaveClass("sr");
+});
+
+test("Undo puts the row back as it was", async () => {
+  let muted = false;
+  const fetched = open(
+    () =>
+      page([row({ id: 9, title: "Proxy drops", action: "mute_week", muted })]),
+    "/issues?group=none",
+    streamsDashboard(),
+    {
+      "POST /api/issues/9/mute": () => {
+        muted = true;
+        return { body: row({ id: 9, title: "Proxy drops", muted: true }) };
+      },
+      "POST /api/issues/9/unmute": () => {
+        muted = false;
+        return { body: row({ id: 9, title: "Proxy drops" }) };
+      },
+    },
+  );
+  fireEvent.click(
+    within(await findRow("Proxy drops")).getByRole("button", {
+      name: "Mute for a week",
+    }),
+  );
+  await pressUndo("Proxy drops");
+  await waitFor(() => {
+    expect(doneOf(rowOf("Proxy drops"))).toBeNull();
+  });
+  expect(fetched.to("POST /api/issues/9/unmute")).toHaveLength(1);
+  await waitFor(() => {
+    expect(fetched.to("GET /api/issues")).toHaveLength(3);
+  });
+  expect(rowOf("Proxy drops").querySelector(".lrow-suggest")).toHaveTextContent(
+    "Mute for a week",
+  );
+});
+
+test("a suggested ignore says the rule was added, and Undo removes it and reopens", async () => {
+  const fetched = ungrouped(
+    [row({ id: 3, title: "ignore me", action: "ignore_pattern" })],
+    {
+      "POST /api/issues/3/ignore": {
+        body: { ...row({ id: 3, status: "resolved" }), rule_id: 31 },
+      },
+      "DELETE /api/ignore-rules/31": { status: 204 },
+      "POST /api/issues/3/reopen": {
+        body: { ...row({ id: 3 }), changed: true },
+      },
+    },
+  );
+  fireEvent.click(
+    (await findRow("ignore me")).querySelector(".lrow-suggest") as HTMLElement,
+  );
+  press("Ignore the pattern");
+  await waitFor(() => {
+    expect(doneOf(rowOf("ignore me"))).toHaveTextContent("Ignore rule added");
+  });
+  await pressUndo("ignore me");
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/3/reopen")).toHaveLength(1);
+  });
+  expect(
+    fetched.calls
+      .filter((c) => c.method !== "GET" && c.path !== "/api/issues/looked")
+      .map((c) => `${c.method} ${c.path}`),
+  ).toEqual([
+    "POST /api/issues/3/ignore",
+    "DELETE /api/ignore-rules/31",
+    "POST /api/issues/3/reopen",
+  ]);
+});
+
+test("a press in the opened row marks the row done the same way", async () => {
+  ungrouped([row({ id: 9, title: "Disk is slow", action: "resolve" })], {
+    "GET /api/issues/9": detailOf({ id: 9, title: "Disk is slow" }),
+    "POST /api/issues/9/resolve": {
+      body: { ...row({ id: 9, status: "resolved" }), changed: true },
+    },
+  });
+  fireEvent.click(await rowWords("Disk is slow"));
+  const well = await waitFor(() => {
+    const found =
+      rowOf("Disk is slow").querySelector<HTMLElement>(".lopen-actions");
+    if (found === null) throw new Error("not opened");
+    return found;
+  });
+  fireEvent.click(within(well).getByRole("button", { name: "Resolve" }));
+  await waitFor(() => {
+    expect(doneOf(rowOf("Disk is slow"))).toHaveTextContent("Resolved");
+  });
+  expect(
+    within(rowOf("Disk is slow")).getByRole("button", { name: /^Undo/ }),
+  ).toBeVisible();
+});
+
+test("a bulk action from the bar marks no row", async () => {
+  ungrouped([row({ id: 9, title: "Disk is slow", action: "resolve" })], {
+    "POST /api/issues/9/resolve": {
+      body: { ...row({ id: 9, status: "resolved" }), changed: true },
+    },
+  });
+  await findRow("Disk is slow");
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: "Select Disk is slow" }),
+  );
+  fireEvent.click(
+    within(screen.getByRole("group", { name: "Selected issues" })).getByRole(
+      "button",
+      { name: "Resolve" },
+    ),
+  );
+  await waitFor(() => {
+    expect(screen.getByRole("status")).toHaveTextContent("Resolved 1.");
+  });
+  expect(document.querySelector(".lrow-done")).toBeNull();
+});
+
+test('a copy shows "Details copied" and no Undo', async () => {
+  const writeText = vi.fn(() => Promise.resolve());
+  Object.defineProperty(navigator, "clipboard", {
+    value: { writeText },
+    configurable: true,
+  });
+  ungrouped([row({ id: 7, title: "fix me", action: "fix" })], {
+    "GET /api/issues/7": {
+      body: { ...row({ id: 7 }), agent_details: "The details." },
+    },
+  });
+  fireEvent.click(
+    (await findRow("fix me")).querySelector(".lrow-suggest") as HTMLElement,
+  );
+  await waitFor(() => {
+    expect(doneOf(rowOf("fix me"))).toHaveTextContent("Details copied");
+  });
+  expect(
+    within(rowOf("fix me")).queryByRole("button", { name: /^Undo/ }),
+  ).toBeNull();
+});
+
+test("details that could not be copied mark nothing done", async () => {
+  Object.defineProperty(navigator, "clipboard", {
+    value: { writeText: () => Promise.reject(new Error("No.")) },
+    configurable: true,
+  });
+  ungrouped([row({ id: 7, title: "fix me", action: "fix" })], {
+    "GET /api/issues/7": {
+      body: { ...row({ id: 7 }), agent_details: "The details." },
+    },
+  });
+  fireEvent.click(
+    (await findRow("fix me")).querySelector(".lrow-suggest") as HTMLElement,
+  );
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("could not be copied");
+  });
+  expect(doneOf(rowOf("fix me"))).toBeNull();
+});
+
+type MovingHub = {
+  fetched: ReturnType<typeof open>;
+  liveReads: () => number;
+};
+
+// Muted, the hub would put the proxy's issue under Can wait.
+function movingHub(): MovingHub {
+  const attention = (last: number) => ({
+    body: {
+      needs: 0,
+      last_run_ms: last,
+      next_run_ms: Date.now() + 10 * 60_000,
+      interval_seconds: 300,
+    },
+  });
+  let muted = false;
+  let live = 0;
+  const proxy = () =>
+    row({
+      id: 9,
+      title: "Proxy drops",
+      status: "open",
+      action: "mute_week",
+      muted,
+    });
+  const fan = row({ id: 8, title: "Fan is loud", status: "open" });
+  const fetched = open(
+    (call) => {
+      if (query(call).bucket === "live") live += 1;
+      return byBucket(
+        muted ? { live: [fan], wait: [proxy()] } : { live: [proxy(), fan] },
+      )(call);
+    },
+    "/issues",
+    streamsDashboard(),
+    {
+      "GET /api/attention": [
+        attention(1_000),
+        attention(2_000),
+        attention(3_000),
+      ],
+      "POST /api/issues/9/mute": () => {
+        muted = true;
+        return { body: proxy() };
+      },
+      "POST /api/issues/9/unmute": () => {
+        muted = false;
+        return { body: proxy() };
+      },
+    },
+  );
+  return { fetched, liveReads: () => live };
+}
+
+async function muteProxy(hub: MovingHub) {
+  await rowWords("Proxy drops");
+  await waitFor(() => {
+    expect(hub.fetched.to("GET /api/attention").length).toBeGreaterThanOrEqual(
+      1,
+    );
+  });
+  fireEvent.click(
+    within(rowOf("Proxy drops")).getByRole("button", {
+      name: "Mute for a week",
+    }),
+  );
+  await waitFor(() => {
+    expect(doneOf(rowOf("Proxy drops"))).toHaveTextContent("Muted for a week");
+  });
+}
+
+// The hub reads once more, and the list after it.
+async function hubReads(hub: MovingHub, times: number) {
+  const before = hub.liveReads();
+  fireEvent.focus(window);
+  await waitFor(() => {
+    expect(hub.fetched.to("GET /api/attention").length).toBeGreaterThanOrEqual(
+      times,
+    );
+  });
+  await waitFor(() => {
+    expect(hub.liveReads()).toBeGreaterThan(before);
+  });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+}
+
+test("a hub read while a row shows what was done neither moves nor doubles it", async () => {
+  const hub = movingHub();
+  await muteProxy(hub);
+  expect(titlesIn("live")).toEqual(["Proxy drops", "Fan is loud"]);
+  await hubReads(hub, 2);
+  expect(titlesIn("live")).toEqual(["Proxy drops", "Fan is loud"]);
+  expect(titlesIn("wait")).toEqual([]);
+  expect(document.querySelectorAll('.lrow[data-issue="9"]')).toHaveLength(1);
+  expect(doneOf(rowOf("Proxy drops"))).toHaveTextContent("Muted for a week");
+});
+
+test("the next read after that clears the slot", async () => {
+  const hub = movingHub();
+  await muteProxy(hub);
+  await hubReads(hub, 2);
+  await hubReads(hub, 3);
+  await waitFor(() => {
+    expect(titlesIn("live")).toEqual(["Fan is loud"]);
+  });
+  expect(titlesIn("wait")).toEqual(["Proxy drops"]);
+  expect(document.querySelector(".lrow-done")).toBeNull();
+});
+
+test("a row held with what was done does not deepen its group's next reads", async () => {
+  let muted = false;
+  const lives = Array.from({ length: 14 }, (_, n) =>
+    row({
+      id: 100 - n,
+      title: `Live ${String(n)}`,
+      status: "open",
+      action: n === 0 ? "mute_week" : null,
+    }),
+  );
+  const fetched = open(
+    (call) => {
+      const q = query(call);
+      const live = muted ? lives.slice(1) : lives;
+      const wait = muted ? [{ ...lives[0], muted: true }] : [];
+      const rows = q.bucket === "wait" ? wait : q.bucket === "live" ? live : [];
+      const limit = Number(q.limit ?? "50");
+      const body = byBucket({ live, wait })(call).body as Record<
+        string,
+        unknown
+      >;
+      return {
+        body: {
+          ...body,
+          issues: rows.slice(0, limit),
+          cursor: rows.length > limit ? "next" : null,
+        },
+      };
+    },
+    "/issues",
+    streamsDashboard(),
+    {
+      "POST /api/issues/100/mute": () => {
+        muted = true;
+        return { body: { ...lives[0], muted: true } };
+      },
+    },
+  );
+  await rowWords("Live 0");
+  fireEvent.click(
+    within(rowOf("Live 0")).getByRole("button", { name: "Mute for a week" }),
+  );
+  await waitFor(() => {
+    expect(doneOf(rowOf("Live 0"))).toHaveTextContent("Muted for a week");
+  });
+  const liveLimits = () =>
+    fetched
+      .to("GET /api/issues")
+      .map(query)
+      .filter((q) => q.bucket === "live")
+      .map((q) => q.limit);
+  for (let n = 0; n < 2; n++) {
+    const before = liveLimits().length;
+    fireEvent.focus(window);
+    await waitFor(() => {
+      expect(liveLimits().length).toBeGreaterThan(before);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+  }
+  expect(new Set(liveLimits())).toEqual(new Set(["10"]));
+  // The held row and the ten the hub reads; the rest are Show more's.
+  expect(titlesIn("live")).toHaveLength(11);
+  expect(
+    screen.getByRole("button", { name: /^Show 3 more/ }),
+  ).toBeInTheDocument();
+});
+
+test("a group's only row stays with what was done though the hub now counts the group empty", async () => {
+  let muted = false;
+  const proxy = () =>
+    row({
+      id: 9,
+      title: "Proxy drops",
+      status: "open",
+      action: "mute_week",
+      muted,
+    });
+  open(
+    (call) =>
+      byBucket(muted ? { aside: [proxy()] } : { live: [proxy()] })(call),
+    "/issues",
+    streamsDashboard(),
+    {
+      "POST /api/issues/9/mute": () => {
+        muted = true;
+        return { body: proxy() };
+      },
+    },
+  );
+  await rowWords("Proxy drops");
+  fireEvent.click(
+    within(rowOf("Proxy drops")).getByRole("button", {
+      name: "Mute for a week",
+    }),
+  );
+  await waitFor(() => {
+    expect(doneOf(rowOf("Proxy drops"))).toHaveTextContent("Muted for a week");
+  });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(titlesIn("live")).toEqual(["Proxy drops"]);
+  expect(document.querySelector(".igroup.live .lhead-count")).toHaveTextContent(
+    "1 issue",
+  );
+  // The group it counts has its tick box, as every group shown does.
+  expect(
+    screen.getByRole("checkbox", {
+      name: "Select every issue in Still happening",
+    }),
+  ).toBeInTheDocument();
+  expect(
+    within(rowOf("Proxy drops")).getByRole("button", { name: /^Undo/ }),
+  ).toBeVisible();
+});
+
+const VERDICT = {
+  summary: "It stopped.",
+  cause: null,
+  next_step: null,
+  by: "model",
+  model: "m",
+  note: null,
+  at_ms: null,
+  model_severity: null,
+  base: "digest",
+  action: "resolve",
+  action_reason: "It stopped.",
+};
+
+// A row resolved from its suggestion, then opened in place.
+async function resolvedThenOpened(
+  more: Parameters<typeof stubApi>[0] = {},
+): Promise<{ fetched: ReturnType<typeof open>; well: HTMLElement }> {
+  const fetched = ungrouped(
+    [row({ id: 9, title: "Disk is slow", status: "open", action: "resolve" })],
+    {
+      "GET /api/issues/9": detailOf({
+        id: 9,
+        title: "Disk is slow",
+        assessment: VERDICT,
+      }),
+      "POST /api/issues/9/resolve": {
+        body: { ...row({ id: 9, status: "resolved" }), changed: true },
+      },
+      ...more,
+    },
+  );
+  fireEvent.click(
+    within(await findRow("Disk is slow")).getByRole("button", {
+      name: "Resolve",
+    }),
+  );
+  await waitFor(() => {
+    expect(doneOf(rowOf("Disk is slow"))).toHaveTextContent("Resolved");
+  });
+  await waitFor(() => {
+    expect(
+      within(rowOf("Disk is slow")).getByRole("button", { name: /^Undo/ }),
+    ).not.toHaveAttribute("aria-disabled");
+  });
+  fireEvent.click(await rowWords("Disk is slow"));
+  const well = await waitFor(() => {
+    const found =
+      rowOf("Disk is slow").querySelector<HTMLElement>(".lopen-actions");
+    if (found === null) throw new Error("not opened");
+    return found;
+  });
+  return { fetched, well };
+}
+
+test("a kept row's opened well acts on what the hub answered, and offers no suggestion", async () => {
+  const { well } = await resolvedThenOpened();
+  expect(within(well).getByRole("button", { name: "Reopen" })).toBeVisible();
+  expect(within(well).queryByRole("button", { name: "Resolve" })).toBeNull();
+  expect(within(well).queryByRole("button", { name: "Mute…" })).toBeNull();
+  expect(rowOf("Disk is slow").querySelector(".lopen-suggested")).toBeNull();
+  // The closed line is still drawn as it was.
+  expect(
+    rowOf("Disk is slow").querySelector(".lrow-state"),
+  ).not.toHaveTextContent("Resolved");
+});
+
+test("an action on a kept row that changes nothing keeps its slot and its Undo", async () => {
+  const { fetched, well } = await resolvedThenOpened({
+    "POST /api/issues/9/reopen": {
+      body: { ...row({ id: 9, status: "resolved" }), changed: false },
+    },
+  });
+  fireEvent.click(within(well).getByRole("button", { name: "Reopen" }));
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/9/reopen")).toHaveLength(1);
+  });
+  await waitFor(() => {
+    expect(screen.getByRole("status")).toHaveTextContent("1 skipped.");
+  });
+  expect(doneOf(rowOf("Disk is slow"))).toHaveTextContent("Resolved");
+  expect(
+    within(rowOf("Disk is slow")).getByRole("button", { name: /^Undo/ }),
+  ).toBeVisible();
+});
+
+test("an action on a kept row that fails keeps its slot and its Undo", async () => {
+  const { fetched, well } = await resolvedThenOpened({
+    "POST /api/issues/9/reopen": { status: 500, body: { detail: "No." } },
+  });
+  fireEvent.click(within(well).getByRole("button", { name: "Reopen" }));
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/9/reopen")).toHaveLength(1);
+  });
+  await waitFor(() => {
+    expect(screen.getByRole("status")).toHaveTextContent("1 failed");
+  });
+  expect(doneOf(rowOf("Disk is slow"))).toHaveTextContent("Resolved");
+  expect(
+    within(rowOf("Disk is slow")).getByRole("button", { name: /^Undo/ }),
+  ).toBeVisible();
+});
+
+test("a mute's Undo when the row was already muted puts that mute back", async () => {
+  const fetched = ungrouped(
+    [
+      row({
+        id: 9,
+        title: "Proxy drops",
+        action: "mute_week",
+        muted: true,
+        muted_until_ms: null,
+      }),
+    ],
+    {
+      "POST /api/issues/9/mute": {
+        body: row({ id: 9, muted: true, muted_until_ms: Date.now() }),
+      },
+    },
+  );
+  fireEvent.click(
+    within(await findRow("Proxy drops")).getByRole("button", {
+      name: "Mute for a week",
+    }),
+  );
+  await pressUndo("Proxy drops");
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/9/mute")).toHaveLength(2);
+  });
+  expect(fetched.to("POST /api/issues/9/mute")[1]?.body).toEqual({
+    for_minutes: null,
+  });
+  expect(fetched.to("POST /api/issues/9/unmute")).toHaveLength(0);
+});
+
+test("an Undo pressed after one of the hub's reads still works", async () => {
+  const hub = movingHub();
+  await muteProxy(hub);
+  await hubReads(hub, 2);
+  await pressUndo("Proxy drops");
+  await waitFor(() => {
+    expect(hub.fetched.to("POST /api/issues/9/unmute")).toHaveLength(1);
+  });
+  await waitFor(() => {
+    expect(document.querySelector(".lrow-done")).toBeNull();
+  });
+});
+
+test("a kept row is held out of a fold a later read makes of its relatives", async () => {
+  const key = "topic:1:tunnel";
+  const member = (id: number, title: string) =>
+    row({ id, title, topic: null, fold: key, action: "resolve" });
+  let resolved = false;
+  const fetched = open(
+    () =>
+      resolved
+        ? page(
+            [member(9, "ERROR a"), member(8, "ERROR b"), member(7, "ERROR c")],
+            { folds: [{ key, label: "Tunnel", count: 3 }] },
+          )
+        : page([member(9, "ERROR a"), member(8, "ERROR b")]),
+    "/issues?group=host",
+    streamsDashboard(),
+    {
+      "POST /api/issues/9/resolve": () => {
+        resolved = true;
+        return {
+          body: { ...row({ id: 9, status: "resolved" }), changed: true },
+        };
+      },
+      "POST /api/issues/9/reopen": {
+        body: { ...row({ id: 9 }), changed: true },
+      },
+    },
+  );
+  fireEvent.click(
+    within(await findRow("ERROR a")).getByRole("button", { name: "Resolve" }),
+  );
+  await waitFor(() => {
+    expect(fetched.to("GET /api/issues")).toHaveLength(2);
+  });
+  await waitFor(() => {
+    expect(document.querySelector(`li[data-fold="${key}"]`)).not.toBeNull();
+  });
+  const kept = document.querySelector<HTMLElement>('li.lrow[data-issue="9"]');
+  expect(kept).not.toBeNull();
+  expect(doneOf(kept as HTMLElement)).toHaveTextContent("Resolved");
+  await pressUndo("ERROR a");
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/9/reopen")).toHaveLength(1);
+  });
+});
+
+test("undoLast takes back the latest change, then the one before", async () => {
+  let value: ListActionsValue | null = null;
+  // The list's own value is read as Preact makes its provider; the hook
+  // that was there is kept, called and put back.
+  const saved = Object.getOwnPropertyDescriptor(options, "vnode");
+  const before = saved?.value as ((vnode: VNode) => void) | undefined;
+  options.vnode = (vnode) => {
+    if (vnode.type === ListActions.Provider) {
+      value = (vnode.props as unknown as { value: ListActionsValue }).value;
+    }
+    before?.(vnode);
+  };
+  onTestFinished(() => {
+    if (saved === undefined) delete options.vnode;
+    else Object.defineProperty(options, "vnode", saved);
+  });
+  const fetched = ungrouped(
+    [
+      row({ id: 9, title: "Disk is slow", action: "resolve" }),
+      row({ id: 8, title: "Fan is loud", action: "mute_hour" }),
+    ],
+    {
+      "POST /api/issues/9/resolve": {
+        body: { ...row({ id: 9, status: "resolved" }), changed: true },
+      },
+      "POST /api/issues/9/reopen": {
+        body: { ...row({ id: 9 }), changed: true },
+      },
+      "POST /api/issues/8/mute": { body: row({ id: 8, muted: true }) },
+      "POST /api/issues/8/unmute": { body: row({ id: 8 }) },
+    },
+  );
+  const ready = async (title: string) => {
+    await waitFor(() => {
+      expect(
+        within(rowOf(title)).getByRole("button", { name: /^Undo/ }),
+      ).not.toHaveAttribute("aria-disabled");
+    });
+  };
+  fireEvent.click(
+    within(await findRow("Disk is slow")).getByRole("button", {
+      name: "Resolve",
+    }),
+  );
+  await ready("Disk is slow");
+  fireEvent.click(
+    within(rowOf("Fan is loud")).getByRole("button", {
+      name: "Mute for an hour",
+    }),
+  );
+  await ready("Fan is loud");
+  const take = () => {
+    value?.undoLast();
+  };
+  take();
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/8/unmute")).toHaveLength(1);
+  });
+  await waitFor(() => {
+    expect(doneOf(rowOf("Fan is loud"))).toBeNull();
+  });
+  expect(fetched.to("POST /api/issues/9/reopen")).toHaveLength(0);
+  await waitFor(() => {
+    expect(value?.busy).toBe(false);
+  });
+  take();
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/9/reopen")).toHaveLength(1);
+  });
+});
+
+test("a fold row leads with its topic and its lead's summary over the members' hours", async () => {
   const now = Date.now();
   const members = [
     row({
@@ -2228,18 +3388,18 @@ test("a fold row leads with its topic and counts its related issues", async () =
       }),
     "/issues?group=host",
   );
-  const fold = (await screen.findByRole("button", { name: /Tunnel/ })).closest(
-    "li",
-  ) as HTMLElement;
-  expect(fold.querySelector(".s")).toHaveTextContent(
-    "2 related issues. The tunnel dropped.",
+  const fold = (await foldWords("topic:1:tunnel")).closest("li") as HTMLElement;
+  expect(fold.querySelector(".lrow-headline")).toHaveTextContent("Tunnel");
+  expect(fold.querySelector(".lrow-count")).toHaveTextContent("2");
+  expect(fold.querySelector(".lrow-summary")?.textContent).toBe(
+    "The tunnel dropped.",
   );
   expect(fold.querySelector(".strip .h:last-child")).toHaveClass("s3");
 });
 
 // --- by what to do ------------------------------------------------------------------------
 
-test("each group has its heading, count and line; an empty Needs you is one line", async () => {
+test("each group has its heading, count and line; an empty Needs you is not shown", async () => {
   open(
     byBucket({
       live: [
@@ -2256,25 +3416,428 @@ test("each group has its heading, count and line; an empty Needs you is one line
     }),
     "/issues",
   );
-  await issueLink("Live one");
-  expect(screen.getByText(/Needs you/).closest(".needs-empty")).not.toBeNull();
-  expect(document.querySelector(".needs-empty")).toHaveTextContent(
-    "Needs you · nothing right now. Alerts and anything that gets worse appear here first.",
-  );
+  await rowWords("Live one");
+  expect(document.querySelector(".needs-empty")).toBeNull();
+  expect(screen.queryByText(/Needs you/)).toBeNull();
   const live = screen
     .getByRole("heading", { level: 2, name: "Still happening" })
     .closest("section") as HTMLElement;
   expect(live).toHaveTextContent("1 issue");
-  expect(live).toHaveTextContent("Going to the digest, seen in the last hour.");
-  expect(
-    screen
-      .getByRole("heading", { level: 1, name: "Issues" })
-      .closest(".page-head"),
-  ).toHaveTextContent(
-    "Nothing needs you. 1 is still happening and 1 can wait for the digest.",
+  expect(live.querySelector(".lhead-line")).toHaveTextContent(
+    "Seen in the last hour. The digest covers them.",
   );
+  // The title is the verdict, with no dot on a quiet day.
+  const title = screen.getByRole("heading", { level: 1 });
+  expect(title).toHaveTextContent(/^Nothing needs you\.$/);
+  expect(document.querySelector(".ihead-dot")).toBeNull();
+  expect(document.title).toMatch(/^(\(\d+\) )?Issues · Panoptes$/);
   // A quiet day has no amber on the page.
   expect(document.querySelector(".igroup.needs")).toBeNull();
+});
+
+test("the title is the verdict, with the amber dot when issues need the owner", async () => {
+  open(
+    byBucket({
+      needs: [row({ id: 1, title: "Loop", hard_rule: true }), row({ id: 2 })],
+      live: [row({ id: 3, title: "Live one", status: "open" })],
+    }),
+    "/issues",
+  );
+  await rowWords("Loop");
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+    /^2 issues need you\.$/,
+  );
+  expect(document.querySelector(".ihead h1 .ihead-dot")).not.toBeNull();
+});
+
+test("the groups that hold anything are jump links in order, Needs you left out", async () => {
+  open(
+    byBucket({
+      needs: [row({ id: 1, title: "Loop" })],
+      live: [row({ id: 2, title: "Live one", status: "open" })],
+      stopped: [row({ id: 3, title: "Stopped one", status: "open" })],
+      aside: [row({ id: 4, title: "Aside one", status: "open" })],
+    }),
+    "/issues",
+  );
+  await rowWords("Loop");
+  const jumps = document.querySelector(".ihead-jumps") as HTMLElement;
+  expect(
+    within(jumps)
+      .getAllByRole("link")
+      .map((a) => a.textContent),
+  ).toEqual(["1 still happening", "1 stopped", "1 set aside"]);
+});
+
+test("a jump moves focus to its group's heading", async () => {
+  open(
+    byBucket({
+      live: [row({ id: 2, title: "Live one", status: "open" })],
+      wait: [row({ id: 3, title: "Waiting one", status: "open" })],
+    }),
+    "/issues",
+  );
+  await rowWords("Live one");
+  fireEvent.click(screen.getByRole("link", { name: "1 can wait" }));
+  expect(document.activeElement).toBe(
+    screen.getByRole("heading", { level: 2, name: "Can wait" }),
+  );
+  // The address keeps the filters, not an anchor.
+  expect(window.location.hash).toBe("");
+});
+
+const LOOKED = new Date(2026, 10, 19, 18, 4).getTime();
+
+function withTotals(
+  base: (call: Call) => Reply,
+  more: Body,
+): (call: Call) => Reply {
+  return (call) => {
+    const body = base(call).body as Body;
+    return { body: { ...body, totals: { ...(body.totals as Body), ...more } } };
+  };
+}
+
+test("the list asks for the counts since that look, on one of its reads", async () => {
+  const fetched = open(
+    withTotals(
+      byBucket({ live: [row({ id: 2, title: "Live one", status: "open" })] }),
+      { since: { needs: 2, new: 1, stopped: 2 } },
+    ),
+    "/issues",
+    streamsDashboard(),
+    { "POST /api/issues/looked": { body: { since_ms: LOOKED } } },
+  );
+  await rowWords("Live one");
+  const reads = fetched.to("GET /api/issues").map(query);
+  expect(reads.filter((q) => q.since === String(LOOKED))).toHaveLength(1);
+  expect(reads.filter((q) => q.since !== undefined)).toHaveLength(1);
+  expect(
+    (await screen.findByText(/^Since you last looked/)).textContent,
+  ).toMatch(/: 2 need you, 1 is new and 2 have stopped\.$/);
+});
+
+test("there is no since line on the first visit", async () => {
+  const fetched = open(
+    byBucket({ live: [row({ id: 2, title: "Live one", status: "open" })] }),
+    "/issues",
+    streamsDashboard(),
+    { "POST /api/issues/looked": { body: { since_ms: null } } },
+  );
+  await rowWords("Live one");
+  expect(document.querySelector(".ihead-since")).toBeNull();
+  expect(
+    fetched.to("GET /api/issues").some((c) => query(c).since !== undefined),
+  ).toBe(false);
+});
+
+test("a look that moves since reads the list again, but not while a row is ticked", async () => {
+  const later = LOOKED + 3 * 60 * MIN;
+  const fetched = open(
+    byBucket({ live: [row({ id: 2, title: "Live one", status: "open" })] }),
+    "/issues",
+    streamsDashboard(),
+    {
+      "POST /api/issues/looked": [
+        { body: { since_ms: LOOKED } },
+        { body: { since_ms: later } },
+      ],
+    },
+  );
+  const sinceReads = () =>
+    fetched
+      .to("GET /api/issues")
+      .filter((c) => query(c).since === String(later));
+  await rowWords("Live one");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Live one" }));
+  document.dispatchEvent(new Event("visibilitychange"));
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/looked")).toHaveLength(2);
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(sinceReads()).toHaveLength(0);
+  // Once the tick is taken off, the read that waited is made.
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Live one" }));
+  await waitFor(() => {
+    expect(sinceReads()).toHaveLength(1);
+  });
+});
+
+test("a list read under an old look is read again for the new one", async () => {
+  const later = LOOKED + 3 * 60 * MIN;
+  const fetched = open(
+    byBucket({ live: [row({ id: 2, title: "Live one", status: "open" })] }),
+    "/issues",
+    streamsDashboard(),
+    {
+      "POST /api/issues/looked": [
+        { body: { since_ms: LOOKED } },
+        { body: { since_ms: later } },
+      ],
+    },
+  );
+  // The first reads are held until the second look has been answered.
+  const stubbed = globalThis.fetch;
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let held = 0;
+  vi.stubGlobal("fetch", (input: string, init?: RequestInit) => {
+    if (input.startsWith("/api/issues?") && held >= 0) {
+      held += 1;
+      return gate.then(() => stubbed(input, init));
+    }
+    return stubbed(input, init);
+  });
+  await waitFor(() => {
+    expect(held).toBeGreaterThan(0);
+  });
+  document.dispatchEvent(new Event("visibilitychange"));
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/looked")).toHaveLength(2);
+  });
+  held = -1;
+  release();
+  await rowWords("Live one");
+  await waitFor(() => {
+    expect(
+      fetched
+        .to("GET /api/issues")
+        .some((c) => query(c).since === String(later)),
+    ).toBe(true);
+  });
+});
+
+test("the head keeps its verdict, groups, since line and band through a read", async () => {
+  open(
+    withTotals(
+      byBucket({
+        needs: [row({ id: 3, title: "Need one", hard_rule: true })],
+        live: [row({ id: 2, title: "Live one", status: "open" })],
+      }),
+      { since: { needs: 1, new: 0, stopped: 0 }, suggestions: 3 },
+    ),
+    "/issues",
+    streamsDashboard(),
+    { "POST /api/issues/looked": { body: { since_ms: LOOKED } } },
+  );
+  await rowWords("Live one");
+  const verdict = screen.getByRole("heading", { level: 1 }).textContent;
+  expect(verdict).toMatch(/need/);
+  await screen.findByText(/^Since you last looked/);
+  // The next reads are held, so that the page is caught while it reads.
+  const stubbed = globalThis.fetch;
+  vi.stubGlobal("fetch", (input: string, init?: RequestInit) =>
+    input.startsWith("/api/issues?")
+      ? new Promise<Response>(() => {})
+      : stubbed(input, init),
+  );
+  chooseType("Errors");
+  await waitFor(() => {
+    expect(document.querySelector(".lrow")).toBeNull();
+  });
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(verdict);
+  expect(document.querySelectorAll(".ihead-jumps a")).toHaveLength(1);
+  expect(screen.getByText(/^Since you last looked/)).toBeInTheDocument();
+  expect(document.querySelector(".suggest-band")).not.toBeNull();
+});
+
+test("the page looks on arrival and when its tab is shown again", async () => {
+  const fetched = open(
+    byBucket({ live: [row({ id: 2, title: "Live one", status: "open" })] }),
+    "/issues",
+    streamsDashboard(),
+    { "POST /api/issues/looked": { body: { since_ms: LOOKED } } },
+  );
+  await rowWords("Live one");
+  expect(fetched.to("POST /api/issues/looked")).toHaveLength(1);
+  document.dispatchEvent(new Event("visibilitychange"));
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/looked")).toHaveLength(2);
+  });
+});
+
+test("a row first seen since the look says New since you looked", async () => {
+  open(
+    byBucket({
+      live: [
+        row({
+          id: 2,
+          title: "Fresh one",
+          status: "open",
+          first_seen_ms: Date.now() - 5 * MIN,
+        }),
+        row({
+          id: 3,
+          title: "Old one",
+          status: "open",
+          first_seen_ms: LOOKED - 60 * MIN,
+        }),
+      ],
+    }),
+    "/issues",
+    streamsDashboard(),
+    { "POST /api/issues/looked": { body: { since_ms: LOOKED } } },
+  );
+  expect(await rowWords("Fresh one")).toHaveTextContent("New since you looked");
+  expect(await rowWords("Old one")).not.toHaveTextContent(
+    "New since you looked",
+  );
+});
+
+test("a need first seen since the look is counted as a need, and its row does not say it is new", async () => {
+  open(
+    byBucket({
+      needs: [
+        row({
+          id: 2,
+          title: "Fresh need",
+          hard_rule: true,
+          first_seen_ms: Date.now() - 5 * MIN,
+        }),
+      ],
+    }),
+    "/issues",
+    streamsDashboard(),
+    { "POST /api/issues/looked": { body: { since_ms: LOOKED } } },
+  );
+  expect(await rowWords("Fresh need")).not.toHaveTextContent(
+    "New since you looked",
+  );
+});
+
+test("a row set aside, or grouped by host in needs, does not say it is new", async () => {
+  const fresh = Date.now() - 5 * MIN;
+  const rows = {
+    needs: [
+      row({
+        id: 4,
+        title: "Fresh need",
+        hard_rule: true,
+        first_seen_ms: fresh,
+      }),
+    ],
+    live: [row({ id: 2, title: "Fresh live", first_seen_ms: fresh })],
+    aside: [
+      row({ id: 3, title: "Fresh aside", muted: true, first_seen_ms: fresh }),
+    ],
+  };
+  open(byBucket(rows), "/issues?group=host", streamsDashboard(), {
+    "POST /api/issues/looked": { body: { since_ms: LOOKED } },
+  });
+  expect(await rowWords("Fresh live")).toHaveTextContent(
+    "New since you looked",
+  );
+  expect(await rowWords("Fresh need")).not.toHaveTextContent(
+    "New since you looked",
+  );
+  expect(await rowWords("Fresh aside")).not.toHaveTextContent(
+    "New since you looked",
+  );
+});
+
+test("a list of resolved issues has no since line and no row says it is new", async () => {
+  open(
+    withTotals(
+      () =>
+        page([
+          row({
+            id: 2,
+            title: "Fresh resolved",
+            status: "resolved",
+            bucket: null,
+            first_seen_ms: Date.now() - 5 * MIN,
+          }),
+        ]),
+      { since: { needs: 2, new: 1, stopped: 2 } },
+    ),
+    "/issues?status=resolved",
+    streamsDashboard(),
+    { "POST /api/issues/looked": { body: { since_ms: LOOKED } } },
+  );
+  expect(await rowWords("Fresh resolved")).not.toHaveTextContent(
+    "New since you looked",
+  );
+  expect(screen.queryByText(/^Since you last looked/)).toBeNull();
+});
+
+test("the band shows while suggestions wait and links to the review with the list's filters", async () => {
+  open(
+    withTotals(
+      byBucket({ live: [row({ id: 2, title: "Live one", status: "open" })] }),
+      { suggestions: 3 },
+    ),
+    "/issues?source=3&type=error",
+  );
+  await rowWords("Live one");
+  expect(document.querySelector(".suggest-band b")).toHaveTextContent(
+    "3 suggestions are waiting.",
+  );
+  expect(screen.getByRole("link", { name: "Review them" })).toHaveAttribute(
+    "href",
+    "/issues/review?source=3&type=error",
+  );
+});
+
+test("the band reads 1 suggestion is waiting for one, and is gone at zero", async () => {
+  let n = 1;
+  open(
+    (call) =>
+      withTotals(
+        byBucket({
+          live: [row({ id: 2, title: "Live one", status: "open" })],
+        }),
+        { suggestions: n },
+      )(call),
+    "/issues",
+  );
+  await rowWords("Live one");
+  expect(document.querySelector(".suggest-band b")).toHaveTextContent(
+    /^1 suggestion is waiting\.$/,
+  );
+  n = 0;
+  window.dispatchEvent(new Event("focus"));
+  await waitFor(() => {
+    expect(document.querySelector(".suggest-band")).toBeNull();
+  });
+});
+
+test("Add a filter shows the stream and severity picks, and Fewer filters hides them", async () => {
+  open(() => page([row()]));
+  await rowWords("Device not responding");
+  const sentence = document.querySelector(".itools .sentence") as HTMLElement;
+  expect(within(sentence).queryByLabelText("Stream")).toBeNull();
+  expect(within(sentence).queryByLabelText("Severity")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Add a filter" }));
+  expect(within(sentence).getByLabelText("Stream")).toHaveClass("pick");
+  expect(within(sentence).getByLabelText("Severity")).toHaveClass("pick");
+  expect(selectsOutOfSystem()).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: "Fewer filters" }));
+  expect(within(sentence).queryByLabelText("Stream")).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Add a filter" }),
+  ).toBeInTheDocument();
+});
+
+test("with a filter set its picks show from the start and there is no button", async () => {
+  open(() => page([]), "/issues?severity=alert&group=none");
+  await screen.findByText("No open issues match these filters.");
+  expect(screen.getByLabelText("Severity")).toHaveValue("alert");
+  expect(screen.getByLabelText("Stream")).toHaveValue("");
+  expect(document.querySelector(".add-filter")).toBeNull();
+});
+
+test("the search field reads Search issues", async () => {
+  open(() => page([row()]));
+  await rowWords("Device not responding");
+  const field = screen.getByLabelText("Search issues");
+  expect(field).toHaveAttribute("placeholder", "Search issues");
+  // The filters are a search landmark with a name.
+  expect(screen.getByRole("search", { name: "Filter the issues" })).toHaveClass(
+    "itools",
+  );
+  expect(field.closest("label")).toHaveClass("searchbox");
 });
 
 test("streams not read are said at the end of Needs you, with the way to the hosts", async () => {
@@ -2323,9 +3886,9 @@ test("show more reads the group's next rows after its cursor and skips one alrea
     }
     return page(first, { cursor: "c1", totals });
   }, "/issues");
-  await issueLink("Live 9");
+  await rowWords("Live 9");
   press("Show 2 more");
-  await issueLink("Live 11");
+  await rowWords("Live 11");
   const asked = fetched
     .to("GET /api/issues")
     .map(query)
@@ -2343,7 +3906,7 @@ test("set aside is read only when it is opened", async () => {
     }),
     "/issues",
   );
-  await issueLink("Live one");
+  await rowWords("Live one");
   const aside = screen
     .getByRole("heading", { level: 2, name: "Set aside" })
     .closest("section") as HTMLElement;
@@ -2355,7 +3918,7 @@ test("set aside is read only when it is opened", async () => {
   ).not.toContain("aside");
   expect(within(aside).queryByRole("link")).toBeNull();
   fireEvent.click(within(aside).getByRole("button", { name: "Show them" }));
-  await issueLink("Muted one");
+  await rowWords("Muted one");
 });
 
 test("shows the empty sentence when every group is empty", async () => {
@@ -2363,7 +3926,8 @@ test("shows the empty sentence when every group is empty", async () => {
   expect(
     await screen.findByText("No open issues match these filters."),
   ).toBeInTheDocument();
-  expect(document.querySelector(".needs-empty")).not.toBeNull();
+  // Nothing needs the owner and nothing is out of reach: no Needs you line.
+  expect(document.querySelector(".needs-empty")).toBeNull();
 });
 
 test("coming back to the tab reads the groups again, but not while a row is ticked", async () => {
@@ -2374,7 +3938,7 @@ test("coming back to the tab reads the groups again, but not while a row is tick
       live: [row({ id: 1, title: "Live one", status: "open" })],
     })(call);
   }, "/issues");
-  await issueLink("Live one");
+  await rowWords("Live one");
   expect(reads).toBe(1);
   fireEvent.focus(window);
   await waitFor(() => {
@@ -2408,7 +3972,7 @@ test("coming back from an issue, each group reads as many rows as it showed", as
     "/issues",
   );
   render(<App />);
-  await issueLink("Device not responding");
+  await rowWords("Device not responding");
   const live = fetched
     .to("GET /api/issues")
     .map(query)
@@ -2459,7 +4023,7 @@ test("resolve all reads the whole group, asks first and resolves each in order",
       },
     },
   );
-  await issueLink("Stopped 1");
+  await rowWords("Stopped 1");
   press("Resolve all 3");
   const box = (
     await screen.findByRole("heading", { name: "Resolve 3 stopped issues?" })
@@ -2470,9 +4034,7 @@ test("resolve all reads the whole group, asks first and resolves each in order",
   expect(fetched.to("POST /api/issues/1/resolve")).toHaveLength(0);
   fireEvent.click(within(box).getByRole("button", { name: "Resolve them" }));
   await waitFor(() => {
-    expect(
-      fetched.calls.filter((c) => c.method === "POST").map((c) => c.path),
-    ).toEqual([
+    expect(posted(fetched).map((c) => c.path)).toEqual([
       "/api/issues/1/resolve",
       "/api/issues/2/resolve",
       "/api/issues/3/resolve",
@@ -2494,7 +4056,7 @@ test("resolve all skips what is already resolved", async () => {
       },
     },
   );
-  await issueLink("Stopped 1");
+  await rowWords("Stopped 1");
   press("Resolve all 2");
   const box = (
     await screen.findByRole("heading", { name: "Resolve 2 stopped issues?" })
@@ -2507,14 +4069,14 @@ test("resolve all skips what is already resolved", async () => {
 
 test("cancelling resolve all sends nothing", async () => {
   const fetched = open(stoppedPages([stoppedRows([1])], 1), "/issues");
-  await issueLink("Stopped 1");
+  await rowWords("Stopped 1");
   press("Resolve all 1");
   const box = (
     await screen.findByRole("heading", { name: "Resolve 1 stopped issue?" })
   ).closest(".confirm") as HTMLElement;
   fireEvent.click(within(box).getByRole("button", { name: "Cancel" }));
   expect(screen.queryByRole("heading", { name: /stopped issue/ })).toBeNull();
-  expect(fetched.calls.filter((c) => c.method === "POST")).toHaveLength(0);
+  expect(posted(fetched)).toHaveLength(0);
 });
 
 test("resolve all says when only the first thousand are taken", async () => {
@@ -2522,7 +4084,7 @@ test("resolve all says when only the first thousand are taken", async () => {
     stoppedRows(Array.from({ length: 50 }, (_, i) => 10_000 + p * 50 + i)),
   );
   open(stoppedPages(pages, 1050), "/issues");
-  await issueLink("Stopped 10000");
+  await rowWords("Stopped 10000");
   press("Resolve all 1,050");
   const box = (
     await screen.findByRole("heading", {
@@ -2565,9 +4127,10 @@ test("add suggested ignore rules lists exactly those patterns and adds each", as
   expect(box).not.toHaveTextContent("Muted c");
   fireEvent.click(within(box).getByRole("button", { name: "Add the rules" }));
   await waitFor(() => {
-    expect(
-      fetched.calls.filter((c) => c.method === "POST").map((c) => c.path),
-    ).toEqual(["/api/issues/1/ignore", "/api/issues/2/ignore"]);
+    expect(posted(fetched).map((c) => c.path)).toEqual([
+      "/api/issues/1/ignore",
+      "/api/issues/2/ignore",
+    ]);
   });
 });
 
@@ -2582,7 +4145,7 @@ test("set aside offers no rules when none are suggested", async () => {
     await screen.findByRole("heading", { level: 2, name: "Set aside" })
   ).closest("section") as HTMLElement;
   fireEvent.click(within(card).getByRole("button", { name: "Show them" }));
-  await issueLink("Muted c");
+  await rowWords("Muted c");
   expect(
     screen.queryByRole("button", { name: /suggested ignore rules/ }),
   ).toBeNull();
@@ -2639,9 +4202,11 @@ test("a need with relatives in another group is its own row, not a fold of their
     }
     return page([], { cursor: null, totals });
   }, "/issues");
-  // The need is a link of its own under Needs you.
-  const need = await issueLink("Need X");
+  // The need is a row of its own under Needs you.
+  await foldWords(key);
+  const need = document.querySelector('li[data-issue="1"]') as HTMLElement;
   expect(need.closest("section")).toHaveTextContent("Needs you");
+  expect(need.parentElement?.closest("li")).toBeNull();
   expect(need).toBeVisible();
 });
 
@@ -2657,9 +4222,15 @@ test("hosts out of reach before their issue is raised are said under Needs you",
     name: "1 host cannot be reached",
   });
   expect(link).toHaveAttribute("href", "/hosts");
-  expect(document.querySelector(".page-head")).toHaveTextContent(
-    "1 needs you.",
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+    /^1 needs you\.$/,
   );
+  // The quiet line below, kept as built, holds the link.
+  expect(link.closest(".needs-empty")).toHaveTextContent(
+    "Needs you · 1 host cannot be reached",
+  );
+  // Something needs the owner, so the title has its amber dot.
+  expect(document.querySelector(".ihead h1 .ihead-dot")).not.toBeNull();
 });
 
 test("resolve all acts only on what is still stopped when it is confirmed", async () => {
@@ -2690,7 +4261,7 @@ test("resolve all acts only on what is still stopped when it is confirmed", asyn
       },
     },
   );
-  await issueLink("Stopped 1");
+  await rowWords("Stopped 1");
   press("Resolve all 3");
   const box = (
     await screen.findByRole("heading", { name: "Resolve 3 stopped issues?" })
@@ -2699,9 +4270,10 @@ test("resolve all acts only on what is still stopped when it is confirmed", asyn
   expect(
     await screen.findByText("Resolved 2. 1 skipped.", { selector: ".result" }),
   ).toBeInTheDocument();
-  expect(
-    fetched.calls.filter((c) => c.method === "POST").map((c) => c.path),
-  ).toEqual(["/api/issues/1/resolve", "/api/issues/3/resolve"]);
+  expect(posted(fetched).map((c) => c.path)).toEqual([
+    "/api/issues/1/resolve",
+    "/api/issues/3/resolve",
+  ]);
 });
 
 test("copy details writes to the clipboard within the click, as Safari needs", async () => {
@@ -2721,7 +4293,9 @@ test("copy details writes to the clipboard within the click, as Safari needs", a
       body: { ...row({ id: 7 }), agent_details: "The details." },
     },
   });
-  const button = (await findRow("fix me")).querySelector(".sug") as HTMLElement;
+  const button = (await findRow("fix me")).querySelector(
+    ".lrow-suggest",
+  ) as HTMLElement;
   fireEvent.click(button);
   // Asked for at once, with the text still on its way.
   expect(write).toHaveBeenCalledTimes(1);
@@ -2750,7 +4324,7 @@ test("a group with more to read but none counted says Show more", async () => {
         : page([], { cursor: null, totals }),
     "/issues",
   );
-  await issueLink("Live 9");
+  await rowWords("Live 9");
   expect(screen.getByRole("button", { name: "Show more" })).toBeInTheDocument();
 });
 
@@ -2783,15 +4357,13 @@ test("a row shown by show more in one group leaves the group it was in", async (
     }
     return page([], { cursor: null, totals });
   }, "/issues");
-  await issueLink("Waiting 9");
+  await rowWords("Waiting 9");
   press(/^Show \d+ more$/);
   await waitFor(() => {
     const wait = screen
       .getByRole("heading", { level: 2, name: "Can wait" })
       .closest("section") as HTMLElement;
-    expect(
-      within(wait).queryByRole("link", { name: /Aged one/ }),
-    ).not.toBeNull();
+    expect(within(wait).queryByText("Aged one")).not.toBeNull();
   });
   expect(document.querySelectorAll('[data-issue="5"]')).toHaveLength(1);
 });
@@ -2801,18 +4373,27 @@ test("closing a row's menu makes the read that waited for it", async () => {
   open((call) => {
     if (query(call).bucket === "live") reads += 1;
     return byBucket({
-      live: [row({ id: 1, title: "Live one", status: "open" })],
+      live: [
+        row({
+          id: 1,
+          title: "Live one",
+          status: "open",
+          action: "ignore_pattern",
+        }),
+      ],
     })(call);
   }, "/issues");
-  const link = await issueLink("Live one");
-  const li = link.closest("li") as HTMLElement;
-  fireEvent.click(li.querySelector('[data-action="mute"]') as HTMLElement);
+  await rowWords("Live one");
+  const li = rowOf("Live one");
+  fireEvent.click(li.querySelector(".lrow-suggest") as HTMLElement);
   fireEvent.focus(window);
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(reads).toBe(1);
-  fireEvent.keyDown(li.querySelector(".menu") as HTMLElement, {
+  fireEvent.keyDown(li.querySelector(".confirm") as HTMLElement, {
     key: "Escape",
   });
+  expect(li.querySelector(".confirm")).toBeNull();
+  expect(document.activeElement).toBe(li.querySelector(".lrow-suggest"));
   await waitFor(() => {
     expect(reads).toBe(2);
   });
@@ -2833,8 +4414,11 @@ test("a row says it is still happening by the hub's clock", async () => {
     })(call);
     return { body: { ...(reply.body as Body), now_ms: now - 2 * H } };
   }, "/issues");
-  const link = await issueLink("Clock one");
-  expect(link.querySelector(".when")).toHaveTextContent("Still happening");
+  await rowWords("Clock one");
+  // Seen half an hour before the hub's clock, so its rate, not "Last … ago".
+  expect(rowOf("Clock one").querySelector(".lrow-rate")).toHaveTextContent(
+    "1 in 24 h",
+  );
 });
 
 test("coming back to a group longer than the hub reads at once reads it in pages", async () => {
@@ -2875,7 +4459,7 @@ test("coming back to a group longer than the hub reads at once reads it in pages
     "/issues",
   );
   render(<App />);
-  await issueLink("Row 259");
+  await rowWords("Row 259");
   const live = fetched
     .to("GET /api/issues")
     .map(query)
@@ -2884,6 +4468,57 @@ test("coming back to a group longer than the hub reads at once reads it in pages
     ["200", undefined],
     ["60", "l200"],
   ]);
+});
+
+test("only the first page of the first group's read asks for what changed since the look", async () => {
+  const totals = {
+    ...TOTALS,
+    unread: 0,
+    buckets: { needs: 0, live: 260, wait: 0, stopped: 0, aside: 0 },
+    next_digest_ms: null,
+  };
+  const fetched = stubApi(
+    signedInRoutes({
+      "GET /api/dashboard": streamsDashboard(),
+      "POST /api/issues/looked": { body: { since_ms: LOOKED } },
+      "GET /api/issues": (call) => {
+        const q = query(call);
+        const counted = {
+          ...totals,
+          ...(q.since === undefined
+            ? {}
+            : { since: { needs: 0, new: 2, stopped: 0 } }),
+        };
+        const start = q.after === undefined ? 0 : 200;
+        const n = Number(q.limit);
+        return page(
+          Array.from({ length: n }, (_, i) =>
+            row({
+              id: 10_000 - start - i,
+              title: `Row ${String(start + i)}`,
+              status: "open",
+            }),
+          ),
+          { cursor: start === 0 ? "l200" : null, totals: counted },
+        );
+      },
+    }),
+  );
+  window.history.replaceState(
+    { scroll: 0, rows: 260, cards: { live: 260 } },
+    "",
+    "/issues",
+  );
+  render(<App />);
+  await rowWords("Row 259");
+  const reads = fetched.to("GET /api/issues").map(query);
+  expect(reads.map((q) => [q.after, q.since])).toEqual([
+    [undefined, String(LOOKED)],
+    ["l200", undefined],
+  ]);
+  expect(
+    (await screen.findByText(/^Since you last looked/)).textContent,
+  ).toMatch(/2 are new/);
 });
 
 test("an issue resolved before the request came is counted as skipped", async () => {
@@ -2895,7 +4530,7 @@ test("an issue resolved before the request came is counted as skipped", async ()
       body: { ...row({ id: 2, status: "resolved" }), changed: false },
     },
   });
-  await issueLink("Stopped 1");
+  await rowWords("Stopped 1");
   press("Resolve all 2");
   const box = (
     await screen.findByRole("heading", { name: "Resolve 2 stopped issues?" })
@@ -2936,7 +4571,7 @@ test("show more after the hub has read again reads the group afresh, not after i
     streamsDashboard(),
     { "GET /api/attention": [attention(1_000), attention(2_000)] },
   );
-  await issueLink("Live 9");
+  await rowWords("Live 9");
   // Held by a tick, the hub reads again.
   fireEvent.click(
     screen.getAllByRole("checkbox", { name: /Select/ })[0] as HTMLElement,
@@ -2947,7 +4582,7 @@ test("show more after the hub has read again reads the group afresh, not after i
   });
   await new Promise((resolve) => setTimeout(resolve, 20));
   press(/^Show \d+ more$/);
-  await issueLink("Live 29");
+  await rowWords("Live 29");
   const last = fetched
     .to("GET /api/issues")
     .map(query)
@@ -2967,7 +4602,7 @@ function toast(): HTMLElement {
 
 test("a resolve from a row is taken back by the toast's Undo", async () => {
   const fetched = ungrouped(
-    [row({ id: 9, title: "Disk is slow", status: "open" })],
+    [row({ id: 9, title: "Disk is slow", status: "open", action: "resolve" })],
     {
       "POST /api/issues/9/resolve": {
         body: { ...row({ id: 9, status: "resolved" }), changed: true },
@@ -3009,7 +4644,7 @@ test("resolve all is taken back by Undo for every issue it resolved", async () =
       },
     },
   );
-  await issueLink("Stopped 1");
+  await rowWords("Stopped 1");
   press("Resolve all 2");
   const box = (
     await screen.findByRole("heading", { name: "Resolve 2 stopped issues?" })
@@ -3049,19 +4684,12 @@ test("a resolved row offers Reopen in place of Resolve and Mute", async () => {
 });
 
 test("hovering a row shades the whole row, its tick box and actions included", () => {
-  expect(css).toMatch(/\.irow-item:hover[^{]*\{[^}]*background/);
-  expect(css).not.toMatch(
-    /\na\.irow:hover,\nbutton\.irow:hover \{[^}]*background/,
-  );
-});
-
-test("a long pattern under a topic ends in an ellipsis inside its row", () => {
-  // The words' one column shrinks to the row, so a line that will not wrap
-  // is cut rather than running under the right-hand column.
   expect(css).toMatch(
-    /\n\.irow-words \{[^}]*grid-template-columns: minmax\(0, 1fr\);/,
+    /\n\.lrow-main:hover \{[^}]*background: color-mix\(in srgb, var\(--sunk\) 70%, transparent\);/,
   );
-  expect(css).toMatch(/\n\.irow \.tmpl \{[^}]*text-overflow: ellipsis;/);
+  // The words are drawn on nothing of their own, so the shade is the row's.
+  expect(css).not.toMatch(/\.lrow-words:hover/);
+  expect(css).toMatch(/\n\.lrow-words \{[^}]*background: transparent;/);
 });
 
 test("the bar for ticked rows sits at the foot of the window", () => {
@@ -3099,7 +4727,7 @@ test("a group's tick box selects every issue in it, those not yet shown too", as
       ]),
     ),
   );
-  await issueLink("Live 9");
+  await rowWords("Live 9");
   fireEvent.click(
     screen.getByRole("checkbox", {
       name: "Select every issue in Still happening",
@@ -3127,7 +4755,7 @@ test("ticking a group's box again clears it", async () => {
     }),
     "/issues",
   );
-  await issueLink("Live a");
+  await rowWords("Live a");
   const box = screen.getByRole("checkbox", {
     name: "Select every issue in Still happening",
   });
@@ -3186,7 +4814,7 @@ test("a fold's tick box selects all its issues without opening it", async () => 
     ),
   );
   fireEvent.click(
-    await screen.findByRole("checkbox", { name: "Select all 3 in Tunnel" }),
+    await screen.findByRole("checkbox", { name: "Select Tunnel" }),
   );
   const bar = await screen.findByRole("group", { name: "Selected issues" });
   await waitFor(() => {
@@ -3206,18 +4834,100 @@ test("a fold's tick box selects all its issues without opening it", async () => 
   });
 });
 
+test("grouped by host, a pattern on several hosts is a row under each host, not a fold", async () => {
+  const key = "hosts:ERR registry query timed out";
+  const title = "ERR registry query timed out";
+  const members = [1, 2].map((id) =>
+    row({
+      id,
+      title,
+      status: "open",
+      source: { id, name: `db-${String(id)}` },
+      fold: key,
+    }),
+  );
+  open(
+    () => page(members, { folds: [{ key, label: title, count: 2 }] }),
+    "/issues?group=host",
+  );
+  await waitFor(() => {
+    expect(document.querySelectorAll(".lrow[data-issue]")).toHaveLength(2);
+  });
+  expect(document.querySelector(`.lrow[data-fold="${key}"]`)).toBeNull();
+  const groups = [...document.querySelectorAll(".igroup")];
+  expect(groups).toHaveLength(2);
+  for (const group of groups) {
+    expect(group.querySelectorAll(".lrow[data-issue]")).toHaveLength(1);
+  }
+});
+
+test("ticking a hosts fold reads the members not shown by exact title, in its group under the filters", async () => {
+  const key = "hosts:ERR registry query timed out";
+  const title = "ERR registry query timed out";
+  const shown = [1, 2].map((id) =>
+    row({
+      id,
+      title,
+      status: "open",
+      source: { id, name: `db-${String(id)}` },
+      fold: key,
+    }),
+  );
+  const elsewhere = row({
+    id: 3,
+    title,
+    status: "open",
+    source: { id: 3, name: "store-2" },
+    fold: key,
+  });
+  // One of the same title that the hub does not fold with them.
+  const apart = row({ id: 4, title, status: "open", fold: null });
+  const fetched = open((call) => {
+    if (query(call).title === title) {
+      return page([...shown, elsewhere, apart]);
+    }
+    return byBucket(
+      { live: shown },
+      { folds: [{ key, label: title, count: 3 }] },
+    )(call);
+  }, "/issues?q=registry");
+  fireEvent.click(
+    await screen.findByRole("checkbox", { name: `Select ${title}` }),
+  );
+  const bar = await screen.findByRole("group", { name: "Selected issues" });
+  await waitFor(() => {
+    expect(bar).toHaveTextContent("3 selected");
+  });
+  const read = fetched
+    .to("GET /api/issues")
+    .map(query)
+    .find((q) => q.title !== undefined);
+  expect(read).toEqual({
+    status: "open",
+    q: "registry",
+    kind: "log",
+    title,
+    bucket: "live",
+    limit: "200",
+  });
+});
+
 // --- reasons ---------------------------------------------------------------------------------
 
-test("a mute from a row can carry a reason", async () => {
+test("a mute from the bar can carry a reason", async () => {
   const fetched = ungrouped([row({ id: 9, title: "Disk is slow" })], {
     "POST /api/issues/9/mute": { body: row({ id: 9, muted: true }) },
   });
-  const line = await findRow("Disk is slow");
-  fireEvent.click(within(line).getByRole("button", { name: "Mute…" }));
-  fireEvent.input(within(line).getByLabelText("Reason (optional)"), {
+  await findRow("Disk is slow");
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: "Select Disk is slow" }),
+  );
+  const bar = screen.getByRole("group", { name: "Selected issues" });
+  fireEvent.click(within(bar).getByRole("button", { name: "Mute…" }));
+  fireEvent.input(within(bar).getByLabelText("Reason (optional)"), {
     target: { value: "Planned work" },
   });
-  fireEvent.click(within(line).getByRole("button", { name: "1 day" }));
+  fireEvent.click(within(bar).getByRole("button", { name: "1 day" }));
   await waitFor(() => {
     expect(fetched.to("POST /api/issues/9/mute")[0]?.body).toEqual({
       for_minutes: 1440,
@@ -3227,11 +4937,18 @@ test("a mute from a row can carry a reason", async () => {
 });
 
 test("an ignore from a row can carry a reason", async () => {
-  const fetched = ungrouped([row({ id: 9, title: "Disk is slow" })], {
-    "POST /api/issues/9/ignore": { body: row({ id: 9, status: "resolved" }) },
-  });
+  const fetched = ungrouped(
+    [row({ id: 9, title: "Disk is slow", action: "ignore_pattern" })],
+    {
+      "POST /api/issues/9/ignore": {
+        body: row({ id: 9, status: "resolved" }),
+      },
+    },
+  );
   const line = await findRow("Disk is slow");
-  fireEvent.click(within(line).getByRole("button", { name: "Ignore…" }));
+  fireEvent.click(
+    within(line).getByRole("button", { name: "Ignore this pattern…" }),
+  );
   fireEvent.input(within(line).getByLabelText("Reason (optional)"), {
     target: { value: "Vendor noise" },
   });
@@ -3247,7 +4964,7 @@ test("an ignore from a row can carry a reason", async () => {
 
 test("a reason for a resolve can be added from its toast", async () => {
   const fetched = ungrouped(
-    [row({ id: 9, title: "Disk is slow", status: "open" })],
+    [row({ id: 9, title: "Disk is slow", status: "open", action: "resolve" })],
     {
       "POST /api/issues/9/resolve": {
         body: { ...row({ id: 9, status: "resolved" }), changed: true },
@@ -3282,6 +4999,14 @@ const TYPE_COUNTS = {
 };
 
 test("the types are chips with their counts, and one narrows the list", async () => {
+  // With the app's stylesheet, so that a name is worked out as a browser does: the
+  // out-of-sight space between a chip's type and its count is a block of its own.
+  const sheet = document.createElement("style");
+  sheet.textContent = css;
+  document.head.append(sheet);
+  onTestFinished(() => {
+    sheet.remove();
+  });
   const fetched = open(
     () =>
       page([row()], {
@@ -3289,26 +5014,39 @@ test("the types are chips with their counts, and one narrows the list", async ()
       }),
     "/issues?group=none",
   );
-  await issueLink("Device not responding");
-  const chips = screen.getByRole("group", { name: "Type" });
+  await rowWords("Device not responding");
+  const chips = chipsGroup();
   expect(
     within(chips)
       .getAllByRole("button")
-      .map((b) => b.textContent),
+      .map((b) => b.textContent.replace(/\s+/g, " ")),
+    // The count is set apart by the chip's gap, and by a space for a screen reader.
   ).toEqual(["All 76", "Observations 6", "Errors 47", "Warnings 22", "Info 1"]);
-  expect(within(chips).getByRole("button", { name: "All 76" })).toHaveAttribute(
+  expect(
+    within(chips).getByRole("button", { name: "Errors 47" }),
+  ).toBeInTheDocument();
+  // Each type's glyph is drawn in the chip, in its colour.
+  expect(within(chips).getByRole("button", { name: /^Errors/ })).toHaveClass(
+    "type-error",
+  );
+  expect(
+    within(chips)
+      .getByRole("button", { name: /^Errors/ })
+      .querySelector("svg"),
+  ).toHaveAttribute("aria-hidden", "true");
+  expect(within(chips).getByRole("button", { name: /^All/ })).toHaveAttribute(
     "aria-pressed",
     "true",
   );
-  fireEvent.click(within(chips).getByRole("button", { name: "Errors 47" }));
+  fireEvent.click(within(chips).getByRole("button", { name: /^Errors/ }));
   expect(window.location.search).toBe("?type=error&group=none");
   await waitFor(() => {
     const calls = fetched.to("GET /api/issues");
     expect(query(calls[calls.length - 1] as Call).type).toBe("error");
   });
   expect(
-    within(screen.getByRole("group", { name: "Type" })).getByRole("button", {
-      name: "Errors 47",
+    within(chipsGroup()).getByRole("button", {
+      name: /^Errors/,
     }),
   ).toHaveAttribute("aria-pressed", "true");
   // The sentence no longer asks for a kind or a level.
@@ -3321,7 +5059,7 @@ test("an old address by kind reads as its type", async () => {
     () => page([row()]),
     "/issues?kind=observation&group=none",
   );
-  await issueLink("Device not responding");
+  await rowWords("Device not responding");
   expect(query(fetched.to("GET /api/issues")[0] as Call).type).toBe(
     "observation",
   );

@@ -1,15 +1,16 @@
-import { createContext } from "preact";
+import { type ComponentChildren, createContext } from "preact";
 import { useContext, useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { count, plural } from "../format";
 import { BanIcon, BellOffIcon, CheckIcon, UndoIcon } from "../icons";
 import { Link } from "../router";
-import { useToast } from "../toast";
 import { Button, messageOf } from "../ui";
 import { MUTES } from "./actions";
+import { KeyAsk } from "./keys";
 import { ReasonField, reasonOf } from "./reason";
 import type { IssueRow, Pin } from "./issue";
+import type { Done } from "./undo";
 
 export type ListAction =
   | { kind: "resolve" }
@@ -18,8 +19,12 @@ export type ListAction =
   | { kind: "pin"; pin: Pin; label: string }
   | { kind: "reopen" };
 
+// The hub's answer to one action on one issue: the row as it is now, with
+// the rule an ignore added, null when the rule was already there.
+export type Answer = IssueRow & { changed?: boolean; rule_id?: number | null };
+
 export type Outcome = {
-  done: IssueRow[];
+  done: Answer[];
   skipped: number;
   failed: { issue: IssueRow; message: string }[];
 };
@@ -65,11 +70,7 @@ export async function runAction(
             ? why
             : undefined;
     try {
-      const after = await api<IssueRow & { changed?: boolean }>(
-        "POST",
-        path(issue, action),
-        body,
-      );
+      const after = await api<Answer>("POST", path(issue, action), body);
       // Resolved by a pass or another tab before this request came.
       if (after.changed === false) outcome.skipped += 1;
       else outcome.done.push(after);
@@ -145,7 +146,7 @@ export function rowSuggestion(issue: IssueRow): Suggested | null {
 const CANNOT_COPY_DETAILS =
   "The details could not be copied here. Open the issue to copy them.";
 
-const COPIED_DETAILS = "Copied the details for your agent.";
+export const COPIED_DETAILS = "Copied the details for your agent.";
 
 function detailsOf(issue: IssueRow): Promise<string> {
   return api<{ agent_details?: string | null }>(
@@ -161,7 +162,7 @@ function detailsOf(issue: IssueRow): Promise<string> {
 // Safari lets a page write to the clipboard only within the click itself, so
 // the write is asked for at once with the text still on its way; a browser
 // without ClipboardItem writes it once it has come.
-function copyDetails(issue: IssueRow): Promise<string> {
+export function copyDetails(issue: IssueRow): Promise<string> {
   const text = detailsOf(issue);
   let done: Promise<void>;
   try {
@@ -220,6 +221,15 @@ export type ListActionsValue = {
   // Ticks every row given, or takes the ticks off when all are ticked; `more`
   // reads the rest of a group not yet shown, which are ticked as they come.
   selectAll: (rows: IssueRow[], more?: () => Promise<IssueRow[]>) => void;
+  // What a row's own action did, said where its suggestion was until the
+  // row's group is read again after a later read of the hub's, with the
+  // hub's answer, which what is done to the row next acts on.
+  done: ReadonlyMap<number, Done & { answer: IssueRow }>;
+  undo: (id: number) => void;
+  // Takes back the latest change that can be taken back.
+  undoLast: () => void;
+  // Copies a row's details for an agent, and says so on the row once copied.
+  copy: (issue: IssueRow) => void;
 };
 
 // A tick box over a whole group of rows: ticked when every row is, mixed
@@ -270,18 +280,24 @@ function Controls(props: {
   value: ListActionsValue;
   // The row's title, which tells its buttons from every other row's.
   describedBy?: string;
+  // The ignore question alone, asked by a row's suggestion; it is gone once
+  // answered or cancelled.
+  only?: { onClose: () => void };
+  // A count that opens the ignore question each time it goes up, for a
+  // suggestion shown apart from these buttons.
+  ask?: number;
+  // What else a row offers, after these buttons and before a menu or
+  // question, which take a line of their own under them.
+  children?: ComponentChildren;
 }) {
-  const { issues, scope, value, describedBy } = props;
-  const [open, setOpen] = useState<Open>(null);
+  const { issues, scope, value, describedBy, only } = props;
+  const [open, setOpen] = useState<Open>(only === undefined ? null : "ignore");
+  useEffect(() => {
+    if ((props.ask ?? 0) > 0 && !value.busy) setOpen("ignore");
+  }, [props.ask]);
   const [reason, setReason] = useState("");
   const muteButton = useRef<HTMLButtonElement>(null);
   const ignoreButton = useRef<HTMLButtonElement>(null);
-  const suggestButton = useRef<HTMLButtonElement>(null);
-  const toast = useToast();
-  const suggested =
-    scope === "row" && issues[0] !== undefined
-      ? rowSuggestion(issues[0])
-      : null;
   const menu = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const menuId = useId();
@@ -303,27 +319,38 @@ function Controls(props: {
     [],
   );
 
+  // A key asks for a row's Mute menu, which only its opened well offers, or
+  // for whatever menu is open to close.
+  const keyAsk = useContext(KeyAsk);
+  useEffect(() => {
+    const { ask } = keyAsk;
+    if (ask === null) return;
+    if (ask.what === "close") {
+      if (open === null) return;
+      close();
+      keyAsk.settle();
+    } else if (
+      ask.what === "mute" &&
+      scope === "row" &&
+      only === undefined &&
+      issues[0]?.id === ask.id
+    ) {
+      keyAsk.settle();
+      if (!busy && resolvable.length > 0) setOpen("mute");
+    }
+  }, [keyAsk.ask]);
+
   useEffect(() => {
     if (open === "mute") menu.current?.querySelector("button")?.focus();
     else if (open === "ignore") heading.current?.focus();
+    else if (only !== undefined) only.onClose();
   }, [open]);
 
   function close() {
     const trigger =
-      open === "ignore"
-        ? (ignoreButton.current ?? suggestButton.current)
-        : muteButton.current;
+      open === "ignore" ? ignoreButton.current : muteButton.current;
     setOpen(null);
     trigger?.focus();
-  }
-
-  function suggest(run: Suggested["run"]) {
-    if (busy) return;
-    if (run === "ignore") toggle("ignore");
-    else if (run === "copy") {
-      const [issue] = issues;
-      if (issue !== undefined) void copyDetails(issue).then(toast);
-    } else act(run);
   }
 
   function act(action: ListAction) {
@@ -341,54 +368,33 @@ function Controls(props: {
 
   // A row offers only what fits it; the bar offers all three, and skips the
   // ticked issues an action does not fit.
-  const showResolve =
-    (scope === "bulk" || resolvable.length > 0) &&
-    suggested?.label !== "Resolve";
-  const showMute = scope === "bulk" || resolvable.length > 0;
-  const showReopen = reopenable.length > 0;
-  const showIgnore =
-    (scope === "bulk" || ignorable.length > 0) && suggested?.run !== "ignore";
+  const buttons = only === undefined;
+  const showResolve = buttons && (scope === "bulk" || resolvable.length > 0);
+  const showMute = buttons && (scope === "bulk" || resolvable.length > 0);
+  const showReopen = buttons && reopenable.length > 0;
+  const showIgnore = buttons && (scope === "bulk" || ignorable.length > 0);
   const many = ignorable.length !== 1;
   const stream = ignorable[0]?.stream?.name ?? "";
+  // A row's are the small buttons of its opened well, in words alone; the
+  // bar's are quiet buttons with their icons.
+  const row = scope === "row";
+  const look = row ? "lopen-btn" : "btn quiet";
 
   return (
     <div
-      class={scope === "row" ? "row-actions" : "bulk-actions"}
+      class={row ? (buttons ? "lopen-actions" : "lrow-under") : "bulk-actions"}
       onKeyDown={(event) => {
         if (event.key !== "Escape" || open === null) return;
         event.preventDefault();
         close();
       }}
     >
-      {suggested !== null && (
-        <span class="sug-wrap">
-          <span class="muted">Suggested</span>
-          <button
-            ref={suggestButton}
-            type="button"
-            class="btn sug"
-            aria-describedby={describedBy}
-            aria-expanded={
-              suggested.run === "ignore"
-                ? open === "ignore"
-                  ? "true"
-                  : "false"
-                : undefined
-            }
-            aria-controls={suggested.run === "ignore" ? confirmId : undefined}
-            aria-disabled={busy ? "true" : undefined}
-            onClick={() => {
-              suggest(suggested.run);
-            }}
-          >
-            {suggested.label}
-          </button>
-        </span>
-      )}
+      {/* A space after each button, so that their words read apart where
+          the buttons' text is taken together. */}
       {showReopen && (
         <button
           type="button"
-          class="btn quiet"
+          class={look}
           data-action="reopen"
           aria-describedby={describedBy}
           aria-disabled={busy ? "true" : undefined}
@@ -396,14 +402,14 @@ function Controls(props: {
             act({ kind: "reopen" });
           }}
         >
-          <UndoIcon />
+          {!row && <UndoIcon />}
           Reopen
         </button>
-      )}
+      )}{" "}
       {showResolve && (
         <button
           type="button"
-          class="btn quiet"
+          class={look}
           data-action="resolve"
           aria-describedby={describedBy}
           aria-disabled={busy || resolvable.length === 0 ? "true" : undefined}
@@ -411,15 +417,15 @@ function Controls(props: {
             if (resolvable.length > 0) act({ kind: "resolve" });
           }}
         >
-          <CheckIcon />
+          {!row && <CheckIcon />}
           Resolve
         </button>
-      )}
+      )}{" "}
       {showMute && (
         <button
           ref={muteButton}
           type="button"
-          class="btn quiet"
+          class={look}
           data-action="mute"
           aria-describedby={describedBy}
           aria-expanded={open === "mute" ? "true" : "false"}
@@ -429,15 +435,15 @@ function Controls(props: {
             if (resolvable.length > 0) toggle("mute");
           }}
         >
-          <BellOffIcon />
+          {!row && <BellOffIcon />}
           Mute…
         </button>
-      )}
+      )}{" "}
       {showIgnore && (
         <button
           ref={ignoreButton}
           type="button"
-          class="btn quiet"
+          class={look}
           data-action="ignore"
           aria-describedby={describedBy}
           aria-expanded={open === "ignore" ? "true" : "false"}
@@ -447,10 +453,11 @@ function Controls(props: {
             if (ignorable.length > 0) toggle("ignore");
           }}
         >
-          <BanIcon />
-          {scope === "row" ? "Ignore…" : "Ignore patterns…"}
+          {!row && <BanIcon />}
+          {row ? "Ignore…" : "Ignore patterns…"}
         </button>
-      )}
+      )}{" "}
+      {buttons && props.children}
       {open === "mute" && (
         <div
           id={menuId}
@@ -520,33 +527,42 @@ function Controls(props: {
   );
 }
 
-export function RowActions(props: { issue: IssueRow; describedBy: string }) {
+// One row's Resolve, Mute… and Ignore…, with what else its opened well
+// offers after them; or, with `question`, only the ignore question its
+// suggestion asks, under the row.
+export function RowControls(props: {
+  issue: IssueRow;
+  describedBy?: string;
+  question?: { onClose: () => void };
+  ask?: number;
+  children?: ComponentChildren;
+}) {
   const value = useListActions();
   if (value === null) return null;
-  const failure = value.failures.get(props.issue.id);
   return (
-    <>
-      <Controls
-        issues={[props.issue]}
-        scope="row"
-        value={value}
-        describedBy={props.describedBy}
-      />
-      {failure !== undefined && <p class="row-failure">{failure}</p>}
-    </>
+    <Controls
+      issues={[props.issue]}
+      scope="row"
+      value={value}
+      describedBy={props.describedBy}
+      only={props.question}
+      ask={props.ask}
+    >
+      {props.children}
+    </Controls>
   );
 }
 
-// The box sits in a label that fills the row's gutter, so that it is easy to
-// hit and a near miss does not open the issue.
-export function RowCheck(props: { issue: IssueRow }) {
+// The box sits in a label that fills the row's tick column, so that it is
+// easy to hit and a near miss does not open the row.
+export function RowCheck(props: { issue: IssueRow; label: string }) {
   const value = useListActions();
   if (value === null) return null;
   return (
-    <label class="row-check">
+    <label class="row-check lrow-tick">
       <input
         type="checkbox"
-        aria-label={`Select ${props.issue.title}`}
+        aria-label={`Select ${props.label}`}
         checked={value.selected.has(props.issue.id)}
         onChange={() => {
           value.toggle(props.issue.id);

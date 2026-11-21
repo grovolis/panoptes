@@ -27,6 +27,8 @@ from panoptes.model.spend import usd_text
 from panoptes.pipeline.lifecycle import Status
 from panoptes.store.activity import HOURS, row_hours, row_presence
 from panoptes.store.buckets import (
+    ACTIVITY,
+    HOSTS_PREFIX,
     STOPPED_MS,
     bucket_case,
     bucket_counts,
@@ -34,6 +36,8 @@ from panoptes.store.buckets import (
     encode_cursor,
     order_key,
     placed_subquery,
+    shares_topic,
+    source_wide,
 )
 from panoptes.store.folds import FOLD_AT, MAX_FOLD_SCAN, fold_key, fold_label
 from panoptes.store.lanes import (
@@ -1413,9 +1417,34 @@ def _related_count() -> Any:
     )
 
 
+def _on_hosts_count() -> Any:
+    """How many unresolved log issues of other sources have the row's title, leaving out those
+    their own host's topic fold holds."""
+    c = issues.c
+    alias = issues.alias("same_title")
+    other = alias.c
+    return (
+        select(func.count())
+        .select_from(alias)
+        .where(
+            other.title == c.title,
+            other.source_id != c.source_id,
+            other.kind == "log",
+            other.status != _RESOLVED,
+            not_(shares_topic(alias)),
+        )
+        .scalar_subquery()
+    )
+
+
 def topic_fold_key(source_id: int, topic_key: str) -> str:
     """The fold of a source's issues with one topic, `topic:<source_id>:<topic in lower case>`."""
     return f"{_TOPIC_PREFIX}{source_id}:{topic_key}"
+
+
+def hosts_fold_key(title: str) -> str:
+    """The fold of one log pattern seen on several hosts, `hosts:<title>`."""
+    return f"{HOSTS_PREFIX}{title}"
 
 
 def _row_query(now_ms: int | None = None) -> Any:
@@ -1457,6 +1486,8 @@ def _row_query(now_ms: int | None = None) -> Any:
             # SQLite's lower, so that the key matches the folds counted in SQL.
             func.lower(c.topic).label("topic_key"),
             _related_count().label("related"),
+            shares_topic(issues).label("shares_topic"),
+            _on_hosts_count().label("on_hosts"),
         )
         .join(sources, sources.c.id == c.source_id)
         .outerjoin(streams, streams.c.id == c.stream_id)
@@ -1519,7 +1550,8 @@ async def _with_activity(
 
 
 def _fold_of(row: Any) -> str | None:
-    """A check's fold first; else, for an issue with others of its topic, the topic's."""
+    """A check's fold first; else, for an issue with others of its topic, the topic's; else, for
+    a log pattern other hosts also have, theirs together."""
     checked = fold_key(
         source_id=row.source_id,
         stream_id=row.stream_id,
@@ -1527,17 +1559,15 @@ def _fold_of(row: Any) -> str | None:
         key=row.key,
         status=row.status,
     )
-    if checked is not None or not row.topic or row.related == 0:
+    # A topic's or a pattern's set forms among the activity groups only, as the folds do.
+    if checked is not None or getattr(row, "own_bucket", None) not in ACTIVITY:
         return checked
-    # The same issues `_topic_folds` counts: none resolved, and no observation of the source as
-    # a whole, which the checks' folds keep to themselves.
-    if row.status == _RESOLVED or _source_wide(row.kind, row.stream_id, row.key):
-        return None
-    return topic_fold_key(row.source_id, row.topic_key)
-
-
-def _source_wide(kind: str, stream_id: int | None, key: str) -> bool:
-    return kind == "observation" and stream_id is None and key.startswith("obs:")
+    # Never an observation of the source as a whole, which the checks' folds keep to themselves.
+    if row.shares_topic:
+        return topic_fold_key(row.source_id, row.topic_key)
+    if row.kind == "log" and row.on_hosts > 0:
+        return hosts_fold_key(row.title)
+    return None
 
 
 # An issue's type: an observation, or a log pattern by its level.
@@ -1564,11 +1594,14 @@ def _list_filters(
     kind: str | None,
     severity: str | None,
     topic: str | None = None,
+    title: str | None = None,
 ) -> list[Any]:
     c = issues.c
     found: list[Any] = []
     if topic is not None:
         found.append(func.lower(c.topic) == func.lower(topic))
+    if title is not None:
+        found.append(c.title == title)
     if status == "open":
         found.append(c.status != _RESOLVED)
     elif status == "resolved":
@@ -1596,7 +1629,7 @@ def _list_filters(
     return found
 
 
-async def _folds(conn: AsyncConnection, filters: list[Any]) -> list[Fold]:
+async def _folds(conn: AsyncConnection, filters: list[Any], now_ms: int) -> list[Fold]:
     c = issues.c
     rows = await conn.execute(
         select(c.source_id, c.stream_id, c.kind, c.key, c.status)
@@ -1622,7 +1655,16 @@ async def _folds(conn: AsyncConnection, filters: list[Any]) -> list[Fold]:
         if key is not None:
             counts[key] = counts.get(key, 0) + 1
     folds = [Fold(key, fold_label(key, n), n) for key, n in counts.items() if n >= FOLD_AT]
-    return folds + await _topic_folds(conn, filters)
+    # A need stands alone and a set-aside issue never rises, so a topic or a pattern folds only
+    # among what is still happening, can wait or has stopped.
+    joined = issues.join(sources, sources.c.id == c.source_id).outerjoin(
+        streams, streams.c.id == c.stream_id
+    )
+    active = [
+        *filters,
+        c.id.in_(select(c.id).select_from(joined).where(bucket_case(now_ms).in_(ACTIVITY))),
+    ]
+    return folds + await _topic_folds(conn, active) + await _hosts_folds(conn, active)
 
 
 async def _topic_folds(conn: AsyncConnection, filters: list[Any]) -> list[Fold]:
@@ -1637,7 +1679,7 @@ async def _topic_folds(conn: AsyncConnection, filters: list[Any]) -> list[Fold]:
             c.status != _RESOLVED,
             c.topic.is_not(None),
             c.topic != "",
-            not_(and_(c.kind == "observation", c.stream_id.is_(None), c.key.startswith("obs:"))),
+            not_(source_wide(c)),
         )
         .group_by(c.source_id, topic_key)
         .having(func.count() >= 2)
@@ -1645,6 +1687,27 @@ async def _topic_folds(conn: AsyncConnection, filters: list[Any]) -> list[Fold]:
         .limit(MAX_FOLD_SCAN)
     )
     return [Fold(topic_fold_key(source_id, key), label, n) for source_id, key, label, n in rows]
+
+
+async def _hosts_folds(conn: AsyncConnection, filters: list[Any]) -> list[Fold]:
+    """Each log pattern on two or more sources under the filters and not resolved, leaving out
+    the issues their host's topic fold holds."""
+    c = issues.c
+    # Exactly the rows whose key is the fold's: under the filters they carry it whenever they
+    # span two sources, since each then has another source's issue of its title.
+    under = (
+        select(c.id, c.source_id, c.title)
+        .where(*filters, c.status != _RESOLVED, c.kind == "log", not_(shares_topic(issues)))
+        .subquery("under")
+    )
+    rows = await conn.execute(
+        select(under.c.title, func.count())
+        .group_by(under.c.title)
+        .having(func.count(func.distinct(under.c.source_id)) >= 2)
+        .order_by(func.max(under.c.id).desc())
+        .limit(MAX_FOLD_SCAN)
+    )
+    return [Fold(hosts_fold_key(title), title, n) for title, n in rows]
 
 
 @dataclass(frozen=True)
@@ -1843,6 +1906,7 @@ async def list_issues(
     kind: str | None = None,
     severity: str | None = None,
     topic: str | None = None,
+    title: str | None = None,
     type_: str | None = None,
     limit: int = 50,
     before_id: int | None = None,
@@ -1865,6 +1929,7 @@ async def list_issues(
         kind=kind,
         severity=severity,
         topic=topic,
+        title=title,
     )
     # The type's own counts are taken without it, so that each chip says what it would show.
     filters = [*type_free, *([] if type_ is None else [_type_of() == type_])]
@@ -1872,7 +1937,7 @@ async def list_issues(
     scope = _Scope(
         source_id=source_id,
         stream_id=stream_id,
-        issues_only=any(f is not None for f in (q, min_level, kind, severity, topic, type_)),
+        issues_only=any(f is not None for f in (q, min_level, kind, severity, topic, title, type_)),
     )
     totals = await _totals(conn, now_ms, filters, scope, type_free, since)
     if bucket is not None:
@@ -1885,7 +1950,7 @@ async def list_issues(
     return IssuePage(
         await _with_activity(conn, page, now_ms),
         page[-1].id if len(rows) > limit else None,
-        await _folds(conn, filters),
+        await _folds(conn, filters, now_ms),
         totals,
     )
 
@@ -1921,7 +1986,7 @@ async def _bucket_page(
     return IssuePage(
         await _with_activity(conn, page, now_ms),
         None,
-        await _folds(conn, [*filters, in_bucket]),
+        await _folds(conn, [*filters, in_bucket], now_ms),
         totals,
         None if last is None else encode_cursor([last._mapping[f"k{n}"] for n in range(len(key))]),
     )
@@ -1999,7 +2064,7 @@ async def issue_detail(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> 
     if row.topic:
         c = issues.c
         found_related = await conn.execute(
-            _row_query()
+            _row_query(now_ms)
             .where(
                 c.source_id == row.source_id,
                 func.lower(c.topic) == func.lower(row.topic),

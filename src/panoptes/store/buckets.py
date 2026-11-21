@@ -21,7 +21,9 @@ STOPPED_MS = 43_200_000
 BUCKETS = ("needs", "live", "wait", "stopped", "aside")
 
 _RESOLVED = str(Status.RESOLVED)
-_ACTIVITY = ("live", "wait", "stopped")
+ACTIVITY = ("live", "wait", "stopped")
+# Defined here rather than in `views.py`, which imports this module.
+HOSTS_PREFIX = "hosts:"
 
 
 def bucket_case(now_ms: int) -> ColumnElement[str]:
@@ -80,13 +82,40 @@ def _check_key() -> ColumnElement[str | None]:
 
 def _topic_key() -> ColumnElement[str | None]:
     c = issues.c
-    source_wide = and_(c.kind == "observation", c.stream_id.is_(None), c.key.startswith("obs:"))
     return case(
         (
-            and_(c.topic.is_not(None), c.topic != "", not_(source_wide)),
+            and_(c.topic.is_not(None), c.topic != "", not_(source_wide(c))),
             "topic:" + func.cast(c.source_id, type_=c.key.type) + ":" + func.lower(c.topic),
         ),
         else_=None,
+    )
+
+
+def source_wide(c: Any) -> ColumnElement[bool]:
+    """An observation of a source as a whole, which only a check's fold may hold."""
+    return and_(c.kind == "observation", c.stream_id.is_(None), c.key.startswith("obs:"))
+
+
+def shares_topic(table: Any) -> ColumnElement[bool]:
+    """Whether `table`'s issue is in its host's topic fold: it and another unresolved issue of its
+    source, neither of the source as a whole, have one topic in any case. Counted over the whole
+    hub, whatever a list's filters, so that a row's key, its placement and the folds agree."""
+    t = table.c
+    alias = issues.alias("same_topic")
+    other = alias.c
+    sibling = (
+        select(1)
+        .where(
+            other.source_id == t.source_id,
+            func.lower(other.topic) == func.lower(t.topic),
+            other.status != _RESOLVED,
+            other.id != t.id,
+            not_(source_wide(other)),
+        )
+        .exists()
+    )
+    return and_(
+        t.topic.is_not(None), t.topic != "", t.status != _RESOLVED, not_(source_wide(t)), sibling
     )
 
 
@@ -118,16 +147,46 @@ def placed_subquery(filters: list[Any], now_ms: int) -> Subquery:
             case((need_rank == _NEW_RANK, func.coalesce(c.level, -1)), else_=0).label(
                 "level_first"
             ),
-            func.coalesce(_check_key(), _topic_key()).label("related_key"),
+            _check_key().label("check_key"),
+            _topic_key().label("topic_key"),
+            shares_topic(issues).label("shared_topic"),
+            c.kind,
+            c.source_id,
+            c.title,
         )
         .join(sources, sources.c.id == c.source_id)
         .outerjoin(streams, streams.c.id == c.stream_id)
         .where(c.status != _RESOLVED, *filters)
-        .subquery("own")
+        .subquery("own_keys")
     )
+    # One issue is in one set, by this order: a check's; its host's topic when two or more share
+    # it; its log pattern when that is on two or more hosts.
+    by_title = case(
+        (and_(own.c.kind == "log", not_(own.c.shared_topic)), own.c.title),
+        else_=None,
+    )
+    # SQLite has no distinct count in a window, so two hosts show as a smallest and a largest id
+    # that differ.
+    on_hosts = and_(
+        by_title.is_not(None),
+        func.min(own.c.source_id).over(partition_by=by_title)
+        != func.max(own.c.source_id).over(partition_by=by_title),
+    )
+    own = select(
+        own.c.id,
+        own.c.last_seen_ms,
+        own.c.bucket,
+        own.c.need_rank,
+        own.c.level_first,
+        func.coalesce(
+            own.c.check_key,
+            case((own.c.shared_topic, own.c.topic_key), else_=None),
+            case((on_hosts, HOSTS_PREFIX + own.c.title), else_=None),
+        ).label("related_key"),
+    ).subquery("own")
     # A related set is formed among the activity groups only: a need stands alone and a
     # set-aside issue never rises into amber.
-    in_activity = own.c.bucket.in_(_ACTIVITY)
+    in_activity = own.c.bucket.in_(ACTIVITY)
     set_key = case(
         (and_(in_activity, own.c.related_key.is_not(None)), own.c.related_key),
         else_="id:" + func.cast(own.c.id, type_=issues.c.key.type),
@@ -139,7 +198,7 @@ def placed_subquery(filters: list[Any], now_ms: int) -> Subquery:
     best = func.min(keyed.c.activity_rank).over(partition_by=keyed.c.set_key)
     placed = case(
         (
-            keyed.c.bucket.in_(_ACTIVITY),
+            keyed.c.bucket.in_(ACTIVITY),
             case((best == 1, "live"), (best == 2, "wait"), else_="stopped"),
         ),
         else_=keyed.c.bucket,
