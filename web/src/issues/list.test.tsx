@@ -4634,7 +4634,7 @@ test("a fold's tick box selects all its issues without opening it", async () => 
   });
 });
 
-test("ticking a hosts fold reads the members not shown by exact title", async () => {
+test("ticking a hosts fold reads the members not shown by exact title, in its group under the filters", async () => {
   const key = "hosts:ERR registry query timed out";
   const title = "ERR registry query timed out";
   const shown = [1, 2].map((id) =>
@@ -4663,7 +4663,7 @@ test("ticking a hosts fold reads the members not shown by exact title", async ()
       { live: shown },
       { folds: [{ key, label: title, count: 3 }] },
     )(call);
-  }, "/issues");
+  }, "/issues?q=registry");
   fireEvent.click(
     await screen.findByRole("checkbox", { name: `Select ${title}` }),
   );
@@ -4675,7 +4675,14 @@ test("ticking a hosts fold reads the members not shown by exact title", async ()
     .to("GET /api/issues")
     .map(query)
     .find((q) => q.title !== undefined);
-  expect(read).toEqual({ status: "open", kind: "log", title, limit: "200" });
+  expect(read).toEqual({
+    status: "open",
+    q: "registry",
+    kind: "log",
+    title,
+    bucket: "live",
+    limit: "200",
+  });
 });
 
 // --- reasons ---------------------------------------------------------------------------------

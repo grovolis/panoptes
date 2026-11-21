@@ -45,6 +45,9 @@ export type RowContext = {
   now: number;
   // When the owner last looked at the list, for what is new since then.
   since: number | null;
+  // The list's filters as the hub reads them, and the group the row is
+  // shown in, so that a fold ticks only what the list holds of it.
+  scope?: { filters: string; group: string | null };
 };
 
 const QUIET_DAY = Array<number>(24).fill(0);
@@ -612,15 +615,19 @@ export function foldLead(members: IssueRow[]): IssueRow {
   );
 }
 
-// Every open issue of a fold, those not on the page included: one pattern's
-// on several hosts by its exact title, a topic's by its topic, a check's by
-// its host's observations of that kind.
+// Every open issue of a fold under the list's filters and in the fold's own
+// group, those not on the page included: one pattern's on several hosts by
+// its exact title, a topic's by its topic, a check's by its host's
+// observations of that kind.
 export async function readFold(
   fold: Fold,
   lead: IssueRow,
+  scope?: RowContext["scope"],
 ): Promise<IssueRow[]> {
   const kind = foldKind(fold.key);
-  const query = new URLSearchParams({ status: "open" });
+  const query = new URLSearchParams(scope?.filters ?? "");
+  query.delete("limit");
+  query.set("status", "open");
   if (kind === "hosts") {
     query.set("kind", "log");
     query.set("title", lead.title);
@@ -629,6 +636,7 @@ export async function readFold(
     if (kind === "topic") query.set("topic", lead.topic ?? "");
     else query.set("kind", "observation");
   }
+  if (scope?.group != null) query.set("bucket", scope.group);
   query.set("limit", String(MAX_LIST));
   const found = await api<{ issues: IssueRow[] }>(
     "GET",
@@ -751,6 +759,7 @@ export function FoldRow(props: {
 }) {
   const { fold, context } = props;
   const phone = usePhone();
+  const value = useListActions();
   const members = busiestFirst(props.members);
   const [open, setOpen] = useState(() =>
     openFolds(window.history.state).includes(fold.key),
@@ -879,7 +888,15 @@ export function FoldRow(props: {
           label={`Select ${label}`}
           rows={members}
           total={fold.count}
-          more={rest > 0 ? () => readFold(fold, lead) : undefined}
+          more={
+            rest > 0
+              ? async () =>
+                  // A row that says what was done is not ticked with the rest.
+                  (await readFold(fold, lead, props.context.scope)).filter(
+                    (r) => value?.done.has(r.id) !== true,
+                  )
+              : undefined
+          }
         />
         {words}
         <PlaceColumn place={place} />

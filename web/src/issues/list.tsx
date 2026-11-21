@@ -256,6 +256,18 @@ function address(filters: Filters): string {
   return search === "" ? "/issues" : `/issues?${search}`;
 }
 
+// The list's filters as the hub reads them.
+function filterParams(filters: Filters): URLSearchParams {
+  const query = new URLSearchParams({ status: filters.status });
+  if (filters.source !== "") query.set("source_id", filters.source);
+  if (filters.stream !== "") query.set("stream_id", filters.stream);
+  if (filters.q !== "") query.set("q", filters.q);
+  if (filters.type !== "") query.set("type", filters.type);
+  if (filters.severity !== "") query.set("severity", filters.severity);
+  if (filters.topic !== "") query.set("topic", filters.topic);
+  return query;
+}
+
 function request(
   filters: Filters,
   before: number | null,
@@ -266,13 +278,7 @@ function request(
   // hub a little, so only one read of a page asks.
   since?: number | null,
 ): string {
-  const query = new URLSearchParams({ status: filters.status });
-  if (filters.source !== "") query.set("source_id", filters.source);
-  if (filters.stream !== "") query.set("stream_id", filters.stream);
-  if (filters.q !== "") query.set("q", filters.q);
-  if (filters.type !== "") query.set("type", filters.type);
-  if (filters.severity !== "") query.set("severity", filters.severity);
-  if (filters.topic !== "") query.set("topic", filters.topic);
+  const query = filterParams(filters);
   query.set("limit", String(limit));
   if (before !== null) query.set("before_id", String(before));
   if (bucket !== undefined) query.set("bucket", bucket);
@@ -2246,7 +2252,16 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
                         page={shown.page}
                         cards={shown.page.cards}
                         filters={filters}
-                        context={{ kinds, now, named: false, since: sinceFor }}
+                        context={{
+                          kinds,
+                          now,
+                          named: false,
+                          since: sinceFor,
+                          scope: {
+                            filters: filterParams(filters).toString(),
+                            group: null,
+                          },
+                        }}
                         busy={more.busy || acting}
                         error={more.error}
                         onMore={(bucket) => {
@@ -2278,6 +2293,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
                         kinds={kinds}
                         since={sinceFor}
                         now={now}
+                        filters={filterParams(filters).toString()}
                       />
                     )}
                     {shown.page.cards === undefined &&
@@ -2485,7 +2501,11 @@ function ByTodo(props: {
     >
       <ItemRows
         items={itemsOf(cards[bucket].rows, cards[bucket].folds)}
-        context={context}
+        context={
+          context.scope === undefined
+            ? context
+            : { ...context, scope: { ...context.scope, group: bucket } }
+        }
         grouped
       />
       {bucket === "needs" && unread + down > 0 && (
@@ -2516,6 +2536,7 @@ function Listed(props: {
   kinds: Map<number, string>;
   since: number | null;
   now: number;
+  filters: string;
 }) {
   // Ungrouped, every member is its own row: that is where a fold's link to
   // the rest of its kind leads.
@@ -2523,7 +2544,12 @@ function Listed(props: {
     props.page.issues,
     props.group === "none" ? [] : props.page.folds,
   );
-  const base = { kinds: props.kinds, now: props.now, since: props.since };
+  const base = {
+    kinds: props.kinds,
+    now: props.now,
+    since: props.since,
+    scope: { filters: props.filters, group: null },
+  };
   return (
     <div class="igroups">
       {props.group === "host" && (

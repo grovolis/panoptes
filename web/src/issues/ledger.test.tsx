@@ -776,6 +776,59 @@ test("ticking a hosts fold reads the members not shown by exact title", async ()
   ).toEqual({ status: "open", kind: "log", title: REGISTRY, limit: "200" });
 });
 
+test("ticking a fold reads its members in its own group under the list's filters, less those held", async () => {
+  const shown = registry();
+  const elsewhere = issue({
+    id: 23,
+    title: REGISTRY,
+    source: { id: 5, name: "edge-3" },
+    fold: HOSTS_FOLD.key,
+  });
+  const held = issue({
+    id: 25,
+    title: REGISTRY,
+    source: { id: 6, name: "web-1" },
+    fold: HOSTS_FOLD.key,
+  });
+  const fetched = stubApi({
+    "GET /api/issues": {
+      body: { issues: [...shown, elsewhere, held], next: null, folds: [] },
+    },
+  });
+  const value = actions({
+    done: new Map([[25, { words: "Set to Noise", undo: null, answer: held }]]),
+  });
+  showFold({ ...HOSTS_FOLD, count: 4 }, shown, {
+    value,
+    context: {
+      scope: {
+        filters: "status=open&q=query&severity=digest&limit=50",
+        group: "live",
+      },
+    },
+  });
+  fireEvent.click(
+    screen.getByRole("checkbox", {
+      name: "Select ERR query timed out table=str",
+    }),
+  );
+  const more = vi.mocked(value.selectAll).mock.calls[0]?.[1];
+  const read = await (more as () => Promise<IssueRow[]>)();
+  expect(read.map((r) => r.id)).toEqual([21, 22, 23]);
+  const call = fetched.to("GET /api/issues")[0];
+  expect(
+    Object.fromEntries(new URLSearchParams(call?.path.split("?")[1] ?? "")),
+  ).toEqual({
+    status: "open",
+    q: "query",
+    severity: "digest",
+    kind: "log",
+    title: REGISTRY,
+    bucket: "live",
+    limit: "200",
+  });
+});
+
 test("the rest of a fold is said and linked as built", () => {
   window.history.replaceState({ folds: [CHECK_FOLD.key] }, "", "/issues");
   const check = showFold(CHECK_FOLD, devices(), { context: HA_CONTEXT });
