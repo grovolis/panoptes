@@ -296,6 +296,30 @@ test("I opens the Ignore confirm, and does nothing on an observation", async () 
   expect(posted(fetched)).toHaveLength(0);
 });
 
+test("I then Cancel or Esc on a row with no suggestion leaves the focus on its words", async () => {
+  open([...ROWS, row({ id: 4, title: "Quiet log", action: null })]);
+  await shown("Quiet log");
+  for (const leave of ["cancel", "escape"] as const) {
+    wordsOf("Quiet log").focus();
+    key("i");
+    const heading = await screen.findByRole("heading", {
+      name: "Ignore this pattern?",
+    });
+    const item = heading.closest("li.lrow") as HTMLElement;
+    if (leave === "cancel") {
+      fireEvent.click(within(item).getByRole("button", { name: "Cancel" }));
+    } else {
+      key("Escape");
+    }
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("heading", { name: "Ignore this pattern?" }),
+      ).toBeNull();
+    });
+    expect(document.activeElement, leave).toBe(wordsOf("Quiet log"));
+  }
+});
+
 test("X ticks the focused row", async () => {
   open();
   await shown();

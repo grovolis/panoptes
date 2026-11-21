@@ -424,7 +424,12 @@ export function LedgerRow(props: {
       question={{
         onClose: () => {
           setIgnoring(false);
-          suggest.current?.focus();
+          // Back to the suggestion that asked, or, where a key asked, the
+          // row's words.
+          (
+            suggest.current ??
+            item.current?.querySelector<HTMLElement>(".lrow-words")
+          )?.focus();
         },
       }}
     />
