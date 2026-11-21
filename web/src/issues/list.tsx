@@ -2409,6 +2409,11 @@ function ByTodo(props: {
 }) {
   const { page, cards, context } = props;
   const buckets = page.totals.buckets ?? NO_BUCKETS;
+  // A row held with what its own action did stays in its group, and the group
+  // with it, though the hub already counts it elsewhere. The count is the
+  // hub's, unless the held rows are all the group has left.
+  const held = (bucket: Bucket) => cards[bucket].rows.length;
+  const shows = (bucket: Bucket) => buckets[bucket] > 0 || held(bucket) > 0;
   const unread = page.totals.unread ?? 0;
   const down = page.totals.down ?? 0;
   const digest = page.totals.next_digest_ms ?? null;
@@ -2446,7 +2451,7 @@ function ByTodo(props: {
     <TodoCard
       key={bucket}
       bucket={bucket}
-      total={buckets[bucket]}
+      total={buckets[bucket] > 0 ? buckets[bucket] : held(bucket)}
       line={bucketLine(bucket, digest)}
       card={cards[bucket]}
       busy={props.busy}
@@ -2491,15 +2496,13 @@ function ByTodo(props: {
       )}
     </TodoCard>
   );
-  const anything = BUCKETS.some((b) => buckets[b] > 0);
+  const anything = BUCKETS.some(shows);
   return (
     <div class="igroups">
-      {buckets.needs > 0
+      {shows("needs")
         ? card("needs")
         : unread + down > 0 && <NeedsLine unread={unread} down={down} />}
-      {(["live", "wait", "stopped", "aside"] as const)
-        .filter((b) => buckets[b] > 0)
-        .map(card)}
+      {(["live", "wait", "stopped", "aside"] as const).filter(shows).map(card)}
       {!anything && <Empty filters={props.filters} />}
       <ErrorAlert message={props.error} />
     </div>

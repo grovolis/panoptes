@@ -2879,6 +2879,47 @@ test("the next read after that clears the slot", async () => {
   expect(document.querySelector(".lrow-done")).toBeNull();
 });
 
+test("a group's only row stays with what was done though the hub now counts the group empty", async () => {
+  let muted = false;
+  const proxy = () =>
+    row({
+      id: 9,
+      title: "Proxy drops",
+      status: "open",
+      action: "mute_week",
+      muted,
+    });
+  open(
+    (call) =>
+      byBucket(muted ? { aside: [proxy()] } : { live: [proxy()] })(call),
+    "/issues",
+    streamsDashboard(),
+    {
+      "POST /api/issues/9/mute": () => {
+        muted = true;
+        return { body: proxy() };
+      },
+    },
+  );
+  await rowWords("Proxy drops");
+  fireEvent.click(
+    within(rowOf("Proxy drops")).getByRole("button", {
+      name: "Mute for a week",
+    }),
+  );
+  await waitFor(() => {
+    expect(doneOf(rowOf("Proxy drops"))).toHaveTextContent("Muted for a week");
+  });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(titlesIn("live")).toEqual(["Proxy drops"]);
+  expect(document.querySelector(".igroup.live .lhead-count")).toHaveTextContent(
+    "1 issue",
+  );
+  expect(
+    within(rowOf("Proxy drops")).getByRole("button", { name: /^Undo/ }),
+  ).toBeVisible();
+});
+
 const VERDICT = {
   summary: "It stopped.",
   cause: null,
