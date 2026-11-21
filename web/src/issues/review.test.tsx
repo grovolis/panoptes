@@ -14,6 +14,7 @@ import {
   type Call,
   type Reply,
 } from "../test-helpers";
+import { navigate } from "../router";
 import type { IssueDetail } from "./issue";
 import { effectWords, ReviewPage } from "./review";
 
@@ -581,4 +582,109 @@ test("what accepting does, for each kind of suggestion", () => {
   expect(effectWords("pin_alert", issue, NOW)).toBe(
     "Sets it to Always alert. Each time it comes back or gets worse, you are alerted.",
   );
+});
+
+test("after a press on Skip the focus is on the card, so Enter accepts the next one", async () => {
+  const fetched = open([BRIDGE, PROXY]);
+  await shown("Suggestion 1 of 2");
+  const skipButton = screen.getByRole("button", { name: /^Skip/ });
+  skipButton.focus();
+  fireEvent.click(skipButton);
+  await shown("Suggestion 2 of 2");
+  expect(document.activeElement).toBe(
+    document.querySelector(".review-position"),
+  );
+  key("Enter", {}, document.activeElement ?? document.body);
+  await shown("Done");
+  expect(posts(fetched)).toEqual(["POST /api/issues/3/mute"]);
+});
+
+test("Esc closes Do something else first, and leaves only when nothing is open", async () => {
+  open([PROXY]);
+  await shown("Suggestion 1 of 1");
+  press("Do something else…");
+  expect(card().querySelector(".review-else")).not.toBeNull();
+  key("Escape");
+  expect(card().querySelector(".review-else")).toBeNull();
+  expect(window.location.pathname).toBe("/issues/review");
+  key("Escape");
+  expect(window.location.pathname).toBe("/issues");
+});
+
+test("an accept the hub says changed nothing is counted as skipped", async () => {
+  open([PROXY, BRIDGE], "/issues/review", {
+    "POST /api/issues/3/mute": { body: { ...PROXY, changed: false } },
+  });
+  await shown("Suggestion 1 of 2");
+  press(/^Mute for a week/);
+  await shown("Suggestion 2 of 2");
+  expect(sideRows()[0]).toMatch(/Skipped$/);
+  press(/^Skip/);
+  await shown("Done");
+  expect(card()).toHaveTextContent("0 accepted, 2 skipped.");
+});
+
+test("a new set of filters reads the queue again and starts it over", async () => {
+  open([PROXY, BRIDGE]);
+  await shown("Suggestion 1 of 2");
+  press(/^Skip/);
+  await shown("Suggestion 2 of 2");
+  navigate("/issues/review?source=1");
+  await shown("Suggestion 1 of 2");
+  expect(sideRows().some((r) => r.endsWith("Skipped"))).toBe(false);
+});
+
+test("Undo all removes only the rule the accept added and puts back an earlier mute", async () => {
+  const muted = {
+    ...PROXY,
+    action: "mute_day",
+    muted: true,
+    muted_until_ms: NOW + 30 * MIN,
+  };
+  const fetched = open([BACKUP, muted], "/issues/review", {
+    "POST /api/issues/3/mute": { body: muted },
+    "POST /api/issues/2/reopen": { body: BACKUP },
+    "DELETE /api/ignore-rules/9": { status: 204 },
+  });
+  await shown("Suggestion 1 of 2");
+  press(/^Ignore this pattern/);
+  await shown("Suggestion 2 of 2");
+  press(/^Mute for a day/);
+  await shown("Done");
+  press("Undo all");
+  await shown("Suggestion 1 of 2");
+  expect(posts(fetched)).toEqual([
+    "POST /api/issues/2/ignore",
+    "POST /api/issues/3/mute",
+    "POST /api/issues/3/mute",
+    "DELETE /api/ignore-rules/9",
+    "POST /api/issues/2/reopen",
+  ]);
+  expect(fetched.to("POST /api/issues/3/mute")[1]?.body).toEqual({
+    for_minutes: 30,
+  });
+});
+
+test("no key acts while a modal dialog or a menu or confirm is open", async () => {
+  const fetched = open([PROXY, BRIDGE]);
+  await shown("Suggestion 1 of 2");
+  const modal = document.createElement("div");
+  modal.setAttribute("aria-modal", "true");
+  document.body.appendChild(modal);
+  key("Enter");
+  key("s");
+  key("Escape");
+  modal.remove();
+  press("Do something else…");
+  press("Mute…");
+  expect(card().querySelector(".menu")).not.toBeNull();
+  key("Enter");
+  key("s");
+  key("Escape");
+  await new Promise((r) => setTimeout(r, 20));
+  expect(posts(fetched)).toEqual([]);
+  expect(document.querySelector(".review-position")).toHaveTextContent(
+    "Suggestion 1 of 2",
+  );
+  expect(window.location.pathname).toBe("/issues/review");
 });

@@ -210,12 +210,21 @@ export function ReviewPage() {
   const [other, setOther] = useState(false);
   const [detail, setDetail] = useState<Detail | null>(null);
   const doneHeading = useRef<HTMLHeadingElement>(null);
+  const position = useRef<HTMLSpanElement>(null);
+  // Set when the review moves on, so that the focus leaves the pressed
+  // button: on the next card's Skip, Enter would skip again.
+  const moved = useRef(false);
   const sideId = useId();
   const positionId = useId();
 
   useEffect(() => {
     const ask = new AbortController();
     setQueue({ kind: "reading" });
+    // Outcomes are kept by place in the queue, which a new read reorders.
+    setOutcomes(new Map());
+    setMade([]);
+    setOther(false);
+    setError(null);
     Promise.all(
       GROUPS.map((group) => {
         const params = new URLSearchParams(search);
@@ -285,7 +294,13 @@ export function ReviewPage() {
     if (finished) doneHeading.current?.focus();
   }, [finished]);
 
+  useEffect(() => {
+    if (moved.current && current !== undefined) position.current?.focus();
+    moved.current = false;
+  }, [at]);
+
   function record(place: number, outcome: Outcome) {
+    moved.current = true;
     setOutcomes((was) => new Map(was).set(place, outcome));
     if (outcome.kind !== "skipped") setMade((was) => [...was, place]);
     setOther(false);
@@ -318,11 +333,16 @@ export function ReviewPage() {
       return;
     }
     const answer = outcome.done[0];
+    // Changed already by a pass or another tab, or not one this action
+    // fits: nothing was done here.
+    if (answer === undefined) {
+      record(place, { kind: "skipped", word: "Skipped", undo: null });
+      return;
+    }
     record(place, {
       kind,
       word: kind === "accepted" ? "Accepted" : doneWords(action),
-      // Changed already by a pass or another tab, so nothing here to undo.
-      undo: answer === undefined ? null : undoOf(action, issue, answer, hubNow),
+      undo: undoOf(action, issue, answer, hubNow),
     });
   }
 
@@ -398,12 +418,15 @@ export function ReviewPage() {
     });
   }
 
-  function back() {
-    navigate(listHref);
+  // The row's controls close first; the page is left only when nothing is
+  // open.
+  function escape() {
+    if (other) setOther(false);
+    else navigate(listHref);
   }
 
-  const latest = useRef({ accept, skip, undoLast, back });
-  latest.current = { accept, skip, undoLast, back };
+  const latest = useRef({ accept, skip, undoLast, escape });
+  latest.current = { accept, skip, undoLast, escape };
   useEffect(() => {
     if (!keysOn) return;
     function down(event: KeyboardEvent) {
@@ -415,7 +438,7 @@ export function ReviewPage() {
       const name = event.key.toLowerCase();
       if (name === "escape") {
         event.preventDefault();
-        act.back();
+        act.escape();
       } else if (name === "enter") {
         if (pressable(event.target)) return;
         event.preventDefault();
@@ -527,7 +550,13 @@ export function ReviewPage() {
       <div class="review">
         <section class="review-card surface" aria-labelledby={positionId}>
           <div class="review-head">
-            <span id={positionId} class="review-position" role="status">
+            <span
+              id={positionId}
+              ref={position}
+              class="review-position"
+              role="status"
+              tabIndex={-1}
+            >
               {current === undefined
                 ? "Done"
                 : `Suggestion ${String(at + 1)} of ${String(items.length)}`}
