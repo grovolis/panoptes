@@ -4283,6 +4283,18 @@ td.title a {
   order: 1;
 }
 
+/* A menu and a question keep their own width, which leaves room beside the
+   buttons, so a break of the whole width goes before them. */
+.lopen-actions:has(> .menu, > .confirm)::after {
+  content: "";
+  flex-basis: 100%;
+}
+
+.lopen-actions > .menu,
+.lopen-actions > .confirm {
+  order: 1;
+}
+
 /* A group's head is one line: its tick box in the rows' column, its name and
    count, what it means, and its own action; Needs you is the only amber. */
 .lhead {
