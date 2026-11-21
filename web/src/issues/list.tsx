@@ -1247,6 +1247,13 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   const [menus, setMenus] = useState<ReadonlySet<string>>(new Set());
   // The one row opened in place; opening another closes it.
   const [openRow, setOpenRow] = useState(() => openRowOf(window.history.state));
+  // A row a read takes out of the list is no longer the one open.
+  useEffect(() => {
+    if (shown.kind !== "shown" || openRow === null) return;
+    if (shown.page.issues.some((r) => r.id === openRow)) return;
+    setOpenRow(null);
+    keepOpenRow(null);
+  }, [shown]);
   function toggleRow(id: number) {
     const next = openRow === id ? null : id;
     setOpenRow(next);
@@ -1798,7 +1805,16 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   }, [holding]);
 
   function choose(change: Partial<Filters>) {
-    navigate(address({ ...filters, ...change }), { replace: true });
+    // The open row and folds go on with the entry, so that the way back to
+    // it from an issue finds them; its place is the old filters' and does not.
+    const { open, folds } = stateObject(window.history.state);
+    navigate(address({ ...filters, ...change }), {
+      replace: true,
+      state: {
+        ...(open === undefined ? {} : { open }),
+        ...(folds === undefined ? {} : { folds }),
+      },
+    });
   }
 
   function loadMore(page: Page) {

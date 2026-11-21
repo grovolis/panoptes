@@ -1774,6 +1774,48 @@ test("the open row is kept in the history entry and restored on the way back", a
   expect(fetched.to("GET /api/issues/9").length).toBeGreaterThanOrEqual(2);
 });
 
+test("a filter chosen keeps the open row and the open folds in the history entry", async () => {
+  let errorsOnly = false;
+  open(
+    (call) => {
+      errorsOnly = query(call).type === "error";
+      return page([
+        row({ id: 9, title: "Disk is slow" }),
+        ...(errorsOnly ? [] : [row({ id: 8, title: "Fan is loud" })]),
+      ]);
+    },
+    "/issues?group=none",
+    streamsDashboard(),
+    {
+      "GET /api/issues/9": detailOf({ id: 9, title: "Disk is slow" }),
+      "GET /api/issues/8": detailOf({ id: 8, title: "Fan is loud" }),
+    },
+  );
+  fireEvent.click(await rowWords("Disk is slow"));
+  window.history.replaceState(
+    { ...(window.history.state as object), folds: ["topic:1:disk"] },
+    "",
+  );
+  chooseType("Errors");
+  await waitFor(() => {
+    expect(window.location.search).toContain("type=error");
+  });
+  expect(window.history.state).toEqual({ open: 9, folds: ["topic:1:disk"] });
+
+  // A row that leaves the list with the next read is no longer the open one.
+  fireEvent.click(await rowWords("Disk is slow"));
+  chooseType("All");
+  fireEvent.click(await rowWords("Fan is loud"));
+  expect(window.history.state).toMatchObject({ open: 8 });
+  chooseType("Errors");
+  await waitFor(() => {
+    expect(document.querySelectorAll(".lrow")).toHaveLength(1);
+  });
+  await waitFor(() => {
+    expect(window.history.state).not.toHaveProperty("open");
+  });
+});
+
 test("opening an issue keeps the list's place for the way back", async () => {
   open(
     () => page([row({ id: 9, title: "Disk is slow" })]),
