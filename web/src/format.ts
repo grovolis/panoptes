@@ -63,14 +63,20 @@ const MONTH_NAMES = [
   "December",
 ];
 
-// Written out in full, for a sentence: "17 November at 09:12".
-export function dayAt(ms: number, now: number = Date.now()): string {
+// The day written out in full, for a sentence: "17 November".
+export function longDate(ms: number, now: number = Date.now()): string {
   const at = new Date(ms);
   const year =
     at.getFullYear() === new Date(now).getFullYear()
       ? ""
       : ` ${String(at.getFullYear())}`;
-  return `${String(at.getDate())} ${MONTH_NAMES[at.getMonth()] ?? ""}${year} at ${two(at.getHours())}:${two(at.getMinutes())}`;
+  return `${String(at.getDate())} ${MONTH_NAMES[at.getMonth()] ?? ""}${year}`;
+}
+
+// Written out in full, for a sentence: "17 November at 09:12".
+export function dayAt(ms: number, now: number = Date.now()): string {
+  const at = new Date(ms);
+  return `${longDate(ms, now)} at ${two(at.getHours())}:${two(at.getMinutes())}`;
 }
 
 function day(at: Date, today: Date): string {

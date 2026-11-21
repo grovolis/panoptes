@@ -122,7 +122,7 @@ function focusedIssue(): number | null {
 
 // A modal dialog, such as the shell's Menu sheet, owns the keys while it is
 // open: nothing behind it is moved or changed.
-function modalOpen(target: EventTarget | null): boolean {
+export function modalOpen(target: EventTarget | null): boolean {
   if (target instanceof Element && target.closest('[aria-modal="true"]')) {
     return true;
   }
