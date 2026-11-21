@@ -4757,8 +4757,6 @@ td.title a {
   }
 }
 
-/* On the narrowest phones the strip and the rate go under the type and the
-   host when they do not fit beside them. */
 /* The touch target stays 44 px high, its wrapped lines centred in it. */
 @media (max-width: 719px) and (pointer: coarse) {
   .lfold-members .lfold-name {
@@ -4767,6 +4765,8 @@ td.title a {
   }
 }
 
+/* On the narrowest phones the strip and the rate go under the type and the
+   host when they do not fit beside them. */
 @media (max-width: 359px) {
   .lrow-meta {
     flex-wrap: wrap;
