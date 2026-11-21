@@ -4834,6 +4834,33 @@ test("a fold's tick box selects all its issues without opening it", async () => 
   });
 });
 
+test("grouped by host, a pattern on several hosts is a row under each host, not a fold", async () => {
+  const key = "hosts:ERR registry query timed out";
+  const title = "ERR registry query timed out";
+  const members = [1, 2].map((id) =>
+    row({
+      id,
+      title,
+      status: "open",
+      source: { id, name: `db-${String(id)}` },
+      fold: key,
+    }),
+  );
+  open(
+    () => page(members, { folds: [{ key, label: title, count: 2 }] }),
+    "/issues?group=host",
+  );
+  await waitFor(() => {
+    expect(document.querySelectorAll(".lrow[data-issue]")).toHaveLength(2);
+  });
+  expect(document.querySelector(`.lrow[data-fold="${key}"]`)).toBeNull();
+  const groups = [...document.querySelectorAll(".igroup")];
+  expect(groups).toHaveLength(2);
+  for (const group of groups) {
+    expect(group.querySelectorAll(".lrow[data-issue]")).toHaveLength(1);
+  }
+});
+
 test("ticking a hosts fold reads the members not shown by exact title, in its group under the filters", async () => {
   const key = "hosts:ERR registry query timed out";
   const title = "ERR registry query timed out";

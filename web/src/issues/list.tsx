@@ -34,6 +34,7 @@ import {
 import { type IssueRow, relatedHref } from "./issue";
 import {
   type Fold,
+  foldKind,
   foldLead,
   FoldRow,
   LedgerRow,
@@ -2588,10 +2589,14 @@ function Listed(props: {
   filters: string;
 }) {
   // Ungrouped, every member is its own row: that is where a fold's link to
-  // the rest of its kind leads.
+  // the rest of its kind leads. By host, each host's heading already names
+  // where a pattern is seen, so a pattern on several hosts is a row under
+  // each.
   const items = itemsOf(
     props.page.issues,
-    props.group === "none" ? [] : props.page.folds,
+    props.group === "none"
+      ? []
+      : props.page.folds.filter((f) => foldKind(f.key) !== "hosts"),
   );
   const base = {
     kinds: props.kinds,
