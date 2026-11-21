@@ -4035,6 +4035,12 @@ td.title a {
   margin: 0 var(--s3) 14px 60px;
 }
 
+/* A group's question, under its head, is set in the same way rather than
+   against the card's edge. */
+.igroup > .confirm {
+  margin: 0 var(--s3) 14px 60px;
+}
+
 /* A fold opened: its members as lines in a sunk box under it, set in from
    the tick column, with a hairline between them. */
 .lfold-members {
@@ -4665,6 +4671,10 @@ td.title a {
   .lrow-under,
   .row-failure {
     margin: 0;
+  }
+
+  .igroup > .confirm {
+    margin: 0 var(--s4) 14px;
   }
 
   .lopen {
