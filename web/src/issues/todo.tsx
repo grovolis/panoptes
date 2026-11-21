@@ -1,10 +1,12 @@
 import type { ComponentChildren } from "preact";
 import { useId } from "preact/hooks";
 
-import { clock, count, plural } from "../format";
+import { clock, count } from "../format";
 import { Link } from "../router";
 import { Button } from "../ui";
 import type { IssueRow } from "./issue";
+import { groupAnchor } from "./head";
+import { GroupHead } from "./ledger";
 
 export type Bucket = "needs" | "live" | "wait" | "stopped" | "aside";
 
@@ -23,7 +25,16 @@ export type Card = {
   // Counted by the hub within this group only, so that a row is folded only
   // with relatives shown beside it.
   folds: { key: string; label: string; count: number }[];
+  // The rows held with what was done that the hub's read of the group did
+  // not return, which its depth leaves out.
+  extra?: number[];
 };
+
+// How many of the group's rows the hub read, which a further read of it
+// keeps to.
+export function depthOf(card: Card): number {
+  return card.rows.length - (card.extra?.length ?? 0);
+}
 
 export type Cards = Record<Bucket, Card>;
 
@@ -35,6 +46,13 @@ export const TITLES: Record<Bucket, string> = {
   aside: "Set aside",
 };
 
+// The digest is daily, so its time alone says which one, even tomorrow's.
+function digestCovers(nextDigestMs: number | null): string {
+  return nextDigestMs === null
+    ? "The digest covers them."
+    : `The digest at ${clock(nextDigestMs, nextDigestMs)} covers them.`;
+}
+
 export function bucketLine(
   bucket: Bucket,
   nextDigestMs: number | null,
@@ -43,54 +61,47 @@ export function bucketLine(
     case "needs":
       return "You were alerted about these, or they changed since triage.";
     case "live":
-      return "Going to the digest, seen in the last hour.";
+      return `Seen in the last hour. ${digestCovers(nextDigestMs)}`;
     case "wait":
-      return nextDigestMs === null
-        ? "Seen today and quiet now. The digest covers them."
-        : `Seen today and quiet now. The digest at ${clock(nextDigestMs)} covers them.`;
+      return `Seen today and quiet now. ${digestCovers(nextDigestMs)}`;
     case "stopped":
-      return "Not seen for 12 hours or more. Resolve them if they're done; any that come back will say so.";
+      return "Not seen for 12 hours or more. Any that come back will say so.";
     case "aside":
       return "Judged harmless, muted, or on a host you turned off. They never alert.";
   }
 }
 
-function verb(n: number, one: string, many: string): string {
-  return `${count(n)} ${n === 1 ? one : many}`;
-}
-
-function joined(parts: string[]): string {
-  if (parts.length <= 1) return parts.join("");
-  return `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1] ?? ""}`;
-}
-
-// The page's title sentence: whether anything needs the owner, then what the
-// rest are doing, leaving out what is none.
-export function titleSentence(
+// The page's title: how many need the owner, issues or otherwise.
+export function verdictOf(
   buckets: Record<Bucket, number>,
   unread: number,
-  down = 0,
+  down: number,
 ): string {
   const needs = buckets.needs + unread + down;
+  if (needs === 0) return "Nothing needs you.";
   // A stream not read or a host out of reach is not an issue.
   const noun = unread + down === 0 ? (needs === 1 ? "issue " : "issues ") : "";
-  const lead =
-    needs === 0
-      ? "Nothing needs you."
-      : `${count(needs)} ${noun}${needs === 1 ? "needs" : "need"} you.`;
-  const rest = [
-    buckets.live > 0
-      ? verb(buckets.live, "is still happening", "are still happening")
-      : "",
-    buckets.wait > 0 ? `${count(buckets.wait)} can wait for the digest` : "",
-    buckets.stopped > 0
-      ? verb(buckets.stopped, "has stopped", "have stopped")
-      : "",
-    buckets.aside > 0
-      ? verb(buckets.aside, "is set aside", "are set aside")
-      : "",
-  ].filter((p) => p !== "");
-  return rest.length === 0 ? lead : `${lead} ${joined(rest)}.`;
+  return `${count(needs)} ${noun}${needs === 1 ? "needs" : "need"} you.`;
+}
+
+const JUMP_WORDS: Record<Bucket, string> = {
+  needs: "need you",
+  live: "still happening",
+  wait: "can wait",
+  stopped: "stopped",
+  aside: "set aside",
+};
+
+// The groups under the title as links, those that hold anything; Needs you
+// is the title itself.
+export function jumpsOf(
+  buckets: Record<Bucket, number>,
+): { bucket: Bucket; n: number; words: string }[] {
+  return BUCKETS.filter((b) => b !== "needs" && buckets[b] > 0).map((b) => ({
+    bucket: b,
+    n: buckets[b],
+    words: JUMP_WORDS[b],
+  }));
 }
 
 // One group of the page: its heading, count and line, its rows, and Show
@@ -112,25 +123,28 @@ export function TodoCard(props: {
 }) {
   const id = useId();
   const { bucket, card } = props;
-  const shown = card.rows.length;
-  const left = Math.max(0, props.total - shown);
+  const left = Math.max(0, props.total - depthOf(card));
   return (
-    <section class={`surface igroup todo ${bucket}`} aria-labelledby={id}>
-      <div class="ig-head">
-        <div class="ig-name">
-          {props.select}
-          <h2 id={id}>{TITLES[bucket]}</h2>
-          <span class="dim">{plural(props.total, "issue")}</span>
-          <p class="ig-line">{props.line}</p>
-        </div>
-        {props.head}
-      </div>
+    <section
+      id={groupAnchor(bucket)}
+      class={`surface igroup ${bucket}`}
+      aria-labelledby={id}
+    >
+      <GroupHead
+        id={id}
+        name={TITLES[bucket]}
+        count={props.total}
+        line={props.line}
+        select={props.select}
+        action={props.head}
+        needs={bucket === "needs"}
+      />
       {props.confirm}
       {card.read ? (
         <>
           {props.children}
           {card.cursor !== null && (
-            <div class="ig-more">
+            <div class="lfoot">
               <Button disabled={props.busy} onClick={props.onMore}>
                 {left > 0
                   ? `Show ${count(Math.min(left, MORE_ROWS))} more`
@@ -141,7 +155,7 @@ export function TodoCard(props: {
         </>
       ) : (
         props.onOpen !== undefined && (
-          <div class="ig-more">
+          <div class="lfoot">
             <Button disabled={props.busy} onClick={props.onOpen}>
               Show them
             </Button>
@@ -152,20 +166,14 @@ export function TodoCard(props: {
   );
 }
 
-// Needs you with nothing in it is one quiet line, not a card; a stream the
-// hub could not read is said at its end either way.
+// With no issue in need but hosts out of reach or streams unread, Needs you
+// is one quiet line that leads to the Hosts page.
 export function NeedsLine(props: { unread: number; down: number }) {
-  const elsewhere = props.unread + props.down > 0;
   return (
     <div class="needs-empty">
       <span class="mark quiet" aria-hidden="true" />
       <span>
-        <b>Needs you</b> ·{" "}
-        {elsewhere ? (
-          <Elsewhere unread={props.unread} down={props.down} />
-        ) : (
-          "nothing right now. Alerts and anything that gets worse appear here first."
-        )}
+        <b>Needs you</b> · <Elsewhere unread={props.unread} down={props.down} />
       </span>
     </div>
   );

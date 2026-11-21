@@ -144,3 +144,22 @@ test("Link leaves a download or another window to the browser", () => {
   expect(leftAlone).toEqual([true, true]);
   expect(window.location.pathname).toBe("/");
 });
+
+test("the hook's cleanup does not read the window, which Preact may run after the page is gone", async () => {
+  const { unmount } = render(<Where />);
+  const page = globalThis.window;
+  // As jsdom's teardown leaves it, with Preact's deferred cleanups still to run.
+  Reflect.deleteProperty(globalThis, "window");
+  try {
+    // act flushes the cleanups Preact would run after the next paint.
+    await act(() => {
+      unmount();
+    });
+  } finally {
+    Object.defineProperty(globalThis, "window", {
+      value: page,
+      configurable: true,
+      writable: true,
+    });
+  }
+});

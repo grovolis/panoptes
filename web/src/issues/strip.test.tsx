@@ -22,9 +22,8 @@ test("shades each hour in thirds of the busiest", () => {
     "aria-hidden",
     "true",
   );
-  expect(container.querySelector(".sr")).toHaveTextContent(
-    "6 in the last 24 hours",
-  );
+  // The row's rate says it in words, so the strip carries none.
+  expect(container.textContent).toBe("");
 });
 
 test("an observation is a band where its condition held", () => {
@@ -40,9 +39,6 @@ test("an observation is a band where its condition held", () => {
     "band",
   ]);
   expect(container.querySelector(".strip")).toHaveClass("live");
-  expect(container.querySelector(".sr")).toHaveTextContent(
-    "present in 4 of the last 24 hours",
-  );
 });
 
 test("a quiet day is 24 empty cells", () => {
@@ -50,9 +46,6 @@ test("a quiet day is 24 empty cells", () => {
     <Strip hours={zeros(24)} present={null} live={false} />,
   );
   expect(cells(container)).toEqual(Array<string>(24).fill(""));
-  expect(container.querySelector(".sr")).toHaveTextContent(
-    "0 in the last 24 hours",
-  );
 });
 
 test("a fold's strip is its members' together", () => {

@@ -46,6 +46,7 @@ DEFAULT_LIMIT = 50
 MAX_LEVEL = 50
 MAX_SEARCH_CHARS = 100
 MAX_TOPIC_CHARS = 60
+MAX_TITLE_CHARS = 2000
 _MINUTE_MS = 60_000
 
 ASSESSMENT_KEYS = (
@@ -169,6 +170,11 @@ async def issues(request: Request) -> JSONResponse:
         raise HTTPException(
             status_code=422, detail=f"topic must be 1 to {MAX_TOPIC_CHARS} characters."
         )
+    title = request.query_params.get("title")
+    if title is not None and not 1 <= len(title) <= MAX_TITLE_CHARS:
+        raise HTTPException(
+            status_code=422, detail=f"title must be 1 to {MAX_TITLE_CHARS} characters."
+        )
     type_ = choice(
         request,
         "type",
@@ -204,6 +210,7 @@ async def issues(request: Request) -> JSONResponse:
                 kind=kind,
                 severity=severity,
                 topic=topic,
+                title=title,
                 type_=type_,
                 limit=DEFAULT_LIMIT if limit is None else limit,
                 before_id=before_id,

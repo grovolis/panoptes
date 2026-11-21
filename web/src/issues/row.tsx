@@ -1,14 +1,10 @@
-import { ago, count } from "../format";
-import { Pattern } from "../pattern";
+import { patternParts } from "../pattern";
 import { statusWord } from "../states";
 import type { Mark } from "../ui";
 import type { IssueRow } from "./issue";
-import { Strip, sumHours } from "./strip";
 
 // Seen within the last hour, or dated ahead of the hub's clock.
 export const LIVE_MS = 3_600_000;
-
-const QUIET_DAY = Array<number>(24).fill(0);
 
 export function isLive(lastSeenMs: number, now: number): boolean {
   return lastSeenMs >= now - LIVE_MS;
@@ -34,45 +30,51 @@ export function rowState(issue: {
   return ["quiet", statusWord(issue.status)];
 }
 
-// The topic names the problem in a few words; the pattern it came from stays
-// under it, small, for a log issue. Both are model or log text: text only.
-export function Headline(props: { issue: IssueRow; id?: string }) {
-  const { issue } = props;
-  const topic = issue.topic !== null && issue.topic !== "" ? issue.topic : null;
+function topicOf(issue: IssueRow): string | null {
+  return issue.topic !== null && issue.topic !== "" ? issue.topic : null;
+}
+
+// What a row is called in its controls' names: the topic, or the pattern
+// with each placeholder by its name.
+export function headlineText(issue: IssueRow): string {
   return (
-    <>
-      <span class="title headline" id={props.id}>
-        {topic ?? <Pattern text={issue.title} />}
-      </span>
-      {topic !== null && issue.kind === "log" && (
-        <span class="tmpl">
-          <Pattern text={issue.title} />
-        </span>
-      )}
-    </>
+    topicOf(issue) ??
+    patternParts(issue.title)
+      .map((p) => (typeof p === "string" ? p : p.slot))
+      .join("")
   );
 }
 
-export function When(props: { rows: IssueRow[]; now: number; seen?: number }) {
-  const last = Math.max(...props.rows.map((r) => r.last_seen_ms));
-  const live = isLive(last, props.now);
-  const activity = sumHours(
-    props.rows.map((r) => ({
-      hours: r.last_day ?? QUIET_DAY,
-      present: r.present ?? null,
-    })),
-  );
+// The topic names the problem in a few words; without one, the pattern with
+// its placeholders as chips. Both are model or log text: text only.
+export function Headline(props: {
+  issue: IssueRow;
+  id?: string;
+  // A topic as the headline's own text, as a phone's row sets it, where
+  // the desktop's wraps it as one of its parts.
+  bare?: boolean;
+}) {
+  const topic = topicOf(props.issue);
   return (
-    <>
-      <Strip hours={activity.hours} present={activity.present} live={live} />
-      <span class="when">
-        <span class={live ? "now" : undefined}>
-          {live ? "Still happening" : `Last ${ago(last, props.now)}`}
-        </span>
-        {props.seen !== undefined && (
-          <span class="seen">{`${count(props.seen)} seen`}</span>
-        )}
-      </span>
-    </>
+    <span class="lrow-headline" id={props.id}>
+      {topic !== null ? (
+        props.bare === true ? (
+          topic
+        ) : (
+          <span>{topic}</span>
+        )
+      ) : (
+        patternParts(props.issue.title).map((part, i) =>
+          typeof part === "string" ? (
+            // The parts of one title never move, so the index is their key.
+            <span key={i}>{part}</span>
+          ) : (
+            <span key={i} class="tok">
+              {part.slot}
+            </span>
+          ),
+        )
+      )}
+    </span>
   );
 }

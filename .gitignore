@@ -11,6 +11,7 @@ dist/
 # Node
 node_modules/
 web/dist/
+web/*.tsbuildinfo
 
 # Runtime data
 /data/

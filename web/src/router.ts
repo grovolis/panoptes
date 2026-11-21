@@ -26,13 +26,16 @@ function useAddress(): string {
     const update = () => {
       setWhere(address());
     };
-    window.addEventListener("popstate", update);
-    window.addEventListener(CHANGED, update);
+    // Preact may run the cleanup after the next paint, when the global is
+    // already gone with the page, so it keeps the window it subscribed to.
+    const page = window;
+    page.addEventListener("popstate", update);
+    page.addEventListener(CHANGED, update);
     // The address may have changed between the first render and this effect.
     update();
     return () => {
-      window.removeEventListener("popstate", update);
-      window.removeEventListener(CHANGED, update);
+      page.removeEventListener("popstate", update);
+      page.removeEventListener(CHANGED, update);
     };
   }, []);
   return where;

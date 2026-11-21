@@ -911,6 +911,9 @@ test("hostile text from the API renders as text", async () => {
 
 test("refreshes every interval and on focus, and the stale note still shows", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
+  // The test advances its clock by minutes, which just before midnight would
+  // change the browser's midnight the dashboard asks for.
+  vi.setSystemTime(new Date(2026, 10, 20, 12, 0));
   const fetched = open([
     { body: dashboard({ interval_seconds: 60 }) },
     { body: dashboard({ interval_seconds: 60, verdict: { streams: 7 } }) },
