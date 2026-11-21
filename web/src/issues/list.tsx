@@ -1342,6 +1342,8 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   // shown, so that groups, counts and states are the hub's and the place in
   // the list is kept.
   async function refresh() {
+    // A row's menu a key asked for is not opened under rows read afresh.
+    setAsk(null);
     const now = shownNow.current;
     const rows = now.kind === "shown" ? now.page.issues.length : 0;
     paging.current?.abort();
@@ -1668,6 +1670,11 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
 
   // What a key asks of a row's own menus, until the row settles it.
   const [ask, setAsk] = useState<Ask | null>(null);
+  // A close is for the menus open as it is asked; the rows' effects have run
+  // by the list's, so one left over would close a confirm opened later.
+  useEffect(() => {
+    if (ask?.what === "close") setAsk(null);
+  }, [ask]);
   const fine = useFinePointer();
   const [keysOn, toggleKeys] = useKeysSetting();
   const keysOffered = fine && !phone;
@@ -1686,7 +1693,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
       },
       resolve: (id) => {
         const issue = keyed(id);
-        if (issue !== null && fits(issue, { kind: "resolve" })) {
+        if (issue !== null && !acting && fits(issue, { kind: "resolve" })) {
           void act([issue], { kind: "resolve" }, "row");
         }
       },
@@ -1706,10 +1713,16 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
         }
       },
       tick: (id) => {
-        actions.toggle(id);
+        if (!acting) actions.toggle(id);
       },
       undo: () => {
-        actions.undoLast();
+        if (acting) return false;
+        const any = [...doneNow.current.values()].some((k) => k.undo !== null);
+        if (any) actions.undoLast();
+        return any;
+      },
+      drop: () => {
+        setAsk(null);
       },
       close: () => {
         if (clearing !== null) {

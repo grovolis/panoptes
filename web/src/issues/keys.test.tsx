@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/preact";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/preact";
 import { expect, onTestFinished, test, vi } from "vitest";
 
 import { App } from "../app";
@@ -95,6 +101,7 @@ function open(
   rows: Body[] = ROWS,
   extra: Body = {},
   path = "/issues?group=none",
+  more: Parameters<typeof stubApi>[0] = {},
 ) {
   const answers: Parameters<typeof stubApi>[0] = {};
   for (const r of rows) {
@@ -123,6 +130,7 @@ function open(
         body: { issues: rows, next: null, folds: [], totals: TOTALS, ...extra },
       },
       ...answers,
+      ...more,
     }),
   );
   window.history.replaceState(null, "", path);
@@ -148,11 +156,20 @@ async function shown(name = "Container unhealthy"): Promise<void> {
   await waitFor(() => wordsOf(name));
 }
 
-function key(name: string, init: KeyboardEventInit = {}, target?: Element) {
-  fireEvent.keyDown(target ?? document.activeElement ?? document.body, {
+// Whether the key was left to the browser (its default not prevented).
+function key(
+  name: string,
+  init: KeyboardEventInit = {},
+  target?: Element,
+): boolean {
+  return fireEvent.keyDown(target ?? document.activeElement ?? document.body, {
     key: name,
     ...init,
   });
+}
+
+function settle(): Promise<void> {
+  return new Promise((r) => setTimeout(r, 20));
 }
 
 // Once an action has ended, when the rows' buttons take a press again.
@@ -456,4 +473,97 @@ test("on a phone there is no hint line and no key acts", async () => {
   key("e");
   await new Promise((r) => setTimeout(r, 20));
   expect(posted(fetched)).toHaveLength(0);
+});
+
+test("with the Menu sheet open, Z and J send nothing and move no focus", async () => {
+  const fetched = open();
+  await shown();
+  wordsOf("Container unhealthy").focus();
+  key("e");
+  await waitFor(() => {
+    expect(document.querySelector(".lrow-undo")).not.toBeNull();
+  });
+  await idle();
+  fireEvent.click(screen.getByRole("button", { name: "Menu" }));
+  const sheet = screen.getByRole("dialog", { name: "Menu" });
+  const inside = sheet.querySelector<HTMLElement>("a, button") as HTMLElement;
+  inside.focus();
+  key("z");
+  key("j");
+  await settle();
+  expect(fetched.to("POST /api/issues/3/reopen")).toHaveLength(0);
+  expect(document.activeElement).toBe(inside);
+  // Pressed from outside the sheet, the keys still leave it alone.
+  key("j", {}, document.body);
+  await settle();
+  expect(document.activeElement).toBe(inside);
+});
+
+test("a Mute menu asked for is not opened over a failed read, nor later", async () => {
+  open(ROWS, {}, "/issues?group=none", {
+    "GET /api/issues/1": { status: 500, body: { detail: "The hub failed." } },
+  });
+  await shown();
+  const words = wordsOf("Disk is slow");
+  words.focus();
+  key("m");
+  await screen.findByText("The hub failed.");
+  await settle();
+  expect(screen.queryByRole("group", { name: "Mute for" })).toBeNull();
+  // Opened again by hand, the row does not open the menu either.
+  fireEvent.click(words);
+  fireEvent.click(words);
+  await screen.findByText("The hub failed.");
+  await settle();
+  expect(screen.queryByRole("group", { name: "Mute for" })).toBeNull();
+});
+
+test("a close no menu took does not close a confirm opened later", async () => {
+  open();
+  await shown();
+  // A confirm of the list's that is no row's controls.
+  const foreign = document.createElement("div");
+  foreign.className = "confirm";
+  document.querySelector(".issue-list")?.append(foreign);
+  wordsOf("Disk is slow").focus();
+  key("Escape");
+  await settle();
+  foreign.remove();
+  const item = wordsOf("Noisy cron").closest("li.lrow") as HTMLElement;
+  fireEvent.click(
+    within(item).getByRole("button", { name: /Ignore this pattern/ }),
+  );
+  await settle();
+  expect(
+    screen.getByRole("heading", { name: "Ignore this pattern?" }),
+  ).toBeInTheDocument();
+});
+
+test("E and X do nothing while an action runs", async () => {
+  const fetched = open();
+  await shown();
+  wordsOf("Container unhealthy").focus();
+  key("e");
+  key("e");
+  wordsOf("Disk is slow").focus();
+  key("x");
+  key("e");
+  await idle();
+  expect(posted(fetched).map((c) => c.path)).toEqual(["/api/issues/3/resolve"]);
+  expect(
+    screen.getByRole("checkbox", { name: "Select Disk is slow" }),
+  ).not.toBeChecked();
+});
+
+test("J, K and Z keep the browser's default when they do nothing", async () => {
+  open();
+  await shown();
+  wordsOf("Disk is slow").focus();
+  // The first row: K has nowhere to go; J has.
+  expect(key("k")).toBe(true);
+  expect(key("j")).toBe(false);
+  // Nothing to take back.
+  expect(key("z")).toBe(true);
+  wordsOf("Container unhealthy").focus();
+  expect(key("j")).toBe(true);
 });

@@ -1,5 +1,5 @@
 import { type ComponentChildren, createContext, Fragment } from "preact";
-import { useContext, useEffect, useState } from "preact/hooks";
+import { useContext, useEffect, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { clock, dayAt } from "../format";
@@ -13,6 +13,7 @@ import {
   linesOf,
   Redacted,
 } from "./issue";
+import { KeyAsk } from "./keys";
 import { RowControls, rowSuggestion, useListActions } from "./list-actions";
 import { rateWords } from "./rate";
 import { usePhone } from "./phone";
@@ -273,6 +274,10 @@ export function OpenedRow(props: { issue: IssueRow; now: number }) {
   const [read, setRead] = useState<Read>({ kind: "reading" });
   const headline = useContext(RowHeadline);
   const { acted } = useActedOn(issue);
+  // The latest ask of a key, for a read that ends after a later render.
+  const asked = useContext(KeyAsk);
+  const keyAsk = useRef(asked);
+  keyAsk.current = asked;
   useEffect(() => {
     // Another issue's detail is never shown under this one while it is read.
     setRead({ kind: "reading" });
@@ -288,6 +293,10 @@ export function OpenedRow(props: { issue: IssueRow; now: number }) {
       },
       (caught: unknown) => {
         if (!ask.signal.aborted) {
+          // A Mute menu a key asked for is not opened over a failed read,
+          // which the owner may only come to long after.
+          const { ask: wanted, settle } = keyAsk.current;
+          if (wanted?.what === "mute" && wanted.id === issue.id) settle();
           setRead({ kind: "failed", message: messageOf(caught) });
         }
       },

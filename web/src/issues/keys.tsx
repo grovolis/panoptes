@@ -70,8 +70,11 @@ export type KeyHandlers = {
   mute(id: number): void;
   ignore(id: number): void;
   tick(id: number): void;
-  undo(): void;
+  // Whether there was a change to take back.
+  undo(): boolean;
   close(): void;
+  // Lets go of a row's menu still asked for and not yet opened.
+  drop(): void;
 };
 
 function rows(): HTMLElement[] {
@@ -84,7 +87,7 @@ function wordsOf(item: HTMLElement): HTMLElement | null {
 
 // The next or previous row from the focus: from inside a row, its neighbour;
 // from elsewhere on the page, the first row after or the last row before it.
-function moveFocus(step: 1 | -1) {
+function moveFocus(step: 1 | -1): boolean {
   const items = rows();
   const active = document.activeElement;
   const here =
@@ -102,7 +105,10 @@ function moveFocus(step: 1 | -1) {
     target =
       step === 1 ? items.find(after) : items.filter((i) => !after(i)).at(-1);
   }
-  if (target !== undefined) wordsOf(target)?.focus();
+  const words = target === undefined ? null : wordsOf(target);
+  if (words === null) return false;
+  words.focus();
+  return true;
 }
 
 // The issue of the row that holds the focus; a fold is no one issue.
@@ -111,6 +117,15 @@ function focusedIssue(): number | null {
   if (!(active instanceof Element)) return null;
   const id = active.closest<HTMLElement>("li.lrow[data-issue]")?.dataset.issue;
   return id === undefined ? null : Number(id);
+}
+
+// A modal dialog, such as the shell's Menu sheet, owns the keys while it is
+// open: nothing behind it is moved or changed.
+function modalOpen(target: EventTarget | null): boolean {
+  if (target instanceof Element && target.closest('[aria-modal="true"]')) {
+    return true;
+  }
+  return document.querySelector('[aria-modal="true"]') !== null;
 }
 
 // Read from the page rather than the list's state, which hears of a menu
@@ -131,8 +146,11 @@ export function useListKeys(handlers: KeyHandlers, on: boolean): void {
     function down(event: KeyboardEvent) {
       if (event.defaultPrevented || event.repeat) return;
       if (event.ctrlKey || event.metaKey || event.altKey) return;
-      if (typing(event.target)) return;
+      if (typing(event.target) || modalOpen(event.target)) return;
       const act = latest.current;
+      // Any key lets go of what an earlier one asked of a row and is still
+      // waiting to be done.
+      act.drop();
       if (event.key === "Escape") {
         act.close();
         return;
@@ -140,13 +158,11 @@ export function useListKeys(handlers: KeyHandlers, on: boolean): void {
       if (menuOpen()) return;
       const name = event.key.toLowerCase();
       if (name === "j" || name === "k") {
-        event.preventDefault();
-        moveFocus(name === "j" ? 1 : -1);
+        if (moveFocus(name === "j" ? 1 : -1)) event.preventDefault();
         return;
       }
       if (name === "z") {
-        event.preventDefault();
-        act.undo();
+        if (act.undo()) event.preventDefault();
         return;
       }
       if (!["a", "e", "m", "i", "x"].includes(name)) return;
