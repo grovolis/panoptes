@@ -2536,13 +2536,13 @@ function Listed(props: {
         />
       )}
       {props.group !== "host" && (
-        <div class="surface igroup">
+        <section class="surface igroup">
           <ItemRows
             items={items}
             context={{ ...base, named: false }}
             grouped={false}
           />
-        </div>
+        </section>
       )}
     </div>
   );

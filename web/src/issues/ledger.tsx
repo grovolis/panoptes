@@ -416,7 +416,7 @@ export function LedgerRow(props: {
   );
   const failed = failure !== undefined && <p class="row-failure">{failure}</p>;
   const well = opened && (
-    <div id={openedId} class={phone ? "lrow-opened" : undefined}>
+    <div id={openedId} class="lrow-opened">
       <RowHeadline.Provider value={headlineId}>
         {props.children}
       </RowHeadline.Provider>
