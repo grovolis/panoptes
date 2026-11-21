@@ -2014,20 +2014,27 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   const typeCounts = totals?.types ?? lastTypes.current;
 
   const page = shown.kind === "shown" ? shown.page : null;
+  // The head says what the last read said until the next one lands, so that
+  // the verdict, the groups, the since line and the band do not jump.
+  const lastPage = useRef<Page | null>(null);
+  if (page !== null) lastPage.current = page;
+  const headPage = shown.kind === "loading" ? lastPage.current : page;
+  const head = headPage?.totals ?? null;
   const buckets =
-    todoMode(filters) && totals?.buckets !== undefined ? totals.buckets : null;
+    todoMode(filters) && head?.buckets !== undefined ? head.buckets : null;
   const needing =
     buckets === null
       ? 0
-      : buckets.needs + (totals?.unread ?? 0) + (totals?.down ?? 0);
+      : buckets.needs + (head?.unread ?? 0) + (head?.down ?? 0);
   const sinceFor = page?.sinceFor ?? null;
+  const headSince = headPage?.sinceFor ?? null;
   // What changed is counted among open issues, so a list of resolved ones
   // has nothing to say of it.
   const sinceLine =
-    sinceFor !== null &&
-    totals?.since !== undefined &&
+    headSince !== null &&
+    head?.since !== undefined &&
     filters.status !== "resolved"
-      ? sinceSentence(totals.since, sinceFor, now)
+      ? sinceSentence(head.since, headSince, now)
       : null;
   // The stream and severity picks show while either is set, or once asked
   // for; asked for, they stay until the owner hides them again.
@@ -2051,14 +2058,12 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
         verdict={
           buckets === null
             ? "Issues"
-            : verdictOf(buckets, totals?.unread ?? 0, totals?.down ?? 0)
+            : verdictOf(buckets, head?.unread ?? 0, head?.down ?? 0)
         }
         needs={needing > 0}
         jumps={buckets === null ? [] : jumpsOf(buckets)}
         meta={
-          buckets === null && totals !== null
-            ? totalsSentence(totals)
-            : undefined
+          buckets === null && head !== null ? totalsSentence(head) : undefined
         }
         since={sinceLine}
       >
@@ -2175,8 +2180,8 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
           )}
         </div>
       )}
-      {totals !== null && (
-        <SuggestBand n={totals.suggestions ?? 0} href={reviewHref(filters)} />
+      {head !== null && (
+        <SuggestBand n={head.suggestions ?? 0} href={reviewHref(filters)} />
       )}
       {/* One region, always present, so that each result is announced. */}
       <p

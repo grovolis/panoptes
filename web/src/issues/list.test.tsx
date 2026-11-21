@@ -3567,6 +3567,40 @@ test("a list read under an old look is read again for the new one", async () => 
   });
 });
 
+test("the head keeps its verdict, groups, since line and band through a read", async () => {
+  open(
+    withTotals(
+      byBucket({
+        needs: [row({ id: 3, title: "Need one", hard_rule: true })],
+        live: [row({ id: 2, title: "Live one", status: "open" })],
+      }),
+      { since: { needs: 1, new: 0, stopped: 0 }, suggestions: 3 },
+    ),
+    "/issues",
+    streamsDashboard(),
+    { "POST /api/issues/looked": { body: { since_ms: LOOKED } } },
+  );
+  await rowWords("Live one");
+  const verdict = screen.getByRole("heading", { level: 1 }).textContent;
+  expect(verdict).toMatch(/need/);
+  await screen.findByText(/^Since you last looked/);
+  // The next reads are held, so that the page is caught while it reads.
+  const stubbed = globalThis.fetch;
+  vi.stubGlobal("fetch", (input: string, init?: RequestInit) =>
+    input.startsWith("/api/issues?")
+      ? new Promise<Response>(() => {})
+      : stubbed(input, init),
+  );
+  chooseType("Errors");
+  await waitFor(() => {
+    expect(document.querySelector(".lrow")).toBeNull();
+  });
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(verdict);
+  expect(document.querySelectorAll(".ihead-jumps a")).toHaveLength(1);
+  expect(screen.getByText(/^Since you last looked/)).toBeInTheDocument();
+  expect(document.querySelector(".suggest-band")).not.toBeNull();
+});
+
 test("the page looks on arrival and when its tab is shown again", async () => {
   const fetched = open(
     byBucket({ live: [row({ id: 2, title: "Live one", status: "open" })] }),
