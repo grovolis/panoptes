@@ -101,10 +101,6 @@ export function useLook(): { since: number | null; answered: boolean } {
   return state;
 }
 
-export function useLooked(): number | null {
-  return useLook().since;
-}
-
 export function groupAnchor(bucket: Bucket): string {
   return `issues-${bucket}`;
 }

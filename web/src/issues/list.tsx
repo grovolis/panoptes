@@ -392,9 +392,9 @@ async function readCard(
   const rows: IssueRow[] = [];
   let folds: Fold[] = [];
   let cursor: string | null = null;
-  let last: Page;
+  let last: Page | null = null;
   do {
-    last = await api<Page>(
+    const next: Page = await api<Page>(
       "GET",
       request(
         filters,
@@ -402,15 +402,17 @@ async function readCard(
         Math.min(MAX_LIST, Math.max(1, depth - rows.length)),
         bucket,
         cursor,
-        since,
+        // The counts are the same on every page, so only the first asks.
+        last === null ? since : null,
       ),
       undefined,
       signal,
     );
+    last = last === null ? next : keepSince(next, last);
     const seen = new Set(rows.map((r) => r.id));
-    rows.push(...last.issues.filter((r) => !seen.has(r.id)));
-    folds = unionFolds(folds, last.folds);
-    cursor = last.cursor ?? null;
+    rows.push(...next.issues.filter((r) => !seen.has(r.id)));
+    folds = unionFolds(folds, next.folds);
+    cursor = next.cursor ?? null;
   } while (cursor !== null && rows.length < depth);
   return { card: { rows, cursor, read: true, folds }, last };
 }

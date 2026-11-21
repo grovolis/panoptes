@@ -4470,6 +4470,57 @@ test("coming back to a group longer than the hub reads at once reads it in pages
   ]);
 });
 
+test("only the first page of the first group's read asks for what changed since the look", async () => {
+  const totals = {
+    ...TOTALS,
+    unread: 0,
+    buckets: { needs: 0, live: 260, wait: 0, stopped: 0, aside: 0 },
+    next_digest_ms: null,
+  };
+  const fetched = stubApi(
+    signedInRoutes({
+      "GET /api/dashboard": streamsDashboard(),
+      "POST /api/issues/looked": { body: { since_ms: LOOKED } },
+      "GET /api/issues": (call) => {
+        const q = query(call);
+        const counted = {
+          ...totals,
+          ...(q.since === undefined
+            ? {}
+            : { since: { needs: 0, new: 2, stopped: 0 } }),
+        };
+        const start = q.after === undefined ? 0 : 200;
+        const n = Number(q.limit);
+        return page(
+          Array.from({ length: n }, (_, i) =>
+            row({
+              id: 10_000 - start - i,
+              title: `Row ${String(start + i)}`,
+              status: "open",
+            }),
+          ),
+          { cursor: start === 0 ? "l200" : null, totals: counted },
+        );
+      },
+    }),
+  );
+  window.history.replaceState(
+    { scroll: 0, rows: 260, cards: { live: 260 } },
+    "",
+    "/issues",
+  );
+  render(<App />);
+  await rowWords("Row 259");
+  const reads = fetched.to("GET /api/issues").map(query);
+  expect(reads.map((q) => [q.after, q.since])).toEqual([
+    [undefined, String(LOOKED)],
+    ["l200", undefined],
+  ]);
+  expect(
+    (await screen.findByText(/^Since you last looked/)).textContent,
+  ).toMatch(/2 are new/);
+});
+
 test("an issue resolved before the request came is counted as skipped", async () => {
   open(stoppedPages([stoppedRows([1, 2])], 2), "/issues", streamsDashboard(), {
     "POST /api/issues/1/resolve": {
