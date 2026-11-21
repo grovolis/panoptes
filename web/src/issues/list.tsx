@@ -2454,6 +2454,9 @@ function ByTodo(props: {
   // hub's, unless the held rows are all the group has left.
   const held = (bucket: Bucket) => cards[bucket].rows.length;
   const shows = (bucket: Bucket) => buckets[bucket] > 0 || held(bucket) > 0;
+  // The count the group's head shows, which its tick box keeps to.
+  const totalOf = (bucket: Bucket) =>
+    buckets[bucket] > 0 ? buckets[bucket] : held(bucket);
   const unread = page.totals.unread ?? 0;
   const down = page.totals.down ?? 0;
   const digest = page.totals.next_digest_ms ?? null;
@@ -2491,7 +2494,7 @@ function ByTodo(props: {
     <TodoCard
       key={bucket}
       bucket={bucket}
-      total={buckets[bucket] > 0 ? buckets[bucket] : held(bucket)}
+      total={totalOf(bucket)}
       line={bucketLine(bucket, digest)}
       card={cards[bucket]}
       busy={props.busy}
@@ -2503,7 +2506,7 @@ function ByTodo(props: {
         <GroupCheck
           label={`Select every issue in ${TITLES[bucket]}`}
           rows={cards[bucket].rows}
-          total={buckets[bucket]}
+          total={totalOf(bucket)}
           more={
             buckets[bucket] > depthOf(cards[bucket]) || !cards[bucket].read
               ? () => props.readGroup(bucket)

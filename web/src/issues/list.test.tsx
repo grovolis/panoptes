@@ -3044,6 +3044,12 @@ test("a group's only row stays with what was done though the hub now counts the 
   expect(document.querySelector(".igroup.live .lhead-count")).toHaveTextContent(
     "1 issue",
   );
+  // The group it counts has its tick box, as every group shown does.
+  expect(
+    screen.getByRole("checkbox", {
+      name: "Select every issue in Still happening",
+    }),
+  ).toBeInTheDocument();
   expect(
     within(rowOf("Proxy drops")).getByRole("button", { name: /^Undo/ }),
   ).toBeVisible();
