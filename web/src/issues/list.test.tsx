@@ -1178,6 +1178,27 @@ test("the list's own rules are held to its rows and a touch screen", () => {
   expect(plain).toMatch(/\.cells\.mini i\s*\{[^}]*forced-color-adjust: none;/);
 });
 
+test("on a touch phone a fold member's wrapped name keeps its own lines in a 44 px target", () => {
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const blocks = (query: string) =>
+    [...plain.matchAll(new RegExp(`@media ${query} \\{`, "g"))].map((m) =>
+      plain.slice(m.index, plain.indexOf("\n}", m.index)),
+    );
+  const name =
+    /\.lfold-members \.lfold-name,\s*\.lfold-members\.hosts \.lfold-name\s*\{[^}]*\}/;
+  const phone = blocks("\\(max-width: 719px\\)")
+    .map((block) => name.exec(block)?.[0])
+    .find((rule) => rule !== undefined);
+  // The touch screen's 44 px line height would give each wrapped line 44 px.
+  expect(phone).toContain("line-height: inherit;");
+  const touchPhone = blocks(
+    "\\(max-width: 719px\\) and \\(pointer: coarse\\)",
+  ).join("\n");
+  expect(touchPhone).toMatch(
+    /\.lfold-members \.lfold-name\s*\{[^}]*display: flex;[^}]*align-items: center;/,
+  );
+});
+
 test("a type in the address is pressed among the chips and shows no more picks", async () => {
   open(() => page([]), "/issues?type=warning");
   await screen.findByText("No open issues match these filters.");

@@ -4739,6 +4739,9 @@ td.title a {
     overflow: visible;
     text-overflow: clip;
     white-space: normal;
+    /* A wrapped name would take the touch screen's 44 px line height for
+       each of its lines. */
+    line-height: inherit;
   }
 
   .lfold-count {
@@ -4756,6 +4759,14 @@ td.title a {
 
 /* On the narrowest phones the strip and the rate go under the type and the
    host when they do not fit beside them. */
+/* The touch target stays 44 px high, its wrapped lines centred in it. */
+@media (max-width: 719px) and (pointer: coarse) {
+  .lfold-members .lfold-name {
+    display: flex;
+    align-items: center;
+  }
+}
+
 @media (max-width: 359px) {
   .lrow-meta {
     flex-wrap: wrap;
