@@ -1992,8 +1992,12 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
       ? 0
       : buckets.needs + (totals?.unread ?? 0) + (totals?.down ?? 0);
   const sinceFor = page?.sinceFor ?? null;
+  // What changed is counted among open issues, so a list of resolved ones
+  // has nothing to say of it.
   const sinceLine =
-    sinceFor !== null && totals?.since !== undefined
+    sinceFor !== null &&
+    totals?.since !== undefined &&
+    filters.status !== "resolved"
       ? sinceSentence(totals.since, sinceFor, now)
       : null;
   // The stream and severity picks show while either is set, or once asked
@@ -2481,9 +2485,7 @@ function ByTodo(props: {
     >
       <ItemRows
         items={itemsOf(cards[bucket].rows, cards[bucket].folds)}
-        // A need is counted as one in the since line, not as new, so its row
-        // does not say it is new either.
-        context={bucket === "needs" ? { ...context, since: null } : context}
+        context={context}
         grouped
       />
       {bucket === "needs" && unread + down > 0 && (

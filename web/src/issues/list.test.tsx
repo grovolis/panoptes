@@ -480,10 +480,14 @@ function byBucket(
   }
   return (call) => {
     const bucket = query(call).bucket;
+    // Each row carries the group it is in, as the hub's rows do.
+    const placed = Object.entries(cards).map(([name, rows]) =>
+      (rows ?? []).map((r) => ({ bucket: name, ...r })),
+    );
     const rows =
       bucket === undefined
-        ? Object.values(cards).flatMap((r) => r ?? [])
-        : (cards[bucket] ?? []);
+        ? placed.flat()
+        : (placed[Object.keys(cards).indexOf(bucket)] ?? []);
     const suggested = (cards.aside ?? []).filter(
       (r) => r.action === "ignore_pattern",
     ).length;
@@ -3552,6 +3556,61 @@ test("a need first seen since the look is counted as a need, and its row does no
   expect(await rowWords("Fresh need")).not.toHaveTextContent(
     "New since you looked",
   );
+});
+
+test("a row set aside, or grouped by host in needs, does not say it is new", async () => {
+  const fresh = Date.now() - 5 * MIN;
+  const rows = {
+    needs: [
+      row({
+        id: 4,
+        title: "Fresh need",
+        hard_rule: true,
+        first_seen_ms: fresh,
+      }),
+    ],
+    live: [row({ id: 2, title: "Fresh live", first_seen_ms: fresh })],
+    aside: [
+      row({ id: 3, title: "Fresh aside", muted: true, first_seen_ms: fresh }),
+    ],
+  };
+  open(byBucket(rows), "/issues?group=host", streamsDashboard(), {
+    "POST /api/issues/looked": { body: { since_ms: LOOKED } },
+  });
+  expect(await rowWords("Fresh live")).toHaveTextContent(
+    "New since you looked",
+  );
+  expect(await rowWords("Fresh need")).not.toHaveTextContent(
+    "New since you looked",
+  );
+  expect(await rowWords("Fresh aside")).not.toHaveTextContent(
+    "New since you looked",
+  );
+});
+
+test("a list of resolved issues has no since line and no row says it is new", async () => {
+  open(
+    withTotals(
+      () =>
+        page([
+          row({
+            id: 2,
+            title: "Fresh resolved",
+            status: "resolved",
+            bucket: null,
+            first_seen_ms: Date.now() - 5 * MIN,
+          }),
+        ]),
+      { since: { needs: 2, new: 1, stopped: 2 } },
+    ),
+    "/issues?status=resolved",
+    streamsDashboard(),
+    { "POST /api/issues/looked": { body: { since_ms: LOOKED } } },
+  );
+  expect(await rowWords("Fresh resolved")).not.toHaveTextContent(
+    "New since you looked",
+  );
+  expect(screen.queryByText(/^Since you last looked/)).toBeNull();
 });
 
 test("the band shows while suggestions wait and links to the review with the list's filters", async () => {

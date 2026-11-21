@@ -192,13 +192,27 @@ test("a muted row says until when", () => {
   );
 });
 
-test("a row first seen since the owner looked says so", () => {
-  const { container } = show(issue({ first_seen_ms: NOW - 30 * MIN }), {
-    context: { since: NOW - 60 * MIN },
-  });
-  expect(container.querySelector(".lrow-l1 .fact")).toHaveTextContent(
-    "New since you looked",
-  );
+test("a row first seen since the owner looked says so, in an activity group only", () => {
+  for (const bucket of ["live", "wait", "stopped"]) {
+    const { container, unmount } = show(
+      issue({ first_seen_ms: NOW - 30 * MIN, bucket }),
+      { context: { since: NOW - 60 * MIN } },
+    );
+    expect(container.querySelector(".lrow-l1 .fact"), bucket).toHaveTextContent(
+      "New since you looked",
+    );
+    unmount();
+  }
+  for (const bucket of ["needs", "aside", null]) {
+    const { container, unmount } = show(
+      issue({ first_seen_ms: NOW - 30 * MIN, bucket }),
+      { context: { since: NOW - 60 * MIN } },
+    );
+    expect(container.textContent, String(bucket)).not.toContain(
+      "New since you looked",
+    );
+    unmount();
+  }
 });
 
 test("the activity is the strip with the rate and the count under it", () => {

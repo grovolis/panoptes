@@ -22,6 +22,13 @@ import { Headline, headlineText, isLive, rowState } from "./row";
 import { Strip, sumHours } from "./strip";
 import type { Done } from "./undo";
 
+// The groups a topic or a pattern folds in, and whose new rows are told.
+export const ACTIVITY: ReadonlySet<string> = new Set([
+  "live",
+  "wait",
+  "stopped",
+]);
+
 // One row for several issues, as the hub counts them on the page's query.
 export type Fold = { key: string; label: string; count: number };
 
@@ -381,7 +388,12 @@ export function LedgerRow(props: {
   const state = rowState(issue);
   const label = headlineText(issue);
   const muted = mutedFact(issue, context.now);
-  const fresh = context.since !== null && issue.first_seen_ms > context.since;
+  // The since line counts a need, an issue set aside or a resolved one in
+  // none of its new, so only a row of an activity group says it is new.
+  const fresh =
+    context.since !== null &&
+    ACTIVITY.has(issue.bucket ?? "") &&
+    issue.first_seen_ms > context.since;
   const { rate, aside } = rateWords(issue, context.now);
   const failure = value?.failures.get(issue.id);
   const done = value?.done.get(issue.id);
