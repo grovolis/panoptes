@@ -3,6 +3,7 @@ import type { IssueRow } from "./issue";
 import { isLive } from "./row";
 
 const MINUTES_A_DAY = 1440;
+const DAY_MS = 86_400_000;
 const STEPS = [1, 2, 5, 10, 15, 20, 30, 45];
 // Past this gap the nearest step would call a sparser issue busier than it is.
 const LAST_STEP_MAX = 52;
@@ -35,6 +36,11 @@ function hourStart(now: number, back: number): number {
   return at.getTime();
 }
 
+// The local time alone, as `clock` writes it for today.
+function clockTime(ms: number): string {
+  return clock(ms, ms);
+}
+
 function observed(row: IssueRow, present: boolean[], now: number): string {
   let from = present.length;
   while (from > 0 && present[from - 1] === true) from--;
@@ -46,7 +52,9 @@ function observed(row: IssueRow, present: boolean[], now: number): string {
     const start = hourStart(now, present.length - 1 - from);
     // The hour is only as exact as the cells, so a first sighting inside it
     // is the better answer.
-    return `Since ${clock(Math.max(start, row.first_seen_ms), now)}`;
+    const began = Math.max(start, row.first_seen_ms);
+    // Within the day the time is enough, and a date would wrap the column.
+    return `Since ${now - began < DAY_MS ? clockTime(began) : clock(began, now)}`;
   }
   return `${String(present.filter(Boolean).length)} of 24 h`;
 }

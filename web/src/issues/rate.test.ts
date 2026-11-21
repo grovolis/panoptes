@@ -224,6 +224,22 @@ describe("an observation", () => {
     expect(got.rate).toBe("Since 14:31");
   });
 
+  it("gives the time alone for a run that began yesterday, within 24 hours", () => {
+    const got = rateWords(
+      observation(run(1), { first_seen_ms: NOW - 30 * HOUR }),
+      NOW,
+    );
+    expect(got.rate).toBe("Since 16:00");
+  });
+
+  it("gives the time alone up to 24 hours back, then the day too", () => {
+    const present = Array.from({ length: 26 }, (_, i) => i >= 1);
+    const since = (first: number) =>
+      rateWords(observation(present, { first_seen_ms: first }), NOW).rate;
+    expect(since(NOW - 24 * HOUR + MIN)).toBe("Since 14:56");
+    expect(since(NOW - 24 * HOUR - MIN)).toBe("Since 19 Nov 14:54");
+  });
+
   it("counts the hours when a gap lies between earlier presence and now", () => {
     const present = run(0);
     present[10] = false;
