@@ -593,9 +593,9 @@ async def _source_reachable(
         else:
             await _apply_observations(conn, run, source, None, found, counted)
         await store.mark_gone(conn, source.id, [info.key for info in listed])
-        # A removed container says nothing more, so its issues resolve once the quiet day passes.
+        # A removed container says nothing more, so its issues resolve once their quiet wait passes.
         gone = await store.unresolved_issues_of_gone_streams(conn, source.id)
-        await quiet_logs(conn, run, gone, counted)
+        await _quiet_logs(conn, run, gone, counted)
     tally.add(counted)
 
 
@@ -1038,7 +1038,7 @@ async def _record_logs(
         elif _NEW.intersection(transitions):
             tally.new_issues += 1
     open_issues = await store.unresolved_issues(conn, source.id, stream_id, "log")
-    await quiet_logs(conn, run, [i for i in open_issues if i.key not in groups], tally)
+    await _quiet_logs(conn, run, [i for i in open_issues if i.key not in groups], tally)
     if sorted_.latest_ms is not None:
         await store.save_last_event(conn, stream_id, sorted_.latest_ms)
     return not_recorded
@@ -1184,11 +1184,11 @@ async def _observe_issue(
     return transitions, muted
 
 
-async def quiet_logs(
+async def _quiet_logs(
     conn: AsyncConnection, run: _Run, issues: Sequence[store.StoredIssue], tally: _Tally
 ) -> None:
-    """Let each issue that was not seen this pass go quiet. A log issue waits as long as its own
-    rhythm says, from its hours read once for all of them."""
+    # The hours are read once for the whole batch, not once per issue, so that a stream with many
+    # open issues costs one query a chunk.
     now_hour = _hour(run.now_ms)
     logs = [issue.id for issue in issues if issue.kind == "log"]
     past = await store.hour_counts(conn, logs, now_hour - _BASELINE_MS, now_hour)
