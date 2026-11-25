@@ -115,7 +115,7 @@ problems are one. Groups that are the same problem get the same topic. Reuse a t
 "topics", exactly as it is written there, only when it names the same underlying problem, \
 wherever it happens; otherwise name a new one. Name the thing affected and what is wrong with it, \
 not the log line. A topic names the problem, never a host or machine, nor a placeholder that \
-stands for one: "Backups failing", not "Atlas daily backup failure".
+stands for one: "Backups failing", not "Office server daily backup failure".
 Write each group's verdict about that group alone; do not refer to other groups. The owner reads \
 each verdict on its own, without the other groups beside it. Do not quote clock times or dates; \
 say how long or how often instead. "For about an hour" and "since this morning" are fine. Write \

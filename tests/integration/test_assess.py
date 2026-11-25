@@ -375,3 +375,15 @@ async def test_an_assessment_sends_the_topics_in_use_and_keeps_its_own(hub: Hub)
     assert await hub.assess(issue) == Assessed(None)
     assert hub.data()["topics"] == ["Cache unavailable"]
     assert (await hub.row(issue)).topic == "A synthetic topic"
+
+
+async def test_strict_hides_another_sources_name_in_a_topic(hub: Hub) -> None:
+    await hub.configure(privacy="strict")
+    elsewhere = await hub.seed.source("box-b")
+    stream = await hub.seed.stream(elsewhere, "backup")
+    await hub.seed.issue(
+        elsewhere, stream, "ERROR backup failed", status="open", topic="Box-B backups failing"
+    )
+    hub.model.script(answer())
+    await hub.assess(await hub.issue())
+    assert not any("box-b" in topic.lower() for topic in hub.data()["topics"])

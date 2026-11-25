@@ -1578,7 +1578,7 @@ async def other_source_issue(world: World, name: str, topic: str) -> None:
 
 async def test_a_request_carries_other_hosts_topics(world: World) -> None:
     await world.configure()
-    await other_source_issue(world, "atlas", "Backups failing")
+    await other_source_issue(world, "nas-a", "Backups failing")
     world.add("app", [err("backup job exited with 2")])
     await world.run(T0)
     assert len(world.model.requests) == 1
@@ -1588,11 +1588,11 @@ async def test_a_request_carries_other_hosts_topics(world: World) -> None:
 
 async def test_strict_hides_every_hosts_name_in_the_topics_sent(world: World) -> None:
     await world.configure(privacy="strict")
-    await other_source_issue(world, "atlas", "Atlas backups failing")
+    await other_source_issue(world, "nas-a", "NAS-A backups failing")
     world.add("app", [err("backup job exited with 2")])
     await world.run(T0)
     [topic] = world.data()["topics"]
-    assert "atlas" not in topic.lower()
+    assert "nas-a" not in topic.lower()
     assert topic.endswith(" backups failing") and topic.startswith("host-")
 
 
