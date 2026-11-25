@@ -194,6 +194,8 @@ Each fingerprint or observation key maps to one issue with: first and last seen,
 - **open**: still occurring, already reported. Not sent to the model again and never alerted again.
 - **worse**: the rate reached the preset's multiple of the baseline (with a minimum absolute count, so one becoming five is not an escalation), or a health observation gained severity. Triage again; may alert once per escalation.
 - **resolved**: no occurrence for 24 hours (a setting), or the health check has been clear on two consecutive runs. Reported once as fixed in the next digest.
+
+  As built, a log issue whose severity is `digest` or `ignore` and that was busy in at least six distinct hours of the last seven days is resolved sooner: after three times its mean gap between busy hours without an event, but never under one hour or over the setting. Every other log issue, an alert among them, waits the whole setting, which the Watching page words as the longest wait. An hour is the finest rhythm read, since the hourly counts cannot show a finer one.
 - **returned**: seen again after being resolved. Treated as a new episode and eligible for one alert. An issue that keeps returning is marked as flapping and reported in the digest only.
 
 This memory is how "never twice unless worse" holds, and how the digest can say what is still broken.

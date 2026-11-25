@@ -36,7 +36,15 @@ from panoptes.crypto import SecretBox
 from panoptes.notify.alerts import plan_alerts
 from panoptes.pipeline import patterns
 from panoptes.pipeline.fingerprint import fingerprint, template, title_of
-from panoptes.pipeline.lifecycle import Policy, Status, Transition, baseline, observe, quiet
+from panoptes.pipeline.lifecycle import (
+    Policy,
+    Status,
+    Transition,
+    baseline,
+    observe,
+    quiet,
+    quiet_wait_ms,
+)
 from panoptes.pipeline.normalise import TRUNCATED, batch_events
 from panoptes.pipeline.observations import Observation, docker_observations, stream_changes
 from panoptes.pipeline.redact import Redactor
@@ -586,8 +594,8 @@ async def _source_reachable(
             await _apply_observations(conn, run, source, None, found, counted)
         await store.mark_gone(conn, source.id, [info.key for info in listed])
         # A removed container says nothing more, so its issues resolve once the quiet day passes.
-        for issue in await store.unresolved_issues_of_gone_streams(conn, source.id):
-            await _quiet(conn, run, issue, counted)
+        gone = await store.unresolved_issues_of_gone_streams(conn, source.id)
+        await quiet_logs(conn, run, gone, counted)
     tally.add(counted)
 
 
@@ -1029,9 +1037,8 @@ async def _record_logs(
             tally.known_or_ignored += 1
         elif _NEW.intersection(transitions):
             tally.new_issues += 1
-    for issue in await store.unresolved_issues(conn, source.id, stream_id, "log"):
-        if issue.key not in groups:
-            await _quiet(conn, run, issue, tally)
+    open_issues = await store.unresolved_issues(conn, source.id, stream_id, "log")
+    await quiet_logs(conn, run, [i for i in open_issues if i.key not in groups], tally)
     if sorted_.latest_ms is not None:
         await store.save_last_event(conn, stream_id, sorted_.latest_ms)
     return not_recorded
@@ -1177,7 +1184,31 @@ async def _observe_issue(
     return transitions, muted
 
 
-async def _quiet(conn: AsyncConnection, run: _Run, issue: store.StoredIssue, tally: _Tally) -> None:
+async def quiet_logs(
+    conn: AsyncConnection, run: _Run, issues: Sequence[store.StoredIssue], tally: _Tally
+) -> None:
+    """Let each issue that was not seen this pass go quiet. A log issue waits as long as its own
+    rhythm says, from its hours read once for all of them."""
+    now_hour = _hour(run.now_ms)
+    logs = [issue.id for issue in issues if issue.kind == "log"]
+    past = await store.hour_counts(conn, logs, now_hour - _BASELINE_MS, now_hour)
+    for issue in issues:
+        wait_ms = None
+        if issue.kind == "log":
+            busy = [hour for hour, n in past.get(issue.id, {}).items() if n > 0]
+            wait_ms = quiet_wait_ms(
+                busy, severity=issue.severity, resolve_after_ms=run.policy.resolve_after_ms
+            )
+        await _quiet(conn, run, issue, tally, wait_ms)
+
+
+async def _quiet(
+    conn: AsyncConnection,
+    run: _Run,
+    issue: store.StoredIssue,
+    tally: _Tally,
+    wait_ms: int | None = None,
+) -> None:
     if _clock_behind(run, issue, tally):
         return
     quieted, transitions = quiet(
@@ -1185,6 +1216,7 @@ async def _quiet(conn: AsyncConnection, run: _Run, issue: store.StoredIssue, tal
         now_ms=run.now_ms,
         is_observation=issue.kind == "observation",
         policy=run.policy,
+        wait_ms=wait_ms,
     )
     if quieted != issue.state:
         await store.update_issue(conn, issue.id, quieted)

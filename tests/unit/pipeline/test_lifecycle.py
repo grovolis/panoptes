@@ -194,6 +194,17 @@ def test_too_few_busy_hours_keeps_the_full_wait() -> None:
     assert quiet_wait_ms(hours, severity="digest", resolve_after_ms=DAY) == DAY
 
 
+def test_repeated_entries_count_as_one_hour() -> None:
+    # Ten entries over five distinct hours is still too little to read a rhythm from.
+    hours = [i * H for i in range(5)] * 2
+    assert quiet_wait_ms(hours, severity="digest", resolve_after_ms=DAY) == DAY
+
+
+def test_exactly_six_busy_hours_are_enough() -> None:
+    hours = [i * H for i in range(6)]
+    assert quiet_wait_ms(hours, severity="digest", resolve_after_ms=30 * DAY) == 3 * H
+
+
 def test_one_busy_hour_keeps_the_full_wait() -> None:
     assert quiet_wait_ms([0], severity="digest", resolve_after_ms=DAY) == DAY
 

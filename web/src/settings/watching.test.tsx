@@ -33,7 +33,7 @@ async function openWatching(extra: Parameters<typeof stubApi>[0] = {}) {
   window.history.replaceState(null, "", "/settings/watching");
   render(<App />);
   await screen.findByLabelText(
-    "Hours without an event before an issue is resolved",
+    "Longest wait, in hours without an event, before an issue is resolved",
   );
   return fetched;
 }
@@ -51,7 +51,7 @@ test("watching form shows bounds and field errors from a 422", async () => {
     },
   });
   const interval = screen.getByLabelText(
-    "Hours without an event before an issue is resolved",
+    "Longest wait, in hours without an event, before an issue is resolved",
   );
   expect(interval).toHaveAttribute("type", "number");
   expect(interval).toHaveAttribute("min", "1");
@@ -71,7 +71,10 @@ test("watching form shows bounds and field errors from a 422", async () => {
   ).toEqual(["Debug", "Info", "Warning", "Error", "Critical"]);
   expect(level).toHaveValue("30");
 
-  fill("Hours without an event before an issue is resolved", "5000");
+  fill(
+    "Longest wait, in hours without an event, before an issue is resolved",
+    "5000",
+  );
   press("Save settings");
 
   expect(await screen.findByRole("alert")).toHaveTextContent(
@@ -123,7 +126,10 @@ test("the save bar says whether anything has changed", async () => {
   await waitFor(() => {
     expect(saveSentence("Save settings")).toBe("Saved.");
   });
-  fill("Hours without an event before an issue is resolved", "48");
+  fill(
+    "Longest wait, in hours without an event, before an issue is resolved",
+    "48",
+  );
   expect(saveSentence("Save settings")).toBe("You have unsaved changes.");
 });
 
