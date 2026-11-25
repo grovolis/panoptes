@@ -163,6 +163,7 @@ async def _assess(
             found = await store.recent_changes(conn, {issue.stream_id}, CHANGES_PER_STREAM)
             changes = found.get(issue.stream_id, [])
         topics = await store.open_topics(conn)
+        names = await store.source_names(conn)
     # Found during learning: there before anyone was watching, so it never alerts, as a pass
     # treats it once learning ends.
     baseline = issue.source_learning_until_ms > now_ms or _of_baseline(issue)
@@ -198,6 +199,7 @@ async def _assess(
             timeout_s=float(gate.settings.timeout_seconds),
             redactor=redactor,
             topics=topics,
+            hide_names=names,
         )
         if gate.settings.privacy != "strict":
             return build(), None

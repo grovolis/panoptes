@@ -14,7 +14,7 @@ becomes one event a line, and a line of its body alone has nothing redaction kno
 import json
 import math
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -100,16 +100,25 @@ class BuiltRequest:
 
 def _topic(
     topic: str,
-    source: str,
+    names: Collection[str],
     redacted: Callable[[str], str],
     hide: Callable[[str], str],
     hide_name: Callable[[str], str] | None,
 ) -> str:
     """A topic as sent. A model wrote it from text it saw hidden, and Strict maps it back, so
-    the source's name can be in it, which only `hide_name` knows to hide."""
+    any source's name can be in it, which only `hide_name` knows to hide."""
     value = redacted(topic)
-    if hide_name is not None and source:
-        value = re.sub(re.escape(source), lambda _: hide_name(source), value, flags=re.IGNORECASE)
+    by_lower = {name.lower(): name for name in names if name}
+    if hide_name is not None and by_lower:
+        # One pass, longest first, so that a name inside a longer one never splits it and a
+        # placeholder already written is not read again as a name.
+        pattern = "|".join(re.escape(name) for name in sorted(by_lower, key=len, reverse=True))
+        value = re.sub(
+            pattern,
+            lambda match: hide_name(by_lower[match.group(0).lower()]),
+            value,
+            flags=re.IGNORECASE,
+        )
     return _cut(hide(value), TOPIC_BYTES)
 
 
@@ -138,10 +147,12 @@ def build_request(
     hide: Callable[[str], str] = lambda text: text,
     hide_name: Callable[[str], str] | None = None,
     topics: Sequence[str] = (),
+    hide_names: Collection[str] = (),
 ) -> BuiltRequest:
     """`hide_name`, when given, hides the source's name whole in place of `hide`. `topics` are
-    the topics in use on the source, which a model wrote after reading its logs and so are
-    treated as any other string from outside."""
+    the topics in use on the hub, which a model wrote after reading the logs of any source and
+    so are treated as any other string from outside; under `hide_name` every name in
+    `hide_names`, and the source's own, is hidden in each."""
     if not groups:
         raise ValueError("A triage request needs at least one group.")
 
@@ -178,9 +189,8 @@ def build_request(
         "image": optional(stream.image),
     }
     if topics:
-        data["topics"] = [
-            _topic(topic, stream.source, redacted, hide, hide_name) for topic in topics
-        ]
+        names = {stream.source, *hide_names}
+        data["topics"] = [_topic(topic, names, redacted, hide, hide_name) for topic in topics]
     data["groups"] = [
         _group(label, group, text, lines) for label, group in zip(ids, groups, strict=True)
     ]

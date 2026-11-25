@@ -183,6 +183,13 @@ async def open_topics(conn: AsyncConnection) -> list[str]:
     return list(rows.scalars())
 
 
+async def source_names(conn: AsyncConnection) -> list[str]:
+    """Every source's name, which Strict hides in a topic another source's model may have
+    written it into."""
+    rows = await conn.execute(select(sources.c.name).order_by(sources.c.id))
+    return [name for name in rows.scalars() if name]
+
+
 async def topic_less_issues(
     conn: AsyncConnection, hour_ms: int, now_ms: int, limit: int
 ) -> list[PendingIssue]:

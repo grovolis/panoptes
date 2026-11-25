@@ -319,12 +319,13 @@ async def _triage(
             CHANGES_PER_STREAM,
         )
         topics = await store.open_topics(conn)
+        names = await store.source_names(conn)
     writes = [_worded(w, samples) for w in plan.writes]
     await _settle(engine, plan.settle, writes, now_ms, count)
     if not plan.chosen:
         return
     requests = await _build(
-        engine, gate, plan, samples, changes, topics, redactor, now_ms, count, dry_run
+        engine, gate, plan, samples, changes, topics, names, redactor, now_ms, count, dry_run
     )
     if dry_run:
         for request in requests:
@@ -666,6 +667,7 @@ async def _build(
     samples: dict[int, list[Sample]],
     changes: dict[int, list[Change]],
     topics: list[str],
+    names: list[str],
     redactor: Redactor,
     now_ms: int,
     count: _Count,
@@ -689,6 +691,7 @@ async def _build(
             timeout_s=float(settings.timeout_seconds),
             redactor=redactor,
             topics=topics,
+            hide_names=names,
         )
         if settings.privacy != "strict":
             request.built = build()
