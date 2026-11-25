@@ -2429,6 +2429,85 @@ test("resolving a row with related issues offers to resolve them too", async () 
   ).toBeNull();
 });
 
+test("resolving its related issues reads the whole hub but no host as a whole", async () => {
+  let reads = 0;
+  const fetched = open(
+    (call) => {
+      if (query(call).topic === "Backup failing") {
+        return page([
+          row({
+            id: 8,
+            title: "Backup repository locked",
+            topic: "Backup failing",
+            source: { id: 2, name: "box-b" },
+            stream: { id: 21, name: "restic" },
+          }),
+          row({
+            id: 6,
+            title: "obs:unreachable",
+            kind: "observation",
+            topic: "backup failing",
+            source: { id: 3, name: "nas-c" },
+            stream: null,
+          }),
+        ]);
+      }
+      reads += 1;
+      return page(
+        reads === 1
+          ? [
+              row({
+                id: 9,
+                title: "Backup cannot write",
+                topic: "Backup failing",
+                related: 1,
+                action: "resolve",
+              }),
+            ]
+          : [],
+      );
+    },
+    "/issues?group=none",
+    streamsDashboard(),
+    {
+      "POST /api/issues/9/resolve": {
+        body: row({ id: 9, status: "resolved" }),
+      },
+      "POST /api/issues/8/resolve": {
+        body: row({ id: 8, status: "resolved" }),
+      },
+      "POST /api/issues/6/resolve": {
+        body: row({ id: 6, status: "resolved" }),
+      },
+    },
+  );
+  await rowWords("Backup failing");
+  fireEvent.click(
+    within(rowOf("Backup failing")).getByRole("button", { name: "Resolve" }),
+  );
+  const offer = await screen.findByRole("group", {
+    name: "Related issues still open",
+  });
+  fireEvent.click(
+    within(offer).getByRole("button", { name: "Resolve them too" }),
+  );
+  await waitFor(() => {
+    expect(
+      screen.queryByRole("group", { name: "Related issues still open" }),
+    ).toBeNull();
+  });
+  const read = fetched
+    .to("GET /api/issues")
+    .map((c) => query(c))
+    .find((q) => q.topic === "Backup failing");
+  expect(read).toBeDefined();
+  expect(read?.source_id).toBeUndefined();
+  expect(posted(fetched).map((c) => c.path)).toEqual([
+    "/api/issues/9/resolve",
+    "/api/issues/8/resolve",
+  ]);
+});
+
 test("a topic's fold stands under its most serious member's state", async () => {
   open(
     () =>

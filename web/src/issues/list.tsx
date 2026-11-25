@@ -1547,18 +1547,24 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
     }
   }
 
-  // Every related issue still open, whatever page it is on, resolved as one
-  // action of the list.
+  // Every related issue still open, on any host and whatever page it is on,
+  // resolved as one action of the list. The topic filter also finds a host's
+  // observations of itself as a whole, which share no topic's relation, so
+  // they are left out as the hub's count leaves them out.
   async function resolveRelated(issue: IssueRow) {
     const query = new URLSearchParams({
       status: "open",
-      source_id: String(issue.source.id),
       topic: issue.topic ?? "",
       limit: String(MAX_LIST),
     });
     try {
       const found = await api<Page>("GET", `/api/issues?${query.toString()}`);
-      await act(found.issues, { kind: "resolve" }, "bulk");
+      const related = found.issues.filter(
+        (other) =>
+          other.id !== issue.id &&
+          !(other.kind === "observation" && other.stream === null),
+      );
+      await act(related, { kind: "resolve" }, "bulk");
     } catch (caught) {
       setResult(messageOf(caught));
     }
