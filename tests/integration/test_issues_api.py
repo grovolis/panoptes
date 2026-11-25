@@ -559,7 +559,7 @@ async def test_agent_details_only_for_fix(signed_in: AsyncClient, seed: Seed) ->
     assert "model" in fixed
 
 
-async def test_issues_of_one_host_with_the_same_topic_are_related_and_fold(
+async def test_issues_with_the_same_topic_on_any_host_are_related_and_fold(
     signed_in: AsyncClient, seed: Seed
 ) -> None:
     nas = await seed.source("nas")
@@ -577,19 +577,20 @@ async def test_issues_of_one_host_with_the_same_topic_are_related_and_fold(
     done = await seed.issue(nas, app, "ERROR old", topic="Apple TV connection", status="resolved")
     alone = await seed.issue(nas, app, "ERROR disk", topic="Disk filling up")
     blank = await seed.issue(nas, app, "ERROR blank", topic="")
-    far = await seed.issue(other, elsewhere, "ERROR far", topic="Apple TV connection")
+    far = await seed.issue(
+        other, elsewhere, "ERROR far", topic="Apple TV connection", status="open"
+    )
     body = (await signed_in.get("/api/issues")).json()
     rows = {i["id"]: i for i in body["issues"]}
-    key = f"topic:{nas}:apple tv connection"
-    # Related: same host, same topic whatever its case, not resolved, not itself.
-    assert [rows[i]["related"] for i in (a, b, c)] == [2, 2, 2]
-    assert [rows[i]["fold"] for i in (a, b, c)] == [key] * 3
+    key = "topic:apple tv connection"
+    # Related: same topic whatever its case, on any host, not resolved, not itself.
+    assert [rows[i]["related"] for i in (a, b, c, far)] == [3, 3, 3, 3]
+    assert [rows[i]["fold"] for i in (a, b, c, far)] == [key] * 4
     assert rows[b]["topic"] == "apple tv connection"
     assert (rows[alone]["related"], rows[alone]["fold"]) == (0, None)
     assert (rows[blank]["related"], rows[blank]["fold"]) == (0, None)
-    assert rows[far]["related"] == 0
     [fold] = [f for f in body["folds"] if f["key"].startswith("topic:")]
-    assert fold["key"] == key and fold["count"] == 3
+    assert fold["key"] == key and fold["count"] == 4
     assert fold["label"].lower() == "apple tv connection"
     # The filter by topic lists a host's set, as the fold's link to the rest does.
     listed = (
@@ -645,7 +646,7 @@ async def test_a_topic_fold_counts_exactly_the_rows_that_carry_its_key(
     # A check of the host as a whole that no fold words describe.
     down = await seed.observation(nas, None, "unreachable", topic=topic)
     body = (await signed_in.get("/api/issues", params={"status": "all"})).json()
-    key = f"topic:{nas}:apple tv connection"
+    key = "topic:apple tv connection"
     carrying = sorted(i["id"] for i in body["issues"] if i["fold"] == key)
     assert carrying == sorted([a, b])
     [fold] = [f for f in body["folds"] if f["key"] == key]
@@ -863,7 +864,7 @@ async def test_bucket_folds_count_within_the_bucket(signed_in: AsyncClient, seed
         body = (await signed_in.get("/api/issues", params=params)).json()
         return [f["key"] for f in body["folds"]]
 
-    assert await folds("live") == [f"topic:{source}:tunnel"]
+    assert await folds("live") == ["topic:tunnel"]
     assert await folds("stopped") == []
 
 

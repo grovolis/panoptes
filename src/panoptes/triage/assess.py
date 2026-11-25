@@ -162,7 +162,7 @@ async def _assess(
         if issue.stream_id is not None:
             found = await store.recent_changes(conn, {issue.stream_id}, CHANGES_PER_STREAM)
             changes = found.get(issue.stream_id, [])
-        topics = (await store.open_topics(conn, {issue.source_id})).get(issue.source_id, [])
+        topics = await store.open_topics(conn)
     # Found during learning: there before anyone was watching, so it never alerts, as a pass
     # treats it once learning ends.
     baseline = issue.source_learning_until_ms > now_ms or _of_baseline(issue)

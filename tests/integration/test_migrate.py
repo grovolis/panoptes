@@ -41,7 +41,7 @@ def set_revision(db: Path, revision: str) -> None:
 def test_creates_database_at_head(tmp_path: Path) -> None:
     db = tmp_path / "panoptes.db"
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0015"
+    assert current_revision(db) == "0016"
 
 
 def test_is_idempotent(tmp_path: Path) -> None:
@@ -439,7 +439,7 @@ def test_a_journal_left_by_a_killed_write_is_rolled_back_and_the_upgrade_goes_on
 
 def test_issues_carry_a_topic_with_an_index_by_source(tmp_path: Path) -> None:
     db = tmp_path / "panoptes.db"
-    upgrade_to_head(db, KEY)
+    upgrade_to(db, "0015")
     with sqlite3.connect(db) as conn:
         columns = {row[1]: row for row in conn.execute("PRAGMA table_info(issues)")}
         indexes = {row[1] for row in conn.execute("PRAGMA index_list(issues)")}
@@ -452,3 +452,25 @@ def test_issues_carry_a_topic_with_an_index_by_source(tmp_path: Path) -> None:
             "SELECT sql FROM sqlite_master WHERE name = 'ix_issues_source_id_lower_topic'"
         ).fetchone()
     assert "lower(topic)" in sql
+
+
+def topic_indexes(db: Path) -> dict[str, str]:
+    with closing(sqlite3.connect(db)) as conn:
+        rows = conn.execute(
+            "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'issues' "
+            "AND sql LIKE '%topic%'"
+        ).fetchall()
+    return dict(rows)
+
+
+def test_0016_moves_the_topic_index(tmp_path: Path) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0015")
+    upgrade_to_head(db, KEY)
+    found = topic_indexes(db)
+    # Topics are the hub's, so the index no longer leads with the source.
+    assert list(found) == ["ix_issues_lower_topic"]
+    assert "lower(topic)" in found["ix_issues_lower_topic"]
+    assert "source_id" not in found["ix_issues_lower_topic"]
+    command.downgrade(_config(db, KEY), "0015")
+    assert list(topic_indexes(db)) == ["ix_issues_source_id_lower_topic"]
