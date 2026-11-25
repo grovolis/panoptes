@@ -3,11 +3,12 @@
 Everything on one place (a stream, or the source for an issue of the source as a whole) that
 alerts in one pass is one message, and places whose issues share a topic, on any host, are one
 message together, since a topic names one problem. Within the cool-down after a message about a
-place, or about a topic, what else alerts there or under that topic is added to that message
-without a new one. At most `alerts_per_hour` messages are
-made in any rolling hour; places past that are held, and the first pass with room makes one
-roll-up message covering every held place. What the owner changed after the verdict is read
-again first: an issue now muted, no longer an alert or resolved is dropped.
+place, what else alerts there, or on the same host under a topic the message holds there, is added
+to that message without a new one; a host the message does not name yet always gets a message.
+At most `alerts_per_hour` messages are made in any rolling hour; places past that are held, and
+the first pass with room makes one roll-up message covering every held place. What the owner
+changed after the verdict is read again first: an issue now muted, no longer an alert or resolved
+is dropped.
 """
 
 import logging
@@ -237,7 +238,8 @@ class _Group:
 
 def _merge_by_topic(places: list[_Place]) -> list[_Group]:
     """The places joined, directly or through a chain, by a topic their issues share, each group
-    in the order its first place came and its places in theirs."""
+    in the order its first place came and its places in theirs: the queue's order, hard rules
+    first, so that a merged message never buries one."""
     parent = list(range(len(places)))
 
     def root(n: int) -> int:
@@ -284,18 +286,20 @@ async def _plan(conn: AsyncConnection, now_ms: int) -> AlertTally:
     if not places:
         return AlertTally(dropped=len(dropped))
     channels = await channels_for(conn, "alert")
-    # Merged first, so that a group goes out, waits in a cool-down or is held as one: a place that
-    # shares a topic with a held one goes in the roll-up with it rather than ahead of it.
-    groups = _merge_by_topic(places)
     cool_down = 0
+    # The cool-down is settled place by place before any merging, so that a topic never carries a
+    # host into a message that does not name it.
     if settings.cool_down_minutes:
         since = now_ms - settings.cool_down_minutes * _MINUTE_MS
-        for group in list(groups):
-            notification_id = await _cooling(conn, group.places, since)
+        for place in list(places):
+            notification_id = await _cooling(conn, place, since)
             if notification_id is not None:
-                await _attach(conn, notification_id, group.ids())
-                cool_down += len(group.ids())
-                groups.remove(group)
+                await _attach(conn, notification_id, place.ids())
+                cool_down += len(place.issues)
+                places.remove(place)
+    # Merged before the held and fresh are told apart, so that a place sharing a topic with a held
+    # one goes in the roll-up with it rather than ahead of it.
+    groups = _merge_by_topic(places)
     room = settings.alerts_per_hour - await _sent_in_hour(conn, now_ms)
     held = [group for group in groups if group.held]
     fresh = sorted((group for group in groups if not group.held), key=lambda g: g.order)
@@ -410,14 +414,20 @@ def _alert_issue(issue_id: int, title: str, verdict: object, topic: str | None) 
     )
 
 
-async def _cooling(conn: AsyncConnection, places: Sequence[_Place], since_ms: int) -> int | None:
-    """The latest alert message made after `since_ms` about one of these places, or holding an
-    issue, not of a source as a whole, under one of their topics, if any."""
+async def _cooling(conn: AsyncConnection, place: _Place, since_ms: int) -> int | None:
+    """The latest alert message made after `since_ms` about this place, or holding an issue of
+    its own source, not of the source as a whole, under one of its topics, if any."""
     n, ni = notifications.c, notification_issues.c
-    about = [place.where for place in places]
-    topics = sorted(set().union(*(place.topics for place in places)))
-    if topics:
-        about.append(and_(func.lower(issues.c.topic).in_(topics), not_(source_wide(issues.c))))
+    i = issues.c
+    about = [place.where]
+    if place.topics:
+        about.append(
+            and_(
+                i.source_id == place.source_id,
+                func.lower(i.topic).in_(sorted(place.topics)),
+                not_(source_wide(i)),
+            )
+        )
     found = await conn.execute(
         select(n.id)
         .join(notification_issues, ni.notification_id == n.id)

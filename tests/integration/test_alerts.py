@@ -569,12 +569,30 @@ async def test_source_wide_places_never_merge_by_topic(engine: AsyncEngine) -> N
     assert [await covered(engine, m.id) for m in found] == [{first: "sent"}, {second: "sent"}]
 
 
-async def test_a_topic_in_cool_down_attaches_the_place(engine: AsyncEngine) -> None:
+async def test_a_topic_in_cool_down_on_a_new_host_sends_its_own_alert(
+    engine: AsyncEngine,
+) -> None:
     a, b = await hosts(engine, "nas-a", "box-b")
+    await a.alerting(await a.stream("backup"), "ERROR first", topic="Backup failing")
+    await plan(engine)
+    restic = await b.stream("restic")
+    later = await b.alerting(restic, "ERROR later", at_ms=T + 10 * MIN, topic="backup failing")
+    tally = await plan(engine, T + 10 * MIN)
+    assert (tally.messages, tally.cool_down) == (1, 0)
+    _, second = await alerts(engine)
+    assert (second.source_id, second.stream_id) == (b.source, restic)
+    assert await covered(engine, second.id) == {later: "sent"}
+    _, body = render(Message.from_json(second.message), "text")
+    assert "box-b" in body
+    assert await rows(engine, schema.alert_queue) == []
+
+
+async def test_a_topic_in_cool_down_on_the_same_host_attaches(engine: AsyncEngine) -> None:
+    [a] = await hosts(engine, "nas-a")
     first = await a.alerting(await a.stream("backup"), "ERROR first", topic="Backup failing")
     await plan(engine)
-    later = await b.alerting(
-        await b.stream("restic"), "ERROR later", at_ms=T + 10 * MIN, topic="backup failing"
+    later = await a.alerting(
+        await a.stream("restic"), "ERROR later", at_ms=T + 10 * MIN, topic="backup failing"
     )
     tally = await plan(engine, T + 10 * MIN)
     assert (tally.messages, tally.cool_down) == (0, 1)
@@ -583,12 +601,47 @@ async def test_a_topic_in_cool_down_attaches_the_place(engine: AsyncEngine) -> N
     assert await rows(engine, schema.alert_queue) == []
 
 
-async def test_a_source_wide_topic_in_cool_down_attaches_nothing(engine: AsyncEngine) -> None:
+async def test_a_place_cooling_on_its_own_never_carries_another_host_with_it(
+    engine: AsyncEngine,
+) -> None:
     a, b = await hosts(engine, "nas-a", "box-b")
+    app = await a.stream("app")
+    await a.alerting(app, "ERROR first", topic="Certificate expired")
+    await plan(engine)
+    joined = await a.alerting(app, "ERROR second", at_ms=T + 10 * MIN, topic="Disk full")
+    disk = await b.stream("disk")
+    own = await b.alerting(disk, "ERROR disk", at_ms=T + 10 * MIN, topic="disk full")
+    tally = await plan(engine, T + 10 * MIN)
+    assert (tally.messages, tally.cool_down) == (1, 1)
+    first, second = await alerts(engine)
+    assert (await covered(engine, first.id))[joined] == "cool_down"
+    assert (second.source_id, second.stream_id) == (b.source, disk)
+    assert await covered(engine, second.id) == {own: "sent"}
+
+
+async def test_a_source_wide_topic_in_cool_down_attaches_nothing(engine: AsyncEngine) -> None:
+    [a] = await hosts(engine, "nas-a")
     await a.observed(None, "unreachable", topic="Host unreachable")
     await plan(engine)
-    await b.alerting(await b.stream("app"), "ERROR late", at_ms=T + MIN, topic="Host unreachable")
+    await a.alerting(await a.stream("app"), "ERROR late", at_ms=T + MIN, topic="Host unreachable")
     assert (await plan(engine, T + MIN)).messages == 1
+
+
+async def test_a_merged_alert_puts_a_hard_rule_first(engine: AsyncEngine) -> None:
+    a, b = await hosts(engine, "nas-a", "box-b")
+    await a.alerting(
+        await a.stream("app"), "ERROR a", at_ms=T - MIN, topic="Disk full", summary="Writes fail."
+    )
+    await b.observed(
+        await b.stream("db"), "oom", topic="disk full", summary="It ran out of memory."
+    )
+    assert (await plan(engine)).messages == 1
+    [row] = await alerts(engine)
+    message = Message.from_json(row.message)
+    assert [s.text for s in message.sections if s.label == "Summary"] == [
+        "It ran out of memory.",
+        "Writes fail.",
+    ]
 
 
 async def test_a_merged_message_counts_once_against_the_hour(engine: AsyncEngine) -> None:
