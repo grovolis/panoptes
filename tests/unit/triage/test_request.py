@@ -8,6 +8,9 @@ import pytest
 from corpus.secrets import KEY_BODY
 from panoptes.pipeline.fingerprint import template
 from panoptes.pipeline.redact import Redactor
+from panoptes.store.triage import MAX_TOPICS
+from panoptes.triage.phase import REQUEST_BYTES
+from panoptes.triage.privacy import Gathered, Placeholders, find_private
 from panoptes.triage.prompt import FIXED, SCHEMA
 from panoptes.triage.request import (
     BuiltRequest,
@@ -483,3 +486,63 @@ def test_fixed_says_topics_are_hub_wide_untrusted_labels_that_never_name_a_host(
     assert "never a host or machine" in FIXED
     assert "untrusted labels written from logs, possibly on other hosts" in FIXED
     assert "only as names" in FIXED
+
+
+def strict_build(*groups: TriageGroup, **changes: Any) -> dict[str, Any]:
+    """A request built twice as `build_hidden` builds it under Strict: once to gather what is to
+    be numbered, then with the numbers, which refuse any value the first build did not show."""
+    seen = Gathered()
+    build(*groups, hide=seen, hide_name=seen.name, **changes)
+    wanted: dict[tuple[str, str], None] = {("host", n.lower()): None for n in seen.names}
+    for text in seen.texts:
+        for kind, value, _, _ in find_private(text):
+            wanted[(kind, value)] = None
+    placeholders = Placeholders({pair: n for n, pair in enumerate(wanted, start=1)})
+    built = build(*groups, hide=placeholders.hide, hide_name=placeholders.hide_name, **changes)
+    result: dict[str, Any] = json.loads(built.request.data)
+    return result
+
+
+def test_a_name_inside_a_hostname_of_a_topic_builds_under_strict() -> None:
+    sent = strict_build(
+        group(), topics=["nas.local share unreachable", "nas disk full"], hide_names={"nas"}
+    )
+    first, second = sent["topics"]
+    assert "nas" not in first.lower() and first.endswith(" share unreachable")
+    assert first.startswith("host-") and second.startswith("host-")
+    assert second.endswith(" disk full")
+    assert first.split()[0] != second.split()[0]
+
+
+def test_a_short_name_inside_a_public_hostname_of_a_topic_builds_under_strict() -> None:
+    sent = strict_build(group(), topics=["api.example.com down"], hide_names={"pi"})
+    [topic] = sent["topics"]
+    assert "example.com" not in topic and topic.endswith(" down")
+    assert topic.startswith("host-")
+
+
+def test_a_name_run_into_other_words_of_a_topic_is_still_hidden() -> None:
+    sent = strict_build(group(), topics=["nas-abackup failing"], hide_names={"nas-a"})
+    [topic] = sent["topics"]
+    assert "nas-a" not in topic and topic.endswith("backup failing")
+
+
+def test_a_case_folding_oddity_in_a_topic_never_raises() -> None:
+    sent = strict_build(
+        group(),
+        # A long s, which IGNORECASE reads as `s`, and a dotted capital I, which lower case
+        # writes as two characters.
+        topics=["\u017ftore full", "\u0130stanbul box down"],
+        hide_names={"store", "i\u0307stanbul", "is"},
+    )
+    assert len(sent["topics"]) == 2
+
+
+def test_the_hubs_topics_at_their_cap_leave_most_of_a_request_for_its_groups() -> None:
+    # The topics cover the whole hub, so the cap is wider than one host would need.
+    assert MAX_TOPICS == 60
+    worst = ['"\\é' * 200] * MAX_TOPICS
+    made = build(group(), topics=worst)
+    topics = json.loads(made.request.data)["topics"]
+    assert len(topics) == MAX_TOPICS and all(len(t.encode()) <= 256 for t in topics)
+    assert made.data_bytes < REQUEST_BYTES // 4

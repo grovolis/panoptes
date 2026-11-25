@@ -159,7 +159,7 @@ async def pending_issues(conn: AsyncConnection, hour_ms: int) -> list[PendingIss
 
 
 # The topics a request names, newest first: enough to reuse, few enough to read.
-MAX_TOPICS = 30
+MAX_TOPICS = 60
 
 
 async def open_topics(conn: AsyncConnection) -> list[str]:

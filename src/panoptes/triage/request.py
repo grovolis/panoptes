@@ -22,6 +22,7 @@ from typing import Any, Literal
 from panoptes.model.base import ModelRequest
 from panoptes.pipeline.normalise import TRUNCATED
 from panoptes.pipeline.redact import REDACTED, Redactor
+from panoptes.triage.privacy import find_private
 from panoptes.triage.prompt import FIXED, SCHEMA
 
 SAMPLE_BYTES = 2_048
@@ -45,6 +46,9 @@ _MASKED_DIGITS = ("<n>", "<hex>")
 _UPPER = re.compile(r"[A-Z]")
 _LOWER = re.compile(r"[a-z]")
 _DIGIT = re.compile(r"[0-9]")
+# Characters of the private use area, which stand for a name in a topic while it is hidden.
+_MARK_BASE = 0xF0000
+_MARKS = re.compile("[\U000f0000-\U000ffffd]")
 
 
 @dataclass(frozen=True)
@@ -109,17 +113,47 @@ def _topic(
     any source's name can be in it, which only `hide_name` knows to hide."""
     value = redacted(topic)
     by_lower = {name.lower(): name for name in names if name}
-    if hide_name is not None and by_lower:
-        # One pass, longest first, so that a name inside a longer one never splits it and a
-        # placeholder already written is not read again as a name.
-        pattern = "|".join(re.escape(name) for name in sorted(by_lower, key=len, reverse=True))
-        value = re.sub(
-            pattern,
-            lambda match: hide_name(by_lower[match.group(0).lower()]),
-            value,
-            flags=re.IGNORECASE,
-        )
-    return _cut(hide(value), TOPIC_BYTES)
+    if hide_name is None or not by_lower:
+        return _cut(hide(value), TOPIC_BYTES)
+    # Each name found is held by a mark of its own while `hide` runs, so that `hide` reads the
+    # same text in the build that gathers what to number and in the one that sends; a name
+    # written out first would be read the second time as part of a hostname never numbered.
+    value = _MARKS.sub("\ufffd", value)
+    found: list[str] = []
+    parts: list[str] = []
+    position = 0
+    # Names inside an address or hostname are left to `hide`, which hides the whole of it.
+    for _, _, start, end in find_private(value):
+        parts.append(_marked(value[position:start], by_lower, found))
+        parts.append(value[start:end])
+        position = end
+    parts.append(_marked(value[position:], by_lower, found))
+    hidden = hide("".join(parts))
+    return _cut(
+        _MARKS.sub(lambda mark: hide_name(found[ord(mark.group(0)) - _MARK_BASE]), hidden),
+        TOPIC_BYTES,
+    )
+
+
+def _marked(text: str, by_lower: Mapping[str, str], found: list[str]) -> str:
+    """`text` with each name in it, longest first and in any case, as the mark of its place in
+    `found`. A name is matched as a run of characters, so that one run into other words still
+    goes."""
+    if not text:
+        return text
+    ordered = sorted(by_lower, key=len, reverse=True)
+    # One group for each name, so that what matched is known by its group and not by its case,
+    # which IGNORECASE folds further than `lower` does (the long s matches `s`).
+    pattern = re.compile("|".join(f"({re.escape(name)})" for name in ordered), re.IGNORECASE)
+
+    def mark(match: re.Match[str]) -> str:
+        # Every alternative is a group, so a match always has one.
+        name = by_lower[ordered[(match.lastindex or 1) - 1]]
+        if name not in found:
+            found.append(name)
+        return chr(_MARK_BASE + found.index(name))
+
+    return pattern.sub(mark, text)
 
 
 def redact_for_model(value: str, redactor: Redactor) -> str:
