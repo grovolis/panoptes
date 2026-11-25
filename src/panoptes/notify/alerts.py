@@ -1,8 +1,10 @@
 """Alerts: the verdicts that alert, planned into messages at the end of each pass.
 
 Everything on one place (a stream, or the source for an issue of the source as a whole) that
-alerts in one pass is one message. Within the cool-down after a message about a place, what else
-alerts there is added to that message without a new one. At most `alerts_per_hour` messages are
+alerts in one pass is one message, and places whose issues share a topic, on any host, are one
+message together, since a topic names one problem. Within the cool-down after a message about a
+place, or about a topic, what else alerts there or under that topic is added to that message
+without a new one. At most `alerts_per_hour` messages are
 made in any rolling hour; places past that are held, and the first pass with room makes one
 roll-up message covering every held place. What the owner changed after the verdict is read
 again first: an issue now muted, no longer an alert or resolved is dropped.
@@ -15,7 +17,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from sqlalchemy import ColumnElement, and_, delete, func, select, update
+from sqlalchemy import ColumnElement, and_, delete, func, not_, or_, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
@@ -29,6 +31,7 @@ from panoptes.db.schema import (
 )
 from panoptes.notify.message import Item, ItemGroup, Message, Section
 from panoptes.pipeline.lifecycle import Status
+from panoptes.store.buckets import source_wide
 from panoptes.store.notify import channels_for, create_notification, get_notification_settings
 from panoptes.store.views import source_label
 from panoptes.triage.response import tidy
@@ -53,6 +56,7 @@ class AlertIssue:
     summary: str
     cause: str
     next_step: str
+    topic: str | None = None
 
 
 @dataclass(frozen=True)
@@ -122,6 +126,48 @@ def alert_message(
     return Message(title, tuple(sections), None, items=items, footer=FOOTER)
 
 
+def _where(place: AlertPlace) -> str:
+    return place.name if place.name == place.source_name else f"{place.name} on {place.source_name}"
+
+
+def merged_alert_message(places: Sequence[AlertPlace], base_url: str | None) -> Message:
+    """One alert for places whose issues share a topic: each issue's summary, likely cause and next
+    step with the place it is on, at most ten of them, and a link to each when the hub's address
+    is known."""
+    found = [(place, issue) for place in places for issue in place.issues]
+    hosts = list(dict.fromkeys(place.source_name for place in places))
+    if len(found) == 1:
+        title = _summary(found[0][1])
+    elif len(hosts) == 1:
+        title = f"{len(found)} problems on {hosts[0]}"
+    else:
+        title = f"{len(found)} problems on {len(hosts)} hosts"
+    sections: list[Section] = []
+    for place, issue in found[:MAX_ISSUES]:
+        sections += [
+            Section("Summary", _summary(issue), True),
+            Section("Likely cause", tidy(issue.cause, MAX_CAUSE), True),
+            Section("Next step", tidy(issue.next_step, MAX_NEXT_STEP), True),
+            Section(None, f"On {_where(place)}.", True),
+        ]
+    if len(found) > MAX_ISSUES:
+        sections.append(Section(None, f"And {len(found) - MAX_ISSUES} more.", False))
+    if len(found) == 1:
+        return Message(title, tuple(sections), _issue_link(base_url, found[0][1].id), footer=FOOTER)
+    items: tuple[ItemGroup, ...] = ()
+    if base_url is not None:
+        items = (
+            (
+                "Problems",
+                tuple(
+                    Item(_summary(issue), _where(place), "", _issue_link(base_url, issue.id))
+                    for place, issue in found[:MAX_ISSUES]
+                ),
+            ),
+        )
+    return Message(title, tuple(sections), None, items=items, footer=FOOTER)
+
+
 def rollup_message(places: Sequence[AlertPlace], base_url: str | None) -> Message:
     """One message for every place the hourly cap held back, a line for each of at most twenty."""
     count = sum(len(place.issues) for place in places)
@@ -152,6 +198,9 @@ class _Place:
     issues: list[AlertIssue] = field(default_factory=list)
     first_queued_ms: int = 0
     held: bool = False
+    # The topics, in lower case, of its issues that are not of the source as a whole: what links
+    # it to places on other hosts.
+    topics: set[str] = field(default_factory=set)
 
     @property
     def where(self) -> ColumnElement[bool]:
@@ -162,6 +211,50 @@ class _Place:
 
     def ids(self) -> list[int]:
         return [issue.id for issue in self.issues]
+
+    def shown(self) -> AlertPlace:
+        return AlertPlace(self.name, self.source_name, self.issues)
+
+
+@dataclass
+class _Group:
+    """Whole places that make one message."""
+
+    places: list[_Place]
+
+    @property
+    def held(self) -> bool:
+        return any(place.held for place in self.places)
+
+    @property
+    def order(self) -> tuple[int, int, int]:
+        first = min(self.places, key=lambda p: (p.first_queued_ms, p.source_id, p.stream_id or 0))
+        return (first.first_queued_ms, first.source_id, first.stream_id or 0)
+
+    def ids(self) -> list[int]:
+        return [issue_id for place in self.places for issue_id in place.ids()]
+
+
+def _merge_by_topic(places: list[_Place]) -> list[_Group]:
+    """The places joined, directly or through a chain, by a topic their issues share, each group
+    in the order its first place came and its places in theirs."""
+    parent = list(range(len(places)))
+
+    def root(n: int) -> int:
+        while parent[n] != n:
+            parent[n] = parent[parent[n]]
+            n = parent[n]
+        return n
+
+    first_with: dict[str, int] = {}
+    for n, place in enumerate(places):
+        for topic in sorted(place.topics):
+            other = first_with.setdefault(topic, n)
+            parent[root(n)] = root(other)
+    groups: dict[int, _Group] = {}
+    for n, place in enumerate(places):
+        groups.setdefault(root(n), _Group([])).places.append(place)
+    return list(groups.values())
 
 
 @asynccontextmanager
@@ -191,52 +284,60 @@ async def _plan(conn: AsyncConnection, now_ms: int) -> AlertTally:
     if not places:
         return AlertTally(dropped=len(dropped))
     channels = await channels_for(conn, "alert")
+    # Merged first, so that a group goes out, waits in a cool-down or is held as one: a place that
+    # shares a topic with a held one goes in the roll-up with it rather than ahead of it.
+    groups = _merge_by_topic(places)
     cool_down = 0
     if settings.cool_down_minutes:
         since = now_ms - settings.cool_down_minutes * _MINUTE_MS
-        for place in list(places):
-            notification_id = await _cooling(conn, place, since)
+        for group in list(groups):
+            notification_id = await _cooling(conn, group.places, since)
             if notification_id is not None:
-                await _attach(conn, notification_id, place.ids())
-                cool_down += len(place.issues)
-                places.remove(place)
+                await _attach(conn, notification_id, group.ids())
+                cool_down += len(group.ids())
+                groups.remove(group)
     room = settings.alerts_per_hour - await _sent_in_hour(conn, now_ms)
-    held = [place for place in places if place.held]
-    fresh = sorted(
-        (place for place in places if not place.held),
-        key=lambda place: (place.first_queued_ms, place.source_id, place.stream_id or 0),
-    )
+    held = [group for group in groups if group.held]
+    fresh = sorted((group for group in groups if not group.held), key=lambda g: g.order)
     messages = 0
     # The held places have waited longest, so they take the first free slot.
     if held and room > 0:
-        rollup = rollup_message(
-            [AlertPlace(p.name, p.source_name, p.issues) for p in held], settings.base_url
-        )
-        await _notify(conn, rollup, now_ms, channels, held, source_id=None, stream_id=None)
+        waited = [place for group in held for place in group.places]
+        rollup = rollup_message([place.shown() for place in waited], settings.base_url)
+        await _notify(conn, rollup, now_ms, channels, waited, source_id=None, stream_id=None)
         messages += 1
         room -= 1
         held = []
-    for place in fresh:
-        if room > 0:
+    for group in fresh:
+        if room <= 0:
+            held.append(group)
+            continue
+        if len(group.places) == 1:
+            [place] = group.places
             message = alert_message(place.name, place.source_name, place.issues, settings.base_url)
-            await _notify(
-                conn,
-                message,
-                now_ms,
-                channels,
-                [place],
-                source_id=place.source_id,
-                stream_id=place.stream_id,
-            )
-            messages += 1
-            room -= 1
+            source_id, stream_id = place.source_id, place.stream_id
         else:
-            held.append(place)
+            message = merged_alert_message(
+                [place.shown() for place in group.places], settings.base_url
+            )
+            source_id, stream_id = None, None
+        await _notify(
+            conn,
+            message,
+            now_ms,
+            channels,
+            group.places,
+            source_id=source_id,
+            stream_id=stream_id,
+        )
+        messages += 1
+        room -= 1
     # Every issue of a place left held is marked, a newcomer to a place held before included, so
     # that the place stays held if its earlier issues are dropped.
-    for place in held:
+    held_places = [place for group in held for place in group.places]
+    for place in held_places:
         await _hold(conn, place.ids(), now_ms)
-    return AlertTally(messages, cool_down, len(held), len(dropped))
+    return AlertTally(messages, cool_down, len(held_places), len(dropped))
 
 
 async def _read_queue(conn: AsyncConnection, now_ms: int) -> tuple[list[_Place], list[int]]:
@@ -254,6 +355,9 @@ async def _read_queue(conn: AsyncConnection, now_ms: int) -> tuple[list[_Place],
             i.severity,
             i.muted_until_ms,
             i.verdict,
+            i.topic,
+            func.lower(i.topic).label("topic_key"),
+            source_wide(i).label("source_wide"),
             sources.c.kind.label("source_kind"),
             sources.c.name.label("source_name"),
             streams.c.name.label("stream_name"),
@@ -287,28 +391,38 @@ async def _read_queue(conn: AsyncConnection, now_ms: int) -> tuple[list[_Place],
             places[key] = place
         place.first_queued_ms = min(place.first_queued_ms, row.queued_ms)
         place.held = place.held or row.held_since_ms is not None
-        place.issues.append(_alert_issue(row.issue_id, row.title, row.verdict))
+        place.issues.append(_alert_issue(row.issue_id, row.title, row.verdict, row.topic))
+        # Lowered by SQLite, as the folds compare topics, so that both agree on what is shared.
+        if row.topic_key and not row.source_wide:
+            place.topics.add(row.topic_key)
     return list(places.values()), dropped
 
 
-def _alert_issue(issue_id: int, title: str, verdict: object) -> AlertIssue:
+def _alert_issue(issue_id: int, title: str, verdict: object, topic: str | None) -> AlertIssue:
     body = verdict if isinstance(verdict, dict) else {}
 
     def text(name: str) -> str:
         value = body.get(name)
         return value if isinstance(value, str) else ""
 
-    return AlertIssue(issue_id, text("summary") or title, text("cause"), text("next_step"))
+    return AlertIssue(
+        issue_id, text("summary") or title, text("cause"), text("next_step"), topic or None
+    )
 
 
-async def _cooling(conn: AsyncConnection, place: _Place, since_ms: int) -> int | None:
-    """The latest alert message about this place made after `since_ms`, if any."""
+async def _cooling(conn: AsyncConnection, places: Sequence[_Place], since_ms: int) -> int | None:
+    """The latest alert message made after `since_ms` about one of these places, or holding an
+    issue, not of a source as a whole, under one of their topics, if any."""
     n, ni = notifications.c, notification_issues.c
+    about = [place.where for place in places]
+    topics = sorted(set().union(*(place.topics for place in places)))
+    if topics:
+        about.append(and_(func.lower(issues.c.topic).in_(topics), not_(source_wide(issues.c))))
     found = await conn.execute(
         select(n.id)
         .join(notification_issues, ni.notification_id == n.id)
         .join(issues, issues.c.id == ni.issue_id)
-        .where(n.kind == "alert", n.created_ms > since_ms, place.where)
+        .where(n.kind == "alert", n.created_ms > since_ms, or_(*about))
         .order_by(n.created_ms.desc(), n.id.desc())
         .limit(1)
     )
