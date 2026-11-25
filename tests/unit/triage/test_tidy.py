@@ -33,9 +33,9 @@ def build(
     new: list[TidyTopic] = NEW, existing: list[TidyTopic] = EXISTING, **changes: Any
 ) -> tuple[dict[str, Any], dict[str, str]]:
     arguments: dict[str, Any] = {"model": "model-a", "timeout_s": 60.0, "redactor": REDACTOR}
-    request, labels = build_tidy_request(new, existing, **(arguments | changes))
-    data: dict[str, Any] = json.loads(request.data)
-    return data, labels
+    built = build_tidy_request(new, existing, **(arguments | changes))
+    data: dict[str, Any] = json.loads(built.request.data)
+    return data, dict(built.labels)
 
 
 def reply(*merges: tuple[str, str]) -> str:
@@ -116,28 +116,53 @@ def test_names_are_left_alone_outside_strict() -> None:
 
 
 def test_the_request_stays_under_its_bound_by_leaving_out_the_oldest_open_topics() -> None:
-    worst = TidyTopic('"\\\x01' * 200, '"\\\x01' * 200)
-    request, labels = build_tidy_request(
-        [worst] * 60,
-        [worst] * 60,
+    def worst(n: int) -> TidyTopic:
+        return TidyTopic(f"{n} " + '"\\\x01' * 200, '"\\\x01' * 200)
+
+    built = build_tidy_request(
+        [worst(n) for n in range(60)],
+        [worst(n) for n in range(60, 120)],
         model="model-a",
         timeout_s=60.0,
         redactor=REDACTOR,
     )
-    assert len(request.data.encode()) <= REQUEST_BYTES
-    data = json.loads(request.data)
-    assert set(labels) == {entry["id"] for entry in data["new"] + data["open"]}
+    assert len(built.request.data.encode()) <= REQUEST_BYTES
+    data = json.loads(built.request.data)
+    assert set(built.labels) == {entry["id"] for entry in data["new"] + data["open"]}
     assert len(data["new"]) == 60
+    assert built.new_labels == {entry["id"] for entry in data["new"]}
 
 
 def test_the_request_carries_fixed_and_schema() -> None:
-    request, _ = build_tidy_request(
+    request = build_tidy_request(
         NEW, EXISTING, model="model-a", timeout_s=30.0, redactor=REDACTOR
-    )
+    ).request
     assert request.fixed == FIXED
     assert request.schema == SCHEMA
     assert request.model == "model-a"
     assert request.timeout_s == 30.0
+
+
+def test_a_topic_given_twice_in_any_case_is_sent_once() -> None:
+    data, labels = build(
+        new=[*NEW, TidyTopic("backups FAILING", "another example")],
+        existing=[*EXISTING, TidyTopic("Disk Nearly Full", "df: <path> full")],
+    )
+    assert [entry["topic"] for entry in data["new"]] == ["Backups failing", "Disk nearly full"]
+    assert [entry["topic"] for entry in data["open"]] == [
+        "Daily backup failure",
+        "Apple TV connection",
+    ]
+    assert len(labels) == 4
+
+
+def test_the_new_labels_are_those_of_the_new_topics() -> None:
+    built = build_tidy_request(NEW, EXISTING, model="m", timeout_s=1.0, redactor=REDACTOR)
+    assert built.new_labels == {"t1", "t2"}
+    answer = reply(("t3", "t1"), ("t1", "t3"))
+    assert parse_tidy(answer, built.labels, built.new_labels) == {
+        "Backups failing": "Daily backup failure"
+    }
 
 
 def test_a_request_needs_a_new_topic() -> None:
@@ -204,10 +229,10 @@ def test_parse_tidy_refuses_extra_keys_and_oversize(text: str) -> None:
 
 def test_fixed_holds_no_data() -> None:
     assert re.search(r"\{[^}]*\}", FIXED) is None
-    first, _ = build_tidy_request(NEW, EXISTING, model="a", timeout_s=1.0, redactor=REDACTOR)
-    second, _ = build_tidy_request(
+    first = build_tidy_request(NEW, EXISTING, model="a", timeout_s=1.0, redactor=REDACTOR).request
+    second = build_tidy_request(
         NEW[:1], [], model="b", timeout_s=9.0, redactor=REDACTOR, hide_name=lambda n: "host-1"
-    )
+    ).request
     assert first.fixed.encode() == second.fixed.encode() == FIXED.encode()
     for value in ("Backups failing", "backrest", "model-a"):
         assert value not in FIXED

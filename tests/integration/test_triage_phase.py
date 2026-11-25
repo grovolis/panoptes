@@ -33,7 +33,7 @@ from panoptes.store import actions, views
 from panoptes.store.model import key_name, month_spend, set_model_settings
 from panoptes.store.secrets import delete_secret, put_secret
 from panoptes.store.settings import VOLUME_PRESETS, set_pipeline_settings, set_setting
-from panoptes.triage import phase
+from panoptes.triage import phase, tidy
 from panoptes.triage.privacy import TooManyPlaceholders
 from panoptes.triage.request import REQUEST_BYTES, BuiltRequest, StreamRef
 
@@ -126,8 +126,10 @@ class World:
             container.lines.append((self._clock_ns, False, text.encode()))
 
     async def run(self, now_ms: int, *, sink: bool = False) -> RunSummary:
-        def keep(stream: StreamRef, built: BuiltRequest) -> None:
-            self.built.append((stream, built))
+        def keep(stream: StreamRef | None, built: BuiltRequest) -> None:
+            # Triage's own requests; the topic tidy-up's have no stream.
+            if stream is not None:
+                self.built.append((stream, built))
 
         return await run_once(
             self.engine,
@@ -160,6 +162,14 @@ class World:
 
     async def issues(self) -> list[Any]:
         return await self.rows(schema.issues)
+
+    async def triage_calls(self) -> list[Any]:
+        """The calls of triage alone: each is a stream's, and the topic tidy-up's none."""
+        return await self.rows(schema.model_calls, schema.model_calls.c.stream_id.is_not(None))
+
+    async def tidy_cost(self) -> int:
+        calls = await self.rows(schema.model_calls, schema.model_calls.c.stream_id.is_(None))
+        return sum(c.cost_micro for c in calls)
 
     async def issue(self, title_or_key: str) -> Any:
         i = schema.issues.c
@@ -243,7 +253,8 @@ async def test_a_crashing_container_is_triaged_once(world: World) -> None:
     app = world.add("app", [err("worker crashed: queue refused the connection")])
     s = await world.run(T0)
     assert s.errors == ()
-    assert len(world.model.requests) == 1 and world.keys == [KEY]
+    # The topic tidy-up the pass ends with makes its provider the same way.
+    assert len(world.model.requests) == 1 and set(world.keys) == {KEY}
     [issue] = await world.issues()
     assert (issue.status, issue.severity, issue.verdict["by"]) == ("open", "digest", "model")
     assert issue.verdict["summary"] == "A synthetic problem."
@@ -614,7 +625,7 @@ async def test_strict_hides_addresses_and_reveals_them_in_the_verdict(world: Wor
     assert "ip-1" in sent and "host-2" in sent
     # The source is named after the Docker host, a single word Strict would not otherwise find.
     assert world.data()["stream"]["source"] == "host-1"
-    [call] = await world.rows(schema.model_calls)
+    [call] = await world.triage_calls()
     assert call.request_body == world.model.data_of(world.bodies()[0])
     [issue] = await world.issues()
     assert issue.verdict["summary"] == "192.0.2.10 and nas.example.org refused the call from local."
@@ -652,9 +663,11 @@ async def test_run_row_counts_triaged_cost_digest_and_alerts(world: World) -> No
     [recorded] = await world.rows(schema.runs)
     one = cost_micro(Usage(1_000, 100), HAIKU)[0]
     # The out-of-memory kill is also an exit: two requests of four groups in all.
-    assert (recorded.triaged, recorded.model_cost_micro) == (4, 2 * one)
+    # With the topic tidy-up's call, which is the run's too.
+    total = 2 * one + await world.tidy_cost()
+    assert (recorded.triaged, recorded.model_cost_micro) == (4, total)
     assert (recorded.digest_items, recorded.alerts) == (3, 1)
-    assert (s.triaged, s.model_cost_micro, s.digest_items, s.alerts) == (4, 2 * one, 3, 1)
+    assert (s.triaged, s.model_cost_micro, s.digest_items, s.alerts) == (4, total, 3, 1)
     calls = await world.rows(schema.model_calls)
     assert {c.run_id for c in calls} == {recorded.id}
     assert {c.outcome for c in calls} == {"ok"}
@@ -1128,7 +1141,7 @@ async def test_a_reply_without_usage_costs_its_reservation(
     await world.configure()
     world.add("app", [err("app cannot reach its database")])
     # The fixture's provider, which stands in for the factory's.
-    built = phase.build_provider  # type: ignore[attr-defined]
+    built = phase.build_provider
 
     class Unmetered:
         def __init__(self, inner: Provider) -> None:
@@ -1144,9 +1157,10 @@ async def test_a_reply_without_usage_costs_its_reservation(
     monkeypatch.setattr(phase, "build_provider", lambda *a: Unmetered(built(*a)))
     s = await world.run(T0)
     assert s.errors == ()
-    [call] = await world.rows(schema.model_calls)
+    [call] = await world.triage_calls()
     assert call.outcome == "ok" and call.cost_micro > 0
-    assert (await month_spent(world))[0] == call.cost_micro == s.model_cost_micro
+    total = call.cost_micro + await world.tidy_cost()
+    assert (await month_spent(world))[0] == total == s.model_cost_micro
 
 
 # --- the size of a request ---------------------------------------------------------------------
@@ -1750,3 +1764,25 @@ async def test_retries_take_room_before_topic_rechecks(world: World) -> None:
     world.model.script(Verdicts([verdict("g1", "digest")]))
     await world.run(T0 + 10 * MIN)
     assert (await world.issue(failed.key)).verdict["by"] == "model"
+
+
+async def test_new_topics_are_those_not_open_before(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await world.configure()
+    # Open on another host before the pass, in another case.
+    await other_source_issue(world, "nas-a", "synthetic TOPIC g1")
+    world.add("app", [err("app cannot reach its database"), err("app lost its queue")])
+    world.add("web", [err("web cannot render the page")])
+    told: list[Sequence[str]] = []
+    real = tidy.tidy_pass
+
+    async def recording(*args: Any, **kwargs: Any) -> Any:
+        told.append(kwargs["new_topics"])
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(runner, "tidy_pass", recording)
+    s = await world.run(T0)
+    assert s.errors == ()
+    # Each request labels its groups from g1, so both name the topic already open.
+    assert [list(topics) for topics in told] == [["Synthetic topic g2"]]

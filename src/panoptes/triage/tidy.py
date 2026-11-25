@@ -6,19 +6,51 @@ are. The answer only ever names labels, which are read back to the topics they s
 that names anything else is dropped rather than guessed at, since a wrong merge lumps two
 problems together and a missed one only leaves them as they were."""
 
+import contextlib
+import functools
 import json
-from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping, Sequence
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 from typing import Any
 
-from panoptes.model.base import ModelRequest
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+
+from panoptes.crypto import SecretBox
+from panoptes.errors import log_unexpected
+from panoptes.model.base import ModelRequest, Provider, ProviderError, Usage
+from panoptes.model.spend import Budget, Gate, cost_micro, reservation_micro, triage_gate
 from panoptes.pipeline.redact import Redactor
+from panoptes.store import triage as store
+from panoptes.store.model import LAST_ERROR
+from panoptes.store.settings import PipelineSettings, set_setting
+from panoptes.store.triage import MAX_TOPICS
+from panoptes.triage import phase
+from panoptes.triage.phase import DryRunSink
+from panoptes.triage.privacy import TooManyPlaceholders, build_hidden, prepare_placeholders
 from panoptes.triage.request import (
     REQUEST_BYTES,
+    BuiltRequest,
+    TidyTopic,
     hidden_with_names,
     redact_for_model,
 )
 from panoptes.triage.response import InvalidVerdicts, strict_json, too_deep
+
+__all__ = [
+    "FIXED",
+    "SCHEMA",
+    "TidyRequest",
+    "TidyTally",
+    "TidyTopic",
+    "build_tidy_request",
+    "parse_tidy",
+    "tidy_pass",
+]
+
+logger = logging.getLogger(__name__)
 
 # An issue title is context for a topic, not evidence to assess; a few words of it are enough.
 EXAMPLE_BYTES = 300
@@ -99,10 +131,12 @@ SCHEMA: Mapping[str, Any] = {
 
 
 @dataclass(frozen=True)
-class TidyTopic:
-    topic: str
-    # One title of an issue with the topic, so that the model can tell what the topic is about.
-    example: str
+class TidyRequest:
+    request: ModelRequest
+    # Each label to the topic it stands for, as given.
+    labels: Mapping[str, str]
+    # The labels of the new topics, the only ones an answer may merge.
+    new_labels: frozenset[str]
 
 
 def build_tidy_request(
@@ -115,11 +149,23 @@ def build_tidy_request(
     hide: Callable[[str], str] = str,
     hide_name: Callable[[str], str] | None = None,
     hide_names: Collection[str] = (),
-) -> tuple[ModelRequest, dict[str, str]]:
-    """The request and its labels, each to the topic it stands for as given. Under Strict
+) -> TidyRequest:
+    """The request and its labels. A topic given twice in any case is sent once, new before open,
+    so that no two labels stand for one topic. Under Strict
     `hide_name` hides every name in `hide_names`, in the topics and the examples alike, since a
     model can have written any source's name into either. Past `REQUEST_BYTES` the oldest open
     topics are left out first, then the last new ones, which are then simply not merged."""
+    seen: set[str] = set()
+
+    def first(items: Sequence[TidyTopic]) -> list[TidyTopic]:
+        kept = []
+        for item in items:
+            if item.topic.lower() not in seen:
+                seen.add(item.topic.lower())
+                kept.append(item)
+        return kept
+
+    new, existing = first(new), first(existing)
     if not new:
         raise ValueError("A tidy-up needs at least one new topic.")
 
@@ -149,7 +195,7 @@ def build_tidy_request(
     data = {"new": new_entries, "open": open_entries}
     by_label = dict(zip(labels, [item.topic for item in [*new, *existing]], strict=True))
     kept = {item["id"]: by_label[item["id"]] for item in new_entries + open_entries}
-    return (
+    return TidyRequest(
         ModelRequest(
             model=model,
             fixed=FIXED,
@@ -159,6 +205,7 @@ def build_tidy_request(
             timeout_s=timeout_s,
         ),
         kept,
+        frozenset(item["id"] for item in new_entries),
     )
 
 
@@ -222,3 +269,347 @@ def _size(entry: Mapping[str, str]) -> int:
 
 def _json(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, allow_nan=False)
+
+
+# --- the step of a pass ------------------------------------------------------------------------
+
+# Every open topic in the first run, or the new topics of a pass that named more than one request
+# holds, in requests of at most `MAX_TOPICS` new topics each.
+MAX_REQUESTS = 4
+# The first run is tried on this many passes at most, then left: topics are merged as they are
+# named from then on.
+FIRST_RUN_ATTEMPTS = 3
+
+UNREADABLE = (
+    "The model's answer about topics named twice could not be read, so they were left as they are."
+)
+CAPPED = "The monthly spending cap was reached, so topics named twice were not merged."
+BUSY = "The record of spending was busy, so topics named twice were not merged."
+TAKEN_OVER = "Another run took over, so this run merged no topics."
+TOO_MANY_PLACEHOLDERS = (
+    "There were too many addresses and hostnames to hide, so some topics named twice were not "
+    "merged."
+)
+
+# Renew the pass's lease; whether it is still the pass's own.
+Renew = Callable[[], Awaitable[bool]]
+
+
+def provider_sentence(kind: str) -> str:
+    return (
+        f"The model provider could not be reached ({kind}), so topics named twice were not merged."
+    )
+
+
+@dataclass(frozen=True)
+class TidyTally:
+    # Issues given another topic.
+    merged: int
+    cost_micro: int
+    errors: tuple[str, ...]
+    # The calls made, so that the run can be named on them once its row is written.
+    calls: tuple[int, ...]
+
+
+@dataclass
+class _Count:
+    merged: int = 0
+    cost_micro: int = 0
+    errors: list[str] = field(default_factory=list)
+    calls: list[int] = field(default_factory=list)
+    # The provider's trouble, which the model's status reports as triage's would.
+    last_error: str | None = None
+
+    def tally(self) -> TidyTally:
+        return TidyTally(self.merged, self.cost_micro, tuple(self.errors), tuple(self.calls))
+
+
+class _Stop(Exception):
+    """Nothing more is to be sent in this pass; the sentence is already in the errors."""
+
+
+async def tidy_pass(
+    engine: AsyncEngine,
+    box: SecretBox,
+    *,
+    now_ms: int,
+    run_id: int | None,
+    new_topics: Sequence[str],
+    settings: PipelineSettings,
+    redactor: Redactor,
+    dry_run_sink: DryRunSink | None,
+    dry_run: bool,
+    renew: Renew,
+) -> TidyTally:
+    """Ask which of the topics the pass named first are the same problem as another, and give
+    their issues the topic they are one problem with. Never raises: each failure is a sentence in
+    its errors, and leaves the topics as they were named."""
+    count = _Count()
+    try:
+        await _tidy(
+            engine, box, now_ms, run_id, new_topics, redactor, dry_run_sink, dry_run, renew, count
+        )
+    except Exception as exc:
+        log_unexpected(logger, "the topic tidy-up", exc)
+        count.errors.append(
+            f"Topics named twice could not be merged. An unexpected error "
+            f"({type(exc).__name__}) stopped it; the hub's log says where it happened."
+        )
+    return count.tally()
+
+
+async def _tidy(
+    engine: AsyncEngine,
+    box: SecretBox,
+    now_ms: int,
+    run_id: int | None,
+    new_topics: Sequence[str],
+    redactor: Redactor,
+    sink: DryRunSink | None,
+    force_dry_run: bool,
+    renew: Renew,
+    count: _Count,
+) -> None:
+    async with engine.connect() as conn:
+        first = await store.read_tidy_first(conn)
+        if first.done and not new_topics:
+            return
+        gate = await triage_gate(conn, box, now_ms, dry_run=force_dry_run)
+        everything = await store.open_topics(conn, limit=MAX_REQUESTS * MAX_TOPICS)
+        names = await store.source_names(conn)
+    first_run = not first.done
+    # The first run after the upgrade asks about every open topic, which were named one host at
+    # a time, so that those of one problem on several hosts can be merged.
+    wanted = _once(everything if first_run else new_topics)[: MAX_REQUESTS * MAX_TOPICS]
+    if not wanted:
+        if first_run:
+            async with engine.begin() as conn:
+                await set_setting(conn, store.TIDY_FIRST, {"done": True, "attempts": 0})
+        return
+    dry = gate.reason == "dry_run" and sink is not None
+    if not gate.available and not dry:
+        return
+    if gate.model is None:
+        raise ValueError("The gate names no model.")
+    existing = everything[:MAX_TOPICS]
+    async with engine.connect() as conn:
+        found = await store.tidy_examples(conn, _once([*wanted, *existing]))
+    examples = {item.topic.lower(): item for item in found}
+    requests: list[TidyRequest] = []
+    complete = True
+    for start in range(0, len(wanted), MAX_TOPICS):
+        batch = {topic.lower() for topic in wanted[start : start + MAX_TOPICS]}
+        new = [
+            examples[key] for key in _keys(wanted[start : start + MAX_TOPICS]) if key in examples
+        ]
+        if not new:
+            continue
+        others = [examples[key] for key in _keys(existing) if key in examples and key not in batch]
+        build = functools.partial(
+            build_tidy_request,
+            new,
+            others,
+            model=gate.model,
+            timeout_s=float(gate.settings.timeout_seconds),
+            redactor=redactor,
+            hide_names=names,
+        )
+        if gate.settings.privacy != "strict":
+            requests.append(build())
+            continue
+        try:
+            # The answer names labels alone, which stand for the topics as stored, so nothing
+            # it says is read back through the placeholders.
+            built, _ = await build_hidden(engine, build, prepare_placeholders, now_ms=now_ms)
+        except TooManyPlaceholders:
+            if TOO_MANY_PLACEHOLDERS not in count.errors:
+                count.errors.append(TOO_MANY_PLACEHOLDERS)
+            complete = False
+            continue
+        requests.append(built)
+    if dry:
+        if sink is not None:
+            for built in requests:
+                sink(None, BuiltRequest(built.request, {}))
+        return
+    merges, answered = await _send_all(engine, gate, requests, run_id, now_ms, renew, count)
+    if answered is None:
+        return
+    if not await renew():
+        count.errors.append(TAKEN_OVER)
+        return
+    async with _write_locked(engine) as conn:
+        count.merged = await store.merge_topics(conn, _resolved(merges))
+        if first_run:
+            attempts = first.attempts + 1
+            done = (complete and answered) or attempts >= FIRST_RUN_ATTEMPTS
+            await set_setting(conn, store.TIDY_FIRST, {"done": done, "attempts": attempts})
+        if count.last_error is not None:
+            await set_setting(conn, LAST_ERROR, {"kind": count.last_error, "at_ms": now_ms})
+
+
+def _keys(topics: Sequence[str]) -> list[str]:
+    return [topic.lower() for topic in topics]
+
+
+def _once(topics: Sequence[str]) -> list[str]:
+    """Each topic once in any case, the first spelling kept, and none empty."""
+    kept: dict[str, str] = {}
+    for topic in topics:
+        if topic:
+            kept.setdefault(topic.lower(), topic)
+    return list(kept.values())
+
+
+def _resolved(merges: Mapping[str, str]) -> dict[str, str]:
+    """Merges from several requests, each to where its chain ends, so that a topic merged into
+    one another request merged away ends with the rest. A chain that runs round is left out."""
+    by_key = {source.lower(): target for source, target in merges.items()}
+    resolved: dict[str, str] = {}
+    for source, target in merges.items():
+        seen = {source.lower()}
+        end: str | None = target
+        while end is not None and end.lower() in by_key:
+            if end.lower() in seen:
+                end = None
+                break
+            seen.add(end.lower())
+            end = by_key[end.lower()]
+        if end is not None and end.lower() != source.lower():
+            resolved[source] = end
+    return resolved
+
+
+@asynccontextmanager
+async def _write_locked(engine: AsyncEngine) -> AsyncIterator[AsyncConnection]:
+    """A transaction that holds SQLite's writer lock from its start, so that the merges are
+    written as one, with nothing written between them."""
+    async with engine.connect() as conn, conn.begin():
+        await conn.exec_driver_sql("BEGIN IMMEDIATE")
+        yield conn
+
+
+async def _send_all(
+    engine: AsyncEngine,
+    gate: Gate,
+    requests: Sequence[TidyRequest],
+    run_id: int | None,
+    now_ms: int,
+    renew: Renew,
+    count: _Count,
+) -> tuple[dict[str, str], bool | None]:
+    """The merges the answers give, and whether every request was answered with some; None in
+    its place when the pass lost its lease. One after the other: there are at most four, and a
+    provider error or a refused reservation stops the rest."""
+    if not requests:
+        return {}, True
+    if gate.preset is None or gate.job is None:
+        raise ValueError("The gate names no provider.")
+    # Made as triage makes it, so that a test that stands in for one stands in for both.
+    provider = phase.build_provider(gate.preset, gate.job, gate.key)
+    budget = Budget()
+    merges: dict[str, str] = {}
+    answered = True
+    try:
+        for built in requests:
+            if not await renew():
+                count.errors.append(TAKEN_OVER)
+                return {}, None
+            try:
+                found = await _ask(engine, gate, provider, budget, built, run_id, now_ms, count)
+            except _Stop:
+                return merges, False
+            if found is None:
+                answered = False
+            else:
+                merges.update(found)
+    finally:
+        with contextlib.suppress(Exception):
+            await provider.aclose()
+    return merges, answered
+
+
+async def _ask(
+    engine: AsyncEngine,
+    gate: Gate,
+    provider: Provider,
+    budget: Budget,
+    built: TidyRequest,
+    run_id: int | None,
+    now_ms: int,
+    count: _Count,
+) -> dict[str, str] | None:
+    """One request's merges, or None when its answer cannot be read. Raises `_Stop` when nothing
+    more is to be sent."""
+    sent = built.request
+    request_bytes = (
+        len(sent.fixed.encode()) + len(sent.data.encode()) + len(json.dumps(sent.schema).encode())
+    )
+    try:
+        async with engine.connect() as conn:
+            call_id = await budget.reserve(
+                conn,
+                job="triage",
+                gate=gate,
+                request_bytes=request_bytes,
+                max_tokens=sent.max_tokens,
+                stream_id=None,
+                run_id=run_id,
+                now_ms=now_ms,
+            )
+    except OperationalError:
+        count.errors.append(BUSY)
+        raise _Stop from None
+    if call_id is None:
+        count.errors.append(CAPPED)
+        raise _Stop
+    count.calls.append(call_id)
+    reserved = reservation_micro(request_bytes, sent.max_tokens, gate.price)
+    body = sent.data if gate.settings.keep_request_bodies else None
+    try:
+        reply = await provider.complete(sent)
+    except ProviderError as error:
+        await _settle(engine, budget, gate, call_id, error.kind, error.usage, body, reserved, count)
+        count.errors.append(provider_sentence(error.kind))
+        count.last_error = error.kind
+        raise _Stop from None
+    except Exception:
+        await _settle(engine, budget, gate, call_id, "error", None, body, reserved, count)
+        raise
+    merges = None
+    if reply.stop == "done":
+        try:
+            merges = parse_tidy(reply.text, built.labels, built.new_labels)
+        except InvalidVerdicts:
+            merges = None
+    outcome = reply.stop if reply.stop != "done" else ("ok" if merges is not None else "invalid")
+    await _settle(engine, budget, gate, call_id, outcome, reply.usage, body, reserved, count)
+    if merges is None:
+        count.errors.append(UNREADABLE)
+    return merges
+
+
+async def _settle(
+    engine: AsyncEngine,
+    budget: Budget,
+    gate: Gate,
+    call_id: int,
+    outcome: str,
+    usage: Usage | None,
+    body: str | None,
+    reserved: int,
+    count: _Count,
+) -> None:
+    for attempt in range(2):
+        try:
+            async with engine.connect() as conn:
+                await budget.settle(conn, call_id, outcome=outcome, usage=usage, body=body)
+        except OperationalError:
+            if attempt == 0:
+                continue
+            # The reservation stays as the call's cost, which is never less than it was.
+            logger.warning("A call to the model could not be settled; its reservation stays.")
+            count.cost_micro += reserved
+            return
+        break
+    count.cost_micro += reserved if usage is None else cost_micro(usage, gate.price)[0]

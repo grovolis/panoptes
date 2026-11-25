@@ -1,11 +1,12 @@
 """Verdicts in the database: the issues waiting for one, settling them, writing what triage
 decided, and keeping each issue's effective severity in step with the owner's pins."""
 
-from collections.abc import Collection
+import json
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import func, insert, not_, or_, select, update
+from sqlalchemy import Text, cast, func, insert, literal, not_, or_, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
@@ -15,6 +16,7 @@ from panoptes.db.schema import (
     issue_hours,
     issue_samples,
     issues,
+    settings,
     sources,
     streams,
 )
@@ -23,7 +25,7 @@ from panoptes.pipeline.lifecycle import AWAITING_VERDICT, Status
 from panoptes.pipeline.types import Level
 from panoptes.store.buckets import source_wide
 from panoptes.triage.actions import Action
-from panoptes.triage.request import Change, Sample
+from panoptes.triage.request import Change, Sample, TidyTopic
 from panoptes.triage.severity import Severity
 
 # Well inside SQLite's limit on the parameters of one statement.
@@ -162,13 +164,13 @@ async def pending_issues(conn: AsyncConnection, hour_ms: int) -> list[PendingIss
 MAX_TOPICS = 60
 
 
-async def open_topics(conn: AsyncConnection) -> list[str]:
+async def open_topics(conn: AsyncConnection, limit: int | None = MAX_TOPICS) -> list[str]:
     """The hub's topics among its issues not resolved, newest first, each once whatever its case,
-    at most `MAX_TOPICS`. An observation of a source as a whole joins no topic, so its topics
-    are left out."""
+    at most `limit` (None for all of them). An observation of a source as a whole joins no topic,
+    so its topics are left out."""
     i = issues.c
     newest = func.max(i.last_seen_ms)
-    rows = await conn.execute(
+    query = (
         select(func.min(i.topic))
         .where(
             i.status != str(Status.RESOLVED),
@@ -178,9 +180,80 @@ async def open_topics(conn: AsyncConnection) -> list[str]:
         )
         .group_by(func.lower(i.topic))
         .order_by(newest.desc(), func.lower(i.topic))
-        .limit(MAX_TOPICS)
     )
+    rows = await conn.execute(query if limit is None else query.limit(limit))
     return list(rows.scalars())
+
+
+async def tidy_examples(conn: AsyncConnection, topics: Sequence[str]) -> list[TidyTopic]:
+    """Each topic with the title of its most recently seen issue not resolved, in the order
+    given; a topic no such issue holds, other than an observation of a source as a whole, is
+    left out."""
+    if not topics:
+        return []
+    i = issues.c
+    newest = (
+        func.row_number()
+        .over(partition_by=func.lower(i.topic), order_by=(i.last_seen_ms.desc(), i.id.desc()))
+        .label("newest")
+    )
+    ranked = (
+        select(i.topic, i.title, newest)
+        .where(
+            func.lower(i.topic).in_([func.lower(literal(topic)) for topic in topics]),
+            i.status != str(Status.RESOLVED),
+            not_(source_wide(i)),
+        )
+        .subquery()
+    )
+    rows = await conn.execute(select(ranked.c.topic, ranked.c.title).where(ranked.c.newest == 1))
+    titles: dict[str, str] = {}
+    for row in rows:
+        titles.setdefault(row.topic.lower(), row.title)
+    return [TidyTopic(topic, titles[topic.lower()]) for topic in topics if topic.lower() in titles]
+
+
+async def merge_topics(conn: AsyncConnection, merges: Mapping[str, str]) -> int:
+    """Give every issue holding each topic, in any case, on any source and in any status, the
+    topic it was merged into; how many issues changed. Resolved ones too, so that one coming
+    back keeps the merged topic. An observation of a source as a whole keeps its own."""
+    i = issues.c
+    changed = 0
+    for source, target in merges.items():
+        result = await conn.execute(
+            update(issues)
+            .where(func.lower(i.topic) == func.lower(source), not_(source_wide(i)))
+            .values(topic=topic_text(target))
+        )
+        changed += result.rowcount
+    return changed
+
+
+# Whether the first tidy-up after the upgrade, which treats every open topic as new, is done.
+TIDY_FIRST = "topics.tidy_first"
+
+
+@dataclass(frozen=True)
+class TidyFirst:
+    done: bool = False
+    attempts: int = 0
+
+
+async def read_tidy_first(conn: AsyncConnection) -> TidyFirst:
+    """Not done, with no attempt, when the row is absent or not one Panoptes wrote."""
+    raw = (
+        await conn.execute(select(cast(settings.c.value, Text)).where(settings.c.key == TIDY_FIRST))
+    ).scalar()
+    try:
+        value = None if raw is None else json.loads(raw)
+    except ValueError, RecursionError:
+        return TidyFirst()
+    if not isinstance(value, dict):
+        return TidyFirst()
+    done, attempts = value.get("done"), value.get("attempts")
+    if not isinstance(done, bool) or type(attempts) is not int or attempts < 0:
+        return TidyFirst()
+    return TidyFirst(done, attempts)
 
 
 async def source_names(conn: AsyncConnection) -> list[str]:

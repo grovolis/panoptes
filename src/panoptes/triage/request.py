@@ -86,6 +86,15 @@ class TriageGroup:
 
 
 @dataclass(frozen=True)
+class TidyTopic:
+    """A topic for the tidy-up, here so that the store can make one without importing it."""
+
+    topic: str
+    # One title of an issue with the topic, so that the model can tell what the topic is about.
+    example: str
+
+
+@dataclass(frozen=True)
 class StreamRef:
     source: str
     stream: str | None
