@@ -31,7 +31,6 @@ from panoptes.triage.actions import ACTION_REASON_LIMIT
 from panoptes.triage.phase import (
     _REASONS,
     CHANGES_PER_STREAM,
-    REQUEST_BYTES,
     Reason,
     _attempt,
     _Count,
@@ -45,6 +44,7 @@ from panoptes.triage.phase import (
 from panoptes.triage.privacy import Placeholders, TooManyPlaceholders, build_hidden
 from panoptes.triage.privacy import prepare_placeholders as _prepare
 from panoptes.triage.request import (
+    REQUEST_BYTES,
     BuiltRequest,
     Change,
     Sample,

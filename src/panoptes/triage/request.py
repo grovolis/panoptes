@@ -26,6 +26,9 @@ from panoptes.triage.privacy import find_private
 from panoptes.triage.prompt import FIXED, SCHEMA
 
 SAMPLE_BYTES = 2_048
+# The most a request's data section may hold, about 50 000 tokens: a stream with more is split
+# across requests, well within what a provider takes in one.
+REQUEST_BYTES = 200_000
 # A topic is a model's short phrase; one longer than this is not one.
 TOPIC_BYTES = 256
 _ABOUT_BYTES = 8_192
@@ -102,19 +105,21 @@ class BuiltRequest:
         return len(self.request.data.encode("utf-8"))
 
 
-def _topic(
-    topic: str,
+def hidden_with_names(
+    text: str,
     names: Collection[str],
     redacted: Callable[[str], str],
     hide: Callable[[str], str],
     hide_name: Callable[[str], str] | None,
+    limit: int = TOPIC_BYTES,
 ) -> str:
-    """A topic as sent. A model wrote it from text it saw hidden, and Strict maps it back, so
-    any source's name can be in it, which only `hide_name` knows to hide."""
-    value = redacted(topic)
+    """Text as sent that can hold any source's name, which only `hide_name` knows to hide, cut
+    to `limit` bytes. A topic is such text: a model wrote it from text it saw hidden, and Strict
+    maps it back."""
+    value = redacted(text)
     by_lower = {name.lower(): name for name in names if name}
     if hide_name is None or not by_lower:
-        return _cut(hide(value), TOPIC_BYTES)
+        return _cut(hide(value), limit)
     # Each name found is held by a mark of its own while `hide` runs, so that `hide` reads the
     # same text in the build that gathers what to number and in the one that sends; a name
     # written out first would be read the second time as part of a hostname never numbered.
@@ -131,7 +136,7 @@ def _topic(
     hidden = hide("".join(parts))
     return _cut(
         _MARKS.sub(lambda mark: hide_name(found[ord(mark.group(0)) - _MARK_BASE]), hidden),
-        TOPIC_BYTES,
+        limit,
     )
 
 
@@ -224,7 +229,9 @@ def build_request(
     }
     if topics:
         names = {stream.source, *hide_names}
-        data["topics"] = [_topic(topic, names, redacted, hide, hide_name) for topic in topics]
+        data["topics"] = [
+            hidden_with_names(topic, names, redacted, hide, hide_name) for topic in topics
+        ]
     data["groups"] = [
         _group(label, group, text, lines) for label, group in zip(ids, groups, strict=True)
     ]

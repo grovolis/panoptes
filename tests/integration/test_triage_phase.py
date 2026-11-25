@@ -35,7 +35,7 @@ from panoptes.store.secrets import delete_secret, put_secret
 from panoptes.store.settings import VOLUME_PRESETS, set_pipeline_settings, set_setting
 from panoptes.triage import phase
 from panoptes.triage.privacy import TooManyPlaceholders
-from panoptes.triage.request import BuiltRequest, StreamRef
+from panoptes.triage.request import REQUEST_BYTES, BuiltRequest, StreamRef
 
 MIN = 60_000
 H = 60 * MIN
@@ -1180,7 +1180,7 @@ async def test_a_busy_stream_is_split_into_requests_the_provider_takes(
     s = await world.run(T0)
     assert s.errors == ()
     sizes = [len(world.model.data_of(body).encode()) for body in world.bodies()]
-    assert len(sizes) > 1 and max(sizes) <= phase.REQUEST_BYTES
+    assert len(sizes) > 1 and max(sizes) <= REQUEST_BYTES
     sent = [g["title"] for i in range(len(sizes)) for g in world.data(i)["groups"]]
     assert len(sent) == len(set(sent)) == 50
     assert all(len(g["samples"]) == 10 for i in range(len(sizes)) for g in world.data(i)["groups"])

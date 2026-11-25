@@ -49,6 +49,7 @@ from panoptes.triage.privacy import (
     prepare_placeholders,
 )
 from panoptes.triage.request import (
+    REQUEST_BYTES,
     BuiltRequest,
     Change,
     Sample,
@@ -72,9 +73,6 @@ from panoptes.triage.templates import hard_rule_summary
 logger = logging.getLogger(__name__)
 
 MAX_IN_FLIGHT = 4
-# The most a request's data section may hold, about 50 000 tokens: a stream with more is split
-# across requests, well within what a provider takes in one.
-REQUEST_BYTES = 200_000
 # The changes of a stream that go with its request, the latest ones.
 CHANGES_PER_STREAM = 10
 FALLBACK_NOTE = "Triage failed, so this was put in the digest."
