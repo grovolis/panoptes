@@ -108,7 +108,7 @@ export type Filters = {
   // An observation, or a log pattern by its level; "" for every type.
   type: string;
   severity: string;
-  // A host's issues of one topic, reached from a fold or the issue page.
+  // The issues of one topic on any host, reached from a fold or the issue page.
   topic: string;
   group: Group;
 };
@@ -531,6 +531,18 @@ function itemsOf(issues: IssueRow[], folds: Fold[]): Item[] {
     items.push({ kind: "fold", fold, members: first });
   }
   return items;
+}
+
+// A fold that reaches more than one host: a pattern on several hosts always,
+// a topic when the issues of it on the page are on more than one.
+function holdsAcrossHosts(fold: Fold, issues: IssueRow[]): boolean {
+  const kind = foldKind(fold.key);
+  if (kind === "hosts") return true;
+  if (kind !== "topic") return false;
+  const hosts = new Set(
+    issues.filter((i) => i.fold === fold.key).map((i) => i.source.id),
+  );
+  return hosts.size > 1;
 }
 
 function leadOf(item: Item): IssueRow {
@@ -2591,12 +2603,12 @@ function Listed(props: {
   // Ungrouped, every member is its own row: that is where a fold's link to
   // the rest of its kind leads. By host, each host's heading already names
   // where a pattern is seen, so a pattern on several hosts is a row under
-  // each.
+  // each; so is a topic that more than one host has.
   const items = itemsOf(
     props.page.issues,
     props.group === "none"
       ? []
-      : props.page.folds.filter((f) => foldKind(f.key) !== "hosts"),
+      : props.page.folds.filter((f) => !holdsAcrossHosts(f, props.page.issues)),
   );
   const base = {
     kinds: props.kinds,

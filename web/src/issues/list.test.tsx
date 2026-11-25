@@ -1793,14 +1793,14 @@ test("a filter chosen keeps the open row and the open folds in the history entry
   );
   fireEvent.click(await rowWords("Disk is slow"));
   window.history.replaceState(
-    { ...(window.history.state as object), folds: ["topic:1:disk"] },
+    { ...(window.history.state as object), folds: ["topic:disk"] },
     "",
   );
   chooseType("Errors");
   await waitFor(() => {
     expect(window.location.search).toContain("type=error");
   });
-  expect(window.history.state).toEqual({ open: 9, folds: ["topic:1:disk"] });
+  expect(window.history.state).toEqual({ open: 9, folds: ["topic:disk"] });
 
   // A row that leaves the list with the next read is no longer the open one.
   fireEvent.click(await rowWords("Disk is slow"));
@@ -2272,7 +2272,7 @@ test("ticks given before the list draws again all count", async () => {
 
 // --- related issues -------------------------------------------------------------------
 
-const TOPIC_KEY = "topic:1:apple tv connection";
+const TOPIC_KEY = "topic:apple tv connection";
 
 test("a host's issues with one topic are one row that opens", async () => {
   open(
@@ -2310,10 +2310,7 @@ test("a host's issues with one topic are one row that opens", async () => {
   );
   expect(
     screen.getByRole("link", { name: "and 1 more related" }),
-  ).toHaveAttribute(
-    "href",
-    "/issues?source=1&topic=Apple+TV+connection&group=none",
-  );
+  ).toHaveAttribute("href", "/issues?topic=Apple+TV+connection&group=none");
 });
 
 test("a topic in the address narrows the list and says how to widen it", async () => {
@@ -2322,7 +2319,7 @@ test("a topic in the address narrows the list and says how to widen it", async (
       page([
         row({ id: 9, title: "Connection lost", topic: "Apple TV connection" }),
       ]),
-    "/issues?source=1&topic=Apple+TV+connection&group=none",
+    "/issues?topic=Apple+TV+connection&group=none",
   );
   await rowWords("Apple TV connection");
   expect(query(fetched.to("GET /api/issues")[0] as Call).topic).toBe(
@@ -2332,7 +2329,7 @@ test("a topic in the address narrows the list and says how to widen it", async (
   expect(note).toHaveTextContent("Only issues about Apple TV connection.");
   expect(
     within(note).getByRole("link", { name: "Show every topic" }),
-  ).toHaveAttribute("href", "/issues?source=1&group=none");
+  ).toHaveAttribute("href", "/issues?group=none");
 });
 
 test("resolving a row with related issues offers to resolve them too", async () => {
@@ -2391,10 +2388,7 @@ test("resolving a row with related issues offers to resolve them too", async () 
   expect(fetched.to("POST /api/issues/8/resolve")).toHaveLength(0);
   expect(
     within(offer).getByRole("link", { name: "Show them" }),
-  ).toHaveAttribute(
-    "href",
-    "/issues?source=1&topic=Apple+TV+connection&group=none",
-  );
+  ).toHaveAttribute("href", "/issues?topic=Apple+TV+connection&group=none");
   fireEvent.click(
     within(offer).getByRole("button", { name: "Resolve them too" }),
   );
@@ -2423,7 +2417,7 @@ test("a topic's fold stands under its most serious member's state", async () => 
             severity: "digest",
             topic: "App crash loop",
             related: 1,
-            fold: "topic:1:app crash loop",
+            fold: "topic:app crash loop",
           }),
           row({
             id: 8,
@@ -2432,13 +2426,13 @@ test("a topic's fold stands under its most serious member's state", async () => 
             hard_rule: true,
             topic: "App crash loop",
             related: 1,
-            fold: "topic:1:app crash loop",
+            fold: "topic:app crash loop",
           }),
         ],
         {
           folds: [
             {
-              key: "topic:1:app crash loop",
+              key: "topic:app crash loop",
               label: "App crash loop",
               count: 2,
             },
@@ -2447,7 +2441,7 @@ test("a topic's fold stands under its most serious member's state", async () => 
       ),
     "/issues?group=host",
   );
-  const fold = await foldWords("topic:1:app crash loop");
+  const fold = await foldWords("topic:app crash loop");
   expect(fold.querySelector(".lrow-state")).toHaveTextContent("Serious");
 });
 
@@ -3246,7 +3240,7 @@ test("an Undo pressed after one of the hub's reads still works", async () => {
 });
 
 test("a kept row is held out of a fold a later read makes of its relatives", async () => {
-  const key = "topic:1:tunnel";
+  const key = "topic:tunnel";
   const member = (id: number, title: string) =>
     row({ id, title, topic: null, fold: key, action: "resolve" });
   let resolved = false;
@@ -3369,7 +3363,7 @@ test("a fold row leads with its topic and its lead's summary over the members' h
       title: "ERROR a",
       topic: "Tunnel",
       summary: "The tunnel dropped.",
-      fold: "topic:1:tunnel",
+      fold: "topic:tunnel",
       last_day: [...Array<number>(23).fill(0), 2],
       last_seen_ms: now - MIN,
     }),
@@ -3377,18 +3371,18 @@ test("a fold row leads with its topic and its lead's summary over the members' h
       id: 2,
       title: "ERROR b",
       topic: "Tunnel",
-      fold: "topic:1:tunnel",
+      fold: "topic:tunnel",
       last_day: [...Array<number>(23).fill(0), 3],
     }),
   ];
   open(
     () =>
       page(members, {
-        folds: [{ key: "topic:1:tunnel", label: "Tunnel", count: 2 }],
+        folds: [{ key: "topic:tunnel", label: "Tunnel", count: 2 }],
       }),
     "/issues?group=host",
   );
-  const fold = (await foldWords("topic:1:tunnel")).closest("li") as HTMLElement;
+  const fold = (await foldWords("topic:tunnel")).closest("li") as HTMLElement;
   expect(fold.querySelector(".lrow-headline")).toHaveTextContent("Tunnel");
   expect(fold.querySelector(".lrow-count")).toHaveTextContent("2");
   expect(fold.querySelector(".lrow-summary")?.textContent).toBe(
@@ -4154,7 +4148,7 @@ test("set aside offers no rules when none are suggested", async () => {
 // --- after review ---------------------------------------------------------------------------
 
 test("a need with relatives in another group is its own row, not a fold of theirs", async () => {
-  const key = "topic:1:tunnel";
+  const key = "topic:tunnel";
   const needs = [
     row({
       id: 1,
@@ -4768,7 +4762,7 @@ test("ticking a group's box again clears it", async () => {
 });
 
 test("a fold's tick box selects all its issues without opening it", async () => {
-  const key = "topic:1:tunnel";
+  const key = "topic:tunnel";
   const members = [
     row({
       id: 1,
@@ -4848,6 +4842,36 @@ test("grouped by host, a pattern on several hosts is a row under each host, not 
   );
   open(
     () => page(members, { folds: [{ key, label: title, count: 2 }] }),
+    "/issues?group=host",
+  );
+  await waitFor(() => {
+    expect(document.querySelectorAll(".lrow[data-issue]")).toHaveLength(2);
+  });
+  expect(document.querySelector(`.lrow[data-fold="${key}"]`)).toBeNull();
+  const groups = [...document.querySelectorAll(".igroup")];
+  expect(groups).toHaveLength(2);
+  for (const group of groups) {
+    expect(group.querySelectorAll(".lrow[data-issue]")).toHaveLength(1);
+  }
+});
+
+test("grouped by host, a topic across hosts is a row under each host, not a fold", async () => {
+  const key = "topic:tunnel unavailable";
+  const members = [1, 2].map((id) =>
+    row({
+      id,
+      title: `ERR tunnel down id=${String(id)}`,
+      topic: "Tunnel unavailable",
+      status: "open",
+      source: { id, name: `edge-${String(id)}` },
+      fold: key,
+    }),
+  );
+  open(
+    () =>
+      page(members, {
+        folds: [{ key, label: "Tunnel unavailable", count: 2 }],
+      }),
     "/issues?group=host",
   );
   await waitFor(() => {

@@ -622,8 +622,8 @@ export function foldLead(members: IssueRow[]): IssueRow {
 
 // Every open issue of a fold under the list's filters and in the fold's own
 // group, those not on the page included: one pattern's on several hosts by
-// its exact title, a topic's by its topic, a check's by its host's
-// observations of that kind.
+// its exact title, a topic's on any host by its topic, a check's by its
+// host's observations of that kind.
 export async function readFold(
   fold: Fold,
   lead: IssueRow,
@@ -636,10 +636,11 @@ export async function readFold(
   if (kind === "hosts") {
     query.set("kind", "log");
     query.set("title", lead.title);
+  } else if (kind === "topic") {
+    query.set("topic", lead.topic ?? "");
   } else {
     query.set("source_id", String(lead.source.id));
-    if (kind === "topic") query.set("topic", lead.topic ?? "");
-    else query.set("kind", "observation");
+    query.set("kind", "observation");
   }
   if (scope?.group != null) query.set("bucket", scope.group);
   query.set("limit", String(MAX_LIST));
@@ -678,8 +679,9 @@ function restOf(kind: "hosts" | "topic" | "check", lead: IssueRow, n: number) {
   };
 }
 
-// What a fold spans: the hosts of one pattern, a host's issues of one topic,
-// or a host's check, which is about the host as a whole.
+// What a fold spans: the hosts of one pattern or one topic, a host's issues
+// of one topic when no other host has it, or a host's check, which is about
+// the host as a whole.
 function foldPlace(
   kind: "hosts" | "topic" | "check",
   fold: Fold,
@@ -688,13 +690,13 @@ function foldPlace(
   context: RowContext,
 ): Place {
   if (kind === "check") return placeOf(lead, context);
-  if (kind === "topic") {
+  const hosts = [...new Set(members.map((m) => m.source.name))];
+  if (kind === "topic" && hosts.length < 2) {
     return {
       host: context.named ? null : lead.source.name,
       stream: plural(fold.count, "issue"),
     };
   }
-  const hosts = [...new Set(members.map((m) => m.source.name))];
   return { host: plural(hosts.length, "host"), stream: hosts.join(", ") };
 }
 

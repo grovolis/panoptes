@@ -2018,6 +2018,28 @@ test("an issue with a topic shows it and lists its related issues", async () => 
   expect(line()).toHaveTextContent("Topic: Apple TV connection");
 });
 
+test("the related panel names each issue's host", async () => {
+  open(
+    detail({
+      topic: "Apple TV connection",
+      related: 2,
+      related_issues: [
+        row({ id: 43, topic: "Apple TV connection" }),
+        row({
+          id: 44,
+          topic: "Apple TV connection",
+          source: { id: 2, name: "Kitchen hub" },
+          stream: null,
+        }),
+      ],
+    }),
+  );
+  const panel = await screen.findByRole("region", { name: "Related issues" });
+  const items = within(panel).getAllByRole("listitem");
+  expect(items[0]).toHaveTextContent("nas");
+  expect(items[1]).toHaveTextContent("Kitchen hub");
+});
+
 test("an issue with no related issues has no panel for them", async () => {
   open(detail({ topic: "Disk filling up", related: 0, related_issues: [] }));
   await screen.findByRole("heading", { level: 1 });
@@ -2048,10 +2070,7 @@ test("resolving an issue offers to resolve its related ones, and does only when 
   expect(fetched.to("POST /api/issues/43/resolve")).toHaveLength(0);
   expect(
     within(offer).getByRole("link", { name: "Show them" }),
-  ).toHaveAttribute(
-    "href",
-    "/issues?source=1&topic=Apple+TV+connection&group=none",
-  );
+  ).toHaveAttribute("href", "/issues?topic=Apple+TV+connection&group=none");
   fireEvent.click(
     within(offer).getByRole("button", { name: "Resolve them too" }),
   );
@@ -2093,7 +2112,7 @@ test("the related panel names each issue by its summary and lists five, linking 
   ]);
   expect(links[5]).toHaveAttribute(
     "href",
-    "/issues?source=1&topic=Remote+agent+tunnel+unavailable&group=none",
+    "/issues?topic=Remote+agent+tunnel+unavailable&group=none",
   );
 });
 
