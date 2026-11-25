@@ -599,7 +599,12 @@ test("test_a_fold_is_one_row_that_opens", async () => {
         ],
         {
           folds: [
-            { key, label: "12 repairs are open in Home Assistant", count: 12 },
+            {
+              key,
+              label: "12 repairs are open in Home Assistant",
+              count: 12,
+              hosts: 1,
+            },
           ],
         },
       ),
@@ -676,7 +681,12 @@ test("a fold with every member loaded has no line for the rest", async () => {
         ),
         {
           folds: [
-            { key, label: "3 repairs are open in Home Assistant", count: 3 },
+            {
+              key,
+              label: "3 repairs are open in Home Assistant",
+              count: 3,
+              hosts: 1,
+            },
           ],
         },
       ),
@@ -724,7 +734,12 @@ test("ungrouped, a fold's members are rows of their own, so its link to the rest
         ),
         {
           folds: [
-            { key, label: "12 repairs are open in Home Assistant", count: 12 },
+            {
+              key,
+              label: "12 repairs are open in Home Assistant",
+              count: 12,
+              hosts: 1,
+            },
           ],
         },
       ),
@@ -2045,7 +2060,7 @@ test("after a bulk action on the last row the focus goes to the fold before it, 
     () => {
       reads += 1;
       return page(reads === 1 ? [...members, last] : members, {
-        folds: [{ key, label: "5 repairs are open", count: 5 }],
+        folds: [{ key, label: "5 repairs are open", count: 5, hosts: 1 }],
       });
     },
     "/issues?group=host",
@@ -2193,7 +2208,7 @@ test("an open fold is open again on the way back, and the place is used once", a
     "GET /api/dashboard": streamsDashboard(),
     "GET /api/issues": () =>
       page(members, {
-        folds: [{ key, label: "12 repairs are open", count: 12 }],
+        folds: [{ key, label: "12 repairs are open", count: 12, hosts: 1 }],
       }),
   });
   stubApi(routes);
@@ -2294,7 +2309,16 @@ test("a host's issues with one topic are one row that opens", async () => {
             fold: TOPIC_KEY,
           }),
         ],
-        { folds: [{ key: TOPIC_KEY, label: "Apple TV connection", count: 3 }] },
+        {
+          folds: [
+            {
+              key: TOPIC_KEY,
+              label: "Apple TV connection",
+              count: 3,
+              hosts: 1,
+            },
+          ],
+        },
       ),
     "/issues?group=host",
   );
@@ -2435,6 +2459,7 @@ test("a topic's fold stands under its most serious member's state", async () => 
               key: "topic:app crash loop",
               label: "App crash loop",
               count: 2,
+              hosts: 1,
             },
           ],
         },
@@ -3249,7 +3274,7 @@ test("a kept row is held out of a fold a later read makes of its relatives", asy
       resolved
         ? page(
             [member(9, "ERROR a"), member(8, "ERROR b"), member(7, "ERROR c")],
-            { folds: [{ key, label: "Tunnel", count: 3 }] },
+            { folds: [{ key, label: "Tunnel", count: 3, hosts: 1 }] },
           )
         : page([member(9, "ERROR a"), member(8, "ERROR b")]),
     "/issues?group=host",
@@ -3378,7 +3403,7 @@ test("a fold row leads with its topic and its lead's summary over the members' h
   open(
     () =>
       page(members, {
-        folds: [{ key: "topic:tunnel", label: "Tunnel", count: 2 }],
+        folds: [{ key: "topic:tunnel", label: "Tunnel", count: 2, hosts: 1 }],
       }),
     "/issues?group=host",
   );
@@ -4191,7 +4216,7 @@ test("a need with relatives in another group is its own row, not a fold of their
       return page(live, {
         cursor: null,
         totals,
-        folds: [{ key, label: "Tunnel", count: 2 }],
+        folds: [{ key, label: "Tunnel", count: 2, hosts: 1 }],
       });
     }
     return page([], { cursor: null, totals });
@@ -4795,7 +4820,7 @@ test("a fold's tick box selects all its issues without opening it", async () => 
       if (q.topic === "Tunnel") return page([...members, third]);
       return byBucket(
         { live: members },
-        { folds: [{ key, label: "Tunnel", count: 3 }] },
+        { folds: [{ key, label: "Tunnel", count: 3, hosts: 1 }] },
       )(call);
     },
     "/issues",
@@ -4841,7 +4866,7 @@ test("grouped by host, a pattern on several hosts is a row under each host, not 
     }),
   );
   open(
-    () => page(members, { folds: [{ key, label: title, count: 2 }] }),
+    () => page(members, { folds: [{ key, label: title, count: 2, hosts: 2 }] }),
     "/issues?group=host",
   );
   await waitFor(() => {
@@ -4870,7 +4895,7 @@ test("grouped by host, a topic across hosts is a row under each host, not a fold
   open(
     () =>
       page(members, {
-        folds: [{ key, label: "Tunnel unavailable", count: 2 }],
+        folds: [{ key, label: "Tunnel unavailable", count: 2, hosts: 2 }],
       }),
     "/issues?group=host",
   );
@@ -4883,6 +4908,29 @@ test("grouped by host, a topic across hosts is a row under each host, not a fold
   for (const group of groups) {
     expect(group.querySelectorAll(".lrow[data-issue]")).toHaveLength(1);
   }
+});
+
+test("grouped by host, a topic across hosts is not a fold with one member on the page", async () => {
+  const key = "topic:tunnel unavailable";
+  const member = row({
+    id: 1,
+    title: "ERR tunnel down",
+    topic: "Tunnel unavailable",
+    status: "open",
+    source: { id: 1, name: "edge-1" },
+    fold: key,
+  });
+  open(
+    () =>
+      page([member], {
+        folds: [{ key, label: "Tunnel unavailable", count: 2, hosts: 2 }],
+      }),
+    "/issues?group=host",
+  );
+  await waitFor(() => {
+    expect(document.querySelectorAll(".lrow[data-issue]")).toHaveLength(1);
+  });
+  expect(document.querySelector(`.lrow[data-fold="${key}"]`)).toBeNull();
 });
 
 test("ticking a hosts fold reads the members not shown by exact title, in its group under the filters", async () => {
@@ -4912,7 +4960,7 @@ test("ticking a hosts fold reads the members not shown by exact title, in its gr
     }
     return byBucket(
       { live: shown },
-      { folds: [{ key, label: title, count: 3 }] },
+      { folds: [{ key, label: title, count: 3, hosts: 2 }] },
     )(call);
   }, "/issues?q=registry");
   fireEvent.click(

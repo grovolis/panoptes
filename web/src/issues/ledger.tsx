@@ -30,7 +30,13 @@ export const ACTIVITY: ReadonlySet<string> = new Set([
 ]);
 
 // One row for several issues, as the hub counts them on the page's query.
-export type Fold = { key: string; label: string; count: number };
+// `hosts` is how many sources the hub found its members on.
+export type Fold = {
+  key: string;
+  label: string;
+  count: number;
+  hosts: number;
+};
 
 const MARK_ORDER: Mark[] = ["down", "worse", "new", "quiet", "done"];
 // The most the hub lists at once.
@@ -691,13 +697,17 @@ function foldPlace(
 ): Place {
   if (kind === "check") return placeOf(lead, context);
   const hosts = [...new Set(members.map((m) => m.source.name))];
-  if (kind === "topic" && hosts.length < 2) {
+  if (kind === "topic" && fold.hosts < 2) {
     return {
       host: context.named ? null : lead.source.name,
       stream: plural(fold.count, "issue"),
     };
   }
-  return { host: plural(hosts.length, "host"), stream: hosts.join(", ") };
+  // The page may hold only some of the hosts, which the hub counted.
+  return {
+    host: plural(Math.max(fold.hosts, hosts.length), "host"),
+    stream: hosts.join(", "),
+  };
 }
 
 // One line for each member: its name, which leads to its page, its summary,
@@ -705,16 +715,26 @@ function foldPlace(
 function FoldMember(props: {
   issue: IssueRow;
   kind: "hosts" | "topic" | "check";
+  // A topic that is on more than one host says which each member is on.
+  named: boolean;
   now: number;
   phone: boolean;
 }) {
   const { issue, kind, now } = props;
   const name =
-    kind === "hosts"
-      ? issue.source.name
-      : kind === "topic"
-        ? patternText(issue)
-        : headlineText(issue);
+    kind === "hosts" ? (
+      issue.source.name
+    ) : kind === "topic" ? (
+      props.named ? (
+        <>
+          <b class="lfold-host">{issue.source.name}</b> {patternText(issue)}
+        </>
+      ) : (
+        patternText(issue)
+      )
+    ) : (
+      headlineText(issue)
+    );
   // On a phone the name, strip and count share a line over the summary.
   if (props.phone) {
     return (
@@ -822,6 +842,7 @@ export function FoldRow(props: {
           key={member.id}
           issue={member}
           kind={kind}
+          named={kind === "topic" && fold.hosts > 1}
           now={context.now}
           phone={phone}
         />

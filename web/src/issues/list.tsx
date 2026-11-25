@@ -534,15 +534,10 @@ function itemsOf(issues: IssueRow[], folds: Fold[]): Item[] {
 }
 
 // A fold that reaches more than one host: a pattern on several hosts always,
-// a topic when the issues of it on the page are on more than one.
-function holdsAcrossHosts(fold: Fold, issues: IssueRow[]): boolean {
+// a topic when the hub found it on more than one.
+function holdsAcrossHosts(fold: Fold): boolean {
   const kind = foldKind(fold.key);
-  if (kind === "hosts") return true;
-  if (kind !== "topic") return false;
-  const hosts = new Set(
-    issues.filter((i) => i.fold === fold.key).map((i) => i.source.id),
-  );
-  return hosts.size > 1;
+  return kind === "hosts" || (kind === "topic" && fold.hosts > 1);
 }
 
 function leadOf(item: Item): IssueRow {
@@ -2608,7 +2603,7 @@ function Listed(props: {
     props.page.issues,
     props.group === "none"
       ? []
-      : props.page.folds.filter((f) => !holdsAcrossHosts(f, props.page.issues)),
+      : props.page.folds.filter((f) => !holdsAcrossHosts(f)),
   );
   const base = {
     kinds: props.kinds,

@@ -296,6 +296,8 @@ class Fold:
     key: str
     label: str
     count: int
+    # How many sources its members are on.
+    hosts: int
 
 
 @dataclass(frozen=True)
@@ -1658,7 +1660,7 @@ async def _folds(conn: AsyncConnection, filters: list[Any], now_ms: int) -> list
         )
         if key is not None:
             counts[key] = counts.get(key, 0) + 1
-    folds = [Fold(key, fold_label(key, n), n) for key, n in counts.items() if n >= FOLD_AT]
+    folds = [Fold(key, fold_label(key, n), n, 1) for key, n in counts.items() if n >= FOLD_AT]
     # A need stands alone and a set-aside issue never rises, so a topic or a pattern folds only
     # among what is still happening, can wait or has stopped.
     joined = issues.join(sources, sources.c.id == c.source_id).outerjoin(
@@ -1677,7 +1679,12 @@ async def _topic_folds(conn: AsyncConnection, filters: list[Any]) -> list[Fold]:
     c = issues.c
     topic_key = func.lower(c.topic)
     rows = await conn.execute(
-        select(topic_key.label("topic_key"), func.min(c.topic), func.count())
+        select(
+            topic_key.label("topic_key"),
+            func.min(c.topic),
+            func.count(),
+            func.count(func.distinct(c.source_id)),
+        )
         .where(
             *filters,
             c.status != _RESOLVED,
@@ -1690,7 +1697,7 @@ async def _topic_folds(conn: AsyncConnection, filters: list[Any]) -> list[Fold]:
         .order_by(func.max(c.id).desc())
         .limit(MAX_FOLD_SCAN)
     )
-    return [Fold(topic_fold_key(key), label, n) for key, label, n in rows]
+    return [Fold(topic_fold_key(key), label, n, sources) for key, label, n, sources in rows]
 
 
 async def _hosts_folds(conn: AsyncConnection, filters: list[Any]) -> list[Fold]:
@@ -1705,13 +1712,13 @@ async def _hosts_folds(conn: AsyncConnection, filters: list[Any]) -> list[Fold]:
         .subquery("under")
     )
     rows = await conn.execute(
-        select(under.c.title, func.count())
+        select(under.c.title, func.count(), func.count(func.distinct(under.c.source_id)))
         .group_by(under.c.title)
         .having(func.count(func.distinct(under.c.source_id)) >= 2)
         .order_by(func.max(under.c.id).desc())
         .limit(MAX_FOLD_SCAN)
     )
-    return [Fold(hosts_fold_key(title), title, n) for title, n in rows]
+    return [Fold(hosts_fold_key(title), title, n, sources) for title, n, sources in rows]
 
 
 @dataclass(frozen=True)

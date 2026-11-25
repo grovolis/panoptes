@@ -1204,7 +1204,12 @@ async def test_folds_count_every_page_not_this_one(seed: Seed) -> None:
     found = await page_of(seed, limit=5)
     assert len(found.issues) == 5
     assert found.folds == [
-        Fold(key=f"{house}:repair:new", label="12 repairs are open in Home Assistant", count=12)
+        Fold(
+            key=f"{house}:repair:new",
+            label="12 repairs are open in Home Assistant",
+            count=12,
+            hosts=1,
+        )
     ]
     later = await page_of(seed, limit=5, before_id=found.next)
     assert later.folds == found.folds
@@ -1531,10 +1536,10 @@ async def test_one_pattern_on_two_hosts_is_one_set(seed: Seed) -> None:
     assert key == "hosts:" + PATTERN
     page = await page_of(seed)
     assert {row.id: row.fold for row in page.issues} == {now_issue: key, old: key}
-    assert [f for f in page.folds if f.key.startswith("hosts:")] == [Fold(key, PATTERN, 2)]
+    assert [f for f in page.folds if f.key.startswith("hosts:")] == [Fold(key, PATTERN, 2, 2)]
     live = await page_of(seed, bucket="live")
     assert [row.id for row in live.issues] == [now_issue, old]
-    assert Fold(key, PATTERN, 2) in live.folds
+    assert Fold(key, PATTERN, 2, 2) in live.folds
     assert (await page_of(seed, bucket="wait")).issues == []
 
 
@@ -1548,6 +1553,8 @@ async def test_a_topic_shared_on_its_host_wins(seed: Seed) -> None:
     page = await page_of(seed)
     topic = "topic:pool"
     assert {row.id: row.fold for row in page.issues} == {t1: topic, t2: topic, other: None}
+    [fold] = [f for f in page.folds if f.key == topic]
+    assert (fold.count, fold.hosts) == (2, 1)
     assert not [f for f in page.folds if f.key.startswith("hosts:")]
     live = await page_of(seed, bucket="live")
     assert not [f for f in live.folds if f.key.startswith("hosts:")]
@@ -1570,6 +1577,7 @@ async def test_a_topic_shared_across_hosts_folds_once(seed: Seed) -> None:
         assert (rows[a].related, rows[b].related) == (1, 1)
         assert [f.key for f in page.folds] == [key]
         assert page.folds[0].count == 2
+        assert page.folds[0].hosts == 2
 
 
 async def test_source_wide_observations_never_share_a_topic_across_hosts(seed: Seed) -> None:
@@ -1710,4 +1718,4 @@ async def test_a_source_wide_observation_does_not_share_a_topic(seed: Seed) -> N
         page = await page_of(seed, **query)
         folds = {row.id: row.fold for row in page.issues}
         assert (folds[a], folds[b]) == (key, key)
-        assert Fold(key, PATTERN, 2) in page.folds
+        assert Fold(key, PATTERN, 2, 2) in page.folds

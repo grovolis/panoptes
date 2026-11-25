@@ -133,7 +133,12 @@ async def test_the_list_folds_over_every_page_and_gives_the_hubs_totals(
     key = f"{house}:repair:new"
     assert [(i["fold"], i["summary"]) for i in body["issues"]] == [(key, "A unit changed.")] * 5
     assert body["folds"] == [
-        {"key": key, "label": "12 repairs are open in Home Assistant", "count": 12}
+        {
+            "key": key,
+            "label": "12 repairs are open in Home Assistant",
+            "count": 12,
+            "hosts": 1,
+        }
     ]
     want = {"open": 13, "hosts": 2, "needs": 13, "can_wait": 0, "unread": 0}
 
@@ -591,6 +596,7 @@ async def test_issues_with_the_same_topic_on_any_host_are_related_and_fold(
     assert (rows[blank]["related"], rows[blank]["fold"]) == (0, None)
     [fold] = [f for f in body["folds"] if f["key"].startswith("topic:")]
     assert fold["key"] == key and fold["count"] == 4
+    assert fold["hosts"] == 2
     assert fold["label"].lower() == "apple tv connection"
     # The filter by topic lists a host's set, as the fold's link to the rest does.
     listed = (

@@ -191,7 +191,7 @@ test("J and K move focus to the next and previous row, from anywhere on the page
       row({ id: 4, title: "Fan a", topic: "Fans", fold: "topic:fans" }),
       row({ id: 5, title: "Fan b", topic: "Fans", fold: "topic:fans" }),
     ],
-    { folds: [{ key: "topic:fans", label: "Fans", count: 2 }] },
+    { folds: [{ key: "topic:fans", label: "Fans", count: 2, hosts: 1 }] },
     "/issues?group=host",
   );
   await shown();
