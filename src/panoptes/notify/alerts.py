@@ -3,8 +3,9 @@
 Everything on one place (a stream, or the source for an issue of the source as a whole) that
 alerts in one pass is one message, and places whose issues share a topic, on any host, are one
 message together, since a topic names one problem. Within the cool-down after a message about a
-place, what else alerts there, or on the same host under a topic the message holds there, is added
-to that message without a new one; a host the message does not name yet always gets a message.
+place, what else alerts there is added to that message without a new one, and so is a place on
+the same host whose every waiting issue has a topic the message holds there; a host the message
+does not name yet always gets a message. A merged message names every host and place first.
 At most `alerts_per_hour` messages are made in any rolling hour; places past that are held, and
 the first pass with room makes one roll-up message covering every held place. What the owner
 changed after the verdict is read again first: an issue now muted, no longer an alert or resolved
@@ -18,7 +19,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from sqlalchemy import ColumnElement, and_, delete, func, not_, or_, select, update
+from sqlalchemy import ColumnElement, and_, delete, func, not_, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
@@ -131,19 +132,49 @@ def _where(place: AlertPlace) -> str:
     return place.name if place.name == place.source_name else f"{place.name} on {place.source_name}"
 
 
+def _listed(words: Sequence[str]) -> str:
+    return words[0] if len(words) == 1 else f"{', '.join(words[:-1])} and {words[-1]}"
+
+
+def _hosts_line(places: Sequence[AlertPlace]) -> str:
+    """Every host the places are on, each with its streams: "On nas-a (backup) and box-b."."""
+    streams: dict[str, list[str]] = {}
+    for place in places:
+        named = streams.setdefault(place.source_name, [])
+        if place.name != place.source_name and place.name not in named:
+            named.append(place.name)
+    return (
+        "On "
+        + _listed(
+            [f"{host} ({', '.join(names)})" if names else host for host, names in streams.items()]
+        )
+        + "."
+    )
+
+
+def _round_robin(places: Sequence[AlertPlace]) -> list[tuple[AlertPlace, AlertIssue]]:
+    """Every issue, taking one from each place in turn, so that the first `MAX_ISSUES` reach
+    every place there is room for and a place with many issues never crowds out another."""
+    taken: list[tuple[AlertPlace, AlertIssue]] = []
+    depth = 0
+    while len(taken) < sum(len(place.issues) for place in places):
+        taken += [(place, place.issues[depth]) for place in places if depth < len(place.issues)]
+        depth += 1
+    return taken
+
+
 def merged_alert_message(places: Sequence[AlertPlace], base_url: str | None) -> Message:
-    """One alert for places whose issues share a topic: each issue's summary, likely cause and next
-    step with the place it is on, at most ten of them, and a link to each when the hub's address
-    is known."""
-    found = [(place, issue) for place in places for issue in place.issues]
+    """One alert for places whose issues share a topic: every host and place first, in one line
+    that comes before anything a small limit could cut, then each issue's summary, likely cause
+    and next step with the place it is on, at most ten of them taken a place at a time, and a link
+    to each when the hub's address is known."""
+    found = _round_robin(places)
     hosts = list(dict.fromkeys(place.source_name for place in places))
-    if len(found) == 1:
-        title = _summary(found[0][1])
-    elif len(hosts) == 1:
+    if len(hosts) == 1:
         title = f"{len(found)} problems on {hosts[0]}"
     else:
         title = f"{len(found)} problems on {len(hosts)} hosts"
-    sections: list[Section] = []
+    sections = [Section(None, _hosts_line(places), True)]
     for place, issue in found[:MAX_ISSUES]:
         sections += [
             Section("Summary", _summary(issue), True),
@@ -153,8 +184,6 @@ def merged_alert_message(places: Sequence[AlertPlace], base_url: str | None) -> 
         ]
     if len(found) > MAX_ISSUES:
         sections.append(Section(None, f"And {len(found) - MAX_ISSUES} more.", False))
-    if len(found) == 1:
-        return Message(title, tuple(sections), _issue_link(base_url, found[0][1].id), footer=FOOTER)
     items: tuple[ItemGroup, ...] = ()
     if base_url is not None:
         items = (
@@ -202,6 +231,9 @@ class _Place:
     # The topics, in lower case, of its issues that are not of the source as a whole: what links
     # it to places on other hosts.
     topics: set[str] = field(default_factory=set)
+    # Whether every issue queued here has such a topic, which a cool-down by topic needs, so that
+    # a topic never carries an unrelated problem of the place into a message without its own.
+    all_topical: bool = True
 
     @property
     def where(self) -> ColumnElement[bool]:
@@ -399,6 +431,8 @@ async def _read_queue(conn: AsyncConnection, now_ms: int) -> tuple[list[_Place],
         # Lowered by SQLite, as the folds compare topics, so that both agree on what is shared.
         if row.topic_key and not row.source_wide:
             place.topics.add(row.topic_key)
+        else:
+            place.all_topical = False
     return list(places.values()), dropped
 
 
@@ -415,28 +449,43 @@ def _alert_issue(issue_id: int, title: str, verdict: object, topic: str | None) 
 
 
 async def _cooling(conn: AsyncConnection, place: _Place, since_ms: int) -> int | None:
-    """The latest alert message made after `since_ms` about this place, or holding an issue of
-    its own source, not of the source as a whole, under one of its topics, if any."""
+    """The latest alert message made after `since_ms` about this place, or, when every issue
+    queued here has a topic, one that holds each of those topics on an issue of this place's
+    source, not of the source as a whole, if any."""
     n, ni = notifications.c, notification_issues.c
     i = issues.c
-    about = [place.where]
-    if place.topics:
-        about.append(
-            and_(
-                i.source_id == place.source_id,
-                func.lower(i.topic).in_(sorted(place.topics)),
-                not_(source_wide(i)),
-            )
-        )
+    recent = and_(n.kind == "alert", n.created_ms > since_ms)
+    latest = (n.created_ms.desc(), n.id.desc())
     found = await conn.execute(
-        select(n.id)
+        select(n.created_ms, n.id)
         .join(notification_issues, ni.notification_id == n.id)
         .join(issues, issues.c.id == ni.issue_id)
-        .where(n.kind == "alert", n.created_ms > since_ms, or_(*about))
-        .order_by(n.created_ms.desc(), n.id.desc())
+        .where(recent, place.where)
+        .order_by(*latest)
         .limit(1)
     )
-    return found.scalar()
+    candidates = list(found)
+    if place.topics and place.all_topical:
+        topic = func.lower(i.topic)
+        found = await conn.execute(
+            select(n.created_ms, n.id)
+            .join(notification_issues, ni.notification_id == n.id)
+            .join(issues, issues.c.id == ni.issue_id)
+            .where(
+                recent,
+                i.source_id == place.source_id,
+                topic.in_(sorted(place.topics)),
+                not_(source_wide(i)),
+            )
+            .group_by(n.id)
+            .having(func.count(topic.distinct()) == len(place.topics))
+            .order_by(*latest)
+            .limit(1)
+        )
+        candidates += list(found)
+    if not candidates:
+        return None
+    return int(max(candidates, key=lambda row: (row.created_ms, row.id)).id)
 
 
 async def _attach(conn: AsyncConnection, notification_id: int, issue_ids: Sequence[int]) -> None:

@@ -150,8 +150,11 @@ def test_merged_alert_names_each_host() -> None:
     m = merged_alert_message(places, BASE)
     assert m.title == "3 problems on 3 hosts"
     assert m.link is None and m.footer == FOOTER
-    assert labels(m) == ("Summary", "Likely cause", "Next step", None) * 3
-    assert [s.text for s in m.sections if s.label is None] == [
+    assert labels(m) == (None, *(("Summary", "Likely cause", "Next step", None) * 3))
+    assert m.sections[0].text == (
+        "On Docker · nas-a (backup), Docker · box-b (backup) and Docker · box-c."
+    )
+    assert [s.text for s in m.sections[1:] if s.label is None] == [
         "On backup on Docker · nas-a.",
         "On backup on Docker · box-b.",
         "On Docker · box-c.",
@@ -176,18 +179,49 @@ def test_merged_alert_names_each_host() -> None:
     )
 
 
+def test_merged_alert_names_a_hosts_places_together() -> None:
+    places = [
+        AlertPlace("web", "Docker · nas-a", (issue(1),)),
+        AlertPlace("db", "Docker · box-b", (issue(2),)),
+        AlertPlace("Docker · nas-a", "Docker · nas-a", (issue(3),)),
+        AlertPlace("api", "Docker · nas-a", (issue(4),)),
+    ]
+    m = merged_alert_message(places, None)
+    assert m.sections[0].text == "On Docker · nas-a (web, api) and Docker · box-b (db)."
+
+
+def test_merged_alert_names_every_host_within_a_small_limit() -> None:
+    wordy = "w" * 190
+    places = [
+        AlertPlace("backup", f"Docker · {host}", (AlertIssue(n, wordy, "c" * 390, "n" * 390),))
+        for n, host in enumerate(("nas-a", "box-b", "nas-c"), start=1)
+    ]
+    for fmt in ("text", "markdown", "html"):
+        _, body = render(merged_alert_message(places, BASE), fmt, max_body=1_024)
+        assert len(body) <= 1_024
+        # Markdown escapes the hyphen.
+        shown = body.replace("\\", "")
+        assert all(host in shown for host in ("nas-a", "box-b", "nas-c")), fmt
+
+
+def test_merged_alert_shows_each_place_before_the_cap() -> None:
+    places = [
+        AlertPlace("web", "Docker · nas-a", tuple(issue(n) for n in range(1, 11))),
+        AlertPlace("web", "Docker · box-b", (issue(11, "The other host fails too."),)),
+    ]
+    m = merged_alert_message(places, BASE)
+    assert "Docker · box-b" in m.sections[0].text
+    assert "The other host fails too." in [s.text for s in m.sections]
+    assert m.sections[-1].text == "And 1 more."
+    assert [item.link for item in m.items[0][1]][:2] == [f"{BASE}/issues/1", f"{BASE}/issues/11"]
+
+
 def test_merged_alert_on_one_host_names_it() -> None:
     places = [
         AlertPlace("web", "Docker · nas-a", (issue(1),)),
         AlertPlace("db", "Docker · nas-a", (issue(2),)),
     ]
     assert merged_alert_message(places, None).title == "2 problems on Docker · nas-a"
-
-
-def test_merged_alert_of_one_issue_is_its_summary() -> None:
-    m = merged_alert_message([AlertPlace("web", "Docker · nas-a", (issue(4),))], BASE)
-    assert m.title == "The worker keeps restarting."
-    assert m.link == f"{BASE}/issues/4" and m.items == ()
 
 
 def test_merged_alert_without_base_url_lists_nothing_more() -> None:
@@ -212,7 +246,7 @@ def test_merged_alert_texts_are_bounded() -> None:
     long = AlertIssue(1, "s" * 500, "c" * 900, "n" * 900)
     places = [AlertPlace("web", "Docker · nas-a", (long,)), AlertPlace("db", "x", (issue(2),))]
     m = merged_alert_message(places, None)
-    assert [len(s.text) for s in m.sections[:3]] == [200, 400, 400]
+    assert [len(s.text) for s in m.sections[1:4]] == [200, 400, 400]
 
 
 def test_merged_hostile_texts_are_escaped_when_rendered() -> None:
@@ -221,9 +255,7 @@ def test_merged_hostile_texts_are_escaped_when_rendered() -> None:
         AlertPlace("<b>web</b>", "<i>nas-a</i> @here", (issue(7, hostile),)),
         AlertPlace("db", "Docker · box-b", (issue(8),)),
     ]
-    title, body = render(merged_alert_message(places, BASE), "html")
+    _, body = render(merged_alert_message(places, BASE), "html")
     assert "<img" not in body and "&lt;img" in body
     assert "<b>" not in body and "<i>" not in body
     assert "@\u200beveryone" in body and "@\u200bhere" in body
-    title, _ = render(merged_alert_message(places[:1], BASE), "html")
-    assert "@\u200beveryone" in title

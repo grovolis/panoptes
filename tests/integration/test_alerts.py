@@ -601,6 +601,40 @@ async def test_a_topic_in_cool_down_on_the_same_host_attaches(engine: AsyncEngin
     assert await rows(engine, schema.alert_queue) == []
 
 
+async def test_a_topic_never_carries_a_places_other_problems_into_a_cool_down(
+    engine: AsyncEngine,
+) -> None:
+    [a] = await hosts(engine, "nas-a")
+    await a.alerting(await a.stream("db"), "ERROR first", topic="Disk full")
+    await plan(engine)
+    app = await a.stream("app")
+    shared = await a.alerting(app, "ERROR shared", at_ms=T + 10 * MIN, topic="disk full")
+    crash = await a.seed.observation(a.source, app, "restart_loop", status="new", hard_rule=True)
+    await a.alert(crash, T + 10 * MIN, topic="Worker crashing")
+    tally = await plan(engine, T + 10 * MIN)
+    assert (tally.messages, tally.cool_down) == (1, 0)
+    first, second = await alerts(engine)
+    assert crash not in await covered(engine, first.id)
+    assert (second.source_id, second.stream_id) == (a.source, app)
+    assert await covered(engine, second.id) == {shared: "sent", crash: "sent"}
+    assert await rows(engine, schema.alert_queue) == []
+
+
+async def test_a_place_without_a_topic_on_every_issue_is_not_cooled_by_topic(
+    engine: AsyncEngine,
+) -> None:
+    [a] = await hosts(engine, "nas-a")
+    await a.alerting(await a.stream("db"), "ERROR first", topic="Disk full")
+    await plan(engine)
+    app = await a.stream("app")
+    shared = await a.alerting(app, "ERROR shared", at_ms=T + 10 * MIN, topic="disk full")
+    bare = await a.alerting(app, "ERROR bare", at_ms=T + 10 * MIN, topic="")
+    tally = await plan(engine, T + 10 * MIN)
+    assert (tally.messages, tally.cool_down) == (1, 0)
+    _, second = await alerts(engine)
+    assert await covered(engine, second.id) == {shared: "sent", bare: "sent"}
+
+
 async def test_a_place_cooling_on_its_own_never_carries_another_host_with_it(
     engine: AsyncEngine,
 ) -> None:
