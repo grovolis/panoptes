@@ -194,6 +194,13 @@ def test_too_few_busy_hours_keeps_the_full_wait() -> None:
     assert quiet_wait_ms(hours, severity="digest", resolve_after_ms=DAY) == DAY
 
 
+def test_a_day_and_night_issue_waits_out_its_night() -> None:
+    # Hourly from 08:00 to 20:00 for three days: the mean gap alone is under two hours, which
+    # would resolve it every night, so the longest gap plus an hour is the wait.
+    hours = [(day * 24 + hour) * H for day in range(3) for hour in range(8, 21)]
+    assert quiet_wait_ms(hours, severity="digest", resolve_after_ms=DAY) == 13 * H
+
+
 def test_repeated_entries_count_as_one_hour() -> None:
     # Ten entries over five distinct hours is still too little to read a rhythm from.
     hours = [i * H for i in range(5)] * 2
