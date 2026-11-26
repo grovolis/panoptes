@@ -4,7 +4,8 @@ notifications.
 Every request here has been through the redactor and the privacy level already, so what is shown
 is what would have left the machine; a key is never read for a dry run, so it cannot be shown.
 The model's own instructions are the same bytes in every request of a job and are told once for
-each job. A request without a stream is the digest's.
+each job. A request without a stream is the digest's or the topic tidy-up's, told apart by its
+instructions.
 """
 
 import logging
@@ -12,13 +13,20 @@ from typing import Any
 
 from panoptes.display import shown
 from panoptes.triage.request import BuiltRequest, StreamRef
+from panoptes.triage.tidy import FIXED as TIDY_FIXED
 
 logger = logging.getLogger(__name__)
 
 
-def _where(stream: StreamRef | None) -> str:
+def _job(stream: StreamRef | None, built: BuiltRequest) -> str:
+    if stream is not None:
+        return "triage"
+    return "tidy-up" if built.request.fixed == TIDY_FIXED else "digest"
+
+
+def _where(stream: StreamRef | None, built: BuiltRequest) -> str:
     if stream is None:
-        return "the digest"
+        return "the topic tidy-up" if _job(stream, built) == "tidy-up" else "the digest"
     return stream.source if stream.stream is None else f"{stream.source} / {stream.stream}"
 
 
@@ -30,7 +38,7 @@ def _lines(text: str) -> list[str]:
 def _heading(number: int, stream: StreamRef | None, built: BuiltRequest) -> str:
     request = built.request
     return (
-        f"Request {number}, {shown(_where(stream))}, model {shown(request.model)}, "
+        f"Request {number}, {shown(_where(stream, built))}, model {shown(request.model)}, "
         f"at most {request.max_tokens} tokens in the answer"
     )
 
@@ -49,7 +57,7 @@ class DryRunLog:
             self._told.add(fixed)
             logger.info(
                 "Dry run: every %s request begins with this, which is the same each time.\n%s",
-                "digest" if stream is None else "triage",
+                _job(stream, built),
                 "\n".join(_lines(fixed)),
             )
         self._number += 1
@@ -91,7 +99,7 @@ class DryRunReport:
                 fixed = built.request.fixed
                 if fixed not in told:
                     told.add(fixed)
-                    job = "digest" if stream is None else "triage"
+                    job = _job(stream, built)
                     lines += [
                         "",
                         f"Every {job} request begins with this, which is the same each time.",
@@ -133,5 +141,5 @@ def _request_json(stream: StreamRef | None, built: BuiltRequest) -> dict[str, An
         "data": request.data,
     }
     if stream is None:
-        found |= {"job": "digest", "fixed": request.fixed}
+        found |= {"job": _job(stream, built), "fixed": request.fixed}
     return found

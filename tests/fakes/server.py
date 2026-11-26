@@ -146,6 +146,11 @@ def group_ids(data: str) -> list[str]:
     return list(dict.fromkeys(_GROUP.findall(data)))
 
 
+# How a tidy-up's request is told from triage's: the first words of its instructions.
+_TIDY = b"You are the tidy-up step of Panoptes"
+NO_MERGES = json.dumps({"merges": []})
+
+
 def default_verdicts(data: str) -> str:
     return json.dumps(
         {
@@ -177,12 +182,19 @@ class FakeProvider:
     def __init__(self) -> None:
         self.requests: list[RecordedRequest] = []
         self._script: deque[Reply] = deque()
+        # The topic tidy-up's requests and replies are kept apart from triage's, so that a pass
+        # that tidies its topics leaves a test's script and its count of requests as they were.
+        self.tidy_requests: list[RecordedRequest] = []
+        self._tidy_script: deque[Reply] = deque()
         self._server: uvicorn.Server | None = None
         self._task: asyncio.Task[None] | None = None
         self.base_url = ""
 
     def script(self, *replies: Reply) -> None:
         self._script.extend(replies)
+
+    def script_tidy(self, *replies: Reply) -> None:
+        self._tidy_script.extend(replies)
 
     def data_of(self, body: Any) -> str:
         raise NotImplementedError
@@ -233,7 +245,8 @@ class FakeProvider:
                 break
         raw = b"".join(chunks)
         body = json.loads(raw) if raw else None
-        self.requests.append(
+        tidying = _TIDY in raw
+        (self.tidy_requests if tidying else self.requests).append(
             RecordedRequest(
                 method=scope["method"],
                 path=scope["path"],
@@ -241,9 +254,12 @@ class FakeProvider:
                 json=body,
             )
         )
-        reply = self._script.popleft() if self._script else None
-        if scope["method"] == "GET" and scope["path"].endswith("/models"):
-            answer: Answer | None = (
+        script = self._tidy_script if tidying else self._script
+        reply = script.popleft() if script else None
+        if tidying and reply is None:
+            answer: Answer | None = Answer(text=NO_MERGES)
+        elif scope["method"] == "GET" and scope["path"].endswith("/models"):
+            answer = (
                 await self._answer(reply, body, receive)
                 if reply is not None
                 else Answer(body=self.models_body())

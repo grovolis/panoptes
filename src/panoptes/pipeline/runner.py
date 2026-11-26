@@ -77,6 +77,8 @@ from panoptes.triage.phase import TAKEN_OVER as TRIAGE_TAKEN_OVER
 from panoptes.triage.phase import TAKEN_OVER_AFTER as TRIAGE_TAKEN_OVER_AFTER
 from panoptes.triage.phase import DryRunSink, TriageTally, triage_pass
 from panoptes.triage.request import Sample
+from panoptes.triage.tidy import TAKEN_OVER as TIDY_TAKEN_OVER
+from panoptes.triage.tidy import TidyTally, tidy_pass
 
 logger = logging.getLogger(__name__)
 
@@ -150,6 +152,15 @@ class _Tally:
     problems_not_recorded: int = 0
     errors: list[str] = field(default_factory=list)
     triage: TriageTally | None = None
+    tidy: TidyTally | None = None
+
+    def cost_micro(self) -> int:
+        return sum(step.cost_micro for step in (self.triage, self.tidy) if step is not None)
+
+    def calls(self) -> tuple[int, ...]:
+        return tuple(
+            call for step in (self.triage, self.tidy) if step is not None for call in step.calls
+        )
 
     def add(self, other: _Tally) -> None:
         self.events_read += other.events_read
@@ -301,6 +312,19 @@ async def run_once(
                 renew=functools.partial(_still_held, run),
             )
             tally.errors += tally.triage.errors
+            # Before the alerts, so that one problem named two ways in this pass is one message.
+            tally.tidy = await tidy_pass(
+                engine,
+                box,
+                now_ms=started_ms,
+                run_id=None,
+                new_topics=tally.triage.new_topics,
+                redactor=run.redactor,
+                dry_run_sink=dry_run_sink,
+                dry_run=dry_run,
+                renew=functools.partial(_still_held, run),
+            )
+            tally.errors += tally.tidy.errors
             # The time of planning, so that an alert's time, the cool-down and the hourly cap
             # stay true after a long pass.
             planned_ms = started_ms + int((time.monotonic() - clock) * 1000)
@@ -326,7 +350,7 @@ async def _plan_alerts(engine: AsyncEngine, run: _Run, now_ms: int, tally: _Tall
         tally.errors.append(f"Alerts were not planned. {_sentence(exc, 'the run lease')}")
         return False
     if not held:
-        told = (TRIAGE_TAKEN_OVER, TRIAGE_TAKEN_OVER_AFTER)
+        told = (TRIAGE_TAKEN_OVER, TRIAGE_TAKEN_OVER_AFTER, TIDY_TAKEN_OVER)
         if not any(sentence in told for sentence in tally.errors):
             tally.errors.append(_NO_ALERTS)
         return False
@@ -391,7 +415,7 @@ def _summary(
         errors=tuple(tally.errors),
         problems_not_recorded=tally.problems_not_recorded,
         triaged=0 if triaged is None else triaged.triaged,
-        model_cost_micro=0 if triaged is None else triaged.cost_micro,
+        model_cost_micro=tally.cost_micro(),
         digest_items=0 if triaged is None else triaged.digest_items,
         alerts=0 if triaged is None else triaged.alerts,
         completed=completed,
@@ -446,15 +470,15 @@ async def _record_run(
         counts = replace(
             counts,
             triaged=triaged.triaged,
-            model_cost_micro=triaged.cost_micro,
+            model_cost_micro=tally.cost_micro(),
             digest_items=triaged.digest_items,
             alerts=triaged.alerts,
         )
     try:
         async with engine.begin() as conn:
             run_id = await store.insert_run(conn, counts)
-            if triaged is not None and triaged.calls:
-                await link_calls(conn, triaged.calls, run_id)
+            if tally.calls():
+                await link_calls(conn, tally.calls(), run_id)
             return run_id
     except Exception as exc:
         tally.errors.append(f"This run could not be recorded. {_sentence(exc, 'the run row')}")

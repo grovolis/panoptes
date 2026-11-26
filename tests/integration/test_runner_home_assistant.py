@@ -105,8 +105,10 @@ class World:
         now_ms = self.now_ms
         self.source_clock_ms = now_ms
 
-        def keep(stream: StreamRef, built: BuiltRequest) -> None:
-            self.built.append((stream, built))
+        def keep(stream: StreamRef | None, built: BuiltRequest) -> None:
+            # Triage's own requests; the topic tidy-up's have no stream.
+            if stream is not None:
+                self.built.append((stream, built))
 
         return await run_once(
             self.engine,
