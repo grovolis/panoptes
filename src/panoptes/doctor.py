@@ -19,6 +19,7 @@ from typing import Literal
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from panoptes.auth.proxy import proxy_settings
 from panoptes.backup import backup_dir, list_backups
 from panoptes.config import Settings
 from panoptes.crypto import (
@@ -107,7 +108,7 @@ async def run_checks(settings: Settings, *, now_ms: int) -> list[Check]:
             await engine.dispose()
     elif box is not None:
         key = Check("secret key", "warn", "Loaded, but not compared: the database is not ready.")
-    checks += [key, _backups(database_path, now_ms), *watched]
+    checks += [key, _sign_in(settings), _backups(database_path, now_ms), *watched]
     size = _database_bytes(database_path)
     checks.append(_free_space(settings.data_dir, size))
     if database_path.exists():
@@ -245,6 +246,22 @@ async def _compare_key(
             name, "fail", "The database's secrets were sealed with another key.", KEY_MISMATCH
         ), False
     return Check(name, "ok", f"From {where}; it opens the database's secrets."), True
+
+
+def _sign_in(settings: Settings) -> Check:
+    name = "sign-in"
+    proxy, problem = proxy_settings(settings)
+    if problem is not None:
+        return Check(
+            name,
+            "fail",
+            problem,
+            "Set PANOPTES_PROXY_USER_HEADER, PANOPTES_PROXY_SECRET (32 characters or more) and "
+            "PANOPTES_TRUSTED_PROXIES together, or none of them.",
+        )
+    if proxy is None:
+        return Check(name, "ok", "Sign-in through a proxy is off.")
+    return Check(name, "ok", f"Sign-in through a proxy is on, reading {proxy.header}.")
 
 
 def _backups(database_path: Path, now_ms: int) -> Check:

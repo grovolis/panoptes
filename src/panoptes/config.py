@@ -110,6 +110,11 @@ class Settings(BaseSettings):
     trusted_proxies: Annotated[str, BeforeValidator(_parse_trusted_proxies)] = ""
     # Seals the secrets the database holds. None keeps a generated key in the data directory.
     secret_key: Annotated[SecretStr | None, BeforeValidator(_check_secret_key)] = None
+    # Sign-in through an authenticating proxy needs all three of these and `trusted_proxies`.
+    # Neither is checked here: a half-set pair turns it off with a warning, and does not stop
+    # the hub, so that the way in the proxy was meant to replace still works (`auth/proxy.py`).
+    proxy_user_header: str = ""
+    proxy_secret: SecretStr | None = None
     # What an agent's snippet runs. The image sets it to its own reference, so that a host runs
     # the hub's version; a hub run from the source names the latest build of main.
     image: Annotated[str, BeforeValidator(_check_image)] = "ghcr.io/grovolis/panoptes:edge"

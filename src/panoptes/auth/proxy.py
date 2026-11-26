@@ -1,0 +1,73 @@
+import re
+from dataclasses import dataclass, field
+
+from panoptes.config import Settings
+
+SECRET_HEADER = "x-panoptes-proxy-secret"  # noqa: S105  (a header name)
+MIN_SECRET_LENGTH = 32
+
+# Headers the hub already reads for something else. A proxy user header that shared one would let
+# a client's own value, or the hub's own reading of it, stand in for the user name.
+RESERVED = frozenset(
+    {
+        "host",
+        "cookie",
+        "origin",
+        "x-forwarded-for",
+        "x-forwarded-proto",
+        "x-forwarded-host",
+        "x-csrf-token",
+        SECRET_HEADER,
+        "authorization",
+        "content-type",
+        "content-length",
+    }
+)
+
+_HEADER_NAME = re.compile(r"[A-Za-z0-9-]{1,64}")
+_USER_HEADER = "PANOPTES_PROXY_USER_HEADER"
+_SECRET = "PANOPTES_PROXY_SECRET"  # noqa: S105  (a variable name)
+_TRUSTED = "PANOPTES_TRUSTED_PROXIES"
+HALF_SET_UP = "Sign-in through a proxy is half set up: "
+
+
+@dataclass(frozen=True)
+class ProxySettings:
+    header: str
+    # Held as bytes for a constant-time comparison, and out of the repr so that a log line or a
+    # traceback that shows the settings never shows it.
+    secret: bytes = field(repr=False)
+    trusted: str
+
+
+def proxy_settings(settings: Settings) -> tuple[ProxySettings | None, str | None]:
+    """The settings for sign-in through a proxy when all three are set and valid.
+
+    Anything less turns it off rather than stopping the hub, with a sentence that names the
+    variables and never a value. The trusted proxies alone are not a start: forwarded headers
+    use them without it.
+    """
+    header = settings.proxy_user_header
+    secret = settings.proxy_secret.get_secret_value() if settings.proxy_secret else ""
+    trusted = settings.trusted_proxies
+    if not header and not secret:
+        return None, None
+    problems = []
+    if not header:
+        problems.append(f"{_USER_HEADER} is not set")
+    elif not _HEADER_NAME.fullmatch(header):
+        problems.append(
+            f"{_USER_HEADER} must be a header name of letters, digits and hyphens, "
+            "at most 64 characters"
+        )
+    elif header.lower() in RESERVED:
+        problems.append(f"{_USER_HEADER} must not name a header Panoptes uses itself")
+    if not secret:
+        problems.append(f"{_SECRET} is not set")
+    elif len(secret) < MIN_SECRET_LENGTH:
+        problems.append(f"{_SECRET} must be {MIN_SECRET_LENGTH} characters or more")
+    if not trusted:
+        problems.append(f"{_TRUSTED} is not set")
+    if problems:
+        return None, f"{HALF_SET_UP}{'; '.join(problems)}."
+    return ProxySettings(header, secret.encode(), trusted), None

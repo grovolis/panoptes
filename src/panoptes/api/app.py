@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import time
 import weakref
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
@@ -38,6 +39,7 @@ from panoptes.api.static import mount_web
 from panoptes.auth.codes import new_setup_code
 from panoptes.auth.passkeys import Challenges
 from panoptes.auth.passwords import verify_password
+from panoptes.auth.proxy import proxy_settings
 from panoptes.auth.throttle import GlobalLimit, KnownAddresses
 from panoptes.config import Settings
 from panoptes.crypto import SecretBox
@@ -56,6 +58,8 @@ from panoptes.store.housekeeping import housekeep
 from panoptes.store.settings import get_pipeline_settings
 from panoptes.triage.assess import Assessing
 from panoptes.triage.dryrun import DryRunLog
+
+logger = logging.getLogger(__name__)
 
 
 def _wall_clock_ms() -> int:
@@ -129,6 +133,8 @@ def create_app(
         # hash, and take noticeably longer than one with the right name.
         await verify_password(None, "")
         await announce_setup(engine, started.state.setup_code)
+        if started.state.proxy_problem is not None:
+            logger.warning("%s", started.state.proxy_problem)
         await reclaim_predecessor_lease(engine)
         live: LiveSources = started.state.live_sources
         await live.start()
@@ -198,6 +204,8 @@ def create_app(
     # Opens the secrets the database holds; the key was checked against them before the app
     # was made.
     app.state.box = box
+    # None while sign-in through a proxy is off, whether it was never set or set up wrongly.
+    app.state.proxy, app.state.proxy_problem = proxy_settings(settings)
     app.state.assessing = Assessing()
     app.state.redactor = Redactor()
     # Where the nightly copy is made from and kept beside.
