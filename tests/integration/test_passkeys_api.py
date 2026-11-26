@@ -342,6 +342,18 @@ async def test_a_refused_registration_adds_nothing(
         assert await list_passkeys(conn) == []
 
 
+async def test_a_refused_name_keeps_the_challenge(
+    owner_hub: AsyncClient, account: Owner, authenticator: SoftAuthenticator
+) -> None:
+    r = await post(owner_hub, "/api/account/passkeys/options", {"password": account.password})
+    credential = authenticator.create(r.json()["options"])
+    body = {"challenge_id": r.json()["challenge_id"], "credential": credential, "name": "x" * 61}
+    r = await post(owner_hub, "/api/account/passkeys", body)
+    assert (r.status_code, r.json()) == (422, NAME_RULE)
+    r = await post(owner_hub, "/api/account/passkeys", body | {"name": "Laptop"})
+    assert r.status_code == 200 and r.json()["name"] == "Laptop"
+
+
 async def test_a_register_challenge_belongs_to_its_session(
     app: FastAPI, owner_hub: AsyncClient, account: Owner, authenticator: SoftAuthenticator
 ) -> None:
@@ -407,7 +419,8 @@ async def test_remove_needs_password_and_code_or_another_passkey(
     first = await add(owner_hub, account, authenticator, name="First")
     other = SoftAuthenticator(ORIGIN)
     second = await add(owner_hub, account, other, name="Second")
-    third = await add(owner_hub, account, SoftAuthenticator(ORIGIN), name="Third")
+    third_key = SoftAuthenticator(ORIGIN)
+    third = await add(owner_hub, account, third_key, name="Third")
 
     def path(row: dict[str, Any]) -> str:
         return f"/api/account/passkeys/{row['id']}/remove"
@@ -431,8 +444,11 @@ async def test_remove_needs_password_and_code_or_another_passkey(
     passkey = await answer(owner_hub, other, "confirm")
     r = await post(owner_hub, path(first), {"password": account.password, "passkey": passkey})
     assert r.status_code == 200 and r.json() == {"left": 2}
-    # The passkey being removed proves the owner as well as another does.
+    # The passkey being removed cannot vouch for its own removal: it may be the one lost.
     passkey = await answer(owner_hub, other, "confirm")
+    r = await post(owner_hub, path(second), {"password": account.password, "passkey": passkey})
+    assert (r.status_code, r.json()) == (403, CONFIRM_REFUSED)
+    passkey = await answer(owner_hub, third_key, "confirm")
     r = await post(owner_hub, path(second), {"password": account.password, "passkey": passkey})
     assert r.status_code == 200 and r.json() == {"left": 1}
     clock.advance(30_000)
@@ -469,11 +485,12 @@ async def test_removing_the_last_keeps_the_session_and_password_sign_in(
     row = await add(owner_hub, account, authenticator)
     await sign_out(owner_hub)
     assert (await passkey_sign_in(owner_hub, authenticator)).status_code == 200
-    passkey = await answer(owner_hub, authenticator, "confirm")
+    # The code that signed in first is spent; the next one confirms.
+    clock.advance(30_000)
     r = await post(
         owner_hub,
         f"/api/account/passkeys/{row['id']}/remove",
-        {"password": account.password, "passkey": passkey},
+        {"password": account.password, "code": account.code()},
     )
     assert r.json() == {"left": 0}
     seen = await state(owner_hub)

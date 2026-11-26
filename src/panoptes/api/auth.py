@@ -209,21 +209,21 @@ def request_party(request: Request) -> Party | None:
 
 async def prove_passkey(
     request: Request, credential: dict[str, Any], challenge: bytes | None, now_ms: int
-) -> bool:
-    """Whether the answer is one of the account's passkeys signing this challenge here."""
+) -> int | None:
+    """The id of the account's passkey that signed this challenge here, or None."""
     party = request_party(request)
     credential_id = credential_id_of(credential)
     if party is None or challenge is None or credential_id is None:
-        return False
+        return None
     state = request.app.state
     async with state.engine.connect() as conn:
         stored = await find_passkey(conn, credential_id)
     if stored is None:
-        return False
+        return None
     try:
         sign_count = verify_assertion(party, credential, challenge, stored)
     except PasskeyRefused:
-        return False
+        return None
     try:
         async with state.engine.begin() as conn:
             await record_use(conn, stored.id, sign_count, now_ms)
@@ -231,8 +231,8 @@ async def prove_passkey(
         # The count must move on before the passkey is accepted, or the same count could pass
         # again.
         logger.warning("A passkey's use could not be recorded (%s).", error.__class__.__name__)
-        return False
-    return True
+        return None
+    return stored.id
 
 
 @router.get("/api/auth/state")
@@ -355,7 +355,9 @@ async def _sign_in(
     if proved and body.code is not None:
         proved = await spend_code(request, account, body.code, now_ms)
     elif proved and body.passkey is not None:
-        proved = await prove_passkey(request, body.passkey.credential, challenge, now_ms)
+        proved = (
+            await prove_passkey(request, body.passkey.credential, challenge, now_ms) is not None
+        )
     if not proved:
         await refuse_sign_in(request, address, now_ms, slot)
 

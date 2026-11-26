@@ -18,6 +18,7 @@ from panoptes.api.auth import (
     GlobalSlot,
     PasskeyAnswer,
     Password,
+    PasswordCheck,
     attempt_sign_in,
     confirm_password,
     lockout_address,
@@ -82,10 +83,6 @@ router = APIRouter()
 
 class Options(BaseModel):
     purpose: Literal["sign-in", "confirm"]
-
-
-class PasswordCheck(BaseModel):
-    password: Password
 
 
 class NewPasskey(BaseModel):
@@ -177,7 +174,7 @@ async def passkey_sign_in(body: PasskeyAnswer, request: Request) -> JSONResponse
     ) -> JSONResponse:
         state = request.app.state
         challenge = state.challenges.take(body.challenge_id, "sign-in", bound=address)
-        if not await prove_passkey(request, body.credential, challenge, now_ms):
+        if await prove_passkey(request, body.credential, challenge, now_ms) is None:
             await refuse_sign_in(request, address, now_ms, slot)
         async with state.engine.begin() as conn:
             token, csrf = await open_session(conn, request, address, now_ms, via=VIA_PASSKEY)
@@ -227,9 +224,10 @@ async def add(body: NewPasskey, request: Request) -> JSONResponse:
     party = _party(request)
     state = request.app.state
     name = passkey_name(body.name)
-    challenge = state.challenges.take(body.challenge_id, "register", bound=session.id)
+    # Before the challenge is taken, so that a name to correct does not spend the ceremony.
     if name is None:
         raise HTTPException(status_code=422, detail=NAME_RULE)
+    challenge = state.challenges.take(body.challenge_id, "register", bound=session.id)
     if challenge is None:
         raise HTTPException(status_code=422, detail=NOT_ACCEPTED)
     try:
@@ -289,7 +287,7 @@ async def remove(passkey_id: str, body: Removal, request: Request) -> JSONRespon
     # Before the owner is asked to prove anything, so that a code is not spent on nothing.
     if not exists:
         raise HTTPException(status_code=404, detail=NO_SUCH_PASSKEY)
-    await _confirm_owner(request, body, session)
+    await _confirm_owner(request, body, session, removing=found)
     async with state.engine.begin() as conn:
         if not await remove_passkey(conn, found):
             raise HTTPException(status_code=404, detail=NO_SUCH_PASSKEY)
@@ -297,9 +295,11 @@ async def remove(passkey_id: str, body: Removal, request: Request) -> JSONRespon
     return JSONResponse({"left": left})
 
 
-async def _confirm_owner(request: Request, body: Removal, session: StoredSession) -> None:
+async def _confirm_owner(
+    request: Request, body: Removal, session: StoredSession, *, removing: int
+) -> None:
     """The password and a second factor, checked as one, so that a stolen session learns nothing
-    from which of them was wrong."""
+    from which of them was wrong. The passkey being removed is no proof: it may be the one lost."""
     state = request.app.state
     address = lockout_address(request)
     async with serialised(request, address):
@@ -321,7 +321,8 @@ async def _confirm_owner(request: Request, body: Removal, session: StoredSession
         if proved and body.code is not None:
             proved = await spend_code(request, account, body.code, now_ms)
         elif proved and body.passkey is not None:
-            proved = await prove_passkey(request, body.passkey.credential, challenge, now_ms)
+            used = await prove_passkey(request, body.passkey.credential, challenge, now_ms)
+            proved = used is not None and used != removing
         if not proved:
             # As with the password alone: a stolen session must not make free guesses.
             await record_failure(request, address, now_ms)
