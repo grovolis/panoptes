@@ -13,7 +13,7 @@ A passkey can be used in two ways:
 
 Panoptes asks the device to verify you (a fingerprint, a face, a PIN or a pattern) every time, and refuses a passkey that was used without it. A passkey that only needed a touch, as some security keys do without a PIN, is not accepted.
 
-Passkeys go through the same limits as the password form. Each failed attempt counts against the client's address, a locked address is refused even with the right passkey, and the limit on failures from all addresses applies. See [Signing in](../SECURITY.md#signing-in) in the security policy.
+Passkeys go through the same limits as the password form. Each failed attempt counts against the client's address (a ceremony that took longer than five minutes, or was dropped while the hub restarted, is refused with "That took too long. Try again." and counts nothing), a locked address is refused even with the right passkey, and the limit on failures from all addresses applies. See [Signing in](../SECURITY.md#signing-in) in the security policy.
 
 ### Where passkeys work
 
@@ -38,7 +38,11 @@ You can keep at most ten passkeys. One browser and authenticator keeps one passk
 
 Choose **Remove** beside it and enter your password and either a code from your authenticator, a recovery code or **another** passkey. Removing asks for more than adding since it is the step an attacker with your session would use to take your passkeys away, and the passkey you are removing does not count as proof: it may be the one that was lost.
 
+When you confirm with another passkey, your device is not asked to offer the one being removed.
+
 Removing the last passkey leaves the password and code exactly as they were, and the page says so.
+
+A passkey removed in Panoptes, or one abandoned before it was named, stays on the device until it is deleted there, in the device's passkey settings.
 
 ### If you lose a passkey, or the device that held it
 
