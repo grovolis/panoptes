@@ -120,7 +120,13 @@ async def test_header_sign_in_from_first_request_to_a_direct_password_sign_in(
         reach(STRANGER) as forger,
         reach(PROXY) as no_secret,
     ):
-        # 1. Through the proxy, the header is the sign-in: no page, no password, no code.
+        # 1. Through the proxy, the header is the sign-in: no page, no password, no code. A page
+        # read before the state is refused and opens nothing; the web app then reads the state,
+        # which opens the session and hands over its token.
+        r = await through_proxy.get(PIPELINE, headers=vouched())
+        assert (r.status_code, r.json()) == (401, SIGN_IN_FIRST)
+        assert "panoptes_session" not in r.headers.get("set-cookie", "")
+        assert await sessions(engine) == []
         r = await through_proxy.get("/api/auth/state", headers=vouched())
         assert r.json()["signed_in"] is True and r.json()["via"] == "proxy"
         assert r.json()["proxy_mismatch"] is None

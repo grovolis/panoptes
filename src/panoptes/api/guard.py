@@ -338,11 +338,11 @@ class Guard:
 
 
 def _opens_session(request: Request) -> bool:
-    # A monitor or script that polls a public route with no cookie would otherwise add a session
-    # on every request, and push the owner's others out of the limit. The page's first read is
-    # the state, which hands the session over.
-    route = (request.method, request.scope["path"])
-    return route not in PUBLIC or route == ("GET", "/api/auth/state")
+    # Only the state, which the page reads first and again after any 401, hands a session over.
+    # Opened on any route, a monitor polling a public one would add a session on every request
+    # and push the owner's others out of the limit, and a page on another site could make the
+    # browser send a POST through the proxy that writes one before its origin is refused.
+    return (request.method, request.scope["path"]) == ("GET", "/api/auth/state")
 
 
 async def _is_owner(request: Request, value: bytes) -> bool | None:

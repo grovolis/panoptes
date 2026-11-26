@@ -157,15 +157,61 @@ async def test_header_signs_in_and_state_says_proxy(
     assert r.status_code == 204
 
 
-async def test_a_first_state_change_without_the_token_is_out_of_date(
+async def test_a_first_state_change_without_the_token_is_out_of_date_and_opens_nothing(
     proxy: AsyncClient, account: Owner, engine: AsyncEngine
 ) -> None:
     r = await proxy.post("/api/auth/sign-out-everywhere", headers=vouched())
     assert (r.status_code, r.json()) == (403, OUT_OF_DATE)
-    # The session it opened is handed over all the same, so that the reload finds it.
-    session_cookie(r)
+    assert "panoptes_session" not in r.headers.get("set-cookie", "")
+    assert await session_vias(engine) == []
+    # The reload reads the state, which opens it.
     assert (await state(proxy))["via"] == "proxy"
     assert await session_vias(engine) == ["proxy"]
+
+
+async def test_a_protected_read_before_the_state_is_refused_and_opens_nothing(
+    proxy: AsyncClient, account: Owner, engine: AsyncEngine
+) -> None:
+    r = await proxy.get("/api/account/passkeys", headers=vouched())
+    assert (r.status_code, r.json()) == (401, {"detail": "Sign in first."})
+    assert "panoptes_session" not in r.headers.get("set-cookie", "")
+    assert await session_vias(engine) == []
+    assert (await state(proxy))["via"] == "proxy"
+    assert (await proxy.get("/api/account/passkeys", headers=vouched())).status_code == 200
+    assert await session_vias(engine) == ["proxy"]
+
+
+@pytest.mark.parametrize("origin", [ORIGIN, "https://elsewhere.example.test"])
+async def test_a_proxied_post_with_no_session_writes_no_session(
+    proxy: AsyncClient, account: Owner, engine: AsyncEngine, origin: str
+) -> None:
+    # A page on another site could make the owner's browser send this through the proxy, which
+    # would vouch for it; opening a session here would write a row for every such request.
+    r = await proxy.post(
+        "/api/auth/sign-out-everywhere",
+        headers=[*vouched(), ("Origin", origin), ("X-CSRF-Token", "x" * 32)],
+    )
+    assert r.status_code == 403
+    assert "panoptes_session" not in r.headers.get("set-cookie", "")
+    assert await session_vias(engine) == []
+
+
+async def test_a_password_sign_in_over_a_hostname_that_sends_the_secret_and_no_user(
+    proxy: AsyncClient, account: Owner, engine: AsyncEngine
+) -> None:
+    # The way back: a second hostname on the proxy that sends the secret but never a user, so
+    # its forwarded scheme is believed and no name is vouched for.
+    headers = vouched(None)
+    r = await post(
+        proxy,
+        "/api/auth/sign-in",
+        {"username": account.username, "password": account.password, "code": account.code()},
+        headers,
+    )
+    assert r.status_code == 200, r.text
+    assert "secure" in session_cookie(r)
+    assert (await state(proxy, headers))["via"] == "password"
+    assert await session_vias(engine) == ["password"]
 
 
 async def test_untrusted_peer_with_right_secret_is_not_signed_in(
