@@ -43,6 +43,12 @@ services:
       # above when the proxy reaches the hub over the Compose network: a client reaching the hub
       # directly from a trusted address can name its own address and step round the lockout.
       # PANOPTES_TRUSTED_PROXIES: 172.18.0.2
+      # To sign in through a proxy that authenticates you (Authelia, Authentik), set both of these
+      # as well as PANOPTES_TRUSTED_PROXIES: the header that names the user, and a secret of 32
+      # characters or more (openssl rand -hex 32) that the proxy sends as X-Panoptes-Proxy-Secret.
+      # See docs/sign-in.md for Caddy and Traefik examples.
+      # PANOPTES_PROXY_USER_HEADER: Remote-User
+      # PANOPTES_PROXY_SECRET: ${PANOPTES_PROXY_SECRET}
 
   # The agent, for watching the Docker of another machine, runs on that machine, not beside the
   # hub. Settings, Sources, Add host gives the service to paste there, with the image of this hub's

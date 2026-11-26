@@ -5,7 +5,7 @@ import pytest
 from starlette.requests import Request
 from starlette.types import Receive, Scope, Send
 
-from panoptes.api.forwarded import PEER_KEY, Forwarded, trusts
+from panoptes.api.forwarded import PEER_KEY, PROXIED_KEY, Forwarded, trusts
 from panoptes.api.guard import client_address, peer_address
 from panoptes.commands import server_options
 from panoptes.config import Settings
@@ -33,6 +33,7 @@ async def _call(
     headers: Iterable[tuple[str, str]] = (),
     kind: str = "http",
     scheme: str | None = None,
+    secret: bytes | None = None,
 ) -> Seen:
     app, seen = _recording()
 
@@ -45,7 +46,7 @@ async def _call(
         "client": None if peer is None else (peer, 50000),
         "headers": [(name.lower().encode(), value.encode("latin1")) for name, value in headers],
     }
-    await Forwarded(app, trusted)(scope, _noop_receive, send)  # type: ignore[arg-type]
+    await Forwarded(app, trusted, secret)(scope, _noop_receive, send)  # type: ignore[arg-type]
     return seen
 
 
@@ -155,6 +156,77 @@ async def test_non_http_scope_passes_through() -> None:
     assert seen == {"type": "lifespan"}
 
 
+SECRET = b"s" * 40
+TRUSTED = "172.18.0.0/16"
+FORWARDED = [("X-Forwarded-For", "192.0.2.1"), ("X-Forwarded-Proto", "https")]
+
+
+def _header_names(seen: Seen) -> list[bytes]:
+    return [name for name, _value in seen["headers"]]
+
+
+@pytest.mark.parametrize(
+    "given",
+    [[], [("X-Panoptes-Proxy-Secret", "w" * 40)], [("X-Panoptes-Proxy-Secret", "s" * 39)]],
+)
+async def test_with_a_secret_a_trusted_peer_without_it_keeps_its_address_and_scheme(
+    given: list[tuple[str, str]],
+) -> None:
+    seen = await _call(TRUSTED, peer="172.18.0.2", headers=[*FORWARDED, *given], secret=SECRET)
+    assert seen["client"] == ("172.18.0.2", 50000)
+    assert seen["scheme"] == "http"
+    assert PROXIED_KEY not in seen
+    assert b"x-panoptes-proxy-secret" not in _header_names(seen)
+
+
+async def test_with_a_secret_a_trusted_peer_that_sends_it_is_believed() -> None:
+    headers = [*FORWARDED, ("X-Panoptes-Proxy-Secret", SECRET.decode())]
+    seen = await _call(TRUSTED, peer="172.18.0.2", headers=headers, secret=SECRET)
+    assert seen["client"][0] == "192.0.2.1"
+    assert seen["scheme"] == "https"
+    assert seen[PEER_KEY] == "172.18.0.2"
+    assert seen[PROXIED_KEY] is True
+    # Gone from the scope, so that nothing after this can read or log it.
+    assert b"x-panoptes-proxy-secret" not in _header_names(seen)
+    assert b"x-forwarded-for" in _header_names(seen)
+
+
+async def test_with_a_secret_an_untrusted_peer_that_sends_it_is_not_believed() -> None:
+    headers = [*FORWARDED, ("X-Panoptes-Proxy-Secret", SECRET.decode())]
+    seen = await _call(TRUSTED, peer="198.51.100.7", headers=headers, secret=SECRET)
+    assert seen["client"] == ("198.51.100.7", 50000)
+    assert PROXIED_KEY not in seen
+    assert b"x-panoptes-proxy-secret" not in _header_names(seen)
+
+
+async def test_two_secret_headers_are_not_believed_even_when_one_is_right() -> None:
+    headers = [
+        *FORWARDED,
+        ("X-Panoptes-Proxy-Secret", SECRET.decode()),
+        ("X-Panoptes-Proxy-Secret", SECRET.decode()),
+    ]
+    seen = await _call(TRUSTED, peer="172.18.0.2", headers=headers, secret=SECRET)
+    assert seen["client"] == ("172.18.0.2", 50000)
+    assert PROXIED_KEY not in seen
+    assert b"x-panoptes-proxy-secret" not in _header_names(seen)
+
+
+async def test_a_websocket_with_the_secret_is_believed_too() -> None:
+    headers = [*FORWARDED, ("X-Panoptes-Proxy-Secret", SECRET.decode())]
+    seen = await _call(TRUSTED, peer="172.18.0.2", headers=headers, secret=SECRET, kind="websocket")
+    assert seen["scheme"] == "wss"
+    assert seen[PROXIED_KEY] is True
+
+
+async def test_without_a_secret_no_request_is_proxied() -> None:
+    headers = [*FORWARDED, ("X-Panoptes-Proxy-Secret", SECRET.decode())]
+    seen = await _call(TRUSTED, peer="172.18.0.2", headers=headers)
+    # Today's rule: a trusted peer is believed on its address alone.
+    assert seen["client"][0] == "192.0.2.1"
+    assert PROXIED_KEY not in seen
+    assert b"x-panoptes-proxy-secret" not in _header_names(seen)
+
+
 @pytest.mark.parametrize(
     ("trusted", "address", "expected"),
     [
@@ -164,6 +236,14 @@ async def test_non_http_scope_passes_through() -> None:
         ("192.0.2.1, 198.51.100.0/24", "198.51.100.77", True),
         ("2001:db8::/32", "2001:db8::5", True),
         ("172.18.0.2", "::ffff:172.18.0.2", True),
+        # An entry written the way a dual-stack listener reports the peer still names it.
+        ("::ffff:172.18.0.2", "172.18.0.2", True),
+        ("::ffff:172.18.0.2", "::ffff:172.18.0.2", True),
+        ("::ffff:172.18.0.0/112", "172.18.255.1", True),
+        ("::ffff:172.18.0.0/112", "::ffff:172.18.0.9", True),
+        ("::ffff:172.18.0.0/112", "172.19.0.1", False),
+        # Mapped, this would be every IPv4 address, which is never trusted.
+        ("::ffff:0.0.0.0/96", "198.51.100.7", False),
         ("172.18.0.2", "not-an-address", False),
         ("172.18.0.2", "", False),
     ],

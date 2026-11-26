@@ -4,17 +4,28 @@ Uvicorn's own handling of the forwarded headers replaces the connection's addres
 client's, so that the proxy's address is gone by the time a route runs. Sign-in by header needs
 both: the lockout follows the client, while trusting a proxy's say-so follows the connection. This
 reads the headers by the same rules and keeps the connection's address in the scope as well.
+
+Once sign-in through a proxy is on, being at a trusted address is not enough: the proxy must also
+send its secret. Anything else on the same Docker network, or the host behind a shared gateway,
+reaches the hub from that address too.
 """
 
+import hmac
 import ipaddress
 from collections.abc import Sequence
 from functools import lru_cache
 
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from panoptes.auth.proxy import SECRET_HEADER
+
 # The address of the connection itself, which is the proxy's when there is one. `scope["client"]`
 # is the client's, once a trusted proxy has named it.
 PEER_KEY = "panoptes.peer"
+# Set, to True, only for a request from a trusted proxy that sent the proxy's secret.
+PROXIED_KEY = "panoptes.proxied"
+
+_SECRET_HEADER = SECRET_HEADER.encode()
 
 _SCHEMES = frozenset({"http", "https", "ws", "wss"})
 
@@ -43,10 +54,23 @@ def _networks(trusted: str) -> tuple[_Network, ...]:
         if not entry:
             continue
         try:
-            found.append(ipaddress.ip_network(entry))
+            network = _unmapped(ipaddress.ip_network(entry))
         except ValueError:
             continue
+        # Mapped back, ::ffff:0.0.0.0/96 would be every IPv4 address, which is never trusted.
+        if network.prefixlen:
+            found.append(network)
     return tuple(found)
+
+
+def _unmapped(network: _Network) -> _Network:
+    # Peers are compared as IPv4 once unmapped, so an entry written as ::ffff:a.b.c.d, or a
+    # network of them, must be unmapped too or it would never match.
+    if isinstance(network, ipaddress.IPv6Network) and network.prefixlen >= 96:
+        mapped = network.network_address.ipv4_mapped
+        if mapped is not None:
+            return ipaddress.IPv4Network((mapped, network.prefixlen - 96))
+    return network
 
 
 def _in(networks: Sequence[_Network], address: str) -> bool:
@@ -84,11 +108,15 @@ def _client(networks: Sequence[_Network], forwarded: str) -> str:
 
 
 class Forwarded:
-    """Takes the client address and scheme from a trusted proxy's headers, as Uvicorn does."""
+    """Takes the client address and scheme from a trusted proxy's headers, as Uvicorn does.
 
-    def __init__(self, app: ASGIApp, trusted: str) -> None:
+    With a secret, a trusted proxy is believed only when it sends the secret as well.
+    """
+
+    def __init__(self, app: ASGIApp, trusted: str, secret: bytes | None = None) -> None:
         self.app = app
         self._networks = _networks(trusted)
+        self._secret = secret
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] not in {"http", "websocket"}:
@@ -97,9 +125,25 @@ class Forwarded:
         client = scope.get("client")
         peer = client[0] if client else None
         scope[PEER_KEY] = peer or "unknown"
+        given = self._take_secret(scope)
         if peer is not None and _in(self._networks, peer):
-            self._believe(scope)
+            if self._secret is None:
+                self._believe(scope)
+            elif len(given) == 1 and hmac.compare_digest(given[0], self._secret):
+                # Two copies are refused whatever they hold: one may be the client's own.
+                scope[PROXIED_KEY] = True
+                self._believe(scope)
         await self.app(scope, receive, send)
+
+    @staticmethod
+    def _take_secret(scope: Scope) -> list[bytes]:
+        """Every copy of the secret's header, taken out of the scope so that nothing after this
+        can read or log it, whether or not it is right."""
+        headers = scope["headers"]
+        given = [value for name, value in headers if name == _SECRET_HEADER]
+        if given:
+            scope["headers"] = [(name, value) for name, value in headers if name != _SECRET_HEADER]
+        return given
 
     def _believe(self, scope: Scope) -> None:
         proto: str | None = None

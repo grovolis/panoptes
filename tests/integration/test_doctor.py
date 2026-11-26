@@ -13,6 +13,7 @@ from typing import Any, NamedTuple
 
 import pytest
 from fastapi import FastAPI
+from pydantic import SecretStr
 from sqlalchemy import delete, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -146,6 +147,7 @@ async def test_all_ok_over_the_fakes(world: World) -> None:
         ("data directory", "ok"),
         ("database", "ok"),
         ("secret key", "ok"),
+        ("sign-in", "ok"),
         ("backups", "ok"),
         ("source fakehost", "ok"),
         ("source Home", "ok"),
@@ -163,6 +165,99 @@ async def test_all_ok_over_the_fakes(world: World) -> None:
     assert {r.method for r in world.home_assistant.requests} <= {"GET"}
     assert {c["type"] for c in world.home_assistant.commands} <= COMMANDS
     assert world.docker.requests and {method for method, _ in world.docker.requests} == {"GET"}
+
+
+PROXY_SECRET = "q" * 40
+
+
+def with_proxy(settings: Settings, **given: str | SecretStr | None) -> Settings:
+    return settings.model_copy(update=given)
+
+
+async def test_sign_in_through_a_proxy_is_off_when_none_of_it_is_set(world: World) -> None:
+    check = by_name(await doctor.run_checks(world.settings, now_ms=now_ms()))["sign-in"]
+    assert (check.status, check.summary, check.fix) == (
+        "ok",
+        "Sign-in through a proxy is off.",
+        None,
+    )
+
+
+async def test_sign_in_through_a_proxy_is_on_and_names_the_header_not_the_secret(
+    world: World,
+) -> None:
+    settings = with_proxy(
+        world.settings,
+        proxy_user_header="Remote-User",
+        proxy_secret=SecretStr(PROXY_SECRET),
+        trusted_proxies="172.18.0.2",
+    )
+    checks = await doctor.run_checks(settings, now_ms=now_ms())
+    check = by_name(checks)["sign-in"]
+    assert (check.status, check.summary, check.fix) == (
+        "ok",
+        "Sign-in through a proxy is on, reading Remote-User.",
+        None,
+    )
+    assert PROXY_SECRET not in doctor.render(checks)
+    assert PROXY_SECRET not in json.dumps(doctor.as_json(checks))
+
+
+async def test_sign_in_through_a_proxy_half_set_up_fails_with_the_fix(world: World) -> None:
+    settings = with_proxy(world.settings, proxy_user_header="Remote-User")
+    checks = await doctor.run_checks(settings, now_ms=now_ms())
+    check = by_name(checks)["sign-in"]
+    assert check.status == "fail"
+    assert check.summary.startswith("Sign-in through a proxy is half set up: ")
+    assert "PANOPTES_PROXY_SECRET" in check.summary
+    assert check.fix == (
+        "Set PANOPTES_PROXY_USER_HEADER, PANOPTES_PROXY_SECRET (32 characters or more) and "
+        "PANOPTES_TRUSTED_PROXIES together, or leave the first two unset."
+    )
+    assert doctor.exit_code(checks) == 1
+
+
+async def test_a_secret_with_trusted_proxies_and_no_header_is_ok(world: World) -> None:
+    settings = with_proxy(
+        world.settings, proxy_secret=SecretStr(PROXY_SECRET), trusted_proxies="172.18.0.0/16"
+    )
+    checks = await doctor.run_checks(settings, now_ms=now_ms())
+    check = by_name(checks)["sign-in"]
+    assert (check.status, check.summary, check.fix) == (
+        "ok",
+        "Sign-in through a proxy is off; forwarded headers need the proxy's secret.",
+        None,
+    )
+    assert PROXY_SECRET not in doctor.render(checks)
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        {"proxy_user_header": "Remote-User", "trusted_proxies": "172.18.0.0/16"},
+        {"proxy_secret": SecretStr(PROXY_SECRET)},
+        {"proxy_user_header": "Remote-User", "proxy_secret": SecretStr(PROXY_SECRET)},
+        {"proxy_secret": SecretStr("q" * 31), "trusted_proxies": "172.18.0.0/16"},
+    ],
+)
+async def test_still_half_set_up_fails(world: World, given: dict[str, object]) -> None:
+    settings = world.settings.model_copy(update=given)
+    check = by_name(await doctor.run_checks(settings, now_ms=now_ms()))["sign-in"]
+    assert check.status == "fail"
+    assert check.summary.startswith("Sign-in through a proxy is half set up: ")
+    assert PROXY_SECRET not in check.summary and "q" * 31 not in check.summary
+
+
+async def test_a_short_secret_fails_without_repeating_it(world: World) -> None:
+    settings = with_proxy(
+        world.settings,
+        proxy_user_header="Remote-User",
+        proxy_secret=SecretStr("q" * 31),
+        trusted_proxies="172.18.0.2",
+    )
+    check = by_name(await doctor.run_checks(settings, now_ms=now_ms()))["sign-in"]
+    assert check.status == "fail" and "PANOPTES_PROXY_SECRET" in check.summary
+    assert "q" * 31 not in check.summary
 
 
 async def test_the_jobs_are_checked_apart_when_their_providers_differ(

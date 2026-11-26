@@ -55,6 +55,7 @@ async def test_state_before_setup(client: AsyncClient) -> None:
         "passkey": False,
         "passkeys_possible": False,
         "via": None,
+        "proxy_mismatch": None,
     }
     assert r.json()["csrf"] == r.cookies["panoptes_csrf"]
     header = cookie_header(r, "panoptes_csrf")
@@ -93,6 +94,7 @@ async def test_sign_in_with_totp_then_reach_a_protected_route(
         "passkey": False,
         "passkeys_possible": False,
         "via": "password",
+        "proxy_mismatch": None,
     }
     assert (await post(client, "/api/auth/sign-out")).status_code == 204
 

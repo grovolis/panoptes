@@ -2,36 +2,33 @@
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Annotated, Literal, Self
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, StrictInt, StringConstraints, model_validator
+from pydantic import BaseModel, Field, StrictInt, StringConstraints
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.api.auth import (
+    CONFIRM_REFUSED,
     NOT_SET_UP,
     ChallengeId,
-    Code,
+    Confirmation,
     Credential,
     GlobalSlot,
     PasskeyAnswer,
-    Password,
-    PasswordCheck,
     attempt_sign_in,
     challenge_gone,
-    confirm_password,
+    confirm_owner,
     lockout_address,
     open_session,
     prove_passkey,
-    record_failure,
     refuse_sign_in,
     request_party,
     serialised,
     session_of,
     signed_in,
-    spend_code,
     too_many_attempts,
 )
 from panoptes.api.guard import SIGN_IN_FIRST
@@ -43,13 +40,11 @@ from panoptes.auth.passkeys import (
     registration_options,
     verify_registration,
 )
-from panoptes.auth.passwords import verify_password
 from panoptes.auth.throttle import locked_for_ms
 from panoptes.store.auth import (
     VIA_PASSKEY,
     Account,
     StoredSession,
-    clear_failures,
     get_account,
     get_failures,
     recovery_codes_left,
@@ -72,7 +67,6 @@ PASSKEYS_UNAVAILABLE = (
 TOO_MANY = "You have 10 passkeys, the most Panoptes keeps. Remove one first."
 NAME_RULE = "A passkey's name is 1 to 60 characters."
 NOT_ACCEPTED = "That passkey was not accepted. Try again."
-CONFIRM_REFUSED = "The password, code or passkey is not right."
 NO_SUCH_PASSKEY = "There is no such passkey."
 
 # Well above the longest name, so that one too long is refused with the rule rather than as an
@@ -100,18 +94,6 @@ class NewPasskey(BaseModel):
 
 class Rename(BaseModel):
     name: Name
-
-
-class Removal(BaseModel):
-    password: Password
-    code: Code | None = None
-    passkey: PasskeyAnswer | None = None
-
-    @model_validator(mode="after")
-    def _one_second_factor(self) -> Self:
-        if (self.code is None) == (self.passkey is None):
-            raise ValueError("a code or a passkey")
-        return self
 
 
 def _party(request: Request) -> Party:
@@ -210,13 +192,12 @@ async def read_passkeys(request: Request) -> JSONResponse:
 
 
 @router.post("/api/account/passkeys/options")
-async def registration(body: PasswordCheck, request: Request) -> JSONResponse:
+async def registration(body: Confirmation, request: Request) -> JSONResponse:
     session = session_of(request)
     party = _party(request)
-    account, _now_ms = await confirm_password(request, body.password)
+    account, _now_ms = await confirm_owner(request, session, body)
     state = request.app.state
-    async with state.engine.begin() as conn:
-        await clear_failures(conn, lockout_address(request))
+    async with state.engine.connect() as conn:
         stored = await list_passkeys(conn)
     if len(stored) >= MAX_PASSKEYS:
         raise HTTPException(status_code=409, detail=TOO_MANY)
@@ -291,7 +272,7 @@ async def rename(passkey_id: str, body: Rename, request: Request) -> JSONRespons
 
 
 @router.post("/api/account/passkeys/{passkey_id}/remove")
-async def remove(passkey_id: str, body: Removal, request: Request) -> JSONResponse:
+async def remove(passkey_id: str, body: Confirmation, request: Request) -> JSONResponse:
     session = session_of(request)
     found = path_id(passkey_id, NO_SUCH_PASSKEY)
     state = request.app.state
@@ -300,45 +281,13 @@ async def remove(passkey_id: str, body: Removal, request: Request) -> JSONRespon
     # Before the owner is asked to prove anything, so that a code is not spent on nothing.
     if not exists:
         raise HTTPException(status_code=404, detail=NO_SUCH_PASSKEY)
-    await _confirm_owner(request, body, session, removing=found)
+    # A session opened by password or passkey gives a second factor beside the password, since a
+    # passkey is a way in of its own.
+    await confirm_owner(
+        request, session, body, with_factor=True, removing=found, refused=CONFIRM_REFUSED
+    )
     async with state.engine.begin() as conn:
         if not await remove_passkey(conn, found):
             raise HTTPException(status_code=404, detail=NO_SUCH_PASSKEY)
         left = await count_passkeys(conn)
     return JSONResponse({"left": left})
-
-
-async def _confirm_owner(
-    request: Request, body: Removal, session: StoredSession, *, removing: int
-) -> None:
-    """The password and a second factor, checked as one, so that a stolen session learns nothing
-    from which of them was wrong. The passkey being removed is no proof: it may be the one lost."""
-    state = request.app.state
-    address = lockout_address(request)
-    async with serialised(request, address):
-        now_ms: int = state.clock()
-        async with state.engine.connect() as conn:
-            account = await get_account(conn, state.box)
-            failures = await get_failures(conn, address)
-        if account is None:
-            raise HTTPException(status_code=409, detail=NOT_SET_UP)
-        wait_ms = locked_for_ms(failures, now_ms)
-        if wait_ms:
-            raise too_many_attempts(wait_ms)
-        challenge = (
-            None
-            if body.passkey is None
-            else state.challenges.take(body.passkey.challenge_id, "confirm", bound=session.id)
-        )
-        proved = await verify_password(account.password_hash, body.password)
-        if proved and body.code is not None:
-            proved = await spend_code(request, account, body.code, now_ms)
-        elif proved and body.passkey is not None:
-            used = await prove_passkey(request, body.passkey.credential, challenge, now_ms)
-            proved = used is not None and used != removing
-        if not proved:
-            # As with the password alone: a stolen session must not make free guesses.
-            await record_failure(request, address, now_ms)
-            raise HTTPException(status_code=403, detail=CONFIRM_REFUSED)
-        async with state.engine.begin() as conn:
-            await clear_failures(conn, address)
