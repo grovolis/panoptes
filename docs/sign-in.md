@@ -25,7 +25,7 @@ The sign-in page offers a passkey only when one was made for the hostname you ar
 
 ### Adding a passkey
 
-1. Sign in, and open **Settings**, then **Account**.
+1. Sign in, and open **Settings**, then **Account and security**.
 2. In **Passkeys**, choose **Add a passkey**, enter your password and choose **Continue**. Adding asks for the password for the same reason that making new recovery codes does: a session left open on a shared screen should not be enough to add a way in.
 3. Your device asks for the passkey it will keep. Unlock it.
 4. Name it, so that you can tell your passkeys apart. Panoptes suggests the kind of device, such as "Mac", or "Passkey" when it cannot tell. A name is 1 to 60 characters, and is refused if it looks like a token, an address or another secret, since it is stored and shown as plain text.
