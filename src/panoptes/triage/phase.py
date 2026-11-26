@@ -6,7 +6,7 @@ source still learning. Hard rules alert whatever happens, with a template's word
 writes them. The rest is sent in order of how much it matters, within the pass's limit on groups,
 one request per stream so that one stream's text cannot sway the verdict on another's, or more
 than one when a stream's would be larger than a provider takes. The one way text crosses streams
-is the topics the model gave a source's open issues, which each request of the source carries:
+is the topics the model gave the hub's open issues, which every request carries:
 short phrases a model wrote, redacted and hidden again, and treated as untrusted as the rest.
 Requests built in one pass do not see each other's topics, so a problem first seen on several
 streams at once can be named more than one way.
@@ -318,13 +318,14 @@ async def _triage(
             {i.stream_id for i in plan.chosen if i.stream_id is not None},
             CHANGES_PER_STREAM,
         )
-        topics = await store.open_topics(conn, {i.source_id for i in plan.chosen})
+        topics = await store.open_topics(conn)
+        names = await store.source_names(conn)
     writes = [_worded(w, samples) for w in plan.writes]
     await _settle(engine, plan.settle, writes, now_ms, count)
     if not plan.chosen:
         return
     requests = await _build(
-        engine, gate, plan, samples, changes, topics, redactor, now_ms, count, dry_run
+        engine, gate, plan, samples, changes, topics, names, redactor, now_ms, count, dry_run
     )
     if dry_run:
         for request in requests:
@@ -665,7 +666,8 @@ async def _build(
     plan: _Plan,
     samples: dict[int, list[Sample]],
     changes: dict[int, list[Change]],
-    topics: dict[int, list[str]],
+    topics: list[str],
+    names: list[str],
     redactor: Redactor,
     now_ms: int,
     count: _Count,
@@ -688,7 +690,8 @@ async def _build(
             model=model,
             timeout_s=float(settings.timeout_seconds),
             redactor=redactor,
-            topics=topics.get(request.issues[0].source_id, []),
+            topics=topics,
+            hide_names=names,
         )
         if settings.privacy != "strict":
             request.built = build()

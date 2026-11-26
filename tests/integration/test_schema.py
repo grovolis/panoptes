@@ -311,7 +311,7 @@ def test_migration_creates_exactly_the_declared_schema(tmp_path: Path) -> None:
         ("DROP INDEX ix_issues_status", "issues.indexes"),
         ("DROP INDEX ix_issue_samples_issue_id", "issue_samples.indexes"),
         ("DROP INDEX ix_issues_stream_id", "issues.indexes"),
-        ("DROP INDEX ix_issues_source_id_lower_topic", "issues.indexes"),
+        ("DROP INDEX ix_issues_lower_topic", "issues.indexes"),
         ("CREATE INDEX ix_extra ON runs (started_ms)", "runs.indexes"),
         ("DROP INDEX ux_issues_source_kind_key", "issues.indexes"),
         (

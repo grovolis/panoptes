@@ -188,10 +188,10 @@ test("J and K move focus to the next and previous row, from anywhere on the page
   open(
     [
       ...ROWS,
-      row({ id: 4, title: "Fan a", topic: "Fans", fold: "topic:1:fans" }),
-      row({ id: 5, title: "Fan b", topic: "Fans", fold: "topic:1:fans" }),
+      row({ id: 4, title: "Fan a", topic: "Fans", fold: "topic:fans" }),
+      row({ id: 5, title: "Fan b", topic: "Fans", fold: "topic:fans" }),
     ],
-    { folds: [{ key: "topic:1:fans", label: "Fans", count: 2 }] },
+    { folds: [{ key: "topic:fans", label: "Fans", count: 2, hosts: 1 }] },
     "/issues?group=host",
   );
   await shown();
@@ -211,7 +211,7 @@ test("J and K move focus to the next and previous row, from anywhere on the page
   key("j");
   // A fold is one stop, open or not; its members are not stops.
   const fold = document.activeElement as HTMLElement;
-  expect(fold.closest("li.lrow")).toHaveAttribute("data-fold", "topic:1:fans");
+  expect(fold.closest("li.lrow")).toHaveAttribute("data-fold", "topic:fans");
   fireEvent.click(fold);
   expect(document.querySelectorAll(".lfold-member")).toHaveLength(2);
   key("j");

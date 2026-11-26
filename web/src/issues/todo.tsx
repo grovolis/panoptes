@@ -6,7 +6,7 @@ import { Link } from "../router";
 import { Button } from "../ui";
 import type { IssueRow } from "./issue";
 import { groupAnchor } from "./head";
-import { GroupHead } from "./ledger";
+import { type Fold, GroupHead } from "./ledger";
 
 export type Bucket = "needs" | "live" | "wait" | "stopped" | "aside";
 
@@ -24,7 +24,7 @@ export type Card = {
   read: boolean;
   // Counted by the hub within this group only, so that a row is folded only
   // with relatives shown beside it.
-  folds: { key: string; label: string; count: number }[];
+  folds: Fold[];
   // The rows held with what was done that the hub's read of the group did
   // not return, which its depth leaves out.
   extra?: number[];

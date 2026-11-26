@@ -108,7 +108,7 @@ export type Filters = {
   // An observation, or a log pattern by its level; "" for every type.
   type: string;
   severity: string;
-  // A host's issues of one topic, reached from a fold or the issue page.
+  // The issues of one topic on any host, reached from a fold or the issue page.
   topic: string;
   group: Group;
 };
@@ -531,6 +531,13 @@ function itemsOf(issues: IssueRow[], folds: Fold[]): Item[] {
     items.push({ kind: "fold", fold, members: first });
   }
   return items;
+}
+
+// A fold that reaches more than one host: a pattern on several hosts always,
+// a topic when the hub found it on more than one.
+function holdsAcrossHosts(fold: Fold): boolean {
+  const kind = foldKind(fold.key);
+  return kind === "hosts" || (kind === "topic" && fold.hosts > 1);
 }
 
 function leadOf(item: Item): IssueRow {
@@ -1540,18 +1547,24 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
     }
   }
 
-  // Every related issue still open, whatever page it is on, resolved as one
-  // action of the list.
+  // Every related issue still open, on any host and whatever page it is on,
+  // resolved as one action of the list. The topic filter also finds a host's
+  // observations of itself as a whole, which share no topic's relation, so
+  // they are left out as the hub's count leaves them out.
   async function resolveRelated(issue: IssueRow) {
     const query = new URLSearchParams({
       status: "open",
-      source_id: String(issue.source.id),
       topic: issue.topic ?? "",
       limit: String(MAX_LIST),
     });
     try {
       const found = await api<Page>("GET", `/api/issues?${query.toString()}`);
-      await act(found.issues, { kind: "resolve" }, "bulk");
+      const related = found.issues.filter(
+        (other) =>
+          other.id !== issue.id &&
+          !(other.kind === "observation" && other.stream === null),
+      );
+      await act(related, { kind: "resolve" }, "bulk");
     } catch (caught) {
       setResult(messageOf(caught));
     }
@@ -2591,12 +2604,12 @@ function Listed(props: {
   // Ungrouped, every member is its own row: that is where a fold's link to
   // the rest of its kind leads. By host, each host's heading already names
   // where a pattern is seen, so a pattern on several hosts is a row under
-  // each.
+  // each; so is a topic that more than one host has.
   const items = itemsOf(
     props.page.issues,
     props.group === "none"
       ? []
-      : props.page.folds.filter((f) => foldKind(f.key) !== "hosts"),
+      : props.page.folds.filter((f) => !holdsAcrossHosts(f)),
   );
   const base = {
     kinds: props.kinds,

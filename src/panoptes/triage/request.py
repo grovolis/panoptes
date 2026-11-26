@@ -14,7 +14,7 @@ becomes one event a line, and a line of its body alone has nothing redaction kno
 import json
 import math
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -22,6 +22,7 @@ from typing import Any, Literal
 from panoptes.model.base import ModelRequest
 from panoptes.pipeline.normalise import TRUNCATED
 from panoptes.pipeline.redact import REDACTED, Redactor
+from panoptes.triage.privacy import find_private
 from panoptes.triage.prompt import FIXED, SCHEMA
 
 SAMPLE_BYTES = 2_048
@@ -45,6 +46,9 @@ _MASKED_DIGITS = ("<n>", "<hex>")
 _UPPER = re.compile(r"[A-Z]")
 _LOWER = re.compile(r"[a-z]")
 _DIGIT = re.compile(r"[0-9]")
+# Characters of the private use area, which stand for a name in a topic while it is hidden.
+_MARK_BASE = 0xF0000
+_MARKS = re.compile("[\U000f0000-\U000ffffd]")
 
 
 @dataclass(frozen=True)
@@ -100,17 +104,56 @@ class BuiltRequest:
 
 def _topic(
     topic: str,
-    source: str,
+    names: Collection[str],
     redacted: Callable[[str], str],
     hide: Callable[[str], str],
     hide_name: Callable[[str], str] | None,
 ) -> str:
     """A topic as sent. A model wrote it from text it saw hidden, and Strict maps it back, so
-    the source's name can be in it, which only `hide_name` knows to hide."""
+    any source's name can be in it, which only `hide_name` knows to hide."""
     value = redacted(topic)
-    if hide_name is not None and source:
-        value = re.sub(re.escape(source), lambda _: hide_name(source), value, flags=re.IGNORECASE)
-    return _cut(hide(value), TOPIC_BYTES)
+    by_lower = {name.lower(): name for name in names if name}
+    if hide_name is None or not by_lower:
+        return _cut(hide(value), TOPIC_BYTES)
+    # Each name found is held by a mark of its own while `hide` runs, so that `hide` reads the
+    # same text in the build that gathers what to number and in the one that sends; a name
+    # written out first would be read the second time as part of a hostname never numbered.
+    value = _MARKS.sub("\ufffd", value)
+    found: list[str] = []
+    parts: list[str] = []
+    position = 0
+    # Names inside an address or hostname are left to `hide`, which hides the whole of it.
+    for _, _, start, end in find_private(value):
+        parts.append(_marked(value[position:start], by_lower, found))
+        parts.append(value[start:end])
+        position = end
+    parts.append(_marked(value[position:], by_lower, found))
+    hidden = hide("".join(parts))
+    return _cut(
+        _MARKS.sub(lambda mark: hide_name(found[ord(mark.group(0)) - _MARK_BASE]), hidden),
+        TOPIC_BYTES,
+    )
+
+
+def _marked(text: str, by_lower: Mapping[str, str], found: list[str]) -> str:
+    """`text` with each name in it, longest first and in any case, as the mark of its place in
+    `found`. A name is matched as a run of characters, so that one run into other words still
+    goes."""
+    if not text:
+        return text
+    ordered = sorted(by_lower, key=len, reverse=True)
+    # One group for each name, so that what matched is known by its group and not by its case,
+    # which IGNORECASE folds further than `lower` does (the long s matches `s`).
+    pattern = re.compile("|".join(f"({re.escape(name)})" for name in ordered), re.IGNORECASE)
+
+    def mark(match: re.Match[str]) -> str:
+        # Every alternative is a group, so a match always has one.
+        name = by_lower[ordered[(match.lastindex or 1) - 1]]
+        if name not in found:
+            found.append(name)
+        return chr(_MARK_BASE + found.index(name))
+
+    return pattern.sub(mark, text)
 
 
 def redact_for_model(value: str, redactor: Redactor) -> str:
@@ -138,10 +181,12 @@ def build_request(
     hide: Callable[[str], str] = lambda text: text,
     hide_name: Callable[[str], str] | None = None,
     topics: Sequence[str] = (),
+    hide_names: Collection[str] = (),
 ) -> BuiltRequest:
     """`hide_name`, when given, hides the source's name whole in place of `hide`. `topics` are
-    the topics in use on the source, which a model wrote after reading its logs and so are
-    treated as any other string from outside."""
+    the topics in use on the hub, which a model wrote after reading the logs of any source and
+    so are treated as any other string from outside; under `hide_name` every name in
+    `hide_names`, and the source's own, is hidden in each."""
     if not groups:
         raise ValueError("A triage request needs at least one group.")
 
@@ -178,9 +223,8 @@ def build_request(
         "image": optional(stream.image),
     }
     if topics:
-        data["topics"] = [
-            _topic(topic, stream.source, redacted, hide, hide_name) for topic in topics
-        ]
+        names = {stream.source, *hide_names}
+        data["topics"] = [_topic(topic, names, redacted, hide, hide_name) for topic in topics]
     data["groups"] = [
         _group(label, group, text, lines) for label, group in zip(ids, groups, strict=True)
     ]

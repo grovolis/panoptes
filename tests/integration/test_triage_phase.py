@@ -1543,6 +1543,59 @@ async def test_the_request_lists_the_topics_of_the_source_still_open(world: Worl
     assert "topics" not in world.data(2) or "Database unreachable" not in world.data(2)["topics"]
 
 
+async def other_source_issue(world: World, name: str, topic: str) -> None:
+    """An open log issue with `topic` on a second Docker host, which this pass does not read."""
+    async with world.engine.begin() as conn:
+        source_id = (
+            await conn.execute(
+                sa.insert(schema.sources)
+                .values(
+                    kind="docker_local",
+                    name=name,
+                    config={},
+                    created_ms=T0 - 10 * DAY,
+                    learning_until_ms=T0 - 7 * DAY,
+                )
+                .returning(schema.sources.c.id)
+            )
+        ).scalar_one()
+        await conn.execute(
+            sa.insert(schema.issues).values(
+                source_id=source_id,
+                kind="log",
+                key=f"log:{name}-synthetic",
+                title="backup job exited with <n>",
+                status="open",
+                first_seen_ms=T0 - DAY,
+                last_seen_ms=T0 - MIN,
+                count=3,
+                episode_started_ms=T0 - DAY,
+                returns=[],
+                topic=topic,
+            )
+        )
+
+
+async def test_a_request_carries_other_hosts_topics(world: World) -> None:
+    await world.configure()
+    await other_source_issue(world, "nas-a", "Backups failing")
+    world.add("app", [err("backup job exited with 2")])
+    await world.run(T0)
+    assert len(world.model.requests) == 1
+    assert world.data()["stream"]["source"] == "local"
+    assert world.data()["topics"] == ["Backups failing"]
+
+
+async def test_strict_hides_every_hosts_name_in_the_topics_sent(world: World) -> None:
+    await world.configure(privacy="strict")
+    await other_source_issue(world, "nas-a", "NAS-A backups failing")
+    world.add("app", [err("backup job exited with 2")])
+    await world.run(T0)
+    [topic] = world.data()["topics"]
+    assert "nas-a" not in topic.lower()
+    assert topic.endswith(" backups failing") and topic.startswith("host-")
+
+
 async def test_open_issues_without_a_topic_get_one_and_nothing_else_changes(world: World) -> None:
     await world.configure()
     world.add("app", [err("app cannot reach its database")])
