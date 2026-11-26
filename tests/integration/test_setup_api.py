@@ -288,6 +288,7 @@ async def test_setup_ends_signed_in_with_recovery_codes(
         "passkey": False,
         "passkeys_possible": False,
         "via": "password",
+        "proxy_mismatch": None,
     }
     async with engine.connect() as conn:
         account = await get_account(conn, BOX)

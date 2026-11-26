@@ -1,6 +1,6 @@
 import pytest
 
-from panoptes.api.auth import lockout_key
+from panoptes.auth.throttle import lockout_key
 
 
 @pytest.mark.parametrize(

@@ -68,7 +68,7 @@ def _wall_clock_ms() -> int:
 
 async def _invalid_request(_request: Request, _error: Exception) -> JSONResponse:
     # FastAPI's own answer lists each field with the value given, which may be a password.
-    return JSONResponse(status_code=422, content={"detail": "The request is not valid."})
+    return JSONResponse(status_code=422, content={"detail": auth.NOT_VALID})
 
 
 def hub_notifier(
@@ -237,7 +237,10 @@ def create_app(
     app.state.address_locks = weakref.WeakValueDictionary()
     app.add_middleware(Guard)
     # Added after the guard, so that it is outermost and the guard sees the client it names.
-    app.add_middleware(Forwarded, trusted=settings.trusted_proxies)
+    # The secret only while sign-in through a proxy is on; half set up, today's rule stands.
+    proxy = app.state.proxy
+    secret = proxy.secret if proxy is not None else None
+    app.add_middleware(Forwarded, trusted=settings.trusted_proxies, secret=secret)
     app.add_exception_handler(RequestValidationError, _invalid_request)
     app.include_router(health.router)
     app.include_router(auth.router)

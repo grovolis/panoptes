@@ -2,7 +2,6 @@
 
 import asyncio
 import hmac
-import ipaddress
 import json
 import logging
 import unicodedata
@@ -17,7 +16,14 @@ from pydantic import AfterValidator, BaseModel, StringConstraints, model_validat
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from panoptes.api.guard import SIGN_IN_FIRST, clear_cookie, client_address, set_cookie
+from panoptes.api.guard import (
+    MISMATCH_KEY,
+    PROXY_MISMATCH,
+    SIGN_IN_FIRST,
+    clear_cookie,
+    client_address,
+    set_cookie,
+)
 from panoptes.auth.codes import code_hash, looks_like_totp, new_recovery_codes
 from panoptes.auth.passkeys import (
     Party,
@@ -27,12 +33,14 @@ from panoptes.auth.passkeys import (
     verify_assertion,
 )
 from panoptes.auth.passwords import check_password, hash_password, needs_rehash, verify_password
+from panoptes.auth.proxy import ProxySettings
 from panoptes.auth.sessions import CSRF_COOKIE, LIFETIME_MS, SESSION_COOKIE, new_token, token_hash
-from panoptes.auth.throttle import GlobalLimit, after_failure, locked_for_ms
+from panoptes.auth.throttle import GlobalLimit, after_failure, locked_for_ms, lockout_key
 from panoptes.auth.totp import verify_code
 from panoptes.store.auth import (
     VIA_PASSKEY,
     VIA_PASSWORD,
+    VIA_PROXY,
     Account,
     StoredSession,
     Via,
@@ -61,6 +69,10 @@ REFUSED = "The user name, password or code is not right."
 # challenges until the owner's own was dropped. 409, not 401, since nobody's session has ended.
 CHALLENGE_GONE = "That took too long. Try again."
 CURRENT_REFUSED = "The current password is not right."
+CONFIRM_REFUSED = "The password, code or passkey is not right."
+FACTOR_REFUSED = "The code or passkey is not right."
+NOT_VALID = "The request is not valid."
+PROXY_SIGN_OUT = "You're signed in through your proxy. Sign out there to sign out of Panoptes."
 
 # Bounds well above any real value, so that an oversized body is refused before any work.
 UserName = Annotated[str, StringConstraints(max_length=64)]
@@ -103,30 +115,27 @@ class SignIn(BaseModel):
         return self
 
 
-class PasswordChange(BaseModel):
-    current_password: Password
-    new_password: Password
+class Confirmation(BaseModel):
+    """What confirms the owner again before a change to the account.
 
-
-class PasswordCheck(BaseModel):
-    password: Password
-
-
-def lockout_key(address: str) -> str:
-    """What a client's failures are counted under: its IPv4 address, or its IPv6 /64 network.
-
-    A single IPv6 client can use any address in its /64, so counting each address separately would
-    give it as many free guesses as it likes. An IPv4-mapped address is the IPv4 client it is.
+    The password on a session opened by password or passkey, as before. On a session the proxy
+    opened, a code or a passkey in its place, since an owner the proxy signed in may not know the
+    password. Which shape fits is the session's to say, so the route checks it, not the model.
     """
-    try:
-        parsed = ipaddress.ip_address(address)
-    except ValueError:
-        return address
-    if isinstance(parsed, ipaddress.IPv6Address):
-        if parsed.ipv4_mapped is not None:
-            return str(parsed.ipv4_mapped)
-        return str(ipaddress.ip_network((parsed, 64), strict=False))
-    return str(parsed)
+
+    password: Password | None = None
+    code: Code | None = None
+    passkey: PasskeyAnswer | None = None
+
+
+class PasswordChange(BaseModel):
+    current_password: Password | None = None
+    new_password: Password
+    code: Code | None = None
+    passkey: PasskeyAnswer | None = None
+
+    def confirmation(self) -> Confirmation:
+        return Confirmation(password=self.current_password, code=self.code, passkey=self.passkey)
 
 
 def lockout_address(request: Request) -> str:
@@ -259,12 +268,20 @@ async def auth_state(request: Request) -> JSONResponse:
             "passkey": passkey,
             "passkeys_possible": party is not None,
             "via": session.via if session is not None else None,
+            "proxy_mismatch": _mismatch(request),
         }
     )
     # A signed-out page needs a token to send with the sign-in, before there is a session.
     if session is None and not cookie:
         set_cookie(response, request, CSRF_COOKIE, csrf, max_age=None)
     return response
+
+
+def _mismatch(request: Request) -> str | None:
+    proxy: ProxySettings | None = request.app.state.proxy
+    if proxy is None or request.scope.get(MISMATCH_KEY) is not True:
+        return None
+    return PROXY_MISMATCH.format(header=proxy.header)
 
 
 @router.post("/api/auth/sign-in")
@@ -408,6 +425,9 @@ def signed_in(
 @router.post("/api/auth/sign-out", status_code=204)
 async def sign_out(request: Request) -> Response:
     session = session_of(request)
+    if session.via == VIA_PROXY:
+        # The proxy would sign the owner straight back in on the next request.
+        raise HTTPException(status_code=409, detail=PROXY_SIGN_OUT)
     async with request.app.state.engine.begin() as conn:
         await delete_session(conn, session.id)
     response = Response(status_code=204)
@@ -417,7 +437,12 @@ async def sign_out(request: Request) -> Response:
 
 @router.post("/api/auth/sign-out-everywhere", status_code=204)
 async def sign_out_everywhere(request: Request) -> Response:
-    session_of(request)
+    session = session_of(request)
+    if session.via == VIA_PROXY:
+        # This one would only be opened again by the proxy, so it is kept and the page says so.
+        async with request.app.state.engine.begin() as conn:
+            await delete_sessions(conn, keep=session.id)
+        return Response(status_code=204)
     async with request.app.state.engine.begin() as conn:
         await delete_sessions(conn)
     response = Response(status_code=204)
@@ -425,8 +450,30 @@ async def sign_out_everywhere(request: Request) -> Response:
     return response
 
 
-async def confirm_password(request: Request, password: str) -> tuple[Account, int]:
-    """The account, once the signed-in owner has given its password again, and the time."""
+async def confirm_owner(
+    request: Request,
+    session: StoredSession,
+    given: Confirmation,
+    *,
+    with_factor: bool = False,
+    removing: int | None = None,
+    refused: str = CURRENT_REFUSED,
+) -> tuple[Account, int]:
+    """The account, once the signed-in owner has confirmed who they are again, and the time.
+
+    Every part is checked as one, so that a stolen session learns nothing from which was wrong,
+    and every refusal counts toward the lockout, so that it makes no free guesses. `with_factor`
+    asks a session opened by password or passkey for a second factor beside the password. The
+    passkey being removed is no proof: it may be the one lost.
+    """
+    factors = (given.code is not None) + (given.passkey is not None)
+    by_proxy = session.via == VIA_PROXY
+    if by_proxy:
+        fits = given.password is None and factors == 1
+    else:
+        fits = given.password is not None and factors == int(with_factor)
+    if not fits:
+        raise HTTPException(status_code=422, detail=NOT_VALID)
     state = request.app.state
     address = lockout_address(request)
     async with serialised(request, address):
@@ -439,17 +486,31 @@ async def confirm_password(request: Request, password: str) -> tuple[Account, in
         wait_ms = locked_for_ms(failures, now_ms)
         if wait_ms:
             raise too_many_attempts(wait_ms)
-        if not await verify_password(account.password_hash, password):
-            # A stolen session must not make a free guess at the password.
+        challenge = (
+            None
+            if given.passkey is None
+            else state.challenges.take(given.passkey.challenge_id, "confirm", bound=session.id)
+        )
+        proved = True
+        if given.password is not None:
+            proved = await verify_password(account.password_hash, given.password)
+        if proved and given.code is not None:
+            proved = await spend_code(request, account, given.code, now_ms)
+        elif proved and given.passkey is not None:
+            used = await prove_passkey(request, given.passkey.credential, challenge, now_ms)
+            proved = used is not None and used != removing
+        if not proved:
             await record_failure(request, address, now_ms)
-            raise HTTPException(status_code=403, detail=CURRENT_REFUSED)
+            raise HTTPException(status_code=403, detail=FACTOR_REFUSED if by_proxy else refused)
+        async with state.engine.begin() as conn:
+            await clear_failures(conn, address)
     return account, now_ms
 
 
 @router.post("/api/account/password", status_code=204)
 async def change_password(body: PasswordChange, request: Request) -> Response:
     session = session_of(request)
-    account, now_ms = await confirm_password(request, body.current_password)
+    account, now_ms = await confirm_owner(request, session, body.confirmation())
     problem = check_password(body.new_password, username=account.username)
     if problem is not None:
         raise HTTPException(status_code=422, detail=problem)
@@ -463,9 +524,9 @@ async def change_password(body: PasswordChange, request: Request) -> Response:
 
 
 @router.post("/api/account/recovery-codes")
-async def new_codes(body: PasswordCheck, request: Request) -> JSONResponse:
-    session_of(request)
-    _account, now_ms = await confirm_password(request, body.password)
+async def new_codes(body: Confirmation, request: Request) -> JSONResponse:
+    session = session_of(request)
+    _account, now_ms = await confirm_owner(request, session, body)
     codes = new_recovery_codes()
     async with request.app.state.engine.begin() as conn:
         await replace_recovery_codes(conn, [code_hash(code) for code in codes], now_ms)

@@ -15,9 +15,27 @@ from starlette.status import WS_1008_POLICY_VIOLATION
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from starlette.websockets import WebSocketClose
 
-from panoptes.api.forwarded import PEER_KEY
-from panoptes.auth.sessions import CSRF_COOKIE, SESSION_COOKIE, TOUCH_EVERY_MS, token_hash
-from panoptes.store.auth import StoredSession, get_session, touch_session
+from panoptes.api.forwarded import PEER_KEY, PROXIED_KEY
+from panoptes.auth.proxy import ProxySettings
+from panoptes.auth.sessions import (
+    CSRF_COOKIE,
+    LIFETIME_MS,
+    SESSION_COOKIE,
+    TOUCH_EVERY_MS,
+    new_token,
+    token_hash,
+)
+from panoptes.auth.throttle import lockout_key
+from panoptes.store.auth import (
+    VIA_PROXY,
+    StoredSession,
+    clear_failures,
+    create_session,
+    delete_session,
+    get_session,
+    get_username,
+    touch_session,
+)
 
 PUBLIC: frozenset[tuple[str, str]] = frozenset(
     {
@@ -37,6 +55,20 @@ CROSS_SITE = "Cross-site request refused. The hub's log says why."
 OUT_OF_DATE = "This page is out of date. Reload it and try again."
 SIGN_IN_FIRST = "Sign in first."
 TOO_LARGE = "The request is too large."
+PROXY_IGNORED = (
+    "A request carried {header} without the proxy's secret, or from an address that is not a "
+    "trusted proxy, so it was treated as any other."
+)
+PROXY_MISMATCH = (
+    "Your proxy signed you in as a user Panoptes does not have. The name in {header} must match "
+    "the Panoptes account's user name exactly."
+)
+
+# Set, to True, when the proxy vouched for a name that is not the account's, so that the sign-in
+# page can say why it is shown.
+MISMATCH_KEY = "panoptes.proxy_mismatch"
+# Anyone who reaches the hub can send the user header, so its warning must not flood the log.
+IGNORED_EVERY_MS = 60_000
 
 # Far above any body the web app sends, so that nothing is hashed, parsed or stored for a body
 # that no page would send. The settings route keeps a smaller limit of its own.
@@ -179,11 +211,44 @@ def _declared_too_large(request: Request) -> bool:
     return declared.isascii() and declared.isdigit() and int(declared) > MAX_BODY_BYTES
 
 
+def _user_values(scope: Scope, header: str) -> list[bytes]:
+    # From the raw headers, since Starlette's own reading would hide a second copy.
+    name = header.lower().encode()
+    return [value for key, value in scope["headers"] if key == name]
+
+
+def _named(values: list[bytes]) -> bool:
+    # A blank value names no one, so it is no header at all.
+    return len(values) > 1 or (len(values) == 1 and bool(values[0].strip()))
+
+
+def _cookies(request: Request, token: str | None) -> list[tuple[bytes, bytes]]:
+    """The Set-Cookie headers sign-in sends for a new session, or sign-out for none."""
+    response = Response()
+    if token is None:
+        clear_cookie(response, request, SESSION_COOKIE)
+    else:
+        set_cookie(response, request, SESSION_COOKIE, token, max_age=LIFETIME_MS // 1000)
+    return [(key, value) for key, value in response.raw_headers if key == b"set-cookie"]
+
+
+def _with_cookies(send: Send, cookies: list[tuple[bytes, bytes]]) -> Send:
+    async def wrapped(message: Message) -> None:
+        if message["type"] == "http.response.start":
+            # First, so that a cookie the route sets itself, as a sign-in does, comes after and
+            # wins.
+            message["headers"] = [*cookies, *message.get("headers", [])]
+        await send(message)
+
+    return wrapped
+
+
 class Guard:
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
         # Each explanation is logged once, so that a page retrying cannot flood the log.
         self._explained: set[str] = set()
+        self._ignored_ms: int | None = None
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] not in {"http", "websocket"} or not scope["path"].startswith("/api/"):
@@ -201,6 +266,7 @@ class Guard:
             await _refuse(413, TOO_LARGE)(scope, receive, send)
             return
         session = await _session(request)
+        session, send = await self._vouch(request, session, send)
         scope.setdefault("state", {})["session"] = session
 
         method = request.method
@@ -224,6 +290,88 @@ class Guard:
             await _refuse(401, SIGN_IN_FIRST)(scope, receive, send)
             return
         await self.app(scope, _bounded(receive), send)
+
+    async def _vouch(
+        self, request: Request, session: StoredSession | None, send: Send
+    ) -> tuple[StoredSession | None, Send]:
+        """The session after the proxy's say-so, and the send that hands over any change to it.
+
+        A proxy session lasts only while the proxy vouches for the same name on every request,
+        so that signing out of the proxy signs out of Panoptes. A session opened any other way is
+        never touched: a request straight to the hub is the way back when the proxy breaks. No
+        failure is counted for anything here, or anyone on the proxy's network could lock the
+        owner out.
+        """
+        state = request.app.state
+        proxy: ProxySettings | None = state.proxy
+        scope = request.scope
+        proxied = proxy is not None and scope.get(PROXIED_KEY) is True
+        values = _user_values(scope, proxy.header) if proxy is not None else []
+        if proxy is not None and not proxied and _named(values):
+            self._tell_ignored(state.clock(), proxy.header)
+        vouched_for = False
+        if proxied and _named(values):
+            if len(values) == 1 and await _is_owner(request, values[0]):
+                vouched_for = True
+            elif session is None or session.via == VIA_PROXY:
+                # Said only to a page left signed out, which shows the sign-in form.
+                scope[MISMATCH_KEY] = True
+        if session is not None and session.via == VIA_PROXY and not vouched_for:
+            await _end(request, session)
+            return None, _with_cookies(send, _cookies(request, None))
+        if session is None and vouched_for:
+            opened = await _open(request)
+            if opened is not None:
+                token, session = opened
+                return session, _with_cookies(send, _cookies(request, token))
+        return session, send
+
+    def _tell_ignored(self, now_ms: int, header: str) -> None:
+        if self._ignored_ms is not None and now_ms - self._ignored_ms < IGNORED_EVERY_MS:
+            return
+        self._ignored_ms = now_ms
+        # The header's name as configured, never its value.
+        logger.warning(PROXY_IGNORED.format(header=header))
+
+
+async def _is_owner(request: Request, value: bytes) -> bool:
+    try:
+        async with request.app.state.engine.connect() as conn:
+            username = await get_username(conn)
+    except SQLAlchemyError as error:
+        logger.warning("The account could not be read (%s).", error.__class__.__name__)
+        return False
+    if username is None:
+        return False
+    # Exactly the stored name, in its case: the proxy's user directory decides who it is, and a
+    # folded match would let a second user whose name differs only in case sign in as the owner.
+    return hmac.compare_digest(value.strip(), username.encode())
+
+
+async def _open(request: Request) -> tuple[str, StoredSession] | None:
+    """A session for the owner the proxy vouched for, as its token and the session."""
+    state = request.app.state
+    now_ms: int = state.clock()
+    token, csrf = new_token(), new_token()
+    address = lockout_key(client_address(request))
+    try:
+        async with state.engine.begin() as conn:
+            await clear_failures(conn, address)
+            await create_session(conn, token_hash(token), csrf, now_ms, via=VIA_PROXY)
+    except SQLAlchemyError as error:
+        logger.warning("A session could not be opened (%s).", error.__class__.__name__)
+        return None
+    state.known_addresses.remember(address, now_ms)
+    return token, StoredSession(token_hash(token), csrf, now_ms, now_ms, VIA_PROXY)
+
+
+async def _end(request: Request, session: StoredSession) -> None:
+    try:
+        async with request.app.state.engine.begin() as conn:
+            await delete_session(conn, session.id)
+    except SQLAlchemyError as error:
+        # Signed out for this request all the same; the next one tries again.
+        logger.warning("A session could not be ended (%s).", error.__class__.__name__)
 
 
 def _refuse(status: int, detail: str) -> JSONResponse:
