@@ -30,6 +30,7 @@ from panoptes.api import (
 )
 from panoptes.api import settings as settings_routes
 from panoptes.api import sources as source_routes
+from panoptes.api.forwarded import Forwarded
 from panoptes.api.guard import Guard
 from panoptes.api.setup import PendingSetups, announce_setup
 from panoptes.api.static import mount_web
@@ -224,6 +225,8 @@ def create_app(
     # it.
     app.state.address_locks = weakref.WeakValueDictionary()
     app.add_middleware(Guard)
+    # Added after the guard, so that it is outermost and the guard sees the client it names.
+    app.add_middleware(Forwarded, trusted=settings.trusted_proxies)
     app.add_exception_handler(RequestValidationError, _invalid_request)
     app.include_router(health.router)
     app.include_router(auth.router)
