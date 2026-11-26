@@ -196,22 +196,43 @@ async def test_a_proxied_post_with_no_session_writes_no_session(
     assert await session_vias(engine) == []
 
 
-async def test_a_password_sign_in_over_a_hostname_that_sends_the_secret_and_no_user(
-    proxy: AsyncClient, account: Owner, engine: AsyncEngine
+@pytest.mark.parametrize("with_secret", [True, False])
+async def test_the_way_back_through_a_second_hostname_needs_the_secret(
+    proxy_app: FastAPI, account: Owner, engine: AsyncEngine, with_secret: bool
 ) -> None:
-    # The way back: a second hostname on the proxy that sends the secret but never a user, so
-    # its forwarded scheme is believed and no name is vouched for.
-    headers = vouched(None)
-    r = await post(
-        proxy,
-        "/api/auth/sign-in",
-        {"username": account.username, "password": account.password, "code": account.code()},
-        headers,
-    )
-    assert r.status_code == 200, r.text
-    assert "secure" in session_cookie(r)
-    assert (await state(proxy, headers))["via"] == "password"
-    assert await session_vias(engine) == ["password"]
+    # A second hostname on the proxy that sends the secret but never a user. The connection is
+    # plain HTTP, as from a proxy to the hub, so the scheme is https only if the hub believes the
+    # proxy's X-Forwarded-Proto, which it does only with the secret.
+    headers = vouched(None, secret=SECRET if with_secret else None)
+    transport = ASGITransport(app=proxy_app, client=(PROXY, 50000))
+    async with AsyncClient(
+        transport=transport, base_url="http://hub.example.test", headers={"Origin": ORIGIN}
+    ) as client:
+        r = await client.get("/api/auth/state", headers=headers)
+        assert r.status_code == 200, r.text
+        token = r.json()["csrf"]
+        # httpx keeps a Secure cookie from an http:// answer but never sends it back over one.
+        given = "; ".join(
+            f"{name}={value}"
+            for name, value in r.cookies.items()
+            if name in {"panoptes_csrf", "panoptes_session"}
+        )
+        r = await client.post(
+            "/api/auth/sign-in",
+            json={
+                "username": account.username,
+                "password": account.password,
+                "code": account.code(),
+            },
+            headers=[*headers, ("X-CSRF-Token", token), ("Cookie", given)],
+        )
+    if with_secret:
+        assert r.status_code == 200, r.text
+        assert "secure" in session_cookie(r)
+        assert await session_vias(engine) == ["password"]
+    else:
+        assert r.status_code == 403
+        assert await session_vias(engine) == []
 
 
 async def test_untrusted_peer_with_right_secret_is_not_signed_in(
