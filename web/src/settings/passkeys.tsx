@@ -13,6 +13,7 @@ import {
   useAction,
 } from "../ui";
 import { ConfirmBox, RowButton, SecretField, take } from "./channels";
+import { CODE_LABEL, FactorField, takeFactor } from "./factor";
 
 // The hub's own sentence for a hostname that cannot hold passkeys. The list
 // does not carry it, so it is kept here word for word.
@@ -24,7 +25,6 @@ const NAME_RULE = "A passkey's name is 1 to 60 characters.";
 const NO_BROWSER = "This browser cannot make passkeys.";
 const LAST_ONE =
   "That was your last passkey. You sign in with your password and code, as before.";
-const CODE_LABEL = "Code from your authenticator or a recovery code";
 
 type Passkey = {
   id: number;
@@ -47,10 +47,17 @@ export function suggestedName(userAgent: string, touchPoints: number): string {
 }
 
 function AddPasskey(props: {
+  // The session was opened by the proxy, so a code or another passkey stands
+  // in for the password.
+  proxy: boolean;
+  // Another passkey made at this address, which may be that proof.
+  canPasskey: boolean;
   onAdded: (passkey: Passkey) => void;
   onCancel: () => void;
 }) {
   const password = useRef<HTMLInputElement>(null);
+  const code = useRef<HTMLInputElement>(null);
+  const [withPasskey, setWithPasskey] = useState(false);
   // Held between the ceremony and the name; neither is secret once made.
   const [made, setMade] = useState<{
     challenge: string;
@@ -64,12 +71,20 @@ function AddPasskey(props: {
   function begin(event: Event) {
     event.preventDefault();
     if (busy) return;
-    const typed = take(password);
     void run(async () => {
+      let confirmed: object;
+      if (props.proxy) {
+        const factor = await takeFactor(code, withPasskey);
+        // Cancelled: the owner's choice, so nothing is said.
+        if (factor === null) return;
+        confirmed = factor;
+      } else {
+        confirmed = { password: take(password) };
+      }
       const started = await api<Started>(
         "POST",
         "/api/account/passkeys/options",
-        { password: typed },
+        confirmed,
       );
       const credential = await create(started.options);
       // Cancelled: the owner's choice, so nothing is said.
@@ -129,11 +144,28 @@ function AddPasskey(props: {
   return (
     <ConfirmBox key="password" title="Add a passkey" onCancel={props.onCancel}>
       <form class="stack" onSubmit={begin}>
-        <SecretField
-          label="Password"
-          inputRef={password}
-          hint="Your device then asks for the passkey it will keep."
-        />
+        {props.proxy ? (
+          <>
+            <FactorField
+              inputRef={code}
+              withPasskey={withPasskey}
+              canPasskey={props.canPasskey}
+              action="Continue"
+              onSwitch={() => {
+                setWithPasskey(!withPasskey);
+              }}
+            />
+            <p class="hint">
+              Your device then asks for the passkey it will keep.
+            </p>
+          </>
+        ) : (
+          <SecretField
+            label="Password"
+            inputRef={password}
+            hint="Your device then asks for the passkey it will keep."
+          />
+        )}
         <ErrorAlert message={error} />
         <div class="actions">
           <Button type="submit" primary disabled={busy}>
@@ -188,6 +220,8 @@ function RemoveForm(props: {
   passkey: Passkey;
   // Another passkey made at this address, which may stand in for the code.
   usePasskey: boolean;
+  // A session the proxy opened gives a code or a passkey and no password.
+  proxy: boolean;
   onRemoved: (left: number) => void;
   onCancel: () => void;
 }) {
@@ -211,14 +245,14 @@ function RemoveForm(props: {
         // Cancelled: the password stays typed for the next try.
         if (credential === null) return;
         const answer = await api<{ left: number }>("POST", path, {
-          password: take(password),
+          ...(props.proxy ? {} : { password: take(password) }),
           passkey: { challenge_id: started.challenge_id, credential },
         });
         props.onRemoved(answer.left);
         return;
       }
       const answer = await api<{ left: number }>("POST", path, {
-        password: take(password),
+        ...(props.proxy ? {} : { password: take(password) }),
         code: take(code),
       });
       props.onRemoved(answer.left);
@@ -235,7 +269,7 @@ function RemoveForm(props: {
           Panoptes checks it is you first. A passkey cannot prove that for
           itself, since it may be the one you have lost.
         </p>
-        <SecretField label="Password" inputRef={password} />
+        {!props.proxy && <SecretField label="Password" inputRef={password} />}
         {withPasskey ? (
           <p class="hint">
             Your device asks for another passkey when you press Remove passkey.
@@ -267,6 +301,7 @@ function RemoveForm(props: {
 function PasskeyRow(props: {
   passkey: Passkey;
   usePasskey: boolean;
+  proxy: boolean;
   onRenamed: (passkey: Passkey) => void;
   onRemoved: (left: number) => void;
 }) {
@@ -342,6 +377,7 @@ function PasskeyRow(props: {
         <RemoveForm
           passkey={passkey}
           usePasskey={props.usePasskey}
+          proxy={props.proxy}
           onRemoved={props.onRemoved}
           onCancel={close}
         />
@@ -350,7 +386,7 @@ function PasskeyRow(props: {
   );
 }
 
-export function PasskeysPanel() {
+export function PasskeysPanel(props: { proxy: boolean }) {
   const [listed, setListed] = useState<Listed | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -421,6 +457,7 @@ export function PasskeysPanel() {
                   <PasskeyRow
                     key={passkey.id}
                     passkey={passkey}
+                    proxy={props.proxy}
                     usePasskey={
                       works &&
                       passkeys.some(
@@ -470,6 +507,8 @@ export function PasskeysPanel() {
             )}
             {adding && (
               <AddPasskey
+                proxy={props.proxy}
+                canPasskey={works && passkeys.some((one) => one.here)}
                 onAdded={(added) => {
                   change((all) => [...all, added]);
                   setAdding(false);

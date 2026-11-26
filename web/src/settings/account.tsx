@@ -1,6 +1,7 @@
-import { useState } from "preact/hooks";
+import { useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
+import { passkeysWork } from "../auth/webauthn";
 import { RecoveryCodes } from "../recovery-codes";
 import {
   Button,
@@ -10,9 +11,24 @@ import {
   TextField,
   useAction,
 } from "../ui";
+import { FactorField, takeFactor } from "./factor";
 import { PasskeysPanel } from "./passkeys";
 
-function ChangePassword() {
+// The hub's own sentence, kept word for word.
+export const PROXY_SIGN_OUT =
+  "You're signed in through your proxy. Sign out there to sign out of Panoptes.";
+
+// How the owner got in. A session the proxy opened may not know the password,
+// so it confirms with a code or a passkey instead.
+export type Via = "password" | "passkey" | "proxy" | null;
+
+// Whether the browser can offer a passkey the hub says exists for this address.
+type Session = { via: Via; passkey: boolean };
+
+function ChangePassword(props: { session: Session }) {
+  const proxy = props.session.via === "proxy";
+  const code = useRef<HTMLInputElement>(null);
+  const [withPasskey, setWithPasskey] = useState(false);
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [again, setAgain] = useState("");
@@ -27,8 +43,16 @@ function ChangePassword() {
       return;
     }
     void run(async () => {
+      let confirmed: object;
+      if (proxy) {
+        const factor = await takeFactor(code, withPasskey);
+        if (factor === null) return;
+        confirmed = factor;
+      } else {
+        confirmed = { current_password: current };
+      }
       await api("POST", "/api/account/password", {
-        current_password: current,
+        ...confirmed,
         new_password: next,
       });
       setCurrent("");
@@ -41,14 +65,16 @@ function ChangePassword() {
   return (
     <Panel title="Change password">
       <form class="body stack narrow-form" onSubmit={submit}>
-        <TextField
-          label="Current password"
-          type="password"
-          value={current}
-          onInput={setCurrent}
-          autocomplete="current-password"
-          required
-        />
+        {!proxy && (
+          <TextField
+            label="Current password"
+            type="password"
+            value={current}
+            onInput={setCurrent}
+            autocomplete="current-password"
+            required
+          />
+        )}
         <TextField
           label="New password"
           type="password"
@@ -66,6 +92,17 @@ function ChangePassword() {
           autocomplete="new-password"
           required
         />
+        {proxy && (
+          <FactorField
+            inputRef={code}
+            withPasskey={withPasskey}
+            canPasskey={props.session.passkey && passkeysWork()}
+            action="Change password"
+            onSwitch={() => {
+              setWithPasskey(!withPasskey);
+            }}
+          />
+        )}
         <ErrorAlert message={error} />
         {done && (
           <p role="status" class="notice ok">
@@ -83,7 +120,10 @@ function ChangePassword() {
   );
 }
 
-function NewRecoveryCodes() {
+function NewRecoveryCodes(props: { session: Session }) {
+  const proxy = props.session.via === "proxy";
+  const code = useRef<HTMLInputElement>(null);
+  const [withPasskey, setWithPasskey] = useState(false);
   const [password, setPassword] = useState("");
   const [codes, setCodes] = useState<string[] | null>(null);
   const { busy, error, run } = useAction();
@@ -92,10 +132,18 @@ function NewRecoveryCodes() {
     event.preventDefault();
     setCodes(null);
     void run(async () => {
+      let confirmed: object;
+      if (proxy) {
+        const factor = await takeFactor(code, withPasskey);
+        if (factor === null) return;
+        confirmed = factor;
+      } else {
+        confirmed = { password };
+      }
       const made = await api<{ recovery_codes: string[] }>(
         "POST",
         "/api/account/recovery-codes",
-        { password },
+        confirmed,
       );
       setPassword("");
       setCodes(made.recovery_codes);
@@ -106,14 +154,26 @@ function NewRecoveryCodes() {
     <Panel title="New recovery codes">
       <form class="body stack narrow-form" onSubmit={submit}>
         <p class="muted">Makes ten new codes to replace the ones you have.</p>
-        <TextField
-          label="Password"
-          type="password"
-          value={password}
-          onInput={setPassword}
-          autocomplete="current-password"
-          required
-        />
+        {proxy ? (
+          <FactorField
+            inputRef={code}
+            withPasskey={withPasskey}
+            canPasskey={props.session.passkey && passkeysWork()}
+            action="Make new recovery codes"
+            onSwitch={() => {
+              setWithPasskey(!withPasskey);
+            }}
+          />
+        ) : (
+          <TextField
+            label="Password"
+            type="password"
+            value={password}
+            onInput={setPassword}
+            autocomplete="current-password"
+            required
+          />
+        )}
         <ErrorAlert message={error} />
         <div class="actions">
           <Button type="submit" disabled={busy}>
@@ -134,34 +194,64 @@ function NewRecoveryCodes() {
   );
 }
 
-function SignOut(props: { onLeave: () => void }) {
+function SignOut(props: { via: Via; onLeave: () => void }) {
+  const proxy = props.via === "proxy";
+  const [others, setOthers] = useState(false);
   const { busy, error, run } = useAction();
   function leave(path: string) {
+    setOthers(false);
     void run(async () => {
       await api("POST", path);
       props.onLeave();
     });
   }
+  // The proxy would sign this session straight back in, so it is kept and the
+  // hub's own refusal is never asked for.
+  function leaveOthers() {
+    setOthers(false);
+    void run(async () => {
+      await api("POST", "/api/auth/sign-out-everywhere");
+      setOthers(true);
+    });
+  }
   return (
     <Panel title="Sign out">
       <div class="body stack">
-        <p class="muted">
-          Signing out everywhere also ends the sessions in other browsers.
-        </p>
+        {proxy ? (
+          <>
+            <p class="muted">{PROXY_SIGN_OUT}</p>
+            <p class="muted">
+              Signing out everywhere ends the sessions in other browsers. This
+              session stays, since your proxy signed you in.
+            </p>
+          </>
+        ) : (
+          <p class="muted">
+            Signing out everywhere also ends the sessions in other browsers.
+          </p>
+        )}
         <ErrorAlert message={error} />
+        {others && (
+          <p role="status" class="notice ok">
+            Every other session has been signed out.
+          </p>
+        )}
         <div class="actions">
+          {!proxy && (
+            <Button
+              disabled={busy}
+              onClick={() => {
+                leave("/api/auth/sign-out");
+              }}
+            >
+              Sign out
+            </Button>
+          )}
           <Button
             disabled={busy}
             onClick={() => {
-              leave("/api/auth/sign-out");
-            }}
-          >
-            Sign out
-          </Button>
-          <Button
-            disabled={busy}
-            onClick={() => {
-              leave("/api/auth/sign-out-everywhere");
+              if (proxy) leaveOthers();
+              else leave("/api/auth/sign-out-everywhere");
             }}
           >
             Sign out everywhere
@@ -172,13 +262,19 @@ function SignOut(props: { onLeave: () => void }) {
   );
 }
 
-export function AccountSettings(props: { onLeave: () => void }) {
+export function AccountSettings(props: {
+  via: Via;
+  // A passkey exists for the address the page was reached at.
+  passkey: boolean;
+  onLeave: () => void;
+}) {
+  const session = { via: props.via, passkey: props.passkey };
   return (
     <>
-      <ChangePassword />
-      <NewRecoveryCodes />
-      <PasskeysPanel />
-      <SignOut onLeave={props.onLeave} />
+      <ChangePassword session={session} />
+      <NewRecoveryCodes session={session} />
+      <PasskeysPanel proxy={props.via === "proxy"} />
+      <SignOut via={props.via} onLeave={props.onLeave} />
     </>
   );
 }

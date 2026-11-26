@@ -599,3 +599,32 @@ test("a refused password with a passkey empties the password and keeps the user 
   expect(screen.getByLabelText("User name")).toHaveValue("owner");
   expect(screen.getByLabelText("Password")).toHaveValue("");
 });
+
+const MISMATCH =
+  "Your proxy signed you in as a user Panoptes does not have. The name in Remote-User must match the Panoptes account's user name exactly.";
+
+test("a name the proxy vouched for that is not the account's is shown as the hub says it, above the form", async () => {
+  stubApi({
+    "GET /api/health": healthy,
+    "GET /api/auth/state": authState({
+      csrf: "token-signed-out",
+      proxy_mismatch: MISMATCH,
+    }),
+  });
+  render(<App />);
+  const form = (await screen.findByRole("button", { name: "Sign in" })).closest(
+    "form",
+  );
+  const notice = within(form as HTMLElement).getByText(MISMATCH);
+  expect(notice.closest(".auth-notice")).not.toBeNull();
+  // Above the fields, which stay for the owner to use.
+  const user = screen.getByLabelText("User name");
+  expect(
+    notice.compareDocumentPosition(user) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+});
+
+test("with no mismatch the page has no such notice", async () => {
+  await openSignIn();
+  expect(document.querySelector(".auth-notice")).toBeNull();
+});

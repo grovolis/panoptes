@@ -674,3 +674,121 @@ test("the empty sentence is not padded a second time inside the panel's body", a
   expect(panel.querySelector(".body .empty")).toBeNull();
   expect(panel).toHaveTextContent("No passkeys yet.");
 });
+
+function viaProxy() {
+  return {
+    "GET /api/auth/state": authState({
+      signed_in: true,
+      csrf: "token-session",
+      via: "proxy",
+      passkey: true,
+    }),
+  };
+}
+
+const FACTOR = "Code from your authenticator or a recovery code";
+
+test("on a proxy session Add asks for a code in place of the password", async () => {
+  stubUserAgent("Mozilla/5.0 (X11; Linux x86_64)", 0);
+  stubPasskeys({ create: MADE });
+  const { fetched, panel } = await openPanel([PHONE], {
+    ...viaProxy(),
+    "POST /api/account/passkeys/options": { body: OPTIONS },
+  });
+  click(panel, "Add a passkey");
+  expect(within(panel).queryByLabelText("Password")).toBeNull();
+  const code = within(panel).getByLabelText(FACTOR);
+  expect(code).toHaveAttribute("type", "password");
+  fireEvent.input(code, { target: { value: "123456" } });
+  click(panel, "Continue");
+  await within(panel).findByLabelText("Name");
+  expect(fetched.to("POST /api/account/passkeys/options")[0]?.body).toEqual({
+    code: "123456",
+  });
+  expect(code).not.toBeInTheDocument();
+});
+
+test("on a proxy session Add can confirm with a passkey first, then makes the new one", async () => {
+  const { create, get } = stubPasskeys({ create: MADE, get: ASSERTED });
+  const { fetched, panel } = await openPanel([PHONE], {
+    ...viaProxy(),
+    "POST /api/auth/passkey/options": { body: OPTIONS },
+    "POST /api/account/passkeys/options": {
+      body: { ...OPTIONS, challenge_id: "challenge-new" },
+    },
+  });
+  click(panel, "Add a passkey");
+  click(panel, "Use a passkey instead");
+  expect(within(panel).queryByLabelText(FACTOR)).toBeNull();
+  click(panel, "Continue");
+  await within(panel).findByLabelText("Name");
+  expect(get).toHaveBeenCalledOnce();
+  expect(create).toHaveBeenCalledOnce();
+  expect(fetched.to("POST /api/auth/passkey/options")[0]?.body).toEqual({
+    purpose: "confirm",
+  });
+  const body = fetched.to("POST /api/account/passkeys/options")[0]?.body as {
+    password?: string;
+    passkey: { challenge_id: string };
+  };
+  expect(body.password).toBeUndefined();
+  expect(body.passkey.challenge_id).toBe("challenge-9");
+});
+
+test("on a proxy session a wrong code on Add shows the hub's sentence", async () => {
+  const { create } = stubPasskeys();
+  const { panel } = await openPanel([], {
+    ...viaProxy(),
+    "POST /api/account/passkeys/options": {
+      status: 403,
+      body: { detail: "The code or passkey is not right." },
+    },
+  });
+  click(panel, "Add a passkey");
+  type(panel, FACTOR, "000000");
+  click(panel, "Continue");
+  expect(await within(panel).findByRole("alert")).toHaveTextContent(
+    "The code or passkey is not right.",
+  );
+  expect(create).not.toHaveBeenCalled();
+  expect(within(panel).getByLabelText(FACTOR)).toHaveValue("");
+});
+
+test("on a proxy session Remove asks for a code alone", async () => {
+  const { fetched, panel } = await openPanel([PHONE, LAPTOP], {
+    ...viaProxy(),
+    "POST /api/account/passkeys/2/remove": { body: { left: 1 } },
+  });
+  click(panel, "Remove Laptop");
+  expect(within(panel).queryByLabelText("Password")).toBeNull();
+  type(panel, FACTOR, "123456");
+  click(panel, "Remove passkey");
+  await vi.waitFor(() => {
+    expect(within(panel).queryByText("Laptop")).toBeNull();
+  });
+  expect(fetched.to("POST /api/account/passkeys/2/remove")[0]?.body).toEqual({
+    code: "123456",
+  });
+});
+
+test("on a proxy session Remove can use another passkey alone", async () => {
+  stubPasskeys({ get: ASSERTED });
+  const { fetched, panel } = await openPanel([PHONE, LAPTOP], {
+    ...viaProxy(),
+    "POST /api/auth/passkey/options": { body: OPTIONS },
+    "POST /api/account/passkeys/1/remove": { body: { left: 1 } },
+  });
+  click(panel, "Remove Phone");
+  click(panel, "Use a passkey instead");
+  click(panel, "Remove passkey");
+  await vi.waitFor(() => {
+    expect(within(panel).queryByText("Phone")).toBeNull();
+  });
+  expect(fetched.to("POST /api/auth/passkey/options")[0]?.body).toEqual({
+    purpose: "confirm",
+    except: 1,
+  });
+  const body = fetched.to("POST /api/account/passkeys/1/remove")[0]
+    ?.body as Record<string, unknown>;
+  expect(Object.keys(body)).toEqual(["passkey"]);
+});

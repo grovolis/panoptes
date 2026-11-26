@@ -15,7 +15,7 @@ import { Learning } from "./learning/learning";
 import { Logs } from "./logs/logs";
 import { Link, match, navigate, usePath } from "./router";
 import { IgnoreRules } from "./rules/rules";
-import { AccountSettings } from "./settings/account";
+import { AccountSettings, type Via } from "./settings/account";
 import { SettingsIndex } from "./settings/index";
 import { SettingsLayout } from "./settings/layout";
 import { ModelProviders } from "./settings/model";
@@ -41,23 +41,39 @@ type AuthState = {
   // A passkey exists for the address the page was reached at.
   passkey: boolean;
   passkeys_possible: boolean;
-  via: "password" | "passkey" | "proxy" | null;
+  via: Via;
+  // Why the proxy's name was refused, in the hub's words, or null.
+  proxy_mismatch: string | null;
 };
+
+// What the account page needs to know of the session it is shown in.
+type Session = { via: Via; passkey: boolean };
 
 type Screen =
   | { kind: "loading" }
   | { kind: "unavailable" }
-  | { kind: "wizard"; from: 1 | 4 }
-  | { kind: "sign-in"; notice?: string | undefined; passkey: boolean }
-  | { kind: "home" };
+  | { kind: "wizard"; from: 1 | 4; session: Session }
+  | {
+      kind: "sign-in";
+      notice?: string | undefined;
+      mismatch: string | null;
+      passkey: boolean;
+    }
+  | { kind: "home"; session: Session };
 
 function screenFor(state: AuthState, notice?: string): Screen {
-  if (!state.account) return { kind: "wizard", from: 1 };
+  const session = { via: state.via, passkey: state.passkey };
+  if (!state.account) return { kind: "wizard", from: 1, session };
   if (!state.signed_in) {
-    return { kind: "sign-in", notice, passkey: state.passkey };
+    return {
+      kind: "sign-in",
+      notice,
+      mismatch: state.proxy_mismatch,
+      passkey: state.passkey,
+    };
   }
-  if (!state.setup_complete) return { kind: "wizard", from: 4 };
-  return { kind: "home" };
+  if (!state.setup_complete) return { kind: "wizard", from: 4, session };
+  return { kind: "home", session };
 }
 
 const ACCOUNT_PATH = "/settings/account";
@@ -102,6 +118,7 @@ type Page = { current: Section | null; body: ComponentChildren };
 
 function pageFor(
   path: string,
+  session: Session,
   recoveryCodesLeft: number | null,
   onLeave: () => void,
   onNeeds: (n: number) => void,
@@ -264,7 +281,11 @@ function pageFor(
       current: "settings",
       body: (
         <SettingsLayout title="Account and security">
-          <AccountSettings onLeave={onLeave} />
+          <AccountSettings
+            via={session.via}
+            passkey={session.passkey}
+            onLeave={onLeave}
+          />
         </SettingsLayout>
       ),
     };
@@ -288,7 +309,7 @@ function pageFor(
 
 // Reachable before setup is finished, from the notice on the Docker step, for
 // an owner who reloaded before saving the recovery codes.
-function SetupAccount(props: { onLeave: () => void }) {
+function SetupAccount(props: { session: Session; onLeave: () => void }) {
   useTitle("Account and security");
   return (
     <Bare label="Setup">
@@ -299,7 +320,11 @@ function SetupAccount(props: { onLeave: () => void }) {
           </nav>
           <h1>Account and security</h1>
         </div>
-        <AccountSettings onLeave={props.onLeave} />
+        <AccountSettings
+          via={props.session.via}
+          passkey={props.session.passkey}
+          onLeave={props.onLeave}
+        />
       </main>
     </Bare>
   );
@@ -464,7 +489,7 @@ function Screens() {
       );
     case "wizard":
       if (screen.from === 4 && match(ACCOUNT_PATH, path) !== null) {
-        return <SetupAccount onLeave={leave} />;
+        return <SetupAccount session={screen.session} onLeave={leave} />;
       }
       return (
         <Wizard
@@ -478,6 +503,7 @@ function Screens() {
       return (
         <SignIn
           notice={screen.notice}
+          mismatch={screen.mismatch}
           passkey={screen.passkey}
           onSignedIn={(left) => {
             setRecoveryCodesLeft(left);
@@ -486,7 +512,14 @@ function Screens() {
         />
       );
     case "home": {
-      const page = pageFor(path, recoveryCodesLeft, leave, setNeeds, setRun);
+      const page = pageFor(
+        path,
+        screen.session,
+        recoveryCodesLeft,
+        leave,
+        setNeeds,
+        setRun,
+      );
       return (
         <Shell current={page.current} needs={needs} run={run}>
           <RunContext.Provider value={run}>{page.body}</RunContext.Provider>

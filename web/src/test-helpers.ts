@@ -19,6 +19,7 @@ export type AuthState = {
   passkey: boolean;
   passkeys_possible: boolean;
   via: "password" | "passkey" | "proxy" | null;
+  proxy_mismatch: string | null;
 };
 
 export function authState(overrides: Partial<AuthState> = {}): Reply {
@@ -31,6 +32,7 @@ export function authState(overrides: Partial<AuthState> = {}): Reply {
       passkey: false,
       passkeys_possible: false,
       via: null,
+      proxy_mismatch: null,
       ...overrides,
     },
   };
