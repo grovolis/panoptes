@@ -311,15 +311,18 @@ class Guard:
             self._tell_ignored(state.clock(), proxy.header)
         vouched_for = False
         if proxied and _named(values):
-            if len(values) == 1 and await _is_owner(request, values[0]):
+            owner = await _is_owner(request, values[0]) if len(values) == 1 else False
+            if owner is True:
                 vouched_for = True
-            elif session is None or session.via == VIA_PROXY:
-                # Said only to a page left signed out, which shows the sign-in form.
+            elif owner is False and (session is None or session.via == VIA_PROXY):
+                # Said only to a page left signed out, which shows the sign-in form. Not said
+                # when there is no account to compare with, so that the setup wizard is not told
+                # its proxy is wrong.
                 scope[MISMATCH_KEY] = True
         if session is not None and session.via == VIA_PROXY and not vouched_for:
             await _end(request, session)
             return None, _with_cookies(send, _cookies(request, None))
-        if session is None and vouched_for:
+        if session is None and vouched_for and _opens_session(request):
             opened = await _open(request)
             if opened is not None:
                 token, session = opened
@@ -334,15 +337,25 @@ class Guard:
         logger.warning(PROXY_IGNORED.format(header=header))
 
 
-async def _is_owner(request: Request, value: bytes) -> bool:
+def _opens_session(request: Request) -> bool:
+    # A monitor or script that polls a public route with no cookie would otherwise add a session
+    # on every request, and push the owner's others out of the limit. The page's first read is
+    # the state, which hands the session over.
+    route = (request.method, request.scope["path"])
+    return route not in PUBLIC or route == ("GET", "/api/auth/state")
+
+
+async def _is_owner(request: Request, value: bytes) -> bool | None:
+    """Whether the value is the account's user name, or None when there is no account to compare
+    with or it could not be read."""
     try:
         async with request.app.state.engine.connect() as conn:
             username = await get_username(conn)
     except SQLAlchemyError as error:
         logger.warning("The account could not be read (%s).", error.__class__.__name__)
-        return False
+        return None
     if username is None:
-        return False
+        return None
     # Exactly the stored name, in its case: the proxy's user directory decides who it is, and a
     # folded match would let a second user whose name differs only in case sign in as the owner.
     return hmac.compare_digest(value.strip(), username.encode())

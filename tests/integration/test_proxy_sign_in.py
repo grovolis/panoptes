@@ -8,10 +8,12 @@ import sqlalchemy as sa
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient, Response
 from pydantic import SecretStr
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from accounts import Clock, Owner, sign_in
 from fakes.authenticator import SoftAuthenticator
+from panoptes.api import guard
 from panoptes.api.app import create_app
 from panoptes.config import Settings
 from panoptes.crypto import SecretBox
@@ -575,3 +577,46 @@ async def confirm(client: AsyncClient, authenticator: SoftAuthenticator) -> dict
         "challenge_id": r.json()["challenge_id"],
         "credential": authenticator.get(r.json()["options"]),
     }
+
+
+async def test_before_setup_the_header_opens_nothing_and_shows_no_mismatch(
+    proxy: AsyncClient, engine: AsyncEngine
+) -> None:
+    body = await state(proxy)
+    assert body["account"] is False and body["signed_in"] is False
+    assert body["proxy_mismatch"] is None
+    assert await session_vias(engine) == []
+
+
+async def test_an_account_that_cannot_be_read_shows_no_mismatch(
+    proxy: AsyncClient, account: Owner, engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def unreadable(_conn: object) -> str | None:
+        raise OperationalError("SELECT", {}, Exception("unreadable"))
+
+    monkeypatch.setattr(guard, "get_username", unreadable)
+    body = await state(proxy)
+    assert body["signed_in"] is False
+    assert body["proxy_mismatch"] is None
+    assert await session_vias(engine) == []
+
+
+async def test_a_public_route_opens_no_session_but_the_state_does(
+    proxy: AsyncClient, account: Owner, engine: AsyncEngine
+) -> None:
+    for _ in range(3):
+        r = await proxy.get("/api/health", headers=vouched())
+        assert r.status_code == 200
+        assert "panoptes_session" not in r.headers.get("set-cookie", "")
+    assert await session_vias(engine) == []
+    assert (await state(proxy))["via"] == "proxy"
+    assert await session_vias(engine) == ["proxy"]
+
+
+async def test_a_public_route_still_ends_a_proxy_session_the_proxy_no_longer_vouches_for(
+    proxy: AsyncClient, account: Owner, engine: AsyncEngine
+) -> None:
+    assert (await state(proxy))["via"] == "proxy"
+    r = await proxy.get("/api/health", headers=vouched(None))
+    assert 'panoptes_session=""' in session_cookie(r)
+    assert await session_vias(engine) == []
