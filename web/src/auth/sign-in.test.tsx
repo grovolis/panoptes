@@ -452,18 +452,44 @@ test("a cancelled ceremony says nothing and sends nothing more", async () => {
   expect(fetched.to("POST /api/auth/passkey/sign-in")).toHaveLength(0);
 });
 
+const NOT_ACCEPTED = "That passkey was not accepted. Try again.";
+
 test("a passkey the hub refuses shows its sentence", async () => {
   stubPasskeys({ get: CREDENTIAL });
   await openWithPasskey({
+    "GET /api/auth/state": [
+      authState({ csrf: "token-signed-out", passkey: true }),
+      authState({ csrf: "token-signed-out", passkey: true }),
+    ],
     "POST /api/auth/passkey/sign-in": {
       status: 401,
-      body: { detail: "The user name, password or code is not right." },
+      body: { detail: NOT_ACCEPTED },
     },
   });
   press("Sign in with a passkey");
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "The user name, password or code is not right.",
-  );
+  expect(await screen.findByRole("alert")).toHaveTextContent(NOT_ACCEPTED);
+});
+
+test("a refused passkey sign-in is not taken for a session that ended", async () => {
+  stubPasskeys({ get: CREDENTIAL });
+  const fetched = await openWithPasskey({
+    "GET /api/auth/state": [
+      authState({ csrf: "token-signed-out", passkey: true }),
+      authState({ csrf: "token-signed-out", passkey: true }),
+    ],
+    "POST /api/auth/passkey/sign-in": {
+      status: 401,
+      body: { detail: NOT_ACCEPTED },
+    },
+  });
+  press("Sign in with a passkey");
+  expect(await screen.findByRole("alert")).toHaveTextContent(NOT_ACCEPTED);
+  expect(fetched.to("GET /api/auth/state")).toHaveLength(1);
+  expect(screen.queryByText(/Your session has ended/)).toBeNull();
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(
+    screen.getByRole("button", { name: "Sign in with a passkey" }),
+  ).toBeInTheDocument();
 });
 
 test("a browser that fails the ceremony gets a sentence of its own", async () => {

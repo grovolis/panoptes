@@ -312,6 +312,33 @@ test("a name the hub refuses is shown and can be corrected without a new ceremon
   expect(fetched.to("POST /api/account/passkeys")).toHaveLength(2);
 });
 
+test("a refusal at Save other than the name's starts again from the password, with its sentence", async () => {
+  const { create } = stubPasskeys({ create: MADE });
+  const { fetched, panel } = await openPanel([], {
+    "POST /api/account/passkeys/options": { body: OPTIONS },
+    "POST /api/account/passkeys": {
+      status: 409,
+      body: { detail: "That took too long. Try again." },
+    },
+  });
+  click(panel, "Add a passkey");
+  type(panel, "Password", "a long synthetic passphrase");
+  click(panel, "Continue");
+  await within(panel).findByLabelText("Name");
+  click(panel, "Save passkey");
+  expect(await within(panel).findByRole("alert")).toHaveTextContent(
+    "That took too long. Try again.",
+  );
+  // The ceremony's challenge is spent, so the name step would only be refused again.
+  expect(within(panel).queryByLabelText("Name")).toBeNull();
+  expect(within(panel).getByLabelText("Password")).toHaveValue("");
+  type(panel, "Password", "a long synthetic passphrase");
+  click(panel, "Continue");
+  await within(panel).findByLabelText("Name");
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(fetched.to("POST /api/account/passkeys/options")).toHaveLength(2);
+});
+
 test("Cancel leaves Add without sending anything", async () => {
   stubPasskeys();
   const { fetched, panel } = await openPanel([]);
@@ -460,8 +487,10 @@ test("removing with another passkey gets options for confirming first, then send
   await vi.waitFor(() => {
     expect(within(panel).queryByText("Phone")).toBeNull();
   });
+  // The one being removed cannot vouch for itself, so the browser is not to offer it.
   expect(fetched.to("POST /api/auth/passkey/options")[0]?.body).toEqual({
     purpose: "confirm",
+    except: 1,
   });
   expect(get).toHaveBeenCalledOnce();
   const [call] = fetched.to("POST /api/account/passkeys/1/remove");

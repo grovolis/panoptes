@@ -1,7 +1,7 @@
 import type { Ref } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 
-import { api } from "../api";
+import { api, ApiError } from "../api";
 import { create, get, passkeysWork } from "../auth/webauthn";
 import { clock } from "../format";
 import {
@@ -18,6 +18,9 @@ import { ConfirmBox, RowButton, SecretField, take } from "./channels";
 // does not carry it, so it is kept here word for word.
 export const PASSKEYS_UNAVAILABLE =
   "Passkeys need the hub served over HTTPS at a hostname, such as through a reverse proxy.";
+// The one refusal at Save that leaves the ceremony's challenge unspent, kept
+// word for word as the hub says it.
+const NAME_RULE = "A passkey's name is 1 to 60 characters.";
 const NO_BROWSER = "This browser cannot make passkeys.";
 const LAST_ONE =
   "That was your last passkey. You sign in with your password and code, as before.";
@@ -79,11 +82,21 @@ function AddPasskey(props: {
     event.preventDefault();
     if (busy || made === null) return;
     void run(async () => {
-      const added = await api<Passkey>("POST", "/api/account/passkeys", {
-        challenge_id: made.challenge,
-        credential: made.credential,
-        name,
-      });
+      let added: Passkey;
+      try {
+        added = await api<Passkey>("POST", "/api/account/passkeys", {
+          challenge_id: made.challenge,
+          credential: made.credential,
+          name,
+        });
+      } catch (refused) {
+        // Any other refusal has spent the challenge, so a second Save could
+        // only be refused again: the owner starts over, told why.
+        if (!(refused instanceof ApiError && refused.detail === NAME_RULE)) {
+          setMade(null);
+        }
+        throw refused;
+      }
       props.onAdded(added);
     });
   }
@@ -192,9 +205,7 @@ function RemoveForm(props: {
         const started = await api<Started>(
           "POST",
           "/api/auth/passkey/options",
-          {
-            purpose: "confirm",
-          },
+          { purpose: "confirm", except: props.passkey.id },
         );
         const credential = await get(started.options);
         // Cancelled: the password stays typed for the next try.
