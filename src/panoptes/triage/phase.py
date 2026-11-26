@@ -31,7 +31,9 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from panoptes.crypto import SecretBox
 from panoptes.errors import log_unexpected
 from panoptes.model.base import ModelReply, Provider, ProviderError, Usage
-from panoptes.model.factory import build_provider
+
+# Named here, so that the tidy-up makes its provider as triage does and a test stands in for both.
+from panoptes.model.factory import build_provider as build_provider
 from panoptes.model.spend import Budget, Gate, cost_micro, reservation_micro, triage_gate
 from panoptes.pipeline.lifecycle import Status
 from panoptes.pipeline.redact import Redactor
@@ -49,6 +51,7 @@ from panoptes.triage.privacy import (
     prepare_placeholders,
 )
 from panoptes.triage.request import (
+    REQUEST_BYTES,
     BuiltRequest,
     Change,
     Sample,
@@ -72,9 +75,6 @@ from panoptes.triage.templates import hard_rule_summary
 logger = logging.getLogger(__name__)
 
 MAX_IN_FLIGHT = 4
-# The most a request's data section may hold, about 50 000 tokens: a stream with more is split
-# across requests, well within what a provider takes in one.
-REQUEST_BYTES = 200_000
 # The changes of a stream that go with its request, the latest ones.
 CHANGES_PER_STREAM = 10
 FALLBACK_NOTE = "Triage failed, so this was put in the digest."
@@ -98,7 +98,8 @@ _SILENT = "obs:silent"
 Reason = Literal[
     "new", "worse", "returned", "untriaged", "baseline", "hard_rule", "asked", "topic", "retry"
 ]
-DryRunSink = Callable[[StreamRef, BuiltRequest], None]
+# Given no stream for a request that is not one stream's, such as the topic tidy-up's.
+DryRunSink = Callable[[StreamRef | None, BuiltRequest], None]
 # Renew the pass's lease; whether it is still the pass's own.
 Renew = Callable[[], Awaitable[bool]]
 
@@ -116,6 +117,9 @@ class TriageTally:
     errors: tuple[str, ...]
     # The calls made, so that the run can be named on them once its row is written.
     calls: tuple[int, ...] = ()
+    # The topics this pass wrote that no issue not resolved held before it, in any case, in
+    # order of their words, which the tidy-up asks about.
+    new_topics: tuple[str, ...] = ()
 
 
 @dataclass
@@ -126,8 +130,17 @@ class _Count:
     cost_micro: int = 0
     errors: list[str] = field(default_factory=list)
     calls: list[int] = field(default_factory=list)
+    # Every topic written, of an issue that can share one.
+    topics: list[str] = field(default_factory=list)
 
-    def tally(self) -> TriageTally:
+    def tally(self, before: Collection[str] | None = None) -> TriageTally:
+        """`before` is the open topics in lower case before the pass wrote any, None when they
+        could not be read, when no topic is counted as new."""
+        new: dict[str, str] = {}
+        if before is not None:
+            for topic in self.topics:
+                if topic and topic.lower() not in before:
+                    new.setdefault(topic.lower(), topic)
         return TriageTally(
             self.triaged,
             self.digest_items,
@@ -135,6 +148,7 @@ class _Count:
             self.cost_micro,
             tuple(self.errors),
             tuple(self.calls),
+            tuple(new[key] for key in sorted(new)),
         )
 
 
@@ -254,13 +268,21 @@ async def triage_pass(
     renew: Renew | None = None,
 ) -> TriageTally:
     count = _Count()
+    before: set[str] | None = None
+    # Apart from triage, which runs without it: with no record of what was open, no topic
+    # counts as new and the tidy-up asks about none.
+    try:
+        async with engine.connect() as conn:
+            before = {topic.lower() for topic in await store.open_topics(conn, limit=None)}
+    except Exception as exc:
+        log_unexpected(logger, "reading the topics open before triage", exc)
     try:
         await _triage(
             engine, box, now_ms, run_id, settings, redactor, dry_run_sink, dry_run, renew, count
         )
     except Exception as exc:
         count.errors.append(f"The issues found could not be settled. {_unexpected(exc, 'triage')}")
-    return count.tally()
+    return count.tally(before)
 
 
 async def _triage(
@@ -575,6 +597,8 @@ async def _settle(
                 kept.append((write, written))
     # Counted from what was written, which reads the pins and the mute as they are then.
     for write, written in kept:
+        if write.verdict.topic and _can_share_topic(write.issue):
+            count.topics.append(store.topic_text(write.verdict.topic))
         if write.verdict.by == "model":
             count.triaged += 1
         if written.severity is Severity.DIGEST:
@@ -1015,9 +1039,23 @@ async def _keep(sender: _Sender, request: _Request, answers: dict[int, GroupVerd
         writes.append(_Write(issue, verdict, issue.id in request.baseline))
     await _settle(sender.engine, [], writes, sender.now_ms, sender.count)
     if topics:
+        by_id = {issue.id: issue for issue in request.issues}
+        written = []
         async with sender.engine.begin() as conn:
             for issue_id, topic in topics.items():
-                await store.keep_topic(conn, issue_id, topic)
+                if await store.keep_topic(conn, issue_id, topic):
+                    written.append(issue_id)
+        sender.count.topics += [
+            store.topic_text(topics[issue_id])
+            for issue_id in written
+            if topics[issue_id] and _can_share_topic(by_id[issue_id])
+        ]
+
+
+def _can_share_topic(issue: PendingIssue) -> bool:
+    # An observation of a source as a whole keeps its topic to itself, as `source_wide` says.
+    whole = issue.kind == "observation" and issue.stream_id is None
+    return not (whole and issue.key.startswith("obs:"))
 
 
 def _unexpected(exc: Exception, where: str) -> str:

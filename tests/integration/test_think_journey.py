@@ -97,8 +97,10 @@ class Host:
             container.lines.append((self.clock.now_ms * 1_000_000, False, text.encode()))
 
     async def run(self, *, sink: bool = False) -> RunSummary:
-        def keep(stream: StreamRef, built: BuiltRequest) -> None:
-            self.built.append((stream, built))
+        def keep(stream: StreamRef | None, built: BuiltRequest) -> None:
+            # Triage's own requests; the topic tidy-up's have no stream.
+            if stream is not None:
+                self.built.append((stream, built))
 
         summary = await run_once(
             self.engine,
@@ -215,8 +217,12 @@ async def test_crashing_container_is_triaged_once_and_repeats_are_not(
     [row] = await rows(engine, schema.issues, schema.issues.c.id == log["id"])
     assert row.verdict["summary"] == "The app cannot open its database."
 
-    [call] = await rows(engine, schema.model_calls)
-    assert call.outcome == "ok" and call.run_id == summary.run_id
+    # Triage's call alone: the topic it named is the hub's only one, so there is no other it
+    # could be the same problem as and the topic tidy-up is not asked.
+    calls = await rows(engine, schema.model_calls)
+    assert [c.stream_id is None for c in calls] == [False]
+    assert {(c.outcome, c.run_id) for c in calls} == {("ok", summary.run_id)}
+    assert provider.tidy_requests == []
     body = await spend(owner)
     assert body["gate"] is None and Decimal(body["spent_usd"]) > 0
 
@@ -303,7 +309,10 @@ async def test_reaching_the_cap_switches_to_running_without_the_model(
     assert third.errors == () and len(provider.requests) == 2
     [row] = await rows(engine, schema.issues, schema.issues.c.id == waiting["id"])
     assert (row.status, row.verdict["by"]) == ("open", "model")
-    assert len(await rows(engine, schema.model_calls)) == 2
+    # Both issues have the one topic, so the topic tidy-up has nothing to ask.
+    calls = await rows(engine, schema.model_calls)
+    assert [c.stream_id is None for c in calls] == [False, False]
+    assert provider.tidy_requests == []
 
 
 async def events(engine: AsyncEngine, since_ms: int) -> list[Any]:

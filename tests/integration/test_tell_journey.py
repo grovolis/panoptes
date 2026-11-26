@@ -438,4 +438,6 @@ async def test_the_owner_is_told_of_a_crash_a_digest_and_the_cap(
         assert all(secret not in body for body in journey.bodies), secret
         assert all(secret not in message for message in received), secret
         assert secret not in logged, secret
-    assert [r.headers["x-api-key"] for r in provider.requests] == [KEY] * len(provider.requests)
+    sent = provider.requests + provider.tidy_requests
+    assert [r.headers["x-api-key"] for r in sent] == [KEY] * len(sent)
+    assert all(KEY not in json.dumps(r.json) for r in sent)

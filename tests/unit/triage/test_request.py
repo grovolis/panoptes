@@ -9,10 +9,10 @@ from corpus.secrets import KEY_BODY
 from panoptes.pipeline.fingerprint import template
 from panoptes.pipeline.redact import Redactor
 from panoptes.store.triage import MAX_TOPICS
-from panoptes.triage.phase import REQUEST_BYTES
 from panoptes.triage.privacy import Gathered, Placeholders, find_private
 from panoptes.triage.prompt import FIXED, SCHEMA
 from panoptes.triage.request import (
+    REQUEST_BYTES,
     BuiltRequest,
     Change,
     Sample,
