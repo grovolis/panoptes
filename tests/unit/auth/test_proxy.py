@@ -1,6 +1,6 @@
 import pytest
 
-from panoptes.auth.proxy import RESERVED, SECRET_HEADER, ProxySettings, proxy_settings
+from panoptes.auth.proxy import RESERVED, SECRET_HEADER, ProxySettings, proxy_secret, proxy_settings
 from panoptes.config import Settings, load_settings
 
 SECRET = "q" * 40
@@ -112,3 +112,24 @@ def test_the_secret_is_not_in_the_repr() -> None:
     found, _ = proxy_settings(settings_with(header=HEADER, secret=SECRET, trusted=TRUSTED))
     assert SECRET not in repr(found) and SECRET.encode() not in repr(found).encode()
     assert "secret" not in repr(found)
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        {"secret": SECRET},
+        {"secret": SECRET, "trusted": TRUSTED},
+        {"secret": SECRET, "header": HEADER},
+    ],
+)
+def test_a_valid_secret_is_given_whatever_else_is_set(given: dict[str, str]) -> None:
+    assert proxy_secret(settings_with(**given)) == SECRET.encode()
+
+
+@pytest.mark.parametrize("secret", ["q" * 31, "q" * 39 + "\u00e9"])
+def test_a_secret_that_is_not_valid_on_its_own_is_not_given(secret: str) -> None:
+    assert proxy_secret(settings_with(secret=secret, header=HEADER, trusted=TRUSTED)) is None
+
+
+def test_no_secret_is_none() -> None:
+    assert proxy_secret(load_settings({})) is None

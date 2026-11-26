@@ -39,7 +39,7 @@ from panoptes.api.static import mount_web
 from panoptes.auth.codes import new_setup_code
 from panoptes.auth.passkeys import Challenges
 from panoptes.auth.passwords import verify_password
-from panoptes.auth.proxy import proxy_settings
+from panoptes.auth.proxy import proxy_secret, proxy_settings
 from panoptes.auth.throttle import GlobalLimit, KnownAddresses
 from panoptes.config import Settings
 from panoptes.crypto import SecretBox
@@ -237,10 +237,9 @@ def create_app(
     app.state.address_locks = weakref.WeakValueDictionary()
     app.add_middleware(Guard)
     # Added after the guard, so that it is outermost and the guard sees the client it names.
-    # The secret only while sign-in through a proxy is on; half set up, today's rule stands.
-    proxy = app.state.proxy
-    secret = proxy.secret if proxy is not None else None
-    app.add_middleware(Forwarded, trusted=settings.trusted_proxies, secret=secret)
+    # The secret whenever it is valid, so that a half set up sign-in still keeps others on the
+    # proxy's network from naming a client's address; without one, today's rule stands.
+    app.add_middleware(Forwarded, trusted=settings.trusted_proxies, secret=proxy_secret(settings))
     app.add_exception_handler(RequestValidationError, _invalid_request)
     app.include_router(health.router)
     app.include_router(auth.router)

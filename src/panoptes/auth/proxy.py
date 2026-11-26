@@ -41,6 +41,27 @@ class ProxySettings:
     trusted: str
 
 
+def _secret_flaw(secret: str) -> str | None:
+    if not (secret.isascii() and secret.isprintable()):
+        # A proxy may send a non-ASCII value in another encoding, and it would never match.
+        return f"{_SECRET} must be printable ASCII characters only"
+    if len(secret) < MIN_SECRET_LENGTH:
+        return f"{_SECRET} must be {MIN_SECRET_LENGTH} characters or more"
+    return None
+
+
+def proxy_secret(settings: Settings) -> bytes | None:
+    """The proxy's secret when it is valid on its own terms, whether or not the rest is set.
+
+    The forwarded headers are believed only from a proxy that sends it, so a secret that is set
+    protects them even while header sign-in is half set up.
+    """
+    secret = settings.proxy_secret.get_secret_value() if settings.proxy_secret else ""
+    if not secret or _secret_flaw(secret) is not None:
+        return None
+    return secret.encode()
+
+
 def proxy_settings(settings: Settings) -> tuple[ProxySettings | None, str | None]:
     """The settings for sign-in through a proxy when all three are set and valid.
 
@@ -65,11 +86,8 @@ def proxy_settings(settings: Settings) -> tuple[ProxySettings | None, str | None
         problems.append(f"{_USER_HEADER} must not name a header Panoptes uses itself")
     if not secret:
         problems.append(f"{_SECRET} is not set")
-    elif not (secret.isascii() and secret.isprintable()):
-        # A proxy may send a non-ASCII value in another encoding, and it would never match.
-        problems.append(f"{_SECRET} must be printable ASCII characters only")
-    elif len(secret) < MIN_SECRET_LENGTH:
-        problems.append(f"{_SECRET} must be {MIN_SECRET_LENGTH} characters or more")
+    elif (flaw := _secret_flaw(secret)) is not None:
+        problems.append(flaw)
     if not trusted:
         problems.append(f"{_TRUSTED} is not set")
     if problems:

@@ -242,7 +242,7 @@ function RemoveForm(props: {
           { purpose: "confirm", except: props.passkey.id },
         );
         const credential = await get(started.options);
-        // Cancelled: the password stays typed for the next try.
+        // Cancelled: what was typed stays for the next try.
         if (credential === null) return;
         const answer = await api<{ left: number }>("POST", path, {
           ...(props.proxy ? {} : { password: take(password) }),
