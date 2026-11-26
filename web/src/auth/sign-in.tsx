@@ -17,6 +17,8 @@ type Started = { challenge_id: string; options: unknown };
 
 export function SignIn(props: {
   notice?: string | undefined;
+  // Why the name the proxy vouched for was not accepted, in the hub's words.
+  mismatch?: string | null | undefined;
   // The hub says a passkey exists for this address; the browser must also be
   // able to use it.
   passkey?: boolean | undefined;
@@ -123,6 +125,9 @@ export function SignIn(props: {
         <h1 id={heading}>Sign in</h1>
         {props.notice !== undefined && (
           <AuthNotice message={props.notice} role="status" />
+        )}
+        {props.mismatch != null && (
+          <AuthNotice message={props.mismatch} role="status" />
         )}
         <AuthNotice message={error} />
         {offered && (

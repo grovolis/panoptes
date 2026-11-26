@@ -1,3 +1,4 @@
+import ipaddress
 from collections import OrderedDict, deque
 from dataclasses import dataclass
 
@@ -5,6 +6,23 @@ FREE_FAILURES = 5
 BASE_LOCK_MS = 60_000
 MAX_LOCK_MS = 3_600_000
 FORGET_AFTER_MS = 86_400_000
+
+
+def lockout_key(address: str) -> str:
+    """What a client's failures are counted under: its IPv4 address, or its IPv6 /64 network.
+
+    A single IPv6 client can use any address in its /64, so counting each address separately would
+    give it as many free guesses as it likes. An IPv4-mapped address is the IPv4 client it is.
+    """
+    try:
+        parsed = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    if isinstance(parsed, ipaddress.IPv6Address):
+        if parsed.ipv4_mapped is not None:
+            return str(parsed.ipv4_mapped)
+        return str(ipaddress.ip_network((parsed, 64), strict=False))
+    return str(parsed)
 
 
 @dataclass(frozen=True)
