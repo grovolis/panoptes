@@ -181,7 +181,9 @@ def test_invalid_trusted_proxies_are_one_plain_sentence(value: str) -> None:
     )
 
 
-@pytest.mark.parametrize("value", ["0.0.0.0/0", "::/0", "192.0.2.1,0.0.0.0/0"])
+@pytest.mark.parametrize(
+    "value", ["0.0.0.0/0", "::/0", "192.0.2.1,0.0.0.0/0", "::ffff:0.0.0.0/96"]
+)
 def test_trusting_every_address_is_refused(value: str) -> None:
     # Every client could then name its own address and step around the lockout.
     with pytest.raises(StartupError) as e:

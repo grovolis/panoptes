@@ -40,15 +40,20 @@ _TRUSTED_PROXIES_RULE = (
 
 def _parse_trusted_proxies(value: object) -> object:
     # An entry that is not an address would trust no one, so a typing mistake would go unnoticed
-    # without this check. "*" and a network of every address (0.0.0.0/0, ::/0) are refused:
-    # every client could then name its own address and step around the lockout.
+    # without this check. "*" and a network of every address (0.0.0.0/0, ::/0, and
+    # ::ffff:0.0.0.0/96, which is read as every IPv4 address) are refused: every client could
+    # then name its own address and step around the lockout.
     if not isinstance(value, str) or not value:
         return value
     entries = [entry.strip() for entry in value.split(",")]
     for entry in entries:
         try:
             if "/" in entry:
-                if ipaddress.ip_network(entry).prefixlen == 0:
+                network = ipaddress.ip_network(entry)
+                mapped = isinstance(network, ipaddress.IPv6Network) and (
+                    network.network_address.ipv4_mapped is not None
+                )
+                if network.prefixlen == 0 or (mapped and network.prefixlen <= 96):
                     raise ValueError(entry)
             else:
                 ipaddress.ip_address(entry)

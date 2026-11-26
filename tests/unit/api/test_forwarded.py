@@ -236,6 +236,14 @@ async def test_without_a_secret_no_request_is_proxied() -> None:
         ("192.0.2.1, 198.51.100.0/24", "198.51.100.77", True),
         ("2001:db8::/32", "2001:db8::5", True),
         ("172.18.0.2", "::ffff:172.18.0.2", True),
+        # An entry written the way a dual-stack listener reports the peer still names it.
+        ("::ffff:172.18.0.2", "172.18.0.2", True),
+        ("::ffff:172.18.0.2", "::ffff:172.18.0.2", True),
+        ("::ffff:172.18.0.0/112", "172.18.255.1", True),
+        ("::ffff:172.18.0.0/112", "::ffff:172.18.0.9", True),
+        ("::ffff:172.18.0.0/112", "172.19.0.1", False),
+        # Mapped, this would be every IPv4 address, which is never trusted.
+        ("::ffff:0.0.0.0/96", "198.51.100.7", False),
         ("172.18.0.2", "not-an-address", False),
         ("172.18.0.2", "", False),
     ],

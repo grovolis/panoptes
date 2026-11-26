@@ -54,10 +54,23 @@ def _networks(trusted: str) -> tuple[_Network, ...]:
         if not entry:
             continue
         try:
-            found.append(ipaddress.ip_network(entry))
+            network = _unmapped(ipaddress.ip_network(entry))
         except ValueError:
             continue
+        # Mapped back, ::ffff:0.0.0.0/96 would be every IPv4 address, which is never trusted.
+        if network.prefixlen:
+            found.append(network)
     return tuple(found)
+
+
+def _unmapped(network: _Network) -> _Network:
+    # Peers are compared as IPv4 once unmapped, so an entry written as ::ffff:a.b.c.d, or a
+    # network of them, must be unmapped too or it would never match.
+    if isinstance(network, ipaddress.IPv6Network) and network.prefixlen >= 96:
+        mapped = network.network_address.ipv4_mapped
+        if mapped is not None:
+            return ipaddress.IPv4Network((mapped, network.prefixlen - 96))
+    return network
 
 
 def _in(networks: Sequence[_Network], address: str) -> bool:
