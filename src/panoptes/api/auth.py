@@ -56,6 +56,10 @@ from panoptes.store.passkeys import count_passkeys, find_passkey, record_use
 
 NOT_SET_UP = "Panoptes is not set up yet."
 REFUSED = "The user name, password or code is not right."
+# A challenge that is missing, expired or pushed out by others' requests says nothing about who
+# answered it, so it is refused without counting, or anyone could lock the owner out by asking for
+# challenges until the owner's own was dropped. 409, not 401, since nobody's session has ended.
+CHALLENGE_GONE = "That took too long. Try again."
 CURRENT_REFUSED = "The current password is not right."
 
 # Bounds well above any real value, so that an oversized body is refused before any work.
@@ -307,10 +311,16 @@ async def attempt_sign_in(request: Request, attempt: Attempt) -> JSONResponse:
             slot.settle()
 
 
-async def refuse_sign_in(request: Request, address: str, now_ms: int, slot: GlobalSlot) -> NoReturn:
+def challenge_gone() -> HTTPException:
+    return HTTPException(status_code=409, detail=CHALLENGE_GONE)
+
+
+async def refuse_sign_in(
+    request: Request, address: str, now_ms: int, slot: GlobalSlot, detail: str = REFUSED
+) -> NoReturn:
     slot.settle(failed_at=now_ms)
     await record_failure(request, address, now_ms)
-    raise HTTPException(status_code=401, detail=REFUSED)
+    raise HTTPException(status_code=401, detail=detail)
 
 
 class GlobalSlot:
@@ -340,12 +350,13 @@ async def _sign_in(
     slot: GlobalSlot,
 ) -> JSONResponse:
     state = request.app.state
-    # Taken before the hash, so that the challenge is spent whatever the answer.
-    challenge = (
-        None
-        if body.passkey is None
-        else state.challenges.take(body.passkey.challenge_id, "sign-in", bound=address)
-    )
+    # Taken before the hash, so that the challenge is spent whatever the answer, and a gone one
+    # is refused before the password is looked at, so that the refusal says nothing about it.
+    challenge: bytes | None = None
+    if body.passkey is not None:
+        challenge = state.challenges.take(body.passkey.challenge_id, "sign-in", bound=address)
+        if challenge is None:
+            raise challenge_gone()
     # A wrong user name still costs a hash, so that the time taken does not tell it apart.
     stored = account.password_hash if _same_name(body.username, account.username) else None
     # The second factor is checked only after the password is right, so that a guess cannot

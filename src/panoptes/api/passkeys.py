@@ -6,7 +6,7 @@ from typing import Annotated, Literal, Self
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, StringConstraints, model_validator
+from pydantic import BaseModel, Field, StrictInt, StringConstraints, model_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
@@ -20,6 +20,7 @@ from panoptes.api.auth import (
     Password,
     PasswordCheck,
     attempt_sign_in,
+    challenge_gone,
     confirm_password,
     lockout_address,
     open_session,
@@ -81,8 +82,14 @@ Name = Annotated[str, StringConstraints(max_length=256)]
 router = APIRouter()
 
 
+PasskeyId = Annotated[StrictInt, Field(gt=0, le=2**31 - 1)]
+
+
 class Options(BaseModel):
     purpose: Literal["sign-in", "confirm"]
+    # The passkey a confirmation is for, which the browser is not to offer, since it cannot vouch
+    # for its own removal.
+    except_: PasskeyId | None = Field(default=None, alias="except")
 
 
 class NewPasskey(BaseModel):
@@ -143,7 +150,11 @@ async def passkey_options(body: Options, request: Request) -> JSONResponse:
             raise HTTPException(status_code=401, detail=SIGN_IN_FIRST)
         challenge_id, challenge = state.challenges.issue("confirm", bound=session.id)
         async with state.engine.connect() as conn:
-            here = [p.credential_id for p in await list_passkeys(conn) if p.rp_id == party.rp_id]
+            here = [
+                p.credential_id
+                for p in await list_passkeys(conn)
+                if p.rp_id == party.rp_id and p.id != body.except_
+            ]
         options = authentication_options(party, challenge=challenge, allow=here)
         return JSONResponse({"challenge_id": challenge_id, "options": options})
 
@@ -174,8 +185,10 @@ async def passkey_sign_in(body: PasskeyAnswer, request: Request) -> JSONResponse
     ) -> JSONResponse:
         state = request.app.state
         challenge = state.challenges.take(body.challenge_id, "sign-in", bound=address)
+        if challenge is None:
+            raise challenge_gone()
         if await prove_passkey(request, body.credential, challenge, now_ms) is None:
-            await refuse_sign_in(request, address, now_ms, slot)
+            await refuse_sign_in(request, address, now_ms, slot, detail=NOT_ACCEPTED)
         async with state.engine.begin() as conn:
             token, csrf = await open_session(conn, request, address, now_ms, via=VIA_PASSKEY)
             left = await recovery_codes_left(conn)
@@ -229,7 +242,7 @@ async def add(body: NewPasskey, request: Request) -> JSONResponse:
         raise HTTPException(status_code=422, detail=NAME_RULE)
     challenge = state.challenges.take(body.challenge_id, "register", bound=session.id)
     if challenge is None:
-        raise HTTPException(status_code=422, detail=NOT_ACCEPTED)
+        raise challenge_gone()
     try:
         made = verify_registration(party, body.credential, challenge)
     except PasskeyRefused:
