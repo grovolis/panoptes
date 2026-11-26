@@ -94,7 +94,7 @@ Set all three, in the hub's environment. None can be set from the web app.
 
 Make a secret with `openssl rand -hex 32`, which gives 64 characters, and put it where both the hub and the proxy can read it, such as an `.env` file next to the Compose file that is not kept in version control. The hub never writes it to its log, the database or an answer.
 
-With the user header or the secret set but not all three right (the header missing, reserved or malformed, the secret too short or not printable ASCII, or no trusted proxies), the hub starts with header sign-in off, logs one warning that names what is missing and never a value, and `panoptes doctor` fails its `sign-in` check with the fix. `PANOPTES_TRUSTED_PROXIES` alone is fine and gives no warning. With all three right, the check is `ok` and names the header, never the secret.
+With the user header or the secret set but not all three right (the header missing, reserved or malformed, the secret too short or not printable ASCII, or no trusted proxies), the hub starts with header sign-in off, logs one warning that names what is missing and never a value, and `panoptes doctor` fails its `sign-in` check with the fix. Two cases are not half set up and give no warning. `PANOPTES_TRUSTED_PROXIES` alone is the plain reverse proxy of the section above. `PANOPTES_PROXY_SECRET` with `PANOPTES_TRUSTED_PROXIES` and no user header leaves header sign-in off and has the hub believe the forwarded headers only from a proxy that sends the secret, and the check is `ok` and says "Sign-in through a proxy is off; forwarded headers need the proxy's secret." A secret set this way must still be valid, or the check fails and names what is wrong with it, since it would gate nothing. With all three right, the check is `ok` and names the header, never the secret.
 
 ```yaml
 services:
@@ -159,6 +159,7 @@ services:
 
 ### What a proxy session is
 
+- **It opens when the page reads who is signed in.** That is the first thing the page asks for, so it is the request that opens a proxy session and hands the page its token. Any other request with no session goes on signed out, and the page, told so, asks again and is signed in. A page on another site that makes your browser send a change through the proxy opens nothing.
 - **It lasts only while the proxy vouches for it.** Every request on the session must come through the proxy with the secret and the same name. A request that reaches the hub without the proxy's word, or with another user's name, ends the session at once and is treated as signed out. While you are signed out of Authelia, the proxy lets nothing through to Panoptes, so the next request that gets there is one that ends the session. The session's own limits still apply: 72 hours without use, 30 days in all. Requests outside `/api/`, such as for the page's files, neither open a session nor end one.
 - **Panoptes's own Sign out is not offered.** The proxy would sign you straight back in, so the account page says to sign out there. **Sign out everywhere** still ends the sessions in other browsers and keeps this one, and says so.
 - **Changing the account asks for a code or a passkey.** You may never have known the password, so changing it, making new recovery codes and adding a passkey ask for a code from your authenticator, a recovery code or a passkey in place of it. Removing a passkey asks for a code or another passkey, and nothing else. Changing the password ends every other session and keeps this one. A wrong code or passkey is refused with "The code or passkey is not right." and counts as a failure for your address, as a wrong password does. Only header checks never count.
@@ -168,4 +169,21 @@ services:
 
 A session opened by your password or a passkey is never touched by any of this, and a request that reaches the hub directly, without the proxy, gets the normal sign-in page. So if the proxy or Authelia breaks, reach the hub without it and sign in with your password and code, as before.
 
-That needs a route to the hub that skips the proxy's login. Either keep a published port for yourself, bound to `127.0.0.1` or to your LAN and nowhere wider, or put a second hostname on the proxy that has no `forward_auth` and does not send the secret. A request that reaches the hub this way can carry any header it likes, which the secret is there to make harmless.
+That needs a route to the hub that skips the proxy's login. Either keep a published port for yourself, bound to `127.0.0.1` or to your LAN and nowhere wider, or put a second hostname on the proxy with no `forward_auth`.
+
+The second hostname must still send the secret. Once the secret is set, the hub believes `X-Forwarded-Proto` only from a proxy that sends it, so without it the hub would take that hostname's requests for plain HTTP and refuse every change the page asks for, the sign-in among them. With the secret and no user header, its requests are believed and no name is ever vouched for, so you sign in with your password and code. Remove any user header and secret a client sent, as on the main hostname, so that only the proxy's own secret reaches the hub:
+
+```
+hub-direct.example.test {
+    route {
+        request_header -Remote-User
+        request_header -X-Panoptes-Proxy-Secret
+
+        reverse_proxy panoptes:7266 {
+            header_up X-Panoptes-Proxy-Secret {env.PANOPTES_PROXY_SECRET}
+        }
+    }
+}
+```
+
+Keep this hostname to yourself, as you would the published port: anyone who reaches it gets the sign-in page, as at the hub itself. A passkey made at the main hostname does not work here, since it belongs to the hostname it was made at.
