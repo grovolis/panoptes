@@ -555,3 +555,93 @@ test("the account page keeps its other panels beside Passkeys", async () => {
   }
   fill("Current password", "x");
 });
+
+test("Keep and Cancel return focus to the button that opened the form", async () => {
+  stubPasskeys();
+  const { panel } = await openPanel([PHONE, LAPTOP]);
+
+  click(panel, "Remove Phone");
+  click(panel, "Keep");
+  expect(button(panel, "Remove Phone")).toHaveFocus();
+
+  click(panel, "Rename Laptop");
+  click(panel, "Cancel");
+  expect(button(panel, "Rename Laptop")).toHaveFocus();
+
+  click(panel, "Add a passkey");
+  click(panel, "Cancel");
+  expect(button(panel, "Add a passkey")).toHaveFocus();
+});
+
+test("the buttons stay while a form is open, the opener marked and the others held", async () => {
+  const { panel } = await openPanel([PHONE, LAPTOP]);
+  click(panel, "Remove Phone");
+  expect(button(panel, "Remove Phone")).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+  expect(button(panel, "Rename Phone")).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  // Another row is not held by this one's form.
+  expect(button(panel, "Rename Laptop")).not.toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+});
+
+test("a saved rename leaves focus on its Rename button", async () => {
+  const { panel } = await openPanel([PHONE], {
+    "PATCH /api/account/passkeys/1": { body: { ...PHONE, name: "Old phone" } },
+  });
+  click(panel, "Rename Phone");
+  click(panel, "Save name");
+  await within(panel).findByText("Old phone");
+  expect(button(panel, "Rename Old phone")).toHaveFocus();
+});
+
+test("after a removal focus goes to Add a passkey, which is still there", async () => {
+  stubPasskeys();
+  const { panel } = await openPanel([PHONE, LAPTOP], {
+    "POST /api/account/passkeys/2/remove": { body: { left: 1 } },
+  });
+  click(panel, "Remove Laptop");
+  type(panel, "Password", "a long synthetic passphrase");
+  type(panel, "Code from your authenticator or a recovery code", "123456");
+  click(panel, "Remove passkey");
+  await vi.waitFor(() => {
+    expect(within(panel).queryByText("Laptop")).toBeNull();
+  });
+  expect(button(panel, "Add a passkey")).toHaveFocus();
+});
+
+test("with no Add button, a removal leaves focus on the list's place", async () => {
+  const { panel } = await openPanel(
+    [PHONE, ELSEWHERE],
+    { "POST /api/account/passkeys/1/remove": { body: { left: 1 } } },
+    false,
+  );
+  click(panel, "Remove Phone");
+  type(panel, "Password", "a long synthetic passphrase");
+  type(panel, "Code from your authenticator or a recovery code", "123456");
+  click(panel, "Remove passkey");
+  await vi.waitFor(() => {
+    expect(within(panel).queryByText("Phone")).toBeNull();
+  });
+  expect(panel.contains(document.activeElement)).toBe(true);
+  expect(document.activeElement).toHaveAttribute("tabindex", "-1");
+});
+
+test("the status is a live region that takes no room until it speaks", async () => {
+  const { panel } = await openPanel([PHONE]);
+  const status = within(panel).getByRole("status");
+  expect(status).toBeEmptyDOMElement();
+  expect(status).toHaveClass("result");
+});
+
+test("the empty sentence is not padded a second time inside the panel's body", async () => {
+  const { panel } = await openPanel([]);
+  expect(panel.querySelector(".body .empty")).toBeNull();
+  expect(panel).toHaveTextContent("No passkeys yet.");
+});

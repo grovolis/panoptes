@@ -533,6 +533,15 @@ test("cancelling the ceremony after the password sends nothing and keeps what wa
   );
 });
 
+test("pressing Use a passkey instead moves focus to Use a code instead, since the pressed button has gone", async () => {
+  stubPasskeys();
+  await openWithPasskey();
+  press("Use a passkey instead");
+  expect(
+    screen.getByRole("button", { name: "Use a code instead" }),
+  ).toHaveFocus();
+});
+
 test("Use a code instead brings the code field back, emptied and focused", async () => {
   stubPasskeys();
   await openWithPasskey();

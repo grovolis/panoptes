@@ -28,15 +28,22 @@ export function SignIn(props: {
   const [recovery, setRecovery] = useState(false);
   const [withPasskey, setWithPasskey] = useState(false);
   const offered = props.passkey === true && passkeysWork();
-  // The code's field is not there to take focus until it is shown again.
-  const refocus = useRef(false);
+  // A switch unmounts the button that was pressed, so focus is placed by hand
+  // once the other half is shown.
+  const refocus = useRef<"code" | "back" | null>(null);
+  const backButton = useRef<HTMLButtonElement>(null);
   const codePart = useRef<HTMLDivElement>(null);
   const { busy, error, run } = useAction();
   const heading = useId();
 
   useEffect(() => {
-    if (!withPasskey && refocus.current) {
-      refocus.current = false;
+    // Only for the half that was asked for, so that the effect of an earlier
+    // render, which may run late, does not spend it.
+    if (withPasskey && refocus.current === "back") {
+      refocus.current = null;
+      backButton.current?.focus();
+    } else if (!withPasskey && refocus.current === "code") {
+      refocus.current = null;
       codePart.current?.querySelector("input")?.focus();
     }
   }, [withPasskey]);
@@ -153,8 +160,9 @@ export function SignIn(props: {
               <button
                 type="button"
                 class="linkbtn"
+                ref={backButton}
                 onClick={() => {
-                  refocus.current = true;
+                  refocus.current = "code";
                   setWithPasskey(false);
                 }}
               >
@@ -189,6 +197,7 @@ export function SignIn(props: {
                   class="linkbtn"
                   onClick={() => {
                     setCode("");
+                    refocus.current = "back";
                     setWithPasskey(true);
                   }}
                 >

@@ -1,3 +1,4 @@
+import type { Ref } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
@@ -260,11 +261,22 @@ function PasskeyRow(props: {
 }) {
   const { passkey } = props;
   const [open, setOpen] = useState<"rename" | "remove" | null>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
+  // The buttons stay while a form is open, so that closing it can put focus
+  // back on the one that opened it.
+  const triggers = {
+    rename: useRef<HTMLButtonElement>(null),
+    remove: useRef<HTMLButtonElement>(null),
+  };
 
   function close() {
+    const was = open;
     setOpen(null);
-    trigger.current?.focus();
+    if (was !== null) triggers[was].current?.focus();
+  }
+
+  function toggle(which: "rename" | "remove") {
+    if (open === which) close();
+    else setOpen(which);
   }
 
   return (
@@ -281,33 +293,36 @@ function PasskeyRow(props: {
         </span>
         {!passkey.here && <span>Made at another address; it works there.</span>}
       </p>
-      {open === null && (
-        <div class="actions">
-          <RowButton
-            label={`Rename ${passkey.name}`}
-            onClick={() => {
-              setOpen("rename");
-            }}
-          >
-            Rename
-          </RowButton>
-          <RowButton
-            label={`Remove ${passkey.name}`}
-            buttonRef={trigger}
-            onClick={() => {
-              setOpen("remove");
-            }}
-          >
-            Remove
-          </RowButton>
-        </div>
-      )}
+      <div class="actions">
+        <RowButton
+          label={`Rename ${passkey.name}`}
+          expanded={open === "rename"}
+          disabled={open === "remove"}
+          buttonRef={triggers.rename}
+          onClick={() => {
+            toggle("rename");
+          }}
+        >
+          Rename
+        </RowButton>
+        <RowButton
+          label={`Remove ${passkey.name}`}
+          expanded={open === "remove"}
+          disabled={open === "rename"}
+          buttonRef={triggers.remove}
+          onClick={() => {
+            toggle("remove");
+          }}
+        >
+          Remove
+        </RowButton>
+      </div>
       {open === "rename" && (
         <RenameForm
           passkey={passkey}
           onRenamed={(renamed) => {
-            setOpen(null);
             props.onRenamed(renamed);
+            close();
           }}
           onCancel={close}
         />
@@ -329,6 +344,15 @@ export function PasskeysPanel() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [lastGone, setLastGone] = useState(false);
+  // Where focus goes once the row it was in has gone, or a form has closed.
+  const addButton = useRef<HTMLButtonElement>(null);
+  const listPlace = useRef<HTMLElement>(null);
+  const [removals, setRemovals] = useState(0);
+
+  useEffect(() => {
+    if (removals === 0) return;
+    (addButton.current ?? listPlace.current)?.focus();
+  }, [removals]);
 
   useEffect(() => {
     api<Listed>("GET", "/api/account/passkeys").then(
@@ -368,11 +392,20 @@ export function PasskeysPanel() {
             {!listed.possible && <p class="muted">{PASSKEYS_UNAVAILABLE}</p>}
             {listed.possible && !works && <p class="muted">{NO_BROWSER}</p>}
             {passkeys.length === 0 ? (
-              <p class="empty">
+              <p
+                class="muted"
+                tabIndex={-1}
+                ref={listPlace as Ref<HTMLParagraphElement>}
+              >
                 No passkeys yet. You sign in with your password and a code.
               </p>
             ) : (
-              <ul class="channels" aria-label="Your passkeys">
+              <ul
+                class="channels"
+                aria-label="Your passkeys"
+                tabIndex={-1}
+                ref={listPlace as Ref<HTMLUListElement>}
+              >
                 {passkeys.map((passkey) => (
                   <PasskeyRow
                     key={passkey.id}
@@ -395,25 +428,33 @@ export function PasskeysPanel() {
                         all.filter((one) => one.id !== passkey.id),
                       );
                       setLastGone(left === 0);
+                      setRemovals((count) => count + 1);
                     }}
                   />
                 ))}
               </ul>
             )}
             {/* Mounted empty, so that a screen reader announces what fills it. */}
-            <p role="status" aria-live="polite">
-              {lastGone && passkeys.length === 0 ? LAST_ONE : ""}
+            <p role="status" aria-live="polite" class="result notice ok">
+              {lastGone && passkeys.length === 0 ? LAST_ONE : null}
             </p>
-            {listed.possible && works && !adding && (
+            {listed.possible && works && (
               <div class="actions">
-                <Button
+                <RowButton
+                  label="Add a passkey"
+                  expanded={adding}
+                  buttonRef={addButton}
                   onClick={() => {
+                    if (adding) {
+                      setAdding(false);
+                      return;
+                    }
                     setLastGone(false);
                     setAdding(true);
                   }}
                 >
                   Add a passkey
-                </Button>
+                </RowButton>
               </div>
             )}
             {adding && (
@@ -421,9 +462,11 @@ export function PasskeysPanel() {
                 onAdded={(added) => {
                   change((all) => [...all, added]);
                   setAdding(false);
+                  addButton.current?.focus();
                 }}
                 onCancel={() => {
                   setAdding(false);
+                  addButton.current?.focus();
                 }}
               />
             )}
