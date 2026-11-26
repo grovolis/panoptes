@@ -39,10 +39,9 @@ _TRUSTED_PROXIES_RULE = (
 
 
 def _parse_trusted_proxies(value: object) -> object:
-    # Uvicorn takes anything it cannot parse as a literal name, which no client ever has, so a
-    # typing mistake would trust nothing without a word. "*" and a network of every address
-    # (0.0.0.0/0, ::/0) are refused: every client could then name its own address and step
-    # around the lockout.
+    # An entry that is not an address would trust no one, so a typing mistake would go unnoticed
+    # without this check. "*" and a network of every address (0.0.0.0/0, ::/0) are refused:
+    # every client could then name its own address and step around the lockout.
     if not isinstance(value, str) or not value:
         return value
     entries = [entry.strip() for entry in value.split(",")]
@@ -106,7 +105,7 @@ class Settings(BaseSettings):
     docker_host: Annotated[str | None, BeforeValidator(_parse_docker_host)] = (
         "unix:///var/run/docker.sock"
     )
-    # Passed to Uvicorn, which takes the client address and scheme from X-Forwarded-For and
+    # The hub (`api/forwarded.py`) takes the client address and scheme from X-Forwarded-For and
     # X-Forwarded-Proto only on connections from these. Empty trusts no one.
     trusted_proxies: Annotated[str, BeforeValidator(_parse_trusted_proxies)] = ""
     # Seals the secrets the database holds. None keeps a generated key in the data directory.

@@ -109,11 +109,9 @@ def server_options(settings: Settings) -> dict[str, Any]:
         "log_level": settings.log_level,
         # Docker polls the health endpoint every few seconds; logging each poll buries the rest.
         "access_log": settings.log_level == "debug",
-        # The lockout counts failures per client address, which behind a reverse proxy is the
-        # proxy's own unless its X-Forwarded-For is believed. Uvicorn believes 127.0.0.1 unless
-        # told otherwise; an empty list believes no one.
-        "proxy_headers": True,
-        "forwarded_allow_ips": settings.trusted_proxies,
+        # The hub reads the forwarded headers itself (`api/forwarded.py`), so that it keeps the
+        # connection's own address beside the client's; Uvicorn's version would overwrite it.
+        "proxy_headers": False,
     }
 
 

@@ -139,12 +139,21 @@ async def test_session_round_trip_and_touch(engine: AsyncEngine) -> None:
     async with engine.begin() as c:
         await create_session(c, "a" * 64, "csrf", T)
         assert await get_session(c, "a" * 64, T + 10) == StoredSession(
-            id="a" * 64, csrf="csrf", created_ms=T, last_seen_ms=T
+            id="a" * 64, csrf="csrf", created_ms=T, last_seen_ms=T, via="password"
         )
         await touch_session(c, "a" * 64, T + 60_000)
         session = await get_session(c, "a" * 64, T + 60_001)
         assert session is not None and session.last_seen_ms == T + 60_000
         assert await get_session(c, "b" * 64, T) is None
+
+
+async def test_a_session_keeps_how_it_was_opened(engine: AsyncEngine) -> None:
+    async with engine.begin() as c:
+        await create_session(c, "a" * 64, "csrf", T, via="passkey")
+        await create_session(c, "b" * 64, "csrf", T, via="proxy")
+        await create_session(c, "c" * 64, "csrf", T)
+        found = [await get_session(c, key * 64, T + 1) for key in "abc"]
+    assert [s.via for s in found if s is not None] == ["passkey", "proxy", "password"]
 
 
 async def test_session_idle_and_lifetime(engine: AsyncEngine) -> None:

@@ -15,6 +15,7 @@ from starlette.status import WS_1008_POLICY_VIOLATION
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from starlette.websockets import WebSocketClose
 
+from panoptes.api.forwarded import PEER_KEY
 from panoptes.auth.sessions import CSRF_COOKIE, SESSION_COOKIE, TOUCH_EVERY_MS, token_hash
 from panoptes.store.auth import StoredSession, get_session, touch_session
 
@@ -23,6 +24,8 @@ PUBLIC: frozenset[tuple[str, str]] = frozenset(
         ("GET", "/api/health"),
         ("GET", "/api/auth/state"),
         ("POST", "/api/auth/sign-in"),
+        ("POST", "/api/auth/passkey/options"),
+        ("POST", "/api/auth/passkey/sign-in"),
         ("POST", "/api/setup/account"),
         ("POST", "/api/setup/second-factor"),
     }
@@ -43,9 +46,15 @@ logger = logging.getLogger(__name__)
 
 
 def client_address(request: Request) -> str:
-    # Uvicorn has already replaced the address with the forwarded one, if the connection came
+    # `Forwarded` has already replaced the address with the forwarded one, if the connection came
     # from a trusted proxy.
     return request.client.host if request.client is not None else "unknown"
+
+
+def peer_address(request: Request) -> str:
+    """The address the connection itself came from, which is the proxy's when there is one."""
+    peer = request.scope.get(PEER_KEY)
+    return peer if isinstance(peer, str) else client_address(request)
 
 
 def _secure(request: Request) -> bool:

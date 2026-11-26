@@ -3,28 +3,39 @@
 import asyncio
 import hmac
 import ipaddress
+import json
 import logging
 import unicodedata
 import weakref
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from typing import Annotated
+from typing import Annotated, Any, NoReturn, Self
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, StringConstraints
+from pydantic import AfterValidator, BaseModel, StringConstraints, model_validator
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.api.guard import SIGN_IN_FIRST, clear_cookie, client_address, set_cookie
 from panoptes.auth.codes import code_hash, looks_like_totp, new_recovery_codes
+from panoptes.auth.passkeys import (
+    Party,
+    PasskeyRefused,
+    credential_id_of,
+    party_of,
+    verify_assertion,
+)
 from panoptes.auth.passwords import check_password, hash_password, needs_rehash, verify_password
 from panoptes.auth.sessions import CSRF_COOKIE, LIFETIME_MS, SESSION_COOKIE, new_token, token_hash
 from panoptes.auth.throttle import GlobalLimit, after_failure, locked_for_ms
 from panoptes.auth.totp import verify_code
 from panoptes.store.auth import (
+    VIA_PASSKEY,
+    VIA_PASSWORD,
     Account,
     StoredSession,
+    Via,
     claim_totp_step,
     clear_failures,
     create_session,
@@ -41,24 +52,55 @@ from panoptes.store.auth import (
     setup_completed,
     use_recovery_code,
 )
+from panoptes.store.passkeys import count_passkeys, find_passkey, record_use
 
 NOT_SET_UP = "Panoptes is not set up yet."
 REFUSED = "The user name, password or code is not right."
+# A challenge that is missing, expired or pushed out by others' requests says nothing about who
+# answered it, so it is refused without counting, or anyone could lock the owner out by asking for
+# challenges until the owner's own was dropped. 409, not 401, since nobody's session has ended.
+CHALLENGE_GONE = "That took too long. Try again."
 CURRENT_REFUSED = "The current password is not right."
 
 # Bounds well above any real value, so that an oversized body is refused before any work.
 UserName = Annotated[str, StringConstraints(max_length=64)]
 Password = Annotated[str, StringConstraints(max_length=1024)]
 Code = Annotated[str, StringConstraints(max_length=64)]
+ChallengeId = Annotated[str, StringConstraints(max_length=64)]
+MAX_CREDENTIAL_BYTES = 16_384
+
+
+def _bounded_credential(value: dict[str, Any]) -> dict[str, Any]:
+    # Far above any real answer, so that the library never parses a body no browser would send.
+    if len(json.dumps(value, separators=(",", ":"))) > MAX_CREDENTIAL_BYTES:
+        raise ValueError("too large")
+    return value
+
+
+# A browser's PublicKeyCredential.toJSON(), checked only by the ceremonies.
+Credential = Annotated[dict[str, Any], AfterValidator(_bounded_credential)]
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+class PasskeyAnswer(BaseModel):
+    challenge_id: ChallengeId
+    credential: Credential
+
+
 class SignIn(BaseModel):
     username: UserName
     password: Password
-    code: Code
+    # The passkey takes the code's place, so exactly one of them is given.
+    code: Code | None = None
+    passkey: PasskeyAnswer | None = None
+
+    @model_validator(mode="after")
+    def _one_second_factor(self) -> Self:
+        if (self.code is None) == (self.passkey is None):
+            raise ValueError("a code or a passkey")
+        return self
 
 
 class PasswordChange(BaseModel):
@@ -104,7 +146,7 @@ def too_many_attempts(wait_ms: int) -> HTTPException:
     )
 
 
-def _signed_in(request: Request) -> StoredSession:
+def session_of(request: Request) -> StoredSession:
     session: StoredSession | None = request.state.session
     if session is None:
         # The guard has already refused this; the check keeps the route safe on its own.
@@ -138,7 +180,7 @@ async def record_failure(request: Request, address: str, now_ms: int) -> None:
         await save_failures(conn, address, after_failure(previous, now_ms), now_ms)
 
 
-async def _spend(request: Request, account: Account, code: str, now_ms: int) -> bool:
+async def spend_code(request: Request, account: Account, code: str, now_ms: int) -> bool:
     """Whether the code is right, spending it if so; at most one request can spend each."""
     if looks_like_totp(code):
         step = verify_code(
@@ -164,12 +206,48 @@ async def _spend(request: Request, account: Account, code: str, now_ms: int) -> 
         return False
 
 
+def request_party(request: Request) -> Party | None:
+    """The relying party for this request: the scheme and host the guard checks Origin against."""
+    return party_of(request.url.scheme, request.headers.get("host", ""))
+
+
+async def prove_passkey(
+    request: Request, credential: dict[str, Any], challenge: bytes | None, now_ms: int
+) -> int | None:
+    """The id of the account's passkey that signed this challenge here, or None."""
+    party = request_party(request)
+    credential_id = credential_id_of(credential)
+    if party is None or challenge is None or credential_id is None:
+        return None
+    state = request.app.state
+    async with state.engine.connect() as conn:
+        stored = await find_passkey(conn, credential_id)
+    if stored is None:
+        return None
+    try:
+        sign_count = verify_assertion(party, credential, challenge, stored)
+    except PasskeyRefused:
+        return None
+    try:
+        async with state.engine.begin() as conn:
+            await record_use(conn, stored.id, sign_count, now_ms)
+    except SQLAlchemyError as error:
+        # The count must move on before the passkey is accepted, or the same count could pass
+        # again.
+        logger.warning("A passkey's use could not be recorded (%s).", error.__class__.__name__)
+        return None
+    return stored.id
+
+
 @router.get("/api/auth/state")
 async def auth_state(request: Request) -> JSONResponse:
     session: StoredSession | None = request.state.session
     async with request.app.state.engine.connect() as conn:
         has_account = await get_username(conn) is not None
         complete = await setup_completed(conn)
+        party = request_party(request)
+        # Counted for this hostname only, since a passkey made at another works only there.
+        passkey = party is not None and await count_passkeys(conn, rp_id=party.rp_id) > 0
     cookie = request.cookies.get(CSRF_COOKIE)
     csrf = session.csrf if session is not None else cookie or new_token()
     response = JSONResponse(
@@ -178,6 +256,9 @@ async def auth_state(request: Request) -> JSONResponse:
             "signed_in": session is not None,
             "setup_complete": complete,
             "csrf": csrf,
+            "passkey": passkey,
+            "passkeys_possible": party is not None,
+            "via": session.via if session is not None else None,
         }
     )
     # A signed-out page needs a token to send with the sign-in, before there is a session.
@@ -188,6 +269,19 @@ async def auth_state(request: Request) -> JSONResponse:
 
 @router.post("/api/auth/sign-in")
 async def sign_in(body: SignIn, request: Request) -> JSONResponse:
+    async def attempt(
+        account: Account, address: str, now_ms: int, slot: GlobalSlot
+    ) -> JSONResponse:
+        return await _sign_in(body, request, account, address, now_ms, slot)
+
+    return await attempt_sign_in(request, attempt)
+
+
+Attempt = Callable[[Account, str, int, "GlobalSlot"], Awaitable[JSONResponse]]
+
+
+async def attempt_sign_in(request: Request, attempt: Attempt) -> JSONResponse:
+    """Run a sign-in attempt under its address's lockout and the limit on all addresses."""
     state = request.app.state
     address = lockout_address(request)
     async with serialised(request, address):
@@ -210,14 +304,26 @@ async def sign_in(body: SignIn, request: Request) -> JSONResponse:
             wait_ms = state.global_limit.reserve(now_ms)
             if wait_ms:
                 raise too_many_attempts(wait_ms)
-        slot = _GlobalSlot(state.global_limit, reserved=not spared)
+        slot = GlobalSlot(state.global_limit, reserved=not spared)
         try:
-            return await _sign_in(body, request, account, address, now_ms, slot)
+            return await attempt(account, address, now_ms, slot)
         finally:
             slot.settle()
 
 
-class _GlobalSlot:
+def challenge_gone() -> HTTPException:
+    return HTTPException(status_code=409, detail=CHALLENGE_GONE)
+
+
+async def refuse_sign_in(
+    request: Request, address: str, now_ms: int, slot: GlobalSlot, detail: str = REFUSED
+) -> NoReturn:
+    slot.settle(failed_at=now_ms)
+    await record_failure(request, address, now_ms)
+    raise HTTPException(status_code=401, detail=detail)
+
+
+class GlobalSlot:
     """An attempt's place under the limit on all addresses, settled once, as a failure or not."""
 
     def __init__(self, limit: GlobalLimit, *, reserved: bool) -> None:
@@ -241,30 +347,43 @@ async def _sign_in(
     account: Account,
     address: str,
     now_ms: int,
-    slot: _GlobalSlot,
+    slot: GlobalSlot,
 ) -> JSONResponse:
     state = request.app.state
+    # Taken before the hash, so that the challenge is spent whatever the answer, and a gone one
+    # is refused before the password is looked at, so that the refusal says nothing about it.
+    challenge: bytes | None = None
+    if body.passkey is not None:
+        challenge = state.challenges.take(body.passkey.challenge_id, "sign-in", bound=address)
+        if challenge is None:
+            raise challenge_gone()
     # A wrong user name still costs a hash, so that the time taken does not tell it apart.
     stored = account.password_hash if _same_name(body.username, account.username) else None
-    # The code is spent only after the password is right, so that a guess cannot burn it.
-    if not await verify_password(stored, body.password) or not await _spend(
-        request, account, body.code, now_ms
-    ):
-        slot.settle(failed_at=now_ms)
-        await record_failure(request, address, now_ms)
-        raise HTTPException(status_code=401, detail=REFUSED)
+    # The second factor is checked only after the password is right, so that a guess cannot
+    # burn a code, and every failure gets the one answer, so that a right password is not told
+    # apart from a wrong one.
+    proved = await verify_password(stored, body.password)
+    if proved and body.code is not None:
+        proved = await spend_code(request, account, body.code, now_ms)
+    elif proved and body.passkey is not None:
+        proved = (
+            await prove_passkey(request, body.passkey.credential, challenge, now_ms) is not None
+        )
+    if not proved:
+        await refuse_sign_in(request, address, now_ms, slot)
 
     rehashed = await hash_password(body.password) if needs_rehash(account.password_hash) else None
     async with state.engine.begin() as conn:
         if rehashed is not None:
             await replace_password_hash(conn, rehashed)
-        token, csrf = await open_session(conn, request, address, now_ms)
+        via: Via = VIA_PASSWORD if body.passkey is None else VIA_PASSKEY
+        token, csrf = await open_session(conn, request, address, now_ms, via=via)
         left = await recovery_codes_left(conn)
     return signed_in(request, {"csrf": csrf, "recovery_codes_left": left}, token, address, now_ms)
 
 
 async def open_session(
-    conn: AsyncConnection, request: Request, address: str, now_ms: int
+    conn: AsyncConnection, request: Request, address: str, now_ms: int, *, via: Via = VIA_PASSWORD
 ) -> tuple[str, str]:
     """A new session for whoever has just proved who they are, as its token and CSRF token."""
     token, csrf = new_token(), new_token()
@@ -272,7 +391,7 @@ async def open_session(
     await clear_failures(conn, address)
     if previous is not None:
         await delete_session(conn, previous.id)
-    await create_session(conn, token_hash(token), csrf, now_ms)
+    await create_session(conn, token_hash(token), csrf, now_ms, via=via)
     return token, csrf
 
 
@@ -288,7 +407,7 @@ def signed_in(
 
 @router.post("/api/auth/sign-out", status_code=204)
 async def sign_out(request: Request) -> Response:
-    session = _signed_in(request)
+    session = session_of(request)
     async with request.app.state.engine.begin() as conn:
         await delete_session(conn, session.id)
     response = Response(status_code=204)
@@ -298,7 +417,7 @@ async def sign_out(request: Request) -> Response:
 
 @router.post("/api/auth/sign-out-everywhere", status_code=204)
 async def sign_out_everywhere(request: Request) -> Response:
-    _signed_in(request)
+    session_of(request)
     async with request.app.state.engine.begin() as conn:
         await delete_sessions(conn)
     response = Response(status_code=204)
@@ -306,7 +425,7 @@ async def sign_out_everywhere(request: Request) -> Response:
     return response
 
 
-async def _confirm_password(request: Request, password: str) -> tuple[Account, int]:
+async def confirm_password(request: Request, password: str) -> tuple[Account, int]:
     """The account, once the signed-in owner has given its password again, and the time."""
     state = request.app.state
     address = lockout_address(request)
@@ -329,8 +448,8 @@ async def _confirm_password(request: Request, password: str) -> tuple[Account, i
 
 @router.post("/api/account/password", status_code=204)
 async def change_password(body: PasswordChange, request: Request) -> Response:
-    session = _signed_in(request)
-    account, now_ms = await _confirm_password(request, body.current_password)
+    session = session_of(request)
+    account, now_ms = await confirm_password(request, body.current_password)
     problem = check_password(body.new_password, username=account.username)
     if problem is not None:
         raise HTTPException(status_code=422, detail=problem)
@@ -345,8 +464,8 @@ async def change_password(body: PasswordChange, request: Request) -> Response:
 
 @router.post("/api/account/recovery-codes")
 async def new_codes(body: PasswordCheck, request: Request) -> JSONResponse:
-    _signed_in(request)
-    _account, now_ms = await _confirm_password(request, body.password)
+    session_of(request)
+    _account, now_ms = await confirm_password(request, body.password)
     codes = new_recovery_codes()
     async with request.app.state.engine.begin() as conn:
         await replace_recovery_codes(conn, [code_hash(code) for code in codes], now_ms)

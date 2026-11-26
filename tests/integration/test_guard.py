@@ -79,6 +79,11 @@ async def test_every_api_route_needs_a_session_except_the_public_ones(
     assert ("POST", "/api/setup/home-assistant/skip") in protected
     assert ("GET", "/api/digests") in protected
     assert ("GET", "/api/digests/{digest_id}") in protected
+    assert ("GET", "/api/account/passkeys") in protected
+    assert ("POST", "/api/account/passkeys/options") in protected
+    assert ("POST", "/api/account/passkeys") in protected
+    assert ("PATCH", "/api/account/passkeys/{passkey_id}") in protected
+    assert ("POST", "/api/account/passkeys/{passkey_id}/remove") in protected
     assert len(protected) >= 4
     for method, path in protected:
         r = await client.request(
@@ -95,6 +100,8 @@ async def test_the_public_routes_are_the_ones_intended() -> None:
                 ("GET", "/api/health"),
                 ("GET", "/api/auth/state"),
                 ("POST", "/api/auth/sign-in"),
+                ("POST", "/api/auth/passkey/options"),
+                ("POST", "/api/auth/passkey/sign-in"),
                 ("POST", "/api/setup/account"),
                 ("POST", "/api/setup/second-factor"),
             }

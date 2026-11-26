@@ -95,6 +95,10 @@ async def test_first_start_to_lockout(journey: Journey, caplog: pytest.LogCaptur
         "signed_in": False,
         "setup_complete": False,
         "csrf": None,
+        # Served over plain HTTP at a name that is not localhost, so no passkey can work.
+        "passkey": False,
+        "passkeys_possible": False,
+        "via": None,
     }
     protected = j.protected()
     assert ("GET", "/api/settings/pipeline") in protected

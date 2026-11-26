@@ -98,7 +98,7 @@ docker compose exec -it panoptes panoptes reset-password
 docker compose exec -it panoptes panoptes reset-2fa
 ```
 
-`reset-password` asks for a new password twice and checks it against the same rules as the web app. `panoptes reset-password --stdin` reads it from one line of standard input instead, for a script. `reset-2fa` shows a QR code and a secret for a new authenticator entry, asks for a code from it to prove it works, and then prints ten new one-time recovery codes, which replace the old ones. Both sign every session out and clear every lockout, so the change takes effect at once on a running hub. Anyone who can run a command in the container can do this, which is why access to Docker on the host is access to Panoptes.
+`reset-password` asks for a new password twice and checks it against the same rules as the web app. `panoptes reset-password --stdin` reads it from one line of standard input instead, for a script. `reset-2fa` shows a QR code and a secret for a new authenticator entry, asks for a code from it to prove it works, and then prints ten new one-time recovery codes, which replace the old ones; it also removes every passkey, which `reset-password` leaves alone. Both sign every session out and clear every lockout, so the change takes effect at once on a running hub. Anyone who can run a command in the container can do this, which is why access to Docker on the host is access to Panoptes.
 
 [compose.yaml](compose.yaml) runs the image `ghcr.io/grovolis/panoptes:edge`, which CI builds from `main` for `linux/amd64` and `linux/arm64`. The container has a read-only root filesystem and keeps its data in the named volume `panoptes-data`; if you replace that with a bind mount, the directory must be writable by uid 10001.
 

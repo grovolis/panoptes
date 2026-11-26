@@ -26,6 +26,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     MetaData,
     String,
     Table,
@@ -381,7 +382,24 @@ sessions = Table(
     Column("csrf", Text, nullable=False),
     Column("created_ms", BigInteger, nullable=False),
     Column("last_seen_ms", BigInteger, nullable=False),
+    Column("via", Text, nullable=False, server_default="password"),
     Index("ix_sessions_last_seen_ms", "last_seen_ms"),
+)
+
+passkeys = Table(
+    "passkeys",
+    metadata,
+    _id(),
+    Column("name", Text, nullable=False),
+    Column("credential_id", LargeBinary, nullable=False),
+    Column("public_key", LargeBinary, nullable=False),
+    Column("sign_count", Integer, nullable=False),
+    Column("transports", JSON, nullable=False),
+    Column("rp_id", Text, nullable=False),
+    Column("created_ms", BigInteger, nullable=False),
+    Column("last_used_ms", BigInteger),
+    UniqueConstraint("credential_id", name="uq_passkeys_credential_id"),
+    sqlite_autoincrement=True,
 )
 
 sign_in_failures = Table(

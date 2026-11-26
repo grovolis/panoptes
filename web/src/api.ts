@@ -28,7 +28,8 @@ export class ApiError extends Error {
   }
 }
 
-const SIGN_IN = "/api/auth/sign-in";
+// A refusal from these is a sign-in that failed, never a session that ended.
+const SIGN_IN = new Set(["/api/auth/sign-in", "/api/auth/passkey/sign-in"]);
 const NOT_VALID = "The request is not valid.";
 
 // Whatever token the hub last handed out: with the sign-in state, a new
@@ -89,7 +90,7 @@ export async function api<T>(
   }
   if (isRecord(data) && typeof data.csrf === "string") csrf = data.csrf;
   if (!response.ok) {
-    if (response.status === 401 && path !== SIGN_IN) signedOut?.();
+    if (response.status === 401 && !SIGN_IN.has(path)) signedOut?.();
     throw refusal(response.status, data);
   }
   return data as T;
