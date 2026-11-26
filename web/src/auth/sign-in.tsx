@@ -1,8 +1,9 @@
-import { useId, useRef, useState } from "preact/hooks";
+import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { AuthFrame, AuthNotice } from "../brand";
 import { Button, TextField, useAction } from "../ui";
+import { get, passkeysWork } from "./webauthn";
 
 type SignedIn = { csrf: string; recovery_codes_left: number };
 
@@ -12,20 +13,76 @@ function isRecoveryCode(code: string): boolean {
   return !/^\d{6}$/.test(code.replaceAll(/\s/g, ""));
 }
 
+type Started = { challenge_id: string; options: unknown };
+
 export function SignIn(props: {
   notice?: string | undefined;
+  // The hub says a passkey exists for this address; the browser must also be
+  // able to use it.
+  passkey?: boolean | undefined;
   onSignedIn: (recoveryCodesLeft: number | null) => void;
 }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [recovery, setRecovery] = useState(false);
+  const [withPasskey, setWithPasskey] = useState(false);
+  const offered = props.passkey === true && passkeysWork();
+  // The code's field is not there to take focus until it is shown again.
+  const refocus = useRef(false);
   const codePart = useRef<HTMLDivElement>(null);
   const { busy, error, run } = useAction();
   const heading = useId();
 
+  useEffect(() => {
+    if (!withPasskey && refocus.current) {
+      refocus.current = false;
+      codePart.current?.querySelector("input")?.focus();
+    }
+  }, [withPasskey]);
+
+  // Options come before the password is sent, so that the hub never says the
+  // password was right before the second factor has been checked.
+  async function ceremony(): Promise<unknown> {
+    const started = await api<Started>("POST", "/api/auth/passkey/options", {
+      purpose: "sign-in",
+    });
+    const credential = await get(started.options);
+    if (credential === null) return null;
+    return { challenge_id: started.challenge_id, credential };
+  }
+
+  function passkeyOnly() {
+    void run(async () => {
+      const passkey = await ceremony();
+      // Cancelled: the owner chose that, and there is nothing to say.
+      if (passkey === null) return;
+      await api<SignedIn>("POST", "/api/auth/passkey/sign-in", passkey);
+      // A passkey is not a recovery code, so none is spent to be warned of.
+      props.onSignedIn(null);
+    });
+  }
+
   function submit(event: Event) {
     event.preventDefault();
+    if (withPasskey) {
+      void run(async () => {
+        const passkey = await ceremony();
+        if (passkey === null) return;
+        try {
+          await api<SignedIn>("POST", "/api/auth/sign-in", {
+            username,
+            password,
+            passkey,
+          });
+          props.onSignedIn(null);
+        } catch (refused) {
+          setPassword("");
+          throw refused;
+        }
+      });
+      return;
+    }
     void run(async () => {
       try {
         const answer = await api<SignedIn>("POST", "/api/auth/sign-in", {
@@ -61,6 +118,14 @@ export function SignIn(props: {
           <AuthNotice message={props.notice} role="status" />
         )}
         <AuthNotice message={error} />
+        {offered && (
+          <>
+            <Button primary block disabled={busy} onClick={passkeyOnly}>
+              Sign in with a passkey
+            </Button>
+            <hr class="rule" aria-hidden="true" />
+          </>
+        )}
         <div class="part">
           <TextField
             label="User name"
@@ -80,26 +145,60 @@ export function SignIn(props: {
         </div>
         <hr class="rule" aria-hidden="true" />
         <div class="part" ref={codePart}>
-          <TextField
-            label={recovery ? "Recovery code" : "Code from your authenticator"}
-            hint={
-              recovery
-                ? "One of the codes you saved when you set up Panoptes. Each works once."
-                : "The six digits your authenticator app shows for Panoptes."
-            }
-            value={code}
-            onInput={setCode}
-            inputmode={recovery ? "text" : "numeric"}
-            autocomplete={recovery ? "off" : "one-time-code"}
-            required
-          />
-          <button type="button" class="linkbtn" onClick={swap}>
-            {recovery
-              ? "Use your authenticator instead"
-              : "Use a recovery code instead"}
-          </button>
+          {withPasskey ? (
+            <>
+              <p class="hint">
+                Your device asks for your passkey when you press Sign in.
+              </p>
+              <button
+                type="button"
+                class="linkbtn"
+                onClick={() => {
+                  refocus.current = true;
+                  setWithPasskey(false);
+                }}
+              >
+                Use a code instead
+              </button>
+            </>
+          ) : (
+            <>
+              <TextField
+                label={
+                  recovery ? "Recovery code" : "Code from your authenticator"
+                }
+                hint={
+                  recovery
+                    ? "One of the codes you saved when you set up Panoptes. Each works once."
+                    : "The six digits your authenticator app shows for Panoptes."
+                }
+                value={code}
+                onInput={setCode}
+                inputmode={recovery ? "text" : "numeric"}
+                autocomplete={recovery ? "off" : "one-time-code"}
+                required
+              />
+              <button type="button" class="linkbtn" onClick={swap}>
+                {recovery
+                  ? "Use your authenticator instead"
+                  : "Use a recovery code instead"}
+              </button>
+              {offered && (
+                <button
+                  type="button"
+                  class="linkbtn"
+                  onClick={() => {
+                    setCode("");
+                    setWithPasskey(true);
+                  }}
+                >
+                  Use a passkey instead
+                </button>
+              )}
+            </>
+          )}
         </div>
-        <Button type="submit" primary block disabled={busy}>
+        <Button type="submit" primary={!offered} block disabled={busy}>
           Sign in
         </Button>
       </form>

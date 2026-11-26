@@ -38,18 +38,24 @@ type AuthState = {
   account: boolean;
   signed_in: boolean;
   setup_complete: boolean;
+  // A passkey exists for the address the page was reached at.
+  passkey: boolean;
+  passkeys_possible: boolean;
+  via: "password" | "passkey" | "proxy" | null;
 };
 
 type Screen =
   | { kind: "loading" }
   | { kind: "unavailable" }
   | { kind: "wizard"; from: 1 | 4 }
-  | { kind: "sign-in"; notice?: string | undefined }
+  | { kind: "sign-in"; notice?: string | undefined; passkey: boolean }
   | { kind: "home" };
 
 function screenFor(state: AuthState, notice?: string): Screen {
   if (!state.account) return { kind: "wizard", from: 1 };
-  if (!state.signed_in) return { kind: "sign-in", notice };
+  if (!state.signed_in) {
+    return { kind: "sign-in", notice, passkey: state.passkey };
+  }
   if (!state.setup_complete) return { kind: "wizard", from: 4 };
   return { kind: "home" };
 }
@@ -472,6 +478,7 @@ function Screens() {
       return (
         <SignIn
           notice={screen.notice}
+          passkey={screen.passkey}
           onSignedIn={(left) => {
             setRecoveryCodesLeft(left);
             load();

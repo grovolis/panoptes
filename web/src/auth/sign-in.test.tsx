@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/preact";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import { App } from "../app";
 import css from "../style.css?raw";
@@ -10,6 +10,7 @@ import {
   healthy,
   press,
   stubApi,
+  stubPasskeys,
 } from "../test-helpers";
 
 async function openSignIn(extra: Parameters<typeof stubApi>[0] = {}) {
@@ -334,4 +335,232 @@ test("the switch is sized and styled for touch and keyboard", async () => {
     /@media \(pointer: coarse\) \{[^@]*\.auth-card \.linkbtn \{[^}]*min-height: 44px/,
   );
   expect(css).toMatch(/\.linkbtn:focus-visible \{[^}]*outline: 2px solid/);
+});
+
+const OPTIONS = {
+  challenge_id: "challenge-1",
+  options: { challenge: "-_--", rpId: "panoptes.example" },
+};
+// As the browser hands it over, with buffers.
+const CREDENTIAL = {
+  id: "-_8",
+  rawId: new Uint8Array([0xfb, 0xff]).buffer,
+  type: "public-key",
+  response: {
+    clientDataJSON: new Uint8Array([1, 2]).buffer,
+    authenticatorData: new Uint8Array([3]).buffer,
+    signature: new Uint8Array([4]).buffer,
+    userHandle: null,
+  },
+  getClientExtensionResults: () => ({}),
+};
+
+async function openWithPasskey(
+  extra: Parameters<typeof stubApi>[0] = {},
+  passkey = true,
+) {
+  const fetched = stubApi({
+    "GET /api/health": healthy,
+    "GET /api/auth/state": [
+      authState({ csrf: "token-signed-out", passkey }),
+      authState({ signed_in: true, csrf: "token-session" }),
+    ],
+    "POST /api/auth/passkey/options": { body: OPTIONS },
+    ...extra,
+  });
+  render(<App />);
+  await screen.findByRole("button", { name: "Sign in" });
+  return fetched;
+}
+
+test("with a passkey for this address the first button is Sign in with a passkey and the password form follows", async () => {
+  stubPasskeys();
+  await openWithPasskey();
+  const form = screen.getByRole("form", { name: "Sign in" });
+  const buttons = within(form).getAllByRole("button");
+  expect(buttons[0]).toHaveAccessibleName("Sign in with a passkey");
+  expect(within(form).getByLabelText("User name")).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Use a passkey instead" }),
+  ).toBeInTheDocument();
+  // One filled button, and it is the one that leads.
+  expect(form.querySelectorAll(".btn.primary")).toHaveLength(1);
+  expect(buttons[0]).toHaveClass("primary");
+});
+
+test("with no passkey for this address the page is as it was", async () => {
+  stubPasskeys();
+  await openWithPasskey({}, false);
+  expect(screen.queryByRole("button", { name: /passkey/ })).toBeNull();
+});
+
+test("where the browser cannot do passkeys the page is as it was, whatever the hub says", async () => {
+  await openWithPasskey();
+  expect(screen.queryByRole("button", { name: /passkey/ })).toBeNull();
+  expect(screen.getByLabelText("Code from your authenticator")).toBeVisible();
+});
+
+test("Sign in with a passkey runs the ceremony at once and signs in with its answer", async () => {
+  const { get } = stubPasskeys({ get: CREDENTIAL });
+  const fetched = await openWithPasskey({
+    "POST /api/auth/passkey/sign-in": {
+      body: { csrf: "token-session", recovery_codes_left: 8 },
+    },
+  });
+  press("Sign in with a passkey");
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "Overview" }),
+  ).toBeInTheDocument();
+  expect(fetched.to("POST /api/auth/passkey/options")[0]?.body).toEqual({
+    purpose: "sign-in",
+  });
+  expect(get).toHaveBeenCalledOnce();
+  const [call] = fetched.to("POST /api/auth/passkey/sign-in");
+  expect(call?.body).toEqual({
+    challenge_id: "challenge-1",
+    credential: {
+      id: "-_8",
+      rawId: "-_8",
+      type: "public-key",
+      authenticatorAttachment: null,
+      clientExtensionResults: {},
+      response: {
+        clientDataJSON: "AQI",
+        authenticatorData: "Aw",
+        signature: "BA",
+        userHandle: null,
+      },
+    },
+  });
+  expect(call?.headers.get("X-CSRF-Token")).toBe("token-signed-out");
+  expect(fetched.to("POST /api/auth/sign-in")).toHaveLength(0);
+});
+
+test("a cancelled ceremony says nothing and sends nothing more", async () => {
+  const { get } = stubPasskeys();
+  const fetched = await openWithPasskey();
+  press("Sign in with a passkey");
+  await vi.waitFor(() => {
+    expect(get).toHaveBeenCalledOnce();
+  });
+  await vi.waitFor(() => {
+    expect(
+      screen.getByRole("button", { name: "Sign in with a passkey" }),
+    ).not.toHaveAttribute("aria-disabled", "true");
+  });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(fetched.to("POST /api/auth/passkey/sign-in")).toHaveLength(0);
+});
+
+test("a passkey the hub refuses shows its sentence", async () => {
+  stubPasskeys({ get: CREDENTIAL });
+  await openWithPasskey({
+    "POST /api/auth/passkey/sign-in": {
+      status: 401,
+      body: { detail: "The user name, password or code is not right." },
+    },
+  });
+  press("Sign in with a passkey");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The user name, password or code is not right.",
+  );
+});
+
+test("a browser that fails the ceremony gets a sentence of its own", async () => {
+  const { get } = stubPasskeys();
+  get.mockRejectedValueOnce(new Error("detail"));
+  await openWithPasskey();
+  press("Sign in with a passkey");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The browser could not use a passkey.",
+  );
+});
+
+test("Use a passkey instead sends the user name, the password and the passkey in one request, the password never first", async () => {
+  stubPasskeys({ get: CREDENTIAL });
+  const fetched = await openWithPasskey({
+    "POST /api/auth/sign-in": {
+      body: { csrf: "token-session", recovery_codes_left: 8 },
+    },
+  });
+  fill("User name", "owner");
+  fill("Password", "a long synthetic passphrase");
+  press("Use a passkey instead");
+  expect(screen.queryByLabelText("Code from your authenticator")).toBeNull();
+  press("Sign in");
+  await screen.findByRole("heading", { level: 1, name: "Overview" });
+
+  // Options come before any request that carries the password.
+  const order = fetched.calls.map((call) => `${call.method} ${call.path}`);
+  expect(order.indexOf("POST /api/auth/passkey/options")).toBeLessThan(
+    order.indexOf("POST /api/auth/sign-in"),
+  );
+  expect(fetched.to("POST /api/auth/passkey/options")[0]?.body).toEqual({
+    purpose: "sign-in",
+  });
+  const [call] = fetched.to("POST /api/auth/sign-in");
+  expect(call?.body).toEqual({
+    username: "owner",
+    password: "a long synthetic passphrase",
+    passkey: {
+      challenge_id: "challenge-1",
+      credential: expect.objectContaining({ id: "-_8" }) as unknown,
+    },
+  });
+  expect(JSON.stringify(call?.body)).not.toContain('"code"');
+});
+
+test("cancelling the ceremony after the password sends nothing and keeps what was typed", async () => {
+  const { get } = stubPasskeys();
+  const fetched = await openWithPasskey();
+  fill("User name", "owner");
+  fill("Password", "a long synthetic passphrase");
+  press("Use a passkey instead");
+  press("Sign in");
+  await vi.waitFor(() => {
+    expect(get).toHaveBeenCalledOnce();
+  });
+  await vi.waitFor(() => {
+    expect(screen.getByRole("button", { name: "Sign in" })).not.toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  });
+  expect(fetched.to("POST /api/auth/sign-in")).toHaveLength(0);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByLabelText("Password")).toHaveValue(
+    "a long synthetic passphrase",
+  );
+});
+
+test("Use a code instead brings the code field back, emptied and focused", async () => {
+  stubPasskeys();
+  await openWithPasskey();
+  press("Use a passkey instead");
+  press("Use a code instead");
+  const code = screen.getByLabelText("Code from your authenticator");
+  expect(code).toHaveValue("");
+  expect(code).toHaveFocus();
+  expect(
+    screen.getByRole("button", { name: "Use a passkey instead" }),
+  ).toBeInTheDocument();
+});
+
+test("a refused password with a passkey empties the password and keeps the user name", async () => {
+  stubPasskeys({ get: CREDENTIAL });
+  await openWithPasskey({
+    "POST /api/auth/sign-in": {
+      status: 401,
+      body: { detail: "The user name, password or code is not right." },
+    },
+  });
+  fill("User name", "owner");
+  fill("Password", "a long synthetic passphrase");
+  press("Use a passkey instead");
+  press("Sign in");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The user name, password or code is not right.",
+  );
+  expect(screen.getByLabelText("User name")).toHaveValue("owner");
+  expect(screen.getByLabelText("Password")).toHaveValue("");
 });

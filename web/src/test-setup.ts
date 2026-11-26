@@ -13,4 +13,8 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
   // And the overview remembers its hosts view.
   window.localStorage.clear();
+  // What a test gave the navigator, which unstubGlobals does not reach.
+  for (const name of ["credentials", "userAgent", "maxTouchPoints"]) {
+    Reflect.deleteProperty(navigator, name);
+  }
 });
