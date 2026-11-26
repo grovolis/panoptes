@@ -78,7 +78,7 @@ The proxy checks you in with its own login, then passes your request on with two
 
 - the connection comes from an address in `PANOPTES_TRUSTED_PROXIES`;
 - the request carries the secret, compared in constant time, exactly once;
-- the user header is there exactly once, and its value, with the spaces at its ends trimmed, is the account's user name, letter for letter and in the same case. The password form ignores case in the user name, but a name from a proxy is not forgiven: `Owner` is not `owner`.
+- the user header is there exactly once, and its value, with surrounding whitespace trimmed, is the account's user name, letter for letter and in the same case. The password form ignores case in the user name, but a name from a proxy is not forgiven: `Owner` is not `owner`.
 
 Without an account yet, the header does nothing, and the first-start setup goes on as usual. Make the account with the user name your proxy knows you by.
 
@@ -94,7 +94,7 @@ Set all three, in the hub's environment. None can be set from the web app.
 
 Make a secret with `openssl rand -hex 32`, which gives 64 characters, and put it where both the hub and the proxy can read it, such as an `.env` file next to the Compose file that is not kept in version control. The hub never writes it to its log, the database or an answer.
 
-With only some of the three set, or a secret that is too short or not printable ASCII, the hub starts with header sign-in off, logs one warning that names what is missing and never a value, and `panoptes doctor` fails its `sign-in` check with the fix. With all three right, the check is `ok` and names the header, never the secret.
+With the user header or the secret set but not all three right (the header missing, reserved or malformed, the secret too short or not printable ASCII, or no trusted proxies), the hub starts with header sign-in off, logs one warning that names what is missing and never a value, and `panoptes doctor` fails its `sign-in` check with the fix. `PANOPTES_TRUSTED_PROXIES` alone is fine and gives no warning. With all three right, the check is `ok` and names the header, never the secret.
 
 ```yaml
 services:
@@ -109,7 +109,7 @@ services:
 
 A trusted address alone is not proof of a proxy. Anything else on the same Docker network can reach the hub from an address inside it, and so can the Docker host: a connection from the host itself, and on some setups every connection to a published port, reaches the container from the network's gateway address, which lies inside a network such as `172.18.0.0/16` that you trusted as a whole. Anyone who can make that connection could send `Remote-User: owner` themselves. The secret closes that, since only the proxy has it.
 
-Once a secret is set, the hub believes `X-Forwarded-For` and `X-Forwarded-Proto` only from a trusted address that also sends the secret, for the same reason: nobody else on the host can name another client's address to step round the lockout.
+Once a valid secret is set, even before the other two settings are, the hub believes `X-Forwarded-For` and `X-Forwarded-Proto` only from a trusted address that also sends the secret, for the same reason: nobody else on the host can name another client's address to step round the lockout.
 
 A request that carries the user header without the right secret, or from an address that is not a trusted proxy, is treated as any other request. Its user header is ignored, it gets the normal sign-in page, and the hub logs one warning at most once a minute, naming the header and never its value. Nothing is counted against anyone's lockout for these checks, so no one on the proxy's network can lock you out, or lock the password form, by sending bad ones.
 
@@ -159,7 +159,7 @@ services:
 
 ### What a proxy session is
 
-- **It lasts only while the proxy vouches for it.** Every request on the session must come through the proxy with the secret and the same name. The first request on that session that does not ends it at once, and the request is treated as signed out. Sign out of Authelia, and Panoptes signs you out on your next request. The session's own limits still apply: 72 hours without use, 30 days in all. Requests outside `/api/`, such as for the page's files, neither open a session nor end one.
+- **It lasts only while the proxy vouches for it.** Every request on the session must come through the proxy with the secret and the same name. A request that reaches the hub without the proxy's word, or with another user's name, ends the session at once and is treated as signed out. While you are signed out of Authelia, the proxy lets nothing through to Panoptes, so the next request that gets there is one that ends the session. The session's own limits still apply: 72 hours without use, 30 days in all. Requests outside `/api/`, such as for the page's files, neither open a session nor end one.
 - **Panoptes's own Sign out is not offered.** The proxy would sign you straight back in, so the account page says to sign out there. **Sign out everywhere** still ends the sessions in other browsers and keeps this one, and says so.
 - **Changing the account asks for a code or a passkey.** You may never have known the password, so changing it, making new recovery codes and adding a passkey ask for a code from your authenticator, a recovery code or a passkey in place of it. Removing a passkey asks for a code or another passkey, and nothing else. Changing the password ends every other session and keeps this one. A wrong code or passkey is refused with "The code or passkey is not right." and counts as a failure for your address, as a wrong password does. Only header checks never count.
 - **A name that does not match** is not signed in. If your proxy vouches for `Owner` and the account is `owner`, the sign-in page says that your proxy signed you in as a user Panoptes does not have, and that the name in the header must match the account's user name exactly. Nothing is counted, and the password form is below it.
