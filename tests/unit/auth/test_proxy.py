@@ -62,6 +62,10 @@ def test_some_but_not_all_names_what_is_missing(given: dict[str, str], named: li
         ({"header": "Cookie"}, "PANOPTES_PROXY_USER_HEADER"),
         ({"header": "X-Forwarded-For"}, "PANOPTES_PROXY_USER_HEADER"),
         ({"header": "x-PANOPTES-proxy-Secret"}, "PANOPTES_PROXY_USER_HEADER"),
+        ({"header": "X-Forwarded-User"}, "PANOPTES_PROXY_USER_HEADER"),
+        ({"header": "x-forwarded-Anything"}, "PANOPTES_PROXY_USER_HEADER"),
+        ({"secret": "é" * 40}, "PANOPTES_PROXY_SECRET"),
+        ({"secret": "q" * 39 + "\u2603"}, "PANOPTES_PROXY_SECRET"),
     ],
 )
 def test_an_invalid_value_is_refused_by_name_and_never_repeated(

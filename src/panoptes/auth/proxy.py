@@ -24,6 +24,7 @@ RESERVED = frozenset(
     }
 )
 
+FORWARDED_PREFIX = "x-forwarded-"
 _HEADER_NAME = re.compile(r"[A-Za-z0-9-]{1,64}")
 _USER_HEADER = "PANOPTES_PROXY_USER_HEADER"
 _SECRET = "PANOPTES_PROXY_SECRET"  # noqa: S105  (a variable name)
@@ -60,10 +61,13 @@ def proxy_settings(settings: Settings) -> tuple[ProxySettings | None, str | None
             f"{_USER_HEADER} must be a header name of letters, digits and hyphens, "
             "at most 64 characters"
         )
-    elif header.lower() in RESERVED:
+    elif header.lower() in RESERVED or header.lower().startswith(FORWARDED_PREFIX):
         problems.append(f"{_USER_HEADER} must not name a header Panoptes uses itself")
     if not secret:
         problems.append(f"{_SECRET} is not set")
+    elif not (secret.isascii() and secret.isprintable()):
+        # A proxy may send a non-ASCII value in another encoding, and it would never match.
+        problems.append(f"{_SECRET} must be printable ASCII characters only")
     elif len(secret) < MIN_SECRET_LENGTH:
         problems.append(f"{_SECRET} must be {MIN_SECRET_LENGTH} characters or more")
     if not trusted:
