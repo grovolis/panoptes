@@ -36,7 +36,16 @@ from panoptes.crypto import SecretBox
 from panoptes.notify.alerts import plan_alerts
 from panoptes.pipeline import patterns
 from panoptes.pipeline.fingerprint import fingerprint, template, title_of
-from panoptes.pipeline.lifecycle import Policy, Status, Transition, baseline, observe, quiet
+from panoptes.pipeline.lifecycle import (
+    RHYTHM_SEVERITIES,
+    Policy,
+    Status,
+    Transition,
+    baseline,
+    observe,
+    quiet,
+    quiet_wait_ms,
+)
 from panoptes.pipeline.normalise import TRUNCATED, batch_events
 from panoptes.pipeline.observations import Observation, docker_observations, stream_changes
 from panoptes.pipeline.redact import Redactor
@@ -585,9 +594,9 @@ async def _source_reachable(
         else:
             await _apply_observations(conn, run, source, None, found, counted)
         await store.mark_gone(conn, source.id, [info.key for info in listed])
-        # A removed container says nothing more, so its issues resolve once the quiet day passes.
-        for issue in await store.unresolved_issues_of_gone_streams(conn, source.id):
-            await _quiet(conn, run, issue, counted)
+        # A removed container says nothing more, so its issues resolve once their quiet wait passes.
+        gone = await store.unresolved_issues_of_gone_streams(conn, source.id)
+        await _quiet_logs(conn, run, gone, counted, own_rhythm=True)
     tally.add(counted)
 
 
@@ -778,7 +787,9 @@ async def _record_stream(
         for rule_id in sorted_.unusable:
             await store.set_rule_problem(conn, rule_id, UNUSABLE)
     if batch is not None and sorted_ is not None:
-        not_recorded = await _record_logs(conn, run, source, stream_id, sorted_, tally)
+        not_recorded = await _record_logs(
+            conn, run, source, stream_id, sorted_, tally, catching_up=batch.truncated
+        )
         if not_recorded:
             tally.problems_not_recorded += not_recorded
             # A first read goes back over what the stream logged before it was watched, so what
@@ -991,6 +1002,8 @@ async def _record_logs(
     stream_id: int,
     sorted_: _Sorted,
     tally: _Tally,
+    *,
+    catching_up: bool,
 ) -> int:
     """Write a sorted batch; return how many new problems were past the cap and not recorded."""
     groups = sorted_.groups
@@ -1029,9 +1042,16 @@ async def _record_logs(
             tally.known_or_ignored += 1
         elif _NEW.intersection(transitions):
             tally.new_issues += 1
-    for issue in await store.unresolved_issues(conn, source.id, stream_id, "log"):
-        if issue.key not in groups:
-            await _quiet(conn, run, issue, tally)
+    open_issues = await store.unresolved_issues(conn, source.id, stream_id, "log")
+    # A read cut short stops hours before now, so what it did not reach says nothing about how
+    # long the issue has been quiet.
+    await _quiet_logs(
+        conn,
+        run,
+        [i for i in open_issues if i.key not in groups],
+        tally,
+        own_rhythm=not catching_up,
+    )
     if sorted_.latest_ms is not None:
         await store.save_last_event(conn, stream_id, sorted_.latest_ms)
     return not_recorded
@@ -1177,7 +1197,40 @@ async def _observe_issue(
     return transitions, muted
 
 
-async def _quiet(conn: AsyncConnection, run: _Run, issue: store.StoredIssue, tally: _Tally) -> None:
+async def _quiet_logs(
+    conn: AsyncConnection,
+    run: _Run,
+    issues: Sequence[store.StoredIssue],
+    tally: _Tally,
+    *,
+    own_rhythm: bool,
+) -> None:
+    # The hours are read once for the whole batch, not once per issue, so that a stream with many
+    # open issues costs one query a chunk.
+    now_hour = _hour(run.now_ms)
+    by_rhythm = {
+        issue.id
+        for issue in issues
+        if own_rhythm and issue.kind == "log" and issue.severity in RHYTHM_SEVERITIES
+    }
+    past = await store.hour_counts(conn, by_rhythm, now_hour - _BASELINE_MS, now_hour)
+    for issue in issues:
+        wait_ms = None
+        if issue.id in by_rhythm:
+            busy = [hour for hour, n in past.get(issue.id, {}).items() if n > 0]
+            wait_ms = quiet_wait_ms(
+                busy, severity=issue.severity, resolve_after_ms=run.policy.resolve_after_ms
+            )
+        await _quiet(conn, run, issue, tally, wait_ms)
+
+
+async def _quiet(
+    conn: AsyncConnection,
+    run: _Run,
+    issue: store.StoredIssue,
+    tally: _Tally,
+    wait_ms: int | None = None,
+) -> None:
     if _clock_behind(run, issue, tally):
         return
     quieted, transitions = quiet(
@@ -1185,6 +1238,7 @@ async def _quiet(conn: AsyncConnection, run: _Run, issue: store.StoredIssue, tal
         now_ms=run.now_ms,
         is_observation=issue.kind == "observation",
         policy=run.policy,
+        wait_ms=wait_ms,
     )
     if quieted != issue.state:
         await store.update_issue(conn, issue.id, quieted)

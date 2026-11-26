@@ -4,9 +4,10 @@ database or a clock."""
 
 import math
 import statistics
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, fields, replace
 from enum import StrEnum
+from itertools import pairwise
 
 
 class Status(StrEnum):
@@ -83,6 +84,16 @@ class IssueState:
 _MIN_BASELINE_HOURS = 3
 
 _ESCALATABLE = frozenset({Status.NEW, Status.UNTRIAGED, Status.OPEN, Status.RETURNED, Status.WORSE})
+
+# An issue that keeps coming on a rhythm is over once it has missed this many of its usual gaps.
+QUIET_GAPS = 3
+MIN_QUIET_MS = 3_600_000
+# Fewer busy hours than this say too little about the rhythm to shorten the wait.
+MIN_GAP_HOURS = 6
+# Only issues nobody is alerted about are given a shorter wait: a row that resolves and returns
+# is cheap for them, but an alert should not be declared over because a rhythm was misjudged.
+RHYTHM_SEVERITIES = frozenset({"digest", "ignore"})
+
 # A resolved issue is no longer occurring, so a verdict that arrives late leaves it resolved.
 AWAITING_VERDICT = frozenset({Status.NEW, Status.UNTRIAGED, Status.RETURNED, Status.WORSE})
 
@@ -170,8 +181,28 @@ def _escalates(state: IssueState, now_ms: int, last_hour_count: int, policy: Pol
     return last_hour_count >= threshold
 
 
+def quiet_wait_ms(
+    busy_hours: Collection[int], *, severity: str | None, resolve_after_ms: int
+) -> int:
+    hours = sorted(set(busy_hours))
+    if severity not in RHYTHM_SEVERITIES or len(hours) < MIN_GAP_HOURS:
+        return resolve_after_ms
+    mean_gap = (hours[-1] - hours[0]) / (len(hours) - 1)
+    # An issue busy by day and silent by night has a short mean gap, so its longest gap, with an
+    # hour over, keeps it from resolving and returning every night.
+    longest_gap = max(later - earlier for earlier, later in pairwise(hours))
+    # The floor is a guard for a rhythm finer than an hour, which hour starts cannot show today.
+    wait = max(QUIET_GAPS * mean_gap, longest_gap + MIN_QUIET_MS, MIN_QUIET_MS)
+    return int(min(wait, resolve_after_ms))
+
+
 def quiet(
-    state: IssueState, *, now_ms: int, is_observation: bool, policy: Policy
+    state: IssueState,
+    *,
+    now_ms: int,
+    is_observation: bool,
+    policy: Policy,
+    wait_ms: int | None = None,
 ) -> tuple[IssueState, list[Transition]]:
     _check_clock(state, now_ms)
     if state.status is Status.RESOLVED:
@@ -182,7 +213,9 @@ def quiet(
         clear_runs = state.clear_runs + 1
         if clear_runs < policy.clear_runs:
             return replace(state, clear_runs=clear_runs), []
-    elif now_ms - state.last_seen_ms < policy.resolve_after_ms:
+    elif now_ms - state.last_seen_ms < (
+        wait_ms if wait_ms is not None else policy.resolve_after_ms
+    ):
         return state, []
     resolved = replace(state, status=Status.RESOLVED, resolved_ms=now_ms, clear_runs=0)
     return resolved, [Transition.RESOLVED]

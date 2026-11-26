@@ -12,6 +12,7 @@ from panoptes.pipeline.lifecycle import (
     baseline,
     observe,
     quiet,
+    quiet_wait_ms,
     reopen_by_owner,
     resolve_by_owner,
     settle_after_triage,
@@ -155,6 +156,81 @@ def test_the_resolve_time_follows_the_policy() -> None:
     p = replace(P, resolve_after_ms=H)
     assert quiet(open_, now_ms=T0 + H - 1, is_observation=False, policy=p)[1] == []
     assert quiet(open_, now_ms=T0 + H, is_observation=False, policy=p)[1] == [Transition.RESOLVED]
+
+
+def test_hourly_digest_issue_waits_three_hours() -> None:
+    hours = [i * H for i in range(10)]
+    assert quiet_wait_ms(hours, severity="digest", resolve_after_ms=DAY) == 3 * H
+
+
+def test_every_four_hours_waits_twelve() -> None:
+    hours = [i * 4 * H for i in range(8)]
+    assert quiet_wait_ms(hours, severity="ignore", resolve_after_ms=DAY) == 12 * H
+
+
+def test_rare_issue_is_capped_at_resolve_after() -> None:
+    hours = [i * DAY for i in range(7)]
+    assert quiet_wait_ms(hours, severity="digest", resolve_after_ms=DAY) == DAY
+
+
+def test_ceiling_below_three_gaps_wins() -> None:
+    # Three gaps of an hourly issue are 3 h, so a 2 h ceiling is what applies.
+    hours = [i * H for i in range(6)]
+    assert quiet_wait_ms(hours, severity="digest", resolve_after_ms=2 * H) == 2 * H
+
+
+def test_alert_keeps_the_full_wait() -> None:
+    hours = [i * H for i in range(10)]
+    assert quiet_wait_ms(hours, severity="alert", resolve_after_ms=DAY) == DAY
+
+
+def test_no_severity_keeps_the_full_wait() -> None:
+    hours = [i * H for i in range(10)]
+    assert quiet_wait_ms(hours, severity=None, resolve_after_ms=DAY) == DAY
+
+
+def test_too_few_busy_hours_keeps_the_full_wait() -> None:
+    hours = [i * H for i in range(5)]
+    assert quiet_wait_ms(hours, severity="digest", resolve_after_ms=DAY) == DAY
+
+
+def test_a_day_and_night_issue_waits_out_its_night() -> None:
+    # Hourly from 08:00 to 20:00 for three days: the mean gap alone is under two hours, which
+    # would resolve it every night, so the longest gap plus an hour is the wait.
+    hours = [(day * 24 + hour) * H for day in range(3) for hour in range(8, 21)]
+    assert quiet_wait_ms(hours, severity="digest", resolve_after_ms=DAY) == 13 * H
+
+
+def test_repeated_entries_count_as_one_hour() -> None:
+    # Ten entries over five distinct hours is still too little to read a rhythm from.
+    hours = [i * H for i in range(5)] * 2
+    assert quiet_wait_ms(hours, severity="digest", resolve_after_ms=DAY) == DAY
+
+
+def test_exactly_six_busy_hours_are_enough() -> None:
+    hours = [i * H for i in range(6)]
+    assert quiet_wait_ms(hours, severity="digest", resolve_after_ms=30 * DAY) == 3 * H
+
+
+def test_one_busy_hour_keeps_the_full_wait() -> None:
+    assert quiet_wait_ms([0], severity="digest", resolve_after_ms=DAY) == DAY
+
+
+def test_quiet_uses_the_wait_given() -> None:
+    s = state(Status.OPEN)
+    now = s.last_seen_ms + 3 * H
+    resolved_s, t = quiet(s, now_ms=now, is_observation=False, policy=P, wait_ms=3 * H)
+    assert resolved_s.status == Status.RESOLVED and t == [Transition.RESOLVED]
+    assert resolved_s.resolved_ms == now
+    assert quiet(s, now_ms=now - 1, is_observation=False, policy=P, wait_ms=3 * H)[1] == []
+    assert quiet(s, now_ms=now, is_observation=False, policy=P, wait_ms=None) == (s, [])
+
+
+def test_quiet_ignores_the_wait_for_observations() -> None:
+    first, t = quiet(open_, now_ms=T0 + H, is_observation=True, policy=P, wait_ms=1)
+    assert (first.status, first.clear_runs, t) == (Status.OPEN, 1, [])
+    second, t = quiet(first, now_ms=T0 + 2 * H, is_observation=True, policy=P, wait_ms=1)
+    assert (second.status, t) == (Status.RESOLVED, [Transition.RESOLVED])
 
 
 def test_observation_resolves_on_second_clear_run() -> None:

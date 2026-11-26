@@ -595,6 +595,88 @@ async def test_log_issue_resolves_after_24_quiet_hours_and_returns(env: Env) -> 
     assert await env.events(returned.id) == ["created", "resolved", "returned"]
 
 
+async def _hourly_issue(env: Env, severity: str) -> tuple[FakeContainer, str, int]:
+    """An error logged once an hour for eight hours, set to `severity`, as of the last pass."""
+    app = env.fake.add("app")
+    key = fp_of("ERROR job 4 failed", env)
+    last = T0
+    for hour in range(8):
+        last = T0 + hour * H
+        env.fake.log(app, [err("job 4 failed")], at_ms=last - MIN)
+        await env.run(last)
+    async with env.engine.begin() as conn:
+        await conn.execute(
+            sa.update(schema.issues)
+            .where(schema.issues.c.key == key)
+            .values(status="open", severity=severity)
+        )
+    return app, key, last
+
+
+async def test_a_frequent_digest_issue_resolves_after_three_quiet_hours(env: Env) -> None:
+    _, key, last = await _hourly_issue(env, "digest")
+    await env.run(last + 2 * H)
+    assert (await env.issue(key)).status == "open"
+    await env.run(last + 3 * H)
+    resolved = await env.issue(key)
+    assert (resolved.status, resolved.resolved_ms) == ("resolved", last + 3 * H)
+    assert (await env.events(resolved.id))[-1] == "resolved"
+
+
+async def test_an_alert_issue_still_waits_the_full_day(env: Env) -> None:
+    _, key, last = await _hourly_issue(env, "alert")
+    await env.run(last + 3 * H)
+    assert (await env.issue(key)).status == "open"
+    await env.run(last + DAY - H)
+    assert (await env.issue(key)).status == "open"
+    await env.run(last + DAY)
+    assert (await env.issue(key)).status == "resolved"
+
+
+async def test_a_day_and_night_digest_issue_stays_open_across_its_night(env: Env) -> None:
+    base = (T0 // DAY + 1) * DAY
+    app = env.fake.add("app")
+    key = fp_of("ERROR job 4 failed", env)
+    last = base
+    for day in range(3):
+        for hour in range(8, 21):
+            last = base + day * DAY + hour * H
+            env.fake.log(app, [err("job 4 failed")], at_ms=last - MIN)
+            await env.run(last)
+            if (day, hour) == (0, 8):
+                async with env.engine.begin() as conn:
+                    await conn.execute(
+                        sa.update(schema.issues)
+                        .where(schema.issues.c.key == key)
+                        .values(status="open", severity="digest")
+                    )
+    await env.run(last + 12 * H)
+    assert (await env.issue(key)).status == "open"
+    await env.run(last + 13 * H)
+    assert (await env.issue(key)).status == "resolved"
+
+
+async def test_a_read_cut_short_does_not_resolve_an_issue_by_its_rhythm(env: Env) -> None:
+    app, key, last = await _hourly_issue(env, "digest")
+    await env.setting("pipeline.max_events_per_stream", 20)
+    # The hub was down for four hours while the stream logged other lines; the read after it
+    # stops at the cap, hours before now, and says nothing about the hourly error.
+    for second in range(1, 101):
+        env.fake.stamp(app, last + MIN + second * 1000, info("heartbeat"))
+    s = await env.run(last + 4 * H)
+    assert s.truncated_streams == 1
+    assert (await env.issue(key)).status == "open"
+
+
+async def test_a_gone_streams_digest_issue_uses_its_rhythm(env: Env) -> None:
+    app, key, last = await _hourly_issue(env, "digest")
+    env.fake.remove(app)
+    await env.run(last + 2 * H)
+    assert (await env.issue(key)).status == "open"
+    await env.run(last + 3 * H)
+    assert (await env.issue(key)).status == "resolved"
+
+
 async def test_lines_written_before_the_owner_resolved_do_not_reopen_it(env: Env) -> None:
     app = env.fake.add("app", lines=[err("job 4 failed")])
     await env.run(T0)
