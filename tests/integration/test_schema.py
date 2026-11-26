@@ -35,6 +35,7 @@ TABLES = [
     "recovery_codes",
     "sessions",
     "sign_in_failures",
+    "passkeys",
     "secrets",
     "model_calls",
     "spend_events",
@@ -711,7 +712,7 @@ def _model_call(stream_id: int | None) -> dict[str, Any]:
     }
 
 
-SIGN_IN_TABLES = ("account", "recovery_codes", "sessions", "sign_in_failures")
+SIGN_IN_TABLES = ("account", "recovery_codes", "sessions", "sign_in_failures", "passkeys")
 SEEDED = [
     t
     for t in (getattr(schema, name) for name in TABLES)
@@ -805,6 +806,7 @@ def test_every_table_with_an_id_has_one_and_it_is_autoincrement() -> None:
         "runs",
         "ignore_rules",
         "recovery_codes",
+        "passkeys",
         "model_calls",
         "spend_events",
         "channels",
@@ -820,6 +822,17 @@ def test_every_table_with_an_id_has_one_and_it_is_autoincrement() -> None:
 async def test_an_id_is_never_reused(engine: AsyncEngine, table: sa.Table) -> None:
     await _seed_source(engine, "alpha")
     await _insert(engine, schema.recovery_codes, code_hash="h", created_ms=1)
+    await _insert(
+        engine,
+        schema.passkeys,
+        name="Phone",
+        credential_id=b"credential",
+        public_key=b"key",
+        sign_count=0,
+        transports=[],
+        rp_id="hub.example.org",
+        created_ms=1,
+    )
     async with engine.begin() as conn:
         row = (await conn.execute(sa.select(table).order_by(table.c.id.desc()))).first()
         assert row is not None

@@ -5,7 +5,8 @@ proof of who they are. Each writes in one transaction, ends every session and cl
 whoever was signed in under the old credentials must not stay so, and the owner must not wait out
 a lockout they brought on while trying to remember.
 
-Resetting the authenticator is also the way back after the secret key is lost or changed, so it
+Resetting the authenticator also deletes every passkey, which is a second factor too; resetting
+the password leaves them. It is also the way back after the secret key is lost or changed, so it
 runs without the key check: it reads only the user name, makes the check the current key's, and
 deletes the secrets that no longer open.
 """
@@ -25,6 +26,7 @@ from panoptes.store.auth import (
     set_password,
     set_second_factor,
 )
+from panoptes.store.passkeys import delete_passkeys
 from panoptes.store.secrets import delete_all_secrets
 
 NO_ACCOUNT = "There is no account yet. Open Panoptes in a browser to set it up."
@@ -75,6 +77,8 @@ async def reset_second_factor(
         await reset_key_check(conn, box)
         await set_second_factor(conn, box, secret, step)
         await replace_recovery_codes(conn, [code_hash(c) for c in codes], now_ms)
+        # The owner who lost the authenticator may have lost the device that holds a passkey too.
+        await delete_passkeys(conn)
         await delete_sessions(conn)
         await clear_failures(conn)
     return codes

@@ -33,6 +33,7 @@ class StoredSession:
     csrf: str
     created_ms: int
     last_seen_ms: int
+    via: str
 
 
 async def get_username(conn: AsyncConnection) -> str | None:
@@ -146,7 +147,9 @@ async def recovery_codes_left(conn: AsyncConnection) -> int:
     ).scalar_one()
 
 
-async def create_session(conn: AsyncConnection, session_id: str, csrf: str, now_ms: int) -> None:
+async def create_session(
+    conn: AsyncConnection, session_id: str, csrf: str, now_ms: int, via: str = "password"
+) -> None:
     await conn.execute(
         delete(sessions).where(
             (sessions.c.last_seen_ms <= now_ms - IDLE_MS)
@@ -154,7 +157,9 @@ async def create_session(conn: AsyncConnection, session_id: str, csrf: str, now_
         )
     )
     await conn.execute(
-        insert(sessions).values(id=session_id, csrf=csrf, created_ms=now_ms, last_seen_ms=now_ms)
+        insert(sessions).values(
+            id=session_id, csrf=csrf, created_ms=now_ms, last_seen_ms=now_ms, via=via
+        )
     )
     # The least recently seen go first, so that a person in use is never the one signed out.
     keep = (
@@ -169,7 +174,11 @@ async def get_session(conn: AsyncConnection, session_id: str, now_ms: int) -> St
     row = (
         await conn.execute(
             select(
-                sessions.c.id, sessions.c.csrf, sessions.c.created_ms, sessions.c.last_seen_ms
+                sessions.c.id,
+                sessions.c.csrf,
+                sessions.c.created_ms,
+                sessions.c.last_seen_ms,
+                sessions.c.via,
             ).where(sessions.c.id == session_id)
         )
     ).first()
