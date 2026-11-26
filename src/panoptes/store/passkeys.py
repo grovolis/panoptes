@@ -58,10 +58,11 @@ def _stored(row: Any) -> StoredPasskey:
 
 def passkey_name(value: str) -> str | None:
     """The name as it is stored, or None for one that is refused."""
-    name = value.strip()
+    # Collapsed first, so that the length is that of the name as it is stored. Only spaces are
+    # collapsed: a tab or a newline is not printable and is refused.
+    name = re.sub(" {2,}", " ", value.strip())
     if not (0 < len(name) <= MAX_NAME and name.isprintable()):
         return None
-    name = re.sub(" {2,}", " ", name)
     # Stored unsealed and shown on the account page, as a source's network is, so a token or an
     # address pasted into it is refused.
     if Redactor().redact(name) != name:

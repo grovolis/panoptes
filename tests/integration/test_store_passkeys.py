@@ -171,6 +171,9 @@ def test_the_stored_columns_are_what_the_migration_made(
         ("", None),
         ("   ", None),
         ("a" * 61, None),
+        # The length is that of the name once its spaces are collapsed.
+        ("a" + " " * 30 + "b" * 58, "a " + "b" * 58),
+        ("a" + " " * 30 + "b" * 59, None),
         ("tab\there", None),
         ("line\nbreak", None),
         # A token or an address pasted into a name would be stored unsealed and shown.
