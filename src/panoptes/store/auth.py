@@ -1,5 +1,6 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Final, Literal
 
 from sqlalchemy import Text, cast, delete, func, insert, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -18,6 +19,12 @@ SETUP_COMPLETED_KEY = "setup.completed_ms"
 _ACCOUNT_ID = 1
 TOTP_PURPOSE = "account.totp_secret"
 
+# How a session was opened, which decides what the owner is asked to prove again later.
+Via = Literal["password", "passkey", "proxy"]
+VIA_PASSWORD: Final = "password"  # noqa: S105  (how a session was opened, not a password)
+VIA_PASSKEY: Final = "passkey"
+VIA_PROXY: Final = "proxy"
+
 
 @dataclass(frozen=True)
 class Account:
@@ -33,7 +40,7 @@ class StoredSession:
     csrf: str
     created_ms: int
     last_seen_ms: int
-    via: str
+    via: Via
 
 
 async def get_username(conn: AsyncConnection) -> str | None:
@@ -148,7 +155,7 @@ async def recovery_codes_left(conn: AsyncConnection) -> int:
 
 
 async def create_session(
-    conn: AsyncConnection, session_id: str, csrf: str, now_ms: int, via: str = "password"
+    conn: AsyncConnection, session_id: str, csrf: str, now_ms: int, via: Via = VIA_PASSWORD
 ) -> None:
     await conn.execute(
         delete(sessions).where(

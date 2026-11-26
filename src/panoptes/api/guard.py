@@ -24,6 +24,8 @@ PUBLIC: frozenset[tuple[str, str]] = frozenset(
         ("GET", "/api/health"),
         ("GET", "/api/auth/state"),
         ("POST", "/api/auth/sign-in"),
+        ("POST", "/api/auth/passkey/options"),
+        ("POST", "/api/auth/passkey/sign-in"),
         ("POST", "/api/setup/account"),
         ("POST", "/api/setup/second-factor"),
     }
