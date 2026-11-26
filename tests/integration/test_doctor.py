@@ -212,9 +212,40 @@ async def test_sign_in_through_a_proxy_half_set_up_fails_with_the_fix(world: Wor
     assert "PANOPTES_PROXY_SECRET" in check.summary
     assert check.fix == (
         "Set PANOPTES_PROXY_USER_HEADER, PANOPTES_PROXY_SECRET (32 characters or more) and "
-        "PANOPTES_TRUSTED_PROXIES together, or none of them."
+        "PANOPTES_TRUSTED_PROXIES together, or leave the first two unset."
     )
     assert doctor.exit_code(checks) == 1
+
+
+async def test_a_secret_with_trusted_proxies_and_no_header_is_ok(world: World) -> None:
+    settings = with_proxy(
+        world.settings, proxy_secret=SecretStr(PROXY_SECRET), trusted_proxies="172.18.0.0/16"
+    )
+    checks = await doctor.run_checks(settings, now_ms=now_ms())
+    check = by_name(checks)["sign-in"]
+    assert (check.status, check.summary, check.fix) == (
+        "ok",
+        "Sign-in through a proxy is off; forwarded headers need the proxy's secret.",
+        None,
+    )
+    assert PROXY_SECRET not in doctor.render(checks)
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        {"proxy_user_header": "Remote-User", "trusted_proxies": "172.18.0.0/16"},
+        {"proxy_secret": SecretStr(PROXY_SECRET)},
+        {"proxy_user_header": "Remote-User", "proxy_secret": SecretStr(PROXY_SECRET)},
+        {"proxy_secret": SecretStr("q" * 31), "trusted_proxies": "172.18.0.0/16"},
+    ],
+)
+async def test_still_half_set_up_fails(world: World, given: dict[str, object]) -> None:
+    settings = world.settings.model_copy(update=given)
+    check = by_name(await doctor.run_checks(settings, now_ms=now_ms()))["sign-in"]
+    assert check.status == "fail"
+    assert check.summary.startswith("Sign-in through a proxy is half set up: ")
+    assert PROXY_SECRET not in check.summary and "q" * 31 not in check.summary
 
 
 async def test_a_short_secret_fails_without_repeating_it(world: World) -> None:

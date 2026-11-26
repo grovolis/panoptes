@@ -66,3 +66,42 @@ async def test_half_set_up_starts_with_it_off_and_one_warning_that_names_no_valu
     assert record.getMessage().startswith("Sign-in through a proxy is half set up: ")
     assert "PANOPTES_TRUSTED_PROXIES" in record.getMessage()
     assert SECRET not in caplog.text and "Cookie" not in caplog.text
+
+
+async def test_a_secret_with_trusted_proxies_and_no_header_logs_nothing(
+    settings: Settings, engine: AsyncEngine, box: SecretBox, caplog: pytest.LogCaptureFixture
+) -> None:
+    app = app_with(
+        settings, engine, box, proxy_secret=SecretStr(SECRET), trusted_proxies="172.18.0.0/16"
+    )
+    with caplog.at_level(logging.DEBUG):
+        async with app.router.lifespan_context(app):
+            pass
+    assert app.state.proxy is None
+    assert proxy_records(caplog) == []
+    assert SECRET not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        {"proxy_user_header": "Remote-User", "trusted_proxies": "172.18.0.0/16"},
+        {"proxy_secret": SecretStr(SECRET)},
+        {"proxy_user_header": "Remote-User", "proxy_secret": SecretStr(SECRET)},
+    ],
+)
+async def test_still_half_set_up_warns(
+    settings: Settings,
+    engine: AsyncEngine,
+    box: SecretBox,
+    caplog: pytest.LogCaptureFixture,
+    given: dict[str, object],
+) -> None:
+    app = app_with(settings, engine, box, **given)
+    with caplog.at_level(logging.DEBUG):
+        async with app.router.lifespan_context(app):
+            pass
+    [record] = proxy_records(caplog)
+    assert record.levelno == logging.WARNING
+    assert record.getMessage().startswith("Sign-in through a proxy is half set up: ")
+    assert SECRET not in caplog.text

@@ -66,14 +66,18 @@ def proxy_settings(settings: Settings) -> tuple[ProxySettings | None, str | None
     """The settings for sign-in through a proxy when all three are set and valid.
 
     Anything less turns it off rather than stopping the hub, with a sentence that names the
-    variables and never a value. The trusted proxies alone are not a start: forwarded headers
-    use them without it.
+    variables and never a value. The trusted proxies alone are not a start, and neither are they
+    with a valid secret and no header: forwarded headers use them without it, gated by the secret.
     """
     header = settings.proxy_user_header
     secret = settings.proxy_secret.get_secret_value() if settings.proxy_secret else ""
     trusted = settings.trusted_proxies
     if not header and not secret:
         return None, None
+    if not header and trusted:
+        # Without a header, only a flaw in the secret is worth saying: it would gate nothing.
+        flaw = _secret_flaw(secret)
+        return None, None if flaw is None else f"{HALF_SET_UP}{flaw}."
     problems = []
     if not header:
         problems.append(f"{_USER_HEADER} is not set")

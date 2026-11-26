@@ -19,7 +19,7 @@ from typing import Literal
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from panoptes.auth.proxy import proxy_settings
+from panoptes.auth.proxy import proxy_secret, proxy_settings
 from panoptes.backup import backup_dir, list_backups
 from panoptes.config import Settings
 from panoptes.crypto import (
@@ -257,7 +257,11 @@ def _sign_in(settings: Settings) -> Check:
             "fail",
             problem,
             "Set PANOPTES_PROXY_USER_HEADER, PANOPTES_PROXY_SECRET (32 characters or more) and "
-            "PANOPTES_TRUSTED_PROXIES together, or none of them.",
+            "PANOPTES_TRUSTED_PROXIES together, or leave the first two unset.",
+        )
+    if proxy is None and proxy_secret(settings) is not None:
+        return Check(
+            name, "ok", "Sign-in through a proxy is off; forwarded headers need the proxy's secret."
         )
     if proxy is None:
         return Check(name, "ok", "Sign-in through a proxy is off.")

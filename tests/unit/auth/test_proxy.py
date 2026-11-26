@@ -40,7 +40,6 @@ def test_trusted_proxies_alone_are_not_half_a_set_up() -> None:
         ({"secret": SECRET}, ["PANOPTES_PROXY_USER_HEADER", "PANOPTES_TRUSTED_PROXIES"]),
         ({"header": HEADER, "secret": SECRET}, ["PANOPTES_TRUSTED_PROXIES"]),
         ({"header": HEADER, "trusted": TRUSTED}, ["PANOPTES_PROXY_SECRET"]),
-        ({"secret": SECRET, "trusted": TRUSTED}, ["PANOPTES_PROXY_USER_HEADER"]),
     ],
 )
 def test_some_but_not_all_names_what_is_missing(given: dict[str, str], named: list[str]) -> None:
@@ -50,6 +49,24 @@ def test_some_but_not_all_names_what_is_missing(given: dict[str, str], named: li
     assert problem.startswith("Sign-in through a proxy is half set up: ")
     assert all(name in problem for name in named)
     assert SECRET not in problem and TRUSTED not in problem
+
+
+def test_a_secret_with_trusted_proxies_and_no_header_gates_the_forwarded_headers() -> None:
+    # Header sign-in is off, and that is all it is: the secret is there to gate X-Forwarded-*.
+    given = settings_with(secret=SECRET, trusted=TRUSTED)
+    assert proxy_settings(given) == (None, None)
+    assert proxy_secret(given) == SECRET.encode()
+
+
+@pytest.mark.parametrize("secret", ["q" * 31, "é" * 40, "q" * 39 + "\u2603"])
+def test_an_invalid_secret_with_trusted_proxies_and_no_header_is_named(secret: str) -> None:
+    # Set alone it gates nothing, so the owner who meant it to must be told.
+    given = settings_with(secret=secret, trusted=TRUSTED)
+    found, problem = proxy_settings(given)
+    assert found is None
+    assert problem is not None and problem.startswith("Sign-in through a proxy is half set up: ")
+    assert "PANOPTES_PROXY_SECRET" in problem and secret not in problem
+    assert proxy_secret(given) is None
 
 
 @pytest.mark.parametrize(
