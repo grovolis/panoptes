@@ -85,7 +85,7 @@ def _topic_key() -> ColumnElement[str | None]:
     return case(
         (
             and_(c.topic.is_not(None), c.topic != "", not_(source_wide(c))),
-            "topic:" + func.cast(c.source_id, type_=c.key.type) + ":" + func.lower(c.topic),
+            "topic:" + func.lower(c.topic),
         ),
         else_=None,
     )
@@ -97,8 +97,8 @@ def source_wide(c: Any) -> ColumnElement[bool]:
 
 
 def shares_topic(table: Any) -> ColumnElement[bool]:
-    """Whether `table`'s issue is in its host's topic fold: it and another unresolved issue of its
-    source, neither of the source as a whole, have one topic in any case. Counted over the whole
+    """Whether `table`'s issue is in its topic's fold: it and another unresolved issue, on any
+    source and neither of a source as a whole, have one topic in any case. Counted over the whole
     hub, whatever a list's filters, so that a row's key, its placement and the folds agree."""
     t = table.c
     alias = issues.alias("same_topic")
@@ -106,7 +106,6 @@ def shares_topic(table: Any) -> ColumnElement[bool]:
     sibling = (
         select(1)
         .where(
-            other.source_id == t.source_id,
             func.lower(other.topic) == func.lower(t.topic),
             other.status != _RESOLVED,
             other.id != t.id,
@@ -159,8 +158,8 @@ def placed_subquery(filters: list[Any], now_ms: int) -> Subquery:
         .where(c.status != _RESOLVED, *filters)
         .subquery("own_keys")
     )
-    # One issue is in one set, by this order: a check's; its host's topic when two or more share
-    # it; its log pattern when that is on two or more hosts.
+    # One issue is in one set, by this order: a check's; its topic when two or more share it; its
+    # log pattern when that is on two or more hosts.
     by_title = case(
         (and_(own.c.kind == "log", not_(own.c.shared_topic)), own.c.title),
         else_=None,

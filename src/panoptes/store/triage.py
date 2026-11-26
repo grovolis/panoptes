@@ -5,7 +5,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import func, insert, or_, select, update
+from sqlalchemy import func, insert, not_, or_, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
@@ -21,6 +21,7 @@ from panoptes.db.schema import (
 from panoptes.db.schema import stream_changes as stream_changes_table
 from panoptes.pipeline.lifecycle import AWAITING_VERDICT, Status
 from panoptes.pipeline.types import Level
+from panoptes.store.buckets import source_wide
 from panoptes.triage.actions import Action
 from panoptes.triage.request import Change, Sample
 from panoptes.triage.severity import Severity
@@ -158,33 +159,35 @@ async def pending_issues(conn: AsyncConnection, hour_ms: int) -> list[PendingIss
 
 
 # The topics a request names, newest first: enough to reuse, few enough to read.
-MAX_TOPICS = 30
+MAX_TOPICS = 60
 
 
-async def open_topics(conn: AsyncConnection, source_ids: Collection[int]) -> dict[int, list[str]]:
-    """Each source's topics among its issues not resolved, newest first, each once whatever its
-    case, at most `MAX_TOPICS`."""
+async def open_topics(conn: AsyncConnection) -> list[str]:
+    """The hub's topics among its issues not resolved, newest first, each once whatever its case,
+    at most `MAX_TOPICS`. An observation of a source as a whole joins no topic, so its topics
+    are left out."""
     i = issues.c
-    found: dict[int, list[str]] = {}
-    if not source_ids:
-        return found
     newest = func.max(i.last_seen_ms)
     rows = await conn.execute(
-        select(i.source_id, func.min(i.topic).label("topic"), newest)
+        select(func.min(i.topic))
         .where(
-            i.source_id.in_(list(source_ids)),
             i.status != str(Status.RESOLVED),
             i.topic.is_not(None),
             i.topic != "",
+            not_(source_wide(i)),
         )
-        .group_by(i.source_id, func.lower(i.topic))
-        .order_by(i.source_id, newest.desc())
+        .group_by(func.lower(i.topic))
+        .order_by(newest.desc(), func.lower(i.topic))
+        .limit(MAX_TOPICS)
     )
-    for row in rows:
-        kept = found.setdefault(row.source_id, [])
-        if len(kept) < MAX_TOPICS:
-            kept.append(row.topic)
-    return found
+    return list(rows.scalars())
+
+
+async def source_names(conn: AsyncConnection) -> list[str]:
+    """Every source's name, which Strict hides in a topic another source's model may have
+    written it into."""
+    rows = await conn.execute(select(sources.c.name).order_by(sources.c.id))
+    return [name for name in rows.scalars() if name]
 
 
 async def topic_less_issues(

@@ -11,9 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from fakes.notify import FakeSmtp, FakeWebhook
 from panoptes.crypto import SecretBox
 from panoptes.db import schema
-from panoptes.notify.alerts import AlertTally, plan_alerts
+from panoptes.notify.alerts import AlertIssue, AlertTally, alert_message, plan_alerts
 from panoptes.notify.courier import deliver_due
-from panoptes.notify.message import Message
+from panoptes.notify.message import Message, render
 from panoptes.notify.send import SendResult
 from panoptes.store import actions
 from panoptes.store.model import set_model_settings
@@ -25,6 +25,7 @@ from panoptes.store.notify import (
     set_notification_settings,
 )
 from panoptes.store.triage import Verdict, write_verdict
+from panoptes.store.views import source_label
 from panoptes.triage.severity import Severity
 from seed import MIN, Seed
 
@@ -34,7 +35,14 @@ BASE = "https://panoptes.example.org"
 ALERTS = Assignment(True, False, False)
 
 
-def verdict(summary: str = "The worker keeps restarting.") -> Verdict:
+VERDICT_TEXTS = (
+    "The worker keeps restarting.",
+    "The queue host refused the connection.",
+    "Check that the queue container is running.",
+)
+
+
+def verdict(summary: str = "The worker keeps restarting.", topic: str | None = None) -> Verdict:
     return Verdict(
         severity=Severity.ALERT,
         model_severity=Severity.ALERT,
@@ -45,16 +53,18 @@ def verdict(summary: str = "The worker keeps restarting.") -> Verdict:
         note=None,
         model="example-model",
         base=Severity.ALERT,
+        topic=topic,
     )
 
 
 class Place:
-    def __init__(self, seed: Seed) -> None:
+    def __init__(self, seed: Seed, name: str = "nas") -> None:
         self.seed = seed
+        self.name = name
         self.source = 0
 
     async def start(self) -> Place:
-        self.source = await self.seed.source("nas")
+        self.source = await self.seed.source(self.name)
         return self
 
     async def stream(self, name: str) -> int:
@@ -67,12 +77,12 @@ class Place:
         issue_id = await self.seed.issue(self.source, stream_id, title, status="new")
         return await self.alert(issue_id, at_ms, **verdict_args)
 
-    async def observed(self, stream_id: int, key: str) -> int:
+    async def observed(self, stream_id: int | None, key: str, **verdict_args: Any) -> int:
         """A hard-rule observation whose verdict alerts."""
         issue_id = await self.seed.observation(
             self.source, stream_id, key, status="new", hard_rule=True
         )
-        return await self.alert(issue_id, T)
+        return await self.alert(issue_id, T, **verdict_args)
 
     async def alert(self, issue_id: int, at_ms: int, **verdict_args: Any) -> int:
         async with self.seed.engine.begin() as conn:
@@ -489,3 +499,232 @@ async def test_a_newcomer_to_a_held_place_is_held_too(engine: AsyncEngine, place
     rollup = (await alerts(engine))[-1]
     assert rollup.title == "1 more problem in the last hour"
     assert await covered(engine, rollup.id) == {later: "sent"}
+
+
+async def hosts(engine: AsyncEngine, *names: str) -> list[Place]:
+    seed = Seed(engine, T)
+    return [await Place(seed, name).start() for name in names]
+
+
+async def test_one_topic_on_three_hosts_is_one_alert(
+    engine: AsyncEngine, box: SecretBox, fake_webhook: FakeWebhook
+) -> None:
+    await settings(engine, base_url=BASE)
+    await channel(engine, box, fake_webhook.url())
+    places = await hosts(engine, "nas-a", "box-b", "box-c")
+    ids = [
+        await p.alerting(await p.stream("backup"), f"ERROR backup {n}", topic=topic)
+        for n, (p, topic) in enumerate(
+            zip(places, ("Backup failing", "backup FAILING", "Backup failing"), strict=True)
+        )
+    ]
+    tally = await plan(engine)
+    assert (tally.messages, tally.cool_down, tally.held) == (1, 0, 0)
+    [message] = await alerts(engine)
+    assert (message.source_id, message.stream_id) == (None, None)
+    assert await covered(engine, message.id) == dict.fromkeys(ids, "sent")
+    assert message.title == "3 problems on 3 hosts"
+    _, body = render(Message.from_json(message.message), "text")
+    assert all(name in body for name in ("nas-a", "box-b", "box-c"))
+    assert await rows(engine, schema.alert_queue) == []
+    # Every issue it covers is told once that the alert was sent.
+    assert await deliver_due(engine, box, T, clock=lambda: T + 5) == 1
+    assert sorted(r.issue_id for r in await alert_sent_events(engine)) == sorted(ids)
+
+
+async def test_topics_chain_places_together(engine: AsyncEngine) -> None:
+    a, b, c = await hosts(engine, "nas-a", "box-b", "box-c")
+    on_b = await b.stream("app")
+    ids = [
+        await a.alerting(await a.stream("app"), "ERROR a", topic="Disk full"),
+        await b.alerting(on_b, "ERROR b1", topic="disk full"),
+        await b.alerting(on_b, "ERROR b2", topic="Queue down"),
+        await c.alerting(await c.stream("app"), "ERROR c", topic="Queue down"),
+    ]
+    other = await c.alerting(await c.stream("web"), "ERROR other", topic="Certificate expired")
+    tally = await plan(engine)
+    assert tally.messages == 2
+    merged, alone = await alerts(engine)
+    assert await covered(engine, merged.id) == dict.fromkeys(ids, "sent")
+    assert merged.title == "4 problems on 3 hosts"
+    assert await covered(engine, alone.id) == {other: "sent"}
+    assert alone.source_id == c.source and alone.stream_id is not None
+
+
+async def test_an_empty_topic_links_nothing(engine: AsyncEngine) -> None:
+    a, b = await hosts(engine, "nas-a", "box-b")
+    await a.alerting(await a.stream("app"), "ERROR a", topic="")
+    await b.alerting(await b.stream("app"), "ERROR b", topic="")
+    await a.alerting(await a.stream("web"), "ERROR c")
+    assert (await plan(engine)).messages == 3
+
+
+async def test_source_wide_places_never_merge_by_topic(engine: AsyncEngine) -> None:
+    a, b = await hosts(engine, "nas-a", "box-b")
+    first = await a.observed(None, "unreachable", topic="Host unreachable")
+    second = await b.observed(None, "unreachable", topic="Host unreachable")
+    assert (await plan(engine)).messages == 2
+    found = await alerts(engine)
+    assert [(m.source_id, m.stream_id) for m in found] == [(a.source, None), (b.source, None)]
+    assert [await covered(engine, m.id) for m in found] == [{first: "sent"}, {second: "sent"}]
+
+
+async def test_a_topic_in_cool_down_on_a_new_host_sends_its_own_alert(
+    engine: AsyncEngine,
+) -> None:
+    a, b = await hosts(engine, "nas-a", "box-b")
+    await a.alerting(await a.stream("backup"), "ERROR first", topic="Backup failing")
+    await plan(engine)
+    restic = await b.stream("restic")
+    later = await b.alerting(restic, "ERROR later", at_ms=T + 10 * MIN, topic="backup failing")
+    tally = await plan(engine, T + 10 * MIN)
+    assert (tally.messages, tally.cool_down) == (1, 0)
+    _, second = await alerts(engine)
+    assert (second.source_id, second.stream_id) == (b.source, restic)
+    assert await covered(engine, second.id) == {later: "sent"}
+    _, body = render(Message.from_json(second.message), "text")
+    assert "box-b" in body
+    assert await rows(engine, schema.alert_queue) == []
+
+
+async def test_a_topic_in_cool_down_on_the_same_host_attaches(engine: AsyncEngine) -> None:
+    [a] = await hosts(engine, "nas-a")
+    first = await a.alerting(await a.stream("backup"), "ERROR first", topic="Backup failing")
+    await plan(engine)
+    later = await a.alerting(
+        await a.stream("restic"), "ERROR later", at_ms=T + 10 * MIN, topic="backup failing"
+    )
+    tally = await plan(engine, T + 10 * MIN)
+    assert (tally.messages, tally.cool_down) == (0, 1)
+    [message] = await alerts(engine)
+    assert await covered(engine, message.id) == {first: "sent", later: "cool_down"}
+    assert await rows(engine, schema.alert_queue) == []
+
+
+async def test_a_topic_never_carries_a_places_other_problems_into_a_cool_down(
+    engine: AsyncEngine,
+) -> None:
+    [a] = await hosts(engine, "nas-a")
+    await a.alerting(await a.stream("db"), "ERROR first", topic="Disk full")
+    await plan(engine)
+    app = await a.stream("app")
+    shared = await a.alerting(app, "ERROR shared", at_ms=T + 10 * MIN, topic="disk full")
+    crash = await a.seed.observation(a.source, app, "restart_loop", status="new", hard_rule=True)
+    await a.alert(crash, T + 10 * MIN, topic="Worker crashing")
+    tally = await plan(engine, T + 10 * MIN)
+    assert (tally.messages, tally.cool_down) == (1, 0)
+    first, second = await alerts(engine)
+    assert crash not in await covered(engine, first.id)
+    assert (second.source_id, second.stream_id) == (a.source, app)
+    assert await covered(engine, second.id) == {shared: "sent", crash: "sent"}
+    assert await rows(engine, schema.alert_queue) == []
+
+
+async def test_a_place_without_a_topic_on_every_issue_is_not_cooled_by_topic(
+    engine: AsyncEngine,
+) -> None:
+    [a] = await hosts(engine, "nas-a")
+    await a.alerting(await a.stream("db"), "ERROR first", topic="Disk full")
+    await plan(engine)
+    app = await a.stream("app")
+    shared = await a.alerting(app, "ERROR shared", at_ms=T + 10 * MIN, topic="disk full")
+    bare = await a.alerting(app, "ERROR bare", at_ms=T + 10 * MIN, topic="")
+    tally = await plan(engine, T + 10 * MIN)
+    assert (tally.messages, tally.cool_down) == (1, 0)
+    _, second = await alerts(engine)
+    assert await covered(engine, second.id) == {shared: "sent", bare: "sent"}
+
+
+async def test_a_place_cooling_on_its_own_never_carries_another_host_with_it(
+    engine: AsyncEngine,
+) -> None:
+    a, b = await hosts(engine, "nas-a", "box-b")
+    app = await a.stream("app")
+    await a.alerting(app, "ERROR first", topic="Certificate expired")
+    await plan(engine)
+    joined = await a.alerting(app, "ERROR second", at_ms=T + 10 * MIN, topic="Disk full")
+    disk = await b.stream("disk")
+    own = await b.alerting(disk, "ERROR disk", at_ms=T + 10 * MIN, topic="disk full")
+    tally = await plan(engine, T + 10 * MIN)
+    assert (tally.messages, tally.cool_down) == (1, 1)
+    first, second = await alerts(engine)
+    assert (await covered(engine, first.id))[joined] == "cool_down"
+    assert (second.source_id, second.stream_id) == (b.source, disk)
+    assert await covered(engine, second.id) == {own: "sent"}
+
+
+async def test_a_source_wide_topic_in_cool_down_attaches_nothing(engine: AsyncEngine) -> None:
+    [a] = await hosts(engine, "nas-a")
+    await a.observed(None, "unreachable", topic="Host unreachable")
+    await plan(engine)
+    await a.alerting(await a.stream("app"), "ERROR late", at_ms=T + MIN, topic="Host unreachable")
+    assert (await plan(engine, T + MIN)).messages == 1
+
+
+async def test_a_merged_alert_puts_a_hard_rule_first(engine: AsyncEngine) -> None:
+    a, b = await hosts(engine, "nas-a", "box-b")
+    await a.alerting(
+        await a.stream("app"), "ERROR a", at_ms=T - MIN, topic="Disk full", summary="Writes fail."
+    )
+    await b.observed(
+        await b.stream("db"), "oom", topic="disk full", summary="It ran out of memory."
+    )
+    assert (await plan(engine)).messages == 1
+    [row] = await alerts(engine)
+    message = Message.from_json(row.message)
+    assert [s.text for s in message.sections if s.label == "Summary"] == [
+        "It ran out of memory.",
+        "Writes fail.",
+    ]
+
+
+async def test_a_merged_message_counts_once_against_the_hour(engine: AsyncEngine) -> None:
+    await settings(engine, alerts_per_hour=1)
+    a, b = await hosts(engine, "nas-a", "box-b")
+    await a.alerting(await a.stream("app"), "ERROR a", topic="Disk full")
+    await b.alerting(await b.stream("app"), "ERROR b", topic="Disk full")
+    held = await b.alerting(await b.stream("web"), "ERROR web", topic="Other")
+    tally = await plan(engine)
+    assert (tally.messages, tally.held) == (1, 1)
+    [waiting] = await rows(engine, schema.alert_queue)
+    assert (waiting.issue_id, waiting.held_since_ms) == (held, T)
+
+
+async def test_a_place_sharing_a_topic_with_a_held_one_goes_in_the_rollup(
+    engine: AsyncEngine,
+) -> None:
+    await settings(engine, alerts_per_hour=1)
+    a, b = await hosts(engine, "nas-a", "box-b")
+    await a.alerting(await a.stream("first"), "ERROR first")
+    held = await a.alerting(await a.stream("app"), "ERROR a", topic="Disk full")
+    assert (await plan(engine)).held == 1
+    joined = await b.alerting(
+        await b.stream("app"), "ERROR b", at_ms=T + 61 * MIN, topic="disk full"
+    )
+    tally = await plan(engine, T + 61 * MIN)
+    assert (tally.messages, tally.held) == (1, 0)
+    rollup = (await alerts(engine))[-1]
+    assert rollup.title == "2 more problems in the last hour"
+    assert await covered(engine, rollup.id) == {held: "sent", joined: "sent"}
+
+
+async def test_a_single_place_message_is_unchanged(engine: AsyncEngine, place: Place) -> None:
+    await settings(engine, base_url=BASE)
+    worker = await place.stream("worker")
+    a = await place.alerting(worker, "ERROR first", topic="Queue down")
+    b = await place.alerting(worker, "ERROR second", topic="queue down")
+    await plan(engine)
+    [row] = await alerts(engine)
+    async with engine.connect() as conn:
+        found = await conn.execute(
+            sa.select(schema.sources.c.kind).where(schema.sources.c.id == place.source)
+        )
+        kind = found.scalar_one()
+    expected = alert_message(
+        "worker",
+        source_label(kind, "nas"),
+        [AlertIssue(i, *texts) for i, texts in ((a, VERDICT_TEXTS), (b, VERDICT_TEXTS))],
+        BASE,
+    )
+    assert row.message == expected.to_json()
+    assert (row.source_id, row.stream_id) == (place.source, worker)

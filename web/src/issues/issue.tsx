@@ -55,7 +55,7 @@ export type IssueRow = {
   fold: string | null;
   // The model's name for the underlying problem, shown only as text.
   topic: string | null;
-  // How many other issues of its host share its topic and are not resolved.
+  // How many other issues on the hub share its topic and are not resolved.
   related: number;
   // The group of the Issues page it belongs to by its own state; null once
   // resolved.
@@ -108,7 +108,7 @@ export type IssueDetail = IssueRow & {
   source_learning_until_ms: number;
   model?: ModelStatus;
   agent_details?: string | null;
-  // The other issues of its host with its topic, not resolved.
+  // The other issues on the hub with its topic, not resolved.
   related_issues?: IssueRow[];
 };
 
@@ -801,14 +801,13 @@ const RELATED_SHOWN = 5;
 // Where the related issues are listed as a set.
 export function relatedHref(issue: IssueRow): string {
   const query = new URLSearchParams({
-    source: String(issue.source.id),
     topic: issue.topic ?? "",
     group: "none",
   });
   return `/issues?${query.toString()}`;
 }
 
-// The other issues of the host the model gave the same topic. Once this one
+// The other issues on the hub the model gave the same topic. Once this one
 // is resolved, those still open are offered for resolving too, never done
 // without the owner's word.
 function Related(props: {
@@ -863,6 +862,7 @@ function Related(props: {
               </Link>
               <span class="m">
                 <State mark={mark}>{word}</State>
+                <span>{other.source.name}</span>
                 {other.stream !== null && <span>{other.stream.name}</span>}
               </span>
             </li>

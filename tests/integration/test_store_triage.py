@@ -13,9 +13,11 @@ from panoptes.pipeline.lifecycle import IssueState, Status
 from panoptes.store import actions
 from panoptes.store.pipeline import update_issue
 from panoptes.store.triage import (
+    MAX_TOPICS,
     Verdict,
     Written,
     issue_for_triage,
+    open_topics,
     pending_issues,
     refresh_severity,
     retry_issues,
@@ -292,3 +294,29 @@ async def test_retry_issues_skips_muted_ignored_and_learning(seed: Seed) -> None
     await seed.issue(learning, young, "learning", **base)
     ended = await seed.issue(source, stream, "mute ended", muted_until_ms=seed.now_ms - MIN, **base)
     assert await retried_ids(seed) == [ended]
+
+
+async def test_open_topics_is_hub_wide(seed: Seed) -> None:
+    db = await seed.source("db-1")
+    store = await seed.source("store-2")
+    db_app = await seed.stream(db, "app")
+    store_app = await seed.stream(store, "app")
+    now = seed.now_ms
+    await seed.issue(db, db_app, "ERROR a", topic="Backups failing", last_seen_ms=now - 3 * MIN)
+    await seed.issue(store, store_app, "ERROR b", topic="Disk filling", last_seen_ms=now - 2 * MIN)
+    await seed.issue(store, store_app, "ERROR c", topic="BACKUPS failing", last_seen_ms=now - MIN)
+    await seed.issue(db, db_app, "ERROR d", topic="Old", status="resolved", last_seen_ms=now)
+    await seed.issue(db, db_app, "ERROR e", topic="", last_seen_ms=now)
+    await seed.observation(store, None, "unreachable", topic="Host down", last_seen_ms=now)
+    async with seed.engine.connect() as conn:
+        topics = await open_topics(conn)
+    assert [t.lower() for t in topics] == ["backups failing", "disk filling"]
+
+
+async def test_open_topics_keeps_to_its_cap(seed: Seed) -> None:
+    source = await seed.source()
+    app = await seed.stream(source, "app")
+    for n in range(MAX_TOPICS + 5):
+        await seed.issue(source, app, f"ERROR {n}", topic=f"Topic {n}")
+    async with seed.engine.connect() as conn:
+        assert len(await open_topics(conn)) == MAX_TOPICS

@@ -1204,7 +1204,12 @@ async def test_folds_count_every_page_not_this_one(seed: Seed) -> None:
     found = await page_of(seed, limit=5)
     assert len(found.issues) == 5
     assert found.folds == [
-        Fold(key=f"{house}:repair:new", label="12 repairs are open in Home Assistant", count=12)
+        Fold(
+            key=f"{house}:repair:new",
+            label="12 repairs are open in Home Assistant",
+            count=12,
+            hosts=1,
+        )
     ]
     later = await page_of(seed, limit=5, before_id=found.next)
     assert later.folds == found.folds
@@ -1531,10 +1536,10 @@ async def test_one_pattern_on_two_hosts_is_one_set(seed: Seed) -> None:
     assert key == "hosts:" + PATTERN
     page = await page_of(seed)
     assert {row.id: row.fold for row in page.issues} == {now_issue: key, old: key}
-    assert [f for f in page.folds if f.key.startswith("hosts:")] == [Fold(key, PATTERN, 2)]
+    assert [f for f in page.folds if f.key.startswith("hosts:")] == [Fold(key, PATTERN, 2, 2)]
     live = await page_of(seed, bucket="live")
     assert [row.id for row in live.issues] == [now_issue, old]
-    assert Fold(key, PATTERN, 2) in live.folds
+    assert Fold(key, PATTERN, 2, 2) in live.folds
     assert (await page_of(seed, bucket="wait")).issues == []
 
 
@@ -1546,11 +1551,63 @@ async def test_a_topic_shared_on_its_host_wins(seed: Seed) -> None:
     t2 = await seed.issue(db, db_app, "ERROR t2", status="open", topic="Pool")
     other = await seed.issue(store, await seed.stream(store, "web-1"), "ERROR t1", status="open")
     page = await page_of(seed)
-    topic = f"topic:{db}:pool"
+    topic = "topic:pool"
     assert {row.id: row.fold for row in page.issues} == {t1: topic, t2: topic, other: None}
+    [fold] = [f for f in page.folds if f.key == topic]
+    assert (fold.count, fold.hosts) == (2, 1)
     assert not [f for f in page.folds if f.key.startswith("hosts:")]
     live = await page_of(seed, bucket="live")
     assert not [f for f in live.folds if f.key.startswith("hosts:")]
+
+
+async def test_a_topic_shared_across_hosts_folds_once(seed: Seed) -> None:
+    db = await seed.source("db-1")
+    store = await seed.source("store-2")
+    a = await seed.issue(
+        db, await seed.stream(db, "backup"), "ERROR a", status="open", topic="Backups failing"
+    )
+    b = await seed.issue(
+        store, await seed.stream(store, "job"), "ERROR b", status="open", topic="BACKUPS failing"
+    )
+    for query in ({}, {"bucket": "live"}):
+        page = await page_of(seed, **query)
+        rows = {row.id: row for row in page.issues}
+        key = "topic:backups failing"
+        assert (rows[a].fold, rows[b].fold) == (key, key)
+        assert (rows[a].related, rows[b].related) == (1, 1)
+        assert [f.key for f in page.folds] == [key]
+        assert page.folds[0].count == 2
+        assert page.folds[0].hosts == 2
+
+
+async def test_source_wide_observations_never_share_a_topic_across_hosts(seed: Seed) -> None:
+    down = []
+    for name in ("db-1", "store-2"):
+        source = await seed.source(name)
+        down.append(
+            await seed.observation(source, None, "unreachable", status="open", topic="Host down")
+        )
+    for query in ({}, {"bucket": "live"}):
+        page = await page_of(seed, **query)
+        rows = {row.id: row for row in page.issues}
+        assert [(rows[d].fold, rows[d].related) for d in down] == [(None, 0), (None, 0)]
+        assert page.folds == []
+    async with seed.engine.connect() as conn:
+        detail = await issue_detail(conn, down[0], now_ms=seed.now_ms)
+    assert detail is not None and detail.related == []
+
+
+async def test_related_issues_lists_other_hosts(seed: Seed) -> None:
+    db = await seed.source("db-1")
+    store = await seed.source("store-2")
+    a = await seed.issue(db, await seed.stream(db, "backup"), "ERROR a", topic="Backups failing")
+    b = await seed.issue(store, await seed.stream(store, "job"), "ERROR b", topic="backups failing")
+    await seed.observation(store, None, "unreachable", status="open", topic="Backups failing")
+    async with seed.engine.connect() as conn:
+        detail = await issue_detail(conn, a, now_ms=seed.now_ms)
+    assert detail is not None
+    assert [(r.id, r.source.name) for r in detail.related] == [(b, "store-2")]
+    assert detail.issue.related == 1
 
 
 async def test_a_hosts_fold_never_reaches_into_needs_or_aside(seed: Seed) -> None:
@@ -1645,7 +1702,7 @@ async def test_a_hosts_fold_counts_exactly_the_rows_that_carry_its_key(
     key = hosts_fold_key(PATTERN)
     carrying = sorted(row.id for row in page.issues if row.fold == key)
     assert carrying == sorted([a, b])
-    assert {row.id: row.fold for row in page.issues}[c] == f"topic:{c_source}:pool"
+    assert {row.id: row.fold for row in page.issues}[c] == "topic:pool"
     [fold] = [f for f in page.folds if f.key == key]
     assert fold.count == len(carrying)
 
@@ -1661,4 +1718,4 @@ async def test_a_source_wide_observation_does_not_share_a_topic(seed: Seed) -> N
         page = await page_of(seed, **query)
         folds = {row.id: row.fold for row in page.issues}
         assert (folds[a], folds[b]) == (key, key)
-        assert Fold(key, PATTERN, 2) in page.folds
+        assert Fold(key, PATTERN, 2, 2) in page.folds

@@ -108,6 +108,30 @@ async def test_sets_match_topics_in_any_case(seed: Seed) -> None:
     assert (await shown(seed))[old] == "live"
 
 
+async def test_a_topic_set_spans_hosts(seed: Seed) -> None:
+    db = await seed.source("db-1")
+    store = await seed.source("store-2")
+    now = seed.now_ms
+    recent = await open_issue(
+        seed, db, await seed.stream(db, "a"), "a", topic="Tunnel", last_seen_ms=now - 10 * MIN
+    )
+    old = await open_issue(
+        seed, store, await seed.stream(store, "b"), "b", topic="tunnel", last_seen_ms=now - 20 * H
+    )
+    assert await placed(seed) == {recent: ("live", "live"), old: ("stopped", "live")}
+
+
+async def test_source_wide_observations_on_two_hosts_are_never_one_set(seed: Seed) -> None:
+    now = seed.now_ms
+    found = {}
+    for name, seen in (("db-1", now - 10 * MIN), ("store-2", now - 20 * H)):
+        source = await seed.source(name)
+        found[name] = await seed.observation(
+            source, None, "unreachable", status="open", topic="Tunnel", last_seen_ms=seen
+        )
+    assert await shown(seed) == {found["db-1"]: "live", found["store-2"]: "stopped"}
+
+
 async def test_sets_never_reach_needs_or_aside(seed: Seed) -> None:
     source = await seed.source()
     app = await seed.stream(source, "app")

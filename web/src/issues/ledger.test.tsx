@@ -475,6 +475,7 @@ const HOSTS_FOLD: Fold = {
   key: `hosts:${REGISTRY}`,
   label: REGISTRY,
   count: 2,
+  hosts: 2,
 };
 
 function media(): IssueRow[] {
@@ -491,21 +492,23 @@ function media(): IssueRow[] {
       summary: `Member ${String(n)}.`,
       source: { id: 4, name: "Home Assistant" },
       stream: { id: 41, name: "Core" },
-      fold: "topic:4:media player reconnects",
+      fold: "topic:media player reconnects",
     }),
   );
 }
 
 const TOPIC_FOLD: Fold = {
-  key: "topic:4:media player reconnects",
+  key: "topic:media player reconnects",
   label: "Media player reconnects",
   count: 3,
+  hosts: 1,
 };
 
 const CHECK_FOLD: Fold = {
   key: "4:device_offline:open",
   label: "14 devices are offline in Home Assistant",
   count: 14,
+  hosts: 1,
 };
 
 function devices(): IssueRow[] {
@@ -530,7 +533,7 @@ const HA_CONTEXT = { kinds: new Map([[4, "home_assistant"]]) };
 
 test("the kind of a fold is told by its key", () => {
   expect(foldKind(`hosts:${REGISTRY}`)).toBe("hosts");
-  expect(foldKind("topic:4:media player reconnects")).toBe("topic");
+  expect(foldKind("topic:media player reconnects")).toBe("topic");
   expect(foldKind("4:device_offline:open")).toBe("check");
 });
 
@@ -586,6 +589,54 @@ test("a topic fold names its host over how many issues", () => {
   });
   expect(part(named.container, "host")).toBeNull();
   expect(part(named.container, "stream")).toHaveTextContent("3 issues");
+});
+
+test("a topic fold across two hosts says 2 hosts and names them", () => {
+  const [first, second, third] = media() as [IssueRow, IssueRow, IssueRow];
+  const { container } = showFold({ ...TOPIC_FOLD, hosts: 2 }, [
+    first,
+    { ...second, source: { id: 5, name: "Kitchen hub" } },
+    { ...third, source: { id: 5, name: "Kitchen hub" } },
+  ]);
+  const row = container.querySelector("li.lrow") as HTMLElement;
+  expect(part(row, "headline")).toHaveTextContent("Media player reconnects");
+  expect(row.querySelector(".lrow-count")).toHaveTextContent("3");
+  expect(part(row, "host")).toHaveTextContent("2 hosts");
+  expect(part(row, "stream")).toHaveTextContent("Home Assistant, Kitchen hub");
+});
+
+test("a topic fold across hosts says N hosts with one member on the page", () => {
+  const [first] = media() as [IssueRow];
+  const { container } = showFold({ ...TOPIC_FOLD, count: 3, hosts: 2 }, [
+    first,
+  ]);
+  const row = container.querySelector("li.lrow") as HTMLElement;
+  expect(part(row, "host")).toHaveTextContent("2 hosts");
+});
+
+test("an open topic fold across hosts names each member's host", () => {
+  window.history.replaceState({ folds: [TOPIC_FOLD.key] }, "", "/issues");
+  const [first, second, third] = media() as [IssueRow, IssueRow, IssueRow];
+  const members = [
+    first,
+    { ...second, source: { id: 5, name: "Kitchen hub" } },
+    third,
+  ];
+  const across = showFold({ ...TOPIC_FOLD, hosts: 2 }, members);
+  let names = [...across.container.querySelectorAll(".lfold-name")].map(
+    (a) => a.textContent,
+  );
+  expect(names).toHaveLength(3);
+  expect(names[0]).toContain("Home Assistant");
+  expect(names[1]).toContain("Kitchen hub");
+  expect(names[1]).toContain("Error setting up connection id=n");
+  across.unmount();
+
+  const one = showFold(TOPIC_FOLD, media(), { context: HA_CONTEXT });
+  names = [...one.container.querySelectorAll(".lfold-name")].map(
+    (a) => a.textContent,
+  );
+  expect(names[0]).toBe("Connection lost id=n");
 });
 
 test("a check's fold is the hub's sentence, which counts it, with no chip", () => {
@@ -683,7 +734,7 @@ test("a member's link keeps the list's place for the way back", () => {
   });
 });
 
-test("ticking a topic fold reads only its own members", async () => {
+test("ticking a topic fold reads its members on every host, by topic alone", async () => {
   const shown = media();
   const rest = issue({
     id: 34,
@@ -728,7 +779,6 @@ test("ticking a topic fold reads only its own members", async () => {
     Object.fromEntries(new URLSearchParams(call?.path.split("?")[1] ?? "")),
   ).toEqual({
     status: "open",
-    source_id: "4",
     topic: "Media player reconnects",
     limit: "200",
   });
@@ -843,10 +893,7 @@ test("the rest of a fold is said and linked as built", () => {
   });
   expect(
     screen.getByRole("link", { name: "and 2 more related" }),
-  ).toHaveAttribute(
-    "href",
-    "/issues?source=4&topic=Media+player+reconnects&group=none",
-  );
+  ).toHaveAttribute("href", "/issues?topic=Media+player+reconnects&group=none");
   topic.unmount();
 
   window.history.replaceState({ folds: [HOSTS_FOLD.key] }, "", "/issues");
@@ -865,7 +912,7 @@ test("the rest of a hosts fold searches for its title within the search's limit"
   const long = `ERR ${"x".repeat(120)}`;
   const [db, store] = registry() as [IssueRow, IssueRow];
   window.history.replaceState({ folds: [`hosts:${long}`] }, "", "/issues");
-  showFold({ key: `hosts:${long}`, label: long, count: 3 }, [
+  showFold({ key: `hosts:${long}`, label: long, count: 3, hosts: 2 }, [
     { ...db, title: long },
     { ...store, title: long },
   ]);

@@ -1,4 +1,11 @@
-from panoptes.notify.alerts import FOOTER, AlertIssue, AlertPlace, alert_message, rollup_message
+from panoptes.notify.alerts import (
+    FOOTER,
+    AlertIssue,
+    AlertPlace,
+    alert_message,
+    merged_alert_message,
+    rollup_message,
+)
 from panoptes.notify.message import Item, Message, render
 
 BASE = "https://panoptes.example.org"
@@ -132,3 +139,123 @@ def test_rollup_of_one_problem_and_of_many_streams() -> None:
     assert m.link is None
     assert len(m.sections) == 21
     assert m.sections[-1].text == "And 5 more streams." and not m.sections[-1].untrusted
+
+
+def test_merged_alert_names_each_host() -> None:
+    places = [
+        AlertPlace("backup", "Docker · nas-a", (issue(1, "The backup cannot write."),)),
+        AlertPlace("backup", "Docker · box-b", (issue(2, "The backup repository is locked."),)),
+        AlertPlace("Docker · box-c", "Docker · box-c", (issue(3),)),
+    ]
+    m = merged_alert_message(places, BASE)
+    assert m.title == "3 problems on 3 hosts"
+    assert m.link is None and m.footer == FOOTER
+    assert labels(m) == (None, *(("Summary", "Likely cause", "Next step", None) * 3))
+    assert m.sections[0].text == (
+        "On Docker · nas-a (backup), Docker · box-b (backup) and Docker · box-c."
+    )
+    assert [s.text for s in m.sections[1:] if s.label is None] == [
+        "On backup on Docker · nas-a.",
+        "On backup on Docker · box-b.",
+        "On Docker · box-c.",
+    ]
+    assert all(s.untrusted for s in m.sections)
+    assert m.items == (
+        (
+            "Problems",
+            (
+                Item(
+                    "The backup cannot write.", "backup on Docker · nas-a", "", f"{BASE}/issues/1"
+                ),
+                Item(
+                    "The backup repository is locked.",
+                    "backup on Docker · box-b",
+                    "",
+                    f"{BASE}/issues/2",
+                ),
+                Item("The worker keeps restarting.", "Docker · box-c", "", f"{BASE}/issues/3"),
+            ),
+        ),
+    )
+
+
+def test_merged_alert_names_a_hosts_places_together() -> None:
+    places = [
+        AlertPlace("web", "Docker · nas-a", (issue(1),)),
+        AlertPlace("db", "Docker · box-b", (issue(2),)),
+        AlertPlace("Docker · nas-a", "Docker · nas-a", (issue(3),)),
+        AlertPlace("api", "Docker · nas-a", (issue(4),)),
+    ]
+    m = merged_alert_message(places, None)
+    assert m.sections[0].text == "On Docker · nas-a (web, api) and Docker · box-b (db)."
+
+
+def test_merged_alert_names_every_host_within_a_small_limit() -> None:
+    wordy = "w" * 190
+    places = [
+        AlertPlace("backup", f"Docker · {host}", (AlertIssue(n, wordy, "c" * 390, "n" * 390),))
+        for n, host in enumerate(("nas-a", "box-b", "nas-c"), start=1)
+    ]
+    for fmt in ("text", "markdown", "html"):
+        _, body = render(merged_alert_message(places, BASE), fmt, max_body=1_024)
+        assert len(body) <= 1_024
+        # Markdown escapes the hyphen.
+        shown = body.replace("\\", "")
+        assert all(host in shown for host in ("nas-a", "box-b", "nas-c")), fmt
+
+
+def test_merged_alert_shows_each_place_before_the_cap() -> None:
+    places = [
+        AlertPlace("web", "Docker · nas-a", tuple(issue(n) for n in range(1, 11))),
+        AlertPlace("web", "Docker · box-b", (issue(11, "The other host fails too."),)),
+    ]
+    m = merged_alert_message(places, BASE)
+    assert "Docker · box-b" in m.sections[0].text
+    assert "The other host fails too." in [s.text for s in m.sections]
+    assert m.sections[-1].text == "And 1 more."
+    assert [item.link for item in m.items[0][1]][:2] == [f"{BASE}/issues/1", f"{BASE}/issues/11"]
+
+
+def test_merged_alert_on_one_host_names_it() -> None:
+    places = [
+        AlertPlace("web", "Docker · nas-a", (issue(1),)),
+        AlertPlace("db", "Docker · nas-a", (issue(2),)),
+    ]
+    assert merged_alert_message(places, None).title == "2 problems on Docker · nas-a"
+
+
+def test_merged_alert_without_base_url_lists_nothing_more() -> None:
+    places = [AlertPlace("web", f"Docker · box-{n}", (issue(n),)) for n in range(2)]
+    m = merged_alert_message(places, None)
+    assert m.items == () and m.link is None
+
+
+def test_merged_alert_counts_past_ten_issues() -> None:
+    places = [
+        AlertPlace("web", "Docker · nas-a", tuple(issue(n) for n in range(1, 8))),
+        AlertPlace("web", "Docker · box-b", tuple(issue(n) for n in range(8, 14))),
+    ]
+    m = merged_alert_message(places, BASE)
+    assert m.title == "13 problems on 2 hosts"
+    assert labels(m).count("Summary") == 10
+    assert m.sections[-1].text == "And 3 more." and not m.sections[-1].untrusted
+    assert len(m.items[0][1]) == 10
+
+
+def test_merged_alert_texts_are_bounded() -> None:
+    long = AlertIssue(1, "s" * 500, "c" * 900, "n" * 900)
+    places = [AlertPlace("web", "Docker · nas-a", (long,)), AlertPlace("db", "x", (issue(2),))]
+    m = merged_alert_message(places, None)
+    assert [len(s.text) for s in m.sections[1:4]] == [200, 400, 400]
+
+
+def test_merged_hostile_texts_are_escaped_when_rendered() -> None:
+    hostile = "<img src=x onerror=alert(1)> @everyone"
+    places = [
+        AlertPlace("<b>web</b>", "<i>nas-a</i> @here", (issue(7, hostile),)),
+        AlertPlace("db", "Docker · box-b", (issue(8),)),
+    ]
+    _, body = render(merged_alert_message(places, BASE), "html")
+    assert "<img" not in body and "&lt;img" in body
+    assert "<b>" not in body and "<i>" not in body
+    assert "@\u200beveryone" in body and "@\u200bhere" in body
