@@ -30,6 +30,7 @@ from panoptes.pipeline.runner import RunSummary, run_once
 from panoptes.sources.base import Source
 from panoptes.sources.docker import DockerSource
 from panoptes.store import actions, views
+from panoptes.store import triage as triage_store
 from panoptes.store.model import key_name, month_spend, set_model_settings
 from panoptes.store.secrets import delete_secret, put_secret
 from panoptes.store.settings import VOLUME_PRESETS, set_pipeline_settings, set_setting
@@ -601,11 +602,11 @@ async def test_no_secret_or_key_in_any_request_body_or_log(
     s = await world.run(T0)
     assert s.errors == () and world.model.requests
     secrets = {secret for _, found in secret_corpus.CASES for secret in found if len(secret) >= 8}
-    sent = json.dumps(world.bodies())
+    sent = json.dumps(world.bodies() + [r.json for r in world.model.tidy_requests])
     assert KEY not in sent
     for secret in secrets:
         assert secret not in sent
-    for request in world.model.requests:
+    for request in world.model.requests + world.model.tidy_requests:
         assert request.headers["x-api-key"] == KEY
     stored = json.dumps([r.request_body for r in await world.rows(schema.model_calls)])
     assert KEY not in stored and all(secret not in stored for secret in secrets)
@@ -1048,7 +1049,7 @@ def levelled_key_block(lines: int) -> list[str]:
 
 
 def assert_no_key_line_sent(world: World) -> None:
-    for request in world.model.requests:
+    for request in world.model.requests + world.model.tidy_requests:
         assert "FakeKeyLine" not in world.model.data_of(request.json)
     for _, built in world.built:
         assert "FakeKeyLine" not in built.request.data
@@ -1786,3 +1787,32 @@ async def test_new_topics_are_those_not_open_before(
     assert s.errors == ()
     # Each request labels its groups from g1, so both name the topic already open.
     assert [list(topics) for topics in told] == [["Synthetic topic g2"]]
+
+
+async def test_triage_runs_when_the_topics_before_cannot_be_read(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await world.configure()
+    world.add("app", [err("app cannot reach its database")])
+    real = triage_store.open_topics
+
+    async def failing(conn: Any, limit: int | None = 60) -> list[str]:
+        if limit is None:
+            raise RuntimeError("synthetic")
+        return await real(conn, limit)
+
+    told: list[Sequence[str]] = []
+    real_tidy = tidy.tidy_pass
+
+    async def recording(*args: Any, **kwargs: Any) -> Any:
+        told.append(kwargs["new_topics"])
+        return await real_tidy(*args, **kwargs)
+
+    monkeypatch.setattr(triage_store, "open_topics", failing)
+    monkeypatch.setattr(runner, "tidy_pass", recording)
+    s = await world.run(T0)
+    assert s.errors == () and len(world.model.requests) == 1
+    [issue] = await world.rows(schema.issues)
+    assert issue.verdict["by"] == "model"
+    # Without the topics open before, none counts as new.
+    assert [list(topics) for topics in told] == [[]]

@@ -23,12 +23,14 @@ from panoptes.pipeline.redact import Redactor
 from panoptes.pipeline.runner import RunSummary, run_once
 from panoptes.sources.base import Source
 from panoptes.sources.docker import DockerSource
-from panoptes.store.model import key_name, set_model_settings
+from panoptes.store import triage as triage_store
+from panoptes.store.model import key_name, read_last_error, set_model_settings
 from panoptes.store.secrets import put_secret
-from panoptes.store.settings import get_pipeline_settings, set_setting
+from panoptes.store.settings import set_setting
 from panoptes.store.triage import MAX_TOPICS, TIDY_FIRST
 from panoptes.triage import phase, tidy
-from panoptes.triage.dryrun import DryRunReport
+from panoptes.triage.dryrun import DryRunLog, DryRunReport
+from panoptes.triage.phase import DryRunSink
 from panoptes.triage.request import BuiltRequest, StreamRef
 from panoptes.triage.tidy import TidyTally, tidy_pass
 
@@ -156,24 +158,22 @@ class World:
         new_topics: Sequence[str] = (),
         *,
         dry_run: bool = False,
-        sink: bool = False,
+        sink: bool | DryRunSink = False,
         renew: Any = always,
+        now_ms: int = T0,
     ) -> TidyTally:
-        async with self.engine.connect() as conn:
-            settings = await get_pipeline_settings(conn)
-
         def keep(stream: StreamRef | None, built: BuiltRequest) -> None:
             self.built.append((stream, built))
 
+        chosen: DryRunSink | None = (keep if sink else None) if isinstance(sink, bool) else sink
         return await tidy_pass(
             self.engine,
             self.box,
-            now_ms=T0,
+            now_ms=now_ms,
             run_id=None,
             new_topics=new_topics,
-            settings=settings,
             redactor=REDACTOR,
-            dry_run_sink=keep if sink else None,
+            dry_run_sink=chosen,
             dry_run=dry_run,
             renew=renew,
         )
@@ -350,6 +350,7 @@ async def test_a_capped_month_sends_nothing_and_says_so(world: World) -> None:
         )
     await world.first_run(done=True)
     await world.issue("nas-a", "Backups failing")
+    await world.issue("box-b", "Daily backup failure")
     tally = await world.tidy(["Backups failing"])
     assert tally.errors == (tidy.CAPPED,) and tally.calls == ()
     assert world.model.tidy_requests == []
@@ -358,6 +359,7 @@ async def test_a_capped_month_sends_nothing_and_says_so(world: World) -> None:
 async def test_dry_run_sends_nothing_and_reports_the_request(world: World) -> None:
     await world.configure()
     await world.issue("nas-a", "Backups failing")
+    await world.issue("box-b", "Daily backup failure")
     tally = await world.tidy([], dry_run=True, sink=True)
     assert tally.errors == () and tally.calls == ()
     assert world.model.tidy_requests == []
@@ -420,6 +422,7 @@ async def test_the_key_is_in_no_request_body_or_log(
     caplog.set_level(logging.DEBUG)
     await world.configure()
     await world.issue("nas-a", "Backups failing")
+    await world.issue("box-b", "Daily backup failure")
     world.model.script_tidy(Status(401))
     tally = await world.tidy([])
     assert len(tally.errors) == 1
@@ -428,3 +431,125 @@ async def test_the_key_is_in_no_request_body_or_log(
     assert KEY not in json.dumps(request.json)
     assert all(KEY not in record.getMessage() for record in caplog.records)
     assert all(KEY not in sentence for sentence in tally.errors)
+
+
+async def test_a_tidy_failure_is_not_the_model_failing(world: World) -> None:
+    await world.configure()
+    await world.first_run(done=True)
+    await world.issue("nas-a", "Backups failing")
+    world.add("app", ["ERROR app cannot write its backup"])
+    world.model.script(Verdicts([verdict("g1", "Daily backup failure")]))
+    world.model.script_tidy(Status(429))
+    s = await world.run(T0)
+    assert s.errors == (tidy.provider_sentence("rate_limited"),)
+    assert len(world.model.requests) == 1 and len(world.model.tidy_requests) == 1
+    async with world.engine.connect() as conn:
+        assert await read_last_error(conn) is None
+
+
+async def test_the_hub_reports_the_first_run_once_in_a_dry_run(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger="panoptes.triage.dryrun")
+    await world.configure(privacy="strict")
+    await world.issue("nas-a", "Backups failing", title="backup to nas-a.lan failed")
+    await world.issue("box-b", "Daily backup failure")
+    log = DryRunLog()
+    await world.tidy([], dry_run=True, sink=log)
+    async with world.engine.connect() as conn:
+        stamped = (await conn.execute(sa.select(schema.placeholders))).all()
+    assert stamped
+    await world.tidy([], dry_run=True, sink=log, now_ms=T0 + H)
+    told = [r for r in caplog.records if "the topic tidy-up" in r.getMessage()]
+    assert len(told) == 1
+    # Nothing was built the second time, so no placeholder was stamped again.
+    async with world.engine.connect() as conn:
+        assert (await conn.execute(sa.select(schema.placeholders))).all() == stamped
+    # A pass that names a new topic still says what it would send, and only about that topic.
+    await world.tidy(["Daily backup failure"], dry_run=True, sink=log, now_ms=T0 + 2 * H)
+    told = [r for r in caplog.records if "the topic tidy-up" in r.getMessage()]
+    assert len(told) == 2 and "Daily backup failure" in told[1].getMessage()
+    assert '"new": [{"id": "t1", "topic": "Daily backup failure"' in told[1].getMessage()
+    assert world.model.tidy_requests == []
+    assert await world.first_run_state() is None
+
+
+async def test_a_dry_run_with_nothing_to_ask_writes_nothing(world: World) -> None:
+    await world.configure()
+    tally = await world.tidy([], dry_run=True, sink=True)
+    assert tally.errors == () and world.built == []
+    assert await world.first_run_state() is None
+
+
+async def test_a_sink_that_fails_is_a_sentence(world: World) -> None:
+    await world.configure()
+    await world.issue("nas-a", "Backups failing")
+    await world.issue("box-b", "Daily backup failure")
+
+    def broken(stream: StreamRef | None, built: BuiltRequest) -> None:
+        raise RuntimeError("synthetic")
+
+    tally = await world.tidy([], dry_run=True, sink=broken)
+    assert tally.errors == (tidy.sink_sentence(RuntimeError()),)
+
+
+async def test_a_merge_is_logged_with_its_topics_shown(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger="panoptes.triage.tidy")
+    await world.configure()
+    await world.first_run(done=True)
+    await world.issue("nas-a", "Backups failing")
+    await world.issue("box-b", "Daily backup\x1b[31m failure")
+    world.model.script_tidy(merges(("t1", "t2")))
+    tally = await world.tidy(["Daily backup\x1b[31m failure"])
+    assert tally.merged == 1
+    [record] = [r for r in caplog.records if r.name == "panoptes.triage.tidy"]
+    assert record.levelno == logging.INFO
+    message = record.getMessage()
+    assert "\x1b" not in message
+    assert "1 topic" in message and "Backups failing" in message and " → " in message
+
+
+async def test_six_new_topics_into_one_merge_none(world: World) -> None:
+    await world.configure()
+    await world.first_run(done=True)
+    target = await world.issue("nas-a", "Backups failing")
+    names = [f"Synthetic problem {n}" for n in range(6)]
+    others = [await world.issue("box-b", name) for name in names]
+    # The new topics are sent first, in the order given, so the open one is the seventh label.
+    world.model.script_tidy(merges(*[(f"t{n}", "t7") for n in range(1, 7)]))
+    tally = await world.tidy(names)
+    assert tally.errors == () and tally.merged == 0
+    assert [await world.topic_of(i) for i in others] == names
+    assert await world.topic_of(target) == "Backups failing"
+
+
+async def test_the_first_run_counts_an_attempt_that_fails_to_write(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await world.configure()
+    await world.issue("nas-a", "Backups failing")
+    await world.issue("box-b", "Daily backup failure")
+
+    async def failing(*args: Any) -> int:
+        raise RuntimeError("synthetic")
+
+    monkeypatch.setattr(triage_store, "merge_topics", failing)
+    tally = await world.tidy([])
+    assert len(tally.errors) == 1 and len(world.model.tidy_requests) == 1
+    assert await world.first_run_state() == {"done": False, "attempts": 1}
+
+
+async def test_a_lone_topic_is_not_asked_about(world: World) -> None:
+    await world.configure()
+    await world.first_run(done=True)
+    await world.issue("nas-a", "Backups failing")
+    tally = await world.tidy(["Backups failing"])
+    assert tally == TidyTally(0, 0, (), ())
+    assert world.model.tidy_requests == []
+    # Nor is the first run, when the hub has one open topic.
+    await world.first_run(done=False)
+    assert await world.tidy([]) == TidyTally(0, 0, (), ())
+    assert world.model.tidy_requests == []
+    assert await world.first_run_state() == {"done": True, "attempts": 0}

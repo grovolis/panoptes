@@ -10,6 +10,8 @@ import contextlib
 import functools
 import json
 import logging
+import weakref
+from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -19,13 +21,13 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.crypto import SecretBox
+from panoptes.display import shown
 from panoptes.errors import log_unexpected
 from panoptes.model.base import ModelRequest, Provider, ProviderError, Usage
 from panoptes.model.spend import Budget, Gate, cost_micro, reservation_micro, triage_gate
 from panoptes.pipeline.redact import Redactor
 from panoptes.store import triage as store
-from panoptes.store.model import LAST_ERROR
-from panoptes.store.settings import PipelineSettings, set_setting
+from panoptes.store.settings import set_setting
 from panoptes.store.triage import MAX_TOPICS
 from panoptes.triage import phase
 from panoptes.triage.phase import DryRunSink
@@ -41,6 +43,7 @@ from panoptes.triage.response import InvalidVerdicts, strict_json, too_deep
 
 __all__ = [
     "FIXED",
+    "MAX_INTO",
     "SCHEMA",
     "TidyRequest",
     "TidyTally",
@@ -62,6 +65,10 @@ _KEYS = frozenset({"from", "into"})
 _BASE_TOKENS = 200
 _TOKENS_PER_TOPIC = 40
 _MAX_TOKENS = 4_096
+# The most topics one answer may merge into one. Topics are written from logs, so a line that
+# talks a model into calling everything one problem would otherwise fold the hub into one row;
+# past this the answer's merges into that topic are all left out.
+MAX_INTO = 5
 
 FIXED = """\
 You are the tidy-up step of Panoptes, a self-hosted log watcher for small setups. Each problem \
@@ -212,7 +219,8 @@ def build_tidy_request(
 def parse_tidy(text: str, labels: Mapping[str, str], new_labels: Collection[str]) -> dict[str, str]:
     """Each new topic the answer merges, to the topic it ends in. A merge that names a label it
     could not, or a topic into itself in any case, is dropped; a topic merged two ways, or one
-    whose merges run round in a circle, is kept apart, as the model was told to when unsure."""
+    whose merges run round in a circle, is kept apart, as the model was told to when unsure, and
+    so is every topic merged into one that more than `MAX_INTO` are merged into."""
     if len(text) > _MAX_REPLY:
         raise InvalidVerdicts("The reply is too long to be a tidy-up.")
     if too_deep(text, _MAX_DEPTH):
@@ -246,7 +254,8 @@ def parse_tidy(text: str, labels: Mapping[str, str], new_labels: Collection[str]
         end = _end(source, targets)
         if end is not None and labels[end].lower() != labels[source].lower():
             merges[labels[source]] = labels[end]
-    return merges
+    into = Counter(target.lower() for target in merges.values())
+    return {source: target for source, target in merges.items() if into[target.lower()] <= MAX_INTO}
 
 
 def _end(source: str, targets: Mapping[str, str | None]) -> str | None:
@@ -280,6 +289,11 @@ MAX_REQUESTS = 4
 # named from then on.
 FIRST_RUN_ATTEMPTS = 3
 
+# The dry-run sinks that have been told the first run's requests. The hub keeps one sink for its
+# life and a dry run never records the first run, so without this every dry pass would tell the
+# whole hub's topics again; `run-once` makes a sink for its one pass and is always told.
+_FIRST_RUN_TOLD: weakref.WeakSet[DryRunSink] = weakref.WeakSet()
+
 UNREADABLE = (
     "The model's answer about topics named twice could not be read, so they were left as they are."
 )
@@ -290,6 +304,14 @@ TOO_MANY_PLACEHOLDERS = (
     "There were too many addresses and hostnames to hide, so some topics named twice were not "
     "merged."
 )
+
+
+def sink_sentence(exc: Exception) -> str:
+    return (
+        f"A dry run's request for the topic tidy-up could not be kept. An unexpected error "
+        f"({type(exc).__name__}) stopped it; the hub's log says where it happened."
+    )
+
 
 # Renew the pass's lease; whether it is still the pass's own.
 Renew = Callable[[], Awaitable[bool]]
@@ -317,8 +339,6 @@ class _Count:
     cost_micro: int = 0
     errors: list[str] = field(default_factory=list)
     calls: list[int] = field(default_factory=list)
-    # The provider's trouble, which the model's status reports as triage's would.
-    last_error: str | None = None
 
     def tally(self) -> TidyTally:
         return TidyTally(self.merged, self.cost_micro, tuple(self.errors), tuple(self.calls))
@@ -335,7 +355,6 @@ async def tidy_pass(
     now_ms: int,
     run_id: int | None,
     new_topics: Sequence[str],
-    settings: PipelineSettings,
     redactor: Redactor,
     dry_run_sink: DryRunSink | None,
     dry_run: bool,
@@ -343,7 +362,9 @@ async def tidy_pass(
 ) -> TidyTally:
     """Ask which of the topics the pass named first are the same problem as another, and give
     their issues the topic they are one problem with. Never raises: each failure is a sentence in
-    its errors, and leaves the topics as they were named."""
+    its errors, and leaves the topics as they were named. It never writes `model.last_error`:
+    triage's answer is what the model's status reports, and a tidy-up that failed after it only
+    leaves two rows where one would do."""
     count = _Count()
     try:
         await _tidy(
@@ -375,18 +396,16 @@ async def _tidy(
         if first.done and not new_topics:
             return
         gate = await triage_gate(conn, box, now_ms, dry_run=force_dry_run)
+        dry = gate.reason == "dry_run" and sink is not None
+        # A dry run never records the first run, so a sink that has been told it is not again.
+        first_run = not first.done and not (dry and sink in _FIRST_RUN_TOLD)
+        if not first_run and not new_topics:
+            return
         everything = await store.open_topics(conn, limit=MAX_REQUESTS * MAX_TOPICS)
         names = await store.source_names(conn)
-    first_run = not first.done
     # The first run after the upgrade asks about every open topic, which were named one host at
     # a time, so that those of one problem on several hosts can be merged.
     wanted = _once(everything if first_run else new_topics)[: MAX_REQUESTS * MAX_TOPICS]
-    if not wanted:
-        if first_run:
-            async with engine.begin() as conn:
-                await set_setting(conn, store.TIDY_FIRST, {"done": True, "attempts": 0})
-        return
-    dry = gate.reason == "dry_run" and sink is not None
     if not gate.available and not dry:
         return
     if gate.model is None:
@@ -402,9 +421,10 @@ async def _tidy(
         new = [
             examples[key] for key in _keys(wanted[start : start + MAX_TOPICS]) if key in examples
         ]
-        if not new:
-            continue
         others = [examples[key] for key in _keys(existing) if key in examples and key not in batch]
+        # One topic alone is the same problem as nothing.
+        if not new or len(new) + len(others) < 2:
+            continue
         build = functools.partial(
             build_tidy_request,
             new,
@@ -429,23 +449,56 @@ async def _tidy(
         requests.append(built)
     if dry:
         if sink is not None:
+            if first_run:
+                _FIRST_RUN_TOLD.add(sink)
             for built in requests:
-                sink(None, BuiltRequest(built.request, {}))
+                try:
+                    sink(None, BuiltRequest(built.request, {}))
+                except Exception as exc:
+                    log_unexpected(logger, "a dry run of the topic tidy-up", exc)
+                    count.errors.append(sink_sentence(exc))
+                    break
         return
+    if first_run:
+        attempts = first.attempts + 1
+        if not requests:
+            # Nothing to ask is done, and nothing that could be built is an attempt.
+            async with engine.begin() as conn:
+                await set_setting(
+                    conn,
+                    store.TIDY_FIRST,
+                    {
+                        "done": complete or attempts >= FIRST_RUN_ATTEMPTS,
+                        "attempts": first.attempts if complete else attempts,
+                    },
+                )
+            return
+        # Counted before anything is sent, as the nightly copy records its day, so that a pass
+        # that fails part of the way still uses up one of the attempts.
+        async with engine.begin() as conn:
+            await set_setting(
+                conn,
+                store.TIDY_FIRST,
+                {"done": attempts >= FIRST_RUN_ATTEMPTS, "attempts": attempts},
+            )
     merges, answered = await _send_all(engine, gate, requests, run_id, now_ms, renew, count)
     if answered is None:
         return
     if not await renew():
         count.errors.append(TAKEN_OVER)
         return
+    resolved = _resolved(merges)
     async with _write_locked(engine) as conn:
-        count.merged = await store.merge_topics(conn, _resolved(merges))
-        if first_run:
-            attempts = first.attempts + 1
-            done = (complete and answered) or attempts >= FIRST_RUN_ATTEMPTS
-            await set_setting(conn, store.TIDY_FIRST, {"done": done, "attempts": attempts})
-        if count.last_error is not None:
-            await set_setting(conn, LAST_ERROR, {"kind": count.last_error, "at_ms": now_ms})
+        count.merged = await store.merge_topics(conn, resolved)
+        if first_run and complete and answered:
+            await set_setting(conn, store.TIDY_FIRST, {"done": True, "attempts": attempts})
+    if resolved:
+        logger.info(
+            "Merged %d topic%s named twice: %s.",
+            len(resolved),
+            "" if len(resolved) == 1 else "s",
+            "; ".join(f"{shown(old)} → {shown(new)}" for old, new in resolved.items()),
+        )
 
 
 def _keys(topics: Sequence[str]) -> list[str]:
@@ -571,7 +624,6 @@ async def _ask(
     except ProviderError as error:
         await _settle(engine, budget, gate, call_id, error.kind, error.usage, body, reserved, count)
         count.errors.append(provider_sentence(error.kind))
-        count.last_error = error.kind
         raise _Stop from None
     except Exception:
         await _settle(engine, budget, gate, call_id, "error", None, body, reserved, count)

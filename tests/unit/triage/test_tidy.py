@@ -12,6 +12,7 @@ from panoptes.triage.response import InvalidVerdicts
 from panoptes.triage.tidy import (
     EXAMPLE_BYTES,
     FIXED,
+    MAX_INTO,
     SCHEMA,
     TidyTopic,
     build_tidy_request,
@@ -203,6 +204,22 @@ def test_parse_tidy_drops_a_topic_mapped_two_ways() -> None:
     new = {"t1", "t2", "t4"}
     answer = reply(("t1", "t3"), ("t1", "t4"), ("t2", "t3"))
     assert parse_tidy(answer, labels, new) == {"Disk nearly full": "Daily backup failure"}
+
+
+def test_parse_tidy_keeps_apart_more_than_max_into_merged_into_one() -> None:
+    labels = {f"t{n}": f"Synthetic problem {n}" for n in range(1, 9)}
+    target = "t8"
+    # Six new topics into one, two of them by way of a chain, which counts where it ends.
+    six = [(f"t{n}", target) for n in range(1, 5)] + [("t5", "t1"), ("t6", "t5")]
+    new = {f"t{n}" for n in range(1, 8)}
+    answer = reply(*six, ("t7", "t2"))
+    assert MAX_INTO == 5
+    assert parse_tidy(answer, labels, new) == {}
+    five = reply(*[(f"t{n}", target) for n in range(1, 6)], ("t6", "t7"))
+    assert parse_tidy(five, labels, new) == {
+        **{f"Synthetic problem {n}": "Synthetic problem 8" for n in range(1, 6)},
+        "Synthetic problem 6": "Synthetic problem 7",
+    }
 
 
 @pytest.mark.parametrize(

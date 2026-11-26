@@ -131,4 +131,6 @@ async def test_owner_sets_up_the_model_and_reads_a_verdict(
     # 8. The key travelled in the header and nowhere else.
     assert [r.headers["x-api-key"] for r in provider.requests] == [KEY]
     assert all(KEY not in body for body in bodies)
-    assert all(KEY not in json.dumps(r.json) for r in provider.requests)
+    sent = provider.requests + provider.tidy_requests
+    assert all(r.headers["x-api-key"] == KEY for r in provider.tidy_requests)
+    assert all(KEY not in json.dumps(r.json) for r in sent)

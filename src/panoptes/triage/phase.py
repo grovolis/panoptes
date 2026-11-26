@@ -269,9 +269,14 @@ async def triage_pass(
 ) -> TriageTally:
     count = _Count()
     before: set[str] | None = None
+    # Apart from triage, which runs without it: with no record of what was open, no topic
+    # counts as new and the tidy-up asks about none.
     try:
         async with engine.connect() as conn:
             before = {topic.lower() for topic in await store.open_topics(conn, limit=None)}
+    except Exception as exc:
+        log_unexpected(logger, "reading the topics open before triage", exc)
+    try:
         await _triage(
             engine, box, now_ms, run_id, settings, redactor, dry_run_sink, dry_run, renew, count
         )

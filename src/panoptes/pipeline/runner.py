@@ -319,7 +319,6 @@ async def run_once(
                 now_ms=started_ms,
                 run_id=None,
                 new_topics=tally.triage.new_topics,
-                settings=run.settings,
                 redactor=run.redactor,
                 dry_run_sink=dry_run_sink,
                 dry_run=dry_run,
