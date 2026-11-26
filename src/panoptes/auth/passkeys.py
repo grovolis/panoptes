@@ -35,15 +35,16 @@ from panoptes.store.passkeys import StoredPasskey
 logger = logging.getLogger(__name__)
 
 RP_NAME = "Panoptes"
-# The hub has one account, so every passkey belongs to the same user. A fixed handle keeps the
-# owner's name out of the authenticator and lets a new passkey replace an old one on the same
-# device rather than sit beside it.
+# The hub has one account, so every passkey belongs to the same user, and a fixed handle keeps
+# the owner's name out of the user id the authenticator stores.
 USER_ID = b"panoptes"
 ALGORITHMS = [
     COSEAlgorithmIdentifier.ECDSA_SHA_256,
     COSEAlgorithmIdentifier.RSASSA_PKCS1_v1_5_SHA_256,
 ]
 CHALLENGE_MS = 5 * 60 * 1000
+# For each purpose, so that sign-in attempts from anyone cannot push out a signed-in owner's
+# register or confirm challenge.
 MAX_CHALLENGES = 100
 CHALLENGE_BYTES = 32
 PURPOSES = frozenset({"sign-in", "register", "confirm"})
@@ -72,7 +73,11 @@ class NewPasskey:
 
 
 def _hostname(host: str) -> str | None:
-    host = host.lower().removesuffix(".")
+    # A browser keeps a trailing dot in the origin, which then no rp_id we could give matches, so
+    # passkeys are not offered there.
+    if host.endswith("."):
+        return None
+    host = host.lower()
     if not host or len(host) > 253:
         return None
     labels = host.split(".")
@@ -145,9 +150,10 @@ class Challenges:
         self._held = {
             key: held for key, held in self._held.items() if not self._expired(held, now_ms)
         }
-        # Dicts keep their insertion order, so the first key is the oldest.
-        while len(self._held) >= MAX_CHALLENGES:
-            del self._held[next(iter(self._held))]
+        # Dicts keep their insertion order, so the first of a purpose is its oldest.
+        same = [key for key, held in self._held.items() if held.purpose == purpose]
+        for key in same[: max(len(same) - MAX_CHALLENGES + 1, 0)]:
+            del self._held[key]
         challenge_id = secrets.token_urlsafe(24)
         challenge = secrets.token_bytes(CHALLENGE_BYTES)
         self._held[challenge_id] = _Held(purpose, bound, challenge, now_ms)

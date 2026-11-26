@@ -38,9 +38,11 @@ def b64url(value: bytes) -> str:
         ),
         ("https", "hub.example.test", Party("hub.example.test", "https://hub.example.test")),
         ("https", "hub.example.test:443", Party("hub.example.test", "https://hub.example.test")),
-        ("https", "hub.example.test.", Party("hub.example.test", "https://hub.example.test")),
+        ("https", "hub.example.test.", None),
+        ("https", "hub.example.test.:8443", None),
         ("http", "localhost:7266", Party("localhost", "http://localhost:7266")),
-        ("http", "LOCALHOST.:7266", Party("localhost", "http://localhost:7266")),
+        ("http", "LOCALHOST:7266", Party("localhost", "http://localhost:7266")),
+        ("http", "localhost.:7266", None),
         ("http", "localhost", Party("localhost", "http://localhost")),
         ("https", "localhost", Party("localhost", "https://localhost")),
         ("https", "192.0.2.5", None),
@@ -205,6 +207,18 @@ def test_assertion_at_another_hostname_is_refused() -> None:
     credential = authenticator.get(authentication_options(PARTY, challenge=challenge))
     with pytest.raises(PasskeyRefused):
         verify_assertion(other, credential, challenge, stored)
+
+
+def test_assertion_signed_for_another_relying_party_is_refused() -> None:
+    authenticator = SoftAuthenticator(PARTY.origin)
+    stored = register(authenticator)
+    # The stored passkey and the party agree, but the authenticator signs for another rp_id.
+    authenticator.credentials[stored.credential_id].rp_id = "other.example.test"
+    challenge = b"a" * 32
+    options = authentication_options(PARTY, challenge=challenge)
+    credential = authenticator.get({**options, "rpId": "other.example.test"})
+    with pytest.raises(PasskeyRefused):
+        verify_assertion(PARTY, credential, challenge, stored)
 
 
 def test_assertion_by_another_key_is_refused() -> None:
@@ -377,6 +391,17 @@ def test_challenge_oldest_dropped_past_100() -> None:
     assert challenges.take(issued[0][0], "sign-in", bound="") is None
     assert challenges.take(issued[1][0], "sign-in", bound="") == issued[1][1]
     assert challenges.take(issued[-1][0], "sign-in", bound="") == issued[-1][1]
+
+
+def test_sign_in_challenges_never_push_out_another_purpose() -> None:
+    challenges = Challenges(Clock())
+    register_id, register_challenge = challenges.issue("register", bound="")
+    confirm_id, confirm_challenge = challenges.issue("confirm", bound="")
+    for _ in range(MAX_CHALLENGES + 1):
+        challenges.issue("sign-in", bound="")
+    assert len(challenges) == MAX_CHALLENGES + 2
+    assert challenges.take(register_id, "register", bound="") == register_challenge
+    assert challenges.take(confirm_id, "confirm", bound="") == confirm_challenge
 
 
 def test_expired_challenges_are_dropped_as_new_ones_come() -> None:
