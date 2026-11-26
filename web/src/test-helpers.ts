@@ -16,6 +16,9 @@ export type AuthState = {
   signed_in: boolean;
   setup_complete: boolean;
   csrf: string;
+  passkey: boolean;
+  passkeys_possible: boolean;
+  via: "password" | "passkey" | "proxy" | null;
 };
 
 export function authState(overrides: Partial<AuthState> = {}): Reply {
@@ -25,9 +28,41 @@ export function authState(overrides: Partial<AuthState> = {}): Reply {
       signed_in: false,
       setup_complete: true,
       csrf: "token-signed-out",
+      passkey: false,
+      passkeys_possible: false,
+      via: null,
       ...overrides,
     },
   };
+}
+
+/**
+ * Gives the page a browser that has WebAuthn, in a secure context, with the
+ * two ceremonies as mocks. test-setup takes the navigator's parts away again.
+ */
+export function stubPasskeys(
+  ceremonies: { create?: unknown; get?: unknown } = {},
+) {
+  const create = vi.fn(() => Promise.resolve(ceremonies.create ?? null));
+  const get = vi.fn(() => Promise.resolve(ceremonies.get ?? null));
+  vi.stubGlobal("PublicKeyCredential", function PublicKeyCredential() {});
+  vi.stubGlobal("isSecureContext", true);
+  Object.defineProperty(navigator, "credentials", {
+    value: { create, get },
+    configurable: true,
+  });
+  return { create, get };
+}
+
+export function stubUserAgent(userAgent: string, maxTouchPoints = 0) {
+  Object.defineProperty(navigator, "userAgent", {
+    value: userAgent,
+    configurable: true,
+  });
+  Object.defineProperty(navigator, "maxTouchPoints", {
+    value: maxTouchPoints,
+    configurable: true,
+  });
 }
 
 export const healthy: Reply = {

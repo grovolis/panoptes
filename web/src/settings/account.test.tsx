@@ -11,6 +11,7 @@ async function openAccount(extra: Parameters<typeof stubApi>[0] = {}) {
       signed_in: true,
       csrf: "token-session",
     }),
+    "GET /api/account/passkeys": { body: { passkeys: [], possible: false } },
     ...extra,
   });
   window.history.replaceState(null, "", "/settings/account");

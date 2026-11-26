@@ -25,15 +25,18 @@ from panoptes.api import (
     logs,
     model,
     notifications,
+    passkeys,
     setup,
     streams,
 )
 from panoptes.api import settings as settings_routes
 from panoptes.api import sources as source_routes
+from panoptes.api.forwarded import Forwarded
 from panoptes.api.guard import Guard
 from panoptes.api.setup import PendingSetups, announce_setup
 from panoptes.api.static import mount_web
 from panoptes.auth.codes import new_setup_code
+from panoptes.auth.passkeys import Challenges
 from panoptes.auth.passwords import verify_password
 from panoptes.auth.throttle import GlobalLimit, KnownAddresses
 from panoptes.config import Settings
@@ -218,15 +221,19 @@ def create_app(
     app.state.log_reads = asyncio.Semaphore(logs.MAX_READS)
     app.state.global_limit = GlobalLimit()
     app.state.known_addresses = KnownAddresses()
+    app.state.challenges = Challenges(app.state.clock)
     # Each check of an address's lockout and the failure it may record happen under its lock, so
     # that a burst of attempts cannot all pass the check before the first failure is stored. The
     # hub is one process, so locks in memory are enough. A lock lives only while a request holds
     # it.
     app.state.address_locks = weakref.WeakValueDictionary()
     app.add_middleware(Guard)
+    # Added after the guard, so that it is outermost and the guard sees the client it names.
+    app.add_middleware(Forwarded, trusted=settings.trusted_proxies)
     app.add_exception_handler(RequestValidationError, _invalid_request)
     app.include_router(health.router)
     app.include_router(auth.router)
+    app.include_router(passkeys.router)
     app.include_router(setup.router)
     app.include_router(settings_routes.router)
     app.include_router(model.router)

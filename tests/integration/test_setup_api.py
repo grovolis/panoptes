@@ -284,6 +284,10 @@ async def test_setup_ends_signed_in_with_recovery_codes(
         "signed_in": True,
         "setup_complete": False,
         "csrf": body["csrf"],
+        # Served over plain HTTP at a name that is not localhost, so no passkey can work.
+        "passkey": False,
+        "passkeys_possible": False,
+        "via": "password",
     }
     async with engine.connect() as conn:
         account = await get_account(conn, BOX)

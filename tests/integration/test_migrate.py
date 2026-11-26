@@ -41,7 +41,7 @@ def set_revision(db: Path, revision: str) -> None:
 def test_creates_database_at_head(tmp_path: Path) -> None:
     db = tmp_path / "panoptes.db"
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0016"
+    assert current_revision(db) == "0017"
 
 
 def test_is_idempotent(tmp_path: Path) -> None:
@@ -474,3 +474,22 @@ def test_0016_moves_the_topic_index(tmp_path: Path) -> None:
     assert "source_id" not in found["ix_issues_lower_topic"]
     command.downgrade(_config(db, KEY), "0015")
     assert list(topic_indexes(db)) == ["ix_issues_source_id_lower_topic"]
+
+
+def test_migration_0017_adds_passkeys_and_via(tmp_path: Path) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0016")
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("INSERT INTO sessions VALUES ('old', 'csrf', 1, 1)")
+    upgrade_to_head(db, KEY)
+    with closing(sqlite3.connect(db)) as conn:
+        assert conn.execute("SELECT via FROM sessions WHERE id = 'old'").fetchone() == ("password",)
+        assert conn.execute("SELECT count(*) FROM passkeys").fetchone() == (0,)
+    command.downgrade(_config(db, KEY), "0016")
+    with closing(sqlite3.connect(db)) as conn:
+        columns = [row[1] for row in conn.execute("PRAGMA table_info(sessions)")]
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
+        # The session itself is kept, so that going back does not sign the owner out.
+        assert conn.execute("SELECT count(*) FROM sessions").fetchone() == (1,)
+    assert "via" not in columns
+    assert "passkeys" not in tables

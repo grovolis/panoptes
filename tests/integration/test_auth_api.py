@@ -51,6 +51,10 @@ async def test_state_before_setup(client: AsyncClient) -> None:
         "signed_in": False,
         "setup_complete": False,
         "csrf": None,
+        # Served over plain HTTP at a name that is not localhost, so no passkey can work.
+        "passkey": False,
+        "passkeys_possible": False,
+        "via": None,
     }
     assert r.json()["csrf"] == r.cookies["panoptes_csrf"]
     header = cookie_header(r, "panoptes_csrf")
@@ -85,6 +89,10 @@ async def test_sign_in_with_totp_then_reach_a_protected_route(
         "signed_in": True,
         "setup_complete": True,
         "csrf": r.json()["csrf"],
+        # Served over plain HTTP at a name that is not localhost, so no passkey can work.
+        "passkey": False,
+        "passkeys_possible": False,
+        "via": "password",
     }
     assert (await post(client, "/api/auth/sign-out")).status_code == 204
 

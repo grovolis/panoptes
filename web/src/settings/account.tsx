@@ -10,6 +10,7 @@ import {
   TextField,
   useAction,
 } from "../ui";
+import { PasskeysPanel } from "./passkeys";
 
 function ChangePassword() {
   const [current, setCurrent] = useState("");
@@ -176,6 +177,7 @@ export function AccountSettings(props: { onLeave: () => void }) {
     <>
       <ChangePassword />
       <NewRecoveryCodes />
+      <PasskeysPanel />
       <SignOut onLeave={props.onLeave} />
     </>
   );

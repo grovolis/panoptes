@@ -1,0 +1,194 @@
+from collections.abc import Iterable
+from typing import Any
+
+import pytest
+from starlette.requests import Request
+from starlette.types import Receive, Scope, Send
+
+from panoptes.api.forwarded import PEER_KEY, Forwarded, trusts
+from panoptes.api.guard import client_address, peer_address
+from panoptes.commands import server_options
+from panoptes.config import Settings
+
+Seen = dict[str, Any]
+
+
+async def _noop_receive() -> dict[str, Any]:
+    return {"type": "http.disconnect"}
+
+
+def _recording() -> tuple[Forwarded, Seen]:
+    seen: Seen = {}
+
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        seen.update(scope)
+
+    return app, seen  # type: ignore[return-value]
+
+
+async def _call(
+    trusted: str,
+    *,
+    peer: str | None,
+    headers: Iterable[tuple[str, str]] = (),
+    kind: str = "http",
+    scheme: str | None = None,
+) -> Seen:
+    app, seen = _recording()
+
+    async def send(message: dict[str, Any]) -> None:
+        raise AssertionError(message)
+
+    scope: Scope = {
+        "type": kind,
+        "scheme": scheme or ("ws" if kind == "websocket" else "http"),
+        "client": None if peer is None else (peer, 50000),
+        "headers": [(name.lower().encode(), value.encode("latin1")) for name, value in headers],
+    }
+    await Forwarded(app, trusted)(scope, _noop_receive, send)  # type: ignore[arg-type]
+    return seen
+
+
+async def test_untrusted_peer_ignores_forwarded_headers() -> None:
+    seen = await _call(
+        "",
+        peer="198.51.100.7",
+        headers=[("X-Forwarded-For", "192.0.2.1"), ("X-Forwarded-Proto", "https")],
+    )
+    assert seen["client"] == ("198.51.100.7", 50000)
+    assert seen["scheme"] == "http"
+    assert seen[PEER_KEY] == "198.51.100.7"
+
+
+async def test_a_trusted_address_that_is_not_the_peer_changes_nothing() -> None:
+    seen = await _call(
+        "172.18.0.0/16",
+        peer="198.51.100.7",
+        headers=[("X-Forwarded-For", "192.0.2.1")],
+    )
+    assert seen["client"] == ("198.51.100.7", 50000)
+
+
+async def test_trusted_peer_takes_rightmost_untrusted_address() -> None:
+    seen = await _call(
+        "172.18.0.0/16",
+        peer="172.18.0.2",
+        headers=[("X-Forwarded-For", "192.0.2.9, 192.0.2.1, 172.18.0.3")],
+    )
+    assert seen["client"][0] == "192.0.2.1"
+    assert seen[PEER_KEY] == "172.18.0.2"
+
+
+async def test_repeated_forwarded_for_headers_are_read_as_one_list() -> None:
+    seen = await _call(
+        "172.18.0.0/16",
+        peer="172.18.0.2",
+        headers=[("X-Forwarded-For", "192.0.2.9"), ("X-Forwarded-For", "192.0.2.1, 172.18.0.3")],
+    )
+    assert seen["client"][0] == "192.0.2.1"
+
+
+async def test_trusted_peer_takes_forwarded_scheme() -> None:
+    headers = [("X-Forwarded-Proto", "https")]
+    assert (await _call("172.18.0.2", peer="172.18.0.2", headers=headers))["scheme"] == "https"
+    seen = await _call("172.18.0.2", peer="172.18.0.2", headers=headers, kind="websocket")
+    assert seen["scheme"] == "wss"
+    seen = await _call(
+        "172.18.0.2", peer="172.18.0.2", headers=[("X-Forwarded-Proto", "http")], kind="websocket"
+    )
+    assert seen["scheme"] == "ws"
+
+
+@pytest.mark.parametrize("proto", ["ftp", "", "HTTPS "])
+async def test_an_unknown_scheme_is_ignored(proto: str) -> None:
+    seen = await _call(
+        "172.18.0.2", peer="172.18.0.2", headers=[("X-Forwarded-Proto", proto)], scheme="http"
+    )
+    assert seen["scheme"] == "http"
+
+
+async def test_ipv4_mapped_peer_is_matched() -> None:
+    seen = await _call(
+        "172.18.0.2",
+        peer="::ffff:172.18.0.2",
+        headers=[("X-Forwarded-For", "192.0.2.1")],
+    )
+    assert seen["client"][0] == "192.0.2.1"
+    assert seen[PEER_KEY] == "::ffff:172.18.0.2"
+
+
+async def test_every_hop_trusted_keeps_leftmost() -> None:
+    seen = await _call(
+        "172.18.0.0/16",
+        peer="172.18.0.2",
+        headers=[("X-Forwarded-For", "172.18.0.9, 172.18.0.3")],
+    )
+    assert seen["client"][0] == "172.18.0.9"
+
+
+async def test_an_empty_forwarded_for_keeps_the_peer() -> None:
+    seen = await _call("172.18.0.2", peer="172.18.0.2", headers=[("X-Forwarded-For", "")])
+    assert seen["client"] == ("172.18.0.2", 50000)
+
+
+async def test_a_name_in_forwarded_for_is_an_untrusted_client() -> None:
+    seen = await _call(
+        "172.18.0.2", peer="172.18.0.2", headers=[("X-Forwarded-For", "not-an-address")]
+    )
+    assert seen["client"][0] == "not-an-address"
+
+
+async def test_a_peer_with_no_address_trusts_nothing() -> None:
+    seen = await _call("172.18.0.2", peer=None, headers=[("X-Forwarded-For", "192.0.2.1")])
+    assert seen["client"] is None
+    assert seen[PEER_KEY] == "unknown"
+
+
+async def test_non_http_scope_passes_through() -> None:
+    app, seen = _recording()
+    scope: Scope = {"type": "lifespan"}
+
+    async def send(message: dict[str, Any]) -> None:
+        raise AssertionError(message)
+
+    await Forwarded(app, "172.18.0.2")(scope, _noop_receive, send)  # type: ignore[arg-type]
+    assert seen == {"type": "lifespan"}
+
+
+@pytest.mark.parametrize(
+    ("trusted", "address", "expected"),
+    [
+        ("", "172.18.0.2", False),
+        ("172.18.0.0/16", "172.18.255.1", True),
+        ("172.18.0.0/16", "172.19.0.1", False),
+        ("192.0.2.1, 198.51.100.0/24", "198.51.100.77", True),
+        ("2001:db8::/32", "2001:db8::5", True),
+        ("172.18.0.2", "::ffff:172.18.0.2", True),
+        ("172.18.0.2", "not-an-address", False),
+        ("172.18.0.2", "", False),
+    ],
+)
+def test_trusts(trusted: str, address: str, expected: bool) -> None:
+    assert trusts(trusted, address) is expected
+
+
+def test_the_hub_leaves_forwarded_headers_to_its_own_middleware(settings: Settings) -> None:
+    options = server_options(settings)
+    assert options["proxy_headers"] is False
+    assert "forwarded_allow_ips" not in options
+
+
+def _request(scope_extra: dict[str, Any]) -> Request:
+    scope: Scope = {"type": "http", "headers": [], "client": ("192.0.2.1", 50000), **scope_extra}
+    return Request(scope)
+
+
+def test_peer_address_is_the_connections_own() -> None:
+    request = _request({"client": ("192.0.2.1", 0), PEER_KEY: "172.18.0.2"})
+    assert peer_address(request) == "172.18.0.2"
+    assert client_address(request) == "192.0.2.1"
+
+
+def test_peer_address_falls_back_to_the_client_when_nothing_set_it() -> None:
+    assert peer_address(_request({})) == "192.0.2.1"
+    assert peer_address(_request({"client": None})) == "unknown"

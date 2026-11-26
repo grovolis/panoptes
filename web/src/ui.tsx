@@ -2,6 +2,7 @@ import type { ComponentChildren, JSX } from "preact";
 import { useContext, useId, useLayoutEffect, useState } from "preact/hooks";
 
 import { ApiError } from "./api";
+import { PasskeyError } from "./auth/webauthn";
 import { ChevronRightIcon } from "./icons";
 import { Link } from "./router";
 import { NeedsContext, tabTitle } from "./tab";
@@ -45,6 +46,8 @@ export function PageHead(props: {
 
 export function messageOf(error: unknown): string {
   if (error instanceof ApiError) return error.detail;
+  // Worded by the page, from a refusal by the browser that the hub never saw.
+  if (error instanceof PasskeyError) return error.message;
   return "The hub could not be reached. Check the connection and try again.";
 }
 

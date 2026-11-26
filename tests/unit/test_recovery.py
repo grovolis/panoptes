@@ -19,6 +19,7 @@ from panoptes.store.auth import (
     save_failures,
     use_recovery_code,
 )
+from panoptes.store.passkeys import add_passkey, list_passkeys
 
 NEW_PASSWORD = "another synthetic passphrase"  # noqa: S105  (made up for the tests)
 # Built rather than written out, so that no committed line looks like a secret to a scanner.
@@ -149,3 +150,46 @@ async def test_reset_second_factor_replaces_codes_and_sessions(
         assert await use_recovery_code(conn, code_hash(codes[0]), 1)
         assert not await use_recovery_code(conn, code_hash(codes[0]), 2)
     assert await signed_in_or_locked(engine, clock) == [None, None, None, None]
+
+
+async def add_a_passkey(engine: AsyncEngine, now_ms: int) -> None:
+    async with engine.begin() as conn:
+        await add_passkey(
+            conn,
+            name="Phone",
+            credential_id=b"\x01" * 16,
+            public_key=b"\x02" * 32,
+            sign_count=0,
+            transports=("internal",),
+            rp_id="hub.example.org",
+            now_ms=now_ms,
+        )
+
+
+async def test_reset_second_factor_deletes_passkeys(
+    engine: AsyncEngine, account: Owner, clock: Clock
+) -> None:
+    await add_a_passkey(engine, clock.now_ms)
+    code = pyotp.TOTP(NEW_SECRET).at(clock.now_ms // 1000)
+    await reset_second_factor(engine, BOX, NEW_SECRET, code, now_ms=clock.now_ms)
+    async with engine.connect() as conn:
+        assert await list_passkeys(conn) == []
+
+
+async def test_a_refused_reset_keeps_passkeys(
+    engine: AsyncEngine, account: Owner, clock: Clock
+) -> None:
+    await add_a_passkey(engine, clock.now_ms)
+    with pytest.raises(StartupError):
+        await reset_second_factor(engine, BOX, NEW_SECRET, "000000", now_ms=clock.now_ms)
+    async with engine.connect() as conn:
+        assert len(await list_passkeys(conn)) == 1
+
+
+async def test_reset_password_keeps_passkeys(
+    engine: AsyncEngine, account: Owner, clock: Clock
+) -> None:
+    await add_a_passkey(engine, clock.now_ms)
+    await reset_password(engine, NEW_PASSWORD, now_ms=clock.now_ms + 5)
+    async with engine.connect() as conn:
+        assert len(await list_passkeys(conn)) == 1
