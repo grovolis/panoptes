@@ -49,6 +49,12 @@ WINDOW_SECONDS = 600.0
 LOCKOUT_SECONDS = 600.0
 # Bounds the memory an address-hopping caller can make the agent spend on its failures.
 MAX_ADDRESSES = 4096
+# An address that presented the right token this lately is never locked out by failures from it:
+# the hub's own egress address is shared by anything NATed with it, which could otherwise lock
+# the hub out with ten bad requests.
+VOUCHED_SECONDS = 3600.0
+# A container's inspection, read whole so that its environment can be taken out.
+MAX_INSPECT_BYTES = 4 * 1024 * 1024
 
 _CONTAINER_ID = re.compile(r"[0-9a-f]{12,64}|[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 _BINARY = re.compile(r"[01]")
@@ -87,6 +93,20 @@ class _Lockout:
         self._clock = clock
         self._failures: dict[str, deque[float]] = {}
         self._locked_until: dict[str, float] = {}
+        self._vouched: dict[str, float] = {}
+
+    def vouched(self, address: str) -> None:
+        """Remember that the address presented the right token, and lift any lock on it."""
+        self._vouched.pop(address, None)
+        self._vouched[address] = self._clock()
+        self._locked_until.pop(address, None)
+        self._failures.pop(address, None)
+        if len(self._vouched) > MAX_ADDRESSES:
+            del self._vouched[next(iter(self._vouched))]
+
+    def _spared(self, address: str) -> bool:
+        at = self._vouched.get(address)
+        return at is not None and self._clock() - at < VOUCHED_SECONDS
 
     def locked(self, address: str) -> bool:
         until = self._locked_until.get(address)
@@ -99,6 +119,8 @@ class _Lockout:
 
     def failed(self, address: str) -> bool:
         """Count a failure, and say whether it locked the address out."""
+        if self._spared(address):
+            return False
         now = self._clock()
         failures = self._failures.pop(address, None) or deque()
         while failures and failures[0] <= now - WINDOW_SECONDS:
@@ -131,15 +153,27 @@ def create_relay(
 
     def authenticate(scope: Scope) -> bytes:
         address = _address(scope)
+        presented = _header(scope, b"authorization")
+        right = (
+            presented is not None
+            and presented.startswith(b"Bearer ")
+            and _digest(presented.removeprefix(b"Bearer ")) not in revoked_digests
+            and hmac.compare_digest(presented, expected)
+        )
+        # The right token passes even from a locked address: it has 256 bits, so the lock adds
+        # nothing against guessing, and others sharing the hub's address must not lock it out.
+        if right and presented is not None:
+            lockout.vouched(address)
+            return presented.removeprefix(b"Bearer ")
         if lockout.locked(address):
             raise _Refused(429, LOCKED_OUT)
-        presented = _header(scope, b"authorization")
-        if presented is not None and presented.startswith(b"Bearer "):
-            if _digest(presented.removeprefix(b"Bearer ")) in revoked_digests:
-                logger.warning("Refused a request from %s: its token has been revoked.", address)
-                raise _Refused(403, REVOKED)
-            if hmac.compare_digest(presented, expected):
-                return presented.removeprefix(b"Bearer ")
+        if (
+            presented is not None
+            and presented.startswith(b"Bearer ")
+            and _digest(presented.removeprefix(b"Bearer ")) in revoked_digests
+        ):
+            logger.warning("Refused a request from %s: its token has been revoked.", address)
+            raise _Refused(403, REVOKED)
         kind = "no token" if presented is None else "wrong token"
         logger.warning("Refused a request from %s: %s.", address, kind)
         if lockout.failed(address):
@@ -172,6 +206,40 @@ def create_relay(
         logger.warning("The hub revoked this agent's token; it is refused from now on.")
         await send({"type": "http.response.start", "status": 204, "headers": []})
         await send({"type": "http.response.body", "body": b"", "more_body": False})
+
+    async def inspect(path: str, send: Send) -> None:
+        """A container's inspection without its environment, which the hub never reads and which
+        holds the container's own secrets."""
+        try:
+            response = await upstream.get(path)
+        except httpx.HTTPError as error:
+            logger.warning("Docker did not answer the agent (%s).", type(error).__name__)
+            await _json(send, 502, {"message": DOCKER_UNREACHABLE})
+            return
+        version_header = response.headers.get("api-version", "")
+        if _API_VERSION.fullmatch(version_header):
+            docker_api[0] = version_header
+        body = response.content
+        if len(body) > MAX_INSPECT_BYTES:
+            await _json(send, 502, {"message": DOCKER_UNREACHABLE})
+            return
+        if response.status_code == 200:
+            try:
+                parsed = json.loads(body)
+            except ValueError:
+                await _json(send, 502, {"message": DOCKER_UNREACHABLE})
+                return
+            config = parsed.get("Config") if isinstance(parsed, dict) else None
+            if isinstance(config, dict):
+                config.pop("Env", None)
+            body = json.dumps(parsed).encode()
+        headers = []
+        if content_type := response.headers.get("content-type"):
+            headers.append((b"content-type", content_type.encode("latin-1")))
+        await send(
+            {"type": "http.response.start", "status": response.status_code, "headers": headers}
+        )
+        await send({"type": "http.response.body", "body": body, "more_body": False})
 
     async def relay(path: str, query: list[tuple[str, str]], receive: Receive, send: Send) -> None:
         # Every name and value checked is plain ASCII with nothing to escape.
@@ -233,6 +301,8 @@ def create_relay(
             await hello(send)
         elif route.name == "revoke":
             await revoke(send, presented)
+        elif route is _INSPECT:
+            await inspect(path, send)
         else:
             await relay(path, query, receive, send)
 

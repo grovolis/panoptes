@@ -10,6 +10,7 @@ import pytest
 import uvicorn
 
 from fakes.docker import FakeContainer, FakeDocker, client_for
+from panoptes.agent import relay as relay_module
 from panoptes.agent.relay import DOCKER_UNREACHABLE, ASGIApp, create_relay
 
 TOKEN = "test-agent-token-not-real"  # noqa: S105  (made up for the tests)
@@ -128,7 +129,14 @@ async def test_allowed_reads_reach_docker(
             fake.requests.clear()
             answer = await agent.get(path, headers=AUTH)
             assert answer.status_code == expected.status_code, path
-            assert answer.content == expected.content, path
+            inspection = path.endswith("/json") and not path.startswith("/containers/json")
+            if inspection and answer.is_success:
+                # An inspection comes back without the container's environment.
+                wanted = expected.json()
+                wanted["Config"].pop("Env", None)
+                assert answer.json() == wanted, path
+            else:
+                assert answer.content == expected.content, path
             assert answer.headers.get("content-type") == expected.headers.get("content-type")
             assert fake.requests == [("GET", path)]
     await direct.aclose()
@@ -250,23 +258,56 @@ async def test_lockout(
 ) -> None:
     wrong = {"Authorization": "Bearer test-agent-token-wrong"}
     async with client(relay, "192.0.2.10") as agent, client(relay, "192.0.2.11") as other:
-        for _ in range(9):
+        for _ in range(10):
             assert (await agent.get("/info", headers=wrong)).status_code == 401
-            clock.now += 60
-        assert (await agent.get("/info", headers=AUTH)).status_code == 200
-        assert (await agent.get("/info")).status_code == 401
-        locked_at = clock.now
-        assert (await agent.get("/info", headers=AUTH)).status_code == 429
-        assert (await agent.get("/panoptes/hello", headers=AUTH)).status_code == 429
+            clock.now += 30
+        # Locked by the tenth, half a minute ago.
+        locked_at = clock.now - 30
         assert (await agent.get("/info", headers=wrong)).status_code == 429
-        assert (await other.get("/info", headers=AUTH)).status_code == 200
+        assert (await agent.get("/info")).status_code == 429
+        assert (await other.get("/info", headers=wrong)).status_code == 401
         fake.requests.clear()
         clock.now = locked_at + 599
-        assert (await agent.get("/info", headers=AUTH)).status_code == 429
+        assert (await agent.get("/info", headers=wrong)).status_code == 429
         assert fake.requests == []
         clock.now = locked_at + 600
-        assert (await agent.get("/info", headers=AUTH)).status_code == 200
+        assert (await agent.get("/info", headers=wrong)).status_code == 401
     assert any("192.0.2.10" in r.getMessage() for r in every_record.records)
+
+
+async def test_the_right_token_is_never_locked_out(relay: ASGIApp, clock: Clock) -> None:
+    # The hub's address is shared by anything NATed with it, which could otherwise lock the hub
+    # out with ten bad requests; the token has 256 bits, so the lock adds nothing against it.
+    wrong = {"Authorization": "Bearer test-agent-token-wrong"}
+    async with client(relay, "192.0.2.10") as shared:
+        for _ in range(10):
+            await shared.get("/info", headers=wrong)
+        assert (await shared.get("/info", headers=wrong)).status_code == 429
+        assert (await shared.get("/info", headers=AUTH)).status_code == 200
+        # Having presented it, the address is spared the lockout for an hour.
+        for _ in range(30):
+            assert (await shared.get("/info", headers=wrong)).status_code == 401
+        assert (await shared.get("/panoptes/hello", headers=AUTH)).status_code == 200
+        clock.now += relay_module.VOUCHED_SECONDS
+        for _ in range(10):
+            await shared.get("/info", headers=wrong)
+        assert (await shared.get("/info", headers=wrong)).status_code == 429
+
+
+async def test_an_inspection_leaves_out_the_containers_environment(
+    relay: ASGIApp, fake: FakeDocker
+) -> None:
+    secret = "synthetic-" + "container-secret"
+    fake.add(
+        FakeContainer(id=CONTAINER, name="db", labels={"a": "b"}, env=[f"DB_PASSWORD={secret}"])
+    )
+    async with client(relay) as agent:
+        r = await agent.get(f"/containers/{CONTAINER}/json", headers=AUTH)
+    assert r.status_code == 200
+    assert secret not in r.text
+    config = r.json()["Config"]
+    assert "Env" not in config
+    assert config["Labels"] == {"a": "b"} and config["Image"] == "example/app:1.0"
 
 
 async def test_failures_older_than_ten_minutes_are_forgotten(relay: ASGIApp, clock: Clock) -> None:
