@@ -87,7 +87,14 @@ def _shown_action(found: IssueDetail) -> Action | None:
         return None
     row = found.issue
     stream_id = None if row.stream is None else row.stream.id
-    shown = fits(action, kind=row.kind, stream_id=stream_id, status=row.status, muted=row.muted)
+    shown = fits(
+        action,
+        kind=row.kind,
+        stream_id=stream_id,
+        status=row.status,
+        muted=row.muted,
+        hard_rule=row.hard_rule,
+    )
     return action if shown else None
 
 

@@ -25,6 +25,7 @@ make build
 make image
 make smoke
 make e2e
+make audit
 ```
 
 - `make setup` installs the locked Python and web dependencies (`uv sync --frozen` and `npm ci`).
@@ -37,6 +38,7 @@ make e2e
 - `make image` builds the container image as `panoptes:dev` for the host platform, with that tag as the `IMAGE` build argument, which is the image an agent's snippet names. `make image IMAGE=<tag> PLATFORM=<platform>` builds another tag for another platform, and `make smoke` and `make e2e` take the same variables.
 - `make smoke` runs [scripts/smoke.sh](../scripts/smoke.sh) against `panoptes:dev`. It starts the image with a read-only root filesystem, no capabilities and one data volume, then checks the health endpoint, the web app, the JSON 401 for an API path without a session, the JSON 401 for reading the settings without one, the user id, the version command, the error for an unwritable data directory and the error for an empty setting, and last starts it as the Compose example does (as root with only the `SETGID` and `SETUID` capabilities, here without the Docker socket) and checks that the hub's process runs as uid 10001. The unwritable data directory check starts the container detached and waits up to 30 seconds (scaled by `SMOKE_SLOWDOWN`) for it to exit. A hub that is still running then has started on a directory it cannot write to, and the check fails instead of waiting for it. If the container exits before it becomes healthy, the first check reports that it exited, with its exit code.
 - `make e2e` runs [scripts/e2e.sh](../scripts/e2e.sh) against `panoptes:dev` and this machine's Docker. It starts the hub as the Compose example does, with the socket mounted, then a BusyBox container (pinned by digest) that prints one error line and exits, restarted by Docker each time, and checks seven things: the hub runs as uid 10001; `panoptes run-once` twice, 15 seconds apart, succeeds (each tried again for a while if the hub's own pass holds the lease); `panoptes status --json` lists the crasher and not Panoptes; the crasher has exactly one log issue, counted at least twice, under its template; its restart loop is an issue raised by a hard rule; a later pass raises the count and not the number of issues; and a second hub without the socket stays healthy and says why it cannot read Docker. It creates only containers and volumes with names unique to the run, removes them however it ends (and the BusyBox image, if it pulled it), and stops after ten minutes (`E2E_TIME_LIMIT`, in seconds) whatever it is waiting for. CI runs it on `linux/amd64` in the `e2e` job, and the `edge` image is published only if it passes.
+- `make audit` runs [scripts/audit.sh](../scripts/audit.sh), which checks the locked dependencies for known vulnerabilities. See [Auditing the dependencies](#auditing-the-dependencies). It is not part of `make check`.
 - `make lint-ci` lints the workflows with actionlint, run from its container image. CI's `workflows` job runs this target, so the image is pinned once, in the [Makefile](../Makefile).
 
 CI builds and smoke-tests both `linux/amd64` and `linux/arm64`. To check the other platform locally, build it under its own tag and point the smoke test at it. On an arm64 machine:
@@ -50,7 +52,7 @@ The `IMAGE` build argument must be the tag: the smoke test fails an image whose 
 
 ## Running the hub and the web app
 
-The hub serves the API and, when `PANOPTES_WEB_DIR` points at a build, the web app. Its settings come from environment variables with the `PANOPTES_` prefix: `PANOPTES_DATA_DIR` (default `/data`), `PANOPTES_HOST` (default `0.0.0.0`), `PANOPTES_PORT` (default `7266`), `PANOPTES_LOG_LEVEL` (default `info`), `PANOPTES_WEB_DIR`, `PANOPTES_DOCKER_HOST` (default `unix:///var/run/docker.sock`; a `tcp://` address for a socket proxy, or `none` to watch no Docker) `PANOPTES_SECRET_KEY` (unset by default, when a key is generated into `secret.key` in the data directory; at least 32 characters, never echoed; see [secrets.md](secrets.md)) and `PANOPTES_TRUSTED_PROXIES` (unset by default: the IP addresses or networks of reverse proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` are believed, separated by commas). Behind a proxy that serves HTTPS it is required, since without it the page's `https://` origin does not match the hub's `http://` and every change is refused, and the proxy must pass on the original `Host` and send `X-Forwarded-Proto` and `X-Forwarded-For` (Caddy does all three by default; nginx needs `proxy_set_header Host $host;`, `proxy_set_header X-Forwarded-Proto $scheme;` and `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`). List the proxy's own address rather than a whole network where you can; see [SECURITY.md](../SECURITY.md). A variable that is set must have a value: the hub refuses to start on one that is empty or only whitespace, rather than fall back to the working directory or a default, and strips whitespace around any other value. When `PANOPTES_WEB_DIR` is set, it must be a directory containing `index.html`.
+The hub serves the API and, when `PANOPTES_WEB_DIR` points at a build, the web app. Its settings come from environment variables with the `PANOPTES_` prefix: `PANOPTES_DATA_DIR` (default `/data`), `PANOPTES_HOST` (default `0.0.0.0`), `PANOPTES_PORT` (default `7266`), `PANOPTES_LOG_LEVEL` (default `info`), `PANOPTES_WEB_DIR`, `PANOPTES_DOCKER_HOST` (default `unix:///var/run/docker.sock`; a `tcp://` address for a socket proxy, or `none` to watch no Docker) `PANOPTES_SECRET_KEY` (unset by default, when a key is generated into `secret.key` in the data directory; at least 32 characters, never echoed; see [secrets.md](secrets.md)) `PANOPTES_ALLOWED_HOSTS` (unset by default, when any host name is answered: the names the hub answers to, separated by commas, the loopback names always included; see [sign-in.md](sign-in.md#serving-the-hub-over-https)) and `PANOPTES_TRUSTED_PROXIES` (unset by default: the IP addresses or networks of reverse proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` are believed, separated by commas). Behind a proxy that serves HTTPS it is required, since without it the page's `https://` origin does not match the hub's `http://` and every change is refused, and the proxy must pass on the original `Host` and send `X-Forwarded-Proto` and `X-Forwarded-For` (Caddy does all three by default; nginx needs `proxy_set_header Host $host;`, `proxy_set_header X-Forwarded-Proto $scheme;` and `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`). List the proxy's own address rather than a whole network where you can; see [SECURITY.md](../SECURITY.md). A variable that is set must have a value: the hub refuses to start on one that is empty or only whitespace, rather than fall back to the working directory or a default, and strips whitespace around any other value. When `PANOPTES_WEB_DIR` is set, it must be a directory containing `index.html`.
 
 The hub watches the Docker it can reach from the start. To run it on this machine without reading your own containers, add `PANOPTES_DOCKER_HOST=none`. With the same `PANOPTES_DATA_DIR`, `uv run panoptes status` prints what the hub has found and `uv run panoptes run-once` runs a pass now (`uv run panoptes run-once --dry-run` makes it a dry run, which prints the instructions and the data section of each request that triage would have sent to the model, redacted and with the privacy level applied, without a key, a call or a change to the stored dry-run setting; the issues it finds wait for a real run, and a hard rule still alerts in Panoptes's own words); both are safe beside a running hub, since only one pass runs at a time and `status` only reads.
 
@@ -124,12 +126,30 @@ tests/fakes/            fake APIs of the systems Panoptes reads (Docker's) and o
 web/                    the web app: TypeScript, Preact and Vite, with its tests in web/src
 scripts/smoke.sh        runs a built image under the documented restrictions and checks it
 scripts/e2e.sh          runs a built image beside a crashing container and checks the issues
+scripts/audit.sh        checks the locked dependencies against known vulnerabilities (make audit)
+audit-exceptions.toml   the advisories the audit accepts, each with a reason and a review date
 docs/specs/             the design for the first release
 docs/privacy.md         what each privacy level sends, and what Strict does not hide
 .github/workflows/      CI, CodeQL and dependency review
 Dockerfile              the image
 compose.yaml            the quick-start file users copy
 ```
+
+## Auditing the dependencies
+
+`make audit` checks what the lock files pin against the published advisories. For Python it exports `uv.lock` with `uv export` and runs `pip-audit` over it (through `uvx`, so it is not a dependency of the project), failing on any known vulnerability. For the web app it runs `npm audit`, failing on a high or critical advisory. It needs the network. It is not part of `make check`, so that an advisory published overnight does not fail unrelated work, and CI runs it as its own `audit` job.
+
+The first answer to a finding is to upgrade the dependency, then to run `make check`. If no fixed version exists and the advisory cannot reach Panoptes (the vulnerable code is never called, or the package is not shipped), add an entry to [audit-exceptions.toml](../audit-exceptions.toml):
+
+```toml
+[[exception]]
+id = "GHSA-xxxx-xxxx-xxxx"
+ecosystem = "pypi"
+reason = "Why Panoptes is not affected, in a sentence a reviewer can check."
+review_by = 2027-03-01
+```
+
+`id` is the advisory's own identifier as the audit prints it, `ecosystem` is `pypi` or `npm`, and `review_by` is a TOML date a few months away. An exception past its date makes `make audit` fail again, so that someone looks at it and either removes it or writes a new date with a fresh reason. Name each exception in the pull request that adds it.
 
 ## The common-password list
 

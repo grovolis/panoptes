@@ -7,7 +7,7 @@ import logging
 import unicodedata
 import weakref
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import Annotated, Any, NoReturn, Self
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -36,7 +36,7 @@ from panoptes.auth.passwords import check_password, hash_password, needs_rehash,
 from panoptes.auth.proxy import ProxySettings
 from panoptes.auth.sessions import CSRF_COOKIE, LIFETIME_MS, SESSION_COOKIE, new_token, token_hash
 from panoptes.auth.throttle import GlobalLimit, after_failure, locked_for_ms, lockout_key
-from panoptes.auth.totp import verify_code
+from panoptes.auth.totp import new_secret, verify_code
 from panoptes.store.auth import (
     VIA_PASSKEY,
     VIA_PASSWORD,
@@ -51,7 +51,9 @@ from panoptes.store.auth import (
     delete_sessions,
     get_account,
     get_failures,
+    get_session,
     get_username,
+    peek_recovery_code,
     recovery_codes_left,
     replace_password_hash,
     replace_recovery_codes,
@@ -71,6 +73,7 @@ CHALLENGE_GONE = "That took too long. Try again."
 CURRENT_REFUSED = "The current password is not right."
 CONFIRM_REFUSED = "The password, code or passkey is not right."
 FACTOR_REFUSED = "The code or passkey is not right."
+CONFIRM_ENDED = "Too many wrong answers. This session has ended; sign in again."
 NOT_VALID = "The request is not valid."
 PROXY_SIGN_OUT = "You're signed in through your proxy. Sign out there to sign out of Panoptes."
 
@@ -386,6 +389,10 @@ async def _sign_in(
         proved = (
             await prove_passkey(request, body.passkey.credential, challenge, now_ms) is not None
         )
+    elif body.code is not None or body.passkey is not None:
+        # The same reads and writes on a wrong password, undone, so that how long the answer
+        # takes does not tell a right password with a wrong second factor from a wrong one.
+        await _decoy_second_factor(request, body, challenge)
     if not proved:
         await refuse_sign_in(request, address, now_ms, slot)
 
@@ -397,6 +404,40 @@ async def _sign_in(
         token, csrf = await open_session(conn, request, address, now_ms, via=via)
         left = await recovery_codes_left(conn)
     return signed_in(request, {"csrf": csrf, "recovery_codes_left": left}, token, address, now_ms)
+
+
+# What the decoy below checks a code against: never the account's, so that a wrong password
+# says nothing about the code either.
+_DECOY_SECRET = new_secret()
+_DECOY_HASH = code_hash("decoy-" + new_token())
+
+
+async def _decoy_second_factor(request: Request, body: SignIn, challenge: bytes | None) -> None:
+    """Work of the same cost as checking a second factor, done on a wrong password.
+
+    It never compares anything with the account's own secrets and never writes, so that it
+    neither tells a right code from a wrong one nor holds SQLite's writer lock for a stranger."""
+    state = request.app.state
+    try:
+        if body.code is not None:
+            verify_code(_DECOY_SECRET, "000000", now_ms=state.clock(), last_step=None)
+            code_hash(body.code)
+            async with state.engine.connect() as conn:
+                await peek_recovery_code(conn, _DECOY_HASH)
+        elif body.passkey is not None:
+            party = request_party(request)
+            credential_id = credential_id_of(body.passkey.credential)
+            if party is None or challenge is None or credential_id is None:
+                return
+            # The passkey's public key and its answer are the caller's own; nothing here is a
+            # secret the caller lacks, and nothing is recorded.
+            async with state.engine.connect() as conn:
+                stored = await find_passkey(conn, credential_id)
+            if stored is not None:
+                with suppress(PasskeyRefused):
+                    verify_assertion(party, body.passkey.credential, challenge, stored)
+    except SQLAlchemyError:
+        return
 
 
 async def open_session(
@@ -476,32 +517,58 @@ async def confirm_owner(
         raise HTTPException(status_code=422, detail=NOT_VALID)
     state = request.app.state
     address = lockout_address(request)
-    async with serialised(request, address):
+    # One confirmation at a time on a session as well as from an address, so that requests on
+    # one session naming many addresses cannot all be checked before the first failure counts.
+    # Always the session's lock first, so that two requests never wait on each other.
+    async with serialised(request, f"session:{session.id}"), serialised(request, address):
         now_ms: int = state.clock()
         async with state.engine.connect() as conn:
             account = await get_account(conn, state.box)
             failures = await get_failures(conn, address)
+            alive = await get_session(conn, session.id, now_ms) is not None
+        if not alive:
+            # Ended by the confirmation ahead of this one.
+            raise HTTPException(status_code=401, detail=CONFIRM_ENDED)
         if account is None:
             raise HTTPException(status_code=409, detail=NOT_SET_UP)
         wait_ms = locked_for_ms(failures, now_ms)
         if wait_ms:
             raise too_many_attempts(wait_ms)
-        challenge = (
-            None
-            if given.passkey is None
-            else state.challenges.take(given.passkey.challenge_id, "confirm", bound=session.id)
-        )
-        proved = True
-        if given.password is not None:
-            proved = await verify_password(account.password_hash, given.password)
-        if proved and given.code is not None:
-            proved = await spend_code(request, account, given.code, now_ms)
-        elif proved and given.passkey is not None:
-            used = await prove_passkey(request, given.passkey.credential, challenge, now_ms)
-            proved = used is not None and used != removing
-        if not proved:
-            await record_failure(request, address, now_ms)
-            raise HTTPException(status_code=403, detail=FACTOR_REFUSED if by_proxy else refused)
+        # The address a request names may be one of many, so a confirmation also takes a place
+        # under a limit on all addresses, its own and not sign-in's. Through the proxy it is never
+        # spared: the proxy names the address, and each session it opens remembers that one.
+        spared = not by_proxy and state.known_addresses.knows(address, now_ms)
+        if not spared:
+            wait_ms = state.confirm_limit.reserve(now_ms)
+            if wait_ms:
+                raise too_many_attempts(wait_ms)
+        slot = GlobalSlot(state.confirm_limit, reserved=not spared)
+        try:
+            challenge = (
+                None
+                if given.passkey is None
+                else state.challenges.take(given.passkey.challenge_id, "confirm", bound=session.id)
+            )
+            proved = True
+            if given.password is not None:
+                proved = await verify_password(account.password_hash, given.password)
+            if proved and given.code is not None:
+                proved = await spend_code(request, account, given.code, now_ms)
+            elif proved and given.passkey is not None:
+                used = await prove_passkey(request, given.passkey.credential, challenge, now_ms)
+                proved = used is not None and used != removing
+            if not proved:
+                slot.settle(failed_at=now_ms)
+                await record_failure(request, address, now_ms)
+                if state.confirm_failures.failed(session.id):
+                    # A session that keeps guessing is ended, whatever addresses it names.
+                    async with state.engine.begin() as conn:
+                        await delete_session(conn, session.id)
+                    raise HTTPException(status_code=401, detail=CONFIRM_ENDED)
+                raise HTTPException(status_code=403, detail=FACTOR_REFUSED if by_proxy else refused)
+        finally:
+            slot.settle()
+        state.confirm_failures.forget(session.id)
         async with state.engine.begin() as conn:
             await clear_failures(conn, address)
     return account, now_ms

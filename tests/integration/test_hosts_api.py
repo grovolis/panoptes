@@ -331,6 +331,49 @@ async def test_a_repin_after_the_agent_changes_keeps_the_hosts_issues(
         assert len((await conn.execute(sa.select(schema.issues))).all()) == 1
 
 
+async def test_moving_a_paired_host_to_another_address_needs_the_owner_again(
+    signed_in: AsyncClient,
+    engine: AsyncEngine,
+    account: Owner,
+    clock: Clock,
+    served_agent: ServedAgent,
+) -> None:
+    source_id, _ = await pair(signed_in, served_agent)
+    # The code that signed in is spent; the next one confirms.
+    clock.advance(30_000)
+    # The same agent, named another way, stands for an address a stolen session would give.
+    r = await send(signed_in, "POST", f"{HOSTS}/{source_id}/fingerprint", {"address": "localhost"})
+    assert r.status_code == 200, r.text
+    named = r.json()
+    served_agent.requests = []
+    path = f"{HOSTS}/{source_id}/pin"
+    r = await send(signed_in, "POST", path, named)
+    assert (r.status_code, r.json()) == (
+        403,
+        {
+            "detail": "This host is paired at another address. Confirm with your password and "
+            "a code or a passkey to move it."
+        },
+    )
+    r = await send(signed_in, "POST", path, {**named, "password": account.password})
+    assert r.status_code == 422
+    wrong = {**named, "password": account.password, "code": account.wrong_code()}
+    r = await send(signed_in, "POST", path, wrong)
+    assert (r.status_code, r.json()) == (
+        403,
+        {"detail": "The password, code or passkey is not right."},
+    )
+    # Nothing, the token least of all, went to the new address.
+    assert served_agent.requests == []
+    host = await stored_host(engine, source_id)
+    assert host is not None and host.address == ADDRESS
+    right = {**named, "password": account.password, "code": account.code()}
+    r = await send(signed_in, "POST", path, right)
+    assert r.status_code == 200, r.text
+    host = await stored_host(engine, source_id)
+    assert host is not None and host.address == "localhost"
+
+
 async def test_dockers_api_version_is_listed_once_the_agent_has_given_it(
     signed_in: AsyncClient, served_agent: ServedAgent
 ) -> None:

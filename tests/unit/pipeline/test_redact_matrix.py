@@ -19,6 +19,7 @@ import pytest
 
 from corpus import secrets as corpus
 from corpus.secrets import CURL, SHAPED_TOKENS
+from leaks import survives
 from panoptes.pipeline.normalise import to_events
 from panoptes.pipeline.redact import REDACTED, Redactor
 from panoptes.pipeline.redaction.words import ORDINARY_WORDS
@@ -40,17 +41,6 @@ PADDED = "QmFzZTY0" + "cGFkZGVk" + "Zg=="  # base64 with padding
 WORD = "refused"  # a value that is an ordinary word
 SECRETS = (LETTERS, MIXED, LONG, PADDED, WORD)
 assert WORD in ORDINARY_WORDS
-
-_WIDTH = 4
-
-
-def _parts(secret: str) -> frozenset[str]:
-    """Every stretch of a secret long enough to matter: no window of it may survive."""
-    return frozenset(secret[i : i + _WIDTH] for i in range(max(len(secret) - _WIDTH, 0) + 1))
-
-
-def _survives(secret: str, out: str) -> bool:
-    return any(part in out for part in _parts(secret))
 
 
 def _report(failures: list[tuple[str, str, str]], total: int) -> None:
@@ -230,7 +220,7 @@ def _check_pairs(cases: Iterable[tuple[str, str, str, str]]) -> None:
     for kind, line, key, secret in cases:
         total += 1
         out = REDACTOR.redact(line)
-        if _survives(secret, out) or key not in out or REDACTED not in out:
+        if survives(secret, out) or key not in out or REDACTED not in out:
             failures.append((kind, line, out))
     _report(failures, total)
 
@@ -316,9 +306,18 @@ SECOND_PAIRS: dict[str, Callable[[str, str], str]] = {
     "a quoted key and a blank around =": lambda key, s: f'"{key}" = "{s}"',
     "a scheme word": lambda _, s: f"Bearer {s}",
     "a flag": lambda _, s: f"--password {s}",
+    # A quoted value with blanks in it, which runs past the end of a bare value glued in front.
+    "a quoted value with blanks": lambda key, s: f'"{key}":"one two {s}"',
+    # The same inside a string that holds a structure, its quotes escaped.
+    "an escaped quoted value with blanks": lambda key, s: f'\\"{key}\\":\\"one two {s}\\"',
 }
-# The forms whose value follows a blank, where an ordinary word after a prose key is kept.
-_AFTER_A_BLANK = frozenset(name for name, write in SECOND_PAIRS.items() if " s" in write("k", "s"))
+# The forms whose value follows a blank, where an ordinary word after a prose key is kept. A
+# quoted value goes whole, whatever its words.
+_AFTER_A_BLANK = frozenset(
+    name
+    for name, write in SECOND_PAIRS.items()
+    if " s" in write("k", "s") and not name.endswith("quoted value with blanks")
+)
 SECOND_KEYS = ("api_key", "token")
 SECOND_SECRETS = (MIXED, WORD)
 # What the two pairs stand in: a log line or a JSON object.
@@ -416,7 +415,7 @@ def _check_both(cases: Iterable[tuple[str, str, tuple[str, ...]]]) -> None:
     for kind, line, secrets in cases:
         total += 1
         out = REDACTOR.redact(line)
-        if any(_survives(secret, out) for secret in secrets):
+        if any(survives(secret, out) for secret in secrets):
             failures.append((kind, line, out))
     _report(failures, total)
 
@@ -462,7 +461,7 @@ def test_a_bare_value_with_punctuation_anywhere_in_it() -> None:
         ):
             total += 1
             out = REDACTOR.redact(line)
-            if _survives(MIXED, out) or key not in out:
+            if survives(MIXED, out) or key not in out:
                 failures.append((f"{place} {mark!r}", line, out))
     _report(failures, total)
 
@@ -477,7 +476,7 @@ def test_a_credential_with_punctuation_anywhere_in_it() -> None:
         ):
             total += 1
             out = REDACTOR.redact(line)
-            if _survives(MIXED, out) or scheme not in out:
+            if survives(MIXED, out) or scheme not in out:
                 failures.append((f"scheme, {place} {mark!r}", line, out))
     _report(failures, total)
 
@@ -502,7 +501,7 @@ def test_the_fixed_text_of_the_matrix_holds_no_part_of_a_secret() -> None:
         *(reading("") for reading in GLUED_READINGS.values()),
     ]
     for secret in (*SECRETS, EARLIER):
-        assert not any(_survives(secret, text) for text in fixed), secret
+        assert not any(survives(secret, text) for text in fixed), secret
 
 
 # --- a value on the lines after its key, as the joiner hands it over -------------------------
@@ -551,7 +550,7 @@ def _check_events(cases: Iterable[tuple[str, str, Sequence[str]]]) -> None:
     for kind, text, secrets in cases:
         total += 1
         out = "\n".join(_redacted_events(text.split("\n")))
-        if any(_survives(secret, out) for secret in secrets):
+        if any(survives(secret, out) for secret in secrets):
             failures.append((kind, text, out))
     _report(failures, total)
 
@@ -732,7 +731,7 @@ def test_a_secret_after_ordinary_words_is_redacted_for_every_key() -> None:
         total += 1
         line = f"{key}: {word}{joiner}{MIXED}"
         out = REDACTOR.redact(line)
-        if _survives(MIXED, out):
+        if survives(MIXED, out):
             failures.append(("after an ordinary word", line, out))
     _report(failures, total)
 
@@ -754,7 +753,7 @@ def test_every_pair_of_token_shapes_with_every_joiner() -> None:
         total += 1
         line = f"{first}{joiner}{second}"
         out = REDACTOR.redact(line)
-        if _survives(_token_secret(first), out) or _survives(_token_secret(second), out):
+        if survives(_token_secret(first), out) or survives(_token_secret(second), out):
             failures.append((f"tokens joined by {joiner!r}", line, out))
         elif REDACTOR.redact(out) != out:
             failures.append((f"tokens joined by {joiner!r}, second pass", line, out))
@@ -769,7 +768,7 @@ def test_every_token_shape_next_to_a_marker_and_inside_text() -> None:
         total += 1
         line = arrangement.format(marker=REDACTED, token=token)
         out = REDACTOR.redact(line)
-        if _survives(_token_secret(token), out) or REDACTOR.redact(out) != out:
+        if survives(_token_secret(token), out) or REDACTOR.redact(out) != out:
             failures.append(("token and marker", line, out))
     _report(failures, total)
 
@@ -812,7 +811,7 @@ def test_every_scheme_word_with_every_follower() -> None:
         total += 1
         line = f"retry {scheme}{lead}{SCHEME_FORMS[form](secret)}"
         out = REDACTOR.redact(line)
-        if _survives(secret, out) or scheme not in out:
+        if survives(secret, out) or scheme not in out:
             failures.append((f"scheme: {form}", line, out))
     _report(failures, total)
 
@@ -940,7 +939,7 @@ def test_a_second_password_flag_of_the_same_tool_is_still_read() -> None:
     for kind, line in _second_flag_cases():
         total += 1
         out = REDACTOR.redact(line)
-        if _survives(MIXED, out) or "extra" not in out:
+        if survives(MIXED, out) or "extra" not in out:
             failures.append((kind, line, out))
     _report(failures, total)
 
@@ -1038,7 +1037,7 @@ def test_every_tool_with_every_way_of_writing_its_flag() -> None:
     for kind, line in _tool_cases():
         total += 1
         out = REDACTOR.redact(line)
-        if _survives(MIXED, out) or "extra" not in out:
+        if survives(MIXED, out) or "extra" not in out:
             failures.append((kind, line, out))
     _report(failures, total)
 

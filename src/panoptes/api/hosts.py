@@ -13,10 +13,12 @@ from dataclasses import dataclass
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
+from pydantic import ValidationError
 
 from panoptes.agent.keys import fingerprint
 from panoptes.agent.protocol import AGENT_PORT
 from panoptes.agent.snippet import agent_snippet
+from panoptes.api.auth import CONFIRM_REFUSED, NOT_VALID, Confirmation, confirm_owner, session_of
 from panoptes.api.params import path_id
 from panoptes.api.sources import (
     NEEDED,
@@ -45,6 +47,11 @@ MAX_FINGERPRINT = 128
 _DAY_MS = 24 * 60 * 60 * 1000
 
 NO_SUCH_HOST = "No such host."
+CONFIRM_TO_MOVE = (
+    "This host is paired at another address. Confirm with your password and a code or a passkey "
+    "to move it."
+)
+_CONFIRMATION = ("password", "code", "passkey")
 PORT = "Must be a whole number from 1 to 65535."
 ADDRESS = (
     f"Must be a host name, an IPv4 address or an IPv6 address in brackets, of at most "
@@ -222,7 +229,7 @@ async def pin(source_id: str, request: Request) -> JSONResponse:
     body = await json_object(request)
     host = await _host(request, source_id)
     problems: dict[str, str] = {}
-    if any(name != "fingerprint" for name in body):
+    if any(name != "fingerprint" and name not in _CONFIRMATION for name in body):
         problems[UNKNOWN] = NOT_USED_HERE
     named = body.get("fingerprint")
     if not (isinstance(named, str) and named.startswith("SHA256:")) or len(named) > MAX_FINGERPRINT:
@@ -234,6 +241,11 @@ async def pin(source_id: str, request: Request) -> JSONResponse:
     if held is None:
         raise HTTPException(status_code=409, detail=NOT_HELD)
     address, cert_pem = held
+    if host.paired and host.address is not None and address != host.address:
+        # Pinning sends the host's token to the agent at the new address, so moving a paired host
+        # is confirmed as a change to the account is: a stolen session must not be able to name
+        # its own address and receive the token.
+        await _confirm_move(request, body)
     token = await _token(request, host.id)
     if token is None or host.port is None:
         raise HTTPException(status_code=409, detail=AGENT_UNREADABLE)
@@ -258,6 +270,19 @@ async def pin(source_id: str, request: Request) -> JSONResponse:
         state.docker_apis[host.id] = greeting.docker_api
     await _live(request).changed(host.id)
     return await one_source(request, host.id)
+
+
+async def _confirm_move(request: Request, body: dict[str, object]) -> None:
+    given = {name: body[name] for name in _CONFIRMATION if name in body}
+    if not given:
+        raise HTTPException(status_code=403, detail=CONFIRM_TO_MOVE)
+    try:
+        confirmation = Confirmation.model_validate(given)
+    except ValidationError:
+        raise HTTPException(status_code=422, detail=NOT_VALID) from None
+    await confirm_owner(
+        request, session_of(request), confirmation, with_factor=True, refused=CONFIRM_REFUSED
+    )
 
 
 @router.post("/api/sources/hosts/{source_id}/revoke")

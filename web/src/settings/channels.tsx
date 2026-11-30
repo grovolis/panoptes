@@ -210,9 +210,16 @@ export function useChannels() {
 
   async function replaceAddress(id: number, body: AddressBody): Promise<void> {
     await api("PUT", `${apiChannelPath(id)}/address`, body);
-    setChannels((list) =>
-      list.map((c) => (c.id === id ? { ...c, address_set: true } : c)),
-    );
+    // A restored channel is turned on by the hub as its address arrives, so the list is read
+    // again rather than patched here.
+    try {
+      const found = await api<NotificationsBody>("GET", SETTINGS);
+      if (live.current) setChannels(found.channels);
+    } catch {
+      setChannels((list) =>
+        list.map((c) => (c.id === id ? { ...c, address_set: true } : c)),
+      );
+    }
   }
 
   async function remove(id: number): Promise<void> {
@@ -254,6 +261,9 @@ export function SecretField(props: {
   error?: string;
   // Told that something was typed, never what.
   onEdit?: () => void;
+  // A form that asks for a saved password says so, for the browser to offer it.
+  autocomplete?: string;
+  required?: boolean;
 }) {
   const id = useId();
   const described = [
@@ -271,7 +281,8 @@ export function SecretField(props: {
         id={id}
         class="input"
         type="password"
-        autocomplete="off"
+        autocomplete={props.autocomplete ?? "off"}
+        required={props.required ?? false}
         spellcheck={false}
         autocapitalize="off"
         autocorrect="off"
@@ -1024,7 +1035,7 @@ function ChannelRow(props: {
         <span>{assignmentWords(channel)}</span>
         {!channel.address_set && <State mark="new">No address</State>}
       </p>
-      {!channel.enabled && (
+      {!channel.enabled && channel.address_set && (
         <p class="hint">
           It takes no new notifications. Turn it on again under Change
           assignment.
@@ -1032,8 +1043,8 @@ function ChannelRow(props: {
       )}
       {!channel.address_set && (
         <p class="hint">
-          The address cannot be opened any more. Replace it to use this channel
-          again.
+          No address is stored. Type one under Replace address to use this
+          channel.
         </p>
       )}
       <div class="actions">

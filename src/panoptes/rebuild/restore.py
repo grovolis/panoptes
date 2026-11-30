@@ -5,6 +5,7 @@ Everything restored that needs a secret is stored off, with whether the file had
 owner types its secret again through the route its page uses.
 """
 
+import dataclasses
 from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -63,6 +64,16 @@ class Need:
     channel_kind: str | None
     # For a channel or Home Assistant, whether giving its secret turns it on, as the file had it.
     turns_on: bool | None
+    # Where the secret will be sent, which the file chose: the owner checks it before typing.
+    address: str | None = None
+
+
+@dataclass(frozen=True)
+class Destination:
+    """An address the file sets, named for the owner to check."""
+
+    what: str
+    address: str
 
 
 @dataclass(frozen=True)
@@ -72,6 +83,27 @@ class RestoreSummary:
     channels: int
     rules: int
     left_out: int
+    addresses: tuple[Destination, ...] = ()
+
+
+def destinations(document: Document) -> tuple[Destination, ...]:
+    """Every address the file chooses, which a secret typed after the restore goes to or a link
+    in a notification points at, so that a file from someone else cannot choose them unseen."""
+    found: list[Destination] = []
+    for job, what in (("triage", "Triage model"), ("digest", "Digest model")):
+        settings_ = document.model.get(job)
+        address = settings_.get("base_url") if isinstance(settings_, dict) else None
+        if isinstance(address, str):
+            found.append(Destination(what, address))
+    link = document.notifications.get("base_url")
+    if isinstance(link, str):
+        found.append(Destination("Links in notifications", link))
+    for host in document.hosts:
+        if host.kind == "home_assistant" and host.url is not None:
+            found.append(Destination(f"Home Assistant {host.name}", host.url))
+        elif host.kind == "docker_agent" and host.address is not None:
+            found.append(Destination(f"Docker host {host.name}", host.address))
+    return tuple(found)
 
 
 async def _any(conn: AsyncConnection, query: Select[Any]) -> bool:
@@ -107,7 +139,8 @@ async def needs(conn: AsyncConnection) -> list[Need]:
         if preset.auth == "none" or any(need.preset == preset.id for need in found):
             continue
         if not await has_secret(conn, key_name(preset.id)):
-            found.append(Need("model_key", None, preset.name, preset.id, None, None))
+            address = job.base_url or preset.base_url
+            found.append(Need("model_key", None, preset.name, preset.id, None, None, address))
 
     rows = await conn.execute(
         select(
@@ -121,14 +154,23 @@ async def needs(conn: AsyncConnection) -> list[Need]:
             )
 
     rows = await conn.execute(
-        select(sources.c.id, sources.c.name, sources.c.restore_enabled)
+        select(sources.c.id, sources.c.name, sources.c.restore_enabled, sources.c.config)
         .where(sources.c.kind == HA_KIND)
         .order_by(sources.c.id)
     )
     for row in rows.all():
         if not await has_secret(conn, ha_token_name(row.id)):
+            url = row.config.get("url") if isinstance(row.config, dict) else None
             found.append(
-                Need("home_assistant", row.id, row.name, None, None, bool(row.restore_enabled))
+                Need(
+                    "home_assistant",
+                    row.id,
+                    row.name,
+                    None,
+                    None,
+                    bool(row.restore_enabled),
+                    url if isinstance(url, str) else None,
+                )
             )
 
     if await _setting(conn, HEARTBEAT_KEY) is True and not await has_secret(conn, HEARTBEAT_SECRET):
@@ -140,7 +182,7 @@ async def needs(conn: AsyncConnection) -> list[Need]:
     for source_id in list(ids.scalars()):
         host = await host_config(conn, source_id)
         if host is not None and not host.paired:
-            found.append(Need("host", host.id, host.name, None, None, None))
+            found.append(Need("host", host.id, host.name, None, None, None, host.address))
     return found
 
 
@@ -193,7 +235,8 @@ def _plan(document: Document, has_local: bool) -> _Plan:
 async def planned(conn: AsyncConnection, document: Document) -> RestoreSummary:
     """What `restore` would write into this hub, read without writing anything."""
     has_local = await get_local_source(conn) is not None
-    return _plan(document, has_local).summary(len(document.channels))
+    summary = _plan(document, has_local).summary(len(document.channels))
+    return dataclasses.replace(summary, addresses=destinations(document))
 
 
 async def restore(

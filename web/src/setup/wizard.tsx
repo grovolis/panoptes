@@ -704,6 +704,7 @@ function ModelProvider(props: { onContinue: () => void }) {
                 keySet={keys[preset.id] ?? false}
                 pending={pendingKey}
                 onStatus={setKeyStatus}
+                address={takesAddress(preset) ? value.base_url : null}
                 usedBy={["triage", "digest"]}
                 onChanged={(keySet) => {
                   setKeys((was) => ({ ...was, [preset.id]: keySet }));
@@ -997,6 +998,13 @@ export function Wizard(props: { from: 1 | 4; onDone: () => void }) {
           needs={step.needs}
           notice={step.notice}
           onDone={props.onDone}
+          onBack={
+            step.notice === null
+              ? undefined
+              : () => {
+                  setStep({ kind: "choice" });
+                }
+          }
         />
       );
       break;

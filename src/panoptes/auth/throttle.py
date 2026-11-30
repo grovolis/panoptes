@@ -94,6 +94,33 @@ class GlobalLimit:
             self._failures.append(failed_at)
 
 
+CONFIRM_TRIES = 5
+
+
+class SessionFailures:
+    """Failed confirmations by session, in memory, so that a session whose requests name many
+    addresses (a proxy writes the client's) still gets few guesses at a code."""
+
+    def __init__(self, *, tries: int = CONFIRM_TRIES, most: int = 1_000) -> None:
+        self._tries = tries
+        self._most = most
+        self._failures: dict[str, int] = {}
+
+    def failed(self, session_id: str) -> bool:
+        """Count one failure, and say whether the session has now used up its tries."""
+        count = self._failures.pop(session_id, 0) + 1
+        if count >= self._tries:
+            return True
+        # Newest last, so that the oldest go first when there are too many to keep.
+        self._failures[session_id] = count
+        while len(self._failures) > self._most:
+            del self._failures[next(iter(self._failures))]
+        return False
+
+    def forget(self, session_id: str) -> None:
+        self._failures.pop(session_id, None)
+
+
 KNOWN_FOR_MS = 30 * 86_400_000
 
 

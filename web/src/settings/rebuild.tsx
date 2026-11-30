@@ -16,7 +16,10 @@ function save(blob: Blob, name: string) {
   link.href = href;
   link.download = name;
   link.click();
-  URL.revokeObjectURL(href);
+  // After the click's task, since WebKit has cancelled a download revoked within it.
+  setTimeout(() => {
+    URL.revokeObjectURL(href);
+  }, 0);
 }
 
 export function RebuildPage(props: { via: Via; passkey: boolean }) {

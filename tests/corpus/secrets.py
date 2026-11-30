@@ -187,6 +187,16 @@ GITLAB = "glpat" + "-" + _body("Fake0", 20)
 NPM = "npm" + "_" + _body("Fake0", 36)
 HUGGING_FACE = "hf" + "_" + _body("FakeHf", 34)
 DOCKER_PAT = "dckr" + "_pat_" + _body("Fake0-", 27)
+GROQ = "gsk" + "_" + _body("FakeGroq0", 52)
+XAI = "xai" + "-" + _body("FakeXai0", 80)
+FIREWORKS = "fw" + "_" + _body("FakeFw0", 24)
+TOGETHER = "tgp" + "_v1_" + _body("FakeTo0-", 43)
+SENDGRID = "SG" + "." + _body("FakeSg0", 22) + "." + _body("FakeSg1-", 43)
+DIGITALOCEAN = "dop" + "_v1_" + _body("0f", 64)
+DIGITALOCEAN_OAUTH = "doo" + "_v1_" + _body("1e", 64)
+SHOPIFY = "shpat" + "_" + _body("2d", 32)
+SHOPIFY_SHARED = "shpss" + "_" + _body("3c", 32)
+AGE_KEY = "AGE" + "-SECRET-KEY-1" + _body("FAKEQ0", 58)
 TELEGRAM = "1" * 9 + ":" + _body("FakeBot0_", 35)
 SLACK_HOOK_PATH = "T" + "0" * 8 + "/B" + "0" * 8 + "/" + _body("Fake", 24)
 DISCORD_HOOK_PATH = "1" * 18 + "/" + _body("Fake0-", 68)
@@ -309,6 +319,28 @@ MORE_CASES: list[tuple[str, list[str]]] = [
     (f"npm token {NPM}", [NPM]),
     (f"hub {HUGGING_FACE}", [HUGGING_FACE]),
     (f"docker login with {DOCKER_PAT}", [DOCKER_PAT]),
+    (f"config loaded: provider=groq key {GROQ}", [GROQ]),
+    (f"XAI_KEY {XAI} loaded", [XAI]),
+    (f"client init {FIREWORKS}", [FIREWORKS]),
+    (f"FIREWORKS_API_KEY loaded: {FIREWORKS}.", [FIREWORKS]),
+    (f"token {FIREWORKS}.Done", [FIREWORKS]),
+    (f"key was {FIREWORKS}. Next request in 5 s", [FIREWORKS]),
+    (f"key {FIREWORKS}.bak written", [FIREWORKS]),
+    (f"client init {TOGETHER}", [TOGETHER]),
+    (f"mailer configured with {SENDGRID}", [SENDGRID]),
+    (f"doctl auth init --context home {DIGITALOCEAN}", [DIGITALOCEAN]),
+    (f"oauth {DIGITALOCEAN_OAUTH} issued", [DIGITALOCEAN_OAUTH]),
+    (f"shop client {SHOPIFY} {SHOPIFY_SHARED}", [SHOPIFY, SHOPIFY_SHARED]),
+    (f"# created: 2027-01-15\n{AGE_KEY}", [AGE_KEY]),
+    # A tracker's key in the query of a feed a reverse proxy logs.
+    (f'"GET /rss?passkey={HEX}&cat=4 HTTP/1.1" 200', [HEX]),
+    # URL-encoded bodies and queries, decoded once before they are read.
+    (f"POST /login body=user%3Dbob%26password%3D{SHORT}", [SHORT]),
+    (f"forwarded header Authorization%3A%20Bearer%20{OPAQUE}", [OPAQUE]),
+    # A tool's password flag whose value is a key, and what its separator gives.
+    (f"mysql -p 'token' = '{SHORT}'", [SHORT]),
+    # A share mounted by address with no scheme.
+    (f"mount -t cifs //bob:{PASSWORD}@nas/media /mnt/media", [PASSWORD]),
     (f"POST https://api.telegram.org/bot{TELEGRAM}/sendMessage", [TELEGRAM]),
     (f"POST https://hooks.slack.com/services/{SLACK_HOOK_PATH}", [SLACK_HOOK_PATH]),
     (f"POST https://discord.com/api/webhooks/{DISCORD_HOOK_PATH}", [DISCORD_HOOK_PATH]),
@@ -374,6 +406,14 @@ SHAPED_TOKENS: tuple[str, ...] = (
     NPM,
     HUGGING_FACE,
     DOCKER_PAT,
+    GROQ,
+    XAI,
+    FIREWORKS,
+    TOGETHER,
+    SENDGRID,
+    DIGITALOCEAN,
+    SHOPIFY,
+    AGE_KEY,
     TELEGRAM,
 )
 
@@ -410,6 +450,11 @@ TOOL_PATH_KEEP: list[str] = [
 
 CASES += [*SCHEME_CASES, *KEY_LOOKING_CASES, *TOOL_PATH_CASES]
 KEEP += TOOL_PATH_KEEP
+# A firmware file named like a Fireworks key, which goes on into its extension.
+KEEP += [
+    f"loading /lib/firmware/fw_{_body('8a1f2c3d4e5f6071', 24)}.bin for wlan0",
+    f"direct firmware load for iwlwifi/fw_{_body('9b2e3d4c5f6a7180', 28)}.UCODE failed",
+]
 
 # --- one model for every rule -------------------------------------------------------------
 SHORT_6 = "Qv7r" + "Tp2x"
@@ -725,3 +770,17 @@ CDATA_KEEP: list[str] = [
 ]
 CASES += [*TOKEN_BLOCK_CASES, *CDATA_CASES]
 KEEP += [*TOKEN_BLOCK_KEEP, *CDATA_KEEP]
+
+# A bare value runs to the next blank, so the next pair glued to it by a quote or a comma is
+# inside it. That pair's own value may hold blanks and run past the first one's end, and none
+# of it may be left behind.
+_PHRASE = " ".join(PHRASE_WORDS[:3])
+SWALLOWED_PAIR_CASES: list[tuple[str, list[str]]] = [
+    (f'{{"uri":"/x?token={OPAQUE}","password":"{_PHRASE}"}}', [OPAQUE, *PHRASE_WORDS[:3]]),
+    (f'GET /x?token={OPAQUE}","password":"{_PHRASE}"', [OPAQUE, *PHRASE_WORDS[:3]]),
+    (f"token={OPAQUE},password={PASSWORD}", [OPAQUE, PASSWORD]),
+    (f"token={OPAQUE},password='{_PHRASE}' user=bob", [OPAQUE, *PHRASE_WORDS[:3]]),
+    (f'retry password: {OPAQUE},"token":"{_PHRASE}"', [OPAQUE, *PHRASE_WORDS[:3]]),
+    (f'Bearer {OPAQUE},\\"password\\":\\"{_PHRASE}\\"', [OPAQUE, *PHRASE_WORDS[:3]]),
+]
+CASES += SWALLOWED_PAIR_CASES

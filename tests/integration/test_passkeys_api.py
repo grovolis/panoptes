@@ -589,10 +589,13 @@ async def test_a_wrong_confirmation_counts_toward_the_lockout(
 ) -> None:
     row = await add(owner_hub, account, authenticator)
     path = f"/api/account/passkeys/{row['id']}/remove"
-    for _ in range(6):
-        body = {"password": account.password, "code": account.wrong_code()}
-        assert (await post(owner_hub, path, body)).status_code == 403
-    r = await post(owner_hub, path, {"password": account.password, "code": account.code()})
+    body = {"password": account.password, "code": account.wrong_code()}
+    answers = [(await post(owner_hub, path, body)).status_code for _ in range(5)]
+    # The fifth wrong answer also ends the session, whose address keeps its count.
+    assert answers == [403, 403, 403, 403, 401]
+    r = await sign_in(owner_hub, account, password="not the password")  # noqa: S106
+    assert r.status_code == 401
+    r = await sign_in(owner_hub, account)
     assert r.status_code == 429
 
 

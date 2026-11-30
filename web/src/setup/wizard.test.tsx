@@ -1090,8 +1090,10 @@ test("continue saves an optional key typed but not saved", async () => {
     "PUT /api/settings/model/keys/custom",
     "PATCH /api/settings/model",
   ]);
+  // The hub keeps a key for a server of the owner's for one address alone.
   expect(fetched.to("PUT /api/settings/model/keys/custom")[0]?.body).toEqual({
     key: KEY,
+    base_url: "https://llm.example.org",
   });
   expect(document.body.innerHTML).not.toContain(KEY);
 });

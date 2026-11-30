@@ -27,8 +27,10 @@ LINK_TEXT = "Open in Panoptes"
 CUT = "…"
 # Discord writes a role as <@&id> and a user also as <@!id>.
 _MENTION = re.compile(r"@(?=[\w&!])")
-# A Markdown link written as text, which services such as Discord render from plain text.
-_MASKED_LINK = re.compile(r"\](?=\()")
+# A Markdown link written as text, which services such as Discord render from plain text, inline
+# (`[a](b)`), by reference (`[a][1]`) or as a reference's definition (`[1]: b`), which Mattermost
+# renders from one section into a masked link in another.
+_MASKED_LINK = re.compile(r"\](?=[(\[:])")
 _ZERO_WIDTH_SPACE = "\u200b"
 _MARKDOWN_SPECIAL = frozenset("\\`*_{}[]()#+-.!|<>~")
 # Everything a URL may hold except what could end the markup around it: quotes, angle brackets,

@@ -35,13 +35,14 @@ from panoptes.api import settings as settings_routes
 from panoptes.api import sources as source_routes
 from panoptes.api.forwarded import Forwarded
 from panoptes.api.guard import Guard
+from panoptes.api.headers import HostCheck, SecurityHeaders, allowed_hosts
 from panoptes.api.setup import PendingSetups, announce_setup
 from panoptes.api.static import mount_web
 from panoptes.auth.codes import new_setup_code
 from panoptes.auth.passkeys import Challenges
 from panoptes.auth.passwords import verify_password
 from panoptes.auth.proxy import proxy_secret, proxy_settings
-from panoptes.auth.throttle import GlobalLimit, KnownAddresses
+from panoptes.auth.throttle import GlobalLimit, KnownAddresses, SessionFailures
 from panoptes.config import Settings
 from panoptes.crypto import SecretBox
 from panoptes.digest.make import DigestState, make_digest
@@ -230,6 +231,10 @@ def create_app(
     app.state.log_reads = asyncio.Semaphore(logs.MAX_READS)
     app.state.global_limit = GlobalLimit()
     app.state.known_addresses = KnownAddresses()
+    app.state.confirm_failures = SessionFailures()
+    # Its own, so that sign-in failures from anyone cannot use up the confirmations of a
+    # signed-in owner, and only signed-in sessions can use up this one.
+    app.state.confirm_limit = GlobalLimit()
     app.state.challenges = Challenges(app.state.clock)
     # Each check of an address's lockout and the failure it may record happen under its lock, so
     # that a burst of attempts cannot all pass the check before the first failure is stored. The
@@ -241,6 +246,11 @@ def create_app(
     # The secret whenever it is valid, so that a half set up sign-in still keeps others on the
     # proxy's network from naming a client's address; without one, today's rule stands.
     app.add_middleware(Forwarded, trusted=settings.trusted_proxies, secret=proxy_secret(settings))
+    # Outermost of all: a host name the owner did not list is refused before the forwarded
+    # headers are read, and every answer, that refusal included, carries the framing headers.
+    if settings.allowed_hosts.strip():
+        app.add_middleware(HostCheck, allowed=allowed_hosts(settings.allowed_hosts))
+    app.add_middleware(SecurityHeaders)
     app.add_exception_handler(RequestValidationError, _invalid_request)
     app.include_router(health.router)
     app.include_router(auth.router)

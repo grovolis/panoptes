@@ -20,6 +20,8 @@ export type Summary = {
   channels: number;
   rules: number;
   left_out: number;
+  // Every address the file chooses, for the owner to check before restoring.
+  addresses?: { what: string; address: string }[];
 };
 
 export type Need = {
@@ -29,6 +31,8 @@ export type Need = {
   preset: string | null;
   channel_kind: string | null;
   turns_on: boolean | null;
+  // Where the secret goes, which the file chose.
+  address?: string | null;
 };
 
 const LEFT_OUT =
@@ -213,6 +217,24 @@ export function RestoreFile(props: {
             <p>The file can be restored.</p>
             <p class="restore-summary">{summaryWords(checked.summary)}</p>
             {checked.summary.left_out > 0 && <p class="hint">{LEFT_OUT}</p>}
+            {(checked.summary.addresses ?? []).length > 0 && (
+              <>
+                <p>
+                  The file sets these addresses. Restore it only if each is one
+                  of yours, since the secrets you type next go to them.
+                </p>
+                <ul
+                  class="restore-addresses"
+                  aria-label="Addresses in the file"
+                >
+                  {(checked.summary.addresses ?? []).map((item, index) => (
+                    <li key={index}>
+                      {item.what}: <span class="mono">{item.address}</span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
           </div>
         )}
         {checked !== null && "problems" in checked && (
@@ -410,6 +432,12 @@ function NeedRow(props: {
         </b>
         <span class="tag">{kindWords(need)}</span>
       </div>
+      {need.address != null && (
+        <p class="hint">
+          {need.kind === "host" ? "At " : "Sent to "}
+          <span class="mono">{need.address}</span>
+        </p>
+      )}
       <p role="status" aria-live="polite" class="result notice ok">
         {props.saved ? savedWords(need) : null}
       </p>
@@ -429,6 +457,9 @@ export function StillNeedsSecret(props: {
   needs: Need[] | null;
   notice: string | null;
   onDone: () => void;
+  // Offered when the step was reached because the hub was not fresh, which an
+  // owner who began from scratch and then chose Restore also sees.
+  onBack?: () => void;
 }) {
   const [needs, setNeeds] = useState<Need[] | null>(props.needs);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -487,7 +518,7 @@ export function StillNeedsSecret(props: {
       <StepHead
         id={id}
         title="What still needs a secret"
-        lead="The file holds no password, key, token or address. Type each one again here, or later on its settings page."
+        lead="The file holds no password, key or token, but it does hold addresses. Check where each secret goes, then type it again here, or later on its settings page."
       />
       <div class="setup-body">
         {props.notice !== null && <p class="notice">{props.notice}</p>}
@@ -519,6 +550,11 @@ export function StillNeedsSecret(props: {
         <ErrorAlert message={finishing.error} />
       </div>
       <footer>
+        {props.onBack !== undefined && (
+          <Button disabled={finishing.busy} onClick={props.onBack}>
+            Back
+          </Button>
+        )}
         {left > 0 && (
           <span class="left">
             Skip for now any you do not have to hand. Each stays off until its

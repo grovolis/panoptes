@@ -34,6 +34,7 @@ from panoptes.pipeline.redaction.values import (
     is_flag,
     is_key_name,
     one_value,
+    past_a_glued_pair,
     quoted_value,
 )
 from panoptes.pipeline.redaction.words import (
@@ -117,6 +118,9 @@ def _credential(text: str, start: int, end: int) -> tuple[int, list[Edit], bool,
         return end, edits, False, ""
     if value_at < 0:
         token = text[start:end]
+        resume, edits = past_a_glued_pair(text, start, (end, edits))
+        if resume > end:
+            return resume, edits, False, ""
         return end, edits, _names_a_credential(token), token if is_flag(token) else ""
     resume, value = one_value(text, value_at, announce=False)
     named = text[value_at:resume]

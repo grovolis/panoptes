@@ -52,7 +52,13 @@ const NEEDS = [
     channel_kind: "apprise",
     turns_on: false,
   }),
-  need({ kind: "home_assistant", id: 2, name: "House", turns_on: true }),
+  need({
+    kind: "home_assistant",
+    id: 2,
+    name: "House",
+    turns_on: true,
+    address: "https://ha.example.test:8123",
+  }),
   need({ kind: "heartbeat", name: "Heartbeat" }),
   need({ kind: "host", id: 7, name: "nas" }),
 ];
@@ -186,6 +192,40 @@ test("checks a pasted file and shows the summary", async () => {
   expect(fetched.to("POST /api/setup/restore")).toHaveLength(0);
 });
 
+test("the check names every address the file sets", async () => {
+  await reachRestore({
+    "POST /api/setup/restore/check": {
+      body: {
+        summary: {
+          ...SUMMARY,
+          addresses: [
+            { what: "Triage model", address: "https://llm.example.test" },
+            {
+              what: "Links in notifications",
+              address: "https://hub.example.test",
+            },
+          ],
+        },
+      },
+    },
+  });
+  fill("Or paste it here", FILE);
+  press("Check the file");
+  await screen.findByText("3 hosts, 4 streams, 2 channels and 5 rules.");
+  expect(
+    screen.getByText(/The file sets these addresses\. Restore it only if each/),
+  ).toBeInTheDocument();
+  const listed = within(
+    screen.getByRole("list", { name: "Addresses in the file" }),
+  )
+    .getAllByRole("listitem")
+    .map((item) => item.textContent);
+  expect(listed).toEqual([
+    "Triage model: https://llm.example.test",
+    "Links in notifications: https://hub.example.test",
+  ]);
+});
+
 test("a summary of one of each is in the singular, and nothing is left out", async () => {
   await reachRestore({
     "POST /api/setup/restore/check": {
@@ -280,6 +320,15 @@ test("restores and shows the needs", async () => {
     "type",
     "password",
   );
+  // The file chose where the token goes, so the owner sees it before typing.
+  expect(row("House")).toHaveTextContent(
+    "Sent to https://ha.example.test:8123",
+  );
+  expect(
+    screen.getByText(
+      "The file holds no password, key or token, but it does hold addresses. Check where each secret goes, then type it again here, or later on its settings page.",
+    ),
+  ).toBeInTheDocument();
   expect(
     within(row("Heartbeat")).getByLabelText("Heartbeat address"),
   ).toHaveAttribute("type", "password");
@@ -415,6 +464,33 @@ test("a hub already restored goes on to what still needs a secret", async () => 
     await screen.findByRole("listitem", { name: "Chat" }),
   ).toBeInTheDocument();
   expect(fetched.to("GET /api/setup/restore/needs")).toHaveLength(1);
+});
+
+test("reached because the hub is not fresh, the secrets step offers a way back", async () => {
+  await reachRestore({
+    "POST /api/setup/restore/check": {
+      status: 409,
+      body: {
+        detail:
+          "This hub is already set up. A configuration can only be restored into a new hub.",
+      },
+    },
+    "GET /api/setup/restore/needs": { body: { needs: [] } },
+  });
+  press("Check the file");
+  await screen.findByRole("heading", { name: "What still needs a secret" });
+  press("Back");
+  expect(
+    await screen.findByRole("heading", { name: "How to set up" }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Start from scratch" }),
+  ).toBeInTheDocument();
+});
+
+test("after a restore, the secrets step has no way back", async () => {
+  await reachSecrets();
+  expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
 });
 
 test("start from scratch goes on to the Docker host", async () => {

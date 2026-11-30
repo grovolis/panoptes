@@ -249,16 +249,17 @@ async def test_wrong_and_revoked_token(agent_server: Agent) -> None:
     assert await revoke(address, port, cert, token) is False
 
 
-async def test_locked_out_address_reads_as_a_refused_token(agent_server: Agent) -> None:
+async def test_an_address_locked_out_by_others_still_reads_with_the_token(
+    agent_server: Agent,
+) -> None:
+    # Ten bad requests from the hub's own address, as anything sharing it could send.
     _, address, port, cert, token = agent_server
     for _ in range(relay.MAX_FAILURES):
         with pytest.raises(SourceUnreachable):
             await hello(address, port, cert, WRONG_TOKEN)
     source = connect_agent(address, port, cert, token)
     try:
-        with pytest.raises(ConnectionLost) as raised:
-            await source.list_streams()
-        assert str(raised.value) == AGENT_TOKEN_REFUSED
+        assert await source.list_streams() is not None
     finally:
         await source.aclose()
 

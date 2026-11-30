@@ -35,7 +35,7 @@ from panoptes.db.schema import spend_events as spend_events_table
 from panoptes.model.base import Effort
 from panoptes.model.presets import PRESETS, Capability, Price
 from panoptes.pipeline.redact import Redactor
-from panoptes.store.secrets import get_secret
+from panoptes.store.secrets import delete_secret, get_secret, has_secret
 from panoptes.store.settings import InvalidSettings, set_setting, warn_once
 
 ROW = "model"
@@ -390,8 +390,121 @@ async def set_model_settings(
     misplaced = await _keys_in_the_wrong_place(conn, box, checked)
     if misplaced:
         raise InvalidSettings(misplaced)
+    before = await get_model_settings(conn)
     await set_setting(conn, ROW, checked.model_dump(mode="json"))
+    await _forget_moved_keys(conn, before, checked)
     return checked
+
+
+# The address each owner-addressed preset's key was given for. A key is never stored without one,
+# so that no later change of address can adopt it.
+KEY_ADDRESSES = "model.key_addresses"
+ADDRESS_FIRST = "Type the provider's address first: its key is kept for that address alone."
+TWO_ADDRESSES = (
+    "Triage and the digest use this provider at two addresses, and one key cannot go to both. "
+    "Give them one address first."
+)
+OTHER_ADDRESS = "The key is for another address than the one saved. Save the address first."
+
+
+def _owner_addressed(preset_id: str) -> bool:
+    preset = PRESETS[preset_id]
+    return preset.local or preset.id == "custom" or preset.base_url is None
+
+
+async def _key_addresses(conn: AsyncConnection) -> dict[str, str]:
+    raw = (
+        await conn.execute(
+            select(cast(settings.c.value, Text)).where(settings.c.key == KEY_ADDRESSES)
+        )
+    ).scalar()
+    try:
+        found = json.loads(raw) if raw is not None else {}
+    except ValueError, RecursionError:
+        return {}
+    if not isinstance(found, dict):
+        return {}
+    return {k: v for k, v in found.items() if isinstance(k, str) and isinstance(v, str)}
+
+
+def _addresses_of(settings_: ModelSettings, preset_id: str) -> set[str]:
+    return {
+        job.base_url.rstrip("/")
+        for job in (settings_.triage, settings_.digest)
+        if job.preset == preset_id and job.base_url is not None
+    }
+
+
+async def bind_key(conn: AsyncConnection, preset_id: str, address: str | None) -> str | None:
+    """Remember the address a key about to be stored is for, or say why it cannot be stored.
+
+    For a preset whose address is the owner's, that is the one address its jobs use, or, when no
+    job uses it yet (the setup wizard asks for the key first), the address the key came with."""
+    held = await _key_addresses(conn)
+    if not _owner_addressed(preset_id):
+        if held.pop(preset_id, None) is not None:
+            await set_setting(conn, KEY_ADDRESSES, held)
+        return None
+    given = None if address is None else address.rstrip("/")
+    in_use = _addresses_of(await get_model_settings(conn), preset_id)
+    if len(in_use) > 1:
+        return TWO_ADDRESSES
+    if in_use:
+        [bound] = in_use
+        if given is not None and given != bound:
+            return OTHER_ADDRESS
+    elif given is None:
+        return ADDRESS_FIRST
+    else:
+        bound = given
+    held[preset_id] = bound
+    await set_setting(conn, KEY_ADDRESSES, held)
+    return None
+
+
+async def forget_key(conn: AsyncConnection, preset_id: str) -> None:
+    await delete_secret(conn, key_name(preset_id))
+    held = await _key_addresses(conn)
+    if held.pop(preset_id, None) is not None:
+        await set_setting(conn, KEY_ADDRESSES, held)
+
+
+async def _forget_moved_keys(
+    conn: AsyncConnection, before: ModelSettings, after: ModelSettings
+) -> None:
+    """Delete a key that would now go to an address it was not given for.
+
+    A key is kept per preset, and a preset whose address is the owner's (a custom server, Azure,
+    a local one) can be pointed anywhere, so a job sent to a new address forgets the key, as a
+    Home Assistant source refuses a new address without its token."""
+    held = await _key_addresses(conn)
+    changed = False
+    for job in (after.triage, after.digest):
+        preset_id = job.preset
+        if preset_id is None or job.base_url is None or not _owner_addressed(preset_id):
+            continue
+        if not await has_secret(conn, key_name(preset_id)):
+            continue
+        address = job.base_url.rstrip("/")
+        bound = held.get(preset_id) or None
+        if bound is None:
+            # A key stored before its address was kept is taken as given for the address its
+            # preset had then.
+            before_addresses = {
+                j.base_url.rstrip("/")
+                for j in (before.triage, before.digest)
+                if j.preset == preset_id and j.base_url is not None
+            }
+            bound = address if address in before_addresses else None
+        if bound == address:
+            changed = changed or held.get(preset_id) != address
+            held[preset_id] = address
+            continue
+        await delete_secret(conn, key_name(preset_id))
+        held.pop(preset_id, None)
+        changed = True
+    if changed:
+        await set_setting(conn, KEY_ADDRESSES, held)
 
 
 def usd_text(micro: int) -> str:
