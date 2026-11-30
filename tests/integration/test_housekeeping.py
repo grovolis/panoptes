@@ -23,7 +23,7 @@ from panoptes.triage.privacy import prepare_placeholders
 from seed import DAY, MIN, Seed
 
 NOW = int(datetime(2026, 3, 15, 12, tzinfo=UTC).timestamp() * 1000)
-NOTHING = Pruned(0, 0, 0, 0, 0, 0, 0, 0)
+NOTHING = Pruned(0, 0, 0, 0, 0, 0, 0, 0, 0)
 
 
 def at(year: int, month: int, day: int) -> int:
@@ -65,7 +65,7 @@ async def test_runs_and_terminal_deliveries_go_after_the_period(engine: AsyncEng
     assert await ids(engine, schema.deliveries) == [recent_delivery, pending]
     # A notification goes once no delivery is left of it.
     assert await ids(engine, schema.notifications) == [recent, waiting]
-    assert pruned == Pruned(1, 0, 2, 2, 0, 0, 0, 0)
+    assert pruned == Pruned(1, 0, 2, 2, 0, 0, 0, 0, 0)
 
 
 async def test_stream_hours_go_after_the_runs_period(engine: AsyncEngine) -> None:
@@ -352,3 +352,41 @@ async def test_a_months_calls_pruned_over_two_nights_add_up(
         history = await month_history(conn, NOW)
     assert [tuple(row) for row in rows] == [("2026-01", 1_000, 220, 2, True)]
     assert history == [MonthSpend("2026-01", "0.001000", False, 220)]
+
+
+async def test_housekeeping_prunes_old_settled_windows(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    source = await seed.source()
+    windows = schema.maintenance_windows
+
+    async def window(start_ms: int, settled_ms: int | None) -> int:
+        window_id = await seed.insert(
+            windows,
+            start_ms=start_ms,
+            end_ms=start_ms + 15 * MIN,
+            limit_ms=start_ms + 60 * MIN,
+            settled_ms=settled_ms,
+        )
+        await seed.insert(
+            schema.maintenance_events,
+            window_id=window_id,
+            source_id=source,
+            kind="docker_restarted",
+            at_ms=start_ms,
+            detected_ms=start_ms,
+            detail={"containers": "4"},
+        )
+        return window_id
+
+    await window(NOW - 92 * DAY, NOW - 91 * DAY)
+    kept = await window(NOW - 90 * DAY, NOW - 89 * DAY)
+    # A window never settled is never pruned, however old.
+    open_ = await window(NOW - 200 * DAY, None)
+
+    pruned = await housekeep(engine, NOW)
+
+    assert pruned.maintenance_windows == 1
+    assert await ids(engine, windows) == [kept, open_]
+    events = schema.maintenance_events
+    assert await count(engine, events) == 2
+    assert await count(engine, events, events.c.window_id.not_in([kept, open_])) == 0

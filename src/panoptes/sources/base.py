@@ -132,3 +132,14 @@ class UsesSettings(Protocol):
     each pass, so that a change applies from the next pass without reopening the source."""
 
     def use_settings(self, settings: PipelineSettings) -> None: ...
+
+
+@runtime_checkable
+class HasFacts(Protocol):
+    """A source that can say what it is running on, such as Docker's version and the host's
+    kernel, which the pass compares with what it said before to tell maintenance."""
+
+    async def facts(self) -> dict[str, str] | None:
+        """What the source says of itself now, or None when it could not be read, which leaves
+        the stored facts as they were."""
+        ...

@@ -56,11 +56,12 @@ async def test_the_first_pass_that_lists_containers_names_the_source(
     runs = LocalRuns(BOX)
     s = await runs(engine, {source_id: source})
     assert s.errors == () and (await _source(engine))[1] == "dockerhost"
-    # Named once since the hub started: later passes do not ask again.
+    # Named once since the hub started: later passes ask `/info` only for the host's facts.
     fake.requests.clear()
     fake.host_name = "renamed"
     await runs(engine, {source_id: source})
-    assert ("GET", "/info") not in fake.requests and (await _source(engine))[1] == "dockerhost"
+    assert fake.requests.count(("GET", "/info")) == 1
+    assert (await _source(engine))[1] == "dockerhost"
 
 
 async def test_no_name_is_asked_for_while_docker_cannot_be_reached(
@@ -346,7 +347,8 @@ async def test_host_opened_and_named_as_typed(
     assert [(s.source_id, s.name) for s in streams] == [(source_id, "web")]
     # Only the local source takes Docker's name for its host.
     assert (await _names(engine))[source_id] == "media-box"
-    assert ("GET", "/info") not in fake.requests
+    # Asked for the host's facts only, never for its name.
+    assert fake.requests.count(("GET", "/info")) == 1
     assert (await _names(engine))[pending_id] == "web-01"
 
 

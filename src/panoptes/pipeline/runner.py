@@ -46,14 +46,21 @@ from panoptes.pipeline.lifecycle import (
     quiet,
     quiet_wait_ms,
 )
+from panoptes.pipeline.maintenance import Changed, Started, detect_events
 from panoptes.pipeline.normalise import TRUNCATED, batch_events
-from panoptes.pipeline.observations import Observation, docker_observations, stream_changes
+from panoptes.pipeline.observations import (
+    Observation,
+    StreamSnapshot,
+    docker_observations,
+    stream_changes,
+)
 from panoptes.pipeline.redact import Redactor
 from panoptes.pipeline.select import is_candidate
 from panoptes.pipeline.types import Level, LogEvent
 from panoptes.sources.base import (
     ChecksUnreadable,
     ConnectionLost,
+    HasFacts,
     InvalidCheckpoint,
     LogBatch,
     PositionLost,
@@ -62,6 +69,7 @@ from panoptes.sources.base import (
     StreamInfo,
     UsesSettings,
 )
+from panoptes.store import maintenance
 from panoptes.store import pipeline as store
 from panoptes.store.model import link_calls
 from panoptes.store.pipeline import (
@@ -99,6 +107,14 @@ _CONTEXT_LINE_BYTES = 1_024
 _CONTEXT_LOOKBACK_EVENTS = 1_024
 _CONTEXT_LOOKBACK_CHARS = 262_144
 _NEW = frozenset({Transition.CREATED, Transition.RETURNED})
+# What a maintenance window can explain: an issue that began, came back or got worse in it.
+_BEGAN = frozenset({Transition.CREATED, Transition.RETURNED, Transition.ESCALATED})
+# What a stream's recorded change says as maintenance, for a container already known.
+_CHANGE_KINDS = {
+    "created": "container_recreated",
+    "image_changed": "container_upgraded",
+    "updated": "ha_updated",
+}
 TOO_SLOW = "This pattern took too long on a log line and was passed over."
 UNUSABLE = "This pattern cannot be used and is passed over."
 _ALREADY_READ = "Another run already read this stream, so this run left it alone."
@@ -185,6 +201,15 @@ class _RuleUse:
     spent: dict[int, float] = field(default_factory=dict)
 
 
+@dataclass
+class _Seen:
+    """What a source's streams said this pass that may be maintenance, kept until all of them
+    are read, since a restart of Docker is told only from all its containers together."""
+
+    started: list[Started] = field(default_factory=list)
+    changed: list[Changed] = field(default_factory=list)
+
+
 @dataclass(frozen=True)
 class _Run:
     engine: AsyncEngine
@@ -196,6 +221,8 @@ class _Run:
     on_listed: ListedHook | None = None
     # Only the worker thread of one stream at a time touches it.
     rule_use: _RuleUse = field(default_factory=_RuleUse, compare=False)
+    # For each source, filled as its streams are committed.
+    seen: dict[int, _Seen] = field(default_factory=dict, compare=False)
 
 
 @dataclass(frozen=True)
@@ -591,14 +618,56 @@ async def _read_source(run: _Run, source: StoredSource, src: Source, tally: _Tal
     await _guarded(run, source, tally, where, _source_reachable(run, source, listed, found, tally))
     if run.on_listed is not None:
         await _guarded(run, source, tally, where, run.on_listed(source.id, src))
+    run.seen[source.id] = _Seen()
+    running = sum(
+        1
+        for info in listed
+        if info.kind == "container" and not info.ignored and info.state.status == "running"
+    )
     for info in listed:
         lost = await _run_stream(run, source, src, info, tally)
         await _renew(run)
         if lost is not None:
+            # The streams already read have stored their new start times, so what they said is
+            # recorded now or never; the facts are not asked of a source that has gone.
+            recorded = _record_maintenance(run, source, None, running)
+            await _guarded(run, source, tally, where, recorded)
             # Every stream left would wait out its own time-out and fail the same way.
             unreachable = _source_unreachable(run, source, lost, tally)
             await _guarded(run, source, tally, where, unreachable)
             return
+    await _guarded(run, source, tally, where, _record_maintenance(run, source, src, running))
+
+
+async def _record_maintenance(
+    run: _Run, source: StoredSource, src: Source | None, running: int
+) -> None:
+    """Record the maintenance the source's facts and streams tell of this pass, link the issues
+    its windows reach, and keep the facts for the next pass to compare with."""
+    seen = run.seen.pop(source.id, _Seen())
+    after = None
+    if isinstance(src, HasFacts):
+        try:
+            after = await src.facts()
+        except Exception as exc:
+            logger.debug(
+                "The facts of source %d could not be read (%s).", source.id, type(exc).__name__
+            )
+    async with run.engine.begin() as conn:
+        before = await maintenance.read_facts(conn, source.id)
+        found = detect_events(
+            before=before,
+            after=after,
+            started=seen.started,
+            changed=seen.changed,
+            running=running,
+            now_ms=run.now_ms,
+        )
+        touched = await maintenance.record_events(conn, source.id, found, detected_ms=run.now_ms)
+        for window_id in sorted(touched):
+            await maintenance.link_window(conn, window_id)
+        if after is not None:
+            await maintenance.write_facts(conn, source.id, after)
 
 
 async def _renew(run: _Run) -> None:
@@ -683,8 +752,15 @@ async def _run_stream(
             if batch is None
             else await asyncio.to_thread(_sort, run, source.id, info.key, batch, rules, known)
         )
+        noted = _Seen()
         async with run.engine.begin() as conn:
-            counted = await _record_stream(conn, run, source, info, stored, batch, sorted_, reset)
+            counted = await _record_stream(
+                conn, run, source, info, stored, batch, sorted_, reset, noted
+            )
+        # Only once committed: a stream written again next pass would otherwise say it twice.
+        if (seen := run.seen.get(source.id)) is not None:
+            seen.started.extend(noted.started)
+            seen.changed.extend(noted.changed)
     except _AlreadyRead:
         tally.errors.append(f"{label}: {_ALREADY_READ}")
         return None
@@ -817,6 +893,7 @@ async def _record_stream(
     batch: LogBatch | None,
     sorted_: _Sorted | None,
     reset: bool,
+    noted: _Seen,
 ) -> _Tally:
     previous = None if stored is None else stored.snapshot
     found, snapshot = docker_observations(previous, info, now_ms=run.now_ms, settings=run.settings)
@@ -832,6 +909,8 @@ async def _record_stream(
         changes.append((run.now_ms, "checkpoint_reset", {}))
     for at_ms, kind, detail in changes:
         await store.record_change(conn, stream_id, at_ms, kind, detail)
+    if not info.ignored:
+        _note_maintenance(run, stream_id, info, previous, changes, noted)
     tally = _Tally()
     if sorted_ is not None:
         for rule_id in sorted_.timed_out:
@@ -857,6 +936,34 @@ async def _record_stream(
             observations.append(_silent(run.settings, info.kind))
     await _apply_observations(conn, run, source, stream_id, observations, tally)
     return tally
+
+
+def _note_maintenance(
+    run: _Run,
+    stream_id: int,
+    info: StreamInfo,
+    previous: StreamSnapshot | None,
+    changes: Sequence[tuple[int, str, dict[str, str]]],
+    noted: _Seen,
+) -> None:
+    if previous is not None:
+        for at_ms, kind, detail in changes:
+            if (event := _CHANGE_KINDS.get(kind)) is not None:
+                noted.changed.append(Changed(stream_id, info.name, at_ms, event, detail))
+    now = info.state.started_ms
+    if (
+        previous is not None
+        and previous.container_id == info.container_id
+        and previous.started_ms is not None
+        and now is not None
+        and now != previous.started_ms
+    ):
+        # A restart Docker made under the container's policy raised its count; one by hand or by
+        # the daemon's own restart did not.
+        by_policy = info.state.restart_count > previous.restart_count
+        # A clock ahead would open a window in the future.
+        at_ms = min(now, run.now_ms)
+        noted.started.append(Started(stream_id, info.name, at_ms, by_policy))
 
 
 def _floods(batch: LogBatch, settings: PipelineSettings) -> bool:
@@ -1246,6 +1353,8 @@ async def _observe_issue(
         keep_recent=run.settings.samples_recent,
     )
     await store.add_transitions(conn, issue_id, run.now_ms, transitions)
+    if _BEGAN.intersection(transitions):
+        await maintenance.link_issue(conn, issue_id, source.id, run.now_ms, hard_rule=hard_rule)
     muted = stored is not None and (stored.muted_until_ms or 0) > run.now_ms
     return transitions, muted
 
