@@ -7,6 +7,11 @@ dashboard leaves it out, so that the noise learning holds back is neither sent t
 mailed; its observations are listed. Once learning is over, an issue first seen during it is of
 the baseline: it is listed as open and marked so, never as new, since learning exists so that its
 end is not news, unless it came back or got worse after learning ended, which is a real change.
+
+The maintenance windows settled in the period lead the digest, each with how many issues followed
+it and how many stopped. An issue that the maintenance rule resolved early, whose window is one of
+those, is counted in its window's line and not listed as fixed, so that the list does not repeat
+what the line says; its source's counts leave it out too, so that they agree with the list.
 """
 
 from collections.abc import Mapping, Sequence
@@ -16,8 +21,17 @@ from typing import Any, Literal
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from panoptes.db.schema import issue_hours, issues, sources, streams
+from panoptes.db.schema import (
+    issue_events,
+    issue_hours,
+    issues,
+    maintenance_windows,
+    sources,
+    streams,
+)
 from panoptes.pipeline.lifecycle import Status
+from panoptes.store.maintenance import EventRef, settle_counts
+from panoptes.store.triage import source_names
 
 Category = Literal["new", "worse", "open", "fixed"]
 CATEGORIES: tuple[Category, ...] = ("new", "worse", "open", "fixed")
@@ -63,6 +77,18 @@ class DigestItem:
 
 
 @dataclass(frozen=True)
+class DigestWindow:
+    """A maintenance window settled in the period, as `settle_counts` counted it."""
+
+    id: int
+    events: Sequence[EventRef]
+    began: int
+    stopped: int
+    still: int
+    hosts: int
+
+
+@dataclass(frozen=True)
 class DigestInput:
     start_ms: int
     end_ms: int
@@ -74,10 +100,14 @@ class DigestInput:
     ignored: int
     # Log issues of a source still learning.
     learning: int
+    # The windows settled in the period, in the order they settled.
+    maintenance: Sequence[DigestWindow] = ()
+    # Every source's name when there is maintenance, which Strict hides in an event's words.
+    source_names: Sequence[str] = ()
 
     @property
     def empty(self) -> bool:
-        return not self.items
+        return not self.items and not self.maintenance
 
 
 def _category(row: Any, start_ms: int, end_ms: int) -> tuple[Category, bool] | None:
@@ -104,7 +134,54 @@ def _category(row: Any, start_ms: int, end_ms: int) -> tuple[Category, bool] | N
     return "open", learning
 
 
+async def _windows(conn: AsyncConnection, start_ms: int, end_ms: int) -> list[DigestWindow]:
+    ids = (
+        await conn.execute(
+            select(maintenance_windows.c.id)
+            .where(
+                maintenance_windows.c.settled_ms >= start_ms,
+                maintenance_windows.c.settled_ms < end_ms,
+            )
+            .order_by(maintenance_windows.c.settled_ms, maintenance_windows.c.id)
+        )
+    ).scalars()
+    found = []
+    for window_id in list(ids):
+        counted = await settle_counts(conn, window_id)
+        found.append(
+            DigestWindow(
+                counted.id,
+                counted.events,
+                counted.began,
+                counted.stopped,
+                counted.still,
+                counted.hosts,
+            )
+        )
+    return found
+
+
+async def _resolved_by_maintenance(conn: AsyncConnection, issue_ids: Sequence[int]) -> set[int]:
+    """The issues whose latest `resolved` event was the maintenance rule's."""
+    if not issue_ids:
+        return set()
+    latest = (
+        select(func.max(issue_events.c.id))
+        .where(issue_events.c.type == "resolved", issue_events.c.issue_id.in_(issue_ids))
+        .group_by(issue_events.c.issue_id)
+    )
+    rows = await conn.execute(
+        select(issue_events.c.issue_id, issue_events.c.detail).where(issue_events.c.id.in_(latest))
+    )
+    return {
+        row.issue_id
+        for row in rows
+        if isinstance(row.detail, dict) and row.detail.get("by") == "maintenance"
+    }
+
+
 async def digest_input(conn: AsyncConnection, start_ms: int, end_ms: int) -> DigestInput:
+    windows = await _windows(conn, start_ms, end_ms)
     i = issues.c
     occurrences = (
         select(func.coalesce(func.sum(issue_hours.c.count), 0))
@@ -133,6 +210,7 @@ async def digest_input(conn: AsyncConnection, start_ms: int, end_ms: int) -> Dig
             i.resolved_ms,
             i.muted_until_ms,
             i.last_seen_ms,
+            i.maintenance_id,
             occurrences.label("occurrences"),
         )
         .select_from(
@@ -148,11 +226,20 @@ async def digest_input(conn: AsyncConnection, start_ms: int, end_ms: int) -> Dig
             ),
         )
     )
+    found_rows = list(rows)
+    in_windows = {window.id for window in windows}
+    by_maintenance = await _resolved_by_maintenance(
+        conn,
+        [r.id for r in found_rows if r.status == _RESOLVED and r.maintenance_id in in_windows],
+    )
     found: list[tuple[tuple[int, int, int, int], DigestItem]] = []
     muted = ignored = learning = 0
-    for row in rows:
+    for row in found_rows:
         placed = _category(row, start_ms, end_ms)
         if placed is None:
+            continue
+        # Its window's line counts it, and only a line told in this digest does.
+        if row.id in by_maintenance:
             continue
         if row.muted_until_ms is not None and row.muted_until_ms > end_ms:
             muted += 1
@@ -192,4 +279,14 @@ async def digest_input(conn: AsyncConnection, start_ms: int, end_ms: int) -> Dig
     for item in items:
         by_stream = counts.setdefault(item.source, {}).setdefault(item.stream or "", {})
         by_stream[item.category] = by_stream.get(item.category, 0) + 1
-    return DigestInput(start_ms, end_ms, tuple(items), counts, muted, ignored, learning)
+    return DigestInput(
+        start_ms,
+        end_ms,
+        tuple(items),
+        counts,
+        muted,
+        ignored,
+        learning,
+        tuple(windows),
+        tuple(await source_names(conn)) if windows else (),
+    )

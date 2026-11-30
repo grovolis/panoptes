@@ -24,8 +24,16 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from panoptes.crypto import SecretBox
-from panoptes.digest.content import CATEGORIES, DigestInput, DigestItem, digest_input
+from panoptes.digest.content import (
+    CATEGORIES,
+    DigestInput,
+    DigestItem,
+    DigestWindow,
+    digest_input,
+)
 from panoptes.digest.request import (
+    MAX_EVENTS,
+    MAX_WINDOWS,
     DigestSummary,
     InvalidSummary,
     build_digest_request,
@@ -46,6 +54,7 @@ from panoptes.model.factory import build_provider
 from panoptes.model.spend import Budget, Gate, digest_gate
 from panoptes.notify.message import Item, Message, Section
 from panoptes.notify.notices import digest_failed
+from panoptes.pipeline.maintenance import event_words
 from panoptes.pipeline.redact import Redactor
 from panoptes.store.digests import DigestKind, insert_digest, last_period_end
 from panoptes.store.notify import (
@@ -509,10 +518,36 @@ def _totals(items: Sequence[DigestItem]) -> dict[str, int]:
 
 def _headline(content: DigestInput) -> str:
     totals = _totals(content.items)
-    return _joined([f"{count:,} {_IN_WORDS[c]}" for c, count in totals.items() if count])
+    parts = [f"{count:,} {_IN_WORDS[c]}" for c, count in totals.items() if count]
+    if not parts and content.maintenance:
+        # Maintenance alone still makes a digest; its headline says what there is.
+        count = len(content.maintenance)
+        return f"{count:,} maintenance {'window' if count == 1 else 'windows'}"
+    return _joined(parts)
+
+
+def _window_line(window: DigestWindow) -> str:
+    """The window's changes in Panoptes's words, then how many issues followed them and how many
+    stopped. The names in it are untrusted, so it goes in an untrusted section whole."""
+    words = [event_words(e.kind, e.detail, e.host) for e in window.events[:MAX_EVENTS]]
+    if len(window.events) > MAX_EVENTS:
+        words.append(f"{len(window.events) - MAX_EVENTS} more changes")
+    followed = "issue" if window.began == 1 else "issues"
+    return f"{'; '.join(words)}. {window.began:,} {followed} followed, {window.stopped:,} stopped."
+
+
+def _maintenance_sections(content: DigestInput) -> list[Section]:
+    sections = [Section(None, _window_line(w), True) for w in content.maintenance[:MAX_WINDOWS]]
+    if len(content.maintenance) > MAX_WINDOWS:
+        more = len(content.maintenance) - MAX_WINDOWS
+        sections.append(Section(None, f"And {more:,} more maintenance windows.", False))
+    return sections
 
 
 def _counts(content: DigestInput) -> tuple[tuple[str, ...], ...]:
+    if not content.counts:
+        # A table of nothing under a header row says nothing; the note, if any, is a section.
+        return ()
     rows: list[tuple[str, ...]] = [("Source", *(_LABELS[c] for c in CATEGORIES))]
     for source, streams in content.counts.items():
         totals: dict[str, int] = dict.fromkeys(CATEGORIES, 0)
@@ -558,7 +593,9 @@ def digest_message(
         if note:
             quiet.append(Section(None, note, False))
         return Message(f"All clear for {date}", tuple(quiet), link, footer=FOOTER)
-    sections: list[Section] = []
+    # The windows lead whatever wrote the rest: a model may leave them out, and the owner must
+    # still see them.
+    sections: list[Section] = _maintenance_sections(content)
     if summary is not None:
         for label, text in (
             ("What broke", summary.broke),
@@ -577,6 +614,8 @@ def digest_message(
         for category in CATEGORIES
         if (group := [item for item in listed if item.category == category])
     )
+    if not content.counts and (note := _not_listed(content)):
+        sections.append(Section(None, note, False))
     return Message(
         f"Digest for {date}",
         tuple(sections),

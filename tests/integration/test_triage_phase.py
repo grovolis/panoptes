@@ -1829,7 +1829,7 @@ async def test_phase_sends_recent_maintenance_events(world: World) -> None:
     s = await world.run(T0)
     assert s.errors == ()
     [entry] = world.data(0)["maintenance"]
-    assert entry["what"] == "Docker upgraded 1.1 \u2192 1.2 on docker · local"
+    assert entry["what"] == "Docker upgraded 1.1 \u2192 1.2 on local"
     assert entry["at"].startswith("2026-")
 
 

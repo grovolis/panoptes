@@ -46,7 +46,7 @@ from panoptes.pipeline.lifecycle import (
     quiet,
     quiet_wait_ms,
 )
-from panoptes.pipeline.maintenance import Changed, Started, detect_events
+from panoptes.pipeline.maintenance import GRACE_MS, Changed, Started, detect_events
 from panoptes.pipeline.normalise import TRUNCATED, batch_events
 from panoptes.pipeline.observations import (
     Observation,
@@ -1377,6 +1377,9 @@ async def _quiet_logs(
         if own_rhythm and issue.kind == "log" and issue.severity in RHYTHM_SEVERITIES
     }
     past = await store.hour_counts(conn, by_rhythm, now_hour - _BASELINE_MS, now_hour)
+    ends = await maintenance.window_ends(
+        conn, {i.maintenance_id for i in issues if i.maintenance_id is not None}
+    )
     for issue in issues:
         wait_ms = None
         if issue.id in by_rhythm:
@@ -1384,7 +1387,12 @@ async def _quiet_logs(
             wait_ms = quiet_wait_ms(
                 busy, severity=issue.severity, resolve_after_ms=run.policy.resolve_after_ms
             )
-        await _quiet(conn, run, issue, tally, wait_ms)
+        end = ends.get(issue.maintenance_id) if issue.maintenance_id is not None else None
+        # What stopped once its window had ended is fallout that is over, so it need not wait out
+        # the full period; one still logging is never quiet and so is left as it is. A read cut
+        # short says nothing about now, so it never counts as stopped.
+        early = own_rhythm and end is not None and run.now_ms >= end + GRACE_MS
+        await _quiet(conn, run, issue, tally, wait_ms, early=early)
 
 
 async def _quiet(
@@ -1393,19 +1401,35 @@ async def _quiet(
     issue: store.StoredIssue,
     tally: _Tally,
     wait_ms: int | None = None,
+    *,
+    early: bool = False,
 ) -> None:
     if _clock_behind(run, issue, tally):
         return
+    observation = issue.kind == "observation"
     quieted, transitions = quiet(
         issue.state,
         now_ms=run.now_ms,
-        is_observation=issue.kind == "observation",
+        is_observation=observation,
         policy=run.policy,
         wait_ms=wait_ms,
     )
+    detail = None
+    if early and not observation and not transitions:
+        normal = wait_ms if wait_ms is not None else run.policy.resolve_after_ms
+        quieted, transitions = quiet(
+            issue.state,
+            now_ms=run.now_ms,
+            is_observation=False,
+            policy=run.policy,
+            wait_ms=min(normal, GRACE_MS),
+        )
+        # Only a resolve that the full wait would not have made is the window's doing.
+        if transitions:
+            detail = {"by": "maintenance"}
     if quieted != issue.state:
         await store.update_issue(conn, issue.id, quieted)
-    await store.add_transitions(conn, issue.id, run.now_ms, transitions)
+    await store.add_transitions(conn, issue.id, run.now_ms, transitions, detail)
 
 
 async def _raise_observation(

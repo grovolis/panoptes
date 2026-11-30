@@ -305,6 +305,17 @@ async def test_link_issue_none_outside(engine: AsyncEngine) -> None:
     assert (await _linked(engine, hard))[0] is None
 
 
+async def test_a_beginning_outside_every_window_unlinks_the_issue(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    alpha, a_web, _, _ = await _two_hosts(seed)
+    window = await _window(seed, NOW - EARLY_MS, NOW + WINDOW_MS)
+    await _event_row(seed, window, alpha, "docker_upgraded", NOW)
+    issue = await seed.issue(alpha, a_web, "x", maintenance_id=window, maintenance_alert=True)
+    async with engine.begin() as conn:
+        assert await store.link_issue(conn, issue, alpha, NOW + 2 * H_MS, hard_rule=False) is None
+    assert await _linked(engine, issue) == (None, False)
+
+
 async def test_later_window_replaces_link_only_on_new_beginning(engine: AsyncEngine) -> None:
     seed = Seed(engine, NOW)
     alpha, a_web, _, _ = await _two_hosts(seed)
@@ -337,8 +348,8 @@ async def test_mark_alert_held_only_for_an_unsettled_window(engine: AsyncEngine)
     free = await seed.issue(alpha, a_web, "f")
     async with engine.begin() as conn:
         for issue_id in (held, settled, free):
-            await store.mark_alert_held(conn, issue_id)
-        ids = [row.id for row in await conn.execute(store.unsettled_windows())]
+            await store.mark_alert_held(conn, issue_id, NOW)
+        ids = [row.id for row in await conn.execute(store.unsettled_windows(NOW))]
     assert await _linked(engine, held) == (open_window, True)
     assert await _linked(engine, settled) == (done, False)
     assert (await _linked(engine, free))[1] is False
@@ -385,4 +396,4 @@ async def test_recent_events_are_those_of_windows_reaching_the_period(engine: As
     assert [e.at_ms for e in found] == sorted(e.at_ms for e in found)
     assert found[-1].at_ms == NOW - 40 * MIN + 11 * MIN
     assert {e.kind for e in found} == {"docker_restarted"}
-    assert found[0].host == "docker · alpha" and found[0].source_id == source_id
+    assert found[0].host == "alpha" and found[0].source_id == source_id

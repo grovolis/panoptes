@@ -33,6 +33,11 @@ null for a problem of the host as a whole.
 - "flapping": true for a problem that keeps stopping and coming back.
 - "known_since_learning": true for a problem that was already there while Panoptes learned what \
 is normal for its source; it has been going on for days without anyone minding.
+"maintenance", when present, lists the changes Panoptes saw on the hosts it watches, such as a \
+Docker upgrade or a reboot, each window with its "events" in words, how many issues "began" after \
+it, how many have "stopped" and how many are "still" going; "more_events" and "more_maintenance" \
+are how many were left out. List maintenance first, as one line each, with how many issues \
+followed and how many stopped.
 "more", when present, is how many further problems were left out to keep the request short. \
 "counts" gives, for each source and stream, how many problems of each category there are (the \
 empty name is the source as a whole). "muted" and "ignored" are how many problems the owner has \
