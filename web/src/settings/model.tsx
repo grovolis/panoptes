@@ -409,6 +409,9 @@ export function KeyField(props: {
   pending?: PendingKey;
   // Told the state of the field, never what is in it.
   onStatus?: (status: KeyStatus) => void;
+  // The address the key is for, for a provider whose address is the owner's
+  // and not saved yet: the hub keeps such a key for one address alone.
+  address?: string | null;
 }) {
   const field = useRef<HTMLInputElement>(null);
   const [typed, setTyped] = useState(false);
@@ -435,6 +438,7 @@ export function KeyField(props: {
     try {
       const answer = await api<{ key_set: boolean }>("PUT", path, {
         key: sent,
+        ...(props.address == null ? {} : { base_url: props.address }),
       });
       onStatus?.("none");
       setReplacing(false);
