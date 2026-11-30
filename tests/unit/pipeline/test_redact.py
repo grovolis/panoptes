@@ -336,9 +336,14 @@ def test_a_secret_the_hub_holds_is_redacted_whatever_its_shape() -> None:
     assert redactor.redact(f"loaded config value={held}; reading") == (
         f"loaded config value={REDACTED}; reading"
     )
-    assert redactor.redact(f"echo {held},{held}") == f"echo {REDACTED},{REDACTED}"
-    # Never inside a longer word.
-    assert redactor.redact(f"echo x{held}") == f"echo x{held}"
+    # A secret the hub holds goes even glued to other characters.
+    assert redactor.redact(f"echo {held}{held}") == f"echo {REDACTED}{REDACTED}"
+    assert redactor.redact(f"echo x{held}") == f"echo x{REDACTED}"
+    # A part of an address goes only as a whole token, never inside a longer word.
+    part = "Xk7q" + "2Lm9Pw4Rt8Zv"
+    parts = Redactor(token_literals=[part])
+    assert parts.redact(f"GET /{part}?a=1") == f"GET /{REDACTED}?a=1"
+    assert parts.redact(f"id x{part}y") == f"id x{part}y"
     # A short value would take ordinary words with it, so it is not held as a literal.
     assert redactor.redact("a short line") == "a short line"
     assert Redactor().redact(f"echo {held}") == f"echo {held}"
