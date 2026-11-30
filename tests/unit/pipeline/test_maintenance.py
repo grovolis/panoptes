@@ -355,7 +355,7 @@ def test_reaches_any_event_of_the_window_may_cover_it() -> None:
 
 
 def test_clean_fact_cuts_and_refuses_control_characters() -> None:
-    assert clean_fact("  29.3.1 ") == "29.3.1"
+    assert clean_fact("  1.0.0 ") == "1.0.0"
     assert clean_fact("x" * 300) == "x" * FACT_CHARS
     assert clean_fact("a\nb") == "ab"
     assert clean_fact("a\x1b[31mb\x00") == "a[31mb"
@@ -371,8 +371,8 @@ def test_clean_fact_cuts_and_refuses_control_characters() -> None:
     [
         (
             "docker_upgraded",
-            {"from": "29.3.1", "to": "29.10.1"},
-            "Docker upgraded 29.3.1 → 29.10.1 on alpha",
+            {"from": "1.0.0", "to": "1.1.0"},
+            "Docker upgraded 1.0.0 → 1.1.0 on alpha",
         ),
         (
             "host_rebooted",

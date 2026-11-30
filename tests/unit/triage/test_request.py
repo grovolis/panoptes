@@ -555,7 +555,7 @@ def event(kind: str = "docker_upgraded", host: str = "alpha", **detail: str) -> 
 
 def test_request_carries_maintenance_redacted_and_hidden() -> None:
     secret = "ghp_" + "a1B2c3D4e5F6g7H8i9J0" * 2
-    found = event(**{"from": secret, "to": "29.10.1"})
+    found = event(**{"from": secret, "to": "1.1.0"})
     plain = data_of(maintenance=[found], hide_names={"alpha"})
     [entry] = plain["maintenance"]
     assert entry["at"] == "2023-11-14T22:03:20.000Z"
