@@ -323,6 +323,9 @@ MORE_CASES: list[tuple[str, list[str]]] = [
     (f"XAI_KEY {XAI} loaded", [XAI]),
     (f"client init {FIREWORKS}", [FIREWORKS]),
     (f"FIREWORKS_API_KEY loaded: {FIREWORKS}.", [FIREWORKS]),
+    (f"token {FIREWORKS}.Done", [FIREWORKS]),
+    (f"key was {FIREWORKS}. Next request in 5 s", [FIREWORKS]),
+    (f"key {FIREWORKS}.bak written", [FIREWORKS]),
     (f"client init {TOGETHER}", [TOGETHER]),
     (f"mailer configured with {SENDGRID}", [SENDGRID]),
     (f"doctl auth init --context home {DIGITALOCEAN}", [DIGITALOCEAN]),
@@ -448,7 +451,10 @@ TOOL_PATH_KEEP: list[str] = [
 CASES += [*SCHEME_CASES, *KEY_LOOKING_CASES, *TOOL_PATH_CASES]
 KEEP += TOOL_PATH_KEEP
 # A firmware file named like a Fireworks key, which goes on into its extension.
-KEEP += [f"loading /lib/firmware/fw_{_body('8a1f2c3d4e5f6071', 24)}.bin for wlan0"]
+KEEP += [
+    f"loading /lib/firmware/fw_{_body('8a1f2c3d4e5f6071', 24)}.bin for wlan0",
+    f"direct firmware load for iwlwifi/fw_{_body('9b2e3d4c5f6a7180', 28)}.UCODE failed",
+]
 
 # --- one model for every rule -------------------------------------------------------------
 SHORT_6 = "Qv7r" + "Tp2x"
