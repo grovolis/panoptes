@@ -262,6 +262,26 @@ async def test_maintenance_is_told_once_it_settles(
     board = await j.read("/api/dashboard")
     assert not fallout_ids & {n.get("issue_id") for n in board["needs"]}
 
+    #    Past the window's end but inside its grace: nothing settles and nothing resolves early.
+    log(apps[0], t1 + 17 * MIN, going)
+    await j.pass_at(t1 + 18 * MIN)
+    await j.tick()
+    async with j.engine.connect() as conn:
+        window = (
+            await conn.execute(
+                sa.select(schema.maintenance_windows).where(
+                    schema.maintenance_windows.c.id == window_id
+                )
+            )
+        ).one()
+    assert window.end_ms == t1 + 15 * MIN
+    assert window.settled_ms is None
+    held = await j.issues()
+    assert all(held[f"{item.name}:{line}"].status != "resolved" for item, line in errors)
+    assert fake_webhook.posts == [loop_alert]
+    board = await j.read("/api/dashboard")
+    assert not fallout_ids & {n.get("issue_id") for n in board["needs"]}
+
     # 6. The window ends 15 minutes after the upgrade was found, and settles 10 minutes later.
     log(apps[0], t1 + 25 * MIN, going)
     await j.pass_at(t1 + 26 * MIN)
