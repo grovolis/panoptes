@@ -144,6 +144,16 @@ async def use_recovery_code(conn: AsyncConnection, code_hash: str, now_ms: int) 
     return result.rowcount == 1
 
 
+async def peek_recovery_code(conn: AsyncConnection, code_hash: str) -> bool:
+    """Whether an unused recovery code has this hash, read without spending it."""
+    found = await conn.execute(
+        select(recovery_codes.c.code_hash).where(
+            recovery_codes.c.code_hash == code_hash, recovery_codes.c.used_ms.is_(None)
+        )
+    )
+    return found.first() is not None
+
+
 async def recovery_codes_left(conn: AsyncConnection) -> int:
     return (
         await conn.execute(
