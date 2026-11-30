@@ -316,9 +316,16 @@ SECOND_PAIRS: dict[str, Callable[[str, str], str]] = {
     "a quoted key and a blank around =": lambda key, s: f'"{key}" = "{s}"',
     "a scheme word": lambda _, s: f"Bearer {s}",
     "a flag": lambda _, s: f"--password {s}",
+    # A quoted value with blanks in it, which runs past the end of a bare value glued in front.
+    "a quoted value with blanks": lambda key, s: f'"{key}":"one two {s}"',
 }
-# The forms whose value follows a blank, where an ordinary word after a prose key is kept.
-_AFTER_A_BLANK = frozenset(name for name, write in SECOND_PAIRS.items() if " s" in write("k", "s"))
+# The forms whose value follows a blank, where an ordinary word after a prose key is kept. A
+# quoted value goes whole, whatever its words.
+_AFTER_A_BLANK = frozenset(
+    name
+    for name, write in SECOND_PAIRS.items()
+    if " s" in write("k", "s") and name != "a quoted value with blanks"
+)
 SECOND_KEYS = ("api_key", "token")
 SECOND_SECRETS = (MIXED, WORD)
 # What the two pairs stand in: a log line or a JSON object.
