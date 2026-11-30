@@ -9,7 +9,7 @@ own, and a restarted hub has forgotten it.
 import hmac
 import logging
 import unicodedata
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -35,7 +35,14 @@ from panoptes.auth.sessions import SETUP_COOKIE, new_token, token_hash
 from panoptes.auth.throttle import locked_for_ms
 from panoptes.auth.totp import new_secret, provisioning_uri, qr_data_uri, verify_code
 from panoptes.rebuild.document import ALREADY_IN_USE, DocumentRefused, Problem, read_document
-from panoptes.rebuild.restore import NotFresh, is_fresh, needs, planned, restore_sources
+from panoptes.rebuild.restore import (
+    NotFresh,
+    destinations,
+    is_fresh,
+    needs,
+    planned,
+    restore_sources,
+)
 from panoptes.sources.local import LiveSources
 from panoptes.store.auth import (
     create_account,
@@ -368,6 +375,7 @@ async def write_restore(body: RestoreFile, request: Request) -> JSONResponse:
         await live.changed(source_id)
     async with state.engine.connect() as conn:
         found = await needs(conn)
+    summary = replace(summary, addresses=destinations(document))
     return JSONResponse({"summary": asdict(summary), "needs": [asdict(n) for n in found]})
 
 

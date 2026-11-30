@@ -458,6 +458,38 @@ test("replace address after confirming", async () => {
   expect(document.body.innerHTML).not.toContain(USER_KEY);
 });
 
+test("a restored channel says to type its address, and is on once it is typed", async () => {
+  const restored = channel({ enabled: false, address_set: false });
+  const fetched = await openPage(
+    [
+      { body: body({ channels: [restored] }) },
+      { body: body({ channels: [channel()] }) },
+    ],
+    { "PUT /api/settings/notifications/channels/1/address": { status: 204 } },
+  );
+  const row = channelRow("Phone");
+  expect(
+    within(row).getByText(
+      "No address is stored. Type one under Replace address to use this channel.",
+    ),
+  ).toBeInTheDocument();
+  // Turning it on before its address is typed is refused, so the page does not offer it.
+  expect(within(row).queryByText(/Turn it on again/)).not.toBeInTheDocument();
+  expect(within(row).queryByText(/cannot be opened/)).not.toBeInTheDocument();
+  press("Replace address of Phone");
+  fill("User key", USER_KEY);
+  fill("App token", APP_TOKEN);
+  fireEvent.click(within(row).getByRole("button", { name: "Replace address" }));
+  expect(
+    await screen.findByText("The address is replaced."),
+  ).toBeInTheDocument();
+  // The hub turns a restored channel on as its address arrives, and the page reads it again.
+  await waitFor(() => {
+    expect(within(channelRow("Phone")).queryByText("Turned off")).toBeNull();
+  });
+  expect(fetched.to("GET /api/settings/notifications")).toHaveLength(2);
+});
+
 test("a refused address is emptied and says why", async () => {
   await openPage(body(), {
     "PUT /api/settings/notifications/channels/1/address": {

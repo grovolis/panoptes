@@ -344,6 +344,17 @@ test("the row's state is read again after the token is replaced", async () => {
   expect(screen.queryByText("Old failure.")).toBeNull();
 });
 
+test("Home Assistant without a token says to type one", async () => {
+  await openPage([home({ token_set: false, enabled: false })]);
+  const ha = manage("Home Assistant");
+  expect(
+    within(ha).getByText(
+      "No token is stored. Type one under Replace token to read Home Assistant.",
+    ),
+  ).toBeInTheDocument();
+  expect(within(ha).queryByText(/cannot be opened/)).toBeNull();
+});
+
 test("a refused token stays out of the page and the box stays open", async () => {
   await openPage([home()], {
     "PUT /api/sources/2/token": {

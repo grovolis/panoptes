@@ -8,9 +8,10 @@ sits, never by how the value looks:
 - a value that says there is none (`null`, `None`, empty quotes), a marker, and a small number
   after a plural key (`tokens=9`) are always kept, and take up only themselves: the scan goes
   on from the character after one, so the pair glued to it is read;
-- a bare value runs to the next white space, whatever punctuation it holds, and it goes. If
-  it ends in a separator, that separator is read again as a pair's, with its key looked for
-  inside the value: in `password=x,token: y` the second value is beyond the first blank;
+- a bare value runs to the next white space, whatever punctuation it holds, and it goes. The
+  scan then reads the value again for the pairs glued on inside it, whose own values may run
+  past that blank: in `password=x,token: y` and `token=x,"password":"a b"` the second value
+  goes on beyond the first blank;
 - with a blank after the separator, the value is the leading run of ordinary words and the
   word after them. After a prose key in a sentence the words are kept and that word goes
   (`token: user x`). Anywhere else the words go too, so that `password: is x` loses `x` and
@@ -138,13 +139,33 @@ class _Scan:
     counts), which is enough to tell a structure dump from a sentence.
     """
 
-    __slots__ = ("_at", "_depth", "_keys", "_named", "kept", "text")
+    __slots__ = ("_at", "_depth", "_keys", "_named", "kept", "swallowed", "text")
 
     def __init__(self, text: str) -> None:
         self.text, self._depth, self._at = text, 0, 0
         self._keys: dict[str, Key] = {}
         self._named = (NOT_SENSITIVE, 0)  # the class of the last `name: …`, and where it ended
         self.kept = (0, 0)  # the last value of a bare `key` that was kept
+        self.swallowed: tuple[int, int] | None = None  # the last word redacted to its blank
+
+    def swallow(self, start: int, end: int, edit_start: int | None = None) -> Redaction:
+        """Redact a value read as one word to the next blank, and remember where it was.
+
+        That word may hold the next pair, glued on by a quote or a comma (`x","password":"a
+        b"`), whose own value can run past the blank. So the scan reads the word again for
+        pairs, and a value found inside it that starts within it ends where it does: it has
+        gone already, and reading it to the same blank again, for every pair a long word
+        holds, would cost as much as the word for each.
+        """
+        self.swallowed = (start, end)
+        return end, [Edit(start if edit_start is None else edit_start, end, REDACTED)]
+
+    def inside_swallowed(self, start: int) -> int | None:
+        """The end of the word last redacted to its blank, if `start` is inside it."""
+        if self.swallowed is None:
+            return None
+        word_start, word_end = self.swallowed
+        return word_end if word_start <= start < word_end else None
 
     def note_name(self, separator_end: int) -> None:
         """Remember what a `name` or `key` pair names, for the `value` pair beside it."""
@@ -437,7 +458,7 @@ def _sentence_value(
             ]
         word = plain(token)
         if not nothing and not is_ordinary(word):
-            return end, [Edit(position if keep_words else start, end, REDACTED)]
+            return scan.swallow(position, end, position if keep_words else start)
         # The marks after an ordinary word are not part of it, and stay if the words go.
         words, words_end = words + 1, end if nothing else position + len(word)
         if words == 1:
@@ -509,8 +530,10 @@ def _bare_value(pair: _Pair, scan: _Scan) -> Redaction:
         structure = _in_structure(pair, scan)
         prose = key.kind == PROSE and not structure and _HEADER_NAME.fullmatch(pair.name) is None
         return _sentence_value(pair, scan, start, prose, structure)
-    end = end_of(WORD, text, start)
-    return end, [Edit(start, end, REDACTED)]
+    within = scan.inside_swallowed(start)
+    if within is not None:
+        return within, []
+    return scan.swallow(start, end_of(WORD, text, start))
 
 
 def _value_edits(pair: _Pair, scan: _Scan) -> Redaction:
@@ -530,6 +553,20 @@ def _value_edits(pair: _Pair, scan: _Scan) -> Redaction:
     return _bare_value(pair, scan)
 
 
+def _add_edit(edits: list[Edit], edit: Edit) -> None:
+    """Add an edit after those made so far, joining it to the last one where they overlap.
+
+    A pair read inside a word that has gone overlaps it, and its value may end beyond it.
+    """
+    while edits and edit.start < edits[-1].end:
+        last = edits[-1]
+        if edit.end <= last.end and edit.start >= last.start:
+            return
+        edits.pop()
+        edit = Edit(min(last.start, edit.start), max(last.end, edit.end), REDACTED)
+    edits.append(edit)
+
+
 def redact_pairs(text: str) -> str:
     """Find each separator, read the key before it, and redact the value after a sensitive one."""
     edits: list[Edit] = []
@@ -541,9 +578,14 @@ def redact_pairs(text: str) -> str:
         floor = position
         if pair is None:
             continue
+        before = scan.swallowed
         end, found_edits = _value_edits(pair, scan)
-        edits += found_edits
-        if end > position:
+        for edit in found_edits:
+            _add_edit(edits, edit)
+        if scan.swallowed is not before and scan.swallowed is not None:
+            # A word redacted to its blank: the pairs glued on inside it are read too.
+            position, floor = scan.swallowed[0], pair.start
+        elif end > position:
             # What was read as a value may end in the key of the next pair: with its
             # separator, where the value ran to the next blank (`password=x,token: y`), or
             # between quotes, where a string was never closed (`"x, "token": "y"`). So that

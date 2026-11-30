@@ -168,6 +168,7 @@ def _tool_edits(text: str, tool: re.Match[str]) -> tuple[int, list[Edit]]:
     if quote_at(text, position):
         position += 1  # the quote that closes a quoted path
     pending: int | None = None  # the mode of a flag whose value is the next argument
+    valued: int | None = None  # the mode of the flag whose value the last argument was
     while (gap := _GAP.match(text, position)) is not None:
         argument = _ARGUMENT.match(text, gap.end())
         if argument is None or argument.group() in _OPERATORS:
@@ -186,7 +187,14 @@ def _tool_edits(text: str, tool: re.Match[str]) -> tuple[int, list[Edit]]:
             position = argument.start()
             break
         edit = None
+        if valued is not None and cut is None and text[start:end] in ("=", ":"):
+            # `-p 'token' = 'x'`: the value was a key, and what its separator gives is a value
+            # too, so it goes as the flag's own did.
+            pending, valued = valued, None
+            continue
+        valued = None
         if pending is not None and not _LONG_OPTION.match(text, start):
+            valued = pending
             edit, pending = _secret_edit(text, start, end, pending), None
         else:
             flag = _flag_of(text[start:end], name, flags)

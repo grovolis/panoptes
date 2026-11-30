@@ -22,6 +22,9 @@ class Action(StrEnum):
 _MUTES = frozenset({Action.MUTE_HOUR, Action.MUTE_DAY, Action.MUTE_WEEK})
 
 
+_IGNORES = frozenset({Action.IGNORE_PATTERN, Action.PIN_IGNORE})
+
+
 def fits(
     action: Action | None,
     *,
@@ -29,11 +32,16 @@ def fits(
     stream_id: int | None,
     status: str,
     muted: bool = False,
+    hard_rule: bool = False,
 ) -> bool:
     """Whether a suggestion names a control the issue's page shows: an ignore rule needs a log
     pattern of a stream not resolved, only an issue not resolved can be marked resolved, and a
-    muted issue shows Unmute in place of Mute."""
+    muted issue shows Unmute in place of Mute. A hard rule is never offered an ignore: the
+    suggestion is the model's, which a log line can steer, and pressing it would silence the one
+    alert that does not depend on the model."""
     if action is None or action is Action.NONE:
+        return False
+    if hard_rule and action in _IGNORES:
         return False
     if action is Action.IGNORE_PATTERN:
         return kind == "log" and stream_id is not None and status != "resolved"

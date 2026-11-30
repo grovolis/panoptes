@@ -19,7 +19,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from sqlalchemy import ColumnElement, and_, delete, func, not_, select, update
+from sqlalchemy import ColumnElement, and_, delete, func, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
@@ -231,9 +231,6 @@ class _Place:
     # The topics, in lower case, of its issues that are not of the source as a whole: what links
     # it to places on other hosts.
     topics: set[str] = field(default_factory=set)
-    # Whether every issue queued here has such a topic, which a cool-down by topic needs, so that
-    # a topic never carries an unrelated problem of the place into a message without its own.
-    all_topical: bool = True
 
     @property
     def where(self) -> ColumnElement[bool]:
@@ -431,8 +428,6 @@ async def _read_queue(conn: AsyncConnection, now_ms: int) -> tuple[list[_Place],
         # Lowered by SQLite, as the folds compare topics, so that both agree on what is shared.
         if row.topic_key and not row.source_wide:
             place.topics.add(row.topic_key)
-        else:
-            place.all_topical = False
     return list(places.values()), dropped
 
 
@@ -449,43 +444,23 @@ def _alert_issue(issue_id: int, title: str, verdict: object, topic: str | None) 
 
 
 async def _cooling(conn: AsyncConnection, place: _Place, since_ms: int) -> int | None:
-    """The latest alert message made after `since_ms` about this place, or, when every issue
-    queued here has a topic, one that holds each of those topics on an issue of this place's
-    source, not of the source as a whole, if any."""
+    """The latest alert message made after `since_ms` that already names this place.
+
+    A topic never cools a place on its own: it is the model's, and a log line in one stream can
+    steer it to a generic one that another stream's problem, a hard rule's too, then takes. Places
+    sharing a topic in the same pass are merged into one message, which names every one of them.
+    """
     n, ni = notifications.c, notification_issues.c
-    i = issues.c
-    recent = and_(n.kind == "alert", n.created_ms > since_ms)
-    latest = (n.created_ms.desc(), n.id.desc())
     found = await conn.execute(
-        select(n.created_ms, n.id)
+        select(n.id)
         .join(notification_issues, ni.notification_id == n.id)
         .join(issues, issues.c.id == ni.issue_id)
-        .where(recent, place.where)
-        .order_by(*latest)
+        .where(n.kind == "alert", n.created_ms > since_ms, place.where)
+        .order_by(n.created_ms.desc(), n.id.desc())
         .limit(1)
     )
-    candidates = list(found)
-    if place.topics and place.all_topical:
-        topic = func.lower(i.topic)
-        found = await conn.execute(
-            select(n.created_ms, n.id)
-            .join(notification_issues, ni.notification_id == n.id)
-            .join(issues, issues.c.id == ni.issue_id)
-            .where(
-                recent,
-                i.source_id == place.source_id,
-                topic.in_(sorted(place.topics)),
-                not_(source_wide(i)),
-            )
-            .group_by(n.id)
-            .having(func.count(topic.distinct()) == len(place.topics))
-            .order_by(*latest)
-            .limit(1)
-        )
-        candidates += list(found)
-    if not candidates:
-        return None
-    return int(max(candidates, key=lambda row: (row.created_ms, row.id)).id)
+    notification_id = found.scalar()
+    return None if notification_id is None else int(notification_id)
 
 
 async def _attach(conn: AsyncConnection, notification_id: int, issue_ids: Sequence[int]) -> None:

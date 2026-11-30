@@ -177,7 +177,8 @@ def test_invalid_trusted_proxies_are_one_plain_sentence(value: str) -> None:
         load_settings({"PANOPTES_TRUSTED_PROXIES": value})
     assert str(e.value) == (
         "PANOPTES_TRUSTED_PROXIES must be IP addresses or networks separated by commas, such as "
-        f"172.18.0.2 or 172.18.0.0/16 (got {value!r})."
+        f"172.18.0.2 or 172.18.0.0/16, but not networks that individually or together cover every "
+        f"address (got {value!r})."
     )
 
 
@@ -187,6 +188,29 @@ def test_trusting_every_address_is_refused(value: str) -> None:
     with pytest.raises(StartupError) as e:
         load_settings({"PANOPTES_TRUSTED_PROXIES": value})
     assert "PANOPTES_TRUSTED_PROXIES must be IP addresses or networks" in str(e.value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "0.0.0.0/1,128.0.0.0/1",
+        "::/1,8000::/1",
+        "::ffff:0.0.0.0/97,::ffff:128.0.0.0/97",
+        "10.0.0.0/8,0.0.0.0/2,64.0.0.0/2,128.0.0.0/1",
+    ],
+)
+def test_networks_that_together_cover_every_address_are_refused(value: str) -> None:
+    with pytest.raises(StartupError) as e:
+        load_settings({"PANOPTES_TRUSTED_PROXIES": value})
+    assert "or together cover every address" in str(e.value)
+    assert value not in str(e.value).split("(got")[0]
+
+
+def test_ordinary_lists_are_still_accepted() -> None:
+    value = "172.16.0.0/12,10.0.0.0/8"
+    assert load_settings({"PANOPTES_TRUSTED_PROXIES": value}).trusted_proxies == value
+    halves = "0.0.0.0/1,::/1"
+    assert load_settings({"PANOPTES_TRUSTED_PROXIES": halves}).trusted_proxies == halves
 
 
 def test_secret_key_is_unset_by_default() -> None:

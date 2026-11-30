@@ -85,6 +85,29 @@ test("a refused sign-in shows the server's sentence and keeps the user name", as
   expect(screen.getByLabelText("Code from your authenticator")).toHaveValue("");
 });
 
+test("the password is read from its field at submit, not held in state", async () => {
+  const fetched = await openSignIn({
+    "POST /api/auth/sign-in": {
+      status: 401,
+      body: { detail: "The user name, password or code is not right." },
+    },
+  });
+  const field = screen.getByLabelText("Password");
+  expect(field).toHaveAttribute("type", "password");
+  // A value set with no input event reaches the request only if the field is read at submit.
+  (field as HTMLInputElement).value = "typed outside any handler";
+  fill("User name", "owner");
+  fill("Code from your authenticator", "123456");
+  press("Sign in");
+  expect(await screen.findByRole("alert")).toBeInTheDocument();
+  expect(fetched.to("POST /api/auth/sign-in")[0]?.body).toEqual({
+    username: "owner",
+    password: "typed outside any handler",
+    code: "123456",
+  });
+  expect(screen.getByLabelText("Password")).toHaveValue("");
+});
+
 test("signing in with an authenticator code goes to the home page with no notice", async () => {
   await openSignIn({
     "POST /api/auth/sign-in": {

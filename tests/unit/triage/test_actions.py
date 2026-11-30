@@ -57,3 +57,10 @@ def test_no_ignore_on_a_resolved_issue_and_no_mute_on_a_muted_one() -> None:
     for mute in (Action.MUTE_HOUR, Action.MUTE_DAY, Action.MUTE_WEEK):
         assert not fits(mute, kind="log", stream_id=1, status="open", muted=True)
         assert fits(mute, kind="log", stream_id=1, status="open", muted=False)
+
+
+def test_a_hard_rule_is_never_offered_an_ignore() -> None:
+    for ignore in (Action.IGNORE_PATTERN, Action.PIN_IGNORE):
+        assert not fits(ignore, kind="log", stream_id=1, status="open", hard_rule=True)
+        assert fits(ignore, kind="log", stream_id=1, status="open", hard_rule=False)
+    assert fits(Action.MUTE_DAY, kind="observation", stream_id=1, status="open", hard_rule=True)

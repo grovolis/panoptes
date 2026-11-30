@@ -52,6 +52,8 @@ class FakeContainer:
     finished_at: str = NEVER
     log_driver: str = "json-file"
     tty: bool = False
+    # As Docker gives it in an inspection, which the agent leaves out.
+    env: list[str] = field(default_factory=lambda: ["PATH=/usr/bin", "TZ=UTC"])
     lines: list[tuple[int, bool, bytes]] = field(default_factory=list)
 
     def summary(self) -> dict[str, Any]:
@@ -81,7 +83,12 @@ class FakeContainer:
             "Image": self.image_id,
             "RestartCount": self.restart_count,
             "State": state,
-            "Config": {"Image": self.image, "Labels": self.labels, "Tty": self.tty},
+            "Config": {
+                "Image": self.image,
+                "Labels": self.labels,
+                "Tty": self.tty,
+                "Env": self.env,
+            },
             "HostConfig": {"LogConfig": {"Type": self.log_driver, "Config": {}}},
         }
 

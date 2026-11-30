@@ -16,6 +16,7 @@ from panoptes.config import Settings
 from panoptes.db import schema
 from panoptes.sources.docker import DockerSource
 from panoptes.sources.home_assistant import VIEW_ENTRIES, HomeAssistantSource
+from panoptes.store.secrets import put_secret
 from panoptes.store.settings import PipelineSettings
 from seed import DAY, MIN, Seed
 
@@ -84,6 +85,16 @@ async def test_the_last_fifteen_minutes_by_default_oldest_first(hub: Hub) -> Non
     assert [e["stderr"] for e in body["events"]] == [False, True, False]
     assert body["truncated"] is False
     assert {method for method, _ in hub.fake.requests} == {"GET"}
+
+
+async def test_the_view_redacts_a_secret_the_hub_holds(hub: Hub) -> None:
+    held = "plainpath" + "segment" + "0043"
+    async with hub.app.state.engine.begin() as conn:
+        await put_secret(conn, BOX, "heartbeat_url", f"https://ping.example.test/{held}", 0)
+    hub.log(1 * MIN, f"GET /{held} 200")
+    body = await hub.logs()
+    assert held not in str(body)
+    assert texts(await hub.logs(q=held)) == []
 
 
 async def test_logs_api_redacts_and_filters_on_redacted_text(hub: Hub) -> None:

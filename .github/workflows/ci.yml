@@ -171,6 +171,28 @@ jobs:
       - name: End-to-end test linux/amd64
         run: scripts/e2e.sh panoptes:ci-amd64 linux/amd64
 
+  # Needs the network, and a new advisory can appear overnight, so it is a job of its own and not
+  # part of `make check`. The exceptions it honours are in audit-exceptions.toml.
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.7"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: web/package.json
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: uv sync --frozen
+      - run: make audit
+
   secrets:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

@@ -181,6 +181,20 @@ def test_from_json_refuses_what_is_not_a_message(value: object) -> None:
         Message.from_json(value)
 
 
+def test_a_reference_link_is_broken_in_plain_text() -> None:
+    m = Message(
+        "T",
+        (
+            Section(None, "[1]: https://evil.example.test", True),
+            Section(None, "[Reset password][1] or [here][]", True),
+        ),
+        None,
+    )
+    body = render(m, "text")[1]
+    assert "]:" not in body and "][" not in body
+    assert "]\u200b:" in body and "]\u200b[" in body
+
+
 def test_a_masked_link_is_broken_in_plain_text() -> None:
     # Discord and others render Markdown links even from plain text.
     m = Message("T", (Section(None, "see [docs](http://example.org) ](x)", True),), None)

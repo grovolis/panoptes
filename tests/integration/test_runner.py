@@ -422,6 +422,20 @@ async def test_a_regex_rule_reads_only_the_redacted_text(env: Env) -> None:
     assert (s.known_or_ignored, s.new_issues) == (0, 1)
 
 
+async def test_a_secret_the_hub_holds_never_reaches_the_database(env: Env) -> None:
+    # Shaped like nothing the rules know, as a token a webhook channel's address carries.
+    held = "plainpath" + "segment" + "0042"
+    async with env.engine.begin() as conn:
+        await put_secret(conn, BOX, "channel_url.9", f"json://hooks.example.test/{held}", T0)
+    app = env.fake.add("app")
+    await env.run(T0)
+    env.fake.log(app, [err(f"notify failed for {held} after retries")])
+    await env.run(T0 + 5 * MIN)
+    texts = [row.text for row in await env.rows(schema.issue_samples)]
+    titles = [row.title for row in await env.issues()]
+    assert texts and not any(held in text for text in texts + titles)
+
+
 async def test_a_regex_rule_reads_only_the_start_of_a_long_event(env: Env) -> None:
     app = env.fake.add("app")
     await env.run(T0)

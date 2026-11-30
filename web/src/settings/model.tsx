@@ -374,6 +374,17 @@ export function JobFields(props: {
   );
 }
 
+function KeyMoves(props: { job: Job; saved: ModelSettings; form: Form }) {
+  const { saved, form, job } = props;
+  if (!saved[job].key_set || !addressMoved(saved, form, job)) return null;
+  return (
+    <p class="hint">
+      Saving the new address removes the stored key, so that it is never sent to
+      another server. Type the key again for the new address.
+    </p>
+  );
+}
+
 // A key typed and not yet saved, which the form around the field saves with
 // its own Save, so that it is not lost when the page or the step moves on.
 export type PendingKey = { current: (() => Promise<boolean>) | null };
@@ -399,6 +410,9 @@ export function KeyField(props: {
   pending?: PendingKey;
   // Told the state of the field, never what is in it.
   onStatus?: (status: KeyStatus) => void;
+  // The address the key is for, for a provider whose address is the owner's
+  // and not saved yet: the hub keeps such a key for one address alone.
+  address?: string | null;
 }) {
   const field = useRef<HTMLInputElement>(null);
   const [typed, setTyped] = useState(false);
@@ -425,6 +439,7 @@ export function KeyField(props: {
     try {
       const answer = await api<{ key_set: boolean }>("PUT", path, {
         key: sent,
+        ...(props.address == null ? {} : { base_url: props.address }),
       });
       onStatus?.("none");
       setReplacing(false);
@@ -636,6 +651,22 @@ function jobChanges(
   return Object.keys(changed).length === 0 ? null : changed;
 }
 
+// A job kept on its provider and sent to another address. The hub keeps a key
+// for that one address, so a key typed with the new address goes after it,
+// whether or not one was stored before.
+function addressMoved(saved: ModelSettings, form: Form, job: Job): boolean {
+  return (
+    form[job].preset === saved[job].preset &&
+    (form[job].base_url ?? "") !== (saved[job].base_url ?? "")
+  );
+}
+
+function addressMoves(saved: ModelSettings, form: Form): boolean {
+  return (
+    addressMoved(saved, form, "triage") || addressMoved(saved, form, "digest")
+  );
+}
+
 function changesOf(saved: ModelSettings, form: Form): Record<string, unknown> {
   const body: Record<string, unknown> = {};
   for (const job of ["triage", "digest"] as const) {
@@ -808,8 +839,11 @@ export function ModelProviders() {
     setErrors(missing);
     if (Object.keys(missing).length > 0) return;
     const body = changesOf(saved, form);
+    // The hub forgets a key when its job moves to a new address, so a key typed
+    // with the new address is sent after it, for that address.
+    const moving = addressMoves(saved, form);
     void run(async () => {
-      if (!(await savePendingKeys([triageKey, digestKey]))) {
+      if (!moving && !(await savePendingKeys([triageKey, digestKey]))) {
         setError(KEY_NOT_SAVED);
         return;
       }
@@ -821,6 +855,10 @@ export function ModelProviders() {
         setSaved(answer);
         setForm(formOf(answer));
         setKeys((was) => ({ ...was, ...keysOf(answer) }));
+        if (moving && !(await savePendingKeys([triageKey, digestKey]))) {
+          setError(KEY_NOT_SAVED);
+          return;
+        }
         // A key refused before and not typed again is given up by this Save:
         // its refusal stays under its field.
         setTriageKeyStatus((was) => (was === "refused" ? "none" : was));
@@ -886,6 +924,7 @@ export function ModelProviders() {
             }}
           />
           {keyFor("triage")}
+          <KeyMoves job="triage" saved={saved} form={form} />
         </div>
       </Panel>
       <Panel title="Digest">
@@ -900,6 +939,7 @@ export function ModelProviders() {
             }}
           />
           {keyFor("digest")}
+          <KeyMoves job="digest" saved={saved} form={form} />
           <div class="fields">
             <SelectField
               label="Effort"

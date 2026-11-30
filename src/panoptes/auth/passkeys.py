@@ -46,6 +46,10 @@ CHALLENGE_MS = 5 * 60 * 1000
 # For each purpose, so that sign-in attempts from anyone cannot push out a signed-in owner's
 # register or confirm challenge.
 MAX_CHALLENGES = 100
+# For each address or session: one asking again and again pushes out its own oldest, so that a
+# flood from one address cannot push out the owner's challenge while they are at the
+# authenticator.
+MAX_PER_BINDING = 5
 CHALLENGE_BYTES = 32
 PURPOSES = frozenset({"sign-in", "register", "confirm"})
 
@@ -151,6 +155,13 @@ class Challenges:
             key: held for key, held in self._held.items() if not self._expired(held, now_ms)
         }
         # Dicts keep their insertion order, so the first of a purpose is its oldest.
+        mine = [
+            key
+            for key, held in self._held.items()
+            if held.purpose == purpose and held.bound == bound
+        ]
+        for key in mine[: max(len(mine) - MAX_PER_BINDING + 1, 0)]:
+            del self._held[key]
         same = [key for key, held in self._held.items() if held.purpose == purpose]
         for key in same[: max(len(same) - MAX_CHALLENGES + 1, 0)]:
             del self._held[key]

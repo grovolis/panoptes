@@ -28,3 +28,4 @@ web/*.tsbuildinfo
 .idea/
 .vscode/
 .DS_Store
+.hypothesis/
