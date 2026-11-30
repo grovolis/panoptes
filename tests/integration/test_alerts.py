@@ -22,6 +22,7 @@ from panoptes.store.notify import (
     Assignment,
     add_channel,
     claim_due,
+    create_notification,
     record_attempt,
     set_notification_settings,
 )
@@ -757,12 +758,14 @@ async def test_a_single_place_message_is_unchanged(engine: AsyncEngine, place: P
     assert (row.source_id, row.stream_id) == (place.source, worker)
 
 
-async def open_window(engine: AsyncEngine, *, settled_ms: int | None = None) -> int:
+async def open_window(
+    engine: AsyncEngine, *, settled_ms: int | None = None, end_ms: int = T
+) -> int:
     async with engine.begin() as conn:
         window_id: int = (
             await conn.execute(
                 sa.insert(schema.maintenance_windows)
-                .values(start_ms=T - H, end_ms=T, limit_ms=T + H, settled_ms=settled_ms)
+                .values(start_ms=T - H, end_ms=end_ms, limit_ms=T + H, settled_ms=settled_ms)
                 .returning(schema.maintenance_windows.c.id)
             )
         ).scalar_one()
@@ -833,7 +836,8 @@ async def test_a_window_nothing_settled_stops_holding_after_its_limit_and_grace(
     engine: AsyncEngine, place: Place
 ) -> None:
     issue = await place.alerting(await place.stream("worker"), "ERROR first")
-    await link(engine, issue, await open_window(engine))
+    # Ending at its limit, so that it is not settled before the limit and the grace have passed.
+    await link(engine, issue, await open_window(engine, end_ms=T + H))
     # The window's limit is T + H.
     assert (await plan(engine, T + H + GRACE_MS - 1)).messages == 0
     assert (await plan(engine, T + H + GRACE_MS)).messages == 1
@@ -869,3 +873,189 @@ async def test_a_linked_issue_of_a_settled_window_is_not_marked(
     await link(engine, linked, window)
     await place.alert(linked, T)
     assert not await maintenance_alert(engine, linked)
+
+
+# --- settling a window ---------------------------------------------------------------------------
+
+SETTLE = T + GRACE_MS
+
+
+async def upgrade_event(engine: AsyncEngine, window: int, source_id: int) -> None:
+    async with engine.begin() as conn:
+        await conn.execute(
+            sa.insert(schema.maintenance_events).values(
+                window_id=window,
+                source_id=source_id,
+                kind="docker_upgraded",
+                at_ms=T - 30 * MIN,
+                detected_ms=T - 30 * MIN,
+                detail={"from": "1.0.0", "to": "1.1.0", "containers": "3"},
+            )
+        )
+
+
+async def held_alert(
+    engine: AsyncEngine, place: Place, window: int, stream: int, title: str
+) -> int:
+    """An issue linked to the window before its verdict alerts, so that the window held it."""
+    issue = await place.seed.issue(place.source, stream, title, status="new")
+    await link(engine, issue, window)
+    await place.alert(issue, T)
+    return issue
+
+
+async def window_row(engine: AsyncEngine, window: int) -> Any:
+    [row] = await rows(
+        engine, schema.maintenance_windows, schema.maintenance_windows.c.id == window
+    )
+    return row
+
+
+async def test_settle_sends_one_message_and_dequeues(engine: AsyncEngine, place: Place) -> None:
+    await settings(engine, base_url=BASE)
+    window = await open_window(engine)
+    await upgrade_event(engine, window, place.source)
+    worker = await place.stream("worker")
+    a = await held_alert(engine, place, window, worker, "ERROR first")
+    b = await held_alert(engine, place, window, worker, "ERROR second")
+    stopped = await place.seed.issue(place.source, worker, "ERROR gone", status="resolved")
+    await link(engine, stopped, window)
+    assert (await plan(engine, SETTLE - 1)).messages == 0
+    tally = await plan(engine, SETTLE)
+    assert tally.messages == 1
+    [message] = await alerts(engine)
+    assert (
+        message.title
+        == f"{source_label('docker_local', 'nas')}: Docker upgraded, 3 issues followed"
+    )
+    assert (message.source_id, message.stream_id) == (None, None)
+    assert await covered(engine, message.id) == {a: "sent", b: "sent"}
+    assert await rows(engine, schema.alert_queue) == []
+    _, body = render(Message.from_json(message.message), "text")
+    assert "3 issues began on 1 host in the 15 minutes after; 1 have stopped" in body
+    assert "Still happening:" in body
+    row = await window_row(engine, window)
+    assert (row.settled_ms, row.notification_id) == (SETTLE, message.id)
+    # Settled once only.
+    assert (await plan(engine, SETTLE + MIN)).messages == 0
+    assert len(await alerts(engine)) == 1
+
+
+async def test_settle_counts_against_the_hour_before_the_rest_of_the_queue(
+    engine: AsyncEngine, place: Place
+) -> None:
+    await settings(engine, alerts_per_hour=1)
+    window = await open_window(engine)
+    await upgrade_event(engine, window, place.source)
+    await held_alert(engine, place, window, await place.stream("worker"), "ERROR held")
+    free = await place.alerting(await place.stream("web"), "ERROR free", at_ms=SETTLE)
+    tally = await plan(engine, SETTLE)
+    assert (tally.messages, tally.held) == (1, 1)
+    assert [r.issue_id for r in await rows(engine, schema.alert_queue)] == [free]
+
+
+async def test_settle_nothing_would_alert_sends_nothing(engine: AsyncEngine, place: Place) -> None:
+    window = await open_window(engine)
+    await upgrade_event(engine, window, place.source)
+    worker = await place.stream("worker")
+    quiet = await place.seed.issue(place.source, worker, "ERROR quiet", status="open")
+    await link(engine, quiet, window)
+    assert (await plan(engine, SETTLE)).messages == 0
+    assert await alerts(engine) == []
+    row = await window_row(engine, window)
+    assert (row.settled_ms, row.notification_id) == (SETTLE, None)
+
+
+async def test_settle_waits_for_room_under_cap(engine: AsyncEngine, place: Place) -> None:
+    await settings(engine, alerts_per_hour=1)
+    window = await open_window(engine)
+    await upgrade_event(engine, window, place.source)
+    held = await held_alert(engine, place, window, await place.stream("worker"), "ERROR held")
+    await place.alerting(await place.stream("web"), "ERROR first", at_ms=T)
+    assert (await plan(engine, T)).messages == 1
+    # No room in the hour: the window stays as it is, its alert still waiting.
+    assert (await plan(engine, SETTLE)).messages == 0
+    assert (await window_row(engine, window)).settled_ms is None
+    assert [r.issue_id for r in await rows(engine, schema.alert_queue)] == [held]
+    # With room again, the window settles into its one message.
+    assert (await plan(engine, T + H + 1)).messages == 1
+    [_, message] = await alerts(engine)
+    assert await covered(engine, message.id) == {held: "sent"}
+    assert (await window_row(engine, window)).notification_id == message.id
+
+
+async def test_a_window_held_past_its_limit_lets_its_alerts_go_under_the_cap(
+    engine: AsyncEngine, place: Place
+) -> None:
+    await settings(engine, alerts_per_hour=1)
+    window = await open_window(engine)
+    await upgrade_event(engine, window, place.source)
+    held = await held_alert(engine, place, window, await place.stream("worker"), "ERROR held")
+    # A message sent just before every pass keeps the window from ever finding room.
+    async with engine.begin() as conn:
+        await create_notification(
+            conn,
+            "alert",
+            Message("Busy", (), None),
+            now_ms=T + H + GRACE_MS - MIN,
+            channels=[],
+        )
+    # Past the limit and the grace, the alert is ordinary again and held by the cap like any other.
+    tally = await plan(engine, T + H + GRACE_MS)
+    assert (tally.messages, tally.held) == (0, 1)
+    [queued] = await rows(engine, schema.alert_queue)
+    assert (queued.issue_id, queued.held_since_ms) == (held, T + H + GRACE_MS)
+    assert (await window_row(engine, window)).settled_ms is None
+
+
+async def test_settle_leaves_out_muted_and_counts_owner_resolved(
+    engine: AsyncEngine, place: Place
+) -> None:
+    window = await open_window(engine)
+    await upgrade_event(engine, window, place.source)
+    worker = await place.stream("worker")
+    still = await held_alert(engine, place, window, worker, "ERROR still")
+    muted = await held_alert(engine, place, window, worker, "ERROR muted")
+    resolved = await held_alert(engine, place, window, worker, "ERROR resolved")
+    async with engine.begin() as conn:
+        assert await actions.set_mute(conn, muted, T + 2 * H, now_ms=T)
+        assert await actions.resolve(conn, resolved, T)
+    tally = await plan(engine, SETTLE)
+    assert (tally.messages, tally.dropped) == (1, 2)
+    [message] = await alerts(engine)
+    assert await covered(engine, message.id) == {still: "sent"}
+    assert await rows(engine, schema.alert_queue) == []
+    _, body = render(Message.from_json(message.message), "text")
+    assert "3 issues began on 1 host in the 15 minutes after; 1 have stopped" in body
+
+
+async def test_settle_after_the_alerts_went_out_says_all_stopped(
+    engine: AsyncEngine, place: Place
+) -> None:
+    window = await open_window(engine)
+    await upgrade_event(engine, window, place.source)
+    held = await held_alert(engine, place, window, await place.stream("worker"), "ERROR held")
+    async with engine.begin() as conn:
+        assert await actions.resolve(conn, held, T)
+    assert (await plan(engine, SETTLE)).messages == 1
+    [message] = await alerts(engine)
+    assert await covered(engine, message.id) == {}
+    _, body = render(Message.from_json(message.message), "text")
+    assert "All 1 have stopped." in body
+
+
+async def test_settled_message_gives_alert_sent_events(
+    engine: AsyncEngine, box: SecretBox, place: Place, fake_webhook: FakeWebhook
+) -> None:
+    await channel(engine, box, fake_webhook.url())
+    window = await open_window(engine)
+    await upgrade_event(engine, window, place.source)
+    held = await held_alert(engine, place, window, await place.stream("worker"), "ERROR held")
+    await plan(engine, SETTLE)
+    assert await deliver_due(engine, box, SETTLE, clock=lambda: SETTLE + 5) == 1
+    [post] = fake_webhook.posts
+    assert "Docker upgraded" in str(post)
+    [message] = await alerts(engine)
+    assert [(r.issue_id, r.at_ms, dict(r.detail)) for r in await alert_sent_events(engine)] == [
+        (held, SETTLE + 5, {"notification_id": message.id})
+    ]

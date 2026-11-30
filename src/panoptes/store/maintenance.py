@@ -2,11 +2,12 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import Select, and_, exists, false, func, insert, or_, select, update
+from sqlalchemy import Select, and_, case, exists, false, func, insert, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlalchemy.sql.elements import ColumnElement
 
 from panoptes.db.schema import alert_queue, issues, maintenance_events, maintenance_windows, sources
+from panoptes.pipeline.lifecycle import Status
 from panoptes.pipeline.maintenance import (
     GRACE_MS,
     HOST_WIDE,
@@ -33,6 +34,19 @@ class EventRef:
     # The source as the owner sees it, as alerts name it.
     host: str
     detail: Mapping[str, str]
+
+
+@dataclass(frozen=True)
+class SettledWindow:
+    id: int
+    events: Sequence[EventRef]
+    # The issues it links: all of them, those resolved since, those open, and on how many sources.
+    began: int
+    stopped: int
+    still: int
+    hosts: int
+    # Those whose alert it held back, which is what makes it worth a message.
+    would_alert: int
 
 
 def unsettled_windows(now_ms: int) -> Select[tuple[int]]:
@@ -259,3 +273,79 @@ async def recent_events(conn: AsyncConnection, *, since_ms: int) -> list[EventRe
     ]
     found.reverse()
     return found
+
+
+async def due_windows(conn: AsyncConnection, now_ms: int) -> list[int]:
+    # Past its limit and grace a window no longer holds anything, but it is still settled, so
+    # that its counts are told and it ages off like any other.
+    rows = await conn.execute(
+        select(maintenance_windows.c.id)
+        .where(
+            maintenance_windows.c.settled_ms.is_(None),
+            maintenance_windows.c.end_ms + GRACE_MS <= now_ms,
+        )
+        .order_by(maintenance_windows.c.id)
+    )
+    return [r.id for r in rows]
+
+
+async def _window_events(conn: AsyncConnection, window_id: int) -> list[EventRef]:
+    from panoptes.store.views import source_label
+
+    rows = await conn.execute(
+        select(
+            maintenance_events.c.kind,
+            maintenance_events.c.at_ms,
+            maintenance_events.c.source_id,
+            maintenance_events.c.detail,
+            sources.c.kind.label("source_kind"),
+            sources.c.name.label("source_name"),
+        )
+        .join(sources, sources.c.id == maintenance_events.c.source_id)
+        .where(maintenance_events.c.window_id == window_id)
+        .order_by(maintenance_events.c.at_ms, maintenance_events.c.id)
+    )
+    return [
+        EventRef(
+            r.kind,
+            r.at_ms,
+            r.source_id,
+            source_label(r.source_kind, r.source_name),
+            {k: v for k, v in (r.detail or {}).items() if isinstance(v, str)},
+        )
+        for r in rows
+    ]
+
+
+async def settle_counts(conn: AsyncConnection, window_id: int) -> SettledWindow:
+    resolved = issues.c.status == Status.RESOLVED
+    counts = (
+        await conn.execute(
+            select(
+                func.count(),
+                func.coalesce(func.sum(case((resolved, 1), else_=0)), 0),
+                func.count(func.distinct(issues.c.source_id)),
+                func.coalesce(func.sum(case((issues.c.maintenance_alert, 1), else_=0)), 0),
+            ).where(issues.c.maintenance_id == window_id)
+        )
+    ).one()
+    began, stopped, hosts, would_alert = (int(value) for value in counts)
+    return SettledWindow(
+        id=window_id,
+        events=tuple(await _window_events(conn, window_id)),
+        began=began,
+        stopped=stopped,
+        still=began - stopped,
+        hosts=hosts,
+        would_alert=would_alert,
+    )
+
+
+async def mark_settled(
+    conn: AsyncConnection, window_id: int, now_ms: int, notification_id: int | None
+) -> None:
+    await conn.execute(
+        update(maintenance_windows)
+        .where(maintenance_windows.c.id == window_id)
+        .values(settled_ms=now_ms, notification_id=notification_id)
+    )
