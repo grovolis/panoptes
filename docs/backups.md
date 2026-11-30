@@ -83,3 +83,94 @@ To go back to the version you ran before an upgrade:
 3. In `compose.yaml`, set `image` to the tag you ran before, and start it with `docker compose up -d`.
 
 The older version cannot read the upgraded database, which is why the copy made before the upgrade is the way back. Whatever the newer version recorded after the upgrade is lost.
+
+## Rebuilding from an exported file
+
+The copies above hold everything, but they live on the same disk as the hub. If that disk is lost with its copies, a configuration file exported beforehand gets a new hub watching the same things again in a few minutes: a new hub, the file, and the secrets typed again. The file is for rebuilding your own hub, not for sharing a setup.
+
+### What is in the file
+
+Everything you set up and chose, by name:
+
+- the pipeline, model and notification settings, every one of them, changed or not;
+- the hosts: the local Docker host (whether it is watched, and its network), each Docker host read through an agent (its name, address, port and network) and Home Assistant (its name, address and network), each with whether it was turned on;
+- the streams you pinned or wrote a rule for, by their host and their name;
+- the channels, each with its name, kind, what it takes and whether it was turned on;
+- the ignore rules;
+- whether a heartbeat address was set.
+
+It is YAML, and starts with two comments saying which version wrote it and that it holds no secret. An example, shortened (a real file lists every setting, one to a line):
+
+```yaml
+# Panoptes configuration, exported 2026-11-30 from version 0.1.0.
+# It holds no password, key, token or address of a channel: you type those again after restoring.
+format: 1
+settings:
+  pipeline: {interval_seconds: 300, learning_days: 3}
+  model: {privacy: strict}
+  notifications: {digest_time: '07:30'}
+hosts:
+- {kind: docker_agent, name: Kitchen Pi, enabled: true, network: Home, address: 192.0.2.10, port: 7267}
+- {kind: home_assistant, name: House, enabled: true, network: Home, url: 'https://ha.example.test:8123'}
+streams:
+- {host: Kitchen Pi, key: grafana, pin: digest}
+channels:
+- {name: Phone, kind: pushover, alerts: true, digest: false, notices: true, enabled: true}
+ignore_rules:
+- {kind: stream, host: Kitchen Pi, stream: watchtower, note: Noisy by design}
+- {kind: regex, host: null, stream: null, value: 'health ?check', note: null}
+- {kind: title, host: Kitchen Pi, stream: backup, value: 'ERROR job <n> failed', note: null}
+heartbeat: true
+```
+
+The text of a pattern rule and of a title rule is under `value`.
+
+### What is not in the file, and why
+
+- **No secret of any kind**: no provider key, Home Assistant token, agent token or certificate, channel address (which holds the channel's password or token) or heartbeat address, and no hash of any of them. The file can be kept anywhere, and a lost copy gives nobody a way into your hub or your channels.
+- **No history**: no issues, verdicts, topics, logs, runs, spending, digests or deliveries. A rebuilt hub starts fresh and learns its hosts again.
+- **Not the account**: no user name, password, authenticator, recovery codes or passkeys. The new hub's setup wizard makes the account first, as on any new hub.
+
+An ignore rule made with Ignore on an issue matches that issue's exact pattern, which cannot be carried to another hub, so the file holds it as a title rule: it ignores the lines of its stream whose title, the pattern as the Issues page shows it, is the rule's text. Two patterns can share a title, so a title rule can ignore a little more than the press it came from. A rule whose issue is gone is left out, and the export says how many were.
+
+### Exporting
+
+Export from the Rebuild page under Settings, which downloads `panoptes-config-<date>.yaml`, or from the command line, which prints the file and says on standard error what it holds:
+
+```sh
+docker compose exec -T panoptes panoptes export-config > panoptes-config.yaml
+```
+
+Export again after you change something you would want back, and keep the file away from the hub's disk.
+
+### Restoring
+
+A file is restored only into a new hub, one whose setup has not been finished and that holds nothing added by hand. A hub already in use refuses it, and a file is never merged into one. The whole file is checked first, by the same checks the settings pages make, and then written all at once or not at all: a refusal names each problem by its place in the file, such as `hosts[2].port`, and writes nothing.
+
+**In the setup wizard**, which is the way to prefer: start a new hub, make the account and its second factor, then choose Restore from a file. The wizard shows what the file will set up, writes it when you confirm, and then lists what still needs a secret.
+
+**From the command line**, `import-config` does the same while setup is not finished, and leaves the account and finishing to the wizard. Run it only on a hub that has started once, so that its local Docker host is there to restore onto, and that is then stopped, so that a running hub is not left unaware of what was written:
+
+```sh
+docker compose up -d
+docker compose stop panoptes
+docker compose run --rm --no-deps -v ./panoptes-config.yaml:/config.yaml:ro panoptes import-config /config.yaml
+docker compose up -d
+```
+
+The file must be readable by the user Panoptes runs as (uid 10001). When the new hub watches no local Docker host, what the file says of the local host's streams is left out, and the summary says how many were.
+
+### After restoring
+
+Everything that needs a secret comes back turned off, since it cannot work without one:
+
+- **The model keys.** Triage and the digest run without the model until each key is typed again on the Model providers page.
+- **The channels.** Type each channel's address again on the Notifications page.
+- **Home Assistant.** Type its token again on the Hosts page.
+- **The heartbeat.** Type the monitor's address again on the Heartbeat page.
+
+Each one given its secret turns on again if it was on when the file was exported, and stays off if it was off. A channel or Home Assistant cannot be turned on by hand before its secret is typed.
+
+**Each Docker host read through an agent** comes back waiting for pairing, with a new token, since the old token went with the old hub. On the Hosts page, choose Show the snippet again, replace the agent's service on its host with the new snippet and restart it, then choose Continue and pair it by its fingerprint as when it was first added. Until the agent runs with the new token it refuses the new hub. A host that was off when the file was exported stays off after pairing.
+
+The pins and rules of a host's streams are kept until the host first lists each stream, and apply from that stream's first read. Every restored host starts its learning afresh; the local Docker host keeps the learning it began when the hub first started.

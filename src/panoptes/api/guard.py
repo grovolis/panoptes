@@ -73,6 +73,11 @@ IGNORED_EVERY_MS = 60_000
 # Far above any body the web app sends, so that nothing is hashed, parsed or stored for a body
 # that no page would send. The settings route keeps a smaller limit of its own.
 MAX_BODY_BYTES = 65_536
+# A restore carries a whole configuration file, of at most `rebuild.document.MAX_FILE_BYTES`
+# (not imported, since that module imports the routes), with room for its JSON around it.
+MAX_FILE_BYTES = 1_048_576
+RESTORE_BODY_BYTES = MAX_FILE_BYTES + MAX_BODY_BYTES
+RESTORE_PATHS = frozenset({("POST", "/api/setup/restore/check"), ("POST", "/api/setup/restore")})
 
 logger = logging.getLogger(__name__)
 
@@ -187,7 +192,12 @@ def _no_store(send: Send) -> Send:
     return wrapped
 
 
-def _bounded(receive: Receive) -> Receive:
+def _body_limit(request: Request) -> int:
+    restoring = (request.method, request.scope["path"]) in RESTORE_PATHS
+    return RESTORE_BODY_BYTES if restoring else MAX_BODY_BYTES
+
+
+def _bounded(receive: Receive, limit: int) -> Receive:
     # A body with no length, or a lying one, is counted as it arrives.
     received = 0
 
@@ -196,7 +206,7 @@ def _bounded(receive: Receive) -> Receive:
         message = await receive()
         if message["type"] == "http.request":
             received += len(message.get("body", b""))
-            if received > MAX_BODY_BYTES:
+            if received > limit:
                 # An HTTPException, since FastAPI answers any other error from reading a body
                 # with 400.
                 raise HTTPException(status_code=413, detail=TOO_LARGE)
@@ -208,7 +218,7 @@ def _bounded(receive: Receive) -> Receive:
 def _declared_too_large(request: Request) -> bool:
     declared = request.headers.get("content-length", "")
     # `isdigit` alone also takes digits that `int` cannot read, such as a superscript two.
-    return declared.isascii() and declared.isdigit() and int(declared) > MAX_BODY_BYTES
+    return declared.isascii() and declared.isdigit() and int(declared) > _body_limit(request)
 
 
 def _user_values(scope: Scope, header: str) -> list[bytes]:
@@ -289,7 +299,7 @@ class Guard:
             # which routes exist.
             await _refuse(401, SIGN_IN_FIRST)(scope, receive, send)
             return
-        await self.app(scope, _bounded(receive), send)
+        await self.app(scope, _bounded(receive, _body_limit(request)), send)
 
     async def _vouch(
         self, request: Request, session: StoredSession | None, send: Send

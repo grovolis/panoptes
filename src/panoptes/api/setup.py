@@ -1,5 +1,5 @@
-"""The first-start wizard: the account and its second factor, the local Docker host, Home
-Assistant, and done.
+"""The first-start wizard: the account and its second factor, then a configuration restored from
+a file or the local Docker host and Home Assistant, and done.
 
 The account is written only once its second factor is confirmed, so that a wizard abandoned after
 the password leaves nothing behind: until then the step is held in memory, under a cookie of its
@@ -9,12 +9,12 @@ own, and a restarted hub has forgotten it.
 import hmac
 import logging
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, StrictBool, StringConstraints
+from pydantic import BaseModel, StrictBool, StrictStr, StringConstraints
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from panoptes.api.auth import (
@@ -34,12 +34,16 @@ from panoptes.auth.passwords import check_password, hash_password
 from panoptes.auth.sessions import SETUP_COOKIE, new_token, token_hash
 from panoptes.auth.throttle import locked_for_ms
 from panoptes.auth.totp import new_secret, provisioning_uri, qr_data_uri, verify_code
+from panoptes.rebuild.document import ALREADY_IN_USE, DocumentRefused, Problem, read_document
+from panoptes.rebuild.restore import NotFresh, is_fresh, needs, planned, restore_sources
+from panoptes.sources.local import LiveSources
 from panoptes.store.auth import (
     create_account,
     get_failures,
     get_username,
     mark_setup_completed,
     replace_recovery_codes,
+    setup_completed,
 )
 from panoptes.store.pipeline import LocalSource, get_local_source, set_source_enabled
 
@@ -310,3 +314,68 @@ async def finish(request: Request) -> Response:
     async with state.engine.begin() as conn:
         await mark_setup_completed(conn, state.clock())
     return Response(status_code=204)
+
+
+class RestoreFile(BaseModel):
+    # The file's own size is checked by `read_document`, and the guard bounds the body.
+    text: StrictStr
+
+
+def _problems(problems: tuple[Problem, ...]) -> JSONResponse:
+    return JSONResponse(
+        status_code=422,
+        content={"problems": [{"place": p.place, "sentence": p.sentence} for p in problems]},
+    )
+
+
+async def _fresh(request: Request) -> None:
+    async with request.app.state.engine.connect() as conn:
+        if not await is_fresh(conn):
+            raise HTTPException(status_code=409, detail=ALREADY_IN_USE)
+
+
+Fresh = Depends(_fresh)
+
+
+@router.post("/api/setup/restore/check", dependencies=[Fresh])
+async def check_restore(body: RestoreFile, request: Request) -> JSONResponse:
+    try:
+        document = read_document(body.text)
+    except DocumentRefused as refused:
+        return _problems(refused.problems)
+    async with request.app.state.engine.connect() as conn:
+        summary = await planned(conn, document)
+    return JSONResponse({"summary": asdict(summary)})
+
+
+@router.post("/api/setup/restore", dependencies=[Fresh])
+async def write_restore(body: RestoreFile, request: Request) -> JSONResponse:
+    state = request.app.state
+    try:
+        document = read_document(body.text)
+    except DocumentRefused as refused:
+        return _problems(refused.problems)
+    try:
+        async with state.engine.connect() as conn, conn.begin():
+            summary, written = await restore_sources(conn, state.box, document, state.clock())
+    except NotFresh:
+        # Another restore, or something added, between the check and the write.
+        raise HTTPException(status_code=409, detail=ALREADY_IN_USE) from None
+    except DocumentRefused as refused:
+        return _problems(refused.problems)
+    live: LiveSources = state.live_sources
+    for source_id in written:
+        await live.changed(source_id)
+    async with state.engine.connect() as conn:
+        found = await needs(conn)
+    return JSONResponse({"summary": asdict(summary), "needs": [asdict(n) for n in found]})
+
+
+@router.get("/api/setup/restore/needs")
+async def restore_needs(request: Request) -> JSONResponse:
+    async with request.app.state.engine.connect() as conn:
+        # Read after the restore too, and after a reload, until the wizard is finished.
+        if await setup_completed(conn):
+            raise HTTPException(status_code=409, detail=ALREADY_IN_USE)
+        found = await needs(conn)
+    return JSONResponse({"needs": [asdict(n) for n in found]})

@@ -166,6 +166,34 @@ async def get_notification_settings(conn: AsyncConnection) -> NotificationSettin
         return NotificationSettings()
 
 
+def _check_notifications(
+    merged: dict[str, Any], problems: dict[str, str]
+) -> NotificationSettings | None:
+    try:
+        return NotificationSettings.model_validate(merged)
+    except ValidationError as error:
+        # Pydantic's own messages are never used, since they may carry the value.
+        problems |= {
+            str(item["loc"][0]): _SENTENCES.get(str(item["loc"][0]), "Not valid.")
+            for item in error.errors()
+        }
+    return None
+
+
+def notification_problems(values: Mapping[str, object]) -> dict[str, str]:
+    """What is wrong with a whole notifications row, without the database: a sentence for each
+    field, never the value. A name that is not a setting is reported under `.`, since a
+    configuration file may carry a secret as a key."""
+    problems: dict[str, str] = {}
+    known = {
+        name: value for name, value in values.items() if name in NotificationSettings.model_fields
+    }
+    if len(known) != len(values):
+        problems["."] = NOT_A_SETTING
+    _check_notifications(known, problems)
+    return problems
+
+
 async def set_notification_settings(
     conn: AsyncConnection, changes: Mapping[str, object]
 ) -> NotificationSettings:
@@ -177,14 +205,8 @@ async def set_notification_settings(
             merged[name] = value
         else:
             problems[name[:_MAX_NAME_ECHOED]] = NOT_A_SETTING
-    try:
-        checked = NotificationSettings.model_validate(merged)
-    except ValidationError as error:
-        # Pydantic's own messages are never used, since they may carry the value.
-        problems |= {
-            str(item["loc"][0]): _SENTENCES[str(item["loc"][0])] for item in error.errors()
-        }
-    if problems:
+    checked = _check_notifications(merged, problems)
+    if problems or checked is None:
         raise InvalidSettings(problems)
     await set_setting(conn, ROW, checked.model_dump())
     return checked
@@ -278,11 +300,15 @@ async def add_channel(
     name: str,
     kind: str,
     assignment: Assignment,
-    url: str,
+    url: str | None,
     now_ms: int,
     enabled: bool = True,
+    restore_enabled: bool | None = None,
 ) -> Channel:
-    """Add a channel and seal its address. The address must have passed `check_url`."""
+    """Add a channel and seal its address. The address must have passed `check_url`. A channel
+    restored from a file comes with no address, so it is stored off until one is typed."""
+    if url is None:
+        enabled = False
     fields = {
         "name": name,
         "kind": kind,
@@ -308,6 +334,7 @@ async def add_channel(
                 digest=assignment.digest,
                 notices=assignment.notices,
                 enabled=enabled,
+                restore_enabled=restore_enabled,
                 created_ms=now_ms,
             )
         )
@@ -315,7 +342,8 @@ async def add_channel(
         # Another request took the name meanwhile.
         raise InvalidSettings({"name": NAME_TAKEN}) from None
     channel_id = int(result.scalar_one())
-    await put_secret(conn, box, secret_name(channel_id), url, now_ms)
+    if url is not None:
+        await put_secret(conn, box, secret_name(channel_id), url, now_ms)
     return Channel(
         channel_id,
         name,
@@ -365,10 +393,16 @@ async def replace_address(
     conn: AsyncConnection, box: SecretBox, channel_id: int, url: str, now_ms: int
 ) -> bool:
     """Seal a new address for the channel; False when there is no such channel. The address must
-    have passed `check_url`."""
+    have passed `check_url`. A restored channel is turned on or left off as the file had it, now
+    that it has somewhere to send."""
     if await get_channel(conn, channel_id) is None:
         return False
     await put_secret(conn, box, secret_name(channel_id), url, now_ms)
+    await conn.execute(
+        update(channels)
+        .where(channels.c.id == channel_id, channels.c.restore_enabled.is_not(None))
+        .values(enabled=channels.c.restore_enabled, restore_enabled=None)
+    )
     return True
 
 

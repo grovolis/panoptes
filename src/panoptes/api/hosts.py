@@ -113,7 +113,7 @@ def agent_address(value: object) -> str | None:
     return value.lower()
 
 
-def _port(value: object) -> int | None:
+def agent_port(value: object) -> int | None:
     if type(value) is not int or not 1 <= value <= 65_535:
         return None
     return value
@@ -157,7 +157,7 @@ async def add_host(request: Request) -> JSONResponse:
         problems["name"] = NEEDED
     elif (problem := name_problem(body["name"])) is not None:
         problems["name"] = problem
-    port = _port(body.get("port", AGENT_PORT))
+    port = agent_port(body.get("port", AGENT_PORT))
     if port is None:
         problems["port"] = PORT
     network, network_problem = network_of(body.get("network"))

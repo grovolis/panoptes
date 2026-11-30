@@ -10,11 +10,12 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from accounts import Clock, Owner, csrf_headers, sign_in
 from fakes.notify import FakeWebhook
+from panoptes.api.notifications import TYPE_ADDRESS
 from panoptes.config import Settings
 from panoptes.crypto import SecretBox
 from panoptes.notify.addresses import ADDRESS
 from panoptes.store import settings as settings_store
-from panoptes.store.notify import ASSIGNMENT, NAME_TAKEN, channel_url
+from panoptes.store.notify import ASSIGNMENT, NAME_TAKEN, Assignment, add_channel, channel_url
 from panoptes.store.secrets import delete_secret
 
 INVALID = "Some settings are not valid."
@@ -531,3 +532,30 @@ async def test_deliveries_route_lists_failures(
         "sent_ms": None,
         "error": "The channel did not accept the message.",
     }
+
+
+async def test_enable_channel_without_address_refused(
+    signed_in: AsyncClient, engine: AsyncEngine, box: SecretBox
+) -> None:
+    async with engine.begin() as conn:
+        restored = await add_channel(
+            conn,
+            box,
+            name="Phone",
+            kind="apprise",
+            assignment=Assignment(alerts=True, digest=False, notices=False),
+            url=None,
+            now_ms=0,
+            restore_enabled=True,
+        )
+    path = f"{CHANNELS}/{restored.id}"
+    r = await send(signed_in, "PATCH", path, {"enabled": True, "name": "Pager"})
+    assert r.status_code == 409
+    assert r.json()["detail"] == TYPE_ADDRESS == "Type its address to turn it on."
+    [listed] = (await signed_in.get(SETTINGS)).json()["channels"]
+    assert (listed["name"], listed["enabled"], listed["address_set"]) == ("Phone", False, False)
+    # Typing its address turns it on as it was in the file.
+    r = await send(signed_in, "PUT", f"{path}/address", {"url": URL})
+    assert r.status_code == 204
+    [listed] = (await signed_in.get(SETTINGS)).json()["channels"]
+    assert (listed["enabled"], listed["address_set"]) == (True, True)

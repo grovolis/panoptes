@@ -27,6 +27,7 @@ from panoptes.api import (
     model,
     notifications,
     passkeys,
+    rebuild,
     setup,
     streams,
 )
@@ -249,6 +250,7 @@ def create_app(
     app.include_router(model.router)
     app.include_router(notifications.router)
     app.include_router(heartbeat.router)
+    app.include_router(rebuild.router)
     app.include_router(hosts.router)
     app.include_router(source_routes.router)
     app.include_router(dashboard.router)
