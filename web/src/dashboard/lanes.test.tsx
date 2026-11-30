@@ -418,8 +418,22 @@ test("the legend names each mark", async () => {
     "Needs attention now",
     "Open earlier",
     "Alert sent, since resolved",
+    "Maintenance",
     "Unreachable",
   ]);
+});
+
+test("lane draws maintenance mark and legend", async () => {
+  const marks: Lane["marks"] = Array.from({ length: 72 }, () => null);
+  marks[60] = "maintenance";
+  section([source()], lanesReply([lane(1, { marks })]));
+  const link = await screen.findByRole("link", { name: "db-1: Quiet" });
+  const cells = await cellsOf(link);
+  expect(cells[60]).toHaveClass("maintenance");
+  expect(cells[60]).not.toHaveClass("s2");
+  const hosts = screen.getByRole("region", { name: "Hosts" });
+  expect(hosts.querySelector(".lane-key i.maintenance")).not.toBeNull();
+  expect(css).toMatch(/\.cells i\.maintenance,\s*\.lane-key i\.maintenance \{/);
 });
 
 test("the stylesheet shows 72 cells on a wide screen, 48 at mid widths and 24 on a phone, and the legend only when wide", () => {

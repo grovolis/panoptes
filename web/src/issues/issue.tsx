@@ -6,6 +6,11 @@ import type { Ref } from "../dashboard/dashboard";
 import { clock, count, rate, times } from "../format";
 import { BarsIcon, ClockIcon, CopyIcon, EyeIcon } from "../icons";
 import { LearnMore } from "../learning-note";
+import {
+  afterWords,
+  type MaintenanceRef,
+  maintenanceHref,
+} from "../maintenance";
 import { type ModelStatus, ModelLine } from "../model-status";
 import { Pattern } from "../pattern";
 import { Link } from "../router";
@@ -69,6 +74,8 @@ export type IssueRow = {
   action_reason?: string | null;
   // Sightings an hour before the issue got worse.
   baseline_per_hour?: number | null;
+  // The window of maintenance that explained how it began.
+  maintenance?: MaintenanceRef | null;
 };
 
 // Every key can be null: the hub passes on what the stored verdict holds.
@@ -1037,6 +1044,14 @@ function Loaded(props: {
           onDone={props.onDone}
         />
       </div>
+      {issue.maintenance != null && (
+        <p class="maint-after">
+          {`${afterWords(issue.maintenance)}.`}{" "}
+          <Link href={maintenanceHref(issue.maintenance.id)}>
+            Show its issues
+          </Link>
+        </p>
+      )}
       {/* One region, always present, so that each result is announced. The
           toast shows it, so the region itself is never seen; a refusal is an
           alert of its own and stays visible. */}

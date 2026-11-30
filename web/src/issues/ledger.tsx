@@ -3,6 +3,7 @@ import { useContext, useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { count, dateOf, plural } from "../format";
+import { afterWords } from "../maintenance";
 import { Link } from "../router";
 import { issueState } from "../states";
 import type { Mark } from "../ui";
@@ -531,6 +532,9 @@ export function LedgerRow(props: {
             <Headline issue={issue} id={headlineId} />
             {muted !== null && <span class="fact">{muted}</span>}
             {fresh && <span class="fact">New since you looked</span>}
+            {issue.maintenance != null && (
+              <span class="fact">{afterWords(issue.maintenance)}</span>
+            )}
           </span>
           <span class="lrow-l2">
             <TypeWord issue={issue} />

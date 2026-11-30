@@ -24,6 +24,7 @@ from panoptes.api import (
     issues,
     learning,
     logs,
+    maintenance,
     model,
     notifications,
     passkeys,
@@ -270,6 +271,7 @@ def create_app(
     app.include_router(issues.router)
     app.include_router(learning.router)
     app.include_router(logs.router)
+    app.include_router(maintenance.router)
     app.include_router(streams.router)
     if settings.web_dir is not None:
         mount_web(app, settings.web_dir)

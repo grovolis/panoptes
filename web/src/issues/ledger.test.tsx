@@ -192,6 +192,23 @@ test("a muted row says until when", () => {
   );
 });
 
+test("row shows After fact", () => {
+  const linked = show(
+    issue({
+      maintenance: { id: 3, words: "the Docker upgrade on <b>alpha</b>" },
+    }),
+  );
+  const facts = Array.from(
+    linked.container.querySelectorAll(".lrow-l1 .fact"),
+  ).map((f) => f.textContent);
+  expect(facts).toContain("After the Docker upgrade on <b>alpha</b>");
+  expect(linked.container.querySelector(".lrow-l1 b")).toBeNull();
+  linked.unmount();
+
+  const plain = show(issue({ maintenance: null }));
+  expect(plain.container.querySelector(".lrow-l1 .fact")).toBeNull();
+});
+
 test("a row first seen since the owner looked says so, in an activity group only", () => {
   for (const bucket of ["live", "wait", "stopped"]) {
     const { container, unmount } = show(

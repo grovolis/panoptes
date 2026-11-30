@@ -1974,6 +1974,26 @@ textarea.input {
   font-size: 13px;
 }
 
+/* Laid out as the heartbeat's line, but quiet: maintenance is news, not a
+   fault. The words wrap; on a phone the link goes under them. */
+.maint-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--s2);
+  margin: var(--s1) 0 0;
+  color: var(--ink2);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.maint-after {
+  margin: 0;
+  color: var(--ink2);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
 /* The day as a sieve: a label and a figure on each row over a track that
    shows how much of the largest it is. What stays on the hub is faint; what
    goes past the line is solid. */
@@ -2494,6 +2514,14 @@ a.host-row:hover {
   background: transparent;
 }
 
+.spark i.m {
+  background: repeating-linear-gradient(
+    135deg,
+    rgba(var(--cell), 0.58) 0 1.5px,
+    transparent 1.5px 4px
+  );
+}
+
 .net {
   display: flex;
   flex-wrap: wrap;
@@ -2835,6 +2863,17 @@ a.lane:hover {
 .lane-key i.alerted {
   border: 1.5px solid rgba(var(--cell), 0.55);
   background: transparent;
+}
+
+/* Planned work, not trouble: hatched in the ink rather than amber or red, so
+   that it reads apart from the shades and the needs. */
+.cells i.maintenance,
+.lane-key i.maintenance {
+  background: repeating-linear-gradient(
+    135deg,
+    rgba(var(--cell), 0.58) 0 1.5px,
+    transparent 1.5px 4px
+  );
 }
 
 /* Written over the dotted hours: the first hour the host was watched. Its

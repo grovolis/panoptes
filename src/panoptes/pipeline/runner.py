@@ -1388,10 +1388,15 @@ async def _quiet_logs(
                 busy, severity=issue.severity, resolve_after_ms=run.policy.resolve_after_ms
             )
         end = ends.get(issue.maintenance_id) if issue.maintenance_id is not None else None
-        # What stopped once its window had ended is fallout that is over, so it need not wait out
-        # the full period; one still logging is never quiet and so is left as it is. A read cut
-        # short says nothing about now, so it never counts as stopped.
-        early = own_rhythm and end is not None and run.now_ms >= end + GRACE_MS
+        # What had stopped by the time its window closed is fallout that is over, so it need not
+        # wait out the full period; one still going after that is its own problem and keeps the
+        # ordinary wait. A read cut short says nothing about now, so it never counts as stopped.
+        early = (
+            own_rhythm
+            and end is not None
+            and run.now_ms >= end + GRACE_MS
+            and issue.state.last_seen_ms <= end + GRACE_MS
+        )
         await _quiet(conn, run, issue, tally, wait_ms, early=early)
 
 

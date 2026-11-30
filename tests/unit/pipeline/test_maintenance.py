@@ -16,6 +16,7 @@ from panoptes.pipeline.maintenance import (
     Started,
     clean_fact,
     detect_events,
+    event_phrase,
     event_words,
     fit,
     reaches,
@@ -169,16 +170,36 @@ def test_policy_restart_is_not_maintenance() -> None:
     assert events == []
 
 
-def test_cluster_forms_from_policy_restarts_too() -> None:
+def test_a_cluster_of_policy_restarts_alone_is_a_crash_cascade() -> None:
     events = detect_events(
-        before={},
-        after={},
+        before={"docker": "1.0.0"},
+        after={"docker": "1.0.0"},
         started=started(3, by_policy=True),
         changed=[],
         running=3,
         now_ms=T0,
     )
+    assert events == []
+
+
+def test_one_start_not_by_policy_makes_the_cluster_a_restart() -> None:
+    items = [*started(2, by_policy=True), Started(3, "c2", T0 + 30 * SEC, False)]
+    events = detect_events(before={}, after={}, started=items, changed=[], running=3, now_ms=T0)
     assert events == [FoundEvent("docker_restarted", None, T0, {"containers": "3"})]
+
+
+def test_a_cluster_with_a_fact_change_counts_policy_restarts_too() -> None:
+    events = detect_events(
+        before={"docker": "1.0.0"},
+        after={"docker": "1.1.0"},
+        started=started(3, by_policy=True),
+        changed=[],
+        running=3,
+        now_ms=T0 + 600 * SEC,
+    )
+    assert events == [
+        FoundEvent("docker_upgraded", None, T0, {"from": "1.0.0", "to": "1.1.0", "containers": "3"})
+    ]
 
 
 def test_starts_far_apart_make_no_cluster() -> None:
@@ -405,15 +426,39 @@ def test_event_words(kind: str, detail: dict[str, str], words: str) -> None:
     assert event_words(kind, detail, "alpha") == words
 
 
-def test_no_stored_facts_makes_no_event_of_any_kind() -> None:
-    assert (
-        detect_events(
-            before=None,
-            after={"docker": "1.0.0", "kernel": "6.0.0", "boot": "b1"},
-            started=[*started(3), Started(9, "web", T0 + 900 * SEC, False)],
-            changed=[Changed(4, "web", T0, "container_recreated", {})],
-            running=4,
-            now_ms=T0,
-        )
-        == []
+@pytest.mark.parametrize(
+    ("kind", "detail", "phrase"),
+    [
+        ("docker_upgraded", {"from": "1", "to": "2"}, "the Docker upgrade on alpha"),
+        ("host_rebooted", {"from": "6.0.0", "to": "6.0.1"}, "the reboot of alpha"),
+        ("docker_restarted", {"containers": "3"}, "the Docker restart on alpha"),
+        ("container_restarted", {"name": "web"}, "the restart of web on alpha"),
+        ("container_restarted", {}, "the restart of a container on alpha"),
+        ("container_recreated", {"name": "web"}, "the recreation of web on alpha"),
+        ("container_upgraded", {"name": "web"}, "the image change of web on alpha"),
+        ("ha_updated", {"name": "Home Assistant Core"}, "the Home Assistant update"),
+        ("ha_updated", {}, "the Home Assistant update"),
+        ("ha_updated", {"name": "Example Add-on"}, "the Example Add-on update"),
+        ("ha_rebooted", {}, "the Home Assistant OS restart"),
+        ("unknown_kind", {}, "the maintenance on alpha"),
+    ],
+)
+def test_event_phrase(kind: str, detail: dict[str, str], phrase: str) -> None:
+    assert event_phrase(kind, detail, "alpha") == phrase
+
+
+def test_no_stored_facts_blocks_only_the_fact_events() -> None:
+    # Nothing to compare the facts with, but restarts and recorded changes stand on their own.
+    events = detect_events(
+        before=None,
+        after={"docker": "1.0.0", "kernel": "6.0.0", "boot": "b1"},
+        started=[*started(3), Started(9, "web", T0 + 900 * SEC, False)],
+        changed=[Changed(4, "web", T0, "container_recreated", {})],
+        running=4,
+        now_ms=T0 + 1800 * SEC,
     )
+    assert [(e.kind, e.stream_id, e.at_ms) for e in events] == [
+        ("docker_restarted", None, T0),
+        ("container_restarted", 9, T0 + 900 * SEC),
+        ("container_recreated", 4, T0),
+    ]
