@@ -466,6 +466,33 @@ test("a hub already restored goes on to what still needs a secret", async () => 
   expect(fetched.to("GET /api/setup/restore/needs")).toHaveLength(1);
 });
 
+test("reached because the hub is not fresh, the secrets step offers a way back", async () => {
+  await reachRestore({
+    "POST /api/setup/restore/check": {
+      status: 409,
+      body: {
+        detail:
+          "This hub is already set up. A configuration can only be restored into a new hub.",
+      },
+    },
+    "GET /api/setup/restore/needs": { body: { needs: [] } },
+  });
+  press("Check the file");
+  await screen.findByRole("heading", { name: "What still needs a secret" });
+  press("Back");
+  expect(
+    await screen.findByRole("heading", { name: "How to set up" }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Start from scratch" }),
+  ).toBeInTheDocument();
+});
+
+test("after a restore, the secrets step has no way back", async () => {
+  await reachSecrets();
+  expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+});
+
 test("start from scratch goes on to the Docker host", async () => {
   resumed({
     "GET /api/setup/docker": {

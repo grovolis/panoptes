@@ -998,6 +998,13 @@ export function Wizard(props: { from: 1 | 4; onDone: () => void }) {
           needs={step.needs}
           notice={step.notice}
           onDone={props.onDone}
+          onBack={
+            step.notice === null
+              ? undefined
+              : () => {
+                  setStep({ kind: "choice" });
+                }
+          }
         />
       );
       break;

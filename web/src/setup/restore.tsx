@@ -457,6 +457,9 @@ export function StillNeedsSecret(props: {
   needs: Need[] | null;
   notice: string | null;
   onDone: () => void;
+  // Offered when the step was reached because the hub was not fresh, which an
+  // owner who began from scratch and then chose Restore also sees.
+  onBack?: () => void;
 }) {
   const [needs, setNeeds] = useState<Need[] | null>(props.needs);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -547,6 +550,11 @@ export function StillNeedsSecret(props: {
         <ErrorAlert message={finishing.error} />
       </div>
       <footer>
+        {props.onBack !== undefined && (
+          <Button disabled={finishing.busy} onClick={props.onBack}>
+            Back
+          </Button>
+        )}
         {left > 0 && (
           <span class="left">
             Skip for now any you do not have to hand. Each stays off until its
