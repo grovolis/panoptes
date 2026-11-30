@@ -375,7 +375,8 @@ export function JobFields(props: {
 }
 
 function KeyMoves(props: { job: Job; saved: ModelSettings; form: Form }) {
-  if (!addressMoved(props.saved, props.form, props.job)) return null;
+  const { saved, form, job } = props;
+  if (!saved[job].key_set || !addressMoved(saved, form, job)) return null;
   return (
     <p class="hint">
       Saving the new address removes the stored key, so that it is never sent to
@@ -652,10 +653,12 @@ function jobChanges(
 
 // A job kept on its provider and sent to another address, whose stored key the
 // hub then forgets, so that it is never sent to a server it was not given for.
+// A job kept on its provider and sent to another address. The hub keeps a key
+// for that one address, so a key typed with the new address goes after it,
+// whether or not one was stored before.
 function addressMoved(saved: ModelSettings, form: Form, job: Job): boolean {
   return (
     form[job].preset === saved[job].preset &&
-    saved[job].key_set &&
     (form[job].base_url ?? "") !== (saved[job].base_url ?? "")
   );
 }

@@ -884,3 +884,35 @@ test("a new address says the key goes, and a key typed with it is sent after it"
   });
   expect(document.body.innerHTML).not.toContain(KEY);
 });
+
+test("a key typed with a new address is sent after it even when none was stored", async () => {
+  const azure = (base_url: string, key_set: boolean) =>
+    job({ preset: "azure", model: "deployment", base_url, key_set });
+  const fetched = await openModel(
+    {
+      "PATCH /api/settings/model": {
+        body: settings({ triage: azure("https://two.example.test", false) }),
+      },
+      "PUT /api/settings/model/keys/azure": { body: { key_set: true } },
+    },
+    settings({ triage: azure("https://one.example.test", false) }),
+  );
+  fill("Address", "https://two.example.test");
+  // Nothing is stored, so there is nothing to say goes.
+  expect(
+    screen.queryByText(/Saving the new address removes the stored key/),
+  ).toBeNull();
+  fill("Key", KEY);
+  press("Save changes");
+  expect(await screen.findByText("Saved.")).toBeInTheDocument();
+  const order = fetched.calls
+    .map((c) => `${c.method} ${c.path}`)
+    .filter((c) => c.startsWith("PUT") || c.startsWith("PATCH"));
+  expect(order).toEqual([
+    "PATCH /api/settings/model",
+    "PUT /api/settings/model/keys/azure",
+  ]);
+  await waitFor(() => {
+    expect(panel("Triage").getByText("A key is stored.")).toBeInTheDocument();
+  });
+});
