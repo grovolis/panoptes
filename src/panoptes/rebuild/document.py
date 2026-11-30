@@ -28,6 +28,9 @@ MAX_PROBLEMS = 50
 # A hostile file can hold tens of thousands of entries in a mebibyte, each checked by a redactor.
 MAX_ENTRIES = 1_000
 MAX_STREAM_KEY = 200
+# A format number past this is not a version of anything; the file's own number is repeated in the
+# newer-format sentence, so it must stay short.
+MAX_FORMAT_NAMED = 10_000
 MAX_TITLE = 2_000
 
 ALREADY_IN_USE = "This hub is already set up. A configuration can only be restored into a new hub."
@@ -286,7 +289,7 @@ def read_document(text: str) -> Document:
     problems = _Problems()
 
     found = loaded.get("format")
-    if type(found) is not int or found < 1:
+    if type(found) is not int or found < 1 or found > MAX_FORMAT_NAMED:
         problems.add("format", FORMAT_NUMBER)
     elif found > FORMAT:
         raise DocumentRefused((Problem("format", NEWER_FORMAT.format(found=found, known=FORMAT)),))

@@ -8,6 +8,7 @@ import yaml
 from panoptes.pipeline.patterns import UNREADABLE
 from panoptes.rebuild.document import (
     FORMAT,
+    FORMAT_NUMBER,
     MAX_DEPTH,
     MAX_FILE_BYTES,
     MAX_PROBLEMS,
@@ -133,6 +134,23 @@ def test_missing_sections_read_as_none() -> None:
 
 def test_newer_format_refused() -> None:
     assert refused("format: 2\n") == (Problem("format", NEWER_FORMAT.format(found=2, known=1)),)
+
+
+def test_a_huge_hex_format_is_refused_not_raised() -> None:
+    assert refused("format: 0x" + "f" * 100_000 + "\n") == (Problem("format", FORMAT_NUMBER),)
+
+
+def test_a_very_long_decimal_format_is_not_repeated() -> None:
+    digits = "9" * 4_000
+    problems = refused(f"format: {digits}\n")
+    assert problems == (Problem("format", FORMAT_NUMBER),)
+    assert digits not in str(problems)
+
+
+def test_a_newer_format_just_inside_the_bound_is_named() -> None:
+    assert refused("format: 10000\n") == (
+        Problem("format", NEWER_FORMAT.format(found=10_000, known=1)),
+    )
 
 
 @pytest.mark.parametrize("value", ["'1'", "true", "0", "1.5", "null"])
