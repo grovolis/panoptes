@@ -14,6 +14,7 @@ export type Readout = {
 const STATES: Record<string, [string, Readout["tone"]]> = {
   now: ["Needed attention", "warm"],
   earlier: ["An issue was open", "quiet"],
+  maintenance: ["Maintenance", "quiet"],
   alerted: ["Alert sent, since resolved", "quiet"],
   down: ["Unreachable", "red"],
 };

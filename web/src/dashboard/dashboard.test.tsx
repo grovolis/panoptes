@@ -181,6 +181,7 @@ function open(body: Body | Reply[], extra: Parameters<typeof stubApi>[0] = {}) {
     },
     "GET /api/dashboard": Array.isArray(body) ? body : { body },
     "GET /api/sources/lanes": lanes(),
+    "GET /api/maintenance": { body: { windows: [] } },
     ...extra,
   });
   render(<App />);
@@ -1222,6 +1223,52 @@ test("a long host name carries its whole self as a title in the lane and on its 
 
 const HEARTBEAT_FAILED =
   /The heartbeat to your outside monitor has failed since/;
+
+test("maintenance of the last day is a line under the verdict", async () => {
+  const at = Date.now() - 20 * MIN;
+  const fetched = open(dashboard(), {
+    "GET /api/maintenance": {
+      body: {
+        windows: [
+          {
+            id: 7,
+            start_ms: at,
+            end_ms: at + 2 * MIN,
+            holds_until_ms: Date.now() + 5 * MIN,
+            settled: false,
+            events: [
+              {
+                kind: "docker_upgraded",
+                words: "Docker upgraded on alpha",
+                source_id: 1,
+                host: "alpha",
+                at_ms: at,
+              },
+            ],
+            more_events: 0,
+            began: 4,
+            stopped: 0,
+            still: 4,
+            words: "Docker upgraded on alpha",
+          },
+        ],
+      },
+    },
+  });
+  const line = await vi.waitFor(() => {
+    const found = document.querySelector<HTMLElement>(
+      ".verdict-notes .maint-line",
+    );
+    if (found === null) throw new Error("no maintenance line");
+    return found;
+  });
+  expect(line).toHaveTextContent(
+    `Docker upgraded on alpha at ${clock(at)} · holding alerts until ${clock(Date.now() + 5 * MIN)}. Show them`,
+  );
+  expect(fetched.to("GET /api/maintenance")[0]?.path).toBe(
+    "/api/maintenance?hours=24",
+  );
+});
 
 test("no heartbeat line while the heartbeat answers or is not set", async () => {
   open(

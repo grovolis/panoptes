@@ -16,6 +16,7 @@ import { hostInitials } from "../dashboard/tiles";
 import { count, kindName, plural, sourceLabel } from "../format";
 import { byNetwork } from "../networks";
 import { LearnMore } from "../learning-note";
+import { MaintenanceLines, useMaintenance } from "../maintenance";
 import { Link, navigate, useQuery } from "../router";
 import { Pattern } from "../pattern";
 import { ConfirmBox } from "../settings/channels";
@@ -110,6 +111,8 @@ export type Filters = {
   severity: string;
   // The issues of one topic on any host, reached from a fold or the issue page.
   topic: string;
+  // The issues one window of maintenance linked, open and resolved together.
+  maintenance: string;
   group: Group;
 };
 
@@ -229,6 +232,7 @@ export function filtersOf(query: URLSearchParams): Filters {
   const stream = query.get("stream") ?? "";
   const q = query.get("q") ?? "";
   const group = query.get("group");
+  const maintenance = query.get("maintenance") ?? "";
   return {
     status: status === "resolved" || status === "all" ? status : "open",
     source: /^[1-9]\d{0,15}$/.test(source) ? source : "",
@@ -240,6 +244,7 @@ export function filtersOf(query: URLSearchParams): Filters {
       (query.get("kind") === "observation" ? "observation" : ""),
     severity: oneOf(query.get("severity"), SEVERITIES),
     topic: topicOf(query.get("topic")),
+    maintenance: /^[1-9]\d{0,15}$/.test(maintenance) ? maintenance : "",
     // An old address grouped by state reads as by what to do, which took
     // its place.
     group: group === "host" || group === "none" ? group : "todo",
@@ -255,6 +260,9 @@ export function address(filters: Filters): string {
   if (filters.type !== "") query.set("type", filters.type);
   if (filters.severity !== "") query.set("severity", filters.severity);
   if (filters.topic !== "") query.set("topic", filters.topic);
+  if (filters.maintenance !== "") {
+    query.set("maintenance", filters.maintenance);
+  }
   if (filters.group !== "todo") query.set("group", filters.group);
   const search = query.toString();
   return search === "" ? "/issues" : `/issues?${search}`;
@@ -269,6 +277,9 @@ export function filterParams(filters: Filters): URLSearchParams {
   if (filters.type !== "") query.set("type", filters.type);
   if (filters.severity !== "") query.set("severity", filters.severity);
   if (filters.topic !== "") query.set("topic", filters.topic);
+  if (filters.maintenance !== "") {
+    query.set("maintenance", filters.maintenance);
+  }
   return query;
 }
 
@@ -307,9 +318,14 @@ function reviewHref(filters: Filters): string {
 }
 
 // Grouped by what to do, the open issues are read group by group; resolved
-// or every issue is a list of its own.
+// or every issue is a list of its own, and so is a window's, which the hub
+// gives whole whatever the group asked.
 function todoMode(filters: Filters): boolean {
-  return filters.group === "todo" && filters.status === "open";
+  return (
+    filters.group === "todo" &&
+    filters.status === "open" &&
+    filters.maintenance === ""
+  );
 }
 
 function emptyCards(): Cards {
@@ -482,7 +498,8 @@ function narrowed(filters: Filters): boolean {
     filters.q !== "" ||
     filters.type !== "" ||
     filters.severity !== "" ||
-    filters.topic !== ""
+    filters.topic !== "" ||
+    filters.maintenance !== ""
   );
 }
 
@@ -496,6 +513,7 @@ function filtersSet(filters: Filters): boolean {
     filters.type !== "" ||
     filters.severity !== "" ||
     filters.topic !== "" ||
+    filters.maintenance !== "" ||
     filters.group !== "todo"
   );
 }
@@ -732,6 +750,7 @@ function Empty(props: { filters: Filters }) {
             type: "",
             severity: "",
             topic: "",
+            maintenance: "",
           })}
         >
           Clear the filters
@@ -2076,6 +2095,14 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
     if (extraSet) setAdding(true);
   }, [extraSet]);
   const extras = extraSet || adding;
+  const windows = useMaintenance();
+  // The rows of a window each carry its words; the hub gives no other name.
+  const maintenanceWords =
+    filters.maintenance === ""
+      ? null
+      : (headPage?.issues.find(
+          (r) => String(r.maintenance?.id) === filters.maintenance,
+        )?.maintenance?.words ?? null);
   // On a phone the sentence and the chips sit behind Filters, open from the
   // start when a filter is set so that the list never hides why it is short.
   const [filtersOpen, setFiltersOpen] = useState(() => filtersSet(filters));
@@ -2098,6 +2125,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
           buckets === null && head !== null ? totalsSentence(head) : undefined
         }
         since={sinceLine}
+        notes={<MaintenanceLines windows={windows} now={now} />}
       >
         <SearchField
           value={filters.q}
@@ -2210,9 +2238,18 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
               </Link>
             </p>
           )}
+          {filters.maintenance !== "" && (
+            <p class="topic-filter muted">
+              {`Only issues after ${maintenanceWords ?? "one window of maintenance"}, open and resolved.`}{" "}
+              <Link href={address({ ...filters, maintenance: "" })}>
+                Show every issue
+              </Link>
+            </p>
+          )}
         </div>
       )}
-      {head !== null && (
+      {/* The review reads groups, which a window's list does not have. */}
+      {head !== null && filters.maintenance === "" && (
         <SuggestBand n={head.suggestions ?? 0} href={reviewHref(filters)} />
       )}
       {/* One region, always present, so that each result is announced. */}

@@ -328,6 +328,10 @@ export function LaneKey() {
         Alert sent, since resolved
       </span>
       <span>
+        <Swatch kind="maintenance" />
+        Maintenance
+      </span>
+      <span>
         <Swatch kind="down" />
         Unreachable
       </span>

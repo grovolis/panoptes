@@ -148,6 +148,8 @@ export function IssuesHead(props: {
   // A line under the title where no jump links are shown, as on the lists
   // not grouped by what to do.
   meta?: string;
+  // Quiet lines under the since line, such as the maintenance of the last day.
+  notes?: ComponentChildren;
   children: ComponentChildren;
 }) {
   const phone = usePhone();
@@ -160,6 +162,7 @@ export function IssuesHead(props: {
       {props.jumps.length > 0 && <Jumps jumps={props.jumps} phone={phone} />}
       {props.meta !== undefined && <p class="ihead-since">{props.meta}</p>}
       {props.since !== null && <p class="ihead-since">{props.since}</p>}
+      {props.notes}
     </>
   );
   if (phone) {

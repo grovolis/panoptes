@@ -2356,6 +2356,75 @@ test("a topic in the address narrows the list and says how to widen it", async (
   ).toHaveAttribute("href", "/issues?group=none");
 });
 
+test("issues list reads maintenance filter from the address", async () => {
+  const fetched = open(
+    () =>
+      page([
+        row({
+          id: 9,
+          title: "Connection lost",
+          status: "resolved",
+          maintenance: { id: 3, words: "the Docker upgrade on <b>alpha</b>" },
+        }),
+      ]),
+    "/issues?maintenance=3&group=none",
+  );
+  await rowWords("Connection lost");
+  const asked = query(fetched.to("GET /api/issues")[0] as Call);
+  expect(asked.maintenance).toBe("3");
+  expect(asked.bucket).toBeUndefined();
+  const note = screen.getByText(/Only issues after/);
+  expect(note).toHaveTextContent(
+    "Only issues after the Docker upgrade on <b>alpha</b>, open and resolved.",
+  );
+  expect(note.querySelector("b b")).toBeNull();
+  expect(
+    within(note).getByRole("link", { name: "Show every issue" }),
+  ).toHaveAttribute("href", "/issues?group=none");
+});
+
+test("grouped by what to do, a maintenance filter still reads one list", async () => {
+  const fetched = open(
+    () => page([row({ id: 9, title: "Connection lost" })]),
+    "/issues?maintenance=3",
+  );
+  await rowWords("Connection lost");
+  const reads = fetched.to("GET /api/issues").map(query);
+  expect(reads.every((r) => r.maintenance === "3")).toBe(true);
+  expect(reads.some((r) => r.bucket !== undefined)).toBe(false);
+});
+
+test("the head shows the maintenance lines under the since line", async () => {
+  const at = Date.now() - 30 * MIN;
+  open(() => page([row()]), "/issues?group=none", streamsDashboard(), {
+    "GET /api/maintenance": {
+      body: {
+        windows: [
+          {
+            id: 3,
+            start_ms: at,
+            end_ms: at + MIN,
+            holds_until_ms: at + 11 * MIN,
+            settled: true,
+            events: [],
+            more_events: 0,
+            began: 2,
+            stopped: 1,
+            still: 1,
+            words: "Docker upgraded on alpha",
+          },
+        ],
+      },
+    },
+  });
+  const line = await waitFor(() => {
+    const found = document.querySelector<HTMLElement>(".ihead .maint-line");
+    if (found === null) throw new Error("no maintenance line");
+    return found;
+  });
+  expect(line).toHaveTextContent("· 2 issues began, 1 stopped. Show them");
+});
+
 test("resolving a row with related issues offers to resolve them too", async () => {
   let reads = 0;
   const fetched = open(

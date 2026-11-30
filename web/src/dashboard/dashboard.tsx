@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import { clock, count, midnight, plural } from "../format";
 import { LearningNote, type LearningSource } from "../learning-note";
+import { MaintenanceLines, useMaintenance } from "../maintenance";
 import type { ModelStatus } from "../model-status";
 import { Link } from "../router";
 import { type DashboardHeartbeat, HeartbeatLine } from "../settings/heartbeat";
@@ -336,6 +337,7 @@ export function Dashboard(props: {
   // Read beside the dashboard, not after it, and again with each of its reads.
   const [view, setView] = useHostsView();
   const { lanes, failed } = useLanes(viewHours(view), round);
+  const windows = useMaintenance();
   const left = props.recoveryCodesLeft;
   const body = loaded?.body;
   return (
@@ -367,6 +369,7 @@ export function Dashboard(props: {
           <LearningNote learning={loaded.body.verdict.learning} now={now} />
           <Stale loaded={loaded} error={error} now={now} />
           <HeartbeatLine heartbeat={loaded.body.heartbeat} now={now} />
+          <MaintenanceLines windows={windows} now={now} />
         </div>
       )}
       {left !== null && left <= 3 && (

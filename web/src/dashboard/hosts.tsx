@@ -8,7 +8,7 @@ import { needState, sourceState } from "../states";
 import { type Mark, State } from "../ui";
 import type { SourceView } from "./dashboard";
 
-export type LaneMark = "down" | "now" | "earlier" | "alerted";
+export type LaneMark = "down" | "now" | "maintenance" | "earlier" | "alerted";
 
 export type Lane = {
   source_id: number;
@@ -136,6 +136,8 @@ function sparkClass(mark: LaneMark | null | undefined): string | undefined {
       return "o";
     case "alerted":
       return "x";
+    case "maintenance":
+      return "m";
     default:
       return undefined;
   }
