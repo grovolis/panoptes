@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
 import { AuthFrame, AuthNotice } from "../brand";
+import { SecretField, take } from "../settings/channels";
 import { Button, TextField, useAction } from "../ui";
 import { get, passkeysWork } from "./webauthn";
 
@@ -25,7 +26,8 @@ export function SignIn(props: {
   onSignedIn: (recoveryCodesLeft: number | null) => void;
 }) {
   const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
+  // Never in state: read from its field as the request goes, and emptied.
+  const password = useRef<HTMLInputElement>(null);
   const [code, setCode] = useState("");
   const [recovery, setRecovery] = useState(false);
   const [withPasskey, setWithPasskey] = useState(false);
@@ -78,17 +80,14 @@ export function SignIn(props: {
       void run(async () => {
         const passkey = await ceremony();
         if (passkey === null) return;
-        try {
-          await api<SignedIn>("POST", "/api/auth/sign-in", {
-            username,
-            password,
-            passkey,
-          });
-          props.onSignedIn(null);
-        } catch (refused) {
-          setPassword("");
-          throw refused;
-        }
+        // Taken after the ceremony, which may be cancelled, so that the
+        // password is not lost to a cancelled prompt.
+        await api<SignedIn>("POST", "/api/auth/sign-in", {
+          username,
+          password: take(password),
+          passkey,
+        });
+        props.onSignedIn(null);
       });
       return;
     }
@@ -96,15 +95,14 @@ export function SignIn(props: {
       try {
         const answer = await api<SignedIn>("POST", "/api/auth/sign-in", {
           username,
-          password,
+          password: take(password),
           code,
         });
         props.onSignedIn(
           isRecoveryCode(code) ? answer.recovery_codes_left : null,
         );
       } catch (refused) {
-        // The password and code are for one attempt only.
-        setPassword("");
+        // The code is for one attempt only, and `take` has emptied the password.
         setCode("");
         throw refused;
       }
@@ -146,11 +144,9 @@ export function SignIn(props: {
             autocomplete="username"
             required
           />
-          <TextField
+          <SecretField
             label="Password"
-            type="password"
-            value={password}
-            onInput={setPassword}
+            inputRef={password}
             autocomplete="current-password"
             required
           />

@@ -254,6 +254,9 @@ export function SecretField(props: {
   error?: string;
   // Told that something was typed, never what.
   onEdit?: () => void;
+  // A form that asks for a saved password says so, for the browser to offer it.
+  autocomplete?: string;
+  required?: boolean;
 }) {
   const id = useId();
   const described = [
@@ -271,7 +274,8 @@ export function SecretField(props: {
         id={id}
         class="input"
         type="password"
-        autocomplete="off"
+        autocomplete={props.autocomplete ?? "off"}
+        required={props.required ?? false}
         spellcheck={false}
         autocapitalize="off"
         autocorrect="off"
