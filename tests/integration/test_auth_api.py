@@ -340,6 +340,36 @@ async def test_global_limit(account: Owner, app: FastAPI, clock: Clock) -> None:
     assert (await attempt(100)).status_code == 200
 
 
+async def test_a_confirmation_takes_a_place_under_the_global_limit(
+    account: Owner, app: FastAPI, client: AsyncClient, clock: Clock
+) -> None:
+    from panoptes.auth.throttle import KnownAddresses
+
+    assert (await sign_in(client, account)).status_code == 200
+    # From an address the owner has not signed in from, as through a proxy that names many.
+    app.state.known_addresses = KnownAddresses()
+    for _ in range(31):
+        app.state.global_limit.record_failure(clock())
+    r = await post(client, "/api/account/recovery-codes", {"password": account.password})
+    assert r.status_code == 429
+    clock.advance(60_000)
+    r = await post(client, "/api/account/recovery-codes", {"password": account.password})
+    assert r.status_code == 200
+
+
+async def test_five_wrong_confirmations_end_the_session(
+    account: Owner, client: AsyncClient, engine: AsyncEngine
+) -> None:
+    assert (await sign_in(client, account)).status_code == 200
+    codes = [
+        (await post(client, "/api/account/recovery-codes", {"password": WRONG})).status_code
+        for _ in range(5)
+    ]
+    assert codes == [403, 403, 403, 403, 401]
+    r = await post(client, "/api/account/recovery-codes", {"password": account.password})
+    assert r.status_code == 401
+
+
 async def test_secure_cookie_only_under_https(account: Owner, app: FastAPI) -> None:
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="https://test") as client:

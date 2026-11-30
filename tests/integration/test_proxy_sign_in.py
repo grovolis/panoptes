@@ -574,11 +574,11 @@ async def test_a_wrong_code_from_proxy_counts_toward_the_lockout(
     proxy: AsyncClient, account: Owner, engine: AsyncEngine
 ) -> None:
     path = "/api/account/recovery-codes"
-    for _ in range(6):
+    for _ in range(4):
         assert (await post(proxy, path, {"code": account.wrong_code()})).status_code == 403
-    r = await post(proxy, path, {"code": account.code()})
-    assert r.status_code == 429
-    assert await failure_rows(engine) == 1
+    async with engine.connect() as conn:
+        counts = (await conn.execute(sa.select(schema.sign_in_failures.c.count))).scalars()
+        assert list(counts) == [4]
 
 
 async def test_secret_and_header_value_in_no_log_body_or_row(
@@ -686,4 +686,44 @@ async def test_a_public_route_still_ends_a_proxy_session_the_proxy_no_longer_vou
     assert (await state(proxy))["via"] == "proxy"
     r = await proxy.get("/api/health", headers=vouched(None))
     assert 'panoptes_session=""' in session_cookie(r)
+    assert await session_vias(engine) == []
+
+
+async def test_a_proxy_session_confirms_under_the_global_limit_from_any_address(
+    proxy_app: FastAPI, proxy: AsyncClient, account: Owner, clock: Clock
+) -> None:
+    # Opening a proxy session remembers its address as the owner's, which spares sign-in the
+    # limit on all addresses; a confirmation through the proxy is never spared, since the proxy
+    # names the address and a new session from a new one would give it five more guesses.
+    await state(proxy)
+    for _ in range(31):
+        proxy_app.state.global_limit.record_failure(clock())
+    r = await post(proxy, "/api/account/recovery-codes", {"code": account.code()})
+    assert r.status_code == 429
+
+
+async def test_a_session_that_keeps_guessing_codes_is_ended_whatever_addresses_it_names(
+    proxy: AsyncClient, account: Owner, engine: AsyncEngine
+) -> None:
+    # A proxy that holds the secret writes the client's address, so it could name a new one for
+    # every guess; the session itself gets five.
+    token = (await state(proxy))["csrf"]
+    answers = []
+    for n in range(1, 6):
+        headers = [
+            ("X-Forwarded-For", f"192.0.2.{n}"),
+            ("X-Forwarded-Proto", "https"),
+            ("X-Panoptes-Proxy-Secret", SECRET),
+            (HEADER, "owner"),
+            ("X-CSRF-Token", token),
+        ]
+        r = await proxy.post(
+            "/api/account/recovery-codes", json={"code": account.wrong_code()}, headers=headers
+        )
+        answers.append((r.status_code, r.json()))
+    assert answers[:4] == [(403, FACTOR_REFUSED)] * 4
+    assert answers[4] == (
+        401,
+        {"detail": "Too many wrong answers. This session has ended; sign in again."},
+    )
     assert await session_vias(engine) == []
