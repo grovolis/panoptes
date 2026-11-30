@@ -310,13 +310,31 @@ def test_fit_joins_the_first_open_span_that_fits() -> None:
 
 
 def test_late_detection_extends_from_detection() -> None:
+    # An hour and a half late: the event counts from an hour before it was seen.
     made = fit([], at_ms=0, detected_ms=5_400_000)
-    assert made == Span(None, -120_000, 6_300_000, 9_000_000)
+    assert made == Span(None, 1_680_000, 6_300_000, 9_000_000)
 
 
 def test_late_detection_extends_an_open_span_to_detection() -> None:
-    joined = fit([Span(1, -120_000, 900_000, 9_000_000)], at_ms=100_000, detected_ms=5_400_000)
-    assert joined == Span(1, -120_000, 6_300_000, 9_000_000)
+    joined = fit([Span(1, 1_500_000, 2_000_000, 9_000_000)], at_ms=100_000, detected_ms=5_400_000)
+    assert joined == Span(1, 1_500_000, 6_300_000, 9_000_000)
+
+
+def test_an_event_long_before_its_detection_reaches_back_no_further_than_the_limit() -> None:
+    week = 7 * 24 * 3_600_000
+    detected = 2 * week
+    made = fit([], at_ms=detected - week, detected_ms=detected)
+    assert made.start_ms == detected - MAX_WINDOW_MS - EARLY_MS
+    assert made.end_ms == detected + WINDOW_MS
+    assert made.limit_ms == detected + MAX_WINDOW_MS
+
+
+def test_an_old_event_never_joins_an_old_open_span() -> None:
+    week = 7 * 24 * 3_600_000
+    old = Span(1, 0, 900_000, 3_600_000)
+    made = fit([old], at_ms=100_000, detected_ms=week)
+    assert made.id is None
+    assert made.start_ms == week - MAX_WINDOW_MS - EARLY_MS
 
 
 def test_reaches_host_wide_any_source() -> None:

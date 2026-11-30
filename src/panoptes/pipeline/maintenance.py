@@ -142,6 +142,10 @@ def detect_events(
 
 
 def fit(open_spans: Sequence[Span], *, at_ms: int, detected_ms: int) -> Span:
+    # A host back after days away can report a start from days before, and a window reaching that
+    # far would take in every issue since on every host; none starts more than its own limit
+    # before Panoptes saw it.
+    at_ms = max(at_ms, detected_ms - MAX_WINDOW_MS)
     for span in open_spans:
         if span.start_ms - EARLY_MS <= at_ms <= span.end_ms and at_ms <= span.limit_ms:
             end = min(

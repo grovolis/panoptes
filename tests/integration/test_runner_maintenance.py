@@ -19,6 +19,7 @@ from panoptes.sources.base import Source
 from panoptes.sources.docker import DockerSource
 from panoptes.sources.home_assistant import HomeAssistantSource
 from panoptes.sources.local import close_sources
+from panoptes.store import maintenance as maintenance_store
 from panoptes.store import pipeline as store
 from panoptes.store.settings import PipelineSettings
 
@@ -305,3 +306,61 @@ async def test_ha_new_boot_is_event(home: Home) -> None:
     await home.run()
     [event] = await home.events()
     assert (event.kind, event.stream_id, event.at_ms) == ("ha_rebooted", None, home.clock_ms)
+
+
+async def test_an_event_found_days_late_links_nothing_from_days_before(hosts: Hosts) -> None:
+    apps = four(hosts.alpha)
+    db = container(hosts.beta, "db")
+    await hosts.run(T0)
+
+    hosts.alpha.transport_failure = "refuse"
+    log(db, T0 + 59 * MIN, "ERROR upstream refused the connection")
+    await hosts.run(T0 + 60 * MIN)
+
+    # Back two days on, saying it rebooted just after it went out of reach.
+    hosts.alpha.transport_failure = None
+    for n, app in enumerate(apps):
+        app.started_at = started(T0 + 58 * MIN + n * 5_000)
+    hosts.alpha.kernel_version = "6.1.0-test"
+    detected = T0 + 2 * DAY
+    await hosts.run(detected)
+
+    [event] = await hosts.events()
+    assert event.kind == "host_rebooted"
+    [window] = await hosts.rows(schema.maintenance_windows)
+    assert window.start_ms == detected - H - 2 * MIN
+    [beta_issue] = await hosts.issues(hosts.beta_id)
+    assert beta_issue.maintenance_id is None
+
+
+async def test_a_failure_recording_maintenance_costs_one_sentence(
+    hosts: Hosts, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    apps = four(hosts.alpha)
+    db = container(hosts.beta, "db")
+    await hosts.run(T0)
+
+    real = maintenance_store.record_events
+
+    async def failing(conn: Any, source_id: int, *args: Any, **kwargs: Any) -> set[int]:
+        if source_id == hosts.alpha_id:
+            raise RuntimeError("synthetic")
+        return await real(conn, source_id, *args, **kwargs)
+
+    monkeypatch.setattr(maintenance_store, "record_events", failing)
+    for n, app in enumerate(apps):
+        app.started_at = started(T0 + 20 * MIN + n * 10_000)
+    log(apps[0], T0 + 21 * MIN, "ERROR lost connection to the queue")
+    log(db, T0 + 22 * MIN, "ERROR upstream refused the connection")
+    summary = await hosts.run(T0 + 30 * MIN)
+
+    [error] = summary.errors
+    assert error.startswith("alpha: ") and "RuntimeError" in error
+    # The source's streams and issues were committed before, and the next source still read.
+    streams = await hosts.rows(schema.streams, schema.streams.c.source_id == hosts.alpha_id)
+    assert {s.started_ms for s in streams if s.name == "app0"} == {T0 + 20 * MIN}
+    assert len(await hosts.issues(hosts.alpha_id)) == 1
+    assert len(await hosts.issues(hosts.beta_id)) == 1
+    assert await hosts.events() == []
+    # The facts stayed as they were, with the transaction that failed.
+    assert await hosts.facts(hosts.alpha_id) == {"docker": "1.0.0", "kernel": "6.0.0-test"}

@@ -949,6 +949,7 @@ def _note_maintenance(
     if previous is not None:
         for at_ms, kind, detail in changes:
             if (event := _CHANGE_KINDS.get(kind)) is not None:
+                at_ms = min(at_ms, run.now_ms)
                 noted.changed.append(Changed(stream_id, info.name, at_ms, event, detail))
     now = info.state.started_ms
     if (
