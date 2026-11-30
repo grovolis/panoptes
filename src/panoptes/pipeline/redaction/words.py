@@ -34,6 +34,8 @@ _SECRET_IN_NAME = (
     "passwort",
     "passwd",
     "passphrase",
+    # A tracker's per-user key, in the query of a torrent feed a reverse proxy logs.
+    "passkey",
     "secret",
     "apikey",
     "accesskey",

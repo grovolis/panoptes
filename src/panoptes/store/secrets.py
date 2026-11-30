@@ -1,10 +1,12 @@
 """Values kept sealed in the `secrets` table, each under its own name as its purpose."""
 
+from urllib.parse import unquote, urlsplit
+
 from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from panoptes.crypto import SecretBox
+from panoptes.crypto import SecretBox, SecretUnreadable
 from panoptes.db.schema import secrets
 
 
@@ -43,3 +45,30 @@ async def delete_secrets_like(conn: AsyncConnection, prefix: str) -> int:
 
 async def delete_all_secrets(conn: AsyncConnection) -> int:
     return (await conn.execute(delete(secrets))).rowcount
+
+
+async def held_secrets(conn: AsyncConnection, box: SecretBox) -> list[str]:
+    """Every secret the hub holds, opened, with the password and path of those that are
+    addresses, for the redactor to take out of a log line that prints one whole.
+
+    A secret that will not open (a changed key) is left out: it is no longer one the hub could
+    send anywhere, and the log text is redacted by its shape all the same."""
+    found: list[str] = []
+    for name, sealed in await conn.execute(select(secrets.c.name, secrets.c.value)):
+        try:
+            value = box.open(sealed, purpose=name)
+        except SecretUnreadable:
+            continue
+        found.append(value)
+        try:
+            parts = urlsplit(value)
+        except ValueError:
+            continue
+        if parts.scheme and parts.netloc:
+            # An Apprise URL or a monitor's address carries its secret in its password or path.
+            if parts.password:
+                found += [parts.password, unquote(parts.password)]
+            path = parts.path.strip("/")
+            if path:
+                found += [path, *path.split("/")]
+    return found

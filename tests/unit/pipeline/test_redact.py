@@ -330,6 +330,25 @@ def test_keys_that_only_look_sensitive_are_kept(line: str) -> None:
 # --- extra patterns --------------------------------------------------------------------------
 
 
+def test_a_secret_the_hub_holds_is_redacted_whatever_its_shape() -> None:
+    held = "plain-words-" + "not-a-shape"
+    redactor = Redactor(literals=[held, "short"])
+    assert redactor.redact(f"loaded config value={held}; reading") == (
+        f"loaded config value={REDACTED}; reading"
+    )
+    assert redactor.redact(f"echo {held}{held}") == f"echo {REDACTED}{REDACTED}"
+    # A short value would take ordinary words with it, so it is not held as a literal.
+    assert redactor.redact("a short line") == "a short line"
+    assert Redactor().redact(f"echo {held}") == f"echo {held}"
+
+
+def test_a_word_encoded_once_is_read_decoded() -> None:
+    redactor = Redactor()
+    assert redactor.redact("q=a%3D1%26b%3D2 ok") == "q=a%3D1%26b%3D2 ok"
+    out = redactor.redact("body user%3Dbob%26password%3D" + "Zq9x" + "Lm2w")
+    assert "Zq9x" not in out and REDACTED in out
+
+
 def test_extra_pattern() -> None:
     assert Redactor([r"cust-\d{6}"]).redact("id cust-123456 ok") == f"id {REDACTED} ok"
 
@@ -386,6 +405,17 @@ def _repeat(unit: str) -> str:
 
 
 PATHOLOGICAL = {
+    # The shapes, the decoded words and the slashed user information added in the security pass.
+    "fireworks prefixes": _repeat("fw_"),
+    "together prefixes": _repeat("tgp_v1_"),
+    "sendgrid prefixes": _repeat("SG."),
+    "groq prefixes": _repeat("gsk_"),
+    "age prefixes": _repeat("AGE-SECRET-KEY-1"),
+    "encoded separators": _repeat("password%3D"),
+    "encoded words": _repeat("a%3Db%26 "),
+    "encoded headers": _repeat("Authorization%3A%20Bearer%20"),
+    "slashed user information": _repeat("//a:b@"),
+    "tool values and separators": "mysql -p " + _repeat("'a' = "),
     "pairs": _repeat("a="),
     "equals": "=" * SIZE,
     "colons": ":" * SIZE,
