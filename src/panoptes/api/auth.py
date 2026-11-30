@@ -51,6 +51,7 @@ from panoptes.store.auth import (
     delete_sessions,
     get_account,
     get_failures,
+    get_session,
     get_username,
     recovery_codes_left,
     replace_password_hash,
@@ -477,25 +478,32 @@ async def confirm_owner(
         raise HTTPException(status_code=422, detail=NOT_VALID)
     state = request.app.state
     address = lockout_address(request)
-    async with serialised(request, address):
+    # One confirmation at a time on a session as well as from an address, so that requests on
+    # one session naming many addresses cannot all be checked before the first failure counts.
+    # Always the session's lock first, so that two requests never wait on each other.
+    async with serialised(request, f"session:{session.id}"), serialised(request, address):
         now_ms: int = state.clock()
         async with state.engine.connect() as conn:
             account = await get_account(conn, state.box)
             failures = await get_failures(conn, address)
+            alive = await get_session(conn, session.id, now_ms) is not None
+        if not alive:
+            # Ended by the confirmation ahead of this one.
+            raise HTTPException(status_code=401, detail=CONFIRM_ENDED)
         if account is None:
             raise HTTPException(status_code=409, detail=NOT_SET_UP)
         wait_ms = locked_for_ms(failures, now_ms)
         if wait_ms:
             raise too_many_attempts(wait_ms)
-        # As at sign-in: the address a request names may be one of many, so a confirmation also
-        # takes a place under the limit on all addresses. Through the proxy it is never spared:
-        # the proxy names the address, and each session it opens remembers that one.
+        # The address a request names may be one of many, so a confirmation also takes a place
+        # under a limit on all addresses, its own and not sign-in's. Through the proxy it is never
+        # spared: the proxy names the address, and each session it opens remembers that one.
         spared = not by_proxy and state.known_addresses.knows(address, now_ms)
         if not spared:
-            wait_ms = state.global_limit.reserve(now_ms)
+            wait_ms = state.confirm_limit.reserve(now_ms)
             if wait_ms:
                 raise too_many_attempts(wait_ms)
-        slot = GlobalSlot(state.global_limit, reserved=not spared)
+        slot = GlobalSlot(state.confirm_limit, reserved=not spared)
         try:
             challenge = (
                 None

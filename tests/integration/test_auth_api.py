@@ -349,12 +349,28 @@ async def test_a_confirmation_takes_a_place_under_the_global_limit(
     # From an address the owner has not signed in from, as through a proxy that names many.
     app.state.known_addresses = KnownAddresses()
     for _ in range(31):
-        app.state.global_limit.record_failure(clock())
+        app.state.confirm_limit.record_failure(clock())
     r = await post(client, "/api/account/recovery-codes", {"password": account.password})
     assert r.status_code == 429
     clock.advance(60_000)
     r = await post(client, "/api/account/recovery-codes", {"password": account.password})
     assert r.status_code == 200
+
+
+async def test_wrong_confirmations_at_once_on_one_session_still_get_five(
+    account: Owner, client: AsyncClient, engine: AsyncEngine
+) -> None:
+    assert (await sign_in(client, account)).status_code == 200
+    headers = await csrf_headers(client)
+    answers = await asyncio.gather(
+        *(
+            client.post("/api/account/recovery-codes", json={"password": WRONG}, headers=headers)
+            for _ in range(8)
+        )
+    )
+    codes = sorted(r.status_code for r in answers)
+    # Four refused, the fifth ends the session, and the rest find it ended.
+    assert codes == [401, 401, 401, 401, 403, 403, 403, 403]
 
 
 async def test_five_wrong_confirmations_end_the_session(

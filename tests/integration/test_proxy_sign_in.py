@@ -697,9 +697,20 @@ async def test_a_proxy_session_confirms_under_the_global_limit_from_any_address(
     # names the address and a new session from a new one would give it five more guesses.
     await state(proxy)
     for _ in range(31):
-        proxy_app.state.global_limit.record_failure(clock())
+        proxy_app.state.confirm_limit.record_failure(clock())
     r = await post(proxy, "/api/account/recovery-codes", {"code": account.code()})
     assert r.status_code == 429
+
+
+async def test_a_flood_of_sign_in_failures_never_blocks_a_proxy_confirmation(
+    proxy_app: FastAPI, proxy: AsyncClient, account: Owner, clock: Clock
+) -> None:
+    # Anyone can fail sign-in; only a signed-in session can use up the confirmations' limit.
+    await state(proxy)
+    for _ in range(100):
+        proxy_app.state.global_limit.record_failure(clock())
+    r = await post(proxy, "/api/account/recovery-codes", {"code": account.code()})
+    assert r.status_code == 200
 
 
 async def test_a_session_that_keeps_guessing_codes_is_ended_whatever_addresses_it_names(
@@ -727,3 +738,32 @@ async def test_a_session_that_keeps_guessing_codes_is_ended_whatever_addresses_i
         {"detail": "Too many wrong answers. This session has ended; sign in again."},
     )
     assert await session_vias(engine) == []
+
+
+async def test_guesses_sent_at_once_from_many_addresses_still_get_five(
+    proxy: AsyncClient, account: Owner
+) -> None:
+    import asyncio
+
+    token = (await state(proxy))["csrf"]
+
+    def headers(n: int) -> Headers:
+        return [
+            ("X-Forwarded-For", f"192.0.2.{n}"),
+            ("X-Forwarded-Proto", "https"),
+            ("X-Panoptes-Proxy-Secret", SECRET),
+            (HEADER, "owner"),
+            ("X-CSRF-Token", token),
+        ]
+
+    answers = await asyncio.gather(
+        *(
+            proxy.post(
+                "/api/account/recovery-codes",
+                json={"code": account.wrong_code()},
+                headers=headers(n),
+            )
+            for n in range(1, 11)
+        )
+    )
+    assert sorted(r.status_code for r in answers) == [401] * 6 + [403] * 4
