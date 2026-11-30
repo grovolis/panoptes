@@ -14,10 +14,14 @@ export async function fetchHealth(): Promise<Health> {
   return (await response.json()) as Health;
 }
 
+// One problem of a configuration file, named by its place in the file.
+export type Problem = { place: string; sentence: string };
+
 export class ApiError extends Error {
   status: number;
   detail: string;
   fields?: Record<string, string>;
+  problems?: Problem[];
 
   constructor(status: number, detail: string, fields?: Record<string, string>) {
     super(detail);
@@ -54,6 +58,16 @@ function fieldErrors(value: unknown): Record<string, string> | undefined {
   return fields;
 }
 
+function problemsOf(value: unknown): Problem[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.filter(
+    (item): item is Problem =>
+      isRecord(item) &&
+      typeof item.place === "string" &&
+      typeof item.sentence === "string",
+  );
+}
+
 function refusal(status: number, data: unknown): ApiError {
   if (!isRecord(data)) {
     return new ApiError(status, `Unexpected response ${String(status)}`);
@@ -61,7 +75,10 @@ function refusal(status: number, data: unknown): ApiError {
   // A body the hub's framework refused before any route ran carries a list of
   // problems that is not meant to be shown as it stands.
   const detail = typeof data.detail === "string" ? data.detail : NOT_VALID;
-  return new ApiError(status, detail, fieldErrors(data.fields));
+  const refused = new ApiError(status, detail, fieldErrors(data.fields));
+  const problems = problemsOf(data.problems);
+  if (problems !== undefined) refused.problems = problems;
+  return refused;
 }
 
 export async function api<T>(

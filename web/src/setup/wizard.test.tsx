@@ -169,6 +169,12 @@ const preview = {
   cost_unknown: "no_provider",
 };
 
+// A wizard resumed, or past its recovery codes, asks how to set up first.
+async function chooseScratch() {
+  await screen.findByRole("heading", { name: "How to set up" });
+  press("Start from scratch");
+}
+
 async function reachModel(extra: Parameters<typeof stubApi>[0] = {}) {
   const fetched = stubApi({
     "GET /api/health": healthy,
@@ -187,6 +193,7 @@ async function reachModel(extra: Parameters<typeof stubApi>[0] = {}) {
     ...extra,
   });
   render(<App />);
+  await chooseScratch();
   await screen.findByRole("heading", { name: "Confirm the Docker host" });
   press("Continue");
   await screen.findByRole("heading", { name: "Add Home Assistant" });
@@ -388,6 +395,7 @@ test("continue after recovery codes needs the checkbox", async () => {
   fireEvent.click(screen.getByLabelText("I have saved these codes"));
   expect(next).not.toHaveAttribute("aria-disabled");
   fireEvent.click(next);
+  await chooseScratch();
   expect(
     await screen.findByRole("heading", { name: "Confirm the Docker host" }),
   ).toBeInTheDocument();
@@ -442,6 +450,7 @@ test("docker step shows the unreachable sentence and can check again", async () 
     ],
   });
   render(<App />);
+  await chooseScratch();
   expect(
     await screen.findByRole("heading", { name: "Confirm the Docker host" }),
   ).toBeInTheDocument();
@@ -473,6 +482,7 @@ test("the owner chooses whether to watch the Docker host, then goes on", async (
     "GET /api/settings/model": { body: model() },
   });
   render(<App />);
+  await chooseScratch();
   await screen.findByRole("heading", { name: "Confirm the Docker host" });
   await screen.findByText("Reachable");
   const watch = screen.getByRole("radio", { name: "Watch this Docker host" });
@@ -517,6 +527,7 @@ test("with no local Docker host the step says so and lets the owner go on", asyn
     },
   });
   render(<App />);
+  await chooseScratch();
   await screen.findByRole("heading", { name: "Confirm the Docker host" });
   expect(
     await screen.findByText(/There is no local Docker host to watch/),
@@ -538,6 +549,7 @@ test("lists every step, Home Assistant among them, and nothing as later", async 
     "GET /api/setup/docker": { body: docker },
   });
   render(<App />);
+  await chooseScratch();
   await screen.findByRole("heading", { name: "Confirm the Docker host" });
   const steps = screen.getByRole("list", { name: "Steps" });
   expect(
@@ -578,6 +590,7 @@ test("text from the API is rendered as text", async () => {
     },
   });
   const { container } = render(<App />);
+  await chooseScratch();
   expect(
     await screen.findByText("<img src=x onerror=alert(1)>"),
   ).toBeInTheDocument();
@@ -588,7 +601,7 @@ test("text from the API is rendered as text", async () => {
   }
 });
 
-test("the wizard resumed at the Docker step points to new recovery codes", async () => {
+test("the wizard resumed at the choice points to new recovery codes", async () => {
   stubApi({
     "GET /api/health": healthy,
     "GET /api/auth/state": authState({
@@ -598,7 +611,7 @@ test("the wizard resumed at the Docker step points to new recovery codes", async
     "GET /api/setup/docker": { body: docker },
   });
   render(<App />);
-  await screen.findByRole("heading", { name: "Confirm the Docker host" });
+  await screen.findByRole("heading", { name: "How to set up" });
   expect(
     screen.getByText(
       /If you did not save your recovery codes, make new ones in/,
@@ -619,15 +632,20 @@ test("the wizard resumed at the Docker step points to new recovery codes", async
   ).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("link", { name: "Back to setup" }));
   expect(
-    await screen.findByRole("heading", { name: "Confirm the Docker host" }),
+    await screen.findByRole("heading", { name: "How to set up" }),
   ).toBeInTheDocument();
+  press("Start from scratch");
+  await screen.findByRole("heading", { name: "Confirm the Docker host" });
+  expect(
+    screen.queryByText(/If you did not save your recovery codes/),
+  ).not.toBeInTheDocument();
 });
 
 test("the wizard reached step by step does not point to new recovery codes", async () => {
   await reachRecoveryCodes({ "GET /api/setup/docker": { body: docker } });
   fireEvent.click(screen.getByLabelText("I have saved these codes"));
   press("Continue");
-  await screen.findByRole("heading", { name: "Confirm the Docker host" });
+  await screen.findByRole("heading", { name: "How to set up" });
   expect(
     screen.queryByText(/If you did not save your recovery codes/),
   ).not.toBeInTheDocument();
@@ -666,6 +684,7 @@ async function reachHomeAssistant(extra: Parameters<typeof stubApi>[0] = {}) {
     ...extra,
   });
   render(<App />);
+  await chooseScratch();
   await screen.findByRole("heading", { name: "Confirm the Docker host" });
   press("Continue");
   await screen.findByRole("heading", { name: "Add Home Assistant" });
@@ -1143,6 +1162,7 @@ test("chooses volume and privacy and goes on to notifications", async () => {
     "POST /api/setup/finish": { status: 204 },
   });
   render(<App />);
+  await chooseScratch();
   await screen.findByRole("heading", { name: "Confirm the Docker host" });
   press("Continue");
   await screen.findByRole("heading", { name: "Add Home Assistant" });
@@ -1471,6 +1491,9 @@ test("every step is a ruled section in the narrow column, not a card", async () 
   expectRuledStep("Save your recovery codes");
   fireEvent.click(screen.getByLabelText("I have saved these codes"));
   press("Continue");
+  await screen.findByRole("heading", { name: "How to set up" });
+  expectRuledStep("How to set up");
+  press("Start from scratch");
   await screen.findByText("Reachable");
   expectRuledStep("Confirm the Docker host");
   press("Continue");
@@ -1575,6 +1598,7 @@ test("the Docker host's reach is a state with its mark", async () => {
     ],
   });
   render(<App />);
+  await chooseScratch();
   expect(await screen.findByText("Not reachable")).toHaveClass("state", "down");
   press("Check again");
   expect(await screen.findByText("Not checked yet")).toHaveClass(
