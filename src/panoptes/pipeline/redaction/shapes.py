@@ -71,9 +71,9 @@ _AT_A_BOUNDARY = (
     r"gsk_[A-Za-z0-9]{52}",
     r"xai-[A-Za-z0-9]{80}",
     # Fireworks keys are 24 letters and digits. A firmware file is named the same way
-    # (`fw_8a1f….bin`), so this one shape, alone, declines a run that ends in a file's
-    # extension.
-    r"fw_[A-Za-z0-9]{24}(?!(?>[A-Za-z0-9]*)\.[A-Za-z0-9]{1,5}(?![A-Za-z0-9_-]))",
+    # (`fw_8a1f….bin`), so this one shape, alone, declines a run that ends in a firmware file's
+    # extension, `.bin`, `.fw` or `.ucode`, and nothing else.
+    r"fw_[A-Za-z0-9]{24}(?!(?>[A-Za-z0-9]*)\.(?i:bin|fw|ucode)(?![A-Za-z0-9_-]))",
     r"SG\.[\w-]{22}\.[\w-]{43}",
 )
 _TOKENS = tuple(
