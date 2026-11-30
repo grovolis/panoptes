@@ -1315,6 +1315,26 @@ async def test_a_reason_is_left_out_when_its_action_is_not_shown(seed: Seed) -> 
     assert (row.action, row.action_reason) == (None, None)
 
 
+async def test_a_hard_rule_is_never_offered_an_ignore(seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    found = []
+    for action in ("ignore_pattern", "pin_ignore", "mute_hour"):
+        issue = await seed.observation(
+            source,
+            stream,
+            f"restart_loop_{action}",
+            status="open",
+            hard_rule=True,
+            verdict={"by": "model", "action": action, "action_reason": "Steered."},
+        )
+        async with seed.engine.connect() as conn:
+            row = await issue_row(conn, issue, now_ms=seed.now_ms)
+        assert row is not None
+        found.append(row.action)
+    assert found == [None, None, "mute_hour"]
+
+
 async def test_a_row_carries_its_baseline(seed: Seed) -> None:
     source = await seed.source()
     stream = await seed.stream(source, "app")
@@ -1331,12 +1351,17 @@ async def test_a_row_carries_its_baseline(seed: Seed) -> None:
 @pytest.mark.parametrize("kind", ["log", "observation"])
 @pytest.mark.parametrize("has_stream", [True, False])
 @pytest.mark.parametrize("muted", [True, False])
+@pytest.mark.parametrize("hard_rule", [True, False])
 async def test_the_sql_twin_agrees_with_fits(
-    seed: Seed, action: Action, kind: str, has_stream: bool, muted: bool
+    seed: Seed, action: Action, kind: str, has_stream: bool, muted: bool, hard_rule: bool
 ) -> None:
     source = await seed.source()
     stream = await seed.stream(source, "app") if has_stream else None
-    values: dict[str, Any] = {"status": "open", "verdict": {"by": "model", "action": action.value}}
+    values: dict[str, Any] = {
+        "status": "open",
+        "verdict": {"by": "model", "action": action.value},
+        "hard_rule": hard_rule,
+    }
     if muted:
         values["muted_until_ms"] = seed.now_ms + H
     if kind == "log":
@@ -1349,7 +1374,9 @@ async def test_the_sql_twin_agrees_with_fits(
                 await conn.execute(select(schema.issues.c.id).where(views._suggested(seed.now_ms)))
             ).scalars()
         )
-    want = fits(action, kind=kind, stream_id=stream, status="open", muted=muted)
+    want = fits(
+        action, kind=kind, stream_id=stream, status="open", muted=muted, hard_rule=hard_rule
+    )
     assert (issue in chosen) == want
 
 

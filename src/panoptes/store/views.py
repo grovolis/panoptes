@@ -1539,7 +1539,14 @@ def _row_action(row: Any, muted: bool) -> str | None:
         action = None if row.action_raw is None else Action(row.action_raw)
     except ValueError:
         return None
-    shown = fits(action, kind=row.kind, stream_id=row.stream_id, status=row.status, muted=muted)
+    shown = fits(
+        action,
+        kind=row.kind,
+        stream_id=row.stream_id,
+        status=row.status,
+        muted=muted,
+        hard_rule=bool(row.hard_rule),
+    )
     return str(action) if shown and action is not None else None
 
 
@@ -1777,6 +1784,10 @@ def _suggested(now_ms: int) -> ColumnElement[bool]:
         ),
         or_(action != Action.RESOLVE.value, c.status != _RESOLVED),
         or_(
+            action.not_in([Action.IGNORE_PATTERN.value, Action.PIN_IGNORE.value]),
+            c.hard_rule.is_(False),
+        ),
+        or_(
             action.not_in([a.value for a in _MUTE_ACTIONS]),
             c.muted_until_ms.is_(None),
             c.muted_until_ms <= now_ms,
@@ -1850,6 +1861,7 @@ async def _suggested_ignores(conn: AsyncConnection, filters: list[Any], now_ms: 
                     placed.c.placed == "aside",
                     c.kind == "log",
                     c.stream_id.is_not(None),
+                    c.hard_rule.is_(False),
                     func.json_extract(c.verdict, "$.action") == "ignore_pattern",
                 )
             )
