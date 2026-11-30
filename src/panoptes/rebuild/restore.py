@@ -1,0 +1,374 @@
+"""A configuration file written into a fresh hub, all or nothing, and what it left needing a
+secret.
+
+Everything restored that needs a secret is stored off, with whether the file had it on, until the
+owner types its secret again through the route its page uses.
+"""
+
+from collections import defaultdict
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from sqlalchemy import Select, select, update
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from panoptes.api.sources import DEFAULT_NAME as HA_DEFAULT_NAME
+from panoptes.crypto import SecretBox
+from panoptes.db.schema import channels, ignore_rules, secrets, settings, sources, streams
+from panoptes.model.presets import PRESETS
+from panoptes.rebuild.document import Document, DocumentRefused, Problem
+from panoptes.store.actions import add_rule, set_stream_pin
+from panoptes.store.auth import setup_completed
+from panoptes.store.heartbeat import SECRET as HEARTBEAT_SECRET
+from panoptes.store.model import get_model_settings, key_name, set_model_settings
+from panoptes.store.notify import Assignment, add_channel, secret_name, set_notification_settings
+from panoptes.store.pipeline import (
+    AGENT_KIND,
+    HA_KIND,
+    LOCAL_KIND,
+    PendingRule,
+    add_pending_stream,
+    add_restored_source,
+    get_local_source,
+    ha_token_name,
+    host_config,
+    set_source_enabled,
+    set_source_network,
+)
+from panoptes.store.secrets import has_secret
+from panoptes.store.settings import (
+    InvalidSettings,
+    get_pipeline_settings,
+    set_pipeline_settings,
+    set_setting,
+)
+
+DONE_KEY = "import.done_ms"
+HEARTBEAT_KEY = "import.heartbeat"
+_DAY_MS = 24 * 60 * 60 * 1000
+
+NeedKind = Literal["model_key", "channel", "home_assistant", "heartbeat", "host"]
+
+
+class NotFresh(Exception):
+    """The hub has been set up, or has something in it, so a file is not restored into it."""
+
+
+@dataclass(frozen=True)
+class Need:
+    kind: NeedKind
+    id: int | None
+    name: str
+    preset: str | None
+    channel_kind: str | None
+    # For a channel or Home Assistant, whether giving its secret turns it on, as the file had it.
+    turns_on: bool | None
+
+
+@dataclass(frozen=True)
+class RestoreSummary:
+    hosts: int
+    streams: int
+    channels: int
+    rules: int
+    left_out: int
+
+
+async def _any(conn: AsyncConnection, query: Select[Any]) -> bool:
+    return (await conn.execute(query.limit(1))).first() is not None
+
+
+async def is_fresh(conn: AsyncConnection) -> bool:
+    """Untouched, not only unfinished: a restore after the owner added something by hand, or
+    after an earlier restore, would have to merge, which it never does."""
+    if await setup_completed(conn):
+        return False
+    checks = (
+        select(sources.c.id).where(sources.c.kind != LOCAL_KIND),
+        select(channels.c.id),
+        select(ignore_rules.c.id),
+        # The key check is kept in `settings`, so any row here is a key, token or address.
+        select(secrets.c.name),
+        select(settings.c.key).where(settings.c.key == DONE_KEY),
+    )
+    for query in checks:
+        if await _any(conn, query):
+            return False
+    return True
+
+
+async def needs(conn: AsyncConnection) -> list[Need]:
+    found: list[Need] = []
+    model = await get_model_settings(conn)
+    for job in (model.triage, model.digest):
+        if job.preset is None:
+            continue
+        preset = PRESETS[job.preset]
+        if preset.auth == "none" or any(need.preset == preset.id for need in found):
+            continue
+        if not await has_secret(conn, key_name(preset.id)):
+            found.append(Need("model_key", None, preset.name, preset.id, None, None))
+
+    rows = await conn.execute(
+        select(
+            channels.c.id, channels.c.name, channels.c.kind, channels.c.restore_enabled
+        ).order_by(channels.c.id)
+    )
+    for row in rows.all():
+        if not await has_secret(conn, secret_name(row.id)):
+            found.append(
+                Need("channel", row.id, row.name, None, row.kind, bool(row.restore_enabled))
+            )
+
+    rows = await conn.execute(
+        select(sources.c.id, sources.c.name, sources.c.restore_enabled)
+        .where(sources.c.kind == HA_KIND)
+        .order_by(sources.c.id)
+    )
+    for row in rows.all():
+        if not await has_secret(conn, ha_token_name(row.id)):
+            found.append(
+                Need("home_assistant", row.id, row.name, None, None, bool(row.restore_enabled))
+            )
+
+    if await _setting(conn, HEARTBEAT_KEY) is True and not await has_secret(conn, HEARTBEAT_SECRET):
+        found.append(Need("heartbeat", None, "Heartbeat", None, None, None))
+
+    ids = await conn.execute(
+        select(sources.c.id).where(sources.c.kind == AGENT_KIND).order_by(sources.c.id)
+    )
+    for source_id in list(ids.scalars()):
+        host = await host_config(conn, source_id)
+        if host is not None and not host.paired:
+            found.append(Need("host", host.id, host.name, None, None, None))
+    return found
+
+
+async def _setting(conn: AsyncConnection, key: str) -> object:
+    found = await conn.execute(select(settings.c.value).where(settings.c.key == key))
+    return found.scalar()
+
+
+@dataclass(frozen=True)
+class _Plan:
+    """What a file writes into this hub: the streams by (host, key) with their pin and rules, and
+    what is left out because its host is the local Docker this hub does not have."""
+
+    streams: dict[tuple[str, str], tuple[str | None, list[PendingRule]]]
+    global_rules: list[PendingRule]
+    hosts: int
+    left_out: int
+
+    def summary(self, channels: int) -> RestoreSummary:
+        rules = len(self.global_rules) + sum(len(held[1]) for held in self.streams.values())
+        return RestoreSummary(self.hosts, len(self.streams), channels, rules, self.left_out)
+
+
+def _plan(document: Document, has_local: bool) -> _Plan:
+    local = {host.name for host in document.hosts if host.kind == LOCAL_KIND}
+    skipped = set() if has_local else local
+    pins: dict[tuple[str, str], str | None] = {}
+    held: dict[tuple[str, str], list[PendingRule]] = defaultdict(list)
+    global_rules: list[PendingRule] = []
+    left_out = 0
+    for stream in document.streams:
+        if stream.host in skipped:
+            left_out += 1
+            continue
+        pins[(stream.host, stream.key)] = stream.pin
+    for rule in document.rules:
+        pending = PendingRule(rule.kind, rule.value, rule.note)
+        if rule.host is None or rule.stream is None:
+            global_rules.append(pending)
+            continue
+        if rule.host in skipped:
+            left_out += 1
+            continue
+        held[(rule.host, rule.stream)].append(pending)
+    places = {place: (pins.get(place), held.get(place, [])) for place in [*pins, *held]}
+    hosts = sum(1 for host in document.hosts if host.name not in skipped)
+    return _Plan(places, global_rules, hosts, left_out)
+
+
+async def planned(conn: AsyncConnection, document: Document) -> RestoreSummary:
+    """What `restore` would write into this hub, read without writing anything."""
+    has_local = await get_local_source(conn) is not None
+    return _plan(document, has_local).summary(len(document.channels))
+
+
+async def restore(
+    conn: AsyncConnection, box: SecretBox, document: Document, now_ms: int
+) -> RestoreSummary:
+    summary, _ = await restore_sources(conn, box, document, now_ms)
+    return summary
+
+
+async def restore_sources(
+    conn: AsyncConnection, box: SecretBox, document: Document, now_ms: int
+) -> tuple[RestoreSummary, list[int]]:
+    """Write the file inside the caller's transaction, which must have run nothing yet; with the
+    ids of the sources written, for the hub to open again. Raises `NotFresh`, or `DocumentRefused`
+    when a check only the database can make refuses something, and either leaves the caller to
+    roll back."""
+    # The writer lock from the first statement, so that the freshness check still holds when the
+    # file is written, and a pass cannot list a stream between its pending row being looked for
+    # and written.
+    await conn.exec_driver_sql("BEGIN IMMEDIATE")
+    if not await is_fresh(conn):
+        raise NotFresh
+
+    await _settings(conn, box, document)
+    learning_days = (await get_pipeline_settings(conn)).learning_days
+
+    local = await get_local_source(conn)
+    plan = _plan(document, local is not None)
+    ids: dict[str, int] = {}
+    for host in document.hosts:
+        if host.kind == LOCAL_KIND:
+            if local is None:
+                continue
+            # Matched by kind, never by name, and its learning is left as the hub began it.
+            await set_source_enabled(conn, local.id, host.enabled)
+            await set_source_network(conn, local.id, host.network)
+            ids[host.name] = local.id
+        elif host.kind == AGENT_KIND:
+            source_id = await add_restored_source(
+                conn,
+                box,
+                kind=AGENT_KIND,
+                name=host.name,
+                network=host.network,
+                config={"port": host.port},
+                restore_enabled=host.enabled,
+                now_ms=now_ms,
+                learning_until_ms=now_ms,
+            )
+            if host.address is not None:
+                # Kept so that the owner pairs it where it was; no certificate, so still waiting.
+                await conn.execute(
+                    update(sources)
+                    .where(sources.c.id == source_id)
+                    .values(config={"address": host.address, "port": host.port, "cert": None})
+                )
+            ids[host.name] = source_id
+        else:
+            ids[host.name] = await add_restored_source(
+                conn,
+                box,
+                kind=HA_KIND,
+                name=host.name,
+                network=host.network,
+                config={"url": host.url},
+                restore_enabled=host.enabled,
+                now_ms=now_ms,
+                learning_until_ms=now_ms + learning_days * _DAY_MS,
+            )
+
+    for (host_name, key), (pin, rules) in plan.streams.items():
+        source_id = ids[host_name]
+        stream_id = (
+            await conn.execute(
+                select(streams.c.id).where(streams.c.source_id == source_id, streams.c.key == key)
+            )
+        ).scalar()
+        if stream_id is None:
+            await add_pending_stream(conn, source_id, key, pin, rules)
+            continue
+        # Listed by a pass before the restore: the pin and rules land on it at once, the rules
+        # resolving what they ignore as the rules page does.
+        if pin is not None:
+            await set_stream_pin(conn, stream_id, pin)
+        for rule in rules:
+            await add_rule(
+                conn,
+                kind=rule.kind,
+                stream_id=stream_id,
+                value=rule.value,
+                note=rule.note,
+                now_ms=now_ms,
+            )
+    for rule in plan.global_rules:
+        await add_rule(
+            conn, kind=rule.kind, stream_id=None, value=rule.value, note=rule.note, now_ms=now_ms
+        )
+
+    for index, channel in enumerate(document.channels):
+        try:
+            await add_channel(
+                conn,
+                box,
+                name=channel.name,
+                kind=channel.kind,
+                assignment=Assignment(channel.alerts, channel.digest, channel.notices),
+                url=None,
+                now_ms=now_ms,
+                restore_enabled=channel.enabled,
+            )
+        except InvalidSettings as refused:
+            raise _refused(f"channels[{index}]", refused) from None
+
+    await set_setting(conn, DONE_KEY, now_ms)
+    if document.heartbeat:
+        await set_setting(conn, HEARTBEAT_KEY, True)
+    return plan.summary(len(document.channels)), sorted(set(ids.values()))
+
+
+async def _settings(conn: AsyncConnection, box: SecretBox, document: Document) -> None:
+    sections = (
+        ("settings.pipeline", lambda: set_pipeline_settings(conn, document.pipeline)),
+        ("settings.model", lambda: set_model_settings(conn, document.model, box=box)),
+        (
+            "settings.notifications",
+            lambda: set_notification_settings(conn, document.notifications),
+        ),
+    )
+    for place, write in sections:
+        try:
+            await write()
+        except InvalidSettings as refused:
+            raise _refused(place, refused) from None
+
+
+def _refused(place: str, refused: InvalidSettings) -> DocumentRefused:
+    return DocumentRefused(
+        tuple(Problem(f"{place}.{field}", sentence) for field, sentence in refused.fields.items())
+    )
+
+
+def _count(number: int, one: str, many: str) -> str:
+    return f"{number} {one if number == 1 else many}"
+
+
+def summary_text(summary: RestoreSummary) -> str:
+    line = (
+        f"Restored {_count(summary.hosts, 'host', 'hosts')}, "
+        f"{_count(summary.streams, 'stream', 'streams')}, "
+        f"{_count(summary.channels, 'channel', 'channels')} and "
+        f"{_count(summary.rules, 'rule', 'rules')}"
+    )
+    if summary.left_out:
+        verb = "was" if summary.left_out == 1 else "were"
+        line += f"; {summary.left_out} {verb} left out, since this hub watches no local Docker host"
+    return line + "."
+
+
+def _need_words(need: Need) -> str:
+    if need.kind == "model_key":
+        return f"the {need.name} key"
+    if need.kind == "channel":
+        return f"channel {need.name}"
+    if need.kind == "home_assistant":
+        return "Home Assistant" if need.name == HA_DEFAULT_NAME else f"Home Assistant {need.name}"
+    return "the heartbeat"
+
+
+def needs_text(found: list[Need]) -> str | None:
+    """The needs as one line, or None when nothing is left to do."""
+    parts = []
+    secret = [_need_words(need) for need in found if need.kind != "host"]
+    if secret:
+        parts.append(f"Still needs a secret: {'; '.join(secret)}.")
+    waiting = [need.name for need in found if need.kind == "host"]
+    if waiting:
+        parts.append(f"Waiting for pairing: {', '.join(waiting)}.")
+    return " ".join(parts) or None

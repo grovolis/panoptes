@@ -295,10 +295,9 @@ def _requirement(name: str) -> str:
     return f"Must be {kind} from {low} to {high}."
 
 
-async def set_pipeline_settings(conn: AsyncConnection, values: Mapping[str, object]) -> None:
-    """Write pipeline settings, all or none. Only names that `_BOUNDS`, `_BOOLEANS` or `_TEXTS`
-    list are accepted, which is what keeps every other row of the table, the run lease among them,
-    out of reach."""
+def _check_pipeline(
+    values: Mapping[str, object],
+) -> tuple[dict[str, int | float | bool | str], dict[str, str]]:
     problems: dict[str, str] = {}
     checked: dict[str, int | float | bool | str] = {}
     for name, value in values.items():
@@ -309,6 +308,21 @@ async def set_pipeline_settings(conn: AsyncConnection, values: Mapping[str, obje
             checked[name] = _validated(name, value)
         except ValueError:
             problems[name] = _requirement(name)
+    return checked, problems
+
+
+def pipeline_problems(values: Mapping[str, object]) -> dict[str, str]:
+    """What is wrong with these pipeline settings, each name with its sentence and never its
+    value; empty when every one passes. A configuration file is held to the same checks as the
+    settings page."""
+    return _check_pipeline(values)[1]
+
+
+async def set_pipeline_settings(conn: AsyncConnection, values: Mapping[str, object]) -> None:
+    """Write pipeline settings, all or none. Only names that `_BOUNDS`, `_BOOLEANS` or `_TEXTS`
+    list are accepted, which is what keeps every other row of the table, the run lease among them,
+    out of reach."""
+    checked, problems = _check_pipeline(values)
     if problems:
         raise InvalidSettings(problems)
     for name, value in checked.items():

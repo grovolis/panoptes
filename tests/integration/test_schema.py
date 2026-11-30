@@ -47,6 +47,7 @@ TABLES = [
     "notification_issues",
     "deliveries",
     "alert_queue",
+    "pending_streams",
 ]
 
 
@@ -614,6 +615,7 @@ async def _seed_source(engine: AsyncEngine, name: str) -> dict[str, int]:
     await _insert(
         engine, schema.ignore_rules, kind="stream", stream_id=stream, value="web", created_ms=1
     )
+    await _insert(engine, schema.pending_streams, source_id=source, key="later", rules=[])
     await _insert(
         engine,
         schema.runs,

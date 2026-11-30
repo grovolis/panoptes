@@ -257,12 +257,16 @@ _NOTES_HOLD_A_KEY = (
 _MIN_KEY_SEARCHED = 8
 
 
-def _problems(error: ValidationError) -> dict[str, str]:
+def _problems(error: ValidationError, *, echo_unknown: bool = True) -> dict[str, str]:
     """One sentence for each field the error names. Pydantic's own messages are never used, since
-    they may carry the value."""
+    they may carry the value. A field the model does not have is named only when `echo_unknown`,
+    and otherwise its place is the object that holds it."""
     found: dict[str, str] = {}
     for item in error.errors():
         path = [str(part)[:_MAX_NAME_ECHOED] for part in item["loc"]]
+        if item["type"] == "extra_forbidden" and not echo_unknown:
+            found[".".join(path[:-1]) or "."] = _NOT_A_SETTING
+            continue
         if item["type"] == "base_url_required":
             found[".".join([*path, "base_url"])] = _NEEDS_ADDRESS
         elif item["type"] == "base_url_fixed":
@@ -303,30 +307,55 @@ async def _stored_keys(conn: AsyncConnection, box: SecretBox) -> list[str]:
     return found
 
 
-async def _keys_in_the_wrong_place(
-    conn: AsyncConnection, box: SecretBox, checked: ModelSettings
-) -> dict[str, str]:
-    """The model names and notes are stored unsealed, shown on pages and sent to providers, so a
-    key pasted into one of them by mistake is refused, never echoed."""
+def _unsafe_texts(checked: ModelSettings) -> dict[str, str]:
+    """The model names and notes are stored unsealed, shown on pages and sent to providers, so one
+    the redactor would change, which is what a key or a token pasted into it looks like, is
+    refused. The sentence is for the field, never the value."""
     texts = {
         "triage.model": (checked.triage.model, _MODEL_HOLDS_A_KEY),
         "digest.model": (checked.digest.model, _MODEL_HOLDS_A_KEY),
         "about_setup": (checked.about_setup, _NOTES_HOLD_A_KEY),
     }
     redactor = Redactor()
+    return {
+        name: sentence
+        for name, (text, sentence) in texts.items()
+        if text and redactor.redact(text) != text
+    }
+
+
+async def _keys_in_the_wrong_place(
+    conn: AsyncConnection, box: SecretBox, checked: ModelSettings
+) -> dict[str, str]:
+    """The model names and notes may also hold a key stored for a preset, which no pattern can
+    tell from a word, so each is searched for the stored ones."""
+    found = _unsafe_texts(checked)
+    texts = {
+        "triage.model": (checked.triage.model, _MODEL_HOLDS_A_KEY),
+        "digest.model": (checked.digest.model, _MODEL_HOLDS_A_KEY),
+        "about_setup": (checked.about_setup, _NOTES_HOLD_A_KEY),
+    }
     keys: list[str] | None = None
-    found: dict[str, str] = {}
     for name, (text, sentence) in texts.items():
-        if not text:
-            continue
-        if redactor.redact(text) != text:
-            found[name] = sentence
+        if not text or name in found:
             continue
         if keys is None:
             keys = await _stored_keys(conn, box)
         if any(key in text for key in keys):
             found[name] = sentence
     return found
+
+
+def model_problems(values: Mapping[str, object]) -> dict[str, str]:
+    """What is wrong with a whole model row, as the settings page would say it, without the
+    database: a sentence for each place, never the value, and never the name of a field that is
+    not one, since a configuration file may carry a secret as a key. The stored keys, which only
+    the database can search for, are left to `set_model_settings`."""
+    try:
+        checked = ModelSettings.model_validate(values)
+    except ValidationError as error:
+        return _problems(error, echo_unknown=False)
+    return _unsafe_texts(checked)
 
 
 async def set_model_settings(

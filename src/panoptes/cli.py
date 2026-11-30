@@ -168,6 +168,15 @@ def _parsed(argv: list[str]) -> int:
         "reset-2fa", help="set up a new authenticator, for an owner who has lost theirs"
     )
     commands.add_parser(
+        "export-config",
+        help="print this hub's configuration as a file that holds no secret",
+    )
+    import_config = commands.add_parser(
+        "import-config",
+        help="restore a configuration file into a hub that is not set up yet",
+    )
+    import_config.add_argument("file", help="the file export-config wrote")
+    commands.add_parser(
         "agent", help="relay this host's Docker reads to a hub, over TLS and behind its token"
     )
     healthcheck = commands.add_parser(
@@ -195,5 +204,7 @@ def _parsed(argv: list[str]) -> int:
         "doctor": run.doctor,
         "reset-password": run.reset_password,
         "reset-2fa": run.reset_2fa,
+        "export-config": run.export_config,
+        "import-config": run.import_config,
     }
     return chosen[arguments.command](arguments)

@@ -68,6 +68,9 @@ sources = Table(
     Column("last_ok_ms", BigInteger),
     Column("unreachable_since_ms", BigInteger),
     Column("last_error", Text),
+    # Set by a restore: whether the source was on in the file, kept until its secret is typed
+    # again and it is turned on by hand. Null for a source made any other way.
+    Column("restore_enabled", Boolean),
     sqlite_autoincrement=True,
 )
 
@@ -327,7 +330,8 @@ ignore_rules = Table(
     "ignore_rules",
     metadata,
     _id(),
-    # `fingerprint`, `stream` or `regex`.
+    # `fingerprint`, `stream`, `regex` or `title`. A `title` rule always has a stream and holds
+    # the title a log issue of it would be given, which only a restore writes.
     Column("kind", Text, nullable=False),
     Column("stream_id", Integer, _fk("streams.id")),
     Column("value", Text, nullable=False),
@@ -337,6 +341,17 @@ ignore_rules = Table(
     Column("problem", Text),
     Index("ix_ignore_rules_stream_id", "stream_id"),
     sqlite_autoincrement=True,
+)
+
+# What a restore holds for a stream the source has not listed yet: its pin and its ignore
+# rules, as the file wrote them, applied when the stream first appears.
+pending_streams = Table(
+    "pending_streams",
+    metadata,
+    Column("source_id", Integer, _fk("sources.id"), primary_key=True),
+    Column("key", Text, primary_key=True),
+    Column("pin", Text),
+    Column("rules", JSON, nullable=False, server_default="[]"),
 )
 
 settings = Table(
@@ -433,6 +448,8 @@ channels = Table(
     Column("notices", Boolean, nullable=False),
     Column("enabled", Boolean, nullable=False, server_default=true()),
     Column("created_ms", BigInteger, nullable=False),
+    # As `sources.restore_enabled`: whether a restored channel was on, until its address is typed.
+    Column("restore_enabled", Boolean),
     UniqueConstraint("name", name="uq_channels_name"),
     sqlite_autoincrement=True,
 )

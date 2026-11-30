@@ -25,6 +25,7 @@ from panoptes.api.sources import (
     NO_TOKEN,
     NOT_USED_HERE,
     SWITCH,
+    TYPE_TOKEN,
     UNKNOWN,
     URL,
     WITHOUT_AN_ADDRESS,
@@ -1000,3 +1001,63 @@ async def test_a_bad_network_refuses_the_add_before_any_test(
     assert r.status_code == 422
     assert r.json() == {"detail": INVALID, "fields": {"network": NETWORK}}
     assert fake_home_assistant.commands == []
+
+
+async def _restored_home_assistant(engine: AsyncEngine, clock: Clock, url: str) -> int:
+    async with engine.begin() as conn:
+        return await store.add_restored_source(
+            conn,
+            BOX,
+            kind=store.HA_KIND,
+            name="Home",
+            network=None,
+            config={"url": url},
+            restore_enabled=True,
+            now_ms=clock.now_ms,
+            learning_until_ms=clock.now_ms + DAY_MS,
+        )
+
+
+async def test_enable_home_assistant_without_token_refused(
+    signed_in: AsyncClient, engine: AsyncEngine, clock: Clock
+) -> None:
+    source_id = await _restored_home_assistant(engine, clock, "http://192.0.2.30:8123")
+    r = await send(signed_in, "PATCH", f"{SOURCES}/{source_id}", {"enabled": True, "name": "Den"})
+    assert r.status_code == 409
+    assert r.json()["detail"] == TYPE_TOKEN == "Type its token to turn it on."
+    row = await stored_source(engine, source_id)
+    assert (row.enabled, row.name, row.restore_enabled) == (False, "Home", True)
+
+
+async def test_a_restored_home_assistant_turns_on_with_its_token(
+    signed_in: AsyncClient,
+    engine: AsyncEngine,
+    clock: Clock,
+    fake_home_assistant: FakeHomeAssistant,
+) -> None:
+    source_id = await _restored_home_assistant(engine, clock, fake_home_assistant.base_url)
+    r = await send(signed_in, "PUT", f"{SOURCES}/{source_id}/token", {"token": TOKEN})
+    assert r.status_code == 200, r.text
+    [listed] = [s for s in (await signed_in.get(SOURCES)).json()["sources"] if s["id"] == source_id]
+    assert (listed["enabled"], listed["token_set"]) == (True, True)
+    row = await stored_source(engine, source_id)
+    assert (row.enabled, row.restore_enabled) == (True, None)
+
+
+async def test_an_address_and_token_typed_with_enabled_false_keep_it_off(
+    signed_in: AsyncClient,
+    engine: AsyncEngine,
+    clock: Clock,
+    fake_home_assistant: FakeHomeAssistant,
+) -> None:
+    source_id = await _restored_home_assistant(engine, clock, "http://192.0.2.30:8123")
+    r = await send(
+        signed_in,
+        "PATCH",
+        f"{SOURCES}/{source_id}",
+        {"url": fake_home_assistant.base_url, "token": TOKEN, "enabled": False},
+    )
+    assert r.status_code == 200, r.text
+    # What the owner asked for in the same request wins over what the file said.
+    row = await stored_source(engine, source_id)
+    assert (row.enabled, row.restore_enabled) == (False, None)

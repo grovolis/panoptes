@@ -1,0 +1,256 @@
+"""A hub's configuration as a `Document`, read from the database and never from a secret.
+
+Nothing here opens the secrets table, and a source's stored `config` is read only for the fields
+the file holds, so that a certificate or an address cannot reach the file by being stored beside
+them.
+"""
+
+import dataclasses
+from dataclasses import dataclass
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from panoptes.agent.protocol import AGENT_PORT
+from panoptes.db.schema import ignore_rules, issues, pending_streams, sources, streams
+from panoptes.pipeline.types import Level
+from panoptes.rebuild.document import (
+    ChannelEntry,
+    Document,
+    DocumentRefused,
+    HostEntry,
+    HostKind,
+    Problem,
+    RuleEntry,
+    RuleKind,
+    StreamEntry,
+)
+from panoptes.store.heartbeat import SECRET as HEARTBEAT_SECRET
+from panoptes.store.model import get_model_settings
+from panoptes.store.notify import get_notification_settings, list_channels
+from panoptes.store.pipeline import AGENT_KIND, HA_KIND, LOCAL_KIND
+from panoptes.store.secrets import has_secret
+from panoptes.store.settings import get_pipeline_settings
+
+SAME_NAME = "Two hosts are called {name}. Rename one before exporting."
+
+_HOST_KINDS: dict[str, HostKind] = {
+    LOCAL_KIND: "docker_local",
+    AGENT_KIND: "docker_agent",
+    HA_KIND: "home_assistant",
+}
+# A rule's stored kind is the file's, except a fingerprint, which the file cannot hold since a
+# fingerprint means nothing on another hub; it is written as the title it stands for.
+_RULE_KINDS: tuple[RuleKind, ...] = ("stream", "regex", "title")
+_MAX_TITLE = 2_000
+
+
+@dataclass(frozen=True)
+class ExportSummary:
+    hosts: int
+    channels: int
+    rules: int
+    rules_left_out: int
+
+
+def _count(number: int, one: str, many: str) -> str:
+    return f"{number} {one if number == 1 else many}"
+
+
+def summary_text(summary: ExportSummary) -> str:
+    line = (
+        f"Exported {_count(summary.hosts, 'host', 'hosts')}, "
+        f"{_count(summary.channels, 'channel', 'channels')} and "
+        f"{_count(summary.rules, 'rule', 'rules')}"
+    )
+    if summary.rules_left_out:
+        verb = "was" if summary.rules_left_out == 1 else "were"
+        issue = "issue is" if summary.rules_left_out == 1 else "issues are"
+        line += f"; {summary.rules_left_out} {'rule' if summary.rules_left_out == 1 else 'rules'}"
+        line += f" whose {issue} gone {verb} left out"
+    return line + "."
+
+
+async def export_document(conn: AsyncConnection) -> tuple[Document, ExportSummary]:
+    hosts, names = await _hosts(conn)
+    streams_by_id = await _stream_names(conn, names)
+    rules, left_out, named = await _rules(conn, streams_by_id)
+    pending_streams_held, pending_rules = await _pending(conn, names)
+    held_streams = await _streams(conn, streams_by_id, named) + pending_streams_held
+    rules += pending_rules
+
+    channels = tuple(
+        ChannelEntry(c.name, c.kind, c.alerts, c.digest, c.notices, c.enabled)
+        for c in await list_channels(conn)
+    )
+    document = Document(
+        pipeline={
+            name: int(value) if isinstance(value, Level) else value
+            for name, value in dataclasses.asdict(await get_pipeline_settings(conn)).items()
+        },
+        model=dict((await get_model_settings(conn)).model_dump(mode="json")),
+        notifications=dict((await get_notification_settings(conn)).model_dump()),
+        hosts=hosts,
+        streams=held_streams,
+        channels=channels,
+        rules=rules,
+        heartbeat=await has_secret(conn, HEARTBEAT_SECRET),
+    )
+    return document, ExportSummary(len(hosts), len(channels), len(rules), left_out)
+
+
+async def _hosts(conn: AsyncConnection) -> tuple[tuple[HostEntry, ...], dict[int, str]]:
+    rows = await conn.execute(
+        select(
+            sources.c.id,
+            sources.c.kind,
+            sources.c.name,
+            sources.c.network,
+            sources.c.config,
+            sources.c.enabled,
+            sources.c.restore_enabled,
+        )
+        .where(sources.c.kind.in_(_HOST_KINDS))
+        .order_by(sources.c.id)
+    )
+    hosts: list[HostEntry] = []
+    names: dict[int, str] = {}
+    seen: set[str] = set()
+    for row in rows:
+        name = str(row.name).strip()
+        if name in seen:
+            raise DocumentRefused((Problem("hosts", SAME_NAME.format(name=name)),))
+        seen.add(name)
+        names[row.id] = name
+        config: dict[str, Any] = row.config if isinstance(row.config, dict) else {}
+        kind = _HOST_KINDS[row.kind]
+        address: str | None = None
+        port: int | None = None
+        url: str | None = None
+        # Only the fields the file holds: `cert` is never read.
+        if kind == "docker_agent":
+            held_address, held_port = config.get("address"), config.get("port")
+            address = held_address if isinstance(held_address, str) else None
+            port = held_port if type(held_port) is int else AGENT_PORT
+        elif kind == "home_assistant":
+            held_url = config.get("url")
+            url = held_url if isinstance(held_url, str) else None
+        # A restored source is held off until its secret is typed; the file's own choice is
+        # what the owner meant, and what a restore of this export should keep.
+        enabled = row.enabled if row.restore_enabled is None else row.restore_enabled
+        hosts.append(HostEntry(kind, name, bool(enabled), row.network, address, port, url))
+    return tuple(hosts), names
+
+
+async def _stream_names(conn: AsyncConnection, names: dict[int, str]) -> dict[int, tuple[str, str]]:
+    rows = await conn.execute(select(streams.c.id, streams.c.source_id, streams.c.key))
+    return {row.id: (names[row.source_id], row.key) for row in rows if row.source_id in names}
+
+
+async def _rules(
+    conn: AsyncConnection, stream_names: dict[int, tuple[str, str]]
+) -> tuple[tuple[RuleEntry, ...], int, set[tuple[str, str]]]:
+    """The stored rules as the file's, how many fingerprint rules had no issue to take a title
+    from, and the streams the rules name."""
+    c = ignore_rules.c
+    # The issue a fingerprint rule is for: a log issue of its stream whose key is the fingerprint.
+    titles = await conn.execute(
+        select(issues.c.stream_id, issues.c.key, issues.c.title)
+        .join(ignore_rules, (issues.c.stream_id == c.stream_id) & (issues.c.key == c.value))
+        .where(issues.c.kind == "log", c.kind == "fingerprint")
+        .order_by(issues.c.id)
+    )
+    title_of: dict[tuple[int, str], str] = {}
+    for stream_id, key, title in titles:
+        title_of.setdefault((stream_id, key), title)
+
+    rules: list[RuleEntry] = []
+    seen: set[tuple[str | None, str | None, str, str]] = set()
+    named: set[tuple[str, str]] = set()
+    left_out = 0
+    for rule in await conn.execute(select(c.kind, c.stream_id, c.value, c.note).order_by(c.id)):
+        place = stream_names.get(rule.stream_id) if rule.stream_id is not None else None
+        kind, value = rule.kind, rule.value
+        if kind == "fingerprint":
+            title = title_of.get((rule.stream_id, value))
+            if place is None or title is None or not _title_fits(title):
+                left_out += 1
+                continue
+            kind, value = "title", title
+        elif kind not in _RULE_KINDS:
+            continue
+        elif kind == "stream":
+            # A stream rule has no text.
+            value = ""
+        # A rule on a stream names it, and a stream that is not there leaves the rule nothing to
+        # name; only a pattern may be for every stream.
+        if place is None and (kind != "regex" or rule.stream_id is not None):
+            continue
+        host, stream = place if place is not None else (None, None)
+        if (host, stream, kind, value) in seen:
+            continue
+        seen.add((host, stream, kind, value))
+        if place is not None:
+            named.add(place)
+        rules.append(RuleEntry(kind, host, stream, value, rule.note))
+    return tuple(rules), left_out, named
+
+
+def _title_fits(title: str) -> bool:
+    return 0 < len(title) <= _MAX_TITLE and title.isprintable()
+
+
+async def _pending(
+    conn: AsyncConnection, names: dict[int, str]
+) -> tuple[tuple[StreamEntry, ...], tuple[RuleEntry, ...]]:
+    """The pins and rules a restore holds for streams the source has not listed yet, which the
+    next restore of this export must not lose."""
+    held_streams: list[StreamEntry] = []
+    held_rules: list[RuleEntry] = []
+    rows = await conn.execute(
+        select(
+            pending_streams.c.source_id,
+            pending_streams.c.key,
+            pending_streams.c.pin,
+            pending_streams.c.rules,
+        ).order_by(pending_streams.c.source_id, pending_streams.c.key)
+    )
+    for row in rows:
+        host = names.get(row.source_id)
+        if host is None:
+            continue
+        held_streams.append(StreamEntry(host, row.key, row.pin))
+        for rule in row.rules if isinstance(row.rules, list) else []:
+            if not isinstance(rule, dict) or rule.get("kind") not in _RULE_KINDS:
+                continue
+            value = "" if rule["kind"] == "stream" else rule.get("value")
+            note = rule.get("note")
+            if isinstance(value, str):
+                held_rules.append(
+                    RuleEntry(
+                        rule["kind"], host, row.key, value, note if isinstance(note, str) else None
+                    )
+                )
+    return tuple(held_streams), tuple(held_rules)
+
+
+async def _streams(
+    conn: AsyncConnection,
+    stream_names: dict[int, tuple[str, str]],
+    named: set[tuple[str, str]],
+) -> tuple[StreamEntry, ...]:
+    """The streams with a pin and those a rule names, which is all a restore needs to say of
+    them; the rest are found again by the sources."""
+    pinned = {
+        stream_id: pin
+        for stream_id, pin in await conn.execute(
+            select(streams.c.id, streams.c.pin).where(streams.c.pin.is_not(None))
+        )
+    }
+    found: list[StreamEntry] = []
+    for stream_id, (host, key) in stream_names.items():
+        pin = pinned.get(stream_id)
+        if pin is not None or (host, key) in named:
+            found.append(StreamEntry(host, key, pin))
+    return tuple(found)
