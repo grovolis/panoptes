@@ -231,6 +231,9 @@ def create_app(
     app.state.global_limit = GlobalLimit()
     app.state.known_addresses = KnownAddresses()
     app.state.confirm_failures = SessionFailures()
+    # Its own, so that sign-in failures from anyone cannot use up the confirmations of a
+    # signed-in owner, and only signed-in sessions can use up this one.
+    app.state.confirm_limit = GlobalLimit()
     app.state.challenges = Challenges(app.state.clock)
     # Each check of an address's lockout and the failure it may record happen under its lock, so
     # that a burst of attempts cannot all pass the check before the first failure is stored. The

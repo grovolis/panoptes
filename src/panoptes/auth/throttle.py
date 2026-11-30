@@ -104,9 +104,9 @@ class SessionFailures:
     def __init__(self, *, tries: int = CONFIRM_TRIES, most: int = 1_000) -> None:
         self._tries = tries
         self._most = most
-        self._failures: dict[int, int] = {}
+        self._failures: dict[str, int] = {}
 
-    def failed(self, session_id: int) -> bool:
+    def failed(self, session_id: str) -> bool:
         """Count one failure, and say whether the session has now used up its tries."""
         count = self._failures.pop(session_id, 0) + 1
         if count >= self._tries:
@@ -117,7 +117,7 @@ class SessionFailures:
             del self._failures[next(iter(self._failures))]
         return False
 
-    def forget(self, session_id: int) -> None:
+    def forget(self, session_id: str) -> None:
         self._failures.pop(session_id, None)
 
 
