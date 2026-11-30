@@ -32,6 +32,8 @@ MAX_STREAM_KEY = 200
 # newer-format sentence, so it must stay short.
 MAX_FORMAT_NAMED = 10_000
 MAX_TITLE = 2_000
+# A hostname's longest, with room to spare.
+MAX_LOCAL_NAME = 255
 
 ALREADY_IN_USE = "This hub is already set up. A configuration can only be restored into a new hub."
 NEWER_FORMAT = (
@@ -65,6 +67,7 @@ RULE_KIND = "Must be stream, regex or title."
 RULE_PLACE = "Name both a host and a stream, or neither."
 TITLE = f"Must be 1 to {MAX_TITLE} printable characters."
 NOTE = "Must be text or null."
+LOCAL_NAME = f"Must be 1 to {MAX_LOCAL_NAME} printable characters."
 
 PINS = ("alert", "digest", "ignore")
 HostKind = Literal["docker_local", "docker_agent", "home_assistant"]
@@ -391,7 +394,9 @@ def _hosts(value: object, problems: _Problems) -> tuple[tuple[HostEntry, ...], s
         if kind not in _HOST_KINDS:
             problems.add(f"{place}.kind", HOST_KIND)
         name = entry.get("name")
-        sentence = name_problem(name)
+        # The local Docker's name is its daemon's hostname, which a restore ignores, so a
+        # hostname the redactor would change must not make the hub's own export unreadable.
+        sentence = _local_name_problem(name) if kind == "docker_local" else name_problem(name)
         if sentence is not None:
             problems.add(f"{place}.name", sentence)
         elif isinstance(name, str):
@@ -435,6 +440,12 @@ def _hosts(value: object, problems: _Problems) -> tuple[tuple[HostEntry, ...], s
         if kind in _HOST_KINDS and sentence is None and isinstance(name, str):
             hosts.append(HostEntry(kind, name, enabled, network, address, port, url))
     return tuple(hosts), names
+
+
+def _local_name_problem(value: object) -> str | None:
+    if isinstance(value, str) and 0 < len(value.strip()) <= MAX_LOCAL_NAME and value.isprintable():
+        return None
+    return LOCAL_NAME
 
 
 def _host_name(

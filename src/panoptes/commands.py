@@ -1,5 +1,5 @@
-"""The commands that open the database: the hub, run-once, status, doctor and the two recovery
-commands.
+"""The commands that open the database: the hub, run-once, status, doctor, the two recovery
+commands and the configuration's export and import.
 
 Imported only when one of them runs, so that the health check stays light; within each, the
 heavy modules are imported inside the function that needs them.
@@ -20,7 +20,9 @@ if TYPE_CHECKING:
     from panoptes.config import Settings
     from panoptes.crypto import SecretBox
     from panoptes.pipeline.runner import RunSummary
+    from panoptes.rebuild.document import Document
     from panoptes.rebuild.export import ExportSummary
+    from panoptes.rebuild.restore import Need, RestoreSummary
     from panoptes.store.read import Overview
     from panoptes.triage.dryrun import DryRunReport
 
@@ -272,6 +274,85 @@ async def _export(settings: Settings, today: date) -> tuple[str, ExportSummary]:
     finally:
         await engine.dispose()
     return write_document(document, exported=today, version=panoptes.__version__), summary
+
+
+def import_config(arguments: argparse.Namespace) -> int:
+    import asyncio
+    from pathlib import Path
+
+    from panoptes.rebuild.document import (
+        ALREADY_IN_USE,
+        MAX_FILE_BYTES,
+        NOT_A_CONFIGURATION,
+        TOO_LARGE_FILE,
+        DocumentRefused,
+        Problem,
+        read_document,
+    )
+    from panoptes.rebuild.restore import NotFresh, needs_text, summary_text
+
+    def refused_file(sentence: str) -> DocumentRefused:
+        return DocumentRefused((Problem("file", sentence),))
+
+    # No longer root before the file is read, so that it is read as the hub's own user would.
+    settings = _watcher_settings()
+    path = Path(arguments.file)
+    try:
+        # The size first, so that a huge file is never read whole.
+        if path.stat().st_size > MAX_FILE_BYTES:
+            raise refused_file(TOO_LARGE_FILE)
+        with path.open("rb") as file:
+            raw = file.read(MAX_FILE_BYTES + 1)
+        if len(raw) > MAX_FILE_BYTES:
+            raise refused_file(TOO_LARGE_FILE)
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            raise refused_file(NOT_A_CONFIGURATION) from None
+        document = read_document(text)
+    except OSError as error:
+        reason = error.__class__.__name__
+        print(f"{shown(str(path))} could not be read ({reason}).", file=sys.stderr)
+        return 1
+    except DocumentRefused as refused:
+        for problem in refused.problems:
+            print(f"{problem.place}: {problem.sentence}", file=sys.stderr)
+        return 1
+
+    prepare_data_dir(settings.data_dir)
+    box = _open_database(settings)
+    try:
+        summary, found = asyncio.run(_import(settings, box, document))
+    except NotFresh:
+        print(ALREADY_IN_USE, file=sys.stderr)
+        return 1
+    except DocumentRefused as refused:
+        for problem in refused.problems:
+            print(f"{problem.place}: {problem.sentence}", file=sys.stderr)
+        return 1
+    print(summary_text(summary))
+    line = needs_text(found)
+    if line is not None:
+        print(line)
+    return 0
+
+
+async def _import(
+    settings: Settings, box: SecretBox, document: Document
+) -> tuple[RestoreSummary, list[Need]]:
+    from panoptes.db.engine import create_engine
+    from panoptes.rebuild.restore import needs, restore
+
+    engine = create_engine(settings.database_path)
+    try:
+        # One transaction: a refusal part of the way writes nothing.
+        async with engine.connect() as conn, conn.begin():
+            summary = await restore(conn, box, document, time.time_ns() // 1_000_000)
+        async with engine.connect() as conn:
+            found = await needs(conn)
+    finally:
+        await engine.dispose()
+    return summary, found
 
 
 async def _read_overview(settings: Settings, now_ms: int) -> Overview:

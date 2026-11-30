@@ -445,3 +445,45 @@ def test_the_pipeline_check_is_the_one_the_settings_page_uses() -> None:
         "interval_seconds",
         "nope",
     ]
+
+
+JWT_LIKE_HOSTNAME = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc"
+
+
+@pytest.mark.parametrize("name", [JWT_LIKE_HOSTNAME, "n" * 200])
+def test_the_local_docker_name_is_not_held_to_the_name_check(name: str) -> None:
+    # It is the Docker daemon's own hostname, which a restore ignores, so a hostname the
+    # redactor would change, or a long one, must not make an export unreadable.
+    data = mapping()
+    hosts = data["hosts"]
+    assert isinstance(hosts, list)
+    hosts[0]["name"] = name
+    streams = data["streams"]
+    assert isinstance(streams, list)
+    streams[1]["host"] = name
+    rules = data["ignore_rules"]
+    assert isinstance(rules, list)
+    for rule in rules[2:]:
+        rule["host"] = name
+    document = read_document(dump(data))
+    assert document.hosts[0].name == name
+    assert document.streams[1].host == name
+
+
+@pytest.mark.parametrize("name", ["", "n" * 256, "two\nlines", 7])
+def test_the_local_docker_name_is_still_a_short_printable_string(name: object) -> None:
+    data = mapping()
+    hosts = data["hosts"]
+    assert isinstance(hosts, list)
+    hosts[0]["name"] = name
+    assert "hosts[0].name" in places(dump(data))
+
+
+def test_another_host_is_still_held_to_the_name_check() -> None:
+    data = mapping()
+    hosts = data["hosts"]
+    assert isinstance(hosts, list)
+    hosts[1]["name"] = JWT_LIKE_HOSTNAME
+    problems = refused(dump(data))
+    assert "hosts[1].name" in [p.place for p in problems]
+    assert all(JWT_LIKE_HOSTNAME not in p.sentence for p in problems)
