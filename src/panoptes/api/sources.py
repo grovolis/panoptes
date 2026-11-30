@@ -61,6 +61,8 @@ LOCAL_KEPT = (
 )
 REVOKE_INSTEAD = "Revoke this host instead, so that its agent refuses the token."
 HOST_FIXED = "Not used for a Docker host; check its fingerprint again to change its address."
+# A restored Home Assistant comes with no token.
+TYPE_TOKEN = "Type its token to turn it on."  # noqa: S105  (a sentence)
 WAITING = "This host is waiting for pairing, so it can be turned on only once it is paired."
 NO_TOKEN = "Only a Home Assistant source has a token."  # noqa: S105  (a sentence)
 NO_TEST = "Only a Home Assistant source has a connection test."
@@ -422,6 +424,12 @@ async def change_source(source_id: str, request: Request) -> JSONResponse:
         if host is None or not host.paired:
             # Turned on, it would be opened without an agent to read, or a certificate to trust.
             raise HTTPException(status_code=409, detail=WAITING)
+    if found.kind == store.HA_KIND and not found.enabled and changes.get("enabled") is True:
+        async with request.app.state.engine.connect() as conn:
+            token_set = await has_secret(conn, store.ha_token_name(found_id))
+        if not token_set and token is None:
+            # Turned on, it would be opened only to fail for want of a token.
+            raise HTTPException(status_code=409, detail=TYPE_TOKEN)
     state = request.app.state
     if url is not None and token is not None:
         failure = await check_connection(url, token)
@@ -434,11 +442,13 @@ async def change_source(source_id: str, request: Request) -> JSONResponse:
             await store.rename_source(conn, found_id, changes["name"].strip())
         if "network" in changes:
             await store.set_source_network(conn, found_id, network)
-        if "enabled" in changes:
-            await store.set_source_enabled(conn, found_id, changes["enabled"])
         if url is not None and token is not None:
             await store.set_ha_url(conn, found_id, url)
             await store.replace_ha_token(conn, state.box, found_id, token, state.clock())
+        # After the token, which turns a restored source on as the file had it, so that what the
+        # owner asks for in the same request wins.
+        if "enabled" in changes:
+            await store.set_source_enabled(conn, found_id, changes["enabled"])
     if "enabled" in changes or url is not None:
         await _live(request).changed(found_id)
     return await one_source(request, found_id)

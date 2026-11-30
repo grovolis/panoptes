@@ -278,11 +278,15 @@ async def add_channel(
     name: str,
     kind: str,
     assignment: Assignment,
-    url: str,
+    url: str | None,
     now_ms: int,
     enabled: bool = True,
+    restore_enabled: bool | None = None,
 ) -> Channel:
-    """Add a channel and seal its address. The address must have passed `check_url`."""
+    """Add a channel and seal its address. The address must have passed `check_url`. A channel
+    restored from a file comes with no address, so it is stored off until one is typed."""
+    if url is None:
+        enabled = False
     fields = {
         "name": name,
         "kind": kind,
@@ -308,6 +312,7 @@ async def add_channel(
                 digest=assignment.digest,
                 notices=assignment.notices,
                 enabled=enabled,
+                restore_enabled=restore_enabled,
                 created_ms=now_ms,
             )
         )
@@ -315,7 +320,8 @@ async def add_channel(
         # Another request took the name meanwhile.
         raise InvalidSettings({"name": NAME_TAKEN}) from None
     channel_id = int(result.scalar_one())
-    await put_secret(conn, box, secret_name(channel_id), url, now_ms)
+    if url is not None:
+        await put_secret(conn, box, secret_name(channel_id), url, now_ms)
     return Channel(
         channel_id,
         name,
@@ -365,10 +371,16 @@ async def replace_address(
     conn: AsyncConnection, box: SecretBox, channel_id: int, url: str, now_ms: int
 ) -> bool:
     """Seal a new address for the channel; False when there is no such channel. The address must
-    have passed `check_url`."""
+    have passed `check_url`. A restored channel is turned on or left off as the file had it, now
+    that it has somewhere to send."""
     if await get_channel(conn, channel_id) is None:
         return False
     await put_secret(conn, box, secret_name(channel_id), url, now_ms)
+    await conn.execute(
+        update(channels)
+        .where(channels.c.id == channel_id, channels.c.restore_enabled.is_not(None))
+        .values(enabled=channels.c.restore_enabled, restore_enabled=None)
+    )
     return True
 
 

@@ -658,8 +658,12 @@ async def _run_stream(
     try:
         async with run.engine.connect() as conn:
             stored = await store.get_stream(conn, source.id, info.key)
-            rules = await store.get_ignore_rules(conn, None if stored is None else stored.id)
-            known = await _known(conn, run, source, stored)
+            held = stored is None and await store.has_pending_stream(conn, source.id, info.key)
+            if not held:
+                rules = await store.get_ignore_rules(conn, None if stored is None else stored.id)
+                known = await _known(conn, run, source, stored)
+        if held:
+            rules, known = await _save_held(run, source, info), None
         batch, reset, said = await _read(run, src, info, stored)
         # The work on the text runs in a thread, and before the write transaction opens, so that
         # the event loop serving HTTP and the database's writers wait for neither.
@@ -682,6 +686,19 @@ async def _run_stream(
     if said is not None:
         tally.errors.append(f"{label}: {said}")
     return None
+
+
+async def _save_held(run: _Run, source: StoredSource, info: StreamInfo) -> store.IgnoreRules:
+    """Save a stream a restore holds a pin and rules for before its first read, which then
+    ignores what those rules ignore; the rules that apply to it.
+
+    Its first pass is otherwise a first pass: the stream counts as not stored for the rest of it,
+    so its changes and first sightings are worked out as for any new stream.
+    """
+    _, snapshot = docker_observations(None, info, now_ms=run.now_ms, settings=run.settings)
+    async with run.engine.begin() as conn:
+        stream_id = await store.save_stream(conn, source.id, info, snapshot, run.now_ms)
+        return await store.get_ignore_rules(conn, stream_id)
 
 
 async def _known(

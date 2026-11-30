@@ -290,12 +290,9 @@ async def add_rule(
     owner meant resolves more than they wanted, and one the pattern found only in the issue's
     title can open again if it happens again.
     """
-    result = await conn.execute(
-        insert(ignore_rules)
-        .values(kind=kind, stream_id=stream_id, value=value, note=note, created_ms=now_ms)
-        .returning(ignore_rules.c.id)
+    rule_id = await store.insert_rule(
+        conn, kind=kind, stream_id=stream_id, value=value, note=note, now_ms=now_ms
     )
-    rule_id = int(result.scalar_one())
     resolved = 0
     # A stream rule without a stream is refused by the route; read here as every stream, it
     # would resolve every open log issue.

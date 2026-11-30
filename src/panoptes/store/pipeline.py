@@ -6,7 +6,7 @@ import logging
 import secrets
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import Text, and_, case, cast, delete, func, literal, or_, select, update
 from sqlalchemy.dialects.sqlite import insert
@@ -20,6 +20,7 @@ from panoptes.db.schema import (
     issue_samples,
     issues,
     patterns,
+    pending_streams,
     runs,
     settings,
     sources,
@@ -77,6 +78,13 @@ class StoredIssue:
     state: IssueState
     muted_until_ms: int | None
     severity: str | None
+
+
+@dataclass(frozen=True)
+class PendingRule:
+    kind: Literal["stream", "regex", "title"]
+    value: str
+    note: str | None
 
 
 @dataclass(frozen=True)
@@ -229,6 +237,10 @@ async def save_stream(
         "gone": False,
         "last_error": error,
     }
+    existing = await conn.execute(
+        select(streams.c.id).where(streams.c.source_id == source_id, streams.c.key == info.key)
+    )
+    new = existing.first() is None
     statement = insert(streams).values(
         source_id=source_id, key=info.key, first_seen_ms=now_ms, **values
     )
@@ -236,6 +248,75 @@ async def save_stream(
         statement.on_conflict_do_update(
             index_elements=[streams.c.source_id, streams.c.key], set_=values
         ).returning(streams.c.id)
+    )
+    stream_id = int(result.scalar_one())
+    if new:
+        await _apply_pending_stream(conn, source_id, info.key, stream_id, now_ms)
+    return stream_id
+
+
+async def add_pending_stream(
+    conn: AsyncConnection, source_id: int, key: str, pin: str | None, rules: list[PendingRule]
+) -> None:
+    """Hold a restored stream's pin and rules until the source first lists the stream."""
+    await conn.execute(
+        insert(pending_streams).values(
+            source_id=source_id,
+            key=key,
+            pin=pin,
+            rules=[{"kind": r.kind, "value": r.value, "note": r.note} for r in rules],
+        )
+    )
+
+
+async def has_pending_stream(conn: AsyncConnection, source_id: int, key: str) -> bool:
+    found = await conn.execute(
+        select(pending_streams.c.key).where(
+            pending_streams.c.source_id == source_id, pending_streams.c.key == key
+        )
+    )
+    return found.first() is not None
+
+
+async def _apply_pending_stream(
+    conn: AsyncConnection, source_id: int, key: str, stream_id: int, now_ms: int
+) -> None:
+    held = (
+        await conn.execute(
+            delete(pending_streams)
+            .where(pending_streams.c.source_id == source_id, pending_streams.c.key == key)
+            .returning(pending_streams.c.pin, pending_streams.c.rules)
+        )
+    ).first()
+    if held is None:
+        return
+    if held.pin is not None:
+        await conn.execute(update(streams).where(streams.c.id == stream_id).values(pin=held.pin))
+    # A new stream has no issues, so the rules need none of the resolving `add_rule` does.
+    for rule in held.rules:
+        await insert_rule(
+            conn,
+            kind=rule["kind"],
+            stream_id=stream_id,
+            value=rule["value"],
+            note=rule["note"],
+            now_ms=now_ms,
+        )
+
+
+async def insert_rule(
+    conn: AsyncConnection,
+    *,
+    kind: str,
+    stream_id: int | None,
+    value: str,
+    note: str | None,
+    now_ms: int,
+) -> int:
+    result = await conn.execute(
+        insert(ignore_rules)
+        .values(kind=kind, stream_id=stream_id, value=value, note=note, created_ms=now_ms)
+        .returning(ignore_rules.c.id)
     )
     return int(result.scalar_one())
 
@@ -1007,14 +1088,65 @@ async def _insert_home_assistant(
 async def replace_ha_token(
     conn: AsyncConnection, box: SecretBox, source_id: int, token: str, now_ms: int
 ) -> bool:
-    """Seal a new token for the source; False when it is not a Home Assistant source."""
+    """Seal a new token for the source; False when it is not a Home Assistant source. A restored
+    source is turned on or left off as the file had it, now that it can be read."""
     found = await conn.execute(
         select(sources.c.id).where(sources.c.id == source_id, sources.c.kind == HA_KIND)
     )
     if found.first() is None:
         return False
     await put_secret(conn, box, ha_token_name(source_id), token, now_ms)
+    await _apply_restore_enabled(conn, source_id)
     return True
+
+
+async def _apply_restore_enabled(conn: AsyncConnection, source_id: int) -> None:
+    await conn.execute(
+        update(sources)
+        .where(sources.c.id == source_id, sources.c.restore_enabled.is_not(None))
+        .values(enabled=sources.c.restore_enabled, restore_enabled=None)
+    )
+
+
+async def add_restored_source(
+    conn: AsyncConnection,
+    box: SecretBox,
+    *,
+    kind: str,
+    name: str,
+    network: str | None,
+    config: dict[str, object],
+    restore_enabled: bool,
+    now_ms: int,
+    learning_until_ms: int,
+) -> int:
+    """Add a source from a restored file, turned off until its secret is typed again, keeping
+    whether the file had it on. A host gets a new token, since the file holds none."""
+    if kind == AGENT_KIND:
+        port = config.get("port")
+        if not isinstance(port, int) or isinstance(port, bool):
+            raise ValueError("A restored host needs its port.")
+        source_id, _ = await add_pending_host(
+            conn, box, name, port, now_ms, network, restore_enabled=restore_enabled
+        )
+        return source_id
+    if kind == HA_KIND:
+        result = await conn.execute(
+            insert(sources)
+            .values(
+                kind=HA_KIND,
+                name=name,
+                network=network,
+                config={"url": config.get("url")},
+                enabled=False,
+                restore_enabled=restore_enabled,
+                created_ms=now_ms,
+                learning_until_ms=learning_until_ms,
+            )
+            .returning(sources.c.id)
+        )
+        return int(result.scalar_one())
+    raise ValueError(f"A source of kind {kind!a} is not added by a restore.")
 
 
 async def remove_source(conn: AsyncConnection, source_id: int) -> bool:
@@ -1113,6 +1245,8 @@ async def add_pending_host(
     port: int,
     now_ms: int,
     network: str | None = None,
+    *,
+    restore_enabled: bool | None = None,
 ) -> tuple[int, str]:
     """Add a host waiting for pairing, turned off, with a new token sealed in the same
     transaction. Its learning starts when it is first pinned, so it is not learning now."""
@@ -1124,6 +1258,7 @@ async def add_pending_host(
             network=network,
             config={"address": None, "port": port, "cert": None},
             enabled=False,
+            restore_enabled=restore_enabled,
             created_ms=now_ms,
             learning_until_ms=now_ms,
         )
@@ -1144,8 +1279,9 @@ async def pin_host(
     learning_until_ms: int,
 ) -> bool:
     """Pin the agent's certificate at its address; False when there is no such host. The first
-    pin turns the host on and starts its learning; pinning again after a changed certificate
-    keeps the host's history and leaves it on or off as the owner had it."""
+    pin turns the host on, or for a restored one leaves it as the file had it, and starts its
+    learning; pinning again after a changed certificate keeps the host's history and leaves it on
+    or off as the owner had it."""
     row = (
         await conn.execute(
             select(sources.c.name, sources.c.config, sources.c.enabled).where(
@@ -1159,7 +1295,11 @@ async def pin_host(
     config = {"address": address, "port": found.port, "cert": cert_pem}
     values: dict[str, Any] = {"config": config}
     if not found.paired:
-        values |= {"enabled": True, "learning_until_ms": learning_until_ms}
+        values |= {
+            "enabled": func.coalesce(sources.c.restore_enabled, True),
+            "restore_enabled": None,
+            "learning_until_ms": learning_until_ms,
+        }
     await conn.execute(update(sources).where(sources.c.id == source_id).values(**values))
     return True
 

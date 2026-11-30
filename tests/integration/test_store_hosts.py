@@ -185,3 +185,36 @@ async def test_the_network_is_set_and_cleared_and_a_pin_keeps_it(engine: AsyncEn
     async with engine.begin() as conn:
         await store.set_source_network(conn, source_id, None)
     assert (await _row(engine, source_id)).network is None
+
+
+async def _restored(engine: AsyncEngine, restore_enabled: bool) -> int:
+    async with engine.begin() as conn:
+        return await store.add_restored_source(
+            conn,
+            BOX,
+            kind=store.AGENT_KIND,
+            name="media-box",
+            network=None,
+            config={"port": 7267},
+            restore_enabled=restore_enabled,
+            now_ms=NOW,
+            learning_until_ms=LEARNING,
+        )
+
+
+async def test_first_pin_keeps_restored_off_host_off(engine: AsyncEngine) -> None:
+    source_id = await _restored(engine, False)
+    async with engine.begin() as conn:
+        assert await store.pin_host(conn, source_id, ADDRESS, CERT_A, NOW + 1, LEARNING)
+    row = await _row(engine, source_id)
+    assert (row.enabled, row.restore_enabled, row.learning_until_ms) == (False, None, LEARNING)
+    async with engine.connect() as conn:
+        assert await store.agent_hosts(conn) == []
+
+
+async def test_first_pin_turns_restored_on_host_on(engine: AsyncEngine) -> None:
+    source_id = await _restored(engine, True)
+    async with engine.begin() as conn:
+        assert await store.pin_host(conn, source_id, ADDRESS, CERT_A, NOW + 1, LEARNING)
+    row = await _row(engine, source_id)
+    assert (row.enabled, row.restore_enabled) == (True, None)

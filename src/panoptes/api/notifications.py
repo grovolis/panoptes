@@ -61,6 +61,8 @@ from panoptes.store.secrets import has_secret
 from panoptes.store.settings import InvalidSettings
 
 NO_SUCH_CHANNEL = "No such channel."
+# A restored channel comes with no address.
+TYPE_ADDRESS = "Type its address to turn it on."
 NEEDED = "Needed for this kind of channel."
 NOT_USED = "Not used for this kind of channel."
 AN_OBJECT = "Must be an object."
@@ -252,8 +254,17 @@ async def change_channel(channel_id: str, request: Request) -> JSONResponse:
     changes = await _json_object(request)
     try:
         async with request.app.state.engine.begin() as conn:
-            changed = await update_channel(conn, found_id, changes)
+            current = await get_channel(conn, found_id)
             address_set = await has_secret(conn, secret_name(found_id))
+            if (
+                current is not None
+                and not current.enabled
+                and changes.get("enabled") is True
+                and not address_set
+            ):
+                # On with nowhere to send, every delivery to it would fail.
+                raise HTTPException(status_code=409, detail=TYPE_ADDRESS)
+            changed = await update_channel(conn, found_id, changes)
     except InvalidSettings as error:
         return _refused({name[:MAX_KEY_ECHOED]: reason for name, reason in error.fields.items()})
     if changed is None:
