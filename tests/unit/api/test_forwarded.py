@@ -244,6 +244,10 @@ async def test_without_a_secret_no_request_is_proxied() -> None:
         ("::ffff:172.18.0.0/112", "172.19.0.1", False),
         # Mapped, this would be every IPv4 address, which is never trusted.
         ("::ffff:0.0.0.0/96", "198.51.100.7", False),
+        # Start-up refuses halves that together cover everything; were one given, each half
+        # trusts only its own addresses and no more.
+        ("0.0.0.0/1", "198.51.100.7", False),
+        ("0.0.0.0/1", "10.0.0.1", True),
         ("172.18.0.2", "not-an-address", False),
         ("172.18.0.2", "", False),
     ],
