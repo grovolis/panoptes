@@ -136,9 +136,7 @@ def test_cluster_without_fact_change_is_docker_restarted() -> None:
 
 def test_small_cluster_is_single_restarts() -> None:
     items = started(2)
-    events = detect_events(
-        before=None, after=None, started=items, changed=[], running=10, now_ms=T0
-    )
+    events = detect_events(before={}, after={}, started=items, changed=[], running=10, now_ms=T0)
     assert [(e.kind, e.stream_id, e.at_ms, dict(e.detail)) for e in events] == [
         ("container_restarted", 1, items[0].at_ms, {"name": "c0"}),
         ("container_restarted", 2, items[1].at_ms, {"name": "c1"}),
@@ -147,22 +145,22 @@ def test_small_cluster_is_single_restarts() -> None:
 
 def test_cluster_under_half_of_the_running_containers_is_not_one() -> None:
     events = detect_events(
-        before=None, after=None, started=started(3), changed=[], running=7, now_ms=T0
+        before={}, after={}, started=started(3), changed=[], running=7, now_ms=T0
     )
     assert [e.kind for e in events] == ["container_restarted"] * 3
 
 
 def test_cluster_of_exactly_half_counts() -> None:
     events = detect_events(
-        before=None, after=None, started=started(3), changed=[], running=6, now_ms=T0
+        before={}, after={}, started=started(3), changed=[], running=6, now_ms=T0
     )
     assert [e.kind for e in events] == ["docker_restarted"]
 
 
 def test_policy_restart_is_not_maintenance() -> None:
     events = detect_events(
-        before=None,
-        after=None,
+        before={},
+        after={},
         started=[Started(1, "web", T0, True)],
         changed=[],
         running=1,
@@ -173,8 +171,8 @@ def test_policy_restart_is_not_maintenance() -> None:
 
 def test_cluster_forms_from_policy_restarts_too() -> None:
     events = detect_events(
-        before=None,
-        after=None,
+        before={},
+        after={},
         started=started(3, by_policy=True),
         changed=[],
         running=3,
@@ -185,7 +183,7 @@ def test_cluster_forms_from_policy_restarts_too() -> None:
 
 def test_starts_far_apart_make_no_cluster() -> None:
     items = [Started(i, f"c{i}", T0 + i * 10 * 60 * SEC, False) for i in range(1, 5)]
-    events = detect_events(before=None, after=None, started=items, changed=[], running=4, now_ms=T0)
+    events = detect_events(before={}, after={}, started=items, changed=[], running=4, now_ms=T0)
     assert [e.kind for e in events] == ["container_restarted"] * 4
 
 
@@ -193,7 +191,7 @@ def test_the_largest_run_is_the_cluster_and_the_rest_restart_alone() -> None:
     near = [Started(i, f"n{i}", T0 + i * 10 * SEC, False) for i in range(1, 4)]
     far = Started(9, "far", T0 + 30 * 60 * SEC, False)
     events = detect_events(
-        before=None, after=None, started=[far, *near], changed=[], running=4, now_ms=T0 + 3600 * SEC
+        before={}, after={}, started=[far, *near], changed=[], running=4, now_ms=T0 + 3600 * SEC
     )
     assert [(e.kind, e.stream_id, e.at_ms) for e in events] == [
         ("docker_restarted", None, T0 + 10 * SEC),
@@ -205,7 +203,7 @@ def test_ties_take_the_earliest_run() -> None:
     first = [Started(i, f"a{i}", T0 + i * SEC, False) for i in range(1, 4)]
     second = [Started(i + 10, f"b{i}", T0 + 600 * SEC + i * SEC, False) for i in range(1, 4)]
     events = detect_events(
-        before=None, after=None, started=[*second, *first], changed=[], running=6, now_ms=T0
+        before={}, after={}, started=[*second, *first], changed=[], running=6, now_ms=T0
     )
     assert events[0] == FoundEvent("docker_restarted", None, T0 + SEC, {"containers": "3"})
     assert sorted(e.stream_id for e in events[1:] if e.stream_id is not None) == [11, 12, 13]
@@ -257,8 +255,8 @@ def test_same_boot_and_first_boot_make_no_event() -> None:
 
 def test_changed_passes_through_with_name() -> None:
     events = detect_events(
-        before=None,
-        after=None,
+        before={},
+        after={},
         started=[],
         changed=[
             Changed(4, "web", T0 - 5 * SEC, "container_recreated", {"image": "x"}),
@@ -386,3 +384,17 @@ def test_clean_fact_cuts_and_refuses_control_characters() -> None:
 )
 def test_event_words(kind: str, detail: dict[str, str], words: str) -> None:
     assert event_words(kind, detail, "alpha") == words
+
+
+def test_no_stored_facts_makes_no_event_of_any_kind() -> None:
+    assert (
+        detect_events(
+            before=None,
+            after={"docker": "1.0.0", "kernel": "6.0.0", "boot": "b1"},
+            started=[*started(3), Started(9, "web", T0 + 900 * SEC, False)],
+            changed=[Changed(4, "web", T0, "container_recreated", {})],
+            running=4,
+            now_ms=T0,
+        )
+        == []
+    )

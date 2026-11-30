@@ -95,6 +95,10 @@ def detect_events(
     running: int,
     now_ms: int,
 ) -> list[FoundEvent]:
+    # A source with no stored facts is on its first sighting, where every start time and
+    # change is new to Panoptes rather than something that happened.
+    if before is None:
+        return []
     found: list[FoundEvent] = []
     cluster = _cluster(started, running)
     members = {s.stream_id for s in cluster}
@@ -102,7 +106,7 @@ def detect_events(
     containers = str(len(cluster))
 
     docker = kernel = boot = None
-    if before is not None and after is not None:
+    if after is not None:
         docker = _changed(before, after, "docker")
         kernel = _changed(before, after, "kernel")
         boot = _changed(before, after, "boot")
