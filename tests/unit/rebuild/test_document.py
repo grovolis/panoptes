@@ -380,7 +380,7 @@ def test_every_problem_is_collected_before_raising() -> None:
         (lambda d: d["channels"][0].update(address="x"), "channels[0]"),
         (lambda d: d["ignore_rules"][0].update(host="Nobody"), "ignore_rules[0].host"),
         (lambda d: d["ignore_rules"][0].update(stream=None), "ignore_rules[0].stream"),
-        (lambda d: d["ignore_rules"][0].update(note="n" * 201), "ignore_rules[0].note"),
+        (lambda d: d["ignore_rules"][0].update(note="n" * 301), "ignore_rules[0].note"),
         (lambda d: d["ignore_rules"][1].update(host="Office NAS"), "ignore_rules[1]"),
         (lambda d: d["ignore_rules"][1].update(value="a" * 301), "ignore_rules[1].value"),
         (lambda d: d["ignore_rules"][1].update(value=""), "ignore_rules[1].value"),

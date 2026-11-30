@@ -7,12 +7,14 @@ them.
 
 import dataclasses
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.agent.protocol import AGENT_PORT
+from panoptes.db.schema import channels as channel_rows
 from panoptes.db.schema import ignore_rules, issues, pending_streams, sources, streams
 from panoptes.pipeline.types import Level
 from panoptes.rebuild.document import (
@@ -25,6 +27,8 @@ from panoptes.rebuild.document import (
     RuleEntry,
     RuleKind,
     StreamEntry,
+    read_document,
+    write_document,
 )
 from panoptes.store.heartbeat import SECRET as HEARTBEAT_SECRET
 from panoptes.store.model import get_model_settings
@@ -34,6 +38,10 @@ from panoptes.store.secrets import has_secret
 from panoptes.store.settings import get_pipeline_settings
 
 SAME_NAME = "Two hosts are called {name}. Rename one before exporting."
+UNREADABLE = (
+    "This hub's configuration would not read back from a file ({place}: {sentence}). "
+    "Change it on its page before exporting."
+)
 
 _HOST_KINDS: dict[str, HostKind] = {
     LOCAL_KIND: "docker_local",
@@ -80,8 +88,21 @@ async def export_document(conn: AsyncConnection) -> tuple[Document, ExportSummar
     held_streams = await _streams(conn, streams_by_id, named) + pending_streams_held
     rules += pending_rules
 
+    # As for a host: a restored channel is off until its address is typed, and the file's own
+    # choice is what the next restore of this export should keep.
+    held = select(channel_rows.c.id, channel_rows.c.restore_enabled).where(
+        channel_rows.c.restore_enabled.is_not(None)
+    )
+    restore_enabled = {row.id: row.restore_enabled for row in await conn.execute(held)}
     channels = tuple(
-        ChannelEntry(c.name, c.kind, c.alerts, c.digest, c.notices, c.enabled)
+        ChannelEntry(
+            c.name,
+            c.kind,
+            c.alerts,
+            c.digest,
+            c.notices,
+            bool(restore_enabled.get(c.id, c.enabled)),
+        )
         for c in await list_channels(conn)
     )
     document = Document(
@@ -98,6 +119,19 @@ async def export_document(conn: AsyncConnection) -> tuple[Document, ExportSummar
         heartbeat=await has_secret(conn, HEARTBEAT_SECRET),
     )
     return document, ExportSummary(len(hosts), len(channels), len(rules), left_out)
+
+
+def export_text(document: Document, *, exported: date, version: str) -> str:
+    """The file, read back as a restore would read it, so that a hub never hands out a file its
+    own restore refuses, when the disk is gone and nothing can be changed any more."""
+    text = write_document(document, exported=exported, version=version)
+    try:
+        read_document(text)
+    except DocumentRefused as refused:
+        first = refused.problems[0]
+        sentence = UNREADABLE.format(place=first.place, sentence=first.sentence.rstrip("."))
+        raise DocumentRefused((Problem(first.place, sentence),)) from None
+    return text
 
 
 async def _hosts(conn: AsyncConnection) -> tuple[tuple[HostEntry, ...], dict[int, str]]:

@@ -14,7 +14,7 @@ from typing import Any, Literal
 import yaml
 
 from panoptes.api.hosts import ADDRESS, PORT, agent_address, agent_port
-from panoptes.api.issues import MAX_NOTE_CHARS, NOTE_TOO_LONG
+from panoptes.api.issues import MAX_NOTE_CHARS, MAX_REASON
 from panoptes.api.sources import NEEDED, SWITCH, URL, ha_url, name_problem, network_of
 from panoptes.pipeline.patterns import EMPTY, PatternProblem, compile_user_pattern
 from panoptes.store.model import ModelSettings, model_problems
@@ -34,6 +34,9 @@ MAX_FORMAT_NAMED = 10_000
 MAX_TITLE = 2_000
 # A hostname's longest, with room to spare.
 MAX_LOCAL_NAME = 255
+# A note comes from the rules page or from the reason given with an Ignore press, and the store
+# keeps either, so a file the hub wrote must read back with the longer.
+MAX_NOTE = max(MAX_NOTE_CHARS, MAX_REASON)
 
 ALREADY_IN_USE = "This hub is already set up. A configuration can only be restored into a new hub."
 NEWER_FORMAT = (
@@ -58,6 +61,7 @@ NOT_A_SETTING = "Not a setting."
 HOST_KIND = "Must be docker_local, docker_agent or home_assistant."
 HOST_NAME_TAKEN = "Another host in this file has this name."
 ONE_LOCAL = "A hub has one local Docker host."
+NOTE_TOO_LONG = f"Keep the note to {MAX_NOTE} characters."
 ONE_HOME_ASSISTANT = "A hub keeps one Home Assistant instance."
 UNKNOWN_HOST = "Must be the name of a host in this file."
 STREAM_KEY = f"Must be 1 to {MAX_STREAM_KEY} printable characters."
@@ -526,7 +530,7 @@ def _rules(value: object, names: set[str], problems: _Problems) -> tuple[RuleEnt
         note = entry.get("note")
         if note is not None and not isinstance(note, str):
             problems.add(f"{place}.note", NOTE)
-        elif isinstance(note, str) and len(note) > MAX_NOTE_CHARS:
+        elif isinstance(note, str) and len(note) > MAX_NOTE:
             problems.add(f"{place}.note", NOTE_TOO_LONG)
 
         host: str | None = None
