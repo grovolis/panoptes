@@ -17,6 +17,10 @@ Include as much of the following as you can:
 
 You will get an acknowledgement within 7 days.
 
+## Threat model
+
+[docs/threat-model.md](docs/threat-model.md) says what Panoptes protects and from whom, the boundaries it defends and the control at each, with the module that implements it, the known gaps, and what is out of scope.
+
 ## Scope
 
 The [design](docs/specs/2026-11-10-panoptes-design.md) (section 11) makes three promises that bear on security. A way to break any of them is a vulnerability:
