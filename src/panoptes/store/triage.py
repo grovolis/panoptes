@@ -522,7 +522,7 @@ async def write_verdict(
         )
         # Marked in the same transaction, so that the summary after the window can tell that
         # something would have alerted even if the issue is resolved meanwhile.
-        await mark_alert_held(conn, issue_id)
+        await mark_alert_held(conn, issue_id, now_ms)
     return Written(severity, alert)
 
 

@@ -8,6 +8,7 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from panoptes.db.schema import alert_queue, issues, maintenance_events, maintenance_windows, sources
 from panoptes.pipeline.maintenance import (
+    GRACE_MS,
     HOST_WIDE,
     ONE_CONTAINER,
     FoundEvent,
@@ -34,8 +35,13 @@ class EventRef:
     detail: Mapping[str, str]
 
 
-def unsettled_windows() -> Select[tuple[int]]:
-    return select(maintenance_windows.c.id).where(maintenance_windows.c.settled_ms.is_(None))
+def unsettled_windows(now_ms: int) -> Select[tuple[int]]:
+    # Bounded by time as well, so that a window nothing ever settles cannot hold alerts and hide
+    # issues for good: past its limit and the grace, what it linked is ordinary again.
+    return select(maintenance_windows.c.id).where(
+        maintenance_windows.c.settled_ms.is_(None),
+        now_ms < maintenance_windows.c.limit_ms + GRACE_MS,
+    )
 
 
 def _reaches(source_column: Any, window_column: Any) -> ColumnElement[bool]:
@@ -196,10 +202,10 @@ async def link_issue(
     return int(window_id)
 
 
-async def mark_alert_held(conn: AsyncConnection, issue_id: int) -> None:
+async def mark_alert_held(conn: AsyncConnection, issue_id: int, now_ms: int) -> None:
     await conn.execute(
         update(issues)
-        .where(issues.c.id == issue_id, issues.c.maintenance_id.in_(unsettled_windows()))
+        .where(issues.c.id == issue_id, issues.c.maintenance_id.in_(unsettled_windows(now_ms)))
         .values(maintenance_alert=True)
     )
 

@@ -12,6 +12,7 @@ from panoptes.crypto import SecretBox
 from panoptes.db import schema
 from panoptes.model.anthropic_api import AnthropicProvider
 from panoptes.model.base import Provider
+from panoptes.pipeline.maintenance import GRACE_MS
 from panoptes.store.model import key_name, set_model_settings
 from panoptes.store.secrets import put_secret
 from panoptes.store.views import MUTED_FOREVER
@@ -1042,12 +1043,14 @@ async def test_since_must_be_a_positive_whole_number(signed_in: AsyncClient, sin
     assert (r.status_code, r.json()) == (422, {"detail": "since must be a positive whole number."})
 
 
-async def window(engine: AsyncEngine, seed: Seed, *, settled: bool = False) -> int:
+async def window(
+    engine: AsyncEngine, seed: Seed, *, settled: bool = False, limit_ms: int | None = None
+) -> int:
     return await seed.insert(
         schema.maintenance_windows,
         start_ms=seed.now_ms - H,
         end_ms=seed.now_ms - 20 * MIN,
-        limit_ms=seed.now_ms,
+        limit_ms=seed.now_ms if limit_ms is None else limit_ms,
         settled_ms=seed.now_ms if settled else None,
     )
 
@@ -1090,3 +1093,25 @@ async def test_a_held_issue_is_not_the_lanes_need(
     await seed.issue(source, stream, "ERROR held", maintenance_id=await window(engine, seed))
     [lane] = (await signed_in.get("/api/sources/lanes", params={"hours": 4})).json()["lanes"]
     assert lane["need"] is None
+
+
+async def test_a_window_nothing_settled_hides_nothing_past_its_limit_and_grace(
+    signed_in: AsyncClient, seed: Seed, engine: AsyncEngine
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    inside = await seed.issue(
+        source,
+        stream,
+        "ERROR inside",
+        maintenance_id=await window(engine, seed, limit_ms=seed.now_ms - GRACE_MS + 1),
+    )
+    past = await seed.issue(
+        source,
+        stream,
+        "ERROR past",
+        maintenance_id=await window(engine, seed, limit_ms=seed.now_ms - GRACE_MS),
+    )
+    assert (await ids(signed_in, bucket="needs"))[0] == [past]
+    assert (await ids(signed_in, bucket="live"))[0] == [inside]
+    assert (await signed_in.get("/api/dashboard")).json()["verdict"]["needs"] == 1

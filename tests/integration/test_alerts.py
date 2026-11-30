@@ -15,6 +15,7 @@ from panoptes.notify.alerts import AlertIssue, AlertTally, alert_message, plan_a
 from panoptes.notify.courier import deliver_due
 from panoptes.notify.message import Message, render
 from panoptes.notify.send import SendResult
+from panoptes.pipeline.maintenance import GRACE_MS
 from panoptes.store import actions
 from panoptes.store.model import set_model_settings
 from panoptes.store.notify import (
@@ -817,11 +818,27 @@ async def test_a_settled_window_holds_nothing(engine: AsyncEngine, place: Place)
 
 
 async def test_hard_rule_alerts_during_window(engine: AsyncEngine, place: Place) -> None:
-    await open_window(engine)
-    hard = await place.observed(await place.stream("worker"), "restart_loop")
+    window = await open_window(engine)
+    worker = await place.stream("worker")
+    linked = await place.alerting(worker, "ERROR sibling")
+    await link(engine, linked, window)
+    hard = await place.observed(worker, "restart_loop")
     assert (await plan(engine)).messages == 1
     [message] = await alerts(engine)
     assert await covered(engine, message.id) == {hard: "sent"}
+    assert [r.issue_id for r in await rows(engine, schema.alert_queue)] == [linked]
+
+
+async def test_a_window_nothing_settled_stops_holding_after_its_limit_and_grace(
+    engine: AsyncEngine, place: Place
+) -> None:
+    issue = await place.alerting(await place.stream("worker"), "ERROR first")
+    await link(engine, issue, await open_window(engine))
+    # The window's limit is T + H.
+    assert (await plan(engine, T + H + GRACE_MS - 1)).messages == 0
+    assert (await plan(engine, T + H + GRACE_MS)).messages == 1
+    [message] = await alerts(engine)
+    assert await covered(engine, message.id) == {issue: "sent"}
 
 
 async def maintenance_alert(engine: AsyncEngine, issue: int) -> bool:

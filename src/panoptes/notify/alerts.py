@@ -377,7 +377,7 @@ async def _plan(conn: AsyncConnection, now_ms: int) -> AlertTally:
 async def _read_queue(conn: AsyncConnection, now_ms: int) -> tuple[list[_Place], list[int]]:
     """The waiting issues by place, in the order a message lists them, and those to drop."""
     q, i = alert_queue.c, issues.c
-    unsettled = {r.id for r in await conn.execute(unsettled_windows())}
+    unsettled = {r.id for r in await conn.execute(unsettled_windows(now_ms))}
     rows = await conn.execute(
         select(
             q.issue_id,
@@ -413,8 +413,8 @@ async def _read_queue(conn: AsyncConnection, now_ms: int) -> tuple[list[_Place],
         ):
             dropped.append(row.issue_id)
             continue
-        # Left in the queue as it is, neither held nor dropped: the window's summary sends it, or
-        # drops it, once the window settles.
+        # Left in the queue as it is, neither held nor dropped, while its window is open; past the
+        # window's limit and grace it is an ordinary alert again, settled or not.
         if row.maintenance_id in unsettled:
             continue
         key = (row.source_id, row.stream_id)

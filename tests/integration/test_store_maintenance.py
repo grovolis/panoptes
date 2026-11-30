@@ -337,8 +337,8 @@ async def test_mark_alert_held_only_for_an_unsettled_window(engine: AsyncEngine)
     free = await seed.issue(alpha, a_web, "f")
     async with engine.begin() as conn:
         for issue_id in (held, settled, free):
-            await store.mark_alert_held(conn, issue_id)
-        ids = [row.id for row in await conn.execute(store.unsettled_windows())]
+            await store.mark_alert_held(conn, issue_id, NOW)
+        ids = [row.id for row in await conn.execute(store.unsettled_windows(NOW))]
     assert await _linked(engine, held) == (open_window, True)
     assert await _linked(engine, settled) == (done, False)
     assert (await _linked(engine, free))[1] is False
