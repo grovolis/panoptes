@@ -36,7 +36,7 @@ from panoptes.auth.passwords import check_password, hash_password, needs_rehash,
 from panoptes.auth.proxy import ProxySettings
 from panoptes.auth.sessions import CSRF_COOKIE, LIFETIME_MS, SESSION_COOKIE, new_token, token_hash
 from panoptes.auth.throttle import GlobalLimit, after_failure, locked_for_ms, lockout_key
-from panoptes.auth.totp import verify_code
+from panoptes.auth.totp import new_secret, verify_code
 from panoptes.store.auth import (
     VIA_PASSKEY,
     VIA_PASSWORD,
@@ -53,6 +53,7 @@ from panoptes.store.auth import (
     get_failures,
     get_session,
     get_username,
+    peek_recovery_code,
     recovery_codes_left,
     replace_password_hash,
     replace_recovery_codes,
@@ -391,7 +392,7 @@ async def _sign_in(
     elif body.code is not None or body.passkey is not None:
         # The same reads and writes on a wrong password, undone, so that how long the answer
         # takes does not tell a right password with a wrong second factor from a wrong one.
-        await _decoy_second_factor(request, account, body, challenge, now_ms)
+        await _decoy_second_factor(request, body, challenge)
     if not proved:
         await refuse_sign_in(request, address, now_ms, slot)
 
@@ -405,33 +406,31 @@ async def _sign_in(
     return signed_in(request, {"csrf": csrf, "recovery_codes_left": left}, token, address, now_ms)
 
 
-async def _decoy_second_factor(
-    request: Request, account: Account, body: SignIn, challenge: bytes | None, now_ms: int
-) -> None:
+# What the decoy below checks a code against: never the account's, so that a wrong password
+# says nothing about the code either.
+_DECOY_SECRET = new_secret()
+_DECOY_HASH = code_hash("decoy-" + new_token())
+
+
+async def _decoy_second_factor(request: Request, body: SignIn, challenge: bytes | None) -> None:
+    """Work of the same cost as checking a second factor, done on a wrong password.
+
+    It never compares anything with the account's own secrets and never writes, so that it
+    neither tells a right code from a wrong one nor holds SQLite's writer lock for a stranger."""
     state = request.app.state
     try:
         if body.code is not None:
-            step = (
-                verify_code(
-                    account.totp_secret, body.code, now_ms=now_ms, last_step=account.totp_last_step
-                )
-                if looks_like_totp(body.code)
-                else None
-            )
+            verify_code(_DECOY_SECRET, "000000", now_ms=state.clock(), last_step=None)
+            code_hash(body.code)
             async with state.engine.connect() as conn:
-                transaction = await conn.begin()
-                try:
-                    if step is not None:
-                        await claim_totp_step(conn, step)
-                    elif not looks_like_totp(body.code):
-                        await use_recovery_code(conn, code_hash(body.code), now_ms)
-                finally:
-                    await transaction.rollback()
+                await peek_recovery_code(conn, _DECOY_HASH)
         elif body.passkey is not None:
             party = request_party(request)
             credential_id = credential_id_of(body.passkey.credential)
             if party is None or challenge is None or credential_id is None:
                 return
+            # The passkey's public key and its answer are the caller's own; nothing here is a
+            # secret the caller lacks, and nothing is recorded.
             async with state.engine.connect() as conn:
                 stored = await find_passkey(conn, credential_id)
             if stored is not None:

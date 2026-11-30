@@ -116,23 +116,38 @@ async def test_sign_in_with_a_recovery_code_once(account: Owner, client: AsyncCl
     assert again.status_code == 401 and again.json() == REFUSED
 
 
-async def test_a_wrong_password_looks_up_the_code_as_a_right_one_would_and_spends_nothing(
+async def test_a_wrong_password_reads_as_a_code_check_would_and_writes_nothing(
     account: Owner, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    looked: list[str] = []
-    real = store_auth.use_recovery_code
+    peeked: list[str] = []
+    real_peek = store_auth.peek_recovery_code
 
-    async def counted(conn: Any, hashed: str, now_ms: int) -> bool:
-        looked.append(hashed)
-        return await real(conn, hashed, now_ms)
+    async def peek(conn: Any, hashed: str) -> bool:
+        peeked.append(hashed)
+        return await real_peek(conn, hashed)
 
-    monkeypatch.setattr(auth_routes, "use_recovery_code", counted)
-    code = account.recovery_codes[1]
-    r = await sign_in(client, account, password=WRONG, code=code)
-    assert r.status_code == 401 and r.json() == REFUSED
-    # Looked up as on the right password, so that the time taken does not tell them apart.
-    assert len(looked) == 1
-    r = await sign_in(client, account, code=code)
+    async def never(*_: object) -> bool:
+        raise AssertionError("a wrong password wrote a second factor")
+
+    secrets_checked: list[str] = []
+    real_verify = auth_routes.verify_code  # type: ignore[attr-defined]
+
+    def verify(secret: str, code: str, **kwargs: Any) -> int | None:
+        secrets_checked.append(secret)
+        return real_verify(secret, code, **kwargs)
+
+    monkeypatch.setattr(auth_routes, "peek_recovery_code", peek)
+    monkeypatch.setattr(auth_routes, "use_recovery_code", never)
+    monkeypatch.setattr(auth_routes, "claim_totp_step", never)
+    monkeypatch.setattr(auth_routes, "verify_code", verify)
+    for code in (account.recovery_codes[1], account.code(), account.wrong_code()):
+        r = await sign_in(client, account, password=WRONG, code=code)
+        assert r.status_code == 401 and r.json() == REFUSED
+    # One read of the same cost each time, whatever the code, and never the account's secret.
+    assert len(peeked) == 3 and len(set(peeked)) == 1
+    assert len(secrets_checked) == 3 and account.secret not in secrets_checked
+    monkeypatch.undo()
+    r = await sign_in(client, account, code=account.recovery_codes[1])
     assert r.status_code == 200 and r.json()["recovery_codes_left"] == 9
 
 
