@@ -344,3 +344,29 @@ test("a pattern rule's issue title shows chips, and a written pattern stays as t
     Array.from(link.querySelectorAll(".tok")).map((c) => c.textContent),
   ).toEqual(["ip", "n"]);
 });
+
+test("a rule restored from a file shows its line title in the page's own words", async () => {
+  open({
+    "GET /api/ignore-rules": rules([
+      rule({
+        id: 4,
+        kind: "title",
+        value: "Lost <ip> after <n> tries",
+        stream: { id: 12, name: "db" },
+        note: null,
+      }),
+    ]),
+  });
+  const table = await screen.findByRole("table");
+  const row = within(table).getAllByRole("row")[1] as HTMLElement;
+  expect(within(row).getByText("Line title")).toBeVisible();
+  expect(within(row).queryByText("title")).toBeNull();
+  expect(
+    Array.from(row.querySelectorAll(".tok")).map((c) => c.textContent),
+  ).toEqual(["ip", "n"]);
+  expect(
+    within(row).getByRole("button", {
+      name: "Delete the rule Lost <ip> after <n> tries",
+    }),
+  ).toBeVisible();
+});
