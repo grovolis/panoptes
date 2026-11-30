@@ -50,6 +50,8 @@ class ContainerState:
     # Only for a container that has stopped; a running one has no exit code yet.
     exit_code: int | None
     finished_ms: int | None
+    # When the container last started; None for one never started and for what is not a container.
+    started_ms: int | None = None
 
 
 @dataclass(frozen=True)

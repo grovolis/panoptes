@@ -597,6 +597,7 @@ class DockerSource:
                 oom_killed=state.get("OOMKilled") is True,
                 exit_code=_int(state.get("ExitCode")) if status in ("exited", "dead") else None,
                 finished_ms=_ms(state.get("FinishedAt")),
+                started_ms=_ms(state.get("StartedAt")),
             ),
         )
 

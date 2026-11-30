@@ -33,6 +33,9 @@ class StreamSnapshot:
     status: str
     # When the stream was first seen, which bounds how old a stop can be and still be news.
     first_seen_ms: int | None = None
+    # When the container last started, which a restart of Docker or a reboot moves for all of a
+    # host's containers at once.
+    started_ms: int | None = None
 
 
 def docker_observations(
@@ -69,6 +72,7 @@ def docker_observations(
         created_ms=info.created_ms,
         status=state.status,
         first_seen_ms=first_seen_ms,
+        started_ms=state.started_ms,
     )
     return found, snapshot
 

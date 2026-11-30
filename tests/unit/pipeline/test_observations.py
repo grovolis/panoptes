@@ -326,3 +326,17 @@ def test_a_container_s_image_is_never_carried_over() -> None:
     _, known = docker_observations(None, info(), now_ms=T0, settings=S)
     _, unread = docker_observations(known, info(image_id=""), now_ms=T0 + MIN, settings=S)
     assert unread.image_id == ""
+
+
+def test_the_snapshot_carries_the_container_start_time() -> None:
+    _, first = docker_observations(None, info(started_ms=T0 - MIN), now_ms=T0, settings=S)
+    assert first.started_ms == T0 - MIN
+    # A recreated container takes its own start, not the one before it.
+    again = info(started_ms=T0 + MIN, container_id="d" * 64)
+    _, second = docker_observations(first, again, now_ms=T0 + 2 * MIN, settings=S)
+    assert second.started_ms == T0 + MIN
+
+
+def test_a_stream_with_no_start_time_has_none() -> None:
+    _, snapshot = docker_observations(None, info(), now_ms=T0, settings=S)
+    assert snapshot.started_ms is None
