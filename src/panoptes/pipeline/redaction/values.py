@@ -334,6 +334,9 @@ def _glued_quoted_end(text: str, start: int, end: int) -> int:
         key_end = found.start()
         if key_end > start and text[key_end - 1] in QUOTES:
             key_end -= 1
+            # Inside a string that holds a structure the key's quote is escaped: `x,\"token\":`.
+            if key_end > start and text[key_end - 1] == "\\":
+                key_end -= 1
         if not _is_sensitive_key(text, start, key_end):
             continue
         quoted = read_quoted(text, value_start)
