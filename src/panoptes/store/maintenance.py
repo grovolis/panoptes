@@ -47,6 +47,8 @@ class SettledWindow:
     hosts: int
     # Those whose alert it held back, which is what makes it worth a message.
     would_alert: int
+    # Past this and the grace it holds nothing back any more.
+    limit_ms: int
 
 
 def unsettled_windows(now_ms: int) -> Select[tuple[int]]:
@@ -318,6 +320,11 @@ async def _window_events(conn: AsyncConnection, window_id: int) -> list[EventRef
 
 
 async def settle_counts(conn: AsyncConnection, window_id: int) -> SettledWindow:
+    limit_ms = (
+        await conn.execute(
+            select(maintenance_windows.c.limit_ms).where(maintenance_windows.c.id == window_id)
+        )
+    ).scalar_one()
     resolved = issues.c.status == Status.RESOLVED
     counts = (
         await conn.execute(
@@ -338,6 +345,7 @@ async def settle_counts(conn: AsyncConnection, window_id: int) -> SettledWindow:
         still=began - stopped,
         hosts=hosts,
         would_alert=would_alert,
+        limit_ms=int(limit_ms),
     )
 
 

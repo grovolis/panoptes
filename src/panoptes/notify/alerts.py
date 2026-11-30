@@ -17,6 +17,7 @@ import traceback
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from datetime import UTC, tzinfo
 from pathlib import Path
 
 from sqlalchemy import ColumnElement, and_, delete, func, select, update
@@ -34,6 +35,7 @@ from panoptes.db.schema import (
 from panoptes.digest.schedule import digest_zone
 from panoptes.notify.message import Item, ItemGroup, Message, Section
 from panoptes.pipeline.lifecycle import Status
+from panoptes.pipeline.maintenance import GRACE_MS
 from panoptes.store.buckets import source_wide
 from panoptes.store.maintenance import due_windows, mark_settled, settle_counts, unsettled_windows
 from panoptes.store.notify import (
@@ -393,9 +395,11 @@ async def _settle(
     from panoptes.notify.maintenance import maintenance_message
 
     made = dropped_count = 0
+    zone = _zone(settings)
     for window_id in await due_windows(conn, now_ms):
         window = await settle_counts(conn, window_id)
-        if window.would_alert == 0:
+        # With its sources gone there is nothing to name; what it held goes out on its own.
+        if window.would_alert == 0 or not window.events:
             await mark_settled(conn, window_id, now_ms, None)
             continue
         # Left for a pass with room; past its limit and grace its alerts go out as any other.
@@ -405,11 +409,13 @@ async def _settle(
         if dropped:
             await _dequeue(conn, dropped)
         dropped_count += len(dropped)
+        # Once its hold has lapsed, what it held has gone out on its own, and a summary now would
+        # only repeat those alerts.
+        if not places and now_ms >= window.limit_ms + GRACE_MS:
+            await mark_settled(conn, window_id, now_ms, None)
+            continue
         message = maintenance_message(
-            window,
-            [place.shown() for place in places],
-            settings.base_url,
-            zone=digest_zone(settings.digest_timezone),
+            window, [place.shown() for place in places], settings.base_url, zone=zone
         )
         notification_id = await _notify(
             conn, message, now_ms, channels, places, source_id=None, stream_id=None
@@ -417,6 +423,15 @@ async def _settle(
         await mark_settled(conn, window_id, now_ms, notification_id)
         made += 1
     return made, dropped_count
+
+
+def _zone(settings: NotificationSettings) -> tzinfo:
+    # The setting is checked when it is written, but the zones on the machine can change under
+    # it with an upgrade, and a zone that cannot be read must never keep every alert waiting.
+    try:
+        return digest_zone(settings.digest_timezone)
+    except KeyError, ValueError, OSError:
+        return UTC
 
 
 async def _read_queue(

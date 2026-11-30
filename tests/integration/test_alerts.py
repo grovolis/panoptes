@@ -3,6 +3,7 @@ its roll-up, and the owner's changes between a verdict and its message."""
 
 from collections.abc import Callable
 from typing import Any
+from zoneinfo import ZoneInfoNotFoundError
 
 import pytest
 import sqlalchemy as sa
@@ -1059,3 +1060,50 @@ async def test_settled_message_gives_alert_sent_events(
     assert [(r.issue_id, r.at_ms, dict(r.detail)) for r in await alert_sent_events(engine)] == [
         (held, SETTLE + 5, {"notification_id": message.id})
     ]
+
+
+async def test_a_lapsed_window_with_nothing_still_alerting_settles_silently(
+    engine: AsyncEngine, place: Place
+) -> None:
+    window = await open_window(engine)
+    await upgrade_event(engine, window, place.source)
+    held = await held_alert(engine, place, window, await place.stream("worker"), "ERROR held")
+    async with engine.begin() as conn:
+        assert await actions.resolve(conn, held, T)
+    # The window's limit is T + H: by now its hold has lapsed, and any alert it held went out.
+    lapsed = T + H + GRACE_MS
+    tally = await plan(engine, lapsed)
+    assert (tally.messages, tally.dropped) == (0, 1)
+    assert await alerts(engine) == []
+    row = await window_row(engine, window)
+    assert (row.settled_ms, row.notification_id) == (lapsed, None)
+
+
+async def test_a_window_with_no_events_left_settles_silently(
+    engine: AsyncEngine, place: Place
+) -> None:
+    window = await open_window(engine)
+    held = await held_alert(engine, place, window, await place.stream("worker"), "ERROR held")
+    assert (await plan(engine, SETTLE)).messages == 1
+    # Its alert goes out on its own, as an ordinary one.
+    [message] = await alerts(engine)
+    assert "followed" not in message.title
+    assert await covered(engine, message.id) == {held: "sent"}
+    row = await window_row(engine, window)
+    assert (row.settled_ms, row.notification_id) == (SETTLE, None)
+
+
+async def test_a_zone_that_cannot_be_read_falls_back_to_utc(
+    engine: AsyncEngine, place: Place, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unreadable(name: str) -> Any:
+        raise ZoneInfoNotFoundError(name)
+
+    monkeypatch.setattr("panoptes.notify.alerts.digest_zone", unreadable)
+    window = await open_window(engine)
+    await upgrade_event(engine, window, place.source)
+    await held_alert(engine, place, window, await place.stream("worker"), "ERROR held")
+    assert (await plan(engine, SETTLE)).messages == 1
+    [message] = await alerts(engine)
+    # The event was at T - 30 minutes, 07:30 UTC.
+    assert Message.from_json(message.message).sections[0].text.endswith(" at 07:30")

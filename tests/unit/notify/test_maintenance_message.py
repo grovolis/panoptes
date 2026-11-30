@@ -26,6 +26,7 @@ def window(
         still=still,
         hosts=hosts,
         would_alert=1,
+        limit_ms=AT + 3_600_000,
     )
 
 
@@ -125,3 +126,11 @@ def test_still_happening_is_capped() -> None:
     assert len(items) == MAX_ISSUES + 1
     assert items[-1].title == "And 3 more."
     assert all(item.link is None for item in items)
+
+
+def test_message_breaks_a_link_in_a_host_in_markdown() -> None:
+    event = EventRef("docker_upgraded", AT, 1, "[a](http://evil.example)", {})
+    m = maintenance_message(window([event]), [], BASE, zone=UTC)
+    title, body = render(m, "markdown")
+    assert "[a](" not in body and "\\[a\\]\\(" in body
+    assert "](" not in title
