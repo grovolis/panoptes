@@ -374,6 +374,16 @@ export function JobFields(props: {
   );
 }
 
+function KeyMoves(props: { job: Job; saved: ModelSettings; form: Form }) {
+  if (!addressMoved(props.saved, props.form, props.job)) return null;
+  return (
+    <p class="hint">
+      Saving the new address removes the stored key, so that it is never sent to
+      another server. Type the key again for the new address.
+    </p>
+  );
+}
+
 // A key typed and not yet saved, which the form around the field saves with
 // its own Save, so that it is not lost when the page or the step moves on.
 export type PendingKey = { current: (() => Promise<boolean>) | null };
@@ -636,6 +646,22 @@ function jobChanges(
   return Object.keys(changed).length === 0 ? null : changed;
 }
 
+// A job kept on its provider and sent to another address, whose stored key the
+// hub then forgets, so that it is never sent to a server it was not given for.
+function addressMoved(saved: ModelSettings, form: Form, job: Job): boolean {
+  return (
+    form[job].preset === saved[job].preset &&
+    saved[job].key_set &&
+    (form[job].base_url ?? "") !== (saved[job].base_url ?? "")
+  );
+}
+
+function addressMoves(saved: ModelSettings, form: Form): boolean {
+  return (
+    addressMoved(saved, form, "triage") || addressMoved(saved, form, "digest")
+  );
+}
+
 function changesOf(saved: ModelSettings, form: Form): Record<string, unknown> {
   const body: Record<string, unknown> = {};
   for (const job of ["triage", "digest"] as const) {
@@ -808,8 +834,11 @@ export function ModelProviders() {
     setErrors(missing);
     if (Object.keys(missing).length > 0) return;
     const body = changesOf(saved, form);
+    // The hub forgets a key when its job moves to a new address, so a key typed
+    // with the new address is sent after it, for that address.
+    const moving = addressMoves(saved, form);
     void run(async () => {
-      if (!(await savePendingKeys([triageKey, digestKey]))) {
+      if (!moving && !(await savePendingKeys([triageKey, digestKey]))) {
         setError(KEY_NOT_SAVED);
         return;
       }
@@ -821,6 +850,10 @@ export function ModelProviders() {
         setSaved(answer);
         setForm(formOf(answer));
         setKeys((was) => ({ ...was, ...keysOf(answer) }));
+        if (moving && !(await savePendingKeys([triageKey, digestKey]))) {
+          setError(KEY_NOT_SAVED);
+          return;
+        }
         // A key refused before and not typed again is given up by this Save:
         // its refusal stays under its field.
         setTriageKeyStatus((was) => (was === "refused" ? "none" : was));
@@ -886,6 +919,7 @@ export function ModelProviders() {
             }}
           />
           {keyFor("triage")}
+          <KeyMoves job="triage" saved={saved} form={form} />
         </div>
       </Panel>
       <Panel title="Digest">
@@ -900,6 +934,7 @@ export function ModelProviders() {
             }}
           />
           {keyFor("digest")}
+          <KeyMoves job="digest" saved={saved} form={form} />
           <div class="fields">
             <SelectField
               label="Effort"

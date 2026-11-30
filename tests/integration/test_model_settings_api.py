@@ -681,3 +681,71 @@ async def test_ordinary_notes_and_every_presets_model_names_pass(signed_in: Asyn
     for name in ("llama3.1:8b", "meta-llama/Llama-3.3-70B-Instruct-Turbo", "openai/gpt-5-mini"):
         r = await patch(signed_in, {"triage": {"preset": "openrouter", "model": name}})
         assert r.status_code == 200, name
+
+
+async def stored_key(app: Any, preset: str) -> str | None:
+    async with app.state.engine.connect() as conn:
+        return await get_secret(conn, app.state.box, key_name(preset))
+
+
+@pytest.mark.parametrize(
+    ("preset", "first", "second"),
+    [
+        ("custom", "https://llm.example.test/v1", "https://elsewhere.example.test/v1"),
+        ("azure", "https://one.example.test/openai", "https://two.example.test/openai"),
+    ],
+)
+async def test_a_new_address_for_an_owner_addressed_job_forgets_its_key(
+    signed_in: AsyncClient, app: Any, preset: str, first: str, second: str
+) -> None:
+    # The key was given for one server, and is never sent to another one a session names.
+    job = {"preset": preset, "model": "example-model", "base_url": first}
+    assert (await patch(signed_in, {"triage": job})).status_code == 200
+    assert (await put_key(signed_in, preset, {"key": KEY})).status_code == 200
+    # The same address again, or another field, keeps it.
+    r = await patch(signed_in, {"triage": {"base_url": first, "model": "other-model"}})
+    assert r.status_code == 200 and r.json()["triage"]["key_set"] is True
+    r = await patch(signed_in, {"triage": {"base_url": second}})
+    assert r.status_code == 200
+    assert r.json()["triage"]["key_set"] is False
+    assert await stored_key(app, preset) is None
+    r = await signed_in.get("/api/settings/model")
+    assert r.json()["triage"]["key_set"] is False
+
+
+async def test_a_job_moved_onto_another_address_of_the_same_preset_forgets_its_key(
+    signed_in: AsyncClient, app: Any
+) -> None:
+    custom = {"preset": "custom", "model": "example-model"}
+    body = {
+        "triage": {**custom, "base_url": "https://llm.example.test/v1"},
+        "digest": {**custom, "base_url": "https://llm.example.test/v1"},
+    }
+    assert (await patch(signed_in, body)).status_code == 200
+    assert (await put_key(signed_in, "custom", {"key": KEY})).status_code == 200
+    r = await patch(signed_in, {"digest": {"base_url": "https://other.example.test/v1"}})
+    assert r.json()["triage"]["key_set"] is False and r.json()["digest"]["key_set"] is False
+
+
+async def test_a_fixed_address_preset_keeps_its_key(signed_in: AsyncClient, app: Any) -> None:
+    assert (await patch(signed_in, {"triage": {"preset": "groq"}})).status_code == 200
+    assert (await put_key(signed_in, "groq", {"key": KEY})).status_code == 200
+    r = await patch(signed_in, {"triage": {"model": "other-model"}})
+    assert r.status_code == 200 and r.json()["triage"]["key_set"] is True
+    assert await stored_key(app, "groq") == KEY
+
+
+async def test_a_key_stored_before_its_preset_is_chosen_is_kept_for_that_address(
+    signed_in: AsyncClient, app: Any
+) -> None:
+    # The setup wizard stores the key first and then names the preset and its address.
+    assert (await put_key(signed_in, "custom", {"key": KEY})).status_code == 200
+    job = {"preset": "custom", "model": "example-model", "base_url": "https://llm.example.test"}
+    r = await patch(signed_in, {"triage": job})
+    assert r.status_code == 200 and r.json()["triage"]["key_set"] is True
+    # Moved away and back to another address, the key is forgotten all the same.
+    assert (await patch(signed_in, {"triage": {"preset": "groq"}})).status_code == 200
+    back = {**job, "base_url": "https://elsewhere.example.test"}
+    r = await patch(signed_in, {"triage": back})
+    assert r.json()["triage"]["key_set"] is False
+    assert await stored_key(app, "custom") is None
