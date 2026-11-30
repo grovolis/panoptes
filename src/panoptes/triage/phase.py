@@ -40,6 +40,7 @@ from panoptes.pipeline.redact import Redactor
 from panoptes.pipeline.select import BAD_PATTERNS
 from panoptes.pipeline.types import Level
 from panoptes.store import triage as store
+from panoptes.store.maintenance import MAINTENANCE_LOOKBACK_MS, EventRef, recent_events
 from panoptes.store.model import LAST_ERROR, clear_last_error
 from panoptes.store.settings import PipelineSettings, set_setting
 from panoptes.store.triage import PendingIssue, Verdict
@@ -342,12 +343,24 @@ async def _triage(
         )
         topics = await store.open_topics(conn)
         names = await store.source_names(conn)
+        maintenance = await recent_events(conn, since_ms=now_ms - MAINTENANCE_LOOKBACK_MS)
     writes = [_worded(w, samples) for w in plan.writes]
     await _settle(engine, plan.settle, writes, now_ms, count)
     if not plan.chosen:
         return
     requests = await _build(
-        engine, gate, plan, samples, changes, topics, names, redactor, now_ms, count, dry_run
+        engine,
+        gate,
+        plan,
+        samples,
+        changes,
+        topics,
+        names,
+        redactor,
+        now_ms,
+        count,
+        dry_run,
+        maintenance,
     )
     if dry_run:
         for request in requests:
@@ -696,6 +709,7 @@ async def _build(
     now_ms: int,
     count: _Count,
     dry_run: bool,
+    maintenance: Sequence[EventRef],
 ) -> list[_Request]:
     """The requests of the pass, built before any is sent, each within `REQUEST_BYTES`. Under
     Strict the private values of each are numbered first, in a transaction of its own, so that
@@ -716,6 +730,7 @@ async def _build(
             redactor=redactor,
             topics=topics,
             hide_names=names,
+            maintenance=maintenance,
         )
         if settings.privacy != "strict":
             request.built = build()

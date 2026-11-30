@@ -16,6 +16,8 @@ What is kept, each period a pipeline setting:
 - a digest, with its own notifications and deliveries, for `keep_digests_days`;
 - a resolved issue's samples, events and hours for `keep_resolved_days` after it was resolved,
   and its row for good;
+- a maintenance window, with its events, for `keep_runs_days` after it settled, and one not
+  settled for good, since its alerts are still held;
 - a placeholder for `keep_placeholders_days` after a request last used it, and each kind's
   highest number for good, so that no number is handed out twice.
 """
@@ -37,6 +39,7 @@ from panoptes.db.schema import (
     issue_hours,
     issue_samples,
     issues,
+    maintenance_windows,
     model_calls,
     notifications,
     placeholders,
@@ -72,6 +75,8 @@ class Pruned:
     issue_details: int
     stream_hours: int
     placeholders: int
+    # With their events, which go with them.
+    maintenance_windows: int
 
 
 def _previous_month_start_ms(now_ms: int) -> int:
@@ -234,6 +239,10 @@ async def housekeep(
         delete(placeholders).where(_by_id(_rowid("placeholders"), unused))
     )
 
+    w = maintenance_windows.c
+    settled = select(w.id).where(w.settled_ms.is_not(None), w.settled_ms < runs_before)
+    pruned_windows = await prune(delete(maintenance_windows).where(_by_id(w.id, settled)))
+
     result = Pruned(
         runs=pruned_runs,
         model_calls=calls,
@@ -243,10 +252,12 @@ async def housekeep(
         issue_details=details,
         stream_hours=pruned_hours,
         placeholders=pruned_placeholders,
+        maintenance_windows=pruned_windows,
     )
     logger.info(
         "Housekeeping removed %d runs, %d model calls, %d deliveries, %d notifications, "
-        "%d digests, %d rows of resolved issues' detail, %d stream hours and %d placeholders.",
+        "%d digests, %d rows of resolved issues' detail, %d stream hours, %d placeholders and "
+        "%d maintenance windows.",
         *astuple(result),
     )
     return result

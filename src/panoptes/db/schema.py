@@ -68,6 +68,9 @@ sources = Table(
     Column("last_ok_ms", BigInteger),
     Column("unreachable_since_ms", BigInteger),
     Column("last_error", Text),
+    # What the host last said of itself: Docker's and the kernel's versions and the boot, read
+    # each pass so that a change between two passes can be told as maintenance. None until read.
+    Column("facts", JSON),
     # Set by a restore: whether the source was on in the file, kept until its secret is typed
     # again and it is turned on by hand. Null for a source made any other way.
     Column("restore_enabled", Boolean),
@@ -100,6 +103,9 @@ streams = Table(
     Column("unhealthy_since_ms", BigInteger),
     # The last stop time seen, for the out-of-memory check.
     Column("finished_ms", BigInteger),
+    # When the container last started, by Docker's own clock; it moves for every container of a
+    # host when the daemon or the host restarts, which is how those are told from a crash.
+    Column("started_ms", BigInteger),
     Column("first_seen_ms", BigInteger, nullable=False),
     Column("last_listed_ms", BigInteger, nullable=False),
     Column("gone", Boolean, nullable=False, server_default=false()),
@@ -183,6 +189,12 @@ issues = Table(
     # The model's name for the underlying problem; issues with the same topic, on any source, are
     # related. None where no model has named one, "" where it named none.
     Column("topic", Text),
+    # The maintenance window that explained the issue when it began, kept so that the page can
+    # say so after the window has ended; the window going leaves the issue as it was.
+    Column("maintenance_id", Integer, ForeignKey("maintenance_windows.id", ondelete="SET NULL")),
+    # Whether a window held back an alert for the issue, which is then owed if the issue is
+    # still there when the window settles.
+    Column("maintenance_alert", Boolean, nullable=False, server_default=false()),
     Index("ix_issues_source_id_stream_id_key", "source_id", "stream_id", "key"),
     Index("ix_issues_lower_topic", text("lower(topic)")),
     # One issue for each key of a stream, and of a source as a whole, which has no stream.
@@ -204,6 +216,7 @@ issues = Table(
         sqlite_where=text("stream_id IS NULL"),
     ),
     Index("ix_issues_status", "status"),
+    Index("ix_issues_maintenance_id", "maintenance_id"),
     Index("ix_issues_stream_id", "stream_id"),
     sqlite_autoincrement=True,
 )
@@ -542,4 +555,43 @@ alert_queue = Table(
     Column("queued_ms", BigInteger, nullable=False),
     # Since when the hourly cap has held it back.
     Column("held_since_ms", BigInteger),
+)
+
+# A stretch in which what the hosts did was expected: the owner's Docker or machine was being
+# upgraded or restarted. It is open until `end_ms`, which moves as more is seen, and may not run
+# past `limit_ms`; `settled_ms` is set once it has been closed and the issues it explained dealt
+# with.
+maintenance_windows = Table(
+    "maintenance_windows",
+    metadata,
+    _id(),
+    Column("start_ms", BigInteger, nullable=False),
+    Column("end_ms", BigInteger, nullable=False),
+    Column("limit_ms", BigInteger, nullable=False),
+    Column("settled_ms", BigInteger),
+    # The notice that told the owner of the window; it going leaves the window as it was.
+    Column("notification_id", Integer, ForeignKey("notifications.id", ondelete="SET NULL")),
+    Index("ix_maintenance_windows_notification_id", "notification_id"),
+    sqlite_autoincrement=True,
+)
+
+# What a window was opened or kept open by, one row for each fact seen: a version that changed, a
+# boot that was new, a container that started again together with the rest.
+maintenance_events = Table(
+    "maintenance_events",
+    metadata,
+    _id(),
+    Column("window_id", Integer, _fk("maintenance_windows.id"), nullable=False),
+    Column("source_id", Integer, _fk("sources.id"), nullable=False),
+    Column("stream_id", Integer, _fk("streams.id")),
+    Column("kind", Text, nullable=False),
+    # When it happened, and when Panoptes saw it, which is later when a host was unreachable.
+    Column("at_ms", BigInteger, nullable=False),
+    Column("detected_ms", BigInteger, nullable=False),
+    # Short facts, never log text, each cut to FACT_CHARS characters when stored.
+    Column("detail", JSON, nullable=False, server_default="{}"),
+    Index("ix_maintenance_events_window_id", "window_id"),
+    Index("ix_maintenance_events_source_id", "source_id"),
+    Index("ix_maintenance_events_stream_id", "stream_id"),
+    sqlite_autoincrement=True,
 )

@@ -1,0 +1,235 @@
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from sqlalchemy import Select, and_, exists, false, func, insert, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncConnection
+from sqlalchemy.sql.elements import ColumnElement
+
+from panoptes.db.schema import alert_queue, issues, maintenance_events, maintenance_windows, sources
+from panoptes.pipeline.maintenance import (
+    HOST_WIDE,
+    ONE_CONTAINER,
+    FoundEvent,
+    Span,
+    clean_fact,
+    fit,
+)
+from panoptes.store.views import source_label
+
+# The most events a request tells the model of, newest kept: a Docker upgrade that restarts
+# fifty containers is one event, but a flapping host could record many, and the request is
+# bounded.
+MAX_RECENT_EVENTS = 10
+# How far back a window may have ended and still be told to the model.
+MAINTENANCE_LOOKBACK_MS = 3_600_000
+
+
+@dataclass(frozen=True)
+class EventRef:
+    kind: str
+    at_ms: int
+    source_id: int
+    # The source as the owner sees it, as alerts name it.
+    host: str
+    detail: Mapping[str, str]
+
+
+def unsettled_windows() -> Select[tuple[int]]:
+    return select(maintenance_windows.c.id).where(maintenance_windows.c.settled_ms.is_(None))
+
+
+def _reaches(source_column: Any, window_column: Any) -> ColumnElement[bool]:
+    # A host-wide event reaches every source; one container's reaches only its own, so that a
+    # routine updater cannot hold back alerts on other hosts.
+    return exists().where(
+        maintenance_events.c.window_id == window_column,
+        or_(
+            maintenance_events.c.kind.in_(HOST_WIDE),
+            and_(
+                maintenance_events.c.kind.in_(ONE_CONTAINER),
+                maintenance_events.c.source_id == source_column,
+            ),
+        ),
+    )
+
+
+def _cleaned(facts: Mapping[str, object]) -> dict[str, str]:
+    cleaned: dict[str, str] = {}
+    for key, value in facts.items():
+        text = clean_fact(value)
+        # A value that cleans to nothing is dropped, so that a fact is never stored as empty.
+        if text is not None:
+            cleaned[key] = text
+    return cleaned
+
+
+async def read_facts(conn: AsyncConnection, source_id: int) -> dict[str, str] | None:
+    stored = (await conn.execute(select(sources.c.facts).where(sources.c.id == source_id))).scalar()
+    if not isinstance(stored, dict):
+        return None
+    return {k: v for k, v in stored.items() if isinstance(k, str) and isinstance(v, str)}
+
+
+async def write_facts(conn: AsyncConnection, source_id: int, facts: Mapping[str, str]) -> None:
+    merged = (await read_facts(conn, source_id)) or {}
+    merged.update(_cleaned(facts))
+    await conn.execute(update(sources).where(sources.c.id == source_id).values(facts=merged))
+
+
+async def open_spans(conn: AsyncConnection) -> list[Span]:
+    rows = await conn.execute(
+        select(
+            maintenance_windows.c.id,
+            maintenance_windows.c.start_ms,
+            maintenance_windows.c.end_ms,
+            maintenance_windows.c.limit_ms,
+        )
+        .where(maintenance_windows.c.settled_ms.is_(None))
+        .order_by(maintenance_windows.c.id)
+    )
+    return [Span(r.id, r.start_ms, r.end_ms, r.limit_ms) for r in rows]
+
+
+async def record_events(
+    conn: AsyncConnection,
+    source_id: int,
+    found: Sequence[FoundEvent],
+    *,
+    detected_ms: int,
+) -> set[int]:
+    touched: set[int] = set()
+    for event in found:
+        # Read again for each event, since the one before may have opened or moved a window.
+        span = fit(await open_spans(conn), at_ms=event.at_ms, detected_ms=detected_ms)
+        if span.id is None:
+            window_id = (
+                await conn.execute(
+                    insert(maintenance_windows)
+                    .values(start_ms=span.start_ms, end_ms=span.end_ms, limit_ms=span.limit_ms)
+                    .returning(maintenance_windows.c.id)
+                )
+            ).scalar_one()
+        else:
+            window_id = span.id
+            await conn.execute(
+                update(maintenance_windows)
+                .where(maintenance_windows.c.id == window_id)
+                .values(start_ms=span.start_ms, end_ms=span.end_ms)
+            )
+        await conn.execute(
+            insert(maintenance_events).values(
+                window_id=window_id,
+                source_id=source_id,
+                stream_id=event.stream_id,
+                kind=event.kind,
+                at_ms=event.at_ms,
+                detected_ms=detected_ms,
+                detail=_cleaned(event.detail),
+            )
+        )
+        touched.add(window_id)
+    return touched
+
+
+async def link_window(conn: AsyncConnection, window_id: int) -> int:
+    window = (
+        await conn.execute(
+            select(maintenance_windows.c.start_ms, maintenance_windows.c.end_ms).where(
+                maintenance_windows.c.id == window_id
+            )
+        )
+    ).one_or_none()
+    if window is None:
+        return 0
+    # An issue is judged by its latest beginning, so that a window found late cannot take an
+    # issue back from the later one it began again in.
+    began = func.max(
+        issues.c.first_seen_ms,
+        issues.c.episode_started_ms,
+        func.coalesce(issues.c.escalated_ms, 0),
+    )
+    linked = await conn.execute(
+        update(issues)
+        .where(
+            issues.c.hard_rule == false(),
+            began >= window.start_ms,
+            began <= window.end_ms,
+            or_(issues.c.maintenance_id.is_(None), issues.c.maintenance_id != window_id),
+            _reaches(issues.c.source_id, window_id),
+        )
+        .values(maintenance_id=window_id)
+    )
+    await conn.execute(
+        update(issues)
+        .where(
+            issues.c.maintenance_id == window_id,
+            issues.c.id.in_(select(alert_queue.c.issue_id)),
+        )
+        .values(maintenance_alert=True)
+    )
+    return int(linked.rowcount)
+
+
+async def link_issue(
+    conn: AsyncConnection, issue_id: int, source_id: int, at_ms: int, *, hard_rule: bool
+) -> int | None:
+    if hard_rule:
+        return None
+    window_id = (
+        await conn.execute(
+            select(maintenance_windows.c.id)
+            .where(
+                maintenance_windows.c.settled_ms.is_(None),
+                maintenance_windows.c.start_ms <= at_ms,
+                maintenance_windows.c.end_ms >= at_ms,
+                _reaches(source_id, maintenance_windows.c.id),
+            )
+            .order_by(maintenance_windows.c.start_ms.desc(), maintenance_windows.c.id.desc())
+            .limit(1)
+        )
+    ).scalar()
+    if window_id is None:
+        return None
+    await conn.execute(
+        update(issues).where(issues.c.id == issue_id).values(maintenance_id=window_id)
+    )
+    return int(window_id)
+
+
+async def mark_alert_held(conn: AsyncConnection, issue_id: int) -> None:
+    await conn.execute(
+        update(issues)
+        .where(issues.c.id == issue_id, issues.c.maintenance_id.in_(unsettled_windows()))
+        .values(maintenance_alert=True)
+    )
+
+
+async def recent_events(conn: AsyncConnection, *, since_ms: int) -> list[EventRef]:
+    rows = await conn.execute(
+        select(
+            maintenance_events.c.kind,
+            maintenance_events.c.at_ms,
+            maintenance_events.c.source_id,
+            maintenance_events.c.detail,
+            sources.c.kind.label("source_kind"),
+            sources.c.name.label("source_name"),
+        )
+        .join(maintenance_windows, maintenance_windows.c.id == maintenance_events.c.window_id)
+        .join(sources, sources.c.id == maintenance_events.c.source_id)
+        .where(maintenance_windows.c.end_ms >= since_ms)
+        .order_by(maintenance_events.c.at_ms.desc(), maintenance_events.c.id.desc())
+        .limit(MAX_RECENT_EVENTS)
+    )
+    found = [
+        EventRef(
+            r.kind,
+            r.at_ms,
+            r.source_id,
+            source_label(r.source_kind, r.source_name),
+            {k: v for k, v in (r.detail or {}).items() if isinstance(v, str)},
+        )
+        for r in rows
+    ]
+    found.reverse()
+    return found

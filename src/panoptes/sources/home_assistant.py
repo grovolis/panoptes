@@ -394,6 +394,11 @@ class HomeAssistantSource:
         self._offline_before = offline_keys
         return found
 
+    async def facts(self) -> dict[str, str] | None:
+        # The boot of the newest entry read: one that differs from the last pass's is a restart of
+        # the host, which no version tells.
+        return {} if self._boot_seen is None else {"boot": self._boot_seen}
+
     async def list_streams(self) -> list[StreamInfo]:
         self._pass_start_ns = self._clock()
         self._boot_before = self._boot_seen

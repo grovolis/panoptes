@@ -22,6 +22,7 @@ from urllib.parse import quote
 import httpx
 
 from panoptes.agent import relay
+from panoptes.pipeline.maintenance import clean_fact
 from panoptes.pipeline.normalise import TRUNCATED, clean_text
 from panoptes.pipeline.observations import Observation
 from panoptes.pipeline.types import RawLine
@@ -527,6 +528,19 @@ class DockerSource:
         info = _dict(await self._get_json("/info"))
         return _str(info.get("Name")) or "local"
 
+    async def facts(self) -> dict[str, str] | None:
+        try:
+            info = _dict(await self._get_json("/info"))
+        except Exception as exc:
+            # A socket proxy may refuse `/info`, which costs the pass nothing but this fact.
+            logger.debug("Docker's /info could not be read (%s).", type(exc).__name__)
+            return None
+        found = {}
+        for key, field_ in (("docker", "ServerVersion"), ("kernel", "KernelVersion")):
+            if (value := clean_fact(info.get(field_))) is not None:
+                found[key] = value
+        return found
+
     async def list_streams(self) -> list[StreamInfo]:
         listing = await self._get_json("/containers/json", params={"all": "1"})
         if not isinstance(listing, list):
@@ -597,6 +611,7 @@ class DockerSource:
                 oom_killed=state.get("OOMKilled") is True,
                 exit_code=_int(state.get("ExitCode")) if status in ("exited", "dead") else None,
                 finished_ms=_ms(state.get("FinishedAt")),
+                started_ms=_ms(state.get("StartedAt")),
             ),
         )
 

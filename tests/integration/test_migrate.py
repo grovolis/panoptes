@@ -41,7 +41,7 @@ def set_revision(db: Path, revision: str) -> None:
 def test_creates_database_at_head(tmp_path: Path) -> None:
     db = tmp_path / "panoptes.db"
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0018"
+    assert current_revision(db) == "0019"
 
 
 def test_is_idempotent(tmp_path: Path) -> None:
@@ -528,3 +528,166 @@ def test_migration_0018_adds_pending_streams_and_restore_flags(tmp_path: Path) -
                 row[1] for row in conn.execute(f"PRAGMA table_info({table})")
             ]
         assert conn.execute("SELECT count(*) FROM channels").fetchone() == (1,)
+
+
+def test_migration_0019_adds_start_times_facts_and_the_maintenance_tables(tmp_path: Path) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0018")
+    upgrade_to_head(db, KEY)
+    with closing(sqlite3.connect(db)) as conn:
+
+        def columns(table: str) -> dict[str, tuple[Any, ...]]:
+            return {row[1]: row for row in conn.execute(f"PRAGMA table_info({table})")}
+
+        assert columns("streams")["started_ms"][2:4] == ("BIGINT", 0)
+        assert columns("sources")["facts"][2:4] == ("JSON", 0)
+        issues = columns("issues")
+        assert issues["maintenance_id"][2:4] == ("INTEGER", 0)
+        assert issues["maintenance_alert"][2:5] == ("BOOLEAN", 1, "0")
+        assert list(columns("maintenance_windows")) == [
+            "id",
+            "start_ms",
+            "end_ms",
+            "limit_ms",
+            "settled_ms",
+            "notification_id",
+        ]
+        assert list(columns("maintenance_events")) == [
+            "id",
+            "window_id",
+            "source_id",
+            "stream_id",
+            "kind",
+            "at_ms",
+            "detected_ms",
+            "detail",
+        ]
+
+        def keys(table: str) -> set[tuple[str, str, str]]:
+            return {
+                (row[2], row[3], row[6])
+                for row in conn.execute(f"PRAGMA foreign_key_list({table})")
+            }
+
+        assert keys("maintenance_windows") == {("notifications", "notification_id", "SET NULL")}
+        assert keys("maintenance_events") == {
+            ("maintenance_windows", "window_id", "CASCADE"),
+            ("sources", "source_id", "CASCADE"),
+            ("streams", "stream_id", "CASCADE"),
+        }
+        assert ("maintenance_windows", "maintenance_id", "SET NULL") in {
+            (row[2], row[3], row[6]) for row in conn.execute("PRAGMA foreign_key_list(issues)")
+        }
+        indexed = {
+            row[1]
+            for table in ("maintenance_events", "issues")
+            for row in conn.execute(f"PRAGMA index_list({table})")
+        }
+        assert {"ix_maintenance_events_window_id", "ix_issues_maintenance_id"} <= indexed
+    command.downgrade(_config(db, KEY), "0018")
+    with closing(sqlite3.connect(db)) as conn:
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
+        assert not {"maintenance_windows", "maintenance_events"} & tables
+        for table, column in (
+            ("streams", "started_ms"),
+            ("sources", "facts"),
+            ("issues", "maintenance_id"),
+            ("issues", "maintenance_alert"),
+        ):
+            assert column not in [row[1] for row in conn.execute(f"PRAGMA table_info({table})")]
+
+
+def test_downgrading_0019_keeps_the_issues_their_children_their_indexes_and_their_ids(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0018")
+    with closing(sqlite3.connect(db)) as conn:
+        before = sorted(
+            conn.execute(
+                "SELECT name FROM sqlite_master WHERE tbl_name = 'issues' AND type = 'index'"
+            )
+        )
+    upgrade_to_head(db, KEY)
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute(
+            "INSERT INTO sources (kind, name, config, created_ms, learning_until_ms)"
+            " VALUES ('docker_local', 'alpha', '{}', 1, 1)"
+        )
+        for key in ("a", "b"):
+            conn.execute(
+                "INSERT INTO issues (source_id, kind, key, title, status, first_seen_ms,"
+                " last_seen_ms, count, episode_started_ms, returns)"
+                " VALUES (1, 'observation', ?, 'T', 'open', 1, 1, 1, 1, '[]')",
+                (key,),
+            )
+        conn.execute("DELETE FROM issues WHERE id = 2")
+        conn.execute("INSERT INTO issue_hours (issue_id, hour_ms, count) VALUES (1, 0, 7)")
+    command.downgrade(_config(db, KEY), "0018")
+    with closing(sqlite3.connect(db)) as conn, conn:
+        assert conn.execute("SELECT id, key FROM issues").fetchall() == [(1, "a")]
+        assert conn.execute("SELECT issue_id, count FROM issue_hours").fetchall() == [(1, 7)]
+        assert (
+            sorted(
+                conn.execute(
+                    "SELECT name FROM sqlite_master WHERE tbl_name = 'issues' AND type = 'index'"
+                )
+            )
+            == before
+        )
+        # An id that was given out and deleted is not given out again.
+        conn.execute(
+            "INSERT INTO issues (source_id, kind, key, title, status, first_seen_ms,"
+            " last_seen_ms, count, episode_started_ms, returns)"
+            " VALUES (1, 'observation', 'c', 'T', 'open', 1, 1, 1, 1, '[]')"
+        )
+        assert conn.execute("SELECT id FROM issues WHERE key = 'c'").fetchone() == (3,)
+
+
+def test_upgrading_to_0019_keeps_every_issue_its_children_and_its_ids(tmp_path: Path) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0018")
+    insert = (
+        "INSERT INTO issues (source_id, kind, key, title, status, first_seen_ms, last_seen_ms,"
+        " count, episode_started_ms, returns) VALUES (1, 'observation', ?, 'T', 'open', 1, 1, 1, 1,"
+        " '[]')"
+    )
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute(
+            "INSERT INTO sources (kind, name, config, created_ms, learning_until_ms)"
+            " VALUES ('docker_local', 'alpha', '{}', 1, 1)"
+        )
+        for key in ("a", "b", "c"):
+            conn.execute(insert, (key,))
+        conn.execute("DELETE FROM issues WHERE id = 3")
+        conn.execute("INSERT INTO issue_hours (issue_id, hour_ms, count) VALUES (1, 0, 7)")
+        conn.execute("INSERT INTO issue_hours (issue_id, hour_ms, count) VALUES (2, 0, 9)")
+        conn.execute("INSERT INTO alert_queue (issue_id, queued_ms) VALUES (2, 5)")
+        before = conn.execute("SELECT * FROM issues ORDER BY id").fetchall()
+    upgrade_to_head(db, KEY)
+    with closing(sqlite3.connect(db)) as conn, conn:
+        after = conn.execute(
+            "SELECT id, source_id, stream_id, kind, key, title, level, hard_rule, status, flapping,"
+            " during_learning, first_seen_ms, last_seen_ms, count, baseline_per_hour,"
+            " episode_started_ms, resolved_ms, escalated_ms, clear_runs, returns, muted_until_ms,"
+            " pin, severity, verdict, triaged_ms, topic FROM issues ORDER BY id"
+        ).fetchall()
+        assert after == before and [row[0] for row in after] == [1, 2]
+        assert conn.execute(
+            "SELECT issue_id, count FROM issue_hours ORDER BY issue_id"
+        ).fetchall() == [
+            (1, 7),
+            (2, 9),
+        ]
+        assert conn.execute("SELECT issue_id, queued_ms FROM alert_queue").fetchall() == [(2, 5)]
+        assert conn.execute(
+            "SELECT maintenance_id, maintenance_alert FROM issues ORDER BY id"
+        ).fetchall() == [(None, 0), (None, 0)]
+        # The id given out and deleted before the upgrade is not given out again.
+        conn.execute(insert, ("d",))
+        assert conn.execute("SELECT id FROM issues WHERE key = 'd'").fetchone() == (4,)
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("DELETE FROM issues WHERE id = 2")
+        assert conn.execute("SELECT issue_id FROM issue_hours").fetchall() == [(1,)]
+        assert conn.execute("SELECT count(*) FROM alert_queue").fetchone() == (0,)
