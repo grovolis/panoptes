@@ -14,6 +14,7 @@ from panoptes.db.schema import (
     issue_events,
     issue_samples,
     issues,
+    maintenance_events,
     model_calls,
     notifications,
     patterns,
@@ -25,6 +26,7 @@ from panoptes.db.schema import (
 )
 from panoptes.model.spend import usd_text
 from panoptes.pipeline.lifecycle import Status
+from panoptes.pipeline.maintenance import HOST_WIDE, event_phrase
 from panoptes.store.activity import HOURS, row_hours, row_presence
 from panoptes.store.buckets import (
     ACTIVITY,
@@ -289,6 +291,9 @@ class IssueRow:
     action_reason: str | None = None
     # How many sightings an hour the stream's pattern usually has, from learning.
     baseline_per_hour: float | None = None
+    # The window of maintenance that explained how it began, as `id` and `words` ("the Docker
+    # upgrade on alpha", from the window's lead event); None for an issue no window explains.
+    maintenance: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -1330,6 +1335,16 @@ async def _alerted_spans(
         _add_spans(into, source_id, Span(episode_ms, resolved_ms, "alerted"))
 
 
+async def _maintenance_spans(
+    conn: AsyncConnection, first_hour_ms: int, into: dict[int, list[Span]]
+) -> None:
+    e = maintenance_events.c
+    rows = await conn.execute(select(e.source_id, e.at_ms).where(e.at_ms >= first_hour_ms))
+    # One millisecond is enough: the hour that holds the event is the hour that is marked.
+    for source_id, at_ms in rows:
+        _add_spans(into, source_id, Span(at_ms, at_ms + 1, "maintenance"))
+
+
 async def _best_needs(conn: AsyncConnection, now_ms: int) -> dict[int, LaneNeed]:
     q = _needs_query(now_ms)
     place = func.row_number().over(partition_by=q.c.source_id, order_by=_need_order(q))
@@ -1362,6 +1377,7 @@ async def read_lanes(conn: AsyncConnection, *, now_ms: int, hours: int = MAX_LAN
     await _outage_spans(conn, first_hour_ms, now_ms, spans)
     await _need_spans(conn, now_ms, spans)
     await _alerted_spans(conn, first_hour_ms, spans)
+    await _maintenance_spans(conn, first_hour_ms, spans)
     for s in found:
         # Before its threshold the source has no issue yet, but it is out of reach all the same.
         if s.enabled and s.unreachable_since_ms is not None:
@@ -1453,8 +1469,22 @@ def hosts_fold_key(title: str) -> str:
     return f"{HOSTS_PREFIX}{title}"
 
 
+def _lead_event() -> Any:
+    """The event that speaks for the issue's window: the first host-wide one, else the first."""
+    e = maintenance_events.c
+    return (
+        select(e.id)
+        .where(e.window_id == issues.c.maintenance_id)
+        .order_by(case((e.kind.in_(HOST_WIDE), 0), else_=1), e.at_ms, e.id)
+        .limit(1)
+        .scalar_subquery()
+    )
+
+
 def _row_query(now_ms: int | None = None) -> Any:
     c = issues.c
+    lead = maintenance_events.alias("lead")
+    lead_source = sources.alias("lead_source")
     own = (
         []
         if now_ms is None
@@ -1494,9 +1524,15 @@ def _row_query(now_ms: int | None = None) -> Any:
             _related_count().label("related"),
             shares_topic(issues).label("shares_topic"),
             _on_hosts_count().label("on_hosts"),
+            c.maintenance_id,
+            lead.c.kind.label("lead_kind"),
+            lead.c.detail.label("lead_detail"),
+            lead_source.c.name.label("lead_host"),
         )
         .join(sources, sources.c.id == c.source_id)
         .outerjoin(streams, streams.c.id == c.stream_id)
+        .outerjoin(lead, lead.c.id == _lead_event())
+        .outerjoin(lead_source, lead_source.c.id == lead.c.source_id)
     )
 
 
@@ -1531,7 +1567,15 @@ def _issue_row(row: Any, now_ms: int) -> IssueRow:
         action=action,
         action_reason=None if action is None else _reason_line(row.action_reason_raw),
         baseline_per_hour=row.baseline_per_hour,
+        maintenance=_maintenance_of(row),
     )
+
+
+def _maintenance_of(row: Any) -> dict[str, Any] | None:
+    if row.maintenance_id is None or row.lead_kind is None:
+        return None
+    detail = {k: v for k, v in (row.lead_detail or {}).items() if isinstance(v, str)}
+    return {"id": row.maintenance_id, "words": event_phrase(row.lead_kind, detail, row.lead_host)}
 
 
 def _row_action(row: Any, muted: bool) -> str | None:
@@ -1608,9 +1652,12 @@ def _list_filters(
     severity: str | None,
     topic: str | None = None,
     title: str | None = None,
+    maintenance: int | None = None,
 ) -> list[Any]:
     c = issues.c
     found: list[Any] = []
+    if maintenance is not None:
+        found.append(c.maintenance_id == maintenance)
     if topic is not None:
         found.append(func.lower(c.topic) == func.lower(topic))
     if title is not None:
@@ -1937,12 +1984,16 @@ async def list_issues(
     after: str | None = None,
     suggested: bool = False,
     since: int | None = None,
+    maintenance: int | None = None,
 ) -> IssuePage:
     """A page of the list; with `bucket`, a page of one group of open issues in that group's
     order, continued from `after`, a cursor an earlier page gave (ValueError for any other), and,
     with `suggested`, only the rows whose assessment suggests something the page can do. With
-    `since`, the totals also say what changed since then."""
+    `since`, the totals also say what changed since then. With `maintenance`, the issues that
+    window linked, open and resolved, whatever `status` and `bucket` ask for."""
     c = issues.c
+    if maintenance is not None:
+        status, bucket, after, suggested = "all", None, None, False
     type_free = _list_filters(
         status=status,
         source_id=source_id,
@@ -1953,6 +2004,7 @@ async def list_issues(
         severity=severity,
         topic=topic,
         title=title,
+        maintenance=maintenance,
     )
     # The type's own counts are taken without it, so that each chip says what it would show.
     filters = [*type_free, *([] if type_ is None else [_type_of() == type_])]
@@ -1960,7 +2012,9 @@ async def list_issues(
     scope = _Scope(
         source_id=source_id,
         stream_id=stream_id,
-        issues_only=any(f is not None for f in (q, min_level, kind, severity, topic, title, type_)),
+        issues_only=any(
+            f is not None for f in (q, min_level, kind, severity, topic, title, type_, maintenance)
+        ),
     )
     totals = await _totals(conn, now_ms, filters, scope, type_free, since)
     if bucket is not None:

@@ -7,8 +7,10 @@ from dataclasses import dataclass
 MAX_LANE_HOURS = 72
 HOUR_MS = 3_600_000
 
-# Strongest first: an hour takes the first of these that any of its spans carries.
-MARKS = ("down", "now", "earlier", "alerted")
+# Strongest first: an hour takes the first of these that any of its spans carries. Maintenance
+# sits below what needs the owner now, so that an explained hour never hides one that does not,
+# and above what is past, since it says why the hour was loud.
+MARKS = ("down", "now", "maintenance", "earlier", "alerted")
 _STRENGTH = {mark: i for i, mark in enumerate(MARKS)}
 _OPENS = ("created", "returned")
 _CLOSES = "resolved"

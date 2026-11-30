@@ -16,6 +16,7 @@ from panoptes.pipeline.maintenance import (
     Started,
     clean_fact,
     detect_events,
+    event_phrase,
     event_words,
     fit,
     reaches,
@@ -403,6 +404,27 @@ def test_clean_fact_cuts_and_refuses_control_characters() -> None:
 )
 def test_event_words(kind: str, detail: dict[str, str], words: str) -> None:
     assert event_words(kind, detail, "alpha") == words
+
+
+@pytest.mark.parametrize(
+    ("kind", "detail", "phrase"),
+    [
+        ("docker_upgraded", {"from": "1", "to": "2"}, "the Docker upgrade on alpha"),
+        ("host_rebooted", {"from": "6.0.0", "to": "6.0.1"}, "the reboot of alpha"),
+        ("docker_restarted", {"containers": "3"}, "the Docker restart on alpha"),
+        ("container_restarted", {"name": "web"}, "the restart of web on alpha"),
+        ("container_restarted", {}, "the restart of a container on alpha"),
+        ("container_recreated", {"name": "web"}, "the recreation of web on alpha"),
+        ("container_upgraded", {"name": "web"}, "the image change of web on alpha"),
+        ("ha_updated", {"name": "Home Assistant Core"}, "the Home Assistant update"),
+        ("ha_updated", {}, "the Home Assistant update"),
+        ("ha_updated", {"name": "Example Add-on"}, "the Example Add-on update"),
+        ("ha_rebooted", {}, "the Home Assistant OS restart"),
+        ("unknown_kind", {}, "the maintenance on alpha"),
+    ],
+)
+def test_event_phrase(kind: str, detail: dict[str, str], phrase: str) -> None:
+    assert event_phrase(kind, detail, "alpha") == phrase
 
 
 def test_no_stored_facts_makes_no_event_of_any_kind() -> None:

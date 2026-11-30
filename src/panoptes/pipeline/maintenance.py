@@ -198,3 +198,28 @@ def event_words(kind: str, detail: Mapping[str, str], host: str) -> str:
     if kind == "ha_rebooted":
         return "Home Assistant OS restarted"
     return f"{kind} on {host}"
+
+
+def event_phrase(kind: str, detail: Mapping[str, str], host: str) -> str:
+    # The noun phrase a row's fact follows "After" with, so that "After the Docker upgrade on
+    # alpha" reads as a sentence where `event_words` is a sentence of its own.
+    name = detail.get("name")
+    if kind == "docker_upgraded":
+        return f"the Docker upgrade on {host}"
+    if kind == "host_rebooted":
+        return f"the reboot of {host}"
+    if kind == "docker_restarted":
+        return f"the Docker restart on {host}"
+    if kind == "container_restarted":
+        return f"the restart of {name or 'a container'} on {host}"
+    if kind == "container_recreated":
+        return f"the recreation of {name or 'a container'} on {host}"
+    if kind == "container_upgraded":
+        return f"the image change of {name or 'a container'} on {host}"
+    if kind == "ha_updated":
+        if name and name != "Home Assistant Core":
+            return f"the {name} update"
+        return "the Home Assistant update"
+    if kind == "ha_rebooted":
+        return "the Home Assistant OS restart"
+    return f"the maintenance on {host}"

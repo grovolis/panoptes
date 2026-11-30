@@ -167,6 +167,7 @@ async def issues(request: Request) -> JSONResponse:
     before_id = whole_number(request, "before_id", 1, MAX_ID, positive.format("before_id"))
     stream_id = whole_number(request, "stream_id", 1, MAX_ID, positive.format("stream_id"))
     since = whole_number(request, "since", 1, MAX_ID, positive.format("since"))
+    maintenance = whole_number(request, "maintenance", 1, MAX_ID, positive.format("maintenance"))
     q = request.query_params.get("q")
     if q is not None and not 1 <= len(q) <= MAX_SEARCH_CHARS:
         raise HTTPException(
@@ -192,11 +193,17 @@ async def issues(request: Request) -> JSONResponse:
         request, "bucket", BUCKETS, "bucket must be needs, live, wait, stopped or aside."
     )
     after = request.query_params.get("after")
+    if maintenance is not None:
+        # A window's issues are shown whole, so that what the owner has already dealt with is
+        # counted as the line said.
+        status, bucket, after = None, None, None
     if bucket is not None and (status or "open") != "open":
         raise HTTPException(status_code=422, detail="bucket can only be given with status=open.")
     if after is not None and bucket is None:
         raise HTTPException(status_code=422, detail="after can only be given with bucket.")
     suggested = request.query_params.get("suggested")
+    if maintenance is not None:
+        suggested = None
     if suggested is not None and suggested != "1":
         raise HTTPException(status_code=422, detail="suggested must be 1.")
     if suggested is not None and bucket is None:
@@ -225,6 +232,7 @@ async def issues(request: Request) -> JSONResponse:
                 after=after,
                 suggested=suggested is not None,
                 since=since,
+                maintenance=maintenance,
             )
         except ValueError:
             raise HTTPException(

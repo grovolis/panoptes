@@ -15,6 +15,7 @@ from panoptes.pipeline.maintenance import (
     FoundEvent,
     Span,
     clean_fact,
+    event_words,
     fit,
 )
 
@@ -34,6 +35,35 @@ class EventRef:
     # The source's own name, which is what the owner typed and what Strict hides.
     host: str
     detail: Mapping[str, str]
+
+
+# The most windows a listing reads, newest kept, so that a flapping host cannot grow a response.
+MAX_WINDOWS = 50
+
+
+@dataclass(frozen=True)
+class EventView:
+    kind: str
+    words: str
+    source_id: int
+    host: str
+    at_ms: int
+
+
+@dataclass(frozen=True)
+class WindowView:
+    id: int
+    start_ms: int
+    end_ms: int
+    # Until this it holds alerts back, if nothing settles it first.
+    holds_until_ms: int
+    settled: bool
+    events: Sequence[EventView]
+    began: int
+    stopped: int
+    still: int
+    # The lead event's words, which are the line the overview shows for the window.
+    words: str
 
 
 @dataclass(frozen=True)
@@ -350,3 +380,44 @@ async def mark_settled(
         .where(maintenance_windows.c.id == window_id)
         .values(settled_ms=now_ms, notification_id=notification_id)
     )
+
+
+def _lead(events: Sequence[EventRef]) -> EventRef:
+    # A host-wide event explains the window better than one container's restart.
+    return next((e for e in events if e.kind in HOST_WIDE), events[0])
+
+
+async def read_windows(conn: AsyncConnection, *, now_ms: int, hours: int) -> list[WindowView]:
+    w = maintenance_windows.c
+    rows = await conn.execute(
+        select(w.id, w.start_ms, w.end_ms, w.settled_ms)
+        .where(w.end_ms >= now_ms - hours * 3_600_000, w.start_ms <= now_ms)
+        .order_by(w.start_ms.desc(), w.id.desc())
+        .limit(MAX_WINDOWS)
+    )
+    found: list[WindowView] = []
+    for row in rows.all():
+        # The counting rule is the settled message's, so that the two never tell different sums.
+        counts = await settle_counts(conn, row.id)
+        if not counts.events:
+            continue
+        events = [
+            EventView(e.kind, event_words(e.kind, e.detail, e.host), e.source_id, e.host, e.at_ms)
+            for e in counts.events
+        ]
+        lead = _lead(counts.events)
+        found.append(
+            WindowView(
+                id=row.id,
+                start_ms=row.start_ms,
+                end_ms=row.end_ms,
+                holds_until_ms=row.end_ms + GRACE_MS,
+                settled=row.settled_ms is not None,
+                events=events,
+                began=counts.began,
+                stopped=counts.stopped,
+                still=counts.still,
+                words=event_words(lead.kind, lead.detail, lead.host),
+            )
+        )
+    return found
