@@ -9,7 +9,7 @@ import argparse
 import json
 import sys
 import time
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any
 
 from panoptes.display import shown
@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from panoptes.config import Settings
     from panoptes.crypto import SecretBox
     from panoptes.pipeline.runner import RunSummary
+    from panoptes.rebuild.export import ExportSummary
     from panoptes.store.read import Overview
     from panoptes.triage.dryrun import DryRunReport
 
@@ -226,6 +227,51 @@ def doctor(arguments: argparse.Namespace) -> int:
     else:
         print(render(checks), end="")
     return exit_code(checks)
+
+
+def export_config(arguments: argparse.Namespace) -> int:
+    import asyncio
+
+    from panoptes.rebuild.document import DocumentRefused
+    from panoptes.rebuild.export import summary_text
+
+    # Never _open_database: the file is written from the database as it is, and nothing here
+    # migrates it or opens a secret.
+    settings = _watcher_settings()
+    database = settings.database_path
+    if not database.is_file():
+        raise StartupError(f"There is no database at {database} yet; start the hub first.")
+    try:
+        text, summary = asyncio.run(_export(settings, datetime.now(UTC).date()))
+    except DocumentRefused as refused:
+        print(refused.problems[0].sentence, file=sys.stderr)
+        return 1
+    # The file alone on standard output, so that it can be redirected into a file.
+    print(text, end="")
+    print(summary_text(summary), file=sys.stderr)
+    return 0
+
+
+async def _export(settings: Settings, today: date) -> tuple[str, ExportSummary]:
+    from sqlalchemy.exc import SQLAlchemyError
+
+    import panoptes
+    from panoptes.db.engine import create_engine
+    from panoptes.rebuild.document import write_document
+    from panoptes.rebuild.export import export_document
+
+    engine = create_engine(settings.database_path, read_only=True)
+    try:
+        async with engine.connect() as conn:
+            document, summary = await export_document(conn)
+    except SQLAlchemyError as error:
+        raise StartupError(
+            f"The database at {settings.database_path} could not be read "
+            f"({error.__class__.__name__}); start the hub once so that it is brought up to date."
+        ) from None
+    finally:
+        await engine.dispose()
+    return write_document(document, exported=today, version=panoptes.__version__), summary
 
 
 async def _read_overview(settings: Settings, now_ms: int) -> Overview:
