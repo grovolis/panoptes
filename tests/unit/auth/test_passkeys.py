@@ -7,6 +7,7 @@ from fakes.authenticator import SoftAuthenticator
 from panoptes.auth.passkeys import (
     CHALLENGE_MS,
     MAX_CHALLENGES,
+    MAX_PER_BINDING,
     Challenges,
     NewPasskey,
     Party,
@@ -386,19 +387,35 @@ def test_challenge_wrong_binding() -> None:
 def test_challenge_oldest_dropped_past_100() -> None:
     assert MAX_CHALLENGES == 100
     challenges = Challenges(Clock())
-    issued = [challenges.issue("sign-in", bound="") for _ in range(MAX_CHALLENGES + 1)]
+    issued = [
+        challenges.issue("sign-in", bound=f"192.0.2.{n % 250}:{n}")
+        for n in range(MAX_CHALLENGES + 1)
+    ]
     assert len(challenges) == MAX_CHALLENGES
-    assert challenges.take(issued[0][0], "sign-in", bound="") is None
-    assert challenges.take(issued[1][0], "sign-in", bound="") == issued[1][1]
-    assert challenges.take(issued[-1][0], "sign-in", bound="") == issued[-1][1]
+    assert challenges.take(issued[0][0], "sign-in", bound="192.0.2.0:0") is None
+    assert challenges.take(issued[1][0], "sign-in", bound="192.0.2.1:1") == issued[1][1]
+    last = MAX_CHALLENGES
+    bound = f"192.0.2.{last % 250}:{last}"
+    assert challenges.take(issued[-1][0], "sign-in", bound=bound) == issued[-1][1]
+
+
+def test_one_address_asking_again_and_again_pushes_out_only_its_own() -> None:
+    assert MAX_PER_BINDING == 5
+    challenges = Challenges(Clock())
+    owner_id, owner_challenge = challenges.issue("sign-in", bound="192.0.2.5")
+    flood = [challenges.issue("sign-in", bound="198.51.100.9") for _ in range(MAX_CHALLENGES)]
+    assert len(challenges) == 1 + MAX_PER_BINDING
+    assert challenges.take(owner_id, "sign-in", bound="192.0.2.5") == owner_challenge
+    assert challenges.take(flood[0][0], "sign-in", bound="198.51.100.9") is None
+    assert challenges.take(flood[-1][0], "sign-in", bound="198.51.100.9") == flood[-1][1]
 
 
 def test_sign_in_challenges_never_push_out_another_purpose() -> None:
     challenges = Challenges(Clock())
     register_id, register_challenge = challenges.issue("register", bound="")
     confirm_id, confirm_challenge = challenges.issue("confirm", bound="")
-    for _ in range(MAX_CHALLENGES + 1):
-        challenges.issue("sign-in", bound="")
+    for n in range(MAX_CHALLENGES + 1):
+        challenges.issue("sign-in", bound=str(n))
     assert len(challenges) == MAX_CHALLENGES + 2
     assert challenges.take(register_id, "register", bound="") == register_challenge
     assert challenges.take(confirm_id, "confirm", bound="") == confirm_challenge
