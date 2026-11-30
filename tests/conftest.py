@@ -11,6 +11,7 @@ import uvicorn
 from argon2 import PasswordHasher
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from hypothesis import settings as hypothesis_settings
 from sqlalchemy import NullPool
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -30,6 +31,14 @@ from panoptes.db.engine import create_engine
 from panoptes.db.migrate import upgrade_to_head
 from panoptes.sources.docker import DockerSource
 from panoptes.store.auth import create_account, mark_setup_completed, replace_recovery_codes
+
+# The generated tests run on every `make test`, so the default is small and the same each time;
+# `HYPOTHESIS_PROFILE=deep` searches far wider, at random, when looking for gaps.
+hypothesis_settings.register_profile(
+    "ci", derandomize=True, max_examples=200, deadline=None, print_blob=True
+)
+hypothesis_settings.register_profile("deep", max_examples=5000, deadline=None, print_blob=True)
+hypothesis_settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "ci"))
 
 
 @pytest.fixture(autouse=True)
