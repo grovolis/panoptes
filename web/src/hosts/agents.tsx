@@ -1,14 +1,18 @@
 import type { ComponentChildren } from "preact";
-import { useRef, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
+import { passkeysWork } from "../auth/webauthn";
 import {
   ConfirmBox,
   Leftover,
   RowButton,
+  SecretField,
   refusedFields,
+  take,
   whole,
 } from "../settings/channels";
+import { FactorField, takeFactor } from "../settings/factor";
 import { Button, CopyButton, ErrorAlert, TextField, useAction } from "../ui";
 import { HostFrame, NetworkBox, NetworkField, type RowContext } from "./frame";
 import type { Source } from "./sources";
@@ -71,9 +75,14 @@ export function useHosts(list: SourceList) {
     return body.fingerprint;
   }
 
-  async function pin(id: number, found: string): Promise<Source> {
+  async function pin(
+    id: number,
+    found: string,
+    confirmed: object = {},
+  ): Promise<Source> {
     const pinned = await api<Source>("POST", `${hostPath(id)}/pin`, {
       fingerprint: found,
+      ...confirmed,
     });
     list.put(pinned);
     return pinned;
@@ -110,6 +119,11 @@ function Snippet(props: { text: string }) {
 const ADDRESS_HINT =
   "The host's name or IP address as this machine reaches it, such as nas.example.org or 192.0.2.10, without a port.";
 
+type Session = {
+  via: "password" | "passkey" | "proxy" | null;
+  passkey: boolean;
+};
+
 // Step 2, and the check of a changed certificate: the hub reads the agent's
 // certificate without sending the token, and pins it only once the owner
 // says that its fingerprint is the one the agent printed.
@@ -119,6 +133,9 @@ function PairSteps(props: {
   name: string;
   port: number | null;
   address?: string;
+  // The address a paired host is pinned at, which a move away from is
+  // confirmed, since the pin sends the host's token to the new one.
+  pairedAt?: string | null;
   confirmLabel: string;
   onPinned: (source: Source) => void;
   onCancel: () => void;
@@ -127,6 +144,22 @@ function PairSteps(props: {
   const [found, setFound] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const { busy, error, run } = useAction();
+  const password = useRef<HTMLInputElement>(null);
+  const code = useRef<HTMLInputElement>(null);
+  const [withPasskey, setWithPasskey] = useState(false);
+  const [session, setSession] = useState<Session | null>(null);
+  const moving =
+    found !== null &&
+    props.pairedAt != null &&
+    address.trim().toLowerCase() !== props.pairedAt;
+
+  // How this session confirms, asked only when a move needs it.
+  useEffect(() => {
+    if (!moving || session !== null) return;
+    void api<Session>("GET", "/api/auth/state").then(setSession, () => {
+      setSession({ via: null, passkey: false });
+    });
+  }, [moving, session]);
 
   function read(event?: Event) {
     event?.preventDefault();
@@ -148,7 +181,15 @@ function PairSteps(props: {
   function pin() {
     if (busy || found === null) return;
     void run(async () => {
-      props.onPinned(await props.hosts.pin(props.id, found));
+      let confirmed: object = {};
+      if (moving) {
+        const typed =
+          session?.via === "proxy" ? {} : { password: take(password) };
+        const factor = await takeFactor(code, withPasskey);
+        if (factor === null) return;
+        confirmed = { ...typed, ...factor };
+      }
+      props.onPinned(await props.hosts.pin(props.id, found, confirmed));
     });
   }
 
@@ -183,6 +224,31 @@ function PairSteps(props: {
             starts, which <code>docker compose logs panoptes-agent</code> on the
             host shows. Go on only if the two are the same.
           </p>
+        </div>
+      )}
+      {moving && (
+        <div class="stack">
+          <p class="notice">
+            This host is paired at {props.pairedAt}. Moving it sends its token
+            to the agent at {address.trim()}, so confirm that it is you.
+          </p>
+          {session?.via !== "proxy" && (
+            <SecretField
+              label="Password"
+              inputRef={password}
+              autocomplete="current-password"
+              required
+            />
+          )}
+          <FactorField
+            inputRef={code}
+            withPasskey={withPasskey}
+            canPasskey={(session?.passkey ?? false) && passkeysWork()}
+            action={props.confirmLabel}
+            onSwitch={() => {
+              setWithPasskey(!withPasskey);
+            }}
+          />
         </div>
       )}
       <ErrorAlert message={error} />
@@ -640,6 +706,7 @@ export function HostRow(props: {
             name={source.name}
             port={host?.port ?? null}
             address={host?.address ?? ""}
+            pairedAt={isWaiting ? null : host.address}
             confirmLabel={isWaiting ? "It matches, add" : "It matches, pin it"}
             onPinned={() => {
               close();

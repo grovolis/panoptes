@@ -545,6 +545,54 @@ test("a changed certificate makes the re-check prominent, and the new fingerprin
   });
 });
 
+test("moving a paired host to another address asks for the password and a code", async () => {
+  const fetched = await openPage(listOf([docker(), paired()]), {
+    "POST /api/sources/hosts/5/fingerprint": {
+      body: { fingerprint: NEW_FINGERPRINT },
+    },
+    "POST /api/sources/hosts/5/pin": {
+      body: paired({}, { fingerprint: NEW_FINGERPRINT }),
+    },
+  });
+  const host = manage("media-box");
+  fireEvent.click(
+    within(host).getByRole("button", {
+      name: "Check the fingerprint again for media-box",
+    }),
+  );
+  fill("Host address", "192.0.2.20");
+  fireEvent.click(
+    within(host).getByRole("button", { name: "Read the fingerprint" }),
+  );
+  expect(await within(host).findByText(NEW_FINGERPRINT)).toBeInTheDocument();
+  expect(
+    within(host).getByText(
+      `This host is paired at ${ADDRESS}. Moving it sends its token to the agent at 192.0.2.20, so confirm that it is you.`,
+    ),
+  ).toBeInTheDocument();
+  fireEvent.input(await within(host).findByLabelText("Password"), {
+    target: { value: "not-a-real-password" },
+  });
+  fireEvent.input(
+    within(host).getByLabelText(
+      "Code from your authenticator or a recovery code",
+    ),
+    { target: { value: "123456" } },
+  );
+  fireEvent.click(
+    within(host).getByRole("button", { name: "It matches, pin it" }),
+  );
+  await waitFor(() => {
+    expect(fetched.to("POST /api/sources/hosts/5/pin")).toHaveLength(1);
+  });
+  expect(fetched.to("POST /api/sources/hosts/5/pin")[0]?.body).toEqual({
+    fingerprint: NEW_FINGERPRINT,
+    password: "not-a-real-password",
+    code: "123456",
+  });
+  expect(document.body.innerHTML).not.toContain("not-a-real-password");
+});
+
 test("the re-check is offered quietly while the certificate is the pinned one", async () => {
   await openPage(listOf([docker(), paired()]));
   expect(
