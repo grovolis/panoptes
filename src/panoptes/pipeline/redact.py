@@ -37,9 +37,10 @@ it is applied:
 Around these rules, two more. A secret the hub holds itself (a provider key, a token, a channel's
 address, its password), given as `literals`, goes first wherever it appears, whatever its shape,
 and the parts of an address's path and query that look like tokens, `token_literals`, as whole
-tokens; the runner and the logs view pass them, and a pure use passes none. And once the rules have settled, a word holding `%3D`,
-`%3A` or `%26` is read decoded once, and replaced by that redacted form when it loses something
-there, since a URL-encoded body or query hides its pairs and credentials from the rules above.
+tokens; the runner and the logs view pass them, and a pure use passes none. And once the rules
+have settled, a word holding `%3D`, `%3A` or `%26` is read decoded once, and replaced by that
+redacted form when it loses something there, since a URL-encoded body or query hides its pairs
+and credentials from the rules above.
 
 A value or a credential that is not quoted runs to the next white space, whatever punctuation
 it holds or starts with: `password=x,user=y` loses both, because a password may hold a comma.
