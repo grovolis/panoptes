@@ -14,6 +14,7 @@ from panoptes.store import maintenance as store
 from seed import MIN, Seed
 
 NOW = int(datetime(2026, 11, 30, 12, tzinfo=UTC).timestamp() * 1000)
+H_MS = 60 * MIN
 
 
 def _event(kind: str, at_ms: int, stream_id: int | None = None, **detail: str) -> FoundEvent:
@@ -88,6 +89,25 @@ async def test_record_events_joins_one_window_across_sources(engine: AsyncEngine
         (alpha, "docker_upgraded"),
         (beta, "host_rebooted"),
     }
+
+
+async def test_record_events_puts_two_events_of_one_call_in_one_window(
+    engine: AsyncEngine,
+) -> None:
+    seed = Seed(engine, NOW)
+    alpha = await seed.source("alpha")
+    async with engine.begin() as conn:
+        touched = await store.record_events(
+            conn,
+            alpha,
+            [_event("docker_upgraded", NOW), _event("host_rebooted", NOW + 5 * MIN)],
+            detected_ms=NOW + 5 * MIN,
+        )
+        spans = await store.open_spans(conn)
+    assert len(touched) == 1 and len(spans) == 1
+    async with engine.connect() as conn:
+        kinds = [r.kind for r in await conn.execute(sa.select(schema.maintenance_events.c.kind))]
+    assert sorted(kinds) == ["docker_upgraded", "host_rebooted"]
 
 
 async def test_record_events_extends_start_for_an_earlier_event(engine: AsyncEngine) -> None:
@@ -212,7 +232,20 @@ async def test_link_window_covers_returns_and_escalations(engine: AsyncEngine) -
     assert (await _linked(engine, untouched))[0] is None
 
 
-H_MS = 60 * MIN
+async def test_link_window_counts_a_return_after_triage_moved_the_status(
+    engine: AsyncEngine,
+) -> None:
+    seed = Seed(engine, NOW)
+    alpha, a_web, _, _ = await _two_hosts(seed)
+    window = await _window(seed, NOW - EARLY_MS, NOW + WINDOW_MS)
+    await _event_row(seed, window, alpha, "host_rebooted", NOW)
+    old = NOW - 5 * H_MS
+    reopened = await seed.issue(
+        alpha, a_web, "r", status="open", first_seen_ms=old, episode_started_ms=NOW
+    )
+    async with engine.begin() as conn:
+        assert await store.link_window(conn, window) == 1
+    assert (await _linked(engine, reopened))[0] == window
 
 
 async def test_link_window_marks_queued_alerts(engine: AsyncEngine) -> None:

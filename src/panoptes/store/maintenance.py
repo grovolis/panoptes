@@ -1,7 +1,7 @@
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from sqlalchemy import Select, and_, case, exists, false, func, insert, or_, select, update
+from sqlalchemy import Select, and_, exists, false, func, insert, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -39,6 +39,7 @@ def _cleaned(facts: Mapping[str, object]) -> dict[str, str]:
     cleaned: dict[str, str] = {}
     for key, value in facts.items():
         text = clean_fact(value)
+        # A value that cleans to nothing is dropped, so that a fact is never stored as empty.
         if text is not None:
             cleaned[key] = text
     return cleaned
@@ -126,7 +127,7 @@ async def link_window(conn: AsyncConnection, window_id: int) -> int:
     # issue back from the later one it began again in.
     began = func.max(
         issues.c.first_seen_ms,
-        case((issues.c.status == "returned", issues.c.episode_started_ms), else_=0),
+        issues.c.episode_started_ms,
         func.coalesce(issues.c.escalated_ms, 0),
     )
     linked = await conn.execute(
