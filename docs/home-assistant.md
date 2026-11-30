@@ -101,6 +101,8 @@ Some devices are offline by design, such as a seasonal light or a phone that lea
 
 When a new version of core, the Supervisor, the operating system or an add-on is seen, Panoptes records an update, with the old and new version, at the time of the pass. It is shown beside the issues of that stream, which often start with the update, in the activity feed as "updated from X to Y", and told to triage with the problem. A version missing on either side is not a change, and one missing for a pass keeps the last known.
 
+An update is also maintenance: problems on any host that begin in the minutes after it are linked to it, and their alerts are held until it settles (see [notifications.md](notifications.md#maintenance)). So is a new journal boot, which Panoptes sees as the boot id of the newest log entry changing, shown as "Home Assistant OS restarted". A restart of Home Assistant Core with no version change is not detected, since nothing Panoptes reads tells it apart reliably.
+
 ## What Panoptes never does
 
 - It writes nothing to Home Assistant. It sends `GET` requests and the WebSocket commands listed above, and nothing that calls a service, fires an event, restarts, updates or changes anything. `supervisor/api` is sent only with `method: get`. It never opens a log's `follow` stream, which would hold a connection open for ever.

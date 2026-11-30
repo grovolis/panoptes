@@ -19,6 +19,8 @@ The agent never starts, stops, creates, changes or removes anything, takes the e
 
 On the build machine the agent uses about 35 MiB of memory at idle; the smoke test fails the image above 80 MiB.
 
+The hub reads `GET /info` from each Docker host every pass, for the Docker and kernel versions it uses to tell an upgrade or a reboot from other trouble; it is the read in the table above, so the agent allows nothing it did not.
+
 ## Adding a host
 
 1. In Panoptes, open the Hosts page and choose **Add a Docker host**. Give the host a name, which is how it is listed (as `docker · name`), the port the agent should listen on, 7267 unless something else on the host uses it, and, if you like, the network it is listed under, then choose **Add host**.

@@ -26,9 +26,33 @@ When triage settles a problem as an alert, the problem waits in a queue, and at 
 
 An alert's message is kept in the notification log even when no channel takes alerts. A pass that lost its run to another plans nothing, and the one that took over plans what waits. Under a dry run alerts are planned as usual, so the cool-down and the hourly limit behave as they would, and their deliveries are logged instead of sent. Each problem an alert notified gets an "alert sent" entry in its history when the first channel takes the message.
 
+## Maintenance
+
+An upgrade or a reboot can restart every container on a host and leave a trail of problems on the others. Panoptes tells it from trouble by Docker's and Home Assistant's own state, with nothing to switch on, and tells you about it once.
+
+It notices:
+
+- Docker upgraded, or the host rebooted, from the version Docker reports and the kernel it runs on, and "Docker restarted, or the host rebooted" when three or more containers, at least half of those running, started again within two minutes of each other with no new version or kernel;
+- one container restarted, recreated or moved to a new image;
+- Home Assistant, the Supervisor, the operating system or an add-on updated, and Home Assistant's operating system restarted.
+
+Each event opens a window, from two minutes before it to 15 minutes after the latest event in it, and no longer than 60 minutes in all; events that overlap share one window. A problem that begins, returns or gets worse inside it is linked to it, unless it is a hard rule (a restart loop, out of memory, unhealthy or a source out of reach), which is never linked and alerts at once. An event of Docker, a host or Home Assistant links problems on every host. One container's links only those on its own host.
+
+Ten minutes after a window ends, it settles. Until then the alerts for what it linked are held and those problems are shown under Still happening and not Needs you. At settling:
+
+- a linked log problem that has not been seen for those ten minutes resolves, with the reason "maintenance" in its history;
+- when any linked problem would have alerted, one message goes to the alert channels, naming the events and when they happened, how many problems began on how many hosts and how many stopped, and listing those still happening, at most ten with a link each when the hub's address is set. When none is still happening it says all of them have stopped. It counts toward `alerts_per_hour`, and when the hour has no room it waits for a pass that has;
+- when nothing it held would have alerted, nothing is sent. The window shows in the next digest and on the overview and the Issues page for 24 hours, as one line, with a link to the problems it caused.
+
+A hold never lasts more than 70 minutes from when Panoptes first saw the event, whether or not the window settles. A window whose hold ran out with nothing still alerting, or whose hosts have been removed, settles without a message.
+
+The gaps: a restart of Home Assistant Core with no version change is not detected, and a reboot with no new kernel reads as "Docker restarted, or <host> rebooted", since Docker does not report the host's uptime. If a pass fails while recording maintenance, that pass's restarts are lost and the run reports one error.
+
 ## The digest
 
 Once a day, at the digest time in the notification settings (08:00 by default, in the time zone set there or the server's own), the hub makes the digest and sends it to the channels assigned to it. It covers the time since the last digest: the problems that were new, got worse, are still open or were fixed in it, those that alert first, with how many of each there are on each source. A problem you muted, or marked to ignore, is counted and not listed. So is a problem in the logs of a source that is still learning, which is not sent to the digest's model either, so a digest with nothing else in it is an all-clear made without the model; its health problems, such as a container that keeps restarting, are listed. Once learning is over, a problem first seen during it is listed as still open and marked so.
+
+The digest leads with the maintenance that settled in the period, one line for each window, whoever wrote the rest (see Maintenance above). A problem that maintenance resolved is counted in its window's line and not listed as fixed, and a digest with nothing but maintenance in it is not an all-clear. The digest notification carries these lines; the stored digest and its page in the web app do not.
 
 With a model set up for the digest, the model writes three short texts, what broke, what is still broken and what can wait; the request is redacted and under your privacy level as triage's is, and its cost counts against the spending caps. Without one, or when it fails or a cap would be passed, the digest is a list instead, with a sentence saying why. Either way it lists the problems, at most 50, each with where it is and how often it was seen, and counts the rest as not listed. With nothing to report, a one-line all-clear is sent, unless you turn the all-clear off, when nothing is sent that day. The digest is not subject to the hourly cap or the cool-down, and when the hub's address is set it links to the digest in the web app, as `{base_url}/digests/{id}`.
 
