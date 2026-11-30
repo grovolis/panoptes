@@ -401,21 +401,35 @@ async def test_stopped_fallout_resolves_after_grace(hosts: Hosts) -> None:
 
 
 async def test_fallout_seen_late_waits_grace_since_last_seen(hosts: Hosts) -> None:
-    db, _ = await _upgraded_with_fallout(hosts)
-    log(db, T0 + 58 * MIN, "ERROR upstream refused the connection")
+    db, issue_id = await _upgraded_with_fallout(hosts)
+    log(db, T0 + 50 * MIN, "ERROR upstream refused the connection")
 
-    await hosts.run(T0 + 60 * MIN)
+    # Last seen at T0 + 52 min, the pass that read it, inside the window's grace.
+    await hosts.run(T0 + 52 * MIN)
+    await hosts.run(T0 + 61 * MIN + 59_000)
     [issue] = await hosts.issues(hosts.beta_id)
     assert issue.status != "resolved"
 
-    # An issue is last seen at the pass that read it, so the grace runs from T0 + 60 min.
-    await hosts.run(T0 + 69 * MIN + 59_000)
-    [issue] = await hosts.issues(hosts.beta_id)
-    assert issue.status != "resolved"
-
-    await hosts.run(T0 + 70 * MIN)
+    await hosts.run(T0 + 62 * MIN)
     [issue] = await hosts.issues(hosts.beta_id)
     assert issue.status == "resolved"
+    [event] = await _resolved_detail(hosts, issue_id)
+    assert event.detail == {"by": "maintenance"}
+
+
+async def test_fallout_still_happening_after_the_window_keeps_its_full_wait(
+    hosts: Hosts,
+) -> None:
+    db, _ = await _upgraded_with_fallout(hosts)
+    # Still logging after the window's end and grace (T0 + 55 min), so it is not the window's
+    # fallout that stopped and keeps the ordinary wait however long it then stays quiet.
+    log(db, T0 + 58 * MIN, "ERROR upstream refused the connection")
+    await hosts.run(T0 + 60 * MIN)
+
+    await hosts.run(T0 + 4 * H)
+
+    [issue] = await hosts.issues(hosts.beta_id)
+    assert issue.status != "resolved"
 
 
 async def test_fallout_not_resolved_before_window_end_plus_grace(hosts: Hosts) -> None:
