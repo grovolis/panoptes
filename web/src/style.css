@@ -1720,6 +1720,26 @@ textarea.input {
   }
 }
 
+/* The two ways to set up, each button over what it leads to. */
+.setup-ways {
+  display: grid;
+  gap: var(--s4);
+}
+
+.setup-ways .btn {
+  justify-self: start;
+}
+
+.restore-summary {
+  font-weight: 600;
+}
+
+/* A restored key's field sits in its row, which already rules it off. */
+.need .key-field {
+  padding-top: 0;
+  border-top: 0;
+}
+
 /* A step with more than one choice, such as volume and privacy. */
 .setup-group {
   display: grid;

@@ -68,6 +68,38 @@ test("a refusal carries the server's sentence and its field errors", async () =>
   });
 });
 
+test("a refusal carries the places and sentences of a file's problems", async () => {
+  stubApi({
+    "POST /api/setup/restore/check": {
+      status: 422,
+      body: {
+        problems: [
+          { place: "hosts[2].port", sentence: "The port is 1 to 65535." },
+          { place: 3, sentence: "not a place" },
+          "not a problem",
+        ],
+      },
+    },
+    "POST /api/setup/restore": {
+      status: 422,
+      body: { detail: "The request is not valid." },
+    },
+  });
+  const refused = await api("POST", "/api/setup/restore/check", {}).catch(
+    (e: unknown) => e,
+  );
+  expect(refused).toMatchObject({
+    status: 422,
+    detail: "The request is not valid.",
+    problems: [{ place: "hosts[2].port", sentence: "The port is 1 to 65535." }],
+  });
+  const plain = await api("POST", "/api/setup/restore", {}).catch(
+    (e: unknown) => e,
+  );
+  expect(plain).toBeInstanceOf(ApiError);
+  expect((plain as ApiError).problems).toBeUndefined();
+});
+
 test("a 401 calls the sign-out handler, except from sign-in itself", async () => {
   stubApi({
     "GET /api/settings/pipeline": {

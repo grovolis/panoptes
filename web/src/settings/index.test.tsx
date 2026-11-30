@@ -20,6 +20,7 @@ test("lists the settings pages", async () => {
     ["Dry run", "/settings/dry-run"],
     ["Watching", "/settings/watching"],
     ["Diagnostics", "/settings/diagnostics"],
+    ["Rebuild", "/settings/rebuild"],
     ["Account and security", "/settings/account"],
   ]);
   expect(
@@ -49,6 +50,11 @@ test("lists the settings pages", async () => {
   expect(
     within(pages).getByText(
       "How logs are read and when a problem becomes an issue.",
+    ),
+  ).toBeInTheDocument();
+  expect(
+    within(pages).getByText(
+      "Export this hub's configuration, to set up a new hub from it.",
     ),
   ).toBeInTheDocument();
   expect(

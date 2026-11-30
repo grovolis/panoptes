@@ -5,7 +5,6 @@ import { ApiError, api } from "../api";
 import { AuthFrame, AuthNotice } from "../brand";
 import { CheckIcon } from "../icons";
 import { RecoveryCodes } from "../recovery-codes";
-import { Link } from "../router";
 import { ChannelForm, ChannelList, useChannels } from "../settings/channels";
 import { HomeAssistantForm, type Source } from "../hosts/sources";
 import {
@@ -30,6 +29,13 @@ import {
   useVolumePrivacy,
 } from "../settings/volume";
 import { Bare } from "../shell";
+import {
+  HowToSetUp,
+  type Need,
+  RestoreFile,
+  StillNeedsSecret,
+} from "./restore";
+import { StepHead } from "./step-head";
 import { reachState } from "../states";
 import {
   Button,
@@ -65,11 +71,23 @@ const STEPS = [
   "Notifications",
 ];
 
-function Steps({ now }: { now: number }) {
+const RESTORE_STEPS = [
+  "Your account",
+  "Second factor",
+  "Recovery codes",
+  "Restore",
+  "Secrets",
+];
+
+// Until the owner chooses how to set up, neither branch's count is known.
+const CHOOSING = [...STEPS.slice(0, 3), "How to set up"];
+
+function Steps({ names, now }: { names: string[]; now: number }) {
+  const total = names === CHOOSING ? "" : ` of ${String(names.length)}`;
   return (
     <>
       <ol class="steps" aria-label="Steps">
-        {STEPS.map((name, index) => {
+        {names.map((name, index) => {
           const n = index + 1;
           const state = n < now ? "done" : n === now ? "now" : "";
           return (
@@ -90,18 +108,23 @@ function Steps({ now }: { now: number }) {
         })}
       </ol>
       <div class="progress" aria-hidden="true">
-        {STEPS.map((name, index) => (
+        {names.map((name, index) => (
           <span key={name} class={index < now ? "on" : undefined} />
         ))}
       </div>
       <p class="progress-label">
-        Step {String(now)} of {String(STEPS.length)}: {STEPS[now - 1]}
+        Step {String(now)}
+        {total}: {names[now - 1]}
       </p>
     </>
   );
 }
 
-function SetupLayout(props: { now: number; children: ComponentChildren }) {
+function SetupLayout(props: {
+  names: string[];
+  now: number;
+  children: ComponentChildren;
+}) {
   useTitle("Set up");
   return (
     <Bare label="Setup">
@@ -112,20 +135,11 @@ function SetupLayout(props: { now: number; children: ComponentChildren }) {
             About five minutes. Panoptes only reads what it watches, and sends
             something only to the model and the channels you choose.
           </p>
-          <Steps now={props.now} />
+          <Steps names={props.names} now={props.now} />
         </div>
         <div class="setup-main">{props.children}</div>
       </main>
     </Bare>
-  );
-}
-
-function StepHead(props: { id: string; title: string; lead?: string }) {
-  return (
-    <header>
-      <h2 id={props.id}>{props.title}</h2>
-      {props.lead !== undefined && <p>{props.lead}</p>}
-    </header>
   );
 }
 
@@ -357,7 +371,7 @@ function Choice(props: {
   );
 }
 
-function DockerHost(props: { resumed: boolean; onContinue: () => void }) {
+function DockerHost(props: { onContinue: () => void }) {
   const [docker, setDocker] = useState<Docker | null>(null);
   const { busy, error, run } = useAction();
   const id = useId();
@@ -388,12 +402,6 @@ function DockerHost(props: { resumed: boolean; onContinue: () => void }) {
         lead="Panoptes reads the Docker on the machine it runs on, with GET requests only."
       />
       <div class="setup-body">
-        {props.resumed && (
-          <p class="notice">
-            If you did not save your recovery codes, make new ones in{" "}
-            <Link href="/settings/account">Account and security</Link>.
-          </p>
-        )}
         {docker === null && error === null && (
           <p role="status" class="muted">
             Checking the Docker host.
@@ -889,26 +897,35 @@ type Step =
   | { kind: "account" }
   | { kind: "second-factor"; pending: Pending }
   | { kind: "codes"; codes: string[] }
+  | { kind: "choice" }
+  | { kind: "restore" }
+  | { kind: "secrets"; needs: Need[] | null; notice: string | null }
   | { kind: "docker" }
   | { kind: "home-assistant" }
   | { kind: "model" }
   | { kind: "volume" }
   | { kind: "notifications" };
 
-const NOW: Record<Step["kind"], number> = {
-  account: 1,
-  "second-factor": 2,
-  codes: 3,
-  docker: 4,
-  "home-assistant": 5,
-  model: 6,
-  volume: 7,
-  notifications: 8,
+const NOW: Record<Step["kind"], [string[], number]> = {
+  account: [STEPS, 1],
+  "second-factor": [STEPS, 2],
+  codes: [STEPS, 3],
+  choice: [CHOOSING, 4],
+  restore: [RESTORE_STEPS, 4],
+  secrets: [RESTORE_STEPS, 5],
+  docker: [STEPS, 4],
+  "home-assistant": [STEPS, 5],
+  model: [STEPS, 6],
+  volume: [STEPS, 7],
+  notifications: [STEPS, 8],
 };
 
 export function Wizard(props: { from: 1 | 4; onDone: () => void }) {
   const [step, setStep] = useState<Step>(
-    props.from === 1 ? { kind: "account" } : { kind: "docker" },
+    // Resumed after a reload or a sign-in, the owner may have been on either
+    // branch, so they choose again; a restore already written leads on to its
+    // secrets from there.
+    props.from === 1 ? { kind: "account" } : { kind: "choice" },
   );
   let body;
   switch (step.kind) {
@@ -939,17 +956,53 @@ export function Wizard(props: { from: 1 | 4; onDone: () => void }) {
         <Codes
           codes={step.codes}
           onContinue={() => {
-            setStep({ kind: "docker" });
+            setStep({ kind: "choice" });
           }}
         />
       );
       break;
-    case "docker":
+    case "choice":
       // Opened from the start, the owner saw the codes a moment ago; opened
       // after a reload or a sign-in, they may never have saved them.
       body = (
-        <DockerHost
+        <HowToSetUp
           resumed={props.from === 4}
+          onScratch={() => {
+            setStep({ kind: "docker" });
+          }}
+          onRestore={() => {
+            setStep({ kind: "restore" });
+          }}
+        />
+      );
+      break;
+    case "restore":
+      body = (
+        <RestoreFile
+          onBack={() => {
+            setStep({ kind: "choice" });
+          }}
+          onRestored={(needs) => {
+            setStep({ kind: "secrets", needs, notice: null });
+          }}
+          onAlreadyRestored={(notice) => {
+            setStep({ kind: "secrets", needs: null, notice });
+          }}
+        />
+      );
+      break;
+    case "secrets":
+      body = (
+        <StillNeedsSecret
+          needs={step.needs}
+          notice={step.notice}
+          onDone={props.onDone}
+        />
+      );
+      break;
+    case "docker":
+      body = (
+        <DockerHost
           onContinue={() => {
             setStep({ kind: "home-assistant" });
           }}
@@ -996,5 +1049,10 @@ export function Wizard(props: { from: 1 | 4; onDone: () => void }) {
       </AuthFrame>
     );
   }
-  return <SetupLayout now={NOW[step.kind]}>{body}</SetupLayout>;
+  const [names, now] = NOW[step.kind];
+  return (
+    <SetupLayout names={names} now={now}>
+      {body}
+    </SetupLayout>
+  );
 }

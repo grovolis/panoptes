@@ -89,7 +89,7 @@ const CHANNELS = `${SETTINGS}/channels`;
 export const NO_ASSIGNMENT =
   "Choose at least one of alerts, the digest and system notices.";
 
-const KIND_WORDS: Record<Kind, string> = {
+export const KIND_WORDS: Record<Kind, string> = {
   email: "Email",
   pushover: "Pushover",
   apprise: "Apprise",
@@ -801,6 +801,74 @@ export function ConfirmBox(props: {
   );
 }
 
+// A channel's address typed again in its kind's form, for a channel that
+// exists: replacing a stored one, or giving a restored one its first.
+export function AddressForm(props: {
+  kind: Kind;
+  label: string;
+  save: (body: AddressBody) => Promise<void>;
+  onSaved: () => void;
+  onCancel?: () => void;
+}) {
+  const [plain, setPlain] = useState<Plain>(NEW_PLAIN);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const secrets = useSecrets();
+  const { busy, error, run } = useAction();
+
+  function send() {
+    if (busy) return;
+    setErrors({});
+    const body = takeAddress(props.kind, plain, secrets);
+    void run(async () => {
+      try {
+        await props.save(body);
+      } catch (caught) {
+        const fields = refusedFields(caught);
+        if (fields !== null) setErrors(fields);
+        throw caught;
+      }
+      props.onSaved();
+    });
+  }
+
+  return (
+    <>
+      <div
+        class="stack"
+        onKeyDown={(event) => {
+          if (
+            event.key === "Enter" &&
+            event.target instanceof HTMLInputElement
+          ) {
+            event.preventDefault();
+            send();
+          }
+        }}
+      >
+        <AddressFields
+          kind={props.kind}
+          plain={plain}
+          onPlain={setPlain}
+          secrets={secrets}
+          errors={errors}
+        />
+      </div>
+      <ErrorAlert message={error} />
+      <Leftover errors={errors} shown={addressFields(props.kind)} />
+      <div class="actions">
+        <Button primary disabled={busy} onClick={send}>
+          {props.label}
+        </Button>
+        {props.onCancel !== undefined && (
+          <Button quiet onClick={props.onCancel}>
+            Cancel
+          </Button>
+        )}
+      </div>
+    </>
+  );
+}
+
 type Open = "replace" | "remove" | "assign" | null;
 
 export function RowButton(props: {
@@ -847,13 +915,11 @@ function ChannelRow(props: {
   const [open, setOpen] = useState<Open>(null);
   const [outcome, setOutcome] = useState<TestOutcome | null>(null);
   const [done, setDone] = useState<string | null>(null);
-  const [plain, setPlain] = useState<Plain>(NEW_PLAIN);
   const [assignment, setAssignment] = useState<Assignment>(
     assignmentOf(channel),
   );
   const [enabled, setEnabled] = useState(channel.enabled);
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const secrets = useSecrets();
   const testing = useAction();
   const acting = useAction();
   const triggers = {
@@ -871,7 +937,6 @@ function ChannelRow(props: {
     setDone(null);
     setErrors({});
     acting.setError(null);
-    setPlain(NEW_PLAIN);
     setAssignment(assignmentOf(channel));
     setEnabled(channel.enabled);
   }
@@ -888,24 +953,6 @@ function ChannelRow(props: {
     setOutcome(null);
     void testing.run(async () => {
       setOutcome(await props.onTest(channel.id));
-    });
-  }
-
-  function replace() {
-    if (acting.busy) return;
-    setErrors({});
-    const body = takeAddress(channel.kind, plain, secrets);
-    void acting.run(async () => {
-      try {
-        await props.onReplace(channel.id, body);
-      } catch (caught) {
-        const fields = refusedFields(caught);
-        if (fields !== null) setErrors(fields);
-        throw caught;
-      }
-      setOpen(null);
-      setDone("The address is replaced.");
-      triggers.replace.current?.focus();
     });
   }
 
@@ -1065,36 +1112,17 @@ function ChannelRow(props: {
             The new address takes the place of the stored one, which cannot be
             shown.
           </p>
-          <div
-            class="stack"
-            onKeyDown={(event) => {
-              if (
-                event.key === "Enter" &&
-                event.target instanceof HTMLInputElement
-              ) {
-                event.preventDefault();
-                replace();
-              }
+          <AddressForm
+            kind={channel.kind}
+            label="Replace address"
+            save={(body) => props.onReplace(channel.id, body)}
+            onSaved={() => {
+              setOpen(null);
+              setDone("The address is replaced.");
+              triggers.replace.current?.focus();
             }}
-          >
-            <AddressFields
-              kind={channel.kind}
-              plain={plain}
-              onPlain={setPlain}
-              secrets={secrets}
-              errors={errors}
-            />
-          </div>
-          <ErrorAlert message={acting.error} />
-          <Leftover errors={errors} shown={addressFields(channel.kind)} />
-          <div class="actions">
-            <Button primary disabled={acting.busy} onClick={replace}>
-              Replace address
-            </Button>
-            <Button quiet onClick={close}>
-              Cancel
-            </Button>
-          </div>
+            onCancel={close}
+          />
         </ConfirmBox>
       )}
       {open === "remove" && (

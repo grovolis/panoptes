@@ -1,8 +1,15 @@
 import { fireEvent, screen, within } from "@testing-library/preact";
 import { vi } from "vitest";
 
-// A reply with hang never comes: the request waits until it is aborted.
-export type Reply = { status?: number; body?: unknown; hang?: boolean };
+// A reply with hang never comes: the request waits until it is aborted. One
+// with text is a file, not JSON, with the headers given.
+export type Reply = {
+  status?: number;
+  body?: unknown;
+  hang?: boolean;
+  text?: string;
+  headers?: Record<string, string>;
+};
 export type Call = {
   method: string;
   path: string;
@@ -118,13 +125,23 @@ export function stubApi(routes: Record<string, Route>) {
       }
       const status = reply.status ?? 200;
       const body =
-        status === 204 || reply.body === undefined
+        status === 204
           ? null
-          : JSON.stringify(reply.body);
+          : reply.text !== undefined
+            ? reply.text
+            : reply.body === undefined
+              ? null
+              : JSON.stringify(reply.body);
       return Promise.resolve(
         new Response(body, {
           status,
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type":
+              reply.text === undefined
+                ? "application/json"
+                : "application/yaml; charset=utf-8",
+            ...reply.headers,
+          },
         }),
       );
     }),

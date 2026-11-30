@@ -23,6 +23,7 @@ import { Diagnostics } from "./settings/diagnostics";
 import { DryRun } from "./settings/dry-run";
 import { HeartbeatPage } from "./settings/heartbeat";
 import { Notifications } from "./settings/notifications";
+import { RebuildPage } from "./settings/rebuild";
 import { HostsPage } from "./hosts/sources";
 import { Spending } from "./settings/spending";
 import { VolumePrivacy } from "./settings/volume";
@@ -272,6 +273,16 @@ function pageFor(
       body: (
         <SettingsLayout title="Diagnostics">
           <Diagnostics />
+        </SettingsLayout>
+      ),
+    };
+  }
+  if (match("/settings/rebuild", path) !== null) {
+    return {
+      current: "settings",
+      body: (
+        <SettingsLayout title="Rebuild">
+          <RebuildPage via={session.via} passkey={session.passkey} />
         </SettingsLayout>
       ),
     };
