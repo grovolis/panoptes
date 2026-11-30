@@ -34,7 +34,8 @@ def _parse_docker_host(value: object) -> object:
 
 
 _TRUSTED_PROXIES_RULE = (
-    "IP addresses or networks separated by commas, such as 172.18.0.2 or 172.18.0.0/16"
+    "IP addresses or networks separated by commas, such as 172.18.0.2 or 172.18.0.0/16, "
+    "but not networks that individually or together cover every address"
 )
 
 
@@ -42,10 +43,14 @@ def _parse_trusted_proxies(value: object) -> object:
     # An entry that is not an address would trust no one, so a typing mistake would go unnoticed
     # without this check. "*" and a network of every address (0.0.0.0/0, ::/0, and
     # ::ffff:0.0.0.0/96, which is read as every IPv4 address) are refused: every client could
-    # then name its own address and step around the lockout.
+    # then name its own address and step around the lockout. So are entries that add up to one,
+    # such as 0.0.0.0/1 with 128.0.0.0/1, with an IPv4-mapped network counted as IPv4 since that
+    # is how the peer is compared.
     if not isinstance(value, str) or not value:
         return value
     entries = [entry.strip() for entry in value.split(",")]
+    v4: list[ipaddress.IPv4Network] = []
+    v6: list[ipaddress.IPv6Network] = []
     for entry in entries:
         try:
             if "/" in entry:
@@ -56,9 +61,21 @@ def _parse_trusted_proxies(value: object) -> object:
                 if network.prefixlen == 0 or (mapped and network.prefixlen <= 96):
                     raise ValueError(entry)
             else:
-                ipaddress.ip_address(entry)
+                network = ipaddress.ip_network(ipaddress.ip_address(entry))
+            if isinstance(network, ipaddress.IPv6Network):
+                mapped_address = network.network_address.ipv4_mapped
+                if mapped_address is not None and network.prefixlen >= 96:
+                    v4.append(ipaddress.IPv4Network((mapped_address, network.prefixlen - 96)))
+                else:
+                    v6.append(network)
+            else:
+                v4.append(network)
         except ValueError:
             raise ValueError(_TRUSTED_PROXIES_RULE) from None
+    if any(n.prefixlen == 0 for n in ipaddress.collapse_addresses(v4)) or any(
+        n.prefixlen == 0 for n in ipaddress.collapse_addresses(v6)
+    ):
+        raise ValueError(_TRUSTED_PROXIES_RULE)
     return ",".join(entries)
 
 
