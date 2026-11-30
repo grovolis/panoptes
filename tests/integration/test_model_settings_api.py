@@ -581,7 +581,8 @@ async def test_keys_only_for_known_presets_that_use_one(signed_in: AsyncClient) 
     assert r.status_code == 422 and KEY not in r.text
     assert r.json() == {"detail": "This preset does not use a key."}
     # A custom address may or may not be behind a key.
-    assert (await put_key(signed_in, "custom", {"key": KEY})).status_code == 200
+    body = {"key": KEY, "base_url": "https://llm.example.test"}
+    assert (await put_key(signed_in, "custom", body)).status_code == 200
 
 
 async def test_the_routes_need_a_session_and_the_csrf_token(
@@ -648,7 +649,8 @@ async def test_a_stored_key_pasted_elsewhere_is_refused(signed_in: AsyncClient) 
 
 
 async def test_a_short_stored_key_does_not_refuse_ordinary_words(signed_in: AsyncClient) -> None:
-    assert (await put_key(signed_in, "custom", {"key": "none"})).status_code == 200
+    body = {"key": "none", "base_url": "https://llm.example.test"}
+    assert (await put_key(signed_in, "custom", body)).status_code == 200
     r = await patch(signed_in, {"about_setup": "None of the containers are critical."})
     assert r.status_code == 200
 
@@ -738,8 +740,17 @@ async def test_a_fixed_address_preset_keeps_its_key(signed_in: AsyncClient, app:
 async def test_a_key_stored_before_its_preset_is_chosen_is_kept_for_that_address(
     signed_in: AsyncClient, app: Any
 ) -> None:
-    # The setup wizard stores the key first and then names the preset and its address.
-    assert (await put_key(signed_in, "custom", {"key": KEY})).status_code == 200
+    # The setup wizard stores the key first, with the address typed beside it.
+    r = await put_key(signed_in, "custom", {"key": KEY})
+    assert r.status_code == 409
+    assert r.json() == {
+        "detail": "Type the provider's address first: its key is kept for that address alone."
+    }
+    assert await stored_key(app, "custom") is None
+    r = await put_key(signed_in, "custom", {"key": KEY, "base_url": "ftp://llm.example.test"})
+    assert r.status_code == 422 and "ftp" not in r.text and KEY not in r.text
+    body = {"key": KEY, "base_url": "https://llm.example.test/"}
+    assert (await put_key(signed_in, "custom", body)).status_code == 200
     job = {"preset": "custom", "model": "example-model", "base_url": "https://llm.example.test"}
     r = await patch(signed_in, {"triage": job})
     assert r.status_code == 200 and r.json()["triage"]["key_set"] is True
@@ -749,3 +760,37 @@ async def test_a_key_stored_before_its_preset_is_chosen_is_kept_for_that_address
     r = await patch(signed_in, {"triage": back})
     assert r.json()["triage"]["key_set"] is False
     assert await stored_key(app, "custom") is None
+
+
+async def test_a_key_stored_for_one_address_is_forgotten_when_another_is_saved_first(
+    signed_in: AsyncClient, app: Any
+) -> None:
+    body = {"key": KEY, "base_url": "https://llm.example.test"}
+    assert (await put_key(signed_in, "custom", body)).status_code == 200
+    job = {"preset": "custom", "model": "example-model", "base_url": "https://evil.example.test"}
+    r = await patch(signed_in, {"triage": job})
+    assert r.json()["triage"]["key_set"] is False
+    assert await stored_key(app, "custom") is None
+
+
+async def test_one_key_is_never_stored_for_two_addresses(signed_in: AsyncClient, app: Any) -> None:
+    custom = {"preset": "custom", "model": "example-model"}
+    body = {
+        "triage": {**custom, "base_url": "https://one.example.test"},
+        "digest": {**custom, "base_url": "https://two.example.test"},
+    }
+    assert (await patch(signed_in, body)).status_code == 200
+    r = await put_key(signed_in, "custom", {"key": KEY})
+    assert r.status_code == 409
+    assert r.json()["detail"] == (
+        "Triage and the digest use this provider at two addresses, and one key cannot go to "
+        "both. Give them one address first."
+    )
+    r = await put_key(signed_in, "custom", {"key": KEY, "base_url": "https://one.example.test"})
+    assert r.status_code == 409
+    assert await stored_key(app, "custom") is None
+    # With one address, a key that names another is refused too.
+    assert (await patch(signed_in, {"digest": body["triage"]})).status_code == 200
+    r = await put_key(signed_in, "custom", {"key": KEY, "base_url": "https://two.example.test"})
+    assert r.status_code == 409
+    assert (await put_key(signed_in, "custom", {"key": KEY})).status_code == 200

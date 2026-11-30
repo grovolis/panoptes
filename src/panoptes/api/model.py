@@ -6,6 +6,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
+from pydantic import ValidationError
 
 from panoptes.api.settings import (
     INVALID_REQUEST,
@@ -18,6 +19,7 @@ from panoptes.model.presets import PRESETS, Preset, Price
 from panoptes.model.spend import record_cap_events, spend_state, triage_gate, usd_text
 from panoptes.model.status import status_of
 from panoptes.store.model import (
+    JobSettings,
     ModelSettings,
     bind_key,
     forget_key,
@@ -35,6 +37,7 @@ NO_SUCH_PRESET = "No such preset."
 NO_KEY_USED = "This preset does not use a key."
 KEY_REQUIREMENT = "Must be 1 to 500 ASCII letters, digits or symbols, with no spaces."
 MAX_KEY_CHARACTERS = 500
+ADDRESS_REQUIREMENT = "Must be an address this provider can be reached at."
 
 router = APIRouter()
 
@@ -158,7 +161,7 @@ def _checked_key(body: dict[str, Any]) -> str | None:
     """The key, trimmed of what a paste leaves around it, or None when it is not one. A key goes
     into a header, so it is printable ASCII without spaces."""
     value = body.get("key")
-    if set(body) != {"key"} or not isinstance(value, str):
+    if not set(body) <= {"key", "base_url"} or not isinstance(value, str):
         return None
     value = value.strip()
     if not 0 < len(value) <= MAX_KEY_CHARACTERS:
@@ -182,11 +185,24 @@ async def set_key(preset_id: str, request: Request) -> JSONResponse:
             status_code=422,
             content={"detail": INVALID_SETTINGS, "fields": {"key": KEY_REQUIREMENT}},
         )
+    address: str | None = None
+    if body.get("base_url") is not None:
+        try:
+            job = JobSettings.model_validate({"preset": preset.id, "base_url": body["base_url"]})
+        except ValidationError:
+            # Never the value, as for the key.
+            return JSONResponse(
+                status_code=422,
+                content={"detail": INVALID_SETTINGS, "fields": {"base_url": ADDRESS_REQUIREMENT}},
+            )
+        address = job.base_url
     async with request.app.state.engine.begin() as conn:
+        problem = await bind_key(conn, preset.id, address)
+        if problem is not None:
+            raise HTTPException(status_code=409, detail=problem)
         await put_secret(
             conn, request.app.state.box, key_name(preset.id), key, request.app.state.clock()
         )
-        await bind_key(conn, preset.id)
     return JSONResponse({"key_set": True})
 
 

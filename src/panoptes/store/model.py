@@ -396,21 +396,20 @@ async def set_model_settings(
     return checked
 
 
-# The address each owner-addressed preset's key was given for, or "" for a key stored before any
-# job used its preset (the setup wizard asks for the key first), bound on its first use.
+# The address each owner-addressed preset's key was given for. A key is never stored without one,
+# so that no later change of address can adopt it.
 KEY_ADDRESSES = "model.key_addresses"
+ADDRESS_FIRST = "Type the provider's address first: its key is kept for that address alone."
+TWO_ADDRESSES = (
+    "Triage and the digest use this provider at two addresses, and one key cannot go to both. "
+    "Give them one address first."
+)
+OTHER_ADDRESS = "The key is for another address than the one saved. Save the address first."
 
 
 def _owner_addressed(preset_id: str) -> bool:
     preset = PRESETS[preset_id]
     return preset.local or preset.id == "custom" or preset.base_url is None
-
-
-def _address_of(settings_: ModelSettings, preset_id: str) -> str | None:
-    for job in (settings_.triage, settings_.digest):
-        if job.preset == preset_id and job.base_url is not None:
-            return job.base_url.rstrip("/")
-    return None
 
 
 async def _key_addresses(conn: AsyncConnection) -> dict[str, str]:
@@ -428,14 +427,39 @@ async def _key_addresses(conn: AsyncConnection) -> dict[str, str]:
     return {k: v for k, v in found.items() if isinstance(k, str) and isinstance(v, str)}
 
 
-async def bind_key(conn: AsyncConnection, preset_id: str) -> None:
-    """Remember the address a key just stored is for: that of a job on its preset, if any."""
+def _addresses_of(settings_: ModelSettings, preset_id: str) -> set[str]:
+    return {
+        job.base_url.rstrip("/")
+        for job in (settings_.triage, settings_.digest)
+        if job.preset == preset_id and job.base_url is not None
+    }
+
+
+async def bind_key(conn: AsyncConnection, preset_id: str, address: str | None) -> str | None:
+    """Remember the address a key about to be stored is for, or say why it cannot be stored.
+
+    For a preset whose address is the owner's, that is the one address its jobs use, or, when no
+    job uses it yet (the setup wizard asks for the key first), the address the key came with."""
     held = await _key_addresses(conn)
-    if _owner_addressed(preset_id):
-        held[preset_id] = _address_of(await get_model_settings(conn), preset_id) or ""
+    if not _owner_addressed(preset_id):
+        if held.pop(preset_id, None) is not None:
+            await set_setting(conn, KEY_ADDRESSES, held)
+        return None
+    given = None if address is None else address.rstrip("/")
+    in_use = _addresses_of(await get_model_settings(conn), preset_id)
+    if len(in_use) > 1:
+        return TWO_ADDRESSES
+    if in_use:
+        [bound] = in_use
+        if given is not None and given != bound:
+            return OTHER_ADDRESS
+    elif given is None:
+        return ADDRESS_FIRST
     else:
-        held.pop(preset_id, None)
+        bound = given
+    held[preset_id] = bound
     await set_setting(conn, KEY_ADDRESSES, held)
+    return None
 
 
 async def forget_key(conn: AsyncConnection, preset_id: str) -> None:
@@ -462,7 +486,7 @@ async def _forget_moved_keys(
         if not await has_secret(conn, key_name(preset_id)):
             continue
         address = job.base_url.rstrip("/")
-        bound = held.get(preset_id)
+        bound = held.get(preset_id) or None
         if bound is None:
             # A key stored before its address was kept is taken as given for the address its
             # preset had then.
@@ -472,8 +496,6 @@ async def _forget_moved_keys(
                 if j.preset == preset_id and j.base_url is not None
             }
             bound = address if address in before_addresses else None
-        elif bound == "":
-            bound = address
         if bound == address:
             changed = changed or held.get(preset_id) != address
             held[preset_id] = address
