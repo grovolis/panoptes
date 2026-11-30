@@ -471,3 +471,42 @@ async def test_a_read_cut_short_does_not_resolve_fallout_early(hosts: Hosts) -> 
     assert summary.truncated_streams >= 1
     [issue] = [i for i in await hosts.issues(hosts.beta_id) if i.maintenance_id is not None]
     assert issue.status != "resolved"
+
+
+async def test_a_return_after_an_early_resolve_opens_the_issue_again(hosts: Hosts) -> None:
+    db, issue_id = await _upgraded_with_fallout(hosts)
+    await hosts.run(T0 + 55 * MIN)
+    [issue] = await hosts.issues(hosts.beta_id)
+    assert issue.status == "resolved"
+
+    log(db, T0 + 56 * MIN, "ERROR upstream refused the connection")
+    await hosts.run(T0 + 57 * MIN)
+
+    [issue] = await hosts.issues(hosts.beta_id)
+    assert issue.status != "resolved"
+    kinds = [
+        e.type
+        for e in await hosts.rows(schema.issue_events, schema.issue_events.c.issue_id == issue_id)
+    ]
+    assert "returned" in kinds
+
+
+async def test_a_return_outside_every_window_ends_the_link_and_keeps_the_full_wait(
+    hosts: Hosts,
+) -> None:
+    db, issue_id = await _upgraded_with_fallout(hosts)
+    await hosts.run(T0 + 55 * MIN)
+
+    # The window ended at T0 + 45 min, so this line is nobody's fallout.
+    log(db, T0 + 2 * H, "ERROR upstream refused the connection")
+    await hosts.run(T0 + 2 * H + MIN)
+    [issue] = await hosts.issues(hosts.beta_id)
+    assert issue.status != "resolved"
+    assert (issue.maintenance_id, issue.maintenance_alert) == (None, False)
+
+    await hosts.run(T0 + 2 * H + 30 * MIN)
+
+    [issue] = await hosts.issues(hosts.beta_id)
+    assert issue.status != "resolved"
+    resolved = await _resolved_detail(hosts, issue_id)
+    assert [e.detail for e in resolved] == [{"by": "maintenance"}]

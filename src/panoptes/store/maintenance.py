@@ -206,6 +206,13 @@ async def link_issue(
         )
     ).scalar()
     if window_id is None:
+        # A beginning outside every window is nobody's fallout, so an earlier link must not go on
+        # shortening its wait or labelling its resolve.
+        await conn.execute(
+            update(issues)
+            .where(issues.c.id == issue_id)
+            .values(maintenance_id=None, maintenance_alert=False)
+        )
         return None
     await conn.execute(
         update(issues).where(issues.c.id == issue_id).values(maintenance_id=window_id)

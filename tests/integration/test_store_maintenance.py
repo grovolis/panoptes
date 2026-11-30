@@ -305,6 +305,17 @@ async def test_link_issue_none_outside(engine: AsyncEngine) -> None:
     assert (await _linked(engine, hard))[0] is None
 
 
+async def test_a_beginning_outside_every_window_unlinks_the_issue(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    alpha, a_web, _, _ = await _two_hosts(seed)
+    window = await _window(seed, NOW - EARLY_MS, NOW + WINDOW_MS)
+    await _event_row(seed, window, alpha, "docker_upgraded", NOW)
+    issue = await seed.issue(alpha, a_web, "x", maintenance_id=window, maintenance_alert=True)
+    async with engine.begin() as conn:
+        assert await store.link_issue(conn, issue, alpha, NOW + 2 * H_MS, hard_rule=False) is None
+    assert await _linked(engine, issue) == (None, False)
+
+
 async def test_later_window_replaces_link_only_on_new_beginning(engine: AsyncEngine) -> None:
     seed = Seed(engine, NOW)
     alpha, a_web, _, _ = await _two_hosts(seed)
