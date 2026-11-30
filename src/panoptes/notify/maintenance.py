@@ -70,7 +70,7 @@ def maintenance_message(
         Section(
             None,
             f"{_counted(window.began, 'issue', 'issues')} began on "
-            f"{_counted(window.hosts, 'host', 'hosts')} in the 15 minutes after; "
+            f"{_counted(window.hosts, 'host', 'hosts')} while it lasted; "
             f"{window.stopped} have stopped and were resolved.",
             False,
         )
