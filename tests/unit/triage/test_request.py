@@ -8,6 +8,7 @@ import pytest
 from corpus.secrets import KEY_BODY
 from panoptes.pipeline.fingerprint import template
 from panoptes.pipeline.redact import Redactor
+from panoptes.store.maintenance import EventRef
 from panoptes.store.triage import MAX_TOPICS
 from panoptes.triage.privacy import Gathered, Placeholders, find_private
 from panoptes.triage.prompt import FIXED, SCHEMA
@@ -546,3 +547,37 @@ def test_the_hubs_topics_at_their_cap_leave_most_of_a_request_for_its_groups() -
     topics = json.loads(made.request.data)["topics"]
     assert len(topics) == MAX_TOPICS and all(len(t.encode()) <= 256 for t in topics)
     assert made.data_bytes < REQUEST_BYTES // 4
+
+
+def event(kind: str = "docker_upgraded", host: str = "alpha", **detail: str) -> EventRef:
+    return EventRef(kind, MS - 600_000, 1, host, detail)
+
+
+def test_request_carries_maintenance_redacted_and_hidden() -> None:
+    secret = "ghp_" + "a1B2c3D4e5F6g7H8i9J0" * 2
+    found = event(**{"from": secret, "to": "29.10.1"})
+    plain = data_of(maintenance=[found], hide_names={"alpha"})
+    [entry] = plain["maintenance"]
+    assert entry["at"] == "2023-11-14T22:03:20.000Z"
+    assert entry["what"].startswith("Docker upgraded ") and entry["what"].endswith(" on alpha")
+    assert secret not in json.dumps(plain)
+    sent = strict_build(group(), maintenance=[found], hide_names={"alpha"})
+    [hidden] = sent["maintenance"]
+    assert "alpha" not in hidden["what"] and "host-" in hidden["what"]
+    assert secret not in json.dumps(sent)
+
+
+def test_request_without_maintenance_has_empty_list() -> None:
+    assert data_of()["maintenance"] == []
+
+
+def test_maintenance_is_cut_like_other_text() -> None:
+    [entry] = data_of(maintenance=[event("container_restarted", name="x" * 5_000)])["maintenance"]
+    assert len(entry["what"].encode()) <= 2_048 + 64
+
+
+def test_fixed_mentions_maintenance() -> None:
+    assert (
+        "An issue that began in the minutes after maintenance listed under maintenance, "
+        "on any host, is most likely its fallout: say so in the summary and the cause." in FIXED
+    )

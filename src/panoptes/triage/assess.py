@@ -24,6 +24,7 @@ from panoptes.model.spend import triage_gate
 from panoptes.model.status import GATE_SENTENCES
 from panoptes.pipeline.redact import Redactor
 from panoptes.store import triage as store
+from panoptes.store.maintenance import MAINTENANCE_LOOKBACK_MS, recent_events
 from panoptes.store.model import LAST_ERROR, clear_last_error
 from panoptes.store.settings import get_pipeline_settings, set_setting
 from panoptes.store.triage import PendingIssue
@@ -164,6 +165,7 @@ async def _assess(
             changes = found.get(issue.stream_id, [])
         topics = await store.open_topics(conn)
         names = await store.source_names(conn)
+        maintenance = await recent_events(conn, since_ms=now_ms - MAINTENANCE_LOOKBACK_MS)
     # Found during learning: there before anyone was watching, so it never alerts, as a pass
     # treats it once learning ends.
     baseline = issue.source_learning_until_ms > now_ms or _of_baseline(issue)
@@ -200,6 +202,7 @@ async def _assess(
             redactor=redactor,
             topics=topics,
             hide_names=names,
+            maintenance=maintenance,
         )
         if gate.settings.privacy != "strict":
             return build(), None

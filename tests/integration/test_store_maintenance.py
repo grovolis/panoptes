@@ -369,3 +369,20 @@ async def test_deleting_source_removes_its_events(engine: AsyncEngine) -> None:
     async with engine.connect() as conn:
         rows = (await conn.execute(sa.select(schema.maintenance_events.c.source_id))).all()
     assert [r.source_id for r in rows] == [beta]
+
+
+async def test_recent_events_are_those_of_windows_reaching_the_period(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    source_id = await seed.source("alpha")
+    old = await _window(seed, NOW - 5 * H_MS, NOW - 4 * H_MS)
+    await _event_row(seed, old, source_id, "host_rebooted", NOW - 5 * H_MS)
+    recent = await _window(seed, NOW - 40 * MIN, NOW - 20 * MIN)
+    for n in range(12):
+        await _event_row(seed, recent, source_id, "docker_restarted", NOW - 40 * MIN + n * MIN)
+    async with engine.connect() as conn:
+        found = await store.recent_events(conn, since_ms=NOW - H_MS)
+    assert len(found) == store.MAX_RECENT_EVENTS
+    assert [e.at_ms for e in found] == sorted(e.at_ms for e in found)
+    assert found[-1].at_ms == NOW - 40 * MIN + 11 * MIN
+    assert {e.kind for e in found} == {"docker_restarted"}
+    assert found[0].host == "docker · alpha" and found[0].source_id == source_id

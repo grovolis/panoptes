@@ -1,4 +1,5 @@
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import Select, and_, exists, false, func, insert, or_, select, update
@@ -14,6 +15,24 @@ from panoptes.pipeline.maintenance import (
     clean_fact,
     fit,
 )
+from panoptes.store.views import source_label
+
+# The most events a request tells the model of, newest kept: a Docker upgrade that restarts
+# fifty containers is one event, but a flapping host could record many, and the request is
+# bounded.
+MAX_RECENT_EVENTS = 10
+# How far back a window may have ended and still be told to the model.
+MAINTENANCE_LOOKBACK_MS = 3_600_000
+
+
+@dataclass(frozen=True)
+class EventRef:
+    kind: str
+    at_ms: int
+    source_id: int
+    # The source as the owner sees it, as alerts name it.
+    host: str
+    detail: Mapping[str, str]
 
 
 def unsettled_windows() -> Select[tuple[int]]:
@@ -184,3 +203,33 @@ async def mark_alert_held(conn: AsyncConnection, issue_id: int) -> None:
         .where(issues.c.id == issue_id, issues.c.maintenance_id.in_(unsettled_windows()))
         .values(maintenance_alert=True)
     )
+
+
+async def recent_events(conn: AsyncConnection, *, since_ms: int) -> list[EventRef]:
+    rows = await conn.execute(
+        select(
+            maintenance_events.c.kind,
+            maintenance_events.c.at_ms,
+            maintenance_events.c.source_id,
+            maintenance_events.c.detail,
+            sources.c.kind.label("source_kind"),
+            sources.c.name.label("source_name"),
+        )
+        .join(maintenance_windows, maintenance_windows.c.id == maintenance_events.c.window_id)
+        .join(sources, sources.c.id == maintenance_events.c.source_id)
+        .where(maintenance_windows.c.end_ms >= since_ms)
+        .order_by(maintenance_events.c.at_ms.desc(), maintenance_events.c.id.desc())
+        .limit(MAX_RECENT_EVENTS)
+    )
+    found = [
+        EventRef(
+            r.kind,
+            r.at_ms,
+            r.source_id,
+            source_label(r.source_kind, r.source_name),
+            {k: v for k, v in (r.detail or {}).items() if isinstance(v, str)},
+        )
+        for r in rows
+    ]
+    found.reverse()
+    return found
