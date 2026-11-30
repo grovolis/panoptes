@@ -68,6 +68,11 @@ async def test_windows_listed_newest_first_with_counts(signed_in: AsyncClient, s
     # Too old to overlap the day.
     ancient = await window(seed, now - 40 * H, now - 40 * H + 15 * MIN)
     await event(seed, ancient, alpha, "docker_restarted", now - 40 * H)
+    await seed.issue(alpha, None, "old", maintenance_id=old, status=Status.RESOLVED)
+    await seed.issue(alpha, None, "ancient", maintenance_id=ancient, status=Status.RESOLVED)
+    # A window that linked no issue explains nothing, so neither page shows it.
+    empty = await window(seed, now - 2 * H, now - 2 * H + 15 * MIN, settled_ms=now - H)
+    await event(seed, empty, beta, "docker_restarted", now - 2 * H)
     a = await seed.issue(alpha, None, "one", maintenance_id=new)
     b = await seed.issue(beta, None, "two", maintenance_id=new, status=Status.RESOLVED)
     await seed.issue(alpha, None, "three", maintenance_id=new, status=Status.RESOLVED)
@@ -93,7 +98,7 @@ async def test_windows_listed_newest_first_with_counts(signed_in: AsyncClient, s
     assert first["events"][0]["at_ms"] == now - 19 * MIN
     assert windows[1]["settled"] is True
     assert windows[1]["words"] == "web restarted on alpha"
-    assert (windows[1]["began"], windows[1]["still"]) == (0, 0)
+    assert (windows[1]["began"], windows[1]["still"]) == (1, 0)
 
     wider = (await signed_in.get("/api/maintenance", params={"hours": 48})).json()["windows"]
     assert [w["id"] for w in wider] == [new, old, ancient]
@@ -189,6 +194,8 @@ async def test_lane_marks_maintenance_hour(signed_in: AsyncClient, seed: Seed) -
     marks = lanes[alpha]["marks"]
     assert [i for i, m in enumerate(marks) if m == "maintenance"] == [66, 68]
     assert set(lanes[beta]["marks"]) == {None}
+    # The window linked no issue, so it marks the lane but is not listed as a line.
+    assert (await signed_in.get("/api/maintenance")).json()["windows"] == []
 
 
 def test_maintenance_ranks_below_down_and_now_and_above_earlier_and_alerted() -> None:
@@ -232,6 +239,7 @@ async def test_events_are_capped_and_counted(signed_in: AsyncClient, seed: Seed)
     w = await window(seed, now - 20 * MIN, now + 10 * MIN)
     for n in range(MAX_VIEW_EVENTS + 3):
         await event(seed, w, alpha, "container_restarted", now - 19 * MIN + n, name=f"web{n}")
+    await seed.issue(alpha, None, "fallout", maintenance_id=w)
 
     first = (await signed_in.get("/api/maintenance")).json()["windows"][0]
 

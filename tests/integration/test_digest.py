@@ -960,6 +960,20 @@ async def test_no_windows_leaves_maintenance_empty(engine: AsyncEngine, seed: Se
     assert content.maintenance == () and content.source_names == ()
 
 
+async def test_a_window_that_linked_nothing_is_not_listed(
+    engine: AsyncEngine, box: SecretBox, seed: Seed
+) -> None:
+    await notifications(engine)
+    await channel(engine, box)
+    source = await seed.source("alpha")
+    await settled_window(seed, source, T - 2 * H)
+    async with engine.connect() as conn:
+        content = await digest_input(conn, START, T)
+    assert content.maintenance == () and content.empty
+    made = await make_digest(engine, box, NOW, redactor=REDACTOR)
+    assert made is not None and made.kind == "all_clear"
+
+
 async def test_maintenance_resolved_not_listed_as_fixed(engine: AsyncEngine, seed: Seed) -> None:
     source = await seed.source("alpha")
     inside = await settled_window(seed, source, T - 2 * H)
@@ -992,9 +1006,7 @@ async def test_a_digest_of_maintenance_alone_is_not_an_all_clear(
     [notification] = await rows(engine, schema.notifications)
     title, body = text_of(notification)
     assert title == "Digest for 15 January 2027"
-    assert body.startswith(
-        "Docker upgraded 1.0.0 → 1.1.0 on alpha. 1 issue followed, 1 stopped."
-    )
+    assert body.startswith("Docker upgraded 1.0.0 → 1.1.0 on alpha. 1 issue followed, 1 stopped.")
 
 
 async def test_plain_list_leads_with_maintenance(
@@ -1012,9 +1024,7 @@ async def test_plain_list_leads_with_maintenance(
     assert made is not None and made.kind == "list"
     [notification] = await rows(engine, schema.notifications)
     _, body = text_of(notification)
-    assert body.startswith(
-        "Docker upgraded 1.0.0 → 1.1.0 on alpha. 4 issues followed, 3 stopped."
-    )
+    assert body.startswith("Docker upgraded 1.0.0 → 1.1.0 on alpha. 4 issues followed, 3 stopped.")
     assert body.index("followed") < body.index("cannot reach its database")
 
 

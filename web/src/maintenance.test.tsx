@@ -75,10 +75,20 @@ test("one issue is said in the singular", () => {
   expect(lines()[0]).toHaveTextContent("· 1 issue began, 0 stopped.");
 });
 
-test("shows an open window with its hold time", () => {
+test("shows an open window that linked issues with its hold time", () => {
+  // The hub lists only windows that linked an issue, so an open one listed
+  // always has alerts to hold.
   render(
     <MaintenanceLines
-      windows={[window_({ settled: false, holds_until_ms: AT + 25 * MIN })]}
+      windows={[
+        window_({
+          settled: false,
+          holds_until_ms: AT + 25 * MIN,
+          began: 1,
+          stopped: 0,
+          still: 1,
+        }),
+      ]}
       now={NOW}
     />,
   );

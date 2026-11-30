@@ -419,7 +419,13 @@ async def read_windows(conn: AsyncConnection, *, now_ms: int, hours: int) -> lis
     rows = (
         await conn.execute(
             select(w.id, w.start_ms, w.end_ms, w.settled_ms)
-            .where(w.end_ms >= now_ms - hours * 3_600_000, w.start_ms <= now_ms)
+            .where(
+                w.end_ms >= now_ms - hours * 3_600_000,
+                w.start_ms <= now_ms,
+                # A window that linked no issue explains nothing, so it is no line of its own; the
+                # lanes still mark its hour from its events.
+                exists().where(issues.c.maintenance_id == w.id),
+            )
             .order_by(w.start_ms.desc(), w.id.desc())
             .limit(MAX_WINDOWS)
         )
