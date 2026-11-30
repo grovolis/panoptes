@@ -608,8 +608,8 @@ function SourceRow(props: {
           )}
           {home && source.token_set !== true && (
             <p>
-              The token cannot be opened any more. Replace it to read Home
-              Assistant again.
+              No token is stored. Type one under Replace token to read Home
+              Assistant.
             </p>
           )}
           {!home && (
