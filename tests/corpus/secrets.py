@@ -736,5 +736,6 @@ SWALLOWED_PAIR_CASES: list[tuple[str, list[str]]] = [
     (f"token={OPAQUE},password={PASSWORD}", [OPAQUE, PASSWORD]),
     (f"token={OPAQUE},password='{_PHRASE}' user=bob", [OPAQUE, *PHRASE_WORDS[:3]]),
     (f'retry password: {OPAQUE},"token":"{_PHRASE}"', [OPAQUE, *PHRASE_WORDS[:3]]),
+    (f'Bearer {OPAQUE},\\"password\\":\\"{_PHRASE}\\"', [OPAQUE, *PHRASE_WORDS[:3]]),
 ]
 CASES += SWALLOWED_PAIR_CASES
