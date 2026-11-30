@@ -25,6 +25,7 @@ make build
 make image
 make smoke
 make e2e
+make audit
 ```
 
 - `make setup` installs the locked Python and web dependencies (`uv sync --frozen` and `npm ci`).
@@ -37,6 +38,7 @@ make e2e
 - `make image` builds the container image as `panoptes:dev` for the host platform, with that tag as the `IMAGE` build argument, which is the image an agent's snippet names. `make image IMAGE=<tag> PLATFORM=<platform>` builds another tag for another platform, and `make smoke` and `make e2e` take the same variables.
 - `make smoke` runs [scripts/smoke.sh](../scripts/smoke.sh) against `panoptes:dev`. It starts the image with a read-only root filesystem, no capabilities and one data volume, then checks the health endpoint, the web app, the JSON 401 for an API path without a session, the JSON 401 for reading the settings without one, the user id, the version command, the error for an unwritable data directory and the error for an empty setting, and last starts it as the Compose example does (as root with only the `SETGID` and `SETUID` capabilities, here without the Docker socket) and checks that the hub's process runs as uid 10001. The unwritable data directory check starts the container detached and waits up to 30 seconds (scaled by `SMOKE_SLOWDOWN`) for it to exit. A hub that is still running then has started on a directory it cannot write to, and the check fails instead of waiting for it. If the container exits before it becomes healthy, the first check reports that it exited, with its exit code.
 - `make e2e` runs [scripts/e2e.sh](../scripts/e2e.sh) against `panoptes:dev` and this machine's Docker. It starts the hub as the Compose example does, with the socket mounted, then a BusyBox container (pinned by digest) that prints one error line and exits, restarted by Docker each time, and checks seven things: the hub runs as uid 10001; `panoptes run-once` twice, 15 seconds apart, succeeds (each tried again for a while if the hub's own pass holds the lease); `panoptes status --json` lists the crasher and not Panoptes; the crasher has exactly one log issue, counted at least twice, under its template; its restart loop is an issue raised by a hard rule; a later pass raises the count and not the number of issues; and a second hub without the socket stays healthy and says why it cannot read Docker. It creates only containers and volumes with names unique to the run, removes them however it ends (and the BusyBox image, if it pulled it), and stops after ten minutes (`E2E_TIME_LIMIT`, in seconds) whatever it is waiting for. CI runs it on `linux/amd64` in the `e2e` job, and the `edge` image is published only if it passes.
+- `make audit` runs [scripts/audit.sh](../scripts/audit.sh), which checks the locked dependencies for known vulnerabilities. See [Auditing the dependencies](#auditing-the-dependencies). It is not part of `make check`.
 - `make lint-ci` lints the workflows with actionlint, run from its container image. CI's `workflows` job runs this target, so the image is pinned once, in the [Makefile](../Makefile).
 
 CI builds and smoke-tests both `linux/amd64` and `linux/arm64`. To check the other platform locally, build it under its own tag and point the smoke test at it. On an arm64 machine:
@@ -124,12 +126,30 @@ tests/fakes/            fake APIs of the systems Panoptes reads (Docker's) and o
 web/                    the web app: TypeScript, Preact and Vite, with its tests in web/src
 scripts/smoke.sh        runs a built image under the documented restrictions and checks it
 scripts/e2e.sh          runs a built image beside a crashing container and checks the issues
+scripts/audit.sh        checks the locked dependencies against known vulnerabilities (make audit)
+audit-exceptions.toml   the advisories the audit accepts, each with a reason and a review date
 docs/specs/             the design for the first release
 docs/privacy.md         what each privacy level sends, and what Strict does not hide
 .github/workflows/      CI, CodeQL and dependency review
 Dockerfile              the image
 compose.yaml            the quick-start file users copy
 ```
+
+## Auditing the dependencies
+
+`make audit` checks what the lock files pin against the published advisories. For Python it exports `uv.lock` with `uv export` and runs `pip-audit` over it (through `uvx`, so it is not a dependency of the project), failing on any known vulnerability. For the web app it runs `npm audit`, failing on a high or critical advisory. It needs the network. It is not part of `make check`, so that an advisory published overnight does not fail unrelated work, and CI runs it as its own `audit` job.
+
+The first answer to a finding is to upgrade the dependency, then to run `make check`. If no fixed version exists and the advisory cannot reach Panoptes (the vulnerable code is never called, or the package is not shipped), add an entry to [audit-exceptions.toml](../audit-exceptions.toml):
+
+```toml
+[[exception]]
+id = "GHSA-xxxx-xxxx-xxxx"
+ecosystem = "pypi"
+reason = "Why Panoptes is not affected, in a sentence a reviewer can check."
+review_by = 2027-03-01
+```
+
+`id` is the advisory's own identifier as the audit prints it, `ecosystem` is `pypi` or `npm`, and `review_by` is a TOML date a few months away. An exception past its date makes `make audit` fail again, so that someone looks at it and either removes it or writes a new date with a fresh reason. Name each exception in the pull request that adds it.
 
 ## The common-password list
 

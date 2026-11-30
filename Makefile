@@ -1,4 +1,4 @@
-.PHONY: setup lint format typecheck test build check image smoke e2e lint-ci
+.PHONY: setup lint format typecheck test build check image smoke e2e lint-ci audit
 
 ACTIONLINT_IMAGE := docker.io/rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
 
@@ -43,3 +43,8 @@ e2e:
 
 lint-ci:
 	docker run --rm --volume "$(CURDIR):/repo:ro" --workdir /repo $(ACTIONLINT_IMAGE) -color .github/workflows/*.yml
+
+# Needs the network, so it is not part of `make check`: a new advisory overnight must not fail
+# unrelated work. CI runs it as its own job.
+audit:
+	scripts/audit.sh
