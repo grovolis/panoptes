@@ -71,6 +71,7 @@ CHALLENGE_GONE = "That took too long. Try again."
 CURRENT_REFUSED = "The current password is not right."
 CONFIRM_REFUSED = "The password, code or passkey is not right."
 FACTOR_REFUSED = "The code or passkey is not right."
+CONFIRM_ENDED = "Too many wrong answers. This session has ended; sign in again."
 NOT_VALID = "The request is not valid."
 PROXY_SIGN_OUT = "You're signed in through your proxy. Sign out there to sign out of Panoptes."
 
@@ -486,22 +487,41 @@ async def confirm_owner(
         wait_ms = locked_for_ms(failures, now_ms)
         if wait_ms:
             raise too_many_attempts(wait_ms)
-        challenge = (
-            None
-            if given.passkey is None
-            else state.challenges.take(given.passkey.challenge_id, "confirm", bound=session.id)
-        )
-        proved = True
-        if given.password is not None:
-            proved = await verify_password(account.password_hash, given.password)
-        if proved and given.code is not None:
-            proved = await spend_code(request, account, given.code, now_ms)
-        elif proved and given.passkey is not None:
-            used = await prove_passkey(request, given.passkey.credential, challenge, now_ms)
-            proved = used is not None and used != removing
-        if not proved:
-            await record_failure(request, address, now_ms)
-            raise HTTPException(status_code=403, detail=FACTOR_REFUSED if by_proxy else refused)
+        # As at sign-in: the address a request names may be one of many, so a confirmation also
+        # takes a place under the limit on all addresses. Through the proxy it is never spared:
+        # the proxy names the address, and each session it opens remembers that one.
+        spared = not by_proxy and state.known_addresses.knows(address, now_ms)
+        if not spared:
+            wait_ms = state.global_limit.reserve(now_ms)
+            if wait_ms:
+                raise too_many_attempts(wait_ms)
+        slot = GlobalSlot(state.global_limit, reserved=not spared)
+        try:
+            challenge = (
+                None
+                if given.passkey is None
+                else state.challenges.take(given.passkey.challenge_id, "confirm", bound=session.id)
+            )
+            proved = True
+            if given.password is not None:
+                proved = await verify_password(account.password_hash, given.password)
+            if proved and given.code is not None:
+                proved = await spend_code(request, account, given.code, now_ms)
+            elif proved and given.passkey is not None:
+                used = await prove_passkey(request, given.passkey.credential, challenge, now_ms)
+                proved = used is not None and used != removing
+            if not proved:
+                slot.settle(failed_at=now_ms)
+                await record_failure(request, address, now_ms)
+                if state.confirm_failures.failed(session.id):
+                    # A session that keeps guessing is ended, whatever addresses it names.
+                    async with state.engine.begin() as conn:
+                        await delete_session(conn, session.id)
+                    raise HTTPException(status_code=401, detail=CONFIRM_ENDED)
+                raise HTTPException(status_code=403, detail=FACTOR_REFUSED if by_proxy else refused)
+        finally:
+            slot.settle()
+        state.confirm_failures.forget(session.id)
         async with state.engine.begin() as conn:
             await clear_failures(conn, address)
     return account, now_ms

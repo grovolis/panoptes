@@ -41,7 +41,7 @@ from panoptes.auth.codes import new_setup_code
 from panoptes.auth.passkeys import Challenges
 from panoptes.auth.passwords import verify_password
 from panoptes.auth.proxy import proxy_secret, proxy_settings
-from panoptes.auth.throttle import GlobalLimit, KnownAddresses
+from panoptes.auth.throttle import GlobalLimit, KnownAddresses, SessionFailures
 from panoptes.config import Settings
 from panoptes.crypto import SecretBox
 from panoptes.digest.make import DigestState, make_digest
@@ -230,6 +230,7 @@ def create_app(
     app.state.log_reads = asyncio.Semaphore(logs.MAX_READS)
     app.state.global_limit = GlobalLimit()
     app.state.known_addresses = KnownAddresses()
+    app.state.confirm_failures = SessionFailures()
     app.state.challenges = Challenges(app.state.clock)
     # Each check of an address's lockout and the failure it may record happen under its lock, so
     # that a burst of attempts cannot all pass the check before the first failure is stored. The
