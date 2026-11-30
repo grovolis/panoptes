@@ -22,7 +22,7 @@ from panoptes.db import schema
 from panoptes.db.engine import create_engine
 from panoptes.notify.heartbeat import Heartbeat
 from panoptes.pipeline import patterns
-from panoptes.pipeline.fingerprint import fingerprint, template
+from panoptes.pipeline.fingerprint import fingerprint, template, title_of
 from panoptes.pipeline.observations import Observation
 from panoptes.pipeline.runner import (
     RunSummary,
@@ -392,6 +392,25 @@ async def test_ignore_rule_by_fingerprint_stream_and_regex(env: Env) -> None:
     assert (issue.title, issue.stream_id) == ("ERROR job <n> failed", app_id)
     marked = await env.rows(schema.ignore_rules, schema.ignore_rules.c.id.in_(unusable))
     assert {r.problem for r in marked} == {"This pattern cannot be used and is passed over."}
+
+
+async def test_title_rule_ignores_matching_events_on_its_stream_only(env: Env) -> None:
+    app = env.fake.add("app")
+    other = env.fake.add("other")
+    await env.run(T0)
+    app_id = (await env.stream("app")).id
+    title = title_of(template(err("job 4 failed")))
+    await env.insert(
+        schema.ignore_rules, kind="title", stream_id=app_id, value=title, created_ms=T0
+    )
+    env.fake.log(app, [err("job 4 failed"), err("job 9 failed"), err("disk almost full")])
+    env.fake.log(other, [err("job 4 failed")])
+    s = await env.run(T0 + 5 * MIN)
+    # The rule matches by the title, so the same shape with another number is ignored too.
+    [full, job] = sorted(await env.issues(), key=lambda i: i.title)
+    assert (full.title, full.stream_id) == ("ERROR disk almost full", app_id)
+    assert (job.title, job.stream_id) == (title, (await env.stream("other")).id)
+    assert s.known_or_ignored == 1
 
 
 async def test_a_regex_rule_reads_only_the_redacted_text(env: Env) -> None:

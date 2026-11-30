@@ -90,6 +90,7 @@ class IgnoreRules:
     fingerprints: frozenset[str]
     whole_stream: bool
     regexes: tuple[RegexRule, ...]
+    titles: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -426,7 +427,7 @@ async def get_ignore_rules(conn: AsyncConnection, stream_id: int | None) -> Igno
         .order_by(c.id)
         .limit(MAX_RULES)
     )
-    fingerprints, regexes, whole_stream = set(), [], False
+    fingerprints, regexes, whole_stream, titles = set(), [], False, set()
     for rule_id, kind, rule_stream, value in rows:
         if kind == "fingerprint":
             fingerprints.add(value)
@@ -434,7 +435,9 @@ async def get_ignore_rules(conn: AsyncConnection, stream_id: int | None) -> Igno
             whole_stream = whole_stream or (stream_id is not None and rule_stream == stream_id)
         elif kind == "regex":
             regexes.append(RegexRule(rule_id, value))
-    return IgnoreRules(frozenset(fingerprints), whole_stream, tuple(regexes))
+        elif kind == "title" and stream_id is not None and rule_stream == stream_id:
+            titles.add(value)
+    return IgnoreRules(frozenset(fingerprints), whole_stream, tuple(regexes), frozenset(titles))
 
 
 async def set_rule_problem(conn: AsyncConnection, rule_id: int, problem: str) -> None:

@@ -41,7 +41,7 @@ def set_revision(db: Path, revision: str) -> None:
 def test_creates_database_at_head(tmp_path: Path) -> None:
     db = tmp_path / "panoptes.db"
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0017"
+    assert current_revision(db) == "0018"
 
 
 def test_is_idempotent(tmp_path: Path) -> None:
@@ -493,3 +493,38 @@ def test_migration_0017_adds_passkeys_and_via(tmp_path: Path) -> None:
         assert conn.execute("SELECT count(*) FROM sessions").fetchone() == (1,)
     assert "via" not in columns
     assert "passkeys" not in tables
+
+
+def test_migration_0018_adds_pending_streams_and_restore_flags(tmp_path: Path) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0017")
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute(
+            "INSERT INTO channels (name, kind, alerts, digest, notices, enabled, created_ms)"
+            " VALUES ('ops', 'apprise', 1, 0, 0, 1, 1)"
+        )
+    upgrade_to_head(db, KEY)
+    with closing(sqlite3.connect(db)) as conn:
+        pending = {row[1]: row for row in conn.execute("PRAGMA table_info(pending_streams)")}
+        assert list(pending) == ["source_id", "key", "pin", "rules"]
+        assert pending["rules"][3] == 1 and pending["rules"][4] == "'[]'"
+        assert pending["pin"][3] == 0
+        assert [pending[c][5] for c in ("source_id", "key")] == [1, 2]
+        assert conn.execute("PRAGMA foreign_key_list(pending_streams)").fetchone()[2:4] == (
+            "sources",
+            "source_id",
+        )
+        for table in ("channels", "sources"):
+            columns = {row[1]: row for row in conn.execute(f"PRAGMA table_info({table})")}
+            assert columns["restore_enabled"][2] == "BOOLEAN" and columns["restore_enabled"][3] == 0
+        # What exists already is not marked as restored.
+        assert conn.execute("SELECT restore_enabled FROM channels").fetchone() == (None,)
+    command.downgrade(_config(db, KEY), "0017")
+    with closing(sqlite3.connect(db)) as conn:
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
+        assert "pending_streams" not in tables
+        for table in ("channels", "sources"):
+            assert "restore_enabled" not in [
+                row[1] for row in conn.execute(f"PRAGMA table_info({table})")
+            ]
+        assert conn.execute("SELECT count(*) FROM channels").fetchone() == (1,)

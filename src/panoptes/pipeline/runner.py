@@ -926,6 +926,7 @@ def _sort(
         at_ms = event.ts_ns // 1_000_000
         shape = template(text)
         fp = fingerprint(source_id, stream_key, shape)
+        title = title_of(shape)
         candidate = is_candidate(
             LogEvent(event.ts_ns, text, event.level, event.lines), settings.min_level
         ) or _first_sighting(known, fp, event.level)
@@ -937,14 +938,12 @@ def _sort(
         if not candidate:
             continue
         out.candidates += 1
-        if _is_ignored(rules, fp, text, run.rule_use, out):
+        if _is_ignored(rules, fp, title, text, run.rule_use, out):
             out.ignored.add(fp)
             continue
         group = out.groups.get(fp)
         if group is None:
-            group = out.groups[fp] = _Group(
-                title_of(shape), [], deque(maxlen=settings.samples_recent)
-            )
+            group = out.groups[fp] = _Group(title, [], deque(maxlen=settings.samples_recent))
         group.add(_Pick(at_ms, _sample(text), position), event.level, settings.samples_first)
     if in_order:
         # Only for the samples kept, which are known once the whole batch is sorted.
@@ -1102,8 +1101,10 @@ def _counted(previous: PatternCount | None, level: Level | None, at_ms: int) -> 
     )
 
 
-def _is_ignored(rules: IgnoreRules, fp: str, text: str, use: _RuleUse, out: _Sorted) -> bool:
-    if rules.whole_stream or fp in rules.fingerprints:
+def _is_ignored(
+    rules: IgnoreRules, fp: str, title: str, text: str, use: _RuleUse, out: _Sorted
+) -> bool:
+    if rules.whole_stream or fp in rules.fingerprints or title in rules.titles:
         return True
     head = text[:_IGNORE_REGEX_CHARS]
     for rule in rules.regexes:
