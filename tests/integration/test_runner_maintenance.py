@@ -206,6 +206,39 @@ async def test_info_failure_keeps_facts_and_makes_no_event(hosts: Hosts) -> None
     assert (event.kind, event.at_ms) == ("docker_upgraded", T0 + 10 * MIN)
 
 
+async def test_a_host_whose_facts_never_read_still_reports_a_cluster(hosts: Hosts) -> None:
+    apps = four(hosts.alpha)
+    hosts.alpha.info_status = 403
+    await hosts.run(T0)
+    assert await hosts.facts(hosts.alpha_id) is None
+
+    for n, app in enumerate(apps):
+        app.started_at = started(T0 + 20 * MIN + n * 10_000)
+    assert (await hosts.run(T0 + 30 * MIN)).errors == ()
+
+    [event] = await hosts.events()
+    assert (event.kind, event.at_ms, event.detail) == (
+        "docker_restarted",
+        T0 + 20 * MIN,
+        {"containers": "4"},
+    )
+
+
+async def test_streams_from_before_the_migration_make_no_event(hosts: Hosts) -> None:
+    apps = four(hosts.alpha)
+    await hosts.run(T0)
+    # As a database migrated to 0019 holds them: no start time and no facts yet.
+    async with hosts.engine.begin() as conn:
+        await conn.execute(sa.update(schema.streams).values(started_ms=None))
+        await conn.execute(sa.update(schema.sources).values(facts=None))
+    for n, app in enumerate(apps):
+        app.started_at = started(T0 + 20 * MIN + n * 10_000)
+
+    await hosts.run(T0 + 30 * MIN)
+
+    assert await hosts.events() == []
+
+
 async def test_late_detection_links_issues_seen_before(hosts: Hosts) -> None:
     apps = four(hosts.alpha)
     db = container(hosts.beta, "db")

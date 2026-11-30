@@ -95,21 +95,23 @@ def detect_events(
     running: int,
     now_ms: int,
 ) -> list[FoundEvent]:
-    # A source with no stored facts is on its first sighting, where every start time and
-    # change is new to Panoptes rather than something that happened.
-    if before is None:
-        return []
+    # With no stored facts there is nothing to compare a version with, so only the fact events
+    # wait; a start time or a recorded change is guarded by its own first-sighting rule.
+    docker = kernel = boot = None
+    if before is not None and after is not None:
+        docker = _changed(before, after, "docker")
+        kernel = _changed(before, after, "kernel")
+        boot = _changed(before, after, "boot")
     found: list[FoundEvent] = []
     cluster = _cluster(started, running)
+    if docker is None and kernel is None and all(s.by_policy for s in cluster):
+        # Containers that all came back under their restart policy, with nothing new under them,
+        # are a crash cascade rather than maintenance.
+        cluster = []
     members = {s.stream_id for s in cluster}
     cluster_at = cluster[0].at_ms if cluster else now_ms
     containers = str(len(cluster))
 
-    docker = kernel = boot = None
-    if after is not None:
-        docker = _changed(before, after, "docker")
-        kernel = _changed(before, after, "kernel")
-        boot = _changed(before, after, "boot")
     if kernel is not None:
         detail = {"from": kernel[0], "to": kernel[1], "containers": containers}
         if docker is not None:
