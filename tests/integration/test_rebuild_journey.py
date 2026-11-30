@@ -469,9 +469,12 @@ async def rebuild(
 
     checked = await b.call("POST", "/api/setup/restore/check", {"text": text})
     summary = {"hosts": 3, "streams": 4, "channels": 2, "rules": 5, "left_out": 0}
+    # Every address the file chooses is named, for the owner to check.
+    addresses = checked["summary"].pop("addresses")
     assert checked == {"summary": summary}
+    assert addresses and all(set(a) == {"what", "address"} for a in addresses)
     restored = await b.call("POST", "/api/setup/restore", {"text": text})
-    assert restored["summary"] == summary
+    assert restored["summary"] == {**summary, "addresses": addresses}
     found = (await b.read("/api/setup/restore/needs"))["needs"]
     assert restored["needs"] == found
     by_kind = {(n["kind"], n["name"]): n for n in found}

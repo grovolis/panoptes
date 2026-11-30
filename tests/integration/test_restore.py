@@ -2,6 +2,7 @@
 nothing, what still needs a secret, the wizard's routes and the command."""
 
 import asyncio
+import dataclasses
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
@@ -102,6 +103,13 @@ def everything() -> Document:
     )
     # Through the file and back, so that every test restores what a file can say.
     return read_document(text_of(document))
+
+
+SUMMARY = {"hosts": 2, "streams": 2, "channels": 2, "rules": 2, "left_out": 3}
+ADDRESSES = [
+    {"what": "Docker host Kitchen Pi", "address": "192.0.2.10"},
+    {"what": "Home Assistant House", "address": "https://ha.example.test:8123"},
+]
 
 
 def text_of(document: Document) -> str:
@@ -230,12 +238,21 @@ async def test_restored_items_are_off_and_listed_in_needs(
         found = await needs(conn)
     assert all(not c.enabled for c in channels.values())
     assert found == [
-        Need("model_key", None, "Anthropic", "anthropic", None, None),
+        # Where each secret would go, which the file chose and the owner checks.
+        Need("model_key", None, "Anthropic", "anthropic", None, None, "https://api.anthropic.com"),
         Need("channel", channels["Phone"].id, "Phone", None, "apprise", True),
         Need("channel", channels["Mail"].id, "Mail", None, "email", False),
-        Need("home_assistant", rows["House"].id, "House", None, None, True),
+        Need(
+            "home_assistant",
+            rows["House"].id,
+            "House",
+            None,
+            None,
+            True,
+            "https://ha.example.test:8123",
+        ),
         Need("heartbeat", None, "Heartbeat", None, None, None),
-        Need("host", rows["Kitchen Pi"].id, "Kitchen Pi", None, None, None),
+        Need("host", rows["Kitchen Pi"].id, "Kitchen Pi", None, None, None, "192.0.2.10"),
     ]
 
     # Each need goes once its secret is given, and a channel given its address turns on as the
@@ -399,15 +416,32 @@ async def test_restore_routes_need_a_session(client: AsyncClient, engine: AsyncE
     assert (await client.get(NEEDS)).status_code == 401
 
 
+async def test_the_check_names_every_address_the_file_chooses(
+    mid_setup: AsyncClient,
+) -> None:
+    document = everything()
+    model = {
+        **document.model,
+        "triage": {"preset": "custom", "model": "m", "base_url": "https://llm.example.test"},
+    }
+    notifications = {**document.notifications, "base_url": "https://hub.example.test"}
+    chosen = dataclasses.replace(document, model=model, notifications=notifications)
+    r = await post(mid_setup, CHECK, {"text": text_of(chosen)})
+    assert r.status_code == 200, r.text
+    assert r.json()["summary"]["addresses"] == [
+        {"what": "Triage model", "address": "https://llm.example.test"},
+        {"what": "Links in notifications", "address": "https://hub.example.test"},
+        *ADDRESSES,
+    ]
+
+
 async def test_restore_routes_check_writes_nothing(
     mid_setup: AsyncClient, engine: AsyncEngine
 ) -> None:
     before = await snapshot(engine)
     r = await post(mid_setup, CHECK, {"text": text_of(everything())})
     assert r.status_code == 200, r.text
-    assert r.json() == {
-        "summary": {"hosts": 2, "streams": 2, "channels": 2, "rules": 2, "left_out": 3}
-    }
+    assert r.json() == {"summary": {**SUMMARY, "addresses": ADDRESSES}}
     assert await snapshot(engine) == before
 
 
@@ -423,7 +457,7 @@ async def test_restore_route_writes_and_lists_needs(
     r = await post(mid_setup, RESTORE, {"text": text_of(everything())})
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["summary"] == {"hosts": 2, "streams": 2, "channels": 2, "rules": 2, "left_out": 3}
+    assert body["summary"] == {**SUMMARY, "addresses": ADDRESSES}
     rows = await source_rows(engine)
     assert sorted(changed) == sorted(row.id for row in rows.values())
     kinds = [(n["kind"], n["name"], n["turns_on"]) for n in body["needs"]]
@@ -435,7 +469,15 @@ async def test_restore_route_writes_and_lists_needs(
         ("heartbeat", "Heartbeat", None),
         ("host", "Kitchen Pi", None),
     ]
-    assert set(body["needs"][1]) == {"kind", "id", "name", "preset", "channel_kind", "turns_on"}
+    assert set(body["needs"][1]) == {
+        "kind",
+        "id",
+        "name",
+        "preset",
+        "channel_kind",
+        "turns_on",
+        "address",
+    }
 
     r = await mid_setup.get(NEEDS)
     assert r.status_code == 200
