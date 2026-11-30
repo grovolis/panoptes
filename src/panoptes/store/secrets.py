@@ -1,6 +1,6 @@
 """Values kept sealed in the `secrets` table, each under its own name as its purpose."""
 
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -47,9 +47,23 @@ async def delete_all_secrets(conn: AsyncConnection) -> int:
     return (await conn.execute(delete(secrets))).rowcount
 
 
+# A part of an address is held only when it looks like a token: long, with letters and digits.
+# An ordinary word in a channel's path (`/webhook/notifications`) would otherwise vanish from
+# every log line of every source.
+MIN_ADDRESS_PART = 16
+
+
+def looks_secret(part: str) -> bool:
+    return (
+        len(part) >= MIN_ADDRESS_PART
+        and any(ch.isdigit() for ch in part)
+        and any(ch.isalpha() for ch in part)
+    )
+
+
 async def held_secrets(conn: AsyncConnection, box: SecretBox) -> list[str]:
-    """Every secret the hub holds, opened, with the password and path of those that are
-    addresses, for the redactor to take out of a log line that prints one whole.
+    """Every secret the hub holds, opened, with the password and the token-like parts of those
+    that are addresses, for the redactor to take out of a log line that prints one whole.
 
     A secret that will not open (a changed key) is left out: it is no longer one the hub could
     send anywhere, and the log text is redacted by its shape all the same."""
@@ -65,10 +79,10 @@ async def held_secrets(conn: AsyncConnection, box: SecretBox) -> list[str]:
         except ValueError:
             continue
         if parts.scheme and parts.netloc:
-            # An Apprise URL or a monitor's address carries its secret in its password or path.
+            # An Apprise URL or a monitor's address carries its secret in its password, or in a
+            # part of its path or query that looks like a token.
             if parts.password:
                 found += [parts.password, unquote(parts.password)]
-            path = parts.path.strip("/")
-            if path:
-                found += [path, *path.split("/")]
+            pieces = [*parts.path.split("/"), *(v for _, v in parse_qsl(parts.query))]
+            found += [piece for piece in pieces if looks_secret(piece)]
     return found

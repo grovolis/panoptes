@@ -10,6 +10,7 @@ from panoptes.config import Settings
 from panoptes.crypto import CHECK_KEY, SecretBox, SecretUnreadable, check_key
 from panoptes.db.schema import settings as settings_table
 from panoptes.errors import StartupError
+from panoptes.pipeline.redact import REDACTED, Redactor
 from panoptes.store.auth import create_account, get_account, get_username
 from panoptes.store.secrets import (
     delete_all_secrets,
@@ -17,6 +18,7 @@ from panoptes.store.secrets import (
     delete_secrets_like,
     get_secret,
     has_secret,
+    held_secrets,
     put_secret,
 )
 
@@ -195,3 +197,25 @@ async def test_delete_all_secrets(engine: AsyncEngine, box: SecretBox) -> None:
         await put_secret(conn, box, "notify.url", VALUE, 1)
         assert await delete_all_secrets(conn) == 2
         assert not await has_secret(conn, "notify.url")
+
+
+async def test_only_the_parts_of_an_address_that_look_secret_are_held(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    token = "Xk7" + "q2Lm9Pw4Rt8Zv3Nc"
+    async with engine.begin() as conn:
+        await put_secret(conn, box, "channel_url.1", "json://n8n.lan:5678/webhook/notifications", 1)
+        await put_secret(conn, box, "channel_url.2", f"json://hooks.example.test/hook/{token}", 1)
+        await put_secret(conn, box, "heartbeat_url", f"https://ping.example.test/x?key={token}2", 1)
+        held = await held_secrets(conn, box)
+    redactor = Redactor(literals=held)
+    # An ordinary word in a channel's path is not a secret, and stays in every log line.
+    assert redactor.redact("Sending notifications to 3 subscribers") == (
+        "Sending notifications to 3 subscribers"
+    )
+    assert "notifications" not in held and "webhook/notifications" not in held
+    # A random token in a path or a query is, wherever a line prints it.
+    assert redactor.redact(f"POST /hook/{token} failed") == f"POST /hook/{REDACTED} failed"
+    assert redactor.redact(f"ping key={token}2 sent") == f"ping key={REDACTED} sent"
+    # Matched as a whole token, never inside a longer word.
+    assert redactor.redact(f"id x{token}y") == f"id x{token}y"

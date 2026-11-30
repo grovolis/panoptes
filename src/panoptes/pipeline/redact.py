@@ -35,11 +35,11 @@ it is applied:
    is lost; then the others run again over what it added.
 
 Around these rules, two more. A secret the hub holds itself (a provider key, a token, a channel's
-address, its password and its path), given as `literals`, goes first wherever it appears, whatever
-its shape; the runner and the logs view pass them, and a pure use passes none. And once the rules
-have settled, a word holding `%3D`, `%3A` or `%26` is read decoded once, and replaced by that
-redacted form when it loses something there, since a URL-encoded body or query hides its pairs
-and credentials from the rules above.
+address, its password and the parts of its path that look like tokens), given as `literals`, goes
+first as a whole token wherever it appears, whatever its shape; the runner and the logs view
+pass them, and a pure use passes none. And once the rules have settled, a word holding `%3D`,
+`%3A` or `%26` is read decoded once, and replaced by that redacted form when it loses something
+there, since a URL-encoded body or query hides its pairs and credentials from the rules above.
 
 A value or a credential that is not quoted runs to the next white space, whatever punctuation
 it holds or starts with: `password=x,user=y` loses both, because a password may hold a comma.
@@ -238,7 +238,9 @@ def _literal_pattern(literals: Iterable[str]) -> re.Pattern[str] | None:
     kept = sorted({value for value in literals if len(value) >= MIN_LITERAL}, key=len, reverse=True)
     if not kept:
         return None
-    return re.compile("|".join(re.escape(value) for value in kept))
+    # A whole token only, never inside a longer word.
+    alternatives = "|".join(re.escape(value) for value in kept)
+    return re.compile(rf"(?<![A-Za-z0-9])(?:{alternatives})(?![A-Za-z0-9])")
 
 
 def _whole(found: re.Match[str]) -> str:
