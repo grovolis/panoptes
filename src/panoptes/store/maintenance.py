@@ -1,4 +1,4 @@
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -80,6 +80,17 @@ async def write_facts(conn: AsyncConnection, source_id: int, facts: Mapping[str,
     merged = (await read_facts(conn, source_id)) or {}
     merged.update(_cleaned(facts))
     await conn.execute(update(sources).where(sources.c.id == source_id).values(facts=merged))
+
+
+async def window_ends(conn: AsyncConnection, ids: Collection[int]) -> dict[int, int]:
+    if not ids:
+        return {}
+    rows = await conn.execute(
+        select(maintenance_windows.c.id, maintenance_windows.c.end_ms).where(
+            maintenance_windows.c.id.in_(ids)
+        )
+    )
+    return {r.id: r.end_ms for r in rows}
 
 
 async def open_spans(conn: AsyncConnection) -> list[Span]:

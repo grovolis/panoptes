@@ -21,7 +21,7 @@ from panoptes.sources.home_assistant import HomeAssistantSource
 from panoptes.sources.local import close_sources
 from panoptes.store import maintenance as maintenance_store
 from panoptes.store import pipeline as store
-from panoptes.store.settings import PipelineSettings
+from panoptes.store.settings import PipelineSettings, set_setting
 
 MIN = 60_000
 H = 60 * MIN
@@ -364,3 +364,110 @@ async def test_a_failure_recording_maintenance_costs_one_sentence(
     assert await hosts.events() == []
     # The facts stayed as they were, with the transaction that failed.
     assert await hosts.facts(hosts.alpha_id) == {"docker": "1.0.0", "kernel": "6.0.0-test"}
+
+
+async def _resolved_detail(hosts: Hosts, issue_id: int) -> list[Any]:
+    return await hosts.rows(
+        schema.issue_events,
+        schema.issue_events.c.issue_id == issue_id,
+        schema.issue_events.c.type == "resolved",
+    )
+
+
+async def _upgraded_with_fallout(hosts: Hosts) -> tuple[FakeContainer, int]:
+    # The window runs to T0 + 45 min, since the upgrade is found at T0 + 30 min.
+    apps = four(hosts.alpha)
+    db = container(hosts.beta, "db")
+    await hosts.run(T0)
+    for n, app in enumerate(apps):
+        app.started_at = started(T0 + 20 * MIN + n * 10_000)
+    hosts.alpha.server_version = "1.1.0"
+    log(db, T0 + 25 * MIN, "ERROR upstream refused the connection")
+    await hosts.run(T0 + 30 * MIN)
+    [issue] = await hosts.issues(hosts.beta_id)
+    assert issue.maintenance_id is not None
+    return db, issue.id
+
+
+async def test_stopped_fallout_resolves_after_grace(hosts: Hosts) -> None:
+    _, issue_id = await _upgraded_with_fallout(hosts)
+
+    await hosts.run(T0 + 55 * MIN)
+
+    [issue] = await hosts.issues(hosts.beta_id)
+    assert issue.status == "resolved"
+    [event] = await _resolved_detail(hosts, issue_id)
+    assert event.detail == {"by": "maintenance"}
+
+
+async def test_fallout_seen_late_waits_grace_since_last_seen(hosts: Hosts) -> None:
+    db, _ = await _upgraded_with_fallout(hosts)
+    log(db, T0 + 58 * MIN, "ERROR upstream refused the connection")
+
+    await hosts.run(T0 + 60 * MIN)
+    [issue] = await hosts.issues(hosts.beta_id)
+    assert issue.status != "resolved"
+
+    # An issue is last seen at the pass that read it, so the grace runs from T0 + 60 min.
+    await hosts.run(T0 + 69 * MIN + 59_000)
+    [issue] = await hosts.issues(hosts.beta_id)
+    assert issue.status != "resolved"
+
+    await hosts.run(T0 + 70 * MIN)
+    [issue] = await hosts.issues(hosts.beta_id)
+    assert issue.status == "resolved"
+
+
+async def test_fallout_not_resolved_before_window_end_plus_grace(hosts: Hosts) -> None:
+    await _upgraded_with_fallout(hosts)
+
+    await hosts.run(T0 + 54 * MIN)
+
+    [issue] = await hosts.issues(hosts.beta_id)
+    assert issue.status != "resolved"
+
+
+async def test_unlinked_issue_keeps_full_wait(hosts: Hosts) -> None:
+    apps = four(hosts.alpha)
+    db = container(hosts.beta, "db")
+    await hosts.run(T0)
+    log(db, T0 + 5 * MIN, "ERROR disk nearly full")
+    await hosts.run(T0 + 10 * MIN)
+    for n, app in enumerate(apps):
+        app.started_at = started(T0 + 20 * MIN + n * 10_000)
+    hosts.alpha.server_version = "1.1.0"
+    await hosts.run(T0 + 30 * MIN)
+    [issue] = await hosts.issues(hosts.beta_id)
+    assert issue.maintenance_id is None
+
+    await hosts.run(T0 + 2 * H)
+
+    [issue] = await hosts.issues(hosts.beta_id)
+    assert issue.status != "resolved"
+
+
+async def test_a_wait_that_ran_out_anyway_is_not_credited_to_maintenance(hosts: Hosts) -> None:
+    _, issue_id = await _upgraded_with_fallout(hosts)
+
+    await hosts.run(T0 + 30 * MIN + DAY)
+
+    [issue] = await hosts.issues(hosts.beta_id)
+    assert issue.status == "resolved"
+    [event] = await _resolved_detail(hosts, issue_id)
+    assert event.detail == {}
+
+
+async def test_a_read_cut_short_does_not_resolve_fallout_early(hosts: Hosts) -> None:
+    db, _ = await _upgraded_with_fallout(hosts)
+    async with hosts.engine.begin() as conn:
+        await set_setting(conn, "pipeline.max_events_per_stream", 20)
+    # The read after a long silence stops at the cap, minutes after the window and before now,
+    # so it says nothing about whether the error still comes.
+    for second in range(1, 101):
+        log(db, T0 + 46 * MIN + second * 1000, "INFO heartbeat")
+
+    summary = await hosts.run(T0 + 70 * MIN)
+
+    assert summary.truncated_streams >= 1
+    [issue] = [i for i in await hosts.issues(hosts.beta_id) if i.maintenance_id is not None]
+    assert issue.status != "resolved"
