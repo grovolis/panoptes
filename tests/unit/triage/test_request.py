@@ -573,7 +573,7 @@ def test_request_without_maintenance_has_empty_list() -> None:
 
 def test_maintenance_is_cut_like_other_text() -> None:
     [entry] = data_of(maintenance=[event("container_restarted", name="x" * 5_000)])["maintenance"]
-    assert len(entry["what"].encode()) <= 2_048 + 64
+    assert len(entry["what"].encode()) <= 2_048
 
 
 def test_fixed_mentions_maintenance() -> None:
