@@ -1,0 +1,13 @@
+# Advisories that `make audit` is told to accept, each one reviewed by a person.
+#
+# The audit fails on any known vulnerability in a locked dependency (any severity for Python, high
+# or critical for npm), so the first answer to a finding is to upgrade. Add an entry only when the
+# advisory cannot reach Panoptes (the vulnerable code is never called, or the dependency is not
+# shipped) and no fixed version exists yet. An entry past its review_by date makes `make audit`
+# fail again, so that nobody's reasoning is trusted for ever.
+#
+#   [[exception]]
+#   id = "GHSA-xxxx-xxxx-xxxx"   # the advisory's own id, as the audit prints it
+#   ecosystem = "pypi"           # or "npm"
+#   reason = "Why Panoptes is not affected, in a sentence a reviewer can check."
+#   review_by = 2027-03-01       # a TOML date, not a string
