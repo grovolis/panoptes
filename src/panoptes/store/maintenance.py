@@ -197,6 +197,12 @@ async def record_events(
     return touched
 
 
+def _queued() -> ColumnElement[bool]:
+    # The flag belongs to the window the issue is linked to, so a new link starts it afresh from
+    # whether an alert is waiting now, never from what an earlier window held.
+    return issues.c.id.in_(select(alert_queue.c.issue_id))
+
+
 async def link_window(conn: AsyncConnection, window_id: int) -> int:
     window = (
         await conn.execute(
@@ -223,7 +229,7 @@ async def link_window(conn: AsyncConnection, window_id: int) -> int:
             or_(issues.c.maintenance_id.is_(None), issues.c.maintenance_id != window_id),
             _reaches(issues.c.source_id, window_id),
         )
-        .values(maintenance_id=window_id)
+        .values(maintenance_id=window_id, maintenance_alert=_queued())
     )
     await conn.execute(
         update(issues)
@@ -264,7 +270,12 @@ async def link_issue(
         )
         return None
     await conn.execute(
-        update(issues).where(issues.c.id == issue_id).values(maintenance_id=window_id)
+        update(issues)
+        .where(
+            issues.c.id == issue_id,
+            or_(issues.c.maintenance_id.is_(None), issues.c.maintenance_id != window_id),
+        )
+        .values(maintenance_id=window_id, maintenance_alert=_queued())
     )
     return int(window_id)
 
@@ -391,6 +402,10 @@ async def mark_settled(
         update(maintenance_windows)
         .where(maintenance_windows.c.id == window_id)
         .values(settled_ms=now_ms, notification_id=notification_id)
+    )
+    # A settled window holds nothing back any more, so its flags must not count again later.
+    await conn.execute(
+        update(issues).where(issues.c.maintenance_id == window_id).values(maintenance_alert=False)
     )
 
 

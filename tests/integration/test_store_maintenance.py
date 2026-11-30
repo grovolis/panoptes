@@ -338,6 +338,50 @@ async def test_later_window_replaces_link_only_on_new_beginning(engine: AsyncEng
     assert (await _linked(engine, issue))[0] == second
 
 
+async def test_a_flag_from_an_old_window_does_not_follow_the_issue(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    alpha, a_web, _, _ = await _two_hosts(seed)
+    first = await _window(seed, NOW - 3 * H_MS, NOW - 2 * H_MS)
+    await _event_row(seed, first, alpha, "docker_upgraded", NOW - 3 * H_MS)
+    window = await _window(seed, NOW - EARLY_MS, NOW + WINDOW_MS)
+    await _event_row(seed, window, alpha, "host_rebooted", NOW)
+    by_window = await seed.issue(
+        alpha,
+        a_web,
+        "w",
+        status="returned",
+        first_seen_ms=NOW - 3 * H_MS,
+        episode_started_ms=NOW + MIN,
+        maintenance_id=first,
+        maintenance_alert=True,
+    )
+    by_issue = await seed.issue(alpha, a_web, "i", maintenance_id=first, maintenance_alert=True)
+    queued = await seed.issue(alpha, a_web, "q", maintenance_id=first, maintenance_alert=False)
+    await seed.put(schema.alert_queue, issue_id=queued, queued_ms=NOW)
+    async with engine.begin() as conn:
+        assert await store.link_window(conn, window) == 1
+        assert await store.link_issue(conn, by_issue, alpha, NOW + MIN, hard_rule=False) == window
+        assert await store.link_issue(conn, queued, alpha, NOW + MIN, hard_rule=False) == window
+    assert await _linked(engine, by_window) == (window, False)
+    assert await _linked(engine, by_issue) == (window, False)
+    assert await _linked(engine, queued) == (window, True)
+    async with engine.connect() as conn:
+        assert (await store.settle_counts(conn, window)).would_alert == 1
+
+
+async def test_settling_a_window_clears_its_held_flags(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    alpha, a_web, _, _ = await _two_hosts(seed)
+    window = await _window(seed, NOW - EARLY_MS, NOW + WINDOW_MS)
+    other = await _window(seed, NOW - 9 * H_MS, NOW - 8 * H_MS)
+    held = await seed.issue(alpha, a_web, "h", maintenance_id=window, maintenance_alert=True)
+    elsewhere = await seed.issue(alpha, a_web, "e", maintenance_id=other, maintenance_alert=True)
+    async with engine.begin() as conn:
+        await store.mark_settled(conn, window, NOW + H_MS, None)
+    assert await _linked(engine, held) == (window, False)
+    assert await _linked(engine, elsewhere) == (other, True)
+
+
 async def test_mark_alert_held_only_for_an_unsettled_window(engine: AsyncEngine) -> None:
     seed = Seed(engine, NOW)
     alpha, a_web, _, _ = await _two_hosts(seed)
