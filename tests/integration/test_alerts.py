@@ -587,18 +587,44 @@ async def test_a_topic_in_cool_down_on_a_new_host_sends_its_own_alert(
     assert await rows(engine, schema.alert_queue) == []
 
 
-async def test_a_topic_in_cool_down_on_the_same_host_attaches(engine: AsyncEngine) -> None:
+async def test_a_topic_in_cool_down_on_another_stream_sends_its_own_alert(
+    engine: AsyncEngine,
+) -> None:
+    # A topic is the model's, and log text can steer it, so a stream's topic never keeps another
+    # stream from being told; only a message that already names a stream cools it.
     [a] = await hosts(engine, "nas-a")
-    first = await a.alerting(await a.stream("backup"), "ERROR first", topic="Backup failing")
+    await a.alerting(await a.stream("backup"), "ERROR first", topic="Backup failing")
     await plan(engine)
-    later = await a.alerting(
-        await a.stream("restic"), "ERROR later", at_ms=T + 10 * MIN, topic="backup failing"
-    )
+    restic = await a.stream("restic")
+    later = await a.alerting(restic, "ERROR later", at_ms=T + 10 * MIN, topic="backup failing")
     tally = await plan(engine, T + 10 * MIN)
-    assert (tally.messages, tally.cool_down) == (0, 1)
-    [message] = await alerts(engine)
-    assert await covered(engine, message.id) == {first: "sent", later: "cool_down"}
+    assert (tally.messages, tally.cool_down) == (1, 0)
+    _, second = await alerts(engine)
+    assert (second.source_id, second.stream_id) == (a.source, restic)
+    assert await covered(engine, second.id) == {later: "sent"}
     assert await rows(engine, schema.alert_queue) == []
+
+
+async def test_a_poisoned_topic_never_silences_another_streams_hard_rule(
+    engine: AsyncEngine,
+) -> None:
+    [a] = await hosts(engine, "nas-a")
+    # Stream A's log steers its issue to a generic topic, and it alerts.
+    await a.alerting(await a.stream("noisy"), "ERROR bait", topic="Container restart loop")
+    await plan(engine)
+    db = await a.stream("db")
+    crash = await a.seed.observation(a.source, db, "restart_loop", status="new", hard_rule=True)
+    await a.alert(crash, T + 5 * MIN, topic="container restart loop")
+    other = await a.stream("web")
+    error = await a.alerting(
+        other, "ERROR web down", at_ms=T + 5 * MIN, topic="Container restart loop"
+    )
+    tally = await plan(engine, T + 5 * MIN)
+    assert (tally.messages, tally.cool_down) == (1, 0)
+    _, second = await alerts(engine)
+    assert set(await covered(engine, second.id)) == {crash, error}
+    _, body = render(Message.from_json(second.message), "text")
+    assert "db" in body and "web" in body
 
 
 async def test_a_topic_never_carries_a_places_other_problems_into_a_cool_down(
