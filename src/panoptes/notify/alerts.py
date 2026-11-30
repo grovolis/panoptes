@@ -231,8 +231,6 @@ class _Place:
     # The topics, in lower case, of its issues that are not of the source as a whole: what links
     # it to places on other hosts.
     topics: set[str] = field(default_factory=set)
-    # Whether every issue queued here has such a topic, which a cool-down by topic needs, so that
-    # a topic never carries an unrelated problem of the place into a message without its own.
 
     @property
     def where(self) -> ColumnElement[bool]:

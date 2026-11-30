@@ -322,6 +322,7 @@ MORE_CASES: list[tuple[str, list[str]]] = [
     (f"config loaded: provider=groq key {GROQ}", [GROQ]),
     (f"XAI_KEY {XAI} loaded", [XAI]),
     (f"client init {FIREWORKS}", [FIREWORKS]),
+    (f"FIREWORKS_API_KEY loaded: {FIREWORKS}.", [FIREWORKS]),
     (f"client init {TOGETHER}", [TOGETHER]),
     (f"mailer configured with {SENDGRID}", [SENDGRID]),
     (f"doctl auth init --context home {DIGITALOCEAN}", [DIGITALOCEAN]),
@@ -446,6 +447,8 @@ TOOL_PATH_KEEP: list[str] = [
 
 CASES += [*SCHEME_CASES, *KEY_LOOKING_CASES, *TOOL_PATH_CASES]
 KEEP += TOOL_PATH_KEEP
+# A firmware file named like a Fireworks key, which goes on into its extension.
+KEEP += [f"loading /lib/firmware/fw_{_body('8a1f2c3d4e5f6071', 24)}.bin for wlan0"]
 
 # --- one model for every rule -------------------------------------------------------------
 SHORT_6 = "Qv7r" + "Tp2x"
