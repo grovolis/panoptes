@@ -35,6 +35,7 @@ from panoptes.api import settings as settings_routes
 from panoptes.api import sources as source_routes
 from panoptes.api.forwarded import Forwarded
 from panoptes.api.guard import Guard
+from panoptes.api.headers import HostCheck, SecurityHeaders, allowed_hosts
 from panoptes.api.setup import PendingSetups, announce_setup
 from panoptes.api.static import mount_web
 from panoptes.auth.codes import new_setup_code
@@ -245,6 +246,11 @@ def create_app(
     # The secret whenever it is valid, so that a half set up sign-in still keeps others on the
     # proxy's network from naming a client's address; without one, today's rule stands.
     app.add_middleware(Forwarded, trusted=settings.trusted_proxies, secret=proxy_secret(settings))
+    # Outermost of all: a host name the owner did not list is refused before the forwarded
+    # headers are read, and every answer, that refusal included, carries the framing headers.
+    if settings.allowed_hosts.strip():
+        app.add_middleware(HostCheck, allowed=allowed_hosts(settings.allowed_hosts))
+    app.add_middleware(SecurityHeaders)
     app.add_exception_handler(RequestValidationError, _invalid_request)
     app.include_router(health.router)
     app.include_router(auth.router)

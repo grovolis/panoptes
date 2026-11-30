@@ -68,6 +68,8 @@ hub.example.test {
 
 The hub itself reads the forwarded headers, as of this version, where it used to leave that to Uvicorn. `PANOPTES_TRUSTED_PROXIES` is parsed and refused as before and behaves the same: the client's address is the rightmost `X-Forwarded-For` entry that is not one of the trusted addresses, the scheme comes from `X-Forwarded-Proto`, both only on connections from the trusted addresses, and nothing is trusted when it is unset. Nothing about a running install changes. [SECURITY.md](../SECURITY.md#signing-in) has the details of what to trust, and why to remove the hub's `ports` when the proxy reaches it over the Compose network.
 
+To have the hub answer only to its own names, set `PANOPTES_ALLOWED_HOSTS` to them, separated by commas, for example `hub.example.test,192.0.2.5`. A request whose `Host` header names anything else is refused with 421 before anything else reads it, which keeps a page on another name that has been made to resolve to the hub (DNS rebinding) from reaching even the routes that need no sign-in. `localhost`, `127.0.0.1` and `::1` are always answered, for the container's own health check. Unset, the hub answers to any name, as before. A port in a name is ignored, and case does not matter.
+
 ## Signing in through a proxy
 
 If a reverse proxy already authenticates you, with Authelia, Authentik or the like, it can tell Panoptes who you are, and you are signed in with no password or code. This is off until you turn it on, and it adds to the other ways in rather than replacing them: the password, the code and any passkeys keep working at the hub itself.
