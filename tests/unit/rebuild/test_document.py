@@ -1,0 +1,429 @@
+import copy
+from datetime import date
+from unittest.mock import patch
+
+import pytest
+import yaml
+
+from panoptes.pipeline.patterns import UNREADABLE
+from panoptes.rebuild.document import (
+    FORMAT,
+    MAX_DEPTH,
+    MAX_FILE_BYTES,
+    MAX_PROBLEMS,
+    NEWER_FORMAT,
+    NO_ALIASES,
+    NOT_A_CONFIGURATION,
+    TOO_LARGE_FILE,
+    ChannelEntry,
+    Document,
+    DocumentRefused,
+    HostEntry,
+    Problem,
+    RuleEntry,
+    StreamEntry,
+    read_document,
+    write_document,
+)
+from panoptes.store.model import ModelSettings
+from panoptes.store.notify import NotificationSettings
+
+A_TOKEN = "ghp_" + "abcdefghijklmnopqrstuvwxyzABCDEFGHIJ"
+AN_ADDRESS = "json://someone:hunter2hunter2@hooks.example.test/path"
+
+
+def sample() -> Document:
+    model = ModelSettings().model_dump(mode="json")
+    return Document(
+        pipeline={"interval_seconds": 300, "learning_days": 3, "ha_expected_offline_label": "away"},
+        model=model,
+        notifications=NotificationSettings(alerts_per_hour=6).model_dump(),
+        hosts=(
+            HostEntry("docker_local", "Office NAS", True, "Office", None, None, None),
+            HostEntry("docker_agent", "Kitchen Pi", False, "Home", "192.0.2.10", 7267, None),
+            HostEntry("docker_agent", "Waiting", True, None, None, 7267, None),
+            HostEntry(
+                "home_assistant",
+                "Home Assistant",
+                True,
+                "Home",
+                None,
+                None,
+                "https://ha.example.test",
+            ),
+        ),
+        streams=(
+            StreamEntry("Kitchen Pi", "grafana", "digest"),
+            StreamEntry("Office NAS", "db", None),
+        ),
+        channels=(
+            ChannelEntry("Phone", "pushover", True, False, True, True),
+            ChannelEntry("Mail", "email", False, True, False, False),
+        ),
+        rules=(
+            RuleEntry("stream", "Kitchen Pi", "watchtower", "", "noisy"),
+            RuleEntry("regex", None, None, r"tick \d+", None),
+            RuleEntry("regex", "Office NAS", "db", r"vacuum", "ok"),
+            RuleEntry("title", "Office NAS", "backup", "[<ts> INFO] tick <num>", "kept"),
+        ),
+        heartbeat=True,
+    )
+
+
+def written(doc: Document | None = None) -> str:
+    return write_document(doc or sample(), exported=date(2026, 11, 30), version="0.1.0.dev")
+
+
+def mapping(doc: Document | None = None) -> dict[str, object]:
+    loaded = yaml.safe_load(written(doc))
+    assert isinstance(loaded, dict)
+    return loaded
+
+
+def refused(text: str) -> tuple[Problem, ...]:
+    with pytest.raises(DocumentRefused) as caught:
+        read_document(text)
+    return caught.value.problems
+
+
+def places(text: str) -> list[str]:
+    return [problem.place for problem in refused(text)]
+
+
+def dump(data: object) -> str:
+    return yaml.safe_dump(data, sort_keys=False)
+
+
+def test_round_trip() -> None:
+    text = written()
+    assert text.startswith(
+        "# Panoptes configuration, exported 2026-11-30 from version 0.1.0.dev.\n"
+        "# It holds no password, key, token or address of a channel: you type those again "
+        "after restoring.\n"
+    )
+    assert read_document(text) == sample()
+
+
+def test_the_file_is_in_the_fixed_order() -> None:
+    assert list(mapping()) == [
+        "format",
+        "settings",
+        "hosts",
+        "streams",
+        "channels",
+        "ignore_rules",
+        "heartbeat",
+    ]
+    assert list(mapping()["settings"]) == ["pipeline", "model", "notifications"]  # type: ignore[call-overload]
+    assert mapping()["format"] == FORMAT
+    assert mapping()["heartbeat"] is True
+
+
+def test_an_empty_document_is_written_with_empty_lists_and_read_back() -> None:
+    empty = Document({}, {}, {}, (), (), (), (), False)
+    text = written(empty)
+    assert "hosts: []" in text and "ignore_rules: []" in text and "heartbeat: false" in text
+    assert read_document(text).hosts == ()
+
+
+def test_missing_sections_read_as_none() -> None:
+    doc = read_document("format: 1\n")
+    assert doc.hosts == () and doc.heartbeat is False and doc.pipeline == {}
+
+
+def test_newer_format_refused() -> None:
+    assert refused("format: 2\n") == (Problem("format", NEWER_FORMAT.format(found=2, known=1)),)
+
+
+@pytest.mark.parametrize("value", ["'1'", "true", "0", "1.5", "null"])
+def test_format_must_be_a_whole_number(value: str) -> None:
+    assert places(f"format: {value}\n") == ["format"]
+
+
+@pytest.mark.parametrize("text", ["- a\n- b\n", "just text\n", "", "42\n"])
+def test_not_a_mapping(text: str) -> None:
+    assert refused(text) == (Problem("file", NOT_A_CONFIGURATION),)
+
+
+def test_unknown_top_level_key() -> None:
+    data = mapping()
+    data["surprise"] = 1
+    assert refused(dump(data)) == (Problem("file", NOT_A_CONFIGURATION),)
+
+
+def test_not_yaml() -> None:
+    assert refused("format: [1\n  : }{") == (Problem("file", NOT_A_CONFIGURATION),)
+
+
+def test_alias_bomb_refused_before_loading() -> None:
+    bomb = "format: 1\nlol: &a [x, x, x, x, x, x, x, x, x]\n" + "".join(
+        f"l{n}: &{chr(98 + n)} [*{chr(97 + n)}, *{chr(97 + n)}, *{chr(97 + n)}]\n" for n in range(8)
+    )
+    with (
+        patch.object(yaml, "safe_load", side_effect=AssertionError("loaded")),
+        patch.object(yaml, "load", side_effect=AssertionError("loaded")),
+    ):
+        assert refused(bomb) == (Problem("file", NO_ALIASES),)
+
+
+def test_a_bare_anchor_is_refused_too() -> None:
+    assert refused("format: &one 1\n") == (Problem("file", NO_ALIASES),)
+
+
+def test_python_tag_refused() -> None:
+    text = 'format: 1\nhosts: !!python/object/apply:os.system ["true"]\n'
+    assert refused(text) == (Problem("file", NOT_A_CONFIGURATION),)
+
+
+def test_other_tags_refused() -> None:
+    assert refused("format: 1\nheartbeat: !!set {a}\n") == (Problem("file", NOT_A_CONFIGURATION),)
+
+
+def test_a_date_or_other_unusual_value_is_refused() -> None:
+    assert refused("format: 1\nheartbeat: 2026-11-30\n") == (Problem("file", NOT_A_CONFIGURATION),)
+
+
+def test_too_deep() -> None:
+    deep = "format: 1\nsettings: " + "[" * (MAX_DEPTH + 1) + "]" * (MAX_DEPTH + 1) + "\n"
+    assert refused(deep) == (Problem("file", NOT_A_CONFIGURATION),)
+
+
+def test_far_too_deep_does_not_overflow_the_stack() -> None:
+    deep = "format: 1\nx: " + "[" * 50_000 + "]" * 50_000 + "\n"
+    assert refused(deep) == (Problem("file", NOT_A_CONFIGURATION),)
+
+
+def test_the_deepest_allowed_nesting_is_read() -> None:
+    # The mapping at the top is the first level.
+    inner = "[" * (MAX_DEPTH - 2) + "]" * (MAX_DEPTH - 2)
+    assert places(f"format: 1\nx: {inner}\n") == ["file"]  # deep enough, but an unknown key
+
+
+def test_too_large() -> None:
+    text = "format: 1\n# " + "x" * MAX_FILE_BYTES
+    assert refused(text) == (Problem("file", TOO_LARGE_FILE),)
+
+
+def test_the_size_is_in_bytes_not_characters() -> None:
+    text = "format: 1\n# " + "é" * (MAX_FILE_BYTES // 2)
+    assert refused(text) == (Problem("file", TOO_LARGE_FILE),)
+
+
+def test_duplicate_keys_refused() -> None:
+    assert refused("format: 1\nheartbeat: true\nheartbeat: false\n") == (
+        Problem("file", NOT_A_CONFIGURATION),
+    )
+
+
+def test_duplicate_host_names() -> None:
+    data = mapping()
+    hosts = data["hosts"]
+    assert isinstance(hosts, list)
+    hosts[2]["name"] = hosts[0]["name"]
+    assert places(dump(data)) == ["hosts[2].name"]
+
+
+def test_two_home_assistants() -> None:
+    data = mapping()
+    hosts = data["hosts"]
+    assert isinstance(hosts, list)
+    hosts.append({**hosts[3], "name": "Second"})
+    assert places(dump(data)) == ["hosts[4]"]
+
+
+def test_two_local_dockers() -> None:
+    data = mapping()
+    hosts = data["hosts"]
+    assert isinstance(hosts, list)
+    hosts.append({**hosts[0], "name": "Second"})
+    assert places(dump(data)) == ["hosts[4]"]
+
+
+def test_secret_in_wrong_field_not_echoed() -> None:
+    data = mapping()
+    hosts, channels = data["hosts"], data["channels"]
+    assert isinstance(hosts, list) and isinstance(channels, list)
+    hosts[2]["name"] = A_TOKEN
+    channels[0]["name"] = AN_ADDRESS
+    with pytest.raises(DocumentRefused) as caught:
+        read_document(dump(data))
+    found = [problem.place for problem in caught.value.problems]
+    assert found == ["hosts[2].name", "channels[0].name"]
+    shown = (
+        repr(caught.value)
+        + str(caught.value)
+        + "".join(str(problem) + repr(problem) for problem in caught.value.problems)
+    )
+    for secret in (A_TOKEN, AN_ADDRESS, "hunter2hunter2"):
+        assert secret not in shown
+    assert not caught.value.args
+
+
+def test_a_secret_as_a_key_is_not_echoed() -> None:
+    data = mapping()
+    hosts = data["hosts"]
+    assert isinstance(hosts, list)
+    hosts[0][A_TOKEN] = "x"
+    settings = data["settings"]
+    assert isinstance(settings, dict)
+    settings["pipeline"][A_TOKEN] = 1
+    settings["model"][A_TOKEN] = 1
+    settings["model"]["triage"][A_TOKEN] = 1
+    settings["notifications"][A_TOKEN] = 1
+    problems = refused(dump(data))
+    for problem in problems:
+        assert A_TOKEN not in str(problem) and A_TOKEN not in problem.place
+    assert len(problems) >= 5
+    assert refused(f"format: 1\n{A_TOKEN}: 1\n") == (Problem("file", NOT_A_CONFIGURATION),)
+
+
+def test_a_secret_in_a_model_name_or_note_is_refused_without_echo() -> None:
+    data = mapping()
+    settings = data["settings"]
+    assert isinstance(settings, dict)
+    settings["model"]["triage"]["model"] = A_TOKEN
+    settings["model"]["about_setup"] = f"my token {A_TOKEN}"
+    problems = refused(dump(data))
+    assert [p.place for p in problems] == [
+        "settings.model.triage.model",
+        "settings.model.about_setup",
+    ]
+    assert A_TOKEN not in "".join(p.sentence for p in problems)
+
+
+def test_bad_regex_named_by_place() -> None:
+    data = mapping()
+    rules = data["ignore_rules"]
+    assert isinstance(rules, list)
+    rules[1]["value"] = "(unclosed"
+    assert refused(dump(data)) == (Problem("ignore_rules[1].value", UNREADABLE),)
+
+
+def test_problems_capped_at_50() -> None:
+    data = mapping()
+    data["hosts"] = [
+        {"kind": "docker_agent", "name": f"Host {n}", "enabled": True, "port": 0}
+        for n in range(200)
+    ]
+    problems = refused(dump(data))
+    assert len(problems) == MAX_PROBLEMS == 50
+
+
+def test_every_problem_is_collected_before_raising() -> None:
+    data = mapping()
+    hosts, channels, settings = data["hosts"], data["channels"], data["settings"]
+    assert isinstance(hosts, list) and isinstance(channels, list) and isinstance(settings, dict)
+    hosts[1]["port"] = 70_000
+    channels[1]["kind"] = "carrier-pigeon"
+    settings["pipeline"]["interval_seconds"] = -5
+    data["heartbeat"] = "yes"
+    assert sorted(places(dump(data))) == sorted(
+        [
+            "hosts[1].port",
+            "channels[1].kind",
+            "settings.pipeline.interval_seconds",
+            "heartbeat",
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    ("edit", "place"),
+    [
+        (lambda d: d["hosts"][1].update(port=True), "hosts[1].port"),
+        (lambda d: d["hosts"][1].update(address="http://192.0.2.10"), "hosts[1].address"),
+        (lambda d: d["hosts"][1].update(address="192.0.2.10:7267"), "hosts[1].address"),
+        (lambda d: d["hosts"][1].update(url="https://x.example.test"), "hosts[1]"),
+        (lambda d: d["hosts"][3].update(url="ftp://ha.example.test"), "hosts[3].url"),
+        (lambda d: d["hosts"][3].update(url="https://u:p@ha.example.test"), "hosts[3].url"),
+        (lambda d: d["hosts"][3].update(url="https://ha.example.test/path"), "hosts[3].url"),
+        (lambda d: d["hosts"][3].pop("url"), "hosts[3].url"),
+        (lambda d: d["hosts"][3].update(port=7267), "hosts[3]"),
+        (lambda d: d["hosts"][0].update(address="192.0.2.1"), "hosts[0]"),
+        (lambda d: d["hosts"][1].pop("port"), "hosts[1].port"),
+        (lambda d: d["hosts"][1].update(network="x" * 61), "hosts[1].network"),
+        (lambda d: d["hosts"][1].update(network=A_TOKEN), "hosts[1].network"),
+        (lambda d: d["hosts"][1].update(enabled="yes"), "hosts[1].enabled"),
+        (lambda d: d["hosts"][1].update(kind="podman"), "hosts[1].kind"),
+        (lambda d: d["hosts"][2].update(name=""), "hosts[2].name"),
+        (lambda d: d["hosts"].append("a string"), "hosts[4]"),
+        (lambda d: d.update(hosts={"a": 1}, streams=[], ignore_rules=[]), "hosts"),
+        (lambda d: d["streams"][0].update(host="Nobody"), "streams[0].host"),
+        (lambda d: d["streams"][0].update(key=""), "streams[0].key"),
+        (lambda d: d["streams"][0].update(key="x" * 201), "streams[0].key"),
+        (lambda d: d["streams"][0].update(pin="loud"), "streams[0].pin"),
+        (lambda d: d["streams"][1].update(key="grafana", host="Kitchen Pi"), "streams[1]"),
+        (lambda d: d["channels"][1].update(name="Phone"), "channels[1].name"),
+        (lambda d: d["channels"][1].update(alerts="no"), "channels[1].alerts"),
+        (
+            lambda d: d["channels"][0].update(alerts=False, digest=False, notices=False),
+            "channels[0].assignment",
+        ),
+        (lambda d: d["channels"][0].update(address="x"), "channels[0]"),
+        (lambda d: d["ignore_rules"][0].update(host="Nobody"), "ignore_rules[0].host"),
+        (lambda d: d["ignore_rules"][0].update(stream=None), "ignore_rules[0].stream"),
+        (lambda d: d["ignore_rules"][0].update(note="n" * 201), "ignore_rules[0].note"),
+        (lambda d: d["ignore_rules"][1].update(host="Office NAS"), "ignore_rules[1]"),
+        (lambda d: d["ignore_rules"][1].update(value="a" * 301), "ignore_rules[1].value"),
+        (lambda d: d["ignore_rules"][1].update(value=""), "ignore_rules[1].value"),
+        (lambda d: d["ignore_rules"][3].update(value=""), "ignore_rules[3].value"),
+        (lambda d: d["ignore_rules"][3].update(value="t" * 2001), "ignore_rules[3].value"),
+        (lambda d: d["ignore_rules"][3].update(value="a\nb"), "ignore_rules[3].value"),
+        (lambda d: d["ignore_rules"][3].update(host=None), "ignore_rules[3].host"),
+        (lambda d: d["ignore_rules"][0].update(kind="glob"), "ignore_rules[0].kind"),
+        (lambda d: d["ignore_rules"][0].update(value="x"), "ignore_rules[0].value"),
+        (
+            lambda d: d["settings"]["notifications"].update(digest_time="25:00"),
+            "settings.notifications.digest_time",
+        ),
+        (lambda d: d["settings"]["notifications"].update(extra=1), "settings.notifications"),
+        (lambda d: d["settings"]["model"].update(privacy="loose"), "settings.model.privacy"),
+        (
+            lambda d: d["settings"]["model"]["triage"].update(preset="nowhere"),
+            "settings.model.triage.preset",
+        ),
+        (
+            lambda d: d["settings"]["pipeline"].update(learning_days="three"),
+            "settings.pipeline.learning_days",
+        ),
+        (lambda d: d["settings"]["pipeline"].update(no_such_thing=1), "settings.pipeline"),
+        (lambda d: d["settings"].update(model=[]), "settings.model"),
+        (lambda d: d.update(settings=[]), "settings"),
+        (lambda d: d.update(heartbeat=1), "heartbeat"),
+    ],
+)
+def test_each_check_names_its_place(edit, place: str) -> None:  # type: ignore[no-untyped-def]
+    data = copy.deepcopy(mapping())
+    edit(data)
+    assert places(dump(data)) == [place]
+
+
+def test_names_are_trimmed_and_addresses_stored_as_the_routes_store_them() -> None:
+    data = mapping()
+    hosts = data["hosts"]
+    assert isinstance(hosts, list)
+    hosts[1]["name"] = "  Kitchen Pi  "
+    hosts[1]["address"] = "Kitchen.Example.Test"
+    hosts[3]["url"] = "HTTPS://HA.example.test/"
+    doc = read_document(dump(data))
+    assert doc.hosts[1].name == "Kitchen Pi"
+    assert doc.hosts[1].address == "kitchen.example.test"
+    assert doc.hosts[3].url == "https://ha.example.test"
+
+
+def test_an_empty_network_is_none() -> None:
+    data = mapping()
+    hosts = data["hosts"]
+    assert isinstance(hosts, list)
+    hosts[1]["network"] = "  "
+    assert read_document(dump(data)).hosts[1].network is None
+
+
+def test_the_pipeline_check_is_the_one_the_settings_page_uses() -> None:
+    from panoptes.store.settings import pipeline_problems
+
+    assert pipeline_problems({"interval_seconds": 300}) == {}
+    assert list(pipeline_problems({"interval_seconds": 0, "nope": 1})) == [
+        "interval_seconds",
+        "nope",
+    ]

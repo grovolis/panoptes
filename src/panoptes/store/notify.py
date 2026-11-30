@@ -166,6 +166,34 @@ async def get_notification_settings(conn: AsyncConnection) -> NotificationSettin
         return NotificationSettings()
 
 
+def _check_notifications(
+    merged: dict[str, Any], problems: dict[str, str]
+) -> NotificationSettings | None:
+    try:
+        return NotificationSettings.model_validate(merged)
+    except ValidationError as error:
+        # Pydantic's own messages are never used, since they may carry the value.
+        problems |= {
+            str(item["loc"][0]): _SENTENCES.get(str(item["loc"][0]), "Not valid.")
+            for item in error.errors()
+        }
+    return None
+
+
+def notification_problems(values: Mapping[str, object]) -> dict[str, str]:
+    """What is wrong with a whole notifications row, without the database: a sentence for each
+    field, never the value. A name that is not a setting is reported under `.`, since a
+    configuration file may carry a secret as a key."""
+    problems: dict[str, str] = {}
+    known = {
+        name: value for name, value in values.items() if name in NotificationSettings.model_fields
+    }
+    if len(known) != len(values):
+        problems["."] = NOT_A_SETTING
+    _check_notifications(known, problems)
+    return problems
+
+
 async def set_notification_settings(
     conn: AsyncConnection, changes: Mapping[str, object]
 ) -> NotificationSettings:
@@ -177,14 +205,8 @@ async def set_notification_settings(
             merged[name] = value
         else:
             problems[name[:_MAX_NAME_ECHOED]] = NOT_A_SETTING
-    try:
-        checked = NotificationSettings.model_validate(merged)
-    except ValidationError as error:
-        # Pydantic's own messages are never used, since they may carry the value.
-        problems |= {
-            str(item["loc"][0]): _SENTENCES[str(item["loc"][0])] for item in error.errors()
-        }
-    if problems:
+    checked = _check_notifications(merged, problems)
+    if problems or checked is None:
         raise InvalidSettings(problems)
     await set_setting(conn, ROW, checked.model_dump())
     return checked
