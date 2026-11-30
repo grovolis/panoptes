@@ -11,14 +11,16 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from panoptes.digest.content import DigestInput, DigestItem
+from panoptes.digest.content import DigestInput, DigestItem, DigestWindow
 from panoptes.digest.prompt import FIELD_LIMIT, FIXED, SCHEMA
 from panoptes.model.base import Effort, ModelRequest
+from panoptes.pipeline.maintenance import event_words
 from panoptes.pipeline.redact import Redactor
 from panoptes.triage.request import (
     SAMPLE_BYTES,
     BuiltRequest,
     cut_bytes,
+    hidden_with_names,
     iso_utc,
     redact_for_model,
 )
@@ -30,6 +32,9 @@ _MAX_REPLY = 64 * 1024
 # The answer is one object; the room is for a provider that wraps it.
 _MAX_DEPTH = 4
 _KEYS = ("broke", "still_broken", "can_wait")
+# A flapping host cannot make the request grow past these; the rest is counted.
+MAX_WINDOWS = 10
+MAX_EVENTS = 5
 
 
 class InvalidSummary(ValueError):
@@ -98,6 +103,30 @@ def build_digest_request(
             del fields["count"]
         return fields
 
+    def window(found: DigestWindow) -> dict[str, Any]:
+        names = {*digest.source_names, *(event.host for event in found.events)}
+        part: dict[str, Any] = {
+            # Host names are hidden whole, as a source's own name is, wherever they stand in the
+            # words.
+            "events": [
+                hidden_with_names(
+                    event_words(event.kind, event.detail, event.host),
+                    names,
+                    lambda value: redact_for_model(value, redactor),
+                    hide,
+                    hide_name,
+                    SAMPLE_BYTES,
+                )
+                for event in found.events[:MAX_EVENTS]
+            ],
+            "began": found.began,
+            "stopped": found.stopped,
+            "still": found.still,
+        }
+        if len(found.events) > MAX_EVENTS:
+            part["more_events"] = len(found.events) - MAX_EVENTS
+        return part
+
     counts: dict[str, dict[str, dict[str, int]]] = {}
     for source_name, streams in digest.counts.items():
         by_stream = counts.setdefault(source(source_name), {})
@@ -108,6 +137,13 @@ def build_digest_request(
                 into[category] = into.get(category, 0) + count
     data: dict[str, Any] = {
         "period": {"start": iso_utc(digest.start_ms), "end": iso_utc(digest.end_ms)},
+    }
+    if digest.maintenance:
+        # Before the items, which is the order the instructions ask the digest to follow.
+        data["maintenance"] = [window(found) for found in digest.maintenance[:MAX_WINDOWS]]
+        if len(digest.maintenance) > MAX_WINDOWS:
+            data["more_maintenance"] = len(digest.maintenance) - MAX_WINDOWS
+    data |= {
         "items": [],
         "more": len(digest.items),
         "counts": counts,

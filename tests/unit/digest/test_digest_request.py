@@ -4,7 +4,7 @@ from typing import Any
 import pytest
 
 from corpus.secrets import GITHUB_PAT_CLASSIC
-from panoptes.digest.content import DigestInput, DigestItem
+from panoptes.digest.content import DigestInput, DigestItem, DigestWindow
 from panoptes.digest.prompt import FIXED, SCHEMA
 from panoptes.digest.request import (
     DATA_BYTES,
@@ -14,6 +14,7 @@ from panoptes.digest.request import (
     parse_summary,
 )
 from panoptes.pipeline.redact import REDACTED, Redactor
+from panoptes.store.maintenance import EventRef
 from panoptes.triage.privacy import Placeholders
 
 REDACTOR = Redactor()
@@ -185,3 +186,63 @@ def test_an_unusable_summary_is_refused_without_quoting_it(text: str) -> None:
     with pytest.raises(InvalidSummary) as raised:
         parse_summary(text)
     assert "x" * 5 not in str(raised.value) and "trailing" not in str(raised.value)
+
+
+def window(*events: EventRef, began: int = 41, stopped: int = 38) -> DigestWindow:
+    return DigestWindow(
+        id=1,
+        events=events,
+        began=began,
+        stopped=stopped,
+        still=began - stopped,
+        hosts=2,
+    )
+
+
+def upgrade(host: str = "nas", **detail: str) -> EventRef:
+    detail = {"from": "29.3.1", "to": "29.10.1"} | detail
+    return EventRef("docker_upgraded", START + 1_000, 1, host, detail)
+
+
+def test_the_instructions_ask_for_maintenance_first() -> None:
+    assert (
+        "List maintenance first, as one line each, with how many issues followed and how many "
+        "stopped." in FIXED
+    )
+
+
+def test_request_puts_maintenance_first_hidden_under_strict() -> None:
+    hidden = Placeholders({("host", "nas"): 3, ("host", "pi"): 4})
+    leaking = upgrade(to=GITHUB_PAT_CLASSIC)
+    built = build(
+        digest(
+            item(),
+            maintenance=(window(upgrade(), leaking), window(upgrade("pi"), began=1, stopped=1)),
+            source_names=("nas", "pi"),
+        ),
+        hide=hidden.hide,
+        hide_name=hidden.hide_name,
+    )
+    data = built.request.data
+    parsed = json.loads(data)
+    assert list(parsed)[:3] == ["period", "maintenance", "items"]
+    assert GITHUB_PAT_CLASSIC not in data and REDACTED in data
+    first, second = parsed["maintenance"]
+    assert first["events"][0] == "Docker upgraded 29.3.1 → 29.10.1 on host-3"
+    assert (first["began"], first["stopped"], first["still"]) == (41, 38, 3)
+    assert second["events"] == ["Docker upgraded 29.3.1 → 29.10.1 on host-4"]
+    assert '"nas"' not in data.replace('"source": "host-3"', "") and "on nas" not in data
+    assert hidden.reveal(first["events"][0]).endswith("on nas")
+
+
+def test_request_bounds_maintenance() -> None:
+    many = tuple(upgrade(f"h{n}") for n in range(8))
+    built = build(digest(item(), maintenance=tuple(window(*many) for _ in range(14))))
+    parsed = json.loads(built.request.data)
+    assert len(parsed["maintenance"]) == 10 and parsed["more_maintenance"] == 4
+    assert len(parsed["maintenance"][0]["events"]) == 5
+    assert parsed["maintenance"][0]["more_events"] == 3
+
+
+def test_a_request_without_maintenance_has_no_key_for_it() -> None:
+    assert "maintenance" not in json.loads(build(digest(item())).request.data)
