@@ -16,6 +16,7 @@ from panoptes.pipeline.normalise import KEY_BLOCK_LINES, may_be_inside_key, to_e
 from panoptes.pipeline.redact import Redactor
 from panoptes.pipeline.types import LogEvent, RawLine
 from panoptes.sources.base import ContainerGone, LogRead, Source, SourceUnreachable
+from panoptes.store.secrets import held_secrets
 from panoptes.store.settings import get_pipeline_settings
 from panoptes.store.views import log_target
 
@@ -59,7 +60,8 @@ _MS = 1_000_000
 # Positions in nanoseconds stay within what SQLite and Docker take as a whole number.
 _MAX_MS = MAX_ID // _MS
 
-# The same rules the runner applies before anything is stored, so the view shows no more.
+# The same rules the runner applies before anything is stored, so the view shows no more; the
+# hub's own secrets are added as each request reads them.
 _REDACTOR = Redactor()
 
 router = APIRouter()
@@ -113,6 +115,7 @@ def _events(
     *,
     start_ns: int,
     cut: bool,
+    redactor: Redactor = _REDACTOR,
 ) -> tuple[list[dict[str, Any]], bool]:
     """The newest `limit` events that begin after `start_ns` and whose redacted text holds
     `query`, oldest first, and whether any were left out, by the limit or at a cut.
@@ -132,7 +135,7 @@ def _events(
         # Begun before the window, so read only for its context.
         if event.ts_ns <= start_ns:
             continue
-        text = _REDACTOR.redact(event.text)
+        text = redactor.redact(event.text)
         # On the redacted text, so that a filter cannot find a secret the view does not show.
         if wanted and wanted not in text.casefold():
             continue
@@ -140,6 +143,12 @@ def _events(
         level = None if event.level is None else int(event.level)
         kept.append({"ts_ns": str(event.ts_ns), "stderr": stderr, "level": level, "text": text})
     return list(kept), matched > limit or out_skipped or err_skipped
+
+
+async def _redactor(request: Request) -> Redactor:
+    state = request.app.state
+    async with state.engine.connect() as conn:
+        return Redactor(literals=await held_secrets(conn, state.box))
 
 
 async def _read(
@@ -233,6 +242,7 @@ async def stream_logs(request: Request, stream_id: str) -> JSONResponse:
         DEFAULT_LIMIT if limit is None else limit,
         start_ns=since_ns,
         cut=cut,
+        redactor=await _redactor(request),
     )
     # Where the next tail reads from: past every line read, shown or filtered out.
     position = max(

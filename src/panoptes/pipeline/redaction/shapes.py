@@ -52,6 +52,11 @@ _ANYWHERE = (
     r"AIza[\w-]{35}",
     r"glpat-[\w-]{20,}+",
     r"dckr_pat_[\w-]{20,}+",
+    # Together AI, DigitalOcean (personal, OAuth and refresh), Shopify and age secret keys.
+    r"tgp_v1_[\w-]{32,}+",
+    r"do[opr]_v1_[a-f0-9]{64}",
+    r"shp(?:at|ss|ca|pa)_[a-fA-F0-9]{32}",
+    r"AGE-SECRET-KEY-1[0-9A-Z]{58}",
 )
 # These prefixes also end ordinary words (`task-`, `shelf_`, `pnpm_`), so a token of these
 # shapes has to start at a boundary or touch another token.
@@ -62,6 +67,11 @@ _AT_A_BOUNDARY = (
     # npm and Hugging Face tokens.
     r"npm_[A-Za-z0-9]{36}",
     r"hf_(?:(?!hf_)[A-Za-z0-9]){30,}+",
+    # Groq, xAI and Fireworks keys, three of the model providers Panoptes offers, and SendGrid's.
+    r"gsk_[A-Za-z0-9]{52}",
+    r"xai-[A-Za-z0-9]{80}",
+    r"fw_(?:(?!fw_)[A-Za-z0-9]){20,}+",
+    r"SG\.[\w-]{22}\.[\w-]{43}",
 )
 _TOKENS = tuple(
     (re.compile(shape, re.ASCII), anywhere)
@@ -188,6 +198,11 @@ _BARE_USERINFO = re.compile(
     rf"(?<![\w.%+:/@\[\]-])([A-Za-z0-9._%+-]{{1,64}}):([^{BLANKS}\n:@/\"'<>\[\]]{{1,128}})@",
     re.ASCII,
 )
+# A UNC-style address with no scheme (`//user:password@nas/share`), as `mount` and Samba log it.
+_SLASHED_USERINFO = re.compile(
+    rf"(?<![\w:/])//([A-Za-z0-9._%+-]{{1,64}}):([^{BLANKS}\n:@/\"'<>\[\]]{{1,128}})@",
+    re.ASCII,
+)
 # An image reference with a digest (`nginx:1.25@sha256:…`) has the same outline.
 _DIGESTS = ("sha256:", "sha512:")
 
@@ -252,4 +267,5 @@ def _bare_userinfo(found: re.Match[str]) -> str:
 
 
 def redact_bare_userinfo(text: str) -> str:
+    text = _SLASHED_USERINFO.sub(lambda found: f"//{found.group(1)}:{REDACTED}@", text)
     return _BARE_USERINFO.sub(_bare_userinfo, text)

@@ -34,6 +34,13 @@ it is applied:
    other rule has settled, and adds markers to what they left, so nothing they read or redact
    is lost; then the others run again over what it added.
 
+Around these rules, two more. A secret the hub holds itself (a provider key, a token, a channel's
+address, its password and its path), given as `literals`, goes first wherever it appears, whatever
+its shape; the runner and the logs view pass them, and a pure use passes none. And once the rules
+have settled, a word holding `%3D`, `%3A` or `%26` is read decoded once, and replaced by that
+redacted form when it loses something there, since a URL-encoded body or query hides its pairs
+and credentials from the rules above.
+
 A value or a credential that is not quoted runs to the next white space, whatever punctuation
 it holds or starts with: `password=x,user=y` loses both, because a password may hold a comma.
 
@@ -71,7 +78,8 @@ whoever writes one has to avoid nested repetition.
 """
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
+from urllib.parse import unquote
 
 from panoptes.pipeline.normalise import TRUNCATED
 from panoptes.pipeline.redaction.commands import redact_flags, redact_tool_flags
@@ -193,12 +201,52 @@ def _settled(text: str) -> str:
     return REDACTED
 
 
+# A word holding one of these escapes is read again decoded once: `password%3Dx`,
+# `Authorization%3A%20Bearer%20x` and `a%3D1%26token%3Dx` are pairs and credentials as logged in a
+# URL-encoded body or query.
+_ENCODED = ("%3d", "%3a", "%26")
+_WORDS = re.compile(r"(\s+)")
+
+
+def _decoded(text: str) -> str:
+    """Each word with an escape that hides a pair or a credential, decoded and redacted.
+
+    Only a word whose decoded form loses something is replaced, and by that redacted form, so
+    nothing else changes. One level of encoding is read; a word encoded twice is left as it is.
+    """
+    lowered = text.lower()
+    if not any(escape in lowered for escape in _ENCODED):
+        return text
+    parts = _WORDS.split(text)
+    for i in range(0, len(parts), 2):
+        word = parts[i]
+        if not any(escape in word.lower() for escape in _ENCODED):
+            continue
+        decoded = unquote(word, errors="replace")
+        redacted = _settled(decoded)
+        if redacted != decoded:
+            parts[i] = redacted
+    return "".join(parts)
+
+
+# A secret the hub holds is redacted wherever it appears, whatever its shape. Shorter ones would
+# take ordinary words with them.
+MIN_LITERAL = 12
+
+
+def _literal_pattern(literals: Iterable[str]) -> re.Pattern[str] | None:
+    kept = sorted({value for value in literals if len(value) >= MIN_LITERAL}, key=len, reverse=True)
+    if not kept:
+        return None
+    return re.compile("|".join(re.escape(value) for value in kept))
+
+
 def _whole(found: re.Match[str]) -> str:
     return REDACTED if found.group(0) else ""
 
 
 class Redactor:
-    def __init__(self, extra_patterns: Sequence[str] = ()) -> None:
+    def __init__(self, extra_patterns: Sequence[str] = (), literals: Iterable[str] = ()) -> None:
         if isinstance(extra_patterns, str):
             raise TypeError("extra_patterns is a sequence of patterns, not one pattern")
         compiled = []
@@ -211,10 +259,17 @@ class Redactor:
                 raise ValueError(f"invalid redaction pattern {pattern!r}: not a string")
             compiled.append(regex)
         self._extra: tuple[re.Pattern[str], ...] = tuple(compiled)
+        # The secrets the hub itself holds, which a log can print whole in any form.
+        self._literals = _literal_pattern(literals)
 
     def redact(self, text: str) -> str:
         try:
+            if self._literals is not None:
+                text = self._literals.sub(REDACTED, text)
             text = _settled(text)
+            decoded = _decoded(text)
+            if decoded != text:
+                text = _settled(decoded)
             for pattern in self._extra:
                 text = REDACTED.join(pattern.sub(_whole, part) for part in text.split(REDACTED))
         except Exception:

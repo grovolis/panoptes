@@ -72,6 +72,7 @@ from panoptes.store.pipeline import (
     PatternCount,
     StoredSource,
 )
+from panoptes.store.secrets import held_secrets
 from panoptes.store.settings import PipelineSettings, get_pipeline_settings
 from panoptes.triage.phase import TAKEN_OVER as TRIAGE_TAKEN_OVER
 from panoptes.triage.phase import TAKEN_OVER_AFTER as TRIAGE_TAKEN_OVER_AFTER
@@ -291,7 +292,7 @@ async def run_once(
     try:
         run = None
         try:
-            run = await _run_sources(engine, sources, lease, tally, on_listed)
+            run = await _run_sources(engine, sources, lease, tally, on_listed, box)
         except _TakenOver:
             tally.errors.append(_TAKEN_OVER)
         except Exception as exc:
@@ -436,16 +437,20 @@ async def _run_sources(
     lease: _Lease,
     tally: _Tally,
     on_listed: ListedHook | None,
+    box: SecretBox,
 ) -> _Run:
     async with engine.connect() as conn:
         settings = await get_pipeline_settings(conn)
         stored = await store.enabled_sources(conn, sources.keys())
+        held = await held_secrets(conn, box)
     policy = Policy(
         escalation_multiple=settings.escalation_multiple,
         escalation_min_count=settings.escalation_min_count,
         resolve_after_ms=settings.resolve_after_hours * _HOUR_MS,
     )
-    run = _Run(engine, settings, policy, Redactor(), lease.started_ms, lease, on_listed)
+    run = _Run(
+        engine, settings, policy, Redactor(literals=held), lease.started_ms, lease, on_listed
+    )
     for source in stored:
         await _run_source(run, source, sources[source.id], tally)
     return run
