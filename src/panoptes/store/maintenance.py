@@ -15,7 +15,6 @@ from panoptes.pipeline.maintenance import (
     clean_fact,
     fit,
 )
-from panoptes.store.views import source_label
 
 # The most events a request tells the model of, newest kept: a Docker upgrade that restarts
 # fifty containers is one event, but a flapping host could record many, and the request is
@@ -206,6 +205,9 @@ async def mark_alert_held(conn: AsyncConnection, issue_id: int) -> None:
 
 
 async def recent_events(conn: AsyncConnection, *, since_ms: int) -> list[EventRef]:
+    # Imported here because views reaches `needs_filter`, which needs `unsettled_windows` above.
+    from panoptes.store.views import source_label
+
     rows = await conn.execute(
         select(
             maintenance_events.c.kind,

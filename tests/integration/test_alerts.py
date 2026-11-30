@@ -754,3 +754,101 @@ async def test_a_single_place_message_is_unchanged(engine: AsyncEngine, place: P
     )
     assert row.message == expected.to_json()
     assert (row.source_id, row.stream_id) == (place.source, worker)
+
+
+async def open_window(engine: AsyncEngine, *, settled_ms: int | None = None) -> int:
+    async with engine.begin() as conn:
+        window_id: int = (
+            await conn.execute(
+                sa.insert(schema.maintenance_windows)
+                .values(start_ms=T - H, end_ms=T, limit_ms=T + H, settled_ms=settled_ms)
+                .returning(schema.maintenance_windows.c.id)
+            )
+        ).scalar_one()
+    return window_id
+
+
+async def link(engine: AsyncEngine, issue: int, window: int) -> None:
+    async with engine.begin() as conn:
+        await conn.execute(
+            sa.update(schema.issues)
+            .where(schema.issues.c.id == issue)
+            .values(maintenance_id=window)
+        )
+
+
+async def test_linked_alert_waits_in_queue(engine: AsyncEngine, place: Place) -> None:
+    issue = await place.alerting(await place.stream("worker"), "ERROR first")
+    await link(engine, issue, await open_window(engine))
+    tally = await plan(engine)
+    assert (tally.messages, tally.held, tally.dropped) == (0, 0, 0)
+    [queued] = await rows(engine, schema.alert_queue)
+    assert queued.issue_id == issue and queued.held_since_ms is None
+    assert await alerts(engine) == []
+
+
+async def test_linked_alert_does_not_hold_the_rest_of_its_place(
+    engine: AsyncEngine, place: Place
+) -> None:
+    worker = await place.stream("worker")
+    linked = await place.alerting(worker, "ERROR first")
+    free = await place.alerting(worker, "ERROR second")
+    await link(engine, linked, await open_window(engine))
+    assert (await plan(engine)).messages == 1
+    [message] = await alerts(engine)
+    assert await covered(engine, message.id) == {free: "sent"}
+    assert [r.issue_id for r in await rows(engine, schema.alert_queue)] == [linked]
+
+
+async def test_linked_muted_alert_is_dropped(engine: AsyncEngine, place: Place) -> None:
+    issue = await place.alerting(await place.stream("worker"), "ERROR first")
+    await link(engine, issue, await open_window(engine))
+    async with engine.begin() as conn:
+        assert await actions.set_mute(conn, issue, T + H, now_ms=T)
+    tally = await plan(engine)
+    assert (tally.messages, tally.dropped) == (0, 1)
+    assert await rows(engine, schema.alert_queue) == []
+
+
+async def test_a_settled_window_holds_nothing(engine: AsyncEngine, place: Place) -> None:
+    issue = await place.alerting(await place.stream("worker"), "ERROR first")
+    await link(engine, issue, await open_window(engine, settled_ms=T))
+    assert (await plan(engine)).messages == 1
+
+
+async def test_hard_rule_alerts_during_window(engine: AsyncEngine, place: Place) -> None:
+    await open_window(engine)
+    hard = await place.observed(await place.stream("worker"), "restart_loop")
+    assert (await plan(engine)).messages == 1
+    [message] = await alerts(engine)
+    assert await covered(engine, message.id) == {hard: "sent"}
+
+
+async def maintenance_alert(engine: AsyncEngine, issue: int) -> bool:
+    [row] = await rows(engine, schema.issues, schema.issues.c.id == issue)
+    return bool(row.maintenance_alert)
+
+
+async def test_queued_linked_issue_marks_maintenance_alert(
+    engine: AsyncEngine, place: Place
+) -> None:
+    window = await open_window(engine)
+    worker = await place.stream("worker")
+    linked = await place.seed.issue(place.source, worker, "ERROR linked", status="new")
+    await link(engine, linked, window)
+    await place.alert(linked, T)
+    free = await place.alerting(worker, "ERROR free")
+    assert await maintenance_alert(engine, linked)
+    assert not await maintenance_alert(engine, free)
+
+
+async def test_a_linked_issue_of_a_settled_window_is_not_marked(
+    engine: AsyncEngine, place: Place
+) -> None:
+    window = await open_window(engine, settled_ms=T)
+    linked = await place.seed.issue(
+        place.source, await place.stream("worker"), "ERROR linked", status="new"
+    )
+    await link(engine, linked, window)
+    await place.alert(linked, T)
+    assert not await maintenance_alert(engine, linked)

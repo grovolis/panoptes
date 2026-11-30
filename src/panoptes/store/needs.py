@@ -8,6 +8,7 @@ from sqlalchemy import and_, case, func, not_, or_
 
 from panoptes.db.schema import issues, sources, streams
 from panoptes.pipeline.lifecycle import Status
+from panoptes.store.maintenance import unsettled_windows
 
 UNREACHABLE_KEY = "obs:unreachable"
 SILENT_KEY = "obs:silent"
@@ -58,6 +59,9 @@ def needs_filter(now_ms: int) -> list[Any]:
         or_(c.pin.is_not(None), streams.c.pin.is_(None), streams.c.pin != "ignore"),
         # A source turned off is not watched, so what it found last is not news.
         sources.c.enabled,
+        # What a maintenance window explains is not news until it settles, and one message then
+        # says what is still going; the overview's maintenance line stands for it meanwhile.
+        or_(c.maintenance_id.is_(None), c.maintenance_id.not_in(unsettled_windows())),
         # Log issues wait for the learning period; hard rules and observations do not.
         not_(and_(c.kind == "log", sources.c.learning_until_ms > now_ms)),
         # The source's own row stands for it while the source is still out of reach.

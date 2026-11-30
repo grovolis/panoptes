@@ -24,6 +24,7 @@ from panoptes.db.schema import stream_changes as stream_changes_table
 from panoptes.pipeline.lifecycle import AWAITING_VERDICT, Status
 from panoptes.pipeline.types import Level
 from panoptes.store.buckets import source_wide
+from panoptes.store.maintenance import mark_alert_held
 from panoptes.triage.actions import Action
 from panoptes.triage.request import Change, Sample, TidyTopic
 from panoptes.triage.severity import Severity
@@ -519,6 +520,9 @@ async def write_verdict(
             .values(issue_id=issue_id, queued_ms=now_ms)
             .on_conflict_do_nothing()
         )
+        # Marked in the same transaction, so that the summary after the window can tell that
+        # something would have alerted even if the issue is resolved meanwhile.
+        await mark_alert_held(conn, issue_id)
     return Written(severity, alert)
 
 

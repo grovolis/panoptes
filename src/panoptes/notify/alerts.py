@@ -34,6 +34,7 @@ from panoptes.db.schema import (
 from panoptes.notify.message import Item, ItemGroup, Message, Section
 from panoptes.pipeline.lifecycle import Status
 from panoptes.store.buckets import source_wide
+from panoptes.store.maintenance import unsettled_windows
 from panoptes.store.notify import channels_for, create_notification, get_notification_settings
 from panoptes.store.views import source_label
 from panoptes.triage.response import tidy
@@ -376,6 +377,7 @@ async def _plan(conn: AsyncConnection, now_ms: int) -> AlertTally:
 async def _read_queue(conn: AsyncConnection, now_ms: int) -> tuple[list[_Place], list[int]]:
     """The waiting issues by place, in the order a message lists them, and those to drop."""
     q, i = alert_queue.c, issues.c
+    unsettled = {r.id for r in await conn.execute(unsettled_windows())}
     rows = await conn.execute(
         select(
             q.issue_id,
@@ -389,6 +391,7 @@ async def _read_queue(conn: AsyncConnection, now_ms: int) -> tuple[list[_Place],
             i.muted_until_ms,
             i.verdict,
             i.topic,
+            i.maintenance_id,
             func.lower(i.topic).label("topic_key"),
             source_wide(i).label("source_wide"),
             sources.c.kind.label("source_kind"),
@@ -409,6 +412,10 @@ async def _read_queue(conn: AsyncConnection, now_ms: int) -> tuple[list[_Place],
             or row.status == Status.RESOLVED
         ):
             dropped.append(row.issue_id)
+            continue
+        # Left in the queue as it is, neither held nor dropped: the window's summary sends it, or
+        # drops it, once the window settles.
+        if row.maintenance_id in unsettled:
             continue
         key = (row.source_id, row.stream_id)
         place = places.get(key)
