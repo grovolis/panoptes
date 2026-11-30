@@ -202,10 +202,10 @@ async def issues(request: Request) -> JSONResponse:
     if after is not None and bucket is None:
         raise HTTPException(status_code=422, detail="after can only be given with bucket.")
     suggested = request.query_params.get("suggested")
-    if maintenance is not None:
-        suggested = None
     if suggested is not None and suggested != "1":
         raise HTTPException(status_code=422, detail="suggested must be 1.")
+    if maintenance is not None:
+        suggested = None
     if suggested is not None and bucket is None:
         raise HTTPException(status_code=422, detail="suggested can only be given with bucket.")
     if suggested is not None and bucket == "aside":

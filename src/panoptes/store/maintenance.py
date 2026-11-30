@@ -39,6 +39,8 @@ class EventRef:
 
 # The most windows a listing reads, newest kept, so that a flapping host cannot grow a response.
 MAX_WINDOWS = 50
+# The most events a window lists, the rest counted, so that a flapping host cannot grow it.
+MAX_VIEW_EVENTS = 10
 
 
 @dataclass(frozen=True)
@@ -59,6 +61,7 @@ class WindowView:
     holds_until_ms: int
     settled: bool
     events: Sequence[EventView]
+    more_events: int
     began: int
     stopped: int
     still: int
@@ -317,9 +320,12 @@ async def due_windows(conn: AsyncConnection, now_ms: int) -> list[int]:
     return [r.id for r in rows]
 
 
-async def _window_events(conn: AsyncConnection, window_id: int) -> list[EventRef]:
+async def _events_of(
+    conn: AsyncConnection, window_ids: Collection[int]
+) -> dict[int, list[EventRef]]:
     rows = await conn.execute(
         select(
+            maintenance_events.c.window_id,
             maintenance_events.c.kind,
             maintenance_events.c.at_ms,
             maintenance_events.c.source_id,
@@ -327,19 +333,33 @@ async def _window_events(conn: AsyncConnection, window_id: int) -> list[EventRef
             sources.c.name.label("source_name"),
         )
         .join(sources, sources.c.id == maintenance_events.c.source_id)
-        .where(maintenance_events.c.window_id == window_id)
+        .where(maintenance_events.c.window_id.in_(window_ids))
         .order_by(maintenance_events.c.at_ms, maintenance_events.c.id)
     )
-    return [
-        EventRef(
-            r.kind,
-            r.at_ms,
-            r.source_id,
-            r.source_name,
-            {k: v for k, v in (r.detail or {}).items() if isinstance(v, str)},
+    found: dict[int, list[EventRef]] = {}
+    for r in rows:
+        found.setdefault(r.window_id, []).append(
+            EventRef(
+                r.kind,
+                r.at_ms,
+                r.source_id,
+                r.source_name,
+                {k: v for k, v in (r.detail or {}).items() if isinstance(v, str)},
+            )
         )
-        for r in rows
-    ]
+    return found
+
+
+def _count_columns() -> tuple[Any, ...]:
+    # The one counting rule, which the settled message and the listing both use, so that the two
+    # never tell different sums.
+    resolved = issues.c.status == Status.RESOLVED
+    return (
+        func.count(),
+        func.coalesce(func.sum(case((resolved, 1), else_=0)), 0),
+        func.count(func.distinct(issues.c.source_id)),
+        func.coalesce(func.sum(case((issues.c.maintenance_alert, 1), else_=0)), 0),
+    )
 
 
 async def settle_counts(conn: AsyncConnection, window_id: int) -> SettledWindow:
@@ -348,21 +368,13 @@ async def settle_counts(conn: AsyncConnection, window_id: int) -> SettledWindow:
             select(maintenance_windows.c.limit_ms).where(maintenance_windows.c.id == window_id)
         )
     ).scalar_one()
-    resolved = issues.c.status == Status.RESOLVED
     counts = (
-        await conn.execute(
-            select(
-                func.count(),
-                func.coalesce(func.sum(case((resolved, 1), else_=0)), 0),
-                func.count(func.distinct(issues.c.source_id)),
-                func.coalesce(func.sum(case((issues.c.maintenance_alert, 1), else_=0)), 0),
-            ).where(issues.c.maintenance_id == window_id)
-        )
+        await conn.execute(select(*_count_columns()).where(issues.c.maintenance_id == window_id))
     ).one()
     began, stopped, hosts, would_alert = (int(value) for value in counts)
     return SettledWindow(
         id=window_id,
-        events=tuple(await _window_events(conn, window_id)),
+        events=tuple((await _events_of(conn, [window_id])).get(window_id, [])),
         began=began,
         stopped=stopped,
         still=began - stopped,
@@ -389,23 +401,34 @@ def _lead(events: Sequence[EventRef]) -> EventRef:
 
 async def read_windows(conn: AsyncConnection, *, now_ms: int, hours: int) -> list[WindowView]:
     w = maintenance_windows.c
-    rows = await conn.execute(
-        select(w.id, w.start_ms, w.end_ms, w.settled_ms)
-        .where(w.end_ms >= now_ms - hours * 3_600_000, w.start_ms <= now_ms)
-        .order_by(w.start_ms.desc(), w.id.desc())
-        .limit(MAX_WINDOWS)
-    )
+    rows = (
+        await conn.execute(
+            select(w.id, w.start_ms, w.end_ms, w.settled_ms)
+            .where(w.end_ms >= now_ms - hours * 3_600_000, w.start_ms <= now_ms)
+            .order_by(w.start_ms.desc(), w.id.desc())
+            .limit(MAX_WINDOWS)
+        )
+    ).all()
+    ids = [row.id for row in rows]
+    # Three queries whatever the number of windows: the overview reads this on every poll.
+    counted = {
+        r.maintenance_id: tuple(int(v) for v in r[1:3])
+        for r in await conn.execute(
+            select(issues.c.maintenance_id, *_count_columns())
+            .where(issues.c.maintenance_id.in_(ids))
+            .group_by(issues.c.maintenance_id)
+        )
+    }
+    events_by_window = await _events_of(conn, ids)
     found: list[WindowView] = []
-    for row in rows.all():
-        # The counting rule is the settled message's, so that the two never tell different sums.
-        counts = await settle_counts(conn, row.id)
-        if not counts.events:
+    for row in rows:
+        all_events = events_by_window.get(row.id, [])
+        # A window whose sources are gone explains nothing.
+        if not all_events:
             continue
-        events = [
-            EventView(e.kind, event_words(e.kind, e.detail, e.host), e.source_id, e.host, e.at_ms)
-            for e in counts.events
-        ]
-        lead = _lead(counts.events)
+        began, stopped = counted.get(row.id, (0, 0))
+        lead = _lead(all_events)
+        shown = all_events[:MAX_VIEW_EVENTS]
         found.append(
             WindowView(
                 id=row.id,
@@ -413,10 +436,16 @@ async def read_windows(conn: AsyncConnection, *, now_ms: int, hours: int) -> lis
                 end_ms=row.end_ms,
                 holds_until_ms=row.end_ms + GRACE_MS,
                 settled=row.settled_ms is not None,
-                events=events,
-                began=counts.began,
-                stopped=counts.stopped,
-                still=counts.still,
+                events=[
+                    EventView(
+                        e.kind, event_words(e.kind, e.detail, e.host), e.source_id, e.host, e.at_ms
+                    )
+                    for e in shown
+                ],
+                more_events=len(all_events) - len(shown),
+                began=began,
+                stopped=stopped,
+                still=began - stopped,
                 words=event_words(lead.kind, lead.detail, lead.host),
             )
         )

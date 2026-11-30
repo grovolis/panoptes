@@ -1,6 +1,7 @@
 from typing import Any
 
 import pytest
+import sqlalchemy as sa
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -9,6 +10,7 @@ from panoptes.db import schema
 from panoptes.pipeline.lifecycle import Status
 from panoptes.pipeline.maintenance import GRACE_MS
 from panoptes.store.lanes import Span, mark_hours
+from panoptes.store.maintenance import MAX_VIEW_EVENTS, read_windows
 from seed import MIN, H, Seed
 
 BOUNDS = "hours must be a whole number from 1 to 72."
@@ -203,3 +205,74 @@ def test_maintenance_ranks_below_down_and_now_and_above_earlier_and_alerted() ->
     ]
 
     assert mark_hours(0, 4, spans) == ["maintenance", "now", "down", "maintenance"]
+
+
+async def test_a_window_with_several_events_lists_each_issue_once(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    alpha = await seed.source("alpha")
+    beta = await seed.source("beta")
+    now = seed.now_ms
+    w = await window(seed, now - 20 * MIN, now + 10 * MIN)
+    await event(seed, w, alpha, "container_restarted", now - 19 * MIN, name="web")
+    await event(seed, w, beta, "docker_upgraded", now - 18 * MIN)
+    await event(seed, w, alpha, "host_rebooted", now - 17 * MIN)
+    await event(seed, w, beta, "docker_restarted", now - 16 * MIN)
+    linked = [await seed.issue(alpha, None, f"issue {n}", maintenance_id=w) for n in range(3)]
+
+    rows = (await signed_in.get("/api/issues", params={"maintenance": w})).json()["issues"]
+
+    assert len(rows) == 3
+    assert sorted(row["id"] for row in rows) == sorted(linked)
+
+
+async def test_events_are_capped_and_counted(signed_in: AsyncClient, seed: Seed) -> None:
+    alpha = await seed.source("alpha")
+    now = seed.now_ms
+    w = await window(seed, now - 20 * MIN, now + 10 * MIN)
+    for n in range(MAX_VIEW_EVENTS + 3):
+        await event(seed, w, alpha, "container_restarted", now - 19 * MIN + n, name=f"web{n}")
+
+    first = (await signed_in.get("/api/maintenance")).json()["windows"][0]
+
+    assert len(first["events"]) == MAX_VIEW_EVENTS
+    assert first["more_events"] == 3
+    assert first["events"][0]["words"] == "web0 restarted on alpha"
+
+
+async def test_a_bad_suggested_is_refused_even_with_a_window(signed_in: AsyncClient) -> None:
+    r = await signed_in.get("/api/issues", params={"maintenance": 1, "suggested": "2"})
+
+    assert r.status_code == 422
+    assert r.json()["detail"] == "suggested must be 1."
+
+
+async def _query_count(engine: AsyncEngine, now_ms: int) -> int:
+    statements: list[str] = []
+
+    def record(*args: Any) -> None:
+        statements.append(args[2])
+
+    sa.event.listen(engine.sync_engine, "before_cursor_execute", record)
+    try:
+        async with engine.connect() as conn:
+            await read_windows(conn, now_ms=now_ms, hours=24)
+    finally:
+        sa.event.remove(engine.sync_engine, "before_cursor_execute", record)
+    return len(statements)
+
+
+async def test_the_queries_do_not_grow_with_the_windows(engine: AsyncEngine, seed: Seed) -> None:
+    alpha = await seed.source("alpha")
+    now = seed.now_ms
+
+    async def one_more(n: int) -> None:
+        w = await window(seed, now - (n + 1) * 10 * MIN, now - (n + 1) * 10 * MIN + 5 * MIN)
+        await event(seed, w, alpha, "docker_restarted", now - (n + 1) * 10 * MIN)
+        await seed.issue(alpha, None, f"issue {n}", maintenance_id=w)
+
+    await one_more(0)
+    few = await _query_count(engine, now)
+    for n in range(1, 6):
+        await one_more(n)
+    assert await _query_count(engine, now) == few
