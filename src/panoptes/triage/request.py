@@ -17,13 +17,18 @@ import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from panoptes.model.base import ModelRequest
+from panoptes.pipeline.maintenance import event_words
 from panoptes.pipeline.normalise import TRUNCATED
 from panoptes.pipeline.redact import REDACTED, Redactor
 from panoptes.triage.privacy import find_private
 from panoptes.triage.prompt import FIXED, SCHEMA
+
+if TYPE_CHECKING:
+    # The store imports this module, so the type is only named here.
+    from panoptes.store.maintenance import EventRef
 
 SAMPLE_BYTES = 2_048
 # The most a request's data section may hold, about 50 000 tokens: a stream with more is split
@@ -196,6 +201,7 @@ def build_request(
     hide_name: Callable[[str], str] | None = None,
     topics: Sequence[str] = (),
     hide_names: Collection[str] = (),
+    maintenance: Sequence[EventRef] = (),
 ) -> BuiltRequest:
     """`hide_name`, when given, hides the source's name whole in place of `hide`. `topics` are
     the topics in use on the hub, which a model wrote after reading the logs of any source and
@@ -236,11 +242,26 @@ def build_request(
         "stream": optional(stream.stream),
         "image": optional(stream.image),
     }
+    names = {stream.source, *hide_names}
     if topics:
-        names = {stream.source, *hide_names}
         data["topics"] = [
             hidden_with_names(topic, names, redacted, hide, hide_name) for topic in topics
         ]
+    # Always present, so that a model never reads a missing key as a reason to doubt the rest.
+    data["maintenance"] = [
+        {
+            "what": hidden_with_names(
+                event_words(event.kind, event.detail, event.host),
+                names,
+                redacted,
+                hide,
+                hide_name,
+                SAMPLE_BYTES,
+            ),
+            "at": _iso(event.at_ms),
+        }
+        for event in maintenance
+    ]
     data["groups"] = [
         _group(label, group, text, lines) for label, group in zip(ids, groups, strict=True)
     ]

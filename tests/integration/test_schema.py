@@ -48,6 +48,8 @@ TABLES = [
     "deliveries",
     "alert_queue",
     "pending_streams",
+    "maintenance_windows",
+    "maintenance_events",
 ]
 
 
@@ -687,6 +689,30 @@ async def _seed_source(engine: AsyncEngine, name: str) -> dict[str, int]:
         next_attempt_ms=1,
     )
     await _insert(engine, schema.alert_queue, issue_id=issue, queued_ms=1)
+    window = await _insert(
+        engine,
+        schema.maintenance_windows,
+        start_ms=1,
+        end_ms=2,
+        limit_ms=3,
+        notification_id=notification,
+    )
+    await _insert(
+        engine,
+        schema.maintenance_events,
+        window_id=window,
+        source_id=source,
+        stream_id=stream,
+        kind="docker_restarted",
+        at_ms=1,
+        detected_ms=2,
+    )
+    async with engine.begin() as conn:
+        await conn.execute(
+            sa.update(schema.issues)
+            .where(schema.issues.c.id == issue)
+            .values(maintenance_id=window)
+        )
     return {
         "source": source,
         "stream": stream,
@@ -694,6 +720,7 @@ async def _seed_source(engine: AsyncEngine, name: str) -> dict[str, int]:
         "digest": digest,
         "channel": channel,
         "notification": notification,
+        "window": window,
     }
 
 
@@ -732,6 +759,8 @@ SEEDED = [
         "digests",
         "notifications",
         "deliveries",
+        # A window is the hub's, not a source's; its events go with the source.
+        "maintenance_windows",
         *SIGN_IN_TABLES,
     )
 ]
@@ -745,6 +774,56 @@ async def test_cascade_removes_a_sources_rows(engine: AsyncEngine) -> None:
         await conn.execute(sa.delete(schema.sources).where(schema.sources.c.id == doomed["source"]))
     for table in SEEDED:
         assert await _count(engine, table) == 1, table.name
+
+
+async def test_a_window_going_takes_its_events_and_leaves_what_it_explained(
+    engine: AsyncEngine,
+) -> None:
+    doomed = await _seed_source(engine, "alpha")
+    async with engine.begin() as conn:
+        await conn.execute(
+            sa.delete(schema.maintenance_windows).where(
+                schema.maintenance_windows.c.id == doomed["window"]
+            )
+        )
+        issue = (
+            await conn.execute(
+                sa.select(schema.issues.c.maintenance_id).where(
+                    schema.issues.c.id == doomed["issue"]
+                )
+            )
+        ).one()
+    assert issue.maintenance_id is None
+    assert await _count(engine, schema.maintenance_events) == 0
+    assert await _count(engine, schema.issues) == 1
+
+
+async def test_a_notification_going_leaves_its_window(engine: AsyncEngine) -> None:
+    doomed = await _seed_source(engine, "alpha")
+    async with engine.begin() as conn:
+        await conn.execute(
+            sa.delete(schema.notifications).where(
+                schema.notifications.c.id == doomed["notification"]
+            )
+        )
+        window = (
+            await conn.execute(
+                sa.select(schema.maintenance_windows.c.notification_id).where(
+                    schema.maintenance_windows.c.id == doomed["window"]
+                )
+            )
+        ).one()
+    assert window.notification_id is None
+
+
+async def test_a_stream_going_takes_the_maintenance_events_that_named_it(
+    engine: AsyncEngine,
+) -> None:
+    doomed = await _seed_source(engine, "alpha")
+    async with engine.begin() as conn:
+        await conn.execute(sa.delete(schema.streams).where(schema.streams.c.id == doomed["stream"]))
+    assert await _count(engine, schema.maintenance_events) == 0
+    assert await _count(engine, schema.maintenance_windows) == 1
 
 
 async def test_cascade_removes_a_streams_rows_but_not_its_sources(engine: AsyncEngine) -> None:
@@ -809,6 +888,8 @@ def test_every_table_with_an_id_has_one_and_it_is_autoincrement() -> None:
         "ignore_rules",
         "recovery_codes",
         "passkeys",
+        "maintenance_windows",
+        "maintenance_events",
         "model_calls",
         "spend_events",
         "channels",

@@ -189,6 +189,7 @@ async def get_stream(conn: AsyncConnection, source_id: int, key: str) -> StoredS
                 c.created_ms,
                 c.status,
                 c.first_seen_ms,
+                c.started_ms,
                 c.last_event_ms,
             ).where(c.source_id == source_id, c.key == key)
         )
@@ -205,6 +206,7 @@ async def get_stream(conn: AsyncConnection, source_id: int, key: str) -> StoredS
         created_ms=row.created_ms,
         status=row.status,
         first_seen_ms=row.first_seen_ms,
+        started_ms=row.started_ms,
     )
     return StoredStream(row.id, snapshot, row.checkpoint, row.last_event_ms)
 
@@ -233,6 +235,7 @@ async def save_stream(
         "restart_samples": [list(s) for s in snapshot.restart_samples],
         "unhealthy_since_ms": snapshot.unhealthy_since_ms,
         "finished_ms": snapshot.finished_ms,
+        "started_ms": snapshot.started_ms,
         "last_listed_ms": now_ms,
         "gone": False,
         "last_error": error,

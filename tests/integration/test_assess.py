@@ -387,3 +387,26 @@ async def test_strict_hides_another_sources_name_in_a_topic(hub: Hub) -> None:
     hub.model.script(answer())
     await hub.assess(await hub.issue())
     assert not any("box-b" in topic.lower() for topic in hub.data()["topics"])
+
+
+async def test_an_assessment_sends_the_recent_maintenance(hub: Hub) -> None:
+    await hub.configure()
+    issue = await hub.issue()
+    now = hub.seed.now_ms
+    [source] = [r.id for r in await hub.rows(schema.sources)]
+    window = await hub.seed.insert(
+        schema.maintenance_windows, start_ms=now - 40 * MIN, end_ms=now - 20 * MIN, limit_ms=now
+    )
+    await hub.seed.insert(
+        schema.maintenance_events,
+        window_id=window,
+        source_id=source,
+        kind="docker_upgraded",
+        at_ms=now - 40 * MIN,
+        detected_ms=now - 40 * MIN,
+        detail={"from": "1.1", "to": "1.2"},
+    )
+    hub.model.script(answer())
+    assert await hub.assess(issue) == Assessed(None)
+    [entry] = hub.data()["maintenance"]
+    assert entry["what"] == "Docker upgraded 1.1 \u2192 1.2 on docker \u00b7 nas"

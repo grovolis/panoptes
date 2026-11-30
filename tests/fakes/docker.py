@@ -50,6 +50,9 @@ class FakeContainer:
     oom_killed: bool = False
     exit_code: int = 0
     finished_at: str = NEVER
+    # Docker's own start time for the container, which a restart of the daemon or a reboot of the
+    # host moves for every container at once.
+    started_at: str = "2026-01-02T03:04:06.000000000Z"
     log_driver: str = "json-file"
     tty: bool = False
     # As Docker gives it in an inspection, which the agent leaves out.
@@ -72,6 +75,7 @@ class FakeContainer:
             "Running": self.status == "running",
             "OOMKilled": self.oom_killed,
             "ExitCode": self.exit_code,
+            "StartedAt": self.started_at,
             "FinishedAt": self.finished_at,
         }
         if self.health is not None:
@@ -112,6 +116,11 @@ class FakeDocker:
     remove_before_logs: bool = False
     # Docker names its API version in an Api-Version header on every reply.
     api_version: str | None = None
+    # What `/info` says of the daemon and the host's kernel; None leaves the key out.
+    server_version: str | None = "1.0.0"
+    kernel_version: str | None = "6.0.0-test"
+    # Answer `/info` alone with this status, as a socket proxy that does not allow it.
+    info_status: int | None = None
 
     def add(self, container: FakeContainer) -> FakeContainer:
         self.containers[container.id] = container
@@ -129,8 +138,15 @@ class FakeDocker:
             await _json(send, 405, {"message": "method not allowed"})
         elif self.fail_status is not None:
             await _json(send, self.fail_status, {"message": "synthetic failure"})
+        elif path == "/info" and self.info_status is not None:
+            await _json(send, self.info_status, {"message": "synthetic failure"})
         elif path == "/info":
-            await _json(send, 200, {"Name": self.host_name, "Containers": len(self.containers)})
+            info: dict[str, Any] = {"Name": self.host_name, "Containers": len(self.containers)}
+            if self.server_version is not None:
+                info["ServerVersion"] = self.server_version
+            if self.kernel_version is not None:
+                info["KernelVersion"] = self.kernel_version
+            await _json(send, 200, info)
         elif path == "/containers/json":
             await _json(send, 200, [c.summary() for c in self.containers.values()])
         elif match := re.fullmatch(r"/containers/([^/]+)/(json|logs)", path):

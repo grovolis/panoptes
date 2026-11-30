@@ -1816,3 +1816,44 @@ async def test_triage_runs_when_the_topics_before_cannot_be_read(
     assert issue.verdict["by"] == "model"
     # Without the topics open before, none counts as new.
     assert [list(topics) for topics in told] == [[]]
+
+
+async def test_phase_sends_recent_maintenance_events(world: World) -> None:
+    await world.configure()
+    window = await world_window(world, T0 - 40 * MIN, T0 - 20 * MIN)
+    await add_event(world, window, "docker_upgraded", T0 - 40 * MIN, {"from": "1.1", "to": "1.2"})
+    # A window that ended before the hour is not told.
+    old = await world_window(world, T0 - 5 * H, T0 - 4 * H)
+    await add_event(world, old, "host_rebooted", T0 - 5 * H, {})
+    world.add("app", [err("app cannot reach its database")])
+    s = await world.run(T0)
+    assert s.errors == ()
+    [entry] = world.data(0)["maintenance"]
+    assert entry["what"] == "Docker upgraded 1.1 \u2192 1.2 on docker · local"
+    assert entry["at"].startswith("2026-")
+
+
+async def world_window(world: World, start: int, end: int) -> int:
+    async with world.engine.begin() as conn:
+        result = await conn.execute(
+            sa.insert(schema.maintenance_windows)
+            .values(start_ms=start, end_ms=end, limit_ms=start + H)
+            .returning(schema.maintenance_windows.c.id)
+        )
+        return int(result.scalar_one())
+
+
+async def add_event(
+    world: World, window: int, kind: str, at_ms: int, detail: dict[str, str]
+) -> None:
+    async with world.engine.begin() as conn:
+        await conn.execute(
+            sa.insert(schema.maintenance_events).values(
+                window_id=window,
+                source_id=world.source_id,
+                kind=kind,
+                at_ms=at_ms,
+                detected_ms=at_ms,
+                detail=detail,
+            )
+        )
