@@ -925,10 +925,7 @@ async def test_settle_sends_one_message_and_dequeues(engine: AsyncEngine, place:
     tally = await plan(engine, SETTLE)
     assert tally.messages == 1
     [message] = await alerts(engine)
-    assert (
-        message.title
-        == f"{source_label('docker_local', 'nas')}: Docker upgraded, 3 issues followed"
-    )
+    assert message.title == "nas: Docker upgraded, 3 issues followed"
     assert (message.source_id, message.stream_id) == (None, None)
     assert await covered(engine, message.id) == {a: "sent", b: "sent"}
     assert await rows(engine, schema.alert_queue) == []

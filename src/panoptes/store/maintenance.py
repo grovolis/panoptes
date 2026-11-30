@@ -31,7 +31,7 @@ class EventRef:
     kind: str
     at_ms: int
     source_id: int
-    # The source as the owner sees it, as alerts name it.
+    # The source's own name, which is what the owner typed and what Strict hides.
     host: str
     detail: Mapping[str, str]
 
@@ -245,16 +245,12 @@ async def mark_alert_held(conn: AsyncConnection, issue_id: int, now_ms: int) -> 
 
 
 async def recent_events(conn: AsyncConnection, *, since_ms: int) -> list[EventRef]:
-    # Imported here because views reaches `needs_filter`, which needs `unsettled_windows` above.
-    from panoptes.store.views import source_label
-
     rows = await conn.execute(
         select(
             maintenance_events.c.kind,
             maintenance_events.c.at_ms,
             maintenance_events.c.source_id,
             maintenance_events.c.detail,
-            sources.c.kind.label("source_kind"),
             sources.c.name.label("source_name"),
         )
         .join(maintenance_windows, maintenance_windows.c.id == maintenance_events.c.window_id)
@@ -268,7 +264,7 @@ async def recent_events(conn: AsyncConnection, *, since_ms: int) -> list[EventRe
             r.kind,
             r.at_ms,
             r.source_id,
-            source_label(r.source_kind, r.source_name),
+            r.source_name,
             {k: v for k, v in (r.detail or {}).items() if isinstance(v, str)},
         )
         for r in rows
@@ -292,15 +288,12 @@ async def due_windows(conn: AsyncConnection, now_ms: int) -> list[int]:
 
 
 async def _window_events(conn: AsyncConnection, window_id: int) -> list[EventRef]:
-    from panoptes.store.views import source_label
-
     rows = await conn.execute(
         select(
             maintenance_events.c.kind,
             maintenance_events.c.at_ms,
             maintenance_events.c.source_id,
             maintenance_events.c.detail,
-            sources.c.kind.label("source_kind"),
             sources.c.name.label("source_name"),
         )
         .join(sources, sources.c.id == maintenance_events.c.source_id)
@@ -312,7 +305,7 @@ async def _window_events(conn: AsyncConnection, window_id: int) -> list[EventRef
             r.kind,
             r.at_ms,
             r.source_id,
-            source_label(r.source_kind, r.source_name),
+            r.source_name,
             {k: v for k, v in (r.detail or {}).items() if isinstance(v, str)},
         )
         for r in rows

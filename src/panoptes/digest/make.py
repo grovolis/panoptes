@@ -545,6 +545,9 @@ def _maintenance_sections(content: DigestInput) -> list[Section]:
 
 
 def _counts(content: DigestInput) -> tuple[tuple[str, ...], ...]:
+    if not content.counts:
+        # A table of nothing under a header row says nothing; the note, if any, is a section.
+        return ()
     rows: list[tuple[str, ...]] = [("Source", *(_LABELS[c] for c in CATEGORIES))]
     for source, streams in content.counts.items():
         totals: dict[str, int] = dict.fromkeys(CATEGORIES, 0)
@@ -590,8 +593,9 @@ def digest_message(
         if note:
             quiet.append(Section(None, note, False))
         return Message(f"All clear for {date}", tuple(quiet), link, footer=FOOTER)
-    # The windows come first in a list; a model's texts are asked to lead with them themselves.
-    sections: list[Section] = _maintenance_sections(content) if summary is None else []
+    # The windows lead whatever wrote the rest: a model may leave them out, and the owner must
+    # still see them.
+    sections: list[Section] = _maintenance_sections(content)
     if summary is not None:
         for label, text in (
             ("What broke", summary.broke),
@@ -610,6 +614,8 @@ def digest_message(
         for category in CATEGORIES
         if (group := [item for item in listed if item.category == category])
     )
+    if not content.counts and (note := _not_listed(content)):
+        sections.append(Section(None, note, False))
     return Message(
         f"Digest for {date}",
         tuple(sections),

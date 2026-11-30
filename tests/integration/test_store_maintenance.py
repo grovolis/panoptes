@@ -396,4 +396,4 @@ async def test_recent_events_are_those_of_windows_reaching_the_period(engine: As
     assert [e.at_ms for e in found] == sorted(e.at_ms for e in found)
     assert found[-1].at_ms == NOW - 40 * MIN + 11 * MIN
     assert {e.kind for e in found} == {"docker_restarted"}
-    assert found[0].host == "docker · alpha" and found[0].source_id == source_id
+    assert found[0].host == "alpha" and found[0].source_id == source_id

@@ -409,4 +409,4 @@ async def test_an_assessment_sends_the_recent_maintenance(hub: Hub) -> None:
     hub.model.script(answer())
     assert await hub.assess(issue) == Assessed(None)
     [entry] = hub.data()["maintenance"]
-    assert entry["what"] == "Docker upgraded 1.1 \u2192 1.2 on docker \u00b7 nas"
+    assert entry["what"] == "Docker upgraded 1.1 \u2192 1.2 on nas"

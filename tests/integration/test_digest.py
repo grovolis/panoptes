@@ -23,7 +23,7 @@ from panoptes.digest.make import FOOTER, DigestState, digest_message, make_diges
 from panoptes.model.anthropic_api import AnthropicProvider
 from panoptes.model.base import Provider
 from panoptes.notify.courier import deliver_due
-from panoptes.notify.message import Item, Message, render
+from panoptes.notify.message import Item, Message, Section, render
 from panoptes.pipeline.redact import Redactor
 from panoptes.store import digests as digests_store
 from panoptes.store.maintenance import EventRef
@@ -948,7 +948,7 @@ async def test_digest_input_lists_settled_windows(engine: AsyncEngine, seed: See
     assert isinstance(found, DigestWindow) and found.id == inside
     assert (found.began, found.stopped, found.still, found.hosts) == (3, 2, 1, 2)
     [event] = found.events
-    assert isinstance(event, EventRef) and event.host == "docker · alpha"
+    assert isinstance(event, EventRef) and event.host == "alpha"
     assert event.kind == "docker_upgraded"
     assert set(content.source_names) == {"alpha", "beta"}
 
@@ -993,7 +993,7 @@ async def test_a_digest_of_maintenance_alone_is_not_an_all_clear(
     title, body = text_of(notification)
     assert title == "Digest for 15 January 2027"
     assert body.startswith(
-        "Docker upgraded 29.3.1 → 29.10.1 on docker · alpha. 1 issue followed, 1 stopped."
+        "Docker upgraded 29.3.1 → 29.10.1 on alpha. 1 issue followed, 1 stopped."
     )
 
 
@@ -1013,7 +1013,7 @@ async def test_plain_list_leads_with_maintenance(
     [notification] = await rows(engine, schema.notifications)
     _, body = text_of(notification)
     assert body.startswith(
-        "Docker upgraded 29.3.1 → 29.10.1 on docker · alpha. 4 issues followed, 3 stopped."
+        "Docker upgraded 29.3.1 → 29.10.1 on alpha. 4 issues followed, 3 stopped."
     )
     assert body.index("followed") < body.index("cannot reach its database")
 
@@ -1049,3 +1049,107 @@ def test_the_list_bounds_windows_and_events_and_names_a_count_of_one() -> None:
     assert lines[0].count("Docker restarted") == 5
     assert len([line for line in lines if "followed" in line]) == 10
     assert "And 2 more maintenance windows." in lines
+
+
+def one_window(*events: EventRef) -> tuple[DigestWindow, ...]:
+    return (DigestWindow(1, events, 4, 3, 1, 1),)
+
+
+def test_the_windows_lead_a_summary_too() -> None:
+    from panoptes.digest.request import DigestSummary
+
+    content = DigestInput(
+        START,
+        T,
+        (digest_item(1, "new"),),
+        {"nas": {"web": {"new": 1}}},
+        0,
+        0,
+        0,
+        one_window(EventRef("docker_restarted", T, 1, "alpha", {})),
+    )
+    summary = DigestSummary("The web server broke.", "", "")
+    m = digest_message("summary", "15 January 2027", content, summary, None, None, None)
+    assert [section.text for section in m.sections] == [
+        "Docker restarted, or alpha rebooted. 4 issues followed, 3 stopped.",
+        "The web server broke.",
+    ]
+    assert m.sections[0].untrusted
+
+
+def test_a_digest_of_maintenance_alone_has_no_table_of_counts() -> None:
+    content = DigestInput(
+        START,
+        T,
+        (),
+        {},
+        0,
+        0,
+        2,
+        one_window(EventRef("docker_restarted", T, 1, "alpha", {})),
+    )
+    m = digest_message("list", "15 January 2027", content, None, "no_provider", None, None)
+    assert m.counts == ()
+    # What was left out still says so, as a line of its own.
+    assert m.sections[-1] == Section(None, "Not listed: 2 found while learning.", False)
+    html = render(m, "html")[1]
+    assert "<th" not in html and "Source" not in html
+    quiet = DigestInput(START, T, (), {}, 0, 0, 0, content.maintenance)
+    bare = digest_message("list", "15 January 2027", quiet, None, "no_provider", None, None)
+    assert bare.counts == () and "Not listed" not in render(bare, "text")[1]
+
+
+@pytest.mark.parametrize("fmt", ["text", "markdown", "html"])
+def test_a_hostile_host_in_a_window_is_escaped(fmt: Any) -> None:
+    hostile = "<b>x</b> [a](http://evil.example)"
+    content = DigestInput(
+        START,
+        T,
+        (),
+        {},
+        0,
+        0,
+        0,
+        one_window(EventRef("docker_restarted", T, 1, hostile, {})),
+    )
+    m = digest_message("list", "15 January 2027", content, None, "no_provider", None, None)
+    body = render(m, fmt)[1]
+    # Whatever the format reads as a link, the host's text is never one.
+    assert "<a " not in body
+    if fmt != "html":
+        assert "](" not in body
+    if fmt == "html":
+        assert "<b>" not in body and "&lt;b&gt;" in body
+    if fmt == "markdown":
+        assert "<b>" not in body and "\\<b\\>" in body
+    assert "evil" in body
+
+
+def test_the_request_stays_within_the_data_bound_with_many_hostile_windows() -> None:
+    from panoptes.digest.request import DATA_BYTES, build_digest_request
+
+    padded = "x" * 3_000
+    events = tuple(
+        EventRef("container_restarted", T, 1, padded, {"name": padded}) for _ in range(8)
+    )
+    content = DigestInput(
+        START,
+        T,
+        (digest_item(1, "new"),),
+        {"nas": {"web": {"new": 1}}},
+        0,
+        0,
+        0,
+        tuple(DigestWindow(n, events, 4, 3, 1, 1) for n in range(14)),
+    )
+    built = build_digest_request(
+        content,
+        model="m",
+        max_tokens=1_000,
+        effort="medium",
+        timeout_s=60.0,
+        redactor=REDACTOR,
+    )
+    assert len(built.request.data.encode()) <= DATA_BYTES
+    parsed = json.loads(built.request.data)
+    assert len(parsed["maintenance"]) == 10 and "items" in parsed
