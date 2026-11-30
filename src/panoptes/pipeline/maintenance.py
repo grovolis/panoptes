@@ -148,7 +148,9 @@ def fit(open_spans: Sequence[Span], *, at_ms: int, detected_ms: int) -> Span:
                 span.limit_ms,
                 max(span.end_ms, at_ms + WINDOW_MS, detected_ms + WINDOW_MS),
             )
-            return Span(span.id, span.start_ms, end, span.limit_ms)
+            # An event just before the window still starts it earlier, so that the cascade it
+            # explains is not left outside.
+            return Span(span.id, min(span.start_ms, at_ms - EARLY_MS), end, span.limit_ms)
     start = at_ms - EARLY_MS
     return Span(
         None,

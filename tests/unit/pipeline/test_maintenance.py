@@ -279,7 +279,8 @@ def test_fit_joins_overlapping_and_extends() -> None:
 def test_fit_joins_an_event_just_before_the_start() -> None:
     joined = fit([Span(1, 200_000, 900_000, 3_600_000)], at_ms=100_000, detected_ms=100_000)
     assert joined.id == 1
-    assert joined.start_ms == 200_000
+    assert joined.start_ms == -20_000
+    assert joined.limit_ms == 3_600_000
 
 
 def test_fit_never_passes_limit() -> None:
