@@ -7,7 +7,7 @@ import logging
 import unicodedata
 import weakref
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import Annotated, Any, NoReturn, Self
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -388,6 +388,10 @@ async def _sign_in(
         proved = (
             await prove_passkey(request, body.passkey.credential, challenge, now_ms) is not None
         )
+    elif body.code is not None or body.passkey is not None:
+        # The same reads and writes on a wrong password, undone, so that how long the answer
+        # takes does not tell a right password with a wrong second factor from a wrong one.
+        await _decoy_second_factor(request, account, body, challenge, now_ms)
     if not proved:
         await refuse_sign_in(request, address, now_ms, slot)
 
@@ -399,6 +403,42 @@ async def _sign_in(
         token, csrf = await open_session(conn, request, address, now_ms, via=via)
         left = await recovery_codes_left(conn)
     return signed_in(request, {"csrf": csrf, "recovery_codes_left": left}, token, address, now_ms)
+
+
+async def _decoy_second_factor(
+    request: Request, account: Account, body: SignIn, challenge: bytes | None, now_ms: int
+) -> None:
+    state = request.app.state
+    try:
+        if body.code is not None:
+            step = (
+                verify_code(
+                    account.totp_secret, body.code, now_ms=now_ms, last_step=account.totp_last_step
+                )
+                if looks_like_totp(body.code)
+                else None
+            )
+            async with state.engine.connect() as conn:
+                transaction = await conn.begin()
+                try:
+                    if step is not None:
+                        await claim_totp_step(conn, step)
+                    elif not looks_like_totp(body.code):
+                        await use_recovery_code(conn, code_hash(body.code), now_ms)
+                finally:
+                    await transaction.rollback()
+        elif body.passkey is not None:
+            party = request_party(request)
+            credential_id = credential_id_of(body.passkey.credential)
+            if party is None or challenge is None or credential_id is None:
+                return
+            async with state.engine.connect() as conn:
+                stored = await find_passkey(conn, credential_id)
+            if stored is not None:
+                with suppress(PasskeyRefused):
+                    verify_assertion(party, body.passkey.credential, challenge, stored)
+    except SQLAlchemyError:
+        return
 
 
 async def open_session(
