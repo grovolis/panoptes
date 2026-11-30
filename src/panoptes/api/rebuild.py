@@ -6,8 +6,8 @@ from fastapi import APIRouter, HTTPException, Request, Response
 
 import panoptes
 from panoptes.api.auth import Confirmation, confirm_owner, session_of
-from panoptes.rebuild.document import DocumentRefused, write_document
-from panoptes.rebuild.export import export_document
+from panoptes.rebuild.document import DocumentRefused
+from panoptes.rebuild.export import export_document, export_text
 from panoptes.store.auth import VIA_PROXY
 
 router = APIRouter()
@@ -29,7 +29,10 @@ async def export_configuration(request: Request, body: Confirmation | None = Non
             raise HTTPException(status_code=409, detail=refused.problems[0].sentence) from None
     # The day by the app's clock in UTC, so that a name does not depend on the server's zone.
     today = datetime.fromtimestamp(state.clock() / 1000, UTC).date()
-    text = write_document(document, exported=today, version=panoptes.__version__)
+    try:
+        text = export_text(document, exported=today, version=panoptes.__version__)
+    except DocumentRefused as refused:
+        raise HTTPException(status_code=409, detail=refused.problems[0].sentence) from None
     name = f"panoptes-config-{today.isoformat()}.yaml"
     return Response(
         text,

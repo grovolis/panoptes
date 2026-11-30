@@ -22,8 +22,15 @@ from panoptes.config import Settings
 from panoptes.crypto import SecretBox
 from panoptes.db import schema
 from panoptes.pipeline.types import Level
-from panoptes.rebuild.document import DocumentRefused, read_document, write_document
-from panoptes.rebuild.export import SAME_NAME, ExportSummary, export_document, summary_text
+from panoptes.rebuild.document import DocumentRefused, read_document
+from panoptes.rebuild.export import (
+    SAME_NAME,
+    UNREADABLE,
+    ExportSummary,
+    export_document,
+    export_text,
+    summary_text,
+)
 from panoptes.store import pipeline as store
 from panoptes.store.heartbeat import store_url
 from panoptes.store.model import key_name, set_model_settings
@@ -175,7 +182,7 @@ async def set_everything_up(engine: AsyncEngine, box: SecretBox) -> Seeded:
 async def exported(engine: AsyncEngine) -> tuple[str, ExportSummary]:
     async with engine.connect() as conn:
         document, summary = await export_document(conn)
-    return write_document(document, exported=EXPORTED, version="9.9.9"), summary
+    return export_text(document, exported=EXPORTED, version="9.9.9"), summary
 
 
 async def test_export_holds_everything_set_up(engine: AsyncEngine, box: SecretBox) -> None:
@@ -378,6 +385,59 @@ async def test_a_restored_host_not_yet_turned_on_exports_what_the_file_had(
     hosts = {h.name: h for h in read_document(text).hosts}
     assert hosts["House"].enabled is True
     assert hosts["Shed"].enabled is False and hosts["Shed"].address is None
+
+
+async def test_a_restored_channel_not_yet_turned_on_exports_what_the_file_had(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    async with engine.begin() as conn:
+        for name, wanted in (("Pager", True), ("Spare", False)):
+            await add_channel(
+                conn,
+                box,
+                name=name,
+                kind="apprise",
+                assignment=Assignment(alerts=True, digest=False, notices=False),
+                url=None,
+                now_ms=NOW,
+                enabled=False,
+                restore_enabled=wanted,
+            )
+    text, _ = await exported(engine)
+    channels = {c.name: c.enabled for c in read_document(text).channels}
+    assert channels == {"Pager": True, "Spare": False}
+
+
+async def test_a_note_given_with_an_ignore_press_reads_back(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    await set_everything_up(engine, box)
+    # The reason an Ignore press takes is longer than the rules page's own note.
+    note = "n" * 300
+    async with engine.begin() as conn:
+        await conn.execute(schema.ignore_rules.update().values(note=note))
+    text, _ = await exported(engine)
+    assert {r.note for r in read_document(text).rules} == {note}
+
+
+async def test_an_export_its_own_restore_would_refuse_is_never_written(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    async with engine.begin() as conn:
+        source_id = await store.ensure_local_source(conn, "dockerhost", NOW, NOW)
+    long_key = "name:" + "k" * 300
+    await Seed(engine, NOW).stream(source_id, "k" * 300, pin="digest")
+    async with engine.connect() as conn:
+        document, _ = await export_document(conn)
+    assert [s.key for s in document.streams] == [long_key]
+    with pytest.raises(DocumentRefused) as refused:
+        export_text(document, exported=EXPORTED, version="9.9.9")
+    (problem,) = refused.value.problems
+    assert problem.place == "streams[0].key"
+    assert problem.sentence.startswith(
+        UNREADABLE.format(place="streams[0].key", sentence="").split("(")[0]
+    )
+    assert long_key not in problem.sentence
 
 
 async def test_two_hosts_same_name_refused(engine: AsyncEngine, box: SecretBox) -> None:

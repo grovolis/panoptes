@@ -259,8 +259,7 @@ async def _export(settings: Settings, today: date) -> tuple[str, ExportSummary]:
 
     import panoptes
     from panoptes.db.engine import create_engine
-    from panoptes.rebuild.document import write_document
-    from panoptes.rebuild.export import export_document
+    from panoptes.rebuild.export import export_document, export_text
 
     engine = create_engine(settings.database_path, read_only=True)
     try:
@@ -273,7 +272,7 @@ async def _export(settings: Settings, today: date) -> tuple[str, ExportSummary]:
         ) from None
     finally:
         await engine.dispose()
-    return write_document(document, exported=today, version=panoptes.__version__), summary
+    return export_text(document, exported=today, version=panoptes.__version__), summary
 
 
 def import_config(arguments: argparse.Namespace) -> int:
