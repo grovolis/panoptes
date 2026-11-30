@@ -137,6 +137,9 @@ class Settings(BaseSettings):
     # the hub, so that the way in the proxy was meant to replace still works (`auth/proxy.py`).
     proxy_user_header: str = ""
     proxy_secret: SecretStr | None = None
+    # The host names the hub answers to, separated by commas; empty answers to any. Loopback
+    # names are always answered, for the container's own health check (`api/headers.py`).
+    allowed_hosts: str = ""
     # What an agent's snippet runs. The image sets it to its own reference, so that a host runs
     # the hub's version; a hub run from the source names the latest build of main.
     image: Annotated[str, BeforeValidator(_check_image)] = "ghcr.io/grovolis/panoptes:edge"
