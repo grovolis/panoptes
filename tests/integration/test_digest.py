@@ -903,7 +903,7 @@ async def settled_window(
         kind="docker_upgraded",
         at_ms=at,
         detected_ms=at,
-        detail={"from": "29.3.1", "to": "29.10.1"},
+        detail={"from": "1.0.0", "to": "1.1.0"},
     )
     return window
 
@@ -993,7 +993,7 @@ async def test_a_digest_of_maintenance_alone_is_not_an_all_clear(
     title, body = text_of(notification)
     assert title == "Digest for 15 January 2027"
     assert body.startswith(
-        "Docker upgraded 29.3.1 → 29.10.1 on alpha. 1 issue followed, 1 stopped."
+        "Docker upgraded 1.0.0 → 1.1.0 on alpha. 1 issue followed, 1 stopped."
     )
 
 
@@ -1013,7 +1013,7 @@ async def test_plain_list_leads_with_maintenance(
     [notification] = await rows(engine, schema.notifications)
     _, body = text_of(notification)
     assert body.startswith(
-        "Docker upgraded 29.3.1 → 29.10.1 on alpha. 4 issues followed, 3 stopped."
+        "Docker upgraded 1.0.0 → 1.1.0 on alpha. 4 issues followed, 3 stopped."
     )
     assert body.index("followed") < body.index("cannot reach its database")
 
@@ -1030,7 +1030,7 @@ async def test_the_request_names_the_window_and_the_digest_is_a_summary(
     made = await make_digest(engine, box, NOW, redactor=REDACTOR)
     assert made is not None and made.kind == "summary"
     parsed = json.loads(model.data_of(model.requests[0].json))
-    assert parsed["maintenance"][0]["events"] == ["Docker upgraded 29.3.1 → 29.10.1 on host-1"]
+    assert parsed["maintenance"][0]["events"] == ["Docker upgraded 1.0.0 → 1.1.0 on host-1"]
     assert "alpha" not in model.data_of(model.requests[0].json)
 
 

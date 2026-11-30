@@ -200,7 +200,7 @@ def window(*events: EventRef, began: int = 41, stopped: int = 38) -> DigestWindo
 
 
 def upgrade(host: str = "nas", **detail: str) -> EventRef:
-    detail = {"from": "29.3.1", "to": "29.10.1"} | detail
+    detail = {"from": "1.0.0", "to": "1.1.0"} | detail
     return EventRef("docker_upgraded", START + 1_000, 1, host, detail)
 
 
@@ -228,9 +228,9 @@ def test_request_puts_maintenance_first_hidden_under_strict() -> None:
     assert list(parsed)[:3] == ["period", "maintenance", "items"]
     assert GITHUB_PAT_CLASSIC not in data and REDACTED in data
     first, second = parsed["maintenance"]
-    assert first["events"][0] == "Docker upgraded 29.3.1 → 29.10.1 on host-3"
+    assert first["events"][0] == "Docker upgraded 1.0.0 → 1.1.0 on host-3"
     assert (first["began"], first["stopped"], first["still"]) == (41, 38, 3)
-    assert second["events"] == ["Docker upgraded 29.3.1 → 29.10.1 on host-4"]
+    assert second["events"] == ["Docker upgraded 1.0.0 → 1.1.0 on host-4"]
     assert '"nas"' not in data.replace('"source": "host-3"', "") and "on nas" not in data
     assert hidden.reveal(first["events"][0]).endswith("on nas")
 
