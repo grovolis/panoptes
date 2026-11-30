@@ -651,8 +651,6 @@ function jobChanges(
   return Object.keys(changed).length === 0 ? null : changed;
 }
 
-// A job kept on its provider and sent to another address, whose stored key the
-// hub then forgets, so that it is never sent to a server it was not given for.
 // A job kept on its provider and sent to another address. The hub keeps a key
 // for that one address, so a key typed with the new address goes after it,
 // whether or not one was stored before.
