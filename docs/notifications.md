@@ -32,19 +32,24 @@ An upgrade or a reboot can restart every container on a host and leave a trail o
 
 It notices:
 
-- Docker upgraded, or the host rebooted, from the version Docker reports and the kernel it runs on, and "Docker restarted, or the host rebooted" when three or more containers, at least half of those running, started again within two minutes of each other with no new version or kernel;
+- Docker upgraded, or the host rebooted, from the version Docker reports and the kernel it runs on, and "Docker restarted, or the host rebooted" when three or more containers, at least half of those running, started again within two minutes of each other with no new version or kernel, unless every one of them was restarted by its own restart policy, which is a crash and not maintenance;
 - one container restarted, recreated or moved to a new image;
 - Home Assistant, the Supervisor, the operating system or an add-on updated, and Home Assistant's operating system restarted.
 
-Each event opens a window, from two minutes before it to 15 minutes after the latest event in it, and no longer than 60 minutes in all; events that overlap share one window. A problem that begins, returns or gets worse inside it is linked to it, unless it is a hard rule (a restart loop, out of memory, unhealthy or a source out of reach), which is never linked and alerts at once. An event of Docker, a host or Home Assistant links problems on every host. One container's links only those on its own host.
+Each event opens a window, from two minutes before it to 15 minutes after the latest event in it, and its end never passes 60 minutes after Panoptes first saw it; events that overlap share one window. A problem that begins, returns or gets worse inside it is linked to it, unless it is a hard rule (a restart loop, out of memory, unhealthy or a source out of reach), which is never linked and alerts at once. An event of Docker, a host or Home Assistant links problems on every host. One container's links only those on its own host.
 
-Ten minutes after a window ends, it settles. Until then the alerts for what it linked are held and those problems are shown under Still happening and not Needs you. At settling:
+Ten minutes after a window ends, it settles. Until then the alerts for what it linked are held and those problems are left out of Needs you, usually under Still happening.
 
-- a linked log problem that has not been seen for those ten minutes resolves, with the reason "maintenance" in its history;
+Once a window is past its end and those ten minutes, whether or not it has settled yet, a linked log problem that had stopped by then and has not been seen for ten minutes is recorded as resolved by maintenance, rather than waiting out its usual time. One still going after the window closed keeps its usual wait.
+
+At settling:
+
 - when any linked problem would have alerted, one message goes to the alert channels, naming the events and when they happened, how many problems began on how many hosts and how many stopped, and listing those still happening, at most ten with a link each when the hub's address is set. When none is still happening it says all of them have stopped. It counts toward `alerts_per_hour`, and when the hour has no room it waits for a pass that has;
-- when nothing it held would have alerted, nothing is sent. The window shows in the next digest and on the overview and the Issues page for 24 hours, as one line, with a link to the problems it caused.
+- when nothing it held would have alerted, nothing is sent.
 
-A hold never lasts more than 70 minutes from when Panoptes first saw the event, whether or not the window settles. A window whose hold ran out with nothing still alerting, or whose hosts have been removed, settles without a message.
+Every window that linked a problem shows in the next digest and on the overview and the Issues page for 24 hours, as one line, with a link to the problems it caused. A window that linked nothing is not shown or put in the digest, though its hour is marked on the host's lane.
+
+A window holds nothing more than 70 minutes after Panoptes first saw the event that opened it, whether or not it settles. A problem that begins in a window's last minutes can be linked to the next one, which overlaps it, so at worst a problem is held about 80 minutes from its beginning. A window whose hold ran out with nothing still alerting, or whose hosts have been removed, settles without a message.
 
 The gaps: a restart of Home Assistant Core with no version change is not detected, and a reboot with no new kernel reads as "Docker restarted, or <host> rebooted", since Docker does not report the host's uptime. If a pass fails while recording maintenance, that pass's restarts are lost and the run reports one error.
 

@@ -8,7 +8,7 @@ The agent is a read-only relay. The hub connects to it over HTTPS, sends the hos
 
 | Request | What the hub reads |
 |---|---|
-| `GET /info` | the Docker host's name and version |
+| `GET /info` | the Docker host's name, Docker version and kernel version |
 | `GET /containers/json` | the containers, with only `all` |
 | `GET /containers/{id}/json` | one container's state, without its environment variables |
 | `GET /containers/{id}/logs` | one container's logs, with only `stdout`, `stderr`, `timestamps`, `since`, `until` and `tail`, and never `follow` |
@@ -121,7 +121,7 @@ Instead of mounting the Docker socket, you can run a socket proxy beside the age
       PANOPTES_DOCKER_HOST: tcp://socket-proxy:2375
 ```
 
-and remove the `/var/run/docker.sock` line. The proxy must allow `GET` requests to `/info` and `/containers`, and nothing else is needed. `PANOPTES_DOCKER_HOST` takes `unix://` and a socket's path, or `tcp://` and a host and port; the agent refuses to start with anything else, with a sentence that does not repeat the value, since an address can hold a password. The proxy then limits what a flaw in the agent could do, and the agent still filters what the hub may ask.
+and remove the `/var/run/docker.sock` line. The proxy must allow `GET` requests to `/info` and `/containers`, and nothing else is needed. A proxy that refuses `/info` leaves the host without its version facts, so an upgrade or a reboot is not told as one, though its containers' restarts are still seen. `PANOPTES_DOCKER_HOST` takes `unix://` and a socket's path, or `tcp://` and a host and port; the agent refuses to start with anything else, with a sentence that does not repeat the value, since an address can hold a password. The proxy then limits what a flaw in the agent could do, and the agent still filters what the hub may ask.
 
 ## When something goes wrong
 
