@@ -727,9 +727,14 @@ function SearchField(props: {
   );
 }
 
+// A window's issues are open and resolved whatever the status says.
+function nounOf(filters: Filters): string {
+  return NOUNS[filters.maintenance === "" ? filters.status : "all"];
+}
+
 function Empty(props: { filters: Filters }) {
   const { filters } = props;
-  const noun = NOUNS[filters.status];
+  const noun = nounOf(filters);
   if (!narrowed(filters)) {
     return (
       <div class="surface">
@@ -2096,13 +2101,18 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   }, [extraSet]);
   const extras = extraSet || adding;
   const windows = useMaintenance();
-  // The rows of a window each carry its words; the hub gives no other name.
+  // A row of the window carries its phrase; without one on the page, the
+  // window of the last day says what happened.
+  const rowPhrase = headPage?.issues.find(
+    (r) => String(r.maintenance?.id) === filters.maintenance,
+  )?.maintenance?.words;
+  const lastDay = windows.find((w) => String(w.id) === filters.maintenance);
   const maintenanceWords =
-    filters.maintenance === ""
-      ? null
-      : (headPage?.issues.find(
-          (r) => String(r.maintenance?.id) === filters.maintenance,
-        )?.maintenance?.words ?? null);
+    rowPhrase !== undefined
+      ? `after ${rowPhrase}`
+      : lastDay !== undefined
+        ? `of the window when ${lastDay.words}`
+        : "after one window of maintenance";
   // On a phone the sentence and the chips sit behind Filters, open from the
   // start when a filter is set so that the list never hides why it is short.
   const [filtersOpen, setFiltersOpen] = useState(() => filtersSet(filters));
@@ -2240,7 +2250,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
           )}
           {filters.maintenance !== "" && (
             <p class="topic-filter muted">
-              {`Only issues after ${maintenanceWords ?? "one window of maintenance"}, open and resolved.`}{" "}
+              {`Only issues ${maintenanceWords}, open and resolved.`}{" "}
               <Link href={address({ ...filters, maintenance: "" })}>
                 Show every issue
               </Link>
@@ -2295,10 +2305,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
                       : depthsShown(shown.page.cards)
                   }
                 >
-                  <section
-                    class="issue-list"
-                    aria-label={NOUNS[filters.status]}
-                  >
+                  <section class="issue-list" aria-label={nounOf(filters)}>
                     <div class="list-bars">
                       {offer !== null && (
                         <div

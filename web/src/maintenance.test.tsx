@@ -49,7 +49,9 @@ function window_(
 }
 
 function lines(): HTMLElement[] {
-  return Array.from(document.querySelectorAll<HTMLElement>(".maint-line"));
+  return Array.from(
+    document.querySelectorAll<HTMLElement>(".maint-line:not(.maint-more)"),
+  );
 }
 
 test("shows a settled window with counts and link", () => {
@@ -95,6 +97,68 @@ test("the time is the lead event's, else the window's start", () => {
   expect(lines()[0]).toHaveTextContent(
     `beta rebooted at ${clock(AT - MIN, NOW)} ·`,
   );
+});
+
+test("the time is the earliest event's, whichever leads the words", () => {
+  render(
+    <MaintenanceLines
+      windows={[
+        window_({
+          events: [
+            {
+              kind: "docker_upgraded",
+              words: "Docker upgraded on alpha",
+              source_id: 1,
+              host: "alpha",
+              at_ms: AT + 5 * MIN,
+            },
+            {
+              kind: "container_restarted",
+              words: "web restarted on alpha",
+              source_id: 1,
+              host: "alpha",
+              at_ms: AT,
+            },
+          ],
+        }),
+      ]}
+      now={NOW}
+    />,
+  );
+  expect(lines()[0]).toHaveTextContent("Docker upgraded on alpha at 11:08 ·");
+});
+
+test("past five windows the rest are counted on one quiet line", () => {
+  render(
+    <MaintenanceLines
+      windows={[1, 2, 3, 4, 5, 6, 7].map((id) => window_({ id }))}
+      now={NOW}
+    />,
+  );
+  expect(lines()).toHaveLength(5);
+  expect(document.querySelector(".maint-more")).toHaveTextContent(
+    "And 2 more maintenance windows.",
+  );
+});
+
+test("one window past five is said in the singular, and five need no count", () => {
+  const six = render(
+    <MaintenanceLines
+      windows={[1, 2, 3, 4, 5, 6].map((id) => window_({ id }))}
+      now={NOW}
+    />,
+  );
+  expect(document.querySelector(".maint-more")).toHaveTextContent(
+    "And 1 more maintenance window.",
+  );
+  six.unmount();
+  render(
+    <MaintenanceLines
+      windows={[1, 2, 3, 4, 5].map((id) => window_({ id }))}
+      now={NOW}
+    />,
+  );
+  expect(document.querySelector(".maint-more")).toBeNull();
 });
 
 test("renders a host name with markup as text", () => {

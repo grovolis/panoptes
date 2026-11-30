@@ -34,20 +34,23 @@ export type MaintenanceRef = { id: number; words: string };
 
 // A line ages off once its window is a day old.
 const HOURS = 24;
+// The most lines shown, the rest counted, so that a flapping host cannot fill
+// the head of a page.
+export const MAX_LINES = 5;
 
 export function maintenanceHref(id: number): string {
   return `/issues?maintenance=${String(id)}&group=none`;
 }
 
-// When the lead event happened; it may be among the events the hub left out,
-// and then the window's start is the nearest time the page has.
-function leadAt(window: MaintenanceWindow): number {
-  const lead = window.events.find((e) => e.words === window.words);
-  return lead?.at_ms ?? window.start_ms;
+// When the maintenance began: its first event, or the window's start when
+// the hub listed none.
+function beganAt(window: MaintenanceWindow): number {
+  if (window.events.length === 0) return window.start_ms;
+  return Math.min(...window.events.map((e) => e.at_ms));
 }
 
 function lineText(window: MaintenanceWindow, now: number): string {
-  const head = `${window.words} at ${clock(leadAt(window), now)} · `;
+  const head = `${window.words} at ${clock(beganAt(window), now)} · `;
   if (!window.settled) {
     return `${head}holding alerts until ${clock(window.holds_until_ms, now)}.`;
   }
@@ -98,14 +101,20 @@ export function MaintenanceLines(props: {
 }) {
   if (props.windows.length === 0) return null;
   const now = props.now ?? Date.now();
+  const more = props.windows.length - MAX_LINES;
   return (
     <>
-      {props.windows.map((w) => (
+      {props.windows.slice(0, MAX_LINES).map((w) => (
         <p key={w.id} class="maint-line">
           <span>{lineText(w, now)}</span>{" "}
           <Link href={maintenanceHref(w.id)}>Show them</Link>
         </p>
       ))}
+      {more > 0 && (
+        <p class="maint-line maint-more">
+          {`And ${plural(more, "more maintenance window")}.`}
+        </p>
+      )}
     </>
   );
 }
