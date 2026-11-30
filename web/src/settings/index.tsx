@@ -43,6 +43,11 @@ export const PAGES: { title: string; href: string; sentence: string }[] = [
     sentence: "Recent runs and the provider's last error.",
   },
   {
+    title: "Rebuild",
+    href: "/settings/rebuild",
+    sentence: "Export this hub's configuration, to set up a new hub from it.",
+  },
+  {
     title: "Account and security",
     href: "/settings/account",
     sentence: "Change the password, make new recovery codes or sign out.",

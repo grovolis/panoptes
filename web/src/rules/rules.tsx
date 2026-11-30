@@ -49,6 +49,7 @@ const KINDS: Record<string, string> = {
   regex: "Pattern",
   stream: "Whole stream",
   fingerprint: "Issue pattern",
+  title: "Line title",
 };
 
 const PROBLEM = ruleState("problem");
@@ -67,7 +68,7 @@ function fieldOf(detail: string, kind: Kind): Field | null {
 }
 
 function describe(rule: Rule): string {
-  if (rule.kind === "regex") return rule.value;
+  if (rule.kind === "regex" || rule.kind === "title") return rule.value;
   if (rule.kind === "fingerprint" && rule.issue !== null) {
     return rule.issue.title;
   }
@@ -78,6 +79,8 @@ function Matches(props: { rule: Rule }) {
   const { rule } = props;
   if (rule.kind === "regex") return <code class="mono">{rule.value}</code>;
   if (rule.kind === "stream") return <span>Every line</span>;
+  // Written as the title of an issue's lines, with its placeholders.
+  if (rule.kind === "title") return <Pattern text={rule.value} />;
   if (rule.issue !== null) {
     return (
       <Link href={`/issues/${String(rule.issue.id)}`}>

@@ -81,22 +81,46 @@ function refusal(status: number, data: unknown): ApiError {
   return refused;
 }
 
-export async function api<T>(
+// Not async: a read the app makes lands in the same tick it always did.
+function send(
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
-  body?: unknown,
-  signal?: AbortSignal,
-): Promise<T> {
-  const headers: Record<string, string> = { Accept: "application/json" };
+  body: unknown,
+  signal: AbortSignal | undefined,
+  accept: string,
+): Promise<Response> {
+  const headers: Record<string, string> = { Accept: accept };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (csrf !== undefined) headers["X-CSRF-Token"] = csrf;
-  const response = await fetch(path, {
+  return fetch(path, {
     method,
     headers,
     credentials: "same-origin",
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     ...(signal === undefined ? {} : { signal }),
   });
+}
+
+async function readJson(response: Response): Promise<unknown> {
+  try {
+    return await response.json();
+  } catch {
+    return undefined;
+  }
+}
+
+function refused(path: string, response: Response, data: unknown): ApiError {
+  if (response.status === 401 && !SIGN_IN.has(path)) signedOut?.();
+  return refusal(response.status, data);
+}
+
+export async function api<T>(
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
+  path: string,
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
+  const response = await send(method, path, body, signal, "application/json");
   if (response.status === 204) return undefined as T;
 
   let data: unknown;
@@ -106,9 +130,21 @@ export async function api<T>(
     data = undefined;
   }
   if (isRecord(data) && typeof data.csrf === "string") csrf = data.csrf;
-  if (!response.ok) {
-    if (response.status === 401 && !SIGN_IN.has(path)) signedOut?.();
-    throw refusal(response.status, data);
-  }
+  if (!response.ok) throw refused(path, response, data);
   return data as T;
+}
+
+// A file the hub sends, with the name it suggests: the one place that reads a
+// response that is not JSON. A refusal is still the hub's JSON sentence.
+export async function apiFile(
+  method: "POST",
+  path: string,
+  body?: unknown,
+): Promise<{ blob: Blob; filename: string | null }> {
+  const response = await send(method, path, body, undefined, "*/*");
+  if (!response.ok) throw refused(path, response, await readJson(response));
+  const named = /filename="([^"\\]+)"/.exec(
+    response.headers.get("Content-Disposition") ?? "",
+  );
+  return { blob: await response.blob(), filename: named?.[1] ?? null };
 }
