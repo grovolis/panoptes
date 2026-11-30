@@ -19,6 +19,8 @@ from panoptes.model.spend import record_cap_events, spend_state, triage_gate, us
 from panoptes.model.status import status_of
 from panoptes.store.model import (
     ModelSettings,
+    bind_key,
+    forget_key,
     get_model_settings,
     key_name,
     month_cost_known,
@@ -26,7 +28,7 @@ from panoptes.store.model import (
     read_last_error,
     set_model_settings,
 )
-from panoptes.store.secrets import delete_secret, has_secret, put_secret
+from panoptes.store.secrets import has_secret, put_secret
 from panoptes.store.settings import InvalidSettings
 
 NO_SUCH_PRESET = "No such preset."
@@ -184,6 +186,7 @@ async def set_key(preset_id: str, request: Request) -> JSONResponse:
         await put_secret(
             conn, request.app.state.box, key_name(preset.id), key, request.app.state.clock()
         )
+        await bind_key(conn, preset.id)
     return JSONResponse({"key_set": True})
 
 
@@ -191,5 +194,5 @@ async def set_key(preset_id: str, request: Request) -> JSONResponse:
 async def delete_key(preset_id: str, request: Request) -> JSONResponse:
     preset = _known_preset(preset_id)
     async with request.app.state.engine.begin() as conn:
-        await delete_secret(conn, key_name(preset.id))
+        await forget_key(conn, preset.id)
     return JSONResponse({"key_set": False})
