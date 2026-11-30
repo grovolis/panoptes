@@ -642,3 +642,52 @@ def test_downgrading_0019_keeps_the_issues_their_children_their_indexes_and_thei
             " VALUES (1, 'observation', 'c', 'T', 'open', 1, 1, 1, 1, '[]')"
         )
         assert conn.execute("SELECT id FROM issues WHERE key = 'c'").fetchone() == (3,)
+
+
+def test_upgrading_to_0019_keeps_every_issue_its_children_and_its_ids(tmp_path: Path) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0018")
+    insert = (
+        "INSERT INTO issues (source_id, kind, key, title, status, first_seen_ms, last_seen_ms,"
+        " count, episode_started_ms, returns) VALUES (1, 'observation', ?, 'T', 'open', 1, 1, 1, 1,"
+        " '[]')"
+    )
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute(
+            "INSERT INTO sources (kind, name, config, created_ms, learning_until_ms)"
+            " VALUES ('docker_local', 'alpha', '{}', 1, 1)"
+        )
+        for key in ("a", "b", "c"):
+            conn.execute(insert, (key,))
+        conn.execute("DELETE FROM issues WHERE id = 3")
+        conn.execute("INSERT INTO issue_hours (issue_id, hour_ms, count) VALUES (1, 0, 7)")
+        conn.execute("INSERT INTO issue_hours (issue_id, hour_ms, count) VALUES (2, 0, 9)")
+        conn.execute("INSERT INTO alert_queue (issue_id, queued_ms) VALUES (2, 5)")
+        before = conn.execute("SELECT * FROM issues ORDER BY id").fetchall()
+    upgrade_to_head(db, KEY)
+    with closing(sqlite3.connect(db)) as conn, conn:
+        after = conn.execute(
+            "SELECT id, source_id, stream_id, kind, key, title, level, hard_rule, status, flapping,"
+            " during_learning, first_seen_ms, last_seen_ms, count, baseline_per_hour,"
+            " episode_started_ms, resolved_ms, escalated_ms, clear_runs, returns, muted_until_ms,"
+            " pin, severity, verdict, triaged_ms, topic FROM issues ORDER BY id"
+        ).fetchall()
+        assert after == before and [row[0] for row in after] == [1, 2]
+        assert conn.execute(
+            "SELECT issue_id, count FROM issue_hours ORDER BY issue_id"
+        ).fetchall() == [
+            (1, 7),
+            (2, 9),
+        ]
+        assert conn.execute("SELECT issue_id, queued_ms FROM alert_queue").fetchall() == [(2, 5)]
+        assert conn.execute(
+            "SELECT maintenance_id, maintenance_alert FROM issues ORDER BY id"
+        ).fetchall() == [(None, 0), (None, 0)]
+        # The id given out and deleted before the upgrade is not given out again.
+        conn.execute(insert, ("d",))
+        assert conn.execute("SELECT id FROM issues WHERE key = 'd'").fetchone() == (4,)
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("DELETE FROM issues WHERE id = 2")
+        assert conn.execute("SELECT issue_id FROM issue_hours").fetchall() == [(1,)]
+        assert conn.execute("SELECT count(*) FROM alert_queue").fetchone() == (0,)

@@ -176,7 +176,8 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     _remake_issues(maintenance=False)
-    op.drop_index("ix_maintenance_events_window_id", table_name="maintenance_events")
+    for name in ("window_id", "source_id", "stream_id"):
+        op.drop_index(f"ix_maintenance_events_{name}", table_name="maintenance_events")
     op.drop_table("maintenance_events")
     op.drop_index("ix_maintenance_windows_notification_id", table_name="maintenance_windows")
     op.drop_table("maintenance_windows")
