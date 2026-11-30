@@ -17,6 +17,7 @@ import traceback
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from datetime import UTC, tzinfo
 from pathlib import Path
 
 from sqlalchemy import ColumnElement, and_, delete, func, select, update
@@ -31,10 +32,18 @@ from panoptes.db.schema import (
     sources,
     streams,
 )
+from panoptes.digest.schedule import digest_zone
 from panoptes.notify.message import Item, ItemGroup, Message, Section
 from panoptes.pipeline.lifecycle import Status
+from panoptes.pipeline.maintenance import GRACE_MS
 from panoptes.store.buckets import source_wide
-from panoptes.store.notify import channels_for, create_notification, get_notification_settings
+from panoptes.store.maintenance import due_windows, mark_settled, settle_counts, unsettled_windows
+from panoptes.store.notify import (
+    NotificationSettings,
+    channels_for,
+    create_notification,
+    get_notification_settings,
+)
 from panoptes.store.views import source_label
 from panoptes.triage.response import tidy
 from panoptes.triage.severity import Severity
@@ -81,11 +90,11 @@ class AlertTally:
     errors: tuple[str, ...] = ()
 
 
-def _issue_link(base_url: str | None, issue_id: int) -> str | None:
+def issue_link(base_url: str | None, issue_id: int) -> str | None:
     return None if base_url is None else f"{base_url}/issues/{issue_id}"
 
 
-def _summary(issue: AlertIssue) -> str:
+def summary_of(issue: AlertIssue) -> str:
     return tidy(issue.summary, MAX_SUMMARY) or _NO_WORDS
 
 
@@ -95,14 +104,14 @@ def alert_message(
     """One place's alert: each issue's summary, likely cause and next step, at most ten of them,
     and, when the hub's address is known, a link to the issue, or for several a list of them."""
     if len(issues) == 1:
-        title = f"{place_name}: {_summary(issues[0])}"
+        title = f"{place_name}: {summary_of(issues[0])}"
     else:
         title = f"{len(issues)} problems on {place_name}"
     single = len(issues) == 1
     sections: list[Section] = []
     for issue in issues[:MAX_ISSUES]:
         sections += [
-            Section("Summary", _summary(issue), True),
+            Section("Summary", summary_of(issue), True),
             Section("Likely cause", tidy(issue.cause, MAX_CAUSE), True),
             Section("Next step", tidy(issue.next_step, MAX_NEXT_STEP), True),
         ]
@@ -111,7 +120,7 @@ def alert_message(
     if place_name != source_name:
         sections.append(Section(None, f"On {source_name}.", True))
     if single:
-        return Message(title, tuple(sections), _issue_link(base_url, issues[0].id), footer=FOOTER)
+        return Message(title, tuple(sections), issue_link(base_url, issues[0].id), footer=FOOTER)
     items: tuple[ItemGroup, ...] = ()
     if base_url is not None:
         # A link to each problem's page; a single problem's is the message's own link.
@@ -120,7 +129,7 @@ def alert_message(
             (
                 "Problems",
                 tuple(
-                    Item(_summary(issue), where, "", _issue_link(base_url, issue.id))
+                    Item(summary_of(issue), where, "", issue_link(base_url, issue.id))
                     for issue in issues[:MAX_ISSUES]
                 ),
             ),
@@ -128,7 +137,7 @@ def alert_message(
     return Message(title, tuple(sections), None, items=items, footer=FOOTER)
 
 
-def _where(place: AlertPlace) -> str:
+def where_of(place: AlertPlace) -> str:
     return place.name if place.name == place.source_name else f"{place.name} on {place.source_name}"
 
 
@@ -177,10 +186,10 @@ def merged_alert_message(places: Sequence[AlertPlace], base_url: str | None) -> 
     sections = [Section(None, _hosts_line(places), True)]
     for place, issue in found[:MAX_ISSUES]:
         sections += [
-            Section("Summary", _summary(issue), True),
+            Section("Summary", summary_of(issue), True),
             Section("Likely cause", tidy(issue.cause, MAX_CAUSE), True),
             Section("Next step", tidy(issue.next_step, MAX_NEXT_STEP), True),
-            Section(None, f"On {_where(place)}.", True),
+            Section(None, f"On {where_of(place)}.", True),
         ]
     if len(found) > MAX_ISSUES:
         sections.append(Section(None, f"And {len(found) - MAX_ISSUES} more.", False))
@@ -190,7 +199,7 @@ def merged_alert_message(places: Sequence[AlertPlace], base_url: str | None) -> 
             (
                 "Problems",
                 tuple(
-                    Item(_summary(issue), _where(place), "", _issue_link(base_url, issue.id))
+                    Item(summary_of(issue), where_of(place), "", issue_link(base_url, issue.id))
                     for place, issue in found[:MAX_ISSUES]
                 ),
             ),
@@ -207,7 +216,7 @@ def rollup_message(places: Sequence[AlertPlace], base_url: str | None) -> Messag
         where = place.name
         if place.name != place.source_name:
             where = f"{place.name} on {place.source_name}"
-        line = f"{where}: {_summary(place.issues[0])}"
+        line = f"{where}: {summary_of(place.issues[0])}"
         if len(place.issues) > 1:
             line += f" (and {len(place.issues) - 1} more)"
         sections.append(Section(None, line, True))
@@ -309,12 +318,16 @@ async def plan_alerts(engine: AsyncEngine, now_ms: int) -> AlertTally:
 
 async def _plan(conn: AsyncConnection, now_ms: int) -> AlertTally:
     settings = await get_notification_settings(conn)
+    channels = await channels_for(conn, "alert")
+    # First, so that what a window's message takes is gone from the queue read below and the
+    # message counts against the hour before anything else.
+    settled, settle_dropped = await _settle(conn, now_ms, settings, channels)
     places, dropped = await _read_queue(conn, now_ms)
     if dropped:
         await _dequeue(conn, dropped)
+    dropped_count = settle_dropped + len(dropped)
     if not places:
-        return AlertTally(dropped=len(dropped))
-    channels = await channels_for(conn, "alert")
+        return AlertTally(messages=settled, dropped=dropped_count)
     cool_down = 0
     # The cool-down is settled place by place before any merging, so that a topic never carries a
     # host into a message that does not name it.
@@ -332,7 +345,7 @@ async def _plan(conn: AsyncConnection, now_ms: int) -> AlertTally:
     room = settings.alerts_per_hour - await _sent_in_hour(conn, now_ms)
     held = [group for group in groups if group.held]
     fresh = sorted((group for group in groups if not group.held), key=lambda g: g.order)
-    messages = 0
+    messages = settled
     # The held places have waited longest, so they take the first free slot.
     if held and room > 0:
         waited = [place for group in held for place in group.places]
@@ -370,13 +383,67 @@ async def _plan(conn: AsyncConnection, now_ms: int) -> AlertTally:
     held_places = [place for group in held for place in group.places]
     for place in held_places:
         await _hold(conn, place.ids(), now_ms)
-    return AlertTally(messages, cool_down, len(held_places), len(dropped))
+    return AlertTally(messages, cool_down, len(held_places), dropped_count)
 
 
-async def _read_queue(conn: AsyncConnection, now_ms: int) -> tuple[list[_Place], list[int]]:
-    """The waiting issues by place, in the order a message lists them, and those to drop."""
+async def _settle(
+    conn: AsyncConnection, now_ms: int, settings: NotificationSettings, channels: Sequence[int]
+) -> tuple[int, int]:
+    """Each window past its end and grace told in one message when it held an alert back, with
+    the alerts it held that still stand; the messages made and the issues dropped."""
+    # Imported here because the message is built from this module's pieces.
+    from panoptes.notify.maintenance import maintenance_message
+
+    made = dropped_count = 0
+    zone = _zone(settings)
+    for window_id in await due_windows(conn, now_ms):
+        window = await settle_counts(conn, window_id)
+        # With its sources gone there is nothing to name; what it held goes out on its own.
+        if window.would_alert == 0 or not window.events:
+            await mark_settled(conn, window_id, now_ms, None)
+            continue
+        # Left for a pass with room; past its limit and grace its alerts go out as any other.
+        if settings.alerts_per_hour - await _sent_in_hour(conn, now_ms) <= 0:
+            continue
+        places, dropped = await _read_queue(conn, now_ms, window_id=window_id)
+        if dropped:
+            await _dequeue(conn, dropped)
+        dropped_count += len(dropped)
+        # Once its hold has lapsed, what it held has gone out on its own, and a summary now would
+        # only repeat those alerts.
+        if not places and now_ms >= window.limit_ms + GRACE_MS:
+            await mark_settled(conn, window_id, now_ms, None)
+            continue
+        message = maintenance_message(
+            window, [place.shown() for place in places], settings.base_url, zone=zone
+        )
+        notification_id = await _notify(
+            conn, message, now_ms, channels, places, source_id=None, stream_id=None
+        )
+        await mark_settled(conn, window_id, now_ms, notification_id)
+        made += 1
+    return made, dropped_count
+
+
+def _zone(settings: NotificationSettings) -> tzinfo:
+    # The setting is checked when it is written, but the zones on the machine can change under
+    # it with an upgrade, and a zone that cannot be read must never keep every alert waiting.
+    try:
+        return digest_zone(settings.digest_timezone)
+    except KeyError, ValueError, OSError:
+        return UTC
+
+
+async def _read_queue(
+    conn: AsyncConnection, now_ms: int, *, window_id: int | None = None
+) -> tuple[list[_Place], list[int]]:
+    """The waiting issues by place, in the order a message lists them, and those to drop; with
+    `window_id`, only those that window links, whether or not it is settled."""
     q, i = alert_queue.c, issues.c
-    rows = await conn.execute(
+    unsettled: set[int] = set()
+    if window_id is None:
+        unsettled = {r.id for r in await conn.execute(unsettled_windows(now_ms))}
+    query = (
         select(
             q.issue_id,
             q.queued_ms,
@@ -389,6 +456,7 @@ async def _read_queue(conn: AsyncConnection, now_ms: int) -> tuple[list[_Place],
             i.muted_until_ms,
             i.verdict,
             i.topic,
+            i.maintenance_id,
             func.lower(i.topic).label("topic_key"),
             source_wide(i).label("source_wide"),
             sources.c.kind.label("source_kind"),
@@ -400,6 +468,9 @@ async def _read_queue(conn: AsyncConnection, now_ms: int) -> tuple[list[_Place],
         .outerjoin(streams, streams.c.id == i.stream_id)
         .order_by(i.hard_rule.desc(), q.queued_ms, q.issue_id)
     )
+    if window_id is not None:
+        query = query.where(i.maintenance_id == window_id)
+    rows = await conn.execute(query)
     places: dict[tuple[int, int | None], _Place] = {}
     dropped: list[int] = []
     for row in rows:
@@ -409,6 +480,10 @@ async def _read_queue(conn: AsyncConnection, now_ms: int) -> tuple[list[_Place],
             or row.status == Status.RESOLVED
         ):
             dropped.append(row.issue_id)
+            continue
+        # Left in the queue as it is, neither held nor dropped, while its window is open; past the
+        # window's limit and grace it is an ordinary alert again, settled or not.
+        if row.maintenance_id in unsettled:
             continue
         key = (row.source_id, row.stream_id)
         place = places.get(key)
@@ -493,9 +568,9 @@ async def _notify(
     *,
     source_id: int | None,
     stream_id: int | None,
-) -> None:
+) -> int | None:
     ids = [issue_id for place in places for issue_id in place.ids()]
-    await create_notification(
+    notification_id = await create_notification(
         conn,
         "alert",
         message,
@@ -506,6 +581,7 @@ async def _notify(
         issues=dict.fromkeys(ids, "sent"),
     )
     await _dequeue(conn, ids)
+    return notification_id
 
 
 async def _hold(conn: AsyncConnection, issue_ids: Sequence[int], now_ms: int) -> None:

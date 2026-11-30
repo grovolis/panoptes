@@ -78,6 +78,7 @@ class StoredIssue:
     state: IssueState
     muted_until_ms: int | None
     severity: str | None
+    maintenance_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -569,7 +570,9 @@ def _stored(row: Any) -> StoredIssue:
         returns=tuple(int(r) for r in row.returns),
         clear_runs=row.clear_runs,
     )
-    return StoredIssue(row.id, row.kind, row.key, state, row.muted_until_ms, row.severity)
+    return StoredIssue(
+        row.id, row.kind, row.key, state, row.muted_until_ms, row.severity, row.maintenance_id
+    )
 
 
 _ISSUE_COLUMNS = (
@@ -578,6 +581,7 @@ _ISSUE_COLUMNS = (
     issues.c.key,
     issues.c.muted_until_ms,
     issues.c.severity,
+    issues.c.maintenance_id,
     *(issues.c[name] for name in _STATE_COLUMNS),
 )
 
