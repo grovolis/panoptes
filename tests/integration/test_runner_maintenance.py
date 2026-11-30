@@ -206,6 +206,39 @@ async def test_info_failure_keeps_facts_and_makes_no_event(hosts: Hosts) -> None
     assert (event.kind, event.at_ms) == ("docker_upgraded", T0 + 10 * MIN)
 
 
+async def test_a_host_whose_facts_never_read_still_reports_a_cluster(hosts: Hosts) -> None:
+    apps = four(hosts.alpha)
+    hosts.alpha.info_status = 403
+    await hosts.run(T0)
+    assert await hosts.facts(hosts.alpha_id) is None
+
+    for n, app in enumerate(apps):
+        app.started_at = started(T0 + 20 * MIN + n * 10_000)
+    assert (await hosts.run(T0 + 30 * MIN)).errors == ()
+
+    [event] = await hosts.events()
+    assert (event.kind, event.at_ms, event.detail) == (
+        "docker_restarted",
+        T0 + 20 * MIN,
+        {"containers": "4"},
+    )
+
+
+async def test_streams_from_before_the_migration_make_no_event(hosts: Hosts) -> None:
+    apps = four(hosts.alpha)
+    await hosts.run(T0)
+    # As a database migrated to 0019 holds them: no start time and no facts yet.
+    async with hosts.engine.begin() as conn:
+        await conn.execute(sa.update(schema.streams).values(started_ms=None))
+        await conn.execute(sa.update(schema.sources).values(facts=None))
+    for n, app in enumerate(apps):
+        app.started_at = started(T0 + 20 * MIN + n * 10_000)
+
+    await hosts.run(T0 + 30 * MIN)
+
+    assert await hosts.events() == []
+
+
 async def test_late_detection_links_issues_seen_before(hosts: Hosts) -> None:
     apps = four(hosts.alpha)
     db = container(hosts.beta, "db")
@@ -401,21 +434,35 @@ async def test_stopped_fallout_resolves_after_grace(hosts: Hosts) -> None:
 
 
 async def test_fallout_seen_late_waits_grace_since_last_seen(hosts: Hosts) -> None:
-    db, _ = await _upgraded_with_fallout(hosts)
-    log(db, T0 + 58 * MIN, "ERROR upstream refused the connection")
+    db, issue_id = await _upgraded_with_fallout(hosts)
+    log(db, T0 + 50 * MIN, "ERROR upstream refused the connection")
 
-    await hosts.run(T0 + 60 * MIN)
+    # Last seen at T0 + 52 min, the pass that read it, inside the window's grace.
+    await hosts.run(T0 + 52 * MIN)
+    await hosts.run(T0 + 61 * MIN + 59_000)
     [issue] = await hosts.issues(hosts.beta_id)
     assert issue.status != "resolved"
 
-    # An issue is last seen at the pass that read it, so the grace runs from T0 + 60 min.
-    await hosts.run(T0 + 69 * MIN + 59_000)
-    [issue] = await hosts.issues(hosts.beta_id)
-    assert issue.status != "resolved"
-
-    await hosts.run(T0 + 70 * MIN)
+    await hosts.run(T0 + 62 * MIN)
     [issue] = await hosts.issues(hosts.beta_id)
     assert issue.status == "resolved"
+    [event] = await _resolved_detail(hosts, issue_id)
+    assert event.detail == {"by": "maintenance"}
+
+
+async def test_fallout_still_happening_after_the_window_keeps_its_full_wait(
+    hosts: Hosts,
+) -> None:
+    db, _ = await _upgraded_with_fallout(hosts)
+    # Still logging after the window's end and grace (T0 + 55 min), so it is not the window's
+    # fallout that stopped and keeps the ordinary wait however long it then stays quiet.
+    log(db, T0 + 58 * MIN, "ERROR upstream refused the connection")
+    await hosts.run(T0 + 60 * MIN)
+
+    await hosts.run(T0 + 4 * H)
+
+    [issue] = await hosts.issues(hosts.beta_id)
+    assert issue.status != "resolved"
 
 
 async def test_fallout_not_resolved_before_window_end_plus_grace(hosts: Hosts) -> None:

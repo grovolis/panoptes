@@ -8,7 +8,7 @@ The agent is a read-only relay. The hub connects to it over HTTPS, sends the hos
 
 | Request | What the hub reads |
 |---|---|
-| `GET /info` | the Docker host's name and version |
+| `GET /info` | the Docker host's name, Docker version and kernel version |
 | `GET /containers/json` | the containers, with only `all` |
 | `GET /containers/{id}/json` | one container's state, without its environment variables |
 | `GET /containers/{id}/logs` | one container's logs, with only `stdout`, `stderr`, `timestamps`, `since`, `until` and `tail`, and never `follow` |
@@ -18,6 +18,8 @@ Everything else is answered by the agent itself and never reaches Docker: anothe
 The agent never starts, stops, creates, changes or removes anything, takes the environment variables out of a container's state before answering, since they often hold that container's own secrets and the hub never reads them, never opens a stream that stays open, and keeps no logs or Docker data. It writes nothing but its own key and certificate, and the hashes of tokens the hub has revoked (see [The files in /data](#the-files-in-data)). Its own log holds its start, with the fingerprint; one line for each refused request, with its kind and the address it came from; the line that locks an address out after ten wrong tokens; the hub's revocation of its token, or the failure to record one in `/data`; one line when Docker does not answer it and one when Docker stops answering part-way through a reply, each naming only the kind of failure; and the warnings of Uvicorn, the server it runs in, such as the line for a reply it had to cut short. It never holds a token or anything Docker said.
 
 On the build machine the agent uses about 35 MiB of memory at idle; the smoke test fails the image above 80 MiB.
+
+The hub reads `GET /info` from each Docker host every pass, for the Docker and kernel versions it uses to tell an upgrade or a reboot from other trouble; it is the read in the table above, so the agent allows nothing it did not.
 
 ## Adding a host
 
@@ -119,7 +121,7 @@ Instead of mounting the Docker socket, you can run a socket proxy beside the age
       PANOPTES_DOCKER_HOST: tcp://socket-proxy:2375
 ```
 
-and remove the `/var/run/docker.sock` line. The proxy must allow `GET` requests to `/info` and `/containers`, and nothing else is needed. `PANOPTES_DOCKER_HOST` takes `unix://` and a socket's path, or `tcp://` and a host and port; the agent refuses to start with anything else, with a sentence that does not repeat the value, since an address can hold a password. The proxy then limits what a flaw in the agent could do, and the agent still filters what the hub may ask.
+and remove the `/var/run/docker.sock` line. The proxy must allow `GET` requests to `/info` and `/containers`, and nothing else is needed. A proxy that refuses `/info` leaves the host without its version facts, so an upgrade or a reboot is not told as one, though its containers' restarts are still seen. `PANOPTES_DOCKER_HOST` takes `unix://` and a socket's path, or `tcp://` and a host and port; the agent refuses to start with anything else, with a sentence that does not repeat the value, since an address can hold a password. The proxy then limits what a flaw in the agent could do, and the agent still filters what the hub may ask.
 
 ## When something goes wrong
 

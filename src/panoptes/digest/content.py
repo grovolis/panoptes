@@ -148,6 +148,9 @@ async def _windows(conn: AsyncConnection, start_ms: int, end_ms: int) -> list[Di
     found = []
     for window_id in list(ids):
         counted = await settle_counts(conn, window_id)
+        # A window nothing followed explains nothing, so it is no news of its own.
+        if counted.began == 0:
+            continue
         found.append(
             DigestWindow(
                 counted.id,

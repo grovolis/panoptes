@@ -234,6 +234,35 @@ test("shows the issue as the design lays it out", async () => {
   expect(said(history)).toEqual(["Got worse", "First seen"]);
 });
 
+test("issue page shows After line", async () => {
+  open(
+    detail({
+      maintenance: { id: 3, words: "the Docker upgrade on <i>alpha</i>" },
+    }),
+  );
+  await screen.findByRole("heading", {
+    level: 1,
+    name: "Device not responding",
+  });
+  const after = document.querySelector<HTMLElement>(".maint-after");
+  expect(after).toHaveTextContent(
+    "After the Docker upgrade on <i>alpha</i>. Show its issues",
+  );
+  expect(after?.querySelector("i")).toBeNull();
+  expect(
+    within(after as HTMLElement).getByRole("link", { name: "Show its issues" }),
+  ).toHaveAttribute("href", "/issues?maintenance=3&group=none");
+});
+
+test("an issue no maintenance explains has no After line", async () => {
+  open(detail({ maintenance: null }));
+  await screen.findByRole("heading", {
+    level: 1,
+    name: "Device not responding",
+  });
+  expect(document.querySelector(".maint-after")).toBeNull();
+});
+
 test("says when a backlog was logged beside when it was seen", async () => {
   const logged = new Date(2026, 9, 15, 22, 33).getTime();
   open(

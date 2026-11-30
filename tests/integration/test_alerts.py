@@ -930,7 +930,7 @@ async def test_settle_sends_one_message_and_dequeues(engine: AsyncEngine, place:
     assert await covered(engine, message.id) == {a: "sent", b: "sent"}
     assert await rows(engine, schema.alert_queue) == []
     _, body = render(Message.from_json(message.message), "text")
-    assert "3 issues began on 1 host in the 15 minutes after; 1 have stopped" in body
+    assert "3 issues began on 1 host while it lasted; 1 have stopped" in body
     assert "Still happening:" in body
     row = await window_row(engine, window)
     assert (row.settled_ms, row.notification_id) == (SETTLE, message.id)
@@ -1024,7 +1024,7 @@ async def test_settle_leaves_out_muted_and_counts_owner_resolved(
     assert await covered(engine, message.id) == {still: "sent"}
     assert await rows(engine, schema.alert_queue) == []
     _, body = render(Message.from_json(message.message), "text")
-    assert "3 issues began on 1 host in the 15 minutes after; 1 have stopped" in body
+    assert "3 issues began on 1 host while it lasted; 1 have stopped" in body
 
 
 async def test_settle_after_the_alerts_went_out_says_all_stopped(

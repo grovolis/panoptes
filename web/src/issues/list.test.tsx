@@ -2356,6 +2356,121 @@ test("a topic in the address narrows the list and says how to widen it", async (
   ).toHaveAttribute("href", "/issues?group=none");
 });
 
+test("issues list reads maintenance filter from the address", async () => {
+  const fetched = open(
+    () =>
+      page([
+        row({
+          id: 9,
+          title: "Connection lost",
+          status: "resolved",
+          maintenance: { id: 3, words: "the Docker upgrade on <b>alpha</b>" },
+        }),
+      ]),
+    "/issues?maintenance=3&group=none",
+  );
+  await rowWords("Connection lost");
+  const asked = query(fetched.to("GET /api/issues")[0] as Call);
+  expect(asked.maintenance).toBe("3");
+  expect(asked.bucket).toBeUndefined();
+  const note = screen.getByText(/Only issues after/);
+  expect(note).toHaveTextContent(
+    "Only issues after the Docker upgrade on <b>alpha</b>, open and resolved.",
+  );
+  expect(note.querySelector("b b")).toBeNull();
+  expect(
+    within(note).getByRole("link", { name: "Show every issue" }),
+  ).toHaveAttribute("href", "/issues?group=none");
+});
+
+test("with no row on the page, the filter line names the window from the last day's", async () => {
+  const at = Date.now() - 30 * MIN;
+  open(
+    () => page([], { totals: { ...TOTALS, open: 0 } }),
+    "/issues?maintenance=3&group=none",
+    streamsDashboard(),
+    {
+      "GET /api/maintenance": {
+        body: {
+          windows: [
+            {
+              id: 3,
+              start_ms: at,
+              end_ms: at + MIN,
+              holds_until_ms: at + 11 * MIN,
+              settled: true,
+              events: [],
+              more_events: 0,
+              began: 0,
+              stopped: 0,
+              still: 0,
+              words: "Docker upgraded on alpha",
+            },
+          ],
+        },
+      },
+    },
+  );
+  const note = await screen.findByText(/Only issues of the window when/);
+  expect(note).toHaveTextContent(
+    "Only issues of the window when Docker upgraded on alpha, open and resolved.",
+  );
+  expect(
+    await screen.findByText("No issues match these filters."),
+  ).toBeInTheDocument();
+});
+
+test("without a row or a window, the filter line names no window", async () => {
+  open(() => page([]), "/issues?maintenance=9&group=none");
+  expect(
+    await screen.findByText(
+      /Only issues after one window of maintenance, open and resolved\./,
+    ),
+  ).toBeInTheDocument();
+});
+
+test("grouped by what to do, a maintenance filter still reads one list", async () => {
+  const fetched = open(
+    () => page([row({ id: 9, title: "Connection lost" })]),
+    "/issues?maintenance=3",
+  );
+  await rowWords("Connection lost");
+  const reads = fetched.to("GET /api/issues").map(query);
+  expect(reads.every((r) => r.maintenance === "3")).toBe(true);
+  expect(reads.some((r) => r.bucket !== undefined)).toBe(false);
+});
+
+test("the head shows the maintenance lines under the since line", async () => {
+  const at = Date.now() - 30 * MIN;
+  open(() => page([row()]), "/issues?group=none", streamsDashboard(), {
+    "GET /api/maintenance": {
+      body: {
+        windows: [
+          {
+            id: 3,
+            start_ms: at,
+            end_ms: at + MIN,
+            holds_until_ms: at + 11 * MIN,
+            settled: true,
+            events: [],
+            more_events: 0,
+            began: 2,
+            stopped: 1,
+            still: 1,
+            words: "Docker upgraded on alpha",
+          },
+        ],
+      },
+    },
+  });
+  const line = await waitFor(() => {
+    const found = document.querySelector<HTMLElement>(".ihead .maint-line");
+    if (found === null) throw new Error("no maintenance line");
+    return found;
+  });
+  expect(line).toHaveTextContent("· 2 issues began, 1 stopped. Show them");
+});
+
 test("resolving a row with related issues offers to resolve them too", async () => {
   let reads = 0;
   const fetched = open(

@@ -15,6 +15,7 @@ from panoptes.pipeline.maintenance import (
     FoundEvent,
     Span,
     clean_fact,
+    event_words,
     fit,
 )
 
@@ -34,6 +35,38 @@ class EventRef:
     # The source's own name, which is what the owner typed and what Strict hides.
     host: str
     detail: Mapping[str, str]
+
+
+# The most windows a listing reads, newest kept, so that a flapping host cannot grow a response.
+MAX_WINDOWS = 50
+# The most events a window lists, the rest counted, so that a flapping host cannot grow it.
+MAX_VIEW_EVENTS = 10
+
+
+@dataclass(frozen=True)
+class EventView:
+    kind: str
+    words: str
+    source_id: int
+    host: str
+    at_ms: int
+
+
+@dataclass(frozen=True)
+class WindowView:
+    id: int
+    start_ms: int
+    end_ms: int
+    # Until this it holds alerts back, if nothing settles it first.
+    holds_until_ms: int
+    settled: bool
+    events: Sequence[EventView]
+    more_events: int
+    began: int
+    stopped: int
+    still: int
+    # The lead event's words, which are the line the overview shows for the window.
+    words: str
 
 
 @dataclass(frozen=True)
@@ -164,6 +197,12 @@ async def record_events(
     return touched
 
 
+def _queued() -> ColumnElement[bool]:
+    # The flag belongs to the window the issue is linked to, so a new link starts it afresh from
+    # whether an alert is waiting now, never from what an earlier window held.
+    return issues.c.id.in_(select(alert_queue.c.issue_id))
+
+
 async def link_window(conn: AsyncConnection, window_id: int) -> int:
     window = (
         await conn.execute(
@@ -190,7 +229,7 @@ async def link_window(conn: AsyncConnection, window_id: int) -> int:
             or_(issues.c.maintenance_id.is_(None), issues.c.maintenance_id != window_id),
             _reaches(issues.c.source_id, window_id),
         )
-        .values(maintenance_id=window_id)
+        .values(maintenance_id=window_id, maintenance_alert=_queued())
     )
     await conn.execute(
         update(issues)
@@ -231,7 +270,12 @@ async def link_issue(
         )
         return None
     await conn.execute(
-        update(issues).where(issues.c.id == issue_id).values(maintenance_id=window_id)
+        update(issues)
+        .where(
+            issues.c.id == issue_id,
+            or_(issues.c.maintenance_id.is_(None), issues.c.maintenance_id != window_id),
+        )
+        .values(maintenance_id=window_id, maintenance_alert=_queued())
     )
     return int(window_id)
 
@@ -287,9 +331,12 @@ async def due_windows(conn: AsyncConnection, now_ms: int) -> list[int]:
     return [r.id for r in rows]
 
 
-async def _window_events(conn: AsyncConnection, window_id: int) -> list[EventRef]:
+async def _events_of(
+    conn: AsyncConnection, window_ids: Collection[int]
+) -> dict[int, list[EventRef]]:
     rows = await conn.execute(
         select(
+            maintenance_events.c.window_id,
             maintenance_events.c.kind,
             maintenance_events.c.at_ms,
             maintenance_events.c.source_id,
@@ -297,19 +344,33 @@ async def _window_events(conn: AsyncConnection, window_id: int) -> list[EventRef
             sources.c.name.label("source_name"),
         )
         .join(sources, sources.c.id == maintenance_events.c.source_id)
-        .where(maintenance_events.c.window_id == window_id)
+        .where(maintenance_events.c.window_id.in_(window_ids))
         .order_by(maintenance_events.c.at_ms, maintenance_events.c.id)
     )
-    return [
-        EventRef(
-            r.kind,
-            r.at_ms,
-            r.source_id,
-            r.source_name,
-            {k: v for k, v in (r.detail or {}).items() if isinstance(v, str)},
+    found: dict[int, list[EventRef]] = {}
+    for r in rows:
+        found.setdefault(r.window_id, []).append(
+            EventRef(
+                r.kind,
+                r.at_ms,
+                r.source_id,
+                r.source_name,
+                {k: v for k, v in (r.detail or {}).items() if isinstance(v, str)},
+            )
         )
-        for r in rows
-    ]
+    return found
+
+
+def _count_columns() -> tuple[Any, ...]:
+    # The one counting rule, which the settled message and the listing both use, so that the two
+    # never tell different sums.
+    resolved = issues.c.status == Status.RESOLVED
+    return (
+        func.count(),
+        func.coalesce(func.sum(case((resolved, 1), else_=0)), 0),
+        func.count(func.distinct(issues.c.source_id)),
+        func.coalesce(func.sum(case((issues.c.maintenance_alert, 1), else_=0)), 0),
+    )
 
 
 async def settle_counts(conn: AsyncConnection, window_id: int) -> SettledWindow:
@@ -318,21 +379,13 @@ async def settle_counts(conn: AsyncConnection, window_id: int) -> SettledWindow:
             select(maintenance_windows.c.limit_ms).where(maintenance_windows.c.id == window_id)
         )
     ).scalar_one()
-    resolved = issues.c.status == Status.RESOLVED
     counts = (
-        await conn.execute(
-            select(
-                func.count(),
-                func.coalesce(func.sum(case((resolved, 1), else_=0)), 0),
-                func.count(func.distinct(issues.c.source_id)),
-                func.coalesce(func.sum(case((issues.c.maintenance_alert, 1), else_=0)), 0),
-            ).where(issues.c.maintenance_id == window_id)
-        )
+        await conn.execute(select(*_count_columns()).where(issues.c.maintenance_id == window_id))
     ).one()
     began, stopped, hosts, would_alert = (int(value) for value in counts)
     return SettledWindow(
         id=window_id,
-        events=tuple(await _window_events(conn, window_id)),
+        events=tuple((await _events_of(conn, [window_id])).get(window_id, [])),
         began=began,
         stopped=stopped,
         still=began - stopped,
@@ -350,3 +403,71 @@ async def mark_settled(
         .where(maintenance_windows.c.id == window_id)
         .values(settled_ms=now_ms, notification_id=notification_id)
     )
+    # A settled window holds nothing back any more, so its flags must not count again later.
+    await conn.execute(
+        update(issues).where(issues.c.maintenance_id == window_id).values(maintenance_alert=False)
+    )
+
+
+def _lead(events: Sequence[EventRef]) -> EventRef:
+    # A host-wide event explains the window better than one container's restart.
+    return next((e for e in events if e.kind in HOST_WIDE), events[0])
+
+
+async def read_windows(conn: AsyncConnection, *, now_ms: int, hours: int) -> list[WindowView]:
+    w = maintenance_windows.c
+    rows = (
+        await conn.execute(
+            select(w.id, w.start_ms, w.end_ms, w.settled_ms)
+            .where(
+                w.end_ms >= now_ms - hours * 3_600_000,
+                w.start_ms <= now_ms,
+                # A window that linked no issue explains nothing, so it is no line of its own; the
+                # lanes still mark its hour from its events.
+                exists().where(issues.c.maintenance_id == w.id),
+            )
+            .order_by(w.start_ms.desc(), w.id.desc())
+            .limit(MAX_WINDOWS)
+        )
+    ).all()
+    ids = [row.id for row in rows]
+    # Three queries whatever the number of windows: the overview reads this on every poll.
+    counted = {
+        r.maintenance_id: tuple(int(v) for v in r[1:3])
+        for r in await conn.execute(
+            select(issues.c.maintenance_id, *_count_columns())
+            .where(issues.c.maintenance_id.in_(ids))
+            .group_by(issues.c.maintenance_id)
+        )
+    }
+    events_by_window = await _events_of(conn, ids)
+    found: list[WindowView] = []
+    for row in rows:
+        all_events = events_by_window.get(row.id, [])
+        # A window whose sources are gone explains nothing.
+        if not all_events:
+            continue
+        began, stopped = counted.get(row.id, (0, 0))
+        lead = _lead(all_events)
+        shown = all_events[:MAX_VIEW_EVENTS]
+        found.append(
+            WindowView(
+                id=row.id,
+                start_ms=row.start_ms,
+                end_ms=row.end_ms,
+                holds_until_ms=row.end_ms + GRACE_MS,
+                settled=row.settled_ms is not None,
+                events=[
+                    EventView(
+                        e.kind, event_words(e.kind, e.detail, e.host), e.source_id, e.host, e.at_ms
+                    )
+                    for e in shown
+                ],
+                more_events=len(all_events) - len(shown),
+                began=began,
+                stopped=stopped,
+                still=began - stopped,
+                words=event_words(lead.kind, lead.detail, lead.host),
+            )
+        )
+    return found

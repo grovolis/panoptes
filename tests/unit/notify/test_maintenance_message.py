@@ -42,7 +42,7 @@ def test_message_names_event_counts_and_still() -> None:
     assert title == m.title
     assert body.split("\n\n") == [
         "Docker upgraded 1.0.0 → 1.1.0 on alpha at 11:08",
-        "5 issues began on 2 hosts in the 15 minutes after; 4 have stopped and were resolved.",
+        "5 issues began on 2 hosts while it lasted; 4 have stopped and were resolved.",
         "Still happening:\nbridge on beta: The bridge keeps disconnecting.",
         f"{BASE}/issues/7",
     ]
@@ -61,7 +61,7 @@ def test_message_all_stopped() -> None:
     _, body = render(m, "text")
     assert body.split("\n\n") == [
         "Docker upgraded 1.0.0 → 1.1.0 on alpha at 11:08",
-        "1 issue began on 1 host in the 15 minutes after; 1 have stopped and were resolved.",
+        "1 issue began on 1 host while it lasted; 1 have stopped and were resolved.",
         "All 1 have stopped.",
     ]
     assert m.items == ()

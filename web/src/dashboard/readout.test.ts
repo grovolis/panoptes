@@ -48,6 +48,7 @@ test("one line is not lines, and none is still a count", () => {
 test.each<[LaneMark, string, string]>([
   ["now", "Needed attention", "warm"],
   ["earlier", "An issue was open", "quiet"],
+  ["maintenance", "Maintenance", "quiet"],
   ["alerted", "Alert sent, since resolved", "quiet"],
   ["down", "Unreachable", "red"],
 ])("mark %s reads %s", (mark, state, tone) => {
