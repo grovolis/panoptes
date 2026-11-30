@@ -449,7 +449,13 @@ async def _run_sources(
         resolve_after_ms=settings.resolve_after_hours * _HOUR_MS,
     )
     run = _Run(
-        engine, settings, policy, Redactor(literals=held), lease.started_ms, lease, on_listed
+        engine,
+        settings,
+        policy,
+        Redactor(literals=held.whole, token_literals=held.parts),
+        lease.started_ms,
+        lease,
+        on_listed,
     )
     for source in stored:
         await _run_source(run, source, sources[source.id], tally)

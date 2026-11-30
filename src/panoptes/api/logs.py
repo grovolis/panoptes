@@ -148,7 +148,8 @@ def _events(
 async def _redactor(request: Request) -> Redactor:
     state = request.app.state
     async with state.engine.connect() as conn:
-        return Redactor(literals=await held_secrets(conn, state.box))
+        held = await held_secrets(conn, state.box)
+    return Redactor(literals=held.whole, token_literals=held.parts)
 
 
 async def _read(

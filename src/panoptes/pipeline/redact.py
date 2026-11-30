@@ -35,9 +35,9 @@ it is applied:
    is lost; then the others run again over what it added.
 
 Around these rules, two more. A secret the hub holds itself (a provider key, a token, a channel's
-address, its password and the parts of its path that look like tokens), given as `literals`, goes
-first as a whole token wherever it appears, whatever its shape; the runner and the logs view
-pass them, and a pure use passes none. And once the rules have settled, a word holding `%3D`,
+address, its password), given as `literals`, goes first wherever it appears, whatever its shape,
+and the parts of an address's path and query that look like tokens, `token_literals`, as whole
+tokens; the runner and the logs view pass them, and a pure use passes none. And once the rules have settled, a word holding `%3D`,
 `%3A` or `%26` is read decoded once, and replaced by that redacted form when it loses something
 there, since a URL-encoded body or query hides its pairs and credentials from the rules above.
 
@@ -234,13 +234,14 @@ def _decoded(text: str) -> str:
 MIN_LITERAL = 12
 
 
-def _literal_pattern(literals: Iterable[str]) -> re.Pattern[str] | None:
+def _literal_pattern(literals: Iterable[str], *, whole_tokens: bool) -> re.Pattern[str] | None:
     kept = sorted({value for value in literals if len(value) >= MIN_LITERAL}, key=len, reverse=True)
     if not kept:
         return None
-    # A whole token only, never inside a longer word.
     alternatives = "|".join(re.escape(value) for value in kept)
-    return re.compile(rf"(?<![A-Za-z0-9])(?:{alternatives})(?![A-Za-z0-9])")
+    if whole_tokens:
+        return re.compile(rf"(?<![A-Za-z0-9])(?:{alternatives})(?![A-Za-z0-9])")
+    return re.compile(alternatives)
 
 
 def _whole(found: re.Match[str]) -> str:
@@ -248,7 +249,12 @@ def _whole(found: re.Match[str]) -> str:
 
 
 class Redactor:
-    def __init__(self, extra_patterns: Sequence[str] = (), literals: Iterable[str] = ()) -> None:
+    def __init__(
+        self,
+        extra_patterns: Sequence[str] = (),
+        literals: Iterable[str] = (),
+        token_literals: Iterable[str] = (),
+    ) -> None:
         if isinstance(extra_patterns, str):
             raise TypeError("extra_patterns is a sequence of patterns, not one pattern")
         compiled = []
@@ -261,13 +267,16 @@ class Redactor:
                 raise ValueError(f"invalid redaction pattern {pattern!r}: not a string")
             compiled.append(regex)
         self._extra: tuple[re.Pattern[str], ...] = tuple(compiled)
-        # The secrets the hub itself holds, which a log can print whole in any form.
-        self._literals = _literal_pattern(literals)
+        # The secrets the hub itself holds, which a log can print in any form, glued to anything,
+        # and the token-like parts of its addresses, which go only as whole tokens.
+        self._literals = _literal_pattern(literals, whole_tokens=False)
+        self._token_literals = _literal_pattern(token_literals, whole_tokens=True)
 
     def redact(self, text: str) -> str:
         try:
-            if self._literals is not None:
-                text = self._literals.sub(REDACTED, text)
+            for held in (self._literals, self._token_literals):
+                if held is not None:
+                    text = held.sub(REDACTED, text)
             text = _settled(text)
             decoded = _decoded(text)
             if decoded != text:

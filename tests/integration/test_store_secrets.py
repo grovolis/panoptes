@@ -19,6 +19,7 @@ from panoptes.store.secrets import (
     get_secret,
     has_secret,
     held_secrets,
+    looks_secret,
     put_secret,
 )
 
@@ -203,19 +204,33 @@ async def test_only_the_parts_of_an_address_that_look_secret_are_held(
     engine: AsyncEngine, box: SecretBox
 ) -> None:
     token = "Xk7" + "q2Lm9Pw4Rt8Zv3Nc"
+    letters = "QwErTy" + "UiOpAsDfGhJk"  # mixed case with no digit, as base62 tokens often are
+    key = "synthetic-provider-" + "key-0042"
     async with engine.begin() as conn:
         await put_secret(conn, box, "channel_url.1", "json://n8n.lan:5678/webhook/notifications", 1)
         await put_secret(conn, box, "channel_url.2", f"json://hooks.example.test/hook/{token}", 1)
+        await put_secret(conn, box, "channel_url.3", f"json://hooks.example.test/t/{letters}", 1)
         await put_secret(conn, box, "heartbeat_url", f"https://ping.example.test/x?key={token}2", 1)
+        await put_secret(conn, box, "provider_key.custom", key, 1)
         held = await held_secrets(conn, box)
-    redactor = Redactor(literals=held)
+    redactor = Redactor(literals=held.whole, token_literals=held.parts)
     # An ordinary word in a channel's path is not a secret, and stays in every log line.
     assert redactor.redact("Sending notifications to 3 subscribers") == (
         "Sending notifications to 3 subscribers"
     )
-    assert "notifications" not in held and "webhook/notifications" not in held
+    assert "notifications" not in held.parts and "webhook" not in held.parts
     # A random token in a path or a query is, wherever a line prints it.
     assert redactor.redact(f"POST /hook/{token} failed") == f"POST /hook/{REDACTED} failed"
+    assert redactor.redact(f"POST /t/{letters} failed") == f"POST /t/{REDACTED} failed"
     assert redactor.redact(f"ping key={token}2 sent") == f"ping key={REDACTED} sent"
-    # Matched as a whole token, never inside a longer word.
+    # A part of an address only as a whole token; a held secret even glued to others.
     assert redactor.redact(f"id x{token}y") == f"id x{token}y"
+    assert redactor.redact(f"auth x{key}y") == f"auth x{REDACTED}y"
+
+
+def test_a_lower_case_word_under_24_is_not_a_token() -> None:
+    assert not looks_secret("homeassistant-notify")
+    assert not looks_secret("notifications")
+    assert looks_secret("QwErTyUiOpAsDfGh")
+    assert looks_secret("a1b2c3d4e5f6a7b8")
+    assert looks_secret("abcdefghijklmnopqrstuvwx")

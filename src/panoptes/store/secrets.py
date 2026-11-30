@@ -1,5 +1,7 @@
 """Values kept sealed in the `secrets` table, each under its own name as its purpose."""
 
+import re
+from dataclasses import dataclass
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 from sqlalchemy import delete, func, select
@@ -47,33 +49,54 @@ async def delete_all_secrets(conn: AsyncConnection) -> int:
     return (await conn.execute(delete(secrets))).rowcount
 
 
-# A part of an address is held only when it looks like a token: long, with letters and digits.
-# An ordinary word in a channel's path (`/webhook/notifications`) would otherwise vanish from
-# every log line of every source.
+# A part of an address is held only when it looks like a token, so that an ordinary word in a
+# channel's path (`/webhook/notifications`) does not vanish from every log line of every source.
 MIN_ADDRESS_PART = 16
+LONG_ADDRESS_PART = 24
+_TOKEN_CHARACTERS = re.compile(r"[A-Za-z0-9_-]+")
 
 
 def looks_secret(part: str) -> bool:
-    return (
-        len(part) >= MIN_ADDRESS_PART
-        and any(ch.isdigit() for ch in part)
-        and any(ch.isalpha() for ch in part)
+    """At least 16 characters with two of lower case, upper case and digits, or 24 of a token's
+    characters; a lower-case word under 24, with its dashes and underscores, is a word."""
+    if len(part) < MIN_ADDRESS_PART:
+        return False
+    kinds = sum(
+        (
+            any(ch.islower() for ch in part),
+            any(ch.isupper() for ch in part),
+            any(ch.isdigit() for ch in part),
+        )
     )
+    if kinds >= 2:
+        return True
+    return len(part) >= LONG_ADDRESS_PART and _TOKEN_CHARACTERS.fullmatch(part) is not None
 
 
-async def held_secrets(conn: AsyncConnection, box: SecretBox) -> list[str]:
-    """Every secret the hub holds, opened, with the password and the token-like parts of those
-    that are addresses, for the redactor to take out of a log line that prints one whole.
+@dataclass(frozen=True)
+class HeldSecrets:
+    """The secrets the hub holds, whole, and the token-like parts of those that are addresses,
+    which are matched only as whole tokens."""
+
+    whole: list[str]
+    parts: list[str]
+
+
+async def held_secrets(conn: AsyncConnection, box: SecretBox) -> HeldSecrets:
+    """Every secret the hub holds, opened, with the password and the token-like parts of the
+    path and query of those that are addresses, for the redactor to take out of a log line that
+    prints one.
 
     A secret that will not open (a changed key) is left out: it is no longer one the hub could
     send anywhere, and the log text is redacted by its shape all the same."""
-    found: list[str] = []
+    whole: list[str] = []
+    parts_found: list[str] = []
     for name, sealed in await conn.execute(select(secrets.c.name, secrets.c.value)):
         try:
             value = box.open(sealed, purpose=name)
         except SecretUnreadable:
             continue
-        found.append(value)
+        whole.append(value)
         try:
             parts = urlsplit(value)
         except ValueError:
@@ -82,7 +105,7 @@ async def held_secrets(conn: AsyncConnection, box: SecretBox) -> list[str]:
             # An Apprise URL or a monitor's address carries its secret in its password, or in a
             # part of its path or query that looks like a token.
             if parts.password:
-                found += [parts.password, unquote(parts.password)]
+                whole += [parts.password, unquote(parts.password)]
             pieces = [*parts.path.split("/"), *(v for _, v in parse_qsl(parts.query))]
-            found += [piece for piece in pieces if looks_secret(piece)]
-    return found
+            parts_found += [piece for piece in pieces if looks_secret(piece)]
+    return HeldSecrets(whole, parts_found)
