@@ -725,3 +725,16 @@ CDATA_KEEP: list[str] = [
 ]
 CASES += [*TOKEN_BLOCK_CASES, *CDATA_CASES]
 KEEP += [*TOKEN_BLOCK_KEEP, *CDATA_KEEP]
+
+# A bare value runs to the next blank, so the next pair glued to it by a quote or a comma is
+# inside it. That pair's own value may hold blanks and run past the first one's end, and none
+# of it may be left behind.
+_PHRASE = " ".join(PHRASE_WORDS[:3])
+SWALLOWED_PAIR_CASES: list[tuple[str, list[str]]] = [
+    (f'{{"uri":"/x?token={OPAQUE}","password":"{_PHRASE}"}}', [OPAQUE, *PHRASE_WORDS[:3]]),
+    (f'GET /x?token={OPAQUE}","password":"{_PHRASE}"', [OPAQUE, *PHRASE_WORDS[:3]]),
+    (f"token={OPAQUE},password={PASSWORD}", [OPAQUE, PASSWORD]),
+    (f"token={OPAQUE},password='{_PHRASE}' user=bob", [OPAQUE, *PHRASE_WORDS[:3]]),
+    (f'retry password: {OPAQUE},"token":"{_PHRASE}"', [OPAQUE, *PHRASE_WORDS[:3]]),
+]
+CASES += SWALLOWED_PAIR_CASES

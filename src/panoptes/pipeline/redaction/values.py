@@ -67,6 +67,7 @@ _SCHEME_KEY = re.compile(r"(?:bearer|basic)(?:=>|:=|[:=])", re.IGNORECASE | re.A
 # A separator standing on its own between blanks is never a value: the value comes after it.
 _SEPARATORS = frozenset(("=", ":", ":=", "=>"))
 _PREFIX = re.compile(r"(?:[bBrRuUfF]{1,2}|[A-Za-z_][\w.:]{0,63}\()(?=[\"'])", re.ASCII)
+_GLUED_SEPARATOR = re.compile(r"=>|:=|[=:]")
 
 
 def after_quoted(text: str, end: int) -> Redaction:
@@ -267,7 +268,7 @@ def and_what_it_names(
     rule reads scheme words and flags itself, and turns `announce` off. The pair rule does not
     use this: it reads such a separator again, as a pair.
     """
-    end, edits = redaction[0], list(redaction[1])
+    end, edits = past_a_glued_pair(text, start, redaction)
     while (named := _named_value(text, start, end, announce)) is not None:
         end, announced = named
         if announced:
@@ -306,6 +307,39 @@ def and_what_it_names(
             if not is_ordinary(plain(word)) and not _names_the_next(text, word, end):
                 break
     return end, edits
+
+
+def past_a_glued_pair(text: str, start: int, redaction: Redaction) -> Redaction:
+    """Carry the redaction of a bare word at `start` to the end of a quoted value inside it.
+
+    The word runs to the next blank, so it holds a pair glued on to it only up to that blank
+    (`x,"token":"a b"`), and the rest of that pair's value would be left after the word for no
+    later rule to know as a value.
+    """
+    end, edits = redaction[0], list(redaction[1])
+    if edits and edits[-1].end == end and not quote_at(text, start):
+        quoted_end = _glued_quoted_end(text, start, end)
+        if quoted_end > end:
+            end, edits[-1] = quoted_end, Edit(edits[-1].start, quoted_end, REDACTED)
+    return end, edits
+
+
+def _glued_quoted_end(text: str, start: int, end: int) -> int:
+    """Where the quoted value ends of a sensitive pair inside `text[start:end]`, if past it."""
+    position = start
+    while (found := _GLUED_SEPARATOR.search(text, position, end)) is not None:
+        position = value_start = found.end()
+        if not quote_at(text, value_start):
+            continue
+        key_end = found.start()
+        if key_end > start and text[key_end - 1] in QUOTES:
+            key_end -= 1
+        if not _is_sensitive_key(text, start, key_end):
+            continue
+        quoted = read_quoted(text, value_start)
+        if quoted is not None and quoted.content_end > end:
+            return quoted.content_end
+    return end
 
 
 def starts_a_pair(text: str, start: int) -> bool:
