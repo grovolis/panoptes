@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/preact";
+import { fireEvent, render, screen, waitFor } from "@testing-library/preact";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { App } from "../app";
@@ -23,16 +23,20 @@ const EXPORTED = {
 const FACTOR = "Code from your authenticator or a recovery code";
 
 let saved: { blob: Blob; name: string }[] = [];
+let revoked: string[] = [];
 
 beforeEach(() => {
   saved = [];
+  revoked = [];
   let last: Blob | null = null;
   vi.stubGlobal("URL", {
     createObjectURL: vi.fn((blob: Blob) => {
       last = blob;
       return "blob:panoptes-test";
     }),
-    revokeObjectURL: vi.fn(),
+    revokeObjectURL: vi.fn((href: string) => {
+      revoked.push(href);
+    }),
   });
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
     this: HTMLAnchorElement,
@@ -104,6 +108,19 @@ test("exports on a password session without asking", async () => {
   expect(saved).toHaveLength(1);
   expect(saved[0]?.name).toBe("panoptes-config-2026-11-30.yaml");
   expect(await saved[0]?.blob.text()).toBe(FILE);
+});
+
+test("the file's address is let go only after the download has started", async () => {
+  await openPage({
+    ...session("password"),
+    "POST /api/settings/export": EXPORTED,
+  });
+  press("Export");
+  await screen.findByText("Saved as panoptes-config-2026-11-30.yaml.");
+  // Some browsers cancel a download whose address is revoked in the same task as its click.
+  await waitFor(() => {
+    expect(revoked).toContain("blob:panoptes-test");
+  });
 });
 
 test("asks for a code on a proxy session and empties the field", async () => {
