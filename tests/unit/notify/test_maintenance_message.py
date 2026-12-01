@@ -61,8 +61,8 @@ def test_message_all_stopped() -> None:
     _, body = render(m, "text")
     assert body.split("\n\n") == [
         "Docker upgraded 1.0.0 → 1.1.0 on alpha at 11:08",
-        "1 issue began on 1 host while it lasted; 1 have stopped and were resolved.",
-        "All 1 have stopped.",
+        "1 issue began on 1 host while it lasted; 1 has stopped and was resolved.",
+        "It has stopped.",
     ]
     assert m.items == ()
 
@@ -92,8 +92,22 @@ def test_message_caps_events_at_five() -> None:
     assert m.title == "Maintenance on 1 host, 5 issues followed"
     lines = [s.text for s in m.sections[:6]]
     assert lines[:5] == [f"app-{n} restarted on alpha at 11:08" for n in range(5)]
-    assert lines[5] == "and 2 more changes"
+    assert lines[5] == "And 2 more changes."
     assert not m.sections[5].untrusted
+
+
+def test_message_counts_one_more_change_and_says_all_stopped() -> None:
+    events = [
+        EventRef("container_restarted", AT + n, 1, "alpha", {"name": f"app-{n}"}) for n in range(6)
+    ]
+    m = maintenance_message(
+        window(events, began=2, stopped=2, still=0, hosts=1), [], BASE, zone=UTC
+    )
+    assert [s.text for s in m.sections[5:]] == [
+        "And 1 more change.",
+        "2 issues began on 1 host while it lasted; 2 have stopped and were resolved.",
+        "All 2 have stopped.",
+    ]
 
 
 def test_several_hosts_are_counted_in_the_title() -> None:

@@ -608,6 +608,7 @@ async def test_removing_a_passkey_that_is_gone_is_404(
         {"password": account.password, "code": account.code()},
     )
     assert r.status_code == 404
+    assert r.json() == {"detail": "No such passkey."}
 
 
 async def test_removing_the_last_keeps_the_session_and_password_sign_in(

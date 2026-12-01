@@ -186,7 +186,7 @@ async def _heartbeat(conn: AsyncConnection, now_ms: int) -> int:
     zone_name = (await get_notification_settings(conn)).digest_timezone
     moment = datetime.fromtimestamp(since / 1000, digest_zone(zone_name))
     body = (
-        f"Panoptes could not reach your outside monitor since {moment:%H:%M} on "
+        f"Panoptes has not been able to reach your outside monitor since {moment:%H:%M} on "
         f"{date_text(since, zone_name)}. The monitor will report the hub as down until it can."
     )
     made = await create_notification(
@@ -291,7 +291,7 @@ async def backup_failed(engine: AsyncEngine, now_ms: int, day: date) -> None:
     a copy that was not made is not something a channel added later is still waiting to hear."""
     async with engine.begin() as conn:
         body = (
-            "Panoptes could not write tonight's copy of its database to /data/backups. "
+            "Panoptes could not write last night's copy of its database to /data/backups. "
             "Run `panoptes doctor` to see why."
         )
         await create_notification(

@@ -221,7 +221,10 @@ def rollup_message(places: Sequence[AlertPlace], base_url: str | None) -> Messag
             line += f" (and {len(place.issues) - 1} more)"
         sections.append(Section(None, line, True))
     if len(places) > MAX_PLACES:
-        sections.append(Section(None, f"And {len(places) - MAX_PLACES} more streams.", False))
+        more = len(places) - MAX_PLACES
+        sections.append(
+            Section(None, f"And {more} more {'place' if more == 1 else 'places'}.", False)
+        )
     link = None if base_url is None else f"{base_url}/issues"
     return Message(
         f"{count} more {problems} in the last hour", tuple(sections), link, footer=FOOTER

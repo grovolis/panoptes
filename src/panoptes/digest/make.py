@@ -249,8 +249,8 @@ async def _failed(engine: AsyncEngine, attempts: _Attempts, exc: Exception, now_
     if attempts.told or not attempts.failing:
         return
     sentence = (
-        f"An unexpected error ({type(exc).__name__}) stopped it; it is tried again 5 and 15 "
-        "minutes after the first failure and then every hour, and the hub's log says where it "
+        f"An unexpected error ({type(exc).__name__}) stopped it; it is tried again 5 minutes "
+        "later, then 15 minutes after that, and then every hour, and the hub's log says where it "
         "happened."
     )
     try:
@@ -531,7 +531,8 @@ def _window_line(window: DigestWindow) -> str:
     stopped. The names in it are untrusted, so it goes in an untrusted section whole."""
     words = [event_words(e.kind, e.detail, e.host) for e in window.events[:MAX_EVENTS]]
     if len(window.events) > MAX_EVENTS:
-        words.append(f"{len(window.events) - MAX_EVENTS} more changes")
+        more = len(window.events) - MAX_EVENTS
+        words.append(f"{more:,} more {'change' if more == 1 else 'changes'}")
     followed = "issue" if window.began == 1 else "issues"
     return f"{'; '.join(words)}. {window.began:,} {followed} followed, {window.stopped:,} stopped."
 
@@ -540,7 +541,8 @@ def _maintenance_sections(content: DigestInput) -> list[Section]:
     sections = [Section(None, _window_line(w), True) for w in content.maintenance[:MAX_WINDOWS]]
     if len(content.maintenance) > MAX_WINDOWS:
         more = len(content.maintenance) - MAX_WINDOWS
-        sections.append(Section(None, f"And {more:,} more maintenance windows.", False))
+        windows = "window" if more == 1 else "windows"
+        sections.append(Section(None, f"And {more:,} more maintenance {windows}.", False))
     return sections
 
 

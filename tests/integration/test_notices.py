@@ -524,7 +524,7 @@ async def test_backup_notice_is_recorded_once_without_a_channel(engine: AsyncEng
     title, body = text_of(notice)
     assert title == "Nightly backup failed"
     assert body == (
-        "Panoptes could not write tonight's copy of its database to /data/backups. "
+        "Panoptes could not write last night's copy of its database to /data/backups. "
         "Run `panoptes doctor` to see why."
     )
     assert await recipients(engine, notice.id) == []
@@ -568,7 +568,7 @@ async def test_heartbeat_notice_after_three_failures_once_per_streak(
     assert await recipients(engine, first.id) == [phone]
     title, body = text_of(first)
     assert title == "Heartbeat failing"
-    assert body.startswith("Panoptes could not reach your outside monitor since ")
+    assert body.startswith("Panoptes has not been able to reach your outside monitor since ")
     assert body.endswith(". The monitor will report the hub as down until it can.")
     assert "test-heartbeat" not in body
     async with engine.begin() as conn:

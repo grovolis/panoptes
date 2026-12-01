@@ -28,6 +28,7 @@ from panoptes.pipeline.runner import (
     RunSummary,
     _flood,
     _silent,
+    _too_many_problems,
     reclaim_predecessor_lease,
     run_once,
 )
@@ -941,7 +942,15 @@ async def test_too_many_problems_still_says_container(env: Env) -> None:
     assert observation.title == "The container logs too many distinct problems"
     assert observation.stream_id == (await env.stream("app")).id
     [detail] = await env.samples(observation.id, "first")
-    assert "15" in detail and "for one container" in detail
+    assert detail == (
+        "A run records at most 5 new issues for one container; 15 more distinct problems were "
+        "counted in this run but not recorded."
+    )
+    one = _too_many_problems(PipelineSettings(max_new_issues_per_stream_run=5), 1, "log")
+    assert one.detail == (
+        "A run records at most 5 new issues for one log; 1 more distinct problem was counted in "
+        "this run but not recorded."
+    )
 
 
 async def test_pattern_rows_beyond_the_cap_are_counted_in_one_overflow_row(env: Env) -> None:
@@ -1313,7 +1322,10 @@ async def test_a_clock_gone_back_skips_the_issues_it_would_corrupt(env: Env) -> 
     env.fake.add("later", lines=[err("cache cold")])
     s = await env.run(T0 - 10 * MIN)
     [error] = s.errors
-    assert "clock" in error and "2 issues" in error
+    assert error == (
+        "On this run the clock was behind the time 2 issues were last seen, so they were left as "
+        "they were; check the system clock."
+    )
     assert (await env.stream("later")).checkpoint is not None
     assert {i.title: i.count for i in await env.issues()} == {
         "ERROR job <n> failed": 1,

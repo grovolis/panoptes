@@ -540,7 +540,11 @@ async def _reset_2fa(settings: Settings, box: SecretBox) -> None:
             except WrongCode as wrong:
                 print(wrong, file=sys.stderr)
                 continue
-            print("\nKeep these somewhere safe. Each works once.\n")
+            print(
+                "\nAuthenticator replaced. Every passkey has been removed and every session "
+                "signed out.\n\nThese are your new recovery codes. Keep them somewhere safe; "
+                "each works once.\n"
+            )
             print("\n".join(codes))
             return
         raise StartupError("Three wrong codes in a row. Nothing has been changed.")

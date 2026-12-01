@@ -67,7 +67,7 @@ PASSKEYS_UNAVAILABLE = (
 TOO_MANY = "You have 10 passkeys, the most Panoptes keeps. Remove one first."
 NAME_RULE = "A passkey's name is 1 to 60 characters."
 NOT_ACCEPTED = "That passkey was not accepted. Try again."
-NO_SUCH_PASSKEY = "There is no such passkey."
+NO_SUCH_PASSKEY = "No such passkey."
 
 # Well above the longest name, so that one too long is refused with the rule rather than as an
 # invalid request.
