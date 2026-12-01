@@ -2024,12 +2024,25 @@ async def list_issues(
         query = query.where(c.id < before_id)
     rows = list(await conn.execute(query.order_by(c.id.desc()).limit(limit + 1)))
     page = [_issue_row(row, now_ms) for row in rows[:limit]]
+    folds = await _folds(conn, filters, now_ms)
     return IssuePage(
-        await _with_activity(conn, page, now_ms),
+        _in_listed_folds(await _with_activity(conn, page, now_ms), folds),
         page[-1].id if len(rows) > limit else None,
-        await _folds(conn, filters, now_ms),
+        folds,
         totals,
     )
+
+
+def _in_listed_folds(rows: list[IssueRow], folds: list[Fold]) -> list[IssueRow]:
+    """A row's topic or pattern key counts its relatives across the whole hub, while the folds
+    count those under the page's filters, so such a key no fold here bears is dropped rather than
+    named. A check's key is the row's own and stays."""
+    listed = {fold.key for fold in folds}
+
+    def unlisted(key: str | None) -> bool:
+        return key is not None and key.startswith(("topic:", "hosts:")) and key not in listed
+
+    return [dataclasses.replace(row, fold=None) if unlisted(row.fold) else row for row in rows]
 
 
 async def _bucket_page(
@@ -2060,10 +2073,11 @@ async def _bucket_page(
     page = [_issue_row(row, now_ms) for row in rows[:limit]]
     last = rows[limit - 1] if len(rows) > limit else None
     in_bucket = c.id.in_(select(placed.c.id).where(placed.c.placed == bucket))
+    folds = await _folds(conn, [*filters, in_bucket], now_ms)
     return IssuePage(
-        await _with_activity(conn, page, now_ms),
+        _in_listed_folds(await _with_activity(conn, page, now_ms), folds),
         None,
-        await _folds(conn, [*filters, in_bucket], now_ms),
+        folds,
         totals,
         None if last is None else encode_cursor([last._mapping[f"k{n}"] for n in range(len(key))]),
     )

@@ -1678,6 +1678,28 @@ async def test_a_topic_shared_in_needs_or_set_aside_never_folds(seed: Seed) -> N
         assert page.folds == []
 
 
+async def test_a_row_never_names_a_fold_its_page_does_not_list(seed: Seed) -> None:
+    db = await seed.source("db-1")
+    stream = await seed.stream(db, "web-1")
+    # The topic's other issue needs the owner, so the live one has no fold to join.
+    await seed.issue(db, stream, "ERROR a", status="open", hard_rule=True, topic="Pool")
+    live = await seed.issue(db, stream, "ERROR b", status="open", topic="Pool")
+    store = await seed.source("store-2")
+    await seed.issue(
+        store,
+        await seed.stream(store, "web-1"),
+        PATTERN,
+        status="open",
+        muted_until_ms=seed.now_ms + H,
+    )
+    await seed.issue(db, stream, PATTERN, status="open")
+    for query in ({}, {"bucket": "live"}):
+        page = await page_of(seed, **query)
+        listed = {fold.key for fold in page.folds}
+        assert any(row.id == live for row in page.issues)
+        assert [row.fold for row in page.issues if row.fold not in listed | {None}] == []
+
+
 async def test_two_streams_of_one_host_do_not_fold_by_title(seed: Seed) -> None:
     db = await seed.source("db-1")
     for name in ("web-1", "web-2"):
@@ -1729,7 +1751,8 @@ async def test_a_hosts_fold_counts_exactly_the_rows_that_carry_its_key(
     key = hosts_fold_key(PATTERN)
     carrying = sorted(row.id for row in page.issues if row.fold == key)
     assert carrying == sorted([a, b])
-    assert {row.id: row.fold for row in page.issues}[c] == "topic:pool"
+    # Its topic's only sibling is out of sight, so no fold is listed for it to name.
+    assert {row.id: row.fold for row in page.issues}[c] is None
     [fold] = [f for f in page.folds if f.key == key]
     assert fold.count == len(carrying)
 
