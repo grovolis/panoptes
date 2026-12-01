@@ -1461,8 +1461,6 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   // shown, so that groups, counts and states are the hub's and the place in
   // the list is kept.
   async function refresh() {
-    // A row's menu a key asked for is not opened under rows read afresh.
-    setAsk(null);
     const now = shownNow.current;
     const rows =
       now.kind === "shown"
@@ -1812,6 +1810,12 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   useEffect(() => {
     if (ask?.what === "close") setAsk(null);
   }, [ask]);
+  // A menu a key asked for waits through a read for its row to settle it,
+  // and goes only when the read takes the row away.
+  useEffect(() => {
+    if (ask === null || ask.what === "close" || shown.kind !== "shown") return;
+    if (!shown.page.issues.some((r) => r.id === ask.id)) setAsk(null);
+  }, [shown]);
   const fine = useFinePointer();
   const [keysOn, toggleKeys] = useKeysSetting();
   const keysOffered = fine && !phone;

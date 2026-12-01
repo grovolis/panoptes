@@ -16,6 +16,7 @@ import {
   type Reply,
 } from "../test-helpers";
 import { KEYS } from "./keys";
+import { DONE_SHOWN_MS } from "./list";
 
 const MIN = 60_000;
 
@@ -603,4 +604,46 @@ test("J, K and Z keep the browser's default when they do nothing", async () => {
   expect(key("z")).toBe(true);
   wordsOf("Container unhealthy").focus();
   expect(key("j")).toBe(true);
+});
+
+test("the Mute menu M asks for still opens when the rows are read again while its row reads", async () => {
+  vi.useFakeTimers({
+    shouldAdvanceTime: true,
+    toFake: ["setTimeout", "clearTimeout"],
+  });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const fetched = open();
+  await shown();
+  wordsOf("Container unhealthy").focus();
+  key("e");
+  await waitFor(() => {
+    expect(document.querySelector(".lrow-undo")).not.toBeNull();
+  });
+  await idle();
+  // The opened row's detail waits until the rows have been read again.
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const stubbed = globalThis.fetch;
+  vi.stubGlobal("fetch", (input: string, init?: RequestInit) =>
+    input.endsWith("/api/issues/1")
+      ? gate.then(() => stubbed(input, init))
+      : stubbed(input, init),
+  );
+  wordsOf("Disk is slow").focus();
+  key("m");
+  const reads = fetched.to("GET /api/issues").length;
+  // The resolved row leaves, and the list reads its rows again.
+  vi.advanceTimersByTime(DONE_SHOWN_MS);
+  await waitFor(() => {
+    expect(fetched.to("GET /api/issues").length).toBeGreaterThan(reads);
+  });
+  await settle();
+  release();
+  expect(
+    await screen.findByRole("group", { name: "Mute for" }),
+  ).toBeInTheDocument();
 });
