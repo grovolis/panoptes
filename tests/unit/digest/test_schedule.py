@@ -83,18 +83,18 @@ def test_dst_day() -> None:
 
 
 def test_timezone_change_does_not_repeat() -> None:
-    made = ms(2027, 1, 15, 8, 0)
-    athens = at("08:00", "Europe/Athens")
-    # 08:00 in Athens is 06:00 UTC, before the digest already made today.
-    assert due_period(ms(2027, 1, 15, 9, 0), athens, made) is None
-    assert due_period(ms(2027, 1, 16, 5, 59), athens, made) is None
-    assert due_period(ms(2027, 1, 16, 6, 0), athens, made) == (made, ms(2027, 1, 16, 6, 0))
+    made = ms(2027, 7, 15, 8, 0)
+    london = at("08:00", "Europe/London")
+    # 08:00 in London in July is 07:00 UTC, before the digest already made today.
+    assert due_period(ms(2027, 7, 15, 9, 0), london, made) is None
+    assert due_period(ms(2027, 7, 16, 6, 59), london, made) is None
+    assert due_period(ms(2027, 7, 16, 7, 0), london, made) == (made, ms(2027, 7, 16, 7, 0))
 
 
 def test_the_date_is_in_the_digests_time_zone() -> None:
-    end = ms(2027, 1, 15, 23, 30)
-    assert date_text(end, "UTC") == "15 January 2027"
-    assert date_text(end, "Europe/Athens") == "16 January 2027"
+    end = ms(2027, 7, 15, 23, 30)
+    assert date_text(end, "UTC") == "15 July 2027"
+    assert date_text(end, "Europe/London") == "16 July 2027"
 
 
 def test_the_next_digest_before_todays_time_is_todays() -> None:
@@ -108,9 +108,10 @@ def test_the_next_digest_at_or_after_todays_time_is_tomorrows() -> None:
 
 
 def test_the_next_digest_is_in_the_digests_time_zone() -> None:
-    athens = at("08:00", "Europe/Athens")
-    assert next_digest_ms(ms(2027, 1, 15, 5, 0), athens) == ms(2027, 1, 15, 6, 0)
-    assert next_digest_ms(ms(2027, 1, 15, 7, 0), athens) == ms(2027, 1, 16, 6, 0)
+    london = at("08:00", "Europe/London")
+    # In July, when 08:00 in London is 07:00 UTC.
+    assert next_digest_ms(ms(2027, 7, 15, 6, 0), london) == ms(2027, 7, 15, 7, 0)
+    assert next_digest_ms(ms(2027, 7, 15, 8, 0), london) == ms(2027, 7, 16, 7, 0)
 
 
 def test_the_next_digest_across_a_clock_change_keeps_its_wall_clock_time() -> None:

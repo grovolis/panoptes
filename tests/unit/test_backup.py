@@ -38,8 +38,9 @@ def test_names_follow_the_fixed_shapes() -> None:
 
 
 def test_premigrate_name_is_in_utc() -> None:
-    at = datetime(2026, 11, 19, 5, 0, 0, tzinfo=UTC).astimezone(ZoneInfo("Europe/Athens"))
-    assert premigrate_name(at, "a", "b").startswith("panoptes-premigrate-20261119T050000Z-")
+    # In July, when London is an hour ahead of UTC.
+    at = datetime(2026, 7, 19, 5, 0, 0, tzinfo=UTC).astimezone(ZoneInfo("Europe/London"))
+    assert premigrate_name(at, "a", "b").startswith("panoptes-premigrate-20260719T050000Z-")
 
 
 def test_backup_dir_is_beside_the_database(tmp_path: Path) -> None:
