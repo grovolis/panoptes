@@ -176,7 +176,7 @@ A release is published by pushing a version tag; nothing is pushed to the regist
 
 When the smoke test, the attestations, the signature or their verification fail, the registry has the version's tag and nothing else: `latest` and the minor tag still point at the release before, and there is no GitHub Release. Fix the cause and release a new version (`0.1.1`, or the next release candidate): the workflow refuses a version that is already published, so a version tag is never pushed again, and starting a finished run again fails at once. Releases go one at a time, in the order their tags were pushed. The SBOM is written in a job that can only read the registry, and only the job that signs can sign, and only the last job can write the GitHub Release.
 
-The check that the tag's commit is on `main` runs in the workflow of the tagged commit itself, so it holds only while no one who can push tags edits the workflow on another branch. To do when the repository goes public: add a tag ruleset that lets only maintainers create `v*` tags, and a `release` environment that only those tags may deploy to, for the `sign` job. Until then, only the repository's owner can push a tag.
+The check that the tag's commit is on `main` runs in the workflow of the tagged commit itself, so two settings of the repository back it: a tag ruleset, Release tags, lets only an administrator create, move or delete a `v*` tag, and the `sign` and `release` jobs run in the `release` environment, which only a `v*` tag may deploy to.
 
 Run by hand from the Actions tab, the workflow runs every check and builds both platforms, which shows that a release would build, and pushes, signs and releases nothing.
 

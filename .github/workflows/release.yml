@@ -163,6 +163,8 @@ jobs:
 
   sign:
     needs: [version, build, sbom]
+    # Only a v* tag may deploy to this environment, whatever a workflow on another branch says.
+    environment: release
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -223,6 +225,7 @@ jobs:
 
   release:
     needs: [version, build, sign]
+    environment: release
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
