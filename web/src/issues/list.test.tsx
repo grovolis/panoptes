@@ -5602,3 +5602,38 @@ test("Show more counts a held row the hub returns there as the hub's again", asy
   });
   expect(liveLimits().at(-1)).toBe("14");
 });
+
+test("an assessment asked for from an opened row is read into its closed line at once", async () => {
+  let assessed = false;
+  const before = row({ id: 9, title: "Disk is slow", summary: "Old words." });
+  const after = row({
+    id: 9,
+    title: "Disk is slow",
+    summary: "New words.",
+    action: "resolve",
+  });
+  open(
+    () => page([assessed ? after : before]),
+    "/issues?group=none",
+    streamsDashboard(),
+    {
+      "GET /api/issues/9": detailOf({ id: 9, title: "Disk is slow" }),
+      "POST /api/issues/9/assess": () => {
+        assessed = true;
+        return { body: detailOf({ id: 9, title: "Disk is slow" }) };
+      },
+    },
+  );
+  fireEvent.click(await rowWords("Disk is slow"));
+  const again = await waitFor(() =>
+    within(rowOf("Disk is slow")).getByRole("button", {
+      name: /^Assess (now|again)$/,
+    }),
+  );
+  fireEvent.click(again);
+  await waitFor(() => {
+    expect(
+      rowOf("Disk is slow").querySelector(".lrow-summary"),
+    ).toHaveTextContent("New words.");
+  });
+});

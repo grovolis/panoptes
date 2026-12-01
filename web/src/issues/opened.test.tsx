@@ -121,6 +121,7 @@ function actions(over: Partial<ListActionsValue> = {}): ListActionsValue {
     undo: vi.fn(),
     undoLast: vi.fn(),
     copy: vi.fn(),
+    assessed: vi.fn(),
     ...over,
   };
 }

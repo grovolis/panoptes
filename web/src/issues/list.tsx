@@ -1695,6 +1695,9 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
         .find(([, k]) => k.undo !== null);
       if (latest !== undefined) void undo(latest[0]);
     },
+    assessed: () => {
+      if (!actingNow.current) void refresh();
+    },
     // The write is asked for within the press, as Safari needs.
     copy: (issue) => {
       void copyDetails(issue).then((message) => {
