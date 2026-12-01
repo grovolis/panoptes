@@ -2,6 +2,7 @@ import asyncio
 import importlib.util
 import threading
 import time
+from importlib import resources
 
 import argon2
 import pytest
@@ -227,3 +228,11 @@ async def test_a_cancelled_caller_does_not_free_its_slot_while_the_hash_runs(
     assert isinstance(results[0], asyncio.CancelledError)
     assert results[2:] == ["hashed", "hashed"]
     assert peak == 2
+
+
+def test_the_common_password_list_ships_with_its_licence() -> None:
+    # SecLists is MIT licensed, and its notice has to travel with every copy of the list.
+    notice = resources.files("panoptes.auth").joinpath("common-passwords-LICENSE.txt")
+    text = notice.read_text("utf-8")
+    assert "Copyright (c) 2018 Daniel Miessler" in text
+    assert "The above copyright notice and this permission notice shall be included" in text

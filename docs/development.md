@@ -198,7 +198,7 @@ review_by = 2027-03-01
 
 ## The common-password list
 
-`src/panoptes/auth/common-passwords.txt` is the list that passwords are checked against, offline, when an account is made or its password changed. It is built from two files of [SecLists](https://github.com/danielmiessler/SecLists), which is MIT licensed (Copyright (c) 2018 Daniel Miessler): `Passwords/Common-Credentials/xato-net-10-million-passwords-1000000.txt` and `Passwords/Common-Credentials/10k-most-common.txt`, as they were at commit `b68489393c7a9bc20f15947b63509a9cbeeb3f92`. Only entries of 12 characters or more are kept, since shorter passwords are refused for their length, lower-cased because the check ignores case, de-duplicated and sorted, one per line. The loader reads every line, so the file has no header.
+`src/panoptes/auth/common-passwords.txt` is the list that passwords are checked against, offline, when an account is made or its password changed. It is built from two files of [SecLists](https://github.com/danielmiessler/SecLists), which is MIT licensed (Copyright (c) 2018 Daniel Miessler; its notice ships beside the list as `common-passwords-LICENSE.txt`): `Passwords/Common-Credentials/xato-net-10-million-passwords-1000000.txt` and `Passwords/Common-Credentials/10k-most-common.txt`, as they were at commit `b68489393c7a9bc20f15947b63509a9cbeeb3f92`. Only entries of 12 characters or more are kept, since shorter passwords are refused for their length, lower-cased because the check ignores case, de-duplicated and sorted, one per line. The loader reads every line, so the file has no header.
 
 To rebuild it, download the two files into an empty directory outside the repository and run, from that directory:
 
