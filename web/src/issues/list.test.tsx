@@ -3295,7 +3295,8 @@ test("a group's only row stays with what was done though the hub now counts the 
   await waitFor(() => {
     expect(doneOf(rowOf("Proxy drops"))).toHaveTextContent("Muted for a week");
   });
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  // The list's read after the action has landed.
+  await actionEnds("Proxy drops");
   expect(titlesIn("live")).toEqual(["Proxy drops"]);
   expect(document.querySelector(".igroup.live .lhead-count")).toHaveTextContent(
     "1 issue",
