@@ -223,3 +223,22 @@ test("on a phone the band is its title and its button", () => {
   const band = container.querySelector(".suggest-band") as HTMLElement;
   expect(band).toHaveTextContent(/^5 suggestions are waiting\.Review them$/);
 });
+
+test("a jump to a group not drawn yet leaves the address as it is", () => {
+  window.history.replaceState(null, "", "/issues?q=disk");
+  render(
+    <IssuesHead
+      verdict="Nothing needs you."
+      needs={false}
+      jumps={[{ bucket: "live", n: 5, words: "still happening" }]}
+      since={null}
+    >
+      <span />
+    </IssuesHead>,
+  );
+  // Not followed, which would put the group's anchor in the address.
+  expect(
+    fireEvent.click(screen.getByRole("link", { name: "5 still happening" })),
+  ).toBe(false);
+  expect(window.location.search).toBe("?q=disk");
+});

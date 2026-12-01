@@ -2136,6 +2136,8 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   // the verdict, the groups, the since line and the band do not jump.
   const lastPage = useRef<Page | null>(null);
   if (page !== null) lastPage.current = page;
+  // A failed read says nothing, so the read after it starts from nothing too.
+  if (shown.kind === "failed") lastPage.current = null;
   const headPage = shown.kind === "loading" ? lastPage.current : page;
   const head = headPage?.totals ?? null;
   const buckets =

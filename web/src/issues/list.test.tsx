@@ -5506,3 +5506,29 @@ test("a mute is taken back by the toast's Undo once its row has left", async () 
   });
   expect(await findRow("Proxy drops")).toBeVisible();
 });
+
+test("a read again after a failed one does not bring back the head from before it", async () => {
+  let phase: "ok" | "fail" | "hang" = "ok";
+  const hub = byBucket({ needs: [row({ id: 9, title: "Disk is slow" })] });
+  open(
+    (call) =>
+      phase === "ok"
+        ? hub(call)
+        : phase === "fail"
+          ? { status: 500, body: { detail: "The hub is busy." } }
+          : { hang: true },
+    "/issues",
+  );
+  await screen.findByRole("heading", { level: 1, name: "1 issue needs you." });
+  phase = "fail";
+  fireEvent.input(screen.getByLabelText("Search issues"), {
+    target: { value: "disk" },
+  });
+  expect(await screen.findByText("The hub is busy.")).toBeInTheDocument();
+  phase = "hang";
+  press("Try again");
+  await screen.findByText("Reading the issues");
+  expect(
+    screen.queryByRole("heading", { level: 1, name: "1 issue needs you." }),
+  ).toBeNull();
+});

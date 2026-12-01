@@ -115,14 +115,14 @@ function Jumps(props: { jumps: Jump[]; phone: boolean }) {
           <a
             href={`#${groupAnchor(jump.bucket)}`}
             onClick={(event) => {
-              const heading = document
-                .getElementById(groupAnchor(jump.bucket))
-                ?.querySelector<HTMLElement>("h2");
-              if (heading === null || heading === undefined) return;
-              // Kept out of the address, which holds the filters.
+              // Kept out of the address, which holds the filters, even when
+              // the group is not drawn yet because a read is being made.
               event.preventDefault();
               // Focus brings the heading into view.
-              heading.focus();
+              document
+                .getElementById(groupAnchor(jump.bucket))
+                ?.querySelector<HTMLElement>("h2")
+                ?.focus();
             }}
           >
             <b>{count(jump.n)}</b>
