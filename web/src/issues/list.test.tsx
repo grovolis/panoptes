@@ -5532,3 +5532,72 @@ test("a read again after a failed one does not bring back the head from before i
     screen.queryByRole("heading", { level: 1, name: "1 issue needs you." }),
   ).toBeNull();
 });
+
+test("Show more counts a held row the hub returns there as the hub's again", async () => {
+  let muted = false;
+  const lives = Array.from({ length: 14 }, (_, n) =>
+    row({
+      id: 100 - n,
+      title: `Live ${String(n)}`,
+      status: "open",
+      action: n === 0 ? "mute_week" : null,
+    }),
+  );
+  const first = lives[0] as Body;
+  // Muted, it is read again further down its group, past the first page.
+  const order = () =>
+    muted
+      ? [...lives.slice(1, 12), { ...first, muted: true }, ...lives.slice(12)]
+      : lives;
+  const fetched = open(
+    (call) => {
+      const q = query(call);
+      const all = q.bucket === "live" ? order() : [];
+      const from = q.after === "next" ? 10 : 0;
+      const limit = Number(q.limit ?? "50");
+      const body = byBucket({ live: order() })(call).body as Record<
+        string,
+        unknown
+      >;
+      return {
+        body: {
+          ...body,
+          issues: all.slice(from, from + limit),
+          cursor: all.length > from + limit ? "next" : null,
+        },
+      };
+    },
+    "/issues",
+    streamsDashboard(),
+    {
+      "POST /api/issues/100/mute": () => {
+        muted = true;
+        return { body: { ...first, muted: true } };
+      },
+    },
+  );
+  await rowWords("Live 0");
+  fireEvent.click(
+    within(rowOf("Live 0")).getByRole("button", { name: "Mute for a week" }),
+  );
+  await waitFor(() => {
+    expect(doneOf(rowOf("Live 0"))).toHaveTextContent("Muted for a week");
+  });
+  await actionEnds("Live 0");
+  fireEvent.click(screen.getByRole("button", { name: /^Show 4 more/ }));
+  await waitFor(() => {
+    expect(titlesIn("live")).toHaveLength(14);
+  });
+  const liveLimits = () =>
+    fetched
+      .to("GET /api/issues")
+      .map(query)
+      .filter((q) => q.bucket === "live" && q.after === undefined)
+      .map((q) => q.limit);
+  const before = liveLimits().length;
+  fireEvent.focus(window);
+  await waitFor(() => {
+    expect(liveLimits().length).toBeGreaterThan(before);
+  });
+  expect(liveLimits().at(-1)).toBe("14");
+});

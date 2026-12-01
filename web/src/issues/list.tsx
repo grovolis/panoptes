@@ -1990,12 +1990,14 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
             controller.signal,
           );
           const seen = new Set(had.rows.map((r) => r.id));
+          const returned = new Set(last.issues.map((r) => r.id));
           card = {
             rows: [...had.rows, ...last.issues.filter((r) => !seen.has(r.id))],
             cursor: last.cursor ?? null,
             read: true,
             folds: unionFolds(had.folds, last.folds),
-            extra: had.extra,
+            // A held row this page returns is one of the hub's rows again.
+            extra: had.extra?.filter((id) => !returned.has(id)),
           };
         }
       } catch (caught) {
