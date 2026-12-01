@@ -135,6 +135,22 @@ Dockerfile              the image
 compose.yaml            the quick-start file users copy
 ```
 
+## Releasing
+
+A release is published by pushing a version tag; nothing is pushed to the registry by hand.
+
+1. On a branch, set the version in `pyproject.toml` and run `uv lock`: `0.1.0` for a release, or `0.1.0rc1` for its first release candidate (Python's spelling of `0.1.0-rc.1`). The hub reports this version in `panoptes version` and the web app's footer.
+2. For a release, move what `CHANGELOG.md` lists under Unreleased into a section `## [0.1.0] - <date>`. A release candidate needs no section of its own.
+3. Merge the pull request, then tag the merged commit of `main` and push the tag: `git tag v0.1.0 <commit>` and `git push origin v0.1.0` (or `v0.1.0-rc.1`).
+
+`.github/workflows/release.yml` then checks that the tag is `vX.Y.Z` or `vX.Y.Z-rc.N`, that its commit is on `main`, that `pyproject.toml` carries its version and, for a release, that the changelog has its section (`scripts/release_version.py`, which says what to put right when one is wrong). It refuses a version already in the registry, runs every check of `ci.yml` on that commit, builds both platforms and pushes `ghcr.io/grovolis/panoptes:<version>` alone, smoke-tests the pushed image, writes an SPDX SBOM, attests the SBOM and the build's provenance with GitHub's attestations, signs the image with cosign under the workflow's own identity, and verifies the signature and both attestations with the commands in [SECURITY.md](../SECURITY.md). Only then does a release move `<major>.<minor>` and `latest` to it and publish the GitHub Release, with the changelog's section, the digest, the verify commands and the SBOM; a release candidate gets its own tag alone and a Release marked as a pre-release. An agent's snippet in a released image names its exact version, never a moving tag.
+
+When the smoke test, the attestations, the signature or their verification fail, the registry has the version's tag and nothing else: `latest` and the minor tag still point at the release before, and there is no GitHub Release. Fix the cause and release a new version (`0.1.1`, or the next release candidate): the workflow refuses a version that is already published, so a version tag is never pushed again, and starting a finished run again fails at once. Releases go one at a time, in the order their tags were pushed. The SBOM is written in a job that can only read the registry, and only the job that signs can sign, and only the last job can write the GitHub Release.
+
+The check that the tag's commit is on `main` runs in the workflow of the tagged commit itself, so it holds only while no one who can push tags edits the workflow on another branch. To do when the repository goes public: add a tag ruleset that lets only maintainers create `v*` tags, and a `release` environment that only those tags may deploy to, for the `sign` job. Until then, only the repository's owner can push a tag.
+
+Run by hand from the Actions tab, the workflow runs every check and builds both platforms, which shows that a release would build, and pushes, signs and releases nothing.
+
 ## Auditing the dependencies
 
 `make audit` checks what the lock files pin against the published advisories. For Python it exports `uv.lock` with `uv export` and runs `pip-audit` over it (through `uvx`, so it is not a dependency of the project), failing on any known vulnerability. For the web app it runs `npm audit`, failing on a high or critical advisory. It needs the network. It is not part of `make check`, so that an advisory published overnight does not fail unrelated work, and CI runs it as its own `audit` job.

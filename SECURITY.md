@@ -4,6 +4,26 @@
 
 Panoptes has not had a release yet. Once it has, security fixes go into the latest release only, and the fix is published as a new release. The `edge` image, built from `main`, is for testing and is not supported.
 
+## Verifying an image
+
+Each released image is signed with [cosign](https://docs.sigstore.dev/cosign/) by the release workflow of this repository, with no key of its own: the signature is tied to the workflow's identity and recorded in Sigstore's public transparency log. Check it before you run a version:
+
+```sh
+cosign verify ghcr.io/grovolis/panoptes:0.1.0 \
+  --certificate-identity-regexp '^https://github\.com/grovolis/panoptes/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+Each also carries the build's provenance and an SPDX SBOM, both attested with GitHub's artifact attestations, which the GitHub CLI checks:
+
+```sh
+gh attestation verify oci://ghcr.io/grovolis/panoptes:0.1.0 --repo grovolis/panoptes
+gh attestation verify oci://ghcr.io/grovolis/panoptes:0.1.0 --repo grovolis/panoptes \
+  --predicate-type https://spdx.dev/Document/v2.3
+```
+
+The `edge` image is not signed.
+
 ## Reporting a vulnerability
 
 Report vulnerabilities privately through GitHub: open the repository's **Security** tab and choose **Report a vulnerability**. Do not open a public issue, pull request or discussion for a vulnerability.

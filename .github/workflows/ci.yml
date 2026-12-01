@@ -4,12 +4,17 @@ on:
   pull_request:
   push:
     branches: [main]
+  # The release workflow runs these checks on the tagged commit before it publishes anything.
+  # Under it the commits and publish-edge jobs skip, by their own conditions.
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # Named after the calling workflow too, so that the release's run of these checks never queues
+  # behind, or cancels, a push to main's own run. The ci- prefix keeps it apart from the caller's.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   # A push to main publishes the edge image, so let that run finish instead of cancelling it for
   # the next push. Pull requests cancel their own superseded runs.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}

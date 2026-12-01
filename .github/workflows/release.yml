@@ -1,0 +1,271 @@
+name: Release
+
+# A version tag pushed on a commit of main publishes the release: vX.Y.Z as X.Y.Z, X.Y and latest,
+# a release candidate vX.Y.Z-rc.N as itself alone. The moving tags and the GitHub Release come
+# last, once the pushed image has passed its smoke test and its signature and attestations have
+# been verified as a user would verify them. Run by hand, it only builds: nothing is pushed,
+# signed or released. docs/development.md, Releasing, has the steps around it.
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One queue for every release, so that two tags pushed close together publish in order and the
+# later one owns latest.
+concurrency:
+  group: release-publish
+  cancel-in-progress: false
+
+env:
+  REGISTRY_IMAGE: ghcr.io/grovolis/panoptes
+  BINFMT_IMAGE: docker.io/tonistiigi/binfmt:qemu-v10.2.3-68@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      minor: ${{ steps.check.outputs.minor }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check the tag, the version and the changelog
+        id: check
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" != "push" ]; then
+            {
+              echo "version=dry-run-${GITHUB_SHA::7}"
+              echo "minor="
+              echo "prerelease=true"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::The tag's commit is not on main. Tag a commit of main."
+            exit 1
+          fi
+          python3 scripts/release_version.py "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+
+  checks:
+    needs: version
+    # A reusable workflow may ask for no more than its caller grants, even in a job that skips:
+    # the commits job reads pull requests and publish-edge writes packages, and both skip here.
+    permissions:
+      contents: read
+      pull-requests: read
+      packages: write
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: [version, checks]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      PUBLISH: ${{ github.event_name == 'push' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          image: ${{ env.BINFMT_IMAGE }}
+          platforms: arm64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: env.PUBLISH == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # A rebuild never has the same digest, so a run started again for a version already out
+      # would replace what its Release names and could move latest back to it.
+      - name: Refuse a version that is already published
+        if: env.PUBLISH == 'true'
+        run: |
+          if docker buildx imagetools inspect "$REGISTRY_IMAGE:$VERSION" > /dev/null 2>&1; then
+            echo "::error::$REGISTRY_IMAGE:$VERSION is already published. Release a new version instead."
+            exit 1
+          fi
+      # The version tag alone: the moving tags wait for the checks below. buildx's own provenance
+      # and SBOM stay off, since signed ones are attested for the digest further down.
+      - name: Build both platforms, and push the version tag
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: ${{ env.PUBLISH == 'true' }}
+          provenance: false
+          sbom: false
+          tags: ${{ env.REGISTRY_IMAGE }}:${{ env.VERSION }}
+          # The snippet a host's agent runs names this exact version, never a moving tag.
+          build-args: |
+            VERSION=${{ env.VERSION }}
+            REVISION=${{ github.sha }}
+            IMAGE=${{ env.REGISTRY_IMAGE }}:${{ env.VERSION }}
+          cache-from: |
+            type=gha,scope=image-amd64
+            type=gha,scope=image-arm64
+      # Everything from here works on the digest that was pushed, never on a tag.
+      - name: Smoke-test the pushed image
+        if: env.PUBLISH == 'true'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          docker pull --platform linux/amd64 "$REGISTRY_IMAGE@$DIGEST"
+          docker tag "$REGISTRY_IMAGE@$DIGEST" "$REGISTRY_IMAGE:$VERSION"
+          scripts/smoke.sh "$REGISTRY_IMAGE:$VERSION" linux/amd64
+
+  # Apart from the job that can sign, so that the tool it downloads never holds that token.
+  sbom:
+    needs: [version, build]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ env.REGISTRY_IMAGE }}@${{ needs.build.outputs.digest }}
+          format: spdx-json
+          output-file: panoptes-${{ env.VERSION }}.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: panoptes-${{ env.VERSION }}.spdx.json
+          if-no-files-found: error
+
+  sign:
+    needs: [version, build, sbom]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      MINOR: ${{ needs.version.outputs.minor }}
+      PRERELEASE: ${{ needs.version.outputs.prerelease }}
+      DIGEST: ${{ needs.build.outputs.digest }}
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom
+      - name: Attest the SBOM
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-name: ${{ env.REGISTRY_IMAGE }}
+          subject-digest: ${{ env.DIGEST }}
+          sbom-path: panoptes-${{ env.VERSION }}.spdx.json
+          push-to-registry: true
+      - name: Attest the build's provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.REGISTRY_IMAGE }}
+          subject-digest: ${{ env.DIGEST }}
+          push-to-registry: true
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
+      - name: Sign the image
+        run: cosign sign --yes "$REGISTRY_IMAGE@$DIGEST"
+      # Against this run's exact identity; SECURITY.md gives users the same identity as a pattern
+      # over every version tag.
+      - name: Verify the signature and both attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cosign verify "$REGISTRY_IMAGE@$DIGEST" \
+            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$GITHUB_REF" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+          gh attestation verify "oci://$REGISTRY_IMAGE@$DIGEST" --repo "$GITHUB_REPOSITORY"
+          gh attestation verify "oci://$REGISTRY_IMAGE@$DIGEST" --repo "$GITHUB_REPOSITORY" \
+            --predicate-type https://spdx.dev/Document/v2.3
+      - name: Point X.Y and latest at the verified image
+        if: env.PRERELEASE == 'false'
+        run: |
+          docker buildx imagetools create \
+            --tag "$REGISTRY_IMAGE:$MINOR" --tag "$REGISTRY_IMAGE:latest" \
+            "$REGISTRY_IMAGE@$DIGEST"
+
+  release:
+    needs: [version, build, sign]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      PRERELEASE: ${{ needs.version.outputs.prerelease }}
+      DIGEST: ${{ needs.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          release="${VERSION%%-rc.*}"
+          if [ "$PRERELEASE" = "true" ]; then
+            echo "A release candidate for $release. What it holds is under Unreleased in CHANGELOG.md." > notes.md
+          else
+            awk -v head="## [$release]" 'index($0, head) == 1 { on = 1; next } /^## \[/ { on = 0 } on' CHANGELOG.md > notes.md
+          fi
+          cat >> notes.md <<NOTES
+
+          ## The image
+
+          \`$REGISTRY_IMAGE:$VERSION\` for \`linux/amd64\` and \`linux/arm64\`, digest \`$DIGEST\`.
+
+          Verify its signature and its provenance before you run it:
+
+          \`\`\`sh
+          cosign verify $REGISTRY_IMAGE:$VERSION \\
+            --certificate-identity-regexp '^https://github\\.com/$GITHUB_REPOSITORY/\\.github/workflows/release\\.yml@refs/tags/v[0-9]+\\.[0-9]+\\.[0-9]+(-rc\\.[0-9]+)?\$' \\
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          gh attestation verify oci://$REGISTRY_IMAGE:$VERSION --repo $GITHUB_REPOSITORY
+          \`\`\`
+
+          The SBOM, in SPDX, is attached below and attested for the same digest.
+          NOTES
+          prerelease=()
+          if [ "$PRERELEASE" = "true" ]; then prerelease=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
+            --notes-file notes.md "${prerelease[@]}" "panoptes-$VERSION.spdx.json"
