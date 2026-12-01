@@ -21,6 +21,7 @@ import {
   type Call,
   type Reply,
 } from "../test-helpers";
+import { LOOK_WAIT_MS } from "./head";
 import { DONE_SHOWN_MS } from "./list";
 import { ListActions, type ListActionsValue } from "./list-actions";
 
@@ -5635,5 +5636,45 @@ test("an assessment asked for from an opened row is read into its closed line at
     expect(
       rowOf("Disk is slow").querySelector(".lrow-summary"),
     ).toHaveTextContent("New words.");
+  });
+});
+
+test("the list does not wait long for a look the hub is slow to record, and counts from it once it lands", async () => {
+  vi.useFakeTimers({
+    shouldAdvanceTime: true,
+    toFake: ["setTimeout", "clearTimeout"],
+  });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const fetched = stubApi(
+    signedInRoutes({
+      "GET /api/dashboard": streamsDashboard(),
+      "GET /api/issues": () => page([row({ id: 9, title: "Disk is slow" })]),
+      "POST /api/issues/looked": { body: { since_ms: Date.now() - H } },
+    }),
+  );
+  const stubbed = globalThis.fetch;
+  vi.stubGlobal("fetch", (input: string, init?: RequestInit) =>
+    input === "/api/issues/looked"
+      ? gate.then(() => stubbed(input, init))
+      : stubbed(input, init),
+  );
+  window.history.replaceState(null, "", "/issues?group=none");
+  render(<App />);
+  await screen.findByRole("searchbox", { name: "Search issues" });
+  expect(fetched.to("GET /api/issues")).toHaveLength(0);
+  vi.advanceTimersByTime(LOOK_WAIT_MS);
+  await rowWords("Disk is slow");
+  expect(query(fetched.to("GET /api/issues")[0] as Call).since).toBeUndefined();
+  release();
+  await waitFor(() => {
+    expect(
+      fetched.to("GET /api/issues").some((c) => query(c).since !== undefined),
+    ).toBe(true);
   });
 });

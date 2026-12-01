@@ -57,6 +57,10 @@ export function sinceSentence(
 // Tells the hub the owner is looking, on arrival and whenever the tab is
 // shown or focused again, so that "since" follows the hub's rule for a visit.
 // `answered` turns true once the first look has been answered or has failed.
+// How long the list's first read waits for the look to be recorded. A busy
+// hub can take seconds to write it; the rows are read again once it lands.
+export const LOOK_WAIT_MS = 1000;
+
 export function useLook(): { since: number | null; answered: boolean } {
   const [state, setState] = useState<{
     since: number | null;
@@ -90,10 +94,14 @@ export function useLook(): { since: number | null; answered: boolean } {
       if (!doc.hidden) void look();
     }
     void look();
+    const waited = win.setTimeout(() => {
+      if (alive) setState((s) => (s.answered ? s : { ...s, answered: true }));
+    }, LOOK_WAIT_MS);
     win.addEventListener("focus", again);
     doc.addEventListener("visibilitychange", again);
     return () => {
       alive = false;
+      win.clearTimeout(waited);
       win.removeEventListener("focus", again);
       doc.removeEventListener("visibilitychange", again);
     };
