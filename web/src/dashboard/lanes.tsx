@@ -317,7 +317,7 @@ export function LaneKey() {
       </span>
       <span>
         <Swatch kind="now" />
-        Needs attention now
+        Needs you now
       </span>
       <span>
         <Swatch kind="earlier" />

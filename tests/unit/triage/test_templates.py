@@ -15,6 +15,11 @@ def test_hard_rule_templates_cover_every_hard_rule_key() -> None:
     assert len(summaries) == len(HARD_RULE_KEYS)
 
 
+def test_a_host_out_of_reach_is_worded_as_a_host() -> None:
+    summary, _, _ = hard_rule_summary("obs:unreachable", "A title", "A detail.")
+    assert summary == "The host cannot be reached."
+
+
 def test_the_hard_rule_keys_are_the_ones_the_pipeline_raises() -> None:
     from panoptes.store.needs import UNREACHABLE_KEY
 

@@ -104,7 +104,7 @@ export function DryRun() {
           <p>
             It is still a real run: it reads the logs from where the last run
             stopped and records the issues it finds. Hard rules still alert in
-            Panoptes's own words; the rest wait as untriaged for a run with the
+            Panoptes's own words; the rest wait to be assessed in a run with the
             model, and a dry run writes the same requests again each run until
             it is turned off.
           </p>

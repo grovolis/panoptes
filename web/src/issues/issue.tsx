@@ -29,7 +29,7 @@ import {
   useAction,
   useTitle,
 } from "../ui";
-import { Actions, pinned, PinSelect } from "./actions";
+import { Actions, pinName, pinned, PinSelect } from "./actions";
 import { type ListAction, outcomeText, runAction } from "./list-actions";
 
 export type Pin = "alert" | "digest" | "ignore";
@@ -183,12 +183,6 @@ export function severityWord(severity: Pin): string {
 }
 
 // A pin as a severity in a sentence; one the hub added later in its own words.
-function pinWord(pin: string): string {
-  return Object.hasOwn(SEVERITIES, pin)
-    ? SEVERITIES[pin as Pin].toLowerCase()
-    : pin;
-}
-
 function mutedWord(issue: IssueRow): string {
   return issue.muted_until_ms === null
     ? "Muted until you unmute"
@@ -209,7 +203,7 @@ function happened(event: Happening): string {
       return "Keeps coming back";
     case "pinned":
       return typeof event.detail.pin === "string"
-        ? `Pinned to ${pinWord(event.detail.pin)}`
+        ? `Pinned to ${pinName(event.detail.pin)}`
         : "Unpinned";
     case "ignored":
       return "Pattern ignored";
@@ -271,7 +265,7 @@ function Line(props: { issue: IssueDetail }) {
       <Fact>{`Topic: ${issue.topic}`}</Fact>
     ),
     issue.muted && <Fact>{mutedWord(issue)}</Fact>,
-    issue.pin !== null && <Fact>{`Pinned to ${pinWord(issue.pin)}`}</Fact>,
+    issue.pin !== null && <Fact>{`Pinned to ${pinName(issue.pin)}`}</Fact>,
     issue.flapping && <Fact>Keeps coming back</Fact>,
     issue.alert_sent_ms !== null && (
       <Fact sent>{`Alert sent ${clock(issue.alert_sent_ms)}`}</Fact>
@@ -345,7 +339,9 @@ function provenance(verdict: Assessment): string[] {
       lines.push(`Decided by your pin.${when(verdict.at_ms)}`);
       break;
     case "fallback":
-      lines.push(note ?? "Triage failed, so this was put in the digest.");
+      lines.push(
+        note ?? "The assessment failed, so this was put in the digest.",
+      );
       return lines;
   }
   if (note !== null) lines.push(note);
@@ -364,7 +360,7 @@ function Terms(props: { verdict: Assessment }) {
       )}
       {cause !== null && (
         <div>
-          <dt>Likely cause</dt>
+          <dt>Cause</dt>
           <dd>{cause}</dd>
         </div>
       )}
@@ -384,12 +380,12 @@ const SUGGESTIONS: Record<string, string> = {
   mute_hour: "Mute for an hour",
   mute_day: "Mute for a day",
   mute_week: "Mute for a week",
-  ignore_pattern: "Ignore this pattern",
-  pin_ignore: "Set severity to Noise",
-  pin_digest: "Set severity to Digest only",
-  pin_alert: "Set severity to Always alert",
-  resolve: "Mark resolved",
-  fix: "Fix the cause",
+  ignore_pattern: "Ignore this pattern…",
+  pin_ignore: "Set to Noise",
+  pin_digest: "Set to Digest only",
+  pin_alert: "Set to Always alert",
+  resolve: "Resolve",
+  fix: "Copy details for your agent",
 };
 
 const AGENT_NOTE =
@@ -531,7 +527,7 @@ function AssessmentPanel(props: {
       <Panel title="Assessment">
         <p class="body">
           Not assessed yet. It is assessed when a run uses the model. See{" "}
-          <Link href="/settings/model">Settings</Link>.
+          <Link href="/settings/model">Model providers</Link>.
         </p>
         {button}
       </Panel>
@@ -1133,7 +1129,7 @@ export function Issue(props: { id: string }) {
           <Plain title="Issue" />
           <Crumbs />
           <p role="status" class="muted">
-            Reading the issue
+            Reading the issue.
           </p>
         </>
       );

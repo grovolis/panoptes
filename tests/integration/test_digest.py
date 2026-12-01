@@ -553,8 +553,8 @@ async def test_failure_raises_digest_failed(
     assert title == "Digest not sent"
     assert text == (
         "The digest for 15 January 2027 could not be made. An unexpected error (RuntimeError) "
-        "stopped it; it is tried again 5 and 15 minutes after the first failure and then every "
-        "hour, and the hub's log says where it happened."
+        "stopped it; it is tried again 5 minutes later, then 15 minutes after that, and then "
+        "every hour, and the hub's log says where it happened."
     )
     assert [d.channel_id for d in await rows(engine, schema.deliveries)] == [notices]
     assert await attempt(NOW + 80 * MIN - 1) is None
@@ -873,7 +873,7 @@ async def test_the_digest_by_email(
     for words in (
         "Digest for 15 January 2027",
         "1 new",
-        "No model is set for the digest, so it was made as a list.",
+        "No model provider is set up for the digest, so it was made as a list.",
         "<b>The web server</b> cannot reach its database @\u200bhere.",
         "web on nas",
         "Open in Panoptes",
@@ -1059,6 +1059,20 @@ def test_the_list_bounds_windows_and_events_and_names_a_count_of_one() -> None:
     assert lines[0].count("Docker restarted") == 5
     assert len([line for line in lines if "followed" in line]) == 10
     assert "And 2 more maintenance windows." in lines
+
+
+def test_one_more_window_and_one_more_change_are_singular() -> None:
+    def found(number: int, events: int = 1) -> DigestWindow:
+        refs = tuple(EventRef("docker_restarted", T, 1, f"h{number}", {}) for _ in range(events))
+        return DigestWindow(number, refs, 1, 0, 1, 1)
+
+    content = DigestInput(
+        START, T, (), {}, 0, 0, 0, tuple([found(1, events=6)] + [found(n) for n in range(2, 12)])
+    )
+    m = digest_message("list", "15 January 2027", content, None, "no_provider", None, None)
+    lines = [section.text for section in m.sections]
+    assert lines[0].endswith("; 1 more change. 1 issue followed, 0 stopped.")
+    assert "And 1 more maintenance window." in lines
 
 
 def one_window(*events: EventRef) -> tuple[DigestWindow, ...]:

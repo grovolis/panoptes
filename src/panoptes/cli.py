@@ -154,7 +154,7 @@ def _parsed(argv: list[str]) -> int:
     status = commands.add_parser("status", help="print the sources, streams, last run and issues")
     doctor = commands.add_parser(
         "doctor",
-        help="check the hub's data, key, backups, sources, model and channels, and say what to fix",
+        help="say what is wrong with the hub and how to fix it, reading only",
     )
     for command in (run_once, status, doctor):
         command.add_argument("--json", action="store_true", help="print one JSON object")

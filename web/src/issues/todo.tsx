@@ -59,7 +59,7 @@ export function bucketLine(
 ): string {
   switch (bucket) {
     case "needs":
-      return "You were alerted about these, or they changed since triage.";
+      return "You were alerted about these, or they changed since they were assessed.";
     case "live":
       return `Seen in the last hour. ${digestCovers(nextDigestMs)}`;
     case "wait":

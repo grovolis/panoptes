@@ -657,7 +657,7 @@ test("saves only the changed settings", async () => {
   });
 
   fill("Digest time", "07:30");
-  fireEvent.change(screen.getByLabelText("Timezone"), {
+  fireEvent.change(screen.getByLabelText("Time zone"), {
     target: { value: "Europe/London" },
   });
   fireEvent.click(
@@ -685,13 +685,15 @@ test("an emptied base URL is sent as none", async () => {
       }),
     },
   );
-  expect(screen.getByLabelText("Base URL")).toHaveValue(
+  expect(screen.getByLabelText("Hub address")).toHaveValue(
     "https://panoptes.example.org",
   );
   expect(
-    screen.getByText("Used for the link to an issue. Leave empty for no link."),
+    screen.getByText(
+      "The address the hub is reached at, for the link to an issue in a message. Leave empty for no link.",
+    ),
   ).toBeInTheDocument();
-  fill("Base URL", "  ");
+  fill("Hub address", "  ");
   press("Save alert settings");
   await waitFor(() => {
     expect(saveSentence("Save alert settings")).toBe("Saved.");
@@ -755,11 +757,11 @@ test("shows a refusal per field", async () => {
   );
 });
 
-test("offers the hub's own timezone first and keeps one the browser lacks", async () => {
+test("offers the hub's own time zone first and keeps one the browser lacks", async () => {
   await openPage(body({ settings: settings({ digest_timezone: "UTC" }) }));
-  const zone = screen.getByLabelText("Timezone");
+  const zone = screen.getByLabelText("Time zone");
   const options = within(zone).getAllByRole("option");
-  expect(options[0]).toHaveTextContent("The hub's own timezone");
+  expect(options[0]).toHaveTextContent("The hub's own time zone");
   expect(options[0]).toHaveValue("");
   expect(zone).toHaveValue("UTC");
   expect(
@@ -767,14 +769,14 @@ test("offers the hub's own timezone first and keeps one the browser lacks", asyn
   ).toBe(true);
 });
 
-test("a browser without the list of timezones gets a text field", async () => {
+test("a browser without the list of time zones gets a text field", async () => {
   vi.spyOn(Intl, "supportedValuesOf").mockImplementation(() => {
     throw new RangeError("unsupported");
   });
   await openPage(
     body({ settings: settings({ digest_timezone: "Europe/Paris" }) }),
   );
-  const zone = screen.getByLabelText("Timezone");
+  const zone = screen.getByLabelText("Time zone");
   expect(zone.tagName).toBe("INPUT");
   expect(zone).toHaveValue("Europe/Paris");
 });

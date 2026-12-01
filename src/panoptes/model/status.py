@@ -19,9 +19,9 @@ ModelState = Literal["on", "off", "dry_run", "failing"]
 
 GATE_SENTENCES: Mapping[GateReason, str] = {
     "no_provider": "No model provider is set up, so Panoptes runs without the model.",
-    "no_key": "The provider's key is not set, so Panoptes runs without the model.",
+    "no_key": "The model provider's key is not set, so Panoptes runs without the model.",
     "unreadable_key": (
-        "The provider's key cannot be opened with this hub's secret key. Enter the key again."
+        "The model provider's key cannot be opened with this hub's secret key. Enter the key again."
     ),
     "needs_price": (
         "A cap in dollars is set but the model has no known price. Enter its price or set a "
@@ -33,10 +33,10 @@ GATE_SENTENCES: Mapping[GateReason, str] = {
     ),
     "dry_run": "Dry run is on: requests are written to the hub's log instead of being sent.",
 }
-NO_MODEL = "The provider is chosen but no model is set, so Panoptes runs without the model."
+NO_MODEL = "The model provider is chosen but no model is set, so Panoptes runs without the model."
 _BUSY = "The record of spending was busy."
 _CAPPED = "The next request would have passed this month's cap, so it was not sent."
-_UNKNOWN = "The provider failed."
+_UNKNOWN = "The model provider failed."
 _WENT_ON = " The last run went on without the model."
 _KINDS: frozenset[str] = frozenset(get_args(ErrorKind))
 

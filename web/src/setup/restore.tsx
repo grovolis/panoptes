@@ -296,7 +296,7 @@ function kindWords(need: Need): string {
     case "home_assistant":
       return "Home Assistant";
     case "heartbeat":
-      return "Outside monitor";
+      return "Heartbeat";
     case "host":
       return "Docker host";
   }
@@ -430,7 +430,9 @@ function NeedRow(props: {
         <b id={nameId} class="channel-name">
           {need.name}
         </b>
-        <span class="tag">{kindWords(need)}</span>
+        {kindWords(need) !== need.name && (
+          <span class="tag">{kindWords(need)}</span>
+        )}
       </div>
       {need.address != null && (
         <p class="hint">
@@ -518,7 +520,7 @@ export function StillNeedsSecret(props: {
       <StepHead
         id={id}
         title="What still needs a secret"
-        lead="The file holds no password, key or token, but it does hold addresses. Check where each secret goes, then type it again here, or later on its settings page."
+        lead="The file holds no password, key or token, but it does hold addresses. Check where each secret goes, then type it again here, or later on its page."
       />
       <div class="setup-body">
         {props.notice !== null && <p class="notice">{props.notice}</p>}
@@ -558,7 +560,7 @@ export function StillNeedsSecret(props: {
         {left > 0 && (
           <span class="left">
             Skip for now any you do not have to hand. Each stays off until its
-            secret is typed on its settings page.
+            secret is typed on its page.
           </span>
         )}
         <Button primary disabled={finishing.busy} onClick={finish}>

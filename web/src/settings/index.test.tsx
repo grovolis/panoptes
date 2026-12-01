@@ -45,7 +45,9 @@ test("lists the settings pages", async () => {
     ),
   ).toBeInTheDocument();
   expect(
-    within(pages).getByText("Recent runs and the provider's last error."),
+    within(pages).getByText(
+      "Recent runs, the provider's last error, the heartbeat, deliveries and the noise figures.",
+    ),
   ).toBeInTheDocument();
   expect(
     within(pages).getByText(
@@ -59,7 +61,7 @@ test("lists the settings pages", async () => {
   ).toBeInTheDocument();
   expect(
     within(pages).getByText(
-      "Change the password, make new recovery codes or sign out.",
+      "Change the password, manage passkeys, make new recovery codes or sign out.",
     ),
   ).toBeInTheDocument();
   expect(

@@ -174,7 +174,7 @@ test("shows the issue as the design lays it out", async () => {
 
   const assessment = screen.getByRole("region", { name: "Assessment" });
   expect(assessment).toHaveTextContent(
-    "Not assessed yet. It is assessed when a run uses the model. See Settings.",
+    "Not assessed yet. It is assessed when a run uses the model. See Model providers.",
   );
 
   const occurrences = screen.getByRole("region", { name: "Occurrences" });
@@ -335,6 +335,29 @@ test("issue history marks alert sent", async () => {
   expect(worse?.querySelector(".mark")).toHaveClass("worse");
 });
 
+test("a pin in the history is named as the severity choices name it", async () => {
+  open(
+    detail({
+      events: [
+        {
+          at_ms: Date.now() - 5 * MIN,
+          type: "pinned",
+          detail: { pin: "alert" },
+        },
+        {
+          at_ms: Date.now() - 9 * MIN,
+          type: "pinned",
+          detail: { pin: "digest" },
+        },
+      ],
+    }),
+  );
+  const history = await screen.findByRole("region", { name: "History" });
+  const [alert, digest] = within(history).getAllByRole("listitem");
+  expect(alert).toHaveTextContent("Pinned to Always alert");
+  expect(digest).toHaveTextContent("Pinned to Digest only");
+});
+
 test("an issue without a sent alert has no tag", async () => {
   open(detail());
   await screen.findByRole("heading", {
@@ -406,7 +429,7 @@ test("ignore asks to confirm, then posts and shows the result", async () => {
     level: 1,
     name: "Device not responding",
   });
-  press("Ignore this pattern");
+  press("Ignore this pattern…");
   expect(fetched.to("POST /api/issues/42/ignore")).toHaveLength(0);
   const confirm = screen.getByRole("group", { name: "Ignore this pattern?" });
   expect(confirm).toHaveTextContent(/stops raising this pattern on app/);
@@ -416,14 +439,14 @@ test("ignore asks to confirm, then posts and shows the result", async () => {
     screen.queryByRole("group", { name: "Ignore this pattern?" }),
   ).toBeNull();
 
-  press("Ignore this pattern");
+  press("Ignore this pattern…");
   fireEvent.click(screen.getByRole("button", { name: "Ignore the pattern" }));
   await result(
     "This pattern is ignored on app from now on, and the issue is resolved.",
   );
   expect(fetched.to("POST /api/issues/42/ignore")).toHaveLength(1);
   expect(within(line()).getByText("Resolved")).toHaveClass("pill", "done");
-  expect(screen.queryByRole("button", { name: "Mark resolved" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Resolve" })).toBeNull();
 });
 
 test("an action the hub refuses shows its sentence", async () => {
@@ -437,7 +460,7 @@ test("an action the hub refuses shows its sentence", async () => {
     level: 1,
     name: "Device not responding",
   });
-  press("Mark resolved");
+  press("Resolve");
   expect(await screen.findByRole("alert")).toHaveTextContent("No such issue.");
 });
 
@@ -452,8 +475,8 @@ test("mark resolved posts and says so", async () => {
     level: 1,
     name: "Device not responding",
   });
-  press("Mark resolved");
-  await result("Marked resolved.");
+  press("Resolve");
+  await result("Resolved.");
   expect(fetched.to("POST /api/issues/42/resolve")).toHaveLength(1);
 });
 
@@ -492,12 +515,10 @@ test("an observation has no pattern to ignore and no chart", async () => {
     /^New First seen 3 Nov 09:12 41 times since Serious$/,
   );
   expect(
-    screen.queryByRole("button", { name: "Ignore this pattern" }),
+    screen.queryByRole("button", { name: "Ignore this pattern…" }),
   ).toBeNull();
   expect(screen.queryByRole("region", { name: "Occurrences" })).toBeNull();
-  expect(
-    screen.getByRole("button", { name: "Mark resolved" }),
-  ).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Resolve" })).toBeInTheDocument();
 });
 
 const VERDICT = {
@@ -527,7 +548,7 @@ test("shows the verdict and who decided it", async () => {
   expect(
     within(panel).getByText("What happened").nextSibling,
   ).toHaveTextContent("The hallway sensor stopped answering five times.");
-  expect(within(panel).getByText("Likely cause").nextSibling).toHaveTextContent(
+  expect(within(panel).getByText("Cause").nextSibling).toHaveTextContent(
     "The image changed shortly before.",
   );
   const next = within(panel).getByText("Next step");
@@ -575,14 +596,14 @@ test("says a template wrote it", async () => {
   expect(panel).toHaveTextContent(
     `Written by Panoptes from a fixed template, since the model was not asked. ${clock(VERDICT.at_ms)}.`,
   );
-  expect(within(panel).queryByText("Likely cause")).toBeNull();
+  expect(within(panel).queryByText("Cause")).toBeNull();
   expect(within(panel).queryByText("Next step")).toBeNull();
 });
 
 test("shows no next step box when the verdict has none", async () => {
   open(assessed({ next_step: null }));
   const panel = await screen.findByRole("region", { name: "Assessment" });
-  expect(within(panel).getByText("Likely cause")).toBeInTheDocument();
+  expect(within(panel).getByText("Cause")).toBeInTheDocument();
   expect(within(panel).queryByText("Next step")).toBeNull();
   expect(panel.querySelector(".next")).toBeNull();
 });
@@ -612,14 +633,14 @@ test("shows the fallback note", async () => {
     assessed({
       by: "fallback",
       model: null,
-      note: "Triage failed, so this was put in the digest.",
+      note: null,
     }),
   );
   const panel = await screen.findByRole("region", { name: "Assessment" });
   expect(panel).toHaveTextContent(
-    "Triage failed, so this was put in the digest.",
+    "The assessment failed, so this was put in the digest.",
   );
-  expect(panel.textContent.match(/Triage failed/g)).toHaveLength(1);
+  expect(panel.textContent.match(/assessment failed/g)).toHaveLength(1);
 });
 
 test("a note follows a model verdict as its own line", async () => {
@@ -642,12 +663,11 @@ test("says not assessed yet and links to model settings", async () => {
   open(detail({ severity: null }));
   const panel = await screen.findByRole("region", { name: "Assessment" });
   expect(panel).toHaveTextContent(
-    "Not assessed yet. It is assessed when a run uses the model. See Settings.",
+    "Not assessed yet. It is assessed when a run uses the model. See Model providers.",
   );
-  expect(within(panel).getByRole("link", { name: "Settings" })).toHaveAttribute(
-    "href",
-    "/settings/model",
-  );
+  expect(
+    within(panel).getByRole("link", { name: "Model providers" }),
+  ).toHaveAttribute("href", "/settings/model");
 });
 
 test("pins the issue and reloads it", async () => {
@@ -669,7 +689,7 @@ test("pins the issue and reloads it", async () => {
   expect(document.querySelectorAll("select.select").length).toBeGreaterThan(0);
   expect(selectsOutOfSystem()).toEqual([]);
   fireEvent.change(pin, { target: { value: "alert" } });
-  await result("Pinned to always alert.");
+  await result("Pinned to Always alert.");
   const [call] = fetched.to("POST /api/issues/42/pin");
   expect(call?.body).toEqual({ pin: "alert" });
   expect(call?.headers.get("X-CSRF-Token")).toBe("token-session");
@@ -733,7 +753,7 @@ test("pins the stream", async () => {
       target: { value: "ignore" },
     },
   );
-  await result("Pinned to noise.");
+  await result("Pinned to Noise.");
   expect(fetched.to("POST /api/streams/11/pin")[0]?.body).toEqual({
     pin: "ignore",
   });
@@ -776,7 +796,7 @@ test("a pin the hub refuses shows its sentence", async () => {
 
 test("pins, flapping and learning show as words", async () => {
   open(detail({ pin: "ignore", flapping: true, during_learning: true }));
-  expect(await screen.findByText("Pinned to noise")).toHaveClass("fact");
+  expect(await screen.findByText("Pinned to Noise")).toHaveClass("fact");
   expect(screen.getByText("Keeps coming back")).toHaveClass("fact");
   // Learning is a part of the line under the title, with its icon, not a tag.
   const learning = screen.getByText("Seen while learning");
@@ -867,7 +887,7 @@ test("the mute menu follows its button, takes the focus and gives it back", asyn
   mute.focus();
   fireEvent.click(mute);
   const menu = screen.getByRole("group", { name: "Mute for" });
-  const ignore = screen.getByRole("button", { name: "Ignore this pattern" });
+  const ignore = screen.getByRole("button", { name: "Ignore this pattern…" });
   // Next in the tab order after its button, before the rest of the row.
   expect(
     mute.compareDocumentPosition(menu) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -904,7 +924,7 @@ test("the ignore step takes the focus, closes on Escape and leaves it on the row
     level: 1,
     name: "Device not responding",
   });
-  const ignore = screen.getByRole("button", { name: "Ignore this pattern" });
+  const ignore = screen.getByRole("button", { name: "Ignore this pattern…" });
   fireEvent.click(ignore);
   const confirm = screen.getByRole("group", { name: "Ignore this pattern?" });
   const logs = screen.getByRole("link", { name: "Surrounding logs" });
@@ -1038,7 +1058,7 @@ test("the two severity choices say what each applies to", async () => {
 test("no action of the issue is a filled button", async () => {
   open(detail());
   await screen.findByRole("heading", { level: 1 });
-  for (const name of ["Mute…", "Ignore this pattern", "Mark resolved"]) {
+  for (const name of ["Mute…", "Ignore this pattern…", "Resolve"]) {
     expect(screen.getByRole("button", { name })).not.toHaveClass("primary");
   }
   expect(document.querySelector(".issue-actions .btn.primary")).toBeNull();
@@ -1113,30 +1133,30 @@ test("the issue page sets its prose, chips and secondary text to the design's si
   expect(block(".issue-head > *")).toContain("min-width: 0;");
 });
 
-test("the actions read Mark resolved, Mute, Ignore this pattern, then Surrounding logs", async () => {
+test("the actions read Resolve, Mute…, Ignore this pattern…, then Surrounding logs", async () => {
   open(detail());
   await screen.findByRole("heading", { level: 1 });
   const row = document.querySelector(".issue-actions > .actions");
   expect([...(row?.children ?? [])].map((child) => child.textContent)).toEqual([
-    "Mark resolved",
+    "Resolve",
     "Mute…",
-    "Ignore this pattern",
+    "Ignore this pattern…",
     "Surrounding logs",
   ]);
 });
 
-test("once Mark resolved has gone, the focus rests on Mute", async () => {
+test("once Resolve has gone, the focus rests on Mute", async () => {
   open([{ body: detail() }, { body: detail({ status: "resolved" }) }], {
     "POST /api/issues/42/resolve": { body: row({ status: "resolved" }) },
   });
-  const resolve = await screen.findByRole("button", { name: "Mark resolved" });
+  const resolve = await screen.findByRole("button", { name: "Resolve" });
   resolve.focus();
   fireEvent.click(resolve);
-  await result("Marked resolved.");
+  await result("Resolved.");
   await waitFor(() => {
     expect(screen.getByRole("button", { name: "Mute…" })).toHaveFocus();
   });
-  expect(screen.queryByRole("button", { name: "Mark resolved" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Resolve" })).toBeNull();
 });
 
 test("a severity choice waits while an action is being sent", async () => {
@@ -1144,7 +1164,7 @@ test("a severity choice waits while an action is being sent", async () => {
     "POST /api/issues/42/resolve": { hang: true },
   });
   await screen.findByRole("heading", { level: 1 });
-  press("Mark resolved");
+  press("Resolve");
   await waitFor(() => {
     expect(fetched.to("POST /api/issues/42/resolve")).toHaveLength(1);
   });
@@ -1171,15 +1191,15 @@ test("an action waits while a severity choice is being sent", async () => {
   await waitFor(() => {
     expect(fetched.to("POST /api/issues/42/pin")).toHaveLength(1);
   });
-  for (const name of ["Mark resolved", "Mute…", "Ignore this pattern"]) {
+  for (const name of ["Resolve", "Mute…", "Ignore this pattern…"]) {
     expect(screen.getByRole("button", { name })).toHaveAttribute(
       "aria-disabled",
       "true",
     );
   }
-  press("Mark resolved");
+  press("Resolve");
   press("Mute…");
-  press("Ignore this pattern");
+  press("Ignore this pattern…");
   expect(fetched.to("POST /api/issues/42/resolve")).toHaveLength(0);
   expect(screen.queryByRole("group", { name: "Mute for" })).toBeNull();
   expect(
@@ -1210,9 +1230,9 @@ test("choosing a severity closes an open mute menu or ignore step", async () => 
   expect(screen.queryByRole("group", { name: "Mute for" })).toBeNull();
   // The choice keeps the focus; the menu closing does not take it.
   expect(pin).toHaveFocus();
-  await result("Pinned to always alert.");
+  await result("Pinned to Always alert.");
 
-  press("Ignore this pattern");
+  press("Ignore this pattern…");
   expect(
     screen.getByRole("group", { name: "Ignore this pattern?" }),
   ).toBeInTheDocument();
@@ -1232,13 +1252,13 @@ test("an action the hub refuses leaves the focus on its button", async () => {
       body: { detail: "The issue changed meanwhile." },
     },
   });
-  const resolve = await screen.findByRole("button", { name: "Mark resolved" });
+  const resolve = await screen.findByRole("button", { name: "Resolve" });
   resolve.focus();
   fireEvent.click(resolve);
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "The issue changed meanwhile.",
   );
-  expect(screen.getByRole("button", { name: "Mark resolved" })).toHaveFocus();
+  expect(screen.getByRole("button", { name: "Resolve" })).toHaveFocus();
 });
 
 test("the focus stays on a severity choice once its pin has settled", async () => {
@@ -1249,7 +1269,7 @@ test("the focus stays on a severity choice once its pin has settled", async () =
   const pin = await screen.findByLabelText("Severity for this issue");
   pin.focus();
   fireEvent.change(pin, { target: { value: "digest" } });
-  await result("Pinned to digest only.");
+  await result("Pinned to Digest only.");
   await waitFor(() => {
     expect(fetched.to("GET /api/issues/42")).toHaveLength(2);
   });
@@ -1282,7 +1302,7 @@ test("an action that settles after the owner moved to another issue changes noth
     level: 1,
     name: "Device not responding",
   });
-  press("Mark resolved");
+  press("Resolve");
   navigate("/issues/43");
   expect(
     await screen.findByRole("heading", { level: 1, name: "Another problem" }),
@@ -1297,7 +1317,7 @@ test("an action that settles after the owner moved to another issue changes noth
   expect(
     screen.getByRole("heading", { level: 1, name: "Another problem" }),
   ).toBeInTheDocument();
-  expect(screen.queryByText("Marked resolved.")).toBeNull();
+  expect(screen.queryByText("Resolved.")).toBeNull();
   // Issue 42 is not read again over the page of issue 43.
   expect(fetched.to("GET /api/issues/42")).toHaveLength(1);
 });
@@ -1352,7 +1372,7 @@ test("first seen, the count and learning sit on one line, each with its icon", a
 test("the actions carry their icons", async () => {
   open(detail());
   await screen.findByRole("heading", { level: 1 });
-  for (const name of ["Mark resolved", "Mute…", "Ignore this pattern"]) {
+  for (const name of ["Resolve", "Mute…", "Ignore this pattern…"]) {
     const button = screen.getByRole("button", { name });
     expect(button.querySelector("svg.icon"), name).not.toBeNull();
   }
@@ -1372,9 +1392,9 @@ test("a result is raised as a toast with the sentence the live region says", asy
   });
   await screen.findByRole("heading", { level: 1 });
   expect(document.querySelector(".toaster .toast")).toBeNull();
-  press("Mark resolved");
-  await result("Marked resolved.");
-  expect(toasted()).toHaveTextContent("Marked resolved.");
+  press("Resolve");
+  await result("Resolved.");
+  expect(toasted()).toHaveTextContent("Resolved.");
   // The live region announces it, so the toast's words are hidden from a
   // screen reader.
   expect(toasted().querySelector("span")).toHaveAttribute(
@@ -1398,8 +1418,8 @@ test("a resolve is taken back by the toast's Undo", async () => {
     },
   );
   await screen.findByRole("heading", { level: 1 });
-  press("Mark resolved");
-  await result("Marked resolved.");
+  press("Resolve");
+  await result("Resolved.");
   fireEvent.click(within(toasted()).getByRole("button", { name: "Undo" }));
   await result("Reopened.");
   expect(fetched.to("POST /api/issues/42/reopen")).toHaveLength(1);
@@ -1415,7 +1435,7 @@ test("a resolved issue can be reopened from its page", async () => {
     },
   );
   await screen.findByRole("heading", { level: 1 });
-  expect(screen.queryByRole("button", { name: "Mark resolved" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Resolve" })).toBeNull();
   press("Reopen");
   await result("Reopened.");
   expect(fetched.to("POST /api/issues/42/reopen")).toHaveLength(1);
@@ -1428,11 +1448,11 @@ test("a result is said only to a screen reader, the toast being what shows", asy
   await screen.findByRole("heading", { level: 1 });
   const region = screen.getByRole("status");
   expect(region).toHaveClass("result", "sr");
-  press("Mark resolved");
-  await result("Marked resolved.");
+  press("Resolve");
+  await result("Resolved.");
   expect(region).toHaveClass("result", "sr");
   expect(region).not.toHaveClass("notice");
-  expect(toasted()).toHaveTextContent("Marked resolved.");
+  expect(toasted()).toHaveTextContent("Resolved.");
 });
 
 test("a refusal stays on the page, not hidden", async () => {
@@ -1443,7 +1463,7 @@ test("a refusal stays on the page, not hidden", async () => {
     },
   });
   await screen.findByRole("heading", { level: 1 });
-  press("Mark resolved");
+  press("Resolve");
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveTextContent("No such issue.");
   expect(alert).not.toHaveClass("sr");
@@ -1545,7 +1565,7 @@ test("ignoring raises a toast with its sentence and no Undo", async () => {
     "POST /api/issues/42/ignore": { body: row({ status: "resolved" }) },
   });
   await screen.findByRole("heading", { level: 1 });
-  press("Ignore this pattern");
+  press("Ignore this pattern…");
   press("Ignore the pattern");
   const said =
     "This pattern is ignored on app from now on, and the issue is resolved.";
@@ -1562,8 +1582,8 @@ test("a pin raises a toast too", async () => {
   fireEvent.change(screen.getByLabelText("Severity for this issue"), {
     target: { value: "alert" },
   });
-  await result("Pinned to always alert.");
-  expect(toasted()).toHaveTextContent("Pinned to always alert.");
+  await result("Pinned to Always alert.");
+  expect(toasted()).toHaveTextContent("Pinned to Always alert.");
 });
 
 test("a refused action raises no toast", async () => {
@@ -1574,7 +1594,7 @@ test("a refused action raises no toast", async () => {
     },
   });
   await screen.findByRole("heading", { level: 1 });
-  press("Mark resolved");
+  press("Resolve");
   await screen.findByRole("alert");
   expect(document.querySelector(".toaster .toast")).toBeNull();
 });
@@ -1776,14 +1796,16 @@ test("an unassessed issue of a learning source says why and what comes next", as
   expect(
     within(panel).getByRole("link", { name: "What learning does" }),
   ).toHaveAttribute("href", "/learning");
-  expect(within(panel).queryByRole("link", { name: "Settings" })).toBeNull();
+  expect(
+    within(panel).queryByRole("link", { name: "Model providers" }),
+  ).toBeNull();
 });
 
-test("an unassessed issue of a source that finished learning keeps the Settings sentence", async () => {
+test("an unassessed issue of a source that finished learning keeps the Model providers sentence", async () => {
   open(detail({ source_learning_until_ms: Date.now() - H }));
   const panel = await screen.findByRole("region", { name: "Assessment" });
   expect(panel).toHaveTextContent(
-    "Not assessed yet. It is assessed when a run uses the model. See Settings.",
+    "Not assessed yet. It is assessed when a run uses the model. See Model providers.",
   );
   expect(within(panel).queryByText(/still learning/)).toBeNull();
 });
@@ -1885,12 +1907,12 @@ test("each action is said in the page's own words", async () => {
     ["mute_hour", "Mute for an hour"],
     ["mute_day", "Mute for a day"],
     ["mute_week", "Mute for a week"],
-    ["ignore_pattern", "Ignore this pattern"],
-    ["pin_ignore", "Set severity to Noise"],
-    ["pin_digest", "Set severity to Digest only"],
-    ["pin_alert", "Set severity to Always alert"],
-    ["resolve", "Mark resolved"],
-    ["fix", "Fix the cause"],
+    ["ignore_pattern", "Ignore this pattern…"],
+    ["pin_ignore", "Set to Noise"],
+    ["pin_digest", "Set to Digest only"],
+    ["pin_alert", "Set to Always alert"],
+    ["resolve", "Resolve"],
+    ["fix", "Copy details for your agent"],
   ];
   for (const [action, said] of words) {
     cleanup();
@@ -2091,7 +2113,7 @@ test("resolving an issue offers to resolve its related ones, and does only when 
       body: { ...RELATED[1], status: "resolved" },
     },
   });
-  fireEvent.click(await screen.findByRole("button", { name: "Mark resolved" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Resolve" }));
   const offer = await screen.findByRole("group", {
     name: "Related issues still open",
   });
@@ -2195,7 +2217,7 @@ test("a reason for marking resolved can be added from its toast", async () => {
     },
   );
   await screen.findByRole("heading", { level: 1 });
-  press("Mark resolved");
+  press("Resolve");
   fireEvent.click(await screen.findByRole("button", { name: "Add a reason" }));
   fireEvent.input(screen.getByRole("textbox", { name: "Reason" }), {
     target: { value: "Fixed the cable." },

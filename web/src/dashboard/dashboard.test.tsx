@@ -233,7 +233,7 @@ test("asks for today from the browser's midnight, and for three days of lanes", 
   const fetched = open(dashboard());
   await screen.findByRole("heading", {
     level: 1,
-    name: "Nothing needs your attention",
+    name: "Nothing needs you.",
   });
   const [call] = fetched.to("GET /api/dashboard");
   const midnight = new Date();
@@ -265,7 +265,7 @@ test("one quiet host with no network and nothing read today shows no amber or re
   expect(
     await screen.findByRole("heading", {
       level: 1,
-      name: "Nothing needs your attention",
+      name: "Nothing needs you.",
     }),
   ).toBeInTheDocument();
   expect(document.title).toBe("Overview · Panoptes");
@@ -278,7 +278,7 @@ test("one quiet host with no network and nothing read today shows no amber or re
     document.querySelector(".mark.down, .mark.worse, .mark.new"),
   ).toBeNull();
 
-  const needs = screen.getByRole("region", { name: "Needs attention" });
+  const needs = screen.getByRole("region", { name: "Needs you" });
   expect(rows(needs)).toHaveLength(0);
   expect(foot(needs)).toBeNull();
 
@@ -301,7 +301,7 @@ test("the verdict carries a pulse while something needs attention and none on a 
   );
   const title = await screen.findByRole("heading", {
     level: 1,
-    name: "1 issue needs your attention",
+    name: "1 issue needs you.",
   });
   const pulse = title.querySelector(".pulse");
   expect(pulse).not.toBeNull();
@@ -311,7 +311,7 @@ test("the verdict carries a pulse while something needs attention and none on a 
   open(dashboard());
   const quiet = await screen.findByRole("heading", {
     level: 1,
-    name: "Nothing needs your attention",
+    name: "Nothing needs you.",
   });
   expect(quiet.querySelector(".pulse")).toBeNull();
   expect(document.querySelector(".pulse")).toBeNull();
@@ -333,23 +333,19 @@ test("the verdict is withheld while the first read is out", async () => {
   expect(
     await screen.findByRole("heading", { level: 1, name: "Overview" }),
   ).toBeInTheDocument();
-  expect(screen.getByRole("status")).toHaveTextContent("Reading the hub");
-  expect(screen.queryByText(/Nothing needs your attention/)).toBeNull();
+  expect(screen.getByRole("status")).toHaveTextContent("Reading the hub.");
+  expect(screen.queryByText(/Nothing needs you\./)).toBeNull();
   expect(document.title).toBe("Overview · Panoptes");
 });
 
 test("each verdict state shows its sentence as the page title", async () => {
   const cases: [Body, Body[], string][] = [
-    [{ state: "quiet" }, [], "Nothing needs your attention"],
-    [
-      { state: "attention", needs: 1 },
-      [need()],
-      "1 issue needs your attention",
-    ],
+    [{ state: "quiet" }, [], "Nothing needs you."],
+    [{ state: "attention", needs: 1 }, [need()], "1 issue needs you."],
     [
       { state: "attention", needs: 3 },
       [need(), need({ issue_id: 43 }), need({ issue_id: 44 })],
-      "3 issues need your attention",
+      "3 issues need you.",
     ],
     [
       {
@@ -357,12 +353,12 @@ test("each verdict state shows its sentence as the page title", async () => {
         learning: [{ source_id: 1, name: "nas", until_ms: LEARNS_UNTIL }],
       },
       [],
-      "Learning what normal looks like",
+      "Learning what normal looks like.",
     ],
     [
       { state: "reading", last_run_ms: null, next_run_ms: null },
       [],
-      "Reading your sources…",
+      "Reading your hosts.",
     ],
     [
       {
@@ -373,7 +369,7 @@ test("each verdict state shows its sentence as the page title", async () => {
         next_run_ms: null,
       },
       [],
-      "Not watching anything yet",
+      "Not watching anything yet.",
     ],
   ];
   for (const [verdict, needs, sentence] of cases) {
@@ -422,9 +418,9 @@ test("the Issues count is what needs attention", async () => {
   open(
     dashboard({ verdict: { state: "attention", needs: 3 }, needs: [need()] }),
   );
-  await screen.findByText("3 issues need your attention");
+  await screen.findByText("3 issues need you.");
   expect(
-    screen.getByRole("link", { name: "Issues 3 need attention" }),
+    screen.getByRole("link", { name: "Issues 3 need you" }),
   ).toBeInTheDocument();
 });
 
@@ -468,7 +464,7 @@ test("a need row is one link with its host tile, title, summary, state, where, c
       "GET /api/sources/lanes": lanes([lane(1), lane(2)]),
     },
   );
-  const region = await screen.findByRole("region", { name: "Needs attention" });
+  const region = await screen.findByRole("region", { name: "Needs you" });
   const [worse, down, urgent] = rows(region) as [
     HTMLElement,
     HTMLElement,
@@ -545,11 +541,11 @@ test("an alert sent on an earlier day names the day", async () => {
       needs: [need({ alert_sent_ms: sent })],
     }),
   );
-  await screen.findByRole("region", { name: "Needs attention" });
+  await screen.findByRole("region", { name: "Needs you" });
   expect(screen.getByText(`Alert sent ${clock(sent)}`)).toBeInTheDocument();
 });
 
-test("an untriaged need is marked Untriaged, and a new one New", async () => {
+test("an untriaged need is marked Not assessed yet, and a new one New", async () => {
   open(
     dashboard({
       verdict: { state: "attention", needs: 2 },
@@ -559,9 +555,12 @@ test("an untriaged need is marked Untriaged, and a new one New", async () => {
       ],
     }),
   );
-  const region = await screen.findByRole("region", { name: "Needs attention" });
+  const region = await screen.findByRole("region", { name: "Needs you" });
   const [waiting, fresh] = rows(region) as [HTMLElement, HTMLElement];
-  expect(within(waiting).getByText("Untriaged")).toHaveClass("state", "new");
+  expect(within(waiting).getByText("Not assessed yet")).toHaveClass(
+    "state",
+    "new",
+  );
   expect(within(waiting).queryByText("New")).toBeNull();
   expect(within(fresh).getByText("New")).toHaveClass("state", "new");
 });
@@ -583,7 +582,7 @@ test("a stream that could not be read needs attention and says why", async () =>
       ],
     }),
   );
-  const region = await screen.findByRole("region", { name: "Needs attention" });
+  const region = await screen.findByRole("region", { name: "Needs you" });
   const [row] = rows(region) as [HTMLElement];
   expect(row).toHaveAttribute("href", "/hosts/1");
   expect(within(row).getByText("Not read")).toHaveClass("state", "new");
@@ -606,7 +605,7 @@ test("a Home Assistant left with its kind's name is named once", async () => {
     }),
     { "GET /api/sources/lanes": lanes([lane(4)]) },
   );
-  const needs = await screen.findByRole("region", { name: "Needs attention" });
+  const needs = await screen.findByRole("region", { name: "Needs you" });
   const where = rows(needs)[0]?.querySelector(".where") as HTMLElement;
   expect(Array.from(where.children).map((c) => c.textContent)).toEqual([
     "Home Assistant",
@@ -628,7 +627,7 @@ test("a Home Assistant with its own name says its kind under it, ", async () => 
     }),
     { "GET /api/sources/lanes": lanes([lane(4)]) },
   );
-  const needs = await screen.findByRole("region", { name: "Needs attention" });
+  const needs = await screen.findByRole("region", { name: "Needs you" });
   const where = rows(needs)[0]?.querySelector(".where") as HTMLElement;
   expect(Array.from(where.children).map((c) => c.textContent)).toEqual([
     "ha-frontdesk",
@@ -657,7 +656,7 @@ test("a folded need links to its host's issues and counts what it holds", async 
     }),
     { "GET /api/sources/lanes": lanes([lane(4)]) },
   );
-  const region = await screen.findByRole("region", { name: "Needs attention" });
+  const region = await screen.findByRole("region", { name: "Needs you" });
   const [row] = rows(region) as [HTMLElement];
   expect(row).toHaveAttribute("href", "/issues?source=4");
   expect(
@@ -685,7 +684,7 @@ test("the card ends in a link to what can wait and says when the digest goes", a
       next_digest_ms: digest.getTime(),
     }),
   );
-  const region = await screen.findByRole("region", { name: "Needs attention" });
+  const region = await screen.findByRole("region", { name: "Needs you" });
   const link = foot(region) as HTMLElement;
   expect(link).toHaveAttribute("href", "/issues?severity=digest");
   expect(link.querySelector("b")).toHaveTextContent("9 can wait");
@@ -705,7 +704,7 @@ test("one that can wait is said in the singular, and with no digest due it says 
       next_digest_ms: null,
     }),
   );
-  const region = await screen.findByRole("region", { name: "Needs attention" });
+  const region = await screen.findByRole("region", { name: "Needs you" });
   expect(foot(region)).toHaveTextContent("1 can wait for the next digest");
 });
 
@@ -723,7 +722,7 @@ test("a digest later today is said to be today's, and one further off names its 
       next_digest_ms: later.getTime(),
     }),
   );
-  const region = await screen.findByRole("region", { name: "Needs attention" });
+  const region = await screen.findByRole("region", { name: "Needs you" });
   expect(foot(region)).toHaveTextContent(
     "1 can wait for today's digest at 23:30",
   );
@@ -736,7 +735,7 @@ test("a digest later today is said to be today's, and one further off names its 
       next_digest_ms: far.getTime(),
     }),
   );
-  const again = await screen.findByRole("region", { name: "Needs attention" });
+  const again = await screen.findByRole("region", { name: "Needs you" });
   expect(foot(again)).toHaveTextContent(
     `1 can wait for the digest at ${clock(far.getTime())}`,
   );
@@ -746,7 +745,7 @@ test("there is no foot link when nothing can wait", async () => {
   open(
     dashboard({ verdict: { state: "attention", needs: 1 }, needs: [need()] }),
   );
-  const region = await screen.findByRole("region", { name: "Needs attention" });
+  const region = await screen.findByRole("region", { name: "Needs you" });
   expect(foot(region)).toBeNull();
 });
 
@@ -757,9 +756,9 @@ test("a quiet card still ends in the link when something can wait", async () => 
       next_digest_ms: new Date(2026, 10, 20, 8, 0).getTime(),
     }),
   );
-  const region = await screen.findByRole("region", { name: "Needs attention" });
+  const region = await screen.findByRole("region", { name: "Needs you" });
   expect(
-    within(region).getByText("Nothing needs your attention right now."),
+    within(region).getByText("Nothing needs you right now."),
   ).toBeInTheDocument();
   expect(foot(region)).toHaveAttribute("href", "/issues?severity=digest");
 });
@@ -787,7 +786,7 @@ test("there are no figure tiles, no pipeline bars and no activity", async () => 
       },
     }),
   );
-  await screen.findByText("Nothing needs your attention");
+  await screen.findByText("Nothing needs you.");
   expect(screen.queryByRole("list", { name: "Today in figures" })).toBeNull();
   expect(screen.queryByRole("region", { name: "Recent activity" })).toBeNull();
   expect(screen.queryByRole("region", { name: "Today's pipeline" })).toBeNull();
@@ -903,7 +902,7 @@ test("hostile text from the API renders as text", async () => {
       sources: [source({ name: hostile, network: hostile })],
     }),
   );
-  await screen.findByText("1 issue needs your attention");
+  await screen.findByText("1 issue needs you.");
   expect(document.querySelector("script")).toBeNull();
   expect(
     screen.getAllByText(hostile, { exact: false }).length,
@@ -921,7 +920,7 @@ test("refreshes every interval and on focus, and the stale note still shows", as
     { body: dashboard({ interval_seconds: 60, verdict: { streams: 8 } }) },
     { status: 502 },
   ]);
-  await screen.findByText("Nothing needs your attention");
+  await screen.findByText("Nothing needs you.");
   expect(fetched.to("GET /api/dashboard")).toHaveLength(1);
   expect(fetched.to("GET /api/sources/lanes")).toHaveLength(1);
 
@@ -944,7 +943,7 @@ test("refreshes every interval and on focus, and the stale note still shows", as
   await act(async () => {
     await vi.advanceTimersByTimeAsync(3 * 60_000);
   });
-  expect(screen.getByText("Nothing needs your attention")).toBeInTheDocument();
+  expect(screen.getByText("Nothing needs you.")).toBeInTheDocument();
   expect(screen.getByText(/could not be refreshed/)).toBeInTheDocument();
 });
 
@@ -957,7 +956,7 @@ test("reads again five seconds after the next run is due, then every 15 s while 
     { body: dashboard({ verdict: { next_run_ms: start + 20_000 } }) },
     { body: dashboard({ verdict: { next_run_ms: start + 320_000 } }) },
   ]);
-  await screen.findByText("Nothing needs your attention");
+  await screen.findByText("Nothing needs you.");
   expect(fetched.to("GET /api/dashboard")).toHaveLength(1);
 
   await act(async () => {
@@ -986,7 +985,7 @@ test("a next run that stays due is read again at most eight times", async () => 
   const fetched = open(
     dashboard({ verdict: { next_run_ms: Date.now() - 1_000 } }),
   );
-  await screen.findByText("Nothing needs your attention");
+  await screen.findByText("Nothing needs you.");
   // A step at a time, so that each answer is in before the next is planned.
   for (let step = 0; step < 18; step += 1) {
     await act(async () => {
@@ -1002,7 +1001,7 @@ test("leaving the overview stops its extra reads", async () => {
   const fetched = open(
     dashboard({ verdict: { next_run_ms: Date.now() + 20_000 } }),
   );
-  await screen.findByText("Nothing needs your attention");
+  await screen.findByText("Nothing needs you.");
   cleanup();
   await act(async () => {
     await vi.advanceTimersByTimeAsync(60_000);
@@ -1049,7 +1048,7 @@ test("signing out forgets the count and the run, so the next session starts with
       body: { csrf: "token-again", recovery_codes_left: 10 },
     },
   });
-  await screen.findByText("3 issues need your attention");
+  await screen.findByText("3 issues need you.");
   const bar = topBar();
   expect(bar.querySelector(".needs-count")).toHaveTextContent("3");
   expect(bar).toHaveTextContent(/Next read in/);
@@ -1077,7 +1076,7 @@ test("a session that ends with a 401 forgets the count and the run", async () =>
       body: { csrf: "token-again", recovery_codes_left: 10 },
     },
   });
-  await screen.findByText("3 issues need your attention");
+  await screen.findByText("3 issues need you.");
   await act(() => {
     fireEvent.focus(window);
   });
@@ -1097,7 +1096,7 @@ test("a verdict from a run more than two intervals old says so", async () => {
       },
     }),
   );
-  await screen.findByText("Nothing needs your attention");
+  await screen.findByText("Nothing needs you.");
   expect(
     screen.getByText(/last run finished .* more than two intervals ago/i),
   ).toBeInTheDocument();
@@ -1115,9 +1114,7 @@ test("a dashboard the hub refuses says so and can be read again", async () => {
     "Overview",
   );
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-  expect(
-    await screen.findByText("Nothing needs your attention"),
-  ).toBeInTheDocument();
+  expect(await screen.findByText("Nothing needs you.")).toBeInTheDocument();
 });
 
 test("a read the hub never answers is given up, and the verdict says it is old", async () => {
@@ -1126,7 +1123,7 @@ test("a read the hub never answers is given up, and the verdict says it is old",
     { body: dashboard({ interval_seconds: 60 }) },
     { hang: true },
   ]);
-  await screen.findByText("Nothing needs your attention");
+  await screen.findByText("Nothing needs you.");
 
   // The second read hangs; after 15 s it is given up, so the next one goes out.
   await act(async () => {
@@ -1143,7 +1140,7 @@ test("a read the hub never answers is given up, and the verdict says it is old",
   await act(async () => {
     await vi.advanceTimersByTimeAsync(30_000);
   });
-  expect(screen.getByText("Nothing needs your attention")).toBeInTheDocument();
+  expect(screen.getByText("Nothing needs you.")).toBeInTheDocument();
   expect(screen.getByText(/could not be refreshed/)).toBeInTheDocument();
 });
 
@@ -1158,7 +1155,7 @@ test("a title's varying parts are chips, and a title is only ever text", async (
       ],
     }),
   );
-  const region = await screen.findByRole("region", { name: "Needs attention" });
+  const region = await screen.findByRole("region", { name: "Needs you" });
   const [row] = rows(region) as [HTMLElement];
   expect(
     Array.from(row.querySelectorAll(".t .tok")).map((c) => c.textContent),
@@ -1171,7 +1168,7 @@ test("a title's varying parts are chips, and a title is only ever text", async (
 
 test("the funnel sits beside the issue tables, and the old band is gone", async () => {
   open(dashboard());
-  await screen.findByRole("region", { name: "Needs attention" });
+  await screen.findByRole("region", { name: "Needs you" });
   const grid = document.querySelector(".overview-issues") as HTMLElement;
   expect(grid.querySelector(".funnel")).not.toBeNull();
   expect(document.querySelector(".funnel svg")).toBeNull();
@@ -1210,7 +1207,7 @@ test("a long host name carries its whole self as a title in the lane and on its 
       sources: [source({ name })],
     }),
   );
-  await screen.findByText("1 issue needs your attention");
+  await screen.findByText("1 issue needs you.");
   const lane = document.querySelector<HTMLElement>(
     ".lane:not(.lane-head) .name b",
   );
@@ -1276,11 +1273,11 @@ test("no heartbeat line while the heartbeat answers or is not set", async () => 
       heartbeat: { configured: true, last_ms: Date.now(), ok: true },
     }),
   );
-  await screen.findByText("Nothing needs your attention");
+  await screen.findByText("Nothing needs you.");
   expect(screen.queryByText(HEARTBEAT_FAILED)).toBeNull();
   cleanup();
   open(dashboard({ heartbeat: { configured: false, ok: false } }));
-  await screen.findByText("Nothing needs your attention");
+  await screen.findByText("Nothing needs you.");
   expect(screen.queryByText(HEARTBEAT_FAILED)).toBeNull();
 });
 
@@ -1298,7 +1295,9 @@ test("a failing heartbeat is said on the overview, with a link to its page", asy
   );
   const line = await screen.findByText(HEARTBEAT_FAILED);
   expect(line.textContent).toContain(clock(since));
-  const link = within(line.closest("p") as HTMLElement).getByRole("link");
+  const link = within(line.closest("p") as HTMLElement).getByRole("link", {
+    name: "Heartbeat",
+  });
   expect(link).toHaveAttribute("href", "/settings/heartbeat");
 });
 
@@ -1322,7 +1321,7 @@ test("the learning note shows while something needs attention", async () => {
   );
   await screen.findByRole("heading", {
     level: 1,
-    name: "3 issues need your attention",
+    name: "3 issues need you.",
   });
   const note = screen.getByText(/^Learning until/);
   expect(note).toHaveTextContent(
@@ -1337,7 +1336,7 @@ test("no learning note once no source learns", async () => {
   open(dashboard({ verdict: { state: "quiet", learning: [] } }));
   await screen.findByRole("heading", {
     level: 1,
-    name: "Nothing needs your attention",
+    name: "Nothing needs you.",
   });
   expect(screen.queryByText(/^Learning until/)).toBeNull();
 });

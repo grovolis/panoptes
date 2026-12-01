@@ -165,13 +165,13 @@ function Sources(props: { sources: Entry[]; onEnded: (entry: Entry) => void }) {
   }
 
   if (props.sources.length === 0) {
-    return <p class="body muted">No sources yet.</p>;
+    return <p class="body muted">No hosts yet.</p>;
   }
   return (
-    <table class="learners stack-sm" aria-label="Sources">
+    <table class="learners stack-sm" aria-label="Hosts">
       <thead>
         <tr>
-          <th scope="col">Source</th>
+          <th scope="col">Host</th>
           <th scope="col">State</th>
           <th scope="col">Period</th>
           <th scope="col">
@@ -406,12 +406,12 @@ export function Learning() {
       <PageHead title="Learning" />
       <Panel title="What learning does">
         <div class="body">
-          <h3>While a source learns</h3>
+          <h3>While a host learns</h3>
           <p>
-            Panoptes records every problem a learning source&apos;s logs show
-            and lists it on the Issues page, but keeps it off the Overview, does
-            not send it to the model and never alerts on it. Health checks, such
-            as Home Assistant&apos;s repairs and offline devices, and crashes,
+            Panoptes records every problem a learning host&apos;s logs show and
+            lists it on the Issues page, but keeps it off the Overview, does not
+            send it to the model and never alerts on it. Health checks, such as
+            Home Assistant&apos;s repairs and offline devices, and crashes,
             restart loops and running out of memory are reported straight away.
           </p>
           <h3>When learning ends</h3>
@@ -428,7 +428,7 @@ export function Learning() {
         {result}
       </p>
       {shown.kind === "loading" && (
-        <p class="muted">Reading what was learned</p>
+        <p class="muted">Reading what was learned.</p>
       )}
       {shown.kind === "failed" && (
         <>
@@ -446,7 +446,7 @@ export function Learning() {
       )}
       {shown.kind === "shown" && (
         <div class="stack">
-          <Panel title="Sources">
+          <Panel title="Hosts">
             <Sources
               sources={shown.review.sources}
               onEnded={(entry) => {
@@ -494,7 +494,7 @@ export function Learning() {
               }}
             />
             <p class="panel-foot">
-              Each was taken as normal while its source learned, most frequent
+              Each was taken as normal while its host learned, most frequent
               first. When learning ends, those not ignored become issues that
               need your attention.
             </p>

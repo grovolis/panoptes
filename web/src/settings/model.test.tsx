@@ -543,7 +543,7 @@ test("says a key is set and removes it after confirming", async () => {
       "Remove the key? Triage stops using the model until a key is set again.",
     ),
   ).toBeInTheDocument();
-  press("Keep");
+  press("Cancel");
   expect(screen.getByText("A key is stored.")).toBeInTheDocument();
   expect(fetched.to("DELETE /api/settings/model/keys/anthropic")).toHaveLength(
     0,

@@ -111,7 +111,7 @@ test("logs show events as text, in order, with stderr and level in words", async
   );
   const list = await screen.findByRole("list", { name: "Events" });
   expect(
-    screen.getByText("Read from the source just now. Nothing here is stored."),
+    screen.getByText("Read from the host just now. Nothing here is stored."),
   ).toBeInTheDocument();
   expect(screen.getByRole("heading", { level: 1, name: "Logs" })).toBeVisible();
   expect(screen.getByLabelText("Stream")).toHaveValue("11");

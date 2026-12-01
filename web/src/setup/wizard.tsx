@@ -842,7 +842,7 @@ function NotificationChannels(props: { onDone: () => void }) {
       <StepHead
         id={id}
         title="Add a notification channel"
-        lead="Panoptes sends alerts, the daily digest and system notices to the channels you add here. You can add more in Settings. Each source first learns what normal looks like, so the Overview stays mostly empty for its first days."
+        lead="Panoptes sends alerts, the daily digest and system notices to the channels you add here. You can add more in Settings. Each host first learns what normal looks like, so the Overview stays mostly empty for its first days."
       />
       <div class="setup-body">
         {channels.loading && (

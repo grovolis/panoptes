@@ -12,11 +12,11 @@ export function describeHealth(state: HealthState): string {
     case "loading":
       return "Checking the hub";
     case "unreachable":
-      return "Hub is not responding";
+      return "The hub is not responding";
     case "reported":
       return state.health.checks.database === "ok"
-        ? "Hub is running"
-        : "Hub is running, but its database is unavailable";
+        ? "The hub is running"
+        : "The hub is running, but its database is unavailable";
   }
 }
 

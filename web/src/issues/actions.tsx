@@ -25,10 +25,14 @@ export const MUTES: [string, number | null][] = [
 // Five minutes either side of the newest sample.
 const AROUND_MS = 5 * 60_000;
 
+// A pin by the name its severity choice gives it.
+export function pinName(pin: string): string {
+  return (PINS.find(([value]) => value === pin) ?? ["", pin])[1];
+}
+
 export function pinned(pin: Pin | null): string {
   if (pin === null) return "Pin removed.";
-  const label = (PINS.find(([value]) => value === pin) ?? ["", pin])[1];
-  return `Pinned to ${label.charAt(0).toLowerCase()}${label.slice(1)}.`;
+  return `Pinned to ${pinName(pin)}.`;
 }
 
 function surrounding(issue: IssueDetail): string | null {
@@ -139,7 +143,7 @@ export function Actions(props: {
   // A request begun elsewhere on the page, such as a severity choice, closes
   // an open menu as one begun here does, leaving the focus where it is.
   // Once a request of this row has ended, the button that was pressed may
-  // have gone (a menu item, Mute… turned into Unmute, Mark resolved once
+  // have gone (a menu item, Mute… turned into Unmute, Resolve once
   // resolved). The request counts as ended only after a render that showed
   // it running, since an effect still pending from before the press would
   // otherwise see the page not busy and look for the focus too soon.
@@ -311,14 +315,14 @@ export function Actions(props: {
             onClick={() => {
               post(
                 "resolve",
-                () => "Marked resolved.",
+                () => "Resolved.",
                 undefined,
                 { what: "reopen", text: "Reopened." },
                 true,
               );
             }}
           >
-            Mark resolved
+            Resolve
           </Button>
         )}
         {resolved && (
@@ -328,7 +332,7 @@ export function Actions(props: {
             onClick={() => {
               post("reopen", () => "Reopened.", undefined, {
                 what: "resolve",
-                text: "Marked resolved.",
+                text: "Resolved.",
               });
             }}
           >
@@ -383,7 +387,7 @@ export function Actions(props: {
             }}
           >
             <BanIcon />
-            Ignore this pattern
+            Ignore this pattern…
           </button>
         )}
         {confirm}

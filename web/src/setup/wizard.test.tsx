@@ -1213,7 +1213,7 @@ test("chooses volume and privacy and goes on to notifications", async () => {
   expect(
     screen.getByText(/Panoptes sends alerts, the daily digest/),
   ).toHaveTextContent(
-    "Each source first learns what normal looks like, so the Overview stays mostly empty for its first days.",
+    "Each host first learns what normal looks like, so the Overview stays mostly empty for its first days.",
   );
   press("Finish setup");
   expect(
@@ -1321,7 +1321,7 @@ test("the notifications step says what it sends and takes all three kinds by def
   await reachNotifications();
   expect(
     screen.getByText(
-      "Panoptes sends alerts, the daily digest and system notices to the channels you add here. You can add more in Settings. Each source first learns what normal looks like, so the Overview stays mostly empty for its first days.",
+      "Panoptes sends alerts, the daily digest and system notices to the channels you add here. You can add more in Settings. Each host first learns what normal looks like, so the Overview stays mostly empty for its first days.",
     ),
   ).toBeInTheDocument();
   expect(screen.getByText("Step 8 of 8: Notifications")).toBeInTheDocument();

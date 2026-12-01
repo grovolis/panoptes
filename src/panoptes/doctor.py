@@ -367,7 +367,7 @@ async def _model(name: str, gate: Gate) -> Check:
             return Check(
                 name,
                 "fail",
-                "The provider's key cannot be opened with this hub's secret key.",
+                "The model provider's key cannot be opened with this hub's secret key.",
                 f"Enter the key again {_MODEL_PAGE}.",
             )
         if gate.reason == "capped":
@@ -388,7 +388,7 @@ async def _model(name: str, gate: Gate) -> Check:
         return Check(
             name,
             "fail",
-            "The provider needs an address for this job.",
+            "The model provider needs an address for this job.",
             f"Enter it {_MODEL_PAGE}.",
         )
     try:
@@ -406,19 +406,19 @@ def _model_failure(name: str, error: ProviderError) -> Check:
         return Check(
             name,
             "warn",
-            "The provider does not list its models, so the key could not be checked.",
-            f"Check the provider's address {_MODEL_PAGE} if the jobs fail too.",
+            "The model provider does not list its models, so the key could not be checked.",
+            f"Check the model provider's address {_MODEL_PAGE} if the jobs fail too.",
         )
     summary = error_sentence(error.kind)
     if error.kind == "auth":
-        return Check(name, "fail", summary, f"Enter the provider's key again {_MODEL_PAGE}.")
+        return Check(name, "fail", summary, f"Enter the model provider's key again {_MODEL_PAGE}.")
     if error.kind == "rate_limited":
         return Check(name, "warn", summary, "Run doctor again in a few minutes.")
     return Check(
         name,
         "fail",
         summary,
-        f"Check the provider's address {_MODEL_PAGE}, and that the hub can reach it.",
+        f"Check the model provider's address {_MODEL_PAGE}, and that the hub can reach it.",
     )
 
 

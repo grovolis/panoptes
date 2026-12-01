@@ -231,12 +231,15 @@ async def test_reset_2fa_shows_the_secret_once_and_the_codes_after_a_right_code(
     assert out.count(NEW_SECRET) == 2
     assert f"otpauth://totp/Panoptes:{account.username}?secret={NEW_SECRET}" in out
     assert any(block in out for block in "▀▄█")
-    assert "Keep these somewhere safe. Each works once." in out
+    assert (
+        "Authenticator replaced. Every passkey has been removed and every session signed out.\n\n"
+        "These are your new recovery codes. Keep them somewhere safe; each works once.\n\n"
+    ) in out
     async with engine.connect() as conn:
         stored = await get_account(conn, box)
         assert await recovery_codes_left(conn) == 10
     assert stored is not None and stored.totp_secret == NEW_SECRET
-    shown = out.split("Each works once.")[1].split()
+    shown = out.split("each works once.")[1].split()
     assert len(shown) == 10 and not set(shown) & set(account.recovery_codes)
 
 
@@ -257,7 +260,7 @@ async def test_reset_2fa_gives_up_after_three_wrong_codes(
     assert len(prompts) == 3
     assert err.count("That code is not right.") == 3
     assert err.rstrip().endswith("Nothing has been changed.")
-    assert "Keep these somewhere safe" not in out
+    assert "recovery codes" not in out
     async with engine.connect() as conn:
         assert await get_account(conn, box) == before
 
@@ -324,7 +327,7 @@ async def test_reset_2fa_after_a_key_change_reseals_and_clears_every_unreadable_
     monkeypatch.setenv("PANOPTES_SECRET_KEY", OTHER_KEY)
     type_codes(monkeypatch, pyotp.TOTP(NEW_SECRET).now())
     assert await cli("reset-2fa") == 0
-    assert "Keep these somewhere safe." in capsys.readouterr().out
+    assert "These are your new recovery codes." in capsys.readouterr().out
     changed = SecretBox(derive_key(OTHER_KEY))
     async with engine.begin() as conn:
         await check_key(conn, changed)

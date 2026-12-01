@@ -92,7 +92,7 @@ function recordedOf(recorded: PreviewBody["recorded"]): string {
   const cost = recorded.cost_known
     ? `for ${usd(recorded.cost_usd)}`
     : costText(recorded.cost_usd, false);
-  return `As set now, the last 24 hours sent ${plural(recorded.triaged, "problem")} to the model in ${plural(recorded.runs, "run")}, ${cost}.`;
+  return `As set now, the last 24 hours sent ${plural(recorded.triaged, "issue")} to the model in ${plural(recorded.runs, "run")}, ${cost}.`;
 }
 
 function Choice(props: {

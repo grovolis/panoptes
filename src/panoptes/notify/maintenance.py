@@ -65,13 +65,15 @@ def maintenance_message(
         for e in window.events[:MAX_EVENTS]
     ]
     if len(window.events) > MAX_EVENTS:
-        sections.append(Section(None, f"and {len(window.events) - MAX_EVENTS} more changes", False))
+        more = _counted(len(window.events) - MAX_EVENTS, "more change", "more changes")
+        sections.append(Section(None, f"And {more}.", False))
     sections.append(
         Section(
             None,
             f"{_counted(window.began, 'issue', 'issues')} began on "
             f"{_counted(window.hosts, 'host', 'hosts')} while it lasted; "
-            f"{window.stopped} have stopped and were resolved.",
+            f"{_counted(window.stopped, 'has', 'have')} stopped and "
+            f"{'was' if window.stopped == 1 else 'were'} resolved.",
             False,
         )
     )
@@ -88,7 +90,8 @@ def maintenance_message(
     elif window.still == 0:
         # Only when nothing it linked is open: an issue still open but no longer alerting has not
         # stopped, and the counts above already say so.
-        sections.append(Section(None, f"All {window.began} have stopped.", False))
+        stopped = "It has stopped." if window.began == 1 else f"All {window.began} have stopped."
+        sections.append(Section(None, stopped, False))
     return Message(
         _title(window.events, window.began), tuple(sections), None, items=items, footer=FOOTER
     )

@@ -19,7 +19,7 @@ test.each([
   ["urgent", "new", "Urgent"],
   ["returned", "new", "Returned"],
   ["new", "new", "New"],
-  ["untriaged", "new", "Untriaged"],
+  ["untriaged", "new", "Not assessed yet"],
   ["unread", "new", "Not read"],
   ["silent", "quiet", "Silent"],
   ["digest", "quiet", "Digest"],
@@ -77,7 +77,7 @@ test.each([
   [
     { status: "untriaged", hard_rule: false, severity: null },
     "new",
-    "Untriaged",
+    "Not assessed yet",
   ],
   [
     { status: "returned", hard_rule: false, severity: "digest" },

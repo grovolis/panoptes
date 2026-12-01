@@ -508,7 +508,7 @@ export function ReviewPage() {
       <>
         {head}
         <p class="muted" role="status">
-          Reading the suggestions…
+          Reading the suggestions.
         </p>
       </>
     );

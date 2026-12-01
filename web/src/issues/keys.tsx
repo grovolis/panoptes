@@ -214,10 +214,16 @@ export function KeysHint(props: { on: boolean; onToggle: () => void }) {
         <Key>M</Key> mute
       </span>{" "}
       <span>
+        <Key>I</Key> ignore
+      </span>{" "}
+      <span>
         <Key>X</Key> tick
       </span>{" "}
       <span>
         <Key>Z</Key> undo
+      </span>{" "}
+      <span>
+        <Key>Esc</Key> close
       </span>{" "}
       {toggle}
     </p>

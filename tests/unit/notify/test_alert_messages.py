@@ -138,7 +138,9 @@ def test_rollup_of_one_problem_and_of_many_streams() -> None:
     m = rollup_message(places, None)
     assert m.link is None
     assert len(m.sections) == 21
-    assert m.sections[-1].text == "And 5 more streams." and not m.sections[-1].untrusted
+    assert m.sections[-1].text == "And 5 more places." and not m.sections[-1].untrusted
+    m = rollup_message(places[:21], None)
+    assert m.sections[-1].text == "And 1 more place."
 
 
 def test_merged_alert_names_each_host() -> None:

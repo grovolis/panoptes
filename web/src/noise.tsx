@@ -89,12 +89,12 @@ export function NoiseTable() {
       )}
       {shown.kind === "shown" &&
         (shown.sources.length === 0 ? (
-          <p class="empty">No source is watched yet.</p>
+          <p class="empty">No host is watched yet.</p>
         ) : (
           <table class="noise-table stack-sm" aria-label="Noise">
             <thead>
               <tr>
-                <th scope="col">Source</th>
+                <th scope="col">Host</th>
                 {COLUMNS.map(([key, label]) => (
                   <th key={key} scope="col" class="num">
                     {label}

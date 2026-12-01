@@ -285,7 +285,7 @@ async def test_a_refused_key_fails_with_a_fix(world: World) -> None:
     world.model.script(Status(401))
     checks = await doctor.run_checks(world.settings, now_ms=now_ms())
     model = by_name(checks)["model triage and digest"]
-    assert (model.status, model.summary) == ("fail", "The provider refused the key.")
+    assert (model.status, model.summary) == ("fail", "The model provider refused the key.")
     assert model.fix and doctor.exit_code(checks) == 1
     assert PROVIDER_KEY not in doctor.render(checks)
 
@@ -304,7 +304,7 @@ async def test_a_provider_without_a_model_list_is_a_warning(
     model = by_name(checks)["model triage and digest"]
     assert (model.status, model.summary) == (
         "warn",
-        "The provider does not list its models, so the key could not be checked.",
+        "The model provider does not list its models, so the key could not be checked.",
     )
     assert [r.path for r in fake_openai.requests] == ["/v1/models"]
     assert doctor.exit_code(checks) == 0
@@ -316,7 +316,7 @@ async def test_another_refusal_of_the_model_list_still_fails(world: World) -> No
     model = by_name(await doctor.run_checks(world.settings, now_ms=now_ms()))[
         "model triage and digest"
     ]
-    assert (model.status, model.summary) == ("fail", "The provider refused the request.")
+    assert (model.status, model.summary) == ("fail", "The model provider refused the request.")
 
 
 async def test_missing_database_fails_with_a_fix(settings: Settings) -> None:

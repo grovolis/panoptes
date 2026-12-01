@@ -237,7 +237,7 @@ async def test_a_body_not_in_the_providers_shape_is_a_bad_response(
 
 def test_errors_read_as_fixed_sentences() -> None:
     error = ProviderError("timeout")
-    assert str(error) == "The provider did not answer in time."
+    assert str(error) == "The model provider did not answer in time."
     assert repr(error) == "ProviderError(kind='timeout')"
     assert error.usage is None
     billed = Usage(input_tokens=1, output_tokens=2)

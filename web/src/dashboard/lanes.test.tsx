@@ -415,7 +415,7 @@ test("the legend names each mark", async () => {
     ),
   ).toEqual([
     "Activity, low to high",
-    "Needs attention now",
+    "Needs you now",
     "Open earlier",
     "Alert sent, since resolved",
     "Maintenance",
@@ -790,7 +790,7 @@ test("when the lanes cannot be read the page still shows, and each host keeps it
   expect(
     await screen.findByRole("heading", {
       level: 1,
-      name: "1 issue needs your attention",
+      name: "1 issue needs you.",
     }),
   ).toBeInTheDocument();
   expect(
@@ -799,12 +799,12 @@ test("when the lanes cannot be read the page still shows, and each host keeps it
     }),
   ).toBeInTheDocument();
   expect(
-    within(screen.getByRole("region", { name: "Needs attention" })).getByText(
+    within(screen.getByRole("region", { name: "Needs you" })).getByText(
       "ERROR one",
     ),
   ).toBeInTheDocument();
   expect(
-    within(screen.getByRole("region", { name: "Needs attention" })).getByText(
+    within(screen.getByRole("region", { name: "Needs you" })).getByText(
       /1 can wait/,
     ),
   ).toBeInTheDocument();

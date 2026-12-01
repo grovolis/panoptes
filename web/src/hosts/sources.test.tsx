@@ -495,7 +495,7 @@ test("removes Home Assistant after asking, and offers to add it again", async ()
   expect(
     screen.getByText(/every issue found in them are deleted/),
   ).toBeVisible();
-  press("Remove the source");
+  press("Remove the host");
   await waitFor(() => {
     expect(
       screen.getByRole("button", { name: "Add Home Assistant" }),
@@ -515,7 +515,7 @@ test("a removal the hub refuses leaves the source and shows why", async () => {
   });
   manage("Home Assistant");
   press("Remove Home Assistant");
-  press("Remove the source");
+  press("Remove the host");
   expect(await screen.findByText("It cannot be removed.")).toBeVisible();
   expect(within(row("Home Assistant")).getByText(URL_)).toBeInTheDocument();
 });

@@ -377,13 +377,13 @@ test("Open the issue goes to its page", async () => {
   expect(link).toHaveClass("lopen-open");
 });
 
-test("while it is read the well says Reading the assessment…", () => {
+test("while it is read the well says Reading the assessment.", () => {
   const row = issue();
   show(row, { hang: true });
   const opened = document.querySelector(".lopen");
-  expect(opened).toHaveTextContent("Reading the assessment…");
+  expect(opened).toHaveTextContent("Reading the assessment.");
   expect(screen.getByRole("status")).toHaveTextContent(
-    "Reading the assessment…",
+    "Reading the assessment.",
   );
   expect(opened?.querySelector(".lopen-actions")).toBeNull();
 });
@@ -396,7 +396,7 @@ test("a failed read shows the hub's sentence, announced, and still offers what c
   });
   expect(await screen.findByRole("alert")).toHaveTextContent("No such issue.");
   const opened = document.querySelector<HTMLElement>(".lopen");
-  expect(opened).not.toHaveTextContent("Reading the assessment…");
+  expect(opened).not.toHaveTextContent("Reading the assessment.");
   const bar = opened?.querySelector<HTMLElement>(".lopen-actions");
   if (bar == null) throw new Error("no actions");
   expect(
@@ -431,7 +431,7 @@ test("another issue's well starts reading again rather than show the last one's"
   );
   await waitFor(() => {
     expect(document.querySelector(".lopen")).toHaveTextContent(
-      "Reading the assessment…",
+      "Reading the assessment.",
     );
   });
   expect(document.querySelector(".lopen-prose")).toBeNull();

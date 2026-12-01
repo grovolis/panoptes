@@ -9,7 +9,7 @@ const NEEDS: Record<string, Shown> = {
   urgent: ["new", "Urgent"],
   returned: ["new", "Returned"],
   new: ["new", "New"],
-  untriaged: ["new", "Untriaged"],
+  untriaged: ["new", "Not assessed yet"],
   unread: ["new", "Not read"],
   silent: ["quiet", "Silent"],
   digest: ["quiet", "Digest"],
@@ -57,7 +57,7 @@ const RULES: Record<string, Shown> = {
 
 const STATUSES: Record<string, string> = {
   new: "New",
-  untriaged: "Untriaged",
+  untriaged: "Not assessed yet",
   open: "Open",
   worse: "Worse",
   returned: "Returned",

@@ -155,7 +155,7 @@ async def test_unread_alone_turns_a_quiet_verdict_to_attention(seed: Seed) -> No
 async def test_unreachable_past_its_threshold_is_one_row_with_its_issue(seed: Seed) -> None:
     source = await seed.source(unreachable_since_ms=seed.now_ms - 20 * MIN, last_error="Gone.")
     issue = await seed.observation(
-        source, None, "unreachable", hard_rule=True, title="The source cannot be reached"
+        source, None, "unreachable", hard_rule=True, title="The host cannot be reached"
     )
     await seed.run(seed.now_ms - MIN)
     d = await dashboard(seed)
@@ -163,7 +163,7 @@ async def test_unreachable_past_its_threshold_is_one_row_with_its_issue(seed: Se
     assert (row.reason, row.issue_id, row.title) == (
         "unreachable",
         issue,
-        "The source cannot be reached",
+        "The host cannot be reached",
     )
     assert row.muted is False
     # Muted or pinned to ignore, the host is still not being read: the row stays, and says so.
@@ -1272,7 +1272,7 @@ async def test_totals_are_the_hubs_whatever_the_filters(seed: Seed) -> None:
 async def test_totals_count_the_needs_the_dashboard_counts(seed: Seed) -> None:
     far = await seed.source("far", unreachable_since_ms=seed.now_ms - 20 * MIN, last_error="Gone.")
     await seed.observation(
-        far, None, "unreachable", hard_rule=True, title="The source cannot be reached"
+        far, None, "unreachable", hard_rule=True, title="The host cannot be reached"
     )
     near = await seed.source("near")
     app = await seed.stream(near, "app")

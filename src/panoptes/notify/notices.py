@@ -129,7 +129,7 @@ async def _unreachable(conn: AsyncConnection, now_ms: int) -> int:
         made = await create_notification(
             conn,
             "notice",
-            Message("Source unreachable", (Section(None, body, True),), None, footer=FOOTER),
+            Message("Host out of reach", (Section(None, body, True),), None, footer=FOOTER),
             now_ms=now_ms,
             channels=recipients,
             dedupe_key=f"unreachable:{source_id}:{since_ms}",
@@ -186,7 +186,7 @@ async def _heartbeat(conn: AsyncConnection, now_ms: int) -> int:
     zone_name = (await get_notification_settings(conn)).digest_timezone
     moment = datetime.fromtimestamp(since / 1000, digest_zone(zone_name))
     body = (
-        f"Panoptes could not reach your outside monitor since {moment:%H:%M} on "
+        f"Panoptes has not been able to reach your outside monitor since {moment:%H:%M} on "
         f"{date_text(since, zone_name)}. The monitor will report the hub as down until it can."
     )
     made = await create_notification(
@@ -291,13 +291,13 @@ async def backup_failed(engine: AsyncEngine, now_ms: int, day: date) -> None:
     a copy that was not made is not something a channel added later is still waiting to hear."""
     async with engine.begin() as conn:
         body = (
-            "Panoptes could not write tonight's copy of its database to /data/backups. "
+            "Panoptes could not write last night's copy of its database to /data/backups. "
             "Run `panoptes doctor` to see why."
         )
         await create_notification(
             conn,
             "notice",
-            Message("Nightly backup failed", (Section(None, body, False),), None, footer=FOOTER),
+            Message("Nightly copy failed", (Section(None, body, False),), None, footer=FOOTER),
             now_ms=now_ms,
             channels=await channels_for(conn, "notice"),
             dedupe_key=f"backup:{day.isoformat()}",

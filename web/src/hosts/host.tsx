@@ -189,7 +189,7 @@ function OpenIssues(props: { source: SourceView; now: number }) {
     <Panel title="Open issues" aside={plural(source.open_issues, "open issue")}>
       {issues.kind === "loading" && (
         <p role="status" class="body muted">
-          Reading the open issues
+          Reading the open issues.
         </p>
       )}
       {issues.kind === "failed" && (
@@ -326,7 +326,7 @@ export function HostPage(props: { id: string }) {
             <Crumbs />
           </PageHead>
           <p role="status" class="muted">
-            Reading the host
+            Reading the host.
           </p>
         </>
       );

@@ -455,7 +455,7 @@ def _clock_sentence(count: int) -> str:
         what = "1 issue was last seen, so it was left as it was"
     else:
         what = f"{count} issues were last seen, so they were left as they were"
-    return f"The clock is behind the time {what} on this run; check the system clock."
+    return f"On this run the clock was behind the time {what}; check the system clock."
 
 
 async def _run_sources(
@@ -717,7 +717,7 @@ async def _source_unreachable(
         if run.now_ms - since_ms >= minutes * _MINUTE_MS:
             unreachable = Observation(
                 _UNREACHABLE,
-                "The source cannot be reached",
+                "The host cannot be reached",
                 f"It has not been reachable for {minutes} minutes or more. {sentence}",
                 hard_rule=True,
             )
@@ -996,8 +996,9 @@ def _too_many_problems(settings: PipelineSettings, not_recorded: int, kind: str)
         if container
         else "The log holds too many distinct problems",
         f"A run records at most {settings.max_new_issues_per_stream_run} new issues for one "
-        f"{'container' if container else 'log'}; {not_recorded} more distinct problems were "
-        "counted in this run but not recorded.",
+        f"{'container' if container else 'log'}; {not_recorded} more distinct "
+        f"{'problem was' if not_recorded == 1 else 'problems were'} counted in this run but not "
+        "recorded.",
         hard_rule=False,
     )
 

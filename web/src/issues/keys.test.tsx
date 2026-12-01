@@ -419,7 +419,7 @@ test("the hint line names the keys and turns them off, remembered", async () => 
   await shown();
   const hint = document.querySelector(".keys-hint") as HTMLElement;
   expect(hint.textContent).toBe(
-    "J K move Enter open in place A accept the suggestion E resolve M mute X tick Z undo Turn the shortcuts off",
+    "J K move Enter open in place A accept the suggestion E resolve M mute I ignore X tick Z undo Esc close Turn the shortcuts off",
   );
   fireEvent.click(
     screen.getByRole("button", { name: "Turn the shortcuts off" }),

@@ -120,13 +120,15 @@ async def test_failing_is_reported_with_the_providers_trouble(
     assert model == {
         "state": "failing",
         "reason": None,
-        "sentence": ("The provider is limiting requests. The last run went on without the model."),
+        "sentence": (
+            "The model provider is limiting requests. The last run went on without the model."
+        ),
         "preset": "anthropic",
         "model": "claude-haiku-5-5",
         "priced": True,
         "last_error": {
             "kind": "rate_limited",
-            "sentence": "The provider is limiting requests.",
+            "sentence": "The model provider is limiting requests.",
             "at_ms": 42,
         },
     }

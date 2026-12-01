@@ -154,4 +154,10 @@ def test_creating_the_key_flushes_the_file_and_its_directory(
 
 
 def test_key_mismatch_names_every_secret() -> None:
-    assert "enter any provider keys and notification channel addresses again." in KEY_MISMATCH
+    assert KEY_MISMATCH == (
+        "The secrets in the database were sealed with another key, so Panoptes will not start: "
+        "set PANOPTES_SECRET_KEY (or restore secret.key) to the key they were sealed with, or run "
+        "panoptes reset-2fa to start again with this one. That deletes every stored secret, so "
+        "type the model keys, the channels' addresses, the Home Assistant token and the "
+        "heartbeat's address again, and add each Docker host again."
+    )

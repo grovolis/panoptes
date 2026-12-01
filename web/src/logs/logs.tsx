@@ -548,11 +548,11 @@ export function Logs() {
           }
         >
           <p class="panel-note">
-            Read from the source just now. Nothing here is stored.
+            Read from the host just now. Nothing here is stored.
           </p>
           {logs.state.kind === "loading" && (
             <p role="status" class="body muted">
-              Reading the logs
+              Reading the logs.
             </p>
           )}
           {logs.state.kind === "failed" && (

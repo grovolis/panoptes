@@ -66,9 +66,9 @@ hub.example.test {
 }
 ```
 
-The hub itself reads the forwarded headers, as of this version, where it used to leave that to Uvicorn. `PANOPTES_TRUSTED_PROXIES` is parsed and refused as before and behaves the same: the client's address is the rightmost `X-Forwarded-For` entry that is not one of the trusted addresses, the scheme comes from `X-Forwarded-Proto`, both only on connections from the trusted addresses, and nothing is trusted when it is unset. Nothing about a running install changes. [SECURITY.md](../SECURITY.md#signing-in) has the details of what to trust, and why to remove the hub's `ports` when the proxy reaches it over the Compose network.
+The hub reads the forwarded headers itself, rather than leaving them to Uvicorn. With `PANOPTES_TRUSTED_PROXIES` set, the client's address is the rightmost `X-Forwarded-For` entry that is not one of the trusted addresses, the scheme comes from `X-Forwarded-Proto`, both only on connections from the trusted addresses, and nothing is trusted when it is unset. [SECURITY.md](../SECURITY.md#signing-in) has the details of what to trust, and why to remove the hub's `ports` when the proxy reaches it over the Compose network.
 
-To have the hub answer only to its own names, set `PANOPTES_ALLOWED_HOSTS` to them, separated by commas, for example `hub.example.test,192.0.2.5`. A request whose `Host` header names anything else is refused with 421 before anything else reads it, which keeps a page on another name that has been made to resolve to the hub (DNS rebinding) from reaching even the routes that need no sign-in. `localhost`, `127.0.0.1` and `::1` are always answered, for the container's own health check. Unset, the hub answers to any name, as before. A port in a name is ignored, and case does not matter.
+To have the hub answer only to its own names, set `PANOPTES_ALLOWED_HOSTS` to them, separated by commas, for example `hub.example.test,192.0.2.5`. A request whose `Host` header names anything else is refused with 421 before anything else reads it, which keeps a page on another name that has been made to resolve to the hub (DNS rebinding) from reaching even the routes that need no sign-in. `localhost`, `127.0.0.1` and `::1` are always answered, for the container's own health check. Unset, the hub answers to any name. A port in a name is ignored, and case does not matter.
 
 ## Signing in through a proxy
 
@@ -169,7 +169,7 @@ services:
 
 ### The way back
 
-A session opened by your password or a passkey is never touched by any of this, and a request that reaches the hub directly, without the proxy, gets the normal sign-in page. So if the proxy or Authelia breaks, reach the hub without it and sign in with your password and code, as before.
+A session opened by your password or a passkey is never touched by any of this, and a request that reaches the hub directly, without the proxy, gets the normal sign-in page. So if the proxy or Authelia breaks, reach the hub without it and sign in with your password and code.
 
 That needs a route to the hub that skips the proxy's login. Either keep a published port for yourself, bound to `127.0.0.1` or to your LAN and nowhere wider, or put a second hostname on the proxy with no `forward_auth`.
 

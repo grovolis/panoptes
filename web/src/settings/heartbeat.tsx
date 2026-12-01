@@ -60,7 +60,7 @@ export function HeartbeatLine(props: {
         {since === null
           ? "The heartbeat to your outside monitor has failed."
           : `The heartbeat to your outside monitor has failed since ${clock(since, now)}.`}{" "}
-        <Link href={HEARTBEAT_PATH}>Heartbeat settings</Link>
+        <Link href={HEARTBEAT_PATH}>Heartbeat</Link>
       </span>
     </p>
   );
@@ -173,7 +173,7 @@ function Stored(props: {
                   setConfirming(false);
                 }}
               >
-                Keep
+                Cancel
               </Button>
             </div>
           </ConfirmBox>

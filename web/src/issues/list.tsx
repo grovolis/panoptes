@@ -522,7 +522,7 @@ function totalsSentence(totals: Totals): string {
   const needs = totals.needs === 1 ? "needs" : "need";
   return (
     `${count(totals.open)} open on ${plural(totals.hosts, "host")}. ` +
-    `${count(totals.needs)} ${needs} attention and ` +
+    `${count(totals.needs)} ${needs} you and ` +
     `${count(totals.can_wait)} can wait.`
   );
 }
@@ -2227,7 +2227,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
       {(sources ?? []).some((s) => s.learning_until_ms > Date.now()) && (
         <p class="muted learning-note">
           {
-            "Issues from sources that are still learning are listed here but not yet assessed or alerted on, so the Overview shows fewer. "
+            "Issues from hosts that are still learning are listed here but not yet assessed or alerted on, so the Overview shows fewer. "
           }
           <LearnMore />
         </p>
@@ -2344,7 +2344,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
       >
         {result}
       </p>
-      {shown.kind === "loading" && <p class="muted">Reading the issues</p>}
+      {shown.kind === "loading" && <p class="muted">Reading the issues.</p>}
       {shown.kind === "failed" && (
         <>
           <ErrorAlert message={shown.message} />
@@ -2488,7 +2488,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
                                   loadMore(shown.page);
                                 }}
                               >
-                                Load more
+                                Show more
                               </Button>
                             </>
                           )}

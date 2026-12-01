@@ -535,7 +535,7 @@ export function KeyField(props: {
                   setConfirming(false);
                 }}
               >
-                Keep
+                Cancel
               </Button>
             </div>
           </div>

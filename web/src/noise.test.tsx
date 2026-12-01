@@ -44,7 +44,7 @@ test("shows what each source raised and how it was settled", async () => {
       .getAllByRole("columnheader")
       .map((h) => h.textContent),
   ).toEqual([
-    "Source",
+    "Host",
     "Raised",
     "Alerted",
     "Muted",
@@ -97,7 +97,7 @@ test("says so when there is no source, and when the figures cannot be read", asy
     },
   });
   render(<NoiseTable />);
-  await screen.findByText("No source is watched yet.");
+  await screen.findByText("No host is watched yet.");
   fireEvent.change(screen.getByRole("combobox", { name: "Period" }), {
     target: { value: "7" },
   });

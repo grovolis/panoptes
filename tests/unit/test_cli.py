@@ -317,6 +317,13 @@ def test_no_command_prints_usage(capsys: pytest.CaptureFixture[str]) -> None:
     assert "usage: panoptes" in capsys.readouterr().err
 
 
+def test_doctor_says_what_it_does(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        main(["--help"])
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert "say what is wrong with the hub and how to fix it, reading only" in help_text
+
+
 def test_the_recovery_commands_import_what_they_need_only_when_they_run() -> None:
     script = (
         "import sys\n"

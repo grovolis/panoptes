@@ -31,7 +31,8 @@ from panoptes.notify.message import (
     safe_link,
 )
 
-# The light theme's tokens in web/src/style.css. The web app's Geist is not sent (no remote
+# Fixed colours of the email's own, kept from the web app's earlier light theme, so that a message
+# does not change when the web app's look does. The web app's Geist is not sent (no remote
 # resources), so the system fonts stand in for it.
 INK = "#111b2e"  # --ink
 INK2 = "#56617a"  # --ink2

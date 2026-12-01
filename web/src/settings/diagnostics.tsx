@@ -169,7 +169,7 @@ function Heartbeat(props: { heartbeat: DashboardHeartbeat }) {
           <p class="muted">{`The pings have failed since ${clock(since)}.`}</p>
         )}
         <p>
-          <Link href={HEARTBEAT_PATH}>Heartbeat settings</Link>
+          <Link href={HEARTBEAT_PATH}>Heartbeat</Link>
         </p>
       </div>
     </Panel>
@@ -189,8 +189,7 @@ function Notifications(props: { failed: number; latest: Delivery[] }) {
       lead={
         <div class="body">
           <p>
-            {said}{" "}
-            <Link href="/settings/notifications">Notification settings</Link>
+            {said} <Link href="/settings/notifications">Notifications</Link>
           </p>
         </div>
       }

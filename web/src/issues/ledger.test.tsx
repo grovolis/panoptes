@@ -421,7 +421,7 @@ test("a group's head holds its tick box, name, count, line and action in one row
       id="n"
       name="Needs you"
       count={1}
-      line="You were alerted about these, or they changed since triage."
+      line="You were alerted about these, or they changed since they were assessed."
       select={null}
       needs
     />,

@@ -84,7 +84,7 @@ test("shows each source's learning and the patterns by count", async () => {
   expect(
     await screen.findByRole("heading", { level: 1, name: "Learning" }),
   ).toBeInTheDocument();
-  const sources = await screen.findByRole("table", { name: "Sources" });
+  const sources = await screen.findByRole("table", { name: "Hosts" });
   const [nas, pi] = within(sources).getAllByRole("row").slice(1) as [
     HTMLElement,
     HTMLElement,
@@ -158,7 +158,7 @@ test("end learning asks to confirm and then posts", async () => {
   expect(
     fetched.to("POST /api/learning/1/end")[0]?.headers.get("X-CSRF-Token"),
   ).toBe("token-session");
-  const sources = screen.getByRole("table", { name: "Sources" });
+  const sources = screen.getByRole("table", { name: "Hosts" });
   expect(within(sources).queryByText("Learning")).toBeNull();
   expect(
     screen.queryByRole("button", { name: "End learning now for nas" }),
@@ -215,7 +215,7 @@ test("an ignore with more patterns than shown refills the list", async () => {
   expect(screen.getByRole("status")).toHaveTextContent(
     "WARN cache miss is ignored on app from now on.",
   );
-  expect(screen.queryByText("Reading what was learned")).toBeNull();
+  expect(screen.queryByText("Reading what was learned.")).toBeNull();
 });
 
 test("an ignore the hub refuses keeps the row and says why", async () => {
@@ -246,7 +246,7 @@ test("with nothing learned the review says so", async () => {
   expect(
     await screen.findByText("No patterns were seen while learning."),
   ).toBeInTheDocument();
-  expect(screen.getByText("No sources yet.")).toBeInTheDocument();
+  expect(screen.getByText("No hosts yet.")).toBeInTheDocument();
 });
 
 test("learning shows what triaging the rest would cost", async () => {
@@ -323,7 +323,7 @@ test("learning says nothing of cost when nothing is left to triage", async () =>
       },
     }),
   });
-  await screen.findByRole("table", { name: "Sources" });
+  await screen.findByRole("table", { name: "Hosts" });
   expect(screen.queryByText(/Triaging the rest/)).not.toBeInTheDocument();
 });
 
@@ -377,7 +377,7 @@ test("shows what each source raised in a panel after the sources", async () => {
   const titles = screen
     .getAllByRole("region")
     .map((r) => r.querySelector("h2")?.textContent);
-  expect(titles.indexOf("Noise")).toBe(titles.indexOf("Sources") + 1);
+  expect(titles.indexOf("Noise")).toBe(titles.indexOf("Hosts") + 1);
 });
 
 test("the page explains what learning does, before the sources", async () => {
@@ -385,15 +385,15 @@ test("the page explains what learning does, before the sources", async () => {
   const panel = await screen.findByRole("region", {
     name: "What learning does",
   });
-  expect(panel).toHaveTextContent("While a source learns");
+  expect(panel).toHaveTextContent("While a host learns");
   expect(panel).toHaveTextContent(
-    "Panoptes records every problem a learning source's logs show and lists it on the Issues page, but keeps it off the Overview, does not send it to the model and never alerts on it. Health checks, such as Home Assistant's repairs and offline devices, and crashes, restart loops and running out of memory are reported straight away.",
+    "Panoptes records every problem a learning host's logs show and lists it on the Issues page, but keeps it off the Overview, does not send it to the model and never alerts on it. Health checks, such as Home Assistant's repairs and offline devices, and crashes, restart loops and running out of memory are reported straight away.",
   );
   expect(panel).toHaveTextContent("When learning ends");
   expect(panel).toHaveTextContent(
     "Problems still open from learning are assessed by the model a few at a time and never alert on their own: they were there before Panoptes was watching. One that gets worse or comes back after learning ends is a real change, and alerts as usual. New problems are assessed as they appear.",
   );
-  const sources = await screen.findByRole("region", { name: "Sources" });
+  const sources = await screen.findByRole("region", { name: "Hosts" });
   expect(
     panel.compareDocumentPosition(sources) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();

@@ -302,7 +302,7 @@ async def test_the_hub_runs_for_months(
             await tick()
         [notice] = fake_webhook.posts
         assert notice.body["title"] == FAILING
-        assert "could not reach your outside monitor" in notice.body["message"]
+        assert "has not been able to reach your outside monitor" in notice.body["message"]
 
         # 5. At 03:30 in the digest's zone one tick writes the night's copy and housekeeps: a run
         #    from 100 days back goes, yesterday's stays.
