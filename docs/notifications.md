@@ -12,6 +12,11 @@ A channel is one place messages go, added in one of three ways.
 
 Each channel is assigned to alerts, the digest, system notices, or several, and can be turned off, which keeps it from new notifications; deliveries already waiting for it are still sent. The address of a channel is a secret: it holds whatever lets Panoptes send to it, so it is sealed at rest and never shown, logged or repeated, as [secrets.md](secrets.md) explains. Apprise and the HTTP library under it log addresses and the answers they get, so their logs are switched off in the hub.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/notifications-dark.png">
+  <img src="images/notifications-light.png" alt="The notification settings with two channels.">
+</picture>
+
 **Send test** sends a short message to the channel at once, with one attempt, and says whether it was sent or why not.
 
 ## Alerts

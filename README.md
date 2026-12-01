@@ -7,6 +7,11 @@
 
 A self-hosted log watcher for small setups. Panoptes reads the logs and health of your Docker hosts and Home Assistant, decides with a language model what matters, and tells you only when something needs your attention.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
+  <img src="docs/images/overview-light.png" alt="The overview: three issues need attention, five hosts on three networks with their last three days, and a Docker upgrade that settled.">
+</picture>
+
 > [!NOTE]
 > Panoptes has not had a release yet. The first, `0.1.0`, is being prepared, and until then the Compose file runs the `edge` image built from `main`.
 
@@ -22,6 +27,23 @@ Every few minutes it reads the new log lines and the state of everything it watc
 A quiet day sends nothing, and the same problem is not reported twice unless it gets worse or comes back. Panoptes never writes to the systems it watches and never stores raw logs.
 
 It watches the Docker host it runs on, any other Docker host through a small read-only agent, and a Home Assistant OS instance (2026.11.1 or later), and sends to the channels you add through [Apprise](https://github.com/caronc/apprise): email, Pushover, ntfy, Telegram, a webhook and many more. The web app shows what needs you, every host and its last three days, each issue with the model's assessment and a suggestion of what to do, the logs, redacted and never stored, and the settings.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/issues-dark.png">
+  <img src="docs/images/issues-light.png" alt="The Issues page grouped by what to do, with one issue opened to its assessment.">
+</picture>
+
+Each issue has a page of its own with the assessment, the evidence and what can be done about it, and the Issues page works on a phone as well.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/issue-dark.png">
+  <img src="docs/images/issue-light.png" alt="An issue page: a database out of disk space, its assessment, and details to copy for an AI agent.">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/issues-phone-dark.png">
+  <img src="docs/images/issues-phone-light.png" alt="The Issues page on a phone." width="320">
+</picture>
 
 ## How it works
 
@@ -67,6 +89,11 @@ docker compose logs panoptes
 ```
 
 The log has a line that starts `Panoptes is not set up yet` with a setup code. Open `http://<the machine's address>:7266` and the setup wizard asks for it, so that only someone who can read the hub's log can make the account. The wizard makes the account with a password and an authenticator app, shows ten recovery codes to keep, and then asks whether to watch this machine's Docker, whether to add Home Assistant, which model provider to use, how much to send it and what to hide from it, and where to send alerts and the digest. Each of these can be skipped and set later under Settings.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/setup-dark.png">
+  <img src="docs/images/setup-light.png" alt="The first step of the setup wizard.">
+</picture>
 
 For its first three days (a setting under Watching) each host is learning: Panoptes lists what it finds but alerts only on crashes and health checks, so that it learns what is normal for you. The Learning page shows what it took as normal and lets you ignore noisy patterns before learning ends.
 
