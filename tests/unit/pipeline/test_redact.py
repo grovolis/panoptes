@@ -680,7 +680,8 @@ def test_pathological_input_is_fast(name: str) -> None:
     redactor = Redactor()
     started = time.perf_counter()
     out = redactor.redact(text)
-    assert time.perf_counter() - started < 1.0
+    # Backtracking took seconds to minutes; a shared CI runner takes just over one on a good input.
+    assert time.perf_counter() - started < 2.0
     assert isinstance(out, str)
 
 
