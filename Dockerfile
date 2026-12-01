@@ -35,6 +35,11 @@ RUN uv sync --frozen --no-dev --no-editable
 
 FROM python AS runtime
 
+# The base image can trail Debian's security fixes by weeks, so they are installed here.
+RUN apt-get update \
+    && apt-get upgrade --yes --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/*
+
 RUN groupadd --gid 10001 panoptes \
     && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin panoptes \
     && install --directory --owner 10001 --group 10001 /data
