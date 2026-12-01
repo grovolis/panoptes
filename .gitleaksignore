@@ -2,4 +2,4 @@
 # armour so that the source holds no key block.
 91e77ac4514ce6147dea49c737a20281bc9498ad:tests/unit/triage/test_request.py:private-key:279
 # The proxy journey's shared secret is a made-up value, named as such beside it.
-f9fded6738e01f17e6d959547d45f2b969c3b4db:tests/integration/test_proxy_journey.py:generic-api-key:23
+23960172f1ad49dcb76d1b953c1a98b274c8ee97:tests/integration/test_proxy_journey.py:generic-api-key:23

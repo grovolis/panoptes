@@ -519,7 +519,7 @@ async def test_failure_raises_digest_failed(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    await notifications(engine, digest_timezone="Europe/Athens", digest_time="10:00")
+    await notifications(engine, digest_timezone="Europe/London", digest_time="08:00")
     await configure(engine, box)
     await channel(engine, box)
     notices = await add_notice_channel(engine, box)
@@ -547,7 +547,7 @@ async def test_failure_raises_digest_failed(
     # The third attempt tells the notice channels, once.
     assert (await attempt(NOW + 20 * MIN)) is not None
     [notice] = await rows(engine, schema.notifications)
-    # 10:00 in Athens is 08:00 UTC.
+    # 08:00 in London is 08:00 UTC in January.
     assert notice.dedupe_key == f"digest_failed:{T}"
     title, text = text_of(notice)
     assert title == "Digest not sent"
