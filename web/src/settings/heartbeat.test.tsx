@@ -96,13 +96,13 @@ test("removes the address after confirming", async () => {
   expect(screen.queryByText("Address set")).toBeNull();
 });
 
-test("keeping the address sends nothing", async () => {
+test("cancelling the removal sends nothing", async () => {
   const api = await openPage({
     "GET /api/settings/heartbeat": { body: stored() },
   });
   await screen.findByText("Address set");
   press("Remove address");
-  fireEvent.click(await screen.findByRole("button", { name: "Keep" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
   expect(screen.getByText("Address set")).toBeInTheDocument();
   expect(api.to("DELETE /api/settings/heartbeat")).toHaveLength(0);
 });

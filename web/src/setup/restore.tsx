@@ -296,7 +296,7 @@ function kindWords(need: Need): string {
     case "home_assistant":
       return "Home Assistant";
     case "heartbeat":
-      return "Outside monitor";
+      return "Heartbeat";
     case "host":
       return "Docker host";
   }
@@ -430,7 +430,9 @@ function NeedRow(props: {
         <b id={nameId} class="channel-name">
           {need.name}
         </b>
-        <span class="tag">{kindWords(need)}</span>
+        {kindWords(need) !== need.name && (
+          <span class="tag">{kindWords(need)}</span>
+        )}
       </div>
       {need.address != null && (
         <p class="hint">

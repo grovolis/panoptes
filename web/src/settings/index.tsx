@@ -40,7 +40,8 @@ export const PAGES: { title: string; href: string; sentence: string }[] = [
   {
     title: "Diagnostics",
     href: "/settings/diagnostics",
-    sentence: "Recent runs and the provider's last error.",
+    sentence:
+      "Recent runs, the provider's last error, the heartbeat, deliveries and the noise figures.",
   },
   {
     title: "Rebuild",
@@ -50,7 +51,8 @@ export const PAGES: { title: string; href: string; sentence: string }[] = [
   {
     title: "Account and security",
     href: "/settings/account",
-    sentence: "Change the password, make new recovery codes or sign out.",
+    sentence:
+      "Change the password, manage passkeys, make new recovery codes or sign out.",
   },
 ];
 

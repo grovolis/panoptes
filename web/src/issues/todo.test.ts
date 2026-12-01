@@ -30,7 +30,7 @@ test("the jumps are the groups that hold anything, in order, Needs you left out"
 
 test("each group says what it means", () => {
   expect(bucketLine("needs", null)).toBe(
-    "You were alerted about these, or they changed since triage.",
+    "You were alerted about these, or they changed since they were assessed.",
   );
   expect(bucketLine("live", null)).toBe(
     "Seen in the last hour. The digest covers them.",

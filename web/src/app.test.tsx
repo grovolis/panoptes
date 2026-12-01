@@ -22,26 +22,30 @@ import {
 test("says so when the hub cannot be reached", async () => {
   stubApi({});
   render(<App />);
-  expect(await screen.findByText("Hub is not responding")).toBeInTheDocument();
+  expect(
+    await screen.findByText("The hub is not responding"),
+  ).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
 });
 
 test("the unavailable sentence is a state with the amber mark", async () => {
   stubApi({});
   render(<App />);
-  const said = await screen.findByText("Hub is not responding");
+  const said = await screen.findByText("The hub is not responding");
   expect(said).toHaveClass("state", "new");
   expect(said.querySelector(".mark.new")).toHaveAttribute(
     "aria-hidden",
     "true",
   );
-  expect(screen.getByRole("status")).toHaveTextContent("Hub is not responding");
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "The hub is not responding",
+  );
 });
 
 test("the unavailable page is a ruled section under its title", async () => {
   stubApi({});
   render(<App />);
-  const said = await screen.findByText("Hub is not responding");
+  const said = await screen.findByText("The hub is not responding");
   expect(screen.getByRole("heading", { level: 1, name: "Panoptes" })).toBe(
     document.querySelector(".page-head h1"),
   );
@@ -68,7 +72,9 @@ test("says so when the hub is up but cannot read its database", async () => {
   });
   render(<App />);
   expect(
-    await screen.findByText("Hub is running, but its database is unavailable"),
+    await screen.findByText(
+      "The hub is running, but its database is unavailable",
+    ),
   ).toBeInTheDocument();
 });
 

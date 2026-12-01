@@ -113,12 +113,12 @@ test("the current page is marked, and Settings is current under Settings", () =>
 
 test("the count beside Issues is what needs attention, and none shows at nought", () => {
   const { unmount } = renderShell({ needs: 3 });
-  const issues = screen.getByRole("link", { name: "Issues 3 need attention" });
+  const issues = screen.getByRole("link", { name: "Issues 3 need you" });
   expect(issues.querySelector(".needs-count")).toHaveTextContent(/^3$/);
   unmount();
   const one = renderShell({ needs: 1 });
   expect(
-    screen.getByRole("link", { name: "Issues 1 needs attention" }),
+    screen.getByRole("link", { name: "Issues 1 needs you" }),
   ).toBeInTheDocument();
   one.unmount();
   renderShell({ needs: 0 });
@@ -370,7 +370,7 @@ test("the ring is amber only while something needs attention", () => {
 
 test("the needs count is a tag after Issues", () => {
   renderShell({ needs: 3 });
-  const issues = screen.getByRole("link", { name: "Issues 3 need attention" });
+  const issues = screen.getByRole("link", { name: "Issues 3 need you" });
   expect(issues.querySelector(".needs-count")).toHaveClass("tag");
 });
 

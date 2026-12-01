@@ -129,12 +129,12 @@ export function NeedsTable(props: {
   if (props.needs.length === 0) {
     const read = props.read ?? true;
     return (
-      <Panel title="Needs attention" aside={aside}>
+      <Panel title="Needs you" aside={aside}>
         <div class="empty">
           {read && <State mark="quiet">Clear</State>}
           <span>
             {read
-              ? "Nothing needs your attention right now."
+              ? "Nothing needs you right now."
               : "Nothing has been read yet."}
           </span>
         </div>
@@ -147,7 +147,7 @@ export function NeedsTable(props: {
     );
   }
   return (
-    <Panel title="Needs attention" aside={aside}>
+    <Panel title="Needs you" aside={aside}>
       <ul class="rows">
         {props.needs.map((need, index) => (
           <Row

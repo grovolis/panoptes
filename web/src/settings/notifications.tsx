@@ -160,10 +160,10 @@ function AlertSettings(props: {
             />
           </div>
           <TextField
-            label="Base URL"
+            label="Hub address"
             value={baseUrl}
             placeholder="https://panoptes.example.org"
-            hint="Used for the link to an issue. Leave empty for no link."
+            hint="The address the hub is reached at, for the link to an issue in a message. Leave empty for no link."
             error={errors.base_url}
             onInput={setBaseUrl}
           />

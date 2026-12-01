@@ -282,7 +282,7 @@ function RemoveForm(props: {
           <Button type="submit" primary disabled={busy}>
             Remove passkey
           </Button>
-          <Button onClick={props.onCancel}>Keep</Button>
+          <Button onClick={props.onCancel}>Cancel</Button>
           {props.usePasskey && (
             <Button
               onClick={() => {

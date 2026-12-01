@@ -129,6 +129,9 @@ test("chooses a preset", async () => {
   });
   expect(screen.getByRole("radio", { name: "Frugal" })).toBeChecked();
   expect(screen.getByLabelText("Seconds between runs")).toHaveValue(900);
+  expect(
+    screen.getByLabelText("Most issues sent to the model in a run"),
+  ).toHaveValue(25);
 });
 
 test("says so when the hub reports a changed setting that waits for a restart", async () => {
@@ -148,7 +151,7 @@ test("says so when the hub reports a changed setting that waits for a restart", 
   fireEvent.click(screen.getByRole("radio", { name: "Frugal" }));
   expect(
     await screen.findByText(
-      "Frugal is set. The change to sample lines sent with each problem applies after the hub restarts.",
+      "Frugal is set. The change to sample lines sent with each issue applies after the hub restarts.",
     ),
   ).toBeInTheDocument();
 });
@@ -157,7 +160,7 @@ test("shows the preview for each preset", async () => {
   await open();
   expect(
     screen.getByText(
-      "As set now, the last 24 hours sent 4 problems to the model in 288 runs, for $0.01.",
+      "As set now, the last 24 hours sent 4 issues to the model in 288 runs, for $0.01.",
     ),
   ).toBeInTheDocument();
   const frugal = screen.getByRole("radio", { name: "Frugal" });
@@ -256,7 +259,7 @@ test("edits custom values through the pipeline route", async () => {
       { body: { preset: "custom" } },
     ],
   });
-  fill("Sample lines sent with each problem", "5");
+  fill("Sample lines sent with each issue", "5");
   press("Save values");
   await waitFor(() => {
     expect(saveSentence("Save values")).toBe("Saved.");
@@ -275,13 +278,13 @@ test("the custom values' save bar says whether anything has changed", async () =
     },
   });
   expect(saveSentence("Save values")).toBe("Nothing has changed yet.");
-  fill("Sample lines sent with each problem", "5");
+  fill("Sample lines sent with each issue", "5");
   expect(saveSentence("Save values")).toBe("You have unsaved changes.");
   press("Save values");
   await waitFor(() => {
     expect(saveSentence("Save values")).toBe("Saved.");
   });
-  fill("Sample lines sent with each problem", "6");
+  fill("Sample lines sent with each issue", "6");
   expect(saveSentence("Save values")).toBe("You have unsaved changes.");
 });
 
@@ -307,11 +310,11 @@ test("a custom value that waits for a restart is announced", async () => {
     .find((region) => region.classList.contains("notice"));
   expect(note).toBeDefined();
   expect(note?.textContent).toBe("");
-  fill("Sample lines sent with each problem", "5");
+  fill("Sample lines sent with each issue", "5");
   press("Save values");
   await waitFor(() => {
     expect(note).toHaveTextContent(
-      "The change to sample lines sent with each problem applies after the hub restarts.",
+      "The change to sample lines sent with each issue applies after the hub restarts.",
     );
   });
   expect(note).toHaveAttribute("aria-live", "polite");
@@ -327,13 +330,13 @@ test("shows the hub's sentence under a custom field it refused", async () => {
       },
     },
   });
-  fill("Sample lines sent with each problem", "50");
+  fill("Sample lines sent with each issue", "50");
   press("Save values");
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Some settings are not valid.",
   );
   expect(
-    screen.getByLabelText("Sample lines sent with each problem"),
+    screen.getByLabelText("Sample lines sent with each issue"),
   ).toHaveAttribute("aria-invalid", "true");
 });
 
@@ -403,7 +406,7 @@ test("watching leaves out the preset settings", async () => {
   render(<App />);
   await screen.findByLabelText("Lowest log level to look at");
   expect(
-    screen.queryByLabelText("Sample lines sent with each problem"),
+    screen.queryByLabelText("Sample lines sent with each issue"),
   ).not.toBeInTheDocument();
   expect(
     screen.queryByLabelText("Seconds between runs"),
@@ -415,7 +418,7 @@ test("watching leaves out the preset settings", async () => {
   ).toHaveAttribute("href", "/settings/volume");
 });
 
-test("says one problem in one run in the singular", async () => {
+test("says one issue in one run in the singular", async () => {
   await open({
     "GET /api/settings/volume/preview": preview({
       recorded: { runs: 1, triaged: 1, cost_usd: "0.012000", cost_known: true },
@@ -423,7 +426,7 @@ test("says one problem in one run in the singular", async () => {
   });
   expect(
     screen.getByText(
-      "As set now, the last 24 hours sent 1 problem to the model in 1 run, for $0.01.",
+      "As set now, the last 24 hours sent 1 issue to the model in 1 run, for $0.01.",
     ),
   ).toBeInTheDocument();
 });
@@ -441,7 +444,7 @@ test("says the recorded cost is unknown rather than a figure", async () => {
   });
   expect(
     screen.getByText(
-      "As set now, the last 24 hours sent 4 problems to the model in 288 runs, cost unknown.",
+      "As set now, the last 24 hours sent 4 issues to the model in 288 runs, cost unknown.",
     ),
   ).toBeInTheDocument();
   expect(screen.queryByText(/\$0\.00\./)).toBeNull();

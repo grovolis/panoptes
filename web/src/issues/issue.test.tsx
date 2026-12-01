@@ -335,6 +335,29 @@ test("issue history marks alert sent", async () => {
   expect(worse?.querySelector(".mark")).toHaveClass("worse");
 });
 
+test("a pin in the history is named as the severity choices name it", async () => {
+  open(
+    detail({
+      events: [
+        {
+          at_ms: Date.now() - 5 * MIN,
+          type: "pinned",
+          detail: { pin: "alert" },
+        },
+        {
+          at_ms: Date.now() - 9 * MIN,
+          type: "pinned",
+          detail: { pin: "digest" },
+        },
+      ],
+    }),
+  );
+  const history = await screen.findByRole("region", { name: "History" });
+  const [alert, digest] = within(history).getAllByRole("listitem");
+  expect(alert).toHaveTextContent("Pinned to Always alert");
+  expect(digest).toHaveTextContent("Pinned to Digest only");
+});
+
 test("an issue without a sent alert has no tag", async () => {
   open(detail());
   await screen.findByRole("heading", {
@@ -525,7 +548,7 @@ test("shows the verdict and who decided it", async () => {
   expect(
     within(panel).getByText("What happened").nextSibling,
   ).toHaveTextContent("The hallway sensor stopped answering five times.");
-  expect(within(panel).getByText("Likely cause").nextSibling).toHaveTextContent(
+  expect(within(panel).getByText("Cause").nextSibling).toHaveTextContent(
     "The image changed shortly before.",
   );
   const next = within(panel).getByText("Next step");
@@ -573,14 +596,14 @@ test("says a template wrote it", async () => {
   expect(panel).toHaveTextContent(
     `Written by Panoptes from a fixed template, since the model was not asked. ${clock(VERDICT.at_ms)}.`,
   );
-  expect(within(panel).queryByText("Likely cause")).toBeNull();
+  expect(within(panel).queryByText("Cause")).toBeNull();
   expect(within(panel).queryByText("Next step")).toBeNull();
 });
 
 test("shows no next step box when the verdict has none", async () => {
   open(assessed({ next_step: null }));
   const panel = await screen.findByRole("region", { name: "Assessment" });
-  expect(within(panel).getByText("Likely cause")).toBeInTheDocument();
+  expect(within(panel).getByText("Cause")).toBeInTheDocument();
   expect(within(panel).queryByText("Next step")).toBeNull();
   expect(panel.querySelector(".next")).toBeNull();
 });
@@ -610,14 +633,14 @@ test("shows the fallback note", async () => {
     assessed({
       by: "fallback",
       model: null,
-      note: "Triage failed, so this was put in the digest.",
+      note: null,
     }),
   );
   const panel = await screen.findByRole("region", { name: "Assessment" });
   expect(panel).toHaveTextContent(
-    "Triage failed, so this was put in the digest.",
+    "The assessment failed, so this was put in the digest.",
   );
-  expect(panel.textContent.match(/Triage failed/g)).toHaveLength(1);
+  expect(panel.textContent.match(/assessment failed/g)).toHaveLength(1);
 });
 
 test("a note follows a model verdict as its own line", async () => {
@@ -666,7 +689,7 @@ test("pins the issue and reloads it", async () => {
   expect(document.querySelectorAll("select.select").length).toBeGreaterThan(0);
   expect(selectsOutOfSystem()).toEqual([]);
   fireEvent.change(pin, { target: { value: "alert" } });
-  await result("Pinned to always alert.");
+  await result("Pinned to Always alert.");
   const [call] = fetched.to("POST /api/issues/42/pin");
   expect(call?.body).toEqual({ pin: "alert" });
   expect(call?.headers.get("X-CSRF-Token")).toBe("token-session");
@@ -730,7 +753,7 @@ test("pins the stream", async () => {
       target: { value: "ignore" },
     },
   );
-  await result("Pinned to noise.");
+  await result("Pinned to Noise.");
   expect(fetched.to("POST /api/streams/11/pin")[0]?.body).toEqual({
     pin: "ignore",
   });
@@ -773,7 +796,7 @@ test("a pin the hub refuses shows its sentence", async () => {
 
 test("pins, flapping and learning show as words", async () => {
   open(detail({ pin: "ignore", flapping: true, during_learning: true }));
-  expect(await screen.findByText("Pinned to noise")).toHaveClass("fact");
+  expect(await screen.findByText("Pinned to Noise")).toHaveClass("fact");
   expect(screen.getByText("Keeps coming back")).toHaveClass("fact");
   // Learning is a part of the line under the title, with its icon, not a tag.
   const learning = screen.getByText("Seen while learning");
@@ -1207,7 +1230,7 @@ test("choosing a severity closes an open mute menu or ignore step", async () => 
   expect(screen.queryByRole("group", { name: "Mute for" })).toBeNull();
   // The choice keeps the focus; the menu closing does not take it.
   expect(pin).toHaveFocus();
-  await result("Pinned to always alert.");
+  await result("Pinned to Always alert.");
 
   press("Ignore this pattern…");
   expect(
@@ -1246,7 +1269,7 @@ test("the focus stays on a severity choice once its pin has settled", async () =
   const pin = await screen.findByLabelText("Severity for this issue");
   pin.focus();
   fireEvent.change(pin, { target: { value: "digest" } });
-  await result("Pinned to digest only.");
+  await result("Pinned to Digest only.");
   await waitFor(() => {
     expect(fetched.to("GET /api/issues/42")).toHaveLength(2);
   });
@@ -1559,8 +1582,8 @@ test("a pin raises a toast too", async () => {
   fireEvent.change(screen.getByLabelText("Severity for this issue"), {
     target: { value: "alert" },
   });
-  await result("Pinned to always alert.");
-  expect(toasted()).toHaveTextContent("Pinned to always alert.");
+  await result("Pinned to Always alert.");
+  expect(toasted()).toHaveTextContent("Pinned to Always alert.");
 });
 
 test("a refused action raises no toast", async () => {

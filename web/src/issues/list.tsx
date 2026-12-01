@@ -522,7 +522,7 @@ function totalsSentence(totals: Totals): string {
   const needs = totals.needs === 1 ? "needs" : "need";
   return (
     `${count(totals.open)} open on ${plural(totals.hosts, "host")}. ` +
-    `${count(totals.needs)} ${needs} attention and ` +
+    `${count(totals.needs)} ${needs} you and ` +
     `${count(totals.can_wait)} can wait.`
   );
 }
@@ -2488,7 +2488,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
                                   loadMore(shown.page);
                                 }}
                               >
-                                Load more
+                                Show more
                               </Button>
                             </>
                           )}

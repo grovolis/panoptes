@@ -237,7 +237,7 @@ test("diagnostics shows failed deliveries and links to notifications", async () 
     notifications.getByText("2 deliveries failed in the last 24 hours."),
   ).toBeInTheDocument();
   expect(
-    notifications.getByRole("link", { name: "Notification settings" }),
+    notifications.getByRole("link", { name: "Notifications" }),
   ).toHaveAttribute("href", "/settings/notifications");
   const table = notifications.getByRole("table");
   expect(within(table).getByText("Failed")).toHaveClass("state", "new");
@@ -275,9 +275,10 @@ test("the heartbeat panel says when no address is set", async () => {
   await openDiagnostics({});
   const heartbeat = panel("Heartbeat");
   expect(heartbeat.getByText("Not set")).toBeInTheDocument();
-  expect(
-    heartbeat.getByRole("link", { name: "Heartbeat settings" }),
-  ).toHaveAttribute("href", "/settings/heartbeat");
+  expect(heartbeat.getByRole("link", { name: "Heartbeat" })).toHaveAttribute(
+    "href",
+    "/settings/heartbeat",
+  );
 });
 
 test("the heartbeat panel shows the last ping", async () => {

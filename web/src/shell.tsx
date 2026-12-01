@@ -169,7 +169,7 @@ function Navigation(props: {
                 {" "}
                 <span class="tag needs-count">{String(props.needs)}</span>{" "}
                 <span class="sr">
-                  {props.needs === 1 ? "needs attention" : "need attention"}
+                  {props.needs === 1 ? "needs you" : "need you"}
                 </span>
               </>
             )}

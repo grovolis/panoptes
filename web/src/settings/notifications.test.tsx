@@ -685,13 +685,15 @@ test("an emptied base URL is sent as none", async () => {
       }),
     },
   );
-  expect(screen.getByLabelText("Base URL")).toHaveValue(
+  expect(screen.getByLabelText("Hub address")).toHaveValue(
     "https://panoptes.example.org",
   );
   expect(
-    screen.getByText("Used for the link to an issue. Leave empty for no link."),
+    screen.getByText(
+      "The address the hub is reached at, for the link to an issue in a message. Leave empty for no link.",
+    ),
   ).toBeInTheDocument();
-  fill("Base URL", "  ");
+  fill("Hub address", "  ");
   press("Save alert settings");
   await waitFor(() => {
     expect(saveSentence("Save alert settings")).toBe("Saved.");

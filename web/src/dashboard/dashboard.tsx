@@ -243,17 +243,17 @@ function useDashboard(
 function sentence(verdict: Verdict): string {
   switch (verdict.state) {
     case "quiet":
-      return "Nothing needs your attention";
+      return "Nothing needs you.";
     case "attention":
       return verdict.needs === 1
-        ? "1 issue needs your attention"
-        : `${count(verdict.needs)} issues need your attention`;
+        ? "1 issue needs you."
+        : `${count(verdict.needs)} issues need you.`;
     case "learning":
-      return "Learning what normal looks like";
+      return "Learning what normal looks like.";
     case "reading":
-      return "Reading your hosts";
+      return "Reading your hosts.";
     case "empty":
-      return "Not watching anything yet";
+      return "Not watching anything yet.";
   }
 }
 

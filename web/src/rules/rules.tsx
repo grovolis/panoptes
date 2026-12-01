@@ -115,13 +115,13 @@ function Confirm(props: {
       }}
     >
       <h3 id={id} ref={heading} tabIndex={-1}>
-        Delete this rule?
+        Remove this rule?
       </h3>
       <p>What it ignores can raise issues again from the next run.</p>
       <ErrorAlert message={props.error} />
       <div class="actions">
         <Button primary disabled={props.busy} onClick={props.onDelete}>
-          Delete the rule
+          Remove the rule
         </Button>
         <Button quiet onClick={props.onCancel}>
           Cancel
@@ -148,14 +148,14 @@ function Rules(props: {
 
   function remove(rule: Rule) {
     void removal.run(async () => {
-      let text = "The rule is deleted.";
+      let text = "The rule is removed.";
       try {
         await api("DELETE", `/api/ignore-rules/${String(rule.id)}`);
       } catch (caught) {
         // Deleted elsewhere meanwhile: the row goes all the same.
         if (!(caught instanceof ApiError && caught.status === 404))
           throw caught;
-        text = "This rule had already been deleted.";
+        text = "This rule had already been removed.";
       }
       setAsking(null);
       props.onDeleted(rule.id, text);
@@ -209,7 +209,7 @@ function Rules(props: {
                   }}
                   type="button"
                   class="btn"
-                  aria-label={`Delete the rule ${describe(rule)}`}
+                  aria-label={`Remove the rule ${describe(rule)}`}
                   aria-expanded={asking === rule.id ? "true" : "false"}
                   onClick={() => {
                     if (asking === rule.id) {
@@ -220,7 +220,7 @@ function Rules(props: {
                     }
                   }}
                 >
-                  Delete
+                  Remove
                 </button>
               </td>
             </tr>

@@ -324,6 +324,9 @@ test("restores and shows the needs", async () => {
   expect(row("House")).toHaveTextContent(
     "Sent to https://ha.example.test:8123",
   );
+  // The heartbeat is named as its page names it, and not twice.
+  expect(row("Heartbeat")).not.toHaveTextContent("Outside monitor");
+  expect(within(row("Heartbeat")).getAllByText("Heartbeat")).toHaveLength(1);
   expect(
     screen.getByText(
       "The file holds no password, key or token, but it does hold addresses. Check where each secret goes, then type it again here, or later on its page.",

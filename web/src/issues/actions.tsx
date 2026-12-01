@@ -25,10 +25,14 @@ export const MUTES: [string, number | null][] = [
 // Five minutes either side of the newest sample.
 const AROUND_MS = 5 * 60_000;
 
+// A pin by the name its severity choice gives it.
+export function pinName(pin: string): string {
+  return (PINS.find(([value]) => value === pin) ?? ["", pin])[1];
+}
+
 export function pinned(pin: Pin | null): string {
   if (pin === null) return "Pin removed.";
-  const label = (PINS.find(([value]) => value === pin) ?? ["", pin])[1];
-  return `Pinned to ${label.charAt(0).toLowerCase()}${label.slice(1)}.`;
+  return `Pinned to ${pinName(pin)}.`;
 }
 
 function surrounding(issue: IssueDetail): string | null {

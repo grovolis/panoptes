@@ -223,7 +223,7 @@ function rows(): HTMLElement[] {
   ).filter((li) => li.parentElement?.closest("li") === null);
 }
 
-test("issue filters build the query and Load more uses the cursor", async () => {
+test("issue filters build the query and Show more uses the cursor", async () => {
   const fetched = open((call) => {
     const q = query(call);
     if (q.before_id === "40") {
@@ -265,22 +265,20 @@ test("issue filters build the query and Load more uses the cursor", async () => 
     limit: "50",
   });
 
-  press("Load more");
+  press("Show more");
   expect(await rowWords("Older")).toBeVisible();
   const last = fetched.to("GET /api/issues").at(-1) as Call;
   expect(query(last)).toMatchObject({ before_id: "40", status: "all" });
   // The earlier rows stay, and there is nothing more to load.
   expect(await rowWords("Disk almost full")).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
   expect(screen.getByRole("status")).toHaveTextContent("1 more issue shown.");
 });
 
 test("test_the_sentence_of_totals", async () => {
   open(() => page([row()]));
   expect(
-    await screen.findByText(
-      "9 open on 5 hosts. 3 need attention and 6 can wait.",
-    ),
+    await screen.findByText("9 open on 5 hosts. 3 need you and 6 can wait."),
   ).toBeInTheDocument();
 });
 
@@ -289,9 +287,7 @@ test("the sentence of totals is right for one of each", async () => {
     page([row()], { totals: { open: 1, hosts: 1, needs: 1, can_wait: 0 } }),
   );
   expect(
-    await screen.findByText(
-      "1 open on 1 host. 1 needs attention and 0 can wait.",
-    ),
+    await screen.findByText("1 open on 1 host. 1 needs you and 0 can wait."),
   ).toBeInTheDocument();
 });
 
@@ -759,7 +755,7 @@ test("the count of rows shown stays below the last page in every grouping", asyn
   await rowWords("Second");
   const list = screen.getByRole("region", { name: "open issues" });
   expect(list.querySelector(".list-foot")).toHaveTextContent("2 issues shown.");
-  expect(within(list).queryByRole("button", { name: "Load more" })).toBeNull();
+  expect(within(list).queryByRole("button", { name: "Show more" })).toBeNull();
   fireEvent.change(screen.getByLabelText("Group by"), {
     target: { value: "none" },
   });
@@ -1347,7 +1343,7 @@ test("a page asked for under old filters never lands under new ones", async () =
     return page([row({ id: 40, title: "Disk almost full" })], { next: 40 });
   });
   await rowWords("Disk almost full");
-  press("Load more");
+  press("Show more");
   chooseType("Errors");
   expect(await rowWords("Log only")).toBeVisible();
   expect(fetched.calls.some((c) => c.path.includes("before_id=40"))).toBe(true);
@@ -1360,7 +1356,7 @@ test("a page asked for under old filters never lands under new ones", async () =
   expect(init?.signal?.aborted).toBe(true);
   expect(screen.queryByRole("link", { name: /Disk almost full/ })).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
 });
 
 test("each row's state is a mark and a word, with its facts beside it", async () => {

@@ -241,24 +241,24 @@ test("delete asks to confirm, moving the focus in and back", async () => {
     "DELETE /api/ignore-rules/1": { status: 204 },
   });
   await screen.findByText(String.raw`deprecated api v\d`);
-  const remove = screen.getAllByRole("button", { name: /^Delete/ })[0];
+  const remove = screen.getAllByRole("button", { name: /^Remove/ })[0];
   if (remove === undefined) throw new Error("no delete button");
   expect(remove).toHaveAccessibleName(
-    String.raw`Delete the rule deprecated api v\d`,
+    String.raw`Remove the rule deprecated api v\d`,
   );
   remove.focus();
   fireEvent.click(remove);
-  const heading = screen.getByRole("heading", { name: "Delete this rule?" });
+  const heading = screen.getByRole("heading", { name: "Remove this rule?" });
   expect(heading).toHaveFocus();
   press("Cancel");
   expect(
-    screen.queryByRole("heading", { name: "Delete this rule?" }),
+    screen.queryByRole("heading", { name: "Remove this rule?" }),
   ).toBeNull();
   expect(remove).toHaveFocus();
 
   fireEvent.click(remove);
   fireEvent.keyDown(
-    screen.getByRole("heading", { name: "Delete this rule?" }),
+    screen.getByRole("heading", { name: "Remove this rule?" }),
     {
       key: "Escape",
     },
@@ -266,14 +266,14 @@ test("delete asks to confirm, moving the focus in and back", async () => {
   expect(remove).toHaveFocus();
 
   fireEvent.click(remove);
-  press("Delete the rule");
-  expect(await screen.findByText("The rule is deleted.")).toBeInTheDocument();
+  press("Remove the rule");
+  expect(await screen.findByText("The rule is removed.")).toBeInTheDocument();
   expect(fetched.to("DELETE /api/ignore-rules/1")).toHaveLength(1);
   expect(screen.queryByText(String.raw`deprecated api v\d`)).toBeNull();
   expect(screen.getByText("other")).toBeVisible();
   // The focus goes to the next rule's button rather than to the page.
   expect(
-    screen.getByRole("button", { name: "Delete the rule other" }),
+    screen.getByRole("button", { name: "Remove the rule other" }),
   ).toHaveFocus();
 });
 
@@ -286,10 +286,10 @@ test("a rule already deleted elsewhere leaves the list and says so", async () =>
     },
   });
   await screen.findByText(String.raw`deprecated api v\d`);
-  press(String.raw`Delete the rule deprecated api v\d`);
-  press("Delete the rule");
+  press(String.raw`Remove the rule deprecated api v\d`);
+  press("Remove the rule");
   expect(
-    await screen.findByText("This rule had already been deleted."),
+    await screen.findByText("This rule had already been removed."),
   ).toBeInTheDocument();
   expect(screen.queryByText(String.raw`deprecated api v\d`)).toBeNull();
   expect(screen.queryByText("No such rule.")).toBeNull();
@@ -366,7 +366,7 @@ test("a rule restored from a file shows its line title in the page's own words",
   ).toEqual(["ip", "n"]);
   expect(
     within(row).getByRole("button", {
-      name: "Delete the rule Lost <ip> after <n> tries",
+      name: "Remove the rule Lost <ip> after <n> tries",
     }),
   ).toBeVisible();
 });

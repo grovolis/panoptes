@@ -560,10 +560,10 @@ test("Use a code instead goes back to the code field", async () => {
   ).toBeInTheDocument();
 });
 
-test("Keep closes the question without sending anything", async () => {
+test("Cancel closes the question without sending anything", async () => {
   const { fetched, panel } = await openPanel([PHONE, LAPTOP]);
   click(panel, "Remove Phone");
-  click(panel, "Keep");
+  click(panel, "Cancel");
   expect(within(panel).queryByLabelText("Password")).toBeNull();
   expect(fetched.to("POST /api/account/passkeys/1/remove")).toHaveLength(0);
 });
@@ -585,12 +585,12 @@ test("the account page keeps its other panels beside Passkeys", async () => {
   fill("Current password", "x");
 });
 
-test("Keep and Cancel return focus to the button that opened the form", async () => {
+test("Cancel returns focus to the button that opened the form", async () => {
   stubPasskeys();
   const { panel } = await openPanel([PHONE, LAPTOP]);
 
   click(panel, "Remove Phone");
-  click(panel, "Keep");
+  click(panel, "Cancel");
   expect(button(panel, "Remove Phone")).toHaveFocus();
 
   click(panel, "Rename Laptop");
