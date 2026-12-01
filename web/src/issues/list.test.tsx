@@ -21,6 +21,7 @@ import {
   type Call,
   type Reply,
 } from "../test-helpers";
+import { LOOK_WAIT_MS } from "./head";
 import { DONE_SHOWN_MS } from "./list";
 import { ListActions, type ListActionsValue } from "./list-actions";
 
@@ -3295,7 +3296,8 @@ test("a group's only row stays with what was done though the hub now counts the 
   await waitFor(() => {
     expect(doneOf(rowOf("Proxy drops"))).toHaveTextContent("Muted for a week");
   });
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  // The list's read after the action has landed.
+  await actionEnds("Proxy drops");
   expect(titlesIn("live")).toEqual(["Proxy drops"]);
   expect(document.querySelector(".igroup.live .lhead-count")).toHaveTextContent(
     "1 issue",
@@ -5505,4 +5507,174 @@ test("a mute is taken back by the toast's Undo once its row has left", async () 
     expect(fetched.to("POST /api/issues/9/unmute")).toHaveLength(1);
   });
   expect(await findRow("Proxy drops")).toBeVisible();
+});
+
+test("a read again after a failed one does not bring back the head from before it", async () => {
+  let phase: "ok" | "fail" | "hang" = "ok";
+  const hub = byBucket({ needs: [row({ id: 9, title: "Disk is slow" })] });
+  open(
+    (call) =>
+      phase === "ok"
+        ? hub(call)
+        : phase === "fail"
+          ? { status: 500, body: { detail: "The hub is busy." } }
+          : { hang: true },
+    "/issues",
+  );
+  await screen.findByRole("heading", { level: 1, name: "1 issue needs you." });
+  phase = "fail";
+  fireEvent.input(screen.getByLabelText("Search issues"), {
+    target: { value: "disk" },
+  });
+  expect(await screen.findByText("The hub is busy.")).toBeInTheDocument();
+  phase = "hang";
+  press("Try again");
+  await screen.findByText("Reading the issues");
+  expect(
+    screen.queryByRole("heading", { level: 1, name: "1 issue needs you." }),
+  ).toBeNull();
+});
+
+test("Show more counts a held row the hub returns there as the hub's again", async () => {
+  let muted = false;
+  const lives = Array.from({ length: 14 }, (_, n) =>
+    row({
+      id: 100 - n,
+      title: `Live ${String(n)}`,
+      status: "open",
+      action: n === 0 ? "mute_week" : null,
+    }),
+  );
+  const first = lives[0] as Body;
+  // Muted, it is read again further down its group, past the first page.
+  const order = () =>
+    muted
+      ? [...lives.slice(1, 12), { ...first, muted: true }, ...lives.slice(12)]
+      : lives;
+  const fetched = open(
+    (call) => {
+      const q = query(call);
+      const all = q.bucket === "live" ? order() : [];
+      const from = q.after === "next" ? 10 : 0;
+      const limit = Number(q.limit ?? "50");
+      const body = byBucket({ live: order() })(call).body as Record<
+        string,
+        unknown
+      >;
+      return {
+        body: {
+          ...body,
+          issues: all.slice(from, from + limit),
+          cursor: all.length > from + limit ? "next" : null,
+        },
+      };
+    },
+    "/issues",
+    streamsDashboard(),
+    {
+      "POST /api/issues/100/mute": () => {
+        muted = true;
+        return { body: { ...first, muted: true } };
+      },
+    },
+  );
+  await rowWords("Live 0");
+  fireEvent.click(
+    within(rowOf("Live 0")).getByRole("button", { name: "Mute for a week" }),
+  );
+  await waitFor(() => {
+    expect(doneOf(rowOf("Live 0"))).toHaveTextContent("Muted for a week");
+  });
+  await actionEnds("Live 0");
+  fireEvent.click(screen.getByRole("button", { name: /^Show 4 more/ }));
+  await waitFor(() => {
+    expect(titlesIn("live")).toHaveLength(14);
+  });
+  const liveLimits = () =>
+    fetched
+      .to("GET /api/issues")
+      .map(query)
+      .filter((q) => q.bucket === "live" && q.after === undefined)
+      .map((q) => q.limit);
+  const before = liveLimits().length;
+  fireEvent.focus(window);
+  await waitFor(() => {
+    expect(liveLimits().length).toBeGreaterThan(before);
+  });
+  expect(liveLimits().at(-1)).toBe("14");
+});
+
+test("an assessment asked for from an opened row is read into its closed line at once", async () => {
+  let assessed = false;
+  const before = row({ id: 9, title: "Disk is slow", summary: "Old words." });
+  const after = row({
+    id: 9,
+    title: "Disk is slow",
+    summary: "New words.",
+    action: "resolve",
+  });
+  open(
+    () => page([assessed ? after : before]),
+    "/issues?group=none",
+    streamsDashboard(),
+    {
+      "GET /api/issues/9": detailOf({ id: 9, title: "Disk is slow" }),
+      "POST /api/issues/9/assess": () => {
+        assessed = true;
+        return detailOf({ id: 9, title: "Disk is slow", assessment: VERDICT });
+      },
+    },
+  );
+  fireEvent.click(await rowWords("Disk is slow"));
+  const again = await waitFor(() =>
+    within(rowOf("Disk is slow")).getByRole("button", {
+      name: /^Assess (now|again)$/,
+    }),
+  );
+  fireEvent.click(again);
+  await waitFor(() => {
+    expect(
+      rowOf("Disk is slow").querySelector(".lrow-summary"),
+    ).toHaveTextContent("New words.");
+  });
+});
+
+test("the list does not wait long for a look the hub is slow to record, and counts from it once it lands", async () => {
+  vi.useFakeTimers({
+    shouldAdvanceTime: true,
+    toFake: ["setTimeout", "clearTimeout"],
+  });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const fetched = stubApi(
+    signedInRoutes({
+      "GET /api/dashboard": streamsDashboard(),
+      "GET /api/issues": () => page([row({ id: 9, title: "Disk is slow" })]),
+      "POST /api/issues/looked": { body: { since_ms: Date.now() - H } },
+    }),
+  );
+  const stubbed = globalThis.fetch;
+  vi.stubGlobal("fetch", (input: string, init?: RequestInit) =>
+    input === "/api/issues/looked"
+      ? gate.then(() => stubbed(input, init))
+      : stubbed(input, init),
+  );
+  window.history.replaceState(null, "", "/issues?group=none");
+  render(<App />);
+  await screen.findByRole("searchbox", { name: "Search issues" });
+  expect(fetched.to("GET /api/issues")).toHaveLength(0);
+  vi.advanceTimersByTime(LOOK_WAIT_MS);
+  await rowWords("Disk is slow");
+  expect(query(fetched.to("GET /api/issues")[0] as Call).since).toBeUndefined();
+  release();
+  await waitFor(() => {
+    expect(
+      fetched.to("GET /api/issues").some((c) => query(c).since !== undefined),
+    ).toBe(true);
+  });
 });

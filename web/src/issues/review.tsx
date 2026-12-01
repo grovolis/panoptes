@@ -476,6 +476,8 @@ export function ReviewPage() {
     undo: () => {},
     undoLast: () => {},
     copy: () => {},
+    // The card reads its issue's detail itself.
+    assessed: () => {},
   };
 
   const head = (

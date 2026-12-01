@@ -274,6 +274,7 @@ export function OpenedRow(props: { issue: IssueRow; now: number }) {
   const [read, setRead] = useState<Read>({ kind: "reading" });
   const headline = useContext(RowHeadline);
   const { acted } = useActedOn(issue);
+  const actions = useListActions();
   // The latest ask of a key, for a read that ends after a later render.
   const asked = useContext(KeyAsk);
   const keyAsk = useRef(asked);
@@ -328,6 +329,7 @@ export function OpenedRow(props: { issue: IssueRow; now: number }) {
           now={props.now}
           onAssessed={(detail) => {
             setRead({ kind: "read", issue: detail });
+            actions?.assessed();
           }}
         />
       )}

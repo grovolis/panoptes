@@ -57,6 +57,10 @@ export function sinceSentence(
 // Tells the hub the owner is looking, on arrival and whenever the tab is
 // shown or focused again, so that "since" follows the hub's rule for a visit.
 // `answered` turns true once the first look has been answered or has failed.
+// How long the list's first read waits for the look to be recorded. A busy
+// hub can take seconds to write it; the rows are read again once it lands.
+export const LOOK_WAIT_MS = 1000;
+
 export function useLook(): { since: number | null; answered: boolean } {
   const [state, setState] = useState<{
     since: number | null;
@@ -90,10 +94,14 @@ export function useLook(): { since: number | null; answered: boolean } {
       if (!doc.hidden) void look();
     }
     void look();
+    const waited = win.setTimeout(() => {
+      if (alive) setState((s) => (s.answered ? s : { ...s, answered: true }));
+    }, LOOK_WAIT_MS);
     win.addEventListener("focus", again);
     doc.addEventListener("visibilitychange", again);
     return () => {
       alive = false;
+      win.clearTimeout(waited);
       win.removeEventListener("focus", again);
       doc.removeEventListener("visibilitychange", again);
     };
@@ -115,14 +123,14 @@ function Jumps(props: { jumps: Jump[]; phone: boolean }) {
           <a
             href={`#${groupAnchor(jump.bucket)}`}
             onClick={(event) => {
-              const heading = document
-                .getElementById(groupAnchor(jump.bucket))
-                ?.querySelector<HTMLElement>("h2");
-              if (heading === null || heading === undefined) return;
-              // Kept out of the address, which holds the filters.
+              // Kept out of the address, which holds the filters, even when
+              // the group is not drawn yet because a read is being made.
               event.preventDefault();
               // Focus brings the heading into view.
-              heading.focus();
+              document
+                .getElementById(groupAnchor(jump.bucket))
+                ?.querySelector<HTMLElement>("h2")
+                ?.focus();
             }}
           >
             <b>{count(jump.n)}</b>
@@ -227,8 +235,8 @@ export function SuggestBand(props: { n: number; href: string }) {
       <p>
         <b>{title}</b>{" "}
         <span>
-          Each takes one press here or in its row, and nothing is applied until
-          you say so.
+          Review takes them one at a time, and nothing is applied until you say
+          so.
         </span>
       </p>
       <Link class="btn primary" href={props.href}>

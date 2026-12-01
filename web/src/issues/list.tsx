@@ -1461,8 +1461,6 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   // shown, so that groups, counts and states are the hub's and the place in
   // the list is kept.
   async function refresh() {
-    // A row's menu a key asked for is not opened under rows read afresh.
-    setAsk(null);
     const now = shownNow.current;
     const rows =
       now.kind === "shown"
@@ -1695,6 +1693,9 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
         .find(([, k]) => k.undo !== null);
       if (latest !== undefined) void undo(latest[0]);
     },
+    assessed: () => {
+      if (!actingNow.current) void refresh();
+    },
     // The write is asked for within the press, as Safari needs.
     copy: (issue) => {
       void copyDetails(issue).then((message) => {
@@ -1809,6 +1810,12 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   useEffect(() => {
     if (ask?.what === "close") setAsk(null);
   }, [ask]);
+  // A menu a key asked for waits through a read for its row to settle it,
+  // and goes only when the read takes the row away.
+  useEffect(() => {
+    if (ask === null || ask.what === "close" || shown.kind !== "shown") return;
+    if (!shown.page.issues.some((r) => r.id === ask.id)) setAsk(null);
+  }, [shown]);
   const fine = useFinePointer();
   const [keysOn, toggleKeys] = useKeysSetting();
   const keysOffered = fine && !phone;
@@ -1990,12 +1997,14 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
             controller.signal,
           );
           const seen = new Set(had.rows.map((r) => r.id));
+          const returned = new Set(last.issues.map((r) => r.id));
           card = {
             rows: [...had.rows, ...last.issues.filter((r) => !seen.has(r.id))],
             cursor: last.cursor ?? null,
             read: true,
             folds: unionFolds(had.folds, last.folds),
-            extra: had.extra,
+            // A held row this page returns is one of the hub's rows again.
+            extra: had.extra?.filter((id) => !returned.has(id)),
           };
         }
       } catch (caught) {
@@ -2136,6 +2145,8 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   // the verdict, the groups, the since line and the band do not jump.
   const lastPage = useRef<Page | null>(null);
   if (page !== null) lastPage.current = page;
+  // A failed read says nothing, so the read after it starts from nothing too.
+  if (shown.kind === "failed") lastPage.current = null;
   const headPage = shown.kind === "loading" ? lastPage.current : page;
   const head = headPage?.totals ?? null;
   const buckets =

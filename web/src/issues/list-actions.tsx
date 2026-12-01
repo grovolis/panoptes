@@ -230,6 +230,8 @@ export type ListActionsValue = {
   undoLast: () => void;
   // Copies a row's details for an agent, and says so on the row once copied.
   copy: (issue: IssueRow) => void;
+  // A new assessment changes the row's closed line, so the rows are read again.
+  assessed: () => void;
 };
 
 // A tick box over a whole group of rows: ticked when every row is, mixed
