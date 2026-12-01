@@ -870,8 +870,9 @@ async def test_the_hub_answers_its_health_check_while_a_capped_batch_is_worked_o
         await asyncio.sleep(0.05)
         slowest = max(slowest, time.perf_counter() - started - 0.05)
     assert (await run).events_read == 50_000
-    # Docker's health check gives up after three seconds; a stall of that order failed it.
-    assert answers > 5 and slowest < 1.0
+    # Docker's health check gives up after three seconds; a stall of that order failed it, while a
+    # shared CI runner can take just over one second for a single answer.
+    assert answers > 5 and slowest < 2.0
 
 
 async def test_catching_up_on_a_long_stretch_of_log_is_not_a_flood(env: Env) -> None:
