@@ -5,7 +5,7 @@ description = "Self-hosted log watcher for small setups"
 readme = "README.md"
 requires-python = ">=3.14,<3.15"
 license = "AGPL-3.0-only"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "src/panoptes/auth/common-passwords-LICENSE.txt"]
 dependencies = [
     "aiosqlite>=0.22.1",
     "alembic>=1.20.1",
