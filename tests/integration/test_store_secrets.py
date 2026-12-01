@@ -207,7 +207,9 @@ async def test_only_the_parts_of_an_address_that_look_secret_are_held(
     letters = "QwErTy" + "UiOpAsDfGhJk"  # mixed case with no digit, as base62 tokens often are
     key = "synthetic-provider-" + "key-0042"
     async with engine.begin() as conn:
-        await put_secret(conn, box, "channel_url.1", "json://n8n.lan:5678/webhook/notifications", 1)
+        await put_secret(
+            conn, box, "channel_url.1", "json://n8n.example.test:5678/webhook/notifications", 1
+        )
         await put_secret(conn, box, "channel_url.2", f"json://hooks.example.test/hook/{token}", 1)
         await put_secret(conn, box, "channel_url.3", f"json://hooks.example.test/t/{letters}", 1)
         await put_secret(conn, box, "heartbeat_url", f"https://ping.example.test/x?key={token}2", 1)

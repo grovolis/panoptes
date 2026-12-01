@@ -48,7 +48,7 @@ Panoptes makes outbound calls only to the sources, the model provider, the notif
 
 **Where.** To the address of the provider you chose and nowhere else. With a local provider (Ollama, LM Studio, llama.cpp or vLLM on your own network) it never leaves your network. With a cloud provider it goes over HTTPS to that provider, who handles it under its own terms. [docs/providers.md](docs/providers.md) lists the 18 presets, which are tested and which are community presets, and where each value came from.
 
-**What is held back.** Secrets such as tokens, passwords and keys are stripped from log lines before anything is stored or sent, at every level. The Strict privacy level also replaces IP addresses, hostnames, email addresses and MAC addresses with stable placeholders that are mapped back locally. Strict does not hide container names or Home Assistant entity names; [docs/privacy.md](docs/privacy.md) says what each level sends and what Strict leaves in.
+**What is held back.** Secrets such as tokens, passwords and keys are stripped from log lines before anything is stored or sent, at every level, by rules that recognise their shapes and the names they are logged under; a secret in a shape those rules do not know can still get through, and [docs/privacy.md](docs/privacy.md) says where. The Strict privacy level also replaces IP addresses, hostnames, email addresses and MAC addresses with stable placeholders that are mapped back locally. Strict does not hide container names or Home Assistant entity names; [docs/privacy.md](docs/privacy.md) says what each level sends and what Strict leaves in.
 
 **What it costs.** You pay your provider, per token, and what a pass costs depends on the model's price and on how much it finds. A volume preset (frugal, balanced, which is the default, or thorough) sets how often Panoptes reads and how much it sends, and a monthly cap in dollars, in tokens or both stops the model once the month's spend reaches it. Panoptes then carries on without the model: hard rules still alert, issues are still tracked, and what was left waiting is sent once the cap is raised or the month turns. Local providers cost nothing. Only Anthropic's prices are built in; for any other provider you enter the price yourself when you want a dollar cap. [docs/providers.md](docs/providers.md) explains how spend is counted.
 
@@ -58,7 +58,7 @@ Panoptes makes outbound calls only to the sources, the model provider, the notif
 
 ## Quick start
 
-On a machine with Docker and Docker Compose, in a new directory:
+On a machine with Docker and Docker Compose, in a new directory. This runs the `edge` image built from `main`, serves the web app over plain HTTP on port 7266 of every address the machine has, and mounts the Docker socket, so read the [security notes](#security-notes) before you leave it running:
 
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/grovolis/panoptes/main/compose.yaml
@@ -68,7 +68,7 @@ docker compose logs panoptes
 
 The log has a line that starts `Panoptes is not set up yet` with a setup code. Open `http://<the machine's address>:7266` and the setup wizard asks for it, so that only someone who can read the hub's log can make the account. The wizard makes the account with a password and an authenticator app, shows ten recovery codes to keep, and then asks whether to watch this machine's Docker, whether to add Home Assistant, which model provider to use, how much to send it and what to hide from it, and where to send alerts and the digest. Each of these can be skipped and set later under Settings.
 
-For its first three days (a setting under Watching) each source is learning: Panoptes lists what it finds but alerts only on crashes and health checks, so that it learns what is normal for you. The Learning page shows what it took as normal and lets you ignore noisy patterns before learning ends.
+For its first three days (a setting under Watching) each host is learning: Panoptes lists what it finds but alerts only on crashes and health checks, so that it learns what is normal for you. The Learning page shows what it took as normal and lets you ignore noisy patterns before learning ends.
 
 Plain HTTP on your own network is fine for trying it. To use it every day, serve it over HTTPS behind a reverse proxy, which is also what passkeys need, and keep it off the internet. [docs/sign-in.md](docs/sign-in.md) has Caddy and Traefik examples.
 
