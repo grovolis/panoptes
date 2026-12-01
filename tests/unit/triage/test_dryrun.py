@@ -121,3 +121,9 @@ def test_the_log_tells_the_digests_instructions_too(caplog: pytest.LogCaptureFix
     assert len(messages) == 5
     assert sum("You write the digest." in m for m in messages) == 1
     assert "Request 3, the digest" in messages[4]
+
+
+def test_an_empty_report_names_the_model_provider() -> None:
+    from panoptes.triage.dryrun import DryRunReport
+
+    assert "or no model provider is chosen." in DryRunReport().text()

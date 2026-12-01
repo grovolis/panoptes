@@ -212,7 +212,7 @@ async def test_outages_are_red(signed_in: AsyncClient, seed: Seed) -> None:
     assert lane_of(body, waiting)["marks"][-3:] == [None, "down", "down"]
     assert lane_of(body, waiting)["need"] == {
         "reason": "unreachable",
-        "title": "The source cannot be reached",
+        "title": "The host cannot be reached",
         "stream": None,
     }
 

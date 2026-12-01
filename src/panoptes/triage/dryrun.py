@@ -91,7 +91,7 @@ class DryRunReport:
         if not self.requests:
             lines.append(
                 "No request would be sent: nothing is waiting for the model, "
-                "or no provider is chosen."
+                "or no model provider is chosen."
             )
         else:
             told: set[str] = set()

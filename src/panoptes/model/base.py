@@ -50,12 +50,12 @@ UNBILLED = Usage(input_tokens=0, output_tokens=0)
 
 
 _SENTENCES: Mapping[ErrorKind, str] = {
-    "unreachable": "The provider could not be reached.",
-    "timeout": "The provider did not answer in time.",
-    "auth": "The provider refused the key.",
-    "rate_limited": "The provider is limiting requests.",
-    "refused_request": "The provider refused the request.",
-    "bad_response": "The provider's answer could not be read.",
+    "unreachable": "The model provider could not be reached.",
+    "timeout": "The model provider did not answer in time.",
+    "auth": "The model provider refused the key.",
+    "rate_limited": "The model provider is limiting requests.",
+    "refused_request": "The model provider refused the request.",
+    "bad_response": "The model provider's answer could not be read.",
 }
 
 

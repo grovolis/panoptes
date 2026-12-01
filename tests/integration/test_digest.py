@@ -873,7 +873,7 @@ async def test_the_digest_by_email(
     for words in (
         "Digest for 15 January 2027",
         "1 new",
-        "No model is set for the digest, so it was made as a list.",
+        "No model provider is set up for the digest, so it was made as a list.",
         "<b>The web server</b> cannot reach its database @\u200bhere.",
         "web on nas",
         "Open in Panoptes",

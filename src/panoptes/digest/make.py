@@ -79,11 +79,11 @@ _IN_WORDS = {"new": "new", "worse": "worse", "open": "still open", "fixed": "fix
 type DigestSink = Callable[[StreamRef | None, BuiltRequest], None]
 
 _REASONS = {
-    "no_provider": "No model is set for the digest, so it was made as a list.",
-    "no_key": "No key is stored for the digest's provider, so it was made as a list.",
+    "no_provider": "No model provider is set up for the digest, so it was made as a list.",
+    "no_key": "No key is stored for the digest's model provider, so it was made as a list.",
     "unreadable_key": (
-        "The key for the digest's provider cannot be opened with this hub's secret key, so the "
-        "digest was made as a list."
+        "The key for the digest's model provider cannot be opened with this hub's secret key, so "
+        "the digest was made as a list."
     ),
     "needs_price": (
         "The digest's model has no price and there is no token cap, so the digest was made as a "

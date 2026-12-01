@@ -109,7 +109,7 @@ async def test_digest_routes(signed_in: AsyncClient, engine: AsyncEngine) -> Non
     # A digest stored before the count was kept reads it as none.
     assert listed["learning"] == 0
     assert listed["reason_sentence"] == (
-        "No key is stored for the digest's provider, so it was made as a list."
+        "No key is stored for the digest's model provider, so it was made as a list."
     )
     assert listed["delivered"] == "none" and listed["summary"] is None
     for path in ("/api/digests/999", "/api/digests/nope", "/api/digests/0"):

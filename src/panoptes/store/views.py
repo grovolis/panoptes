@@ -711,7 +711,7 @@ async def _unreachable_needs(
                 reason="unreachable",
                 # Before its threshold the source has no issue yet, but it is out of reach all
                 # the same.
-                title="The source cannot be reached" if issue is None else issue.title,
+                title="The host cannot be reached" if issue is None else issue.title,
                 issue_id=None if issue is None else issue.id,
                 source=Ref(s.id, s.name),
                 stream=None,

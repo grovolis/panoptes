@@ -1109,6 +1109,7 @@ async def test_unreachable_source_is_recorded_then_observed_then_recovers_withou
     await env.run(T0 + 16 * MIN)
     unreachable = await env.issue("obs:unreachable")
     assert (unreachable.stream_id, unreachable.hard_rule) == (None, True)
+    assert unreachable.title == "The host cannot be reached"
     # No information is not quiet: a day without the source resolves none of its issues.
     await env.run(T0 + DAY + MIN)
     assert (await env.issue(fp_of("ERROR job 4 failed", env))).status == "untriaged"

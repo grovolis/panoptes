@@ -27,7 +27,7 @@ _ABOUT = {
         "and check what the service depends on.",
     ),
     "obs:unreachable": (
-        "A source cannot be reached.",
+        "The host cannot be reached.",
         "The host, the Docker socket or the service that Panoptes reads this source from is not "
         "answering, so nothing on it is being watched.",
         "Check that the machine is up and on the network, that the address and port are right, "

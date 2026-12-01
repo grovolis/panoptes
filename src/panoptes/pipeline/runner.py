@@ -717,7 +717,7 @@ async def _source_unreachable(
         if run.now_ms - since_ms >= minutes * _MINUTE_MS:
             unreachable = Observation(
                 _UNREACHABLE,
-                "The source cannot be reached",
+                "The host cannot be reached",
                 f"It has not been reachable for {minutes} minutes or more. {sentence}",
                 hard_rule=True,
             )

@@ -392,6 +392,14 @@ def _problems(errors: list[str]) -> list[str]:
     return ["  Problems:", *(f"    - {error}" for error in errors)] if errors else []
 
 
+# A kind of source in the words the web app's headings and tags use for it.
+_KIND_NAMES = {
+    "docker_local": "Docker",
+    "docker_agent": "Docker",
+    "home_assistant": "Home Assistant",
+}
+
+
 def _overview_text(overview: Overview, now_ms: int) -> str:
     lines = ["Sources"]
     for source in overview.sources:
@@ -402,7 +410,7 @@ def _overview_text(overview: Overview, now_ms: int) -> str:
         else:
             state = "not read yet"
         off = "" if source.enabled else ", turned off"
-        lines.append(f"  {source.name} ({source.kind}{off}): {state}")
+        lines.append(f"  {source.name} ({_KIND_NAMES.get(source.kind, source.kind)}{off}): {state}")
     if not overview.sources:
         lines.append("  No sources yet.")
 

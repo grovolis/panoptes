@@ -181,7 +181,7 @@ async def test_status_text_lists_what_it_knows(
 ) -> None:
     out = await status(capsys)
     for expected in (
-        "dockerhost",
+        "dockerhost (Docker)",
         "shop/app",
         "logs unavailable",
         "something plain went wrong",

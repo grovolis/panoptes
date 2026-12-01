@@ -47,10 +47,7 @@ MAX_FINGERPRINT = 128
 _DAY_MS = 24 * 60 * 60 * 1000
 
 NO_SUCH_HOST = "No such host."
-CONFIRM_TO_MOVE = (
-    "This host is paired at another address. Confirm with your password and a code or a passkey "
-    "to move it."
-)
+CONFIRM_TO_MOVE = "This host is paired at another address. Confirm it's you to move it."
 _CONFIRMATION = ("password", "code", "passkey")
 PORT = "Must be a whole number from 1 to 65535."
 ADDRESS = (

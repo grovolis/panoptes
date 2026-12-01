@@ -49,9 +49,10 @@ async def status(engine: AsyncEngine, box: SecretBox) -> ModelStatus:
 def test_gate_sentences() -> None:
     assert GATE_SENTENCES == {
         "no_provider": "No model provider is set up, so Panoptes runs without the model.",
-        "no_key": "The provider's key is not set, so Panoptes runs without the model.",
+        "no_key": "The model provider's key is not set, so Panoptes runs without the model.",
         "unreadable_key": (
-            "The provider's key cannot be opened with this hub's secret key. Enter the key again."
+            "The model provider's key cannot be opened with this hub's secret key. Enter the key "
+            "again."
         ),
         "needs_price": (
             "A cap in dollars is set but the model has no known price. Enter its price or set a "
@@ -67,12 +68,12 @@ def test_gate_sentences() -> None:
 
 def test_trouble_sentences() -> None:
     assert trouble_sentence("timeout") == error_sentence("timeout")
-    assert trouble_sentence("auth") == "The provider refused the key."
+    assert trouble_sentence("auth") == "The model provider refused the key."
     assert trouble_sentence("busy") == "The record of spending was busy."
     assert trouble_sentence("capped") == (
         "The next request would have passed this month's cap, so it was not sent."
     )
-    assert trouble_sentence("something else") == "The provider failed."
+    assert trouble_sentence("something else") == "The model provider failed."
 
 
 async def test_no_provider_is_off(engine: AsyncEngine, box: SecretBox) -> None:
@@ -108,7 +109,9 @@ async def test_dry_run_state(engine: AsyncEngine, box: SecretBox) -> None:
     s = await status(engine, box)
     assert (s.state, s.reason, s.sentence) == ("dry_run", "dry_run", GATE_SENTENCES["dry_run"])
     # Reported in every state, so that the owner can see what went wrong before.
-    assert s.last_error == ProviderTrouble("timeout", "The provider did not answer in time.", 5)
+    assert s.last_error == ProviderTrouble(
+        "timeout", "The model provider did not answer in time.", 5
+    )
 
 
 async def test_open_gate_with_last_error_is_failing(engine: AsyncEngine, box: SecretBox) -> None:
@@ -116,9 +119,12 @@ async def test_open_gate_with_last_error_is_failing(engine: AsyncEngine, box: Se
     await last_error(engine, {"kind": "timeout", "at_ms": 5})
     s = await status(engine, box)
     assert s.state == "failing" and s.reason is None
-    assert s.last_error == ProviderTrouble("timeout", "The provider did not answer in time.", 5)
+    assert s.last_error == ProviderTrouble(
+        "timeout", "The model provider did not answer in time.", 5
+    )
     assert (
-        s.sentence == "The provider did not answer in time. The last run went on without the model."
+        s.sentence
+        == "The model provider did not answer in time. The last run went on without the model."
     )
 
 
@@ -127,7 +133,7 @@ async def test_closed_gate_with_last_error_is_off(engine: AsyncEngine, box: Secr
     await last_error(engine, {"kind": "auth", "at_ms": 7})
     s = await status(engine, box)
     assert (s.state, s.reason) == ("off", "no_key")
-    assert s.last_error == ProviderTrouble("auth", "The provider refused the key.", 7)
+    assert s.last_error == ProviderTrouble("auth", "The model provider refused the key.", 7)
 
 
 async def test_unpriced_model(engine: AsyncEngine, box: SecretBox) -> None:
@@ -200,5 +206,5 @@ async def test_a_preset_chosen_without_a_model_says_so(engine: AsyncEngine, box:
     assert (s.state, s.reason, s.preset, s.model) == ("off", "no_provider", "ollama", None)
     assert s.sentence == NO_MODEL
     assert NO_MODEL == (
-        "The provider is chosen but no model is set, so Panoptes runs without the model."
+        "The model provider is chosen but no model is set, so Panoptes runs without the model."
     )

@@ -350,10 +350,7 @@ async def test_moving_a_paired_host_to_another_address_needs_the_owner_again(
     r = await send(signed_in, "POST", path, named)
     assert (r.status_code, r.json()) == (
         403,
-        {
-            "detail": "This host is paired at another address. Confirm with your password and "
-            "a code or a passkey to move it."
-        },
+        {"detail": "This host is paired at another address. Confirm it's you to move it."},
     )
     r = await send(signed_in, "POST", path, {**named, "password": account.password})
     assert r.status_code == 422

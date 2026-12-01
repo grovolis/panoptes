@@ -267,7 +267,7 @@ def test_the_headline_and_footer_are_the_layouts_alone() -> None:
 
 ITEMS = Message(
     "Digest for 16 November 2026",
-    (Section(None, "No model is set for the digest.", False),),
+    (Section(None, "No model provider is set up for the digest.", False),),
     "https://example.org/digests/4",
     items=(
         (
@@ -295,7 +295,7 @@ ITEMS = Message(
 
 def test_items_and_counts_are_lines_in_text() -> None:
     assert render(ITEMS, "text")[1] == (
-        "No model is set for the digest.\n\n"
+        "No model provider is set up for the digest.\n\n"
         "New\nweb on nas: web is down @\u200bhere (Seen 3 times)\n\n"
         "https://example.org/issues/1\n\n"
         "nas: disk filling\n\n"

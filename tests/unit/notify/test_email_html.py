@@ -182,10 +182,10 @@ def test_counts_are_a_table() -> None:
 
 
 def test_the_title_stands_as_the_heading_without_a_headline() -> None:
-    m = Message("Source unreachable", (Section(None, "nas cannot be read.", True),), None)
+    m = Message("Host out of reach", (Section(None, "nas cannot be read.", True),), None)
     body = render_email_html(m, max_body=MAX_BODY)
-    assert re.search(r"<h1[^>]*>Source unreachable</h1>", body) is not None
-    assert body.count("Source unreachable") == 1
+    assert re.search(r"<h1[^>]*>Host out of reach</h1>", body) is not None
+    assert body.count("Host out of reach") == 1
     assert "Open in Panoptes" not in body
 
 

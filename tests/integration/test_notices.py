@@ -200,7 +200,7 @@ async def test_unreachable_after_threshold_once(engine: AsyncEngine, box: Secret
     assert notice.dedupe_key == f"unreachable:{source}:{T}"
     assert notice.source_id == source
     assert text_of(notice) == (
-        "Source unreachable",
+        "Host out of reach",
         "nas has not been reachable for 10 minutes or more.",
     )
 
@@ -268,7 +268,7 @@ async def test_source_name_escaped(
     assert "<b>x</b>" not in content
     assert "&lt;b&gt;x&lt;/b&gt; @​here" in content
     # A notice has the layout's footer and nothing listed.
-    assert ">Source unreachable</h1>" in content and FOOTER in content
+    assert ">Host out of reach</h1>" in content and FOOTER in content
     assert "takes system notices" in FOOTER and "Open in Panoptes" not in content
 
 
@@ -522,7 +522,7 @@ async def test_backup_notice_is_recorded_once_without_a_channel(engine: AsyncEng
     [notice] = await notices(engine)
     assert notice.dedupe_key == "backup:2027-01-15"
     title, body = text_of(notice)
-    assert title == "Nightly backup failed"
+    assert title == "Nightly copy failed"
     assert body == (
         "Panoptes could not write last night's copy of its database to /data/backups. "
         "Run `panoptes doctor` to see why."

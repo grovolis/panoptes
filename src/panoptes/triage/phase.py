@@ -78,21 +78,21 @@ logger = logging.getLogger(__name__)
 MAX_IN_FLIGHT = 4
 # The changes of a stream that go with its request, the latest ones.
 CHANGES_PER_STREAM = 10
-FALLBACK_NOTE = "Triage failed, so this was put in the digest."
+FALLBACK_NOTE = "The assessment failed, so this was put in the digest."
 PINNED_NOTE = "It is pinned to ignore, so it was not sent to the model."
 BELOW_LEVEL_NOTE = "Its level is below the one sent to the model, so it was put in the digest."
 CAPPED = "The monthly spending cap was reached, so this run went on without the model."
 BUSY = "The record of spending was busy, so this run went on without the model."
 TOO_MANY_PLACEHOLDERS = (
     "There were too many addresses and hostnames to hide, so one stream's problems were not sent "
-    "to the model and were left untriaged."
+    "to the model and are not assessed yet."
 )
 TOO_LARGE = (
-    "One problem was too large to send to the model even with a single sample, so it was left "
-    "untriaged."
+    "One problem was too large to send to the model even with a single sample, so it is not "
+    "assessed yet."
 )
 TAKEN_OVER = "Another run took over, so this run sent nothing to the model."
-TAKEN_OVER_AFTER = "Another run took over while this run was triaging."
+TAKEN_OVER_AFTER = "Another run took over while this run was assessing issues."
 _HOUR_MS = 3_600_000
 _SILENT = "obs:silent"
 
@@ -753,7 +753,7 @@ async def _build(
         except Exception as exc:
             # One stream's request costs only itself.
             count.errors.append(
-                f"One stream could not be triaged. {_unexpected(exc, 'a triage request')}"
+                f"One stream's issues could not be assessed. {_unexpected(exc, 'a triage request')}"
             )
         made = request.built
         if made is None:
@@ -934,7 +934,7 @@ async def _send(sender: _Sender, request: _Request, samples: dict[int, list[Samp
         return _Outcome.FAILED
     except Exception as exc:
         sender.count.errors.append(
-            f"One stream could not be triaged. {_unexpected(exc, 'a triage request')}"
+            f"One stream's issues could not be assessed. {_unexpected(exc, 'a triage request')}"
         )
         return _Outcome.UNSENT
 

@@ -78,7 +78,7 @@ TOO_MANY_PLACEHOLDERS = (
 REFUSED: dict[str, str] = {
     **{str(reason): sentence for reason, sentence in GATE_SENTENCES.items()},
     "no_provider": "No model provider is set up, so nothing was sent.",
-    "no_key": "The provider's key is not set, so nothing was sent.",
+    "no_key": "The model provider's key is not set, so nothing was sent.",
     "capped": "The monthly spending cap was reached, so nothing was sent.",
     "dry_run": "Dry run is on, so nothing was sent to the model.",
     "busy": "The record of spending was busy, so nothing was sent. Try again in a moment.",
@@ -86,7 +86,7 @@ REFUSED: dict[str, str] = {
 
 
 def provider_refused(kind: str) -> str:
-    """The provider's failure in its own fixed sentence, never its kind's code."""
+    """The model provider's failure in its own fixed sentence, never its kind's code."""
     sentence = _ERROR_SENTENCES.get(kind, "The model provider could not be used.")
     return f"{sentence} Nothing was changed."
 

@@ -129,7 +129,7 @@ async def _unreachable(conn: AsyncConnection, now_ms: int) -> int:
         made = await create_notification(
             conn,
             "notice",
-            Message("Source unreachable", (Section(None, body, True),), None, footer=FOOTER),
+            Message("Host out of reach", (Section(None, body, True),), None, footer=FOOTER),
             now_ms=now_ms,
             channels=recipients,
             dedupe_key=f"unreachable:{source_id}:{since_ms}",
@@ -297,7 +297,7 @@ async def backup_failed(engine: AsyncEngine, now_ms: int, day: date) -> None:
         await create_notification(
             conn,
             "notice",
-            Message("Nightly backup failed", (Section(None, body, False),), None, footer=FOOTER),
+            Message("Nightly copy failed", (Section(None, body, False),), None, footer=FOOTER),
             now_ms=now_ms,
             channels=await channels_for(conn, "notice"),
             dedupe_key=f"backup:{day.isoformat()}",
