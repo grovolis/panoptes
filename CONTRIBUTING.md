@@ -1,6 +1,6 @@
 # Contributing to Panoptes
 
-Thank you for considering a contribution. Panoptes is pre-release and is being built milestone by milestone, so check the roadmap in the [README](README.md) before starting on a feature.
+Thank you for considering a contribution. Panoptes is pre-release and is being built milestone by milestone, so check the [open issues](https://github.com/grovolis/panoptes/issues) before starting on a feature.
 
 ## Proposing a change
 
