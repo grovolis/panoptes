@@ -36,8 +36,8 @@ make audit
 - `make format` applies Ruff's fixes and formatting, and Prettier's.
 - `make build` builds the web app into `web/dist`.
 - `make image` builds the container image as `panoptes:dev` for the host platform, with that tag as the `IMAGE` build argument, which is the image an agent's snippet names. `make image IMAGE=<tag> PLATFORM=<platform>` builds another tag for another platform, and `make smoke` and `make e2e` take the same variables.
-- `make smoke` runs [scripts/smoke.sh](../scripts/smoke.sh) against `panoptes:dev`. It starts the image with a read-only root filesystem, no capabilities and one data volume, then checks the health endpoint, the web app, the JSON 401 for an API path without a session, the JSON 401 for reading the settings without one, the user id, the version command, the error for an unwritable data directory and the error for an empty setting, and last starts it as the Compose example does (as root with only the `SETGID` and `SETUID` capabilities, here without the Docker socket) and checks that the hub's process runs as uid 10001. The unwritable data directory check starts the container detached and waits up to 30 seconds (scaled by `SMOKE_SLOWDOWN`) for it to exit. A hub that is still running then has started on a directory it cannot write to, and the check fails instead of waiting for it. If the container exits before it becomes healthy, the first check reports that it exited, with its exit code.
-- `make e2e` runs [scripts/e2e.sh](../scripts/e2e.sh) against `panoptes:dev` and this machine's Docker. It starts the hub as the Compose example does, with the socket mounted, then a BusyBox container (pinned by digest) that prints one error line and exits, restarted by Docker each time, and checks seven things: the hub runs as uid 10001; `panoptes run-once` twice, 15 seconds apart, succeeds (each tried again for a while if the hub's own pass holds the lease); `panoptes status --json` lists the crasher and not Panoptes; the crasher has exactly one log issue, counted at least twice, under its template; its restart loop is an issue raised by a hard rule; a later pass raises the count and not the number of issues; and a second hub without the socket stays healthy and says why it cannot read Docker. It creates only containers and volumes with names unique to the run, removes them however it ends (and the BusyBox image, if it pulled it), and stops after ten minutes (`E2E_TIME_LIMIT`, in seconds) whatever it is waiting for. CI runs it on `linux/amd64` in the `e2e` job, and the `edge` image is published only if it passes.
+- `make smoke` runs [scripts/smoke.sh](../scripts/smoke.sh) against `panoptes:dev`. It starts the image with a read-only root filesystem, no capabilities and one data volume, then checks the health endpoint, the web app, the JSON 401 for an API path without a session, the JSON 401 for reading the settings without one, the user id, the version command, the error for an unwritable data directory and the error for an empty setting, and last starts it as the Compose example does (as root with only the `SETGID` and `SETUID` capabilities, here without the Docker socket) and checks that the hub's process runs as uid 10001. Then it starts the agent through `docker compose` from the snippet the hub gives an owner, with only its port moved to the loopback address, and checks that the image names itself in that snippet, that the agent logs its fingerprint, runs as uid 10001 and passes `panoptes healthcheck agent`, answers 401 without the token and `hello` with it, relays the container list, refuses what it does not relay with 404 or 405, keeps only its certificate and key in `/data`, and stays within its memory ceiling when idle (80 MiB, doubled under emulation). The unwritable data directory check starts the container detached and waits up to 30 seconds (scaled by `SMOKE_SLOWDOWN`) for it to exit. A hub that is still running then has started on a directory it cannot write to, and the check fails instead of waiting for it. If the container exits before it becomes healthy, the first check reports that it exited, with its exit code.
+- `make e2e` runs [scripts/e2e.sh](../scripts/e2e.sh) against `panoptes:dev` and this machine's Docker. It starts the hub as the Compose example does, with the socket mounted, then a BusyBox container (pinned by digest) that prints one error line and exits, restarted by Docker each time, and checks seven things: the hub runs as uid 10001; `panoptes run-once` twice, 15 seconds apart, succeeds (each tried again for a while if the hub's own pass holds the lease); `panoptes status --json` lists the crasher and not Panoptes; the crasher has exactly one log issue, counted at least twice, under its template; its restart loop is an issue raised by a hard rule; a later pass raises the count and not the number of issues; `panoptes doctor --json` in the hub's container answers `"ok": true`; and a second hub without the socket stays healthy and says why it cannot read Docker. Then a third hub, with `PANOPTES_DOCKER_HOST=none` on a network of the run's own, is set up through its API, adds a host and pairs the agent started from the snippet it gave by the fingerprint the agent logged, reads the crasher as one issue of that host's source, and on revoking it removes the host while the agent refuses the old token with 403. It creates only containers, volumes, a network and a Compose project with names unique to the run, removes them however it ends (and the BusyBox image, if it pulled it), and stops after ten minutes (`E2E_TIME_LIMIT`, in seconds) whatever it is waiting for. CI runs it on `linux/amd64` in the `e2e` job, and the `edge` image is published only if it passes.
 - `make audit` runs [scripts/audit.sh](../scripts/audit.sh), which checks the locked dependencies for known vulnerabilities. See [Auditing the dependencies](#auditing-the-dependencies). It is not part of `make check`.
 - `make lint-ci` lints the workflows with actionlint, run from its container image. CI's `workflows` job runs this target, so the image is pinned once, in the [Makefile](../Makefile).
 
@@ -52,7 +52,7 @@ The `IMAGE` build argument must be the tag: the smoke test fails an image whose 
 
 ## Running the hub and the web app
 
-The hub serves the API and, when `PANOPTES_WEB_DIR` points at a build, the web app. Its settings come from environment variables with the `PANOPTES_` prefix: `PANOPTES_DATA_DIR` (default `/data`), `PANOPTES_HOST` (default `0.0.0.0`), `PANOPTES_PORT` (default `7266`), `PANOPTES_LOG_LEVEL` (default `info`), `PANOPTES_WEB_DIR`, `PANOPTES_DOCKER_HOST` (default `unix:///var/run/docker.sock`; a `tcp://` address for a socket proxy, or `none` to watch no Docker) `PANOPTES_SECRET_KEY` (unset by default, when a key is generated into `secret.key` in the data directory; at least 32 characters, never echoed; see [secrets.md](secrets.md)) `PANOPTES_ALLOWED_HOSTS` (unset by default, when any host name is answered: the names the hub answers to, separated by commas, the loopback names always included; see [sign-in.md](sign-in.md#serving-the-hub-over-https)) and `PANOPTES_TRUSTED_PROXIES` (unset by default: the IP addresses or networks of reverse proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` are believed, separated by commas). Behind a proxy that serves HTTPS it is required, since without it the page's `https://` origin does not match the hub's `http://` and every change is refused, and the proxy must pass on the original `Host` and send `X-Forwarded-Proto` and `X-Forwarded-For` (Caddy does all three by default; nginx needs `proxy_set_header Host $host;`, `proxy_set_header X-Forwarded-Proto $scheme;` and `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`). List the proxy's own address rather than a whole network where you can; see [SECURITY.md](../SECURITY.md). A variable that is set must have a value: the hub refuses to start on one that is empty or only whitespace, rather than fall back to the working directory or a default, and strips whitespace around any other value. When `PANOPTES_WEB_DIR` is set, it must be a directory containing `index.html`.
+The hub serves the API and, when `PANOPTES_WEB_DIR` points at a build, the web app. Its settings come from environment variables with the `PANOPTES_` prefix: `PANOPTES_DATA_DIR` (default `/data`), `PANOPTES_HOST` (default `0.0.0.0`), `PANOPTES_PORT` (default `7266`), `PANOPTES_LOG_LEVEL` (default `info`), `PANOPTES_WEB_DIR`, `PANOPTES_DOCKER_HOST` (default `unix:///var/run/docker.sock`; a `tcp://` address for a socket proxy, or `none` to watch no Docker), `PANOPTES_SECRET_KEY` (unset by default, when a key is generated into `secret.key` in the data directory; at least 32 characters, never echoed; see [secrets.md](secrets.md)), `PANOPTES_ALLOWED_HOSTS` (unset by default, when any host name is answered: the names the hub answers to, separated by commas, the loopback names always included; see [sign-in.md](sign-in.md#serving-the-hub-over-https)), `PANOPTES_PROXY_USER_HEADER` and `PANOPTES_PROXY_SECRET` (unset by default: sign-in through an authenticating proxy, which also needs `PANOPTES_TRUSTED_PROXIES`; see [sign-in.md](sign-in.md#signing-in-through-a-proxy)), `PANOPTES_IMAGE` (the image an agent's snippet names; the image sets it to its own reference, and a hub run from the source names `ghcr.io/grovolis/panoptes:edge`) and `PANOPTES_TRUSTED_PROXIES` (unset by default: the IP addresses or networks of reverse proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` are believed, separated by commas). Behind a proxy that serves HTTPS it is required, since without it the page's `https://` origin does not match the hub's `http://` and every change is refused, and the proxy must pass on the original `Host` and send `X-Forwarded-Proto` and `X-Forwarded-For` (Caddy does all three by default; nginx needs `proxy_set_header Host $host;`, `proxy_set_header X-Forwarded-Proto $scheme;` and `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`). List the proxy's own address rather than a whole network where you can; see [SECURITY.md](../SECURITY.md). A variable that is set must have a value: the hub refuses to start on one that is empty or only whitespace, rather than fall back to the working directory or a default, and strips whitespace around any other value. When `PANOPTES_WEB_DIR` is set, it must be a directory containing `index.html`.
 
 The hub watches the Docker it can reach from the start. To run it on this machine without reading your own containers, add `PANOPTES_DOCKER_HOST=none`. With the same `PANOPTES_DATA_DIR`, `uv run panoptes status` prints what the hub has found and `uv run panoptes run-once` runs a pass now (`uv run panoptes run-once --dry-run` makes it a dry run, which prints the instructions and the data section of each request that triage would have sent to the model, redacted and with the privacy level applied, without a key, a call or a change to the stored dry-run setting; the issues it finds wait for a real run, and a hard rule still alerts in Panoptes's own words); both are safe beside a running hub, since only one pass runs at a time and `status` only reads.
 
@@ -83,54 +83,83 @@ and open <http://localhost:7266>.
 
 ```
 src/panoptes/           the hub
-  cli.py                the command line, with the healthcheck and version commands, kept light
-  commands.py           the hub, run-once, status, reset-password and reset-2fa commands
+  cli.py                the command line, with the healthcheck, version and agent commands, kept light
+  commands.py           the hub, run-once, status, doctor, reset-password, reset-2fa, export-config
+                        and import-config commands
   recovery.py           what the two reset commands change in the database, tested without a terminal
+  doctor.py             the read-only checks of panoptes doctor
+  backup.py             copies of the database: written, named, listed and pruned
+  nightly.py            the nightly step: the copy, its pruning and housekeeping
   privileges.py         leaving root for uid 10001, joining the Docker socket's group on the way
+  process.py            who holds the run lease, and whether that process has ended
   config.py             settings from PANOPTES_ environment variables
   crypto.py             the secret key, and secrets sealed under it
   ports.py              the rule for PANOPTES_PORT, shared with the health check, which cannot afford the settings library
   preflight.py          checks run before the hub starts: data directory, port
-  api/                  the FastAPI app: guard.py, the middleware every /api/ request passes (session,
-                        origin, CSRF token, sign-in), auth.py, signing in and out and the account's
-                        password and recovery codes, setup.py, the first-start wizard, settings.py,
-                        the pipeline settings and the volume presets, dashboard.py and issues.py, what the pages read
-                        and the owner's actions, logs.py, a stream's logs read when asked,
-                        model.py, the model provider's settings, the presets and the write-only
-                        provider keys, the health endpoint and static file serving
+  display.py            text from logs and systems made safe to print
+  errors.py             the plain startup errors, and unexpected ones logged by their type
+  agent/                the agent: its certificate and key, the read-only relay, its server, and the
+                        Compose snippet the hub gives for it
+  api/                  the FastAPI app: the security headers, the host check and forwarded headers,
+                        guard.py, the middleware every /api/ request passes (session, origin, CSRF
+                        token, sign-in, body size), sign-in, passkeys and the account, the setup
+                        wizard and restore, and one module for each page's routes: the dashboard,
+                        issues, logs, maintenance, digests, learning, sources and hosts, settings,
+                        the model, notifications, the heartbeat, the export, diagnostics; also the
+                        health endpoint and static file serving
   db/                   the SQLite engine, the tables in schema.py and the Alembic migrations
   model/                the provider presets, as data (see providers.md), the adapters
-                        that call Anthropic and OpenAI-compatible APIs, and spend and the caps
+                        that call Anthropic and OpenAI-compatible APIs, spend and the caps, the cost
+                        preview and the model's status
   auth/                 credentials: password rules and Argon2id hashing, the bundled list of common
-                        passwords, TOTP, recovery and setup codes, sign-in throttling and session tokens
-  store/                what the watcher reads and writes in the database, and the account,
-                        sessions and failed sign-ins in auth.py, the sealed secrets in
-                        secrets.py, the numbers of the Strict placeholders in placeholders.py;
-                        read.py is what the status command reads
+                        passwords, TOTP, recovery and setup codes, sign-in throttling, session tokens,
+                        the passkey ceremonies and the settings for sign-in through a proxy
+  store/                what the watcher reads and writes in the database: the account, sessions and
+                        passkeys, the sealed secrets, the settings, the pipeline's rows, the views
+                        behind the pages, the owner's actions, notifications, maintenance windows,
+                        the Strict placeholders and nightly housekeeping; read.py is what the status
+                        command reads
   pipeline/             the pure stages that turn log lines into events: cleaning, joining, levels,
                         redaction (its rules are in pipeline/redaction/), fingerprints,
-                        the choice of candidates, the issue lifecycle and the observations
-                        from a container's state; runner.py takes one pass through them all,
-                        and scheduler.py runs a pass at start and then on an interval
+                        the choice of candidates, the issue lifecycle, the observations
+                        from a container's state and maintenance; runner.py takes one pass through
+                        them all, and scheduler.py runs a pass at start and then on an interval
   triage/               what becomes of a problem once found: the severity, the request to the model,
-                        the reading of its verdicts, the Strict privacy level (see privacy.md),
-                        phase.py, the triage step of a pass, and dryrun.py, what a dry run prints
-                        or logs
-  sources/              what the watcher reads: the contract every source meets, Docker, and
-                        local.py, which sets up the Docker the hub runs on
+                        the reading of its verdicts, the topic tidy-up, the suggestions, the Strict
+                        privacy level (see privacy.md), phase.py, the triage step of a pass, and
+                        dryrun.py, what a dry run prints or logs
+  digest/               the daily digest: when it is due, what it holds, its request and its making
+  notify/               notifications: channel addresses, messages and their rendering, sending
+                        through Apprise, the courier, alert planning, notices, the heartbeat and
+                        the notifier's loop
+  rebuild/              the configuration file: reading and checking it, exporting and restoring
+  sources/              what the watcher reads: the contract every source meets, Docker, a Docker host
+                        read through an agent, Home Assistant and its health checks, and local.py,
+                        which opens the sources from the database
 tests/unit/             tests of single modules
 tests/integration/      tests against a real SQLite database and the HTTP app
 tests/corpus/           synthetic log lines, with the answer each should get
-tests/fakes/            fake APIs of the systems Panoptes reads (Docker's) and of the model
-                        providers it calls
+tests/fakes/            fake APIs of the systems Panoptes reads and calls: Docker, Home Assistant,
+                        the agent served over the fake Docker, the model providers, the notification
+                        channels (a webhook and an SMTP server) and a software passkey
 web/                    the web app: TypeScript, Preact and Vite, with its tests in web/src
-scripts/smoke.sh        runs a built image under the documented restrictions and checks it
-scripts/e2e.sh          runs a built image beside a crashing container and checks the issues
+scripts/smoke.sh        runs a built image and its agent under the documented restrictions and checks them
+scripts/e2e.sh          runs a built image beside a crashing container, directly and through an agent,
+                        and checks the issues
 scripts/audit.sh        checks the locked dependencies against known vulnerabilities (make audit)
 audit-exceptions.toml   the advisories the audit accepts, each with a reason and a review date
 docs/specs/             the design for the first release
+docs/agents.md          watching another machine's Docker through an agent
+docs/backups.md         the nightly copies, upgrades, rolling back and rebuilding from an exported file
+docs/development.md     this guide
+docs/home-assistant.md  setting up Home Assistant, what is read and each health check
+docs/notifications.md   channels, how messages are written and sent, and the heartbeat
 docs/privacy.md         what each privacy level sends, and what Strict does not hide
-.github/workflows/      CI, CodeQL and dependency review
+docs/providers.md       the model providers and where each preset's values came from
+docs/secrets.md         the secrets kept sealed and the key that seals them
+docs/sign-in.md         passkeys, serving the hub over HTTPS and signing in through a proxy
+docs/threat-model.md    what Panoptes protects, from whom, and the controls at each boundary
+.github/workflows/      CI, the release, CodeQL and dependency review
 Dockerfile              the image
 compose.yaml            the quick-start file users copy
 ```
@@ -233,9 +262,10 @@ What is tested today:
   `test_scheduler.py` drives the scheduler with a fake clock (a pass at start and one per interval, a skipped tick while a pass overruns, a failing pass logged without its message, `stop` waiting up to five seconds for the pass in progress and then cutting it short, its lease given up) and starts the app's lifespan against a Docker that never answers, which must not delay serving or stopping, and with a lease left by a predecessor that has ended, which it takes back, or by a live process, which it leaves alone. `tests/unit/test_process.py` covers how a lease's holder is known to have ended. The lifespan is also started against a missing socket, with Docker turned off, and against the fake Docker. The tests' settings turn the Docker source off, so that no test ever reads the Docker of the machine it runs on.
 - **Unit tests of the commands and privileges**: `tests/unit/test_cli_status.py` runs `status` and `run-once` against a database filled by hand, including control characters in names and a database file that may not be written, and checks that importing the command line loads none of the heavy modules. `tests/unit/test_recovery.py` runs the two recovery functions against a migrated database with the `account` fixture, and `tests/unit/test_cli_recovery.py` runs `reset-password` and `reset-2fa` through `main` with the standard input, `getpass` and `input` replaced and the new authenticator secret fixed, so that no terminal is needed. `tests/unit/test_privileges.py` replaces the `os` functions with a fake that applies root's rules, and checks the order of the calls and that a process that could regain root refuses to run.
 - **The think journey**, `tests/integration/test_think_journey.py`, is milestone 3's end-to-end test of what the hub does by itself, through the HTTP app over the fake Docker and the fake Anthropic API (`fake_anthropic` in `tests/conftest.py`, whose replies a test scripts with `Verdicts`, `WithUsage`, `Status` and `Delay`, and which stands in for the provider's address). It sets the provider and key through the settings routes, then runs passes on a clock the test moves: a crashing container is one request and one alert, and its repeats are neither; a log line telling the model to ignore everything leaves a hard rule's alert alone; a cap set at one cent and reached by the first call (the fake reports exactly that usage) leaves the next pass untriaged, with the gate `capped` and one cap event, until the cap is raised; and a dry run calls nothing, in the hub's passes (logged at INFO) and in `run-once --dry-run` (printed, with no key in it).
+- **The later journeys** walk the owner's way through the HTTP app on the test's clock in the same manner, each checking that no secret it handles reaches a response, a log record at DEBUG or the data directory: `test_tell_journey.py` the alerts, the digest and a cap's notice over `FakeWebhook` and `FakeSmtp`; `test_configure_journey.py` the provider and its key chosen on the settings routes; `test_ha_journey.py` Home Assistant added in the wizard and read over the fake Home Assistant; `test_agent_journey.py` a Docker host added, paired, read through the served agent and revoked; `test_passkey_journey.py` passkeys added, used and removed with `SoftAuthenticator`; `test_proxy_journey.py` sign-in through a proxy; `test_months_journey.py` the heartbeat, the nightly copy, housekeeping, `doctor`'s checks and a pre-migration copy; `test_rebuild_journey.py` a hub exported and restored onto a fresh one; and `test_maintenance_journey.py` a Docker upgrade whose fallout is held and settled into one message.
 - **Web tests** in `web/src` run with Vitest and Testing Library in jsdom, one file beside each screen. `test-helpers.ts` stubs `fetch` with one reply for each `METHOD /path` (or a list, answered in turn), and records each request so that a test can check its body and its `X-CSRF-Token` header. `test-setup.ts` puts the address back to `/` after each test, and a test that opens a page sets the address first with `history.replaceState`. The tests cover the wizard step by step, sign-in and its lockout message, a 401 from any protected call returning to sign-in (and several at once reading the sign-in state once), the CSRF token a sign-in after sign-out sends, every path showing sign-in while signed out, each page inside the shell and an unknown one, the phone menu's focus (moved in, kept in, returned on Escape or Close), the router's links and parameters, how times are written, the settings form with the hub's field errors under each field, and that text from the API (a Docker name, say) is shown as text and never as markup.
 - **The smoke test** runs the built image as users will run it, and **the end-to-end test** runs it against a real Docker beside a crashing container.
 
 Coverage of the Python package must stay at 90 % or above.
 
-The design's test plan (section 14 of the [design](specs/2026-11-10-panoptes-design.md)) adds suites as the features arrive. The corpora for level detection, redaction and fingerprinting are here, and so is the issue lifecycle as a state machine, in `tests/unit/pipeline/test_lifecycle.py`, which runs seeded random sequences of observations, quiet runs and triage against it. The provider adapters are tested in `tests/integration/test_anthropic_adapter.py` and `test_openai_adapter.py` against fake Anthropic and OpenAI-compatible APIs (`tests/fakes/anthropic.py` and `openai.py`), served on a free local port so that each SDK reaches them over HTTP: the shape of each request for every structured-output capability and way of sending a key, the usage and reported cost read back, refusals and truncation, and every failure mapped to its kind without the key in its text or the logs. Still to come is a fake Home Assistant API for its source. The build uses fakes only and needs no real credentials. Every fixture is synthetic: never paste real log lines, hostnames, addresses or tokens into a test.
+The design's test plan (section 14 of the [design](specs/2026-11-10-panoptes-design.md)) adds suites as the features arrive. The corpora for level detection, redaction and fingerprinting are here, and so is the issue lifecycle as a state machine, in `tests/unit/pipeline/test_lifecycle.py`, which runs seeded random sequences of observations, quiet runs and triage against it. The provider adapters are tested in `tests/integration/test_anthropic_adapter.py` and `test_openai_adapter.py` against fake Anthropic and OpenAI-compatible APIs (`tests/fakes/anthropic.py` and `openai.py`), served on a free local port so that each SDK reaches them over HTTP: the shape of each request for every structured-output capability and way of sending a key, the usage and reported cost read back, refusals and truncation, and every failure mapped to its kind without the key in its text or the logs. The Home Assistant source is tested against a fake Home Assistant OS in `tests/fakes/home_assistant.py`, its REST and WebSocket APIs with the traps a real instance has, and a Docker host read through an agent against the real relay served over TLS in front of the fake Docker (`tests/fakes/agent.py`). The build uses fakes only and needs no real credentials. Every fixture is synthetic: never paste real log lines, hostnames, addresses or tokens into a test.

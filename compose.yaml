@@ -51,15 +51,15 @@ services:
       # PANOPTES_PROXY_SECRET: ${PANOPTES_PROXY_SECRET}
 
   # The agent, for watching the Docker of another machine, runs on that machine, not beside the
-  # hub. Settings, Sources, Add host gives the service to paste there, with the image of this hub's
-  # version, the port and a token of the host's own; this is its shape, with no token. See
-  # docs/agents.md.
+  # hub. Add a Docker host, on the Hosts page, gives the service to paste there, with the image of
+  # this hub's version, the port and a token of the host's own; this is its shape, with no token.
+  # See docs/agents.md.
   # panoptes-agent:
   #   image: ghcr.io/grovolis/panoptes:edge
   #   command: agent
   #   restart: unless-stopped
   #   environment:
-  #     PANOPTES_AGENT_TOKEN: "the token from Add host"
+  #     PANOPTES_AGENT_TOKEN: "the token from Add a Docker host"
   #   volumes:
   #     - /var/run/docker.sock:/var/run/docker.sock
   #     - panoptes-agent-data:/data

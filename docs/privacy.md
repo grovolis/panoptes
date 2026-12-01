@@ -35,7 +35,7 @@ Each request also carries a fixed part, the same for every request, that holds P
 
 ## Kept requests and the dry-run log
 
-Two switches in the model settings keep copies of what is sent, for when you want to check it. **Keep request bodies** stores each request's data section in Panoptes's database beside the call's cost, after redaction and with the privacy level applied, exactly as it was sent. Nothing prunes these rows yet, so turn it off once you have seen what you wanted to. The **dry-run** setting builds every request without sending it and writes its data section to the hub's log at `INFO` in every pass, and a dry run leaves its problems waiting, so the same requests are written again each pass until it is turned off. Under Standard that data holds your addresses and hostnames, so the container's log then holds them too.
+Two switches in the model settings keep copies of what is sent, for when you want to check it. **Keep request bodies** stores each request's data section in Panoptes's database beside the call's cost, after redaction and with the privacy level applied, exactly as it was sent. The nightly housekeeping deletes these rows once they are older than **Keep runs, deliveries and model calls** in Settings, Watching (90 days unless you change it), keeping those of the current and the previous month, so turn it off once you have seen what you wanted to. The **dry-run** setting builds every request without sending it and writes its data section to the hub's log at `INFO` in every pass, and a dry run leaves its problems waiting, so the same requests are written again each pass until it is turned off. Under Standard that data holds your addresses and hostnames, so the container's log then holds them too.
 
 ## The levels
 
