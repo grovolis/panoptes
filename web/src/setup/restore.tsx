@@ -518,7 +518,7 @@ export function StillNeedsSecret(props: {
       <StepHead
         id={id}
         title="What still needs a secret"
-        lead="The file holds no password, key or token, but it does hold addresses. Check where each secret goes, then type it again here, or later on its settings page."
+        lead="The file holds no password, key or token, but it does hold addresses. Check where each secret goes, then type it again here, or later on its page."
       />
       <div class="setup-body">
         {props.notice !== null && <p class="notice">{props.notice}</p>}
@@ -558,7 +558,7 @@ export function StillNeedsSecret(props: {
         {left > 0 && (
           <span class="left">
             Skip for now any you do not have to hand. Each stays off until its
-            secret is typed on its settings page.
+            secret is typed on its page.
           </span>
         )}
         <Button primary disabled={finishing.busy} onClick={finish}>

@@ -482,7 +482,7 @@ function Screens() {
         <Bare>
           <main class="narrow">
             <p role="status" class="muted">
-              Checking the hub
+              Checking the hub.
             </p>
           </main>
         </Bare>

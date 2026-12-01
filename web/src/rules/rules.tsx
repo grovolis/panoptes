@@ -453,7 +453,7 @@ export function IgnoreRules() {
       <div class="rules-page">
         <Panel title="Rules">
           {shown.kind === "loading" && (
-            <p class="body muted">Reading the rules</p>
+            <p class="body muted">Reading the rules.</p>
           )}
           {shown.kind === "failed" && (
             <div class="body stack">

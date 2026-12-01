@@ -25,7 +25,7 @@ const LABELS: Record<string, string> = {
   escalation_min_count: "Fewest events before an issue can get worse",
   resolve_after_hours:
     "Longest wait, in hours without an event, before an issue is resolved",
-  learning_days: "Days of learning after a source is added",
+  learning_days: "Days of learning after a host is added",
   unhealthy_after_minutes: "Minutes unhealthy before it is reported",
   restart_loop_count: "Restarts that make a restart loop",
   restart_loop_minutes: "Minutes in which those restarts are counted",

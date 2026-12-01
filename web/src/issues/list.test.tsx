@@ -1495,7 +1495,7 @@ test("a stream or a search the hub would refuse is no filter", async () => {
 });
 
 const LEARNING_LINE =
-  "Issues from sources that are still learning are listed here but not yet assessed or alerted on, so the Overview shows fewer.";
+  "Issues from hosts that are still learning are listed here but not yet assessed or alerted on, so the Overview shows fewer.";
 
 test("while a source learns, the Issues page says why it holds more than the Overview", async () => {
   open(
@@ -1506,7 +1506,7 @@ test("while a source learns, the Issues page says why it holds more than the Ove
     ]),
   );
   const line = await screen.findByText(
-    /^Issues from sources that are still learning/,
+    /^Issues from hosts that are still learning/,
   );
   expect(line).toHaveTextContent(LEARNING_LINE);
   expect(
@@ -5529,7 +5529,7 @@ test("a read again after a failed one does not bring back the head from before i
   expect(await screen.findByText("The hub is busy.")).toBeInTheDocument();
   phase = "hang";
   press("Try again");
-  await screen.findByText("Reading the issues");
+  await screen.findByText("Reading the issues.");
   expect(
     screen.queryByRole("heading", { level: 1, name: "1 issue needs you." }),
   ).toBeNull();

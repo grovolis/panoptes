@@ -333,7 +333,7 @@ test("the verdict is withheld while the first read is out", async () => {
   expect(
     await screen.findByRole("heading", { level: 1, name: "Overview" }),
   ).toBeInTheDocument();
-  expect(screen.getByRole("status")).toHaveTextContent("Reading the hub");
+  expect(screen.getByRole("status")).toHaveTextContent("Reading the hub.");
   expect(screen.queryByText(/Nothing needs your attention/)).toBeNull();
   expect(document.title).toBe("Overview · Panoptes");
 });
@@ -362,7 +362,7 @@ test("each verdict state shows its sentence as the page title", async () => {
     [
       { state: "reading", last_run_ms: null, next_run_ms: null },
       [],
-      "Reading your sources…",
+      "Reading your hosts",
     ],
     [
       {

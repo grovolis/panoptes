@@ -2227,7 +2227,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
       {(sources ?? []).some((s) => s.learning_until_ms > Date.now()) && (
         <p class="muted learning-note">
           {
-            "Issues from sources that are still learning are listed here but not yet assessed or alerted on, so the Overview shows fewer. "
+            "Issues from hosts that are still learning are listed here but not yet assessed or alerted on, so the Overview shows fewer. "
           }
           <LearnMore />
         </p>
@@ -2344,7 +2344,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
       >
         {result}
       </p>
-      {shown.kind === "loading" && <p class="muted">Reading the issues</p>}
+      {shown.kind === "loading" && <p class="muted">Reading the issues.</p>}
       {shown.kind === "failed" && (
         <>
           <ErrorAlert message={shown.message} />

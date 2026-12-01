@@ -657,7 +657,7 @@ test("saves only the changed settings", async () => {
   });
 
   fill("Digest time", "07:30");
-  fireEvent.change(screen.getByLabelText("Timezone"), {
+  fireEvent.change(screen.getByLabelText("Time zone"), {
     target: { value: "Europe/London" },
   });
   fireEvent.click(
@@ -755,11 +755,11 @@ test("shows a refusal per field", async () => {
   );
 });
 
-test("offers the hub's own timezone first and keeps one the browser lacks", async () => {
+test("offers the hub's own time zone first and keeps one the browser lacks", async () => {
   await openPage(body({ settings: settings({ digest_timezone: "UTC" }) }));
-  const zone = screen.getByLabelText("Timezone");
+  const zone = screen.getByLabelText("Time zone");
   const options = within(zone).getAllByRole("option");
-  expect(options[0]).toHaveTextContent("The hub's own timezone");
+  expect(options[0]).toHaveTextContent("The hub's own time zone");
   expect(options[0]).toHaveValue("");
   expect(zone).toHaveValue("UTC");
   expect(
@@ -767,14 +767,14 @@ test("offers the hub's own timezone first and keeps one the browser lacks", asyn
   ).toBe(true);
 });
 
-test("a browser without the list of timezones gets a text field", async () => {
+test("a browser without the list of time zones gets a text field", async () => {
   vi.spyOn(Intl, "supportedValuesOf").mockImplementation(() => {
     throw new RangeError("unsupported");
   });
   await openPage(
     body({ settings: settings({ digest_timezone: "Europe/Paris" }) }),
   );
-  const zone = screen.getByLabelText("Timezone");
+  const zone = screen.getByLabelText("Time zone");
   expect(zone.tagName).toBe("INPUT");
   expect(zone).toHaveValue("Europe/Paris");
 });

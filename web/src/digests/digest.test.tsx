@@ -229,7 +229,7 @@ test("the counts for each source and stream are a table", async () => {
     within(table)
       .getAllByRole("columnheader")
       .map((h) => h.textContent),
-  ).toEqual(["Source", "Stream", "New", "Worse", "Still open", "Fixed"]);
+  ).toEqual(["Host", "Stream", "New", "Worse", "Still open", "Fixed"]);
   const rows = within(table)
     .getAllByRole("row")
     .slice(1)
@@ -240,7 +240,7 @@ test("the counts for each source and stream are a table", async () => {
     );
   expect(rows).toEqual([
     ["nas", "web", "1", "0", "0", "0"],
-    ["nas", "The source as a whole", "0", "0", "2", "0"],
+    ["nas", "The whole host", "0", "0", "2", "0"],
   ]);
   expect(counts).toHaveTextContent(
     "Not listed: 2 muted, 1 ignored and 3 found while learning.",

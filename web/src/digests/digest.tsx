@@ -171,7 +171,7 @@ function CountsTable(props: { counts: Counts; left: Left }) {
       <table class="stack-sm" aria-labelledby={heading}>
         <thead>
           <tr>
-            <th scope="col">Source</th>
+            <th scope="col">Host</th>
             <th scope="col">Stream</th>
             {CATEGORIES.map(([key, label]) => (
               <th key={key} scope="col" class="num">
@@ -185,7 +185,7 @@ function CountsTable(props: { counts: Counts; left: Left }) {
             <tr key={`${source}\n${stream}`}>
               <td class="kind">{source}</td>
               <td data-label="Stream">
-                {stream === "" ? "The source as a whole" : stream}
+                {stream === "" ? "The whole host" : stream}
               </td>
               {CATEGORIES.map(([key, label]) => (
                 <td key={key} class="num" data-label={label}>
@@ -284,7 +284,7 @@ export function Digest(props: { id: string }) {
             <Crumbs />
           </PageHead>
           <p role="status" class="muted">
-            Reading the digest
+            Reading the digest.
           </p>
         </>
       );

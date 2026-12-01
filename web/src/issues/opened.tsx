@@ -310,7 +310,7 @@ export function OpenedRow(props: { issue: IssueRow; now: number }) {
     <div class="lopen">
       {read.kind === "reading" && (
         <p class="lopen-note" role="status">
-          Reading the assessment…
+          Reading the assessment.
         </p>
       )}
       {/* What can be done needs no detail, so a failed read still offers it. */}

@@ -298,7 +298,7 @@ export function HomeAssistantForm(props: {
         label="Name"
         value={name}
         placeholder="Home Assistant"
-        hint="How the source is listed. Leave it empty to call it Home Assistant."
+        hint="How the host is listed. Leave it empty to call it Home Assistant."
         error={errors.name}
         onInput={setName}
       />
@@ -725,7 +725,7 @@ function SourceRow(props: {
           <ErrorAlert message={acting.error} />
           <div class="actions">
             <Button primary disabled={acting.busy} onClick={remove}>
-              Remove the source
+              Remove the host
             </Button>
             <Button quiet onClick={close}>
               Cancel

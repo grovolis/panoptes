@@ -208,7 +208,7 @@ function DigestSettings(props: {
       all_clear: allClear,
     };
   }
-  const zoneHint = "The digest's time is read in this timezone.";
+  const zoneHint = "The digest's time is read in this time zone.";
 
   // A zone the hub knows and the browser does not list is still offered.
   const listed =
@@ -236,19 +236,19 @@ function DigestSettings(props: {
             />
             {listed === null ? (
               <TextField
-                label="Timezone"
+                label="Time zone"
                 value={zone}
                 placeholder="Europe/London"
-                hint="A name such as Europe/London. Leave empty for the hub's own timezone."
+                hint="A name such as Europe/London. Leave empty for the hub's own time zone."
                 error={errors.digest_timezone}
                 onInput={setZone}
               />
             ) : (
               <SelectField
-                label="Timezone"
+                label="Time zone"
                 value={zone}
                 options={[
-                  ["", "The hub's own timezone"],
+                  ["", "The hub's own time zone"],
                   ...listed.map((name): [string, string] => [name, name]),
                 ]}
                 hint={zoneHint}

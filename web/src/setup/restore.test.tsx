@@ -326,7 +326,7 @@ test("restores and shows the needs", async () => {
   );
   expect(
     screen.getByText(
-      "The file holds no password, key or token, but it does hold addresses. Check where each secret goes, then type it again here, or later on its settings page.",
+      "The file holds no password, key or token, but it does hold addresses. Check where each secret goes, then type it again here, or later on its page.",
     ),
   ).toBeInTheDocument();
   expect(

@@ -384,12 +384,12 @@ const SUGGESTIONS: Record<string, string> = {
   mute_hour: "Mute for an hour",
   mute_day: "Mute for a day",
   mute_week: "Mute for a week",
-  ignore_pattern: "Ignore this pattern",
-  pin_ignore: "Set severity to Noise",
-  pin_digest: "Set severity to Digest only",
-  pin_alert: "Set severity to Always alert",
-  resolve: "Mark resolved",
-  fix: "Fix the cause",
+  ignore_pattern: "Ignore this pattern…",
+  pin_ignore: "Set to Noise",
+  pin_digest: "Set to Digest only",
+  pin_alert: "Set to Always alert",
+  resolve: "Resolve",
+  fix: "Copy details for your agent",
 };
 
 const AGENT_NOTE =
@@ -531,7 +531,7 @@ function AssessmentPanel(props: {
       <Panel title="Assessment">
         <p class="body">
           Not assessed yet. It is assessed when a run uses the model. See{" "}
-          <Link href="/settings/model">Settings</Link>.
+          <Link href="/settings/model">Model providers</Link>.
         </p>
         {button}
       </Panel>
@@ -1133,7 +1133,7 @@ export function Issue(props: { id: string }) {
           <Plain title="Issue" />
           <Crumbs />
           <p role="status" class="muted">
-            Reading the issue
+            Reading the issue.
           </p>
         </>
       );
