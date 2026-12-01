@@ -21,6 +21,7 @@ import {
   type Call,
   type Reply,
 } from "../test-helpers";
+import { DONE_SHOWN_MS } from "./list";
 import { ListActions, type ListActionsValue } from "./list-actions";
 
 const MIN = 60_000;
@@ -5349,4 +5350,159 @@ test("each row says its type as a tinted tag", async () => {
   expect(await tag("an error")).toHaveTextContent("Error");
   expect(await tag("a warning")).toHaveClass("type-warning");
   expect(await tag("an observation")).toHaveClass("type-observation");
+});
+
+// --- a row acted on leaves its group ------------------------------------------------------
+
+// The list's own timers run on a clock the test moves; the rest keep time.
+function fakeTimers() {
+  vi.useFakeTimers({
+    shouldAdvanceTime: true,
+    toFake: ["setTimeout", "clearTimeout"],
+  });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+}
+
+// Once the list has finished acting, which a row's Undo shows.
+async function actionEnds(title: string) {
+  await waitFor(() => {
+    expect(
+      within(rowOf(title)).getByRole("button", { name: /^Undo/ }),
+    ).not.toHaveAttribute("aria-disabled");
+  });
+}
+
+function resolvingList() {
+  let resolved = false;
+  return open(
+    () =>
+      page(
+        resolved
+          ? [row({ id: 8, title: "Fan is loud" })]
+          : [
+              row({ id: 9, title: "Disk is slow", action: "resolve" }),
+              row({ id: 8, title: "Fan is loud" }),
+            ],
+      ),
+    "/issues?group=none",
+    streamsDashboard(),
+    {
+      "POST /api/issues/9/resolve": () => {
+        resolved = true;
+        return {
+          body: { ...row({ id: 9, status: "resolved" }), changed: true },
+        };
+      },
+    },
+  );
+}
+
+test("a resolved row says so for a moment and then leaves the list", async () => {
+  fakeTimers();
+  resolvingList();
+  fireEvent.click(
+    within(await findRow("Disk is slow")).getByRole("button", {
+      name: "Resolve",
+    }),
+  );
+  await waitFor(() => {
+    expect(doneOf(rowOf("Disk is slow"))).toHaveTextContent("Resolved");
+  });
+  await actionEnds("Disk is slow");
+  vi.advanceTimersByTime(DONE_SHOWN_MS);
+  await waitFor(() => {
+    expect(document.querySelector('.lrow[data-issue="9"]')).toBeNull();
+  });
+  expect(rowOf("Fan is loud")).toBeVisible();
+});
+
+test("a row that leaves gives the focus to the row now in its place", async () => {
+  fakeTimers();
+  resolvingList();
+  fireEvent.click(
+    within(await findRow("Disk is slow")).getByRole("button", {
+      name: "Resolve",
+    }),
+  );
+  await waitFor(() => {
+    expect(document.activeElement).toHaveClass("lrow-undo");
+  });
+  vi.advanceTimersByTime(DONE_SHOWN_MS);
+  await waitFor(() => {
+    expect(document.querySelector('.lrow[data-issue="9"]')).toBeNull();
+  });
+  await waitFor(() => {
+    expect(document.activeElement).toBe(
+      rowOf("Fan is loud").querySelector(".lrow-words"),
+    );
+  });
+});
+
+test("a row acted on stays while it is open, and leaves once it is closed", async () => {
+  fakeTimers();
+  resolvingList();
+  fireEvent.click(
+    within(await findRow("Disk is slow")).getByRole("button", {
+      name: "Resolve",
+    }),
+  );
+  await waitFor(() => {
+    expect(doneOf(rowOf("Disk is slow"))).toHaveTextContent("Resolved");
+  });
+  const words = await rowWords("Disk is slow");
+  fireEvent.click(words);
+  vi.advanceTimersByTime(DONE_SHOWN_MS * 2);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  expect(doneOf(rowOf("Disk is slow"))).toHaveTextContent("Resolved");
+  fireEvent.click(words);
+  vi.advanceTimersByTime(DONE_SHOWN_MS);
+  await waitFor(() => {
+    expect(document.querySelector('.lrow[data-issue="9"]')).toBeNull();
+  });
+});
+
+test("a mute is taken back by the toast's Undo once its row has left", async () => {
+  fakeTimers();
+  let muted = false;
+  const fetched = open(
+    () =>
+      page(
+        muted
+          ? []
+          : [row({ id: 9, title: "Proxy drops", action: "mute_week" })],
+      ),
+    "/issues?group=none",
+    streamsDashboard(),
+    {
+      "POST /api/issues/9/mute": () => {
+        muted = true;
+        return { body: row({ id: 9, title: "Proxy drops", muted: true }) };
+      },
+      "POST /api/issues/9/unmute": () => {
+        muted = false;
+        return { body: row({ id: 9, title: "Proxy drops" }) };
+      },
+    },
+  );
+  fireEvent.click(
+    within(await findRow("Proxy drops")).getByRole("button", {
+      name: "Mute for a week",
+    }),
+  );
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Muted 1 for a week.");
+  });
+  await actionEnds("Proxy drops");
+  // The row leaves while the toast, with its Undo, stays.
+  vi.advanceTimersByTime(DONE_SHOWN_MS);
+  await waitFor(() => {
+    expect(document.querySelector('.lrow[data-issue="9"]')).toBeNull();
+  });
+  fireEvent.click(within(toast()).getByRole("button", { name: "Undo" }));
+  await waitFor(() => {
+    expect(fetched.to("POST /api/issues/9/unmute")).toHaveLength(1);
+  });
+  expect(await findRow("Proxy drops")).toBeVisible();
 });
