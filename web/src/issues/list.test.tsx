@@ -5621,7 +5621,7 @@ test("an assessment asked for from an opened row is read into its closed line at
       "GET /api/issues/9": detailOf({ id: 9, title: "Disk is slow" }),
       "POST /api/issues/9/assess": () => {
         assessed = true;
-        return { body: detailOf({ id: 9, title: "Disk is slow" }) };
+        return detailOf({ id: 9, title: "Disk is slow", assessment: VERDICT });
       },
     },
   );
