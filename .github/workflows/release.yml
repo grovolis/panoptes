@@ -200,7 +200,7 @@ jobs:
 
           \`\`\`sh
           cosign verify $REGISTRY_IMAGE:$VERSION \\
-            --certificate-identity-regexp '^https://github.com/$GITHUB_REPOSITORY/\\.github/workflows/release\\.yml@refs/tags/v' \\
+            --certificate-identity-regexp '^https://github\\.com/$GITHUB_REPOSITORY/\\.github/workflows/release\\.yml@refs/tags/v[0-9]+\\.[0-9]+\\.[0-9]+(-rc\\.[0-9]+)?\$' \\
             --certificate-oidc-issuer https://token.actions.githubusercontent.com
           gh attestation verify oci://$REGISTRY_IMAGE:$VERSION --repo $GITHUB_REPOSITORY
           \`\`\`
