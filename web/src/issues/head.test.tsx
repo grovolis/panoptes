@@ -128,7 +128,7 @@ test("the band says how many suggestions wait and links to their review", () => 
     <SuggestBand n={3} href="/issues/review?source=3" />,
   );
   expect(container.querySelector(".suggest-band")).toHaveTextContent(
-    "3 suggestions are waiting. Each takes one press here or in its row, and nothing is applied until you say so.",
+    "3 suggestions are waiting. Review takes them one at a time, and nothing is applied until you say so.",
   );
   expect(screen.getByRole("link", { name: "Review them" })).toHaveAttribute(
     "href",

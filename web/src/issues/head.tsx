@@ -227,8 +227,8 @@ export function SuggestBand(props: { n: number; href: string }) {
       <p>
         <b>{title}</b>{" "}
         <span>
-          Each takes one press here or in its row, and nothing is applied until
-          you say so.
+          Review takes them one at a time, and nothing is applied until you say
+          so.
         </span>
       </p>
       <Link class="btn primary" href={props.href}>
