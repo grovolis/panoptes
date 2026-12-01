@@ -665,6 +665,25 @@ test("Undo all removes only the rule the accept added and puts back an earlier m
   });
 });
 
+test("Undo all removes no rule when the accept's ignore found its rule already there", async () => {
+  const fetched = open([BACKUP], "/issues/review", {
+    "POST /api/issues/2/ignore": {
+      body: { ...BACKUP, status: "resolved", rule_id: null },
+    },
+    "POST /api/issues/2/reopen": { body: BACKUP },
+  });
+  await shown("Suggestion 1 of 1");
+  press(/^Ignore this pattern/);
+  await shown("Done");
+  press("Undo all");
+  await shown("Suggestion 1 of 1");
+  expect(posts(fetched)).toEqual([
+    "POST /api/issues/2/ignore",
+    "POST /api/issues/2/reopen",
+  ]);
+  expect(fetched.to("DELETE /api/ignore-rules/9")).toHaveLength(0);
+});
+
 test("no key acts while a modal dialog or a menu or confirm is open", async () => {
   const fetched = open([PROXY, BRIDGE]);
   await shown("Suggestion 1 of 2");
