@@ -2,6 +2,8 @@ import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 
 const SHOWN_MS = 5000;
+// Long enough to take back an action whose row has already left the list.
+const UNDO_SHOWN_MS = 10_000;
 
 // `reason` keeps the owner's reason for what was just done and answers what
 // to say once it is kept.
@@ -26,9 +28,12 @@ function set(toast: Toast | null, stay = false) {
   timer =
     toast === null || stay
       ? undefined
-      : setTimeout(() => {
-          set(null);
-        }, SHOWN_MS);
+      : setTimeout(
+          () => {
+            set(null);
+          },
+          toast.undo === undefined ? SHOWN_MS : UNDO_SHOWN_MS,
+        );
   for (const listener of listeners) listener(toast);
 }
 

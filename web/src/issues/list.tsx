@@ -1129,11 +1129,19 @@ function applyRefocus(want: Refocus) {
   else document.querySelector<HTMLElement>(".issue-list .result")?.focus();
 }
 
+// How long a row says what its own action did before it leaves for wherever
+// the hub now puts it; the toast keeps its Undo a while longer.
+export const DONE_SHOWN_MS = 5000;
+// A row the owner is busy with is let go once they are done with it.
+const LEAVE_RETRY_MS = 1000;
+
 // A row that says what its own action did, held where it was shown: its
 // group (null in a list not grouped by what to do), its place there, the row
 // as it was drawn, the hub's answer, and the hub's read it was done after.
 // `through` is the first later read of the hub's its group was read after.
 type Kept = Done & {
+  // Which press it says, so that a timer set for an earlier one lets it be.
+  serial: number;
   row: IssueRow;
   answer: IssueRow;
   bucket: Bucket | null;
@@ -1257,20 +1265,62 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
     for (const id of ids) next.delete(id);
     setDone(next);
   }
-  // Said on the row where it is drawn now, as the latest change.
-  function putDone(issue: IssueRow, answer: IssueRow, what: Done) {
+  // Said on the row where it is drawn now, as the latest change, for
+  // `DONE_SHOWN_MS`.
+  function putDone(issue: IssueRow, answer: IssueRow, what: Done): Kept | null {
     const place = whereShown(shownNow.current, issue.id);
-    if (place === null) return;
-    const next = new Map(doneNow.current);
-    next.delete(issue.id);
-    next.set(issue.id, {
+    if (place === null) return null;
+    serials.current += 1;
+    const kept: Kept = {
       ...what,
+      serial: serials.current,
       row: issue,
       answer,
       ...place,
       run: runNow.current,
-    });
+    };
+    const next = new Map(doneNow.current);
+    next.delete(issue.id);
+    next.set(issue.id, kept);
     setDone(next);
+    leaveLater(issue.id, kept.serial, DONE_SHOWN_MS);
+    return kept;
+  }
+  const serials = useRef(0);
+  const leaving = useRef(new Map<number, number>());
+  useEffect(
+    () => () => {
+      for (const timer of leaving.current.values()) window.clearTimeout(timer);
+    },
+    [],
+  );
+  function leaveLater(id: number, serial: number, ms: number) {
+    window.clearTimeout(leaving.current.get(id));
+    leaving.current.set(
+      id,
+      window.setTimeout(() => {
+        leave(id, serial);
+      }, ms),
+    );
+  }
+  // The row goes where the hub puts it now, which for a resolve or a mute is
+  // out of the group it was in, and a focus inside it goes to the row taking
+  // its place.
+  function leave(id: number, serial: number) {
+    leaving.current.delete(id);
+    if (doneNow.current.get(id)?.serial !== serial) return;
+    if (actingNow.current || openRowNow.current === id || busyNow.current) {
+      leaveLater(id, serial, LEAVE_RETRY_MS);
+      return;
+    }
+    const items = rowItems();
+    const index = items.findIndex((li) => li.dataset.issue === String(id));
+    const active = document.activeElement;
+    if (index >= 0 && active !== null && items[index]?.contains(active)) {
+      refocus.current = { scope: "row", id, index };
+    }
+    dropDone([id]);
+    void refresh();
   }
   // A resolved row's related issues still open, offered for resolving too.
   const [offer, setOffer] = useState<IssueRow | null>(null);
@@ -1281,6 +1331,12 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   const [menus, setMenus] = useState<ReadonlySet<string>>(new Set());
   // The one row opened in place; opening another closes it.
   const [openRow, setOpenRow] = useState(() => openRowOf(window.history.state));
+  const openRowNow = useRef(openRow);
+  openRowNow.current = openRow;
+  // Ticks, a menu or a confirm the owner has open hold a row that says what
+  // was done where it is.
+  const busyNow = useRef(false);
+  busyNow.current = selected.size > 0 || menus.size > 0 || clearing !== null;
   // A row a read takes out of the list is no longer the one open.
   useEffect(() => {
     if (shown.kind !== "shown" || openRow === null) return;
@@ -1492,8 +1548,9 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
       dropDone(outcome.done.map((d) => d.id));
       // A row's own action is said on the row, which stays where it is.
       const [answer] = outcome.done;
+      let kept: Kept | null = null;
       if (scope === "row" && answer !== undefined) {
-        putDone(drawn, answer, {
+        kept = putDone(drawn, answer, {
           words: doneWords(action),
           undo: undoOf(action, before, answer, () => {
             const page = shownNow.current;
@@ -1506,13 +1563,19 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
       // What a resolve closed can be opened again from the toast.
       const undone = outcome.done;
       const resolvedSome = action.kind === "resolve" && undone.length > 0;
+      // Any other row's own action from the toast too, once its row has left.
+      const heldUndo = kept;
       toast(
         text,
         resolvedSome
           ? () => {
               void act(undone, { kind: "reopen" }, "bulk");
             }
-          : undefined,
+          : heldUndo?.undo != null
+            ? () => {
+                void undo(lead.id, heldUndo);
+              }
+            : undefined,
         {
           announce: false,
           // A reason given after the resolve, kept with each it resolved.
@@ -1596,8 +1659,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
 
   // Takes back what a row says was done, then reads the list again with the
   // row back as the hub has it.
-  async function undo(id: number) {
-    const entry = doneNow.current.get(id);
+  async function undo(id: number, entry = doneNow.current.get(id)) {
     if (entry?.undo == null || actingNow.current) return;
     setActing(true);
     actingNow.current = true;
