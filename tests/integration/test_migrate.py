@@ -669,6 +669,25 @@ def test_existing_rules_are_counted_from_the_upgrade(tmp_path: Path) -> None:
         ]
 
 
+def test_downgrading_0021_keeps_a_lapsed_suggestion_as_dismissed(tmp_path: Path) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to_head(db, KEY)
+    with closing(sqlite3.connect(db)) as conn, conn:
+        for key, status in (("rule:1", "lapsed"), ("rule:2", "open")):
+            conn.execute(
+                "INSERT INTO suggestions (kind, dedupe_key, title, why, proposal, evidence, "
+                "status, created_ms, decided_ms) VALUES ('stale_rule', ?, 't', 'w', '{}', '{}', "
+                "?, 1, 2)",
+                (key, status),
+            )
+    command.downgrade(_config(db, KEY), "0020")
+    with closing(sqlite3.connect(db)) as conn:
+        rows = conn.execute(
+            "SELECT dedupe_key, status, decided_ms FROM suggestions ORDER BY id"
+        ).fetchall()
+    assert rows == [("rule:1", "dismissed", 2), ("rule:2", "open", 2)]
+
+
 def test_downgrading_0019_keeps_the_issues_their_children_their_indexes_and_their_ids(
     tmp_path: Path,
 ) -> None:

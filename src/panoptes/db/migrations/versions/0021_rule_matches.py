@@ -36,6 +36,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # The older code cannot read a lapsed row; as dismissed it is still left alone for 90 days.
+    op.execute("UPDATE suggestions SET status = 'dismissed' WHERE status = 'lapsed'")
     op.drop_column("streams", "error_since_ms")
     for column in COLUMNS:
         op.drop_column("ignore_rules", column)
