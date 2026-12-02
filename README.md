@@ -80,7 +80,7 @@ To see all this before anything is sent, run `panoptes run-once --dry-run`. It d
 
 ## Quick start
 
-On a machine with Docker and Docker Compose, in a new directory. This runs the `edge` image built from `main`, serves the web app over plain HTTP on port 7266 of every address the machine has, and mounts the Docker socket, so read the [security notes](#security-notes) before you leave it running:
+You need a machine with Docker and Docker Compose. In a new directory, run:
 
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/grovolis/panoptes/main/compose.yaml
@@ -88,16 +88,18 @@ docker compose up -d
 docker compose logs panoptes
 ```
 
-The log has a line that starts `Panoptes is not set up yet` with a setup code. Open `http://<the machine's address>:7266` and the setup wizard asks for it, so that only someone who can read the hub's log can make the account. The wizard makes the account with a password and an authenticator app, shows ten recovery codes to keep, and then asks whether to watch this machine's Docker, whether to add Home Assistant, which model provider to use, how much to send it and what to hide from it, and where to send alerts and the digest. Each of these can be skipped and set later under Settings.
+This runs the `edge` image built from `main`. It serves the web app over plain HTTP on port 7266 and mounts the Docker socket, so read the [security notes](#security-notes) before you leave it running.
+
+Look in the log for the line starting `Panoptes is not set up yet`, which holds a setup code. Open `http://<the machine's address>:7266` and the setup wizard asks for that code, so only someone who can read the log can create the account. You then choose a password, add an authenticator app and save ten recovery codes. After that the wizard asks about this machine's Docker, Home Assistant, a model provider, how much to send it and where alerts and the digest should go. You can skip any of these and set them later in Settings.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/setup-dark.png">
   <img src="docs/images/setup-light.png" alt="The first step of the setup wizard.">
 </picture>
 
-For its first three days (a setting under Watching) each host is learning: Panoptes lists what it finds but alerts only on crashes and health checks, so that it learns what is normal for you. The Learning page shows what it took as normal and lets you ignore noisy patterns before learning ends.
+For the first three days each host is learning. Panoptes records what it finds but only alerts on crashes and failed health checks while it works out what is normal for you. The Learning page shows what it has taken as normal, so you can ignore noisy patterns before learning ends.
 
-Plain HTTP on your own network is fine for trying it. To use it every day, serve it over HTTPS behind a reverse proxy, which is also what passkeys need, and keep it off the internet. [docs/sign-in.md](docs/sign-in.md) has Caddy and Traefik examples.
+Plain HTTP on your own network is fine for trying it out. For everyday use, put it behind a reverse proxy that serves HTTPS, which passkeys also need, and keep it off the internet. [docs/sign-in.md](docs/sign-in.md) has examples for Caddy and Traefik.
 
 ## Going further
 
@@ -129,10 +131,13 @@ The two reset commands are how you get back in after losing a password or an aut
 
 ### Security notes
 
-- **The Docker socket.** Panoptes reads Docker through its socket, which the Compose file mounts. Whatever can use the socket can see everything Docker knows, including every container's environment, and can also change containers: mounting it `:ro` does not make the API read-only. Panoptes only ever sends `GET` requests, but a flaw in it would have that reach. To narrow it, run a socket proxy that allows only `GET` requests and set `PANOPTES_DOCKER_HOST` to its address, such as `tcp://socket-proxy:2375`, instead of mounting the socket.
-- **The container.** It has a read-only root filesystem and keeps its data in the `panoptes-data` volume; a bind mount there must be writable by uid 10001. It starts as root with every capability dropped but `SETUID` and `SETGID`, only to join the group that owns the socket on your host, and switches to uid 10001 before it does anything else. Containers labelled `panoptes.ignore=true` are not read, and Panoptes never reads its own.
-- **The secret key.** Panoptes seals the secrets it keeps with a key it writes into the data volume. To keep a backup of the volume safe on its own, set `PANOPTES_SECRET_KEY` to at least 32 characters and keep it somewhere else; [docs/secrets.md](docs/secrets.md) explains the choice.
-- **Verifying an image.** Released images are signed and carry their build provenance and an SBOM; [SECURITY.md](SECURITY.md) has the commands to check them.
+Panoptes reads Docker through its socket, which the Compose file mounts. Anything that can use the socket can see every container's configuration, environment variables included, and can change containers too. Mounting it `:ro` doesn't make the API read-only. Panoptes only ever sends `GET` requests, but a flaw in it would have that same reach. To narrow it, run a socket proxy that allows only `GET` and point `PANOPTES_DOCKER_HOST` at it (for example `tcp://socket-proxy:2375`) instead of mounting the socket.
+
+The container has a read-only root filesystem and keeps its data in the `panoptes-data` volume. If you use a bind mount instead, uid 10001 must be able to write to it. It starts as root with every capability dropped except `SETUID` and `SETGID`, joins the group that owns the Docker socket, and switches to uid 10001 before it does anything else. It skips containers labelled `panoptes.ignore=true`, and never reads its own.
+
+The secrets Panoptes keeps are sealed with a key it writes into the data volume. If you want a backup of the volume to be safe on its own, set `PANOPTES_SECRET_KEY` to at least 32 characters and keep it somewhere else. [docs/secrets.md](docs/secrets.md) explains the trade-off.
+
+Released images are signed and carry their build provenance and an SBOM. [SECURITY.md](SECURITY.md) has the commands to check them.
 
 To stop it and remove its data:
 
