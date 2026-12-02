@@ -1,0 +1,272 @@
+from collections import Counter
+from dataclasses import dataclass, field
+from typing import Any
+
+from sqlalchemy import and_, func, select
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+
+from panoptes.db.schema import issue_events, issues, notification_issues, notifications, streams
+from panoptes.learning.forgetting import _cut
+from panoptes.learning.producers import Produced
+from panoptes.store.actions import set_stream_pin
+from panoptes.store.settings import get_pipeline_settings
+from panoptes.store.suggestions import (
+    APPLIERS,
+    DAY_MS,
+    UNDO_GONE,
+    NotApplicable,
+    Proposed,
+    Suggestion,
+)
+
+KIND = "calibration"
+DAYS = 30
+MIN_ALERTS = 3
+SHARE = 0.8
+MIN_PINNED = 2
+
+SKIPPED = (
+    "Calibration needs 30 days of history. Keep runs and a resolved issue's history for at least "
+    "30 days on the Watching page."
+)
+STILL_ALERT = (
+    "Crashes, running out of memory, failing health checks and losing contact will still alert."
+)
+
+GONE = "This stream is no longer there."
+CHANGED = "Its pin has been changed since this was suggested."
+UNDO_CHANGED = "Its pin has been changed since, so it has been left as it is."
+
+_LOWER = ("digest", "ignore")
+
+
+@dataclass
+class _Tally:
+    alerts: int = 0
+    acted: Counter[str] = field(default_factory=Counter)
+    pinned: int = 0
+
+
+def _by_owner(detail: Any) -> Any:
+    # An event written before events said who acted was always the owner's.
+    return func.coalesce(func.json_extract(detail, "$.by"), "owner") == "owner"
+
+
+def _counted() -> Any:
+    # Hard rules alert whatever the stream's suggested pin, so the owner quieting one says nothing
+    # about the stream's log issues.
+    return and_(
+        issues.c.kind == "log", issues.c.hard_rule.is_(False), issues.c.stream_id.is_not(None)
+    )
+
+
+async def _alerts(
+    conn: AsyncConnection, since_ms: int, now_ms: int, tally: dict[int, _Tally]
+) -> None:
+    n, ni, e = notifications.c, notification_issues.c, issue_events.c
+    sent = list(
+        await conn.execute(
+            select(ni.issue_id, issues.c.stream_id, n.created_ms)
+            .join(notifications, n.id == ni.notification_id)
+            .join(issues, issues.c.id == ni.issue_id)
+            .where(
+                ni.role == "sent",
+                n.kind == "alert",
+                n.created_ms >= since_ms,
+                n.created_ms <= now_ms,
+                _counted(),
+            )
+        )
+    )
+    if not sent:
+        return
+    pin = func.json_extract(e.detail, "$.pin")
+    quieting = await conn.execute(
+        select(e.issue_id, e.type, e.at_ms)
+        .where(
+            e.issue_id.in_(list({row.issue_id for row in sent})),
+            e.at_ms >= since_ms,
+            e.at_ms <= now_ms,
+            (e.type.in_(("muted", "ignored")) | ((e.type == "pinned") & pin.in_(_LOWER))),
+            _by_owner(e.detail),
+        )
+        .order_by(e.at_ms, e.id)
+    )
+    events: dict[int, list[Any]] = {}
+    for row in quieting:
+        events.setdefault(row.issue_id, []).append(row)
+    for row in sent:
+        held = tally.setdefault(row.stream_id, _Tally())
+        held.alerts += 1
+        # Each alert is credited to the first thing the owner did about it, and to nothing else.
+        first = next(
+            (ev for ev in events.get(row.issue_id, []) if ev.at_ms >= row.created_ms), None
+        )
+        if first is not None:
+            held.acted[first.type] += 1
+
+
+async def _pinned(
+    conn: AsyncConnection, since_ms: int, now_ms: int, tally: dict[int, _Tally]
+) -> None:
+    e = issue_events.c
+    latest = (
+        select(e.issue_id, func.max(e.id).label("event_id"))
+        .where(e.type == "pinned", e.at_ms >= since_ms, e.at_ms <= now_ms)
+        .group_by(e.issue_id)
+        .subquery()
+    )
+    rows = await conn.execute(
+        select(issues.c.stream_id, func.count())
+        .select_from(latest)
+        .join(issue_events, e.id == latest.c.event_id)
+        .join(issues, issues.c.id == latest.c.issue_id)
+        .where(
+            func.json_extract(e.detail, "$.pin") == "alert",
+            _by_owner(e.detail),
+            # An alert pin the owner has since cleared or changed is no longer what they want.
+            issues.c.pin == "alert",
+            _counted(),
+        )
+        .group_by(issues.c.stream_id)
+    )
+    for stream_id, count in rows:
+        tally.setdefault(stream_id, _Tally()).pinned = count
+
+
+def _joined(parts: list[str]) -> str:
+    if len(parts) == 1:
+        return parts[0]
+    return ", ".join(parts[:-1]) + " and " + parts[-1]
+
+
+def _digest(stream: Any, held: _Tally) -> Proposed:
+    muted, ignored, lowered = held.acted["muted"], held.acted["ignored"], held.acted["pinned"]
+    parts = [
+        text
+        for count, text in (
+            (muted, f"muted {muted}"),
+            (ignored, f"ignored {ignored}"),
+            (lowered, f"lowered the pin of {lowered}"),
+        )
+        if count
+    ]
+    return Proposed(
+        dedupe_key=f"stream:{stream.id}",
+        title=f"Send {_cut(stream.name)} to the digest only",
+        why=f"{held.alerts} alerts in 30 days; you {_joined(parts)}. {STILL_ALERT}",
+        proposal={"pin": "digest"},
+        evidence={
+            "stream_id": stream.id,
+            "pin_before": stream.pin,
+            "origin_before": stream.pin_origin,
+            "alerts": held.alerts,
+            "muted": muted,
+            "ignored": ignored,
+            "lowered": lowered,
+        },
+        strength=muted + ignored + lowered,
+        source_id=stream.source_id,
+        stream_id=stream.id,
+    )
+
+
+def _alert(stream: Any, held: _Tally) -> Proposed:
+    return Proposed(
+        dedupe_key=f"stream:{stream.id}",
+        title=f"Alert on every issue from {_cut(stream.name)}",
+        why=f"You pinned {held.pinned} of its issues to alert in the last 30 days.",
+        proposal={"pin": "alert"},
+        evidence={
+            "stream_id": stream.id,
+            "pin_before": stream.pin,
+            "origin_before": stream.pin_origin,
+            "pinned": held.pinned,
+        },
+        strength=held.pinned,
+        source_id=stream.source_id,
+        stream_id=stream.id,
+    )
+
+
+class Calibration:
+    name = "calibration"
+    kind = KIND
+
+    async def __call__(self, engine: AsyncEngine, now_ms: int) -> Produced:
+        async with engine.connect() as conn:
+            kept = await get_pipeline_settings(conn)
+            # Shorter retention would have deleted some of the window's alerts and events, and the
+            # counts would understate what the owner did.
+            if min(kept.keep_runs_days, kept.keep_resolved_days) < DAYS:
+                return Produced(skipped=SKIPPED)
+            since_ms = now_ms - DAYS * DAY_MS
+            tally: dict[int, _Tally] = {}
+            await _alerts(conn, since_ms, now_ms, tally)
+            await _pinned(conn, since_ms, now_ms, tally)
+            if not tally:
+                return Produced()
+            s = streams.c
+            rows = await conn.execute(
+                select(s.id, s.source_id, s.name, s.pin, s.pin_origin).where(
+                    s.id.in_(list(tally)),
+                    s.gone.is_(False),
+                    # A pin the owner chose is never second-guessed.
+                    s.pin_origin.is_distinct_from("owner"),
+                )
+            )
+            found = list(rows)
+        proposed: list[Proposed] = []
+        for stream in found:
+            held = tally[stream.id]
+            quiet = held.alerts >= MIN_ALERTS and sum(held.acted.values()) / held.alerts >= SHARE
+            loud = held.pinned >= MIN_PINNED
+            # Both at once is the owner saying two things, and neither is the safer guess.
+            if quiet and not loud and stream.pin != "digest":
+                proposed.append(_digest(stream, held))
+            elif loud and not quiet and stream.pin != "alert":
+                proposed.append(_alert(stream, held))
+        return Produced(proposed=proposed)
+
+
+CALIBRATION = Calibration()
+
+
+class PinStream:
+    async def apply(
+        self, conn: AsyncConnection, suggestion: Suggestion, now_ms: int
+    ) -> dict[str, Any]:
+        evidence = suggestion.evidence
+        stream_id = int(evidence["stream_id"])
+        s = streams.c
+        found = (
+            await conn.execute(select(s.pin, s.pin_origin, s.gone).where(s.id == stream_id))
+        ).one_or_none()
+        if found is None or found.gone:
+            raise NotApplicable(GONE)
+        before = (evidence.get("pin_before"), evidence.get("origin_before"))
+        if (found.pin, found.pin_origin) != before:
+            raise NotApplicable(CHANGED)
+        await set_stream_pin(
+            conn, stream_id, suggestion.proposal["pin"], now_ms, origin="suggestion"
+        )
+        return {"pin": before[0], "origin": before[1]}
+
+    async def undo(
+        self, conn: AsyncConnection, suggestion: Suggestion, applied: dict[str, Any], now_ms: int
+    ) -> None:
+        stream_id = int(suggestion.evidence["stream_id"])
+        s = streams.c
+        found = (
+            await conn.execute(select(s.pin, s.pin_origin).where(s.id == stream_id))
+        ).one_or_none()
+        if found is None:
+            raise NotApplicable(UNDO_GONE)
+        if (found.pin, found.pin_origin) != (suggestion.proposal["pin"], "suggestion"):
+            raise NotApplicable(UNDO_CHANGED)
+        await set_stream_pin(
+            conn, stream_id, applied.get("pin"), now_ms, origin=applied.get("origin") or "owner"
+        )
+
+
+APPLIERS[KIND] = PinStream()
