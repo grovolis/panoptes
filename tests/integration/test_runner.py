@@ -20,6 +20,7 @@ from panoptes import process
 from panoptes.config import Settings
 from panoptes.db import schema
 from panoptes.db.engine import create_engine
+from panoptes.learning.forgetting import FORGETTING
 from panoptes.notify.heartbeat import Heartbeat
 from panoptes.pipeline import patterns
 from panoptes.pipeline.fingerprint import fingerprint, template, title_of
@@ -1229,6 +1230,37 @@ async def test_one_failing_stream_does_not_stop_the_others(env: Env) -> None:
     failed = await env.stream("bad")
     assert (failed.checkpoint, len(s.errors)) == (recovered.checkpoint, 1)
     assert failed.last_error == bad.last_error
+
+
+async def test_a_gone_stream_listed_again_is_back_though_its_read_fails(env: Env) -> None:
+    env.fake.add("app", lines=[err("job 4 failed")])
+    await env.run(T0)
+    app = await env.stream("app")
+    rule = await env.insert(
+        schema.ignore_rules,
+        kind="regex",
+        stream_id=app.id,
+        value="timeout",
+        created_ms=T0 - 40 * DAY,
+    )
+    async with env.engine.begin() as conn:
+        await conn.execute(
+            sa.update(schema.streams)
+            .where(schema.streams.c.id == app.id)
+            .values(gone=True, last_listed_ms=T0 - 40 * DAY)
+        )
+    inner = env.sources[env.source_id]
+    assert isinstance(inner, DockerSource)
+    later = T0 + 5 * MIN
+    s = await run_once(
+        env.engine, {env.source_id: BrokenStream(inner, "app")}, now_ms=later, box=BOX
+    )
+    assert len(s.errors) == 1
+    back = await env.stream("app")
+    assert (back.gone, back.last_listed_ms) == (False, later)
+    [held] = await env.rows(schema.ignore_rules, schema.ignore_rules.c.id == rule)
+    assert held.counted_from_ms == later
+    assert (await FORGETTING(env.engine, later)).proposed == []
 
 
 async def test_issues_first_seen_during_learning_are_marked(env: Env) -> None:

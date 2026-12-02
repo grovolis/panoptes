@@ -867,7 +867,7 @@ async def _stream_failed(
     try:
         async with run.engine.begin() as conn:
             if stored is not None:
-                await store.set_stream_error(conn, stored.id, sentence)
+                await store.set_stream_error(conn, stored.id, sentence, run.now_ms)
                 return
             # A stream that fails on its first sighting is still recorded, so its error shows.
             _, snapshot = docker_observations(None, info, now_ms=run.now_ms, settings=run.settings)

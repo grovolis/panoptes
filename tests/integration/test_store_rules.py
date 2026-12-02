@@ -181,3 +181,26 @@ async def test_a_source_turned_on_restarts_its_rules_count(engine: AsyncEngine) 
         await store.set_source_enabled(conn, off, True, NOW + 1)
         await store.set_source_enabled(conn, on, False, NOW + 1)
     assert await _counted_from(engine) == {mine: NOW, theirs: None}
+
+
+async def test_a_gone_stream_that_fails_to_read_is_back_and_restarts_its_count(
+    engine: AsyncEngine,
+) -> None:
+    seed = Seed(engine, NOW)
+    source_id = await seed.source()
+    back = await seed.stream(source_id, "app", gone=True, last_listed_ms=NOW - 40 * DAY)
+    here = await seed.stream(source_id, "web")
+    mine = await seed.insert(
+        schema.ignore_rules, kind="regex", value="x", stream_id=back, created_ms=0
+    )
+    theirs = await seed.insert(
+        schema.ignore_rules, kind="regex", value="x", stream_id=here, created_ms=0
+    )
+    async with engine.begin() as conn:
+        await store.set_stream_error(conn, back, "It could not be read.", NOW)
+        await store.set_stream_error(conn, here, "It could not be read.", NOW)
+    s = schema.streams.c
+    async with engine.connect() as conn:
+        row = (await conn.execute(sa.select(s.gone, s.last_listed_ms).where(s.id == back))).one()
+    assert (row.gone, row.last_listed_ms) == (False, NOW)
+    assert await _counted_from(engine) == {mine: NOW, theirs: None}

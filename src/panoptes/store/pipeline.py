@@ -343,8 +343,18 @@ async def insert_rule(
     return int(result.scalar_one())
 
 
-async def set_stream_error(conn: AsyncConnection, stream_id: int, message: str) -> None:
-    await conn.execute(update(streams).where(streams.c.id == stream_id).values(last_error=message))
+async def set_stream_error(
+    conn: AsyncConnection, stream_id: int, message: str, now_ms: int
+) -> None:
+    # Its source listed it, so it is there even though its logs could not be read.
+    was_gone = await conn.scalar(select(streams.c.gone).where(streams.c.id == stream_id))
+    if was_gone:
+        await _restart_rule_counts(conn, now_ms, stream_id=stream_id)
+    await conn.execute(
+        update(streams)
+        .where(streams.c.id == stream_id)
+        .values(last_error=message, gone=False, last_listed_ms=now_ms)
+    )
 
 
 async def mark_gone(conn: AsyncConnection, source_id: int, listed: Collection[str]) -> None:
