@@ -19,8 +19,8 @@ from panoptes.store.suggestions import APPLIERS, Outcome, Proposed, Status, acce
 from seed import DAY, H, Seed
 
 QUIET_WHY = (
-    "This ignore rule has not matched a log line in {days} days. If what it ignored happens "
-    "again, it will show as an issue."
+    "No log line has needed this ignore rule in {days} days. If what it ignored happens again, "
+    "it will show as an issue unless another rule ignores it."
 )
 
 
