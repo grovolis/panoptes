@@ -101,6 +101,12 @@ def listed(name: str) -> tuple[StreamInfo, StreamSnapshot]:
     return info, snapshot
 
 
+async def linked_rule(engine: AsyncEngine, suggestion_id: int) -> int | None:
+    s = schema.suggestions.c
+    async with engine.connect() as conn:
+        return await conn.scalar(sa.select(s.rule_id).where(s.id == suggestion_id))
+
+
 async def test_a_rule_quiet_for_30_days_is_suggested(
     engine: AsyncEngine, seed: Seed, now: int
 ) -> None:
@@ -310,8 +316,10 @@ async def test_accept_deletes_and_undo_puts_the_rule_back_exactly(
     suggestion_id, _ = await suggestion(engine, f"rule:{rule_id}")
     assert (await accept(engine, suggestion_id, now)).outcome is Outcome.DONE
     assert rule_id not in await rules(engine)
+    assert await linked_rule(engine, suggestion_id) is None
     assert (await undo(engine, suggestion_id, now + 1)).outcome is Outcome.DONE
     assert (await rules(engine))[rule_id] == before
+    assert await linked_rule(engine, suggestion_id) == rule_id
     async with engine.connect() as conn:
         status = await conn.scalar(
             sa.select(schema.issues.c.status).where(schema.issues.c.id == issue)

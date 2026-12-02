@@ -1,9 +1,9 @@
 from typing import Any
 
-from sqlalchemy import and_, delete, func, insert, or_, select
+from sqlalchemy import and_, delete, func, insert, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from panoptes.db.schema import ignore_rules, issues, sources, streams
+from panoptes.db.schema import ignore_rules, issues, sources, streams, suggestions
 from panoptes.learning.producers import Produced
 from panoptes.store.suggestions import (
     APPLIERS,
@@ -216,6 +216,7 @@ class RuleDeletion:
     ) -> None:
         columns = set(ignore_rules.c.keys())
         restored = 0
+        whole_stream = suggestion.dedupe_key.startswith("stream:")
         for held in applied.get("rules", []):
             stream_id = held.get("stream_id")
             if stream_id is not None and (
@@ -226,6 +227,13 @@ class RuleDeletion:
                 insert(ignore_rules).values({k: v for k, v in held.items() if k in columns})
             )
             restored += 1
+            if not whole_stream:
+                # Deleting the rule cleared the suggestion's link to it.
+                await conn.execute(
+                    update(suggestions)
+                    .where(suggestions.c.id == suggestion.id)
+                    .values(rule_id=held["id"])
+                )
         if not restored:
             raise NotApplicable(UNDO_GONE)
 
