@@ -20,6 +20,7 @@ from panoptes.db import schema
 from panoptes.digest import make
 from panoptes.digest.content import DigestInput, DigestItem, DigestWindow, digest_input
 from panoptes.digest.make import FOOTER, DigestState, digest_message, make_digest
+from panoptes.digest.request import DigestSummary
 from panoptes.model.anthropic_api import AnthropicProvider
 from panoptes.model.base import Provider
 from panoptes.notify.courier import deliver_due
@@ -1080,8 +1081,6 @@ def one_window(*events: EventRef) -> tuple[DigestWindow, ...]:
 
 
 def test_the_windows_lead_a_summary_too() -> None:
-    from panoptes.digest.request import DigestSummary
-
     content = DigestInput(
         START,
         T,
@@ -1177,3 +1176,105 @@ def test_the_request_stays_within_the_data_bound_with_many_hostile_windows() -> 
     assert len(built.request.data.encode()) <= DATA_BYTES
     parsed = json.loads(built.request.data)
     assert len(parsed["maintenance"]) == 10 and "items" in parsed
+
+
+async def test_digest_input_counts_new_open_suggestions(engine: AsyncEngine, seed: Seed) -> None:
+    await seed.suggestion(key="inside", created_ms=START)
+    await seed.suggestion(key="late", created_ms=T - 1)
+    await seed.suggestion(key="before", created_ms=START - 1)
+    await seed.suggestion(key="at the end", created_ms=T)
+    await seed.suggestion(key="dismissed", created_ms=T - H, status="dismissed")
+    await seed.suggestion(key="accepted", created_ms=T - H, status="accepted")
+    async with engine.connect() as conn:
+        content = await digest_input(conn, START, T)
+    assert content.suggestions == 2
+
+
+async def test_suggestions_alone_are_not_news(engine: AsyncEngine, seed: Seed) -> None:
+    await seed.suggestion(created_ms=T - H)
+    async with engine.connect() as conn:
+        content = await digest_input(conn, START, T)
+    assert content.suggestions == 1 and content.empty
+
+
+def quiet_content(suggestions: int) -> DigestInput:
+    return DigestInput(START, T, (), {}, 0, 0, 0, suggestions=suggestions)
+
+
+@pytest.mark.parametrize(
+    ("count", "line"),
+    [
+        (1, "1 new suggestion on the Learning page."),
+        (3, "3 new suggestions on the Learning page."),
+        (1_200, "1,200 new suggestions on the Learning page."),
+    ],
+)
+def test_digest_message_points_at_new_suggestions(count: int, line: str) -> None:
+    content = DigestInput(
+        START,
+        T,
+        (digest_item(1, "new"),),
+        {"nas": {"web": {"new": 1}}},
+        0,
+        0,
+        0,
+        suggestions=count,
+    )
+    summary = DigestSummary("The web server broke.", "", "")
+    m = digest_message("summary", "15 January 2027", content, summary, None, None, None)
+    assert m.sections[-1] == Section(None, line, False)
+    assert m.sections[-2] == Section("What broke", "The web server broke.", True)
+    assert m.footer == FOOTER
+
+
+def test_all_clear_points_at_new_suggestions() -> None:
+    content = DigestInput(START, T, (), {}, 2, 0, 0, suggestions=3)
+    m = digest_message("all_clear", "15 January 2027", content, None, None, None, None)
+    assert [section.text for section in m.sections] == [
+        "Nothing to report for this period.",
+        "Not listed: 2 muted.",
+        "3 new suggestions on the Learning page.",
+    ]
+    assert m.footer == FOOTER
+    assert not m.sections[-1].untrusted
+
+
+def test_no_line_without_new_suggestions() -> None:
+    m = digest_message("all_clear", "15 January 2027", quiet_content(0), None, None, None, None)
+    assert [section.text for section in m.sections] == ["Nothing to report for this period."]
+    content = DigestInput(START, T, (digest_item(1, "new"),), {"nas": {"web": {"new": 1}}}, 0, 0, 0)
+    m = digest_message("list", "15 January 2027", content, None, "no_provider", None, None)
+    assert "Learning page" not in render(m, "text")[1]
+
+
+def test_the_line_comes_after_the_note_of_what_was_left_out() -> None:
+    content = DigestInput(
+        START,
+        T,
+        (),
+        {},
+        0,
+        0,
+        2,
+        one_window(EventRef("docker_restarted", T, 1, "alpha", {})),
+        suggestions=1,
+    )
+    m = digest_message("list", "15 January 2027", content, None, "no_provider", None, None)
+    assert [section.text for section in m.sections[-2:]] == [
+        "Not listed: 2 found while learning.",
+        "1 new suggestion on the Learning page.",
+    ]
+
+
+async def test_the_digest_says_so_when_there_are_new_suggestions(
+    engine: AsyncEngine, box: SecretBox, seed: Seed
+) -> None:
+    await notifications(engine)
+    await channel(engine, box)
+    await seed.suggestion(created_ms=T - H)
+    made = await make_digest(engine, box, NOW, redactor=REDACTOR)
+    assert made is not None and made.kind == "all_clear"
+    [notification] = await rows(engine, schema.notifications)
+    assert text_of(notification)[1] == (
+        "Nothing to report for this period.\n\n1 new suggestion on the Learning page."
+    )

@@ -28,9 +28,11 @@ from panoptes.db.schema import (
     maintenance_windows,
     sources,
     streams,
+    suggestions,
 )
 from panoptes.pipeline.lifecycle import Status
 from panoptes.store.maintenance import EventRef, settle_counts
+from panoptes.store.suggestions import Status as SuggestionStatus
 from panoptes.store.triage import source_names
 
 Category = Literal["new", "worse", "open", "fixed"]
@@ -104,6 +106,9 @@ class DigestInput:
     maintenance: Sequence[DigestWindow] = ()
     # Every source's name when there is maintenance, which Strict hides in an event's words.
     source_names: Sequence[str] = ()
+    # Suggestions made in the period and still open. Only the message mentions them: they are not
+    # news about the watched systems, so they neither make a digest non-empty nor reach the model.
+    suggestions: int = 0
 
     @property
     def empty(self) -> bool:
@@ -181,6 +186,17 @@ async def _resolved_by_maintenance(conn: AsyncConnection, issue_ids: Sequence[in
         for row in rows
         if isinstance(row.detail, dict) and row.detail.get("by") == "maintenance"
     }
+
+
+async def _new_suggestions(conn: AsyncConnection, start_ms: int, end_ms: int) -> int:
+    count = await conn.scalar(
+        select(func.count()).where(
+            suggestions.c.status == SuggestionStatus.OPEN,
+            suggestions.c.created_ms >= start_ms,
+            suggestions.c.created_ms < end_ms,
+        )
+    )
+    return count or 0
 
 
 async def digest_input(conn: AsyncConnection, start_ms: int, end_ms: int) -> DigestInput:
@@ -292,4 +308,5 @@ async def digest_input(conn: AsyncConnection, start_ms: int, end_ms: int) -> Dig
         learning,
         tuple(windows),
         tuple(await source_names(conn)) if windows else (),
+        await _new_suggestions(conn, start_ms, end_ms),
     )
