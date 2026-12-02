@@ -1,11 +1,11 @@
 import json
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from enum import StrEnum
-from typing import Any
+from enum import Enum, StrEnum
+from typing import Any, Protocol
 
 from sqlalchemy import Row, delete, func, insert, select, update
-from sqlalchemy.ext.asyncio import AsyncConnection
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.db.schema import suggestions
 
@@ -21,6 +21,11 @@ DAILY_CAP = 3
 # The most the page lists in each of its two parts; the rest of the open ones are counted.
 SHOWN = 20
 RECENT_MS = 7 * DAY_MS
+
+WRONG_STATE_ACCEPT = "This suggestion has already been decided."
+WRONG_STATE_UNDO = "There is no decision on this suggestion to undo."
+NO_APPLIER = "Panoptes no longer knows how to apply this suggestion."
+UNDO_GONE = "This can no longer be undone."
 
 
 class Status(StrEnum):
@@ -70,6 +75,41 @@ class Listing:
     open: list[Suggestion]
     open_total: int
     recent: list[Suggestion]
+
+
+class NotApplicable(Exception):
+    """Raised by an applier that cannot do what it was asked, with the reason to show the owner."""
+
+    def __init__(self, sentence: str) -> None:
+        super().__init__(sentence)
+        self.sentence = sentence
+
+
+class Applier(Protocol):
+    async def apply(
+        self, conn: AsyncConnection, suggestion: Suggestion, now_ms: int
+    ) -> dict[str, Any]: ...
+
+    async def undo(
+        self, conn: AsyncConnection, suggestion: Suggestion, applied: dict[str, Any], now_ms: int
+    ) -> None: ...
+
+
+# Each kind's module registers its applier here when it is imported.
+APPLIERS: dict[str, Applier] = {}
+
+
+class Outcome(Enum):
+    DONE = "done"
+    NO_SUCH = "no_such"
+    WRONG_STATE = "wrong_state"
+    NOT_APPLICABLE = "not_applicable"
+
+
+@dataclass(frozen=True)
+class Decided:
+    outcome: Outcome
+    sentence: str | None = None
 
 
 def _suggestion(row: Row[Any]) -> Suggestion:
@@ -232,3 +272,89 @@ async def listing(conn: AsyncConnection, now_ms: int) -> Listing:
         open_total=await open_count(conn),
         recent=[_suggestion(row) for row in recent],
     )
+
+
+async def _move(conn: AsyncConnection, suggestion_id: int, expected: Status, **values: Any) -> bool:
+    """Change a row only if it is still in the state it was read in, so that of two tabs deciding
+    the same suggestion only one wins."""
+    result = await conn.execute(
+        update(suggestions)
+        .where(suggestions.c.id == suggestion_id, suggestions.c.status == expected)
+        .values(**values)
+    )
+    return result.rowcount == 1
+
+
+async def accept(engine: AsyncEngine, suggestion_id: int, now_ms: int) -> Decided:
+    try:
+        async with engine.begin() as conn:
+            found = await get(conn, suggestion_id)
+            if found is None:
+                return Decided(Outcome.NO_SUCH)
+            applier = APPLIERS.get(found.kind)
+            if applier is None:
+                if await _move(
+                    conn, suggestion_id, Status.OPEN, status=Status.EXPIRED, decided_ms=now_ms
+                ):
+                    return Decided(Outcome.NOT_APPLICABLE, NO_APPLIER)
+                return Decided(Outcome.WRONG_STATE, WRONG_STATE_ACCEPT)
+            if not await _move(
+                conn, suggestion_id, Status.OPEN, status=Status.ACCEPTED, decided_ms=now_ms
+            ):
+                return Decided(Outcome.WRONG_STATE, WRONG_STATE_ACCEPT)
+            applied = await applier.apply(conn, found, now_ms)
+            await conn.execute(
+                update(suggestions).where(suggestions.c.id == suggestion_id).values(applied=applied)
+            )
+            return Decided(Outcome.DONE)
+    except NotApplicable as refused:
+        sentence = refused.sentence
+    # Whatever the applier wrote went with the rolled-back transaction; the suggestion itself is
+    # stale, so it leaves the open list rather than failing again on the next try.
+    async with engine.begin() as conn:
+        await _move(conn, suggestion_id, Status.OPEN, status=Status.EXPIRED, decided_ms=now_ms)
+    return Decided(Outcome.NOT_APPLICABLE, sentence)
+
+
+async def dismiss(conn: AsyncConnection, suggestion_id: int, now_ms: int) -> Decided:
+    if await _move(conn, suggestion_id, Status.OPEN, status=Status.DISMISSED, decided_ms=now_ms):
+        return Decided(Outcome.DONE)
+    if await get(conn, suggestion_id) is None:
+        return Decided(Outcome.NO_SUCH)
+    return Decided(Outcome.WRONG_STATE, WRONG_STATE_ACCEPT)
+
+
+async def undo(engine: AsyncEngine, suggestion_id: int, now_ms: int) -> Decided:
+    try:
+        async with engine.begin() as conn:
+            return await _undo(conn, suggestion_id, now_ms)
+    except NotApplicable as refused:
+        return Decided(Outcome.NOT_APPLICABLE, refused.sentence)
+
+
+async def _undo(conn: AsyncConnection, suggestion_id: int, now_ms: int) -> Decided:
+    found = await get(conn, suggestion_id)
+    if found is None:
+        return Decided(Outcome.NO_SUCH)
+    if found.status not in (Status.ACCEPTED, Status.DISMISSED):
+        return Decided(Outcome.WRONG_STATE, WRONG_STATE_UNDO)
+    reoffered = await conn.scalar(
+        select(suggestions.c.id).where(
+            suggestions.c.dedupe_key == found.dedupe_key,
+            suggestions.c.status == Status.OPEN,
+            suggestions.c.id != suggestion_id,
+        )
+    )
+    if reoffered is not None:
+        return Decided(Outcome.WRONG_STATE, WRONG_STATE_UNDO)
+    reopen = {"status": Status.OPEN, "decided_ms": None, "applied": None}
+    if found.status is Status.ACCEPTED:
+        applier = APPLIERS.get(found.kind)
+        if applier is None or found.applied is None:
+            return Decided(Outcome.NOT_APPLICABLE, UNDO_GONE)
+        if not await _move(conn, suggestion_id, Status.ACCEPTED, **reopen):
+            return Decided(Outcome.WRONG_STATE, WRONG_STATE_UNDO)
+        await applier.undo(conn, found, found.applied, now_ms)
+    elif not await _move(conn, suggestion_id, Status.DISMISSED, **reopen):
+        return Decided(Outcome.WRONG_STATE, WRONG_STATE_UNDO)
+    return Decided(Outcome.DONE)

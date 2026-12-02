@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -7,8 +8,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from panoptes.db import schema
 from panoptes.store import suggestions as store
-from panoptes.store.suggestions import Proposed, Status
+from panoptes.store.suggestions import Decided, NotApplicable, Outcome, Proposed, Status
 from seed import DAY, Seed
+from suggestions_fake import FakeApplier, register, written
 
 NOW = int(datetime(2026, 12, 2, 12, tzinfo=UTC).timestamp() * 1000)
 
@@ -212,3 +214,221 @@ async def test_suggestion_goes_with_its_stream(engine: AsyncEngine) -> None:
     async with engine.connect() as conn:
         assert await store.get(conn, suggestion_id) is None
         assert (await store.listing(conn, NOW)).open == []
+
+
+@pytest.fixture
+def seed(engine: AsyncEngine) -> Seed:
+    return Seed(engine, NOW)
+
+
+@pytest.fixture
+def fake(monkeypatch: pytest.MonkeyPatch) -> FakeApplier:
+    return register(monkeypatch)
+
+
+async def _found(engine: AsyncEngine, suggestion_id: int) -> store.Suggestion:
+    async with engine.connect() as conn:
+        found = await store.get(conn, suggestion_id)
+    assert found is not None
+    return found
+
+
+async def test_accept_applies_and_records(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier
+) -> None:
+    suggestion_id = await seed.suggestion()
+    assert await store.accept(engine, suggestion_id, NOW) == Decided(Outcome.DONE)
+    found = await _found(engine, suggestion_id)
+    assert found.status is Status.ACCEPTED
+    assert found.decided_ms == NOW
+    assert found.applied == {"key": "test.applied", "at": NOW}
+    assert await written(engine)
+
+
+async def test_second_accept_is_refused(engine: AsyncEngine, seed: Seed, fake: FakeApplier) -> None:
+    suggestion_id = await seed.suggestion()
+    await store.accept(engine, suggestion_id, NOW)
+    again = await store.accept(engine, suggestion_id, NOW + 1)
+    assert again == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_ACCEPT)
+    assert fake.applied == 1
+    assert (await _found(engine, suggestion_id)).decided_ms == NOW
+
+
+async def test_accept_that_cannot_apply_rolls_back_and_expires(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier
+) -> None:
+    suggestion_id = await seed.suggestion()
+    fake.fail_apply = NotApplicable("No.")
+    assert await store.accept(engine, suggestion_id, NOW) == Decided(Outcome.NOT_APPLICABLE, "No.")
+    assert not await written(engine)
+    found = await _found(engine, suggestion_id)
+    assert (found.status, found.decided_ms, found.applied) == (Status.EXPIRED, NOW, None)
+
+
+async def test_accept_that_fails_unexpectedly_rolls_back(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier
+) -> None:
+    suggestion_id = await seed.suggestion()
+    fake.fail_apply = RuntimeError("boom")
+    with pytest.raises(RuntimeError):
+        await store.accept(engine, suggestion_id, NOW)
+    assert not await written(engine)
+    found = await _found(engine, suggestion_id)
+    assert (found.status, found.decided_ms, found.applied) == (Status.OPEN, None, None)
+
+
+async def test_accept_unknown_kind_expires(engine: AsyncEngine, seed: Seed) -> None:
+    suggestion_id = await seed.suggestion(kind="vanished")
+    decided = await store.accept(engine, suggestion_id, NOW)
+    assert decided == Decided(Outcome.NOT_APPLICABLE, store.NO_APPLIER)
+    found = await _found(engine, suggestion_id)
+    assert (found.status, found.decided_ms) == (Status.EXPIRED, NOW)
+
+
+async def test_accept_unknown_kind_already_decided_is_wrong_state(
+    engine: AsyncEngine, seed: Seed
+) -> None:
+    suggestion_id = await seed.suggestion(kind="vanished", status="dismissed", decided_ms=NOW)
+    decided = await store.accept(engine, suggestion_id, NOW + 1)
+    assert decided == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_ACCEPT)
+    assert (await _found(engine, suggestion_id)).status is Status.DISMISSED
+
+
+async def test_accept_missing_is_no_such(engine: AsyncEngine, seed: Seed) -> None:
+    assert await store.accept(engine, 999, NOW) == Decided(Outcome.NO_SUCH)
+
+
+async def test_dismiss_twice_is_refused(engine: AsyncEngine, seed: Seed, fake: FakeApplier) -> None:
+    suggestion_id = await seed.suggestion()
+    async with engine.begin() as conn:
+        assert await store.dismiss(conn, suggestion_id, NOW) == Decided(Outcome.DONE)
+    async with engine.begin() as conn:
+        again = await store.dismiss(conn, suggestion_id, NOW + 1)
+        missing = await store.dismiss(conn, 999, NOW + 1)
+    assert again == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_ACCEPT)
+    assert missing == Decided(Outcome.NO_SUCH)
+    found = await _found(engine, suggestion_id)
+    assert (found.status, found.decided_ms) == (Status.DISMISSED, NOW)
+    assert fake.applied == 0
+
+
+async def test_dismiss_then_undo_reopens(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier
+) -> None:
+    suggestion_id = await seed.suggestion()
+    async with engine.begin() as conn:
+        await store.dismiss(conn, suggestion_id, NOW)
+    assert await store.undo(engine, suggestion_id, NOW + 1) == Decided(Outcome.DONE)
+    found = await _found(engine, suggestion_id)
+    assert (found.status, found.decided_ms, found.applied) == (Status.OPEN, None, None)
+    assert fake.undone == 0
+
+
+async def test_undo_of_accept_reverses_and_reopens(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier
+) -> None:
+    suggestion_id = await seed.suggestion()
+    await store.accept(engine, suggestion_id, NOW)
+    assert await store.undo(engine, suggestion_id, NOW + 1) == Decided(Outcome.DONE)
+    assert not await written(engine)
+    found = await _found(engine, suggestion_id)
+    assert (found.status, found.decided_ms, found.applied) == (Status.OPEN, None, None)
+    assert fake.undone == 1
+
+
+async def test_undo_refused_when_the_key_was_offered_again(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier
+) -> None:
+    suggestion_id = await seed.suggestion()
+    await store.accept(engine, suggestion_id, NOW)
+    await seed.suggestion()
+    decided = await store.undo(engine, suggestion_id, NOW + 1)
+    assert decided == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_UNDO)
+    assert fake.undone == 0
+    assert await written(engine)
+    assert (await _found(engine, suggestion_id)).status is Status.ACCEPTED
+
+
+async def test_undo_that_cannot_apply_keeps_the_acceptance(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier
+) -> None:
+    suggestion_id = await seed.suggestion()
+    await store.accept(engine, suggestion_id, NOW)
+    fake.fail_undo = NotApplicable("No.")
+    assert await store.undo(engine, suggestion_id, NOW + 1) == Decided(
+        Outcome.NOT_APPLICABLE, "No."
+    )
+    assert await written(engine)
+    found = await _found(engine, suggestion_id)
+    assert (found.status, found.decided_ms) == (Status.ACCEPTED, NOW)
+    assert found.applied == {"key": "test.applied", "at": NOW}
+
+
+async def test_undo_that_fails_unexpectedly_rolls_back(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier
+) -> None:
+    suggestion_id = await seed.suggestion()
+    await store.accept(engine, suggestion_id, NOW)
+    fake.fail_undo = RuntimeError("boom")
+    with pytest.raises(RuntimeError):
+        await store.undo(engine, suggestion_id, NOW + 1)
+    assert await written(engine)
+    assert (await _found(engine, suggestion_id)).status is Status.ACCEPTED
+
+
+async def test_undo_without_its_applier_is_gone(
+    engine: AsyncEngine, seed: Seed, monkeypatch: pytest.MonkeyPatch, fake: FakeApplier
+) -> None:
+    suggestion_id = await seed.suggestion()
+    await store.accept(engine, suggestion_id, NOW)
+    monkeypatch.delitem(store.APPLIERS, "test")
+    decided = await store.undo(engine, suggestion_id, NOW + 1)
+    assert decided == Decided(Outcome.NOT_APPLICABLE, store.UNDO_GONE)
+    assert (await _found(engine, suggestion_id)).status is Status.ACCEPTED
+
+
+async def test_undo_of_open_is_wrong_state(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier
+) -> None:
+    suggestion_id = await seed.suggestion()
+    expired_id = await seed.suggestion(key="k2", status="expired", decided_ms=NOW)
+    for target in (suggestion_id, expired_id):
+        decided = await store.undo(engine, target, NOW + 1)
+        assert decided == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_UNDO)
+    assert await store.undo(engine, 999, NOW) == Decided(Outcome.NO_SUCH)
+    assert fake.undone == 0
+
+
+async def test_a_tab_that_read_before_another_decided_does_not_win(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    suggestion_id = await seed.suggestion()
+    first = await _found(engine, suggestion_id)
+    async with engine.begin() as conn:
+        await store.dismiss(conn, suggestion_id, NOW)
+    seen = {"read": first}
+
+    async def as_read_earlier(conn: object, wanted: int) -> store.Suggestion:
+        return seen["read"]
+
+    monkeypatch.setattr(store, "get", as_read_earlier)
+    decided = await store.accept(engine, suggestion_id, NOW + 1)
+    assert decided == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_ACCEPT)
+    assert fake.applied == 0
+
+    seen["read"] = replace(first, status=Status.DISMISSED)
+    assert await store.undo(engine, suggestion_id, NOW + 2) == Decided(Outcome.DONE)
+    decided = await store.undo(engine, suggestion_id, NOW + 3)
+    assert decided == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_UNDO)
+
+    seen["read"] = replace(first, status=Status.ACCEPTED, applied={"key": "test.applied"})
+    decided = await store.undo(engine, suggestion_id, NOW + 4)
+    assert decided == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_UNDO)
+    assert fake.undone == 0
+    async with engine.connect() as conn:
+        row = (
+            await conn.execute(
+                sa.select(schema.suggestions).where(schema.suggestions.c.id == suggestion_id)
+            )
+        ).one()
+    assert (row.status, row.decided_ms) == ("open", None)
