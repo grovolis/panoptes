@@ -93,7 +93,13 @@ async def _gone(conn: AsyncConnection, now_ms: int) -> list[Proposed]:
 async def _silent(conn: AsyncConnection, now_ms: int) -> list[Proposed]:
     r, s, src = ignore_rules.c, streams.c, sources.c
     cutoff = now_ms - QUIET_DAYS * DAY_MS
-    quiet_since = func.coalesce(r.last_matched_ms, r.counted_from_ms, r.created_ms)
+    # The latest of the three, since a count restarted when the stream could be read again
+    # outweighs a match from before it stopped. SQLite's many-argument max is null if any is.
+    quiet_since = func.max(
+        r.created_ms,
+        func.coalesce(r.last_matched_ms, r.created_ms),
+        func.coalesce(r.counted_from_ms, r.created_ms),
+    )
     # Only a stream that is being read can show a rule to be unused; one that is not would make
     # every rule on it look silent.
     watched = and_(

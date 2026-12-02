@@ -165,6 +165,13 @@ async def source_exists(conn: AsyncConnection, source_id: int) -> bool:
 
 
 async def mark_reachable(conn: AsyncConnection, source_id: int, now_ms: int) -> None:
+    was_unreachable = await conn.scalar(
+        select(sources.c.id).where(
+            sources.c.id == source_id, sources.c.unreachable_since_ms.is_not(None)
+        )
+    )
+    if was_unreachable is not None:
+        await _restart_rule_counts(conn, now_ms, source_id=source_id)
     await conn.execute(
         update(sources)
         .where(sources.c.id == source_id)
@@ -242,10 +249,16 @@ async def save_stream(
         "gone": False,
         "last_error": error,
     }
-    existing = await conn.execute(
-        select(streams.c.id).where(streams.c.source_id == source_id, streams.c.key == info.key)
-    )
-    new = existing.first() is None
+    existing = (
+        await conn.execute(
+            select(streams.c.id, streams.c.gone).where(
+                streams.c.source_id == source_id, streams.c.key == info.key
+            )
+        )
+    ).first()
+    new = existing is None
+    if existing is not None and existing.gone:
+        await _restart_rule_counts(conn, now_ms, stream_id=existing.id)
     statement = insert(streams).values(
         source_id=source_id, key=info.key, first_seen_ms=now_ms, **values
     )
@@ -974,8 +987,34 @@ async def get_local_source(conn: AsyncConnection) -> LocalSource | None:
     return None if row is None else LocalSource(*row)
 
 
-async def set_source_enabled(conn: AsyncConnection, source_id: int, enabled: bool) -> None:
+async def set_source_enabled(
+    conn: AsyncConnection, source_id: int, enabled: bool, now_ms: int
+) -> None:
+    if enabled:
+        was_off = await conn.scalar(
+            select(sources.c.id).where(sources.c.id == source_id, sources.c.enabled.is_(False))
+        )
+        if was_off is not None:
+            await _restart_rule_counts(conn, now_ms, source_id=source_id)
     await conn.execute(update(sources).where(sources.c.id == source_id).values(enabled=enabled))
+
+
+async def _restart_rule_counts(
+    conn: AsyncConnection,
+    now_ms: int,
+    *,
+    source_id: int | None = None,
+    stream_id: int | None = None,
+) -> None:
+    """Start a stream's rules' quiet time again once the stream can be read again, since the time
+    it could not be read says nothing about whether they are still needed."""
+    if stream_id is not None:
+        held = ignore_rules.c.stream_id == stream_id
+    else:
+        held = ignore_rules.c.stream_id.in_(
+            select(streams.c.id).where(streams.c.source_id == source_id)
+        )
+    await conn.execute(update(ignore_rules).where(held).values(counted_from_ms=now_ms))
 
 
 async def ensure_local_source(

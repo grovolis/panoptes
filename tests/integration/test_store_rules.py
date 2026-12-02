@@ -1,5 +1,6 @@
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncEngine
+from test_learning_forgetting import listed
 
 from panoptes.db import schema
 from panoptes.store import pipeline as store
@@ -82,3 +83,83 @@ async def test_note_rule_matches_adds_and_stamps(engine: AsyncEngine) -> None:
             ).order_by(schema.ignore_rules.c.id)
         )
         assert list(rows) == [(rule, 5, NOW + 2), (other, 0, None)]
+
+
+async def _counted_from(engine: AsyncEngine) -> dict[int, int | None]:
+    r = schema.ignore_rules.c
+    async with engine.connect() as conn:
+        return {
+            row.id: row.counted_from_ms
+            for row in await conn.execute(sa.select(r.id, r.counted_from_ms))
+        }
+
+
+async def test_a_stream_back_from_gone_restarts_its_rules_count(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    source_id = await seed.source()
+    back = await seed.stream(source_id, "app", gone=True)
+    other = await seed.stream(source_id, "web", gone=True)
+    mine = await seed.insert(
+        schema.ignore_rules, kind="regex", value="x", stream_id=back, created_ms=0
+    )
+    theirs = await seed.insert(
+        schema.ignore_rules, kind="regex", value="x", stream_id=other, created_ms=0
+    )
+    async with engine.begin() as conn:
+        await store.save_stream(conn, source_id, *listed("app"), NOW)
+    async with engine.begin() as conn:
+        await store.save_stream(conn, source_id, *listed("app"), NOW + 1)
+    assert await _counted_from(engine) == {mine: NOW, theirs: None}
+
+
+async def test_a_source_reachable_again_restarts_its_rules_count(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    down = await seed.source("down", unreachable_since_ms=NOW - 1)
+    up = await seed.source("up")
+    mine = await seed.insert(
+        schema.ignore_rules,
+        kind="regex",
+        value="x",
+        stream_id=await seed.stream(down, "app"),
+        created_ms=0,
+    )
+    theirs = await seed.insert(
+        schema.ignore_rules,
+        kind="regex",
+        value="x",
+        stream_id=await seed.stream(up, "app"),
+        created_ms=0,
+    )
+    async with engine.begin() as conn:
+        await store.mark_reachable(conn, down, NOW)
+        await store.mark_reachable(conn, up, NOW)
+    async with engine.begin() as conn:
+        await store.mark_reachable(conn, down, NOW + 1)
+    assert await _counted_from(engine) == {mine: NOW, theirs: None}
+
+
+async def test_a_source_turned_on_restarts_its_rules_count(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    off = await seed.source("off", enabled=False)
+    on = await seed.source("on")
+    mine = await seed.insert(
+        schema.ignore_rules,
+        kind="regex",
+        value="x",
+        stream_id=await seed.stream(off, "app"),
+        created_ms=0,
+    )
+    theirs = await seed.insert(
+        schema.ignore_rules,
+        kind="regex",
+        value="x",
+        stream_id=await seed.stream(on, "app"),
+        created_ms=0,
+    )
+    async with engine.begin() as conn:
+        await store.set_source_enabled(conn, off, True, NOW)
+        await store.set_source_enabled(conn, on, True, NOW)
+    async with engine.begin() as conn:
+        await store.set_source_enabled(conn, off, True, NOW + 1)
+        await store.set_source_enabled(conn, on, False, NOW + 1)
+    assert await _counted_from(engine) == {mine: NOW, theirs: None}

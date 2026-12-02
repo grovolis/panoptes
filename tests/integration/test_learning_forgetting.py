@@ -12,6 +12,9 @@ from panoptes.db import schema
 from panoptes.learning import registry
 from panoptes.learning.forgetting import FORGETTING, KIND, RuleDeletion
 from panoptes.learning.producers import run_producers
+from panoptes.pipeline.observations import StreamSnapshot
+from panoptes.sources.base import ContainerState, StreamInfo
+from panoptes.store import pipeline as store
 from panoptes.store.suggestions import APPLIERS, Outcome, Proposed, Status, accept, undo
 from seed import DAY, Seed
 
@@ -61,6 +64,43 @@ async def suggestion(engine: AsyncEngine, key: str) -> tuple[int, Status]:
         return row.id, Status(row.status)
 
 
+def listed(name: str) -> tuple[StreamInfo, StreamSnapshot]:
+    info = StreamInfo(
+        key=f"name:{name}",
+        name=name,
+        container_id="0" * 64,
+        image="example/app:1.0",
+        image_id="sha256:" + "ab" * 32,
+        created_ms=0,
+        log_driver="json-file",
+        logs_available=True,
+        ignored=False,
+        tty=False,
+        state=ContainerState(
+            status="running",
+            health=None,
+            restart_count=0,
+            oom_killed=False,
+            exit_code=None,
+            finished_ms=None,
+            started_ms=None,
+        ),
+    )
+    snapshot = StreamSnapshot(
+        restart_count=0,
+        restart_samples=(),
+        unhealthy_since_ms=None,
+        finished_ms=None,
+        container_id=info.container_id,
+        image_id=info.image_id,
+        created_ms=0,
+        status="running",
+        first_seen_ms=0,
+        started_ms=None,
+    )
+    return info, snapshot
+
+
 async def test_a_rule_quiet_for_30_days_is_suggested(
     engine: AsyncEngine, seed: Seed, now: int
 ) -> None:
@@ -97,6 +137,53 @@ async def test_old_rules_after_upgrade_wait_30_days(
     assert await proposed(engine, now) == []
     [only] = await proposed(engine, now + 21 * DAY)
     assert (only.dedupe_key, only.evidence["days"]) == (f"rule:{rule_id}", 31)
+
+
+async def test_a_restarted_count_outweighs_an_older_match(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    rule_id = await rule(seed, last_matched_ms=now - 40 * DAY, counted_from_ms=now - 10 * DAY)
+    assert await proposed(engine, now) == []
+    [only] = await proposed(engine, now + 21 * DAY)
+    assert (only.dedupe_key, only.evidence["quiet_since_ms"]) == (f"rule:{rule_id}", now - 10 * DAY)
+
+
+async def test_a_stream_back_from_gone_waits_30_days_again(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app", gone=True, last_listed_ms=now - 40 * DAY)
+    rule_id = await rule(seed, stream_id=stream)
+    async with engine.begin() as conn:
+        await store.save_stream(conn, source, *listed("app"), now)
+    assert await proposed(engine, now) == []
+    assert await proposed(engine, now + 29 * DAY) == []
+    [only] = await proposed(engine, now + 31 * DAY)
+    assert (only.dedupe_key, only.evidence["days"]) == (f"rule:{rule_id}", 31)
+
+
+async def test_a_source_reachable_again_waits_30_days_again(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    source = await seed.source(unreachable_since_ms=now - 40 * DAY)
+    rule_id = await rule(seed, stream_id=await seed.stream(source, "app"))
+    async with engine.begin() as conn:
+        await store.mark_reachable(conn, source, now)
+    assert await proposed(engine, now + 29 * DAY) == []
+    [only] = await proposed(engine, now + 31 * DAY)
+    assert only.dedupe_key == f"rule:{rule_id}"
+
+
+async def test_a_source_turned_on_again_waits_30_days_again(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    source = await seed.source(enabled=False)
+    rule_id = await rule(seed, stream_id=await seed.stream(source, "app"))
+    async with engine.begin() as conn:
+        await store.set_source_enabled(conn, source, True, now)
+    assert await proposed(engine, now + 29 * DAY) == []
+    [only] = await proposed(engine, now + 31 * DAY)
+    assert only.dedupe_key == f"rule:{rule_id}"
 
 
 async def test_whole_stream_and_problem_rules_are_not_suggested(

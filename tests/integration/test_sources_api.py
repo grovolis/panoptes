@@ -166,7 +166,7 @@ async def test_the_list_reports_each_state_as_the_dashboard_does(
             conn, BOX, name="Off", url="http://192.0.2.11:8123", token=TOKEN, now_ms=1
         )
         await store.mark_unreachable(conn, down, AUTH, clock.now_ms)
-        await store.set_source_enabled(conn, off, False)
+        await store.set_source_enabled(conn, off, False, clock.now_ms)
     found = {s["id"]: s for s in (await signed_in.get(SOURCES)).json()["sources"]}
     assert (found[down]["state"], found[down]["error"]) == ("unreachable", AUTH)
     assert (found[off]["state"], found[off]["enabled"]) == ("off", False)

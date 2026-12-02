@@ -166,7 +166,7 @@ async def test_a_change_between_passes_applies_at_once(
     opened = live.opened[source_id]
     assert isinstance(opened, HomeAssistantSource)
     async with engine.begin() as conn:
-        await store.set_source_enabled(conn, source_id, False)
+        await store.set_source_enabled(conn, source_id, False, 0)
     await live.changed(source_id)
     assert source_id not in live.opened
     async with engine.begin() as conn:
@@ -182,7 +182,7 @@ async def test_the_local_docker_is_never_reopened(engine: AsyncEngine) -> None:
         [(docker_id, docker)] = live.opened.items()
         assert isinstance(docker, DockerSource)
         async with engine.begin() as conn:
-            await store.set_source_enabled(conn, docker_id, False)
+            await store.set_source_enabled(conn, docker_id, False, 0)
         await live.changed(docker_id)
         assert live.opened[docker_id] is docker
     finally:
@@ -478,7 +478,7 @@ async def test_a_host_is_opened_once_paired_and_never_while_pending(
         source_id, _ = await store.add_pending_host(conn, BOX, "media-box", port, 0)
         await put_secret(conn, BOX, store.agent_token_name(source_id), token, 0)
         # Turned on by hand while still pending, it is still not opened.
-        await store.set_source_enabled(conn, source_id, True)
+        await store.set_source_enabled(conn, source_id, True, 0)
     await live.changed(source_id)
     assert source_id not in live.opened
     async with engine.begin() as conn:
