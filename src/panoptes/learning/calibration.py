@@ -1,4 +1,5 @@
 from collections import Counter
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -36,6 +37,9 @@ STILL_ALERT = (
 GONE = "This stream is no longer there."
 CHANGED = "Its pin has been changed since this was suggested."
 UNDO_CHANGED = "Its pin has been changed since, so it has been left as it is."
+STALE = (
+    "What this was based on has changed since it was suggested, so the pin has been left as it is."
+)
 
 _LOWER = ("digest", "ignore")
 
@@ -52,16 +56,46 @@ def _by_owner(detail: Any) -> Any:
     return func.coalesce(func.json_extract(detail, "$.by"), "owner") == "owner"
 
 
-def _counted() -> Any:
+def _counted(stream_ids: Collection[int] | None) -> Any:
     # Hard rules alert whatever the stream's suggested pin, so the owner quieting one says nothing
     # about the stream's log issues.
-    return and_(
+    counted = and_(
         issues.c.kind == "log", issues.c.hard_rule.is_(False), issues.c.stream_id.is_not(None)
     )
+    if stream_ids is None:
+        return counted
+    return and_(counted, issues.c.stream_id.in_(list(stream_ids)))
+
+
+async def _retained(conn: AsyncConnection) -> bool:
+    kept = await get_pipeline_settings(conn)
+    # Shorter retention would have deleted some of the window's alerts and events, and the counts
+    # would understate what the owner did.
+    return min(kept.keep_runs_days, kept.keep_resolved_days) >= DAYS
+
+
+async def _tally(
+    conn: AsyncConnection, now_ms: int, *, stream_ids: Collection[int] | None = None
+) -> dict[int, _Tally]:
+    since_ms = now_ms - DAYS * DAY_MS
+    tally: dict[int, _Tally] = {}
+    await _alerts(conn, since_ms, now_ms, tally, stream_ids)
+    await _pinned(conn, since_ms, now_ms, tally, stream_ids)
+    return tally
+
+
+def _conditions(held: _Tally) -> tuple[bool, bool]:
+    """Whether the stream's alerts were mostly quietened, and whether the owner asked for more."""
+    quiet = held.alerts >= MIN_ALERTS and sum(held.acted.values()) / held.alerts >= SHARE
+    return quiet, held.pinned >= MIN_PINNED
 
 
 async def _alerts(
-    conn: AsyncConnection, since_ms: int, now_ms: int, tally: dict[int, _Tally]
+    conn: AsyncConnection,
+    since_ms: int,
+    now_ms: int,
+    tally: dict[int, _Tally],
+    stream_ids: Collection[int] | None,
 ) -> None:
     n, ni, e = notifications.c, notification_issues.c, issue_events.c
     sent = list(
@@ -74,7 +108,7 @@ async def _alerts(
                 n.kind == "alert",
                 n.created_ms >= since_ms,
                 n.created_ms <= now_ms,
-                _counted(),
+                _counted(stream_ids),
             )
         )
     )
@@ -107,7 +141,11 @@ async def _alerts(
 
 
 async def _pinned(
-    conn: AsyncConnection, since_ms: int, now_ms: int, tally: dict[int, _Tally]
+    conn: AsyncConnection,
+    since_ms: int,
+    now_ms: int,
+    tally: dict[int, _Tally],
+    stream_ids: Collection[int] | None,
 ) -> None:
     e = issue_events.c
     latest = (
@@ -126,7 +164,7 @@ async def _pinned(
             _by_owner(e.detail),
             # An alert pin the owner has since cleared or changed is no longer what they want.
             issues.c.pin == "alert",
-            _counted(),
+            _counted(stream_ids),
         )
         .group_by(issues.c.stream_id)
     )
@@ -203,15 +241,9 @@ class Calibration:
 
     async def __call__(self, engine: AsyncEngine, now_ms: int) -> Produced:
         async with engine.connect() as conn:
-            kept = await get_pipeline_settings(conn)
-            # Shorter retention would have deleted some of the window's alerts and events, and the
-            # counts would understate what the owner did.
-            if min(kept.keep_runs_days, kept.keep_resolved_days) < DAYS:
+            if not await _retained(conn):
                 return Produced(skipped=SKIPPED)
-            since_ms = now_ms - DAYS * DAY_MS
-            tally: dict[int, _Tally] = {}
-            await _alerts(conn, since_ms, now_ms, tally)
-            await _pinned(conn, since_ms, now_ms, tally)
+            tally = await _tally(conn, now_ms)
             if not tally:
                 return Produced()
             s = streams.c
@@ -227,8 +259,7 @@ class Calibration:
         proposed: list[Proposed] = []
         for stream in found:
             held = tally[stream.id]
-            quiet = held.alerts >= MIN_ALERTS and sum(held.acted.values()) / held.alerts >= SHARE
-            loud = held.pinned >= MIN_PINNED
+            quiet, loud = _conditions(held)
             # Both at once is the owner saying two things, and neither is the safer guess.
             if quiet and not loud and stream.pin != "digest":
                 proposed.append(_digest(stream, held))
@@ -255,9 +286,17 @@ class PinStream:
         before = (evidence.get("pin_before"), evidence.get("origin_before"))
         if (found.pin, found.pin_origin) != before:
             raise NotApplicable(CHANGED)
-        await set_stream_pin(
-            conn, stream_id, suggestion.proposal["pin"], now_ms, origin="suggestion"
-        )
+        # The producer's own question, asked again now: the owner may have acted on the stream's
+        # issues, its alerts aged out of the window, or retention been shortened since the night
+        # it was asked, and a skipped producer leaves its suggestions open.
+        pin = suggestion.proposal["pin"]
+        if not await _retained(conn):
+            raise NotApplicable(STALE)
+        held = (await _tally(conn, now_ms, stream_ids=[stream_id])).get(stream_id, _Tally())
+        quiet, loud = _conditions(held)
+        if (quiet, loud) != (pin == "digest", pin == "alert"):
+            raise NotApplicable(STALE)
+        await set_stream_pin(conn, stream_id, pin, now_ms, origin="suggestion")
         return {"pin": before[0], "origin": before[1]}
 
     async def undo(

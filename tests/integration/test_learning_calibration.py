@@ -19,6 +19,9 @@ from seed import DAY, MIN, Seed
 STILL_ALERT = (
     "Crashes, running out of memory, failing health checks and losing contact will still alert."
 )
+STALE = (
+    "What this was based on has changed since it was suggested, so the pin has been left as it is."
+)
 SKIPPED = (
     "Calibration needs 30 days of history. Keep runs and a resolved issue's history for at least "
     "30 days on the Watching page."
@@ -508,14 +511,17 @@ async def test_undo_refuses_when_the_pin_changed_since(
 
 async def test_undo_refuses_a_deleted_stream(engine: AsyncEngine, seed: Seed, now: int) -> None:
     source = await seed.source()
-    stream = await seed.stream(source, "app")
+    stream = await seed.stream(source, "app", pin="digest", pin_origin="suggestion")
+    # Not tied to the stream, since deleting a stream deletes the suggestions about it.
     loose = await seed.suggestion(
         KIND,
         "stream:loose",
+        status="accepted",
+        decided_ms=now,
         proposal={"pin": "digest"},
         evidence={"stream_id": stream, "pin_before": None, "origin_before": None},
+        applied={"pin": None, "origin": None},
     )
-    assert (await accept(engine, loose, await revision(engine, loose), now)).outcome is Outcome.DONE
     async with engine.begin() as conn:
         await conn.execute(sa.delete(schema.streams).where(schema.streams.c.id == stream))
     decided = await undo(engine, loose, await revision(engine, loose), now + 1)
@@ -523,6 +529,58 @@ async def test_undo_refuses_a_deleted_stream(engine: AsyncEngine, seed: Seed, no
         Outcome.NOT_APPLICABLE,
         "This can no longer be undone.",
     )
+
+
+async def refused(engine: AsyncEngine, suggestion_id: int, now_ms: int) -> None:
+    decided = await accept(engine, suggestion_id, await revision(engine, suggestion_id), now_ms)
+    assert (decided.outcome, decided.sentence) == (Outcome.NOT_APPLICABLE, STALE)
+
+
+async def test_accept_refuses_once_the_alerts_have_aged_out(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    _, stream, suggestion_id = await offered(engine, seed, now)
+    # The alerts were five days old when it was suggested.
+    await refused(engine, suggestion_id, now + 25 * DAY + 1)
+    assert await stream_pin(engine, stream) == (None, None)
+
+
+async def test_accept_refuses_when_the_owner_has_since_asked_for_alerts(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    source, stream, suggestion_id = await offered(engine, seed, now)
+    await pinned_alert(seed, source, stream, "a")
+    await pinned_alert(seed, source, stream, "b")
+    await refused(engine, suggestion_id, now)
+    assert await stream_pin(engine, stream) == (None, None)
+
+
+@pytest.mark.parametrize("setting", ["keep_runs_days", "keep_resolved_days"])
+async def test_accept_refuses_once_retention_is_under_30_days(
+    engine: AsyncEngine, seed: Seed, now: int, setting: str
+) -> None:
+    _, stream, suggestion_id = await offered(engine, seed, now)
+    async with engine.begin() as conn:
+        await set_pipeline_settings(conn, {setting: 29})
+    await refused(engine, suggestion_id, now)
+    assert await stream_pin(engine, stream) == (None, None)
+
+
+async def test_accept_refuses_an_alert_pin_when_an_issue_pin_was_cleared(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    first = await pinned_alert(seed, source, stream, "a")
+    await pinned_alert(seed, source, stream, "b")
+    [only] = await proposed(engine, now)
+    suggestion_id = await seed.suggestion(
+        KIND, only.dedupe_key, proposal=only.proposal, evidence=only.evidence, stream_id=stream
+    )
+    async with engine.begin() as conn:
+        assert await actions.set_pin(conn, first, None, now)
+    await refused(engine, suggestion_id, now + 1)
+    assert await stream_pin(engine, stream) == (None, None)
 
 
 def test_registered() -> None:
