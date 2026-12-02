@@ -83,7 +83,8 @@ async def _decide(
         raise HTTPException(status_code=404, detail=NO_SUCH)
     if decided.outcome is not Outcome.DONE or decided.suggestion is None:
         raise HTTPException(status_code=409, detail=decided.sentence)
-    # The row as the decision committed it: read again, it could already show a later decision.
+    # The row as the deciding transaction committed it. Not read again, since by now it could
+    # show a later decision.
     async with request.app.state.engine.connect() as conn:
         return JSONResponse((await _views(conn, [decided.suggestion]))[0])
 

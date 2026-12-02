@@ -652,6 +652,42 @@ async def test_a_failed_apply_after_another_tab_decided_is_wrong_state(
     assert await _status(engine, "k1") == [(Status.DISMISSED, NOW)]
 
 
+async def test_a_failed_apply_leaves_alone_a_suggestion_decided_and_undone_meanwhile(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Between the refused acceptance and its expiry, another tab dismisses the suggestion and
+    # undoes that, so it is open again: only its revision tells the expiry it is not the row the
+    # acceptance read.
+    suggestion_id = await seed.suggestion()
+    fake.fail_apply = NotApplicable("No.")
+    move = store._move
+
+    async def dismissed_and_undone_meanwhile(
+        conn: AsyncConnection, row_id: int, expected: Status, revision: int, **values: Any
+    ) -> Any:
+        if values.get("status") is Status.EXPIRED:
+            dismissed = await move(
+                conn, row_id, Status.OPEN, revision, status=Status.DISMISSED, decided_ms=NOW
+            )
+            assert dismissed is not None
+            await move(
+                conn,
+                row_id,
+                Status.DISMISSED,
+                dismissed.revision,
+                status=Status.OPEN,
+                decided_ms=None,
+            )
+        return await move(conn, row_id, expected, revision, **values)
+
+    monkeypatch.setattr(store, "_move", dismissed_and_undone_meanwhile)
+    decided = await store.accept(engine, suggestion_id, 0, NOW + 1)
+    assert decided == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_ACCEPT)
+    assert not await written(engine)
+    found = await _found(engine, suggestion_id)
+    assert (found.status, found.decided_ms, found.revision) == (Status.OPEN, None, 2)
+
+
 @pytest.mark.parametrize("step", [0, 1])
 async def test_an_undo_of_an_acceptance_that_was_undone_and_accepted_again_is_refused(
     engine: AsyncEngine, seed: Seed, fake: FakeApplier, step: int
