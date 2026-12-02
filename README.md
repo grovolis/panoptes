@@ -64,23 +64,23 @@ One image runs in two modes. The hub is the whole product: scheduler, pipeline, 
 
 ## What it sends off your network
 
-Panoptes makes outbound calls only to the sources, the model provider, the notification channels and the outside monitor you configure, with no telemetry and no update check. A fresh install sends nothing: no request goes to a model until you choose a provider for triage and, if it needs one, give it a key.
+Panoptes only connects to your sources, your model provider, your notification channels and, if you add one, an outside monitor. There is no telemetry and no update check. A fresh install sends nothing to a model until you choose a provider and give it a key.
 
-**When.** Once a provider is set up, each pass sends one request for each stream that has something to judge, at most four at a time. A request holds your notes about the setup if you wrote any, the stream's source, name and image, and for each problem its title, level, counts, times and a few sample lines with the lines around them. Panoptes's own instructions go with it and hold none of your data. Problems below the level the volume preset sends (unless their words read as a failure), problems you ignore and anything still in the learning period are not sent; under the thorough preset, the lines either side of a sample and problems a stream has never logged before go whatever their level. [docs/privacy.md](docs/privacy.md) lists exactly what is in a request.
+Once a provider is set up, each pass sends one request for each stream that has something worth judging. A request carries the stream's name, source and image, any notes you wrote about your setup, and for each problem its title, level, counts, times and a few redacted sample lines. Problems below the level your volume preset sends, problems you have ignored and anything from a source that is still learning are not sent, though Thorough also sends the first sighting of anything a stream has never logged before. [docs/privacy.md](docs/privacy.md) lists exactly what goes in a request.
 
-**Where.** To the address of the provider you chose and nowhere else. With a local provider (Ollama, LM Studio, llama.cpp or vLLM on your own network) it never leaves your network. With a cloud provider it goes over HTTPS to that provider, who handles it under its own terms. [docs/providers.md](docs/providers.md) lists the 18 presets, which are tested and which are community presets, and where each value came from.
+The request goes to your provider's address and nowhere else. With a local model (Ollama, LM Studio, llama.cpp or vLLM) it never leaves your network, and with a cloud provider it goes over HTTPS under that provider's terms. [docs/providers.md](docs/providers.md) lists the 18 presets.
 
-**What is held back.** Secrets such as tokens, passwords and keys are stripped from log lines before anything is stored or sent, at every level, by rules that recognise their shapes and the names they are logged under; a secret in a shape those rules do not know can still get through, and [docs/privacy.md](docs/privacy.md) says where. The Strict privacy level also replaces IP addresses, hostnames, email addresses and MAC addresses with stable placeholders that are mapped back locally. Strict does not hide container names or Home Assistant entity names; [docs/privacy.md](docs/privacy.md) says what each level sends and what Strict leaves in.
+Tokens, passwords and keys are stripped from log lines before anything is stored or sent. The rules know a lot of shapes and key names, but a secret in a shape they don't know can still get through, and the privacy page says where. If you want more hidden, the Strict privacy level also swaps IP addresses, hostnames, email addresses and MAC addresses for placeholders and maps them back locally. It leaves container names and Home Assistant entity names alone.
 
-**What it costs.** You pay your provider, per token, and what a pass costs depends on the model's price and on how much it finds. A volume preset (frugal, balanced, which is the default, or thorough) sets how often Panoptes reads and how much it sends, and a monthly cap in dollars, in tokens or both stops the model once the month's spend reaches it. Panoptes then carries on without the model: hard rules still alert, issues are still tracked, and what was left waiting is sent once the cap is raised or the month turns. Local providers cost nothing. Only Anthropic's prices are built in; for any other provider you enter the price yourself when you want a dollar cap. [docs/providers.md](docs/providers.md) explains how spend is counted.
+You pay your provider per token, so the cost depends on the model and on how much Panoptes finds. The volume preset (Frugal, Balanced or Thorough) sets how often it reads and how much it sends, and a monthly cap in dollars or tokens stops the model when the month's spend reaches it. Panoptes keeps working without it. Hard rules still alert, issues are still tracked, and the backlog is sent once the cap is raised or the month turns. Only Anthropic's prices are built in, so for a dollar cap on another provider you enter its price yourself.
 
-**Notifications.** Alerts, the daily digest and notices about Panoptes itself go only to the channels you add, each to the channels you assign it, and to nothing else; with no channel added, nothing is sent. An alert holds, for each problem, the stream and source it is on, the model's summary (or, without one, its title, which for a log problem is a redacted log line), the likely cause and the next step, and a link to the issue when you give the hub's address. The digest holds a line for each problem of the period, with its stream and its summary or title, or the model's three short texts about them, and counts for each source. A message never carries sample lines. A channel's address, with the password or token in it, is sealed at rest and sent only to that service. [docs/notifications.md](docs/notifications.md) says how each message is written and sent.
+Alerts, the digest and notices about Panoptes itself go only to the channels you add. They carry each problem's summary (or its redacted title when there is no model), where it is, the likely cause and the next step, but never sample lines. [docs/notifications.md](docs/notifications.md) shows how each message is written.
 
-**Seeing it first.** `panoptes run-once --dry-run` runs one pass and prints what it would have sent to the model, the instructions once and then each request's data, redacted and with the privacy level applied, without calling the model, using a key or changing your settings. It is otherwise a real pass: it reads the logs, so the next pass starts after them, and records and settles the issues it finds, most of which wait to be assessed in a real run; a hard rule still makes its alert in Panoptes's own words, but that alert is printed instead of sent, unless a running hub sends it first. The dry-run setting does the same for every pass of the hub, which logs each request at `INFO` instead of sending it, and each notification too, and can be turned on and off in Settings, under Dry run.
+To see all this before anything is sent, run `panoptes run-once --dry-run`. It does a real pass and prints each request it would have sent, redacted and with your privacy level applied, without calling the model. The Dry run page in Settings does the same for every pass of the hub, logging requests and notifications instead of sending them.
 
 ## Quick start
 
-On a machine with Docker and Docker Compose, in a new directory. This runs the `edge` image built from `main`, serves the web app over plain HTTP on port 7266 of every address the machine has, and mounts the Docker socket, so read the [security notes](#security-notes) before you leave it running:
+You need a machine with Docker and Docker Compose. In a new directory, run:
 
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/grovolis/panoptes/main/compose.yaml
@@ -88,16 +88,18 @@ docker compose up -d
 docker compose logs panoptes
 ```
 
-The log has a line that starts `Panoptes is not set up yet` with a setup code. Open `http://<the machine's address>:7266` and the setup wizard asks for it, so that only someone who can read the hub's log can make the account. The wizard makes the account with a password and an authenticator app, shows ten recovery codes to keep, and then asks whether to watch this machine's Docker, whether to add Home Assistant, which model provider to use, how much to send it and what to hide from it, and where to send alerts and the digest. Each of these can be skipped and set later under Settings.
+This runs the `edge` image built from `main`. It serves the web app over plain HTTP on port 7266 and mounts the Docker socket, so read the [security notes](#security-notes) before you leave it running.
+
+Look in the log for the line starting `Panoptes is not set up yet`, which holds a setup code. Open `http://<the machine's address>:7266` and the setup wizard asks for that code, so only someone who can read the log can create the account. You then choose a password, add an authenticator app and save ten recovery codes. After that the wizard asks about this machine's Docker, Home Assistant, a model provider, how much to send it and where alerts and the digest should go. You can skip any of these and set them later in Settings.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/setup-dark.png">
   <img src="docs/images/setup-light.png" alt="The first step of the setup wizard.">
 </picture>
 
-For its first three days (a setting under Watching) each host is learning: Panoptes lists what it finds but alerts only on crashes and health checks, so that it learns what is normal for you. The Learning page shows what it took as normal and lets you ignore noisy patterns before learning ends.
+For the first three days each host is learning. Panoptes records what it finds but only alerts on crashes and failed health checks while it works out what is normal for you. The Learning page shows what it has taken as normal, so you can ignore noisy patterns before learning ends.
 
-Plain HTTP on your own network is fine for trying it. To use it every day, serve it over HTTPS behind a reverse proxy, which is also what passkeys need, and keep it off the internet. [docs/sign-in.md](docs/sign-in.md) has Caddy and Traefik examples.
+Plain HTTP on your own network is fine for trying it out. For everyday use, put it behind a reverse proxy that serves HTTPS, which passkeys also need, and keep it off the internet. [docs/sign-in.md](docs/sign-in.md) has examples for Caddy and Traefik.
 
 ## Going further
 
@@ -129,10 +131,13 @@ The two reset commands are how you get back in after losing a password or an aut
 
 ### Security notes
 
-- **The Docker socket.** Panoptes reads Docker through its socket, which the Compose file mounts. Whatever can use the socket can see everything Docker knows, including every container's environment, and can also change containers: mounting it `:ro` does not make the API read-only. Panoptes only ever sends `GET` requests, but a flaw in it would have that reach. To narrow it, run a socket proxy that allows only `GET` requests and set `PANOPTES_DOCKER_HOST` to its address, such as `tcp://socket-proxy:2375`, instead of mounting the socket.
-- **The container.** It has a read-only root filesystem and keeps its data in the `panoptes-data` volume; a bind mount there must be writable by uid 10001. It starts as root with every capability dropped but `SETUID` and `SETGID`, only to join the group that owns the socket on your host, and switches to uid 10001 before it does anything else. Containers labelled `panoptes.ignore=true` are not read, and Panoptes never reads its own.
-- **The secret key.** Panoptes seals the secrets it keeps with a key it writes into the data volume. To keep a backup of the volume safe on its own, set `PANOPTES_SECRET_KEY` to at least 32 characters and keep it somewhere else; [docs/secrets.md](docs/secrets.md) explains the choice.
-- **Verifying an image.** Released images are signed and carry their build provenance and an SBOM; [SECURITY.md](SECURITY.md) has the commands to check them.
+Panoptes reads Docker through its socket, which the Compose file mounts. Anything that can use the socket can see every container's configuration, environment variables included, and can change containers too. Mounting it `:ro` doesn't make the API read-only. Panoptes only ever sends `GET` requests, but a flaw in it would have that same reach. To narrow it, run a socket proxy that allows only `GET` and point `PANOPTES_DOCKER_HOST` at it (for example `tcp://socket-proxy:2375`) instead of mounting the socket.
+
+The container has a read-only root filesystem and keeps its data in the `panoptes-data` volume. If you use a bind mount instead, uid 10001 must be able to write to it. It starts as root with every capability dropped except `SETUID` and `SETGID`, joins the group that owns the Docker socket, and switches to uid 10001 before it does anything else. It skips containers labelled `panoptes.ignore=true`, and never reads its own.
+
+The secrets Panoptes keeps are sealed with a key it writes into the data volume. If you want a backup of the volume to be safe on its own, set `PANOPTES_SECRET_KEY` to at least 32 characters and keep it somewhere else. [docs/secrets.md](docs/secrets.md) explains the trade-off.
+
+Released images are signed and carry their build provenance and an SBOM. [SECURITY.md](SECURITY.md) has the commands to check them.
 
 To stop it and remove its data:
 
