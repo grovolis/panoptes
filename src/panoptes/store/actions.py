@@ -8,7 +8,7 @@ committing between the read and the write can neither be undone by the action no
 import time
 from dataclasses import dataclass
 from enum import Enum, auto
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import and_, delete, func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -129,18 +129,28 @@ async def set_pin(conn: AsyncConnection, issue_id: int, pin: str | None, now_ms:
 
 
 async def set_stream_pin(
-    conn: AsyncConnection, stream_id: int, pin: str | None, now_ms: int, *, origin: str = "owner"
+    conn: AsyncConnection,
+    stream_id: int,
+    pin: str | None,
+    now_ms: int,
+    *,
+    origin: Literal["owner", "suggestion"] = "owner",
 ) -> bool:
     """Pin every issue of a stream, unless the issue has a pin of its own; whether the stream
     exists. A pin the owner sets by hand takes the place of a suggested one, so that what the
     owner chose is never taken for the hub's."""
+    # The write lock first, as `_lock` takes it, so that a commit between the read and the write
+    # cannot fail this one.
+    locked = await conn.execute(
+        update(streams).where(streams.c.id == stream_id).values(id=streams.c.id)
+    )
+    if locked.rowcount == 0:
+        return False
     found = (
         await conn.execute(
             select(streams.c.pin, streams.c.pin_origin).where(streams.c.id == stream_id)
         )
-    ).first()
-    if found is None:
-        return False
+    ).one()
     wanted = None if pin is None else origin
     if (found.pin, found.pin_origin) != (pin, wanted):
         await conn.execute(

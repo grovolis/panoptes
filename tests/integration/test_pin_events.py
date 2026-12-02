@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 import sqlalchemy as sa
@@ -51,10 +51,14 @@ async def origin(engine: AsyncEngine, stream_id: int) -> str | None:
 
 
 async def stream_pin(
-    engine: AsyncEngine, stream_id: int, pin: str | None, now_ms: int = NOW, **kw: str
+    engine: AsyncEngine,
+    stream_id: int,
+    pin: str | None,
+    now_ms: int = NOW,
+    origin: Literal["owner", "suggestion"] = "owner",
 ) -> None:
     async with engine.begin() as conn:
-        assert await actions.set_stream_pin(conn, stream_id, pin, now_ms, **kw)
+        assert await actions.set_stream_pin(conn, stream_id, pin, now_ms, origin=origin)
 
 
 async def test_an_issue_pin_records_who_and_what_it_replaced(seed: Seed) -> None:
@@ -166,3 +170,28 @@ async def test_pin_changes_are_not_told_to_the_model_nor_shown(seed: Seed) -> No
     assert [a.text for a in dashboard.activity if a.kind == "change"] == [
         "app was started as a new container"
     ]
+
+
+async def test_a_stream_pin_takes_the_write_lock_before_it_reads(seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    statements: list[str] = []
+
+    def record(conn: Any, cursor: Any, statement: str, *rest: Any) -> None:
+        statements.append(statement.split()[0].upper())
+
+    # A read before the first write fails at once, not after a wait, if another connection
+    # commits in between.
+    sa.event.listen(seed.engine.sync_engine, "before_cursor_execute", record)
+    try:
+        await stream_pin(seed.engine, stream, "digest")
+    finally:
+        sa.event.remove(seed.engine.sync_engine, "before_cursor_execute", record)
+    assert statements[0] == "UPDATE"
+    assert statements.index("UPDATE") < statements.index("SELECT")
+
+
+async def test_pinning_a_stream_that_is_not_there_is_refused(seed: Seed) -> None:
+    async with seed.engine.begin() as conn:
+        assert not await actions.set_stream_pin(conn, 999, "digest", NOW)
+    assert await pin_changes(seed.engine, 999) == []
