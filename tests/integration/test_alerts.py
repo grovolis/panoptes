@@ -304,7 +304,7 @@ async def test_stream_pinned_ignore_after_verdict_not_alerted(
     worker = await place.stream("worker")
     await place.alerting(worker, "ERROR first")
     async with engine.begin() as conn:
-        assert await actions.set_stream_pin(conn, worker, "ignore")
+        assert await actions.set_stream_pin(conn, worker, "ignore", T)
     assert (await plan(engine)).dropped == 1
 
 

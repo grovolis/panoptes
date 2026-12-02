@@ -117,6 +117,8 @@ streams = Table(
     Column("checkpoint", Text),
     # The owner's `alert`, `digest` or `ignore` for every issue of the stream.
     Column("pin", Text),
+    # `owner` or `suggestion`: who set the pin, null exactly when there is none.
+    Column("pin_origin", Text),
     UniqueConstraint("source_id", "key", name="uq_streams_source_id_key"),
     sqlite_autoincrement=True,
 )
@@ -137,7 +139,8 @@ stream_changes = Table(
     Column("stream_id", Integer, _fk("streams.id"), nullable=False),
     Column("at_ms", BigInteger, nullable=False),
     # `created` or `image_changed` for a container, `updated` (with `from` and `to` in the
-    # detail) for a stream that is not one, or `checkpoint_reset`.
+    # detail) for a stream that is not one, `checkpoint_reset`, or `pinned` (with `pin`, `from`
+    # and `by`), which is the pin's own record and is told to no one.
     Column("kind", Text, nullable=False),
     Column("detail", JSON, nullable=False),
     Index("ix_stream_changes_stream_id", "stream_id"),

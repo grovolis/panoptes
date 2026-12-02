@@ -62,6 +62,8 @@ class Seed:
             "last_event_ms": self.now_ms - 2 * MIN,
             "checkpoint": "{}",
         }
+        if values.get("pin") is not None:
+            row["pin_origin"] = "owner"
         return await self.insert(schema.streams, **(row | values))
 
     async def issue(self, source_id: int, stream_id: int | None, title: str, **values: Any) -> int:

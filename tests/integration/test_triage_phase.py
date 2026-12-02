@@ -534,7 +534,7 @@ async def test_muted_and_pinned_ignore_are_not_sent(world: World) -> None:
     async with world.engine.begin() as conn:
         assert await actions.set_mute(conn, muted.id, T0 + DAY, now_ms=T0)
         assert await actions.set_pin(conn, pinned.id, "ignore", T0)
-        assert await actions.set_stream_pin(conn, await world.stream_id("noisy"), "ignore")
+        assert await actions.set_stream_pin(conn, await world.stream_id("noisy"), "ignore", T0)
     await world.configure()
     s = await world.run(T0 + 5 * MIN)
     assert s.errors == () and world.model.requests == []
@@ -563,7 +563,7 @@ async def test_stream_pin_alert_overrides_the_model(world: World) -> None:
     world.add("app", [err("app lost its cache")])
     await world.run(T0)
     async with world.engine.begin() as conn:
-        assert await actions.set_stream_pin(conn, await world.stream_id("app"), "alert")
+        assert await actions.set_stream_pin(conn, await world.stream_id("app"), "alert", T0)
     await world.configure()
     world.model.script(Verdicts([verdict("g1", "ignore")]))
     s = await world.run(T0 + 5 * MIN)

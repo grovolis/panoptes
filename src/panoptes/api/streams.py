@@ -24,6 +24,6 @@ class StreamPin(BaseModel):
 async def pin(request: Request, stream_id: str, body: StreamPin) -> JSONResponse:
     wanted = path_id(stream_id, NO_SUCH_STREAM)
     async with request.app.state.engine.begin() as conn:
-        if not await actions.set_stream_pin(conn, wanted, body.pin):
+        if not await actions.set_stream_pin(conn, wanted, body.pin, request.app.state.clock()):
             raise HTTPException(status_code=404, detail=NO_SUCH_STREAM)
     return JSONResponse({"id": wanted, "pin": body.pin})

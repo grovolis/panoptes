@@ -41,7 +41,7 @@ def set_revision(db: Path, revision: str) -> None:
 def test_creates_database_at_head(tmp_path: Path) -> None:
     db = tmp_path / "panoptes.db"
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0021"
+    assert current_revision(db) == "0022"
 
 
 def test_is_idempotent(tmp_path: Path) -> None:
@@ -667,6 +667,40 @@ def test_existing_rules_are_counted_from_the_upgrade(tmp_path: Path) -> None:
         assert conn.execute("SELECT value FROM ignore_rules ORDER BY id").fetchall() == [
             ("job",),
             ("x",),
+        ]
+
+
+def test_existing_stream_pins_are_the_owners_and_downgrading_drops_the_origin(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0021")
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute(
+            "INSERT INTO sources (id, kind, name, config, enabled, created_ms, learning_until_ms) "
+            "VALUES (1, 'docker_local', 'nas', '{}', 1, 1, 1)"
+        )
+        for name, pin in (("pinned", "digest"), ("plain", None)):
+            conn.execute(
+                "INSERT INTO streams (source_id, key, name, container_id, image, image_id, "
+                "created_ms, log_driver, status, restart_count, restart_samples, first_seen_ms, "
+                "last_listed_ms, pin) VALUES (1, ?, ?, 'c', 'i', 'd', 1, 'json-file', 'running', "
+                "0, '[]', 1, 1, ?)",
+                (name, name, pin),
+            )
+    upgrade_to_head(db, KEY)
+    with closing(sqlite3.connect(db)) as conn:
+        assert conn.execute("SELECT name, pin, pin_origin FROM streams ORDER BY id").fetchall() == [
+            ("pinned", "digest", "owner"),
+            ("plain", None, None),
+        ]
+    command.downgrade(_config(db, KEY), "0021")
+    with closing(sqlite3.connect(db)) as conn:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(streams)")}
+        assert "pin_origin" not in columns
+        assert conn.execute("SELECT name, pin FROM streams ORDER BY id").fetchall() == [
+            ("pinned", "digest"),
+            ("plain", None),
         ]
 
 

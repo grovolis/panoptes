@@ -1121,6 +1121,7 @@ async def _activity(conn: AsyncConnection, found: list[_Source], now_ms: int) ->
     changes = await conn.execute(
         select(s.at_ms, s.kind, streams.c.name, s.detail)
         .join(streams, streams.c.id == s.stream_id)
+        .where(s.kind != "pinned")
         .order_by(s.at_ms.desc(), s.id.desc())
         .limit(MAX_ACTIVITY)
     )
@@ -2148,6 +2149,7 @@ async def issue_detail(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> 
                 select(ch.at_ms, ch.kind, ch.detail)
                 .where(
                     ch.stream_id == row.stream_id,
+                    ch.kind != "pinned",
                     ch.at_ms >= row.first_seen_ms - CHANGES_BEFORE_MS,
                 )
                 .order_by(ch.at_ms.desc(), ch.id.desc())

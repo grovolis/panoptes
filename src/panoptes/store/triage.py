@@ -35,8 +35,9 @@ _UNSETTLED = (str(Status.NEW), str(Status.RETURNED))
 _PENDING = tuple(str(status) for status in AWAITING_VERDICT)
 # Far above what a small setup has waiting; the rest wait for a later pass.
 MAX_PENDING = 10_000
-# Panoptes's own bookkeeping, which says nothing about why something broke.
-_UNTOLD_CHANGES = ("checkpoint_reset",)
+# Panoptes's own bookkeeping, and the owner's choices, which say nothing about why something
+# broke.
+_UNTOLD_CHANGES = ("checkpoint_reset", "pinned")
 
 
 @dataclass(frozen=True)
