@@ -1217,9 +1217,23 @@ async def read_needs(conn: AsyncConnection, *, now_ms: int, limit: int) -> tuple
 
 
 async def need_issue_ids(conn: AsyncConnection, *, now_ms: int) -> set[int]:
-    """Every issue among the needs, the folded and those past any limit of rows included."""
+    """Every issue among the needs, the folded and those past any limit of rows included. An
+    unreachable source's own issue is one: the needs filter leaves it out of the ranks, since the
+    source's row stands for it, and that row carries it."""
     q = _needs_query(now_ms)
-    rows = await conn.execute(select(q.c.id).where(q.c.rank.is_not(None)))
+    ranked = set((await conn.execute(select(q.c.id).where(q.c.rank.is_not(None)))).scalars())
+    first = (await _all_needs(conn, await _sources(conn), now_ms)).first
+    return ranked | {need.issue_id for need in first if need.issue_id is not None}
+
+
+async def can_wait_issue_ids(conn: AsyncConnection, *, now_ms: int) -> set[int]:
+    """Every issue the dashboard counts as able to wait."""
+    joined = issues.join(sources, sources.c.id == issues.c.source_id).outerjoin(
+        streams, streams.c.id == issues.c.stream_id
+    )
+    rows = await conn.execute(
+        select(issues.c.id).select_from(joined).where(*can_wait_filter(now_ms))
+    )
     return set(rows.scalars())
 
 

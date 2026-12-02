@@ -53,6 +53,8 @@ CAP_TITLE = "Spending cap reached"
 # Priced at claude-haiku-5-5, 8 000 and 2 000 micro-dollars: a cent, the smallest cap there is.
 ONE_CENT = {"input_tokens": 80_000, "output_tokens": 4_000}
 HOSTILE = "<b>crasher</b> exits at once @everyone"
+# The error's assessment, which the digest email shows as a need's title.
+HOSTILE_NEED = "Synthetic problem one. <b>crasher</b> @everyone"
 SUMMARY = {
     "broke": HOSTILE,
     "still_broken": "The app still cannot open its database.",
@@ -304,7 +306,7 @@ async def test_the_owner_is_told_of_a_crash_a_digest_and_the_cap(
     crasher = fake.add(FakeContainer(id="0c" * 32, name="crasher", status="exited", exit_code=1))
     provider.script(
         WithUsage(
-            Verdicts([verdict("g1", "Synthetic problem one."), verdict("g2", "Synthetic two.")]),
+            Verdicts([verdict("g1", HOSTILE_NEED), verdict("g2", "Synthetic two.")]),
             ONE_CENT,
         )
     )
@@ -370,9 +372,11 @@ async def test_the_owner_is_told_of_a_crash_a_digest_and_the_cap(
     [_, digest_mail] = mail.messages
     body = html_of(digest_mail)
     assert "need you" in digest_mail["Subject"] and "bgcolor=" in body
-    assert "crasher</b>" not in body and "crasher&lt;/b&gt;" not in body
-    for text in (SUMMARY["still_broken"], SUMMARY["can_wait"]):
-        assert html.escape(text) not in body
+    # The need's title is from the model, so it is escaped and its mention broken.
+    assert html.escape(HOSTILE_NEED.replace("@", "@\u200b"), quote=True) in body
+    assert "<b>crasher</b>" not in body
+    for text in (HOSTILE, SUMMARY["still_broken"], SUMMARY["can_wait"]):
+        assert html.escape(text.replace("@", "@\u200b"), quote=True) not in body
     [newest] = (await journey.read("/api/digests"))["digests"]
     assert (newest["kind"], newest["delivered"]) == ("summary", "sent")
     assert (newest["period_start_ms"], newest["period_end_ms"]) == (due - DAY, due)

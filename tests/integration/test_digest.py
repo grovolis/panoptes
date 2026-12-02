@@ -924,6 +924,56 @@ async def test_a_need_without_an_issue_makes_it_more_than_an_all_clear(
     )
 
 
+async def test_an_unreachable_sources_own_issue_is_a_need_and_never_waits(
+    engine: AsyncEngine, box: SecretBox, seed: Seed
+) -> None:
+    await notifications(engine)
+    await channel(engine, box)
+    far = await seed.source("far", unreachable_since_ms=T - 2 * H, last_error="Gone.")
+    await seed.observation(
+        far, None, "unreachable", title="The host cannot be reached", status="open"
+    )
+    await make_digest(engine, box, NOW, redactor=REDACTOR)
+    [digest] = await rows(engine, schema.digests)
+    assert [item["title"] for item in digest.items] == ["The host cannot be reached"]
+    message = await message_of(engine)
+    assert message.title == "Digest for 15 January 2027: 1 needs you"
+    assert [item.title for item in message.needs] == ["The host cannot be reached"]
+    assert message.subline is None
+    assert not any(section.text.startswith("Also") for section in message.sections)
+
+
+async def test_what_waits_is_what_the_dashboard_says_can_wait(
+    engine: AsyncEngine, box: SecretBox, seed: Seed
+) -> None:
+    await notifications(engine)
+    await channel(engine, box)
+    on = await seed.source("on")
+    off = await seed.source("off", enabled=False)
+    await seed.issue(on, None, "Backup ran slowly", status="open", severity="digest")
+    await seed.issue(off, None, "Old disk warning", status="open", severity="digest")
+    await make_digest(engine, box, NOW, redactor=REDACTOR)
+    [digest] = await rows(engine, schema.digests)
+    # The stored digest still lists both; only the message follows the dashboard.
+    assert len(digest.items) == 2
+    message = await message_of(engine)
+    assert message.subline == "1 can wait"
+    [also] = [section for section in message.sections if section.text.startswith("Also")]
+    assert also.text == "Also: Backup ran slowly."
+
+
+async def test_needs_are_sent_even_with_the_all_clear_off(
+    engine: AsyncEngine, box: SecretBox, seed: Seed
+) -> None:
+    await notifications(engine, all_clear=False)
+    await channel(engine, box)
+    await seed.source("far", unreachable_since_ms=T - 10 * MIN, last_error="Gone.")
+    made = await make_digest(engine, box, NOW, redactor=REDACTOR)
+    assert made is not None and made.kind == "all_clear" and made.notification_id is not None
+    message = await message_of(engine)
+    assert message.title == "Digest for 15 January 2027: 1 needs you"
+
+
 async def test_a_quiet_digest_says_nothing_needs_you_with_its_strips(
     engine: AsyncEngine, box: SecretBox, seed: Seed
 ) -> None:
@@ -1055,15 +1105,16 @@ def test_the_digest_message_has_the_layouts_fields() -> None:
         more_lanes=2,
         hours=3,
         need_ids=frozenset({1, 40, 50}),
+        can_wait_ids=frozenset({2, 3, 4, 5, 6, 9}),
     )
-    m = digest_message("list", "15 January 2027", content, glance, None, "no_provider", None, BASE)
+    m = digest_message("list", "15 January 2027", content, glance, "no_provider", None, BASE)
     assert m.title == "Digest for 15 January 2027: 12 need you"
     assert m.headline == "12 need you."
     assert m.kicker == "15 January 2027 · last 24 hours"
     assert m.subline == "6 can wait · 2 cleared"
     assert m.needs == (
         Item("The web server lost its database.", "web on nas", "Serious", f"{BASE}/issues/1"),
-        Item(fold_label("7:repair:new", 3), "nas", "Came back", f"{BASE}/hosts/7"),
+        Item(fold_label("7:repair:new", 3), "nas", "Returned", f"{BASE}/hosts/7"),
         Item("The host cannot be reached", "nas", "Unreachable", f"{BASE}/hosts/7"),
         Item("ERROR four", "web on nas", "Urgent", f"{BASE}/issues/40"),
         Item("ERROR five", "web on nas", "Not assessed yet", f"{BASE}/issues/50"),
@@ -1084,7 +1135,7 @@ def test_the_digest_message_has_the_layouts_fields() -> None:
     assert m.link_text == "Open the full digest" and m.footer == FOOTER
     assert "channel takes the digest" in FOOTER and "Settings, Notifications" in FOOTER
     # Without the hub's address, nothing links; a summary made by the model gives no reason.
-    bare = digest_message("summary", "15 January 2027", content, glance, None, None, None, None)
+    bare = digest_message("summary", "15 January 2027", content, glance, None, None, None)
     assert all(item.link is None for item in bare.needs)
     assert not any("made as a list" in section.text for section in bare.sections)
 
@@ -1092,7 +1143,7 @@ def test_the_digest_message_has_the_layouts_fields() -> None:
 def test_one_more_source_and_one_need_are_singular() -> None:
     content = DigestInput(START, T, (digest_item(1, "new"),), {}, 0, 0, 0)
     glance = DigestGlance((need("new", "ERROR one", 1),), 1, (), 1, 24, frozenset({1}))
-    m = digest_message("list", "15 January 2027", content, glance, None, None, None, None)
+    m = digest_message("list", "15 January 2027", content, glance, None, None, None)
     assert (m.title, m.headline) == ("Digest for 15 January 2027: 1 needs you", "1 needs you.")
     assert m.lane_notes == ("And 1 more source.",) and m.subline is None
 
@@ -1103,7 +1154,7 @@ def test_one_more_source_and_one_need_are_singular() -> None:
 )
 def test_the_period_is_named_in_hours_or_days(hours: int, words: str) -> None:
     content = DigestInput(T - hours * H, T, (), {}, 0, 0, 0)
-    m = digest_message("all_clear", "15 January 2027", content, QUIET, None, None, None, None)
+    m = digest_message("all_clear", "15 January 2027", content, QUIET, None, None, None)
     assert m.kicker == f"15 January 2027 · {words}"
 
 
@@ -1325,7 +1376,7 @@ def test_the_list_bounds_windows_and_events_and_names_a_count_of_one() -> None:
     content = DigestInput(
         START, T, (), {}, 0, 0, 0, tuple([found(1, events=7)] + [found(n) for n in range(2, 13)])
     )
-    m = digest_message("list", "15 January 2027", content, QUIET, None, "no_provider", None, None)
+    m = digest_message("list", "15 January 2027", content, QUIET, "no_provider", None, None)
     assert m.headline == "Nothing needs you."
     lines = list(m.lane_notes)
     assert lines[0].startswith("◆ ") and lines[0].endswith(
@@ -1344,7 +1395,7 @@ def test_one_more_window_and_one_more_change_are_singular() -> None:
     content = DigestInput(
         START, T, (), {}, 0, 0, 0, tuple([found(1, events=6)] + [found(n) for n in range(2, 12)])
     )
-    m = digest_message("list", "15 January 2027", content, QUIET, None, "no_provider", None, None)
+    m = digest_message("list", "15 January 2027", content, QUIET, "no_provider", None, None)
     lines = list(m.lane_notes)
     assert lines[0].endswith("; 1 more change. 1 issue followed, 0 stopped.")
     assert "And 1 more maintenance window." in lines
@@ -1354,9 +1405,7 @@ def one_window(*events: EventRef) -> tuple[DigestWindow, ...]:
     return (DigestWindow(1, events, 4, 3, 1, 1),)
 
 
-def test_the_windows_are_noted_under_the_strips_and_the_models_texts_left_out() -> None:
-    from panoptes.digest.request import DigestSummary
-
+def test_the_windows_are_noted_under_the_strips() -> None:
     content = DigestInput(
         START,
         T,
@@ -1368,13 +1417,11 @@ def test_the_windows_are_noted_under_the_strips_and_the_models_texts_left_out() 
         one_window(EventRef("docker_restarted", T, 1, "alpha", {})),
     )
     glance = DigestGlance((), 0, (), 3, 24)
-    summary = DigestSummary("The web server broke.", "", "")
-    m = digest_message("summary", "15 January 2027", content, glance, summary, None, None, None)
+    m = digest_message("summary", "15 January 2027", content, glance, None, None, None)
     assert m.lane_notes == (
         "◆ Docker restarted, or alpha rebooted. 4 issues followed, 3 stopped.",
         "And 3 more sources.",
     )
-    assert not any("broke" in section.text for section in m.sections)
 
 
 def test_a_digest_of_maintenance_alone_has_no_table_of_counts() -> None:
@@ -1388,14 +1435,14 @@ def test_a_digest_of_maintenance_alone_has_no_table_of_counts() -> None:
         2,
         one_window(EventRef("docker_restarted", T, 1, "alpha", {})),
     )
-    m = digest_message("list", "15 January 2027", content, QUIET, None, "no_provider", None, None)
+    m = digest_message("list", "15 January 2027", content, QUIET, "no_provider", None, None)
     assert m.counts == ()
     # What was left out still says so, as a line of its own.
     assert Section(None, "Not listed: 2 found while learning.", False) in m.sections
     html = render(m, "html")[1]
     assert "<th" not in html and "Source" not in html
     quiet = DigestInput(START, T, (), {}, 0, 0, 0, content.maintenance)
-    bare = digest_message("list", "15 January 2027", quiet, QUIET, None, "no_provider", None, None)
+    bare = digest_message("list", "15 January 2027", quiet, QUIET, "no_provider", None, None)
     assert bare.counts == () and "Not listed" not in render(bare, "text")[1]
 
 
@@ -1412,7 +1459,7 @@ def test_a_hostile_host_in_a_window_is_escaped(fmt: Any) -> None:
         0,
         one_window(EventRef("docker_restarted", T, 1, hostile, {})),
     )
-    m = digest_message("list", "15 January 2027", content, QUIET, None, "no_provider", None, None)
+    m = digest_message("list", "15 January 2027", content, QUIET, "no_provider", None, None)
     body = render(m, fmt)[1]
     # Whatever the format reads as a link, the host's text is never one.
     assert "<a " not in body

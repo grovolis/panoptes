@@ -59,7 +59,14 @@ from panoptes.store.notify import (
     create_notification,
     get_notification_settings,
 )
-from panoptes.store.views import Need, need_issue_ids, read_lanes, read_needs, source_states
+from panoptes.store.views import (
+    Need,
+    can_wait_issue_ids,
+    need_issue_ids,
+    read_lanes,
+    read_needs,
+    source_states,
+)
 from panoptes.triage.privacy import Placeholders, TooManyPlaceholders, build_hidden
 from panoptes.triage.request import BuiltRequest, StreamRef
 
@@ -73,13 +80,13 @@ MAX_LANE_ROWS = 12
 # Said only when nothing else would be, since a channel refuses a message with no body.
 ALL_CLEAR_TEXT = "Nothing to report for this period."
 LINK_TEXT = "Open the full digest"
-# A need's reason in words, cased as the web app's `states.ts` writes them on the dashboard.
+# A need's reason in words, as the web app's `states.ts` writes them on the dashboard.
 _SEEN = {
     "unreachable": "Unreachable",
     "hard_rule": "Serious",
     "urgent": "Urgent",
     "worse": "Worse",
-    "returned": "Came back",
+    "returned": "Returned",
     "new": "New",
     "untriaged": "Not assessed yet",
     "unread": "Not read",
@@ -152,7 +159,12 @@ TELL_AFTER_ATTEMPTS = 3
 class DigestGlance:
     """The dashboard as it stood at the end of the period: its needs, at most `MAX_NEED_ROWS` of
     them, and their total; a strip of `hours` for each enabled source, at most `MAX_LANE_ROWS`,
-    and how many more there are; and every issue among the needs, so that the rest can wait."""
+    and how many more there are.
+
+    The two sets of issue ids decide what the message says can wait: an item is listed there only
+    when it is in `can_wait_ids` and not in `need_ids`. Five rows cannot say which issues are
+    needs, since a fold has no issue id and needs past the fifth are not there, so a glance built
+    by hand without the sets says nothing can wait."""
 
     needs: Sequence[Need]
     total: int
@@ -160,6 +172,7 @@ class DigestGlance:
     more_lanes: int
     hours: int
     need_ids: frozenset[int] = frozenset()
+    can_wait_ids: frozenset[int] = frozenset()
 
 
 @dataclass
@@ -252,7 +265,8 @@ async def make_digest(
             made.kind,
             made.summary,
             made.reason,
-            notify=made.kind != "all_clear" or settings.all_clear,
+            # Needs at the period's end make it more than an all-clear, whatever it reported.
+            notify=made.kind != "all_clear" or settings.all_clear or made.glance.total > 0,
         )
     except Exception as exc:
         await _failed(engine, attempts, exc, now_ms)
@@ -331,6 +345,7 @@ async def _glance(conn: AsyncConnection, content: DigestInput) -> DigestGlance:
         more_lanes=max(0, len(rows) - MAX_LANE_ROWS),
         hours=hours,
         need_ids=frozenset(await need_issue_ids(conn, now_ms=end_ms)),
+        can_wait_ids=frozenset(await can_wait_issue_ids(conn, now_ms=end_ms)),
     )
 
 
@@ -526,9 +541,7 @@ async def _store(
         if notify:
             link = None if settings.base_url is None else f"{settings.base_url}/digests/{digest_id}"
             date = date_text(content.end_ms, settings.digest_timezone)
-            message = digest_message(
-                kind, date, content, glance, summary, reason, link, settings.base_url
-            )
+            message = digest_message(kind, date, content, glance, reason, link, settings.base_url)
             notification_id = await create_notification(
                 conn,
                 "digest",
@@ -632,7 +645,6 @@ def digest_message(
     date: str,
     content: DigestInput,
     glance: DigestGlance,
-    summary: DigestSummary | None,
     reason: str | None,
     link: str | None,
     base_url: str | None,
@@ -646,7 +658,9 @@ def digest_message(
     waiting = [
         item
         for item in content.items
-        if item.category != "fixed" and item.issue_id not in glance.need_ids
+        if item.category != "fixed"
+        and item.issue_id in glance.can_wait_ids
+        and item.issue_id not in glance.need_ids
     ]
     cleared = sum(item.category == "fixed" for item in content.items)
     total = glance.total

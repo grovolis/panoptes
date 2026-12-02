@@ -18,10 +18,12 @@ from panoptes.store.views import (
     Need,
     Ref,
     Totals,
+    can_wait_issue_ids,
     hosts_fold_key,
     issue_detail,
     issue_row,
     list_issues,
+    need_issue_ids,
     read_dashboard,
     read_needs,
     source_states,
@@ -1207,6 +1209,25 @@ async def test_read_needs_keeps_the_total_past_its_limit(seed: Seed) -> None:
         needs, total = await read_needs(conn, now_ms=seed.now_ms, limit=1)
     assert len(needs) == 1
     assert total == 7
+
+
+async def test_the_need_and_can_wait_ids_are_the_dashboards(seed: Seed) -> None:
+    await seed_every_kind_of_need(seed)
+    far = await seed.source("down", unreachable_since_ms=seed.now_ms - 2 * H)
+    # The source's row stands for its own issue, which the row carries.
+    own = await seed.observation(far, None, "unreachable", status="open")
+    near = await seed.source("calm")
+    waits = await seed.issue(near, None, "ERROR slow", status="open", severity="digest")
+    off = await seed.source("off", enabled=False)
+    await seed.issue(off, None, "ERROR old", status="open", severity="digest")
+    d = await dashboard(seed)
+    async with seed.engine.connect() as conn:
+        needs = await need_issue_ids(conn, now_ms=seed.now_ms)
+        waiting = await can_wait_issue_ids(conn, now_ms=seed.now_ms)
+    assert own in needs and own not in waiting
+    assert {n.issue_id for n in d.needs if n.issue_id is not None} <= needs
+    assert len(needs) == d.verdict.needs - 2
+    assert waiting == {waits}
 
 
 async def page_of(seed: Seed, **query: Any) -> IssuePage:
