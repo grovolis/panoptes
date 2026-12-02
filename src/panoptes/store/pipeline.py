@@ -285,8 +285,8 @@ async def save_stream(
 
 
 def _watched_again(existing: Any, info: StreamInfo, error: str | None, now_ms: int) -> bool:
-    """Whether the stream's logs can be read again after a time they could not, which says
-    nothing about whether its rules are still needed."""
+    """Whether the stream is back in view after a time it was not, which says nothing about
+    whether its rules are still needed."""
     if existing.gone:
         return True
     # An owner's choice, not a blip, so there is no grace as there is for a failing read.
