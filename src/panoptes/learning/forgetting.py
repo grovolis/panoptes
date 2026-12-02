@@ -1,3 +1,4 @@
+from collections.abc import Collection
 from typing import Any
 
 from sqlalchemy import and_, delete, func, insert, or_, select, update
@@ -32,6 +33,10 @@ DELETED_ONE = "This ignore rule has already been deleted."
 DELETED_ALL = "These ignore rules have already been deleted."
 MATCHED_SINCE = "This ignore rule has matched since this was suggested."
 SEEN_AGAIN = "It has been seen again since this was suggested, so its rules are in use."
+NOT_QUIET = (
+    "Its logs have not been read for long enough since this was suggested to tell whether it is "
+    "still needed."
+)
 
 
 def _cut(text: str) -> str:
@@ -54,14 +59,19 @@ def _gone_title(name: str, count: int) -> str:
     return f"Delete the {count} ignore rules for {_cut(name)}"
 
 
-async def _gone(conn: AsyncConnection, now_ms: int) -> list[Proposed]:
+async def _gone(
+    conn: AsyncConnection, now_ms: int, *, stream_id: int | None = None
+) -> list[Proposed]:
     s, r = streams.c, ignore_rules.c
-    rows = await conn.execute(
+    query = (
         select(s.id, s.source_id, s.name, s.last_listed_ms, r.id.label("rule_id"))
         .join(ignore_rules, r.stream_id == s.id)
         .where(s.gone, s.last_listed_ms <= now_ms - GONE_DAYS * DAY_MS)
         .order_by(s.id, r.id)
     )
+    if stream_id is not None:
+        query = query.where(s.id == stream_id)
+    rows = await conn.execute(query)
     by_stream: dict[int, list[Any]] = {}
     for row in rows:
         by_stream.setdefault(row.id, []).append(row)
@@ -90,7 +100,9 @@ async def _gone(conn: AsyncConnection, now_ms: int) -> list[Proposed]:
     return proposed
 
 
-async def _silent(conn: AsyncConnection, now_ms: int) -> list[Proposed]:
+async def _silent(
+    conn: AsyncConnection, now_ms: int, *, rule_ids: Collection[int] | None = None
+) -> list[Proposed]:
     r, s, src = ignore_rules.c, streams.c, sources.c
     cutoff = now_ms - QUIET_DAYS * DAY_MS
     # The latest of the three, since a count restarted when the stream could be read again
@@ -123,7 +135,7 @@ async def _silent(conn: AsyncConnection, now_ms: int) -> list[Proposed]:
         issues.c.stream_id == r.stream_id,
         issues.c.key == r.value,
     )
-    rows = await conn.execute(
+    query = (
         select(
             r.id,
             r.kind,
@@ -147,6 +159,9 @@ async def _silent(conn: AsyncConnection, now_ms: int) -> list[Proposed]:
         )
         .order_by(r.id, issues.c.id)
     )
+    if rule_ids is not None:
+        query = query.where(r.id.in_(list(rule_ids)))
+    rows = await conn.execute(query)
     proposed: dict[int, Proposed] = {}
     for row in rows:
         if row.id in proposed:
@@ -200,12 +215,14 @@ class RuleDeletion:
             for row in rows
         ):
             raise NotApplicable(MATCHED_SINCE)
-        if whole_stream and suggestion.stream_id is not None:
-            gone = await conn.scalar(
-                select(streams.c.gone).where(streams.c.id == suggestion.stream_id)
-            )
-            if gone is False:
+        # The producer's own test, asked again now: the rule's quiet time may have started again,
+        # or its stream come back and gone again, since the suggestion was made.
+        if whole_stream:
+            stream_id = int(suggestion.dedupe_key.removeprefix("stream:"))
+            if not await _gone(conn, now_ms, stream_id=stream_id):
                 raise NotApplicable(SEEN_AGAIN)
+        elif not await _silent(conn, now_ms, rule_ids=wanted):
+            raise NotApplicable(NOT_QUIET)
         await conn.execute(
             delete(ignore_rules).where(ignore_rules.c.id.in_([row.id for row in rows]))
         )

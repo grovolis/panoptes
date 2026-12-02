@@ -364,6 +364,63 @@ async def test_accept_refuses_a_rule_that_matched_since(
     assert (await suggestion(engine, f"rule:{rule_id}"))[1] is Status.EXPIRED
 
 
+async def test_accept_refuses_a_rule_on_a_stream_that_matched_since(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    source = await seed.source()
+    rule_id = await rule(seed, stream_id=await seed.stream(source, "app"))
+    await run_producers(engine, now, [FORGETTING])
+    suggestion_id, _ = await suggestion(engine, f"rule:{rule_id}")
+    async with engine.begin() as conn:
+        await store.note_rule_matches(conn, {rule_id: 1}, now + 1)
+    decided = await accept(engine, suggestion_id, now + 2)
+    assert decided.sentence == "This ignore rule has matched since this was suggested."
+    assert rule_id in await rules(engine)
+
+
+async def test_accept_refuses_a_rule_whose_host_was_turned_off_and_on_since(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    source = await seed.source()
+    rule_id = await rule(seed, stream_id=await seed.stream(source, "app"))
+    await run_producers(engine, now, [FORGETTING])
+    suggestion_id, _ = await suggestion(engine, f"rule:{rule_id}")
+    async with engine.begin() as conn:
+        await store.set_source_enabled(conn, source, False, now + 1)
+    async with engine.begin() as conn:
+        await store.set_source_enabled(conn, source, True, now + 2)
+    held = await rules(engine)
+    decided = await accept(engine, suggestion_id, now + 3)
+    assert (decided.outcome, decided.sentence) == (
+        Outcome.NOT_APPLICABLE,
+        "Its logs have not been read for long enough since this was suggested to tell whether "
+        "it is still needed.",
+    )
+    assert await rules(engine) == held
+    assert (await suggestion(engine, f"rule:{rule_id}"))[1] is Status.EXPIRED
+
+
+async def test_accept_refuses_when_the_stream_came_back_and_went_again(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "old-app", gone=True, last_listed_ms=now - 40 * DAY)
+    await rule(seed, stream_id=stream)
+    await run_producers(engine, now, [FORGETTING])
+    suggestion_id, _ = await suggestion(engine, f"stream:{stream}")
+    async with engine.begin() as conn:
+        await store.save_stream(conn, source, *listed("old-app"), now + 1)
+    async with engine.begin() as conn:
+        await store.mark_gone(conn, source, [])
+    held = await rules(engine)
+    decided = await accept(engine, suggestion_id, now + 2)
+    assert (decided.outcome, decided.sentence) == (
+        Outcome.NOT_APPLICABLE,
+        "It has been seen again since this was suggested, so its rules are in use.",
+    )
+    assert await rules(engine) == held
+
+
 async def test_accept_refuses_when_the_rule_is_gone(
     engine: AsyncEngine, seed: Seed, now: int
 ) -> None:
