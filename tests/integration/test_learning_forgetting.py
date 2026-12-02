@@ -453,6 +453,24 @@ async def test_accept_refuses_a_rule_whose_host_was_turned_off_and_on_since(
     assert (await suggestion(engine, f"rule:{rule_id}"))[1] is Status.EXPIRED
 
 
+async def test_accept_refuses_unless_every_rule_is_still_unused(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    quiet = await rule(seed)
+    young = await rule(seed, value="refused", created_ms=now - 20 * DAY)
+    suggestion_id = await seed.suggestion(
+        KIND, "rule:pair", proposal={"delete_rules": [quiet, young]}
+    )
+    held = await rules(engine)
+    decided = await accept(engine, suggestion_id, now)
+    assert (decided.outcome, decided.sentence) == (
+        Outcome.NOT_APPLICABLE,
+        "Its logs have not been read for long enough since this was suggested to tell whether "
+        "it is still needed.",
+    )
+    assert await rules(engine) == held
+
+
 async def test_accept_refuses_when_the_stream_came_back_and_went_again(
     engine: AsyncEngine, seed: Seed, now: int
 ) -> None:

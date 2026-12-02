@@ -222,8 +222,10 @@ class RuleDeletion:
             stream_id = int(suggestion.dedupe_key.removeprefix("stream:"))
             if not await _gone(conn, now_ms, stream_id=stream_id):
                 raise NotApplicable(SEEN_AGAIN)
-        elif not await _silent(conn, now_ms, rule_ids=wanted):
-            raise NotApplicable(NOT_QUIET)
+        else:
+            silent = {p.rule_id for p in await _silent(conn, now_ms, rule_ids=wanted)}
+            if any(row.id not in silent for row in rows):
+                raise NotApplicable(NOT_QUIET)
         await conn.execute(
             delete(ignore_rules).where(ignore_rules.c.id.in_([row.id for row in rows]))
         )
