@@ -23,4 +23,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # Without its origin a suggested pin would read as the owner's, which outranks hard rules and
+    # observations; the log issues it lowered settle again on the next refresh of severities.
+    op.execute("UPDATE streams SET pin = NULL WHERE pin_origin = 'suggestion'")
     op.drop_column("streams", "pin_origin")

@@ -670,7 +670,7 @@ def test_existing_rules_are_counted_from_the_upgrade(tmp_path: Path) -> None:
         ]
 
 
-def test_existing_stream_pins_are_the_owners_and_downgrading_drops_the_origin(
+def test_existing_stream_pins_are_the_owners_and_downgrading_drops_suggested_pins(
     tmp_path: Path,
 ) -> None:
     db = tmp_path / "panoptes.db"
@@ -689,18 +689,26 @@ def test_existing_stream_pins_are_the_owners_and_downgrading_drops_the_origin(
                 (name, name, pin),
             )
     upgrade_to_head(db, KEY)
-    with closing(sqlite3.connect(db)) as conn:
+    with closing(sqlite3.connect(db)) as conn, conn:
         assert conn.execute("SELECT name, pin, pin_origin FROM streams ORDER BY id").fetchall() == [
             ("pinned", "digest", "owner"),
             ("plain", None, None),
         ]
+        conn.execute(
+            "INSERT INTO streams (source_id, key, name, container_id, image, image_id, "
+            "created_ms, log_driver, status, restart_count, restart_samples, first_seen_ms, "
+            "last_listed_ms, pin, pin_origin) VALUES (1, 'suggested', 'suggested', 'c', 'i', 'd', "
+            "1, 'json-file', 'running', 0, '[]', 1, 1, 'digest', 'suggestion')"
+        )
     command.downgrade(_config(db, KEY), "0021")
     with closing(sqlite3.connect(db)) as conn:
         columns = {row[1] for row in conn.execute("PRAGMA table_info(streams)")}
         assert "pin_origin" not in columns
+        # A suggested pin would otherwise become one the owner set, which outranks hard rules.
         assert conn.execute("SELECT name, pin FROM streams ORDER BY id").fetchall() == [
             ("pinned", "digest"),
             ("plain", None),
+            ("suggested", None),
         ]
 
 
