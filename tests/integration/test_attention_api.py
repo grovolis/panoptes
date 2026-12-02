@@ -33,6 +33,7 @@ async def test_attention_matches_the_dashboard(signed_in: AsyncClient, seed: See
         "last_run_ms": dashboard["verdict"]["last_run_ms"],
         "next_run_ms": dashboard["verdict"]["next_run_ms"],
         "interval_seconds": dashboard["interval_seconds"],
+        "suggestions": 0,
     }
     assert attention["needs"] == 2
 
@@ -48,3 +49,17 @@ async def test_attention_on_an_empty_hub(signed_in: AsyncClient) -> None:
 
 async def test_attention_needs_a_session(account: Owner, client: AsyncClient) -> None:
     assert (await client.get("/api/attention")).status_code == 401
+
+
+async def test_attention_counts_open_suggestions_without_raising_needs(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    before = (await signed_in.get("/api/attention")).json()
+    await seed.suggestion(key="a")
+    await seed.suggestion(key="b")
+    await seed.suggestion(key="c", status="dismissed", decided_ms=seed.now_ms)
+
+    after = (await signed_in.get("/api/attention")).json()
+
+    assert after["suggestions"] == 2
+    assert after["needs"] == before["needs"]

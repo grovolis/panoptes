@@ -31,6 +31,7 @@ from panoptes.api import (
     rebuild,
     setup,
     streams,
+    suggestions,
 )
 from panoptes.api import settings as settings_routes
 from panoptes.api import sources as source_routes
@@ -278,6 +279,7 @@ def create_app(
     app.include_router(logs.router)
     app.include_router(maintenance.router)
     app.include_router(streams.router)
+    app.include_router(suggestions.router)
     if settings.web_dir is not None:
         mount_web(app, settings.web_dir)
     return app

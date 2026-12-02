@@ -8,7 +8,7 @@ from sqlalchemy import Row, delete, func, insert, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from panoptes.db.schema import suggestions
+from panoptes.db.schema import sources, streams, suggestions
 
 DAY_MS = 86_400_000
 
@@ -385,3 +385,24 @@ async def _undo(conn: AsyncConnection, suggestion_id: int, now_ms: int) -> Decid
     elif not await _reopen(conn, suggestion_id, Status.DISMISSED, now_ms):
         return Decided(Outcome.WRONG_STATE, WRONG_STATE_UNDO)
     return Decided(Outcome.DONE)
+
+
+async def names(
+    conn: AsyncConnection, shown: Sequence[Suggestion]
+) -> tuple[dict[int, str], dict[int, str]]:
+    """The names of the sources and streams that suggestions are about, by id."""
+    source_ids = {s.source_id for s in shown if s.source_id is not None}
+    stream_ids = {s.stream_id for s in shown if s.stream_id is not None}
+    source_names = {
+        row.id: row.name
+        for row in await conn.execute(
+            select(sources.c.id, sources.c.name).where(sources.c.id.in_(source_ids))
+        )
+    }
+    stream_names = {
+        row.id: row.name
+        for row in await conn.execute(
+            select(streams.c.id, streams.c.name).where(streams.c.id.in_(stream_ids))
+        )
+    }
+    return source_names, stream_names

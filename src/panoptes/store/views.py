@@ -69,6 +69,7 @@ from panoptes.store.read import (
     hour_events,
     no_logs_reason,
 )
+from panoptes.store.suggestions import open_count
 from panoptes.triage.actions import Action, fits
 from panoptes.triage.response import tidy
 
@@ -1189,6 +1190,7 @@ class Attention:
     last_run_ms: int | None
     next_run_ms: int | None
     interval_seconds: int
+    suggestions: int
 
 
 async def read_attention(conn: AsyncConnection, *, now_ms: int, interval_seconds: int) -> Attention:
@@ -1199,6 +1201,7 @@ async def read_attention(conn: AsyncConnection, *, now_ms: int, interval_seconds
         last_run_ms=None if last_run is None else last_run[1],
         next_run_ms=None if last_run is None else last_run[0] + interval_seconds * 1000,
         interval_seconds=interval_seconds,
+        suggestions=await open_count(conn),
     )
 
 

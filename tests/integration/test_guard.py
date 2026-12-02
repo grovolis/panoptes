@@ -63,6 +63,9 @@ async def test_every_api_route_needs_a_session_except_the_public_ones(
     assert ("DELETE", "/api/settings/notifications/channels/{channel_id}") in protected
     assert ("POST", "/api/settings/notifications/channels/{channel_id}/test") in protected
     assert ("POST", "/api/learning/{source_id}/end") in protected
+    assert ("GET", "/api/suggestions") in protected
+    for verb in ("accept", "dismiss", "undo"):
+        assert ("POST", f"/api/suggestions/{{suggestion_id}}/{verb}") in protected
     assert ("POST", "/api/streams/{stream_id}/pin") in protected
     assert ("GET", "/api/sources") in protected
     assert ("POST", "/api/sources/home-assistant") in protected
