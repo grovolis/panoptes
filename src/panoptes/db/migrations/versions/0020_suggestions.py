@@ -35,14 +35,15 @@ def upgrade() -> None:
         sa.Column("source_id", sa.Integer(), sa.ForeignKey("sources.id", ondelete="CASCADE")),
         sa.Column("stream_id", sa.Integer(), sa.ForeignKey("streams.id", ondelete="CASCADE")),
         sa.Column("issue_id", sa.Integer(), sa.ForeignKey("issues.id", ondelete="CASCADE")),
-        sa.Column("rule_id", sa.Integer(), sa.ForeignKey("ignore_rules.id", ondelete="CASCADE")),
+        # SET NULL, so that a suggestion to delete a rule outlives its applier deleting it.
+        sa.Column("rule_id", sa.Integer(), sa.ForeignKey("ignore_rules.id", ondelete="SET NULL")),
         sqlite_autoincrement=True,
     )
     op.create_index("ix_suggestions_status_created_ms", "suggestions", ["status", "created_ms"])
     op.create_index(
-        "ux_suggestions_open_key",
+        "ux_suggestions_open_kind_key",
         "suggestions",
-        ["dedupe_key"],
+        ["kind", "dedupe_key"],
         unique=True,
         sqlite_where=sa.text("status = 'open'"),
     )
@@ -53,6 +54,6 @@ def upgrade() -> None:
 def downgrade() -> None:
     for column in FOREIGN_KEYS:
         op.drop_index(f"ix_suggestions_{column}", table_name="suggestions")
-    op.drop_index("ux_suggestions_open_key", table_name="suggestions")
+    op.drop_index("ux_suggestions_open_kind_key", table_name="suggestions")
     op.drop_index("ix_suggestions_status_created_ms", table_name="suggestions")
     op.drop_table("suggestions")

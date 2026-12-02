@@ -599,7 +599,7 @@ maintenance_events = Table(
 # What the nightly step offers the owner on the Learning page: a change to the rules, as one
 # proposal they accept or dismiss. A decided row is kept, a dismissed one so that the same
 # proposal is not made again for a while and an accepted one so that it can be undone, until the
-# store forgets it. A suggestion about a stream, an issue, a rule or a source goes with it.
+# store forgets it. A suggestion about a stream, an issue or a source goes with it.
 suggestions = Table(
     "suggestions",
     metadata,
@@ -607,7 +607,7 @@ suggestions = Table(
     # Which producer made it, such as `mute_noisy_stream`.
     Column("kind", Text, nullable=False),
     # What the proposal is about, so that the same one is told from another; at most one is open
-    # for a key.
+    # for a kind and key.
     Column("dedupe_key", Text, nullable=False),
     Column("title", Text, nullable=False),
     Column("why", Text, nullable=False),
@@ -623,10 +623,14 @@ suggestions = Table(
     Column("source_id", Integer, _fk("sources.id")),
     Column("stream_id", Integer, _fk("streams.id")),
     Column("issue_id", Integer, _fk("issues.id")),
-    Column("rule_id", Integer, _fk("ignore_rules.id")),
+    # Kept when the rule goes: a suggestion to delete a rule must outlive its own applier deleting
+    # it, keeping the acceptance and what undoing it needs, and one whose rule was deleted by hand
+    # is left for its applier to refuse.
+    Column("rule_id", Integer, ForeignKey("ignore_rules.id", ondelete="SET NULL")),
     Index("ix_suggestions_status_created_ms", "status", "created_ms"),
     Index(
-        "ux_suggestions_open_key",
+        "ux_suggestions_open_kind_key",
+        "kind",
         "dedupe_key",
         unique=True,
         sqlite_where=text("status = 'open'"),

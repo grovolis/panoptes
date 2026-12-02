@@ -27,7 +27,6 @@ class Nightly:
         return Produced(
             [
                 Proposed(
-                    kind=KIND,
                     dedupe_key="synthetic:one",
                     title=TITLE,
                     why="It happens every night.",

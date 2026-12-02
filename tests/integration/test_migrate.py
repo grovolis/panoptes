@@ -607,17 +607,24 @@ def test_migration_0020_adds_the_suggestions_table_and_downgrading_removes_it(
         columns = {row[1]: row for row in conn.execute("PRAGMA table_info(suggestions)")}
         assert columns["applied"][3] == 0 and columns["decided_ms"][3] == 0
         assert columns["proposal"][3] == 1 and columns["status"][3] == 1
-        keys = {row[2:5] for row in conn.execute("PRAGMA foreign_key_list(suggestions)")}
-        assert keys == {
-            ("sources", "source_id", "id"),
-            ("streams", "stream_id", "id"),
-            ("issues", "issue_id", "id"),
-            ("ignore_rules", "rule_id", "id"),
+        keys = {
+            (row[2], row[3], row[4], row[6])
+            for row in conn.execute("PRAGMA foreign_key_list(suggestions)")
         }
+        assert keys == {
+            ("sources", "source_id", "id", "CASCADE"),
+            ("streams", "stream_id", "id", "CASCADE"),
+            ("issues", "issue_id", "id", "CASCADE"),
+            ("ignore_rules", "rule_id", "id", "SET NULL"),
+        }
+        open_key = [
+            row[2] for row in conn.execute("PRAGMA index_info(ux_suggestions_open_kind_key)")
+        ]
+        assert open_key == ["kind", "dedupe_key"]
         indexes = {row[1] for row in conn.execute("PRAGMA index_list(suggestions)")}
         assert {
             "ix_suggestions_status_created_ms",
-            "ux_suggestions_open_key",
+            "ux_suggestions_open_kind_key",
             "ix_suggestions_source_id",
             "ix_suggestions_stream_id",
             "ix_suggestions_issue_id",
@@ -627,7 +634,7 @@ def test_migration_0020_adds_the_suggestions_table_and_downgrading_removes_it(
     with closing(sqlite3.connect(db)) as conn:
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
     assert "suggestions" not in tables
-    assert not {name for name in tables if name.endswith("_suggestions_open_key")}
+    assert not {name for name in tables if name.startswith("ux_suggestions_")}
 
 
 def test_downgrading_0019_keeps_the_issues_their_children_their_indexes_and_their_ids(

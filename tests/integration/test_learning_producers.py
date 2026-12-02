@@ -41,8 +41,8 @@ class Fake:
         return Produced(list(self._proposed), self._skipped)
 
 
-def proposed(kind: str, key: str) -> Proposed:
-    return Proposed(kind=kind, dedupe_key=key, title=key, why="Because.", proposal={}, evidence={})
+def proposed(key: str) -> Proposed:
+    return Proposed(dedupe_key=key, title=key, why="Because.", proposal={}, evidence={})
 
 
 @pytest.fixture
@@ -63,7 +63,7 @@ async def notes(engine: AsyncEngine) -> list[str]:
 
 
 async def test_offers_what_a_producer_proposes(engine: AsyncEngine, clock: Clock) -> None:
-    producer = Fake("a", [proposed("a", "k1")])
+    producer = Fake("a", [proposed("k1")])
     await run_producers(engine, clock(), [producer])
     assert await statuses(engine, "a") == {"k1": Status.OPEN}
 
@@ -73,7 +73,7 @@ async def test_retires_what_a_producer_no_longer_proposes(
 ) -> None:
     await seed.suggestion("a", "old")
     await seed.suggestion("a", "kept")
-    await run_producers(engine, clock(), [Fake("a", [proposed("a", "kept")])])
+    await run_producers(engine, clock(), [Fake("a", [proposed("kept")])])
     assert await statuses(engine, "a") == {"old": Status.EXPIRED, "kept": Status.OPEN}
 
 
@@ -92,7 +92,7 @@ async def test_a_failing_producer_does_not_stop_the_others(
 ) -> None:
     await seed.suggestion("a", "existing")
     failing = Fake("a", raises=RuntimeError("secret-ish text"))
-    working = Fake("b", [proposed("b", "k1")])
+    working = Fake("b", [proposed("k1")])
     with caplog.at_level(logging.DEBUG):
         await run_producers(engine, clock(), [failing, working])
     assert await statuses(engine, "b") == {"k1": Status.OPEN}
@@ -105,7 +105,7 @@ async def test_a_skipped_producer_leaves_its_kind_alone_and_says_why(
     engine: AsyncEngine, clock: Clock, seed: Seed
 ) -> None:
     await seed.suggestion("a", "existing")
-    skipped = Fake("a", [proposed("a", "new")], skipped=SKIPPED)
+    skipped = Fake("a", [proposed("new")], skipped=SKIPPED)
     await run_producers(engine, clock(), [skipped, Fake("b")])
     assert await statuses(engine, "a") == {"existing": Status.OPEN}
     assert await notes(engine) == [SKIPPED]
@@ -136,7 +136,7 @@ async def test_tidy_runs_first(engine: AsyncEngine, clock: Clock, seed: Seed) ->
     # Stale enough for tidy to expire it; the producer then offers the same key afresh, which
     # only works if the stale row has already left the open set.
     stale = await seed.suggestion("a", "k1", created_ms=clock() - OPEN_LIFE_MS - DAY_MS)
-    await run_producers(engine, clock(), [Fake("a", [proposed("a", "k1")])])
+    await run_producers(engine, clock(), [Fake("a", [proposed("k1")])])
     s = schema.suggestions.c
     async with engine.connect() as conn:
         rows = (await conn.execute(sa.select(s.id, s.status).order_by(s.id))).all()
@@ -175,7 +175,7 @@ async def test_a_hanging_producer_is_stopped_and_the_others_go_on(
     engine: AsyncEngine, clock: Clock, seed: Seed, caplog: pytest.LogCaptureFixture
 ) -> None:
     await seed.suggestion("a", "existing")
-    producers: list[Producer] = [Hanging("a"), Fake("b", [proposed("b", "k1")])]
+    producers: list[Producer] = [Hanging("a"), Fake("b", [proposed("k1")])]
     with caplog.at_level(logging.DEBUG):
         await run_producers(engine, clock(), producers, timeout_s=0.05)
     assert await statuses(engine, "a") == {"existing": Status.OPEN}

@@ -19,6 +19,9 @@ DISMISS_MEMORY_MS = 90 * DAY_MS
 OPEN_LIFE_MS = 30 * DAY_MS
 # What one producer may add in a day, so that a bad night cannot bury the page.
 DAILY_CAP = 3
+# The stretch the cap counts back over. The nightly step runs once a day but anywhere in a 30 s
+# tick, or later after downtime, so a full day would often still hold last night's suggestions.
+CAP_WINDOW_MS = 20 * 3_600_000
 # The most the page lists in each of its two parts; the rest of the open ones are counted.
 SHOWN = 20
 RECENT_MS = 7 * DAY_MS
@@ -39,7 +42,6 @@ class Status(StrEnum):
 
 @dataclass(frozen=True)
 class Proposed:
-    kind: str
     dedupe_key: str
     title: str
     why: str
@@ -79,13 +81,17 @@ class Listing:
 
 
 class NotApplicable(Exception):
-    """Raised by an applier that cannot do what it was asked, with the reason to show the owner."""
-
     def __init__(self, sentence: str) -> None:
         super().__init__(sentence)
         self.sentence = sentence
 
 
+# What every kind's applier must keep to. It runs on the connection of the accept or undo
+# transaction, so it opens no transaction of its own and calls no store function that takes an
+# engine, or its writes would escape the rollback. `apply` returns JSON-serialisable data that is
+# enough for `undo`. A proposal that can no longer apply raises NotApplicable with a fixed
+# sentence for the owner; anything else is a server error and leaves the suggestion open. `undo`
+# runs long after `apply`, so it must cope with the subject having changed since.
 class Applier(Protocol):
     async def apply(
         self, conn: AsyncConnection, suggestion: Suggestion, now_ms: int
@@ -141,7 +147,6 @@ def _plain(value: Mapping[str, Any]) -> dict[str, Any]:
 
 
 async def offer(conn: AsyncConnection, kind: str, proposed: Sequence[Proposed], now_ms: int) -> int:
-    """Store what is worth showing of a producer's proposals and say how many were added."""
     best: dict[str, Proposed] = {}
     for candidate in proposed:
         held = best.get(candidate.dedupe_key)
@@ -154,30 +159,42 @@ async def offer(conn: AsyncConnection, kind: str, proposed: Sequence[Proposed], 
     dismissed = set(
         await conn.scalars(
             select(suggestions.c.dedupe_key).where(
+                suggestions.c.kind == kind,
                 suggestions.c.dedupe_key.in_(keys),
                 suggestions.c.status == Status.DISMISSED,
                 suggestions.c.decided_ms > forgotten,
             )
         )
     )
-    open_proposals = {
-        row.dedupe_key: row.proposal
+    open_rows = {
+        row.dedupe_key: row
         for row in await conn.execute(
-            select(suggestions.c.dedupe_key, suggestions.c.proposal).where(
-                suggestions.c.dedupe_key.in_(keys), suggestions.c.status == Status.OPEN
+            select(suggestions.c.id, suggestions.c.dedupe_key, suggestions.c.proposal).where(
+                suggestions.c.kind == kind,
+                suggestions.c.dedupe_key.in_(keys),
+                suggestions.c.status == Status.OPEN,
             )
         )
     }
-    fresh = [
-        candidate
-        for key, candidate in best.items()
-        if key not in dismissed
-        and (key not in open_proposals or open_proposals[key] != _plain(candidate.proposal))
-    ]
+    fresh: list[Proposed] = []
+    for key, candidate in best.items():
+        if key in dismissed:
+            continue
+        held_row = open_rows.get(key)
+        if held_row is None or held_row.proposal != _plain(candidate.proposal):
+            fresh.append(candidate)
+            continue
+        # The same change on firmer or newer facts: the owner should read the latest account of
+        # it, but it keeps its age and takes no room under the cap.
+        await conn.execute(
+            update(suggestions)
+            .where(suggestions.c.id == held_row.id)
+            .values(title=candidate.title, why=candidate.why, evidence=_plain(candidate.evidence))
+        )
     made_today = await conn.scalar(
         select(func.count())
         .select_from(suggestions)
-        .where(suggestions.c.kind == kind, suggestions.c.created_ms > now_ms - DAY_MS)
+        .where(suggestions.c.kind == kind, suggestions.c.created_ms > now_ms - CAP_WINDOW_MS)
     )
     room = DAILY_CAP - (made_today or 0)
     # The sort is stable, so that proposals of equal strength keep the order the producer gave.
@@ -186,6 +203,7 @@ async def offer(conn: AsyncConnection, kind: str, proposed: Sequence[Proposed], 
         await conn.execute(
             update(suggestions)
             .where(
+                suggestions.c.kind == kind,
                 suggestions.c.dedupe_key == candidate.dedupe_key,
                 suggestions.c.status == Status.OPEN,
             )
@@ -211,7 +229,6 @@ async def offer(conn: AsyncConnection, kind: str, proposed: Sequence[Proposed], 
 
 
 async def retire(conn: AsyncConnection, kind: str, holding: Collection[str], now_ms: int) -> int:
-    """Expire the open suggestions of a kind that the producer no longer holds to."""
     result = await conn.execute(
         update(suggestions)
         .where(
@@ -368,6 +385,7 @@ async def _undo(conn: AsyncConnection, suggestion_id: int, now_ms: int) -> Decid
         return Decided(Outcome.WRONG_STATE, WRONG_STATE_UNDO)
     reoffered = await conn.scalar(
         select(suggestions.c.id).where(
+            suggestions.c.kind == found.kind,
             suggestions.c.dedupe_key == found.dedupe_key,
             suggestions.c.status == Status.OPEN,
             suggestions.c.id != suggestion_id,
