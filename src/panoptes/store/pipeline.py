@@ -383,6 +383,25 @@ async def set_stream_error(
     )
 
 
+async def mark_listed(
+    conn: AsyncConnection, source_id: int, listed: Collection[str], now_ms: int
+) -> None:
+    # Before any stream is read, so that a pass cut short still knows which came back.
+    keys = list(listed)
+    back = await conn.execute(
+        select(streams.c.id).where(
+            streams.c.source_id == source_id, streams.c.key.in_(keys), streams.c.gone
+        )
+    )
+    for row in back:
+        await _restart_rule_counts(conn, now_ms, stream_id=row.id)
+    await conn.execute(
+        update(streams)
+        .where(streams.c.source_id == source_id, streams.c.key.in_(keys))
+        .values(gone=False, last_listed_ms=now_ms)
+    )
+
+
 async def mark_gone(conn: AsyncConnection, source_id: int, listed: Collection[str]) -> None:
     await conn.execute(
         update(streams)

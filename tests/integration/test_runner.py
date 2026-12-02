@@ -21,6 +21,7 @@ from panoptes.config import Settings
 from panoptes.db import schema
 from panoptes.db.engine import create_engine
 from panoptes.learning.forgetting import FORGETTING
+from panoptes.learning.producers import run_producers
 from panoptes.notify.heartbeat import Heartbeat
 from panoptes.pipeline import patterns
 from panoptes.pipeline.fingerprint import fingerprint, template, title_of
@@ -43,6 +44,7 @@ from panoptes.store.heartbeat import SECRET as HEARTBEAT_SECRET
 from panoptes.store.housekeeping import housekeep
 from panoptes.store.secrets import put_secret
 from panoptes.store.settings import PipelineSettings, set_setting
+from panoptes.store.suggestions import Outcome, accept
 
 MIN = 60_000
 H = 60 * MIN
@@ -1082,6 +1084,44 @@ async def test_a_connection_lost_mid_pass_stops_the_source_and_marks_it_unreacha
     [error] = s.errors
     [row] = await env.rows(schema.sources)
     assert row.unreachable_since_ms == T0 and row.last_error and row.last_error in error
+
+
+async def test_a_returning_stream_is_back_though_an_earlier_stream_loses_the_connection(
+    env: Env,
+) -> None:
+    env.fake.add("one", lines=[err("job 4 failed")])
+    env.fake.add("app", lines=[err("job 5 failed")])
+    await env.run(T0)
+    app = await env.stream("app")
+    rule = await env.insert(
+        schema.ignore_rules,
+        kind="regex",
+        stream_id=app.id,
+        value="timeout",
+        created_ms=T0 - 40 * DAY,
+    )
+    async with env.engine.begin() as conn:
+        await conn.execute(
+            sa.update(schema.streams)
+            .where(schema.streams.c.id == app.id)
+            .values(gone=True, last_listed_ms=T0 - 40 * DAY)
+        )
+    await run_producers(env.engine, T0, [FORGETTING])
+    [offered] = await env.rows(schema.suggestions)
+    assert offered.dedupe_key == f"stream:{app.id}"
+    inner = env.sources[env.source_id]
+    assert isinstance(inner, DockerSource)
+    source = FailsAfterListing(inner, env.fake, "refuse")
+    later = T0 + 5 * MIN
+    await run_once(env.engine, {env.source_id: source}, now_ms=later, box=BOX)
+    assert source.fetched == 1
+    back = await env.stream("app")
+    assert (back.gone, back.last_listed_ms) == (False, later)
+    [held] = await env.rows(schema.ignore_rules, schema.ignore_rules.c.id == rule)
+    assert held.counted_from_ms == later
+    assert (await FORGETTING(env.engine, later)).proposed == []
+    assert (await accept(env.engine, offered.id, later)).outcome is Outcome.NOT_APPLICABLE
+    assert [r.id for r in await env.rows(schema.ignore_rules)] == [rule]
 
 
 class OneStuckStream:

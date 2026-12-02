@@ -697,7 +697,9 @@ async def _source_reachable(
                     await _quiet(conn, run, issue, counted)
         else:
             await _apply_observations(conn, run, source, None, found, counted)
-        await store.mark_gone(conn, source.id, [info.key for info in listed])
+        keys = [info.key for info in listed]
+        await store.mark_listed(conn, source.id, keys, run.now_ms)
+        await store.mark_gone(conn, source.id, keys)
         # A removed container says nothing more, so its issues resolve once their quiet wait passes.
         gone = await store.unresolved_issues_of_gone_streams(conn, source.id)
         await _quiet_logs(conn, run, gone, counted, own_rhythm=True)
