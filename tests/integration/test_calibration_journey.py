@@ -79,12 +79,22 @@ async def test_a_stream_from_alerts_the_owner_quiets_to_a_pin_and_back(
     alerted = []
     for n, title in enumerate(("ERROR queue a", "ERROR queue b", "ERROR queue c")):
         issue = await seed.issue(source, stream, title, status="open")
-        notification = await seed.notification("alert", clock.now_ms - (7 - 2 * n) * DAY)
+        sent_ms = clock.now_ms - (7 - 2 * n) * DAY
+        notification = await seed.notification("alert", sent_ms)
         await seed.put(
             schema.notification_issues,
             notification_id=notification,
             issue_id=issue,
             role="sent",
+        )
+        # Delivered, as the courier records an alert's first delivery.
+        await seed.delivery(notification, "sent", sent_ms=sent_ms)
+        await seed.insert(
+            schema.issue_events,
+            issue_id=issue,
+            at_ms=sent_ms,
+            type="alert_sent",
+            detail={"notification_id": notification},
         )
         alerted.append(issue)
     assert (await sign_in(client, account)).status_code == 200

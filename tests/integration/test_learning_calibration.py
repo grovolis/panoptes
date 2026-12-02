@@ -14,7 +14,7 @@ from panoptes.learning.calibration import CALIBRATION, KIND
 from panoptes.store import actions
 from panoptes.store.settings import set_pipeline_settings
 from panoptes.store.suggestions import APPLIERS, Outcome, Proposed, accept, get, undo
-from seed import DAY, MIN, Seed
+from seed import DAY, MIN, H, Seed
 
 STILL_ALERT = (
     "Crashes, running out of memory, failing health checks and losing contact will still alert."
@@ -51,11 +51,22 @@ async def revision(engine: AsyncEngine, suggestion_id: int) -> int:
     return found.revision
 
 
-async def alert(seed: Seed, issue_id: int, at_ms: int, role: str = "sent") -> None:
+async def planned(seed: Seed, issue_id: int, at_ms: int, role: str = "sent") -> int:
+    """An alert the notifier planned, before any channel has delivered it."""
     notification = await seed.notification("alert", at_ms)
     await seed.put(
         schema.notification_issues, notification_id=notification, issue_id=issue_id, role=role
     )
+    return notification
+
+
+async def delivered(seed: Seed, issue_id: int, notification: int, at_ms: int) -> None:
+    await event(seed, issue_id, "alert_sent", at_ms, notification_id=notification)
+
+
+async def alert(seed: Seed, issue_id: int, at_ms: int) -> None:
+    """An alert planned and delivered at once."""
+    await delivered(seed, issue_id, await planned(seed, issue_id, at_ms), at_ms)
 
 
 async def event(seed: Seed, issue_id: int, kind: str, at_ms: int, **detail: Any) -> None:
@@ -171,7 +182,7 @@ async def test_each_alert_of_an_issue_counts(engine: AsyncEngine, seed: Seed, no
     for days in (9, 7, 5):
         await alert(seed, issue, now - days * DAY)
         await event(seed, issue, "muted", now - days * DAY + MIN, by="owner")
-    await alert(seed, issue, now - 3 * DAY, role="cool_down")
+    await planned(seed, issue, now - 3 * DAY, role="cool_down")
     [only] = await proposed(engine, now)
     assert (only.evidence["alerts"], only.evidence["muted"]) == (3, 3)
 
@@ -221,6 +232,36 @@ async def test_an_action_before_the_alert_does_not_count(
     await quieted(seed, source, stream, "b", "muted")
     early = await alerted(seed, source, stream, "c")
     await event(seed, early, "muted", now - 6 * DAY, by="owner")
+    assert await proposed(engine, now) == []
+
+
+async def test_an_alert_never_delivered_does_not_count(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    await quieted(seed, source, stream, "a", "muted")
+    await quieted(seed, source, stream, "b", "muted")
+    undelivered = await seed.issue(source, stream, "c")
+    notification = await planned(seed, undelivered, now - 5 * DAY)
+    await event(seed, undelivered, "muted", now - 4 * DAY, by="owner")
+    assert await proposed(engine, now) == []
+    await delivered(seed, undelivered, notification, now - 5 * DAY + H)
+    [only] = await proposed(engine, now)
+    assert only.evidence["alerts"] == 3
+
+
+async def test_a_mute_before_the_delivery_does_not_count(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    await quieted(seed, source, stream, "a", "muted")
+    await quieted(seed, source, stream, "b", "muted")
+    late = await seed.issue(source, stream, "c")
+    notification = await planned(seed, late, now - 5 * DAY)
+    await event(seed, late, "muted", now - 5 * DAY + MIN, by="owner")
+    await delivered(seed, late, notification, now - 5 * DAY + H)
     assert await proposed(engine, now) == []
 
 
@@ -390,20 +431,31 @@ async def test_a_long_name_is_cut(engine: AsyncEngine, seed: Seed, now: int) -> 
     assert only.title == f"Send {'x' * 79}… to the digest only"
 
 
-@pytest.mark.parametrize("setting", ["keep_runs_days", "keep_resolved_days"])
 async def test_short_retention_skips_with_a_sentence(
-    engine: AsyncEngine, seed: Seed, now: int, setting: str
+    engine: AsyncEngine, seed: Seed, now: int
 ) -> None:
     source = await seed.source()
     stream = await seed.stream(source, "app")
     for n in range(3):
         await quieted(seed, source, stream, f"issue {n}", "muted")
     async with engine.begin() as conn:
-        await set_pipeline_settings(conn, {setting: 29})
+        await set_pipeline_settings(conn, {"keep_resolved_days": 29})
     produced = await CALIBRATION(engine, now)
     assert (produced.skipped, produced.proposed) == (SKIPPED, [])
     async with engine.begin() as conn:
-        await set_pipeline_settings(conn, {setting: 30})
+        await set_pipeline_settings(conn, {"keep_resolved_days": 30})
+    assert len(await proposed(engine, now)) == 1
+
+
+async def test_the_retention_of_runs_does_not_matter(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    for n in range(3):
+        await quieted(seed, source, stream, f"issue {n}", "muted")
+    async with engine.begin() as conn:
+        await set_pipeline_settings(conn, {"keep_runs_days": 7})
     assert len(await proposed(engine, now)) == 1
 
 
@@ -555,13 +607,12 @@ async def test_accept_refuses_when_the_owner_has_since_asked_for_alerts(
     assert await stream_pin(engine, stream) == (None, None)
 
 
-@pytest.mark.parametrize("setting", ["keep_runs_days", "keep_resolved_days"])
 async def test_accept_refuses_once_retention_is_under_30_days(
-    engine: AsyncEngine, seed: Seed, now: int, setting: str
+    engine: AsyncEngine, seed: Seed, now: int
 ) -> None:
     _, stream, suggestion_id = await offered(engine, seed, now)
     async with engine.begin() as conn:
-        await set_pipeline_settings(conn, {setting: 29})
+        await set_pipeline_settings(conn, {"keep_resolved_days": 29})
     await refused(engine, suggestion_id, now)
     assert await stream_pin(engine, stream) == (None, None)
 

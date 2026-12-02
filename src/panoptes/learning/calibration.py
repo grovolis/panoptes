@@ -6,7 +6,7 @@ from typing import Any
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from panoptes.db.schema import issue_events, issues, notification_issues, notifications, streams
+from panoptes.db.schema import issue_events, issues, streams
 from panoptes.learning.forgetting import _cut
 from panoptes.learning.producers import Produced
 from panoptes.store.actions import set_stream_pin
@@ -69,9 +69,10 @@ def _counted(stream_ids: Collection[int] | None) -> Any:
 
 async def _retained(conn: AsyncConnection) -> bool:
     kept = await get_pipeline_settings(conn)
-    # Shorter retention would have deleted some of the window's alerts and events, and the counts
-    # would understate what the owner did.
-    return min(kept.keep_runs_days, kept.keep_resolved_days) >= DAYS
+    # Shorter retention would have deleted the events of some of the window's resolved issues,
+    # alerts and owner's actions alike, and the counts would understate what the owner did. An
+    # open issue's events are never deleted.
+    return kept.keep_resolved_days >= DAYS
 
 
 async def _tally(
@@ -97,17 +98,17 @@ async def _alerts(
     tally: dict[int, _Tally],
     stream_ids: Collection[int] | None,
 ) -> None:
-    n, ni, e = notifications.c, notification_issues.c, issue_events.c
+    e = issue_events.c
+    # An alert is counted when a channel first delivered it, since one that was planned and never
+    # delivered asked nothing of the owner; the notifier writes one event per issue it named.
     sent = list(
         await conn.execute(
-            select(ni.issue_id, issues.c.stream_id, n.created_ms)
-            .join(notifications, n.id == ni.notification_id)
-            .join(issues, issues.c.id == ni.issue_id)
+            select(e.issue_id, issues.c.stream_id, e.at_ms)
+            .join(issues, issues.c.id == e.issue_id)
             .where(
-                ni.role == "sent",
-                n.kind == "alert",
-                n.created_ms >= since_ms,
-                n.created_ms <= now_ms,
+                e.type == "alert_sent",
+                e.at_ms >= since_ms,
+                e.at_ms <= now_ms,
                 _counted(stream_ids),
             )
         )
@@ -133,9 +134,7 @@ async def _alerts(
         held = tally.setdefault(row.stream_id, _Tally())
         held.alerts += 1
         # Each alert is credited to the first thing the owner did about it, and to nothing else.
-        first = next(
-            (ev for ev in events.get(row.issue_id, []) if ev.at_ms >= row.created_ms), None
-        )
+        first = next((ev for ev in events.get(row.issue_id, []) if ev.at_ms >= row.at_ms), None)
         if first is not None:
             held.acted[first.type] += 1
 
