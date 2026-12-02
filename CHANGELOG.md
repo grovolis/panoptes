@@ -40,9 +40,9 @@ The first release. Panoptes reads the logs and health of Docker hosts and Home A
 
 - Email, Pushover and every service [Apprise](https://github.com/caronc/apprise) supports, each channel taking alerts, the digest, system notices or several. Addresses are sealed at rest and never shown again.
 - Alerts once a pass ends, one message per stream, related problems on several hosts in one, with a cool-down, an hourly cap whose overflow goes in one roll-up, and a failed delivery tried again five times over about five hours.
-- A daily digest at the time and in the zone you choose: what broke, what is still broken and what can wait, written by the model or, without one, as a list.
+- A daily digest at the time and in the zone you choose. The email shows each host's last hours and what needs you, with what can wait and what was fixed beside it, and links to the page of the full digest, where the model writes what broke, what is still broken and what can wait or, without one, a list does.
 - System notices for a spending cap, a source out of reach, a delivery that failed for good, a failed digest or nightly copy, and a failing heartbeat.
-- An email layout of its own, with a plain-text part, that loads nothing remote.
+- An email layout of its own, with a light and a dark version and a plain-text part, that loads nothing remote.
 
 #### The web app
 
