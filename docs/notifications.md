@@ -104,7 +104,7 @@ Text that comes from the logs, the systems watched or the model is untrusted, an
 
 When the hub's address is set in the notification settings, an alert links to the issue, as `{base_url}/issues/{id}`.
 
-In plain text and Markdown each section is a paragraph under its label, and a list of problems is a line for each, `where: what (how often)`, followed by its link when the hub's address is set, which Markdown writes as `<address>` so that the service makes it clickable; an address in text from the logs or the model is never made a link. A digest is written as its subline, the notes on the hosts and then its needs, numbered, and when a service's limit cuts them short the last line says how many are left. An alert keeps its summary, likely cause and next step ahead of its list of problems.
+In plain text and Markdown each section is a paragraph under its label, and a list of problems is a line for each, `where: what (how often)`, followed by its link when the hub's address is set, which Markdown writes as `<address>` so that the service makes it clickable; an address in text from the logs or the model is never made a link. A digest is written as its subline, then its needs, numbered, and then the notes on the hosts; when a service's limit cuts the needs short, the last line says how many are left. An alert keeps its summary, likely cause and next step ahead of its list of problems.
 
 ### The email layout
 
