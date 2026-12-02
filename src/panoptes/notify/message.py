@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 from urllib.parse import quote
 
+from panoptes.store.lanes import CELL_VALUES
 from panoptes.triage.response import tidy
 
 type Format = Literal["text", "html", "markdown"]
@@ -24,6 +25,7 @@ MAX_BODY = 8_000
 # The email layout spends much of a body on inline styles, and mail takes far more than chat.
 EMAIL_MAX_BODY = 32_000
 LINK_TEXT = "Open in Panoptes"
+NEEDS_LABEL = "Needs you"
 CUT = "…"
 # Discord writes a role as <@&id> and a user also as <@!id>.
 _MENTION = re.compile(r"@(?=[\w&!])")
@@ -61,6 +63,15 @@ type ItemGroup = tuple[str, tuple[Item, ...]]
 
 
 @dataclass(frozen=True)
+class LaneRow:
+    """One source's strip of hours, for the email layout. The name is untrusted. A cell is a value
+    of `CELL_VALUES`, or None for an hour before the source existed."""
+
+    name: str
+    cells: tuple[str | None, ...]
+
+
+@dataclass(frozen=True)
 class Message:
     title: str
     sections: tuple[Section, ...]
@@ -74,6 +85,18 @@ class Message:
     counts: tuple[tuple[str, ...], ...] = ()
     # Why the message came, in the email layout only, since only email has room for it.
     footer: str | None = None
+    # A strip of hours for each source, in the email layout only, with the words at its left,
+    # middle and right ends, which are Panoptes's own.
+    lanes: tuple[LaneRow, ...] = ()
+    lanes_axis: tuple[str, str, str] | None = None
+    # What needs the owner, ranked, ahead of everything else.
+    needs: tuple[Item, ...] = ()
+    # The words of the message's link; None is `LINK_TEXT`.
+    link_text: str | None = None
+    # Panoptes's small words beside its name in the email's head, as against the title; and its
+    # small line under the headline. Both are trusted, and escaped all the same.
+    kicker: str | None = None
+    subline: str | None = None
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -88,6 +111,12 @@ class Message:
             ],
             "counts": [list(row) for row in self.counts],
             "footer": self.footer,
+            "lanes": [{"name": row.name, "cells": list(row.cells)} for row in self.lanes],
+            "lanes_axis": None if self.lanes_axis is None else list(self.lanes_axis),
+            "needs": [dataclasses.asdict(item) for item in self.needs],
+            "link_text": self.link_text,
+            "kicker": self.kicker,
+            "subline": self.subline,
         }
 
     @classmethod
@@ -98,12 +127,23 @@ class Message:
         title, sections, link = value.get("title"), value.get("sections"), value.get("link")
         headline, footer = value.get("headline"), value.get("footer")
         items, counts = value.get("items", []), value.get("counts", [])
+        lanes, needs = value.get("lanes", []), value.get("needs", [])
+        link_text, kicker, subline = (
+            value.get("link_text"),
+            value.get("kicker"),
+            value.get("subline"),
+        )
         if (
             not isinstance(title, str)
             or not isinstance(sections, list)
-            or not all(text is None or isinstance(text, str) for text in (link, headline, footer))
+            or not all(
+                text is None or isinstance(text, str)
+                for text in (link, headline, footer, link_text, kicker, subline)
+            )
             or not isinstance(items, list)
             or not isinstance(counts, list)
+            or not isinstance(lanes, list)
+            or not isinstance(needs, list)
         ):
             raise ValueError("This is not a message.")
         return cls(
@@ -114,6 +154,12 @@ class Message:
             items=tuple(_group(group) for group in items),
             counts=tuple(_row(row) for row in counts),
             footer=footer,
+            lanes=tuple(_lane(row) for row in lanes),
+            lanes_axis=_axis(value.get("lanes_axis")),
+            needs=tuple(_item(item) for item in needs),
+            link_text=link_text,
+            kicker=kicker,
+            subline=subline,
         )
 
 
@@ -148,6 +194,31 @@ def _item(value: object) -> Item:
     ):
         raise ValueError("This is not a message.")
     return Item(title, where, seen, link)
+
+
+def _lane(value: object) -> LaneRow:
+    if not isinstance(value, dict) or set(value) != {"name", "cells"}:
+        raise ValueError("This is not a message.")
+    name, cells = value["name"], value["cells"]
+    # A cell reaches a colour in the email, so only the values the layout knows are let through.
+    if (
+        not isinstance(name, str)
+        or not isinstance(cells, list)
+        or not all(
+            cell is None or (isinstance(cell, str) and cell in CELL_VALUES) for cell in cells
+        )
+    ):
+        raise ValueError("This is not a message.")
+    return LaneRow(name, tuple(cells))
+
+
+def _axis(value: object) -> tuple[str, str, str] | None:
+    if value is None:
+        return None
+    if not isinstance(value, list) or len(value) != 3 or not all(isinstance(x, str) for x in value):
+        raise ValueError("This is not a message.")
+    left, middle, right = value
+    return left, middle, right
 
 
 def _row(value: object) -> tuple[str, ...]:
@@ -224,12 +295,13 @@ def safe_link(link: str) -> str:
     return quote(link, safe=_LINK_SAFE)
 
 
-def _link_block(link: str, fmt: Format) -> str:
+def _link_block(link: str, fmt: Format, link_text: str | None = None) -> str:
     safe = safe_link(link)
+    words = escape(link_text or LINK_TEXT, fmt)
     if fmt == "html":
-        return f'<p><a href="{html.escape(safe, quote=True)}">{LINK_TEXT}</a></p>'
+        return f'<p><a href="{html.escape(safe, quote=True)}">{words}</a></p>'
     if fmt == "markdown":
-        return f"[{LINK_TEXT}](<{safe}>)"
+        return f"[{words}](<{safe}>)"
     return safe
 
 
@@ -270,7 +342,16 @@ class _OwnLink:
     link: str
 
 
-type _Unit = Section | _OwnLink
+@dataclass(frozen=True)
+class _Numbered:
+    """A need's line, untrusted, after its number, which is Panoptes's own and so is not escaped."""
+
+    number: int
+    label: str | None
+    text: str
+
+
+type _Unit = Section | _OwnLink | _Numbered
 
 
 def _item_units(message: Message) -> list[_Unit]:
@@ -280,6 +361,15 @@ def _item_units(message: Message) -> list[_Unit]:
             units.append(Section(label if n == 0 and label else None, _item_line(item), True))
             if item.link is not None:
                 units.append(_OwnLink(item.link))
+    return units
+
+
+def _need_units(message: Message) -> list[_Unit]:
+    units: list[_Unit] = []
+    for n, item in enumerate(message.needs, 1):
+        units.append(_Numbered(n, NEEDS_LABEL if n == 1 else None, _item_line(item)))
+        if item.link is not None:
+            units.append(_OwnLink(item.link))
     return units
 
 
@@ -313,6 +403,9 @@ def _written(unit: _Unit, fmt: Format, room: int) -> tuple[str, bool] | None:
             piece = f'<p><a href="{html.escape(safe, quote=True)}">{escape(safe, fmt)}</a></p>'
         return (piece, False) if len(piece) <= room else None
     opening, closing = _open(unit.label, fmt), _close(fmt)
+    if isinstance(unit, _Numbered):
+        opening += f"{unit.number}. "
+        unit = Section(unit.label, unit.text, True)
     frame = len(opening) + len(closing)
     if room - frame <= len(CUT):
         return None
@@ -340,24 +433,55 @@ def _fit(
     return pieces, room, False
 
 
+def _needs(
+    message: Message, fmt: Format, room: int, *, after_others: bool
+) -> tuple[list[str], int, bool]:
+    """The subline, then the needs numbered, as `_fit` writes them. When the needs do not all fit
+    the last line says how many are left, in the room of the lines it displaces."""
+    units: list[_Unit] = [Section(None, message.subline, False)] if message.subline else []
+    units += _need_units(message)
+    pieces, left, stopped = _fit(units, fmt, room, after_others=after_others)
+    if not stopped:
+        return pieces, left, False
+    separator = _SEPARATOR[fmt]
+    for kept in range(len(pieces), -1, -1):
+        gaps = kept if after_others else max(kept - 1, 0)
+        left = room - sum(len(piece) for piece in pieces[:kept]) - len(separator) * gaps
+        more = Section(None, f"And {_unwritten(message, units[:kept])} more.", False)
+        gap = len(separator) if kept or after_others else 0
+        written = _written(more, fmt, left - gap)
+        if written is not None and not written[1]:
+            return [*pieces[:kept], written[0]], left - gap - len(written[0]), True
+    return [], room, True
+
+
+def _unwritten(message: Message, written: list[_Unit]) -> int:
+    return len(message.needs) - sum(isinstance(unit, _Numbered) for unit in written)
+
+
 def paragraphs(message: Message, fmt: Format, head_title: str, max_body: int) -> str:
     """The body as a paragraph or line for each section, item and row of counts, then the link,
-    within `max_body`, with `head_title` (already clean) at its head when it is not empty. The
-    counts are fitted before the items, so that a list cut short still says how many there are."""
+    within `max_body`, with `head_title` (already clean) at its head when it is not empty. What
+    needs the owner comes first, numbered, after the subline. The counts are fitted before the
+    items, so that a list cut short still says how many there are. The strips of hours are the
+    email layout's alone."""
     head = _title_block(head_title, fmt) if head_title else ""
     separator = _SEPARATOR[fmt]
     tail = ""
     if message.link is not None:
-        tail = _link_block(message.link, fmt)
+        tail = _link_block(message.link, fmt, message.link_text)
     room = min(max_body, MAX_BODY) - len(head) - (len(separator) + len(tail) if tail else 0)
-    sections, room, stopped = _fit(list(message.sections), fmt, room, after_others=False)
+    lead, room, stopped = _needs(message, fmt, room, after_others=False)
+    sections: list[str] = []
     counts: list[str] = []
     items: list[str] = []
     if not stopped:
+        sections, room, stopped = _fit(list(message.sections), fmt, room, after_others=bool(lead))
+    if not stopped:
         counts, room, stopped = _fit(_count_units(message), fmt, room, after_others=True)
     if not stopped:
-        items, room, _ = _fit(_item_units(message), fmt, room, after_others=bool(sections))
-    body = separator.join([*sections, *items, *counts])
+        items, room, _ = _fit(_item_units(message), fmt, room, after_others=bool(lead or sections))
+    body = separator.join([*lead, *sections, *items, *counts])
     if tail:
         body = f"{body}{separator}{tail}" if body else tail
     return head + body

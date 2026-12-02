@@ -1,3 +1,4 @@
+import json
 import re
 from dataclasses import replace
 
@@ -9,6 +10,7 @@ from panoptes.notify.message import (
     MAX_TITLE,
     Format,
     Item,
+    LaneRow,
     Message,
     Section,
     render,
@@ -412,3 +414,122 @@ def test_cut_items_leave_the_counts_and_what_is_not_listed() -> None:
         assert "Not listed: 1 muted" in body
         assert body.index("y" * 20) < body.index("By source")
         assert body.endswith("example.org/digests/4>)") or body.endswith("example.org/digests/4")
+
+
+LANES = Message(
+    "Digest for 16 November 2026",
+    (Section(None, "Quiet night.", False),),
+    "https://example.org/digests/4",
+    lanes=(
+        LaneRow("nas <b>", (None, "0", "2", "now")),
+        LaneRow("pi", ("1", "3", "alerted", "maintenance")),
+    ),
+    lanes_axis=("Yesterday", "Overnight", "Now"),
+    needs=(
+        Item("web is down", "web on nas", "Seen 3 times", "https://example.org/issues/1"),
+        Item("disk filling", "nas", "", None),
+    ),
+    link_text="Open the full digest",
+    kicker="Daily digest",
+    subline="Two things need you.",
+)
+
+
+def test_lanes_needs_and_link_text_round_trip() -> None:
+    stored = json.loads(json.dumps(LANES.to_json()))
+    assert Message.from_json(stored) == LANES
+
+
+def test_a_message_stored_before_the_lanes_reads_with_none() -> None:
+    stored = ITEMS.to_json()
+    for key in ("lanes", "lanes_axis", "needs", "link_text", "kicker", "subline"):
+        del stored[key]
+    read = Message.from_json(stored)
+    assert read == ITEMS
+    assert read.lanes == () and read.needs == ()
+    assert read.lanes_axis is None and read.link_text is None
+    assert read.kicker is None and read.subline is None
+
+
+@pytest.mark.parametrize("cell", ["red;}body{display:none", "4", 1, ["0"], {"0": 1}, True])
+def test_from_json_rejects_an_unknown_cell(cell: object) -> None:
+    stored = LANES.to_json()
+    stored["lanes"] = [{"name": "nas", "cells": ["0", cell]}]
+    with pytest.raises(ValueError, match="not a message"):
+        Message.from_json(stored)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"lanes_axis": ["a", "b"]},
+        {"lanes_axis": ["a", "b", "c", "d"]},
+        {"lanes_axis": ["a", "b", 3]},
+        {"lanes_axis": "abc"},
+        {"lanes": "x"},
+        {"lanes": ["x"]},
+        {"lanes": [{"name": 1, "cells": []}]},
+        {"lanes": [{"name": "n", "cells": "01"}]},
+        {"lanes": [{"name": "n"}]},
+        {"needs": "x"},
+        {"needs": [{"title": "t"}]},
+        {"link_text": 1},
+        {"kicker": []},
+        {"subline": 1},
+    ],
+)
+def test_from_json_refuses_bad_lane_fields(extra: dict[str, object]) -> None:
+    with pytest.raises(ValueError, match="not a message"):
+        Message.from_json(LANES.to_json() | extra)
+
+
+@pytest.mark.parametrize("fmt", ["text", "markdown"])
+def test_text_writes_the_needs_numbered_before_the_sections_and_never_the_lanes(
+    fmt: Format,
+) -> None:
+    body = render(LANES, fmt)[1]
+    assert body.index("1. ") < body.index("Quiet night")
+    assert body.index("2. ") < body.index("Quiet night")
+    assert "nas <b>" not in body and "nas &lt;b" not in body and "pi" not in body.split("\n")
+    assert "Daily digest" not in body
+    assert body.index("Needs you") < body.index("1. ")
+    assert "Two things need you" in body
+    assert body.index("Two things need you") < body.index("Needs you")
+
+
+def test_the_needs_are_lines_in_text() -> None:
+    assert render(LANES, "text")[1] == (
+        "Two things need you.\n\n"
+        "Needs you\n1. web on nas: web is down (Seen 3 times)\n\n"
+        "https://example.org/issues/1\n\n"
+        "2. nas: disk filling\n\n"
+        "Quiet night.\n\n"
+        "https://example.org/digests/4"
+    )
+
+
+def test_a_need_is_escaped_in_markdown() -> None:
+    m = replace(LANES, needs=(Item("a *b* @here", "[x](http://x)", "", None),))
+    body = render(m, "markdown")[1]
+    assert "1. \\[x\\]\\(http://x\\): a \\*b\\* @\u200bhere" in body
+
+
+@pytest.mark.parametrize("fmt", ["text", "markdown"])
+def test_needs_that_do_not_fit_end_with_and_n_more(fmt: Format) -> None:
+    many = replace(
+        LANES,
+        needs=tuple(Item("y" * 120, "web on nas", "Seen 3 times", None) for _ in range(30)),
+    )
+    body = render(many, fmt, max_body=1_024)[1]
+    assert len(body) <= 1_024
+    shown = body.count("web on nas")
+    assert 0 < shown < 30
+    assert f"And {30 - shown} more" in body
+    assert body.index("And ") < body.index("example.org/digests/4")
+
+
+def test_the_link_takes_its_own_words() -> None:
+    body = render(LANES, "markdown")[1]
+    assert "[Open the full digest](<https://example.org/digests/4>)" in body
+    assert "Open in Panoptes" not in body
+    assert "[Open in Panoptes](" in render(ITEMS, "markdown")[1]
