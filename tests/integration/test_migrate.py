@@ -41,7 +41,7 @@ def set_revision(db: Path, revision: str) -> None:
 def test_creates_database_at_head(tmp_path: Path) -> None:
     db = tmp_path / "panoptes.db"
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0019"
+    assert current_revision(db) == "0020"
 
 
 def test_is_idempotent(tmp_path: Path) -> None:
@@ -595,6 +595,39 @@ def test_migration_0019_adds_start_times_facts_and_the_maintenance_tables(tmp_pa
             ("issues", "maintenance_alert"),
         ):
             assert column not in [row[1] for row in conn.execute(f"PRAGMA table_info({table})")]
+
+
+def test_migration_0020_adds_the_suggestions_table_and_downgrading_removes_it(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0019")
+    upgrade_to_head(db, KEY)
+    with closing(sqlite3.connect(db)) as conn:
+        columns = {row[1]: row for row in conn.execute("PRAGMA table_info(suggestions)")}
+        assert columns["applied"][3] == 0 and columns["decided_ms"][3] == 0
+        assert columns["proposal"][3] == 1 and columns["status"][3] == 1
+        keys = {row[2:5] for row in conn.execute("PRAGMA foreign_key_list(suggestions)")}
+        assert keys == {
+            ("sources", "source_id", "id"),
+            ("streams", "stream_id", "id"),
+            ("issues", "issue_id", "id"),
+            ("ignore_rules", "rule_id", "id"),
+        }
+        indexes = {row[1] for row in conn.execute("PRAGMA index_list(suggestions)")}
+        assert {
+            "ix_suggestions_status_created_ms",
+            "ux_suggestions_open_key",
+            "ix_suggestions_source_id",
+            "ix_suggestions_stream_id",
+            "ix_suggestions_issue_id",
+            "ix_suggestions_rule_id",
+        } <= indexes
+    command.downgrade(_config(db, KEY), "0019")
+    with closing(sqlite3.connect(db)) as conn:
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
+    assert "suggestions" not in tables
+    assert not {name for name in tables if name.endswith("_suggestions_open_key")}
 
 
 def test_downgrading_0019_keeps_the_issues_their_children_their_indexes_and_their_ids(

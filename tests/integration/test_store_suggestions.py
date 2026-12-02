@@ -1,0 +1,214 @@
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from panoptes.db import schema
+from panoptes.store import suggestions as store
+from panoptes.store.suggestions import Proposed, Status
+from seed import DAY, Seed
+
+NOW = int(datetime(2026, 12, 2, 12, tzinfo=UTC).timestamp() * 1000)
+
+
+def _proposed(key: str, strength: float = 0.0, **proposal: object) -> Proposed:
+    return Proposed(
+        kind="test",
+        dedupe_key=key,
+        title=f"Title {key}",
+        why="Because.",
+        proposal=proposal or {"a": 1},
+        evidence={"seen": 3},
+        strength=strength,
+    )
+
+
+async def _status(engine: AsyncEngine, key: str) -> list[tuple[Status, int | None]]:
+    async with engine.connect() as conn:
+        rows = await conn.execute(
+            sa.select(schema.suggestions.c.status, schema.suggestions.c.decided_ms)
+            .where(schema.suggestions.c.dedupe_key == key)
+            .order_by(schema.suggestions.c.id)
+        )
+        return [(Status(row.status), row.decided_ms) for row in rows]
+
+
+async def _open_keys(engine: AsyncEngine, kind: str = "test") -> set[str]:
+    async with engine.connect() as conn:
+        rows = await conn.execute(
+            sa.select(schema.suggestions.c.dedupe_key).where(
+                schema.suggestions.c.kind == kind,
+                schema.suggestions.c.status == "open",
+            )
+        )
+        return {row.dedupe_key for row in rows}
+
+
+async def test_offer_inserts_open(engine: AsyncEngine) -> None:
+    async with engine.begin() as conn:
+        added = await store.offer(
+            conn,
+            "test",
+            [_proposed("k1", 0.5, mute=["a", "b"])],
+            NOW,
+        )
+    assert added == 1
+    async with engine.connect() as conn:
+        listing = await store.listing(conn, NOW)
+        found = await store.get(conn, listing.open[0].id)
+    assert found is not None
+    assert found.status is Status.OPEN
+    assert found.created_ms == NOW
+    assert found.decided_ms is None
+    assert found.applied is None
+    assert (found.kind, found.dedupe_key) == ("test", "k1")
+    assert (found.title, found.why) == ("Title k1", "Because.")
+    assert found.proposal == {"mute": ["a", "b"]}
+    assert found.evidence == {"seen": 3}
+
+
+async def test_offer_caps_three_a_day_strongest_first(engine: AsyncEngine) -> None:
+    proposals = [_proposed(f"k{n}", float(n)) for n in range(1, 6)]
+    async with engine.begin() as conn:
+        assert await store.offer(conn, "test", proposals, NOW) == 3
+    assert await _open_keys(engine) == {"k5", "k4", "k3"}
+    async with engine.begin() as conn:
+        later = [_proposed("k6"), _proposed("k7")]
+        assert await store.offer(conn, "test", later, NOW) == 0
+        assert await store.offer(conn, "test", later, NOW + DAY + 1) == 2
+
+
+async def test_the_cap_is_for_each_kind(engine: AsyncEngine) -> None:
+    async with engine.begin() as conn:
+        assert await store.offer(conn, "test", [_proposed(f"k{n}") for n in range(3)], NOW) == 3
+        assert await store.offer(conn, "other", [_proposed("o1")], NOW) == 1
+
+
+async def test_dismissed_key_is_not_offered_for_ninety_days(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    await seed.suggestion(key="k1", status="dismissed", decided_ms=NOW - 89 * DAY)
+    async with engine.begin() as conn:
+        assert await store.offer(conn, "test", [_proposed("k1")], NOW) == 0
+    await seed.suggestion(key="k2", status="dismissed", decided_ms=NOW - 91 * DAY)
+    async with engine.begin() as conn:
+        assert await store.offer(conn, "test", [_proposed("k2")], NOW) == 1
+
+
+async def test_new_evidence_supersedes_the_open_one(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    await seed.suggestion(key="k1", proposal={"a": 1}, created_ms=NOW - DAY)
+    async with engine.begin() as conn:
+        assert await store.offer(conn, "test", [_proposed("k1", a=2)], NOW) == 1
+    assert await _status(engine, "k1") == [(Status.SUPERSEDED, NOW), (Status.OPEN, None)]
+
+
+async def test_same_proposal_again_adds_nothing(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    await seed.suggestion(key="k1", proposal={"a": 1}, created_ms=NOW - 2 * DAY)
+    async with engine.begin() as conn:
+        assert await store.offer(conn, "test", [_proposed("k1", a=1)], NOW) == 0
+    assert await _status(engine, "k1") == [(Status.OPEN, None)]
+
+
+async def test_an_unchanged_one_does_not_use_up_the_cap(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    await seed.suggestion(key="k1", proposal={"a": 1}, created_ms=NOW - 2 * DAY)
+    proposals = [_proposed("k1", 9.0, a=1)] + [_proposed(f"n{n}", float(n)) for n in range(3)]
+    async with engine.begin() as conn:
+        assert await store.offer(conn, "test", proposals, NOW) == 3
+
+
+async def test_retire_expires_what_no_longer_holds(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    await seed.suggestion(kind="test", key="k1")
+    await seed.suggestion(kind="test", key="k2")
+    await seed.suggestion(kind="other", key="k3")
+    async with engine.begin() as conn:
+        assert await store.retire(conn, "test", {"k1"}, NOW) == 1
+    assert await _status(engine, "k1") == [(Status.OPEN, None)]
+    assert await _status(engine, "k2") == [(Status.EXPIRED, NOW)]
+    assert await _status(engine, "k3") == [(Status.OPEN, None)]
+
+
+async def test_tidy_expires_old_open_and_forgets_old_decisions(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    await seed.suggestion(key="old", created_ms=NOW - 31 * DAY)
+    await seed.suggestion(key="young", created_ms=NOW - 29 * DAY)
+    await seed.suggestion(key="gone", status="dismissed", decided_ms=NOW - 91 * DAY)
+    await seed.suggestion(key="kept", status="dismissed", decided_ms=NOW - 89 * DAY)
+    async with engine.begin() as conn:
+        await store.tidy(conn, NOW)
+    assert await _status(engine, "old") == [(Status.EXPIRED, NOW)]
+    assert await _status(engine, "young") == [(Status.OPEN, None)]
+    assert await _status(engine, "gone") == []
+    assert await _status(engine, "kept") == [(Status.DISMISSED, NOW - 89 * DAY)]
+
+
+async def test_listing_shows_twenty_and_counts_the_rest(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    for n in range(23):
+        await seed.suggestion(key=f"k{n}", created_ms=NOW - (30 - n) * 60_000)
+    async with engine.connect() as conn:
+        listing = await store.listing(conn, NOW)
+        assert await store.open_count(conn) == 23
+    assert len(listing.open) == store.SHOWN == 20
+    assert listing.open_total == 23
+    assert [s.dedupe_key for s in listing.open[:2]] == ["k22", "k21"]
+
+
+async def test_listing_recent_skips_superseded_and_old(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    await seed.suggestion(key="a", status="accepted", decided_ms=NOW - DAY)
+    await seed.suggestion(key="d", status="dismissed", decided_ms=NOW - 2 * DAY)
+    await seed.suggestion(key="x", status="expired", decided_ms=NOW - 3 * DAY)
+    await seed.suggestion(key="s", status="superseded", decided_ms=NOW - DAY)
+    await seed.suggestion(key="old", status="accepted", decided_ms=NOW - 8 * DAY)
+    await seed.suggestion(key="o")
+    async with engine.connect() as conn:
+        listing = await store.listing(conn, NOW)
+    assert [s.dedupe_key for s in listing.recent] == ["a", "d", "x"]
+    assert [s.dedupe_key for s in listing.open] == ["o"]
+
+
+async def test_one_open_suggestion_for_a_key(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    await seed.suggestion(key="k1")
+    with pytest.raises(sa.exc.IntegrityError):
+        await seed.suggestion(key="k1", kind="other")
+
+
+@pytest.mark.parametrize("subject", ["source", "issue", "rule"])
+async def test_suggestion_goes_with_what_it_is_about(engine: AsyncEngine, subject: str) -> None:
+    seed = Seed(engine, NOW)
+    source_id = await seed.source()
+    stream_id = await seed.stream(source_id, "web")
+    issue_id = await seed.issue(source_id, stream_id, "boom")
+    rule_id = await seed.insert(
+        schema.ignore_rules, kind="stream", stream_id=None, value="web", created_ms=NOW
+    )
+    subjects = {
+        "source": (schema.sources, source_id),
+        "issue": (schema.issues, issue_id),
+        "rule": (schema.ignore_rules, rule_id),
+    }
+    table, row_id = subjects[subject]
+    about: dict[str, Any] = {f"{subject}_id": row_id}
+    suggestion_id = await seed.suggestion(**about)
+    async with engine.begin() as conn:
+        await conn.execute(sa.delete(table).where(table.c.id == row_id))
+    async with engine.connect() as conn:
+        assert await store.get(conn, suggestion_id) is None
+
+
+async def test_suggestion_goes_with_its_stream(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    source_id = await seed.source()
+    stream_id = await seed.stream(source_id, "web")
+    suggestion_id = await seed.suggestion(stream_id=stream_id)
+    async with engine.begin() as conn:
+        await conn.execute(sa.delete(schema.streams).where(schema.streams.c.id == stream_id))
+    async with engine.connect() as conn:
+        assert await store.get(conn, suggestion_id) is None
+        assert (await store.listing(conn, NOW)).open == []

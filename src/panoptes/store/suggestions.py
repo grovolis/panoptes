@@ -1,0 +1,234 @@
+import json
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Any
+
+from sqlalchemy import Row, delete, func, insert, select, update
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from panoptes.db.schema import suggestions
+
+DAY_MS = 86_400_000
+
+# How long a dismissed key is left alone, and how long every decided row is kept: the same
+# stretch serves the memory of a dismissal and the owner's chance to undo an acceptance.
+DISMISS_MEMORY_MS = 90 * DAY_MS
+# An open suggestion nobody has looked at for this long is more likely stale than wanted.
+OPEN_LIFE_MS = 30 * DAY_MS
+# What one producer may add in a day, so that a bad night cannot bury the page.
+DAILY_CAP = 3
+# The most the page lists in each of its two parts; the rest of the open ones are counted.
+SHOWN = 20
+RECENT_MS = 7 * DAY_MS
+
+
+class Status(StrEnum):
+    OPEN = "open"
+    ACCEPTED = "accepted"
+    DISMISSED = "dismissed"
+    EXPIRED = "expired"
+    SUPERSEDED = "superseded"
+
+
+@dataclass(frozen=True)
+class Proposed:
+    kind: str
+    dedupe_key: str
+    title: str
+    why: str
+    proposal: Mapping[str, Any]
+    evidence: Mapping[str, Any]
+    strength: float = 0.0
+    source_id: int | None = None
+    stream_id: int | None = None
+    issue_id: int | None = None
+    rule_id: int | None = None
+
+
+@dataclass(frozen=True)
+class Suggestion:
+    id: int
+    kind: str
+    dedupe_key: str
+    title: str
+    why: str
+    proposal: dict[str, Any]
+    evidence: dict[str, Any]
+    status: Status
+    created_ms: int
+    decided_ms: int | None
+    applied: dict[str, Any] | None
+    source_id: int | None
+    stream_id: int | None
+    issue_id: int | None
+    rule_id: int | None
+
+
+@dataclass(frozen=True)
+class Listing:
+    open: list[Suggestion]
+    open_total: int
+    recent: list[Suggestion]
+
+
+def _suggestion(row: Row[Any]) -> Suggestion:
+    return Suggestion(
+        id=row.id,
+        kind=row.kind,
+        dedupe_key=row.dedupe_key,
+        title=row.title,
+        why=row.why,
+        proposal=row.proposal,
+        evidence=row.evidence,
+        status=Status(row.status),
+        created_ms=row.created_ms,
+        decided_ms=row.decided_ms,
+        applied=row.applied,
+        source_id=row.source_id,
+        stream_id=row.stream_id,
+        issue_id=row.issue_id,
+        rule_id=row.rule_id,
+    )
+
+
+def _plain(value: Mapping[str, Any]) -> dict[str, Any]:
+    """The value as the database gives it back, so that a proposal is compared with what was
+    stored rather than with the types a producer happened to build it from."""
+    plain: dict[str, Any] = json.loads(json.dumps(value))
+    return plain
+
+
+async def offer(conn: AsyncConnection, kind: str, proposed: Sequence[Proposed], now_ms: int) -> int:
+    """Store what is worth showing of a producer's proposals and say how many were added."""
+    best: dict[str, Proposed] = {}
+    for candidate in proposed:
+        held = best.get(candidate.dedupe_key)
+        if held is None or candidate.strength > held.strength:
+            best[candidate.dedupe_key] = candidate
+    if not best:
+        return 0
+    keys = list(best)
+    forgotten = now_ms - DISMISS_MEMORY_MS
+    dismissed = set(
+        await conn.scalars(
+            select(suggestions.c.dedupe_key).where(
+                suggestions.c.dedupe_key.in_(keys),
+                suggestions.c.status == Status.DISMISSED,
+                suggestions.c.decided_ms > forgotten,
+            )
+        )
+    )
+    open_proposals = {
+        row.dedupe_key: row.proposal
+        for row in await conn.execute(
+            select(suggestions.c.dedupe_key, suggestions.c.proposal).where(
+                suggestions.c.dedupe_key.in_(keys), suggestions.c.status == Status.OPEN
+            )
+        )
+    }
+    fresh = [
+        candidate
+        for key, candidate in best.items()
+        if key not in dismissed
+        and (key not in open_proposals or open_proposals[key] != _plain(candidate.proposal))
+    ]
+    made_today = await conn.scalar(
+        select(func.count())
+        .select_from(suggestions)
+        .where(suggestions.c.kind == kind, suggestions.c.created_ms > now_ms - DAY_MS)
+    )
+    room = DAILY_CAP - (made_today or 0)
+    # The sort is stable, so that proposals of equal strength keep the order the producer gave.
+    taken = sorted(fresh, key=lambda candidate: -candidate.strength)[: max(room, 0)]
+    for candidate in taken:
+        await conn.execute(
+            update(suggestions)
+            .where(
+                suggestions.c.dedupe_key == candidate.dedupe_key,
+                suggestions.c.status == Status.OPEN,
+            )
+            .values(status=Status.SUPERSEDED, decided_ms=now_ms)
+        )
+        await conn.execute(
+            insert(suggestions).values(
+                kind=kind,
+                dedupe_key=candidate.dedupe_key,
+                title=candidate.title,
+                why=candidate.why,
+                proposal=_plain(candidate.proposal),
+                evidence=_plain(candidate.evidence),
+                status=Status.OPEN,
+                created_ms=now_ms,
+                source_id=candidate.source_id,
+                stream_id=candidate.stream_id,
+                issue_id=candidate.issue_id,
+                rule_id=candidate.rule_id,
+            )
+        )
+    return len(taken)
+
+
+async def retire(conn: AsyncConnection, kind: str, holding: Collection[str], now_ms: int) -> int:
+    """Expire the open suggestions of a kind that the producer no longer holds to."""
+    result = await conn.execute(
+        update(suggestions)
+        .where(
+            suggestions.c.kind == kind,
+            suggestions.c.status == Status.OPEN,
+            suggestions.c.dedupe_key.not_in(list(holding)),
+        )
+        .values(status=Status.EXPIRED, decided_ms=now_ms)
+    )
+    return result.rowcount
+
+
+async def tidy(conn: AsyncConnection, now_ms: int) -> None:
+    await conn.execute(
+        update(suggestions)
+        .where(
+            suggestions.c.status == Status.OPEN,
+            suggestions.c.created_ms < now_ms - OPEN_LIFE_MS,
+        )
+        .values(status=Status.EXPIRED, decided_ms=now_ms)
+    )
+    await conn.execute(
+        delete(suggestions).where(suggestions.c.decided_ms < now_ms - DISMISS_MEMORY_MS)
+    )
+
+
+async def get(conn: AsyncConnection, suggestion_id: int) -> Suggestion | None:
+    row = (
+        await conn.execute(select(suggestions).where(suggestions.c.id == suggestion_id))
+    ).one_or_none()
+    return None if row is None else _suggestion(row)
+
+
+async def open_count(conn: AsyncConnection) -> int:
+    count = await conn.scalar(
+        select(func.count()).select_from(suggestions).where(suggestions.c.status == Status.OPEN)
+    )
+    return count or 0
+
+
+async def listing(conn: AsyncConnection, now_ms: int) -> Listing:
+    opened = await conn.execute(
+        select(suggestions)
+        .where(suggestions.c.status == Status.OPEN)
+        .order_by(suggestions.c.created_ms.desc(), suggestions.c.id.desc())
+        .limit(SHOWN)
+    )
+    recent = await conn.execute(
+        select(suggestions)
+        .where(
+            suggestions.c.status.in_((Status.ACCEPTED, Status.DISMISSED, Status.EXPIRED)),
+            suggestions.c.decided_ms > now_ms - RECENT_MS,
+        )
+        .order_by(suggestions.c.decided_ms.desc(), suggestions.c.id.desc())
+        .limit(SHOWN)
+    )
+    return Listing(
+        open=[_suggestion(row) for row in opened],
+        open_total=await open_count(conn),
+        recent=[_suggestion(row) for row in recent],
+    )
