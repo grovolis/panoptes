@@ -16,7 +16,7 @@ Python dependencies are locked in [uv.lock](../uv.lock) and web dependencies in 
 
 ## Commands
 
-Run these from the repository root. CI runs the same commands, split into jobs in [.github/workflows/ci.yml](../.github/workflows/ci.yml), and also validates `compose.yaml`, so a change that passes `make check` and `make smoke` locally should pass CI's build and test jobs.
+Run these from the repository root. CI runs the same commands, split into jobs in [.github/workflows/ci.yml](../.github/workflows/ci.yml), and also validates `compose.yaml`, so a change that passes `make check` and `make smoke` locally should pass CI's build and test jobs. A pull request that changes only Markdown files and `docs/` runs no CI at all, since nothing built or tested reads them.
 
 ```sh
 make setup

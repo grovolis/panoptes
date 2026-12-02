@@ -1,9 +1,16 @@
 name: CI
 
 on:
+  # A change to the documentation alone runs nothing: no test, build or image reads it (the image
+  # copies README.md as package metadata only). The secret scan reads the whole history, so a
+  # secret in such a change is still caught by the next run that does go.
   pull_request:
+    paths-ignore: &docs
+      - "**.md"
+      - "docs/**"
   push:
     branches: [main]
+    paths-ignore: *docs
   # The release workflow runs these checks on the tagged commit before it publishes anything.
   # Under it the commits and publish-edge jobs skip, by their own conditions.
   workflow_call:

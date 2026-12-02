@@ -1,9 +1,14 @@
 name: CodeQL
 
 on:
+  # The documentation alone holds no code to analyse; the weekly run still covers everything.
   push:
     branches: [main]
+    paths-ignore: &docs
+      - "**.md"
+      - "docs/**"
   pull_request:
+    paths-ignore: *docs
   schedule:
     - cron: "17 4 * * 1"
 
