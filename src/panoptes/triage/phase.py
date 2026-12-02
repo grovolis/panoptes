@@ -543,7 +543,12 @@ def _verdict(
     return Verdict(
         severity=pinned(
             issue.pin,
-            stream_pin_over(issue.stream_pin, issue.stream_pin_origin, issue.hard_rule),
+            stream_pin_over(
+                issue.stream_pin,
+                issue.stream_pin_origin,
+                kind=issue.kind,
+                hard_rule=issue.hard_rule,
+            ),
             base,
         ),
         model_severity=model_severity,

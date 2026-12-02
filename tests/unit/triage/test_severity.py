@@ -93,16 +93,19 @@ def test_an_unknown_pin_is_refused() -> None:
 
 
 @pytest.mark.parametrize(
-    ("pin", "origin", "hard_rule", "expected"),
+    ("pin", "origin", "kind", "hard_rule", "expected"),
     [
-        ("digest", "suggestion", True, None),
-        ("digest", "suggestion", False, "digest"),
-        ("digest", "owner", True, "digest"),
-        ("ignore", "owner", True, "ignore"),
-        (None, None, True, None),
+        ("digest", "suggestion", "log", True, None),
+        ("digest", "suggestion", "log", False, "digest"),
+        ("digest", "suggestion", "observation", False, None),
+        ("alert", "suggestion", "observation", True, None),
+        ("digest", "owner", "log", True, "digest"),
+        ("digest", "owner", "observation", False, "digest"),
+        ("ignore", "owner", "observation", True, "ignore"),
+        (None, None, "log", True, None),
     ],
 )
-def test_a_suggested_stream_pin_steps_aside_for_a_hard_rule_only(
-    pin: str | None, origin: str | None, hard_rule: bool, expected: str | None
+def test_a_suggested_stream_pin_applies_to_log_issues_only(
+    pin: str | None, origin: str | None, kind: str, hard_rule: bool, expected: str | None
 ) -> None:
-    assert stream_pin_over(pin, origin, hard_rule) == expected
+    assert stream_pin_over(pin, origin, kind=kind, hard_rule=hard_rule) == expected

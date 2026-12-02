@@ -204,6 +204,22 @@ async def test_an_owner_digest_pin_still_outranks_a_hard_rule(seed: Seed) -> Non
     assert (await row(seed.engine, hard)).severity == "digest"
 
 
+@pytest.mark.parametrize(("origin", "observed"), [("suggestion", "alert"), ("owner", "digest")])
+async def test_a_suggested_digest_pin_applies_to_log_issues_only(
+    seed: Seed, origin: str, observed: str
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app", pin="digest", pin_origin=origin)
+    exited = await seed.observation(source, stream, "exited", status="new")
+    plain = await seed.issue(source, stream, "ERROR a", status="new")
+    for issue in (exited, plain):
+        assert await write(seed.engine, issue, "new", verdict(Severity.ALERT))
+    async with seed.engine.begin() as conn:
+        await refresh_severity(conn, [exited, plain])
+    assert (await row(seed.engine, exited)).severity == observed
+    assert (await row(seed.engine, plain)).severity == "digest"
+
+
 async def test_pinning_an_issue_refreshes_its_severity(seed: Seed) -> None:
     source = await seed.source()
     issue = await seed.issue(source, None, "ERROR a", status="new")

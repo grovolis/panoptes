@@ -425,11 +425,13 @@ class Written:
 
 def _effective(base: object) -> object:
     """The issue's pin, else its stream's, else `base`, as SQL over the row being updated. A stream
-    pin from a suggestion does not apply to a hard rule, as in `stream_pin_over`."""
+    pin from a suggestion applies only to a log issue that is not a hard rule, as in
+    `stream_pin_over`."""
     own = streams.c.id == issues.c.stream_id
     stream_pin = select(streams.c.pin).where(own).scalar_subquery()
     origin = select(streams.c.pin_origin).where(own).scalar_subquery()
-    applied = case((and_(origin == "suggestion", issues.c.hard_rule), None), else_=stream_pin)
+    spared = or_(issues.c.kind != "log", issues.c.hard_rule)
+    applied = case((and_(origin == "suggestion", spared), None), else_=stream_pin)
     return func.coalesce(issues.c.pin, applied, base)
 
 

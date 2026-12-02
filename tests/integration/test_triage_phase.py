@@ -591,6 +591,25 @@ async def test_a_suggested_digest_pin_leaves_a_new_hard_rule_alerting(world: Wor
     assert (await world.verdict_events(loop.id))[0]["alert"] is True
 
 
+async def test_a_suggested_digest_pin_leaves_an_exited_container_to_the_model(
+    world: World,
+) -> None:
+    await world.configure()
+    app = world.add("app")
+    await world.run(T0)
+    async with world.engine.begin() as conn:
+        await actions.set_stream_pin(
+            conn, await world.stream_id("app"), "digest", T0, origin="suggestion"
+        )
+    app.status, app.exit_code = "exited", 1
+    app.finished_at = docker_ts((T0 + MIN) * 1_000_000)
+    world.model.script(Verdicts([verdict("g1", "alert")]))
+    s = await world.run(T0 + 5 * MIN)
+    assert s.errors == ()
+    exited = await world.issue("obs:exited")
+    assert (exited.status, exited.severity) == ("open", "alert")
+
+
 async def test_owner_change_during_the_request_wins(world: World) -> None:
     await world.configure()
     world.add("app", [err("app cannot reach its database")])
