@@ -36,7 +36,12 @@ function pageIcons() {
 }
 
 function renderShell(
-  props: { current?: Section | null; needs?: number; run?: RunTiming } = {},
+  props: {
+    current?: Section | null;
+    needs?: number;
+    suggestions?: number;
+    run?: RunTiming;
+  } = {},
 ) {
   stubApi({
     "GET /api/health": healthy,
@@ -53,6 +58,7 @@ function renderShell(
     <Shell
       current={props.current ?? "issues"}
       needs={props.needs ?? 3}
+      suggestions={props.suggestions}
       run={props.run}
     >
       <PageHead title="Issues" />
@@ -366,6 +372,27 @@ test("the ring is amber only while something needs attention", () => {
     </Shell>,
   );
   expect(ring().closest(".brand")).not.toHaveClass("attention");
+});
+
+test("the Learning item shows the open count without the attention state", () => {
+  const { unmount } = renderShell({ needs: 0, suggestions: 4 });
+  const learning = screen.getByRole("link", { name: "Learning 4 suggestions" });
+  const count = learning.querySelector(".tag");
+  expect(count).toHaveTextContent(/^4$/);
+  expect(count).not.toHaveClass("needs-count");
+  expect(learning.closest(".attention")).toBeNull();
+  expect(ring().closest(".brand")).not.toHaveClass("attention");
+  expect(document.title).not.toMatch(/\(4\)/);
+  unmount();
+  const one = renderShell({ needs: 0, suggestions: 1 });
+  expect(
+    screen.getByRole("link", { name: "Learning 1 suggestion" }),
+  ).toBeInTheDocument();
+  one.unmount();
+  renderShell({ needs: 0, suggestions: 0 });
+  expect(screen.getByRole("link", { name: "Learning" })).toHaveTextContent(
+    /^Learning$/,
+  );
 });
 
 test("the needs count is a tag after Issues", () => {

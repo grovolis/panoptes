@@ -150,6 +150,7 @@ function useFoot(): Foot {
 function Navigation(props: {
   current: Section | null;
   needs: number | undefined;
+  suggestions: number | undefined;
   onGo?: () => void;
 }) {
   return (
@@ -170,6 +171,17 @@ function Navigation(props: {
                 <span class="tag needs-count">{String(props.needs)}</span>{" "}
                 <span class="sr">
                   {props.needs === 1 ? "needs you" : "need you"}
+                </span>
+              </>
+            )}
+          {item.section === "learning" &&
+            props.suggestions !== undefined &&
+            props.suggestions > 0 && (
+              <>
+                {" "}
+                <span class="tag">{String(props.suggestions)}</span>{" "}
+                <span class="sr">
+                  {props.suggestions === 1 ? "suggestion" : "suggestions"}
                 </span>
               </>
             )}
@@ -224,6 +236,7 @@ function focusable(root: HTMLElement): HTMLElement[] {
 function Sheet(props: {
   current: Section | null;
   needs: number | undefined;
+  suggestions: number | undefined;
   run: RunTiming | undefined;
   foot: Foot;
   onClose: (returnFocus: boolean) => void;
@@ -294,7 +307,12 @@ function Sheet(props: {
           Close
         </button>
       </div>
-      <Navigation current={props.current} needs={props.needs} onGo={go} />
+      <Navigation
+        current={props.current}
+        needs={props.needs}
+        suggestions={props.suggestions}
+        onGo={go}
+      />
       <HubFoot foot={props.foot} element="div" />
     </div>
   );
@@ -339,6 +357,7 @@ function useFavicon(needs: number) {
 export function Shell(props: {
   current: Section | null;
   needs?: number;
+  suggestions?: number | undefined;
   run?: RunTiming | undefined;
   children: ComponentChildren;
 }) {
@@ -353,7 +372,11 @@ export function Shell(props: {
         <header class="topbar">
           <div class="topbar-in">
             <Brand needs={props.needs} run={props.run} home />
-            <Navigation current={props.current} needs={props.needs} />
+            <Navigation
+              current={props.current}
+              needs={props.needs}
+              suggestions={props.suggestions}
+            />
             <ReadLabel run={props.run} />
             <button
               ref={menu}
@@ -374,6 +397,7 @@ export function Shell(props: {
           <Sheet
             current={props.current}
             needs={props.needs}
+            suggestions={props.suggestions}
             run={props.run}
             foot={foot}
             onClose={(returnFocus) => {

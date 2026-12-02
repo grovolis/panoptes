@@ -3095,6 +3095,7 @@ function movingHub(): MovingHub {
   const attention = (last: number) => ({
     body: {
       needs: 0,
+      suggestions: 0,
       last_run_ms: last,
       next_run_ms: Date.now() + 10 * 60_000,
       interval_seconds: 300,
@@ -4757,6 +4758,7 @@ test("show more after the hub has read again reads the group afresh, not after i
   const attention = (last: number) => ({
     body: {
       needs: 0,
+      suggestions: 0,
       last_run_ms: last,
       next_run_ms: Date.now() + 10 * 60_000,
       interval_seconds: 300,
