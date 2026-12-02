@@ -131,7 +131,10 @@ async def test_three_quieted_alerts_suggest_the_digest(
     }
     assert only.strength == 3
     assert only.title == "Send app to the digest only"
-    assert only.why == f"3 alerts in 30 days; you muted 2 and ignored 1. {STILL_ALERT}"
+    assert (
+        only.why
+        == f"3 alerts in 30 days; after 3 of them you muted or ignored the issue. {STILL_ALERT}"
+    )
 
 
 async def test_the_share_is_at_least_80_percent(engine: AsyncEngine, seed: Seed, now: int) -> None:
@@ -147,7 +150,7 @@ async def test_the_share_is_at_least_80_percent(engine: AsyncEngine, seed: Seed,
     await alerted(seed, source, short, "short left 2")
     [only] = await proposed(engine, now)
     assert only.stream_id == enough
-    assert only.why == f"5 alerts in 30 days; you muted 4. {STILL_ALERT}"
+    assert only.why == f"5 alerts in 30 days; after 4 of them you muted the issue. {STILL_ALERT}"
 
 
 async def test_two_alerts_are_not_enough(engine: AsyncEngine, seed: Seed, now: int) -> None:
@@ -168,6 +171,20 @@ async def test_each_alert_of_an_issue_counts(engine: AsyncEngine, seed: Seed, no
     await alert(seed, issue, now - 3 * DAY, role="cool_down")
     [only] = await proposed(engine, now)
     assert (only.evidence["alerts"], only.evidence["muted"]) == (3, 3)
+
+
+async def test_one_mute_after_three_alerts_is_said_truthfully(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    issue = await seed.issue(source, stream, "a")
+    for days in (9, 7, 5):
+        await alert(seed, issue, now - days * DAY)
+    await event(seed, issue, "muted", now - 4 * DAY, by="owner")
+    [only] = await proposed(engine, now)
+    assert (only.evidence["alerts"], only.evidence["muted"]) == (3, 3)
+    assert only.why == f"3 alerts in 30 days; after 3 of them you muted the issue. {STILL_ALERT}"
 
 
 async def test_hard_rules_and_observations_are_not_counted(
@@ -240,7 +257,8 @@ async def test_a_pin_lower_counts_and_is_named(engine: AsyncEngine, seed: Seed, 
         "lowered": 2,
     }
     assert only.why == (
-        f"4 alerts in 30 days; you muted 1, ignored 1 and lowered the pin of 2. {STILL_ALERT}"
+        "4 alerts in 30 days; after 4 of them you muted, ignored or lowered the pin of the issue. "
+        f"{STILL_ALERT}"
     )
 
 
@@ -251,7 +269,7 @@ async def test_one_pin_lower_is_named_alone(engine: AsyncEngine, seed: Seed, now
         await quieted(seed, source, stream, f"m {n}", "muted")
     await quieted(seed, source, stream, "p", "pinned", pin="digest")
     [only] = await proposed(engine, now)
-    assert "you muted 2 and lowered the pin of 1." in only.why
+    assert "after 3 of them you muted or lowered the pin of the issue." in only.why
 
 
 async def test_a_pin_without_a_by_is_the_owners_and_a_suggestions_is_not(

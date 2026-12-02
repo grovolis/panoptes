@@ -134,27 +134,35 @@ async def _pinned(
         tally.setdefault(stream_id, _Tally()).pinned = count
 
 
-def _joined(parts: list[str]) -> str:
+def _either(parts: list[str]) -> str:
     if len(parts) == 1:
         return parts[0]
-    return ", ".join(parts[:-1]) + " and " + parts[-1]
+    return ", ".join(parts[:-1]) + " or " + parts[-1]
 
 
 def _digest(stream: Any, held: _Tally) -> Proposed:
     muted, ignored, lowered = held.acted["muted"], held.acted["ignored"], held.acted["pinned"]
-    parts = [
-        text
-        for count, text in (
-            (muted, f"muted {muted}"),
-            (ignored, f"ignored {ignored}"),
-            (lowered, f"lowered the pin of {lowered}"),
-        )
-        if count
-    ]
+    acted = muted + ignored + lowered
+    # The counts are of alerts, not of the owner's actions, since one mute can follow several
+    # alerts of the same issue; so the sentence names only the kinds of action.
+    verbs = _either(
+        [
+            text
+            for count, text in (
+                (muted, "muted"),
+                (ignored, "ignored"),
+                (lowered, "lowered the pin of"),
+            )
+            if count
+        ]
+    )
     return Proposed(
         dedupe_key=f"stream:{stream.id}",
         title=f"Send {_cut(stream.name)} to the digest only",
-        why=f"{held.alerts} alerts in 30 days; you {_joined(parts)}. {STILL_ALERT}",
+        why=(
+            f"{held.alerts} alerts in 30 days; after {acted} of them you {verbs} the issue. "
+            f"{STILL_ALERT}"
+        ),
         proposal={"pin": "digest"},
         evidence={
             "stream_id": stream.id,
@@ -165,7 +173,7 @@ def _digest(stream: Any, held: _Tally) -> Proposed:
             "ignored": ignored,
             "lowered": lowered,
         },
-        strength=muted + ignored + lowered,
+        strength=acted,
         source_id=stream.source_id,
         stream_id=stream.id,
     )

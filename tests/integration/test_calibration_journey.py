@@ -98,7 +98,9 @@ async def test_a_stream_from_alerts_the_owner_quiets_to_a_pin_and_back(
     [offered] = (await read("/api/suggestions"))["open"]
     assert offered["kind"] == KIND
     assert offered["proposal"] == {"pin": "digest"}
-    assert offered["why"] == f"3 alerts in 30 days; you muted 2 and ignored 1. {STILL_ALERT}"
+    assert offered["why"] == (
+        f"3 alerts in 30 days; after 3 of them you muted or ignored the issue. {STILL_ALERT}"
+    )
 
     # 3. A hard rule and a log issue that alert, before the stream is pinned.
     hard = await seed.observation(
