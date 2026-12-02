@@ -620,6 +620,9 @@ suggestions = Table(
     Column("decided_ms", BigInteger),
     # What accepting it changed, so that it can be put back; None until accepted.
     Column("applied", JSON(none_as_null=True)),
+    # Counts the row's changes of status, so that a decision names the one it saw: an undo from a
+    # page that missed a later decision is refused, even one made in the same millisecond.
+    Column("revision", Integer, nullable=False, server_default="0"),
     Column("source_id", Integer, _fk("sources.id")),
     Column("stream_id", Integer, _fk("streams.id")),
     Column("issue_id", Integer, _fk("issues.id")),

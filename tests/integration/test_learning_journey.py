@@ -61,9 +61,11 @@ async def test_a_suggestion_from_one_night_to_a_decision_that_is_remembered(
         bodies.append(r.text)
         return r.json()
 
-    async def decide(suggestion_id: int, verb: str) -> dict[str, Any]:
+    async def decide(shown: dict[str, Any], verb: str) -> dict[str, Any]:
         r = await client.post(
-            f"/api/suggestions/{suggestion_id}/{verb}", headers=await csrf_headers(client)
+            f"/api/suggestions/{shown['id']}/{verb}",
+            json={"revision": shown["revision"]},
+            headers=await csrf_headers(client),
         )
         assert r.status_code == 200, r.text
         bodies.append(r.text)
@@ -88,20 +90,22 @@ async def test_a_suggestion_from_one_night_to_a_decision_that_is_remembered(
     assert await waiting() == 1
 
     # 2. Accepting applies it and leaves nothing waiting.
-    assert (await decide(first, "accept"))["status"] == "accepted"
+    accepted = await decide(listed, "accept")
+    assert accepted["status"] == "accepted"
     assert await written(engine)
     assert await waiting() == 0
     assert await open_ids() == []
 
     # 3. Undoing takes the change back and the suggestion is open again.
-    assert (await decide(first, "undo"))["status"] == "open"
+    reopened = await decide(accepted, "undo")
+    assert reopened["status"] == "open"
     assert not await written(engine)
     assert await open_ids() == [first]
     assert await waiting() == 1
     assert (fake.applied, fake.undone) == (1, 1)
 
     # 4. Dismissing it, the same proposal the next night is not offered.
-    assert (await decide(first, "dismiss"))["status"] == "dismissed"
+    assert (await decide(reopened, "dismiss"))["status"] == "dismissed"
     assert await waiting() == 0
     await night(DAY)
     assert await open_ids() == []

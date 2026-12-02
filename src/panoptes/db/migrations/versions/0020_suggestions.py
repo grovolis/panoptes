@@ -32,6 +32,7 @@ def upgrade() -> None:
         sa.Column("created_ms", sa.BigInteger(), nullable=False),
         sa.Column("decided_ms", sa.BigInteger()),
         sa.Column("applied", sa.JSON(none_as_null=True)),
+        sa.Column("revision", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("source_id", sa.Integer(), sa.ForeignKey("sources.id", ondelete="CASCADE")),
         sa.Column("stream_id", sa.Integer(), sa.ForeignKey("streams.id", ondelete="CASCADE")),
         sa.Column("issue_id", sa.Integer(), sa.ForeignKey("issues.id", ondelete="CASCADE")),

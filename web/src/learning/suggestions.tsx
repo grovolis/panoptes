@@ -18,6 +18,9 @@ type View = {
   why: string;
   created_ms: number;
   decided_ms: number | null;
+  // Sent back with each decision, so that one made on a page that has
+  // missed a later decision is refused rather than acting on that one.
+  revision: number;
   source: Ref | null;
   stream: Ref | null;
 };
@@ -107,17 +110,16 @@ export function Suggestions(props: {
     };
   }, []);
 
-  async function post(url: string): Promise<boolean> {
+  async function post(url: string, view: View): Promise<View | null> {
     if (live.current) {
       setBusy(true);
       setError(null);
     }
     try {
-      await api("POST", url);
-      return true;
+      return await api<View>("POST", url, { revision: view.revision });
     } catch (caught) {
       if (live.current) setError(messageOf(caught));
-      return false;
+      return null;
     } finally {
       if (live.current) setBusy(false);
     }
@@ -131,9 +133,9 @@ export function Suggestions(props: {
   }
 
   function undo(view: View) {
-    void post(path(view.id, "undo")).then((done) => {
-      if (done) toast("Undone.");
-      settle(done);
+    void post(path(view.id, "undo"), view).then((undone) => {
+      if (undone !== null) toast("Undone.");
+      settle(undone !== null);
     });
   }
 
@@ -142,7 +144,8 @@ export function Suggestions(props: {
     const open = shown.listing.open;
     const index = open.indexOf(view);
     const next = open[index + 1] ?? open[index - 1];
-    void post(path(view.id, decision)).then((done) => {
+    void post(path(view.id, decision), view).then((decided) => {
+      const done = decided !== null;
       if (done && live.current) {
         focusAfter.current = next === undefined ? "empty" : next.id;
         setShown((was) =>
@@ -158,9 +161,11 @@ export function Suggestions(props: {
             : was,
         );
       }
-      if (done) {
+      if (decided !== null) {
+        // The decision as the hub committed it: the view from before it
+        // names a revision that Undo would be refused for.
         toast(DONE[decision], () => {
-          undo(view);
+          undo(decided);
         });
       }
       settle(done);

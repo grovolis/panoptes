@@ -1,13 +1,14 @@
 """The suggestions the nightly step leaves for the owner, and deciding each of them."""
 
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from panoptes.api.params import path_id
+from panoptes.api.params import MAX_ID, path_id
 from panoptes.learning.producers import read_notes
 from panoptes.store import suggestions
 from panoptes.store.suggestions import Outcome, Suggestion
@@ -15,6 +16,15 @@ from panoptes.store.suggestions import Outcome, Suggestion
 NO_SUCH = "No such suggestion."
 
 router = APIRouter()
+
+
+class Decision(BaseModel):
+    """The revision of the suggestion as the page showed it, so that a decision or an Undo made
+    on a page that has missed a later decision is refused rather than acting on that one."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    revision: Annotated[StrictInt, Field(ge=0, le=MAX_ID)]
 
 
 def _ref(ref_id: int | None, held: dict[int, str]) -> dict[str, Any] | None:
@@ -37,6 +47,7 @@ async def _views(conn: AsyncConnection, shown: list[Suggestion]) -> list[dict[st
             "evidence": s.evidence,
             "created_ms": s.created_ms,
             "decided_ms": s.decided_ms,
+            "revision": s.revision,
             "source": _ref(s.source_id, source_names),
             "stream": _ref(s.stream_id, stream_names),
         }
@@ -70,37 +81,39 @@ async def _decide(
     decided = await run(wanted, request.app.state.clock())
     if decided.outcome is Outcome.NO_SUCH:
         raise HTTPException(status_code=404, detail=NO_SUCH)
-    if decided.outcome is not Outcome.DONE:
+    if decided.outcome is not Outcome.DONE or decided.suggestion is None:
         raise HTTPException(status_code=409, detail=decided.sentence)
+    # The row as the decision committed it: read again, it could already show a later decision.
     async with request.app.state.engine.connect() as conn:
-        found = await suggestions.get(conn, wanted)
-        if found is None:
-            raise HTTPException(status_code=404, detail=NO_SUCH)
-        return JSONResponse((await _views(conn, [found]))[0])
+        return JSONResponse((await _views(conn, [decided.suggestion]))[0])
 
 
 @router.post("/api/suggestions/{suggestion_id}/accept")
-async def accept(request: Request, suggestion_id: str) -> JSONResponse:
+async def accept(request: Request, suggestion_id: str, body: Decision) -> JSONResponse:
     return await _decide(
         request,
         suggestion_id,
-        lambda wanted, now_ms: suggestions.accept(request.app.state.engine, wanted, now_ms),
+        lambda wanted, now_ms: suggestions.accept(
+            request.app.state.engine, wanted, body.revision, now_ms
+        ),
     )
 
 
 @router.post("/api/suggestions/{suggestion_id}/dismiss")
-async def dismiss(request: Request, suggestion_id: str) -> JSONResponse:
+async def dismiss(request: Request, suggestion_id: str, body: Decision) -> JSONResponse:
     async def run(wanted: int, now_ms: int) -> suggestions.Decided:
         async with request.app.state.engine.begin() as conn:
-            return await suggestions.dismiss(conn, wanted, now_ms)
+            return await suggestions.dismiss(conn, wanted, body.revision, now_ms)
 
     return await _decide(request, suggestion_id, run)
 
 
 @router.post("/api/suggestions/{suggestion_id}/undo")
-async def undo(request: Request, suggestion_id: str) -> JSONResponse:
+async def undo(request: Request, suggestion_id: str, body: Decision) -> JSONResponse:
     return await _decide(
         request,
         suggestion_id,
-        lambda wanted, now_ms: suggestions.undo(request.app.state.engine, wanted, now_ms),
+        lambda wanted, now_ms: suggestions.undo(
+            request.app.state.engine, wanted, body.revision, now_ms
+        ),
     )

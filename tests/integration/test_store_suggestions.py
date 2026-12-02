@@ -35,6 +35,16 @@ async def _status(engine: AsyncEngine, key: str) -> list[tuple[Status, int | Non
         return [(Status(row.status), row.decided_ms) for row in rows]
 
 
+async def _revisions(engine: AsyncEngine, key: str) -> list[int]:
+    async with engine.connect() as conn:
+        rows = await conn.scalars(
+            sa.select(schema.suggestions.c.revision)
+            .where(schema.suggestions.c.dedupe_key == key)
+            .order_by(schema.suggestions.c.id)
+        )
+        return list(rows)
+
+
 async def _open_keys(engine: AsyncEngine, kind: str = "test") -> set[str]:
     async with engine.connect() as conn:
         rows = await conn.execute(
@@ -67,6 +77,7 @@ async def test_offer_inserts_open(engine: AsyncEngine) -> None:
     assert (found.title, found.why) == ("Title k1", "Because.")
     assert found.proposal == {"mute": ["a", "b"]}
     assert found.evidence == {"seen": 3}
+    assert found.revision == 0
 
 
 async def test_offer_caps_three_a_day_strongest_first(engine: AsyncEngine) -> None:
@@ -113,6 +124,7 @@ async def test_new_evidence_supersedes_the_open_one(engine: AsyncEngine) -> None
     async with engine.begin() as conn:
         assert await store.offer(conn, "test", [_proposed("k1", a=2)], NOW) == 1
     assert await _status(engine, "k1") == [(Status.SUPERSEDED, NOW), (Status.OPEN, None)]
+    assert await _revisions(engine, "k1") == [1, 0]
 
 
 async def test_same_proposal_again_adds_nothing(engine: AsyncEngine) -> None:
@@ -141,6 +153,8 @@ async def test_an_unchanged_one_is_refreshed_in_place(engine: AsyncEngine) -> No
     assert (found.title, found.why, found.evidence) == ("New title", "New reason.", {"seen": 9})
     assert (found.status, found.created_ms) == (Status.OPEN, NOW - 2 * DAY)
     assert await _status(engine, "k1") == [(Status.OPEN, None)]
+    # A page read before the refresh can still accept what it shows.
+    assert found.revision == 0
 
 
 async def test_kinds_with_the_same_key_are_apart(engine: AsyncEngine) -> None:
@@ -166,6 +180,7 @@ async def test_a_changed_one_cut_by_the_cap_still_retires_the_old_one(engine: As
     async with engine.begin() as conn:
         assert await store.offer(conn, "test", proposals, NOW) == 3
     assert await _status(engine, "changed") == [(Status.SUPERSEDED, NOW)]
+    assert await _revisions(engine, "changed") == [1]
     assert await _status(engine, "same") == [(Status.OPEN, None)]
     assert await _open_keys(engine) == {"n0", "n1", "n2", "same"}
 
@@ -188,6 +203,7 @@ async def test_retire_expires_what_no_longer_holds(engine: AsyncEngine) -> None:
     assert await _status(engine, "k1") == [(Status.OPEN, None)]
     assert await _status(engine, "k2") == [(Status.EXPIRED, NOW)]
     assert await _status(engine, "k3") == [(Status.OPEN, None)]
+    assert (await _revisions(engine, "k1"), await _revisions(engine, "k2")) == ([0], [1])
 
 
 async def test_tidy_expires_old_open_and_forgets_old_decisions(engine: AsyncEngine) -> None:
@@ -202,6 +218,7 @@ async def test_tidy_expires_old_open_and_forgets_old_decisions(engine: AsyncEngi
     assert await _status(engine, "young") == [(Status.OPEN, None)]
     assert await _status(engine, "gone") == []
     assert await _status(engine, "kept") == [(Status.DISMISSED, NOW - 89 * DAY)]
+    assert (await _revisions(engine, "old"), await _revisions(engine, "young")) == ([1], [0])
 
 
 async def test_listing_shows_twenty_and_counts_the_rest(engine: AsyncEngine) -> None:
@@ -303,23 +320,37 @@ async def _found(engine: AsyncEngine, suggestion_id: int) -> store.Suggestion:
     return found
 
 
+def _done(decided: Decided) -> store.Suggestion:
+    assert decided.outcome is Outcome.DONE, decided
+    assert decided.suggestion is not None
+    return decided.suggestion
+
+
+async def _dismiss(engine: AsyncEngine, suggestion_id: int, revision: int, now_ms: int) -> Decided:
+    async with engine.begin() as conn:
+        return await store.dismiss(conn, suggestion_id, revision, now_ms)
+
+
 async def test_accept_applies_and_records(
     engine: AsyncEngine, seed: Seed, fake: FakeApplier
 ) -> None:
     suggestion_id = await seed.suggestion()
-    assert await store.accept(engine, suggestion_id, NOW) == Decided(Outcome.DONE)
+    committed = _done(await store.accept(engine, suggestion_id, 0, NOW))
     found = await _found(engine, suggestion_id)
+    assert committed == found
     assert found.status is Status.ACCEPTED
     assert found.decided_ms == NOW
     assert found.applied == {"key": "test.applied", "at": NOW}
+    assert found.revision == 1
     assert await written(engine)
 
 
 async def test_second_accept_is_refused(engine: AsyncEngine, seed: Seed, fake: FakeApplier) -> None:
     suggestion_id = await seed.suggestion()
-    await store.accept(engine, suggestion_id, NOW)
-    again = await store.accept(engine, suggestion_id, NOW + 1)
-    assert again == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_ACCEPT)
+    accepted = _done(await store.accept(engine, suggestion_id, 0, NOW))
+    for revision in (0, accepted.revision):
+        again = await store.accept(engine, suggestion_id, revision, NOW + 1)
+        assert again == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_ACCEPT)
     assert fake.applied == 1
     assert (await _found(engine, suggestion_id)).decided_ms == NOW
 
@@ -329,10 +360,12 @@ async def test_accept_that_cannot_apply_rolls_back_and_expires(
 ) -> None:
     suggestion_id = await seed.suggestion()
     fake.fail_apply = NotApplicable("No.")
-    assert await store.accept(engine, suggestion_id, NOW) == Decided(Outcome.NOT_APPLICABLE, "No.")
+    refused = await store.accept(engine, suggestion_id, 0, NOW)
+    assert refused == Decided(Outcome.NOT_APPLICABLE, "No.")
     assert not await written(engine)
     found = await _found(engine, suggestion_id)
     assert (found.status, found.decided_ms, found.applied) == (Status.EXPIRED, NOW, None)
+    assert found.revision == 1
 
 
 async def test_accept_that_fails_unexpectedly_rolls_back(
@@ -341,56 +374,80 @@ async def test_accept_that_fails_unexpectedly_rolls_back(
     suggestion_id = await seed.suggestion()
     fake.fail_apply = RuntimeError("boom")
     with pytest.raises(RuntimeError):
-        await store.accept(engine, suggestion_id, NOW)
+        await store.accept(engine, suggestion_id, 0, NOW)
     assert not await written(engine)
     found = await _found(engine, suggestion_id)
     assert (found.status, found.decided_ms, found.applied) == (Status.OPEN, None, None)
+    assert found.revision == 0
 
 
 async def test_accept_unknown_kind_expires(engine: AsyncEngine, seed: Seed) -> None:
     suggestion_id = await seed.suggestion(kind="vanished")
-    decided = await store.accept(engine, suggestion_id, NOW)
+    decided = await store.accept(engine, suggestion_id, 0, NOW)
     assert decided == Decided(Outcome.NOT_APPLICABLE, store.NO_APPLIER)
     found = await _found(engine, suggestion_id)
-    assert (found.status, found.decided_ms) == (Status.EXPIRED, NOW)
+    assert (found.status, found.decided_ms, found.revision) == (Status.EXPIRED, NOW, 1)
 
 
 async def test_accept_unknown_kind_already_decided_is_wrong_state(
     engine: AsyncEngine, seed: Seed
 ) -> None:
     suggestion_id = await seed.suggestion(kind="vanished", status="dismissed", decided_ms=NOW)
-    decided = await store.accept(engine, suggestion_id, NOW + 1)
+    decided = await store.accept(engine, suggestion_id, 0, NOW + 1)
     assert decided == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_ACCEPT)
     assert (await _found(engine, suggestion_id)).status is Status.DISMISSED
 
 
 async def test_accept_missing_is_no_such(engine: AsyncEngine, seed: Seed) -> None:
-    assert await store.accept(engine, 999, NOW) == Decided(Outcome.NO_SUCH)
+    assert await store.accept(engine, 999, 0, NOW) == Decided(Outcome.NO_SUCH)
 
 
 async def test_dismiss_twice_is_refused(engine: AsyncEngine, seed: Seed, fake: FakeApplier) -> None:
     suggestion_id = await seed.suggestion()
-    async with engine.begin() as conn:
-        assert await store.dismiss(conn, suggestion_id, NOW) == Decided(Outcome.DONE)
-    async with engine.begin() as conn:
-        again = await store.dismiss(conn, suggestion_id, NOW + 1)
-        missing = await store.dismiss(conn, 999, NOW + 1)
-    assert again == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_ACCEPT)
-    assert missing == Decided(Outcome.NO_SUCH)
+    dismissed = _done(await _dismiss(engine, suggestion_id, 0, NOW))
+    assert (dismissed.status, dismissed.decided_ms, dismissed.revision) == (
+        Status.DISMISSED,
+        NOW,
+        1,
+    )
+    for revision in (0, dismissed.revision):
+        again = await _dismiss(engine, suggestion_id, revision, NOW + 1)
+        assert again == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_ACCEPT)
+    assert await _dismiss(engine, 999, 0, NOW + 1) == Decided(Outcome.NO_SUCH)
     found = await _found(engine, suggestion_id)
     assert (found.status, found.decided_ms) == (Status.DISMISSED, NOW)
     assert fake.applied == 0
+
+
+@pytest.mark.parametrize("decision", ["accept", "dismiss"])
+async def test_a_decision_on_a_stale_revision_is_refused(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier, decision: str
+) -> None:
+    # A page read it open; elsewhere it was dismissed and the dismissal undone since, so it is open
+    # again, but not as that page saw it.
+    suggestion_id = await seed.suggestion()
+    dismissed = _done(await _dismiss(engine, suggestion_id, 0, NOW))
+    reopened = _done(await store.undo(engine, suggestion_id, dismissed.revision, NOW + 1))
+    assert (reopened.status, reopened.revision) == (Status.OPEN, 2)
+    if decision == "accept":
+        decided = await store.accept(engine, suggestion_id, 0, NOW + 2)
+    else:
+        decided = await _dismiss(engine, suggestion_id, 0, NOW + 2)
+    assert decided == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_ACCEPT)
+    assert fake.applied == 0
+    assert await _status(engine, "k1") == [(Status.OPEN, None)]
 
 
 async def test_dismiss_then_undo_reopens(
     engine: AsyncEngine, seed: Seed, fake: FakeApplier
 ) -> None:
     suggestion_id = await seed.suggestion()
-    async with engine.begin() as conn:
-        await store.dismiss(conn, suggestion_id, NOW)
-    assert await store.undo(engine, suggestion_id, NOW + 1) == Decided(Outcome.DONE)
+    dismissed = _done(await _dismiss(engine, suggestion_id, 0, NOW))
+    reopened = _done(await store.undo(engine, suggestion_id, dismissed.revision, NOW + 1))
     found = await _found(engine, suggestion_id)
+    assert reopened == found
     assert (found.status, found.decided_ms, found.applied) == (Status.OPEN, None, None)
+    assert found.revision == 2
     assert fake.undone == 0
 
 
@@ -398,10 +455,11 @@ async def test_undo_of_accept_reverses_and_reopens(
     engine: AsyncEngine, seed: Seed, fake: FakeApplier
 ) -> None:
     suggestion_id = await seed.suggestion()
-    await store.accept(engine, suggestion_id, NOW)
-    assert await store.undo(engine, suggestion_id, NOW + 1) == Decided(Outcome.DONE)
+    accepted = _done(await store.accept(engine, suggestion_id, 0, NOW))
+    reopened = _done(await store.undo(engine, suggestion_id, accepted.revision, NOW + 1))
     assert not await written(engine)
     found = await _found(engine, suggestion_id)
+    assert reopened == found
     assert (found.status, found.decided_ms, found.applied) == (Status.OPEN, None, None)
     assert fake.undone == 1
 
@@ -410,9 +468,9 @@ async def test_undo_refused_when_the_key_was_offered_again(
     engine: AsyncEngine, seed: Seed, fake: FakeApplier
 ) -> None:
     suggestion_id = await seed.suggestion()
-    await store.accept(engine, suggestion_id, NOW)
+    accepted = _done(await store.accept(engine, suggestion_id, 0, NOW))
     await seed.suggestion()
-    decided = await store.undo(engine, suggestion_id, NOW + 1)
+    decided = await store.undo(engine, suggestion_id, accepted.revision, NOW + 1)
     assert decided == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_UNDO)
     assert fake.undone == 0
     assert await written(engine)
@@ -423,9 +481,9 @@ async def test_undo_is_not_refused_by_another_kind_with_the_key(
     engine: AsyncEngine, seed: Seed, fake: FakeApplier
 ) -> None:
     suggestion_id = await seed.suggestion()
-    await store.accept(engine, suggestion_id, NOW)
+    accepted = _done(await store.accept(engine, suggestion_id, 0, NOW))
     await seed.suggestion(kind="other")
-    assert await store.undo(engine, suggestion_id, NOW + 1) == Decided(Outcome.DONE)
+    _done(await store.undo(engine, suggestion_id, accepted.revision, NOW + 1))
     assert (await _found(engine, suggestion_id)).status is Status.OPEN
 
 
@@ -433,14 +491,14 @@ async def test_undo_that_cannot_apply_keeps_the_acceptance(
     engine: AsyncEngine, seed: Seed, fake: FakeApplier
 ) -> None:
     suggestion_id = await seed.suggestion()
-    await store.accept(engine, suggestion_id, NOW)
+    accepted = _done(await store.accept(engine, suggestion_id, 0, NOW))
     fake.fail_undo = NotApplicable("No.")
-    assert await store.undo(engine, suggestion_id, NOW + 1) == Decided(
+    assert await store.undo(engine, suggestion_id, accepted.revision, NOW + 1) == Decided(
         Outcome.NOT_APPLICABLE, "No."
     )
     assert await written(engine)
     found = await _found(engine, suggestion_id)
-    assert (found.status, found.decided_ms) == (Status.ACCEPTED, NOW)
+    assert (found.status, found.decided_ms, found.revision) == (Status.ACCEPTED, NOW, 1)
     assert found.applied == {"key": "test.applied", "at": NOW}
 
 
@@ -448,10 +506,10 @@ async def test_undo_that_fails_unexpectedly_rolls_back(
     engine: AsyncEngine, seed: Seed, fake: FakeApplier
 ) -> None:
     suggestion_id = await seed.suggestion()
-    await store.accept(engine, suggestion_id, NOW)
+    accepted = _done(await store.accept(engine, suggestion_id, 0, NOW))
     fake.fail_undo = RuntimeError("boom")
     with pytest.raises(RuntimeError):
-        await store.undo(engine, suggestion_id, NOW + 1)
+        await store.undo(engine, suggestion_id, accepted.revision, NOW + 1)
     assert await written(engine)
     assert (await _found(engine, suggestion_id)).status is Status.ACCEPTED
 
@@ -460,9 +518,9 @@ async def test_undo_without_its_applier_is_gone(
     engine: AsyncEngine, seed: Seed, monkeypatch: pytest.MonkeyPatch, fake: FakeApplier
 ) -> None:
     suggestion_id = await seed.suggestion()
-    await store.accept(engine, suggestion_id, NOW)
+    accepted = _done(await store.accept(engine, suggestion_id, 0, NOW))
     monkeypatch.delitem(store.APPLIERS, "test")
-    decided = await store.undo(engine, suggestion_id, NOW + 1)
+    decided = await store.undo(engine, suggestion_id, accepted.revision, NOW + 1)
     assert decided == Decided(Outcome.NOT_APPLICABLE, store.UNDO_GONE)
     assert (await _found(engine, suggestion_id)).status is Status.ACCEPTED
 
@@ -473,14 +531,14 @@ async def test_undo_of_open_is_wrong_state(
     suggestion_id = await seed.suggestion()
     expired_id = await seed.suggestion(key="k2", status="expired", decided_ms=NOW)
     for target in (suggestion_id, expired_id):
-        decided = await store.undo(engine, target, NOW + 1)
+        decided = await store.undo(engine, target, 0, NOW + 1)
         assert decided == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_UNDO)
-    assert await store.undo(engine, 999, NOW) == Decided(Outcome.NO_SUCH)
+    assert await store.undo(engine, 999, 0, NOW) == Decided(Outcome.NO_SUCH)
     assert fake.undone == 0
 
 
 def _read_as(monkeypatch: pytest.MonkeyPatch, earlier: store.Suggestion) -> None:
-    """Stand in for a tab that read the suggestion before another tab decided it."""
+    """Stand in for a request that read the suggestion before another request decided it."""
 
     async def read(conn: object, wanted: int) -> store.Suggestion:
         return earlier
@@ -493,10 +551,9 @@ async def test_an_accept_read_before_a_dismissal_does_not_win(
 ) -> None:
     suggestion_id = await seed.suggestion()
     earlier = await _found(engine, suggestion_id)
-    async with engine.begin() as conn:
-        await store.dismiss(conn, suggestion_id, NOW)
+    _done(await _dismiss(engine, suggestion_id, 0, NOW))
     _read_as(monkeypatch, earlier)
-    decided = await store.accept(engine, suggestion_id, NOW + 1)
+    decided = await store.accept(engine, suggestion_id, earlier.revision, NOW + 1)
     assert decided == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_ACCEPT)
     assert fake.applied == 0
     assert await _status(engine, "k1") == [(Status.DISMISSED, NOW)]
@@ -507,9 +564,9 @@ async def test_an_undo_of_a_dismissal_read_before_another_undo_does_not_win(
 ) -> None:
     suggestion_id = await seed.suggestion(status="dismissed", decided_ms=NOW)
     earlier = await _found(engine, suggestion_id)
-    assert await store.undo(engine, suggestion_id, NOW + 1) == Decided(Outcome.DONE)
+    _done(await store.undo(engine, suggestion_id, earlier.revision, NOW + 1))
     _read_as(monkeypatch, earlier)
-    decided = await store.undo(engine, suggestion_id, NOW + 2)
+    decided = await store.undo(engine, suggestion_id, earlier.revision, NOW + 2)
     assert decided == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_UNDO)
     assert await _status(engine, "k1") == [(Status.OPEN, None)]
 
@@ -518,11 +575,10 @@ async def test_an_undo_of_an_acceptance_read_before_another_undo_does_not_win(
     engine: AsyncEngine, seed: Seed, fake: FakeApplier, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     suggestion_id = await seed.suggestion()
-    await store.accept(engine, suggestion_id, NOW)
-    earlier = await _found(engine, suggestion_id)
-    assert await store.undo(engine, suggestion_id, NOW + 1) == Decided(Outcome.DONE)
+    earlier = _done(await store.accept(engine, suggestion_id, 0, NOW))
+    _done(await store.undo(engine, suggestion_id, earlier.revision, NOW + 1))
     _read_as(monkeypatch, earlier)
-    decided = await store.undo(engine, suggestion_id, NOW + 2)
+    decided = await store.undo(engine, suggestion_id, earlier.revision, NOW + 2)
     assert decided == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_UNDO)
     assert fake.undone == 1
     assert await _status(engine, "k1") == [(Status.OPEN, None)]
@@ -534,11 +590,10 @@ async def test_undo_restarts_the_life_of_an_old_suggestion(
 ) -> None:
     suggestion_id = await seed.suggestion(created_ms=NOW - 31 * DAY)
     if decision == "accepted":
-        await store.accept(engine, suggestion_id, NOW)
+        decided = _done(await store.accept(engine, suggestion_id, 0, NOW))
     else:
-        async with engine.begin() as conn:
-            await store.dismiss(conn, suggestion_id, NOW)
-    assert await store.undo(engine, suggestion_id, NOW + 1) == Decided(Outcome.DONE)
+        decided = _done(await _dismiss(engine, suggestion_id, 0, NOW))
+    _done(await store.undo(engine, suggestion_id, decided.revision, NOW + 1))
     async with engine.begin() as conn:
         await store.tidy(conn, NOW + 1)
     found = await _found(engine, suggestion_id)
@@ -549,10 +604,10 @@ async def test_undo_loses_to_an_offer_made_after_its_check(
     engine: AsyncEngine, seed: Seed, fake: FakeApplier, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     suggestion_id = await seed.suggestion()
-    await store.accept(engine, suggestion_id, NOW)
+    accepted = _done(await store.accept(engine, suggestion_id, 0, NOW))
     move = store._move
 
-    async def offered_meanwhile(conn: AsyncConnection, *args: Any, **values: Any) -> bool:
+    async def offered_meanwhile(conn: AsyncConnection, *args: Any, **values: Any) -> Any:
         await conn.execute(
             sa.insert(schema.suggestions).values(
                 kind="test",
@@ -568,7 +623,7 @@ async def test_undo_loses_to_an_offer_made_after_its_check(
         return await move(conn, *args, **values)
 
     monkeypatch.setattr(store, "_move", offered_meanwhile)
-    decided = await store.undo(engine, suggestion_id, NOW + 1)
+    decided = await store.undo(engine, suggestion_id, accepted.revision, NOW + 1)
     assert decided == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_UNDO)
     assert fake.undone == 0
     assert await written(engine)
@@ -584,48 +639,63 @@ async def test_a_failed_apply_after_another_tab_decided_is_wrong_state(
     move = store._move
 
     async def dismissed_meanwhile(
-        conn: AsyncConnection, row_id: int, expected: Status, **values: Any
-    ) -> bool:
+        conn: AsyncConnection, row_id: int, expected: Status, revision: int, **values: Any
+    ) -> Any:
         if values.get("status") is Status.EXPIRED:
-            await store.dismiss(conn, row_id, NOW)
-        return await move(conn, row_id, expected, **values)
+            await store.dismiss(conn, row_id, revision, NOW)
+        return await move(conn, row_id, expected, revision, **values)
 
     monkeypatch.setattr(store, "_move", dismissed_meanwhile)
-    decided = await store.accept(engine, suggestion_id, NOW + 1)
+    decided = await store.accept(engine, suggestion_id, 0, NOW + 1)
     assert decided == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_ACCEPT)
     assert not await written(engine)
     assert await _status(engine, "k1") == [(Status.DISMISSED, NOW)]
 
 
-async def test_an_undo_read_before_an_undo_and_a_new_acceptance_does_not_win(
-    engine: AsyncEngine, seed: Seed, fake: FakeApplier, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("step", [0, 1])
+async def test_an_undo_of_an_acceptance_that_was_undone_and_accepted_again_is_refused(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier, step: int
 ) -> None:
+    # Two tabs: the second undoes the first acceptance and accepts again, and the first, still
+    # showing the first acceptance, then presses its Undo. With `step` 0 everything happens in the
+    # same millisecond, so that nothing about the time can tell the two acceptances apart.
     suggestion_id = await seed.suggestion()
-    await store.accept(engine, suggestion_id, NOW)
-    earlier = await _found(engine, suggestion_id)
-    assert earlier.applied == {"key": "test.applied", "at": NOW}
-    assert await store.undo(engine, suggestion_id, NOW + 1) == Decided(Outcome.DONE)
-    assert await store.accept(engine, suggestion_id, NOW + 2) == Decided(Outcome.DONE)
-    _read_as(monkeypatch, earlier)
-    decided = await store.undo(engine, suggestion_id, NOW + 3)
+    first = _done(await store.accept(engine, suggestion_id, 0, NOW))
+    reopened = _done(await store.undo(engine, suggestion_id, first.revision, NOW + step))
+    second = _done(await store.accept(engine, suggestion_id, reopened.revision, NOW + 2 * step))
+    decided = await store.undo(engine, suggestion_id, first.revision, NOW + 3 * step)
     assert decided == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_UNDO)
     assert fake.undone == 1
     assert await written(engine)
-    assert await _status(engine, "k1") == [(Status.ACCEPTED, NOW + 2)]
-    async with engine.connect() as conn:
-        applied = await conn.scalar(sa.select(schema.suggestions.c.applied))
-    assert applied == {"key": "test.applied", "at": NOW + 2}
+    found = await _found(engine, suggestion_id)
+    assert found == second
+    assert (found.status, found.decided_ms) == (Status.ACCEPTED, NOW + 2 * step)
+    assert found.applied == {"key": "test.applied", "at": NOW + 2 * step}
 
 
-async def test_an_undo_read_before_an_undo_and_a_new_dismissal_does_not_win(
+async def test_an_undo_of_a_dismissal_that_was_undone_and_dismissed_again_is_refused(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier
+) -> None:
+    suggestion_id = await seed.suggestion()
+    first = _done(await _dismiss(engine, suggestion_id, 0, NOW))
+    reopened = _done(await store.undo(engine, suggestion_id, first.revision, NOW))
+    _done(await _dismiss(engine, suggestion_id, reopened.revision, NOW))
+    decided = await store.undo(engine, suggestion_id, first.revision, NOW)
+    assert decided == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_UNDO)
+    assert await _status(engine, "k1") == [(Status.DISMISSED, NOW)]
+
+
+async def test_an_undo_that_wins_the_race_after_reading_a_stale_row_still_loses(
     engine: AsyncEngine, seed: Seed, fake: FakeApplier, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    suggestion_id = await seed.suggestion(status="dismissed", decided_ms=NOW)
-    earlier = await _found(engine, suggestion_id)
-    assert await store.undo(engine, suggestion_id, NOW + 1) == Decided(Outcome.DONE)
-    async with engine.begin() as conn:
-        assert await store.dismiss(conn, suggestion_id, NOW + 2) == Decided(Outcome.DONE)
-    _read_as(monkeypatch, earlier)
-    decided = await store.undo(engine, suggestion_id, NOW + 3)
+    # The read says the revision matches, but another request decided meanwhile: the write's own
+    # match on the revision refuses it, before the applier is asked to undo anything.
+    suggestion_id = await seed.suggestion()
+    first = _done(await store.accept(engine, suggestion_id, 0, NOW))
+    reopened = _done(await store.undo(engine, suggestion_id, first.revision, NOW))
+    _done(await store.accept(engine, suggestion_id, reopened.revision, NOW))
+    _read_as(monkeypatch, first)
+    decided = await store.undo(engine, suggestion_id, first.revision, NOW)
     assert decided == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_UNDO)
-    assert await _status(engine, "k1") == [(Status.DISMISSED, NOW + 2)]
+    assert fake.undone == 1
+    assert await written(engine)
