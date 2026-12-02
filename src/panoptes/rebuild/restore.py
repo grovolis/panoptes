@@ -408,9 +408,10 @@ def _need_words(need: Need) -> str:
 def needs_text(found: list[Need]) -> str | None:
     """The needs as one line, or None when nothing is left to do."""
     parts = []
-    secret = [_need_words(need) for need in found if need.kind != "host"]
-    if secret:
-        parts.append(f"Still needs a secret: {'; '.join(secret)}.")
+    # The names of what is still to be typed in, never a secret's value.
+    waiting = [_need_words(need) for need in found if need.kind != "host"]
+    if waiting:
+        parts.append(f"Still needs a secret: {'; '.join(waiting)}.")
     waiting = [need.name for need in found if need.kind == "host"]
     if waiting:
         parts.append(f"Waiting for pairing: {', '.join(waiting)}.")
