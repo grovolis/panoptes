@@ -446,8 +446,7 @@ async def test_accept_refuses_a_rule_whose_host_was_turned_off_and_on_since(
     decided = await accept(engine, suggestion_id, now + 3)
     assert (decided.outcome, decided.sentence) == (
         Outcome.NOT_APPLICABLE,
-        "Its logs have not been read for long enough since this was suggested to tell whether "
-        "it is still needed.",
+        "This ignore rule no longer looks unused, so it has been kept.",
     )
     assert await rules(engine) == held
     assert (await suggestion(engine, f"rule:{rule_id}"))[1] is Status.EXPIRED
@@ -465,8 +464,7 @@ async def test_accept_refuses_unless_every_rule_is_still_unused(
     decided = await accept(engine, suggestion_id, now)
     assert (decided.outcome, decided.sentence) == (
         Outcome.NOT_APPLICABLE,
-        "Its logs have not been read for long enough since this was suggested to tell whether "
-        "it is still needed.",
+        "This ignore rule no longer looks unused, so it has been kept.",
     )
     assert await rules(engine) == held
 

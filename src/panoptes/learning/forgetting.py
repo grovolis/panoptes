@@ -33,10 +33,7 @@ DELETED_ONE = "This ignore rule has already been deleted."
 DELETED_ALL = "These ignore rules have already been deleted."
 MATCHED_SINCE = "This ignore rule has matched since this was suggested."
 SEEN_AGAIN = "It has been seen again since this was suggested, so its rules are in use."
-NOT_QUIET = (
-    "Its logs have not been read for long enough since this was suggested to tell whether it is "
-    "still needed."
-)
+NOT_QUIET = "This ignore rule no longer looks unused, so it has been kept."
 
 
 def _cut(text: str) -> str:
