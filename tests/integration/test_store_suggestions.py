@@ -1,10 +1,9 @@
-from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.db import schema
 from panoptes.store import suggestions as store
@@ -399,36 +398,119 @@ async def test_undo_of_open_is_wrong_state(
     assert fake.undone == 0
 
 
-async def test_a_tab_that_read_before_another_decided_does_not_win(
+def _read_as(monkeypatch: pytest.MonkeyPatch, earlier: store.Suggestion) -> None:
+    """Stand in for a tab that read the suggestion before another tab decided it."""
+
+    async def read(conn: object, wanted: int) -> store.Suggestion:
+        return earlier
+
+    monkeypatch.setattr(store, "get", read)
+
+
+async def test_an_accept_read_before_a_dismissal_does_not_win(
     engine: AsyncEngine, seed: Seed, fake: FakeApplier, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     suggestion_id = await seed.suggestion()
-    first = await _found(engine, suggestion_id)
+    earlier = await _found(engine, suggestion_id)
     async with engine.begin() as conn:
         await store.dismiss(conn, suggestion_id, NOW)
-    seen = {"read": first}
-
-    async def as_read_earlier(conn: object, wanted: int) -> store.Suggestion:
-        return seen["read"]
-
-    monkeypatch.setattr(store, "get", as_read_earlier)
+    _read_as(monkeypatch, earlier)
     decided = await store.accept(engine, suggestion_id, NOW + 1)
     assert decided == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_ACCEPT)
     assert fake.applied == 0
+    assert await _status(engine, "k1") == [(Status.DISMISSED, NOW)]
 
-    seen["read"] = replace(first, status=Status.DISMISSED)
-    assert await store.undo(engine, suggestion_id, NOW + 2) == Decided(Outcome.DONE)
-    decided = await store.undo(engine, suggestion_id, NOW + 3)
+
+async def test_an_undo_of_a_dismissal_read_before_another_undo_does_not_win(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    suggestion_id = await seed.suggestion(status="dismissed", decided_ms=NOW)
+    earlier = await _found(engine, suggestion_id)
+    assert await store.undo(engine, suggestion_id, NOW + 1) == Decided(Outcome.DONE)
+    _read_as(monkeypatch, earlier)
+    decided = await store.undo(engine, suggestion_id, NOW + 2)
     assert decided == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_UNDO)
+    assert await _status(engine, "k1") == [(Status.OPEN, None)]
 
-    seen["read"] = replace(first, status=Status.ACCEPTED, applied={"key": "test.applied"})
-    decided = await store.undo(engine, suggestion_id, NOW + 4)
+
+async def test_an_undo_of_an_acceptance_read_before_another_undo_does_not_win(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    suggestion_id = await seed.suggestion()
+    await store.accept(engine, suggestion_id, NOW)
+    earlier = await _found(engine, suggestion_id)
+    assert await store.undo(engine, suggestion_id, NOW + 1) == Decided(Outcome.DONE)
+    _read_as(monkeypatch, earlier)
+    decided = await store.undo(engine, suggestion_id, NOW + 2)
+    assert decided == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_UNDO)
+    assert fake.undone == 1
+    assert await _status(engine, "k1") == [(Status.OPEN, None)]
+
+
+@pytest.mark.parametrize("decision", ["accepted", "dismissed"])
+async def test_undo_restarts_the_life_of_an_old_suggestion(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier, decision: str
+) -> None:
+    suggestion_id = await seed.suggestion(created_ms=NOW - 31 * DAY)
+    if decision == "accepted":
+        await store.accept(engine, suggestion_id, NOW)
+    else:
+        async with engine.begin() as conn:
+            await store.dismiss(conn, suggestion_id, NOW)
+    assert await store.undo(engine, suggestion_id, NOW + 1) == Decided(Outcome.DONE)
+    async with engine.begin() as conn:
+        await store.tidy(conn, NOW + 1)
+    found = await _found(engine, suggestion_id)
+    assert (found.status, found.created_ms) == (Status.OPEN, NOW + 1)
+
+
+async def test_undo_loses_to_an_offer_made_after_its_check(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    suggestion_id = await seed.suggestion()
+    await store.accept(engine, suggestion_id, NOW)
+    move = store._move
+
+    async def offered_meanwhile(conn: AsyncConnection, *args: Any, **values: Any) -> bool:
+        await conn.execute(
+            sa.insert(schema.suggestions).values(
+                kind="test",
+                dedupe_key="k1",
+                title="Again",
+                why="Because.",
+                proposal={},
+                evidence={},
+                status="open",
+                created_ms=NOW,
+            )
+        )
+        return await move(conn, *args, **values)
+
+    monkeypatch.setattr(store, "_move", offered_meanwhile)
+    decided = await store.undo(engine, suggestion_id, NOW + 1)
     assert decided == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_UNDO)
     assert fake.undone == 0
-    async with engine.connect() as conn:
-        row = (
-            await conn.execute(
-                sa.select(schema.suggestions).where(schema.suggestions.c.id == suggestion_id)
-            )
-        ).one()
-    assert (row.status, row.decided_ms) == ("open", None)
+    assert await written(engine)
+    found = await _found(engine, suggestion_id)
+    assert (found.status, found.decided_ms) == (Status.ACCEPTED, NOW)
+
+
+async def test_a_failed_apply_after_another_tab_decided_is_wrong_state(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    suggestion_id = await seed.suggestion()
+    fake.fail_apply = NotApplicable("No.")
+    move = store._move
+
+    async def dismissed_meanwhile(
+        conn: AsyncConnection, row_id: int, expected: Status, **values: Any
+    ) -> bool:
+        if values.get("status") is Status.EXPIRED:
+            await store.dismiss(conn, row_id, NOW)
+        return await move(conn, row_id, expected, **values)
+
+    monkeypatch.setattr(store, "_move", dismissed_meanwhile)
+    decided = await store.accept(engine, suggestion_id, NOW + 1)
+    assert decided == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_ACCEPT)
+    assert not await written(engine)
+    assert await _status(engine, "k1") == [(Status.DISMISSED, NOW)]

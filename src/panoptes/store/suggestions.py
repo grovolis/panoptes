@@ -5,6 +5,7 @@ from enum import Enum, StrEnum
 from typing import Any, Protocol
 
 from sqlalchemy import Row, delete, func, insert, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.db.schema import suggestions
@@ -312,7 +313,10 @@ async def accept(engine: AsyncEngine, suggestion_id: int, now_ms: int) -> Decide
     # Whatever the applier wrote went with the rolled-back transaction; the suggestion itself is
     # stale, so it leaves the open list rather than failing again on the next try.
     async with engine.begin() as conn:
-        await _move(conn, suggestion_id, Status.OPEN, status=Status.EXPIRED, decided_ms=now_ms)
+        if not await _move(
+            conn, suggestion_id, Status.OPEN, status=Status.EXPIRED, decided_ms=now_ms
+        ):
+            return Decided(Outcome.WRONG_STATE, WRONG_STATE_ACCEPT)
     return Decided(Outcome.NOT_APPLICABLE, sentence)
 
 
@@ -324,12 +328,36 @@ async def dismiss(conn: AsyncConnection, suggestion_id: int, now_ms: int) -> Dec
     return Decided(Outcome.WRONG_STATE, WRONG_STATE_ACCEPT)
 
 
+class _Reoffered(Exception):
+    pass
+
+
 async def undo(engine: AsyncEngine, suggestion_id: int, now_ms: int) -> Decided:
     try:
         async with engine.begin() as conn:
             return await _undo(conn, suggestion_id, now_ms)
     except NotApplicable as refused:
         return Decided(Outcome.NOT_APPLICABLE, refused.sentence)
+    except _Reoffered:
+        return Decided(Outcome.WRONG_STATE, WRONG_STATE_UNDO)
+
+
+async def _reopen(conn: AsyncConnection, suggestion_id: int, expected: Status, now_ms: int) -> bool:
+    # The owner's touch restarts the suggestion's life, so that tidy does not expire it at once.
+    try:
+        return await _move(
+            conn,
+            suggestion_id,
+            expected,
+            status=Status.OPEN,
+            created_ms=now_ms,
+            decided_ms=None,
+            applied=None,
+        )
+    except IntegrityError as clash:
+        # A producer offered the key again after undo looked for one: the open row it made wins,
+        # and raising rolls back the whole undo.
+        raise _Reoffered from clash
 
 
 async def _undo(conn: AsyncConnection, suggestion_id: int, now_ms: int) -> Decided:
@@ -347,14 +375,13 @@ async def _undo(conn: AsyncConnection, suggestion_id: int, now_ms: int) -> Decid
     )
     if reoffered is not None:
         return Decided(Outcome.WRONG_STATE, WRONG_STATE_UNDO)
-    reopen = {"status": Status.OPEN, "decided_ms": None, "applied": None}
     if found.status is Status.ACCEPTED:
         applier = APPLIERS.get(found.kind)
         if applier is None or found.applied is None:
             return Decided(Outcome.NOT_APPLICABLE, UNDO_GONE)
-        if not await _move(conn, suggestion_id, Status.ACCEPTED, **reopen):
+        if not await _reopen(conn, suggestion_id, Status.ACCEPTED, now_ms):
             return Decided(Outcome.WRONG_STATE, WRONG_STATE_UNDO)
         await applier.undo(conn, found, found.applied, now_ms)
-    elif not await _move(conn, suggestion_id, Status.DISMISSED, **reopen):
+    elif not await _reopen(conn, suggestion_id, Status.DISMISSED, now_ms):
         return Decided(Outcome.WRONG_STATE, WRONG_STATE_UNDO)
     return Decided(Outcome.DONE)
