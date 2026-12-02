@@ -261,7 +261,14 @@ async def auth_state(request: Request) -> JSONResponse:
         # Counted for this hostname only, since a passkey made at another works only there.
         passkey = party is not None and await count_passkeys(conn, rp_id=party.rp_id) > 0
     cookie = request.cookies.get(CSRF_COOKIE)
-    csrf = session.csrf if session is not None else cookie or new_token()
+    # Only a new token is ever written to the cookie, never a value the request sent.
+    fresh: str | None = None
+    if session is not None:
+        csrf = session.csrf
+    elif cookie:
+        csrf = cookie
+    else:
+        csrf = fresh = new_token()
     response = JSONResponse(
         {
             "account": has_account,
@@ -275,8 +282,8 @@ async def auth_state(request: Request) -> JSONResponse:
         }
     )
     # A signed-out page needs a token to send with the sign-in, before there is a session.
-    if session is None and not cookie:
-        set_cookie(response, request, CSRF_COOKIE, csrf, max_age=None)
+    if fresh is not None:
+        set_cookie(response, request, CSRF_COOKIE, fresh, max_age=None)
     return response
 
 
