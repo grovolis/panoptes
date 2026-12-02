@@ -276,7 +276,7 @@ async def _streams(
 ) -> tuple[StreamEntry, ...]:
     """The streams with a pin and those a rule names, which is all a restore needs to say of
     them; the rest are found again by the sources. A pin from an accepted suggestion is left out,
-    since calibration suggests it again once the rebuilt hub has the history."""
+    since calibration may offer it again once the rebuilt hub has gathered enough evidence."""
     pinned = {
         stream_id: pin
         for stream_id, pin, origin in await conn.execute(
