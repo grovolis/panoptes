@@ -620,7 +620,7 @@ suggestions = Table(
     # What accepting it would do, and the facts it rests on, both as the producer wrote them.
     Column("proposal", JSON, nullable=False),
     Column("evidence", JSON, nullable=False),
-    # `open`, `accepted`, `dismissed`, `expired` or `superseded`.
+    # `open`, `accepted`, `dismissed`, `expired`, `superseded` or `lapsed`.
     Column("status", Text, nullable=False),
     Column("created_ms", BigInteger, nullable=False),
     Column("decided_ms", BigInteger),

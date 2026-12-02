@@ -120,10 +120,11 @@ async def test_an_unused_rule_from_a_pass_to_a_suggestion_and_back(
     assert (counted[unused].matches, counted[unused].last_matched_ms) == (0, None)
 
     # 3. Sixteen days on, the hub's own notifier takes its nightly step, which is due at 03:30,
-    # and its digest, due at 08:00 the same day. The rule in use has been quiet for 16 days, so
-    # under the 30 that makes one stale; the other for as long as it has existed.
+    # and its digest, due at 08:00 the same day. The rule in use last matched 16 days ago; the
+    # other has never matched and is 56 days old.
     night = (pass_at // DAY + 17) * DAY + 4 * H
     clock.now_ms = night
+    # The session from step 1 has long passed its idle timeout.
     assert (await sign_in(client, account)).status_code == 200
     await send("PATCH", "/api/settings/notifications", {"digest_timezone": "UTC"})
     await send(
