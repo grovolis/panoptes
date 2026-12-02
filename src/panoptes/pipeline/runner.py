@@ -1246,7 +1246,6 @@ def _counted(previous: PatternCount | None, level: Level | None, at_ms: int) -> 
 def _ignored_by(
     rules: IgnoreRules, fp: str, title: str, text: str, use: _RuleUse, out: _Sorted
 ) -> int | None:
-    """The id of the rule that ignores the event, if any."""
     if rules.whole_stream is not None:
         return rules.whole_stream
     if fp in rules.fingerprints:

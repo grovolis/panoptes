@@ -423,6 +423,31 @@ async def test_a_pass_counts_the_rule_that_ignored_each_line(env: Env) -> None:
     assert (rows[unrelated].matches, rows[unrelated].last_matched_ms) == (0, None)
 
 
+async def test_a_pass_counts_whole_stream_and_title_rules(env: Env) -> None:
+    app = env.fake.add("app")
+    noisy = env.fake.add("noisy")
+    await env.run(T0)
+    app_id = (await env.stream("app")).id
+    noisy_id = (await env.stream("noisy")).id
+    whole = await env.insert(
+        schema.ignore_rules, kind="stream", stream_id=noisy_id, value="", created_ms=T0
+    )
+    by_title = await env.insert(
+        schema.ignore_rules,
+        kind="title",
+        stream_id=app_id,
+        value=title_of(template(err("job 4 failed"))),
+        created_ms=T0,
+    )
+    env.fake.log(noisy, [err("everything is broken"), err("still broken 2")])
+    env.fake.log(app, [err("job 4 failed"), err("job 9 failed"), err("disk almost full")])
+    now = T0 + 5 * MIN
+    await env.run(now)
+    rows = {r.id: r for r in await env.rows(schema.ignore_rules)}
+    assert (rows[whole].matches, rows[whole].last_matched_ms) == (2, now)
+    assert (rows[by_title].matches, rows[by_title].last_matched_ms) == (2, now)
+
+
 async def test_title_rule_ignores_matching_events_on_its_stream_only(env: Env) -> None:
     app = env.fake.add("app")
     other = env.fake.add("other")
