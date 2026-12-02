@@ -52,7 +52,7 @@ Each owner-facing document makes promises that a change to the code it covers mu
 - `triage/` asks the model about issues: requests, the parser, severity, the Strict privacy level, the topic tidy-up, assessments on demand and dry runs.
 - `model/` is the provider layer: presets, the Anthropic and OpenAI-compatible adapters, the spend budget and the model's status.
 - `digest/` is the daily digest; `notify/` is alerts, notices, the courier, rendering, Apprise and the heartbeat.
-- `learning/` is what the nightly step proposes to the owner: the producers that look for suggestions (`producers.py`), stored by `store/suggestions.py`.
+- `learning/` is what the nightly step proposes to the owner: the producers that look for suggestions, one module each (`forgetting.py`) listed in `registry.py` and run by `producers.py`, stored by `store/suggestions.py`.
 - `rebuild/` is the configuration file that rebuilds a hub: the document, export and restore.
 
 ### Web app (`web/`)
