@@ -177,12 +177,15 @@ async def offer(conn: AsyncConnection, kind: str, proposed: Sequence[Proposed], 
         )
     }
     fresh: list[Proposed] = []
+    outdated: list[int] = []
     for key, candidate in best.items():
         if key in dismissed:
             continue
         held_row = open_rows.get(key)
         if held_row is None or held_row.proposal != _plain(candidate.proposal):
             fresh.append(candidate)
+            if held_row is not None:
+                outdated.append(held_row.id)
             continue
         # The same change on firmer or newer facts: the owner should read the latest account of
         # it, but it keeps its age and takes no room under the cap.
@@ -190,6 +193,14 @@ async def offer(conn: AsyncConnection, kind: str, proposed: Sequence[Proposed], 
             update(suggestions)
             .where(suggestions.c.id == held_row.id)
             .values(title=candidate.title, why=candidate.why, evidence=_plain(candidate.evidence))
+        )
+    # The producer no longer proposes these changes, so none stays acceptable, even when the cap
+    # leaves its replacement for another night.
+    if outdated:
+        await conn.execute(
+            update(suggestions)
+            .where(suggestions.c.id.in_(outdated))
+            .values(status=Status.SUPERSEDED, decided_ms=now_ms)
         )
     made_today = await conn.scalar(
         select(func.count())
@@ -200,15 +211,6 @@ async def offer(conn: AsyncConnection, kind: str, proposed: Sequence[Proposed], 
     # The sort is stable, so that proposals of equal strength keep the order the producer gave.
     taken = sorted(fresh, key=lambda candidate: -candidate.strength)[: max(room, 0)]
     for candidate in taken:
-        await conn.execute(
-            update(suggestions)
-            .where(
-                suggestions.c.kind == kind,
-                suggestions.c.dedupe_key == candidate.dedupe_key,
-                suggestions.c.status == Status.OPEN,
-            )
-            .values(status=Status.SUPERSEDED, decided_ms=now_ms)
-        )
         await conn.execute(
             insert(suggestions).values(
                 kind=kind,
@@ -292,14 +294,21 @@ async def listing(conn: AsyncConnection, now_ms: int) -> Listing:
     )
 
 
-async def _move(conn: AsyncConnection, suggestion_id: int, expected: Status, **values: Any) -> bool:
+async def _move(
+    conn: AsyncConnection,
+    suggestion_id: int,
+    expected: Status,
+    *,
+    decided: int | None = None,
+    **values: Any,
+) -> bool:
     """Change a row only if it is still in the state it was read in, so that of two tabs deciding
-    the same suggestion only one wins."""
-    result = await conn.execute(
-        update(suggestions)
-        .where(suggestions.c.id == suggestion_id, suggestions.c.status == expected)
-        .values(**values)
-    )
+    the same suggestion only one wins. A decided row is matched on when it was decided as well,
+    since it may have been undone and decided again since it was read."""
+    where = [suggestions.c.id == suggestion_id, suggestions.c.status == expected]
+    if decided is not None:
+        where.append(suggestions.c.decided_ms == decided)
+    result = await conn.execute(update(suggestions).where(*where).values(**values))
     return result.rowcount == 1
 
 
@@ -359,13 +368,14 @@ async def undo(engine: AsyncEngine, suggestion_id: int, now_ms: int) -> Decided:
         return Decided(Outcome.WRONG_STATE, WRONG_STATE_UNDO)
 
 
-async def _reopen(conn: AsyncConnection, suggestion_id: int, expected: Status, now_ms: int) -> bool:
+async def _reopen(conn: AsyncConnection, found: Suggestion, now_ms: int) -> bool:
     # The owner's touch restarts the suggestion's life, so that tidy does not expire it at once.
     try:
         return await _move(
             conn,
-            suggestion_id,
-            expected,
+            found.id,
+            found.status,
+            decided=found.decided_ms,
             status=Status.OPEN,
             created_ms=now_ms,
             decided_ms=None,
@@ -397,10 +407,11 @@ async def _undo(conn: AsyncConnection, suggestion_id: int, now_ms: int) -> Decid
         applier = APPLIERS.get(found.kind)
         if applier is None or found.applied is None:
             return Decided(Outcome.NOT_APPLICABLE, UNDO_GONE)
-        if not await _reopen(conn, suggestion_id, Status.ACCEPTED, now_ms):
+        # Claiming the row first means the applier only ever undoes the decision that was read.
+        if not await _reopen(conn, found, now_ms):
             return Decided(Outcome.WRONG_STATE, WRONG_STATE_UNDO)
         await applier.undo(conn, found, found.applied, now_ms)
-    elif not await _reopen(conn, suggestion_id, Status.DISMISSED, now_ms):
+    elif not await _reopen(conn, found, now_ms):
         return Decided(Outcome.WRONG_STATE, WRONG_STATE_UNDO)
     return Decided(Outcome.DONE)
 

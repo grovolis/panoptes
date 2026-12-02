@@ -155,6 +155,21 @@ async def test_kinds_with_the_same_key_are_apart(engine: AsyncEngine) -> None:
     assert await _status(engine, "k1") == [(Status.OPEN, None), (Status.OPEN, None)]
 
 
+async def test_a_changed_one_cut_by_the_cap_still_retires_the_old_one(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    await seed.suggestion(key="changed", proposal={"a": 1}, created_ms=NOW - 2 * DAY)
+    await seed.suggestion(key="same", proposal={"a": 1}, created_ms=NOW - 2 * DAY)
+    proposals = [_proposed(f"n{n}", 5.0 + n) for n in range(3)] + [
+        _proposed("changed", 1.0, a=2),
+        _proposed("same", 0.0, a=1),
+    ]
+    async with engine.begin() as conn:
+        assert await store.offer(conn, "test", proposals, NOW) == 3
+    assert await _status(engine, "changed") == [(Status.SUPERSEDED, NOW)]
+    assert await _status(engine, "same") == [(Status.OPEN, None)]
+    assert await _open_keys(engine) == {"n0", "n1", "n2", "same"}
+
+
 async def test_an_unchanged_one_does_not_use_up_the_cap(engine: AsyncEngine) -> None:
     seed = Seed(engine, NOW)
     await seed.suggestion(key="k1", proposal={"a": 1}, created_ms=NOW - 2 * DAY)
@@ -580,3 +595,37 @@ async def test_a_failed_apply_after_another_tab_decided_is_wrong_state(
     assert decided == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_ACCEPT)
     assert not await written(engine)
     assert await _status(engine, "k1") == [(Status.DISMISSED, NOW)]
+
+
+async def test_an_undo_read_before_an_undo_and_a_new_acceptance_does_not_win(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    suggestion_id = await seed.suggestion()
+    await store.accept(engine, suggestion_id, NOW)
+    earlier = await _found(engine, suggestion_id)
+    assert earlier.applied == {"key": "test.applied", "at": NOW}
+    assert await store.undo(engine, suggestion_id, NOW + 1) == Decided(Outcome.DONE)
+    assert await store.accept(engine, suggestion_id, NOW + 2) == Decided(Outcome.DONE)
+    _read_as(monkeypatch, earlier)
+    decided = await store.undo(engine, suggestion_id, NOW + 3)
+    assert decided == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_UNDO)
+    assert fake.undone == 1
+    assert await written(engine)
+    assert await _status(engine, "k1") == [(Status.ACCEPTED, NOW + 2)]
+    async with engine.connect() as conn:
+        applied = await conn.scalar(sa.select(schema.suggestions.c.applied))
+    assert applied == {"key": "test.applied", "at": NOW + 2}
+
+
+async def test_an_undo_read_before_an_undo_and_a_new_dismissal_does_not_win(
+    engine: AsyncEngine, seed: Seed, fake: FakeApplier, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    suggestion_id = await seed.suggestion(status="dismissed", decided_ms=NOW)
+    earlier = await _found(engine, suggestion_id)
+    assert await store.undo(engine, suggestion_id, NOW + 1) == Decided(Outcome.DONE)
+    async with engine.begin() as conn:
+        assert await store.dismiss(conn, suggestion_id, NOW + 2) == Decided(Outcome.DONE)
+    _read_as(monkeypatch, earlier)
+    decided = await store.undo(engine, suggestion_id, NOW + 3)
+    assert decided == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_UNDO)
+    assert await _status(engine, "k1") == [(Status.DISMISSED, NOW + 2)]
