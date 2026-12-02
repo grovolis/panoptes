@@ -5,7 +5,7 @@ import json
 import logging
 import secrets
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from sqlalchemy import Text, and_, case, cast, delete, func, literal, or_, select, update
@@ -96,10 +96,11 @@ class RegexRule:
 
 @dataclass(frozen=True)
 class IgnoreRules:
-    fingerprints: frozenset[str]
-    whole_stream: bool
+    # Each value maps to the rule that holds it, the lowest id when two rules hold one value.
+    fingerprints: Mapping[str, int]
+    whole_stream: int | None
     regexes: tuple[RegexRule, ...]
-    titles: frozenset[str] = frozenset()
+    titles: Mapping[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -512,17 +513,22 @@ async def get_ignore_rules(conn: AsyncConnection, stream_id: int | None) -> Igno
         .order_by(c.id)
         .limit(MAX_RULES)
     )
-    fingerprints, regexes, whole_stream, titles = set(), [], False, set()
+    fingerprints: dict[str, int] = {}
+    titles: dict[str, int] = {}
+    regexes: list[RegexRule] = []
+    whole_stream: int | None = None
+    # In id order, so the first rule to hold a value is the lowest.
     for rule_id, kind, rule_stream, value in rows:
         if kind == "fingerprint":
-            fingerprints.add(value)
+            fingerprints.setdefault(value, rule_id)
         elif kind == "stream":
-            whole_stream = whole_stream or (stream_id is not None and rule_stream == stream_id)
+            if whole_stream is None and stream_id is not None and rule_stream == stream_id:
+                whole_stream = rule_id
         elif kind == "regex":
             regexes.append(RegexRule(rule_id, value))
         elif kind == "title" and stream_id is not None and rule_stream == stream_id:
-            titles.add(value)
-    return IgnoreRules(frozenset(fingerprints), whole_stream, tuple(regexes), frozenset(titles))
+            titles.setdefault(value, rule_id)
+    return IgnoreRules(fingerprints, whole_stream, tuple(regexes), titles)
 
 
 async def set_rule_problem(conn: AsyncConnection, rule_id: int, problem: str) -> None:
@@ -530,6 +536,17 @@ async def set_rule_problem(conn: AsyncConnection, rule_id: int, problem: str) ->
     await conn.execute(
         update(ignore_rules).where(ignore_rules.c.id == rule_id).values(problem=problem)
     )
+
+
+async def note_rule_matches(conn: AsyncConnection, matched: Mapping[int, int], now_ms: int) -> None:
+    # The pass's time and not the line's, so that a backlog read late still shows the rule is
+    # in use now. A rule the owner deleted meanwhile matches no row, and so is left out.
+    for rule_id, count in matched.items():
+        await conn.execute(
+            update(ignore_rules)
+            .where(ignore_rules.c.id == rule_id)
+            .values(matches=ignore_rules.c.matches + count, last_matched_ms=now_ms)
+        )
 
 
 # --- issues ------------------------------------------------------------------------------------

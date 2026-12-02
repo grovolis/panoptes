@@ -395,6 +395,34 @@ async def test_ignore_rule_by_fingerprint_stream_and_regex(env: Env) -> None:
     assert {r.problem for r in marked} == {"This pattern cannot be used and is passed over."}
 
 
+async def test_a_pass_counts_the_rule_that_ignored_each_line(env: Env) -> None:
+    app = env.fake.add("app")
+    await env.run(T0)
+    app_id = (await env.stream("app")).id
+    full = fingerprint(env.source_id, "app", template(err("disk almost full on /data")))
+    regex = await env.insert(schema.ignore_rules, kind="regex", value="deprecated", created_ms=T0)
+    by_fingerprint = await env.insert(
+        schema.ignore_rules, kind="fingerprint", stream_id=app_id, value=full, created_ms=T0
+    )
+    unrelated = await env.insert(schema.ignore_rules, kind="regex", value="nothing", created_ms=T0)
+    env.fake.log(
+        app,
+        [
+            err("call to deprecated api v1"),
+            err("call to deprecated api v2"),
+            err("call to deprecated api v3"),
+            err("disk almost full on /data"),
+            err("job 4 failed"),
+        ],
+    )
+    now = T0 + 5 * MIN
+    await env.run(now)
+    rows = {r.id: r for r in await env.rows(schema.ignore_rules)}
+    assert (rows[regex].matches, rows[regex].last_matched_ms) == (3, now)
+    assert (rows[by_fingerprint].matches, rows[by_fingerprint].last_matched_ms) == (1, now)
+    assert (rows[unrelated].matches, rows[unrelated].last_matched_ms) == (0, None)
+
+
 async def test_title_rule_ignores_matching_events_on_its_stream_only(env: Env) -> None:
     app = env.fake.add("app")
     other = env.fake.add("other")

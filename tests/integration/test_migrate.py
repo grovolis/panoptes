@@ -41,7 +41,7 @@ def set_revision(db: Path, revision: str) -> None:
 def test_creates_database_at_head(tmp_path: Path) -> None:
     db = tmp_path / "panoptes.db"
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0020"
+    assert current_revision(db) == "0021"
 
 
 def test_is_idempotent(tmp_path: Path) -> None:
@@ -635,6 +635,36 @@ def test_migration_0020_adds_the_suggestions_table_and_downgrading_removes_it(
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
     assert "suggestions" not in tables
     assert not {name for name in tables if name.startswith("ux_suggestions_")}
+
+
+def test_existing_rules_are_counted_from_the_upgrade(tmp_path: Path) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0020")
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute(
+            "INSERT INTO ignore_rules (kind, value, created_ms) VALUES ('regex', 'job', 1)"
+        )
+    before = time.time_ns() // 1_000_000
+    upgrade_to_head(db, KEY)
+    after = time.time_ns() // 1_000_000
+    with closing(sqlite3.connect(db)) as conn, conn:
+        [(matches, last, counted)] = conn.execute(
+            "SELECT matches, last_matched_ms, counted_from_ms FROM ignore_rules"
+        ).fetchall()
+        assert (matches, last) == (0, None)
+        assert before <= counted <= after
+        conn.execute("INSERT INTO ignore_rules (kind, value, created_ms) VALUES ('regex', 'x', 2)")
+        assert conn.execute(
+            "SELECT matches, counted_from_ms FROM ignore_rules WHERE value = 'x'"
+        ).fetchall() == [(0, None)]
+    command.downgrade(_config(db, KEY), "0020")
+    with closing(sqlite3.connect(db)) as conn:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(ignore_rules)")}
+        assert not {"matches", "last_matched_ms", "counted_from_ms"} & columns
+        assert conn.execute("SELECT value FROM ignore_rules ORDER BY id").fetchall() == [
+            ("job",),
+            ("x",),
+        ]
 
 
 def test_downgrading_0019_keeps_the_issues_their_children_their_indexes_and_their_ids(

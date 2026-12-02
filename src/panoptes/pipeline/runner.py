@@ -917,6 +917,7 @@ async def _record_stream(
             await store.set_rule_problem(conn, rule_id, TOO_SLOW)
         for rule_id in sorted_.unusable:
             await store.set_rule_problem(conn, rule_id, UNUSABLE)
+        await store.note_rule_matches(conn, sorted_.matched, run.now_ms)
     if batch is not None and sorted_ is not None:
         not_recorded = await _record_logs(
             conn, run, source, stream_id, sorted_, tally, catching_up=batch.truncated
@@ -1038,6 +1039,8 @@ class _Sorted:
     hours: dict[int, tuple[int, int]] = field(default_factory=dict)
     groups: dict[str, _Group] = field(default_factory=dict)
     ignored: set[str] = field(default_factory=set)
+    # Candidate events each rule ignored in this batch, by rule id.
+    matched: dict[int, int] = field(default_factory=dict)
     # Regex rules that ran out of time in this batch, to be marked in the stream's transaction.
     timed_out: list[int] = field(default_factory=list)
     unusable: list[int] = field(default_factory=list)
@@ -1075,8 +1078,10 @@ def _sort(
         if not candidate:
             continue
         out.candidates += 1
-        if _is_ignored(rules, fp, title, text, run.rule_use, out):
+        rule_id = _ignored_by(rules, fp, title, text, run.rule_use, out)
+        if rule_id is not None:
             out.ignored.add(fp)
+            out.matched[rule_id] = out.matched.get(rule_id, 0) + 1
             continue
         group = out.groups.get(fp)
         if group is None:
@@ -1238,11 +1243,16 @@ def _counted(previous: PatternCount | None, level: Level | None, at_ms: int) -> 
     )
 
 
-def _is_ignored(
+def _ignored_by(
     rules: IgnoreRules, fp: str, title: str, text: str, use: _RuleUse, out: _Sorted
-) -> bool:
-    if rules.whole_stream or fp in rules.fingerprints or title in rules.titles:
-        return True
+) -> int | None:
+    """The id of the rule that ignores the event, if any."""
+    if rules.whole_stream is not None:
+        return rules.whole_stream
+    if fp in rules.fingerprints:
+        return rules.fingerprints[fp]
+    if title in rules.titles:
+        return rules.titles[title]
     head = text[:_IGNORE_REGEX_CHARS]
     for rule in rules.regexes:
         if rule.id in use.passed_over:
@@ -1271,8 +1281,8 @@ def _is_ignored(
                 rule.id,
             )
         if found:
-            return True
-    return False
+            return rule.id
+    return None
 
 
 @functools.lru_cache(maxsize=1024)

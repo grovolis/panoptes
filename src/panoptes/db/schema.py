@@ -352,6 +352,12 @@ ignore_rules = Table(
     Column("created_ms", BigInteger, nullable=False),
     # Why a run passed the rule over, as a sentence for the owner.
     Column("problem", Text),
+    # Candidate events the rule has ignored, and when a pass last found it ignoring one. Only a
+    # rule that existed before the counters has `counted_from_ms`, the moment they began; the
+    # others are counted from `created_ms`.
+    Column("matches", Integer, nullable=False, server_default="0"),
+    Column("last_matched_ms", BigInteger),
+    Column("counted_from_ms", BigInteger),
     Index("ix_ignore_rules_stream_id", "stream_id"),
     sqlite_autoincrement=True,
 )

@@ -1023,6 +1023,19 @@ def test_upgrades_a_0005_database_and_keeps_its_rules(tmp_path: Path) -> None:
         assert conn.execute("SELECT value FROM ignore_rules").fetchall() == [("job",)]
 
 
+def test_the_rule_counters_are_in_the_schema_and_the_migrated_database(tmp_path: Path) -> None:
+    db = tmp_path / "p.db"
+    upgrade_to_head(db, KEY)
+    assert differences(db, schema.metadata) == []
+    with closing(sqlite3.connect(db)) as conn:
+        columns = {row[1]: row for row in conn.execute("PRAGMA table_info(ignore_rules)")}
+    # name, type, not null, default
+    assert columns["matches"][2:4] == ("INTEGER", 1)
+    assert columns["matches"][4].strip("'") == "0"
+    assert columns["last_matched_ms"][2:4] == ("BIGINT", 0)
+    assert columns["counted_from_ms"][2:4] == ("BIGINT", 0)
+
+
 def test_upgrades_a_0007_database_and_its_runs_start_with_nothing_triaged(tmp_path: Path) -> None:
     db = tmp_path / "p.db"
     upgrade_to(db, "0007")
