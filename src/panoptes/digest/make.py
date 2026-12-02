@@ -575,6 +575,14 @@ def _not_listed(content: DigestInput) -> str | None:
     return f"Not listed: {_joined(hidden)}." if hidden else None
 
 
+def _suggestions_line(content: DigestInput) -> list[Section]:
+    n = content.suggestions
+    if n <= 0:
+        return []
+    what = "1 new suggestion" if n == 1 else f"{n:,} new suggestions"
+    return [Section(None, f"{what} on the Learning page.", False)]
+
+
 def digest_message(
     kind: DigestKind,
     date: str,
@@ -594,6 +602,7 @@ def digest_message(
         quiet = [Section(None, ALL_CLEAR_TEXT, False)]
         if note:
             quiet.append(Section(None, note, False))
+        quiet.extend(_suggestions_line(content))
         return Message(f"All clear for {date}", tuple(quiet), link, footer=FOOTER)
     # The windows lead whatever wrote the rest: a model may leave them out, and the owner must
     # still see them.
@@ -618,6 +627,7 @@ def digest_message(
     )
     if not content.counts and (note := _not_listed(content)):
         sections.append(Section(None, note, False))
+    sections.extend(_suggestions_line(content))
     return Message(
         f"Digest for {date}",
         tuple(sections),

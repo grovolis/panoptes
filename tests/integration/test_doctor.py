@@ -476,7 +476,7 @@ async def test_a_turned_off_source_is_not_checked(world: World, engine: AsyncEng
     async with engine.begin() as conn:
         local = await store.get_local_source(conn)
         assert local is not None
-        await store.set_source_enabled(conn, local.id, False)
+        await store.set_source_enabled(conn, local.id, False, now_ms())
     names = [c.name for c in await doctor.run_checks(world.settings, now_ms=now_ms())]
     assert "source fakehost" not in names and "source Home" in names
 

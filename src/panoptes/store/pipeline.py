@@ -5,7 +5,7 @@ import json
 import logging
 import secrets
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from sqlalchemy import Text, and_, case, cast, delete, func, literal, or_, select, update
@@ -96,10 +96,11 @@ class RegexRule:
 
 @dataclass(frozen=True)
 class IgnoreRules:
-    fingerprints: frozenset[str]
-    whole_stream: bool
+    # Each value maps to the rule that holds it, the lowest id when two rules hold one value.
+    fingerprints: Mapping[str, int]
+    whole_stream: int | None
     regexes: tuple[RegexRule, ...]
-    titles: frozenset[str] = frozenset()
+    titles: Mapping[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -163,7 +164,18 @@ async def source_exists(conn: AsyncConnection, source_id: int) -> bool:
     return found.first() is not None
 
 
+# A source unreachable for at least this long starts its rules' quiet time again. Shorter outages,
+# such as a host that reboots for updates, leave it, or such a host would never be told of a rule
+# it no longer needs.
+RESTART_AFTER_OUTAGE_MS = 24 * 60 * 60 * 1000
+
+
 async def mark_reachable(conn: AsyncConnection, source_id: int, now_ms: int) -> None:
+    since_ms = await conn.scalar(
+        select(sources.c.unreachable_since_ms).where(sources.c.id == source_id)
+    )
+    if since_ms is not None and now_ms - since_ms >= RESTART_AFTER_OUTAGE_MS:
+        await _restart_rule_counts(conn, now_ms, source_id=source_id)
     await conn.execute(
         update(sources)
         .where(sources.c.id == source_id)
@@ -240,13 +252,26 @@ async def save_stream(
         "last_listed_ms": now_ms,
         "gone": False,
         "last_error": error,
+        "error_since_ms": None
+        if error is None
+        else func.coalesce(streams.c.error_since_ms, now_ms),
     }
-    existing = await conn.execute(
-        select(streams.c.id).where(streams.c.source_id == source_id, streams.c.key == info.key)
-    )
-    new = existing.first() is None
+    c = streams.c
+    existing = (
+        await conn.execute(
+            select(c.id, c.gone, c.ignored, c.logs_available, c.error_since_ms).where(
+                c.source_id == source_id, c.key == info.key
+            )
+        )
+    ).first()
+    new = existing is None
+    if existing is not None and _watched_again(existing, info, error, now_ms):
+        await _restart_rule_counts(conn, now_ms, stream_id=existing.id)
     statement = insert(streams).values(
-        source_id=source_id, key=info.key, first_seen_ms=now_ms, **values
+        source_id=source_id,
+        key=info.key,
+        first_seen_ms=now_ms,
+        **(values | {"error_since_ms": None if error is None else now_ms}),
     )
     result = await conn.execute(
         statement.on_conflict_do_update(
@@ -257,6 +282,20 @@ async def save_stream(
     if new:
         await _apply_pending_stream(conn, source_id, info.key, stream_id, now_ms)
     return stream_id
+
+
+def _watched_again(existing: Any, info: StreamInfo, error: str | None, now_ms: int) -> bool:
+    """Whether the stream is back in view after a time it was not, which says nothing about
+    whether its rules are still needed."""
+    if existing.gone:
+        return True
+    # An owner's choice, not a blip, so there is no grace as there is for a failing read.
+    if (existing.ignored and not info.ignored) or (
+        not existing.logs_available and info.logs_available
+    ):
+        return True
+    since_ms = existing.error_since_ms
+    return error is None and since_ms is not None and now_ms - since_ms >= RESTART_AFTER_OUTAGE_MS
 
 
 async def add_pending_stream(
@@ -325,8 +364,42 @@ async def insert_rule(
     return int(result.scalar_one())
 
 
-async def set_stream_error(conn: AsyncConnection, stream_id: int, message: str) -> None:
-    await conn.execute(update(streams).where(streams.c.id == stream_id).values(last_error=message))
+async def set_stream_error(
+    conn: AsyncConnection, stream_id: int, message: str, now_ms: int
+) -> None:
+    # Its source listed it, so it is there even though its logs could not be read.
+    was_gone = await conn.scalar(select(streams.c.gone).where(streams.c.id == stream_id))
+    if was_gone:
+        await _restart_rule_counts(conn, now_ms, stream_id=stream_id)
+    await conn.execute(
+        update(streams)
+        .where(streams.c.id == stream_id)
+        .values(
+            last_error=message,
+            error_since_ms=func.coalesce(streams.c.error_since_ms, now_ms),
+            gone=False,
+            last_listed_ms=now_ms,
+        )
+    )
+
+
+async def mark_listed(
+    conn: AsyncConnection, source_id: int, listed: Collection[str], now_ms: int
+) -> None:
+    # Before any stream is read, so that a pass cut short still knows which came back.
+    keys = list(listed)
+    back = await conn.execute(
+        select(streams.c.id).where(
+            streams.c.source_id == source_id, streams.c.key.in_(keys), streams.c.gone
+        )
+    )
+    for row in back:
+        await _restart_rule_counts(conn, now_ms, stream_id=row.id)
+    await conn.execute(
+        update(streams)
+        .where(streams.c.source_id == source_id, streams.c.key.in_(keys))
+        .values(gone=False, last_listed_ms=now_ms)
+    )
 
 
 async def mark_gone(conn: AsyncConnection, source_id: int, listed: Collection[str]) -> None:
@@ -512,17 +585,22 @@ async def get_ignore_rules(conn: AsyncConnection, stream_id: int | None) -> Igno
         .order_by(c.id)
         .limit(MAX_RULES)
     )
-    fingerprints, regexes, whole_stream, titles = set(), [], False, set()
+    fingerprints: dict[str, int] = {}
+    titles: dict[str, int] = {}
+    regexes: list[RegexRule] = []
+    whole_stream: int | None = None
+    # In id order, so the first rule to hold a value is the lowest.
     for rule_id, kind, rule_stream, value in rows:
         if kind == "fingerprint":
-            fingerprints.add(value)
+            fingerprints.setdefault(value, rule_id)
         elif kind == "stream":
-            whole_stream = whole_stream or (stream_id is not None and rule_stream == stream_id)
+            if whole_stream is None and stream_id is not None and rule_stream == stream_id:
+                whole_stream = rule_id
         elif kind == "regex":
             regexes.append(RegexRule(rule_id, value))
         elif kind == "title" and stream_id is not None and rule_stream == stream_id:
-            titles.add(value)
-    return IgnoreRules(frozenset(fingerprints), whole_stream, tuple(regexes), frozenset(titles))
+            titles.setdefault(value, rule_id)
+    return IgnoreRules(fingerprints, whole_stream, tuple(regexes), titles)
 
 
 async def set_rule_problem(conn: AsyncConnection, rule_id: int, problem: str) -> None:
@@ -530,6 +608,17 @@ async def set_rule_problem(conn: AsyncConnection, rule_id: int, problem: str) ->
     await conn.execute(
         update(ignore_rules).where(ignore_rules.c.id == rule_id).values(problem=problem)
     )
+
+
+async def note_rule_matches(conn: AsyncConnection, matched: Mapping[int, int], now_ms: int) -> None:
+    # The pass's time and not the line's, so that a backlog read late still shows the rule is
+    # in use now. A rule the owner deleted meanwhile matches no row, and so is left out.
+    for rule_id, count in matched.items():
+        await conn.execute(
+            update(ignore_rules)
+            .where(ignore_rules.c.id == rule_id)
+            .values(matches=ignore_rules.c.matches + count, last_matched_ms=now_ms)
+        )
 
 
 # --- issues ------------------------------------------------------------------------------------
@@ -957,8 +1046,34 @@ async def get_local_source(conn: AsyncConnection) -> LocalSource | None:
     return None if row is None else LocalSource(*row)
 
 
-async def set_source_enabled(conn: AsyncConnection, source_id: int, enabled: bool) -> None:
+async def set_source_enabled(
+    conn: AsyncConnection, source_id: int, enabled: bool, now_ms: int
+) -> None:
+    if enabled:
+        was_off = await conn.scalar(
+            select(sources.c.id).where(sources.c.id == source_id, sources.c.enabled.is_(False))
+        )
+        if was_off is not None:
+            await _restart_rule_counts(conn, now_ms, source_id=source_id)
     await conn.execute(update(sources).where(sources.c.id == source_id).values(enabled=enabled))
+
+
+async def _restart_rule_counts(
+    conn: AsyncConnection,
+    now_ms: int,
+    *,
+    source_id: int | None = None,
+    stream_id: int | None = None,
+) -> None:
+    """Start a stream's rules' quiet time again once the stream can be read again, since the time
+    it could not be read says nothing about whether they are still needed."""
+    if stream_id is not None:
+        held = ignore_rules.c.stream_id == stream_id
+    else:
+        held = ignore_rules.c.stream_id.in_(
+            select(streams.c.id).where(streams.c.source_id == source_id)
+        )
+    await conn.execute(update(ignore_rules).where(held).values(counted_from_ms=now_ms))
 
 
 async def ensure_local_source(

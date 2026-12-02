@@ -298,7 +298,7 @@ async def watch_docker(body: Watch, request: Request) -> JSONResponse:
         source = await get_local_source(conn) if request.app.state.docker_host is not None else None
         if source is None:
             raise HTTPException(status_code=409, detail=NO_LOCAL_DOCKER)
-        await set_source_enabled(conn, source.id, body.watch)
+        await set_source_enabled(conn, source.id, body.watch, request.app.state.clock())
         source = await get_local_source(conn)
     return JSONResponse(_docker_body(source))
 

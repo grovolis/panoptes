@@ -34,8 +34,6 @@ class Producer(Protocol):
     async def __call__(self, engine: AsyncEngine, now_ms: int) -> Produced: ...
 
 
-PRODUCERS: tuple[Producer, ...] = ()
-
 # Half the notifier's STEP_GRACE_SECONDS, so that one producer that hangs is stopped before the
 # notifier would take the nightly step as stuck and stop the heartbeat.
 PRODUCER_SECONDS = 300.0
@@ -51,7 +49,7 @@ async def _store(engine: AsyncEngine, producer: Producer, produced: Produced, no
 async def run_producers(
     engine: AsyncEngine,
     now_ms: int,
-    producers: Sequence[Producer] = PRODUCERS,
+    producers: Sequence[Producer] = (),
     *,
     between: Callable[[], Awaitable[None]] | None = None,
     timeout_s: float = PRODUCER_SECONDS,

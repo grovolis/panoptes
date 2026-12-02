@@ -271,7 +271,7 @@ async def restore_sources(
             if local is None:
                 continue
             # Matched by kind, never by name, and its learning is left as the hub began it.
-            await set_source_enabled(conn, local.id, host.enabled)
+            await set_source_enabled(conn, local.id, host.enabled, now_ms)
             await set_source_network(conn, local.id, host.network)
             ids[host.name] = local.id
         elif host.kind == AGENT_KIND:

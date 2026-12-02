@@ -448,7 +448,7 @@ async def change_source(source_id: str, request: Request) -> JSONResponse:
         # After the token, which turns a restored source on as the file had it, so that what the
         # owner asks for in the same request wins.
         if "enabled" in changes:
-            await store.set_source_enabled(conn, found_id, changes["enabled"])
+            await store.set_source_enabled(conn, found_id, changes["enabled"], state.clock())
     if "enabled" in changes or url is not None:
         await _live(request).changed(found_id)
     return await one_source(request, found_id)

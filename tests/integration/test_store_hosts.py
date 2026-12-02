@@ -90,7 +90,7 @@ async def test_pinning_again_leaves_a_host_turned_off_off(engine: AsyncEngine) -
     seed = Seed(engine, NOW)
     await seed.issue(source_id, await seed.stream(source_id, "app"), "ERROR it broke")
     async with engine.begin() as conn:
-        await store.set_source_enabled(conn, source_id, False)
+        await store.set_source_enabled(conn, source_id, False, NOW)
         await store.pin_host(conn, source_id, ADDRESS, CERT_B, NOW + 10, NOW + 99)
     async with engine.connect() as conn:
         host = await store.host_config(conn, source_id)

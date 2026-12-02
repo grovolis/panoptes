@@ -111,6 +111,8 @@ streams = Table(
     Column("gone", Boolean, nullable=False, server_default=false()),
     Column("last_event_ms", BigInteger),
     Column("last_error", Text),
+    # When its logs first failed to read in the failure that `last_error` describes.
+    Column("error_since_ms", BigInteger),
     # Where the next read of the stream starts, as its source wrote it.
     Column("checkpoint", Text),
     # The owner's `alert`, `digest` or `ignore` for every issue of the stream.
@@ -352,6 +354,12 @@ ignore_rules = Table(
     Column("created_ms", BigInteger, nullable=False),
     # Why a run passed the rule over, as a sentence for the owner.
     Column("problem", Text),
+    # Candidate events the rule has ignored, and when a pass last found it ignoring one. Only a
+    # rule that existed before the counters has `counted_from_ms`, the moment they began; the
+    # others are counted from `created_ms`.
+    Column("matches", Integer, nullable=False, server_default="0"),
+    Column("last_matched_ms", BigInteger),
+    Column("counted_from_ms", BigInteger),
     Index("ix_ignore_rules_stream_id", "stream_id"),
     sqlite_autoincrement=True,
 )
@@ -614,7 +622,7 @@ suggestions = Table(
     # What accepting it would do, and the facts it rests on, both as the producer wrote them.
     Column("proposal", JSON, nullable=False),
     Column("evidence", JSON, nullable=False),
-    # `open`, `accepted`, `dismissed`, `expired` or `superseded`.
+    # `open`, `accepted`, `dismissed`, `expired`, `superseded` or `lapsed`.
     Column("status", Text, nullable=False),
     Column("created_ms", BigInteger, nullable=False),
     Column("decided_ms", BigInteger),

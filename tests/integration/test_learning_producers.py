@@ -133,15 +133,14 @@ async def test_a_malformed_notes_row_is_ignored(engine: AsyncEngine, junk: objec
 
 
 async def test_tidy_runs_first(engine: AsyncEngine, clock: Clock, seed: Seed) -> None:
-    # Stale enough for tidy to expire it; the producer then offers the same key afresh, which
-    # only works if the stale row has already left the open set.
+    # Stale enough for tidy to lapse it. The producer proposes the same key that night, which is
+    # left alone because the lapse is remembered, so a stale suggestion does not come back.
     stale = await seed.suggestion("a", "k1", created_ms=clock() - OPEN_LIFE_MS - DAY_MS)
     await run_producers(engine, clock(), [Fake("a", [proposed("k1")])])
     s = schema.suggestions.c
     async with engine.connect() as conn:
         rows = (await conn.execute(sa.select(s.id, s.status).order_by(s.id))).all()
-    assert [(row.id, Status(row.status)) for row in rows][0:1] == [(stale, Status.EXPIRED)]
-    assert [Status(row.status) for row in rows[1:]] == [Status.OPEN]
+    assert [(row.id, Status(row.status)) for row in rows] == [(stale, Status.LAPSED)]
 
 
 async def test_between_runs_after_each_producer(engine: AsyncEngine, clock: Clock) -> None:

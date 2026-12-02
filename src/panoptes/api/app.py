@@ -1,4 +1,5 @@
 import asyncio
+import functools
 import logging
 import time
 import weakref
@@ -49,6 +50,7 @@ from panoptes.config import Settings
 from panoptes.crypto import SecretBox
 from panoptes.digest.make import DigestState, make_digest
 from panoptes.learning.producers import run_producers
+from panoptes.learning.registry import PRODUCERS
 from panoptes.nightly import Nightly
 from panoptes.notify.courier import deliver_due
 from panoptes.notify.heartbeat import Heartbeat
@@ -95,7 +97,7 @@ def hub_notifier(
         engine,
         database_path,
         housekeep=housekeep,
-        learn=run_producers,
+        learn=functools.partial(run_producers, producers=PRODUCERS),
         progress=lambda: notifier.mark_progress(),
     )
     # In memory rather than stored: a hub down across its first digest time skips that one,
