@@ -24,8 +24,8 @@ STALE = (
     "What this was based on has changed since it was suggested, so the pin has been left as it is."
 )
 SKIPPED = (
-    "Calibration needs 30 days of history. Keep runs and a resolved issue's history for at least "
-    "30 days on the Watching page."
+    "Calibration needs 30 days of history. Keep a resolved issue's history for at least 30 days "
+    "on the Watching page."
 )
 
 WAITING = "Calibration starts once it has kept 30 days of history."

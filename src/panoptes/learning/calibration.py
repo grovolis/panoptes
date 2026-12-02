@@ -28,8 +28,8 @@ SHARE = 0.8
 MIN_PINNED = 2
 
 SKIPPED = (
-    "Calibration needs 30 days of history. Keep runs and a resolved issue's history for at least "
-    "30 days on the Watching page."
+    "Calibration needs 30 days of history. Keep a resolved issue's history for at least 30 days "
+    "on the Watching page."
 )
 WAITING = "Calibration starts once it has kept 30 days of history."
 # When retention was last found to be at least 30 days, on a night it had not been.
