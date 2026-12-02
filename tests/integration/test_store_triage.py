@@ -176,6 +176,34 @@ async def test_refresh_follows_the_pins_and_leaves_an_issue_without_a_verdict(se
     assert (await row(seed.engine, triaged)).severity == "digest"
 
 
+@pytest.mark.parametrize(
+    ("origin", "hard_rule_severity"), [("suggestion", "alert"), ("owner", "digest")]
+)
+async def test_a_suggested_digest_pin_leaves_a_hard_rule_alerting(
+    seed: Seed, origin: str, hard_rule_severity: str
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app", pin="digest", pin_origin=origin)
+    hard = await seed.issue(source, stream, "obs:oom_killed", status="new", hard_rule=True)
+    plain = await seed.issue(source, stream, "ERROR a", status="new")
+    for issue in (hard, plain):
+        assert await write(seed.engine, issue, "new", verdict(Severity.ALERT))
+    async with seed.engine.begin() as conn:
+        await refresh_severity(conn, [hard, plain])
+    assert (await row(seed.engine, hard)).severity == hard_rule_severity
+    assert (await row(seed.engine, plain)).severity == "digest"
+
+
+async def test_an_owner_digest_pin_still_outranks_a_hard_rule(seed: Seed) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app", pin="digest")
+    hard = await seed.issue(source, stream, "obs:oom_killed", status="new", hard_rule=True)
+    assert await write(seed.engine, hard, "new", verdict(Severity.ALERT))
+    async with seed.engine.begin() as conn:
+        await refresh_severity(conn, [hard])
+    assert (await row(seed.engine, hard)).severity == "digest"
+
+
 async def test_pinning_an_issue_refreshes_its_severity(seed: Seed) -> None:
     source = await seed.source()
     issue = await seed.issue(source, None, "ERROR a", status="new")

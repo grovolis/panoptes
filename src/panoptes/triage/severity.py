@@ -3,7 +3,11 @@ the issue's pin, its stream's pin, a hard rule, a silent stream, flapping, a lev
 sent to triage, the model's verdict, and a digest when there is none.
 
 The order is split in two so that a pin can change without the issue being triaged again: the
-base is everything below the pins, and is kept with the verdict."""
+base is everything below the pins, and is kept with the verdict.
+
+A stream pin that came from a suggestion rather than the owner steps aside for a hard rule, since
+what was learnt from the noise of a stream says nothing about a restart loop or an out-of-memory
+kill, which the owner would not want hidden by a pin they never chose."""
 
 from enum import StrEnum
 
@@ -42,6 +46,13 @@ def pinned(issue_pin: str | None, stream_pin: str | None, base: Severity) -> Sev
             except ValueError:
                 raise ValueError(f"A pin must be alert, digest or ignore, not {pin!r}") from None
     return base
+
+
+def stream_pin_over(stream_pin: str | None, origin: str | None, hard_rule: bool) -> str | None:
+    """The stream's pin as it applies to an issue: a suggested one does not bind a hard rule."""
+    if origin == "suggestion" and hard_rule:
+        return None
+    return stream_pin
 
 
 def effective_severity(

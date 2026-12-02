@@ -574,6 +574,23 @@ async def test_stream_pin_alert_overrides_the_model(world: World) -> None:
     assert (await world.verdict_events(lost.id))[0]["alert"] is True
 
 
+async def test_a_suggested_digest_pin_leaves_a_new_hard_rule_alerting(world: World) -> None:
+    await world.configure()
+    app = world.add("app")
+    await world.run(T0)
+    async with world.engine.begin() as conn:
+        await actions.set_stream_pin(
+            conn, await world.stream_id("app"), "digest", T0, origin="suggestion"
+        )
+    app.restart_count = 3
+    world.model.script(Verdicts([verdict("g1", "ignore")]))
+    s = await world.run(T0 + 5 * MIN)
+    assert s.errors == ()
+    loop = await world.issue("obs:restart_loop")
+    assert (loop.status, loop.severity) == ("open", "alert")
+    assert (await world.verdict_events(loop.id))[0]["alert"] is True
+
+
 async def test_owner_change_during_the_request_wins(world: World) -> None:
     await world.configure()
     world.add("app", [err("app cannot reach its database")])

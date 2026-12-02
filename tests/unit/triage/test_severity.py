@@ -2,7 +2,13 @@ from typing import Any
 
 import pytest
 
-from panoptes.triage.severity import Severity, base_severity, effective_severity, pinned
+from panoptes.triage.severity import (
+    Severity,
+    base_severity,
+    effective_severity,
+    pinned,
+    stream_pin_over,
+)
 
 ALERT, DIGEST, IGNORE = Severity.ALERT, Severity.DIGEST, Severity.IGNORE
 
@@ -84,3 +90,19 @@ def test_the_effective_severity_is_the_pins_over_the_base() -> None:
 def test_an_unknown_pin_is_refused() -> None:
     with pytest.raises(ValueError, match="pin"):
         pinned("loud", None, DIGEST)
+
+
+@pytest.mark.parametrize(
+    ("pin", "origin", "hard_rule", "expected"),
+    [
+        ("digest", "suggestion", True, None),
+        ("digest", "suggestion", False, "digest"),
+        ("digest", "owner", True, "digest"),
+        ("ignore", "owner", True, "ignore"),
+        (None, None, True, None),
+    ],
+)
+def test_a_suggested_stream_pin_steps_aside_for_a_hard_rule_only(
+    pin: str | None, origin: str | None, hard_rule: bool, expected: str | None
+) -> None:
+    assert stream_pin_over(pin, origin, hard_rule) == expected
