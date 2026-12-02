@@ -13,7 +13,7 @@ from panoptes.learning import registry
 from panoptes.learning.calibration import CALIBRATION, KIND
 from panoptes.store import actions
 from panoptes.store.settings import set_pipeline_settings
-from panoptes.store.suggestions import APPLIERS, Outcome, Proposed, accept, get, undo
+from panoptes.store.suggestions import APPLIERS, Outcome, Proposed, Status, accept, get, undo
 from seed import DAY, MIN, H, Seed
 
 STILL_ALERT = (
@@ -559,6 +559,31 @@ async def test_undo_refuses_when_the_pin_changed_since(
         "Its pin has been changed since, so it has been left as it is.",
     )
     assert await stream_pin(engine, stream) == ("alert", "owner")
+
+
+async def test_undo_refuses_once_a_later_suggestion_set_the_same_pin(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    _, stream, first = await offered(engine, seed, now)
+    assert (await accept(engine, first, await revision(engine, first), now)).outcome is Outcome.DONE
+    async with engine.begin() as conn:
+        await actions.set_stream_pin(conn, stream, None, now + 1)
+    [again] = await proposed(engine, now + 2)
+    second = await seed.suggestion(
+        KIND, "stream:again", proposal=again.proposal, evidence=again.evidence, stream_id=stream
+    )
+    assert (
+        await accept(engine, second, await revision(engine, second), now + 2)
+    ).outcome is Outcome.DONE
+    decided = await undo(engine, first, await revision(engine, first), now + 3)
+    assert (decided.outcome, decided.sentence) == (
+        Outcome.NOT_APPLICABLE,
+        "Its pin has been changed since, so it has been left as it is.",
+    )
+    assert await stream_pin(engine, stream) == ("digest", "suggestion")
+    async with engine.connect() as conn:
+        found = await get(conn, second)
+    assert found is not None and found.status is Status.ACCEPTED
 
 
 async def test_undo_refuses_a_deleted_stream(engine: AsyncEngine, seed: Seed, now: int) -> None:

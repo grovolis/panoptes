@@ -6,7 +6,7 @@ from typing import Any
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from panoptes.db.schema import issue_events, issues, streams
+from panoptes.db.schema import issue_events, issues, stream_changes, streams
 from panoptes.learning.forgetting import _cut
 from panoptes.learning.producers import Produced
 from panoptes.store.actions import set_stream_pin
@@ -295,8 +295,11 @@ class PinStream:
         quiet, loud = _conditions(held)
         if (quiet, loud) != (pin == "digest", pin == "alert"):
             raise NotApplicable(STALE)
-        await set_stream_pin(conn, stream_id, pin, now_ms, origin="suggestion")
-        return {"pin": before[0], "origin": before[1]}
+        pinned = await set_stream_pin(conn, stream_id, pin, now_ms, origin="suggestion")
+        if pinned is None:
+            raise NotApplicable(GONE)
+        # Undo takes back only this change, so that it never clears a later acceptance's pin.
+        return {"pin": before[0], "origin": before[1], "change_id": pinned.change_id}
 
     async def undo(
         self, conn: AsyncConnection, suggestion: Suggestion, applied: dict[str, Any], now_ms: int
@@ -308,7 +311,17 @@ class PinStream:
         ).one_or_none()
         if found is None:
             raise NotApplicable(UNDO_GONE)
-        if (found.pin, found.pin_origin) != (suggestion.proposal["pin"], "suggestion"):
+        c = stream_changes.c
+        latest = (
+            await conn.execute(
+                select(func.max(c.id)).where(c.stream_id == stream_id, c.kind == "pinned")
+            )
+        ).scalar()
+        # The pin and origin alone cannot tell this acceptance's pin from the same pin set by a
+        # later one after the owner cleared it in between, which Undo must leave alone.
+        if (found.pin, found.pin_origin) != (suggestion.proposal["pin"], "suggestion") or (
+            latest is None or latest != applied.get("change_id")
+        ):
             raise NotApplicable(UNDO_CHANGED)
         await set_stream_pin(
             conn, stream_id, applied.get("pin"), now_ms, origin=applied.get("origin") or "owner"

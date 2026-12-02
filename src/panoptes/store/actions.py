@@ -128,6 +128,12 @@ async def set_pin(conn: AsyncConnection, issue_id: int, pin: str | None, now_ms:
     return True
 
 
+@dataclass(frozen=True)
+class StreamPinned:
+    # The `pinned` stream change written, or None when the stream already had that pin and origin.
+    change_id: int | None
+
+
 async def set_stream_pin(
     conn: AsyncConnection,
     stream_id: int,
@@ -135,9 +141,9 @@ async def set_stream_pin(
     now_ms: int,
     *,
     origin: Literal["owner", "suggestion"] = "owner",
-) -> bool:
-    """Pin every issue of a stream, unless the issue has a pin of its own; whether the stream
-    exists. A pin the owner sets by hand takes the place of a suggested one, so that what the
+) -> StreamPinned | None:
+    """Pin every issue of a stream, unless the issue has a pin of its own; None when there is no
+    such stream. A pin the owner sets by hand takes the place of a suggested one, so that what the
     owner chose is never taken for the hub's."""
     # The write lock first, as `_lock` takes it, so that a commit between the read and the write
     # cannot fail this one.
@@ -145,30 +151,34 @@ async def set_stream_pin(
         update(streams).where(streams.c.id == stream_id).values(id=streams.c.id)
     )
     if locked.rowcount == 0:
-        return False
+        return None
     found = (
         await conn.execute(
             select(streams.c.pin, streams.c.pin_origin).where(streams.c.id == stream_id)
         )
     ).one()
     wanted = None if pin is None else origin
+    change_id = None
     if (found.pin, found.pin_origin) != (pin, wanted):
         await conn.execute(
             update(streams).where(streams.c.id == stream_id).values(pin=pin, pin_origin=wanted)
         )
-        await conn.execute(
-            insert(stream_changes).values(
+        written = await conn.execute(
+            insert(stream_changes)
+            .values(
                 stream_id=stream_id,
                 at_ms=now_ms,
                 kind="pinned",
                 detail={"pin": pin, "from": found.pin, "by": origin},
             )
+            .returning(stream_changes.c.id)
         )
+        change_id = int(written.scalar_one())
     triaged = await conn.execute(
         select(issues.c.id).where(issues.c.stream_id == stream_id, issues.c.verdict.is_not(None))
     )
     await refresh_severity(conn, list(triaged.scalars()))
-    return True
+    return StreamPinned(change_id)
 
 
 async def _resolve(conn: AsyncConnection, issue_id: int, now_ms: int) -> bool:
