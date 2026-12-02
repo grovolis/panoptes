@@ -1,7 +1,11 @@
 name: Dependency review
 
 on:
+  # The documentation alone changes no dependency.
   pull_request:
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
 
 permissions:
   contents: read
