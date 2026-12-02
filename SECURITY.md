@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Panoptes has not had a release yet. Once it has, security fixes go into the latest release only, and the fix is published as a new release. The `edge` image, built from `main`, is for testing and is not supported.
+Security fixes go into the latest release only, and each fix is published as a new release. The `edge` image, built from `main`, is for testing and is not supported.
 
 ## Verifying an image
 

@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-03
+
 The first release. Panoptes reads the logs and health of Docker hosts and Home Assistant, uses a language model of your choice to decide what matters, and sends an alert or a daily digest only when something needs attention.
 
 ### Added
@@ -67,4 +69,5 @@ The first release. Panoptes reads the logs and health of Docker hosts and Home A
 - `panoptes doctor`, which checks a hub and says what to fix, reading only; `panoptes status` and `panoptes run-once`.
 - An image for `linux/amd64` and `linux/arm64` that runs as uid 10001 with a read-only root filesystem and one volume at `/data`, signed with cosign and carrying its build provenance and an SPDX SBOM. [SECURITY.md](SECURITY.md) has the commands to verify it.
 
-[Unreleased]: https://github.com/grovolis/panoptes/commits/main
+[Unreleased]: https://github.com/grovolis/panoptes/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/grovolis/panoptes/releases/tag/v0.1.0
