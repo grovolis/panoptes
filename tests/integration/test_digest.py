@@ -23,6 +23,7 @@ from panoptes.digest.make import FOOTER, DigestState, digest_message, make_diges
 from panoptes.model.anthropic_api import AnthropicProvider
 from panoptes.model.base import Provider
 from panoptes.notify.courier import deliver_due
+from panoptes.notify.email_html import DARK
 from panoptes.notify.message import Item, Message, Section, render
 from panoptes.pipeline.redact import Redactor
 from panoptes.store import digests as digests_store
@@ -862,7 +863,7 @@ async def test_the_digest_by_email(
     html_part, text_part = mail.get_body(("html",)), mail.get_body(("plain",))
     assert html_part is not None and text_part is not None
     page = html_part.get_content()
-    assert "max-width:600px" in page and "<style" not in page
+    assert "max-width:600px" in page and f"<style>{DARK}</style>" in page
     assert f'href="https://panoptes.example.org/issues/{issue}"' in page
     assert f'href="https://panoptes.example.org/digests/{made.digest_id}"' in page
     assert ">1 new</h1>" in page and FOOTER in page

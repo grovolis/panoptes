@@ -38,7 +38,7 @@ def test_render_escapes_per_format() -> None:
 def test_html_is_the_email_layout() -> None:
     m = Message("T", (Section("Cause", "a & b", True), Section(None, "Ours.", False)), None)
     body = render(m, "html")[1]
-    assert body.startswith("<table") and "max-width:600px" in body
+    assert body.startswith("<!DOCTYPE html>") and "max-width:600px" in body
     assert ">Cause</h2>" in body and ">a &amp; b</div>" in body and ">Ours.</div>" in body
 
 
@@ -130,12 +130,14 @@ def test_the_link(fmt: Format, expected: str) -> None:
     assert render(m, fmt)[1] == expected
 
 
-def test_the_link_in_html_is_a_button_with_the_address_beside_it() -> None:
+def test_the_link_in_html_is_a_text_link_with_the_address_beneath_it() -> None:
     m = Message("T", (Section(None, "Body", False),), "https://example.org/issues/7")
     body = render(m, "html")[1]
-    assert re.search(r'<a href="https://example.org/issues/7"[^>]*>Open in Panoptes</a>', body)
+    assert re.search(r'<a href="https://example.org/issues/7"[^>]*>Open in Panoptes →</a>', body)
     # For the plain-text part, which keeps a link's words and not its address.
     assert ">https://example.org/issues/7</div>" in body
+    named = Message("T", (), "https://example.org/digests/7", link_text="Open the full digest")
+    assert ">Open the full digest →</a>" in render(named, "html")[1]
 
 
 def test_a_link_cannot_break_out_of_its_markup() -> None:

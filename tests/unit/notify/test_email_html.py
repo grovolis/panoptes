@@ -1,5 +1,6 @@
-"""The email layout: verdict first, sections with a marker, the items with where and how often,
-the counts as a table and the footer, in inline-styled email-safe HTML within the body's bound."""
+"""The email layout: verdict first, the strips of hours, the needs ranked, sections with a marker,
+the items with where and how often, the counts as a table and the footer, in email-safe HTML with
+one fixed dark block, within the body's bound."""
 
 import html
 import re
@@ -9,7 +10,15 @@ import pytest
 
 from panoptes.notify import email_html
 from panoptes.notify.email_html import render_email_html
-from panoptes.notify.message import EMAIL_MAX_BODY, MAX_BODY, Item, Message, Section, render
+from panoptes.notify.message import (
+    EMAIL_MAX_BODY,
+    MAX_BODY,
+    Item,
+    LaneRow,
+    Message,
+    Section,
+    render,
+)
 
 ZWSP = "​"
 BASE = "https://panoptes.example.org"
@@ -46,22 +55,60 @@ def digest(
     )
 
 
-class Tags(HTMLParser):
-    """Every tag and attribute in a body, and whether each tag that opened was closed."""
+LANES = (
+    LaneRow("nas", ("0", "1", "2", "3", "now", "earlier", *["0"] * 18)),
+    LaneRow("worker", (None, None, "down", "maintenance", "alerted", *["1"] * 19)),
+)
+AXIS = ("24 h ago", "12 h ago", "now")
 
-    VOID = frozenset({"br"})
+
+def needs(count: int) -> tuple[Item, ...]:
+    return tuple(
+        Item(f"need {n}", f"stream {n} on nas", "Serious", f"{BASE}/issues/{100 + n}")
+        for n in range(count)
+    )
+
+
+def glance(*, lanes: tuple[LaneRow, ...] = LANES, count: int = 2) -> Message:
+    return Message(
+        "Digest for 2 December 2026: 2 need you",
+        (Section(None, "Cleared: 40.", False),),
+        f"{BASE}/digests/9",
+        headline="2 need you.",
+        footer=FOOTER,
+        lanes=lanes,
+        lanes_axis=AXIS,
+        needs=needs(count),
+        link_text="Open the full digest",
+        kicker="2 December 2026 · last 24 hours",
+        subline="3 can wait · 40 cleared",
+    )
+
+
+class Tags(HTMLParser):
+    """Every tag and attribute in a body, whether each tag that opened was closed, and the text of
+    any style block."""
+
+    VOID = frozenset({"br", "meta"})
 
     def __init__(self) -> None:
         super().__init__()
         self.tags: list[str] = []
         self.attrs: list[tuple[str, str | None]] = []
         self.open: list[str] = []
+        self.styles: list[str] = []
+        self.classes: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         self.tags.append(tag)
         self.attrs += attrs
+        self.classes += [value or "" for name, value in attrs if name == "class"]
         if tag not in self.VOID:
             self.open.append(tag)
+
+    def handle_data(self, data: str) -> None:
+        if self.open and self.open[-1] == "style":
+            self.styles.append(data)
 
     def handle_endtag(self, tag: str) -> None:
         assert self.open and self.open[-1] == tag, f"</{tag}> closes {self.open[-1:]}"
@@ -75,13 +122,24 @@ def parsed(body: str) -> Tags:
     return tags
 
 
-def test_a_600_px_column_with_inline_styles_only() -> None:
-    body = render_email_html(digest(), max_body=MAX_BODY)
+@pytest.mark.parametrize("message", [digest(), glance()])
+def test_a_600_px_column_with_one_fixed_dark_block(message: Message) -> None:
+    body = render_email_html(message, max_body=EMAIL_MAX_BODY)
     tags = parsed(body)
     assert tags.open == []
-    assert tags.tags[0] == "table"
+    assert body.startswith(
+        "<!DOCTYPE html><html><head>"
+        '<meta name="color-scheme" content="light dark">'
+        '<meta name="supported-color-schemes" content="light dark">'
+        f"<style>{email_html.DARK}</style></head>"
+        '<body class="p-page" style="margin:0;background:#f6f6f7">'
+    )
+    assert body.endswith("</body></html>")
+    assert tags.tags[:4] == ["html", "head", "meta", "meta"]
+    assert {"head", "meta", "style", "body"} <= set(tags.tags)
+    assert tags.styles == [email_html.DARK]
     assert ("width", "600") in tags.attrs and "max-width:600px" in body
-    assert not {"style", "script", "img", "link", "meta", "head", "body"} & set(tags.tags)
+    assert not {"script", "img", "link"} & set(tags.tags)
     names = {name for name, _ in tags.attrs}
     assert names <= {
         "style",
@@ -92,9 +150,191 @@ def test_a_600_px_column_with_inline_styles_only() -> None:
         "cellpadding",
         "cellspacing",
         "border",
+        "class",
+        "bgcolor",
+        "title",
+        "name",
+        "content",
     }
     assert "src=" not in body and "url(" not in body
     assert "system-ui" in body
+
+
+def test_the_dark_block_is_one_media_query_of_important_class_rules() -> None:
+    dark = email_html.DARK
+    assert dark.startswith("@media (prefers-color-scheme: dark){") and dark.endswith("}}")
+    assert dark.count("@media") == 1
+    rules = re.findall(r"\.(p-[a-z0-9-]+)\{([^}]*)\}", dark)
+    assert {name for name, _ in rules} == {
+        "p-page",
+        "p-card",
+        "p-ink",
+        "p-ink2",
+        "p-rule",
+        "p-rank",
+        "p-link",
+        "p-ring",
+        "p-c0",
+        "p-c1",
+        "p-c2",
+        "p-c3",
+        "p-earlier",
+        "p-now",
+        "p-down",
+        "p-maintenance",
+        "p-alerted",
+        "p-none",
+    }
+    for _, declarations in rules:
+        assert all(d.endswith("!important") for d in declarations.split(";"))
+    # Night Watch's dark tokens.
+    for colour in ("#0a0b0d", "#0f1013", "#eef0f2", "#a2a7af", "#8fb2ff", "#ffc266", "#f5a524"):
+        assert colour in dark
+
+
+def test_the_dark_block_names_only_its_own_classes() -> None:
+    defined = set(re.findall(r"\.(p-[a-z0-9-]+)\{", email_html.DARK))
+    for message in (digest(), glance()):
+        tags = parsed(render_email_html(message, max_body=EMAIL_MAX_BODY))
+        used = {name for value in tags.classes for name in value.split()}
+        assert used and used <= defined
+
+
+def test_the_head_has_the_ring_the_kicker_the_headline_and_the_subline() -> None:
+    body = render_email_html(glance(), max_body=EMAIL_MAX_BODY)
+    order = [
+        'class="p-ring"',
+        "Panoptes",
+        "2 December 2026 · last 24 hours",
+        "2 need you.",
+        "3 can wait · 40 cleared",
+        'title="23 h ago"',
+    ]
+    places = [body.index(text) for text in order]
+    assert places == sorted(places)
+    assert re.search(r"<h1[^>]*font-size:24px[^>]*font-weight:650[^>]*>2 need you\.</h1>", body)
+    assert "border-radius:16px" in body
+    # Without a kicker the title is the small line beside the name.
+    alert = render_email_html(
+        Message("worker: it broke", (), None, headline="It broke."), max_body=MAX_BODY
+    )
+    assert alert.index("worker: it broke") < alert.index("It broke.</h1>")
+
+
+def cells(body: str) -> list[tuple[str, str]]:
+    return re.findall(r'<td bgcolor="(#[0-9a-f]{6})"[^>]*title="([^"]*)"', body)
+
+
+def test_strips_draw_one_cell_per_hour_in_the_dashboards_colours() -> None:
+    body = render_email_html(glance(), max_body=EMAIL_MAX_BODY)
+    found = cells(body)
+    assert len(found) == 48 == body.count("<td bgcolor=")
+    light = email_html.CELL_COLOURS
+    assert [colour for colour, _ in found] == [light[c] for row in LANES for c in row.cells]
+    assert light["now"] == "#c47a00"
+    assert (light["0"], light["1"], light["2"], light["3"]) == (
+        "#f3f3f3",
+        "#dedfe0",
+        "#b8b9bb",
+        "#76787b",
+    )
+    assert (light["earlier"], light["maintenance"], light["down"], light[None]) == (
+        "#efd9b3",
+        "#c9ccd2",
+        "#b93026",
+        "#ffffff",
+    )
+    titles = [title for _, title in found]
+    assert titles[:6] == [
+        "23 h ago",
+        "22 h ago",
+        "21 h ago",
+        "20 h ago",
+        "19 h ago, needs you now",
+        "18 h ago, needs you",
+    ]
+    assert titles[26:29] == ["21 h ago, down", "20 h ago, maintenance", "19 h ago, alerted"]
+    assert titles[23] == "this hour"
+    # Each cell carries its colour inline and its class for the dark version.
+    assert re.search(r'<td bgcolor="#c47a00" class="p-now" style="background:#c47a00"', body)
+    assert re.search(
+        r'class="p-alerted" style="background:#f3f3f3;border:1.5px solid #76787b"', body
+    )
+    assert re.search(r'<td bgcolor="#ffffff" class="p-none"', body)
+    # The axis, under the strips.
+    places = [body.index(f">{text}<") for text in ("worker", *AXIS)]
+    assert places == sorted(places)
+
+
+def test_a_hostile_lane_name_is_escaped_and_styles_are_fixed() -> None:
+    message = glance(lanes=(LaneRow(HOSTILE, ("0",) * 24),))
+    body = render_email_html(message, max_body=EMAIL_MAX_BODY)
+    tags = parsed(body)
+    assert "script" not in tags.tags and "@everyone" not in body
+    assert html.escape(HOSTILE.replace("@", "@" + ZWSP), quote=True) in body
+    assert tags.styles == [email_html.DARK]
+
+
+def test_a_cell_the_layout_does_not_know_is_drawn_as_none() -> None:
+    message = glance(lanes=(LaneRow("nas", ("#000;background:url(x)", *("0",) * 23)),))
+    body = render_email_html(message, max_body=EMAIL_MAX_BODY)
+    assert "url(" not in body and "#000;" not in body
+    assert cells(body)[0] == ("#ffffff", "23 h ago")
+
+
+def test_needs_are_numbered_with_their_meta_and_link() -> None:
+    body = render_email_html(glance(), max_body=EMAIL_MAX_BODY)
+    for n in range(2):
+        rank = re.search(rf'<b class="p-rank" style="[^"]*color:#8a4b00[^"]*">{n + 1}</b>', body)
+        assert rank is not None
+        link = re.search(
+            rf'<a href="{BASE}/issues/{100 + n}" class="p-ink"[^>]*>need {n}</a>', body
+        )
+        assert link is not None and rank.start() < link.start()
+        assert f"stream {n} on nas · Serious" in body
+    # The needs come after the strips and before the sections, in a card of their own.
+    places = [body.index(text) for text in ("now</td>", "need 0", "need 1", "Cleared: 40.")]
+    assert places == sorted(places)
+    assert body.count('class="p-card"') == 2
+    # The link is a text link in the message's own words.
+    assert re.search(
+        rf'<a href="{BASE}/digests/9" class="p-link"[^>]*>Open the full digest →</a>', body
+    )
+    assert "Open in Panoptes" not in body
+
+
+@pytest.mark.parametrize("limit", [3_500, 4_000, 4_500, 5_000, 6_000, 8_000, 12_000])
+def test_the_strips_go_whole_and_the_needs_keep_their_count_under_a_tight_bound(
+    limit: int,
+) -> None:
+    message = glance(count=5)
+    body = render_email_html(message, max_body=limit)
+    assert len(body) <= limit and parsed(body).open == []
+    if "<table" not in body:
+        return
+    rows = body.count('class="p-ink2" style="width:100px')
+    assert rows in (0, len(LANES))
+    assert len(cells(body)) == 24 * rows
+    shown = body.count('<b class="p-rank"')
+    assert shown == len(re.findall(r'href="https://panoptes.example.org/issues/1\d\d"', body))
+    if shown < 5:
+        assert f"And {5 - shown} more." in body
+    else:
+        assert "more." not in body
+    assert FOOTER in body and "2 need you." in body
+
+
+def test_strips_and_needs_both_appear_at_the_emails_bound() -> None:
+    body = render_email_html(glance(count=5), max_body=EMAIL_MAX_BODY)
+    assert len(cells(body)) == 48 and body.count('<b class="p-rank"') == 5
+
+
+def test_alerts_get_the_dark_version_too() -> None:
+    m = Message("worker: it broke", (Section("Summary", "It broke.", True),), f"{BASE}/issues/1")
+    body = render_email_html(m, max_body=EMAIL_MAX_BODY)
+    assert parsed(body).styles == [email_html.DARK]
+    assert body.count('class="p-card"') == 1 and "<td bgcolor=" not in body
+    assert re.search(rf'<a href="{BASE}/issues/1" class="p-link"[^>]*>Open in Panoptes →</a>', body)
 
 
 def test_the_only_addresses_are_the_issue_and_hub_links() -> None:
@@ -125,17 +365,17 @@ def test_the_verdict_comes_first_and_the_footer_last() -> None:
     ]
     places = [body.index(text) for text in order]
     assert places == sorted(places)
-    assert body.endswith("</table>")
+    assert body.endswith("</body></html>")
 
 
 @pytest.mark.parametrize(
     ("label", "colour"),
     [
-        ("What broke", email_html.OCHRE),
-        ("Still broken", email_html.OCHRE),
-        ("Can wait", email_html.INK2),
-        ("New", email_html.OCHRE),
-        ("Still open", email_html.OCHRE),
+        ("What broke", email_html.AMBER_MARK),
+        ("Still broken", email_html.AMBER_MARK),
+        ("Can wait", email_html.GREY_MARK),
+        ("New", email_html.AMBER_MARK),
+        ("Still open", email_html.AMBER_MARK),
     ],
 )
 def test_each_section_has_its_marker(label: str, colour: str) -> None:
@@ -146,12 +386,12 @@ def test_each_section_has_its_marker(label: str, colour: str) -> None:
 
 
 def test_the_marker_colours_are_the_apps_tokens() -> None:
-    assert (email_html.OCHRE, email_html.INK2) == ("#c47a00", "#56617a")
+    assert (email_html.AMBER_MARK, email_html.GREY_MARK) == ("#c47a00", "#76787b")
 
 
-def test_no_marker_is_brick_which_is_kept_for_hard_rules_and_unreachable_hosts() -> None:
-    assert email_html.MARKS["Problems"] == email_html.OCHRE
-    assert set(email_html.MARKS.values()) == {email_html.OCHRE, email_html.INK2}
+def test_no_marker_is_red_which_is_kept_for_hard_rules_and_unreachable_hosts() -> None:
+    assert email_html.MARKS["Problems"] == email_html.AMBER_MARK
+    assert set(email_html.MARKS.values()) == {email_html.AMBER_MARK, email_html.GREY_MARK}
     m = Message(
         "2 problems on worker",
         (Section("Summary", "It broke.", True),),
@@ -159,7 +399,7 @@ def test_no_marker_is_brick_which_is_kept_for_hard_rules_and_unreachable_hosts()
         items=(("Problems", (Item("It broke.", "worker", "", f"{BASE}/issues/1"),)),),
     )
     body = render_email_html(m, max_body=EMAIL_MAX_BODY)
-    assert "#a3302a" not in body and f"background:{email_html.OCHRE}" in body
+    assert email_html.RED not in body and f"background:{email_html.AMBER_MARK}" in body
 
 
 def test_each_item_has_its_title_where_seen_and_link() -> None:
@@ -193,6 +433,7 @@ def test_next_step_sits_on_the_wash() -> None:
     m = Message("worker: it broke", (Section("Next step", "Restart it.", True),), None)
     body = render_email_html(m, max_body=MAX_BODY)
     assert re.search(rf'style="[^"]*background:{email_html.WASH}[^"]*">Restart it\.', body)
+    assert email_html.WASH == "#f3f3f3"
 
 
 def test_hostile_text_is_escaped_as_render_escapes_it() -> None:
@@ -231,7 +472,7 @@ def test_a_link_cannot_break_out_of_its_attribute() -> None:
     assert hrefs == ["https://example.org/a%22%3E%3Cscript%3Ex%3C/script%3E%20)%3E"]
 
 
-@pytest.mark.parametrize("limit", [MAX_BODY, 4_096])
+@pytest.mark.parametrize("limit", [MAX_BODY, 6_000])
 def test_the_body_stays_within_its_bound_and_cuts_whole_items(limit: int) -> None:
     m = digest(items=50)
     body = render_email_html(m, max_body=limit)
@@ -317,7 +558,8 @@ def test_a_long_note_is_fitted_within_the_limit(limit: int) -> None:
     assert tags.open == []
 
 
-def test_the_layout_has_no_box_shadow_or_rounded_corner() -> None:
-    body = render_email_html(digest(), max_body=MAX_BODY)
-    assert "border-radius" not in body and "box-shadow" not in body
-    assert f"background:{email_html.BLUE}" in body and "#2f4fb5" not in body
+def test_the_layout_has_no_box_shadow() -> None:
+    for message in (digest(), glance()):
+        body = render_email_html(message, max_body=EMAIL_MAX_BODY)
+        assert "box-shadow" not in body
+        assert f"color:{email_html.LINK}" in body and "#1552e0" not in body
