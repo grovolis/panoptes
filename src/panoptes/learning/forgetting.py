@@ -109,6 +109,14 @@ async def _silent(conn: AsyncConnection, now_ms: int) -> list[Proposed]:
         src.enabled,
         src.unreachable_since_ms.is_(None),
     )
+    # A whole-stream rule takes every line first, so the stream's other rules are never credited
+    # with a match and would only look unused.
+    whole = ignore_rules.alias("whole")
+    muted = (
+        select(whole.c.id)
+        .where(whole.c.kind == "stream", whole.c.stream_id == r.stream_id)
+        .exists()
+    )
     made_from = and_(
         r.kind == "fingerprint",
         issues.c.kind == "log",
@@ -135,7 +143,7 @@ async def _silent(conn: AsyncConnection, now_ms: int) -> list[Proposed]:
             quiet_since <= cutoff,
             r.kind != "stream",
             r.problem.is_(None),
-            or_(r.stream_id.is_(None), watched),
+            or_(r.stream_id.is_(None), and_(watched, ~muted)),
         )
         .order_by(r.id, issues.c.id)
     )

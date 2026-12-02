@@ -186,6 +186,17 @@ async def test_a_source_turned_on_again_waits_30_days_again(
     assert only.dedupe_key == f"rule:{rule_id}"
 
 
+async def test_rules_behind_a_whole_stream_rule_are_not_suggested(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    source = await seed.source()
+    muted = await seed.stream(source, "muted")
+    await rule(seed, kind="stream", stream_id=muted, value="")
+    await rule(seed, stream_id=muted)
+    heard = await rule(seed, stream_id=await seed.stream(source, "app"))
+    assert [p.rule_id for p in await proposed(engine, now)] == [heard]
+
+
 async def test_whole_stream_and_problem_rules_are_not_suggested(
     engine: AsyncEngine, seed: Seed, now: int
 ) -> None:
