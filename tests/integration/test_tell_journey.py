@@ -354,8 +354,9 @@ async def test_the_owner_is_told_of_a_crash_a_digest_and_the_cap(
     after = {i["title"]: i for i in (await journey.read("/api/issues?status=all"))["issues"]}
     assert after[CRASH]["count"] == 18 and after[CRASH]["id"] == by_title[CRASH]["id"]
 
-    # 4. The digest at the next minute, the first since the hub started: one email with the
-    #    model's three sections, escaped.
+    # 4. The digest at the next minute, the first since the hub started: one email that leads
+    #    with what needs the owner, under the host's strip; the model's three texts are the web
+    #    page's alone.
     due = journey.start_ms + 41 * MIN
     await journey.send("PATCH", "/api/settings/notifications", {"digest_time": hh_mm(due)})
     provider.script(RawText(json.dumps(SUMMARY)))
@@ -368,16 +369,10 @@ async def test_the_owner_is_told_of_a_crash_a_digest_and_the_cap(
     assert len(provider.requests) == triage_requests + 1
     [_, digest_mail] = mail.messages
     body = html_of(digest_mail)
-    assert html.escape(HOSTILE.replace("@", "@​"), quote=True) in body
-    assert "<b>crasher</b>" not in body
-    for label, text in (
-        ("What broke", None),
-        ("Still broken", SUMMARY["still_broken"]),
-        ("Can wait", SUMMARY["can_wait"]),
-    ):
-        assert f"{label}</h2>" in body
-        if text is not None:
-            assert html.escape(text) in body
+    assert "need you" in digest_mail["Subject"] and "bgcolor=" in body
+    assert "crasher</b>" not in body and "crasher&lt;/b&gt;" not in body
+    for text in (SUMMARY["still_broken"], SUMMARY["can_wait"]):
+        assert html.escape(text) not in body
     [newest] = (await journey.read("/api/digests"))["digests"]
     assert (newest["kind"], newest["delivered"]) == ("summary", "sent")
     assert (newest["period_start_ms"], newest["period_end_ms"]) == (due - DAY, due)

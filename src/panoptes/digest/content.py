@@ -59,6 +59,8 @@ class DigestItem:
     # "log" or "observation": an observation has no hourly counts, so its `count` is 0 and means
     # nothing; a stored digest from before this field is read as "log".
     kind: str = "log"
+    # The model's name for the underlying problem, None until it has given one.
+    topic: str | None = None
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -73,6 +75,7 @@ class DigestItem:
             "flapping": self.flapping,
             "known_since_learning": self.known_since_learning,
             "kind": self.kind,
+            "topic": self.topic,
         }
 
 
@@ -214,6 +217,7 @@ async def digest_input(conn: AsyncConnection, start_ms: int, end_ms: int) -> Dig
             i.muted_until_ms,
             i.last_seen_ms,
             i.maintenance_id,
+            i.topic,
             occurrences.label("occurrences"),
         )
         .select_from(
@@ -268,6 +272,7 @@ async def digest_input(conn: AsyncConnection, start_ms: int, end_ms: int) -> Dig
             flapping=bool(row.flapping),
             known_since_learning=baseline,
             kind=row.kind,
+            topic=row.topic,
         )
         order = (
             _SEVERITY_ORDER.get(row.severity or "", 2),

@@ -1216,6 +1216,13 @@ async def read_needs(conn: AsyncConnection, *, now_ms: int, limit: int) -> tuple
     return await _needs_of(conn, all_needs, now_ms, limit)
 
 
+async def need_issue_ids(conn: AsyncConnection, *, now_ms: int) -> set[int]:
+    """Every issue among the needs, the folded and those past any limit of rows included."""
+    q = _needs_query(now_ms)
+    rows = await conn.execute(select(q.c.id).where(q.c.rank.is_not(None)))
+    return set(rows.scalars())
+
+
 async def read_dashboard(
     conn: AsyncConnection, *, now_ms: int, day_start_ms: int, interval_seconds: int
 ) -> Dashboard:
