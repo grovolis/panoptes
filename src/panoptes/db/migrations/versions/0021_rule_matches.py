@@ -1,4 +1,5 @@
-"""how often each ignore rule matches, and when it last did
+"""how often each ignore rule matches, and when it last did, and since when a stream's logs
+have failed to read
 
 Revision ID: 0021
 Revises: 0020
@@ -25,6 +26,7 @@ def upgrade() -> None:
     )
     op.add_column("ignore_rules", sa.Column("last_matched_ms", sa.BigInteger()))
     op.add_column("ignore_rules", sa.Column("counted_from_ms", sa.BigInteger()))
+    op.add_column("streams", sa.Column("error_since_ms", sa.BigInteger()))
     # A rule that existed before the counters has no history to read: it is counted from here,
     # so that having matched nothing yet is not mistaken for never matching.
     op.get_bind().execute(
@@ -34,5 +36,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.drop_column("streams", "error_since_ms")
     for column in COLUMNS:
         op.drop_column("ignore_rules", column)

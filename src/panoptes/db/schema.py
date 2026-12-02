@@ -111,6 +111,8 @@ streams = Table(
     Column("gone", Boolean, nullable=False, server_default=false()),
     Column("last_event_ms", BigInteger),
     Column("last_error", Text),
+    # When its logs first failed to read in the failure that `last_error` describes.
+    Column("error_since_ms", BigInteger),
     # Where the next read of the stream starts, as its source wrote it.
     Column("checkpoint", Text),
     # The owner's `alert`, `digest` or `ignore` for every issue of the stream.

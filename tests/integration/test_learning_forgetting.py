@@ -203,6 +203,59 @@ async def test_a_source_turned_on_again_waits_30_days_again(
     assert only.dedupe_key == f"rule:{rule_id}"
 
 
+async def test_a_stream_that_cannot_be_read_now_is_not_judged(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(
+        source, "app", last_error="It could not be read.", error_since_ms=now - 40 * DAY
+    )
+    await rule(seed, stream_id=stream)
+    assert await proposed(engine, now) == []
+
+
+async def test_a_stream_unreadable_for_hours_keeps_its_count(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(
+        source, "app", last_error="It could not be read.", error_since_ms=now - 2 * H
+    )
+    rule_id = await rule(seed, stream_id=stream)
+    async with engine.begin() as conn:
+        await store.save_stream(conn, source, *listed("app"), now)
+    [only] = await proposed(engine, now)
+    assert (only.dedupe_key, only.evidence["days"]) == (f"rule:{rule_id}", 40)
+
+
+async def test_a_stream_unreadable_for_a_day_waits_30_days_again(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(
+        source, "app", last_error="It could not be read.", error_since_ms=now - DAY
+    )
+    rule_id = await rule(seed, stream_id=stream)
+    async with engine.begin() as conn:
+        await store.save_stream(conn, source, *listed("app"), now)
+    assert await proposed(engine, now + 29 * DAY) == []
+    [only] = await proposed(engine, now + 31 * DAY)
+    assert only.dedupe_key == f"rule:{rule_id}"
+
+
+@pytest.mark.parametrize("unwatched", [{"ignored": True}, {"logs_available": False}])
+async def test_a_stream_watched_again_waits_30_days_again(
+    engine: AsyncEngine, seed: Seed, now: int, unwatched: dict[str, bool]
+) -> None:
+    source = await seed.source()
+    rule_id = await rule(seed, stream_id=await seed.stream(source, "app", **unwatched))
+    async with engine.begin() as conn:
+        await store.save_stream(conn, source, *listed("app"), now)
+    assert await proposed(engine, now + 29 * DAY) == []
+    [only] = await proposed(engine, now + 31 * DAY)
+    assert only.dedupe_key == f"rule:{rule_id}"
+
+
 async def test_rules_behind_a_whole_stream_rule_are_not_suggested(
     engine: AsyncEngine, seed: Seed, now: int
 ) -> None:

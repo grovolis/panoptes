@@ -252,19 +252,26 @@ async def save_stream(
         "last_listed_ms": now_ms,
         "gone": False,
         "last_error": error,
+        "error_since_ms": None
+        if error is None
+        else func.coalesce(streams.c.error_since_ms, now_ms),
     }
+    c = streams.c
     existing = (
         await conn.execute(
-            select(streams.c.id, streams.c.gone).where(
-                streams.c.source_id == source_id, streams.c.key == info.key
+            select(c.id, c.gone, c.ignored, c.logs_available, c.error_since_ms).where(
+                c.source_id == source_id, c.key == info.key
             )
         )
     ).first()
     new = existing is None
-    if existing is not None and existing.gone:
+    if existing is not None and _watched_again(existing, info, error, now_ms):
         await _restart_rule_counts(conn, now_ms, stream_id=existing.id)
     statement = insert(streams).values(
-        source_id=source_id, key=info.key, first_seen_ms=now_ms, **values
+        source_id=source_id,
+        key=info.key,
+        first_seen_ms=now_ms,
+        **(values | {"error_since_ms": None if error is None else now_ms}),
     )
     result = await conn.execute(
         statement.on_conflict_do_update(
@@ -275,6 +282,20 @@ async def save_stream(
     if new:
         await _apply_pending_stream(conn, source_id, info.key, stream_id, now_ms)
     return stream_id
+
+
+def _watched_again(existing: Any, info: StreamInfo, error: str | None, now_ms: int) -> bool:
+    """Whether the stream's logs can be read again after a time they could not, which says
+    nothing about whether its rules are still needed."""
+    if existing.gone:
+        return True
+    # An owner's choice, not a blip, so there is no grace as there is for a failing read.
+    if (existing.ignored and not info.ignored) or (
+        not existing.logs_available and info.logs_available
+    ):
+        return True
+    since_ms = existing.error_since_ms
+    return error is None and since_ms is not None and now_ms - since_ms >= RESTART_AFTER_OUTAGE_MS
 
 
 async def add_pending_stream(
@@ -353,7 +374,12 @@ async def set_stream_error(
     await conn.execute(
         update(streams)
         .where(streams.c.id == stream_id)
-        .values(last_error=message, gone=False, last_listed_ms=now_ms)
+        .values(
+            last_error=message,
+            error_since_ms=func.coalesce(streams.c.error_since_ms, now_ms),
+            gone=False,
+            last_listed_ms=now_ms,
+        )
     )
 
 

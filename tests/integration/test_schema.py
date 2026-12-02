@@ -1034,6 +1034,9 @@ def test_the_rule_counters_are_in_the_schema_and_the_migrated_database(tmp_path:
     assert columns["matches"][4].strip("'") == "0"
     assert columns["last_matched_ms"][2:4] == ("BIGINT", 0)
     assert columns["counted_from_ms"][2:4] == ("BIGINT", 0)
+    with closing(sqlite3.connect(db)) as conn:
+        stream_columns = {row[1]: row for row in conn.execute("PRAGMA table_info(streams)")}
+    assert stream_columns["error_since_ms"][2:4] == ("BIGINT", 0)
 
 
 def test_upgrades_a_0007_database_and_its_runs_start_with_nothing_triaged(tmp_path: Path) -> None:

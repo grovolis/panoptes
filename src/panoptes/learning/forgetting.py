@@ -118,6 +118,7 @@ async def _silent(
         s.gone.is_(False),
         s.ignored.is_(False),
         s.logs_available,
+        s.last_error.is_(None),
         src.enabled,
         src.unreachable_since_ms.is_(None),
     )

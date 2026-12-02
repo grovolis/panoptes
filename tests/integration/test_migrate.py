@@ -661,6 +661,8 @@ def test_existing_rules_are_counted_from_the_upgrade(tmp_path: Path) -> None:
     with closing(sqlite3.connect(db)) as conn:
         columns = {row[1] for row in conn.execute("PRAGMA table_info(ignore_rules)")}
         assert not {"matches", "last_matched_ms", "counted_from_ms"} & columns
+        stream_columns = {row[1] for row in conn.execute("PRAGMA table_info(streams)")}
+        assert "error_since_ms" not in stream_columns
         assert conn.execute("SELECT value FROM ignore_rules ORDER BY id").fetchall() == [
             ("job",),
             ("x",),

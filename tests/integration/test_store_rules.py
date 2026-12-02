@@ -204,3 +204,76 @@ async def test_a_gone_stream_that_fails_to_read_is_back_and_restarts_its_count(
         row = (await conn.execute(sa.select(s.gone, s.last_listed_ms).where(s.id == back))).one()
     assert (row.gone, row.last_listed_ms) == (False, NOW)
     assert await _counted_from(engine) == {mine: NOW, theirs: None}
+
+
+async def _error_since(engine: AsyncEngine, stream_id: int) -> int | None:
+    s = schema.streams.c
+    async with engine.connect() as conn:
+        return await conn.scalar(sa.select(s.error_since_ms).where(s.id == stream_id))
+
+
+async def test_a_failing_stream_keeps_when_it_started_failing(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    source_id = await seed.source()
+    stream = await seed.stream(source_id, "app")
+    async with engine.begin() as conn:
+        await store.set_stream_error(conn, stream, "It could not be read.", NOW)
+        await store.set_stream_error(conn, stream, "It could not be read.", NOW + 1)
+    assert await _error_since(engine, stream) == NOW
+    async with engine.begin() as conn:
+        await store.save_stream(conn, source_id, *listed("app"), NOW + 2)
+    assert await _error_since(engine, stream) is None
+
+
+async def test_a_stream_that_fails_on_its_first_sighting_is_failing_from_then(
+    engine: AsyncEngine,
+) -> None:
+    source_id = await Seed(engine, NOW).source()
+    async with engine.begin() as conn:
+        stream = await store.save_stream(
+            conn, source_id, *listed("app"), NOW, error="It could not be read."
+        )
+    async with engine.begin() as conn:
+        await store.save_stream(
+            conn, source_id, *listed("app"), NOW + 1, error="It could not be read."
+        )
+    assert await _error_since(engine, stream) == NOW
+
+
+async def test_a_stream_read_again_after_a_day_restarts_its_rules_count(
+    engine: AsyncEngine,
+) -> None:
+    seed = Seed(engine, NOW)
+    source_id = await seed.source()
+    long = await seed.stream(
+        source_id, "app", last_error="It could not be read.", error_since_ms=NOW - DAY
+    )
+    short = await seed.stream(
+        source_id, "web", last_error="It could not be read.", error_since_ms=NOW - DAY + 1
+    )
+    mine = await seed.insert(
+        schema.ignore_rules, kind="regex", value="x", stream_id=long, created_ms=0
+    )
+    theirs = await seed.insert(
+        schema.ignore_rules, kind="regex", value="x", stream_id=short, created_ms=0
+    )
+    async with engine.begin() as conn:
+        await store.save_stream(conn, source_id, *listed("app"), NOW)
+        await store.save_stream(conn, source_id, *listed("web"), NOW)
+    assert await _counted_from(engine) == {mine: NOW, theirs: None}
+
+
+async def test_a_stream_watched_again_restarts_its_rules_count(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    source_id = await seed.source()
+    labelled = await seed.stream(source_id, "app", ignored=True)
+    unreadable = await seed.stream(source_id, "web", logs_available=False)
+    watched = await seed.stream(source_id, "db")
+    ids = [
+        await seed.insert(schema.ignore_rules, kind="regex", value="x", stream_id=s, created_ms=0)
+        for s in (labelled, unreadable, watched)
+    ]
+    async with engine.begin() as conn:
+        for name in ("app", "web", "db"):
+            await store.save_stream(conn, source_id, *listed(name), NOW)
+    assert await _counted_from(engine) == dict(zip(ids, (NOW, NOW, None), strict=True))
