@@ -23,6 +23,7 @@ from panoptes.store.views import (
     issue_row,
     list_issues,
     read_dashboard,
+    read_needs,
     source_states,
 )
 from panoptes.triage.actions import Action, fits
@@ -1175,6 +1176,37 @@ async def test_a_fold_takes_one_place_of_the_twenty(seed: Seed) -> None:
     assert all(n.fold is None and n.folded == 1 for n in d.needs[1:])
     assert d.verdict.needs == 55
     assert d.needs_more == 55 - 30 - 19
+
+
+async def seed_every_kind_of_need(seed: Seed) -> None:
+    house = await home_assistant(seed)
+    await seed.source("far", unreachable_since_ms=seed.now_ms - 3 * MIN, last_error="Gone.")
+    near = await seed.source("near")
+    app = await seed.stream(near, "app")
+    await seed.stream(near, "broken", last_error="The log broke off.")
+    await seed.issue(near, app, "ERROR first", status="worse")
+    await seed.issue(near, app, "ERROR second")
+    for i in range(3):
+        await seed.observation(house, None, f"device_offline:light_{i}", status="new")
+    await seed.run(seed.now_ms - MIN)
+
+
+async def test_read_needs_is_the_dashboards_needs(seed: Seed) -> None:
+    await seed_every_kind_of_need(seed)
+    d = await dashboard(seed)
+    async with seed.engine.connect() as conn:
+        needs, total = await read_needs(conn, now_ms=seed.now_ms, limit=20)
+    assert [n.reason for n in needs] == ["unreachable", "unread", "worse", "untriaged", "new"]
+    assert needs[-1].folded == 3
+    assert (needs, total) == (d.needs, d.verdict.needs)
+
+
+async def test_read_needs_keeps_the_total_past_its_limit(seed: Seed) -> None:
+    await seed_every_kind_of_need(seed)
+    async with seed.engine.connect() as conn:
+        needs, total = await read_needs(conn, now_ms=seed.now_ms, limit=1)
+    assert len(needs) == 1
+    assert total == 7
 
 
 async def page_of(seed: Seed, **query: Any) -> IssuePage:

@@ -1202,15 +1202,27 @@ async def read_attention(conn: AsyncConnection, *, now_ms: int, interval_seconds
     )
 
 
+async def _needs_of(
+    conn: AsyncConnection, all_needs: _AllNeeds, now_ms: int, limit: int
+) -> tuple[list[Need], int]:
+    needs = all_needs.first + await _issue_needs(conn, now_ms, limit - len(all_needs.first))
+    return needs[:limit], all_needs.total
+
+
+async def read_needs(conn: AsyncConnection, *, now_ms: int, limit: int) -> tuple[list[Need], int]:
+    """The needs in the dashboard's order, with the check folds applied and at most `limit` rows,
+    and the total count of needs, which the rows may not reach."""
+    all_needs = await _all_needs(conn, await _sources(conn), now_ms)
+    return await _needs_of(conn, all_needs, now_ms, limit)
+
+
 async def read_dashboard(
     conn: AsyncConnection, *, now_ms: int, day_start_ms: int, interval_seconds: int
 ) -> Dashboard:
     found = await _sources(conn)
     all_needs = await _all_needs(conn, found, now_ms)
-    counts, unread, first = all_needs.counts, all_needs.unread, all_needs.first
-    needs = first + await _issue_needs(conn, now_ms, MAX_NEEDS - len(first))
-    needs = needs[:MAX_NEEDS]
-    total = all_needs.total
+    counts, unread = all_needs.counts, all_needs.unread
+    needs, total = await _needs_of(conn, all_needs, now_ms, MAX_NEEDS)
     can_wait, can_wait_more = await _can_wait(conn, now_ms)
     last_run = await _last_run(conn)
     views = await _source_views(conn, found, counts, unread, now_ms)
