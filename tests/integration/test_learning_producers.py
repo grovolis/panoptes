@@ -1,5 +1,6 @@
 """The nightly run of the suggestion producers."""
 
+import asyncio
 import logging
 from collections.abc import Sequence
 
@@ -156,9 +157,37 @@ async def test_between_runs_after_each_producer(engine: AsyncEngine, clock: Cloc
 
     producers: list[Producer] = [Noting("a"), Noting("b")]
     await run_producers(engine, clock(), producers, between=between)
-    assert order == ["call a", "between", "call b", "between"]
+    assert order == ["between", "call a", "between", "call b", "between"]
 
 
 async def test_no_producers_changes_nothing(engine: AsyncEngine, clock: Clock) -> None:
     await run_producers(engine, clock())
     assert await notes(engine) == []
+
+
+class Hanging(Fake):
+    async def __call__(self, engine: AsyncEngine, now_ms: int) -> Produced:
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+
+async def test_a_hanging_producer_is_stopped_and_the_others_go_on(
+    engine: AsyncEngine, clock: Clock, seed: Seed, caplog: pytest.LogCaptureFixture
+) -> None:
+    await seed.suggestion("a", "existing")
+    producers: list[Producer] = [Hanging("a"), Fake("b", [proposed("b", "k1")])]
+    with caplog.at_level(logging.DEBUG):
+        await run_producers(engine, clock(), producers, timeout_s=0.05)
+    assert await statuses(engine, "a") == {"existing": Status.OPEN}
+    assert await statuses(engine, "b") == {"k1": Status.OPEN}
+    assert "TimeoutError" in caplog.text
+
+
+async def test_between_marks_progress_as_learning_starts(engine: AsyncEngine, clock: Clock) -> None:
+    marks: list[None] = []
+
+    async def between() -> None:
+        marks.append(None)
+
+    await run_producers(engine, clock(), [], between=between)
+    assert len(marks) == 1

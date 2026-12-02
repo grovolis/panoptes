@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable, Sequence
@@ -35,6 +36,10 @@ class Producer(Protocol):
 
 PRODUCERS: tuple[Producer, ...] = ()
 
+# Half the notifier's STEP_GRACE_SECONDS, so that one producer that hangs is stopped before the
+# notifier would take the nightly step as stuck and stop the heartbeat.
+PRODUCER_SECONDS = 300.0
+
 
 async def _store(engine: AsyncEngine, producer: Producer, produced: Produced, now_ms: int) -> None:
     # One transaction, so that a night's proposals are never half retired and half offered.
@@ -49,20 +54,24 @@ async def run_producers(
     producers: Sequence[Producer] = PRODUCERS,
     *,
     between: Callable[[], Awaitable[None]] | None = None,
+    timeout_s: float = PRODUCER_SECONDS,
 ) -> None:
     async with engine.begin() as conn:
         await tidy(conn, now_ms)
+    if between is not None:
+        await between()
     skipped: dict[str, str] = {}
     for producer in producers:
         try:
-            produced = await producer(engine, now_ms)
+            async with asyncio.timeout(timeout_s):
+                produced = await producer(engine, now_ms)
             if produced.skipped is not None:
                 skipped[producer.name] = produced.skipped
             else:
                 await _store(engine, producer, produced, now_ms)
         except Exception as exc:
-            # One producer's bad data must not cost the others their night; only its name is
-            # logged, since the error may quote what it read.
+            # One producer's bad data, or one that hangs, must not cost the others their night.
+            # Only its name is logged, since the error may quote what it read.
             log_unexpected(logger, f"the {producer.name} suggestions", exc)
         if between is not None:
             await between()
