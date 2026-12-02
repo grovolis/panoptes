@@ -32,6 +32,7 @@ function issue(overrides: Partial<IssueRow> = {}): IssueRow {
     pin: null,
     severity: null,
     stream_pin: null,
+    stream_pin_origin: null,
     flapping: false,
     during_learning: false,
     alert_sent_ms: null,

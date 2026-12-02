@@ -30,6 +30,9 @@ export function pinName(pin: string): string {
   return (PINS.find(([value]) => value === pin) ?? ["", pin])[1];
 }
 
+export const SUGGESTED_PIN_NOTE =
+  "Set from a suggestion you accepted. Hard-rule alerts still come through.";
+
 export function pinned(pin: Pin | null): string {
   if (pin === null) return "Pin removed.";
   return `Pinned to ${pinName(pin)}.`;

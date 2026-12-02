@@ -765,6 +765,53 @@ test("pins the stream", async () => {
   ).toHaveValue("ignore");
 });
 
+const SUGGESTION_NOTE =
+  "Set from a suggestion you accepted. Hard-rule alerts still come through.";
+
+test("a stream pin from a suggestion says so", async () => {
+  open(detail({ stream_pin: "digest", stream_pin_origin: "suggestion" }));
+  await screen.findByRole("heading", {
+    level: 1,
+    name: "Device not responding",
+  });
+  const details = screen.getByRole("region", { name: "Details" });
+  expect(details).toHaveTextContent(SUGGESTION_NOTE);
+  expect(
+    within(details).getByLabelText("Severity for everything on app"),
+  ).toHaveAccessibleDescription(new RegExp(SUGGESTION_NOTE));
+});
+
+test("a stream pin the owner set has no note", async () => {
+  open(detail({ stream_pin: "digest", stream_pin_origin: "owner" }));
+  await screen.findByRole("heading", {
+    level: 1,
+    name: "Device not responding",
+  });
+  expect(screen.queryByText(/a suggestion you accepted/)).toBeNull();
+});
+
+test("pinning the stream by hand replaces the suggestion's note", async () => {
+  open(
+    [
+      {
+        body: detail({ stream_pin: "digest", stream_pin_origin: "suggestion" }),
+      },
+      { body: detail({ stream_pin: "ignore", stream_pin_origin: "owner" }) },
+    ],
+    { "POST /api/streams/11/pin": { body: { id: 11, pin: "ignore" } } },
+  );
+  await screen.findByRole("heading", {
+    level: 1,
+    name: "Device not responding",
+  });
+  expect(screen.getByText(new RegExp(SUGGESTION_NOTE))).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Severity for everything on app"), {
+    target: { value: "ignore" },
+  });
+  await result("Pinned to Noise.");
+  expect(screen.queryByText(/a suggestion you accepted/)).toBeNull();
+});
+
 test("an issue without a stream has no stream pin", async () => {
   open(detail({ stream: null, kind: "observation" }));
   await screen.findByRole("heading", {

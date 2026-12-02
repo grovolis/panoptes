@@ -18,6 +18,8 @@ function stream(overrides: Record<string, unknown> = {}) {
     open_issues: 0,
     no_logs: null,
     error: null,
+    pin: null,
+    pin_origin: null,
     ...overrides,
   };
 }
@@ -161,6 +163,36 @@ test("an unknown host says so and links to the hosts", async () => {
   ).toHaveAttribute("href", "/hosts");
 });
 
+test("a stream says what it is pinned to and whether a suggestion set it", async () => {
+  const hostile = "<img src=x onerror=alert(1)>";
+  openHost("/hosts/3", [
+    {
+      ...DB,
+      streams: [
+        stream({ id: 21, name: "owned", pin: "ignore", pin_origin: "owner" }),
+        stream({
+          id: 22,
+          name: "suggested",
+          pin: "digest",
+          pin_origin: "suggestion",
+        }),
+        stream({ id: 23, name: "plain" }),
+        stream({ id: 24, name: hostile, pin: "alert", pin_origin: "owner" }),
+      ],
+    },
+  ]);
+  const rows = await screen.findAllByRole("listitem");
+  const rowOf = (name: string) =>
+    rows.find((r) => r.textContent.includes(name));
+  expect(rowOf("owned")).toHaveTextContent("Pinned to Noise");
+  expect(rowOf("owned")).not.toHaveTextContent("by a suggestion");
+  expect(rowOf("suggested")).toHaveTextContent(
+    "Pinned to Digest only by a suggestion",
+  );
+  expect(rowOf("plain")).not.toHaveTextContent("Pinned");
+  expect(document.querySelector("img")).toBeNull();
+});
+
 test("a host's name from the API is text", async () => {
   const hostile = "<img src=x onerror=alert(1)>";
   openHost("/hosts/3", [{ ...DB, name: hostile, network: hostile }]);
@@ -191,6 +223,7 @@ function issue(overrides: Record<string, unknown> = {}) {
     pin: null,
     severity: "alert",
     stream_pin: null,
+    stream_pin_origin: null,
     flapping: false,
     during_learning: false,
     alert_sent_ms: null,

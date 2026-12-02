@@ -10,6 +10,7 @@ import {
 } from "../dashboard/hosts";
 import { Cells, Ticks } from "../dashboard/lanes";
 import { ago, clock, count, kindName, midnight, plural } from "../format";
+import { pinName } from "../issues/actions";
 import type { IssueRow } from "../issues/issue";
 import { Pattern } from "../pattern";
 import { Link } from "../router";
@@ -58,6 +59,11 @@ function StreamRow(props: { stream: StreamView; now: number }) {
       <Link class="tr str" href={`/logs?stream=${String(stream.id)}`}>
         <span class="nm">
           <span class="name">{stream.name}</span>
+          {stream.pin !== null && (
+            <small>
+              {`Pinned to ${pinName(stream.pin)}${stream.pin_origin === "suggestion" ? " by a suggestion" : ""}`}
+            </small>
+          )}
           {stream.no_logs !== null && <small>{stream.no_logs}</small>}
           {stream.error !== null && (
             <small class="problem">{stream.error}</small>
