@@ -334,7 +334,12 @@ async def _apply_pending_stream(
     if held is None:
         return
     if held.pin is not None:
-        await conn.execute(update(streams).where(streams.c.id == stream_id).values(pin=held.pin))
+        # Only an owner's pin is ever held: a restore carries what the file recorded.
+        await conn.execute(
+            update(streams)
+            .where(streams.c.id == stream_id)
+            .values(pin=held.pin, pin_origin="owner")
+        )
     # A new stream has no issues, so the rules need none of the resolving `add_rule` does.
     for rule in held.rules:
         await insert_rule(

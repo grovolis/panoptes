@@ -169,10 +169,10 @@ async def test_pin_ignore_leaves_the_needs_list(signed_in: AsyncClient, seed: Se
         assert (await act(signed_in, issue, "pin", {"pin": pin})).json()["pin"] == pin
     assert await needs(signed_in) == [issue]
     assert await events(seed.engine, issue) == [
-        ("pinned", {"pin": "ignore"}),
-        ("pinned", {"pin": "digest"}),
-        ("pinned", {"pin": "alert"}),
-        ("pinned", {"pin": None}),
+        ("pinned", {"pin": "ignore", "from": None, "by": "owner"}),
+        ("pinned", {"pin": "digest", "from": "ignore", "by": "owner"}),
+        ("pinned", {"pin": "alert", "from": "digest", "by": "owner"}),
+        ("pinned", {"pin": None, "from": "alert", "by": "owner"}),
     ]
     detail = (await signed_in.get(f"/api/issues/{issue}")).json()
     assert [e["type"] for e in detail["events"]] == ["pinned"] * 4

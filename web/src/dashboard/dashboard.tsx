@@ -5,6 +5,7 @@ import { clock, count, midnight, plural } from "../format";
 import { LearningNote, type LearningSource } from "../learning-note";
 import { MaintenanceLines, useMaintenance } from "../maintenance";
 import type { ModelStatus } from "../model-status";
+import type { Pin, PinOrigin } from "../issues/issue";
 import { Link } from "../router";
 import { type DashboardHeartbeat, HeartbeatLine } from "../settings/heartbeat";
 import type { RunTiming } from "../run";
@@ -63,6 +64,8 @@ export type StreamView = {
   open_issues: number;
   no_logs: string | null;
   error: string | null;
+  pin: Pin | null;
+  pin_origin: PinOrigin | null;
 };
 
 export type SourceView = {

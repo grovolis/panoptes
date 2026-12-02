@@ -113,6 +113,8 @@ async def test_dashboard_body_has_every_part(signed_in: AsyncClient, seed: Seed)
         "open_issues",
         "no_logs",
         "error",
+        "pin",
+        "pin_origin",
     }
     assert set(body["kpis"]) == {
         "streams_watched",
@@ -121,6 +123,21 @@ async def test_dashboard_body_has_every_part(signed_in: AsyncClient, seed: Seed)
         "events_today",
         "patterns_today",
     }
+
+
+async def test_a_stream_carries_its_pin_and_where_it_came_from(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    await seed.stream(source, "a-owned", pin="alert")
+    await seed.stream(source, "b-suggested", pin="digest", pin_origin="suggestion")
+    await seed.stream(source, "c-plain")
+    [src] = (await get(signed_in))["sources"]
+    assert [(s["name"], s["pin"], s["pin_origin"]) for s in src["streams"]] == [
+        ("a-owned", "alert", "owner"),
+        ("b-suggested", "digest", "suggestion"),
+        ("c-plain", None, None),
+    ]
 
 
 async def test_day_start_defaults_to_a_day_ago(signed_in: AsyncClient, seed: Seed) -> None:

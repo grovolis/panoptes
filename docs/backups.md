@@ -99,6 +99,8 @@ Everything you set up and chose, by name:
 - the ignore rules;
 - whether a heartbeat address was set.
 
+A stream pin set from a suggestion you accepted is not exported. Calibration may offer such a pin again once the rebuilt hub has gathered enough evidence.
+
 It is YAML, and starts with two comments saying which version wrote it and that it holds no secret. An example, shortened (a real file lists every setting, one to a line):
 
 ```yaml

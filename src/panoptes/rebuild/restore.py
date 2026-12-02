@@ -320,7 +320,7 @@ async def restore_sources(
         # Listed by a pass before the restore: the pin and rules land on it at once, the rules
         # resolving what they ignore as the rules page does.
         if pin is not None:
-            await set_stream_pin(conn, stream_id, pin)
+            await set_stream_pin(conn, stream_id, pin, now_ms)
         for rule in rules:
             await add_rule(
                 conn,

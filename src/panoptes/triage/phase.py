@@ -70,7 +70,7 @@ from panoptes.triage.response import (
     revealed_topic,
     tidy,
 )
-from panoptes.triage.severity import Severity, base_severity, pinned
+from panoptes.triage.severity import Severity, base_severity, pinned, stream_pin_over
 from panoptes.triage.templates import hard_rule_summary
 
 logger = logging.getLogger(__name__)
@@ -541,7 +541,16 @@ def _verdict(
     model_severity = None if answer is None else answer.severity
     base = _base(issue, model_severity, below_level)
     return Verdict(
-        severity=pinned(issue.pin, issue.stream_pin, base),
+        severity=pinned(
+            issue.pin,
+            stream_pin_over(
+                issue.stream_pin,
+                issue.stream_pin_origin,
+                kind=issue.kind,
+                hard_rule=issue.hard_rule,
+            ),
+            base,
+        ),
         model_severity=model_severity,
         summary="" if answer is None else answer.summary,
         cause="" if answer is None else answer.cause,

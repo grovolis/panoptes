@@ -91,6 +91,7 @@ async def test_issue_row_has_every_field(signed_in: AsyncClient, seed: Seed) -> 
         "during_learning": False,
         "severity": None,
         "stream_pin": None,
+        "stream_pin_origin": None,
         "alert_sent_ms": None,
         "summary": None,
         "fold": None,
@@ -391,6 +392,16 @@ async def test_row_carries_the_stream_pin(signed_in: AsyncClient, seed: Seed) ->
     assert r.status_code == 200, r.text
     row = (await signed_in.get("/api/issues")).json()["issues"][0]
     assert (row["id"], row["stream_pin"], row["pin"]) == (issue, "digest", None)
+
+
+async def test_row_carries_where_the_stream_pin_came_from(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app", pin="alert", pin_origin="suggestion")
+    await seed.issue(source, stream, "ERROR x")
+    row = (await signed_in.get("/api/issues")).json()["issues"][0]
+    assert (row["stream_pin"], row["stream_pin_origin"]) == ("alert", "suggestion")
 
 
 async def test_row_and_detail_carry_when_the_alert_was_sent(

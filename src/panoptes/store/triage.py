@@ -6,7 +6,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import Text, cast, func, insert, literal, not_, or_, select, update
+from sqlalchemy import Text, and_, case, cast, func, insert, literal, not_, or_, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
@@ -35,8 +35,9 @@ _UNSETTLED = (str(Status.NEW), str(Status.RETURNED))
 _PENDING = tuple(str(status) for status in AWAITING_VERDICT)
 # Far above what a small setup has waiting; the rest wait for a later pass.
 MAX_PENDING = 10_000
-# Panoptes's own bookkeeping, which says nothing about why something broke.
-_UNTOLD_CHANGES = ("checkpoint_reset",)
+# Panoptes's own bookkeeping, and the owner's choices, which say nothing about why something
+# broke.
+_UNTOLD_CHANGES = ("checkpoint_reset", "pinned")
 
 
 @dataclass(frozen=True)
@@ -50,6 +51,7 @@ class PendingIssue:
     stream_name: str | None
     image: str | None
     stream_pin: str | None
+    stream_pin_origin: str | None
     kind: str
     key: str
     title: str
@@ -95,6 +97,7 @@ def _pending_select(hour_ms: int) -> Any:
             streams.c.name.label("stream_name"),
             streams.c.image,
             streams.c.pin.label("stream_pin"),
+            streams.c.pin_origin.label("stream_pin_origin"),
             i.kind,
             i.key,
             i.title,
@@ -128,6 +131,7 @@ def _pending(row: Any) -> PendingIssue:
         stream_name=row.stream_name,
         image=row.image,
         stream_pin=row.stream_pin,
+        stream_pin_origin=row.stream_pin_origin,
         kind=row.kind,
         key=row.key,
         title=row.title,
@@ -420,9 +424,15 @@ class Written:
 
 
 def _effective(base: object) -> object:
-    """The issue's pin, else its stream's, else `base`, as SQL over the row being updated."""
-    stream_pin = select(streams.c.pin).where(streams.c.id == issues.c.stream_id).scalar_subquery()
-    return func.coalesce(issues.c.pin, stream_pin, base)
+    """The issue's pin, else its stream's, else `base`, as SQL over the row being updated. A stream
+    pin from a suggestion applies only to a log issue that is not a hard rule, as in
+    `stream_pin_over`."""
+    own = streams.c.id == issues.c.stream_id
+    stream_pin = select(streams.c.pin).where(own).scalar_subquery()
+    origin = select(streams.c.pin_origin).where(own).scalar_subquery()
+    spared = or_(issues.c.kind != "log", issues.c.hard_rule)
+    applied = case((and_(origin == "suggestion", spared), None), else_=stream_pin)
+    return func.coalesce(issues.c.pin, applied, base)
 
 
 def _chunks(ids: Collection[int]) -> list[list[int]]:
