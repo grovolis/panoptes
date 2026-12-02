@@ -6,6 +6,11 @@ Panoptes has one account. You sign in with your password and a code from your au
 
 A passkey is a key your phone, laptop or security key keeps and unlocks with a fingerprint, a face or a PIN. Panoptes accepts passkeys for the convenience of not typing a six-digit code, above all on a phone. They are additional: the password and the authenticator code keep working beside them.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/sign-in-dark.png">
+  <img src="images/sign-in-light.png" alt="The sign-in page, leading with Sign in with a passkey." width="480">
+</picture>
+
 A passkey can be used in two ways:
 
 - **Alone.** Once at least one passkey is kept for the address you are on, the sign-in page leads with **Sign in with a passkey**. Your device asks you to unlock it, and you are signed in with no user name, password or code.
