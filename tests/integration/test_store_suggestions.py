@@ -190,18 +190,56 @@ async def test_retire_expires_what_no_longer_holds(engine: AsyncEngine) -> None:
     assert await _status(engine, "k3") == [(Status.OPEN, None)]
 
 
-async def test_tidy_expires_old_open_and_forgets_old_decisions(engine: AsyncEngine) -> None:
+async def test_tidy_lapses_an_old_open_suggestion_and_forgets_old_decisions(
+    engine: AsyncEngine,
+) -> None:
     seed = Seed(engine, NOW)
     await seed.suggestion(key="old", created_ms=NOW - 31 * DAY)
     await seed.suggestion(key="young", created_ms=NOW - 29 * DAY)
     await seed.suggestion(key="gone", status="dismissed", decided_ms=NOW - 91 * DAY)
     await seed.suggestion(key="kept", status="dismissed", decided_ms=NOW - 89 * DAY)
+    await seed.suggestion(key="lapsed-gone", status="lapsed", decided_ms=NOW - 91 * DAY)
     async with engine.begin() as conn:
         await store.tidy(conn, NOW)
-    assert await _status(engine, "old") == [(Status.EXPIRED, NOW)]
+    assert await _status(engine, "old") == [(Status.LAPSED, NOW)]
     assert await _status(engine, "young") == [(Status.OPEN, None)]
     assert await _status(engine, "gone") == []
     assert await _status(engine, "kept") == [(Status.DISMISSED, NOW - 89 * DAY)]
+    assert await _status(engine, "lapsed-gone") == []
+
+
+async def test_a_lapsed_key_is_not_offered_again_for_90_days(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    await seed.suggestion(key="k1", created_ms=NOW - 31 * DAY)
+    async with engine.begin() as conn:
+        await store.tidy(conn, NOW)
+        assert await store.offer(conn, "test", [_proposed("k1")], NOW) == 0
+    assert await _status(engine, "k1") == [(Status.LAPSED, NOW)]
+    async with engine.begin() as conn:
+        assert await store.offer(conn, "test", [_proposed("k1")], NOW + 89 * DAY) == 0
+        assert await store.offer(conn, "test", [_proposed("k1")], NOW + 91 * DAY) == 1
+
+
+async def test_an_expired_key_is_offered_again(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    await seed.suggestion(key="k1")
+    async with engine.begin() as conn:
+        assert await store.retire(conn, "test", set(), NOW) == 1
+    async with engine.begin() as conn:
+        assert await store.offer(conn, "test", [_proposed("k1")], NOW + DAY) == 1
+    assert await _status(engine, "k1") == [(Status.EXPIRED, NOW), (Status.OPEN, None)]
+
+
+async def test_a_lapsed_suggestion_is_not_listed_as_decided(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    await seed.suggestion(key="l", status="lapsed", decided_ms=NOW - DAY)
+    await seed.suggestion(key="x", status="expired", decided_ms=NOW - DAY)
+    async with engine.connect() as conn:
+        listing = await store.listing(conn, NOW)
+        assert await store.open_count(conn) == 0
+    assert [s.dedupe_key for s in listing.recent] == ["x"]
+    assert listing.open == []
+    assert listing.open_total == 0
 
 
 async def test_listing_shows_twenty_and_counts_the_rest(engine: AsyncEngine) -> None:
@@ -472,7 +510,8 @@ async def test_undo_of_open_is_wrong_state(
 ) -> None:
     suggestion_id = await seed.suggestion()
     expired_id = await seed.suggestion(key="k2", status="expired", decided_ms=NOW)
-    for target in (suggestion_id, expired_id):
+    lapsed_id = await seed.suggestion(key="k3", status="lapsed", decided_ms=NOW)
+    for target in (suggestion_id, expired_id, lapsed_id):
         decided = await store.undo(engine, target, NOW + 1)
         assert decided == Decided(Outcome.WRONG_STATE, store.WRONG_STATE_UNDO)
     assert await store.undo(engine, 999, NOW) == Decided(Outcome.NO_SUCH)

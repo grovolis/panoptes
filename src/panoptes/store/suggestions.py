@@ -12,8 +12,8 @@ from panoptes.db.schema import sources, streams, suggestions
 
 DAY_MS = 86_400_000
 
-# How long a dismissed key is left alone, and how long every decided row is kept: the same
-# stretch serves the memory of a dismissal and the owner's chance to undo an acceptance.
+# How long a dismissed or lapsed key is left alone, and how long every decided row is kept: the
+# same stretch serves the memory of a dismissal and the owner's chance to undo an acceptance.
 DISMISS_MEMORY_MS = 90 * DAY_MS
 # An open suggestion nobody has looked at for this long is more likely stale than wanted.
 OPEN_LIFE_MS = 30 * DAY_MS
@@ -37,6 +37,9 @@ class Status(StrEnum):
     ACCEPTED = "accepted"
     DISMISSED = "dismissed"
     EXPIRED = "expired"
+    # Nobody looked at it for OPEN_LIFE_MS. Unlike EXPIRED, whose evidence is gone and which may be
+    # offered again at once, it is remembered like a dismissal and never shown as a decision.
+    LAPSED = "lapsed"
     SUPERSEDED = "superseded"
 
 
@@ -161,7 +164,7 @@ async def offer(conn: AsyncConnection, kind: str, proposed: Sequence[Proposed], 
             select(suggestions.c.dedupe_key).where(
                 suggestions.c.kind == kind,
                 suggestions.c.dedupe_key.in_(keys),
-                suggestions.c.status == Status.DISMISSED,
+                suggestions.c.status.in_((Status.DISMISSED, Status.LAPSED)),
                 suggestions.c.decided_ms > forgotten,
             )
         )
@@ -250,7 +253,7 @@ async def tidy(conn: AsyncConnection, now_ms: int) -> None:
             suggestions.c.status == Status.OPEN,
             suggestions.c.created_ms < now_ms - OPEN_LIFE_MS,
         )
-        .values(status=Status.EXPIRED, decided_ms=now_ms)
+        .values(status=Status.LAPSED, decided_ms=now_ms)
     )
     await conn.execute(
         delete(suggestions).where(suggestions.c.decided_ms < now_ms - DISMISS_MEMORY_MS)
