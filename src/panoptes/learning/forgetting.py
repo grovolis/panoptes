@@ -50,8 +50,8 @@ def _quiet_title(kind: str, value: str, issue_title: str | None) -> str:
 
 def _gone_title(name: str, count: int) -> str:
     if count == 1:
-        return f"Delete the ignore rule for {name}"
-    return f"Delete the {count} ignore rules for {name}"
+        return f"Delete the ignore rule for {_cut(name)}"
+    return f"Delete the {count} ignore rules for {_cut(name)}"
 
 
 async def _gone(conn: AsyncConnection, now_ms: int) -> list[Proposed]:

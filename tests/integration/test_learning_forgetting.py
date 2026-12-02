@@ -273,6 +273,15 @@ async def test_a_gone_stream_with_one_rule_names_it_once(
     assert only.title == "Delete the ignore rule for old-app"
 
 
+async def test_a_gone_streams_long_name_is_cut(engine: AsyncEngine, seed: Seed, now: int) -> None:
+    source = await seed.source()
+    name = "app-" + "x" * 90
+    stream = await seed.stream(source, name, gone=True, last_listed_ms=now - 40 * DAY)
+    await rule(seed, stream_id=stream, created_ms=now - DAY)
+    [only] = await proposed(engine, now)
+    assert only.title == f"Delete the ignore rule for {name[:79]}…"
+
+
 async def test_titles_name_what_the_rule_ignores(engine: AsyncEngine, seed: Seed, now: int) -> None:
     source = await seed.source()
     stream = await seed.stream(source, "app")
