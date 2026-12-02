@@ -1,4 +1,17 @@
-from panoptes.store.lanes import MAX_LANE_HOURS, Span, mark_hours, outage_spans
+from hypothesis import given
+from hypothesis import strategies as st
+
+from panoptes.store.lanes import (
+    CELL_VALUES,
+    MARKS,
+    MAX_LANE_HOURS,
+    Lane,
+    Span,
+    lane_cells,
+    mark_hours,
+    outage_spans,
+    shades,
+)
 
 H = 3_600_000
 START = 1_800_000_000_000
@@ -74,3 +87,35 @@ def test_a_resolution_with_nothing_open_closes_nothing() -> None:
 
 def test_no_events_are_no_outage() -> None:
     assert outage_spans([], START) == []
+
+
+def test_shades_match_the_web_apps_thirds() -> None:
+    assert shades([None, 0, 1, 2, 3, 6]) == [None, 0, 1, 1, 2, 3]
+    assert shades([0, 0]) == [0, 0]
+
+
+def test_a_mark_wins_over_the_shade() -> None:
+    lane = Lane(source_id=1, events=[5, 5, None], marks=["now", None, None], need=None, can_wait=0)
+    assert lane_cells(lane) == ("now", "3", None)
+
+
+@given(
+    hours=st.lists(
+        st.tuples(
+            st.one_of(st.none(), st.integers(min_value=-5, max_value=10_000)),
+            st.one_of(st.none(), st.sampled_from(MARKS)),
+        ),
+        max_size=MAX_LANE_HOURS,
+    )
+)
+def test_every_cell_is_a_known_value(hours: list[tuple[int | None, str | None]]) -> None:
+    lane = Lane(
+        source_id=1,
+        events=[events for events, _ in hours],
+        marks=[mark for _, mark in hours],
+        need=None,
+        can_wait=0,
+    )
+    cells = lane_cells(lane)
+    assert len(cells) == len(hours)
+    assert all(cell is None or cell in CELL_VALUES for cell in cells)
