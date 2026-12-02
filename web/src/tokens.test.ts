@@ -418,7 +418,7 @@ test("a pressed toggle keeps its state under a forced palette", () => {
     '.btn[aria-pressed="true"]',
   ]) {
     const rule = new RegExp(
-      `${selector.replace(/[.[\]"]/g, "\\$&")}[^{]*\\{([^}]*)\\}`,
+      `${selector.replace(/[\\.[\]"]/g, "\\$&")}[^{]*\\{([^}]*)\\}`,
     ).exec(forced);
     expect(rule, selector).not.toBeNull();
     expect(rule?.[1]).toMatch(/forced-color-adjust: none;/);
