@@ -171,7 +171,7 @@ async def test_three_quieted_alerts_suggest_the_digest(
         "lowered": 0,
     }
     assert only.strength == 3
-    assert only.title == "Send app to the digest only"
+    assert only.title == "Send the log issues of app to the digest only"
     assert (
         only.why
         == f"3 alerts in 30 days; after 3 of them you muted or ignored the issue. {STILL_ALERT}"
@@ -380,7 +380,7 @@ async def test_two_issues_pinned_to_alert_suggest_alert(
         "pinned": 2,
     }
     assert only.strength == 2
-    assert only.title == "Alert on every issue from app"
+    assert only.title == "Alert on every log issue from app"
     assert only.why == "You pinned 2 of its issues to alert in the last 30 days."
 
 
@@ -455,7 +455,7 @@ async def test_a_long_name_is_cut(engine: AsyncEngine, seed: Seed, now: int) -> 
     for n in range(3):
         await quieted(seed, source, stream, f"issue {n}", "muted")
     [only] = await proposed(engine, now)
-    assert only.title == f"Send {'x' * 79}… to the digest only"
+    assert only.title == f"Send the log issues of {'x' * 79}… to the digest only"
 
 
 async def test_short_retention_skips_with_a_sentence(

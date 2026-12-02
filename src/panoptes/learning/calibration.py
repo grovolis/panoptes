@@ -231,7 +231,7 @@ def _digest(stream: Any, held: _Tally) -> Proposed:
     )
     return Proposed(
         dedupe_key=f"stream:{stream.id}",
-        title=f"Send {_cut(stream.name)} to the digest only",
+        title=f"Send the log issues of {_cut(stream.name)} to the digest only",
         why=(
             f"{held.alerts} alerts in 30 days; after {acted} of them you {verbs} the issue. "
             f"{STILL_ALERT}"
@@ -255,7 +255,7 @@ def _digest(stream: Any, held: _Tally) -> Proposed:
 def _alert(stream: Any, held: _Tally) -> Proposed:
     return Proposed(
         dedupe_key=f"stream:{stream.id}",
-        title=f"Alert on every issue from {_cut(stream.name)}",
+        title=f"Alert on every log issue from {_cut(stream.name)}",
         why=f"You pinned {held.pinned} of its issues to alert in the last 30 days.",
         proposal={"pin": "alert"},
         evidence={

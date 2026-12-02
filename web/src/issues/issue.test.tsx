@@ -766,7 +766,7 @@ test("pins the stream", async () => {
 });
 
 const SUGGESTION_NOTE =
-  "Set from a suggestion you accepted. Hard-rule alerts still come through.";
+  "Set from a suggestion you accepted. It applies to log issues only: container and host problems keep their own severity.";
 
 test("a stream pin from a suggestion says so", async () => {
   open(detail({ stream_pin: "digest", stream_pin_origin: "suggestion" }));
