@@ -1,16 +1,17 @@
+import json
 from collections import Counter
 from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import Text, and_, cast, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from panoptes.db.schema import issue_events, issues, stream_changes, streams
+from panoptes.db.schema import issue_events, issues, settings, stream_changes, streams
 from panoptes.learning.forgetting import _cut
 from panoptes.learning.producers import Produced
 from panoptes.store.actions import set_stream_pin
-from panoptes.store.settings import get_pipeline_settings
+from panoptes.store.settings import get_pipeline_settings, set_setting
 from panoptes.store.suggestions import (
     APPLIERS,
     DAY_MS,
@@ -30,6 +31,9 @@ SKIPPED = (
     "Calibration needs 30 days of history. Keep runs and a resolved issue's history for at least "
     "30 days on the Watching page."
 )
+WAITING = "Calibration starts once it has kept 30 days of history."
+# When retention was last found to be at least 30 days, on a night it had not been.
+SINCE = "learning.calibration_since_ms"
 STILL_ALERT = (
     "Crashes, running out of memory, failing health checks and losing contact will still alert."
 )
@@ -73,6 +77,38 @@ async def _retained(conn: AsyncConnection) -> bool:
     # alerts and owner's actions alike, and the counts would understate what the owner did. An
     # open issue's events are never deleted.
     return kept.keep_resolved_days >= DAYS
+
+
+async def _since(conn: AsyncConnection) -> int | None:
+    raw = (
+        await conn.execute(select(cast(settings.c.value, Text)).where(settings.c.key == SINCE))
+    ).scalar()
+    try:
+        held = None if raw is None else json.loads(raw)
+    except ValueError, RecursionError:
+        return None
+    return held if isinstance(held, int) and not isinstance(held, bool) else None
+
+
+async def _kept_since(conn: AsyncConnection, now_ms: int) -> str | None:
+    """Mark when the hub began keeping 30 days of history; why calibration cannot run yet."""
+    if not await _retained(conn):
+        await conn.execute(delete(settings).where(settings.c.key == SINCE))
+        return SKIPPED
+    since = await _since(conn)
+    if since is None:
+        await set_setting(conn, SINCE, now_ms)
+        since = now_ms
+    # Retention set to 30 days keeps nothing that a shorter one had already deleted, so the
+    # window is whole only once 30 days have passed since.
+    if now_ms - since < DAYS * DAY_MS:
+        return WAITING
+    return None
+
+
+async def _ready(conn: AsyncConnection, now_ms: int) -> bool:
+    since = await _since(conn)
+    return await _retained(conn) and since is not None and now_ms - since >= DAYS * DAY_MS
 
 
 async def _tally(
@@ -239,9 +275,11 @@ class Calibration:
     kind = KIND
 
     async def __call__(self, engine: AsyncEngine, now_ms: int) -> Produced:
+        async with engine.begin() as conn:
+            waiting = await _kept_since(conn, now_ms)
+        if waiting is not None:
+            return Produced(skipped=waiting)
         async with engine.connect() as conn:
-            if not await _retained(conn):
-                return Produced(skipped=SKIPPED)
             tally = await _tally(conn, now_ms)
             if not tally:
                 return Produced()
@@ -287,9 +325,10 @@ class PinStream:
             raise NotApplicable(CHANGED)
         # The producer's own question, asked again now: the owner may have acted on the stream's
         # issues, its alerts aged out of the window, or retention been shortened since the night
-        # it was asked, and a skipped producer leaves its suggestions open.
+        # it was asked, and a skipped producer leaves its suggestions open. Accept leaves the
+        # nightly mark of kept history alone and only reads it.
         pin = suggestion.proposal["pin"]
-        if not await _retained(conn):
+        if not await _ready(conn, now_ms):
             raise NotApplicable(STALE)
         held = (await _tally(conn, now_ms, stream_ids=[stream_id])).get(stream_id, _Tally())
         quiet, loud = _conditions(held)

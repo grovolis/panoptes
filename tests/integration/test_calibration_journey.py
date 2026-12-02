@@ -47,6 +47,10 @@ async def test_a_stream_from_alerts_the_owner_quiets_to_a_pin_and_back(
     account: Owner, client: AsyncClient, engine: AsyncEngine, clock: Clock
 ) -> None:
     seed = Seed(engine, clock.now_ms)
+    # A hub that has kept 30 days of history since an earlier night.
+    await seed.put(
+        schema.settings, key="learning.calibration_since_ms", value=clock.now_ms - 30 * DAY
+    )
     source = await seed.source()
     stream = await seed.stream(source, "worker")
 

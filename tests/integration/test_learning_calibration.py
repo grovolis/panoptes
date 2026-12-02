@@ -12,6 +12,7 @@ from panoptes.db import schema
 from panoptes.learning import registry
 from panoptes.learning.calibration import CALIBRATION, KIND
 from panoptes.store import actions
+from panoptes.store.housekeeping import housekeep
 from panoptes.store.settings import set_pipeline_settings
 from panoptes.store.suggestions import APPLIERS, Outcome, Proposed, Status, accept, get, undo
 from seed import DAY, MIN, H, Seed
@@ -27,6 +28,9 @@ SKIPPED = (
     "30 days on the Watching page."
 )
 
+WAITING = "Calibration starts once it has kept 30 days of history."
+SINCE = "learning.calibration_since_ms"
+
 
 @pytest.fixture
 def now(clock: Clock) -> int:
@@ -36,6 +40,29 @@ def now(clock: Clock) -> int:
 @pytest.fixture
 def seed(engine: AsyncEngine, now: int) -> Seed:
     return Seed(engine, now)
+
+
+async def kept_since(engine: AsyncEngine, since_ms: int | None) -> None:
+    """When the hub began keeping 30 days of history, as the nightly run records it."""
+    async with engine.begin() as conn:
+        await conn.execute(sa.delete(schema.settings).where(schema.settings.c.key == SINCE))
+        if since_ms is not None:
+            await conn.execute(sa.insert(schema.settings).values(key=SINCE, value=since_ms))
+
+
+async def since(engine: AsyncEngine) -> Any:
+    async with engine.connect() as conn:
+        return (
+            await conn.execute(
+                sa.select(schema.settings.c.value).where(schema.settings.c.key == SINCE)
+            )
+        ).scalar()
+
+
+@pytest.fixture(autouse=True)
+async def history(engine: AsyncEngine, now: int) -> None:
+    # Most tests are of a hub that has long kept its history.
+    await kept_since(engine, now - 30 * DAY)
 
 
 async def proposed(engine: AsyncEngine, now: int) -> list[Proposed]:
@@ -444,6 +471,7 @@ async def test_short_retention_skips_with_a_sentence(
     assert (produced.skipped, produced.proposed) == (SKIPPED, [])
     async with engine.begin() as conn:
         await set_pipeline_settings(conn, {"keep_resolved_days": 30})
+    await kept_since(engine, now - 30 * DAY)
     assert len(await proposed(engine, now)) == 1
 
 
@@ -457,6 +485,82 @@ async def test_the_retention_of_runs_does_not_matter(
     async with engine.begin() as conn:
         await set_pipeline_settings(conn, {"keep_runs_days": 7})
     assert len(await proposed(engine, now)) == 1
+
+
+async def test_the_first_night_waits_for_30_days_of_history(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    await kept_since(engine, None)
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    for n in range(3):
+        await quieted(seed, source, stream, f"issue {n}", "muted")
+    produced = await CALIBRATION(engine, now)
+    assert (produced.skipped, produced.proposed) == (WAITING, [])
+    assert await since(engine) == now
+    produced = await CALIBRATION(engine, now + 30 * DAY - 1)
+    assert (produced.skipped, produced.proposed) == (WAITING, [])
+    assert await since(engine) == now
+    for n in range(3):
+        issue = await seed.issue(source, stream, f"later {n}")
+        await alert(seed, issue, now + 25 * DAY)
+        await event(seed, issue, "muted", now + 26 * DAY, by="owner")
+    [only] = await proposed(engine, now + 30 * DAY)
+    assert only.stream_id == stream
+
+
+async def test_lowering_and_raising_retention_starts_the_wait_again(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    for n in range(3):
+        await quieted(seed, source, stream, f"issue {n}", "muted")
+    assert len(await proposed(engine, now)) == 1
+    async with engine.begin() as conn:
+        await set_pipeline_settings(conn, {"keep_resolved_days": 7})
+    assert (await CALIBRATION(engine, now)).skipped == SKIPPED
+    assert await since(engine) is None
+    async with engine.begin() as conn:
+        await set_pipeline_settings(conn, {"keep_resolved_days": 30})
+    produced = await CALIBRATION(engine, now + 1)
+    assert (produced.skipped, produced.proposed) == (WAITING, [])
+    assert await since(engine) == now + 1
+
+
+async def test_history_pruned_before_retention_was_raised_suggests_nothing(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    # Five alerts, of which the owner quieted three; the two unanswered ones were of issues
+    # resolved ten days ago, whose events a seven-day retention deletes.
+    await kept_since(engine, None)
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    for n in range(3):
+        await quieted(seed, source, stream, f"issue {n}", "muted")
+    for n in range(2):
+        await alerted(
+            seed, source, stream, f"left {n}", status="resolved", resolved_ms=now - 10 * DAY
+        )
+    assert (await CALIBRATION(engine, now)).skipped == WAITING
+    async with engine.begin() as conn:
+        await set_pipeline_settings(conn, {"keep_resolved_days": 7})
+    assert (await CALIBRATION(engine, now)).skipped == SKIPPED
+    await housekeep(engine, now)
+    async with engine.begin() as conn:
+        await set_pipeline_settings(conn, {"keep_resolved_days": 30})
+    produced = await CALIBRATION(engine, now + DAY)
+    assert (produced.skipped, produced.proposed) == (WAITING, [])
+
+
+@pytest.mark.parametrize("kept_for", [30 * DAY - 1, None])
+async def test_accept_refuses_until_30_days_of_history_were_kept(
+    engine: AsyncEngine, seed: Seed, now: int, kept_for: int | None
+) -> None:
+    _, stream, suggestion_id = await offered(engine, seed, now)
+    await kept_since(engine, None if kept_for is None else now - kept_for)
+    await refused(engine, suggestion_id, now)
+    assert await stream_pin(engine, stream) == (None, None)
 
 
 async def test_accept_sets_a_suggested_pin_and_undo_puts_back_the_old(
