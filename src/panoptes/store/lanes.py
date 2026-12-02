@@ -1,5 +1,7 @@
 """Each source's last hours as a lane of clock-hour cells: how many log lines it read in each, and
-the strongest mark of what needed attention then. The page works out the shades from the counts."""
+the strongest mark of what needed attention then. The dashboard works out the shades from the
+counts in the page, and the digest email with `lane_cells` here, by one rule over the same 72
+hours."""
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass

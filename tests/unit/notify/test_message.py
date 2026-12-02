@@ -435,6 +435,7 @@ LANES = Message(
     kicker="Daily digest",
     subline="Two things need you.",
     lane_notes=("◆ agent **recreated** on nas @here",),
+    more_lanes=2,
 )
 
 
@@ -445,13 +446,23 @@ def test_lanes_needs_and_link_text_round_trip() -> None:
 
 def test_a_message_stored_before_the_lanes_reads_with_none() -> None:
     stored = ITEMS.to_json()
-    for key in ("lanes", "lanes_axis", "needs", "link_text", "kicker", "subline", "lane_notes"):
+    for key in (
+        "lanes",
+        "lanes_axis",
+        "needs",
+        "link_text",
+        "kicker",
+        "subline",
+        "lane_notes",
+        "more_lanes",
+    ):
         del stored[key]
     read = Message.from_json(stored)
     assert read == ITEMS
     assert read.lanes == () and read.needs == ()
     assert read.lanes_axis is None and read.link_text is None
     assert read.kicker is None and read.subline is None and read.lane_notes == ()
+    assert read.more_lanes == 0
 
 
 @pytest.mark.parametrize("cell", ["red;}body{display:none", "4", 1, ["0"], {"0": 1}, True])
@@ -483,6 +494,11 @@ def test_from_json_rejects_an_unknown_cell(cell: object) -> None:
         {"lane_notes": [1]},
         {"lane_notes": [["x"]]},
         {"lane_notes": None},
+        {"more_lanes": -1},
+        {"more_lanes": "2"},
+        {"more_lanes": 1.0},
+        {"more_lanes": True},
+        {"more_lanes": None},
     ],
 )
 def test_from_json_refuses_bad_lane_fields(extra: dict[str, object]) -> None:
@@ -512,21 +528,42 @@ def test_text_writes_the_needs_numbered_before_the_sections_and_never_the_lanes(
         ("markdown", rf"◆ agent \*\*recreated\*\* on nas @{ZWSP}here"),
     ],
 )
-def test_lane_notes_are_lines_after_the_subline_and_before_the_needs(
-    fmt: Format, note: str
-) -> None:
+def test_lane_notes_are_lines_after_the_needs(fmt: Format, note: str) -> None:
     body = render(LANES, fmt)[1]
     assert note in body
-    assert body.index("Two things need you") < body.index(note) < body.index("Needs you")
+    assert body.index("Two things need you") < body.index("Needs you") < body.index(note)
+    assert body.index("disk filling") < body.index(note) < body.index("Quiet night")
+
+
+@pytest.mark.parametrize("fmt", ["text", "markdown"])
+def test_lane_notes_never_push_a_need_out_under_pushovers_limit(fmt: Format) -> None:
+    m = replace(
+        LANES,
+        needs=tuple(Item(f"need {n}", "web on nas", "Serious", None) for n in range(5)),
+        lane_notes=tuple(
+            f"◆ {'relay recreated on a host, issues followed. ' * 5}" for _ in range(5)
+        ),
+    )
+    body = render(m, fmt, max_body=1_024)[1]
+    assert len(body) <= 1_024
+    assert all(f"need {n}" in body for n in range(5)) and "more." not in body
+
+
+@pytest.mark.parametrize("fmt", ["text", "markdown", "html"])
+def test_the_count_of_more_sources_is_the_email_layouts_alone(fmt: Format) -> None:
+    m = replace(LANES, more_lanes=3)
+    # A bound too small for the layout writes the paragraphs, as text and Markdown do.
+    body = render(m, fmt, max_body=1_500)[1]
+    assert "more source" not in body
 
 
 def test_the_needs_are_lines_in_text() -> None:
     assert render(LANES, "text")[1] == (
         "Two things need you.\n\n"
-        f"◆ agent **recreated** on nas @{ZWSP}here\n\n"
         "Needs you\n1. web on nas: web is down (Seen 3 times)\n\n"
         "https://example.org/issues/1\n\n"
         "2. nas: disk filling\n\n"
+        f"◆ agent **recreated** on nas @{ZWSP}here\n\n"
         "Quiet night.\n\n"
         "https://example.org/digests/4"
     )

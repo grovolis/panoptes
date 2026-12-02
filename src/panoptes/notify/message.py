@@ -98,8 +98,11 @@ class Message:
     kicker: str | None = None
     subline: str | None = None
     # What changed on the hosts, such as maintenance, in a short untrusted line each, under the
-    # strips in the email and after the subline elsewhere.
+    # strips in the email and after the needs elsewhere.
     lane_notes: tuple[str, ...] = ()
+    # The sources with no strip in `lanes`, which the email layout counts with those it has no
+    # room to draw. Nothing else draws strips, so nothing else counts them.
+    more_lanes: int = 0
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -121,6 +124,7 @@ class Message:
             "kicker": self.kicker,
             "subline": self.subline,
             "lane_notes": list(self.lane_notes),
+            "more_lanes": self.more_lanes,
         }
 
     @classmethod
@@ -132,7 +136,7 @@ class Message:
         headline, footer = value.get("headline"), value.get("footer")
         items, counts = value.get("items", []), value.get("counts", [])
         lanes, needs = value.get("lanes", []), value.get("needs", [])
-        lane_notes = value.get("lane_notes", [])
+        lane_notes, more_lanes = value.get("lane_notes", []), value.get("more_lanes", 0)
         link_text, kicker, subline = (
             value.get("link_text"),
             value.get("kicker"),
@@ -151,6 +155,8 @@ class Message:
             or not isinstance(needs, list)
             or not isinstance(lane_notes, list)
             or not all(isinstance(note, str) for note in lane_notes)
+            or type(more_lanes) is not int
+            or more_lanes < 0
         ):
             raise ValueError("This is not a message.")
         return cls(
@@ -168,6 +174,7 @@ class Message:
             kicker=kicker,
             subline=subline,
             lane_notes=tuple(lane_notes),
+            more_lanes=more_lanes,
         )
 
 
@@ -444,11 +451,12 @@ def _fit(
 def _needs(
     message: Message, fmt: Format, room: int, *, after_others: bool
 ) -> tuple[list[str], int, bool]:
-    """The subline, the lane notes, then the needs numbered, as `_fit` writes them. When the needs
-    do not all fit the last line says how many are left, in the room of the lines it displaces."""
+    """The subline, the needs numbered, then the lane notes, as `_fit` writes them, so that under a
+    small limit such as Pushover's the notes give way to the needs. When the needs do not all fit
+    the last line says how many are left, in the room of the lines it displaces."""
     units: list[_Unit] = [Section(None, message.subline, False)] if message.subline else []
-    units += [Section(None, note, True) for note in message.lane_notes]
     units += _need_units(message)
+    units += [Section(None, note, True) for note in message.lane_notes]
     pieces, left, stopped = _fit(units, fmt, room, after_others=after_others)
     # Only a need left out calls for the line; a cut subline or a link that did not fit does not.
     if not stopped or _unwritten(message, units[: len(pieces)]) == 0:
@@ -472,9 +480,10 @@ def _unwritten(message: Message, written: list[_Unit]) -> int:
 def paragraphs(message: Message, fmt: Format, head_title: str, max_body: int) -> str:
     """The body as a paragraph or line for each section, item and row of counts, then the link,
     within `max_body`, with `head_title` (already clean) at its head when it is not empty. What
-    needs the owner comes first, numbered, after the subline. The counts are fitted before the
-    items, so that a list cut short still says how many there are. The strips of hours are the
-    email layout's alone."""
+    needs the owner comes first, numbered, after the subline, and what changed on the hosts after
+    it. The counts are fitted before the items, so that a list cut short still says how many there
+    are. The strips of hours, and the count of the sources without one, are the email layout's
+    alone."""
     head = _title_block(head_title, fmt) if head_title else ""
     separator = _SEPARATOR[fmt]
     tail = ""

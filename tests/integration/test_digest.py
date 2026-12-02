@@ -815,10 +815,11 @@ async def test_the_digest_leads_with_the_dashboards_needs(
         "app on near",
         "house",
     ]
-    # Without an issue, a need links to its source's page.
+    # Where the dashboard links each: the issue's page, a fold's issues, else the source's page.
     assert message.needs[0].link == f"{BASE}/hosts/{far}"
+    assert message.needs[1].link == f"{BASE}/hosts/{needs[1].source.id}"
     assert message.needs[2].link == f"{BASE}/issues/{needs[2].issue_id}"
-    assert message.needs[4].link == f"{BASE}/hosts/{house}"
+    assert message.needs[4].link == f"{BASE}/issues?source={house}"
     # The fold's three are counted among the five shown, so nothing more is said.
     assert not any("more that need you" in section.text for section in message.sections)
     assert message.link_text == "Open the full digest"
@@ -897,13 +898,38 @@ async def test_the_strips_are_the_dashboards_lanes_at_the_periods_end(
     await make_digest(engine, box, NOW, redactor=REDACTOR)
     message = await message_of(engine)
     async with engine.connect() as conn:
-        lanes = await read_lanes(conn, now_ms=T, hours=24)
-    expected = [lane_cells(lane) for lane in lanes.lanes if lane.source_id in (alpha, gamma)]
+        # What the dashboard reads, whatever the period: 72 hours, of which the email shows the
+        # period's last.
+        lanes = await read_lanes(conn, now_ms=T, hours=72)
+    expected = [lane_cells(lane)[-24:] for lane in lanes.lanes if lane.source_id in (alpha, gamma)]
     assert [row.name for row in message.lanes] == ["alpha", "gamma"]
     assert [row.cells for row in message.lanes] == expected
     assert all(len(row.cells) == 24 for row in message.lanes)
     assert message.lanes_axis == ("24 h ago", "12 h ago", "now")
     assert message.kicker == "15 January 2027 · last 24 hours"
+
+
+async def test_a_strip_is_shaded_over_the_dashboards_72_hours(
+    engine: AsyncEngine, box: SecretBox, seed: Seed
+) -> None:
+    await notifications(engine)
+    await channel(engine, box)
+    source = await seed.source("nas")
+    stream = await seed.stream(source, "app")
+    # The busiest hour was two days before the period; the period's hours are a ninth of it.
+    hours = [900] + [0] * 47 + [100] * 24
+    for i, events in enumerate(hours):
+        if events:
+            await seed.insert(
+                schema.stream_hours,
+                stream_id=stream,
+                hour_ms=T - (71 - i) * H,
+                events=events,
+                candidates=0,
+            )
+    await make_digest(engine, box, NOW, redactor=REDACTOR)
+    [row] = (await message_of(engine)).lanes
+    assert row.cells == ("1",) * 24
 
 
 async def test_a_need_without_an_issue_makes_it_more_than_an_all_clear(
@@ -1114,13 +1140,14 @@ def test_the_digest_message_has_the_layouts_fields() -> None:
     assert m.subline == "6 can wait · 2 cleared"
     assert m.needs == (
         Item("The web server lost its database.", "web on nas", "Serious", f"{BASE}/issues/1"),
-        Item(fold_label("7:repair:new", 3), "nas", "Returned", f"{BASE}/hosts/7"),
+        Item(fold_label("7:repair:new", 3), "nas", "Returned", f"{BASE}/issues?source=7"),
         Item("The host cannot be reached", "nas", "Unreachable", f"{BASE}/hosts/7"),
         Item("ERROR four", "web on nas", "Urgent", f"{BASE}/issues/40"),
         Item("ERROR five", "web on nas", "Not assessed yet", f"{BASE}/issues/50"),
     )
     assert m.lanes == glance.lanes and m.lanes_axis == ("3 h ago", "1 h ago", "now")
-    assert m.lane_notes == ("And 2 more sources.",)
+    # The sources left out are the email layout's to count, beside those it cannot fit.
+    assert m.more_lanes == 2 and m.lane_notes == ()
     assert m.sections == (
         # The fold stands for three of the twelve.
         Section(None, "And 5 more that need you.", False),
@@ -1140,22 +1167,80 @@ def test_the_digest_message_has_the_layouts_fields() -> None:
     assert not any("made as a list" in section.text for section in bare.sections)
 
 
-def test_one_more_source_and_one_need_are_singular() -> None:
+def test_one_need_is_singular_and_the_sources_left_out_are_counted_by_the_layout() -> None:
     content = DigestInput(START, T, (digest_item(1, "new"),), {}, 0, 0, 0)
-    glance = DigestGlance((need("new", "ERROR one", 1),), 1, (), 1, 24, frozenset({1}))
+    lanes = (LaneRow("nas", ("0",) * 24),)
+    glance = DigestGlance((need("new", "ERROR one", 1),), 1, lanes, 1, 24, frozenset({1}))
     m = digest_message("list", "15 January 2027", content, glance, None, None, None)
     assert (m.title, m.headline) == ("Digest for 15 January 2027: 1 needs you", "1 needs you.")
-    assert m.lane_notes == ("And 1 more source.",) and m.subline is None
+    assert m.more_lanes == 1 and m.lane_notes == () and m.subline is None
+    assert "And 1 more source." in render(m, "html")[1]
+    assert "more source" not in render(m, "text")[1]
 
 
 @pytest.mark.parametrize(
-    ("hours", "words"),
-    [(23, "last 23 hours"), (25, "last 25 hours"), (47, "last 47 hours"), (60, "last 3 days")],
+    ("minutes", "words"),
+    [
+        (1, "last minute"),
+        (30, "last 30 minutes"),
+        (59, "last 59 minutes"),
+        (60, "last hour"),
+        (89, "last hour"),
+        (120, "last 2 hours"),
+        (23 * 60, "last 23 hours"),
+        (25 * 60, "last 25 hours"),
+        (47 * 60, "last 47 hours"),
+        (60 * 60, "last 3 days"),
+    ],
 )
-def test_the_period_is_named_in_hours_or_days(hours: int, words: str) -> None:
-    content = DigestInput(T - hours * H, T, (), {}, 0, 0, 0)
+def test_the_period_is_named_in_minutes_hours_or_days(minutes: int, words: str) -> None:
+    content = DigestInput(T - minutes * MIN, T, (), {}, 0, 0, 0)
     m = digest_message("all_clear", "15 January 2027", content, QUIET, None, None, None)
     assert m.kicker == f"15 January 2027 · {words}"
+
+
+@pytest.mark.parametrize(
+    ("hours", "axis"),
+    [
+        (1, ("1 h ago", "", "now")),
+        (2, ("2 h ago", "1 h ago", "now")),
+        (24, ("24 h ago", "12 h ago", "now")),
+    ],
+)
+def test_a_short_strip_leaves_out_the_middle_of_its_axis(
+    hours: int, axis: tuple[str, str, str]
+) -> None:
+    content = DigestInput(T - hours * H, T, (), {}, 0, 0, 0)
+    glance = DigestGlance((), 0, (LaneRow("nas", ("0",) * hours),), 0, hours)
+    m = digest_message("all_clear", "15 January 2027", content, glance, None, None, None)
+    assert m.lanes_axis == axis
+
+
+async def test_a_half_hour_period_has_a_strip_of_one_hour(
+    engine: AsyncEngine, box: SecretBox, seed: Seed
+) -> None:
+    await notifications(engine)
+    await channel(engine, box)
+    await seed.source("nas")
+    async with engine.begin() as conn:
+        await digests_store.insert_digest(
+            conn,
+            period=(T - 2 * DAY, T - 30 * MIN),
+            created_ms=T - 30 * MIN,
+            kind="all_clear",
+            reason=None,
+            summary=None,
+            items=[],
+            counts={},
+            muted=0,
+            ignored=0,
+            learning=0,
+        )
+    await make_digest(engine, box, NOW, redactor=REDACTOR)
+    message = await message_of(engine)
+    assert message.kicker == "15 January 2027 · last 30 minutes"
+    [row] = message.lanes
+    assert len(row.cells) == 1 and message.lanes_axis == ("1 h ago", "", "now")
 
 
 async def test_the_digest_by_email(
@@ -1330,7 +1415,7 @@ async def test_a_digest_of_maintenance_alone_is_not_an_all_clear(
     assert body.startswith("◆ Docker upgraded 1.0.0 → 1.1.0 on alpha. 1 issue followed, 1 stopped.")
 
 
-async def test_plain_list_leads_with_maintenance(
+async def test_plain_list_puts_maintenance_after_the_needs(
     engine: AsyncEngine, box: SecretBox, seed: Seed
 ) -> None:
     await notifications(engine)
@@ -1345,11 +1430,10 @@ async def test_plain_list_leads_with_maintenance(
     assert made is not None and made.kind == "list"
     [notification] = await rows(engine, schema.notifications)
     _, body = text_of(notification)
-    assert body.startswith(
-        "1 can wait\n\n◆ Docker upgraded 1.0.0 → 1.1.0 on alpha. 4 issues followed, 3 stopped."
-    )
-    assert body.index("followed") < body.index("cannot reach its database")
-    assert "Also: still going." in body
+    assert body.startswith("1 can wait\n\nNeeds you\n1. web on nas: ")
+    line = "◆ Docker upgraded 1.0.0 → 1.1.0 on alpha. 4 issues followed, 3 stopped."
+    places = [body.index(t) for t in ("cannot reach its database", line, "Also: still going.")]
+    assert places == sorted(places)
 
 
 async def test_the_request_names_the_window_and_the_digest_is_a_summary(
@@ -1418,10 +1502,7 @@ def test_the_windows_are_noted_under_the_strips() -> None:
     )
     glance = DigestGlance((), 0, (), 3, 24)
     m = digest_message("summary", "15 January 2027", content, glance, None, None, None)
-    assert m.lane_notes == (
-        "◆ Docker restarted, or alpha rebooted. 4 issues followed, 3 stopped.",
-        "And 3 more sources.",
-    )
+    assert m.lane_notes == ("◆ Docker restarted, or alpha rebooted. 4 issues followed, 3 stopped.",)
 
 
 def test_a_digest_of_maintenance_alone_has_no_table_of_counts() -> None:

@@ -92,6 +92,9 @@ def test_no_events_are_no_outage() -> None:
 def test_shades_match_the_web_apps_thirds() -> None:
     assert shades([None, 0, 1, 2, 3, 6]) == [None, 0, 1, 1, 2, 3]
     assert shades([0, 0]) == [0, 0]
+    # The web app's own rows, so that a third of the busiest lands in the same shade in both.
+    assert shades([1, 3, 4, 6, 7, 9]) == [1, 1, 2, 2, 3, 3]
+    assert shades([2, 1, 3, 300, 0, 2]) == [1, 1, 1, 3, 0, 1]
 
 
 def test_a_mark_wins_over_the_shade() -> None:

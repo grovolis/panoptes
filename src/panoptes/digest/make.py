@@ -331,10 +331,12 @@ async def _glance(conn: AsyncConnection, content: DigestInput) -> DigestGlance:
     end_ms = content.end_ms
     hours = min(_period_hours(content), MAX_LANE_HOURS)
     needs, total = await read_needs(conn, now_ms=end_ms, limit=MAX_NEED_ROWS)
-    lanes = await read_lanes(conn, now_ms=end_ms, hours=hours)
+    # The dashboard shades a lane over all its 72 hours whatever width shows it, so the strip is
+    # shaded over the same hours and then cut to the period, or a host would look busier here.
+    lanes = await read_lanes(conn, now_ms=end_ms, hours=MAX_LANE_HOURS)
     names = {s.id: s.name for s in await source_states(conn, now_ms=end_ms) if s.enabled}
     rows = [
-        LaneRow(names[lane.source_id], lane_cells(lane))
+        LaneRow(names[lane.source_id], lane_cells(lane)[-hours:])
         for lane in lanes.lanes
         if lane.source_id in names
     ]
@@ -566,7 +568,12 @@ def _need_you(n: int) -> str:
 
 
 def _period_words(content: DigestInput) -> str:
+    minutes = round((content.end_ms - content.start_ms) / 60_000)
+    if minutes < 60:
+        return "last minute" if minutes <= 1 else f"last {minutes} minutes"
     hours = _period_hours(content)
+    if hours == 1:
+        return "last hour"
     if hours < 48:
         return f"last {hours} hours"
     # Half a day rounds up, as a reader would.
@@ -574,18 +581,19 @@ def _period_words(content: DigestInput) -> str:
 
 
 def _need(need: Need, base_url: str | None) -> Item:
-    """A need as the dashboard shows it: what it is, where, why in its words, and its page, the
-    issue's or, for a source or stream with none, the source's."""
+    """A need as the dashboard shows it: what it is, where, why in its words, and the page the
+    dashboard links it to (`href()` in web/src/dashboard/needs.tsx): the issue's, a fold's issues
+    on its source, or else the source's."""
     title = fold_label(need.fold, need.folded) if need.fold else need.summary or need.title
     source = need.source.name
     where = source if need.stream is None else f"{need.stream.name} on {source}"
     link = None
-    if base_url is not None:
-        link = (
-            f"{base_url}/hosts/{need.source.id}"
-            if need.issue_id is None
-            else f"{base_url}/issues/{need.issue_id}"
-        )
+    if base_url is not None and need.issue_id is not None:
+        link = f"{base_url}/issues/{need.issue_id}"
+    elif base_url is not None and need.fold is not None:
+        link = f"{base_url}/issues?source={need.source.id}"
+    elif base_url is not None:
+        link = f"{base_url}/hosts/{need.source.id}"
     return Item(title, where, _SEEN.get(need.reason, need.reason.capitalize()), link)
 
 
@@ -612,14 +620,11 @@ def _window_line(window: DigestWindow) -> str:
     return f"{'; '.join(words)}. {window.began:,} {followed} followed, {window.stopped:,} stopped."
 
 
-def _lane_notes(content: DigestInput, glance: DigestGlance) -> tuple[str, ...]:
+def _lane_notes(content: DigestInput) -> tuple[str, ...]:
     notes = [f"◆ {_window_line(w)}" for w in content.maintenance[:MAX_WINDOWS]]
     if len(content.maintenance) > MAX_WINDOWS:
         more = len(content.maintenance) - MAX_WINDOWS
         notes.append(f"And {more:,} more maintenance {'window' if more == 1 else 'windows'}.")
-    if glance.more_lanes:
-        more = glance.more_lanes
-        notes.append(f"And {more:,} more {'source' if more == 1 else 'sources'}.")
     return tuple(notes)
 
 
@@ -637,7 +642,9 @@ def _not_listed(content: DigestInput) -> str | None:
 
 
 def _axis(hours: int) -> tuple[str, str, str]:
-    return f"{hours} h ago", f"{hours // 2} h ago", "now"
+    # Under two hours a middle would say "0 h ago" beside "now".
+    middle = f"{hours // 2} h ago" if hours >= 2 else ""
+    return f"{hours} h ago", middle, "now"
 
 
 def digest_message(
@@ -693,7 +700,7 @@ def digest_message(
         sections.append(Section(None, note, False))
     if kind == "list" and (sentence := reason_sentence(reason)):
         sections.append(Section(None, sentence, False))
-    notes = _lane_notes(content, glance)
+    notes = _lane_notes(content)
     if not (total or small or notes or sections):
         sections.append(Section(None, ALL_CLEAR_TEXT, False))
     return Message(
@@ -709,4 +716,5 @@ def digest_message(
         kicker=f"{date} · {_period_words(content)}",
         subline=" · ".join(small) or None,
         lane_notes=notes,
+        more_lanes=glance.more_lanes,
     )

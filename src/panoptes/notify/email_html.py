@@ -11,12 +11,12 @@ unknown cell is drawn empty. Untrusted text is made safe as in every format, by 
 
 The body keeps to its bound by leaving out whole pieces, never cutting inside a tag: the document
 and its style block, the verdict, the lane notes, the link and the footer always stay; the needs
-come next, and those that do not fit become one "And N more." line; the strips go in whole after
-them or not at all, so that no need is ever left out for them; a section's text is cut with the
+come next, and those that do not fit become one "And N more." line; then as many whole strips as
+fit, from the top, so that no need is ever left out for them, with the sources left out counted
+under them, or a line in the head card saying that none fitted; a section's text is cut with the
 mark as in every format, the counts stay whole or go, and the items that do not fit become one
-"And N more." line. When the frame leaves too little
-room, as under a service's own small limit, the message is written as the plain paragraphs of
-before.
+"And N more." line. When the frame leaves too little room, as under a service's own small limit,
+the message is written as the plain paragraphs of before.
 """
 
 import html
@@ -216,19 +216,52 @@ def _strip(row: LaneRow) -> str:
     )
 
 
-def _strips(message: Message) -> str:
+def _axis(message: Message) -> str:
+    if message.lanes_axis is None:
+        return ""
+    left, middle, right = (escape(words, "html") for words in message.lanes_axis)
+    return (
+        f'<table {_STRIP_TABLE} class="p-ink2" style="table-layout:fixed;font-size:12px;'
+        f'line-height:1.4;color:{INK2}"><tr><td width="100" style="width:100px"></td>'
+        f"<td>{left}</td>"
+        f'<td align="center">{middle}</td><td align="right">{right}</td></tr></table>'
+    )
+
+
+def _small(text: str) -> str:
+    return f"<div {_SMALL}>{escape(text, 'html')}</div>"
+
+
+def _more_sources(count: int) -> str:
+    return _small(f"And {count:,} more {'source' if count == 1 else 'sources'}.")
+
+
+NO_STRIPS = _row(_small("The hosts' strips did not fit in this email."), "padding:0 0 8px")
+
+
+def _strips(message: Message, room: int) -> str:
+    """As many whole strips as fit in `room`, from the top, with the axis and the count of the
+    sources left out; or nothing when not one fits."""
     if not message.lanes:
         return ""
-    parts = [_strip(row) for row in message.lanes]
-    if message.lanes_axis is not None:
-        left, middle, right = (escape(words, "html") for words in message.lanes_axis)
-        parts.append(
-            f'<table {_STRIP_TABLE} class="p-ink2" style="table-layout:fixed;font-size:12px;'
-            f'line-height:1.4;color:{INK2}"><tr><td width="100" style="width:100px"></td>'
-            f"<td>{left}</td>"
-            f'<td align="center">{middle}</td><td align="right">{right}</td></tr></table>'
-        )
-    return _row("".join(parts), "padding:8px 0")
+    axis = _axis(message)
+    total = len(message.lanes) + message.more_lanes
+    # The widest count the line could need, so that a strip never takes the line's room.
+    reserve = len(_more_sources(total))
+    used = len(_row("", "padding:8px 0")) + len(axis)
+    rows: list[str] = []
+    for n, lane in enumerate(message.lanes, 1):
+        strip = _strip(lane)
+        counted = n < len(message.lanes) or message.more_lanes > 0
+        if used + len(strip) + (reserve if counted else 0) > room:
+            break
+        rows.append(strip)
+        used += len(strip)
+    if not rows:
+        return ""
+    left = total - len(rows)
+    more = _more_sources(left) if left else ""
+    return _row("".join(rows) + axis + more, "padding:8px 0")
 
 
 # A lane note is short; one that is not is cut, so that the head stays small.
@@ -471,19 +504,23 @@ def render_email_html(message: Message, *, max_body: int) -> str:
     total = sum(len(group) for _, group in message.items)
     reserve = len(_more(total)) if total else 0
     need_reserve = len(_more(len(message.needs))) if message.needs else 0
+    # Kept for saying that no strip fitted, so that strips never vanish without a word.
+    unfitted = len(NO_STRIPS) if message.lanes else 0
     room = limit - len(head) - len(notes_lines) - len(split) - len(tail) - reserve - need_reserve
+    room -= unfitted
     if room < MIN_ROOM:
         return paragraphs(message, "html", title, max_body)
     # An email is never short of a need for the sake of the strips: the needs are fitted first,
-    # and the strips, drawn above them, go in whole only if room is left.
+    # and the strips, drawn above them, take whole rows of the room that is left.
     needs = ""
     if message.needs:
         needs = _needs(message.needs, room + need_reserve)
         room += need_reserve - len(needs)
-    strips = _strips(message)
-    if len(strips) > room:
-        strips = ""
-    room -= len(strips)
+    strips = _strips(message, room + unfitted)
+    if strips:
+        room += unfitted - len(strips)
+    elif message.lanes:
+        strips = NO_STRIPS
     # What was left out is short and says what is missing, so its room is kept before anything
     # else after the needs, and it stays when the table does not fit.
     notes = _notes_row(message.counts, room)

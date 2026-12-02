@@ -328,8 +328,9 @@ def test_the_strips_go_whole_and_the_needs_keep_their_count_under_a_tight_bound(
     if "<table" not in body:
         return
     rows = body.count('class="p-ink2" style="width:100px')
-    assert rows in (0, len(LANES))
     assert len(cells(body)) == 24 * rows
+    if 0 < rows < len(LANES):
+        assert f"And {len(LANES) - rows} more source" in body
     shown = body.count('<b class="p-rank"')
     assert shown == len(re.findall(r'href="https://panoptes.example.org/issues/1\d\d"', body))
     if shown < 5:
@@ -348,13 +349,14 @@ def test_needs_are_never_cut_to_make_room_for_the_strips() -> None:
     # No sections, which the strips would push out first.
     message = replace(glance(lanes=wide(4, 72)), needs=long_needs(5), sections=())
     without = render_email_html(replace(message, lanes=()), max_body=EMAIL_MAX_BODY)
-    strips = len(email_html._strips(message))
-    # Room for every need, or for the strips beside some of them, but not for both.
+    strips = len(email_html._strips(message, EMAIL_MAX_BODY))
+    # Room for every need, or for all the strips beside some of them, but not for both.
     limit = len(without) + strips - 1
     body = render_email_html(message, max_body=limit)
     assert len(body) <= limit and parsed(body).open == []
     assert body.count('<b class="p-rank"') == 5 and "more." not in body
-    assert cells(body) == []
+    drawn = body.count('class="p-ink2" style="width:100px')
+    assert drawn < 4 and len(cells(body)) == 72 * drawn
     # What changed on the hosts still says so, in the head card.
     assert body.index("2 need you.</h1>") < body.index("◆ relay recreated") < body.index("need 0")
     assert len(render_email_html(message, max_body=limit + 1)) == limit + 1
@@ -390,11 +392,52 @@ def test_lane_notes_sit_under_the_axis_in_the_head_card_escaped() -> None:
     assert re.search(r'<div class="p-ink2" style="font-size:13px;color:#585d66">◆ relay', body)
 
 
-def test_lane_notes_stay_when_the_strips_do_not_fit() -> None:
+def test_a_catch_up_draws_the_rows_that_fit_and_counts_the_rest() -> None:
     message = replace(glance(lanes=wide(12, 72)), needs=long_needs(5))
     body = render_email_html(message, max_body=EMAIL_MAX_BODY)
-    assert cells(body) == [] and "◆ relay recreated on nas." in body
+    assert len(body) <= EMAIL_MAX_BODY and parsed(body).open == []
+    assert body.count('<b class="p-rank"') == 5 and "more." not in body
+    drawn = body.count('class="p-ink2" style="width:100px')
+    assert 0 < drawn < 12 and len(cells(body)) == 72 * drawn
+    # The rows drawn are the first ones, and the rest are counted right under them.
+    assert f"host {drawn - 1}<" in body and f"host {drawn}<" not in body
+    line = f"And {12 - drawn} more sources."
+    assert body.index(">now<") < body.index(line) < body.index("◆ relay recreated on nas.")
+    assert re.search(rf'<div class="p-ink2" style="font-size:13px;color:#585d66">{line}', body)
     assert body.index("◆ relay recreated on nas.") < body.index("need 0")
+
+
+def test_the_sources_the_digest_left_out_are_counted_with_those_that_did_not_fit() -> None:
+    message = replace(glance(lanes=wide(12, 72)), needs=long_needs(5), more_lanes=3)
+    body = render_email_html(message, max_body=EMAIL_MAX_BODY)
+    drawn = body.count('class="p-ink2" style="width:100px')
+    assert f"And {12 - drawn + 3} more sources." in body
+    one = render_email_html(replace(glance(), more_lanes=1), max_body=EMAIL_MAX_BODY)
+    assert len(cells(one)) == 48 and "And 1 more source." in one
+    assert "more source" not in render_email_html(glance(), max_body=EMAIL_MAX_BODY)
+
+
+def test_when_no_strip_fits_the_head_card_says_so() -> None:
+    message = replace(glance(lanes=wide(12, 72)), needs=long_needs(5), more_lanes=3)
+    without = render_email_html(replace(message, lanes=(), more_lanes=0), max_body=EMAIL_MAX_BODY)
+    limit = len(without) + 1_000
+    body = render_email_html(message, max_body=limit)
+    assert len(body) <= limit and parsed(body).open == []
+    assert cells(body) == [] and "more source" not in body
+    assert body.count('<b class="p-rank"') == 5
+    said = html.escape("The hosts' strips did not fit in this email.", quote=True)
+    assert body.index("2 need you.</h1>") < body.index(said) < body.index("need 0")
+    assert re.search(rf'<div class="p-ink2" style="font-size:13px;color:#585d66">{said}', body)
+    assert "did not fit" not in render_email_html(glance(), max_body=EMAIL_MAX_BODY)
+    bare = render_email_html(replace(glance(), lanes=()), max_body=EMAIL_MAX_BODY)
+    assert "did not fit" not in bare
+
+
+def test_an_axis_without_a_middle_is_drawn_empty() -> None:
+    message = replace(glance(lanes=wide(2, 1)), lanes_axis=("1 h ago", "", "now"))
+    body = render_email_html(message, max_body=EMAIL_MAX_BODY)
+    assert parsed(body).open == []
+    assert '<td>1 h ago</td><td align="center"></td><td align="right">now</td>' in body
 
 
 def test_alerts_get_the_dark_version_too() -> None:
