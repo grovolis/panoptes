@@ -12,9 +12,6 @@ A self-hosted log watcher for small setups. Panoptes reads the logs and health o
   <img src="docs/images/overview-light.png" alt="The overview: three issues need attention, five hosts on three networks with their last three days, and a Docker upgrade that settled.">
 </picture>
 
-> [!NOTE]
-> Panoptes has not had a release yet. The first, `0.1.0`, is being prepared, and until then the Compose file runs the `edge` image built from `main`.
-
 ## What it does
 
 Things in a home lab break quietly. An upgrade lands, something stops working, and the only clue sits in one container's log until someone notices days later. Panoptes is for someone who runs Home Assistant OS and a handful of Docker services, is comfortable with a Compose file, and brings their own model API key, or runs a model of their own.
@@ -88,7 +85,7 @@ docker compose up -d
 docker compose logs panoptes
 ```
 
-This runs the `edge` image built from `main`. It serves the web app over plain HTTP on port 7266 and mounts the Docker socket, so read the [security notes](#security-notes) before you leave it running.
+This runs the latest `0.1` release, and `docker compose pull` brings its fixes. It serves the web app over plain HTTP on port 7266 and mounts the Docker socket, so read the [security notes](#security-notes) before you leave it running.
 
 Look in the log for the line starting `Panoptes is not set up yet`, which holds a setup code. Open `http://<the machine's address>:7266` and the setup wizard asks for that code, so only someone who can read the log can create the account. You then choose a password, add an authenticator app and save ten recovery codes. After that the wizard asks about this machine's Docker, Home Assistant, a model provider, how much to send it and where alerts and the digest should go. You can skip any of these and set them later in Settings.
 
