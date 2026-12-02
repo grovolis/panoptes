@@ -441,8 +441,9 @@ def _needs(
     units: list[_Unit] = [Section(None, message.subline, False)] if message.subline else []
     units += _need_units(message)
     pieces, left, stopped = _fit(units, fmt, room, after_others=after_others)
-    if not stopped:
-        return pieces, left, False
+    # Only a need left out calls for the line; a cut subline or a link that did not fit does not.
+    if not stopped or _unwritten(message, units[: len(pieces)]) == 0:
+        return pieces, left, stopped
     separator = _SEPARATOR[fmt]
     for kept in range(len(pieces), -1, -1):
         gaps = kept if after_others else max(kept - 1, 0)

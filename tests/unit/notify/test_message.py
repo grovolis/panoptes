@@ -487,10 +487,11 @@ def test_from_json_refuses_bad_lane_fields(extra: dict[str, object]) -> None:
 def test_text_writes_the_needs_numbered_before_the_sections_and_never_the_lanes(
     fmt: Format,
 ) -> None:
-    body = render(LANES, fmt)[1]
+    m = replace(LANES, lanes=(LaneRow("zzlane-ndx", ("0", "1")),))
+    body = render(m, fmt)[1]
+    assert "zzlane-ndx" not in body
     assert body.index("1. ") < body.index("Quiet night")
     assert body.index("2. ") < body.index("Quiet night")
-    assert "nas <b>" not in body and "nas &lt;b" not in body and "pi" not in body.split("\n")
     assert "Daily digest" not in body
     assert body.index("Needs you") < body.index("1. ")
     assert "Two things need you" in body
@@ -533,3 +534,21 @@ def test_the_link_takes_its_own_words() -> None:
     assert "[Open the full digest](<https://example.org/digests/4>)" in body
     assert "Open in Panoptes" not in body
     assert "[Open in Panoptes](" in render(ITEMS, "markdown")[1]
+
+
+def test_a_need_whose_link_does_not_fit_is_not_followed_by_and_0_more() -> None:
+    m = Message(
+        "T",
+        (),
+        "https://example.org/d",
+        needs=(Item("web down", "nas", "", "https://example.org/issues/1"),),
+    )
+    body = render(m, "text", max_body=62)[1]
+    assert "1. nas: web down" in body and "issues/1" not in body
+    assert "more" not in body and body.endswith("https://example.org/d")
+
+
+def test_a_cut_subline_with_no_needs_is_not_followed_by_and_0_more() -> None:
+    m = Message("T", (), "https://example.org/d", subline="x" * 300)
+    body = render(m, "text", max_body=40)[1]
+    assert "more" not in body and body.endswith("https://example.org/d")
