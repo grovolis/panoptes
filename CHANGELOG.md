@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Learning that carries on after a source's first days. Each night Panoptes may leave suggestions on the Learning page, which you accept or dismiss and can take back with Undo; nothing changes unless you accept it. A dismissed suggestion is not offered again for 90 days, one left untouched lapses after 30, each kind adds at most three a day, and the daily digest says how many new ones wait. The review of the first days keeps its place on the page.
+- Forgetting: Panoptes counts what each ignore rule matches and suggests deleting a rule more than 30 days old that has matched nothing for 30 days in which its logs could be read, and the rules of a container gone for 30 days. Undo puts the rules back as they were.
+- Calibration: when you mute, ignore or lower the pin of at least 80 % of a container's delivered alerts over 30 days (three or more), Panoptes suggests sending its log issues to the digest only; when you pin two or more of its issues to alert, it suggests alerting on all of them. A pin from a suggestion applies to log issues only, so crashes, out-of-memory, failing health checks and lost contact still alert; a pin you set by hand works as before and makes the pin yours. Pins now record who set them and what they replaced, the issue and host pages say when a container's pin came from a suggestion, and an exported configuration leaves such pins out.
+
 ## [0.1.0] - 2026-12-03
 
 The first release. Panoptes reads the logs and health of Docker hosts and Home Assistant, uses a language model of your choice to decide what matters, and sends an alert or a daily digest only when something needs attention.
