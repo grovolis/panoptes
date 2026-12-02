@@ -153,3 +153,16 @@ class Seed:
     async def delivery(self, notification_id: int, status: str, **values: Any) -> int:
         row: dict[str, Any] = {"notification_id": notification_id, "status": status}
         return await self.insert(schema.deliveries, **(row | values))
+
+    async def suggestion(self, kind: str = "test", key: str = "k1", **values: Any) -> int:
+        row: dict[str, Any] = {
+            "kind": kind,
+            "dedupe_key": key,
+            "title": "Test suggestion",
+            "why": "Because.",
+            "proposal": {},
+            "evidence": {},
+            "status": "open",
+            "created_ms": self.now_ms,
+        }
+        return await self.insert(schema.suggestions, **(row | values))

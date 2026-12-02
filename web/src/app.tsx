@@ -124,6 +124,7 @@ function pageFor(
   onLeave: () => void,
   onNeeds: (n: number) => void,
   onRun: (t: RunTiming) => void,
+  onSuggestions: (n: number) => void,
 ): Page {
   if (match("/", path) !== null) {
     return {
@@ -168,7 +169,10 @@ function pageFor(
     return { current: "rules", body: <IgnoreRules /> };
   }
   if (match("/learning", path) !== null) {
-    return { current: "learning", body: <Learning /> };
+    return {
+      current: "learning",
+      body: <Learning onSuggestions={onSuggestions} />,
+    };
   }
   if (match("/settings", path) !== null) {
     return {
@@ -343,6 +347,7 @@ function SetupAccount(props: { session: Session; onLeave: () => void }) {
 
 type AttentionBody = {
   needs: number;
+  suggestions: number;
   last_run_ms: number | null;
   next_run_ms: number | null;
   interval_seconds: number;
@@ -372,6 +377,7 @@ export function attentionWait(
 function useAttention(
   on: boolean,
   setNeeds: (n: number) => void,
+  setSuggestions: (n: number) => void,
   setRun: (t: RunTiming) => void,
 ) {
   useEffect(() => {
@@ -390,6 +396,7 @@ function useAttention(
           controller.signal,
         );
         setNeeds(body.needs);
+        setSuggestions(body.suggestions);
         setRun({
           lastMs: body.last_run_ms,
           nextMs: body.next_run_ms,
@@ -428,6 +435,8 @@ function Screens() {
   );
   // Known once the overview has been read.
   const [needs, setNeeds] = useState<number | undefined>(undefined);
+  // Open suggestions, which the nav counts but which never need attention.
+  const [suggestions, setSuggestions] = useState<number | undefined>(undefined);
   // Likewise the hub's last and next read, which the bar counts by.
   const [run, setRun] = useState<RunTiming | undefined>(undefined);
   const path = usePath();
@@ -453,6 +462,7 @@ function Screens() {
 
   function forget() {
     setNeeds(undefined);
+    setSuggestions(undefined);
     setRun(undefined);
   }
 
@@ -464,7 +474,7 @@ function Screens() {
     load();
   }, []);
 
-  useAttention(screen.kind === "home", setNeeds, setRun);
+  useAttention(screen.kind === "home", setNeeds, setSuggestions, setRun);
 
   // What the overview said belongs to the session that read it.
   useEffect(() => {
@@ -530,9 +540,15 @@ function Screens() {
         leave,
         setNeeds,
         setRun,
+        setSuggestions,
       );
       return (
-        <Shell current={page.current} needs={needs} run={run}>
+        <Shell
+          current={page.current}
+          needs={needs}
+          suggestions={suggestions}
+          run={run}
+        >
           <RunContext.Provider value={run}>{page.body}</RunContext.Provider>
         </Shell>
       );

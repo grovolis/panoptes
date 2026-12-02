@@ -1,0 +1,95 @@
+import asyncio
+import json
+import logging
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass, field
+from typing import Protocol
+
+from sqlalchemy import Text, cast, select
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+
+from panoptes.db.schema import settings
+from panoptes.errors import log_unexpected
+from panoptes.store.settings import set_setting
+from panoptes.store.suggestions import Proposed, offer, retire, tidy
+
+logger = logging.getLogger(__name__)
+
+# {producer name: sentence} for each producer that could not run on the last night.
+NOTES = "learning.notes"
+
+
+@dataclass(frozen=True)
+class Produced:
+    proposed: list[Proposed] = field(default_factory=list)
+    # A fixed sentence for the owner when the producer could not run, such as a retention
+    # shorter than its lookback. When set, its kind is neither offered to nor retired.
+    skipped: str | None = None
+
+
+class Producer(Protocol):
+    name: str
+    kind: str
+
+    async def __call__(self, engine: AsyncEngine, now_ms: int) -> Produced: ...
+
+
+PRODUCERS: tuple[Producer, ...] = ()
+
+# Half the notifier's STEP_GRACE_SECONDS, so that one producer that hangs is stopped before the
+# notifier would take the nightly step as stuck and stop the heartbeat.
+PRODUCER_SECONDS = 300.0
+
+
+async def _store(engine: AsyncEngine, producer: Producer, produced: Produced, now_ms: int) -> None:
+    # One transaction, so that a night's proposals are never half retired and half offered.
+    async with engine.begin() as conn:
+        await retire(conn, producer.kind, {p.dedupe_key for p in produced.proposed}, now_ms)
+        await offer(conn, producer.kind, produced.proposed, now_ms)
+
+
+async def run_producers(
+    engine: AsyncEngine,
+    now_ms: int,
+    producers: Sequence[Producer] = PRODUCERS,
+    *,
+    between: Callable[[], Awaitable[None]] | None = None,
+    timeout_s: float = PRODUCER_SECONDS,
+) -> None:
+    async with engine.begin() as conn:
+        await tidy(conn, now_ms)
+    if between is not None:
+        await between()
+    skipped: dict[str, str] = {}
+    for producer in producers:
+        try:
+            async with asyncio.timeout(timeout_s):
+                produced = await producer(engine, now_ms)
+            if produced.skipped is not None:
+                skipped[producer.name] = produced.skipped
+            else:
+                await _store(engine, producer, produced, now_ms)
+        except Exception as exc:
+            # One producer's bad data, or one that hangs, must not cost the others their night.
+            # Only its name is logged, since the error may quote what it read.
+            log_unexpected(logger, f"the {producer.name} suggestions", exc)
+        if between is not None:
+            await between()
+    async with engine.begin() as conn:
+        await set_setting(conn, NOTES, skipped)
+
+
+async def read_notes(conn: AsyncConnection) -> list[str]:
+    # As text, so that a row that is not valid JSON is ignored like any other bad row.
+    raw = (
+        await conn.execute(select(cast(settings.c.value, Text)).where(settings.c.key == NOTES))
+    ).scalar()
+    if raw is None:
+        return []
+    try:
+        held = json.loads(raw)
+    except ValueError, RecursionError:
+        return []
+    if not isinstance(held, dict):
+        return []
+    return [sentence for sentence in held.values() if isinstance(sentence, str)]

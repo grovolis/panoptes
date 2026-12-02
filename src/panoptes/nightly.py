@@ -51,6 +51,17 @@ class Housekeep(Protocol):
     ) -> Awaitable[object]: ...
 
 
+class Learn(Protocol):
+    def __call__(
+        self,
+        engine: AsyncEngine,
+        now_ms: int,
+        /,
+        *,
+        between: Callable[[], Awaitable[None]] | None = None,
+    ) -> Awaitable[object]: ...
+
+
 def due_day(now_ms: int, zone: tzinfo, last_day: date | None) -> date | None:
     """Today in `zone` when it is 03:30 or later there and the step has not run today, else
     None. A time the clocks skip is taken at the offset after the change and one they repeat at
@@ -93,11 +104,13 @@ class Nightly:
         database_path: Path,
         *,
         housekeep: Housekeep | None = None,
+        learn: Learn | None = None,
         progress: Progress | None = None,
     ) -> None:
         self._engine = engine
         self._database_path = database_path
         self._housekeep = housekeep
+        self._learn = learn
         # The step runs inside the notifier's loop, which takes a step longer than its grace as
         # stuck; a large database's copy and housekeeping can take that long and are not stuck.
         self._progress = progress
@@ -142,4 +155,11 @@ class Nightly:
                 log_unexpected(logger, "the nightly copy's notice", exc, level=logging.WARNING)
         if self._housekeep is not None:
             await self._housekeep(self._engine, now_ms, between_chunks=self._between_chunks)
+        if self._learn is not None:
+            try:
+                await self._learn(self._engine, now_ms, between=self._between_chunks)
+            except Exception as exc:
+                # Suggestions are a convenience: the night's copy and housekeeping are done, and
+                # the step must still count as run.
+                log_unexpected(logger, "the nightly suggestions", exc)
         return True

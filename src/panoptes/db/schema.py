@@ -595,3 +595,52 @@ maintenance_events = Table(
     Index("ix_maintenance_events_stream_id", "stream_id"),
     sqlite_autoincrement=True,
 )
+
+# What the nightly step offers the owner on the Learning page: a change to the rules, as one
+# proposal they accept or dismiss. A decided row is kept, a dismissed one so that the same
+# proposal is not made again for a while and an accepted one so that it can be undone, until the
+# store forgets it. A suggestion about a stream, an issue or a source goes with it.
+suggestions = Table(
+    "suggestions",
+    metadata,
+    _id(),
+    # Which producer made it, such as `mute_noisy_stream`.
+    Column("kind", Text, nullable=False),
+    # What the proposal is about, so that the same one is told from another; at most one is open
+    # for a kind and key.
+    Column("dedupe_key", Text, nullable=False),
+    Column("title", Text, nullable=False),
+    Column("why", Text, nullable=False),
+    # What accepting it would do, and the facts it rests on, both as the producer wrote them.
+    Column("proposal", JSON, nullable=False),
+    Column("evidence", JSON, nullable=False),
+    # `open`, `accepted`, `dismissed`, `expired` or `superseded`.
+    Column("status", Text, nullable=False),
+    Column("created_ms", BigInteger, nullable=False),
+    Column("decided_ms", BigInteger),
+    # What accepting it changed, so that it can be put back; None until accepted.
+    Column("applied", JSON(none_as_null=True)),
+    # Counts the row's changes of status, so that a decision names the one it saw: an undo from a
+    # page that missed a later decision is refused, even one made in the same millisecond.
+    Column("revision", Integer, nullable=False, server_default="0"),
+    Column("source_id", Integer, _fk("sources.id")),
+    Column("stream_id", Integer, _fk("streams.id")),
+    Column("issue_id", Integer, _fk("issues.id")),
+    # Kept when the rule goes: a suggestion to delete a rule must outlive its own applier deleting
+    # it, keeping the acceptance and what undoing it needs, and one whose rule was deleted by hand
+    # is left for its applier to refuse.
+    Column("rule_id", Integer, ForeignKey("ignore_rules.id", ondelete="SET NULL")),
+    Index("ix_suggestions_status_created_ms", "status", "created_ms"),
+    Index(
+        "ux_suggestions_open_kind_key",
+        "kind",
+        "dedupe_key",
+        unique=True,
+        sqlite_where=text("status = 'open'"),
+    ),
+    Index("ix_suggestions_source_id", "source_id"),
+    Index("ix_suggestions_stream_id", "stream_id"),
+    Index("ix_suggestions_issue_id", "issue_id"),
+    Index("ix_suggestions_rule_id", "rule_id"),
+    sqlite_autoincrement=True,
+)

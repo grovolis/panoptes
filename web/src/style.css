@@ -7284,3 +7284,54 @@ td.act {
   gap: var(--s2);
   padding: 0 var(--s4) var(--s4);
 }
+
+/* A heading over a run of panels, quieter than a panel's own title. */
+.section-head {
+  padding-top: var(--s2);
+  color: var(--ink2);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+/* A suggestion: what it would do, why, and the owner's answer. */
+.offer {
+  display: grid;
+  justify-items: start;
+  gap: var(--s1);
+  padding: 14px 20px;
+}
+
+.offers > li + li {
+  border-top: 1px solid var(--line);
+}
+
+.offer h3 {
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.offer p {
+  overflow-wrap: anywhere;
+}
+
+.offer .actions {
+  margin-top: var(--s1);
+}
+
+.decided > summary {
+  padding: 16px 20px;
+  font-size: 16px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.decided[open] > summary {
+  border-bottom: 1px solid var(--line);
+}
+
+.decided > summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--r-card);
+}

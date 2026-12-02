@@ -320,10 +320,11 @@ test("the old sources address opens the Hosts page at its new address", async ()
   );
 });
 
-function attention(needs: number) {
+function attention(needs: number, suggestions = 0) {
   return {
     body: {
       needs,
+      suggestions,
       last_run_ms: 1_000,
       next_run_ms: 301_000,
       interval_seconds: 300,
@@ -357,6 +358,17 @@ test("opened on a page that reads no needs, the icon, title and ring follow the 
   });
   expect(document.title.startsWith("(")).toBe(false);
   expect(document.querySelector(".brand.attention")).toBeNull();
+});
+
+test("the attention read's suggestions show beside Learning and leave the ring alone", async () => {
+  window.history.replaceState(null, "", "/settings");
+  stubApi(signedInRoutes({ "GET /api/attention": attention(0, 3) }));
+  render(<App />);
+  expect(
+    await screen.findByRole("link", { name: "Learning 3 suggestions" }),
+  ).toBeInTheDocument();
+  expect(document.querySelector(".brand.attention")).toBeNull();
+  expect(svgIcon()).toBe("/favicon.svg");
 });
 
 test("a failed attention read keeps what was shown", async () => {
