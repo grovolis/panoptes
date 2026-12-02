@@ -16,7 +16,7 @@ from panoptes.pipeline.observations import StreamSnapshot
 from panoptes.sources.base import ContainerState, StreamInfo
 from panoptes.store import pipeline as store
 from panoptes.store.suggestions import APPLIERS, Outcome, Proposed, Status, accept, undo
-from seed import DAY, Seed
+from seed import DAY, H, Seed
 
 QUIET_WHY = (
     "This ignore rule has not matched a log line in {days} days. If what it ignored happens "
@@ -178,6 +178,17 @@ async def test_a_source_reachable_again_waits_30_days_again(
     assert await proposed(engine, now + 29 * DAY) == []
     [only] = await proposed(engine, now + 31 * DAY)
     assert only.dedupe_key == f"rule:{rule_id}"
+
+
+async def test_a_source_down_for_less_than_a_day_does_not_wait_again(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    source = await seed.source(unreachable_since_ms=now - 2 * H)
+    rule_id = await rule(seed, stream_id=await seed.stream(source, "app"))
+    async with engine.begin() as conn:
+        await store.mark_reachable(conn, source, now)
+    [only] = await proposed(engine, now)
+    assert (only.dedupe_key, only.evidence["days"]) == (f"rule:{rule_id}", 40)
 
 
 async def test_a_source_turned_on_again_waits_30_days_again(

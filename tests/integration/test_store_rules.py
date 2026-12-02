@@ -4,7 +4,7 @@ from test_learning_forgetting import listed
 
 from panoptes.db import schema
 from panoptes.store import pipeline as store
-from seed import Seed
+from seed import DAY, Seed
 
 NOW = 1_800_000_000_000
 
@@ -114,7 +114,7 @@ async def test_a_stream_back_from_gone_restarts_its_rules_count(engine: AsyncEng
 
 async def test_a_source_reachable_again_restarts_its_rules_count(engine: AsyncEngine) -> None:
     seed = Seed(engine, NOW)
-    down = await seed.source("down", unreachable_since_ms=NOW - 1)
+    down = await seed.source("down", unreachable_since_ms=NOW - DAY)
     up = await seed.source("up")
     mine = await seed.insert(
         schema.ignore_rules,
@@ -136,6 +136,24 @@ async def test_a_source_reachable_again_restarts_its_rules_count(engine: AsyncEn
     async with engine.begin() as conn:
         await store.mark_reachable(conn, down, NOW + 1)
     assert await _counted_from(engine) == {mine: NOW, theirs: None}
+
+
+async def test_a_short_outage_leaves_its_rules_count(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    blip = await seed.source("blip", unreachable_since_ms=NOW - DAY + 1)
+    held = await seed.insert(
+        schema.ignore_rules,
+        kind="regex",
+        value="x",
+        stream_id=await seed.stream(blip, "app"),
+        created_ms=0,
+    )
+    async with engine.begin() as conn:
+        await store.mark_reachable(conn, blip, NOW)
+    assert await _counted_from(engine) == {held: None}
+    async with engine.connect() as conn:
+        since = sa.select(schema.sources.c.unreachable_since_ms).where(schema.sources.c.id == blip)
+        assert await conn.scalar(since) is None
 
 
 async def test_a_source_turned_on_restarts_its_rules_count(engine: AsyncEngine) -> None:

@@ -164,13 +164,17 @@ async def source_exists(conn: AsyncConnection, source_id: int) -> bool:
     return found.first() is not None
 
 
+# A source unreachable for at least this long starts its rules' quiet time again. Shorter outages,
+# such as a host that reboots for updates, leave it, or such a host would never be told of a rule
+# it no longer needs.
+RESTART_AFTER_OUTAGE_MS = 24 * 60 * 60 * 1000
+
+
 async def mark_reachable(conn: AsyncConnection, source_id: int, now_ms: int) -> None:
-    was_unreachable = await conn.scalar(
-        select(sources.c.id).where(
-            sources.c.id == source_id, sources.c.unreachable_since_ms.is_not(None)
-        )
+    since_ms = await conn.scalar(
+        select(sources.c.unreachable_since_ms).where(sources.c.id == source_id)
     )
-    if was_unreachable is not None:
+    if since_ms is not None and now_ms - since_ms >= RESTART_AFTER_OUTAGE_MS:
         await _restart_rule_counts(conn, now_ms, source_id=source_id)
     await conn.execute(
         update(sources)
