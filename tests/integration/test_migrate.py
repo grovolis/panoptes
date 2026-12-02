@@ -607,6 +607,7 @@ def test_migration_0020_adds_the_suggestions_table_and_downgrading_removes_it(
         columns = {row[1]: row for row in conn.execute("PRAGMA table_info(suggestions)")}
         assert columns["applied"][3] == 0 and columns["decided_ms"][3] == 0
         assert columns["proposal"][3] == 1 and columns["status"][3] == 1
+        assert (columns["revision"][3], columns["revision"][4]) == (1, "'0'")
         keys = {
             (row[2], row[3], row[4], row[6])
             for row in conn.execute("PRAGMA foreign_key_list(suggestions)")

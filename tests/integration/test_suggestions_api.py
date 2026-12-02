@@ -1,3 +1,5 @@
+from typing import Any
+
 import pytest
 from httpx import AsyncClient, Response
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -28,9 +30,13 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> FakeApplier:
     return register(monkeypatch)
 
 
-async def act(client: AsyncClient, suggestion_id: int | str, verb: str) -> Response:
+async def act(
+    client: AsyncClient, suggestion_id: int | str, verb: str, revision: int = 0
+) -> Response:
     return await client.post(
-        f"/api/suggestions/{suggestion_id}/{verb}", headers=await csrf_headers(client)
+        f"/api/suggestions/{suggestion_id}/{verb}",
+        json={"revision": revision},
+        headers=await csrf_headers(client),
     )
 
 
@@ -82,6 +88,7 @@ async def test_view_names_source_and_stream_and_hides_applied(
         "evidence": {"lines": 90},
         "created_ms": seed.now_ms,
         "decided_ms": None,
+        "revision": 0,
         "source": {"id": nas, "name": "nas"},
         "stream": {"id": app, "name": "app"},
     }
@@ -99,17 +106,18 @@ async def test_accept_dismiss_undo_round_trip(
     assert r.status_code == 200, r.text
     assert (r.json()["id"], r.json()["status"]) == (accepted, "accepted")
     assert r.json()["decided_ms"] == seed.now_ms
+    assert r.json()["revision"] == 1
     assert "applied" not in r.json()
     assert await written(engine)
 
-    r = await act(signed_in, accepted, "undo")
-    assert (r.status_code, r.json()["status"]) == (200, "open")
+    r = await act(signed_in, accepted, "undo", r.json()["revision"])
+    assert (r.status_code, r.json()["status"], r.json()["revision"]) == (200, "open", 2)
     assert not await written(engine)
 
     r = await act(signed_in, dismissed, "dismiss")
-    assert (r.status_code, r.json()["status"]) == (200, "dismissed")
-    r = await act(signed_in, dismissed, "undo")
-    assert (r.status_code, r.json()["status"]) == (200, "open")
+    assert (r.status_code, r.json()["status"], r.json()["revision"]) == (200, "dismissed", 1)
+    r = await act(signed_in, dismissed, "undo", r.json()["revision"])
+    assert (r.status_code, r.json()["status"], r.json()["revision"]) == (200, "open", 2)
     assert (fake.applied, fake.undone) == (1, 1)
 
 
@@ -117,9 +125,9 @@ async def test_accept_twice_is_409(signed_in: AsyncClient, seed: Seed, fake: Fak
     target = await seed.suggestion()
     assert (await act(signed_in, target, "accept")).status_code == 200
 
-    r = await act(signed_in, target, "accept")
-
-    assert (r.status_code, r.json()["detail"]) == (409, WRONG_STATE_ACCEPT)
+    for revision in (0, 1):
+        r = await act(signed_in, target, "accept", revision)
+        assert (r.status_code, r.json()["detail"]) == (409, WRONG_STATE_ACCEPT)
     assert fake.applied == 1
 
 
@@ -130,7 +138,7 @@ async def test_dismiss_and_undo_out_of_order_are_409(
     r = await act(signed_in, target, "undo")
     assert (r.status_code, r.json()["detail"]) == (409, WRONG_STATE_UNDO)
     assert (await act(signed_in, target, "dismiss")).status_code == 200
-    r = await act(signed_in, target, "dismiss")
+    r = await act(signed_in, target, "dismiss", 1)
     assert (r.status_code, r.json()["detail"]) == (409, WRONG_STATE_ACCEPT)
 
 
@@ -153,11 +161,63 @@ async def test_unknown_and_malformed_ids_are_404(signed_in: AsyncClient, verb: s
         assert (r.status_code, r.json()["detail"]) == (404, NO_SUCH), raw
 
 
+async def test_an_undo_from_a_page_that_missed_a_later_decision_is_409(
+    signed_in: AsyncClient, seed: Seed, fake: FakeApplier, engine: AsyncEngine
+) -> None:
+    # One tab shows the first acceptance; another undoes it and accepts again, all in the same
+    # millisecond. The first tab's Undo must not take back the second acceptance.
+    target = await seed.suggestion()
+    first = (await act(signed_in, target, "accept")).json()
+    reopened = (await act(signed_in, target, "undo", first["revision"])).json()
+    second = await act(signed_in, target, "accept", reopened["revision"])
+    assert second.status_code == 200
+    assert second.json()["decided_ms"] == first["decided_ms"]
+
+    r = await act(signed_in, target, "undo", first["revision"])
+
+    assert (r.status_code, r.json()["detail"]) == (409, WRONG_STATE_UNDO)
+    assert (fake.applied, fake.undone) == (2, 1)
+    assert await written(engine)
+    # The decision's own answer names the revision to undo it with.
+    r = await act(signed_in, target, "undo", second.json()["revision"])
+    assert (r.status_code, r.json()["status"]) == (200, "open")
+    assert not await written(engine)
+
+
+@pytest.mark.parametrize("verb", ["accept", "dismiss", "undo"])
+@pytest.mark.parametrize(
+    "body",
+    [
+        None,
+        {},
+        {"revision": "0"},
+        {"revision": 0.5},
+        {"revision": True},
+        {"revision": -1},
+        {"revision": 2**63},
+        {"revision": 0, "more": 1},
+        [0],
+    ],
+)
+async def test_a_missing_or_bad_revision_is_422(
+    signed_in: AsyncClient, seed: Seed, fake: FakeApplier, verb: str, body: object
+) -> None:
+    decided: dict[str, Any] = {"status": "dismissed", "decided_ms": seed.now_ms}
+    target = await seed.suggestion(**(decided if verb == "undo" else {}))
+    r = await signed_in.post(
+        f"/api/suggestions/{target}/{verb}", json=body, headers=await csrf_headers(signed_in)
+    )
+    assert r.status_code == 422, r.text
+    assert fake.applied == 0
+    listed = (await signed_in.get("/api/suggestions")).json()
+    assert [s["revision"] for s in listed["open"] + listed["recent"]] == [0]
+
+
 async def test_routes_need_a_session(account: Owner, client: AsyncClient) -> None:
     headers = await csrf_headers(client)
     assert (await client.get("/api/suggestions")).status_code == 401
     for verb in ("accept", "dismiss", "undo"):
-        r = await client.post(f"/api/suggestions/1/{verb}", headers=headers)
+        r = await client.post(f"/api/suggestions/1/{verb}", json={"revision": 0}, headers=headers)
         assert r.status_code == 401, verb
 
 
@@ -166,7 +226,7 @@ async def test_actions_need_the_csrf_token(
 ) -> None:
     target = await seed.suggestion()
     for verb in ("accept", "dismiss", "undo"):
-        r = await signed_in.post(f"/api/suggestions/{target}/{verb}")
+        r = await signed_in.post(f"/api/suggestions/{target}/{verb}", json={"revision": 0})
         assert r.status_code == 403, verb
     assert fake.applied == 0
     assert (await signed_in.get("/api/suggestions")).json()["open_total"] == 1

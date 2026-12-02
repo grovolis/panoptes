@@ -15,7 +15,7 @@ from panoptes.learning.producers import run_producers
 from panoptes.pipeline.observations import StreamSnapshot
 from panoptes.sources.base import ContainerState, StreamInfo
 from panoptes.store import pipeline as store
-from panoptes.store.suggestions import APPLIERS, Outcome, Proposed, Status, accept, undo
+from panoptes.store.suggestions import APPLIERS, Outcome, Proposed, Status, accept, get, undo
 from seed import DAY, H, Seed
 
 QUIET_WHY = (
@@ -41,6 +41,13 @@ async def rule(seed: Seed, **values: Any) -> int:
         "created_ms": seed.now_ms - 40 * DAY,
     }
     return await seed.insert(schema.ignore_rules, **(row | values))
+
+
+async def revision(engine: AsyncEngine, suggestion_id: int) -> int:
+    async with engine.connect() as conn:
+        found = await get(conn, suggestion_id)
+    assert found is not None
+    return found.revision
 
 
 async def proposed(engine: AsyncEngine, now: int) -> list[Proposed]:
@@ -387,10 +394,14 @@ async def test_accept_deletes_and_undo_puts_the_rule_back_exactly(
     before = (await rules(engine))[rule_id]
     await run_producers(engine, now, [FORGETTING])
     suggestion_id, _ = await suggestion(engine, f"rule:{rule_id}")
-    assert (await accept(engine, suggestion_id, now)).outcome is Outcome.DONE
+    assert (
+        await accept(engine, suggestion_id, await revision(engine, suggestion_id), now)
+    ).outcome is Outcome.DONE
     assert rule_id not in await rules(engine)
     assert await linked_rule(engine, suggestion_id) is None
-    assert (await undo(engine, suggestion_id, now + 1)).outcome is Outcome.DONE
+    assert (
+        await undo(engine, suggestion_id, await revision(engine, suggestion_id), now + 1)
+    ).outcome is Outcome.DONE
     assert (await rules(engine))[rule_id] == before
     assert await linked_rule(engine, suggestion_id) == rule_id
     async with engine.connect() as conn:
@@ -408,7 +419,7 @@ async def test_accept_refuses_a_rule_that_matched_since(
     suggestion_id, _ = await suggestion(engine, f"rule:{rule_id}")
     await seed.update(schema.ignore_rules, rule_id, matches=1, last_matched_ms=now + 1)
     held = await rules(engine)
-    decided = await accept(engine, suggestion_id, now + 2)
+    decided = await accept(engine, suggestion_id, await revision(engine, suggestion_id), now + 2)
     assert (decided.outcome, decided.sentence) == (
         Outcome.NOT_APPLICABLE,
         "This ignore rule has matched since this was suggested.",
@@ -426,7 +437,7 @@ async def test_accept_refuses_a_rule_on_a_stream_that_matched_since(
     suggestion_id, _ = await suggestion(engine, f"rule:{rule_id}")
     async with engine.begin() as conn:
         await store.note_rule_matches(conn, {rule_id: 1}, now + 1)
-    decided = await accept(engine, suggestion_id, now + 2)
+    decided = await accept(engine, suggestion_id, await revision(engine, suggestion_id), now + 2)
     assert decided.sentence == "This ignore rule has matched since this was suggested."
     assert rule_id in await rules(engine)
 
@@ -443,7 +454,7 @@ async def test_accept_refuses_a_rule_whose_host_was_turned_off_and_on_since(
     async with engine.begin() as conn:
         await store.set_source_enabled(conn, source, True, now + 2)
     held = await rules(engine)
-    decided = await accept(engine, suggestion_id, now + 3)
+    decided = await accept(engine, suggestion_id, await revision(engine, suggestion_id), now + 3)
     assert (decided.outcome, decided.sentence) == (
         Outcome.NOT_APPLICABLE,
         "This ignore rule no longer looks unused, so it has been kept.",
@@ -461,7 +472,7 @@ async def test_accept_refuses_unless_every_rule_is_still_unused(
         KIND, "rule:pair", proposal={"delete_rules": [quiet, young]}
     )
     held = await rules(engine)
-    decided = await accept(engine, suggestion_id, now)
+    decided = await accept(engine, suggestion_id, await revision(engine, suggestion_id), now)
     assert (decided.outcome, decided.sentence) == (
         Outcome.NOT_APPLICABLE,
         "This ignore rule no longer looks unused, so it has been kept.",
@@ -482,7 +493,7 @@ async def test_accept_refuses_when_the_stream_came_back_and_went_again(
     async with engine.begin() as conn:
         await store.mark_gone(conn, source, [])
     held = await rules(engine)
-    decided = await accept(engine, suggestion_id, now + 2)
+    decided = await accept(engine, suggestion_id, await revision(engine, suggestion_id), now + 2)
     assert (decided.outcome, decided.sentence) == (
         Outcome.NOT_APPLICABLE,
         "It has been seen again since this was suggested, so its rules are in use.",
@@ -498,7 +509,7 @@ async def test_accept_refuses_when_the_rule_is_gone(
     suggestion_id, _ = await suggestion(engine, f"rule:{rule_id}")
     async with engine.begin() as conn:
         await conn.execute(sa.delete(schema.ignore_rules))
-    decided = await accept(engine, suggestion_id, now)
+    decided = await accept(engine, suggestion_id, await revision(engine, suggestion_id), now)
     assert (decided.outcome, decided.sentence) == (
         Outcome.NOT_APPLICABLE,
         "This ignore rule has already been deleted.",
@@ -516,7 +527,7 @@ async def test_accept_refuses_when_a_gone_streams_rules_are_gone(
     suggestion_id, _ = await suggestion(engine, f"stream:{stream}")
     async with engine.begin() as conn:
         await conn.execute(sa.delete(schema.ignore_rules))
-    decided = await accept(engine, suggestion_id, now)
+    decided = await accept(engine, suggestion_id, await revision(engine, suggestion_id), now)
     assert decided.sentence == "These ignore rules have already been deleted."
 
 
@@ -531,7 +542,7 @@ async def test_accept_refuses_when_the_stream_is_back(
     suggestion_id, _ = await suggestion(engine, f"stream:{stream}")
     await seed.update(schema.streams, stream, gone=False, last_listed_ms=now)
     held = await rules(engine)
-    decided = await accept(engine, suggestion_id, now)
+    decided = await accept(engine, suggestion_id, await revision(engine, suggestion_id), now)
     assert (decided.outcome, decided.sentence) == (
         Outcome.NOT_APPLICABLE,
         "It has been seen again since this was suggested, so its rules are in use.",
@@ -550,7 +561,9 @@ async def test_accept_deletes_every_rule_of_a_gone_stream(
     await rule(seed, kind="stream", stream_id=stream, value="", created_ms=now - DAY)
     await run_producers(engine, now, [FORGETTING])
     suggestion_id, _ = await suggestion(engine, f"stream:{stream}")
-    assert (await accept(engine, suggestion_id, now)).outcome is Outcome.DONE
+    assert (
+        await accept(engine, suggestion_id, await revision(engine, suggestion_id), now)
+    ).outcome is Outcome.DONE
     assert set(await rules(engine)) == {kept}
 
 
@@ -564,10 +577,14 @@ async def test_undo_skips_a_rule_whose_stream_was_deleted(
     suggestion_id = await seed.suggestion(
         KIND, "rule:mixed", proposal={"delete_rules": [global_rule, stream_rule]}
     )
-    assert (await accept(engine, suggestion_id, now)).outcome is Outcome.DONE
+    assert (
+        await accept(engine, suggestion_id, await revision(engine, suggestion_id), now)
+    ).outcome is Outcome.DONE
     async with engine.begin() as conn:
         await conn.execute(sa.delete(schema.streams).where(schema.streams.c.id == stream))
-    assert (await undo(engine, suggestion_id, now)).outcome is Outcome.DONE
+    assert (
+        await undo(engine, suggestion_id, await revision(engine, suggestion_id), now)
+    ).outcome is Outcome.DONE
     assert set(await rules(engine)) == {global_rule}
 
 
@@ -579,10 +596,12 @@ async def test_undo_with_nothing_to_put_back_is_refused(
     rule_id = await rule(seed, stream_id=stream)
     # Not tied to the stream, since deleting a stream deletes the suggestions about it.
     suggestion_id = await seed.suggestion(KIND, "rule:loose", proposal={"delete_rules": [rule_id]})
-    assert (await accept(engine, suggestion_id, now)).outcome is Outcome.DONE
+    assert (
+        await accept(engine, suggestion_id, await revision(engine, suggestion_id), now)
+    ).outcome is Outcome.DONE
     async with engine.begin() as conn:
         await conn.execute(sa.delete(schema.streams).where(schema.streams.c.id == stream))
-    decided = await undo(engine, suggestion_id, now)
+    decided = await undo(engine, suggestion_id, await revision(engine, suggestion_id), now)
     assert (decided.outcome, decided.sentence) == (
         Outcome.NOT_APPLICABLE,
         "This can no longer be undone.",

@@ -1120,7 +1120,8 @@ async def test_a_returning_stream_is_back_though_an_earlier_stream_loses_the_con
     [held] = await env.rows(schema.ignore_rules, schema.ignore_rules.c.id == rule)
     assert held.counted_from_ms == later
     assert (await FORGETTING(env.engine, later)).proposed == []
-    assert (await accept(env.engine, offered.id, later)).outcome is Outcome.NOT_APPLICABLE
+    decided = await accept(env.engine, offered.id, offered.revision, later)
+    assert decided.outcome is Outcome.NOT_APPLICABLE
     assert [r.id for r in await env.rows(schema.ignore_rules)] == [rule]
 
 

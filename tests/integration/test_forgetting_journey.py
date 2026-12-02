@@ -159,12 +159,18 @@ async def test_an_unused_rule_from_a_pass_to_a_suggestion_and_back(
     assert posted.body["message"].endswith(LINE)
 
     # 6. Accepting deletes the rule.
-    done = await send("POST", f"/api/suggestions/{suggestion['id']}/accept")
+    done = await send(
+        "POST",
+        f"/api/suggestions/{suggestion['id']}/accept",
+        {"revision": suggestion["revision"]},
+    )
     assert done["status"] == "accepted"
     assert set(await listed()) == {in_use}
 
     # 7. Undoing puts it back, with the same id and note.
-    undone = await send("POST", f"/api/suggestions/{suggestion['id']}/undo")
+    undone = await send(
+        "POST", f"/api/suggestions/{suggestion['id']}/undo", {"revision": done["revision"]}
+    )
     assert undone["status"] == "open"
     assert (await listed())[unused] == before
     assert (await listed())[unused]["note"] == NOTE

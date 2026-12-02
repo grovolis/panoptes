@@ -25,6 +25,7 @@ function suggestion(overrides: Body = {}): Body {
     evidence: {},
     created_ms: Date.now() - HOUR,
     decided_ms: null,
+    revision: 0,
     source: { id: 1, name: "nas" },
     stream: { id: 11, name: "app" },
     ...overrides,
@@ -119,7 +120,11 @@ test("lists open suggestions with their reasons", async () => {
 });
 
 test("accepting removes the row and offers Undo, which posts /undo", async () => {
-  const accepted = suggestion({ status: "accepted", decided_ms: Date.now() });
+  const accepted = suggestion({
+    status: "accepted",
+    decided_ms: Date.now(),
+    revision: 1,
+  });
   const fetched = open({
     "GET /api/suggestions": [
       listing(),
@@ -141,6 +146,9 @@ test("accepting removes the row and offers Undo, which posts /undo", async () =>
     expect(toast()).toHaveTextContent("Accepted.");
   });
   expect(fetched.to("POST /api/suggestions/1/accept")).toHaveLength(1);
+  expect(fetched.to("POST /api/suggestions/1/accept")[0]?.body).toEqual({
+    revision: 0,
+  });
   const panel = screen.getByRole("region", { name: "Suggestions (1)" });
   expect(
     within(panel).queryByRole("heading", {
@@ -157,6 +165,10 @@ test("accepting removes the row and offers Undo, which posts /undo", async () =>
   await waitFor(() => {
     expect(fetched.to("POST /api/suggestions/1/undo")).toHaveLength(1);
   });
+  // The revision the acceptance answered with, not the one shown before it.
+  expect(fetched.to("POST /api/suggestions/1/undo")[0]?.body).toEqual({
+    revision: 1,
+  });
   expect(
     await screen.findByRole("region", { name: "Suggestions (2)" }),
   ).toBeInTheDocument();
@@ -165,9 +177,17 @@ test("accepting removes the row and offers Undo, which posts /undo", async () =>
 
 test("dismissing removes the row and says so", async () => {
   const fetched = open({
-    "GET /api/suggestions": [listing(), listing({ open: [] })],
+    "GET /api/suggestions": [
+      listing({
+        open: [
+          suggestion(),
+          suggestion({ id: 2, title: "Quieten the db stream", revision: 4 }),
+        ],
+      }),
+      listing({ open: [] }),
+    ],
     "POST /api/suggestions/2/dismiss": {
-      body: suggestion({ id: 2, status: "dismissed" }),
+      body: suggestion({ id: 2, status: "dismissed", revision: 5 }),
     },
   });
   fireEvent.click(
@@ -179,6 +199,9 @@ test("dismissing removes the row and says so", async () => {
     expect(toast()).toHaveTextContent("Dismissed.");
   });
   expect(fetched.to("POST /api/suggestions/2/dismiss")).toHaveLength(1);
+  expect(fetched.to("POST /api/suggestions/2/dismiss")[0]?.body).toEqual({
+    revision: 4,
+  });
   expect(screen.queryByText("Quieten the db stream")).toBeNull();
 });
 
@@ -301,6 +324,7 @@ test("decided recently is folded and offers Undo", async () => {
             status: "accepted",
             title: "Ignore WARN slow disk",
             decided_ms: now - 2 * HOUR,
+            revision: 3,
           }),
           suggestion({
             id: 6,
@@ -349,6 +373,9 @@ test("decided recently is folded and offers Undo", async () => {
   );
   await waitFor(() => {
     expect(fetched.to("POST /api/suggestions/5/undo")).toHaveLength(1);
+  });
+  expect(fetched.to("POST /api/suggestions/5/undo")[0]?.body).toEqual({
+    revision: 3,
   });
   expect(
     await screen.findByRole("region", { name: "Suggestions (1)" }),
