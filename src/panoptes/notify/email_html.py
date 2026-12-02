@@ -10,9 +10,11 @@ unknown cell is drawn empty. Untrusted text is made safe as in every format, by 
 `clean_text` and `escape`, and only the markup written here is HTML.
 
 The body keeps to its bound by leaving out whole pieces, never cutting inside a tag: the document
-and its style block, the verdict, the link and the footer always stay; the strips stay whole or go;
-the needs and the items that do not fit become one "And N more." line each; a section's text is cut
-with the mark as in every format, and the counts stay whole or go. When the frame leaves too little
+and its style block, the verdict, the lane notes, the link and the footer always stay; the needs
+come next, and those that do not fit become one "And N more." line; the strips go in whole after
+them or not at all, so that no need is ever left out for them; a section's text is cut with the
+mark as in every format, the counts stay whole or go, and the items that do not fit become one
+"And N more." line. When the frame leaves too little
 room, as under a service's own small limit, the message is written as the plain paragraphs of
 before.
 """
@@ -72,13 +74,6 @@ _CELL_CLASSES: dict[str | None, str] = {
     **{shade: f"p-c{shade}" for shade in "0123"},
     **{mark: f"p-{mark}" for mark in ("now", "earlier", "down", "maintenance", "alerted")},
     None: "p-none",
-}
-_CELL_WORDS = {
-    "now": "needs you now",
-    "earlier": "needs you",
-    "down": "down",
-    "maintenance": "maintenance",
-    "alerted": "alerted",
 }
 
 # The dark version, Night Watch's dark tokens. Only these classes appear in the markup.
@@ -192,19 +187,17 @@ def _head(message: Message, title: str) -> str:
     return _row(brand + h1 + sub, "padding:8px 0")
 
 
-def _cell(value: str | None, ago: int) -> str:
+def _cell(value: str | None) -> str:
     # A value the layout does not know is drawn as an hour without a source.
     if value not in CELL_COLOURS:
         value = None
     colour = CELL_COLOURS[value]
-    style = f"background:{colour}"
+    # The colour and the class alone, since a strip of many hours must stay small: the dark
+    # class wins over `bgcolor` without an inline style. Only the outline needs one.
+    style = ""
     if value == "alerted":
-        style += f";border:1.5px solid {SHADES[3]}"
-    words = "this hour" if ago == 0 else f"{ago} h ago"
-    if value in _CELL_WORDS:
-        words += f", {_CELL_WORDS[value]}"
-    css_class = _CELL_CLASSES[value]
-    return f'<td bgcolor="{colour}" class="{css_class}" style="{style}" title="{words}"></td>'
+        style = f' style="background:{colour};border:1.5px solid {SHADES[3]}"'
+    return f'<td bgcolor="{colour}" class="{_CELL_CLASSES[value]}"{style}></td>'
 
 
 _STRIP_TABLE = 'role="presentation" cellpadding="0" cellspacing="2" border="0" width="100%"'
@@ -215,8 +208,7 @@ _NAME_STYLE = (
 
 
 def _strip(row: LaneRow) -> str:
-    count = len(row.cells)
-    cells = "".join(_cell(value, count - 1 - n) for n, value in enumerate(row.cells))
+    cells = "".join(_cell(value) for value in row.cells)
     name = f'<td width="100" class="p-ink2" style="{_NAME_STYLE}">{_untrusted(row.name)}</td>'
     return (
         f'<table {_STRIP_TABLE} style="table-layout:fixed;margin:0 0 3px">'
@@ -237,6 +229,20 @@ def _strips(message: Message) -> str:
             f'<td align="center">{middle}</td><td align="right">{right}</td></tr></table>'
         )
     return _row("".join(parts), "padding:8px 0")
+
+
+# A lane note is short; one that is not is cut, so that the head stays small.
+MAX_LANE_NOTE = 300
+
+
+def _lane_notes(notes: tuple[str, ...]) -> str:
+    """What changed on the hosts, as small lines in the head card, whether or not the strips fit,
+    since they are short and say what changed."""
+    lines = [
+        fitted(clean_text(Section(None, n, True), "html"), "html", MAX_LANE_NOTE) for n in notes
+    ]
+    joined = "".join(f"<div {_SMALL}>{kept}</div>" for kept, _ in lines)
+    return _row(joined, "padding:0 0 8px") if joined else ""
 
 
 def _label(label: str) -> str:
@@ -456,6 +462,7 @@ def render_email_html(message: Message, *, max_body: int) -> str:
     limit = min(max_body, EMAIL_MAX_BODY)
     title = clean_title(message.title)
     head = _OPEN + _CARD_OPEN + _head(message, title)
+    notes_lines = _lane_notes(message.lane_notes)
     # The needs and what follows them sit in a card of their own; without needs, one card holds
     # everything.
     split = _CARD_CLOSE + _GAP + _CARD_OPEN if message.needs else ""
@@ -464,17 +471,19 @@ def render_email_html(message: Message, *, max_body: int) -> str:
     total = sum(len(group) for _, group in message.items)
     reserve = len(_more(total)) if total else 0
     need_reserve = len(_more(len(message.needs))) if message.needs else 0
-    room = limit - len(head) - len(split) - len(tail) - reserve - need_reserve
+    room = limit - len(head) - len(notes_lines) - len(split) - len(tail) - reserve - need_reserve
     if room < MIN_ROOM:
         return paragraphs(message, "html", title, max_body)
-    strips = _strips(message)
-    if len(strips) > room:
-        strips = ""
-    room -= len(strips)
+    # An email is never short of a need for the sake of the strips: the needs are fitted first,
+    # and the strips, drawn above them, go in whole only if room is left.
     needs = ""
     if message.needs:
         needs = _needs(message.needs, room + need_reserve)
         room += need_reserve - len(needs)
+    strips = _strips(message)
+    if len(strips) > room:
+        strips = ""
+    room -= len(strips)
     # What was left out is short and says what is missing, so its room is kept before anything
     # else after the needs, and it stays when the table does not fit.
     notes = _notes_row(message.counts, room)
@@ -485,4 +494,4 @@ def render_email_html(message: Message, *, max_body: int) -> str:
         counts = notes
     room -= len(counts)
     items = _items(message.items, room + reserve) if total else ""
-    return head + strips + split + needs + sections + items + counts + tail
+    return head + strips + notes_lines + split + needs + sections + items + counts + tail

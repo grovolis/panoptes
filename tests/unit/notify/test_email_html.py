@@ -4,6 +4,7 @@ one fixed dark block, within the body's bound."""
 
 import html
 import re
+from dataclasses import replace
 from html.parser import HTMLParser
 
 import pytest
@@ -82,6 +83,27 @@ def glance(*, lanes: tuple[LaneRow, ...] = LANES, count: int = 2) -> Message:
         link_text="Open the full digest",
         kicker="2 December 2026 · last 24 hours",
         subline="3 can wait · 40 cleared",
+        lane_notes=("◆ relay recreated on nas.",),
+    )
+
+
+def long_needs(count: int) -> tuple[Item, ...]:
+    return tuple(
+        Item(
+            f"need {n} " + "keeps losing its encryption sync and resets itself " * 4,
+            f"stream {n} on a host with a long name " * 2,
+            "Serious",
+            f"{BASE}/issues/{100 + n}",
+        )
+        for n in range(count)
+    )
+
+
+def wide(count: int, hours: int) -> tuple[LaneRow, ...]:
+    marks = ("0", "1", "2", "3", "now", "earlier", "down", "maintenance", "alerted", None)
+    return tuple(
+        LaneRow(f"host {n}", tuple(marks[(n + h) % len(marks)] for h in range(hours)))
+        for n in range(count)
     )
 
 
@@ -208,7 +230,7 @@ def test_the_head_has_the_ring_the_kicker_the_headline_and_the_subline() -> None
         "2 December 2026 · last 24 hours",
         "2 need you.",
         "3 can wait · 40 cleared",
-        'title="23 h ago"',
+        'class="p-c0"',
     ]
     places = [body.index(text) for text in order]
     assert places == sorted(places)
@@ -222,7 +244,7 @@ def test_the_head_has_the_ring_the_kicker_the_headline_and_the_subline() -> None
 
 
 def cells(body: str) -> list[tuple[str, str]]:
-    return re.findall(r'<td bgcolor="(#[0-9a-f]{6})"[^>]*title="([^"]*)"', body)
+    return re.findall(r'<td bgcolor="(#[0-9a-f]{6})" class="(p-[a-z0-9]+)"', body)
 
 
 def test_strips_draw_one_cell_per_hour_in_the_dashboards_colours() -> None:
@@ -244,23 +266,16 @@ def test_strips_draw_one_cell_per_hour_in_the_dashboards_colours() -> None:
         "#b93026",
         "#ffffff",
     )
-    titles = [title for _, title in found]
-    assert titles[:6] == [
-        "23 h ago",
-        "22 h ago",
-        "21 h ago",
-        "20 h ago",
-        "19 h ago, needs you now",
-        "18 h ago, needs you",
-    ]
-    assert titles[26:29] == ["21 h ago, down", "20 h ago, maintenance", "19 h ago, alerted"]
-    assert titles[23] == "this hour"
-    # Each cell carries its colour inline and its class for the dark version.
-    assert re.search(r'<td bgcolor="#c47a00" class="p-now" style="background:#c47a00"', body)
+    assert [css for _, css in found][:6] == ["p-c0", "p-c1", "p-c2", "p-c3", "p-now", "p-earlier"]
+    # A cell is its colour and its class; only the alerted outline needs a style.
+    assert re.search(r'<td bgcolor="#c47a00" class="p-now"></td>', body)
     assert re.search(
-        r'class="p-alerted" style="background:#f3f3f3;border:1.5px solid #76787b"', body
+        r'<td bgcolor="#f3f3f3" class="p-alerted" '
+        r'style="background:#f3f3f3;border:1.5px solid #76787b"></td>',
+        body,
     )
-    assert re.search(r'<td bgcolor="#ffffff" class="p-none"', body)
+    assert re.search(r'<td bgcolor="#ffffff" class="p-none"></td>', body)
+    assert "title=" not in body
     # The axis, under the strips.
     places = [body.index(f">{text}<") for text in ("worker", *AXIS)]
     assert places == sorted(places)
@@ -279,7 +294,7 @@ def test_a_cell_the_layout_does_not_know_is_drawn_as_none() -> None:
     message = glance(lanes=(LaneRow("nas", ("#000;background:url(x)", *("0",) * 23)),))
     body = render_email_html(message, max_body=EMAIL_MAX_BODY)
     assert "url(" not in body and "#000;" not in body
-    assert cells(body)[0] == ("#ffffff", "23 h ago")
+    assert cells(body)[0] == ("#ffffff", "p-none")
 
 
 def test_needs_are_numbered_with_their_meta_and_link() -> None:
@@ -327,6 +342,59 @@ def test_the_strips_go_whole_and_the_needs_keep_their_count_under_a_tight_bound(
 def test_strips_and_needs_both_appear_at_the_emails_bound() -> None:
     body = render_email_html(glance(count=5), max_body=EMAIL_MAX_BODY)
     assert len(cells(body)) == 48 and body.count('<b class="p-rank"') == 5
+
+
+def test_needs_are_never_cut_to_make_room_for_the_strips() -> None:
+    # No sections, which the strips would push out first.
+    message = replace(glance(lanes=wide(4, 72)), needs=long_needs(5), sections=())
+    without = render_email_html(replace(message, lanes=()), max_body=EMAIL_MAX_BODY)
+    strips = len(email_html._strips(message))
+    # Room for every need, or for the strips beside some of them, but not for both.
+    limit = len(without) + strips - 1
+    body = render_email_html(message, max_body=limit)
+    assert len(body) <= limit and parsed(body).open == []
+    assert body.count('<b class="p-rank"') == 5 and "more." not in body
+    assert cells(body) == []
+    # What changed on the hosts still says so, in the head card.
+    assert body.index("2 need you.</h1>") < body.index("◆ relay recreated") < body.index("need 0")
+    assert len(render_email_html(message, max_body=limit + 1)) == limit + 1
+
+
+def test_twelve_lanes_of_a_day_fit_beside_five_long_needs() -> None:
+    sections = (
+        Section(None, "◆ " + "relay recreated on two hosts, issues followed. " * 3, True),
+        Section(None, "Also: " + ", ".join(f"topic number {n}" for n in range(10)) + ".", True),
+        Section(None, "Cleared: 83.", False),
+    )
+    message = replace(glance(lanes=wide(12, 24)), needs=long_needs(5), sections=sections)
+    body = render_email_html(message, max_body=EMAIL_MAX_BODY)
+    assert len(body) <= EMAIL_MAX_BODY
+    assert len(cells(body)) == 12 * 24
+    assert body.count('<b class="p-rank"') == 5 and "more." not in body
+    assert "Cleared: 83." in body
+
+
+def test_lane_notes_sit_under_the_axis_in_the_head_card_escaped() -> None:
+    message = replace(glance(), lane_notes=("◆ relay recreated on nas.", HOSTILE))
+    body = render_email_html(message, max_body=EMAIL_MAX_BODY)
+    escaped = html.escape(HOSTILE.replace("@", "@" + ZWSP), quote=True)
+    assert "script" not in parsed(body).tags and escaped in body
+    places = [body.index(text) for text in (">now<", "◆ relay recreated on nas.", escaped)]
+    assert places == sorted(places)
+    # Before the head card closes, which is before the first need.
+    assert (
+        body.index(escaped)
+        < body.index('class="p-card"', body.index(">now<"))
+        < body.index("need 0")
+    )
+    assert re.search(r'<div class="p-ink2" style="font-size:13px;color:#585d66">◆ relay', body)
+
+
+def test_lane_notes_stay_when_the_strips_do_not_fit() -> None:
+    message = replace(glance(lanes=wide(12, 72)), needs=long_needs(5))
+    body = render_email_html(message, max_body=EMAIL_MAX_BODY)
+    assert cells(body) == [] and "◆ relay recreated on nas." in body
+    assert body.index("◆ relay recreated on nas.") < body.index("need 0")
 
 
 def test_alerts_get_the_dark_version_too() -> None:

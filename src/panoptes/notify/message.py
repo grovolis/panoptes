@@ -97,6 +97,9 @@ class Message:
     # small line under the headline. Both are trusted, and escaped all the same.
     kicker: str | None = None
     subline: str | None = None
+    # What changed on the hosts, such as maintenance, in a short untrusted line each, under the
+    # strips in the email and after the subline elsewhere.
+    lane_notes: tuple[str, ...] = ()
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -117,6 +120,7 @@ class Message:
             "link_text": self.link_text,
             "kicker": self.kicker,
             "subline": self.subline,
+            "lane_notes": list(self.lane_notes),
         }
 
     @classmethod
@@ -128,6 +132,7 @@ class Message:
         headline, footer = value.get("headline"), value.get("footer")
         items, counts = value.get("items", []), value.get("counts", [])
         lanes, needs = value.get("lanes", []), value.get("needs", [])
+        lane_notes = value.get("lane_notes", [])
         link_text, kicker, subline = (
             value.get("link_text"),
             value.get("kicker"),
@@ -144,6 +149,8 @@ class Message:
             or not isinstance(counts, list)
             or not isinstance(lanes, list)
             or not isinstance(needs, list)
+            or not isinstance(lane_notes, list)
+            or not all(isinstance(note, str) for note in lane_notes)
         ):
             raise ValueError("This is not a message.")
         return cls(
@@ -160,6 +167,7 @@ class Message:
             link_text=link_text,
             kicker=kicker,
             subline=subline,
+            lane_notes=tuple(lane_notes),
         )
 
 
@@ -436,9 +444,10 @@ def _fit(
 def _needs(
     message: Message, fmt: Format, room: int, *, after_others: bool
 ) -> tuple[list[str], int, bool]:
-    """The subline, then the needs numbered, as `_fit` writes them. When the needs do not all fit
-    the last line says how many are left, in the room of the lines it displaces."""
+    """The subline, the lane notes, then the needs numbered, as `_fit` writes them. When the needs
+    do not all fit the last line says how many are left, in the room of the lines it displaces."""
     units: list[_Unit] = [Section(None, message.subline, False)] if message.subline else []
+    units += [Section(None, note, True) for note in message.lane_notes]
     units += _need_units(message)
     pieces, left, stopped = _fit(units, fmt, room, after_others=after_others)
     # Only a need left out calls for the line; a cut subline or a link that did not fit does not.

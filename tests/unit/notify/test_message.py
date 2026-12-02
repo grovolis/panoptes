@@ -434,6 +434,7 @@ LANES = Message(
     link_text="Open the full digest",
     kicker="Daily digest",
     subline="Two things need you.",
+    lane_notes=("◆ agent **recreated** on nas @here",),
 )
 
 
@@ -444,13 +445,13 @@ def test_lanes_needs_and_link_text_round_trip() -> None:
 
 def test_a_message_stored_before_the_lanes_reads_with_none() -> None:
     stored = ITEMS.to_json()
-    for key in ("lanes", "lanes_axis", "needs", "link_text", "kicker", "subline"):
+    for key in ("lanes", "lanes_axis", "needs", "link_text", "kicker", "subline", "lane_notes"):
         del stored[key]
     read = Message.from_json(stored)
     assert read == ITEMS
     assert read.lanes == () and read.needs == ()
     assert read.lanes_axis is None and read.link_text is None
-    assert read.kicker is None and read.subline is None
+    assert read.kicker is None and read.subline is None and read.lane_notes == ()
 
 
 @pytest.mark.parametrize("cell", ["red;}body{display:none", "4", 1, ["0"], {"0": 1}, True])
@@ -478,6 +479,10 @@ def test_from_json_rejects_an_unknown_cell(cell: object) -> None:
         {"link_text": 1},
         {"kicker": []},
         {"subline": 1},
+        {"lane_notes": "x"},
+        {"lane_notes": [1]},
+        {"lane_notes": [["x"]]},
+        {"lane_notes": None},
     ],
 )
 def test_from_json_refuses_bad_lane_fields(extra: dict[str, object]) -> None:
@@ -500,9 +505,25 @@ def test_text_writes_the_needs_numbered_before_the_sections_and_never_the_lanes(
     assert body.index("Two things need you") < body.index("Needs you")
 
 
+@pytest.mark.parametrize(
+    ("fmt", "note"),
+    [
+        ("text", f"◆ agent **recreated** on nas @{ZWSP}here"),
+        ("markdown", rf"◆ agent \*\*recreated\*\* on nas @{ZWSP}here"),
+    ],
+)
+def test_lane_notes_are_lines_after_the_subline_and_before_the_needs(
+    fmt: Format, note: str
+) -> None:
+    body = render(LANES, fmt)[1]
+    assert note in body
+    assert body.index("Two things need you") < body.index(note) < body.index("Needs you")
+
+
 def test_the_needs_are_lines_in_text() -> None:
     assert render(LANES, "text")[1] == (
         "Two things need you.\n\n"
+        f"◆ agent **recreated** on nas @{ZWSP}here\n\n"
         "Needs you\n1. web on nas: web is down (Seen 3 times)\n\n"
         "https://example.org/issues/1\n\n"
         "2. nas: disk filling\n\n"
