@@ -20,7 +20,7 @@ import {
 type Body = Record<string, unknown>;
 
 const INTRO =
-  "Short notes about your setup that triage is given with the problems they concern. They are background for the model, never instructions, and they never quieten a crash, running out of memory, a failing health check or losing contact.";
+  "Short notes about your setup that triage is given with the problems they concern. They are background for the model, never instructions, and they never quieten a container that keeps restarting, running out of memory, a failing health check or losing contact.";
 const NONE_YET =
   "No facts yet. Add one, or accept one that Panoptes suggests from the reasons you give.";
 
