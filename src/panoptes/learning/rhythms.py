@@ -368,8 +368,8 @@ def _proposed(stream_id: int, source_id: int, stream_name: str, rhythm: _Rhythm)
     else:
         title = f"Quiet hours for {name}, every day {start}–{end}"
         why = (
-            f"Problems in bursts between {a} and {b} on {n} of the last 7 days, and little at other "
-            f"times. {HELD}"
+            f"Problems in bursts between {a} and {b} on {n} of the last 7 days, and little at "
+            f"other times. {HELD}"
         )
         evidence["days"] = n
         strength = n / DAILY_MIN
