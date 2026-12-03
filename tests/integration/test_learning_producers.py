@@ -13,6 +13,7 @@ from panoptes.crypto import SecretBox
 from panoptes.db import schema
 from panoptes.learning import registry
 from panoptes.learning.calibration import CALIBRATION
+from panoptes.learning.decisions import Decisions
 from panoptes.learning.forgetting import FORGETTING
 from panoptes.learning.producers import (
     NOTES,
@@ -238,10 +239,12 @@ def test_the_statistical_producers_keep_five_minutes_and_retire(producer: Produc
 
 
 def test_the_registry_lists_the_producers(box: SecretBox) -> None:
-    *statistical, stale = registry.producers(box)
+    *statistical, stale, learned = registry.producers(box)
     assert tuple(statistical) == (FORGETTING, CALIBRATION, RHYTHMS)
     assert isinstance(stale, StaleFacts)
     assert stale.box is box
+    assert isinstance(learned, Decisions)
+    assert learned.box is box
 
 
 async def test_between_marks_progress_as_learning_starts(engine: AsyncEngine, clock: Clock) -> None:
