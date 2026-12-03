@@ -6,7 +6,6 @@ owner's acceptance, and nothing is even offered unless it passes `model_problem`
 line that the owner's reason echoes can at worst get a fact proposed, which the owner reads in full
 before deciding."""
 
-import asyncio
 import contextlib
 import functools
 import hashlib
@@ -14,8 +13,7 @@ import json
 import logging
 import time
 from collections import Counter
-from collections.abc import AsyncIterator, Callable, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from sqlalchemy import ColumnElement, Text, and_, cast, delete, exists, func, select
@@ -33,13 +31,21 @@ from panoptes.db.schema import (
     streams,
     suggestions,
 )
-from panoptes.errors import log_unexpected
 from panoptes.learning.calibration import _by_owner
+from panoptes.learning.calls import (
+    DEADLINE_MARGIN_S,
+    ModelCalls,
+    Stop,
+    Wording,
+    closed_sentence,
+    in_turn,
+    int_or_none,
+    write_locked,
+)
 from panoptes.learning.decisions_request import (
     MAX_FACTS_PER_REPLY,
     MAX_REASONS,
     BuiltDecisions,
-    InvalidFacts,
     Reason,
     RequestStream,
     build_decisions_request,
@@ -49,8 +55,8 @@ from panoptes.learning.decisions_request import (
 )
 from panoptes.learning.forgetting import _cut
 from panoptes.learning.producers import Produced
-from panoptes.model.base import ErrorKind, Provider, ProviderError, Usage
-from panoptes.model.spend import Budget, Gate, triage_gate
+from panoptes.model.base import Provider
+from panoptes.model.spend import Gate, triage_gate
 from panoptes.pipeline.redact import Redactor
 from panoptes.store import facts as facts_store
 from panoptes.store.facts import FULL, MAX_FACTS, SUGGESTION, Fact, normalised
@@ -78,6 +84,7 @@ from panoptes.triage.privacy import (
 __all__ = [
     "ALREADY",
     "CAPPED",
+    "DEADLINE_MARGIN_S",
     "DRY_RUN",
     "FULL",
     "GONE",
@@ -107,9 +114,6 @@ SINCE = "learning.decisions_since"
 JOB = "learning"
 # One request a source, each up to the model's time-out, one after another.
 DECISIONS_SECONDS = 1800.0
-# A source is sent only while one more time-out and this much besides still fit, so that the night
-# ends by itself and keeps what it found rather than being stopped from outside.
-DEADLINE_MARGIN_S = 60
 _ACTIONS = ("resolved", "muted", "ignored")
 
 WHY = (
@@ -131,36 +135,32 @@ UNDO_REMOVED = "This fact has already been removed."
 UNDO_CHANGED = "This fact has been edited since, so it has been kept."
 
 
-class _Stop(Exception):
-    """Nothing more is to be sent tonight."""
-
-
-class _Skip(Exception):
-    """This host's request failed in a way that may be its own, so the next host is asked."""
-
-
-# Failures that may come of one host's request, such as a body too large or one too slow to
-# answer, rather than of the provider or the key, which would fail every host alike.
-_ONE_HOST: frozenset[ErrorKind] = frozenset({"refused_request", "bad_response", "timeout"})
-# A failure that may be one host's, met this many times running, is most likely the provider's or
-# the model's settings, and would only be paid for again by every host left.
-SKIPS_IN_A_ROW = 2
-
-
-def _int(value: object) -> int | None:
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
+WORDING = Wording(
+    one_unanswerable=(
+        "The model provider could not answer one host's reasons (%s); the other hosts are still "
+        "asked."
+    ),
+    unreachable=(
+        "The model provider could not be reached (%s), so learning from the owner's reasons "
+        "stopped for the night."
+    ),
+    spend_busy="The record of spending was busy, so no reasons were sent to learn from.",
+    capped="The monthly spending cap left no room to learn from the owner's reasons.",
+    unreadable="The model's answer about the owner's reasons could not be read.",
+    out_of_time=(
+        "Learning from the owner's reasons ran out of time; the hosts left wait for a later night."
+    ),
+    room_used="Today's suggested facts are already offered; the hosts left wait for a later night.",
+    skips_in_a_row=(
+        "The model provider refused more than one host's reasons in a row, so learning from them "
+        "stopped for the night."
+    ),
+    one_failed="learning from one host's reasons",
+)
 
 
 def _count(n: int) -> str:
     return "1 reason" if n == 1 else f"{n} reasons"
-
-
-@asynccontextmanager
-async def _write_locked(engine: AsyncEngine) -> AsyncIterator[AsyncConnection]:
-    # The markers of every source are one row, read and then written.
-    async with engine.connect() as conn, conn.begin():
-        await conn.exec_driver_sql("BEGIN IMMEDIATE")
-        yield conn
 
 
 async def _markers(conn: AsyncConnection) -> dict[int, int]:
@@ -176,7 +176,7 @@ async def _markers(conn: AsyncConnection) -> dict[int, int]:
         return {}
     found: dict[int, int] = {}
     for key, value in held.items():
-        ms = _int(value)
+        ms = int_or_none(value)
         if isinstance(key, str) and key.isdecimal() and ms is not None:
             found[int(key)] = ms
     return found
@@ -270,14 +270,6 @@ def _known(held: Sequence[Fact], source_id: int, stream_ids: Sequence[int]) -> l
     return found + facts_store.chosen(held, source_id, None, left)
 
 
-def _closed(gate: Gate) -> str:
-    if gate.reason == "dry_run":
-        return DRY_RUN
-    if gate.reason == "capped":
-        return CAPPED
-    return NO_MODEL
-
-
 class Decisions:
     name = "decisions"
     kind = KIND
@@ -300,7 +292,9 @@ class Decisions:
         async with engine.connect() as conn:
             gate = await triage_gate(conn, self.box, now_ms)
             if not gate.available:
-                return Produced(skipped=_closed(gate))
+                return Produced(
+                    skipped=closed_sentence(gate, no_model=NO_MODEL, dry_run=DRY_RUN, capped=CAPPED)
+                )
             held = await held_secrets(conn, self.box)
             names = await source_names(conn)
         if gate.preset is None or gate.job is None or gate.model is None:
@@ -316,47 +310,23 @@ class Decisions:
             now_ms,
         )
         needed = gate.settings.timeout_seconds + DEADLINE_MARGIN_S
-        skipped = 0
+
+        async def has_room() -> bool:
+            async with engine.connect() as conn:
+                return await room(conn, KIND, now_ms) != 0
+
         try:
             # The host that has waited longest first, one never asked before any, so that a host
             # whose facts were crowded out by the cap is not crowded out by the same hosts again.
-            for source_id in sorted(reasons, key=lambda key: (held_markers.get(key, -1), key)):
-                if deadline - self.clock() < needed:
-                    logger.info(
-                        "Learning from the owner's reasons ran out of time; the hosts left wait "
-                        "for the next night."
-                    )
-                    break
-                async with engine.connect() as conn:
-                    full = await room(conn, KIND, now_ms) == 0
-                if full:
-                    # Asked now, its facts could not be offered, and would be paid for again.
-                    logger.info(
-                        "Today's suggested facts are already offered; the hosts left wait for the "
-                        "next night."
-                    )
-                    break
-                try:
-                    await night.ask(source_id, reasons[source_id])
-                except _Stop:
-                    break
-                except _Skip:
-                    # Its marker stays, so it goes first again on a later night; were the night
-                    # to stop here, it would hold up every other host until its reasons aged out.
-                    skipped += 1
-                    if skipped >= SKIPS_IN_A_ROW:
-                        logger.warning(
-                            "The model provider refused more than one host's reasons in a row, so "
-                            "learning from them stopped for the night."
-                        )
-                        break
-                    continue
-                except Exception as exc:
-                    # What the hosts before it gave is kept, as it was offered as their markers
-                    # moved, and its own marker stays, so it is asked again on a later night.
-                    log_unexpected(logger, "learning from one host's reasons", exc)
-                    continue
-                skipped = 0
+            await in_turn(
+                sorted(reasons, key=lambda key: (held_markers.get(key, -1), key)),
+                lambda source_id: night.ask(source_id, reasons[source_id]),
+                clock=self.clock,
+                deadline=deadline,
+                needed=needed,
+                has_room=has_room,
+                wording=WORDING,
+            )
         finally:
             with contextlib.suppress(Exception):
                 await night.provider.aclose()
@@ -381,11 +351,11 @@ class _Night:
         self.redactor = redactor
         self.names = names
         self.now_ms = now_ms
-        self.budget = Budget()
+        self.calls = ModelCalls(engine, gate, provider, now_ms, job=JOB, wording=WORDING)
 
     async def ask(self, source_id: int, reasons: Sequence[Reason]) -> None:
-        """Send one source's request and offer the facts it gives. Raises `_Stop` when nothing
-        more is to be sent, and `_Skip` when this host's request failed in a way that may be its
+        """Send one source's request and offer the facts it gives. Raises `Stop` when nothing
+        more is to be sent, and `Skip` when this host's request failed in a way that may be its
         own."""
         wanted = sorted({r.stream_id for r in reasons if r.stream_id is not None})
         async with self.engine.connect() as conn:
@@ -430,7 +400,9 @@ class _Night:
                     "were not sent to learn from."
                 )
                 return
-        found, call_id = await self._send(built)
+        found, call_id = await self.calls.send(
+            built.request, functools.partial(parse_facts, labels=built.streams)
+        )
         try:
             await self._keep(source_id, host, listed, built, found or [], call_id, placeholders)
         except OperationalError:
@@ -440,89 +412,7 @@ class _Night:
             )
             # The database would most likely refuse the next host's answer too, after it had been
             # paid for.
-            raise _Stop from None
-
-    async def _send(self, built: BuiltDecisions) -> tuple[list[tuple[str, int | None]] | None, int]:
-        """The facts the answer gives, or None for an answer that cannot be read, and the call's
-        id."""
-        sent = built.request
-        request_bytes = (
-            len(sent.fixed.encode())
-            + len(sent.data.encode())
-            + len(json.dumps(sent.schema).encode())
-        )
-        gate = self.gate
-        try:
-            async with self.engine.connect() as conn:
-                call_id = await self.budget.reserve(
-                    conn,
-                    job=JOB,
-                    gate=gate,
-                    request_bytes=request_bytes,
-                    max_tokens=sent.max_tokens,
-                    stream_id=None,
-                    run_id=None,
-                    now_ms=self.now_ms,
-                )
-        except OperationalError:
-            logger.warning(
-                "The record of spending was busy, so no reasons were sent to learn from."
-            )
-            raise _Stop from None
-        if call_id is None:
-            logger.info("The monthly spending cap left no room to learn from the owner's reasons.")
-            raise _Stop
-        body = sent.data if gate.settings.keep_request_bodies else None
-        outcome, usage = "error", None
-        found = None
-        try:
-            try:
-                reply = await self.provider.complete(sent)
-            except ProviderError as error:
-                outcome, usage = error.kind, error.usage
-                # The model's status is triage's to report, so this is only logged.
-                if error.kind in _ONE_HOST:
-                    logger.warning(
-                        "The model provider could not answer one host's reasons (%s); the other "
-                        "hosts are still asked.",
-                        error.kind,
-                    )
-                    raise _Skip from None
-                logger.warning(
-                    "The model provider could not be reached (%s), so learning from the owner's "
-                    "reasons stopped for the night.",
-                    error.kind,
-                )
-                raise _Stop from None
-            usage = reply.usage
-            outcome = reply.stop if reply.stop != "done" else "invalid"
-            if reply.stop == "done":
-                try:
-                    found = parse_facts(reply.text, built.streams)
-                except InvalidFacts:
-                    found = None
-                if found is not None:
-                    outcome = "ok"
-        finally:
-            # Shielded, so that a night stopped from outside still settles what it reserved.
-            await asyncio.shield(self._settle(call_id, outcome, usage, body))
-        if found is None:
-            logger.info("The model's answer about the owner's reasons could not be read.")
-        return found, call_id
-
-    async def _settle(
-        self, call_id: int, outcome: str, usage: Usage | None, body: str | None
-    ) -> None:
-        for attempt in range(2):
-            try:
-                async with self.engine.connect() as conn:
-                    await self.budget.settle(conn, call_id, outcome=outcome, usage=usage, body=body)
-            except OperationalError:
-                if attempt == 0:
-                    continue
-                # The reservation stays as the call's cost, which is never less than it was.
-                logger.warning("A call to the model could not be settled; its reservation stays.")
-            return
+            raise Stop from None
 
     async def _keep(
         self,
@@ -539,7 +429,7 @@ class _Night:
         refused: Counter[str] = Counter()
         proposed: list[Proposed] = []
         seen: set[tuple[str, int | None]] = set()
-        async with _write_locked(self.engine) as conn:
+        async with write_locked(self.engine) as conn:
             open_streams = set(
                 await conn.scalars(
                     select(streams.c.id).where(
@@ -579,8 +469,8 @@ class _Night:
                 # are known and the rest find room. The oldest marker goes first, so the hosts
                 # offered tonight do not crowd it out again.
                 logger.info(
-                    "Today's room for suggested facts ran out, so one host's reasons wait for the "
-                    "next night."
+                    "Today's room for suggested facts ran out, so one host's reasons wait for a "
+                    "later night."
                 )
             else:
                 # Moved whatever the answer, so that a reply that cannot be used is not paid for
@@ -608,9 +498,9 @@ async def _open_facts(conn: AsyncConnection) -> set[tuple[int | None, str, int |
         if isinstance(proposal, dict) and isinstance(proposal.get("text"), str):
             found.add(
                 (
-                    _int(proposal.get("source_id")),
+                    int_or_none(proposal.get("source_id")),
                     normalised(proposal["text"]),
-                    _int(proposal.get("stream_id")),
+                    int_or_none(proposal.get("stream_id")),
                 )
             )
     return found
@@ -656,7 +546,10 @@ class FactAddition:
     ) -> dict[str, Any]:
         proposal = suggestion.proposal
         text = proposal.get("text")
-        source_id, stream_id = _int(proposal.get("source_id")), _int(proposal.get("stream_id"))
+        source_id, stream_id = (
+            int_or_none(proposal.get("source_id")),
+            int_or_none(proposal.get("stream_id")),
+        )
         if not isinstance(text, str) or source_id is None:
             raise NotApplicable(REFUSED)
         if stream_id is not None:

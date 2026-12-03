@@ -7,9 +7,9 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.crypto import SecretBox
 from panoptes.db.schema import facts, settings, sources, streams, suggestions
+from panoptes.learning.calls import write_locked
 from panoptes.learning.forgetting import GONE_FIRST, _cut, source_watched, watched
 from panoptes.learning.producers import PRODUCER_SECONDS, Produced
-from panoptes.learning.rhythms import _write_locked
 from panoptes.model.spend import triage_gate
 from panoptes.store.facts import MAX_FACTS
 from panoptes.store.facts import count as fact_count
@@ -211,7 +211,7 @@ async def _unused(
 async def _mark(engine: AsyncEngine, box: SecretBox, now_ms: int) -> int | None:
     """Keep the marker and give its start: restarted on a night a model can be used after a gap,
     deleted on one it cannot. It reads the gate only, and nothing is sent to a model."""
-    async with _write_locked(engine) as conn:
+    async with write_locked(engine) as conn:
         if not (await triage_gate(conn, box, now_ms)).available:
             await conn.execute(delete(settings).where(settings.c.key == SINCE))
             return None

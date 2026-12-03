@@ -306,8 +306,11 @@ def model_problem(text: str, redactor: Redactor | None = None) -> str | None:
 
 def _unmarked(text: str) -> str:
     """`text` with every combining mark taken off its letter, for the word check alone: a mark can
-    hide a word from it (struck through, or with an accent) and still leave the word readable. The
-    fact is kept with its marks, since an accent is part of honest words in many languages."""
+    hide a word from it (struck through, enclosed or with an accent) and still leave the word
+    readable. The fact is kept with its marks, since an accent is part of honest words in many
+    languages."""
     return "".join(
-        char for char in unicodedata.normalize("NFKD", text) if unicodedata.category(char) != "Mn"
+        char
+        for char in unicodedata.normalize("NFKD", text)
+        if unicodedata.category(char) not in ("Mn", "Me")
     )
