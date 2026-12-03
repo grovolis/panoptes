@@ -171,6 +171,11 @@ def downgrade() -> None:
     # Lost: the quiet hours, the record of which hours of a stream were read whole, the quiet hours
     # a restore was holding for a stream not listed yet, and which issues the hours were holding.
     # The issues are kept as they were, with their rows and their ids.
+    # Rhythm suggestions go too, whatever their status: an upgrade again gives the hours' ids out
+    # afresh, and Undo of an accepted one would remove whichever hours then held its id. The mark
+    # of when rhythms began keeping history goes with the read hours it vouched for.
+    op.execute("DELETE FROM suggestions WHERE kind = 'quiet_hours'")
+    op.execute("DELETE FROM settings WHERE key = 'learning.rhythms_since_ms'")
     op.drop_column("pending_streams", "quiet_hours")
     op.drop_table("stream_read_hours")
     _remake_issues(quiet=False)

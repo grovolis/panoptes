@@ -819,6 +819,49 @@ def test_migration_0023_adds_quiet_hours_and_downgrading_removes_them_keeping_th
     assert current_revision(db) == "0023"
 
 
+def test_downgrading_0023_forgets_rhythm_suggestions_and_their_history_marker(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to_head(db, KEY)
+    suggestion = (
+        "INSERT INTO suggestions (kind, dedupe_key, title, why, proposal, evidence, status, "
+        "applied, created_ms) VALUES (?, ?, 't', 'w', '{}', '{}', ?, ?, 1)"
+    )
+    hours = (
+        "INSERT INTO quiet_hours (source_id, weekdays, start_minute, minutes, created_ms, origin)"
+        " VALUES (1, 127, 90, 120, 1, ?)"
+    )
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute(
+            "INSERT INTO sources (kind, name, config, created_ms, learning_until_ms)"
+            " VALUES ('docker_local', 'alpha', '{}', 1, 1)"
+        )
+        conn.execute(hours, ("suggestion",))
+        for kind, key, status, applied in (
+            ("quiet_hours", "stream:1", "accepted", '{"quiet_hours_id": 1}'),
+            ("quiet_hours", "stream:2", "open", None),
+            ("stale_rule", "rule:1", "open", None),
+        ):
+            conn.execute(suggestion, (kind, key, status, applied))
+        conn.execute("INSERT INTO settings (key, value) VALUES ('learning.rhythms_since_ms', '1')")
+    command.downgrade(_config(db, KEY), "0022")
+    with closing(sqlite3.connect(db)) as conn:
+        assert conn.execute("SELECT kind FROM suggestions").fetchall() == [("stale_rule",)]
+        assert (
+            conn.execute(
+                "SELECT value FROM settings WHERE key = 'learning.rhythms_since_ms'"
+            ).fetchall()
+            == []
+        )
+    upgrade_to_head(db, KEY)
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute(hours, ("owner",))
+        assert conn.execute("SELECT id FROM quiet_hours").fetchall() == [(1,)]
+        # No Undo is left that could remove the owner's hours by the id they now reuse.
+        assert conn.execute("SELECT kind FROM suggestions").fetchall() == [("stale_rule",)]
+
+
 def test_downgrading_0021_keeps_a_lapsed_suggestion_as_dismissed(tmp_path: Path) -> None:
     db = tmp_path / "panoptes.db"
     upgrade_to_head(db, KEY)
