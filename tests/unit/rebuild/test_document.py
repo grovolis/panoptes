@@ -625,8 +625,7 @@ FACTS = (
 
 
 def with_facts(*facts: FactEntry) -> dict[str, Any]:
-    data = copy.deepcopy(mapping(dataclasses.replace(sample(), facts=facts)))
-    return data
+    return mapping(dataclasses.replace(sample(), facts=facts))
 
 
 def test_facts_are_written_only_when_there_are_some() -> None:
@@ -709,11 +708,14 @@ def test_a_fact_is_checked_as_the_owner_is() -> None:
     assert read_document(dump(data)).facts[0].text.startswith("Never alert")
 
 
-@pytest.mark.parametrize("value", ["a fact", {"text": "x"}, 5, ["nope"]])
-def test_facts_must_be_a_list_of_objects(value: object) -> None:
+@pytest.mark.parametrize(
+    ("value", "place"),
+    [("a fact", "facts"), ({"text": "x"}, "facts"), (5, "facts"), (["nope"], "facts[0]")],
+)
+def test_facts_must_be_a_list_of_objects(value: object, place: str) -> None:
     data = with_facts(*FACTS)
     data["facts"] = value
-    assert [p.place for p in refused(dump(data))] in (["facts"], ["facts[0]"])
+    assert [p.place for p in refused(dump(data))] == [place]
 
 
 def test_a_bad_fact_is_not_repeated() -> None:
