@@ -43,21 +43,21 @@ Each owner-facing document makes promises that a change to the code it covers mu
 - `cli.py` is the entry point. `healthcheck`, `healthcheck agent` and `version` import almost nothing, and `agent` imports only `panoptes.agent` and `privileges.py`; everything else goes through `commands.py` (`hub`, `run-once`, `status`, `doctor`, `reset-password`, `reset-2fa`, `export-config`, `import-config`).
 - `config.py` reads the `PANOPTES_*` settings; `crypto.py` seals secrets with the key from `PANOPTES_SECRET_KEY` or `secret.key`; `privileges.py` leaves root; `backup.py`, `nightly.py`, `doctor.py` and `recovery.py` are the copies, the nightly step, `panoptes doctor` and the two reset commands.
 - `agent/` is the read-only relay that runs on a watched Docker host: its identity (`keys.py`), the relay (`relay.py`), serving it (`serve.py`), the protocol shared with the hub (`protocol.py`) and the Compose snippet (`snippet.py`).
-- `api/` is the HTTP app (`app.py`'s `create_app` and the lifespan). The middleware, outermost first, is `headers.py`, `forwarded.py` and `guard.py`; the rest are routes, one module for each area.
+- `api/` is the HTTP app (`app.py`'s `create_app` and the lifespan). The middleware, outermost first, is `headers.py`, `forwarded.py` and `guard.py`; the rest are routes, one module for each area; `facts.py` is the owner's facts.
 - `auth/` holds the credential primitives (passwords, TOTP, recovery codes, throttling, sessions, passkeys, proxy settings), none of which touch the database.
 - `db/` is the engine, `schema.py`, the Alembic migrations and `migrate.py`, which copies the database before an upgrade and refuses one it does not know.
-- `store/` is every read and write of the database, one module for each area; the routes and the pipeline go through it.
+- `store/` is every read and write of the database, one module for each area; the routes and the pipeline go through it; `facts.py` keeps the facts, the checks an owner's or a model's fact must pass and the choice of those a request carries.
 - `sources/` is what the watcher reads: the `Source` contract (`base.py`), Docker, an agent-read Docker host, Home Assistant, and `local.py`, which opens them from the database and keeps them in step (`LiveSources`).
 - `pipeline/` turns log lines into issues: normalising, redaction (`redact.py` and `redaction/`), fingerprints, candidate selection, observations, maintenance detection, the issue lifecycle, `runner.py` (one pass) and `scheduler.py`.
 - `triage/` asks the model about issues: requests, the parser, severity, the Strict privacy level, the topic tidy-up, assessments on demand and dry runs.
 - `model/` is the provider layer: presets, the Anthropic and OpenAI-compatible adapters, the spend budget and the model's status.
 - `digest/` is the daily digest; `notify/` is alerts, notices, the courier, rendering, Apprise and the heartbeat.
-- `learning/` is what the nightly step proposes to the owner: the producers that look for suggestions, one module each (`forgetting.py`, `calibration.py`, `rhythms.py`) listed in `registry.py` and run by `producers.py`, stored by `store/suggestions.py`.
+- `learning/` is what the nightly step proposes to the owner: the producers that look for suggestions, one module each (`forgetting.py`, `calibration.py`, `rhythms.py`, `stale_facts.py` for facts no longer sent, `decisions.py` for facts proposed from the owner's reasons, with `decisions_request.py` building and parsing its request) listed in `registry.py` and run by `producers.py`, stored by `store/suggestions.py`; `task.py` runs them in a task beside the notifier.
 - `rebuild/` is the configuration file that rebuilds a hub: the document, export and restore.
 
 ### Web app (`web/`)
 
-TypeScript, Preact and Vite. `npm run build` writes `web/dist`, which the hub serves when `PANOPTES_WEB_DIR` points at it. `src/api.ts` is the one place that calls the hub; `app.tsx` chooses the screen and `router.ts` the page; each page has its own directory (`dashboard/`, `issues/`, `hosts/`, `logs/`, `digests/`, `rules/`, `learning/`, `settings/`, `setup/`, `auth/`); `ui.tsx` holds the shared pieces and `style.css` the design tokens and every style, which `tokens.test.ts` holds to the design.
+TypeScript, Preact and Vite. `npm run build` writes `web/dist`, which the hub serves when `PANOPTES_WEB_DIR` points at it. `src/api.ts` is the one place that calls the hub; `app.tsx` chooses the screen and `router.ts` the page; each page has its own directory (`dashboard/`, `issues/`, `hosts/`, `logs/`, `digests/`, `rules/`, `learning/` with the facts panel in `facts.tsx`, `settings/`, `setup/`, `auth/`); `ui.tsx` holds the shared pieces and `style.css` the design tokens and every style, which `tokens.test.ts` holds to the design.
 
 ### Tests (`tests/`)
 

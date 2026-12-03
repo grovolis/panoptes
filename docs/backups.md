@@ -106,7 +106,7 @@ Quiet hours are in the file, on their host or their stream, whether you set them
 
 Each entry gives its `days` (`mon` to `sun`), its `start` and its `minutes`. Write a start time you add by hand in quotes, as in `start: "22:00"`, as you would `digest_time`, since YAML reads a time such as `22:00` without them as a number, which is refused. Panoptes 0.1.0 refuses a file that holds quiet hours, so restore such a file into a hub of a later version.
 
-Facts are in the file too, each with its host and stream, whether you wrote them or accepted them from a suggestion, and a restore makes them all yours. Panoptes 0.1.0 refuses a file that holds facts, as it does one that holds quiet hours, so restore such a file into a hub of a later version.
+Facts are in the file too, each with the host and stream it is about, if any, whether you wrote them or accepted them from a suggestion, and a restore makes them all yours. Panoptes 0.1.0 refuses a file that holds facts, as it does one that holds quiet hours, so restore such a file into a hub of a later version.
 
 It is YAML, and starts with two comments saying which version wrote it and that it holds no secret. An example, shortened (a real file lists every setting, one to a line):
 

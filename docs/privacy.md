@@ -9,7 +9,7 @@ Nothing is sent to a model until you choose a provider for triage and, if it nee
 Once a provider is set up, a pass of the pipeline sends one request for each stream that has something to assess, containing:
 
 - the notes you wrote about your setup, if any;
-- the facts on the Learning page that concern the stream, its host or the whole hub, at most 2 KiB of them, hidden by the privacy level as your notes are. Under Strict they are sent with their addresses and hostnames hidden, and the name of every source in one is hidden as in a topic;
+- the facts on the Learning page that concern the stream, its host or the whole hub, at most 2 KiB of them as you wrote them, hidden by the privacy level as your notes are. Under Strict they are sent with their addresses and hostnames hidden, and the name of every source in one is hidden as in a topic;
 - the stream's source, name and image;
 - for each problem, its kind, title, level, counts, times, and a few sample lines, and the changes recorded on the stream, such as a new image;
 - the topics the model gave problems anywhere on the hub that are still open, at most 60, so that it names one problem the same way twice wherever it happens: words a model wrote after reading the logs of any source, so each is redacted and hidden by the privacy level as any other text is, and under Strict the name of every source in one is hidden as the source's own is;
