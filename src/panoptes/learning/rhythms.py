@@ -182,19 +182,18 @@ async def _ready(conn: AsyncConnection, now_ms: int, zone: tzinfo) -> bool:
     return await _retained(conn) and since is not None and since <= _window(now_ms, zone).lo_ms
 
 
-def _search(busy: set[int], bases: list[list[int]], minimum: int) -> tuple[int, int, int] | None:
-    """The shortest run of local hours with a burst in at least `minimum` of its occurrences, as
-    (start, hours, occurrences); ties go to the most occurrences, then the earliest start.
-    `bases[start]` holds the first local hour of each occurrence of a run beginning at `start`."""
+def _search(busy: set[int], bases: list[list[int]], minimum: int) -> list[tuple[int, int, int]]:
+    """Every run of local hours with a burst in at least `minimum` of its occurrences, as
+    (start, hours, occurrences), shortest first, then the most occurrences, then the earliest
+    start. `bases[start]` holds the first local hour of each occurrence of a run beginning at
+    `start`."""
+    found = []
     for length in range(1, MAX_SLOT_HOURS + 1):
-        best: tuple[int, int, int] | None = None
         for start, firsts in enumerate(bases):
             count = sum(any(f + k in busy for k in range(length)) for f in firsts)
-            if count >= minimum and (best is None or count > best[2]):
-                best = (start, length, count)
-        if best is not None:
-            return best
-    return None
+            if count >= minimum:
+                found.append((start, length, count))
+    return sorted(found, key=lambda run: (run[1], -run[2], run[0]))
 
 
 def _daily_bases(window: _Window) -> tuple[list[list[int]], int]:
@@ -228,16 +227,28 @@ def _judge_one(
     window: _Window, held: _Stream, places: dict[int, tuple[int, int]]
 ) -> _Rhythm | None:
     busy = {places[hour][0] for hour in held.candidates if _busy(held, hour) and hour in places}
-    weekly = False
-    bases, first_day = _daily_bases(window)
-    found = _search(busy, bases, DAILY_MIN)
-    if found is None:
-        weekly = True
-        bases, first_day = _weekly_bases(window)
-        found = _search(busy, bases, WEEKLY_MIN)
-    if found is None:
-        return None
-    start, length, count = found
+    for weekly, (bases, first_day), minimum in (
+        (False, _daily_bases(window), DAILY_MIN),
+        (True, _weekly_bases(window), WEEKLY_MIN),
+    ):
+        for start, length, count in _search(busy, bases, minimum):
+            found = _fits(window, held, places, weekly, bases, first_day, start, length, count)
+            if found is not None:
+                return found
+    return None
+
+
+def _fits(
+    window: _Window,
+    held: _Stream,
+    places: dict[int, tuple[int, int]],
+    weekly: bool,
+    bases: list[list[int]],
+    first_day: int,
+    start: int,
+    length: int,
+    count: int,
+) -> _Rhythm | None:
     span = _WEEK_HOURS if weekly else _DAY_HOURS
     # The occurrence before the period's first can spill into it, past midnight or the week's end.
     firsts = [bases[start][0] - span, *bases[start]]

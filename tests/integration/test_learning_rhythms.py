@@ -245,6 +245,17 @@ async def test_the_shortest_slot_wins_then_the_most_days_then_the_earliest(
     assert (found[earliest]["slot_start_minute"], found[earliest]["days"]) == (120, 5)
 
 
+async def test_a_longer_slot_wins_when_the_shortest_has_noise_outside(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    # 02:00 alone holds five days but leaves the 03:00 bursts outside, six of 21 candidates.
+    bursts = [at(now, days, 2) for days in (1, 2, 3, 4, 5)] + [at(now, 6, 3), at(now, 7, 3)]
+    await rhythm(seed, now, bursts)
+    [only] = await proposed(engine, now)
+    assert only.proposal == {"weekdays": 127, "start_minute": 90, "minutes": 180}
+    assert (only.evidence["slot_hours"], only.evidence["days"]) == (2, 7)
+
+
 async def test_a_weekly_burst_suggests_weekly_quiet_hours(
     engine: AsyncEngine, seed: Seed, now: int
 ) -> None:
