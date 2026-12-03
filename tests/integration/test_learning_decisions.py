@@ -419,7 +419,7 @@ async def test_a_marker_that_cannot_be_read_reads_seven_days(
     assert (await markers(engine))[str(ids["source"])] == now - H
 
 
-async def test_sources_are_sent_one_at_a_time_in_id_order(
+async def test_sources_without_markers_are_sent_one_at_a_time_in_id_order(
     engine: AsyncEngine, box: SecretBox, seed: Seed, now: int, provider: FakeAnthropic
 ) -> None:
     await configure(engine, box)
@@ -433,6 +433,28 @@ async def test_sources_are_sent_one_at_a_time_in_id_order(
     assert [p.proposal["text"] for p in produced.proposed] == ["One fact.", "Another fact."]
     assert await markers(engine) == {str(first["source"]): now - H, str(other): now - 2 * H}
     assert [c.job for c in await calls(engine)] == ["learning", "learning"]
+
+
+async def test_the_source_with_the_oldest_marker_is_sent_first(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int, provider: FakeAnthropic
+) -> None:
+    await configure(engine, box)
+    first = await setup_one(seed, now, "From the first.")
+    second = await seed.source("box")
+    issue_id = await issue(seed, second, await seed.stream(second, "web"), "web <n>")
+    await reason(seed, issue_id, "From the second.", now - 2 * H)
+    third = await seed.source("pi")
+    issue_id = await issue(seed, third, await seed.stream(third, "dns"), "dns <n>")
+    await reason(seed, issue_id, "From the third.", now - 3 * H)
+    # A host that waited longest goes first, so that one crowded out by others is not crowded out
+    # again; one never asked counts as having waited longest of all.
+    async with engine.begin() as conn:
+        await set_setting(
+            conn, SINCE, {str(first["source"]): now - 2 * DAY, str(second): now - 4 * DAY}
+        )
+    provider.script(facts_reply(), facts_reply(), facts_reply())
+    await night(engine, box, now)
+    assert [sent(provider, i)["source"] for i in range(3)] == ["pi", "box", "nas"]
 
 
 # --- what is refused -----------------------------------------------------------------------------
@@ -489,6 +511,26 @@ async def test_under_strict_a_placeholder_is_stored_as_its_value(
     ]
     assert len(long) == 300
     assert ids
+
+
+async def test_under_strict_a_name_hidden_inside_a_word_is_stored_as_the_word(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int, provider: FakeAnthropic
+) -> None:
+    await configure(engine, box, privacy="strict")
+    pi = await seed.source("pi")
+    await seed.source("ha")
+    stream = await seed.stream(pi, "backup")
+    issue_id = await issue(seed, pi, stream, "backup <n> failed")
+    await reason(seed, issue_id, "The disk spins up when a backup happens.", now - H)
+    # The model writes back the reason as it was sent, names hidden inside words and all.
+    provider.script(facts_reply(("The disk shost-1ns up when a backup host-2ppens.", "s1")))
+    produced = await night(engine, box, now)
+    data = sent(provider)
+    assert data["source"] == "host-1"
+    assert data["reasons"][0]["reason"] == "The disk shost-1ns up when a backup host-2ppens."
+    assert [p.proposal["text"] for p in produced.proposed] == [
+        "The disk spins up when a backup happens."
+    ]
 
 
 async def test_a_secret_or_an_empty_fact_is_refused(
@@ -940,6 +982,60 @@ async def test_an_unexpected_failure_keeps_what_the_night_found_before_it(
     produced = await night(engine, box, now)
     assert [p.proposal["text"] for p in produced.proposed] == ["One fact."]
     assert await markers(engine) == {str(ids["first"]): now - H}
+
+
+async def test_an_unexpected_failure_for_one_host_goes_on_to_the_next(
+    engine: AsyncEngine,
+    box: SecretBox,
+    seed: Seed,
+    now: int,
+    provider: FakeAnthropic,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ids = await two_sources(engine, box, seed, now)
+    provider.script(facts_reply(("Another fact.", "")))
+    real = build_decisions_request
+
+    def build(**arguments: Any) -> Any:
+        if arguments["source"] == "nas":
+            raise RuntimeError("synthetic")
+        return real(**arguments)
+
+    monkeypatch.setattr(decisions, "build_decisions_request", build)
+    produced = await night(engine, box, now)
+    assert [sent(provider)["source"]] == ["box"]
+    assert [p.proposal["text"] for p in produced.proposed] == ["Another fact."]
+    assert await markers(engine) == {str(ids["second"]): now - 2 * H}
+
+
+@pytest.mark.parametrize("failing", ["offer_counted", "_advance"])
+async def test_a_reply_that_cannot_be_recorded_offers_nothing_and_stops_the_night(
+    engine: AsyncEngine,
+    box: SecretBox,
+    seed: Seed,
+    now: int,
+    provider: FakeAnthropic,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    failing: str,
+) -> None:
+    await two_sources(engine, box, seed, now)
+    provider.script(facts_reply(("One fact.", "s1")), facts_reply(("Another fact.", "")))
+
+    async def locked(*arguments: Any, **keywords: Any) -> Any:
+        raise sa.exc.OperationalError("INSERT", {}, Exception("database is locked"))
+
+    monkeypatch.setattr(decisions, failing, locked)
+    with caplog.at_level(logging.WARNING, logger="panoptes"):
+        produced = await night(engine, box, now)
+    assert produced.proposed == []
+    assert await suggestions(engine) == []
+    assert await markers(engine) is None
+    # The call was settled, and no second was paid for while the database would not take it.
+    [call] = await calls(engine)
+    assert call.outcome == "ok"
+    assert len(provider.requests) == 1
+    assert "could not be recorded" in caplog.text
 
 
 async def test_a_cancelled_send_is_still_settled(

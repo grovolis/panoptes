@@ -101,7 +101,8 @@ logger = logging.getLogger(__name__)
 
 KIND = "fact"
 LOOKBACK_DAYS = 7
-# {source id: ms}: the newest reason of each source that a provider has answered a request about.
+# {source id: ms}: for each source, the newest reason of the last request a provider answered whose
+# facts all found room (or that gave none that could be used); reasons after it are sent next.
 SINCE = "learning.decisions_since"
 JOB = "learning"
 # One request a source, each up to the model's time-out, one after another.
@@ -280,7 +281,8 @@ class Decisions:
     async def __call__(self, engine: AsyncEngine, now_ms: int) -> Produced:
         deadline = self.clock() + self.timeout_s
         async with engine.connect() as conn:
-            reasons = await _reasons(conn, await _markers(conn), now_ms)
+            held_markers = await _markers(conn)
+            reasons = await _reasons(conn, held_markers, now_ms)
         if not reasons:
             return Produced()
         async with engine.connect() as conn:
@@ -303,7 +305,9 @@ class Decisions:
         )
         needed = gate.settings.timeout_seconds + DEADLINE_MARGIN_S
         try:
-            for source_id in sorted(reasons):
+            # The host that has waited longest first, one never asked before any, so that a host
+            # whose facts were crowded out by the cap is not crowded out by the same hosts again.
+            for source_id in sorted(reasons, key=lambda key: (held_markers.get(key, -1), key)):
                 if deadline - self.clock() < needed:
                     logger.info(
                         "Learning from the owner's reasons ran out of time; the hosts left wait "
@@ -324,9 +328,10 @@ class Decisions:
                 except _Stop:
                     break
                 except Exception as exc:
-                    # What the hosts before it gave is kept: it was offered as their markers moved.
+                    # What the hosts before it gave is kept, as it was offered as their markers
+                    # moved, and its own marker stays, so it is asked again on a later night.
                     log_unexpected(logger, "learning from one host's reasons", exc)
-                    break
+                    continue
         finally:
             with contextlib.suppress(Exception):
                 await night.provider.aclose()
@@ -404,9 +409,12 @@ class _Night:
             await self._keep(source_id, host, listed, built, found or [], call_id, placeholders)
         except OperationalError:
             logger.warning(
-                "What one host's reasons taught could not be recorded; they are sent again next "
-                "night."
+                "What one host's reasons taught could not be recorded, so learning stopped for the "
+                "night; they are sent again on a later night."
             )
+            # The database would most likely refuse the next host's answer too, after it had been
+            # paid for.
+            raise _Stop from None
 
     async def _send(self, built: BuiltDecisions) -> tuple[list[tuple[str, int | None]] | None, int]:
         """The facts the answer gives, or None for an answer that cannot be read, and the call's
@@ -512,7 +520,7 @@ class _Night:
             for raw, stream_id in found:
                 # Revealed before the check, so that the length and the secrets are judged on
                 # what would be stored.
-                text = raw if placeholders is None else placeholders.reveal(raw)
+                text = raw if placeholders is None else placeholders.reveal_in_words(raw)
                 problem = model_problem(text, self.redactor)
                 if problem is not None:
                     refused[problem] += 1
@@ -533,8 +541,10 @@ class _Night:
                 )
             outcome = await offer_counted(conn, KIND, proposed, self.now_ms)
             if outcome.crowded:
-                # Left where it was, the marker has the reasons sent again tomorrow, when the
-                # facts already offered are known and the rest find room.
+                # Left where it was, the marker has the reasons sent again, in a new request, on a
+                # later night while they are less than a week old, when the facts already offered
+                # are known and the rest find room. The oldest marker goes first, so the hosts
+                # offered tonight do not crowd it out again.
                 logger.info(
                     "Today's room for suggested facts ran out, so one host's reasons wait for the "
                     "next night."
