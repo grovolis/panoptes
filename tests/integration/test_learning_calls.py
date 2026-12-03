@@ -251,6 +251,6 @@ async def test_with_no_room_nothing_is_asked() -> None:
 
 async def test_past_the_deadline_nothing_more_is_asked() -> None:
     asked, ask = asker()
-    # Each key asked takes 50 s of the 100 left, so after the first less than `needed` is left.
+    # Each key asked takes 50 s of the 100 left, so after the second less than `needed` is left.
     await turn(["a", "b", "c"], ask, clock=lambda: 50.0 * len(asked))
     assert asked == ["a", "b"]

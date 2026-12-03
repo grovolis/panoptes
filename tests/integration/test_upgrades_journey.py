@@ -267,9 +267,5 @@ async def test_an_upgrade_from_a_changed_stream_to_fact_changes_and_back(
 
     # 9. The secret in the new warning is in nothing the hub said, logged or sent.
     assert SECRET not in "".join(bodies)
-    # The sqlite driver logs every value it binds at DEBUG, which is what is stored rather than
-    # what the hub says; as in the facts journey, what is asked of is what the hub itself logs.
-    assert SECRET not in "".join(
-        r.getMessage() for r in caplog.records if not r.name.startswith("aiosqlite")
-    )
+    assert SECRET not in "".join(r.getMessage() for r in caplog.records)
     assert all(SECRET not in json.dumps(r.json) for r in provider.requests)
