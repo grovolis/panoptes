@@ -47,9 +47,9 @@ _WEEK_HOURS = 7 * _DAY_HOURS
 _PLURALS = ("Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays", "Sundays")
 
 HELD = (
-    "Its alerts in those hours would wait until they end, and a problem that stops by then would "
-    "be resolved without one. Crashes, running out of memory, failing health checks and losing "
-    "contact would still alert at once."
+    "Its alerts in those hours would wait until they end, and a problem not seen in their last "
+    "quarter of an hour would be resolved without one. Crashes, running out of memory, failing "
+    "health checks and losing contact would still alert at once."
 )
 SKIPPED = (
     "Rhythms needs four weeks of history. Keep runs, deliveries and model calls for at least 30 "
@@ -67,6 +67,9 @@ class _Rhythm:
     weekly: bool
     # The slot's first local hour: of the day, or of the week from Monday 00:00 when weekly.
     start: int
+    # The minutes past the local hour at which the slot's UTC hours begin, as in a zone offset by
+    # half an hour or 45 minutes.
+    minute: int
     hours: int
     # Days of the last seven, or weeks of the last four, with a burst in the slot.
     count: int
@@ -78,7 +81,7 @@ class _Rhythm:
 
     @property
     def slot_minute(self) -> int:
-        return self.start % _DAY_HOURS * 60
+        return self.start % _DAY_HOURS * 60 + self.minute
 
     @property
     def proposal(self) -> dict[str, int]:
@@ -111,6 +114,9 @@ class _Window:
         local = datetime.fromtimestamp(hour_ms / 1000, self.zone)
         day = local.date().toordinal()
         return day * _DAY_HOURS + local.hour, day
+
+    def minute(self, hour_ms: int) -> int:
+        return datetime.fromtimestamp(hour_ms / 1000, self.zone).minute
 
 
 def _midnight(day: date, zone: tzinfo) -> int:
@@ -249,7 +255,9 @@ def _judge_one(
         places[h][0] in inside and places[h][1] >= first_day for h in held.problems if h in places
     ):
         return None
-    return _Rhythm(weekly, start, length, count, round(share, 3))
+    occurrences = set(bases[start])
+    minute = next((window.minute(h) for h, (at, _) in places.items() if at in occurrences), 0)
+    return _Rhythm(weekly, start, minute, length, count, round(share, 3))
 
 
 def _places(window: _Window) -> dict[int, tuple[int, int]]:

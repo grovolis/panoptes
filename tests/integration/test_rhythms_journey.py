@@ -167,8 +167,8 @@ async def test_a_nightly_burst_from_history_to_quiet_hours_and_back(
     assert offered["proposal"] == {"weekdays": 127, "start_minute": 90, "minutes": 120}
     assert offered["why"] == (
         "Problems in bursts between 02:00 and 03:00 on 7 of the last 7 days, and quiet at other "
-        "times. Its alerts in those hours would wait until they end, and a problem that stops by "
-        f"then would be resolved without one. {STILL_ALERT}"
+        "times. Its alerts in those hours would wait until they end, and a problem not seen in "
+        f"their last quarter of an hour would be resolved without one. {STILL_ALERT}"
     )
 
     # 3. Accepting sets them, and the Learning page's list shows them.

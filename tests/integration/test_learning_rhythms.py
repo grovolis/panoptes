@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from accounts import Clock
 from panoptes.db import schema
 from panoptes.learning import registry
-from panoptes.learning.rhythms import KIND, RHYTHMS
+from panoptes.learning.rhythms import KIND, RHYTHMS, _Rhythm
 from panoptes.store import quiet_hours
 from panoptes.store.notify import set_notification_settings
 from panoptes.store.settings import set_pipeline_settings
@@ -20,9 +20,9 @@ from panoptes.store.suggestions import APPLIERS, Outcome, Proposed, accept, get,
 from seed import DAY, H, Seed
 
 HELD = (
-    "Its alerts in those hours would wait until they end, and a problem that stops by then would "
-    "be resolved without one. Crashes, running out of memory, failing health checks and losing "
-    "contact would still alert at once."
+    "Its alerts in those hours would wait until they end, and a problem not seen in their last "
+    "quarter of an hour would be resolved without one. Crashes, running out of memory, failing "
+    "health checks and losing contact would still alert at once."
 )
 SKIPPED = (
     "Rhythms needs four weeks of history. Keep runs, deliveries and model calls for at least 30 "
@@ -398,6 +398,63 @@ async def test_local_zone(engine: AsyncEngine) -> None:
     [only] = await proposed(engine, now)
     assert only.proposal == {"weekdays": 127, "start_minute": 90, "minutes": 120}
     assert only.why.startswith("Problems in bursts between 02:00 and 03:00")
+
+
+async def test_a_half_hour_zone(engine: AsyncEngine, seed: Seed, now: int) -> None:
+    # Asia/Kolkata is five and a half hours ahead, so the hour from 20:00 UTC runs from 01:30 to
+    # 02:30 local on the next day.
+    await zone(engine, "Asia/Kolkata")
+    source, stream = await rhythm(seed, now, [at(now, days, 20) for days in (2, 3, 4, 5, 6, 8)])
+    [only] = await proposed(engine, now)
+    assert only.proposal == {"weekdays": 127, "start_minute": 60, "minutes": 120}
+    assert only.title == "Quiet hours for backup, every day 01:00–03:00"
+    assert only.why.startswith("Problems in bursts between 01:30 and 02:30 on 6 of the last 7")
+    assert only.evidence["slot_start_minute"] == 90
+    suggestion_id = await seed.suggestion(
+        KIND,
+        only.dedupe_key,
+        title=only.title,
+        why=only.why,
+        proposal=only.proposal,
+        evidence=only.evidence,
+        source_id=source,
+        stream_id=stream,
+    )
+    decided = await accept(engine, suggestion_id, await revision(engine, suggestion_id), now)
+    assert decided.outcome is Outcome.DONE
+    [made] = await rows(engine)
+    assert (made.weekdays, made.start_minute, made.minutes) == (127, 60, 120)
+
+
+async def test_a_45_minute_zone(engine: AsyncEngine, seed: Seed, now: int) -> None:
+    # Asia/Kathmandu is five hours and 45 minutes ahead: 20:00 UTC is 01:45 local.
+    await zone(engine, "Asia/Kathmandu")
+    await rhythm(seed, now, [at(now, days, 20) for days in (2, 3, 4, 5, 6, 8)])
+    [only] = await proposed(engine, now)
+    assert only.proposal == {"weekdays": 127, "start_minute": 75, "minutes": 120}
+    assert only.title == "Quiet hours for backup, every day 01:15–03:15"
+    assert only.why.startswith("Problems in bursts between 01:45 and 02:45 on 6 of the last 7")
+
+
+async def test_a_weekly_slot_after_midnight_in_a_half_hour_zone(engine: AsyncEngine) -> None:
+    # 15 July 2027 is a Thursday. 19:00 UTC on a Sunday is 00:30 on the Monday in Kolkata, so the
+    # margin reaches back to midnight and no further.
+    now = utc(2027, 7, 15, 3)
+    seed = Seed(engine, now)
+    await zone(engine, "Asia/Kolkata")
+    await kept_since(engine, now - 30 * DAY)
+    await rhythm(seed, now, [utc(2027, 6, 20, 19), *(utc(2027, 7, d, 19) for d in (4, 11))])
+    [only] = await proposed(engine, now)
+    assert only.proposal == {"weekdays": 1, "start_minute": 0, "minutes": 120}
+    assert only.title == "Quiet hours for backup, Mondays 00:00–02:00"
+    assert only.why.startswith("Problems in bursts on Mondays between 00:30 and 01:30 in 3 of")
+
+
+def test_a_margin_before_midnight_moves_the_day_whatever_the_offset() -> None:
+    # A slot at 00:15 on a Monday, as in a zone 15 minutes past the hour, starts on the Sunday.
+    rhythm = _Rhythm(weekly=True, start=0, minute=15, hours=1, count=3, outside_share=0.0)
+    assert rhythm.slot_minute == 15
+    assert rhythm.proposal == {"weekdays": 1 << 6, "start_minute": 1425, "minutes": 120}
 
 
 async def test_streams_skipped(engine: AsyncEngine, seed: Seed, now: int) -> None:
