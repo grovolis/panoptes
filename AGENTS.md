@@ -34,7 +34,7 @@ Each owner-facing document makes promises that a change to the code it covers mu
 | `docs/threat-model.md` | an owner deciding whether to trust Panoptes, and a reviewer | any control it names, or a new trust boundary |
 | `docs/backups.md` | the owner: copies, restore, upgrade, rebuilding from a file | `backup.py`, `db/migrate.py`, `rebuild/` |
 | `docs/sign-in.md` | the owner: passkeys, HTTPS, an authenticating proxy | `api/passkeys.py`, `auth/passkeys.py`, `api/forwarded.py`, `api/guard.py` |
-| `docs/privacy.md` | what the Strict privacy level hides and does not | `triage/privacy.py` |
+| `docs/privacy.md` | what the Strict privacy level hides and does not | `triage/privacy.py`, `learning/decisions_request.py`, `store/facts.py` |
 | `docs/providers.md` | where each model preset's values came from | `model/presets.py` |
 | `docs/development.md` | a contributor setting up a working copy | the tooling |
 

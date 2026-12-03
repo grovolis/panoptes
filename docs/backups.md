@@ -167,7 +167,7 @@ docker compose run --rm --no-deps -v ./panoptes-config.yaml:/config.yaml:ro pano
 docker compose up -d
 ```
 
-The file must be readable by the user Panoptes runs as (uid 10001). When the new hub watches no local Docker host, what the file says of the local host's streams, and any quiet hours or facts set on the local host itself, is left out. The summary counts each of those streams, each rule of theirs, each set of quiet hours and each fact on the host itself as one, and says how many were left out.
+The file must be readable by the user Panoptes runs as (uid 10001). When the new hub watches no local Docker host, what the file says of the local host's streams, any quiet hours set on the local host itself and every fact on the host or its streams is left out. The summary counts each of those streams, each rule of theirs, each set of quiet hours and each fact on the host or its streams as one, and says how many were left out.
 
 ### After restoring
 
