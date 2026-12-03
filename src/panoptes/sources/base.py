@@ -79,6 +79,9 @@ class LogBatch:
     # Where the next read starts, in a form only the source that wrote it reads.
     checkpoint: str
     truncated: bool
+    # The log could not be had, as a journal endpoint answering 404: nothing read, and nothing to
+    # say the stream was quiet.
+    unavailable: bool = False
 
 
 @dataclass(frozen=True)

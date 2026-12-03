@@ -716,7 +716,7 @@ async def _source_reachable(
         await store.mark_gone(conn, source.id, keys)
         # A removed container says nothing more, so its issues resolve once their quiet wait passes.
         gone = await store.unresolved_issues_of_gone_streams(conn, source.id)
-        await _quiet_logs(conn, run, gone, counted, own_rhythm=True)
+        await _quiet_logs(conn, run, gone, counted, own_rhythm=True, read_whole=True)
     tally.add(counted)
 
 
@@ -937,12 +937,19 @@ async def _record_stream(
         for rule_id in sorted_.unusable:
             await store.set_rule_problem(conn, rule_id, UNUSABLE)
         await store.note_rule_matches(conn, sorted_.matched, run.now_ms)
-    if batch is not None and not batch.truncated:
+    if batch is not None and not batch.truncated and not batch.unavailable:
         # Only a pass that read the stream to its end says anything of how busy it was in that hour.
         await store.mark_read_hour(conn, stream_id, _hour(run.now_ms))
     if batch is not None and sorted_ is not None:
         not_recorded = await _record_logs(
-            conn, run, source, stream_id, sorted_, tally, catching_up=batch.truncated
+            conn,
+            run,
+            source,
+            stream_id,
+            sorted_,
+            tally,
+            catching_up=batch.truncated,
+            unavailable=batch.unavailable,
         )
         if not_recorded:
             tally.problems_not_recorded += not_recorded
@@ -1191,6 +1198,7 @@ async def _record_logs(
     tally: _Tally,
     *,
     catching_up: bool,
+    unavailable: bool,
 ) -> int:
     """Write a sorted batch; return how many new problems were past the cap and not recorded."""
     groups = sorted_.groups
@@ -1238,6 +1246,7 @@ async def _record_logs(
         [i for i in open_issues if i.key not in groups],
         tally,
         own_rhythm=not catching_up,
+        read_whole=not (catching_up or unavailable),
     )
     if sorted_.latest_ms is not None:
         await store.save_last_event(conn, stream_id, sorted_.latest_ms)
@@ -1409,6 +1418,7 @@ async def _quiet_logs(
     tally: _Tally,
     *,
     own_rhythm: bool,
+    read_whole: bool,
 ) -> None:
     # The hours are read once for the whole batch, not once per issue, so that a stream with many
     # open issues costs one query a chunk.
@@ -1440,10 +1450,11 @@ async def _quiet_logs(
             and issue.state.last_seen_ms <= end + GRACE_MS
         )
         # What had stopped well before its quiet hours ended need never be told; what was still
-        # going near their end is let out as an ordinary alert. A read cut short never counts.
+        # going near their end is let out as an ordinary alert. A read cut short, or of a log that
+        # could not be had, never counts.
         until = issue.quiet_until_ms if issue.quiet_hours_id is not None else None
         quiet_early = (
-            own_rhythm
+            read_whole
             and until is not None
             and run.now_ms >= until
             and issue.state.last_seen_ms <= until - quiet_hours.QUIET_STOPPED_MS

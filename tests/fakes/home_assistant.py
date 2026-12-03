@@ -181,6 +181,9 @@ class FakeHomeAssistant:
         # Given a log request's target and Range, whether to answer it 400, as the Supervisor
         # does when its connection to the journal is reset before the first line.
         self.refuse_logs: Callable[[str, str | None], bool] | None = None
+        # Targets whose log requests answer 404 for now, as an endpoint that is missing for a
+        # moment.
+        self.missing_logs: set[str] = set()
         # Given a log request's Range, how many seconds to wait before answering it, as a
         # Supervisor on small hardware takes to serve a long range.
         self.slow_logs: Callable[[str | None], float] | None = None
@@ -406,7 +409,7 @@ class FakeHomeAssistant:
             # The real one streams for ever; nothing in Panoptes may ask for it.
             return _text(405, "405: Method Not Allowed")
         journal = self._journals.get(target)
-        if journal is None:
+        if journal is None or target in self.missing_logs:
             return _text(404, "404: Not Found")
         if self.refuse_logs is not None and self.refuse_logs(target, range_):
             return _text(400, "Connection reset by peer.")
