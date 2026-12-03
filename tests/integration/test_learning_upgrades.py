@@ -1265,7 +1265,7 @@ async def test_a_stream_ignored_before_it_is_asked_about_is_not_sent(
     assert await markers(engine) == {ids["stream"]: ids["change"]}
 
 
-async def test_changes_beyond_the_room_leave_the_upgrade_to_be_asked_again(
+async def test_changes_beyond_the_room_leave_the_upgrade_to_be_asked_again_and_paid_again(
     engine: AsyncEngine,
     box: SecretBox,
     seed: Seed,
@@ -1297,14 +1297,16 @@ async def test_changes_beyond_the_room_leave_the_upgrade_to_be_asked_again(
         "build_provider",
         lambda preset, job, key: AnthropicProvider(base_url=provider.base_url, key=key),
     )
-    provider.script(changes_reply(["One.", "Two.", "Three."]))
+    # Asked again, the model need not give what it gave before: the change that found no room
+    # is lost, and what it gives instead is offered.
+    provider.script(changes_reply(["One.", "Four."]))
     await night(box, engine, now + DAY)
     assert len(provider.requests) == 2
     mine = [r for r in await offered(engine) if r.stream_id == ids["stream"]]
     assert [(r.proposal["text"], r.status) for r in mine] == [
         ("One.", "open"),
         ("Two.", "open"),
-        ("Three.", "open"),
+        ("Four.", "open"),
     ]
     assert await markers(engine) == {ids["stream"]: ids["change"]}
 

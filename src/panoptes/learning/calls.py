@@ -106,8 +106,8 @@ async def advance_unless_crowded(
     """Move the marker once what was offered all found room; log `crowded` when some did not."""
     if outcome.crowded:
         # Left where it was, the marker has what was sent asked about again, in a new request, on
-        # a later night within its lookback, when what was offered already is known and the rest
-        # finds room.
+        # a later night within its lookback, when what was offered already is known and what the
+        # model gives again finds room; a change it does not give again is lost.
         logger.info(crowded)
         return
     # Moved whatever the answer, so that a reply that cannot be used is not paid for again each
