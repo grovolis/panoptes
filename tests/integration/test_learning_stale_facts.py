@@ -16,6 +16,7 @@ from panoptes.learning import registry
 from panoptes.learning.forgetting import GONE_FIRST
 from panoptes.learning.producers import run_producers
 from panoptes.learning.stale_facts import (
+    CHANGED,
     DELETED_ALL,
     DELETED_ONE,
     GONE_DAYS,
@@ -23,6 +24,7 @@ from panoptes.learning.stale_facts import (
     NOT_UNUSED,
     SEEN_AGAIN,
     SINCE,
+    UNDO_FULL,
     UNUSED_DAYS,
     USED_SINCE,
     FactDeletion,
@@ -32,6 +34,7 @@ from panoptes.pipeline.observations import StreamSnapshot
 from panoptes.sources.base import ContainerState, StreamInfo
 from panoptes.store import facts as facts_store
 from panoptes.store import pipeline as store
+from panoptes.store.facts import MAX_FACTS
 from panoptes.store.model import key_name, set_model_settings
 from panoptes.store.secrets import delete_secret, put_secret
 from panoptes.store.settings import set_setting
@@ -196,7 +199,13 @@ async def test_a_stream_gone_for_31_days_gets_one_suggestion_for_its_facts(
     second = await fact(seed, "It restarts on Sundays.", source_id=source, stream_id=stream)
     [only] = await proposed(engine, box, now)
     assert only.dedupe_key == f"stream:{stream}"
-    assert only.proposal == {"delete_facts": [first, second]}
+    assert only.proposal == {
+        "delete_facts": [first, second],
+        "texts": {
+            str(first): "The backup job runs at night.",
+            str(second): "It restarts on Sundays.",
+        },
+    }
     assert only.title == "Forget the 2 facts about app"
     assert only.why == GONE_WHY.format(days=31)
     assert only.strength == GONE_FIRST + 31
@@ -267,7 +276,7 @@ async def test_an_unused_suggestion_says_what_it_would_be_sent_with(
     assert found[f"fact:{hub}"].title == f"Forget “{'b' * 79}…”"
     assert found[f"fact:{hub}"].why == UNUSED_WHY.format(days=70, scope="the whole hub")
     assert found[f"fact:{hub}"].strength == 70
-    assert found[f"fact:{hub}"].proposal == {"delete_facts": [hub]}
+    assert found[f"fact:{hub}"].proposal == {"delete_facts": [hub], "texts": {str(hub): long_text}}
     assert (found[f"fact:{hub}"].source_id, found[f"fact:{hub}"].stream_id) == (None, None)
     assert found[f"fact:{host}"].title == "Forget “Host.”"
     assert found[f"fact:{host}"].why == UNUSED_WHY.format(days=100, scope="nas")
@@ -563,6 +572,112 @@ async def test_accept_refuses_once_the_count_has_started_again(
     assert fact_id in await stored(engine)
 
 
+async def test_accept_refuses_a_fact_edited_since_and_keeps_it(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
+) -> None:
+    await configure(engine, box)
+    await set_marker(engine, now - 100 * DAY, now - DAY)
+    fact_id = await fact(seed)
+    suggestion_id = await offered(engine, box, now, f"fact:{fact_id}")
+    async with engine.begin() as conn:
+        assert await facts_store.edit(conn, fact_id, "The backup job runs at dawn.")
+    await refused(engine, suggestion_id, now, CHANGED)
+    assert (await stored(engine))[fact_id]["text"] == "The backup job runs at dawn."
+
+
+async def test_a_night_after_an_edit_offers_a_fresh_card_with_the_new_words(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
+) -> None:
+    await configure(engine, box)
+    await set_marker(engine, now - 100 * DAY, now - DAY)
+    fact_id = await fact(seed)
+    first = await offered(engine, box, now, f"fact:{fact_id}")
+    async with engine.begin() as conn:
+        assert await facts_store.edit(conn, fact_id, "The backup job runs at dawn.")
+    await run_producers(engine, now + DAY, [StaleFacts(box)])
+    async with engine.connect() as conn:
+        old = await get(conn, first)
+        rows = list(
+            await conn.execute(
+                sa.select(schema.suggestions).where(
+                    schema.suggestions.c.kind == KIND, schema.suggestions.c.status == "open"
+                )
+            )
+        )
+    assert old is not None and old.status == "superseded"
+    [fresh] = rows
+    assert fresh.proposal["texts"] == {str(fact_id): "The backup job runs at dawn."}
+    decided = await accept(engine, fresh.id, fresh.revision, now + DAY)
+    assert decided.outcome is Outcome.DONE
+    assert fact_id not in await stored(engine)
+
+
+async def test_accept_refuses_a_gone_streams_facts_when_one_was_edited_since(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app", gone=True, last_listed_ms=now - 40 * DAY)
+    first = await fact(seed, source_id=source, stream_id=stream)
+    second = await fact(seed, "Two.", source_id=source, stream_id=stream)
+    suggestion_id = await offered(engine, box, now, f"stream:{stream}")
+    async with engine.begin() as conn:
+        assert await facts_store.edit(conn, second, "Two, rewritten.")
+    await refused(engine, suggestion_id, now, CHANGED)
+    assert set(await stored(engine)) == {first, second}
+
+
+async def test_a_suggestion_from_before_texts_were_kept_reads_its_facts_as_unchanged(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app", gone=True, last_listed_ms=now - 40 * DAY)
+    fact_id = await fact(seed, source_id=source, stream_id=stream)
+    suggestion_id = await seed.suggestion(
+        KIND,
+        f"stream:{stream}",
+        proposal={"delete_facts": [fact_id]},
+    )
+    decided = await accept(engine, suggestion_id, await revision(engine, suggestion_id), now)
+    assert decided.outcome is Outcome.DONE
+    assert await stored(engine) == {}
+
+
+async def test_undo_restores_nothing_that_would_take_the_hub_past_the_limit(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app", gone=True, last_listed_ms=now - 40 * DAY)
+    await fact(seed, source_id=source, stream_id=stream)
+    await fact(seed, "Two.", source_id=source, stream_id=stream)
+    suggestion_id = await offered(engine, box, now, f"stream:{stream}")
+    await accept(engine, suggestion_id, await revision(engine, suggestion_id), now)
+    # Room for one of the two, which is not enough: an Undo puts back all it took or nothing.
+    for n in range(MAX_FACTS - 1):
+        await fact(seed, f"Fact {n}.")
+    undone = await undo(engine, suggestion_id, await revision(engine, suggestion_id), now + 1)
+    assert (undone.outcome, undone.sentence) == (Outcome.NOT_APPLICABLE, UNDO_FULL)
+    assert len(await stored(engine)) == MAX_FACTS - 1
+    assert UNDO_FULL == (
+        "Putting this back would take the hub past 100 facts, so nothing has been put back. "
+        "Remove a fact first."
+    )
+
+
+async def test_undo_restores_up_to_the_limit_exactly(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app", gone=True, last_listed_ms=now - 40 * DAY)
+    await fact(seed, source_id=source, stream_id=stream)
+    suggestion_id = await offered(engine, box, now, f"stream:{stream}")
+    await accept(engine, suggestion_id, await revision(engine, suggestion_id), now)
+    for n in range(MAX_FACTS - 1):
+        await fact(seed, f"Fact {n}.")
+    undone = await undo(engine, suggestion_id, await revision(engine, suggestion_id), now + 1)
+    assert undone.outcome is Outcome.DONE
+    assert len(await stored(engine)) == MAX_FACTS
+
+
 async def test_undo_skips_a_fact_whose_stream_was_deleted(
     engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
 ) -> None:
@@ -610,5 +725,5 @@ def test_registered() -> None:
         True,
     )
     assert KIND == "stale_fact"
-    assert SINCE == "learning.facts_sendable_since_ms"
+    assert SINCE == "learning.facts_sendable"
     assert isinstance(APPLIERS[KIND], FactDeletion)

@@ -202,7 +202,10 @@ async def test_a_fact_from_a_reason_to_the_request_and_to_being_forgotten(
     await sign_in_again()
     assert len(provider.requests) == requests
     [stale] = await open_of("stale_fact")
-    assert stale["proposal"] == {"delete_facts": [fact["id"]]}
+    assert stale["proposal"] == {
+        "delete_facts": [fact["id"]],
+        "texts": {str(fact["id"]): EDITED},
+    }
     gone = await send(
         "POST", f"/api/suggestions/{stale['id']}/accept", {"revision": stale["revision"]}
     )

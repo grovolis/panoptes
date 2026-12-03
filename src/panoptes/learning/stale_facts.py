@@ -11,6 +11,8 @@ from panoptes.learning.forgetting import GONE_FIRST, _cut, source_watched, watch
 from panoptes.learning.producers import PRODUCER_SECONDS, Produced
 from panoptes.learning.rhythms import _write_locked
 from panoptes.model.spend import triage_gate
+from panoptes.store.facts import MAX_FACTS
+from panoptes.store.facts import count as fact_count
 from panoptes.store.settings import set_setting
 from panoptes.store.suggestions import (
     APPLIERS,
@@ -27,7 +29,7 @@ UNUSED_DAYS = 60
 # {"since": ms, "checked": ms}: since when, without a break, each night has found a model that
 # triage could use, and the last night that did. Time without one says nothing about whether a fact
 # is needed, since no fact could have been sent.
-SINCE = "learning.facts_sendable_since_ms"
+SINCE = "learning.facts_sendable"
 # A night may run late, but a longer gap means nights that never ran, such as a hub that was
 # stopped, and nothing is known of whether a model could be used in them.
 LAPSE_MS = 36 * 3_600_000
@@ -45,6 +47,11 @@ DELETED_ALL = "These facts have already been removed."
 USED_SINCE = "This fact has been sent to the model since this was suggested, so it has been kept."
 SEEN_AGAIN = "It has been seen again since this was suggested, so its facts have been kept."
 NOT_UNUSED = "This fact no longer looks unused, so it has been kept."
+CHANGED = "This fact has been edited since this was suggested, so it has been kept."
+UNDO_FULL = (
+    f"Putting this back would take the hub past {MAX_FACTS} facts, so nothing has been put back. "
+    "Remove a fact first."
+)
 
 
 def _gone_title(name: str, count: int) -> str:
@@ -92,7 +99,7 @@ async def _gone(
 ) -> list[Proposed]:
     s, f = streams.c, facts.c
     query = (
-        select(s.id, s.source_id, s.name, s.last_listed_ms, f.id.label("fact_id"))
+        select(s.id, s.source_id, s.name, s.last_listed_ms, f.id.label("fact_id"), f.text)
         .join(facts, f.stream_id == s.id)
         .where(s.gone, s.last_listed_ms <= now_ms - GONE_DAYS * DAY_MS)
         .order_by(s.id, f.id)
@@ -112,7 +119,10 @@ async def _gone(
                 dedupe_key=f"stream:{held_id}",
                 title=_gone_title(first.name, len(fact_ids)),
                 why=GONE_WHY.format(days=days),
-                proposal={"delete_facts": fact_ids},
+                proposal={
+                    "delete_facts": fact_ids,
+                    "texts": {str(row.fact_id): row.text for row in held},
+                },
                 evidence={
                     "stream_id": held_id,
                     "last_listed_ms": first.last_listed_ms,
@@ -183,7 +193,7 @@ async def _unused(
                         row.host if row.source_id is not None else None,
                     ),
                 ),
-                proposal={"delete_facts": [row.id]},
+                proposal={"delete_facts": [row.id], "texts": {str(row.id): row.text}},
                 evidence={
                     "fact_id": row.id,
                     "last_used_ms": row.last_used_ms,
@@ -238,6 +248,16 @@ class FactDeletion:
         rows = list(await conn.execute(select(facts).where(facts.c.id.in_(wanted))))
         if not rows:
             raise NotApplicable(DELETED_ALL if whole_stream else DELETED_ONE)
+        # The owner decided on the words the card was made from; a fact rewritten since is a fact
+        # they have not been asked about. In the proposal, so that the next night offers a fresh
+        # card rather than bringing this one up to date unseen. A card from before the words were
+        # kept has none to compare, and is taken as it was.
+        texts = suggestion.proposal.get("texts")
+        if isinstance(texts, dict) and any(
+            isinstance(texts.get(str(row.id)), str) and texts[str(row.id)] != row.text
+            for row in rows
+        ):
+            raise NotApplicable(CHANGED)
         if any(
             row.last_used_ms is not None and row.last_used_ms > suggestion.created_ms
             for row in rows
@@ -261,7 +281,7 @@ class FactDeletion:
         self, conn: AsyncConnection, suggestion: Suggestion, applied: dict[str, Any], now_ms: int
     ) -> None:
         columns = set(facts.c.keys())
-        restored = 0
+        wanted: list[dict[str, Any]] = []
         for held in applied.get("facts", []):
             values = {k: v for k, v in held.items() if k in columns}
             stream_id, source_id = values.get("stream_id"), values.get("source_id")
@@ -280,10 +300,14 @@ class FactDeletion:
             ):
                 # The suggestion that proposed it has been tidied away; the fact stands without it.
                 values["suggestion_id"] = None
-            await conn.execute(insert(facts).values(values))
-            restored += 1
-        if not restored:
+            wanted.append(values)
+        if not wanted:
             raise NotApplicable(UNDO_GONE)
+        # All of them or none, so that an Undo never puts back part of what it took.
+        if await fact_count(conn) + len(wanted) > MAX_FACTS:
+            raise NotApplicable(UNDO_FULL)
+        for values in wanted:
+            await conn.execute(insert(facts).values(values))
 
 
 APPLIERS[KIND] = FactDeletion()
