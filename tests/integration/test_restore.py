@@ -3,6 +3,7 @@ nothing, what still needs a secret, the wizard's routes and the command."""
 
 import asyncio
 import dataclasses
+import logging
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
@@ -10,10 +11,12 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+import yaml
 from fastapi import FastAPI
 from httpx import AsyncClient
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncEngine
+from test_learning_forgetting import listed
 
 from accounts import SECRET_KEY, Owner, csrf_headers, sign_in
 from panoptes.api import guard
@@ -24,12 +27,15 @@ from panoptes.crypto import SecretBox
 from panoptes.db import schema
 from panoptes.rebuild.document import (
     ALREADY_IN_USE,
+    FACT_PLACE,
     MAX_FILE_BYTES,
     QUIET_MINUTES,
     QUIET_START,
+    UNKNOWN_HOST,
     ChannelEntry,
     Document,
     DocumentRefused,
+    FactEntry,
     HostEntry,
     Problem,
     QuietEntry,
@@ -47,6 +53,7 @@ from panoptes.rebuild.restore import (
     needs,
     restore,
 )
+from panoptes.store import facts as fact_store
 from panoptes.store import pipeline as store
 from panoptes.store.auth import SETUP_COMPLETED_KEY
 from panoptes.store.heartbeat import store_url
@@ -132,6 +139,7 @@ _TABLES = (
     schema.pending_streams,
     schema.ignore_rules,
     schema.quiet_hours,
+    schema.facts,
     schema.channels,
     schema.secrets,
     schema.issues,
@@ -448,6 +456,126 @@ async def test_quiet_hours_survive_export_and_restore(
     }
 
 
+HUB_FACT = FactEntry(None, None, "The nightly backup warns on purpose.")
+PI_FACT = FactEntry("Kitchen Pi", None, "This host reboots on Sunday.")
+APP_FACT = FactEntry("dockerhost", "name:app", "The app logs a warning on every start.")
+LOCAL_FACT = FactEntry("dockerhost", None, "The NAS spins its disks down at night.")
+LATER_FACT = FactEntry("Kitchen Pi", "name:later", "Later starts slowly.")
+LATER_TWO = FactEntry("Kitchen Pi", "name:later", "Later is rebuilt on Fridays.")
+
+
+def with_facts() -> Document:
+    return read_document(
+        text_of(
+            replace(
+                everything(),
+                facts=(HUB_FACT, PI_FACT, APP_FACT, LOCAL_FACT, LATER_FACT, LATER_TWO),
+            )
+        )
+    )
+
+
+async def fact_rows(engine: AsyncEngine) -> list[tuple[Any, ...]]:
+    async with engine.connect() as conn:
+        return [
+            (f.source_id, f.stream_id, f.text, f.origin, f.created_ms, f.suggestion_id)
+            for f in await fact_store.all_facts(conn)
+        ]
+
+
+async def test_restore_makes_facts_the_owners_and_holds_those_of_unlisted_streams(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    local_id = await local_source(engine)
+    app_stream = await Seed(engine, NOW).stream(local_id, "app")
+    await restored(engine, box, with_facts())
+    agent_id = (await source_rows(engine))["Kitchen Pi"].id
+
+    # The stream the hub already lists takes its fact at once, and the others wait.
+    assert await fact_rows(engine) == [
+        (None, None, HUB_FACT.text, "owner", NOW, None),
+        (agent_id, None, PI_FACT.text, "owner", NOW, None),
+        (local_id, None, LOCAL_FACT.text, "owner", NOW, None),
+        (local_id, app_stream, APP_FACT.text, "owner", NOW, None),
+    ]
+    async with engine.connect() as conn:
+        rows = await conn.execute(select(schema.pending_streams))
+        held = {(r.source_id, r.key): r.facts for r in rows}
+    assert held == {
+        (agent_id, "name:grafana"): [],
+        (agent_id, "name:later"): [LATER_FACT.text, LATER_TWO.text],
+        (agent_id, "name:watchtower"): [],
+    }
+
+
+async def test_a_stream_gets_its_held_facts_as_the_owners_when_first_listed(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    await local_source(engine)
+    await restored(engine, box, with_facts())
+    agent_id = (await source_rows(engine))["Kitchen Pi"].id
+    async with engine.begin() as conn:
+        stream_id = await store.save_stream(conn, agent_id, *listed("later"), NOW + 5)
+        again = await fact_store.listing(conn)
+    assert [(n.scope, n.name, n.fact.text, n.fact.origin, n.fact.created_ms) for n in again][
+        -2:
+    ] == [
+        ("stream", "later", LATER_FACT.text, "owner", NOW + 5),
+        ("stream", "later", LATER_TWO.text, "owner", NOW + 5),
+    ]
+    assert {n.fact.stream_id for n in again if n.scope == "stream"} >= {stream_id}
+    async with engine.connect() as conn:
+        assert not await store.has_pending_stream(conn, agent_id, "name:later")
+
+
+@pytest.mark.parametrize("listed", [True, False])
+async def test_facts_survive_export_and_restore(
+    engine: AsyncEngine, box: SecretBox, listed: bool
+) -> None:
+    local_id = await local_source(engine)
+    if listed:
+        await Seed(engine, NOW).stream(local_id, "app")
+    document = with_facts()
+    await restored(engine, box, document)
+    async with engine.connect() as conn:
+        again, _ = await export_document(conn)
+    assert set(again.facts) == set(document.facts)
+    assert {(s.host, s.key) for s in again.streams} >= {
+        ("dockerhost", "name:app"),
+        ("Kitchen Pi", "name:later"),
+    }
+
+
+async def test_facts_on_a_host_left_out_are_counted_with_it(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    summary = await restored(engine, box, with_facts())
+    # The three the file's local host already had; its two facts, the host's own and its
+    # stream's, add two more. The hub's fact and the agent's stay.
+    assert summary.left_out == 5
+    assert [row[2] for row in await fact_rows(engine)] == [HUB_FACT.text, PI_FACT.text]
+
+
+async def test_a_pending_fact_that_no_longer_fits_is_dropped_when_the_stream_is_listed(
+    engine: AsyncEngine, box: SecretBox, caplog: pytest.LogCaptureFixture
+) -> None:
+    # The hub's fact and the agent's are all that is written, so room is left for one.
+    await restored(engine, box, with_facts())
+    agent_id = (await source_rows(engine))["Kitchen Pi"].id
+    async with engine.begin() as conn:
+        for number in range(fact_store.MAX_FACTS - 3):
+            await fact_store.add(conn, text=f"Filler fact {number}.", now_ms=NOW)
+        with caplog.at_level(logging.DEBUG, logger="panoptes"):
+            stream_id = await store.save_stream(conn, agent_id, *listed("later"), NOW + 5)
+        held = [
+            n.fact.text for n in await fact_store.listing(conn) if n.fact.stream_id == stream_id
+        ]
+    assert held == [LATER_FACT.text]
+    logged = [r.getMessage() for r in caplog.records if r.name.startswith("panoptes")]
+    assert logged == ["Left out 1 fact a restore held for a stream, as it no longer fitted."]
+    assert LATER_TWO.text not in caplog.text
+
+
 async def test_quiet_hours_on_a_host_left_out_are_counted_with_it(
     engine: AsyncEngine, box: SecretBox
 ) -> None:
@@ -597,6 +725,32 @@ async def test_restore_route_refuses_bad_quiet_hours_and_writes_nothing(
             ("streams[0].quiet_hours[0].start", QUIET_START),
             ("streams[2].quiet_hours[0].start", QUIET_START),
         ]
+    assert await snapshot(engine) == before
+
+
+async def test_restore_route_refuses_bad_facts_and_writes_nothing(
+    mid_setup: AsyncClient, engine: AsyncEngine
+) -> None:
+    data = yaml.safe_load(text_of(with_facts()))
+    data["facts"] = [
+        {"host": None, "stream": "name:app", "text": "No host."},
+        {"host": "Nowhere", "stream": None, "text": "Unknown host."},
+        {"host": None, "stream": None, "text": ""},
+        {"host": None, "stream": None, "text": "x" * 301},
+        {"host": None, "stream": None, "text": "password=hunter2hunter2"},
+    ]
+    before = await snapshot(engine)
+    for path in (CHECK, RESTORE):
+        r = await post(mid_setup, path, {"text": yaml.safe_dump(data, sort_keys=False)})
+        assert r.status_code == 422, r.text
+        assert [(p["place"], p["sentence"]) for p in r.json()["problems"]] == [
+            ("facts[0]", FACT_PLACE),
+            ("facts[1].host", UNKNOWN_HOST),
+            ("facts[2].text", fact_store.EMPTY),
+            ("facts[3].text", fact_store.TOO_LONG),
+            ("facts[4].text", fact_store.HOLDS_SECRET),
+        ]
+        assert "hunter2" not in r.text
     assert await snapshot(engine) == before
 
 

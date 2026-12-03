@@ -281,6 +281,20 @@ def test_reveal_maps_back_only_tokens_handed_out_and_whole_tokens() -> None:
     )
 
 
+def test_reveal_in_words_restores_a_handed_out_token_that_touches_letters() -> None:
+    placeholders = Placeholders({("host", "pi"): 1, ("host", "ha"): 2, ("host", "db"): 10})
+    for name in ("pi", "ha", "db"):
+        placeholders.hide_name(name)
+    assert placeholders.reveal_in_words("shost-1ns up when it HOST-2ppens") == (
+        "spins up when it happens"
+    )
+    # The longer token is read first, and a token is never read inside a longer number.
+    assert placeholders.reveal_in_words("host-10 host-1x host-12 ip-1") == ("db pix host-12 ip-1")
+    assert placeholders.reveal_in_words("ho\u017ft-2") == "ha"
+    assert placeholders.reveal_in_words("") == ""
+    assert Placeholders({}).reveal_in_words("host-1") == "host-1"
+
+
 def test_reveal_does_not_read_what_it_wrote() -> None:
     placeholders = Placeholders({("host", "ip-2.example.org"): 1, ("ip", "192.0.2.1"): 2})
     placeholders.hide("ip-2.example.org 192.0.2.1")

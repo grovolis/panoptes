@@ -91,6 +91,33 @@ async def test_offer_caps_three_a_day_strongest_first(engine: AsyncEngine) -> No
         assert await store.offer(conn, "test", later, NOW + DAY + 1) == 2
 
 
+async def test_room_is_what_the_cap_has_left_for_the_kind(engine: AsyncEngine) -> None:
+    async with engine.begin() as conn:
+        assert await store.room(conn, "test", NOW) == 3
+        await store.offer(conn, "test", [_proposed("k1"), _proposed("k2")], NOW)
+        assert await store.room(conn, "test", NOW) == 1
+        assert await store.room(conn, "other", NOW) == 3
+        assert await store.room(conn, "test", NOW + DAY) == 3
+
+
+async def test_offer_counted_says_how_many_the_cap_left_out(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    await seed.suggestion(
+        key="gone", status="dismissed", created_ms=NOW - 2 * DAY, decided_ms=NOW - DAY
+    )
+    async with engine.begin() as conn:
+        await store.offer(conn, "test", [_proposed("k1")], NOW)
+        offered = await store.offer_counted(
+            conn,
+            "test",
+            [_proposed("k1"), _proposed("gone"), _proposed("k2"), _proposed("k3"), _proposed("k4")],
+            NOW,
+        )
+    # The refreshed and the dismissed keys take no room and are not left out by it.
+    assert offered == store.Offered(taken=2, crowded=1)
+    assert await _open_keys(engine) == {"k1", "k2", "k3"}
+
+
 async def test_the_cap_counts_twenty_hours_so_tomorrow_night_offers_again(
     engine: AsyncEngine,
 ) -> None:

@@ -36,6 +36,8 @@ SAMPLE_BYTES = 2_048
 REQUEST_BYTES = 200_000
 # A topic is a model's short phrase; one longer than this is not one.
 TOPIC_BYTES = 256
+# A fact is at most 300 characters, so only hiding that lengthens it could reach this.
+FACT_SENT_BYTES = 1_200
 _ABOUT_BYTES = 8_192
 _BASE_TOKENS = 400
 _TOKENS_PER_GROUP = 300
@@ -113,6 +115,8 @@ class BuiltRequest:
     ids: Mapping[str, int]
     # The encoded size of each group's part of the data, so that a request can be split.
     group_bytes: Sequence[int] = ()
+    # The facts it carries, by id, which are marked as used once a provider has answered it.
+    fact_ids: tuple[int, ...] = ()
 
     @property
     def data_bytes(self) -> int:
@@ -202,11 +206,13 @@ def build_request(
     topics: Sequence[str] = (),
     hide_names: Collection[str] = (),
     maintenance: Sequence[EventRef] = (),
+    facts: Sequence[str] = (),
 ) -> BuiltRequest:
     """`hide_name`, when given, hides the source's name whole in place of `hide`. `topics` are
     the topics in use on the hub, which a model wrote after reading the logs of any source and
     so are treated as any other string from outside; under `hide_name` every name in
-    `hide_names`, and the source's own, is hidden in each."""
+    `hide_names`, and the source's own, is hidden in each. `facts` are hidden the same way, since
+    a model may have proposed one and the owner may name a host in one."""
     if not groups:
         raise ValueError("A triage request needs at least one group.")
 
@@ -233,8 +239,14 @@ def build_request(
 
     ids = {f"g{number}": group.issue_id for number, group in enumerate(groups, start=1)}
     data: dict[str, Any] = {}
+    names = {stream.source, *hide_names}
     if about:
         data["about"] = text(about, _ABOUT_BYTES)
+    if facts:
+        data["facts"] = [
+            hidden_with_names(fact, names, redacted, hide, hide_name, FACT_SENT_BYTES)
+            for fact in facts
+        ]
     data["stream"] = {
         "source": text(stream.source)
         if hide_name is None
@@ -242,7 +254,6 @@ def build_request(
         "stream": optional(stream.stream),
         "image": optional(stream.image),
     }
-    names = {stream.source, *hide_names}
     if topics:
         data["topics"] = [
             hidden_with_names(topic, names, redacted, hide, hide_name) for topic in topics

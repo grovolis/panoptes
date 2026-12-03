@@ -25,6 +25,7 @@ import {
   State,
   useAction,
 } from "../ui";
+import { Facts } from "./facts";
 import { QuietHours } from "./quiet-hours";
 import { Suggestions } from "./suggestions";
 
@@ -373,7 +374,7 @@ export function Learning(props: { onSuggestions?: (open: number) => void }) {
   const [shown, setShown] = useState<Shown>({ kind: "loading" });
   const [result, setResult] = useState<string | null>(null);
   // Counts the suggestions decided or undone, which may have changed the
-  // quiet hours.
+  // quiet hours and facts.
   const [decisions, setDecisions] = useState(0);
   const live = useRef(true);
 
@@ -417,6 +418,7 @@ export function Learning(props: { onSuggestions?: (open: number) => void }) {
         }}
         onCount={props.onSuggestions}
       >
+        <Facts version={decisions} />
         <QuietHours version={decisions} />
         <h2 class="section-head">First days</h2>
         <Panel title="What learning does">

@@ -18,6 +18,7 @@ from panoptes.api.hosts import ADDRESS, PORT, agent_address, agent_port
 from panoptes.api.issues import MAX_NOTE_CHARS, MAX_REASON
 from panoptes.api.sources import NEEDED, SWITCH, URL, ha_url, name_problem, network_of
 from panoptes.pipeline.patterns import EMPTY, PatternProblem, compile_user_pattern
+from panoptes.store import facts as fact_store
 from panoptes.store.model import ModelSettings, model_problems
 from panoptes.store.notify import NAME_TAKEN, channel_problems, notification_problems
 from panoptes.store.quiet_hours import (
@@ -82,6 +83,8 @@ RULE_PLACE = "Name both a host and a stream, or neither."
 TITLE = f"Must be 1 to {MAX_TITLE} printable characters."
 NOTE = "Must be text or null."
 LOCAL_NAME = f"Must be 1 to {MAX_LOCAL_NAME} printable characters."
+FACT_PLACE = "Name a host for a stream, or neither for the whole hub."
+MANY_FACTS = f"A hub holds at most {fact_store.MAX_FACTS} facts."
 QUIET_DAYS = f"Must be a list of days, each of {', '.join(DAY_NAMES)} at most once."
 QUIET_START = "Must be a time of day as HH:MM, from 00:00 to 23:59."
 QUIET_MINUTES = f"Must be a whole number of minutes from {MIN_MINUTES} to {DAY_MINUTES}."
@@ -91,7 +94,16 @@ HostKind = Literal["docker_local", "docker_agent", "home_assistant"]
 RuleKind = Literal["stream", "regex", "title"]
 _HOST_KINDS: tuple[HostKind, ...] = ("docker_local", "docker_agent", "home_assistant")
 _RULE_KINDS: tuple[RuleKind, ...] = ("stream", "regex", "title")
-_TOP = ("format", "settings", "hosts", "streams", "channels", "ignore_rules", "heartbeat")
+_TOP = (
+    "format",
+    "settings",
+    "hosts",
+    "streams",
+    "channels",
+    "ignore_rules",
+    "facts",
+    "heartbeat",
+)
 _SETTINGS = ("pipeline", "model", "notifications")
 _HOST_FIELDS = ("kind", "name", "enabled", "network", "address", "port", "url", "quiet_hours")
 _STREAM_FIELDS = ("host", "key", "pin", "quiet_hours")
@@ -99,6 +111,7 @@ _QUIET_FIELDS = ("days", "start", "minutes")
 _CLOCK = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]")
 _CHANNEL_FIELDS = ("name", "kind", "alerts", "digest", "notices", "enabled")
 _RULE_FIELDS = ("kind", "host", "stream", "value", "note")
+_FACT_FIELDS = ("host", "stream", "text")
 
 
 @dataclass(frozen=True)
@@ -164,6 +177,14 @@ class RuleEntry:
 
 
 @dataclass(frozen=True)
+class FactEntry:
+    # Both None for the whole hub, a host alone for a source, and both for a stream.
+    host: str | None
+    stream: str | None
+    text: str
+
+
+@dataclass(frozen=True)
 class Document:
     pipeline: dict[str, object]
     model: dict[str, object]
@@ -173,6 +194,7 @@ class Document:
     channels: tuple[ChannelEntry, ...]
     rules: tuple[RuleEntry, ...]
     heartbeat: bool
+    facts: tuple[FactEntry, ...] = ()
 
 
 def _quiet_out(hours: tuple[QuietEntry, ...]) -> list[dict[str, object]]:
@@ -225,8 +247,13 @@ def write_document(document: Document, *, exported: date, version: str) -> str:
             for channel in document.channels
         ],
         "ignore_rules": rules,
-        "heartbeat": document.heartbeat,
     }
+    # Left out when there are none, so that a file without any reads in an older Panoptes.
+    if document.facts:
+        body["facts"] = [
+            {"host": fact.host, "stream": fact.stream, "text": fact.text} for fact in document.facts
+        ]
+    body["heartbeat"] = document.heartbeat
     header = _HEADER.format(exported=exported.isoformat(), version=version)
     return header + yaml.safe_dump(body, sort_keys=False, allow_unicode=True)
 
@@ -342,12 +369,15 @@ def read_document(text: str) -> Document:
     streams = _streams(loaded.get("streams"), names, problems)
     channels = _channels(loaded.get("channels"), problems)
     rules = _rules(loaded.get("ignore_rules"), names, problems)
+    facts = _facts(loaded.get("facts"), names, problems)
     heartbeat = loaded.get("heartbeat", False)
     if not isinstance(heartbeat, bool):
         problems.add("heartbeat", SWITCH)
         heartbeat = False
     problems.raise_if_any()
-    return Document(pipeline, model, notifications, hosts, streams, channels, rules, heartbeat)
+    return Document(
+        pipeline, model, notifications, hosts, streams, channels, rules, heartbeat, facts
+    )
 
 
 def _object(value: object, place: str, problems: _Problems) -> dict[str, Any] | None:
@@ -638,3 +668,30 @@ def _rules(value: object, names: set[str], problems: _Problems) -> tuple[RuleEnt
                 )
             )
     return tuple(rules)
+
+
+def _facts(value: object, names: set[str], problems: _Problems) -> tuple[FactEntry, ...]:
+    found: list[FactEntry] = []
+    entries = _entries(value, "facts", problems)
+    if len(entries) > fact_store.MAX_FACTS:
+        problems.add("facts", MANY_FACTS)
+    for place, entry in entries:
+        _only(entry, _FACT_FIELDS, place, problems)
+        before = len(problems.found)
+        text = entry.get("text")
+        # Checked as the owner's own are, which is why the stored keys are not searched: the
+        # hub has none yet when a file is restored into it.
+        sentence = fact_store.owner_problem(text) if isinstance(text, str) else fact_store.EMPTY
+        if sentence is not None:
+            problems.add(f"{place}.text", sentence)
+        host: str | None = None
+        stream = entry.get("stream")
+        if entry.get("host") is not None:
+            host = _host_name(entry, names, place, problems)
+            if stream is not None and not _stream_key(stream):
+                problems.add(f"{place}.stream", STREAM_KEY)
+        elif stream is not None:
+            problems.add(place, FACT_PLACE)
+        if len(problems.found) == before and isinstance(text, str):
+            found.append(FactEntry(host, stream if isinstance(stream, str) else None, text))
+    return tuple(found)

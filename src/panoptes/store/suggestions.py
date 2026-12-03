@@ -159,14 +159,37 @@ def _plain(value: Mapping[str, Any]) -> dict[str, Any]:
     return plain
 
 
+@dataclass(frozen=True)
+class Offered:
+    taken: int
+    # New proposals the cap had no room for, which are not stored anywhere.
+    crowded: int
+
+
+async def room(conn: AsyncConnection, kind: str, now_ms: int) -> int:
+    """How many more of the kind the cap lets in at `now_ms`."""
+    made_today = await conn.scalar(
+        select(func.count())
+        .select_from(suggestions)
+        .where(suggestions.c.kind == kind, suggestions.c.created_ms > now_ms - CAP_WINDOW_MS)
+    )
+    return max(DAILY_CAP - (made_today or 0), 0)
+
+
 async def offer(conn: AsyncConnection, kind: str, proposed: Sequence[Proposed], now_ms: int) -> int:
+    return (await offer_counted(conn, kind, proposed, now_ms)).taken
+
+
+async def offer_counted(
+    conn: AsyncConnection, kind: str, proposed: Sequence[Proposed], now_ms: int
+) -> Offered:
     best: dict[str, Proposed] = {}
     for candidate in proposed:
         held = best.get(candidate.dedupe_key)
         if held is None or candidate.strength > held.strength:
             best[candidate.dedupe_key] = candidate
     if not best:
-        return 0
+        return Offered(taken=0, crowded=0)
     keys = list(best)
     forgotten = now_ms - DISMISS_MEMORY_MS
     dismissed = set(
@@ -215,14 +238,10 @@ async def offer(conn: AsyncConnection, kind: str, proposed: Sequence[Proposed], 
             .where(suggestions.c.id.in_(outdated))
             .values(status=Status.SUPERSEDED, decided_ms=now_ms, revision=_NEXT)
         )
-    made_today = await conn.scalar(
-        select(func.count())
-        .select_from(suggestions)
-        .where(suggestions.c.kind == kind, suggestions.c.created_ms > now_ms - CAP_WINDOW_MS)
-    )
-    room = DAILY_CAP - (made_today or 0)
     # The sort is stable, so that proposals of equal strength keep the order the producer gave.
-    taken = sorted(fresh, key=lambda candidate: -candidate.strength)[: max(room, 0)]
+    taken = sorted(fresh, key=lambda candidate: -candidate.strength)[
+        : await room(conn, kind, now_ms)
+    ]
     for candidate in taken:
         await conn.execute(
             insert(suggestions).values(
@@ -240,7 +259,7 @@ async def offer(conn: AsyncConnection, kind: str, proposed: Sequence[Proposed], 
                 rule_id=candidate.rule_id,
             )
         )
-    return len(taken)
+    return Offered(taken=len(taken), crowded=len(fresh) - len(taken))
 
 
 async def retire(conn: AsyncConnection, kind: str, holding: Collection[str], now_ms: int) -> int:

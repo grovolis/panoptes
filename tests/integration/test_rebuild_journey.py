@@ -40,6 +40,7 @@ from panoptes.pipeline.types import Level
 from panoptes.rebuild.document import Document, read_document
 from panoptes.sources.base import Source
 from panoptes.sources.docker import DockerSource
+from panoptes.store import facts as fact_store
 from panoptes.store import pipeline as store
 from panoptes.store.heartbeat import store_url
 from panoptes.store.model import key_name, set_model_settings
@@ -200,6 +201,7 @@ def comparable(document: Document) -> dict[str, Any]:
         "streams": set(document.streams),
         "channels": document.channels,
         "rules": set(document.rules),
+        "facts": set(document.facts),
         "heartbeat": document.heartbeat,
     }
 
@@ -317,6 +319,18 @@ async def test_rebuilding_a_hub_from_its_exported_file(
             note=None,
             now_ms=clock.now_ms,
         )
+        # Facts of each scope, one of them from a suggestion, which travels as the owner's.
+        await fact_store.add(conn, text="The hub's backups warn on purpose.", now_ms=clock.now_ms)
+        await fact_store.add(
+            conn, text="This host reboots on Sunday.", source_id=agent_a, now_ms=clock.now_ms
+        )
+        await fact_store.add(
+            conn,
+            text="Jobs is noisy by design.",
+            stream_id=ids[(agent_a, "jobs")],
+            now_ms=clock.now_ms,
+            origin="suggestion",
+        )
 
     # Changed settings, the model's key, Home Assistant, two channels and the heartbeat.
     async with engine.begin() as conn:
@@ -377,6 +391,11 @@ async def test_rebuilding_a_hub_from_its_exported_file(
         ("home_assistant", "House"),
     ]
     assert {r.kind for r in document_a.rules} == {"stream", "regex", "title"}
+    assert [(f.host, f.stream) for f in document_a.facts] == [
+        (None, None),
+        ("media-box", None),
+        ("media-box", "jobs"),
+    ]
     # The ignore pressed on the issue travels as the title it stood for.
     assert ("title", "media-box", "jobs", NOISE_TITLE) in {
         (r.kind, r.host, r.stream, r.value) for r in document_a.rules
@@ -408,6 +427,12 @@ async def test_rebuilding_a_hub_from_its_exported_file(
         assert [i for i in await b.issues(b.local_id) if i["kind"] == "log"] == []
         async with engine_b.connect() as conn:
             assert (await conn.execute(select(schema.pending_streams))).all() == []
+            # Held with the stream until it was listed, and the owner's whatever they were.
+            assert [(n.scope, n.name, n.fact.origin) for n in await fact_store.listing(conn)] == [
+                ("hub", None, "owner"),
+                ("source", "media-box", "owner"),
+                ("stream", "jobs", "owner"),
+            ]
 
         await b.call("POST", "/api/setup/finish", status=204)
         await b.call("GET", "/api/setup/restore/needs", status=409)

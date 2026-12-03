@@ -10,7 +10,7 @@ import sqlalchemy as sa
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from accounts import Clock, Owner, csrf_headers, sign_in
+from accounts import BOX, Clock, Owner, csrf_headers, sign_in
 from panoptes.db import schema
 from panoptes.learning import registry
 from panoptes.learning.calibration import KIND
@@ -108,7 +108,7 @@ async def test_a_stream_from_alerts_the_owner_quiets_to_a_pin_and_back(
 
     # 2. The night's producers offer the digest, with what the owner did as the why.
     clock.advance(DAY)
-    await run_producers(engine, clock.now_ms, registry.PRODUCERS)
+    await run_producers(engine, clock.now_ms, registry.producers(BOX))
     [offered] = (await read("/api/suggestions"))["open"]
     assert offered["kind"] == KIND
     assert offered["proposal"] == {"pin": "digest"}

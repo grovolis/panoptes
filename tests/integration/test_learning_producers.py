@@ -9,8 +9,22 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from accounts import Clock
+from panoptes.crypto import SecretBox
 from panoptes.db import schema
-from panoptes.learning.producers import NOTES, Produced, Producer, read_notes, run_producers
+from panoptes.learning import registry
+from panoptes.learning.calibration import CALIBRATION
+from panoptes.learning.decisions import Decisions
+from panoptes.learning.forgetting import FORGETTING
+from panoptes.learning.producers import (
+    NOTES,
+    PRODUCER_SECONDS,
+    Produced,
+    Producer,
+    read_notes,
+    run_producers,
+)
+from panoptes.learning.rhythms import RHYTHMS
+from panoptes.learning.stale_facts import StaleFacts
 from panoptes.store.settings import set_setting
 from panoptes.store.suggestions import DAY_MS, OPEN_LIFE_MS, Proposed, Status
 from seed import Seed
@@ -26,9 +40,13 @@ class Fake:
         *,
         skipped: str | None = None,
         raises: Exception | None = None,
+        timeout_s: float = 5.0,
+        retires: bool = True,
     ) -> None:
         self.name = name
         self.kind = name
+        self.timeout_s = timeout_s
+        self.retires = retires
         self._proposed = list(proposed)
         self._skipped = skipped
         self._raises = raises
@@ -85,6 +103,22 @@ async def test_a_producer_that_proposes_nothing_expires_its_kind(
     await run_producers(engine, clock(), [Fake("a")])
     assert await statuses(engine, "a") == {"old": Status.EXPIRED}
     assert await statuses(engine, "b") == {"other": Status.OPEN}
+
+
+async def test_a_producer_that_does_not_retire_leaves_its_open_suggestions(
+    engine: AsyncEngine, clock: Clock, seed: Seed
+) -> None:
+    await seed.suggestion("a", "old")
+    await run_producers(engine, clock(), [Fake("a", retires=False)])
+    assert await statuses(engine, "a") == {"old": Status.OPEN}
+
+
+async def test_a_producer_that_does_not_retire_still_offers(
+    engine: AsyncEngine, clock: Clock, seed: Seed
+) -> None:
+    await seed.suggestion("a", "old")
+    await run_producers(engine, clock(), [Fake("a", [proposed("new")], retires=False)])
+    assert await statuses(engine, "a") == {"old": Status.OPEN, "new": Status.OPEN}
 
 
 async def test_a_failing_producer_does_not_stop_the_others(
@@ -174,12 +208,43 @@ async def test_a_hanging_producer_is_stopped_and_the_others_go_on(
     engine: AsyncEngine, clock: Clock, seed: Seed, caplog: pytest.LogCaptureFixture
 ) -> None:
     await seed.suggestion("a", "existing")
-    producers: list[Producer] = [Hanging("a"), Fake("b", [proposed("k1")])]
+    producers: list[Producer] = [Hanging("a", timeout_s=0.05), Fake("b", [proposed("k1")])]
     with caplog.at_level(logging.DEBUG):
-        await run_producers(engine, clock(), producers, timeout_s=0.05)
+        await run_producers(engine, clock(), producers)
     assert await statuses(engine, "a") == {"existing": Status.OPEN}
     assert await statuses(engine, "b") == {"k1": Status.OPEN}
+    assert "the a suggestions" in caplog.text
     assert "TimeoutError" in caplog.text
+
+
+async def test_each_producer_has_its_own_time_limit(engine: AsyncEngine, clock: Clock) -> None:
+    class Slow(Fake):
+        async def __call__(self, engine: AsyncEngine, now_ms: int) -> Produced:
+            await asyncio.sleep(0.2)
+            return await super().__call__(engine, now_ms)
+
+    # A limit far above another producer's: the slow one is not cut off at the short one's.
+    producers: list[Producer] = [
+        Fake("a", timeout_s=0.05),
+        Slow("b", [proposed("k1")], timeout_s=5.0),
+    ]
+    await run_producers(engine, clock(), producers)
+    assert await statuses(engine, "b") == {"k1": Status.OPEN}
+
+
+@pytest.mark.parametrize("producer", [FORGETTING, CALIBRATION, RHYTHMS])
+def test_the_statistical_producers_keep_five_minutes_and_retire(producer: Producer) -> None:
+    assert producer.timeout_s == PRODUCER_SECONDS == 300.0
+    assert producer.retires is True
+
+
+def test_the_registry_lists_the_producers(box: SecretBox) -> None:
+    *statistical, stale, learned = registry.producers(box)
+    assert tuple(statistical) == (FORGETTING, CALIBRATION, RHYTHMS)
+    assert isinstance(stale, StaleFacts)
+    assert stale.box is box
+    assert isinstance(learned, Decisions)
+    assert learned.box is box
 
 
 async def test_between_marks_progress_as_learning_starts(engine: AsyncEngine, clock: Clock) -> None:

@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.crypto import SecretBox
 from panoptes.db.schema import (
+    facts,
     ignore_rules,
     issue_events,
     issue_hours,
@@ -32,6 +33,7 @@ from panoptes.db.schema import (
 from panoptes.pipeline.lifecycle import IssueState, Status, Transition
 from panoptes.pipeline.observations import StreamSnapshot
 from panoptes.sources.base import StreamInfo
+from panoptes.store import facts as fact_store
 from panoptes.store import quiet_hours
 from panoptes.store.secrets import delete_secret, put_secret
 from panoptes.store.settings import get_pipeline_settings
@@ -316,9 +318,10 @@ async def add_pending_stream(
     pin: str | None,
     rules: list[PendingRule],
     quiet_hours: Sequence[PendingQuietHours] = (),
+    facts: Sequence[str] = (),
 ) -> None:
-    """Hold a restored stream's pin, rules and quiet hours until the source first lists the
-    stream."""
+    """Hold a restored stream's pin, rules, quiet hours and facts until the source first lists
+    the stream."""
     await conn.execute(
         insert(pending_streams).values(
             source_id=source_id,
@@ -329,6 +332,7 @@ async def add_pending_stream(
                 {"weekdays": h.weekdays, "start_minute": h.start_minute, "minutes": h.minutes}
                 for h in quiet_hours
             ],
+            facts=list(facts),
         )
     )
 
@@ -350,7 +354,10 @@ async def _apply_pending_stream(
             delete(pending_streams)
             .where(pending_streams.c.source_id == source_id, pending_streams.c.key == key)
             .returning(
-                pending_streams.c.pin, pending_streams.c.rules, pending_streams.c.quiet_hours
+                pending_streams.c.pin,
+                pending_streams.c.rules,
+                pending_streams.c.quiet_hours,
+                pending_streams.c.facts,
             )
         )
     ).first()
@@ -384,6 +391,24 @@ async def _apply_pending_stream(
             minutes=hours["minutes"],
             now_ms=now_ms,
             origin="owner",
+        )
+    dropped = 0
+    for text in held.facts:
+        # A listing pass must not fail on a fact that no longer fits: the owner may have added
+        # facts of their own since the restore, and the hub holds a hundred at most.
+        try:
+            await fact_store.add(
+                conn, text=text, stream_id=stream_id, now_ms=now_ms, origin="owner"
+            )
+        except ValueError:
+            dropped += 1
+    if dropped:
+        # The count only: a fact is the owner's private note.
+        logger.warning(
+            "Left out %d fact%s a restore held for a stream, as %s no longer fitted.",
+            dropped,
+            "" if dropped == 1 else "s",
+            "it" if dropped == 1 else "they",
         )
 
 
@@ -1123,15 +1148,21 @@ async def _restart_rule_counts(
     source_id: int | None = None,
     stream_id: int | None = None,
 ) -> None:
-    """Start a stream's rules' quiet time again once the stream can be read again, since the time
-    it could not be read says nothing about whether they are still needed."""
+    """Start a stream's rules' and facts' quiet time again once the stream can be read again, since
+    the time it could not be read says nothing about whether they are still needed."""
     if stream_id is not None:
         held = ignore_rules.c.stream_id == stream_id
-    else:
+        fact_scope = facts.c.stream_id == stream_id
+    elif source_id is not None:
         held = ignore_rules.c.stream_id.in_(
             select(streams.c.id).where(streams.c.source_id == source_id)
         )
+        # A stream's fact keeps its source, so this is the source's own facts and its streams'.
+        fact_scope = facts.c.source_id == source_id
+    else:
+        return
     await conn.execute(update(ignore_rules).where(held).values(counted_from_ms=now_ms))
+    await conn.execute(update(facts).where(fact_scope).values(counted_from_ms=now_ms))
 
 
 async def ensure_local_source(

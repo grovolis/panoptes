@@ -324,24 +324,26 @@ def _unsafe_texts(checked: ModelSettings) -> dict[str, str]:
     }
 
 
+async def holds_stored_key(conn: AsyncConnection, box: SecretBox, text: str | None) -> bool:
+    """Whether the text holds a key stored for a preset, which no pattern can tell from a word."""
+    if not text:
+        return False
+    return any(key in text for key in await _stored_keys(conn, box))
+
+
 async def _keys_in_the_wrong_place(
     conn: AsyncConnection, box: SecretBox, checked: ModelSettings
 ) -> dict[str, str]:
-    """The model names and notes may also hold a key stored for a preset, which no pattern can
-    tell from a word, so each is searched for the stored ones."""
+    """The model names and notes may also hold a key stored for a preset, so each is searched for
+    the stored ones."""
     found = _unsafe_texts(checked)
     texts = {
         "triage.model": (checked.triage.model, _MODEL_HOLDS_A_KEY),
         "digest.model": (checked.digest.model, _MODEL_HOLDS_A_KEY),
         "about_setup": (checked.about_setup, _NOTES_HOLD_A_KEY),
     }
-    keys: list[str] | None = None
     for name, (text, sentence) in texts.items():
-        if not text or name in found:
-            continue
-        if keys is None:
-            keys = await _stored_keys(conn, box)
-        if any(key in text for key in keys):
+        if name not in found and await holds_stored_key(conn, box, text):
             found[name] = sentence
     return found
 

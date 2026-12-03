@@ -22,6 +22,7 @@ from panoptes.model.anthropic_api import AnthropicProvider
 from panoptes.model.base import Provider
 from panoptes.model.openai_api import OpenAIProvider
 from panoptes.pipeline.redact import Redactor
+from panoptes.store import facts as facts_store
 from panoptes.store import triage as store_triage
 from panoptes.store.model import key_name, set_model_settings
 from panoptes.store.secrets import put_secret
@@ -410,3 +411,36 @@ async def test_an_assessment_sends_the_recent_maintenance(hub: Hub) -> None:
     assert await hub.assess(issue) == Assessed(None)
     [entry] = hub.data()["maintenance"]
     assert entry["what"] == "Docker upgraded 1.1 \u2192 1.2 on nas"
+
+
+async def test_an_assessment_carries_the_issues_facts_and_stamps_them(hub: Hub) -> None:
+    await hub.configure()
+    source = await hub.seed.source("nas")
+    issue = await hub.issue(source=source)
+    stream = (await hub.row(issue)).stream_id
+    other = await hub.seed.source("box")
+    async with hub.engine.begin() as conn:
+        for text, source_id, stream_id in (
+            ("The app writes its cache at night.", source, stream),
+            ("Backups run at 02:00 and are loud.", None, None),
+            ("This other host is never on.", other, None),
+        ):
+            await facts_store.add(
+                conn,
+                text=text,
+                source_id=source_id,
+                stream_id=stream_id,
+                now_ms=hub.seed.now_ms - DAY,
+            )
+    hub.model.script(answer())
+    assert await hub.assess(issue) == Assessed(None)
+    assert hub.data()["facts"] == [
+        "The app writes its cache at night.",
+        "Backups run at 02:00 and are loud.",
+    ]
+    stamped = {row.text: row.last_used_ms for row in await hub.rows(schema.facts)}
+    assert stamped == {
+        "The app writes its cache at night.": hub.seed.now_ms,
+        "Backups run at 02:00 and are loud.": hub.seed.now_ms,
+        "This other host is never on.": None,
+    }

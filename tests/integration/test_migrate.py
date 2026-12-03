@@ -41,7 +41,7 @@ def set_revision(db: Path, revision: str) -> None:
 def test_creates_database_at_head(tmp_path: Path) -> None:
     db = tmp_path / "panoptes.db"
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0023"
+    assert current_revision(db) == "0024"
 
 
 def test_is_idempotent(tmp_path: Path) -> None:
@@ -506,7 +506,7 @@ def test_migration_0018_adds_pending_streams_and_restore_flags(tmp_path: Path) -
     upgrade_to_head(db, KEY)
     with closing(sqlite3.connect(db)) as conn:
         pending = {row[1]: row for row in conn.execute("PRAGMA table_info(pending_streams)")}
-        assert list(pending) == ["source_id", "key", "pin", "rules", "quiet_hours"]
+        assert list(pending) == ["source_id", "key", "pin", "rules", "quiet_hours", "facts"]
         assert pending["rules"][3] == 1 and pending["rules"][4] == "'[]'"
         assert pending["pin"][3] == 0
         assert [pending[c][5] for c in ("source_id", "key")] == [1, 2]
@@ -816,7 +816,7 @@ def test_migration_0023_adds_quiet_hours_and_downgrading_removes_them_keeping_th
         conn.execute(insert, ("d",))
         assert conn.execute("SELECT id FROM issues WHERE key = 'd'").fetchone() == (4,)
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0023"
+    assert current_revision(db) == "0024"
 
 
 def test_downgrading_0023_forgets_rhythm_suggestions_and_their_history_marker(
@@ -860,6 +860,95 @@ def test_downgrading_0023_forgets_rhythm_suggestions_and_their_history_marker(
         assert conn.execute("SELECT id FROM quiet_hours").fetchall() == [(1,)]
         # No Undo is left that could remove the owner's hours by the id they now reuse.
         assert conn.execute("SELECT kind FROM suggestions").fetchall() == [("stale_rule",)]
+
+
+def test_migration_0024_adds_facts_and_downgrading_removes_them(tmp_path: Path) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0023")
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute(
+            "INSERT INTO sources (kind, name, config, created_ms, learning_until_ms)"
+            " VALUES ('docker_local', 'alpha', '{}', 1, 1)"
+        )
+        conn.execute("INSERT INTO pending_streams (source_id, key, pin) VALUES (1, 'k', 'alert')")
+    upgrade_to_head(db, KEY)
+    assert current_revision(db) == "0024"
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("PRAGMA foreign_keys = ON")
+        columns = {row[1]: row for row in conn.execute("PRAGMA table_info(facts)")}
+        assert list(columns) == [
+            "id",
+            "source_id",
+            "stream_id",
+            "text",
+            "created_ms",
+            "origin",
+            "suggestion_id",
+            "last_used_ms",
+            "counted_from_ms",
+        ]
+        required = ("text", "created_ms", "origin", "counted_from_ms")
+        assert [columns[name][3] for name in required] == [1, 1, 1, 1]
+        assert [columns[name][3] for name in ("source_id", "stream_id", "last_used_ms")] == [
+            0,
+            0,
+            0,
+        ]
+        keys = {(row[2], row[3], row[6]) for row in conn.execute("PRAGMA foreign_key_list(facts)")}
+        assert keys == {
+            ("sources", "source_id", "CASCADE"),
+            ("streams", "stream_id", "CASCADE"),
+            ("suggestions", "suggestion_id", "SET NULL"),
+        }
+        names = {row[1] for row in conn.execute("PRAGMA index_list(facts)")}
+        assert {"ix_facts_source_id", "ix_facts_stream_id"} <= names
+        assert conn.execute("SELECT facts, rules FROM pending_streams").fetchall() == [("[]", "[]")]
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO facts (stream_id, text, created_ms, origin, counted_from_ms)"
+                " VALUES (1, 'x', 1, 'owner', 1)"
+            )
+    command.downgrade(_config(db, KEY), "0023")
+    with closing(sqlite3.connect(db)) as conn:
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
+        assert not {name for name in tables if "facts" in name}
+        pending = {row[1] for row in conn.execute("PRAGMA table_info(pending_streams)")}
+        assert "facts" not in pending
+        assert conn.execute("SELECT key, pin FROM pending_streams").fetchall() == [("k", "alert")]
+    upgrade_to_head(db, KEY)
+    assert current_revision(db) == "0024"
+
+
+def test_downgrading_0024_clears_what_undoing_an_accepted_fact_suggestion_would_remove(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to_head(db, KEY)
+    suggestion = (
+        "INSERT INTO suggestions (kind, dedupe_key, title, why, proposal, evidence, status, "
+        "applied, created_ms) VALUES (?, ?, 't', 'w', '{}', '{}', ?, ?, 1)"
+    )
+    rows = (
+        ("fact", "a", "accepted", '{"fact_id": 1}'),
+        ("stale_fact", "b", "accepted", '{"deleted": []}'),
+        ("fact", "c", "open", None),
+        ("fact", "d", "dismissed", None),
+        ("stale_rule", "e", "accepted", '{"rule_id": 1}'),
+    )
+    with closing(sqlite3.connect(db)) as conn, conn:
+        for kind, key, status, applied in rows:
+            conn.execute(suggestion, (kind, key, status, applied))
+    command.downgrade(_config(db, KEY), "0023")
+    with closing(sqlite3.connect(db)) as conn:
+        assert conn.execute(
+            "SELECT dedupe_key, status, applied FROM suggestions ORDER BY id"
+        ).fetchall() == [
+            ("a", "accepted", None),
+            ("b", "accepted", None),
+            ("c", "open", None),
+            ("d", "dismissed", None),
+            ("e", "accepted", '{"rule_id": 1}'),
+        ]
 
 
 def test_downgrading_0021_keeps_a_lapsed_suggestion_as_dismissed(tmp_path: Path) -> None:

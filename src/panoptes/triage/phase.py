@@ -9,7 +9,8 @@ than one when a stream's would be larger than a provider takes. The one way text
 is the topics the model gave the hub's open issues, which every request carries:
 short phrases a model wrote, redacted and hidden again, and treated as untrusted as the rest.
 Requests built in one pass do not see each other's topics, so a problem first seen on several
-streams at once can be named more than one way.
+streams at once can be named more than one way. The facts of a stream's host and of the hub go
+with every request about them too, but each was approved by the owner before it was sent.
 
 Like the rest of a pass, the step never raises: each failure is a sentence in its errors. Those
 sentences are Panoptes's own, never a provider's message, a key or text from a log.
@@ -39,7 +40,9 @@ from panoptes.pipeline.lifecycle import Status
 from panoptes.pipeline.redact import Redactor
 from panoptes.pipeline.select import BAD_PATTERNS
 from panoptes.pipeline.types import Level
+from panoptes.store import facts as facts_store
 from panoptes.store import triage as store
+from panoptes.store.facts import Fact
 from panoptes.store.maintenance import MAINTENANCE_LOOKBACK_MS, EventRef, recent_events
 from panoptes.store.model import LAST_ERROR, clear_last_error
 from panoptes.store.settings import PipelineSettings, set_setting
@@ -344,6 +347,7 @@ async def _triage(
         topics = await store.open_topics(conn)
         names = await store.source_names(conn)
         maintenance = await recent_events(conn, since_ms=now_ms - MAINTENANCE_LOOKBACK_MS)
+        facts = await facts_store.all_facts(conn)
     writes = [_worded(w, samples) for w in plan.writes]
     await _settle(engine, plan.settle, writes, now_ms, count)
     if not plan.chosen:
@@ -361,6 +365,7 @@ async def _triage(
         count,
         dry_run,
         maintenance,
+        facts,
     )
     if dry_run:
         for request in requests:
@@ -719,6 +724,7 @@ async def _build(
     count: _Count,
     dry_run: bool,
     maintenance: Sequence[EventRef],
+    facts: Sequence[Fact] = (),
 ) -> list[_Request]:
     """The requests of the pass, built before any is sent, each within `REQUEST_BYTES`. Under
     Strict the private values of each are numbered first, in a transaction of its own, so that
@@ -729,6 +735,8 @@ async def _build(
     model = gate.model
 
     async def make(request: _Request) -> None:
+        first = request.issues[0]
+        carried = facts_store.chosen(facts, first.source_id, first.stream_id)
         build = functools.partial(
             build_request,
             request.stream,
@@ -740,14 +748,16 @@ async def _build(
             topics=topics,
             hide_names=names,
             maintenance=maintenance,
+            facts=[fact.text for fact in carried],
         )
         if settings.privacy != "strict":
-            request.built = build()
-            return
-        # Named here, so that a test can stand in for the numbering of one pass.
-        request.built, request.placeholders = await build_hidden(
-            engine, build, prepare_placeholders, now_ms=now_ms
-        )
+            made = build()
+        else:
+            # Named here, so that a test can stand in for the numbering of one pass.
+            made, request.placeholders = await build_hidden(
+                engine, build, prepare_placeholders, now_ms=now_ms
+            )
+        request.built = dataclasses.replace(made, fact_ids=tuple(fact.id for fact in carried))
 
     built: list[_Request] = []
     unsent: list[_Request] = []
@@ -997,6 +1007,8 @@ async def _attempt(sender: _Sender, request: _Request) -> dict[int, GroupVerdict
     answer = _read(reply, built)
     outcome = reply.stop if reply.stop != "done" else ("ok" if answer is not None else "invalid")
     await _settle_call(sender, call_id, outcome, reply.usage, body, reserved)
+    # After the settling, so that a failure here can never leave a call reserved.
+    await _mark_facts_used(sender, built.fact_ids)
     if answer is None:
         raise _Unusable
     return answer
@@ -1009,6 +1021,20 @@ def _read(reply: ModelReply, built: BuiltRequest) -> dict[int, GroupVerdict] | N
         return parse_verdicts(reply.text, built.ids)
     except InvalidVerdicts:
         return None
+
+
+async def _mark_facts_used(sender: _Sender, fact_ids: Collection[int]) -> None:
+    """A fact counts as used once a provider has answered a request that carried it, whatever the
+    answer, so that one judged unused was really never read."""
+    if not fact_ids:
+        return
+    try:
+        async with sender.engine.begin() as conn:
+            await facts_store.mark_used(conn, fact_ids, sender.now_ms)
+    except OperationalError:
+        # The answer is paid for and still worth keeping; the fact is at worst offered for
+        # removal as unused sooner than it should be.
+        logger.warning("The facts a request carried could not be marked as sent.")
 
 
 async def _settle_call(

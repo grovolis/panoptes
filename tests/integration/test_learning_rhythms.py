@@ -9,7 +9,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from accounts import Clock
+from accounts import BOX, Clock
 from panoptes.db import schema
 from panoptes.learning import registry
 from panoptes.learning.rhythms import KIND, RHYTHMS, _Rhythm
@@ -735,7 +735,7 @@ async def test_undo_after_the_owner_removed_them(engine: AsyncEngine, seed: Seed
 
 
 def test_registered() -> None:
-    assert RHYTHMS in registry.PRODUCERS
+    assert RHYTHMS in registry.producers(BOX)
     assert RHYTHMS.name == "rhythms"
     assert KIND == "quiet_hours"
     assert KIND in APPLIERS
