@@ -1467,6 +1467,19 @@ async def test_two_upgrades_refused_in_a_row_stop_the_night(
     assert await markers(engine) == {}
 
 
+async def test_a_change_is_stamped_when_it_is_offered_not_when_the_night_began(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int, provider: FakeAnthropic
+) -> None:
+    await configure(engine, box)
+    await upgraded(seed, now)
+    provider.script(changes_reply(["One."]))
+    producer = Upgrades(box)
+    # The answer comes a minute and a half into the night, after a digest may have been cut off.
+    producer.clock = lambda: 0.0 if not provider.requests else 90.0
+    await producer(engine, now)
+    assert [row.created_ms for row in await offered(engine)] == [now + 90_000]
+
+
 async def test_the_night_stops_before_an_upgrade_it_has_no_time_left_for(
     engine: AsyncEngine, box: SecretBox, seed: Seed, now: int, provider: FakeAnthropic
 ) -> None:

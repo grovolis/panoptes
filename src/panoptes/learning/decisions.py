@@ -286,7 +286,8 @@ class Decisions:
         self.clock: Callable[[], float] = time.monotonic
 
     async def __call__(self, engine: AsyncEngine, now_ms: int) -> Produced:
-        deadline = self.clock() + self.timeout_s
+        started = self.clock()
+        deadline = started + self.timeout_s
         async with engine.connect() as conn:
             held_markers = await _markers(conn)
             reasons = await _reasons(conn, held_markers, now_ms)
@@ -311,12 +312,13 @@ class Decisions:
             Redactor(literals=held.whole, token_literals=held.parts),
             names,
             now_ms,
+            lambda: now_ms + round((self.clock() - started) * 1000),
         )
         needed = gate.settings.timeout_seconds + DEADLINE_MARGIN_S
 
         async def has_room() -> bool:
             async with engine.connect() as conn:
-                return await room(conn, KIND, now_ms) != 0
+                return await room(conn, KIND, night.at()) != 0
 
         try:
             # The host that has waited longest first, one never asked before any, so that a host
@@ -346,6 +348,7 @@ class _Night:
         redactor: Redactor,
         names: Sequence[str],
         now_ms: int,
+        at: Callable[[], int],
     ) -> None:
         self.engine = engine
         self.gate = gate
@@ -354,6 +357,9 @@ class _Night:
         self.redactor = redactor
         self.names = names
         self.now_ms = now_ms
+        # The time of an offer, later than the night's by however long it has run, so that a
+        # digest made meanwhile does not leave out what is offered after it.
+        self.at = at
         self.calls = ModelCalls(engine, gate, provider, now_ms, job=JOB, wording=WORDING)
 
     async def ask(self, source_id: int, reasons: Sequence[Reason]) -> None:
@@ -460,7 +466,7 @@ class _Night:
                 proposed.append(
                     _proposed(text, source_id, host, stream_id, listed, built.event_ids, call_id)
                 )
-            outcome = await offer_counted(conn, KIND, proposed, self.now_ms)
+            outcome = await offer_counted(conn, KIND, proposed, self.at())
             # The oldest marker goes first, so the hosts offered tonight do not crowd out one left
             # waiting again.
             await advance_unless_crowded(

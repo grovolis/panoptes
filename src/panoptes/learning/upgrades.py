@@ -543,7 +543,8 @@ class Upgrades:
         self.clock: Callable[[], float] = time.monotonic
 
     async def __call__(self, engine: AsyncEngine, now_ms: int) -> Produced:
-        deadline = self.clock() + self.timeout_s
+        started = self.clock()
+        deadline = started + self.timeout_s
         async with engine.connect() as conn:
             if not await retained(conn):
                 return Produced(skipped=SKIPPED)
@@ -593,12 +594,13 @@ class Upgrades:
             Redactor(literals=held.whole, token_literals=held.parts),
             names,
             now_ms,
+            lambda: now_ms + round((self.clock() - started) * 1000),
         )
         needed = gate.settings.timeout_seconds + DEADLINE_MARGIN_S
 
         async def has_room() -> bool:
             async with engine.connect() as conn:
-                return await room(conn, KIND, now_ms) != 0
+                return await room(conn, KIND, night.at()) != 0
 
         try:
             await in_turn(
@@ -633,6 +635,7 @@ class _Night:
         redactor: Redactor,
         names: Sequence[str],
         now_ms: int,
+        at: Callable[[], int],
     ) -> None:
         self.engine = engine
         self.gate = gate
@@ -641,6 +644,9 @@ class _Night:
         self.redactor = redactor
         self.names = names
         self.now_ms = now_ms
+        # The time of an offer, later than the night's by however long it has run, so that a
+        # digest made meanwhile does not leave out what is offered after it.
+        self.at = at
         self.calls = ModelCalls(engine, gate, provider, now_ms, job=JOB, wording=WORDING)
 
     async def ask(self, judged: Judged) -> None:
@@ -649,7 +655,7 @@ class _Night:
         chain = judged.chain
         async with self.engine.connect() as conn:
             # Read again, since a chain asked before this one may have taken some of it.
-            left = await room(conn, KIND, self.now_ms)
+            left = await room(conn, KIND, self.at())
             if left == 0:
                 raise Stop
             row = (
@@ -817,7 +823,7 @@ class _Night:
                         stream_id=chain.stream_id,
                     )
                 )
-            outcome = await offer_counted(conn, KIND, proposed, self.now_ms)
+            outcome = await offer_counted(conn, KIND, proposed, self.at())
             await advance_unless_crowded(
                 outcome,
                 lambda: advance(conn, {chain.stream_id: highest}),
