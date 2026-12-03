@@ -1,9 +1,10 @@
 import asyncio
 import json
 import logging
+import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from sqlalchemy import Text, cast, select
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
@@ -40,6 +41,25 @@ class Producer(Protocol):
     async def __call__(self, engine: AsyncEngine, now_ms: int) -> Produced: ...
 
 
+@dataclass(frozen=True)
+class Night:
+    """When the night began, on a monotonic clock."""
+
+    clock: Callable[[], float]
+    began: float
+
+    def at(self, now_ms: int) -> int:
+        """`now_ms`, the night's time, and however long the night has run since."""
+        return now_ms + round((self.clock() - self.began) * 1000)
+
+
+@runtime_checkable
+class Stamping(Protocol):
+    # Given by `run_producers`, so that a producer run after others stamps what it offers with
+    # the time the night has taken, theirs included; None when it runs alone.
+    night: Night | None
+
+
 # Ample for a producer that only reads the database. Suggestions run beside the notifier rather
 # than in it, so a limit here bounds a night's run, not the notifier's health.
 PRODUCER_SECONDS = 300.0
@@ -59,13 +79,17 @@ async def run_producers(
     producers: Sequence[Producer] = (),
     *,
     between: Callable[[], Awaitable[None]] | None = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> None:
+    night = Night(clock, clock())
     async with engine.begin() as conn:
         await tidy(conn, now_ms)
     if between is not None:
         await between()
     skipped: dict[str, str] = {}
     for producer in producers:
+        if isinstance(producer, Stamping):
+            producer.night = night
         try:
             async with asyncio.timeout(producer.timeout_s):
                 produced = await producer(engine, now_ms)

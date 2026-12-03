@@ -24,7 +24,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.crypto import SecretBox
-from panoptes.digest.content import DigestInput, DigestWindow, digest_input
+from panoptes.digest.content import DigestInput, DigestUpgrade, DigestWindow, digest_input
 from panoptes.digest.request import (
     MAX_EVENTS,
     MAX_WINDOWS,
@@ -35,6 +35,8 @@ from panoptes.digest.request import (
 )
 from panoptes.digest.schedule import date_text, due_period
 from panoptes.errors import log_unexpected
+from panoptes.learning.forgetting import _cut
+from panoptes.learning.upgrades import changed_words
 from panoptes.model.base import (
     ErrorKind,
     ModelReply,
@@ -647,8 +649,26 @@ def _axis(hours: int) -> tuple[str, str, str]:
     return f"{hours} h ago", middle, "now"
 
 
+def _upgrade_sentence(upgrades: Sequence[DigestUpgrade]) -> str:
+    changed = changed_words(sum(u.new for u in upgrades), sum(u.gone for u in upgrades))
+    if len(upgrades) == 1:
+        [only] = upgrades
+        return (
+            f"After the upgrade of {_cut(only.stream)} on {_cut(only.host)}, {changed};"
+            " see the Learning page."
+        )
+    return f"After the upgrades of {len(upgrades):,} streams, {changed}; see the Learning page."
+
+
 def _suggestions_line(content: DigestInput) -> list[Section]:
     n = content.suggestions
+    if content.upgrades:
+        text = _upgrade_sentence(content.upgrades)
+        if n > 0:
+            others = "1 other new suggestion" if n == 1 else f"{n:,} other new suggestions"
+            text += f" It has {others} too."
+        # The names are from the host's own containers, so the sentence is untrusted whole.
+        return [Section(None, text, True)]
     if n <= 0:
         return []
     what = "1 new suggestion" if n == 1 else f"{n:,} new suggestions"

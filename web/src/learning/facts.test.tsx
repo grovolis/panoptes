@@ -137,12 +137,12 @@ test("lists a fact of each scope under its own heading with how it was last used
     }),
   ).toBeVisible();
   expect(rows[0]).toHaveTextContent("Everything is on one switch.");
-  expect(rows[0]).toHaveTextContent("Not sent to the model yet.");
+  expect(rows[0]).toHaveTextContent("Not given to triage yet.");
   expect(rows[0]).not.toHaveTextContent("From a suggestion");
   expect(
     within(rows[1] as HTMLElement).getByRole("heading", { name: "nas" }),
   ).toBeVisible();
-  expect(rows[1]).toHaveTextContent(`Last sent to the model ${clock(sent)}.`);
+  expect(rows[1]).toHaveTextContent(`Last given to triage ${clock(sent)}.`);
   expect(
     within(rows[2] as HTMLElement).getByRole("heading", {
       name: "backup on nas",

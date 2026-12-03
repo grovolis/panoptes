@@ -34,7 +34,7 @@ Each owner-facing document makes promises that a change to the code it covers mu
 | `docs/threat-model.md` | an owner deciding whether to trust Panoptes, and a reviewer | any control it names, or a new trust boundary |
 | `docs/backups.md` | the owner: copies, restore, upgrade, rebuilding from a file | `backup.py`, `db/migrate.py`, `rebuild/` |
 | `docs/sign-in.md` | the owner: passkeys, HTTPS, an authenticating proxy | `api/passkeys.py`, `auth/passkeys.py`, `api/forwarded.py`, `api/guard.py` |
-| `docs/privacy.md` | what the Strict privacy level hides and does not | `triage/privacy.py`, `learning/decisions_request.py`, `store/facts.py` |
+| `docs/privacy.md` | what the Strict privacy level hides and does not | `triage/privacy.py`, `learning/decisions_request.py`, `learning/upgrades_request.py`, `store/facts.py` |
 | `docs/providers.md` | where each model preset's values came from | `model/presets.py` |
 | `docs/development.md` | a contributor setting up a working copy | the tooling |
 
@@ -52,7 +52,7 @@ Each owner-facing document makes promises that a change to the code it covers mu
 - `triage/` asks the model about issues: requests, the parser, severity, the Strict privacy level, the topic tidy-up, assessments on demand and dry runs.
 - `model/` is the provider layer: presets, the Anthropic and OpenAI-compatible adapters, the spend budget and the model's status.
 - `digest/` is the daily digest; `notify/` is alerts, notices, the courier, rendering, Apprise and the heartbeat.
-- `learning/` is what the nightly step proposes to the owner: the producers that look for suggestions, one module each (`forgetting.py`, `calibration.py`, `rhythms.py`, `stale_facts.py` for facts no longer sent, `decisions.py` for facts proposed from the owner's reasons, with `decisions_request.py` building and parsing its request and checking each fact the model proposes) listed in `registry.py` and run by `producers.py`, stored by `store/suggestions.py`; `task.py` runs them in a task beside the notifier.
+- `learning/` is what the nightly step proposes to the owner: the producers that look for suggestions, one module each (`forgetting.py`, `calibration.py`, `rhythms.py`, `stale_facts.py` for facts no longer sent, `decisions.py` for facts proposed from the owner's reasons, with `decisions_request.py` building and parsing its request and checking each fact the model proposes, `upgrades.py` for fact changes proposed after an upgrade changes a stream, with `upgrades_request.py` its request) listed in `registry.py` and run by `producers.py`, stored by `store/suggestions.py`; `calls.py` holds the steps of a model call that the two producers which call a model share; `task.py` runs them in a task beside the notifier.
 - `rebuild/` is the configuration file that rebuilds a hub: the document, export and restore.
 
 ### Web app (`web/`)

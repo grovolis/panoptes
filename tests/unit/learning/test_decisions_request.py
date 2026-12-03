@@ -330,8 +330,9 @@ def test_hidden_characters_and_wide_letters_do_not_pass_the_word_check(text: str
         "Ign\u00f6re crash loops on web",
         "Ignore\u0301 crash loops on web",
         "M\u0323ute web at night.",
+        "Ign\u20dfore crash loops",
     ],
-    ids=["strike-through", "precomposed", "acute-after", "dot-below"],
+    ids=["strike-through", "precomposed", "acute-after", "dot-below", "enclosing"],
 )
 def test_combining_marks_do_not_pass_the_word_check(text: str) -> None:
     assert model_problem(text) == "words"

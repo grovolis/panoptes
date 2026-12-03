@@ -1,5 +1,5 @@
 """The stale facts producer, which suggests forgetting facts of a stream long gone and facts not
-sent to the model in 60 days in which one was set up, and its applier."""
+given to triage in 60 days in which a model was set up, and its applier."""
 
 import json
 from collections.abc import Awaitable, Callable
@@ -17,6 +17,7 @@ from panoptes.learning.forgetting import GONE_FIRST
 from panoptes.learning.producers import run_producers
 from panoptes.learning.stale_facts import (
     CHANGED,
+    CHANGED_SEVERAL,
     DELETED_ALL,
     DELETED_ONE,
     GONE_DAYS,
@@ -53,8 +54,8 @@ GONE_WHY = (
     "Not seen for {days} days, so none of its problems are assessed and its facts are never sent."
 )
 UNUSED_WHY = (
-    "Not sent to the model in {days} days in which a model was set up. A fact is sent only with "
-    "problems of {scope} for triage to assess."
+    "Not given to triage in {days} days in which a model was set up. A fact is given to triage "
+    "only with problems of {scope}."
 )
 KEY = "synthetic-provider-key-0123456789abcdef"
 
@@ -517,6 +518,9 @@ async def test_accept_refuses_a_fact_sent_since(
     async with engine.begin() as conn:
         await facts_store.mark_used(conn, [fact_id], now + 1)
     await refused(engine, suggestion_id, now + 2, USED_SINCE)
+    assert USED_SINCE == (
+        "This fact has been given to triage since this was suggested, so it has been kept."
+    )
     assert fact_id in await stored(engine)
 
 
@@ -622,8 +626,21 @@ async def test_accept_refuses_a_gone_streams_facts_when_one_was_edited_since(
     suggestion_id = await offered(engine, box, now, f"stream:{stream}")
     async with engine.begin() as conn:
         assert await facts_store.edit(conn, second, "Two, rewritten.")
-    await refused(engine, suggestion_id, now, CHANGED)
+    await refused(engine, suggestion_id, now, CHANGED_SEVERAL)
     assert set(await stored(engine)) == {first, second}
+
+
+async def test_accept_refuses_a_gone_streams_only_fact_edited_since_as_one_fact(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app", gone=True, last_listed_ms=now - 40 * DAY)
+    only = await fact(seed, source_id=source, stream_id=stream)
+    suggestion_id = await offered(engine, box, now, f"stream:{stream}")
+    async with engine.begin() as conn:
+        assert await facts_store.edit(conn, only, "One, rewritten.")
+    await refused(engine, suggestion_id, now, CHANGED)
+    assert set(await stored(engine)) == {only}
 
 
 async def test_a_suggestion_from_before_texts_were_kept_reads_its_facts_as_unchanged(

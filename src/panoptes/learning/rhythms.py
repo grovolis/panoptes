@@ -1,6 +1,5 @@
 import json
-from collections.abc import AsyncIterator, Collection
-from contextlib import asynccontextmanager
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, tzinfo
 from typing import Any
@@ -18,6 +17,7 @@ from panoptes.db.schema import (
     stream_read_hours,
     streams,
 )
+from panoptes.learning.calls import write_locked
 from panoptes.learning.forgetting import _cut
 from panoptes.learning.producers import PRODUCER_SECONDS, Produced
 from panoptes.notify.alerts import digest_zone_or_utc
@@ -129,15 +129,6 @@ def _window(now_ms: int, zone: tzinfo) -> _Window:
     return _Window(
         zone, today, _midnight(today - timedelta(days=DAYS), zone), _midnight(today, zone)
     )
-
-
-@asynccontextmanager
-async def _write_locked(engine: AsyncEngine) -> AsyncIterator[AsyncConnection]:
-    # The marker is read and then written, and a night run alongside the owner changing the
-    # retention must not interleave the two.
-    async with engine.connect() as conn, conn.begin():
-        await conn.exec_driver_sql("BEGIN IMMEDIATE")
-        yield conn
 
 
 async def _zone(conn: AsyncConnection) -> tzinfo:
@@ -407,7 +398,7 @@ class Rhythms:
     retires = True
 
     async def __call__(self, engine: AsyncEngine, now_ms: int) -> Produced:
-        async with _write_locked(engine) as conn:
+        async with write_locked(engine) as conn:
             zone = await _zone(conn)
             waiting = await _kept_since(conn, now_ms, zone)
         if waiting is not None:

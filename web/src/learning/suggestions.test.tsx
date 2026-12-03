@@ -284,6 +284,22 @@ test("renders a title with markup as text", async () => {
   expect(document.querySelector("main i")).toBeNull();
 });
 
+test("shows an upgrade suggestion's text in quotes, as text", async () => {
+  open({
+    "GET /api/suggestions": listing({
+      open: [
+        suggestion({
+          kind: "upgrade",
+          title: "Add a fact about web",
+          proposal: { action: "add", text: "<b>x</b>" },
+        }),
+      ],
+    }),
+  });
+  expect(await screen.findByText("“<b>x</b>”")).toBeInTheDocument();
+  expect(document.querySelector("main b")).toBeNull();
+});
+
 test("keeps the first-days review below the suggestions", async () => {
   open({
     "GET /api/suggestions": listing({

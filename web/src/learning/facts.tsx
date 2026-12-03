@@ -49,8 +49,8 @@ function about(fact: Fact): string {
 
 function used(fact: Fact): string {
   return fact.last_used_ms === null
-    ? "Not sent to the model yet."
-    : `Last sent to the model ${clock(fact.last_used_ms)}.`;
+    ? "Not given to triage yet."
+    : `Last given to triage ${clock(fact.last_used_ms)}.`;
 }
 
 // The About select's value names a host as `s1` and a stream as `t11`, so that

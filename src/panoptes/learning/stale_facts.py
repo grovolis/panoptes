@@ -7,9 +7,9 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.crypto import SecretBox
 from panoptes.db.schema import facts, settings, sources, streams, suggestions
+from panoptes.learning.calls import write_locked
 from panoptes.learning.forgetting import GONE_FIRST, _cut, source_watched, watched
 from panoptes.learning.producers import PRODUCER_SECONDS, Produced
-from panoptes.learning.rhythms import _write_locked
 from panoptes.model.spend import triage_gate
 from panoptes.store.facts import MAX_FACTS
 from panoptes.store.facts import count as fact_count
@@ -38,16 +38,20 @@ GONE_WHY = (
     "Not seen for {days} days, so none of its problems are assessed and its facts are never sent."
 )
 UNUSED_WHY = (
-    "Not sent to the model in {days} days in which a model was set up. A fact is sent only with "
-    "problems of {scope} for triage to assess."
+    "Not given to triage in {days} days in which a model was set up. A fact is given to triage "
+    "only with problems of {scope}."
 )
 
 DELETED_ONE = "This fact has already been removed."
 DELETED_ALL = "These facts have already been removed."
-USED_SINCE = "This fact has been sent to the model since this was suggested, so it has been kept."
+USED_SINCE = "This fact has been given to triage since this was suggested, so it has been kept."
 SEEN_AGAIN = "It has been seen again since this was suggested, so its facts have been kept."
 NOT_UNUSED = "This fact no longer looks unused, so it has been kept."
 CHANGED = "This fact has been edited since this was suggested, so it has been kept."
+CHANGED_SEVERAL = (
+    "At least one of these facts has been edited since this was suggested, so they have all been "
+    "kept."
+)
 UNDO_FULL = (
     f"Putting this back would take the hub past {MAX_FACTS} facts, so nothing has been put back. "
     "Remove a fact first."
@@ -211,7 +215,7 @@ async def _unused(
 async def _mark(engine: AsyncEngine, box: SecretBox, now_ms: int) -> int | None:
     """Keep the marker and give its start: restarted on a night a model can be used after a gap,
     deleted on one it cannot. It reads the gate only, and nothing is sent to a model."""
-    async with _write_locked(engine) as conn:
+    async with write_locked(engine) as conn:
         if not (await triage_gate(conn, box, now_ms)).available:
             await conn.execute(delete(settings).where(settings.c.key == SINCE))
             return None
@@ -257,7 +261,7 @@ class FactDeletion:
             isinstance(texts.get(str(row.id)), str) and texts[str(row.id)] != row.text
             for row in rows
         ):
-            raise NotApplicable(CHANGED)
+            raise NotApplicable(CHANGED if len(wanted) == 1 else CHANGED_SEVERAL)
         if any(
             row.last_used_ms is not None and row.last_used_ms > suggestion.created_ms
             for row in rows
