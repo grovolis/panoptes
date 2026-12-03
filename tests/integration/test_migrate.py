@@ -41,7 +41,7 @@ def set_revision(db: Path, revision: str) -> None:
 def test_creates_database_at_head(tmp_path: Path) -> None:
     db = tmp_path / "panoptes.db"
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0022"
+    assert current_revision(db) == "0023"
 
 
 def test_is_idempotent(tmp_path: Path) -> None:
@@ -506,7 +506,7 @@ def test_migration_0018_adds_pending_streams_and_restore_flags(tmp_path: Path) -
     upgrade_to_head(db, KEY)
     with closing(sqlite3.connect(db)) as conn:
         pending = {row[1]: row for row in conn.execute("PRAGMA table_info(pending_streams)")}
-        assert list(pending) == ["source_id", "key", "pin", "rules"]
+        assert list(pending) == ["source_id", "key", "pin", "rules", "quiet_hours"]
         assert pending["rules"][3] == 1 and pending["rules"][4] == "'[]'"
         assert pending["pin"][3] == 0
         assert [pending[c][5] for c in ("source_id", "key")] == [1, 2]
@@ -710,6 +710,113 @@ def test_existing_stream_pins_are_the_owners_and_downgrading_drops_suggested_pin
             ("plain", None),
             ("suggested", None),
         ]
+
+
+def test_migration_0023_adds_quiet_hours_and_downgrading_removes_them_keeping_the_issues(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0022")
+    insert = (
+        "INSERT INTO issues (source_id, kind, key, title, status, first_seen_ms, last_seen_ms,"
+        " count, episode_started_ms, returns) VALUES (1, 'observation', ?, 'T', 'open', 1, 1, 1, 1,"
+        " '[]')"
+    )
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute(
+            "INSERT INTO sources (kind, name, config, created_ms, learning_until_ms)"
+            " VALUES ('docker_local', 'alpha', '{}', 1, 1)"
+        )
+        conn.execute("INSERT INTO pending_streams (source_id, key, pin) VALUES (1, 'k', 'alert')")
+        for key in ("a", "b", "c"):
+            conn.execute(insert, (key,))
+        conn.execute("DELETE FROM issues WHERE id = 3")
+        conn.execute("INSERT INTO issue_hours (issue_id, hour_ms, count) VALUES (1, 0, 7)")
+        conn.execute("INSERT INTO alert_queue (issue_id, queued_ms) VALUES (2, 5)")
+        indexes = sorted(
+            conn.execute(
+                "SELECT name FROM sqlite_master WHERE tbl_name = 'issues' AND type = 'index'"
+            )
+        )
+        issues = conn.execute("SELECT * FROM issues ORDER BY id").fetchall()
+    upgrade_to_head(db, KEY)
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("PRAGMA foreign_keys = ON")
+        columns = {row[1]: row for row in conn.execute("PRAGMA table_info(quiet_hours)")}
+        assert list(columns) == [
+            "id",
+            "source_id",
+            "stream_id",
+            "weekdays",
+            "start_minute",
+            "minutes",
+            "created_ms",
+            "origin",
+        ]
+        assert [columns[name][3] for name in ("weekdays", "created_ms", "origin")] == [1, 1, 1]
+        assert (columns["source_id"][3], columns["stream_id"][3]) == (0, 0)
+        keys = {
+            (row[2], row[3], row[6]) for row in conn.execute("PRAGMA foreign_key_list(quiet_hours)")
+        }
+        assert keys == {("sources", "source_id", "CASCADE"), ("streams", "stream_id", "CASCADE")}
+        issue_keys = {
+            (row[2], row[3], row[6]) for row in conn.execute("PRAGMA foreign_key_list(issues)")
+        }
+        assert ("quiet_hours", "quiet_hours_id", "SET NULL") in issue_keys
+        assert conn.execute("SELECT * FROM issues ORDER BY id").fetchall() == [
+            (*row, None, None) for row in issues
+        ]
+        assert conn.execute("SELECT quiet_hours, rules FROM pending_streams").fetchall() == [
+            ("[]", "[]")
+        ]
+        assert [row[1] for row in conn.execute("PRAGMA table_info(stream_read_hours)")] == [
+            "stream_id",
+            "hour_ms",
+        ]
+        names = {row[1] for row in conn.execute("PRAGMA index_list(issues)")}
+        assert "ix_issues_quiet_hours_id" in names
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO quiet_hours (weekdays, start_minute, minutes, created_ms, origin)"
+                " VALUES (127, 0, 60, 1, 'owner')"
+            )
+        conn.execute(
+            "INSERT INTO quiet_hours (source_id, weekdays, start_minute, minutes, created_ms,"
+            " origin) VALUES (1, 127, 0, 60, 1, 'owner')"
+        )
+        conn.execute("UPDATE issues SET quiet_hours_id = 1, quiet_until_ms = 9 WHERE id = 1")
+        conn.execute("DELETE FROM quiet_hours")
+        assert conn.execute("SELECT quiet_hours_id, quiet_until_ms FROM issues").fetchall() == [
+            (None, 9),
+            (None, None),
+        ]
+    command.downgrade(_config(db, KEY), "0022")
+    with closing(sqlite3.connect(db)) as conn, conn:
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
+        assert not {"quiet_hours", "stream_read_hours"} & tables
+        assert not {name for name in tables if "quiet_hours" in name}
+        issue_columns = {row[1] for row in conn.execute("PRAGMA table_info(issues)")}
+        assert not {"quiet_hours_id", "quiet_until_ms"} & issue_columns
+        assert "maintenance_id" in issue_columns
+        pending = {row[1] for row in conn.execute("PRAGMA table_info(pending_streams)")}
+        assert "quiet_hours" not in pending
+        assert conn.execute("SELECT key, pin FROM pending_streams").fetchall() == [("k", "alert")]
+        assert conn.execute("SELECT * FROM issues ORDER BY id").fetchall() == issues
+        assert conn.execute("SELECT issue_id, count FROM issue_hours").fetchall() == [(1, 7)]
+        assert conn.execute("SELECT issue_id, queued_ms FROM alert_queue").fetchall() == [(2, 5)]
+        assert (
+            sorted(
+                conn.execute(
+                    "SELECT name FROM sqlite_master WHERE tbl_name = 'issues' AND type = 'index'"
+                )
+            )
+            == indexes
+        )
+        # An id that was given out and deleted is not given out again.
+        conn.execute(insert, ("d",))
+        assert conn.execute("SELECT id FROM issues WHERE key = 'd'").fetchone() == (4,)
+    upgrade_to_head(db, KEY)
+    assert current_revision(db) == "0023"
 
 
 def test_downgrading_0021_keeps_a_lapsed_suggestion_as_dismissed(tmp_path: Path) -> None:

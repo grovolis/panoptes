@@ -1,0 +1,127 @@
+from dataclasses import dataclass
+from datetime import datetime, time, timedelta, tzinfo
+
+from sqlalchemy import delete, insert, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from panoptes.db.schema import issues, quiet_hours
+
+ALL_DAYS = 0b1111111
+DAY_MINUTES = 24 * 60
+MINUTE_MS = 60_000
+MIN_MINUTES = 15
+
+
+@dataclass(frozen=True)
+class QuietHours:
+    id: int
+    source_id: int | None
+    stream_id: int | None
+    # Monday is bit 0, as `datetime.weekday()` counts, and the day is the one the hours start on.
+    weekdays: int
+    start_minute: int
+    minutes: int
+    created_ms: int
+    # `owner` or `suggestion`.
+    origin: str
+
+
+@dataclass(frozen=True)
+class Open:
+    quiet_hours_id: int
+    source_id: int | None
+    stream_id: int | None
+    until_ms: int
+
+
+def occurrence_at(hours: QuietHours, now_ms: int, zone: tzinfo) -> int | None:
+    """When the occurrence open at `now_ms` ends, or None. It starts inclusive and ends exclusive.
+
+    Only the occurrences that start on the local day of `now_ms` or the day before can be open,
+    since they last at most a day. An occurrence lasts `minutes` of elapsed time from its start, so
+    a night the clocks change is one hour longer or shorter on the wall clock, and a start time that
+    comes twice (clocks going back) or never (going forward) is read as `datetime` reads it, the
+    first time and the offset before the change.
+    """
+    today = datetime.fromtimestamp(now_ms / 1000, zone).date()
+    for day in (today, today - timedelta(days=1)):
+        if not hours.weekdays >> day.weekday() & 1:
+            continue
+        clock = time(hours.start_minute // 60, hours.start_minute % 60)
+        started_ms = round(datetime.combine(day, clock, tzinfo=zone).timestamp() * 1000)
+        ends_ms = started_ms + hours.minutes * MINUTE_MS
+        if started_ms <= now_ms < ends_ms:
+            return ends_ms
+    return None
+
+
+async def add(
+    conn: AsyncConnection,
+    *,
+    source_id: int | None = None,
+    stream_id: int | None = None,
+    weekdays: int,
+    start_minute: int,
+    minutes: int,
+    now_ms: int,
+    origin: str,
+) -> int:
+    if (source_id is None) == (stream_id is None):
+        raise ValueError("Quiet hours are for a source or for one stream, not both or neither.")
+    if not 1 <= weekdays <= ALL_DAYS:
+        raise ValueError("Quiet hours need at least one weekday.")
+    if not 0 <= start_minute < DAY_MINUTES:
+        raise ValueError("Quiet hours start within a day.")
+    if not MIN_MINUTES <= minutes <= DAY_MINUTES:
+        raise ValueError(f"Quiet hours last from {MIN_MINUTES} minutes to a day.")
+    created = await conn.execute(
+        insert(quiet_hours)
+        .values(
+            source_id=source_id,
+            stream_id=stream_id,
+            weekdays=weekdays,
+            start_minute=start_minute,
+            minutes=minutes,
+            created_ms=now_ms,
+            origin=origin,
+        )
+        .returning(quiet_hours.c.id)
+    )
+    return int(created.scalar_one())
+
+
+async def remove(conn: AsyncConnection, quiet_hours_id: int) -> bool:
+    # The row going would null the link by itself, but `quiet_until_ms` would stay on an issue
+    # nothing holds.
+    await conn.execute(
+        update(issues)
+        .where(issues.c.quiet_hours_id == quiet_hours_id)
+        .values(quiet_hours_id=None, quiet_until_ms=None)
+    )
+    result = await conn.execute(delete(quiet_hours).where(quiet_hours.c.id == quiet_hours_id))
+    return result.rowcount > 0
+
+
+async def listing(conn: AsyncConnection) -> list[QuietHours]:
+    rows = await conn.execute(select(quiet_hours).order_by(quiet_hours.c.id))
+    return [QuietHours(**row._mapping) for row in rows]
+
+
+async def for_scope(
+    conn: AsyncConnection, source_id: int, stream_id: int | None
+) -> list[QuietHours]:
+    """The hours of the stream, if there is one, and of its source."""
+    scope = quiet_hours.c.source_id == source_id
+    if stream_id is not None:
+        scope = or_(scope, quiet_hours.c.stream_id == stream_id)
+    rows = await conn.execute(select(quiet_hours).where(scope).order_by(quiet_hours.c.id))
+    return [QuietHours(**row._mapping) for row in rows]
+
+
+async def open_now(conn: AsyncConnection, now_ms: int, zone: tzinfo) -> list[Open]:
+    found = []
+    for hours in await listing(conn):
+        until_ms = occurrence_at(hours, now_ms, zone)
+        if until_ms is not None:
+            found.append(Open(hours.id, hours.source_id, hours.stream_id, until_ms))
+    return found
