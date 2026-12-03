@@ -5,6 +5,7 @@ inbox has room."""
 import asyncio
 import json
 import logging
+from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -13,8 +14,12 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.errors import log_unexpected
+from panoptes.learning.decisions_request import clean_fact, model_problem
 from panoptes.model.base import ErrorKind, ModelRequest, Provider, ProviderError, Usage
 from panoptes.model.spend import Budget, Gate
+from panoptes.pipeline.redact import Redactor
+from panoptes.store.suggestions import Offered
+from panoptes.triage.privacy import Placeholders
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +69,50 @@ async def write_locked(engine: AsyncEngine) -> AsyncIterator[AsyncConnection]:
 
 def int_or_none(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def checked_fact(
+    raw: str, placeholders: Placeholders | None, redactor: Redactor, refused: Counter[str]
+) -> str | None:
+    """A fact the model proposed, in the form it is offered and kept, or None when it cannot be
+    offered, counted in `refused` under `model_problem`'s word."""
+    # Revealed before the check, so that the length and the secrets are judged on what would be
+    # stored.
+    text = raw if placeholders is None else placeholders.reveal_in_words(raw)
+    problem = model_problem(text, redactor)
+    if problem is not None:
+        refused[problem] += 1
+        return None
+    return clean_fact(text)
+
+
+def log_refused(refused: Counter[str], after: str = "") -> None:
+    if not refused:
+        return
+    total = sum(refused.values())
+    # Counts and fixed words only: the text may have been steered by a log line.
+    logger.info(
+        "Left out %d fact%s the model proposed%s: %s.",
+        total,
+        "" if total == 1 else "s",
+        after,
+        ", ".join(f"{reason} {n}" for reason, n in sorted(refused.items())),
+    )
+
+
+async def advance_unless_crowded(
+    outcome: Offered, advance: Callable[[], Awaitable[None]], crowded: str
+) -> None:
+    """Move the marker once what was offered all found room; log `crowded` when some did not."""
+    if outcome.crowded:
+        # Left where it was, the marker has what was sent asked about again, in a new request, on
+        # a later night within its lookback, when what was offered already is known and the rest
+        # finds room.
+        logger.info(crowded)
+        return
+    # Moved whatever the answer, so that a reply that cannot be used is not paid for again each
+    # night.
+    await advance()
 
 
 def closed_sentence(gate: Gate, *, no_model: str, dry_run: str, capped: str) -> str:

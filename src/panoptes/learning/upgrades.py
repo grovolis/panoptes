@@ -39,14 +39,16 @@ from panoptes.learning.calls import (
     ModelCalls,
     Stop,
     Wording,
+    advance_unless_crowded,
+    checked_fact,
     closed_sentence,
     in_turn,
     int_or_none,
+    log_refused,
     write_locked,
 )
 from panoptes.learning.decisions import KIND as FACT_KIND
 from panoptes.learning.decisions import REFUSED, FactAddition, _stream_open
-from panoptes.learning.decisions_request import clean_fact, model_problem
 from panoptes.learning.forgetting import _cut
 from panoptes.learning.producers import Produced
 from panoptes.learning.stale_facts import FactDeletion
@@ -533,12 +535,15 @@ class _Night:
                 await conn.execute(
                     select(sources.c.name.label("host"), streams.c.name, streams.c.image)
                     .join(sources, sources.c.id == streams.c.source_id)
-                    .where(streams.c.id == chain.stream_id)
+                    .where(streams.c.id == chain.stream_id, _stream_open())
                 )
             ).one_or_none()
-            if row is None:
-                return
             held_facts = await facts_store.all_facts(conn)
+        if row is None:
+            # Gone or ignored since it was judged: decided as at judging, and nothing is paid for.
+            async with write_locked(self.engine) as conn:
+                await advance(conn, {chain.stream_id: max(chain.change_ids)})
+            return
         stream = _Stream(row.host, row.name, row.image)
         build = functools.partial(
             build_upgrade_request,
@@ -627,14 +632,9 @@ class _Night:
             changed = changed_words(judged.new_total, judged.gone_total)
             words = {"stream": _cut(stream.name), "host": _cut(stream.host), "changed": changed}
             for raw in adds:
-                # Revealed before the check, so that the length and the secrets are judged on
-                # what would be stored.
-                text = raw if placeholders is None else placeholders.reveal_in_words(raw)
-                problem = model_problem(text, self.redactor)
-                if problem is not None:
-                    refused[problem] += 1
+                text = checked_fact(raw, placeholders, self.redactor, refused)
+                if text is None:
                     continue
-                text = clean_fact(text)
                 same = normalised(text)
                 if same in already or await facts_store.exists_same(
                     conn, text, chain.source_id, chain.stream_id
@@ -691,26 +691,13 @@ class _Night:
                     )
                 )
             outcome = await offer_counted(conn, KIND, proposed, self.now_ms)
-            if outcome.crowded:
-                # Left where it was, the marker has the upgrade asked about again on a later
-                # night while it is less than three days old.
-                logger.info(
-                    "Today's room for suggested fact changes ran out, so an upgrade waits for a "
-                    "later night."
-                )
-            else:
-                # Moved whatever the answer, so that a reply that cannot be used is not paid for
-                # again each night.
-                await advance(conn, {chain.stream_id: highest})
-        if refused:
-            # Counts and fixed words only: the text may have been steered by a log line.
-            total = sum(refused.values())
-            logger.info(
-                "Left out %d fact%s the model proposed after an upgrade: %s.",
-                total,
-                "" if total == 1 else "s",
-                ", ".join(f"{reason} {n}" for reason, n in sorted(refused.items())),
+            await advance_unless_crowded(
+                outcome,
+                lambda: advance(conn, {chain.stream_id: highest}),
+                "Today's room for suggested fact changes ran out, so an upgrade waits for a later "
+                "night.",
             )
+        log_refused(refused, " after an upgrade")
 
 
 async def _expire_earlier(conn: AsyncConnection, stream_id: int, highest: int, now_ms: int) -> None:
@@ -767,18 +754,20 @@ class UpgradeChange:
         proposal = suggestion.proposal
         stream_id = int_or_none(proposal.get("stream_id"))
         highest = _highest(suggestion.evidence.get("change_ids"))
-        if stream_id is not None and highest is not None:
-            again = await conn.scalar(
-                select(stream_changes.c.id).where(
-                    stream_changes.c.stream_id == stream_id,
-                    stream_changes.c.kind.in_(UPGRADE_KINDS),
-                    stream_changes.c.id > highest,
-                )
+        # Without the upgrade it names, whether the stream was upgraded again cannot be known.
+        if stream_id is None or highest is None:
+            raise NotApplicable(REFUSED)
+        again = await conn.scalar(
+            select(stream_changes.c.id).where(
+                stream_changes.c.stream_id == stream_id,
+                stream_changes.c.kind.in_(UPGRADE_KINDS),
+                stream_changes.c.id > highest,
             )
-            # The suggestion was made of the day after the upgrade it names; after another, what
-            # it says may no longer be so.
-            if again is not None:
-                raise NotApplicable(UPGRADED_AGAIN)
+        )
+        # The suggestion was made of the day after the upgrade it names; after another, what it
+        # says may no longer be so.
+        if again is not None:
+            raise NotApplicable(UPGRADED_AGAIN)
         action = proposal.get("action")
         if action == "add":
             return await _ADD.apply(conn, suggestion, now_ms)

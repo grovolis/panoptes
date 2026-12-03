@@ -19,7 +19,7 @@ from panoptes.crypto import SecretBox
 from panoptes.db import schema
 from panoptes.learning import registry, upgrades
 from panoptes.learning.calls import DEADLINE_MARGIN_S
-from panoptes.learning.decisions import FULL, IGNORED, UNDO_CHANGED
+from panoptes.learning.decisions import FULL, IGNORED, REFUSED, UNDO_CHANGED
 from panoptes.learning.producers import Produced
 from panoptes.learning.stale_facts import UNDO_FULL
 from panoptes.learning.upgrades import (
@@ -981,6 +981,96 @@ async def test_a_later_upgrade_waits_behind_one_still_to_be_asked_about(
     assert await markers(engine) == {stream: second}
 
 
+async def test_under_strict_a_placeholder_is_put_back_before_the_check(
+    engine: AsyncEngine,
+    box: SecretBox,
+    seed: Seed,
+    now: int,
+    provider: FakeAnthropic,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    await configure(engine, box, privacy="strict")
+    async with engine.begin() as conn:
+        await put_secret(conn, box, "synthetic.secret", "host-web-correct-horse", 0)
+    await upgraded(seed, now)
+    # Only once the host's name is put back does the fact hold one of the hub's secrets.
+    provider.script(changes_reply(["Backups go to host-1-correct-horse nightly."]))
+    with caplog.at_level(logging.INFO, logger="panoptes"):
+        await night(box, engine, now)
+    assert sent(provider)["source"] == "host-1"
+    assert await offered(engine) == []
+    text = logged(caplog)
+    assert "secret 1" in text
+    assert "correct-horse" not in text
+
+
+async def test_a_stream_ignored_before_it_is_asked_about_is_not_sent(
+    engine: AsyncEngine,
+    box: SecretBox,
+    seed: Seed,
+    now: int,
+    provider: FakeAnthropic,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await configure(engine, box)
+    ids = await upgraded(seed, now)
+
+    async def ignoring(*args: Any, **kwargs: Any) -> Any:
+        # Judged open, then ignored by the owner before the request is built.
+        await seed.update(schema.streams, ids["stream"], ignored=True)
+        return await triage_gate(*args, **kwargs)
+
+    monkeypatch.setattr(upgrades, "triage_gate", ignoring)
+    await night(box, engine, now)
+    assert provider.requests == []
+    assert await calls(engine) == []
+    assert await markers(engine) == {ids["stream"]: ids["change"]}
+
+
+async def test_changes_beyond_the_room_leave_the_upgrade_to_be_asked_again(
+    engine: AsyncEngine,
+    box: SecretBox,
+    seed: Seed,
+    now: int,
+    provider: FakeAnthropic,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await configure(engine, box)
+    ids = await upgraded(seed, now)
+
+    async def take_room() -> None:
+        # As an Undo during the call would: one more of the day's three is taken.
+        await seed.suggestion(KIND, "elsewhere", created_ms=now)
+
+    def build(preset: Any, job: Any, key: str | None) -> Provider:
+        return Meddling(AnthropicProvider(base_url=provider.base_url, key=key), take_room)
+
+    monkeypatch.setattr(phase, "build_provider", build)
+    provider.script(changes_reply(["One.", "Two.", "Three."]))
+    await night(box, engine, now)
+    assert sent(provider)["most"] == 3
+    mine = [r for r in await offered(engine) if r.stream_id == ids["stream"]]
+    assert [r.proposal["text"] for r in mine] == ["One.", "Two."]
+    assert await markers(engine) == {}
+
+    monkeypatch.undo()
+    monkeypatch.setattr(
+        phase,
+        "build_provider",
+        lambda preset, job, key: AnthropicProvider(base_url=provider.base_url, key=key),
+    )
+    provider.script(changes_reply(["One.", "Two.", "Three."]))
+    await night(box, engine, now + DAY)
+    assert len(provider.requests) == 2
+    mine = [r for r in await offered(engine) if r.stream_id == ids["stream"]]
+    assert [(r.proposal["text"], r.status) for r in mine] == [
+        ("One.", "open"),
+        ("Two.", "open"),
+        ("Three.", "open"),
+    ]
+    assert await markers(engine) == {ids["stream"]: ids["change"]}
+
+
 # --- many upgrades, and a night that runs short --------------------------------------------------
 
 
@@ -1208,6 +1298,22 @@ async def test_accept_of_an_add_refuses_at_a_hundred_facts(
     add, _, _ = await both(engine, box, seed, now, provider)
     await hub_facts(engine, MAX_FACTS - 1, now)
     await refused(engine, add.id, now + 1, FULL)
+
+
+async def test_accept_refuses_a_suggestion_that_names_no_upgrade(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int, provider: FakeAnthropic
+) -> None:
+    add, remove, _ = await both(engine, box, seed, now, provider)
+    async with engine.begin() as conn:
+        for row, evidence in ((add, {}), (remove, add.evidence | {"change_ids": []})):
+            await conn.execute(
+                sa.update(schema.suggestions)
+                .where(schema.suggestions.c.id == row.id)
+                .values(evidence=evidence)
+            )
+    await refused(engine, add.id, now + 1, REFUSED)
+    await refused(engine, remove.id, now + 1, REFUSED)
+    assert [row.text for row in await stored_facts(engine)] == [OLD]
 
 
 def test_registered() -> None:

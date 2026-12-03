@@ -37,9 +37,12 @@ from panoptes.learning.calls import (
     ModelCalls,
     Stop,
     Wording,
+    advance_unless_crowded,
+    checked_fact,
     closed_sentence,
     in_turn,
     int_or_none,
+    log_refused,
     write_locked,
 )
 from panoptes.learning.decisions_request import (
@@ -441,14 +444,9 @@ class _Night:
             )
             already_open = await _open_facts(conn)
             for raw, stream_id in found:
-                # Revealed before the check, so that the length and the secrets are judged on
-                # what would be stored.
-                text = raw if placeholders is None else placeholders.reveal_in_words(raw)
-                problem = model_problem(text, self.redactor)
-                if problem is not None:
-                    refused[problem] += 1
+                text = checked_fact(raw, placeholders, self.redactor, refused)
+                if text is None:
                     continue
-                text = clean_fact(text)
                 if stream_id is not None and stream_id not in open_streams:
                     continue
                 same = (normalised(text), stream_id)
@@ -463,27 +461,15 @@ class _Night:
                     _proposed(text, source_id, host, stream_id, listed, built.event_ids, call_id)
                 )
             outcome = await offer_counted(conn, KIND, proposed, self.now_ms)
-            if outcome.crowded:
-                # Left where it was, the marker has the reasons sent again, in a new request, on a
-                # later night while they are less than a week old, when the facts already offered
-                # are known and the rest find room. The oldest marker goes first, so the hosts
-                # offered tonight do not crowd it out again.
-                logger.info(
-                    "Today's room for suggested facts ran out, so one host's reasons wait for a "
-                    "later night."
-                )
-            else:
-                # Moved whatever the answer, so that a reply that cannot be used is not paid for
-                # again each night.
-                await _advance(conn, source_id, built.newest_ms)
-        if refused:
-            # Counts and fixed words only: the text may have been steered by a log line.
-            logger.info(
-                "Left out %d fact%s the model proposed: %s.",
-                sum(refused.values()),
-                "" if sum(refused.values()) == 1 else "s",
-                ", ".join(f"{reason} {n}" for reason, n in sorted(refused.items())),
+            # The oldest marker goes first, so the hosts offered tonight do not crowd out one left
+            # waiting again.
+            await advance_unless_crowded(
+                outcome,
+                lambda: _advance(conn, source_id, built.newest_ms),
+                "Today's room for suggested facts ran out, so one host's reasons wait for a later "
+                "night.",
             )
+        log_refused(refused)
 
 
 async def _open_facts(conn: AsyncConnection) -> set[tuple[int | None, str, int | None]]:
