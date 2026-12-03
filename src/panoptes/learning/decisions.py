@@ -49,7 +49,7 @@ from panoptes.learning.decisions_request import (
 )
 from panoptes.learning.forgetting import _cut
 from panoptes.learning.producers import Produced
-from panoptes.model.base import Provider, ProviderError, Usage
+from panoptes.model.base import ErrorKind, Provider, ProviderError, Usage
 from panoptes.model.spend import Budget, Gate, triage_gate
 from panoptes.pipeline.redact import Redactor
 from panoptes.store import facts as facts_store
@@ -133,6 +133,18 @@ UNDO_CHANGED = "This fact has been edited since, so it has been kept."
 
 class _Stop(Exception):
     """Nothing more is to be sent tonight."""
+
+
+class _Skip(Exception):
+    """This host's request failed in a way that may be its own, so the next host is asked."""
+
+
+# Failures that may come of one host's request, such as a body too large or one too slow to
+# answer, rather than of the provider or the key, which would fail every host alike.
+_ONE_HOST: frozenset[ErrorKind] = frozenset({"refused_request", "bad_response", "timeout"})
+# A failure that may be one host's, met this many times running, is most likely the provider's or
+# the model's settings, and would only be paid for again by every host left.
+SKIPS_IN_A_ROW = 2
 
 
 def _int(value: object) -> int | None:
@@ -304,6 +316,7 @@ class Decisions:
             now_ms,
         )
         needed = gate.settings.timeout_seconds + DEADLINE_MARGIN_S
+        skipped = 0
         try:
             # The host that has waited longest first, one never asked before any, so that a host
             # whose facts were crowded out by the cap is not crowded out by the same hosts again.
@@ -327,11 +340,23 @@ class Decisions:
                     await night.ask(source_id, reasons[source_id])
                 except _Stop:
                     break
+                except _Skip:
+                    # Its marker stays, so it goes first again on a later night; were the night
+                    # to stop here, it would hold up every other host until its reasons aged out.
+                    skipped += 1
+                    if skipped >= SKIPS_IN_A_ROW:
+                        logger.warning(
+                            "The model provider refused more than one host's reasons in a row, so "
+                            "learning from them stopped for the night."
+                        )
+                        break
+                    continue
                 except Exception as exc:
                     # What the hosts before it gave is kept, as it was offered as their markers
                     # moved, and its own marker stays, so it is asked again on a later night.
                     log_unexpected(logger, "learning from one host's reasons", exc)
                     continue
+                skipped = 0
         finally:
             with contextlib.suppress(Exception):
                 await night.provider.aclose()
@@ -360,7 +385,8 @@ class _Night:
 
     async def ask(self, source_id: int, reasons: Sequence[Reason]) -> None:
         """Send one source's request and offer the facts it gives. Raises `_Stop` when nothing
-        more is to be sent."""
+        more is to be sent, and `_Skip` when this host's request failed in a way that may be its
+        own."""
         wanted = sorted({r.stream_id for r in reasons if r.stream_id is not None})
         async with self.engine.connect() as conn:
             host = await conn.scalar(select(sources.c.name).where(sources.c.id == source_id))
@@ -455,6 +481,13 @@ class _Night:
             except ProviderError as error:
                 outcome, usage = error.kind, error.usage
                 # The model's status is triage's to report, so this is only logged.
+                if error.kind in _ONE_HOST:
+                    logger.warning(
+                        "The model provider could not answer one host's reasons (%s); the other "
+                        "hosts are still asked.",
+                        error.kind,
+                    )
+                    raise _Skip from None
                 logger.warning(
                     "The model provider could not be reached (%s), so learning from the owner's "
                     "reasons stopped for the night.",

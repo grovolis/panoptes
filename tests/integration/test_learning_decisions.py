@@ -615,6 +615,61 @@ async def test_a_provider_error_leaves_the_marker_and_stops_the_night(
         assert await read_last_error(conn) is None
 
 
+async def three_sources(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
+) -> dict[str, int]:
+    ids = await two_sources(engine, box, seed, now)
+    third = await seed.source("pi")
+    issue_id = await issue(seed, third, await seed.stream(third, "dns"), "dns <n>")
+    await reason(seed, issue_id, "From the third.", now - 3 * H)
+    return ids | {"third": third}
+
+
+def hosts_sent(model: FakeAnthropic, start: int = 0) -> list[str]:
+    return [sent(model, i)["source"] for i in range(start, len(model.requests))]
+
+
+@pytest.mark.parametrize("status", [400, 408])
+async def test_a_request_one_host_cannot_make_goes_on_to_the_next_host(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int, provider: FakeAnthropic, status: int
+) -> None:
+    ids = await three_sources(engine, box, seed, now)
+    provider.script(facts_reply(("One fact.", "s1")), Status(status), facts_reply(("Third.", "")))
+    await night(engine, box, now)
+    assert hosts_sent(provider) == ["nas", "box", "pi"]
+    # The refused host keeps its marker, so its reasons are asked again on a later night.
+    assert await markers(engine) == {str(ids["first"]): now - H, str(ids["third"]): now - 3 * H}
+    assert len(await calls(engine)) == 3
+
+
+async def test_a_host_refused_every_night_does_not_hold_up_the_others(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int, provider: FakeAnthropic
+) -> None:
+    ids = await three_sources(engine, box, seed, now)
+    provider.script(facts_reply(("One fact.", "s1")), Status(400), facts_reply(("Third.", "")))
+    await night(engine, box, now)
+    later = now + DAY
+    again = await issue(seed, ids["first"], None, "disk <n> full")
+    await reason(seed, again, "Again.", later - H)
+    start = len(provider.requests)
+    # The refused host has waited longest, so it goes first, and is refused again.
+    provider.script(Status(400), facts_reply(("Another fact.", "s1")))
+    await night(engine, box, later)
+    assert hosts_sent(provider, start) == ["box", "nas"]
+
+
+async def test_two_hosts_refused_in_a_row_stop_the_night(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int, provider: FakeAnthropic
+) -> None:
+    await three_sources(engine, box, seed, now)
+    # A model name the provider does not know refuses every host's request alike.
+    provider.script(Status(400), Status(400), facts_reply(("Third.", "")))
+    await night(engine, box, now)
+    assert hosts_sent(provider) == ["nas", "box"]
+    assert await markers(engine) is None
+    assert len(await calls(engine)) == 2
+
+
 async def test_a_refused_reservation_leaves_the_marker_and_sends_nothing_more(
     engine: AsyncEngine, box: SecretBox, seed: Seed, now: int, provider: FakeAnthropic
 ) -> None:
