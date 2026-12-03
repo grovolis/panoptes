@@ -3,6 +3,7 @@ nothing, what still needs a secret, the wizard's routes and the command."""
 
 import asyncio
 import dataclasses
+import logging
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
@@ -556,7 +557,7 @@ async def test_facts_on_a_host_left_out_are_counted_with_it(
 
 
 async def test_a_pending_fact_that_no_longer_fits_is_dropped_when_the_stream_is_listed(
-    engine: AsyncEngine, box: SecretBox
+    engine: AsyncEngine, box: SecretBox, caplog: pytest.LogCaptureFixture
 ) -> None:
     # The hub's fact and the agent's are all that is written, so room is left for one.
     await restored(engine, box, with_facts())
@@ -564,11 +565,15 @@ async def test_a_pending_fact_that_no_longer_fits_is_dropped_when_the_stream_is_
     async with engine.begin() as conn:
         for number in range(fact_store.MAX_FACTS - 3):
             await fact_store.add(conn, text=f"Filler fact {number}.", now_ms=NOW)
-        stream_id = await store.save_stream(conn, agent_id, *listed("later"), NOW + 5)
+        with caplog.at_level(logging.DEBUG, logger="panoptes"):
+            stream_id = await store.save_stream(conn, agent_id, *listed("later"), NOW + 5)
         held = [
             n.fact.text for n in await fact_store.listing(conn) if n.fact.stream_id == stream_id
         ]
     assert held == [LATER_FACT.text]
+    logged = [r.getMessage() for r in caplog.records if r.name.startswith("panoptes")]
+    assert logged == ["Left out 1 fact a restore held for a stream, as it no longer fitted."]
+    assert LATER_TWO.text not in caplog.text
 
 
 async def test_quiet_hours_on_a_host_left_out_are_counted_with_it(

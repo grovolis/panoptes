@@ -1,7 +1,6 @@
 """What a run reads from and writes to the database. Every function takes an open connection, so
 the caller decides what one transaction holds."""
 
-import contextlib
 import json
 import logging
 import secrets
@@ -393,13 +392,24 @@ async def _apply_pending_stream(
             now_ms=now_ms,
             origin="owner",
         )
+    dropped = 0
     for text in held.facts:
         # A listing pass must not fail on a fact that no longer fits: the owner may have added
         # facts of their own since the restore, and the hub holds a hundred at most.
-        with contextlib.suppress(ValueError):
+        try:
             await fact_store.add(
                 conn, text=text, stream_id=stream_id, now_ms=now_ms, origin="owner"
             )
+        except ValueError:
+            dropped += 1
+    if dropped:
+        # The count only: a fact is the owner's private note.
+        logger.warning(
+            "Left out %d fact%s a restore held for a stream, as %s no longer fitted.",
+            dropped,
+            "" if dropped == 1 else "s",
+            "it" if dropped == 1 else "they",
+        )
 
 
 async def insert_rule(
