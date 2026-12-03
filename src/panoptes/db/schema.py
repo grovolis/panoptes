@@ -392,6 +392,8 @@ pending_streams = Table(
     Column("rules", JSON, nullable=False, server_default="[]"),
     # Its quiet hours, as {weekdays, start_minute, minutes} as the store holds them.
     Column("quiet_hours", JSON, nullable=False, server_default="[]"),
+    # Its facts, as a list of texts.
+    Column("facts", JSON, nullable=False, server_default="[]"),
 )
 
 settings = Table(
@@ -691,5 +693,31 @@ quiet_hours = Table(
     CheckConstraint("(source_id IS NULL) != (stream_id IS NULL)", name="ck_quiet_hours_one_scope"),
     Index("ix_quiet_hours_source_id", "source_id"),
     Index("ix_quiet_hours_stream_id", "stream_id"),
+    sqlite_autoincrement=True,
+)
+
+# Short notes about the setup that triage is given with a stream's issues: hub-wide (neither id),
+# for a source (`source_id`) or for one stream (both). A stream's fact keeps its source too, so a
+# source's own facts and its streams' are found by one column. `origin` is `owner` or
+# `suggestion`; `counted_from_ms` starts at `created_ms` and moves when the stream or source can be
+# read again, since the time it could not be says nothing about whether a fact is still used.
+facts = Table(
+    "facts",
+    metadata,
+    _id(),
+    Column("source_id", Integer, _fk("sources.id")),
+    Column("stream_id", Integer, _fk("streams.id")),
+    Column("text", Text, nullable=False),
+    Column("created_ms", BigInteger, nullable=False),
+    Column("origin", Text, nullable=False),
+    Column("suggestion_id", Integer, ForeignKey("suggestions.id", ondelete="SET NULL")),
+    Column("last_used_ms", BigInteger),
+    Column("counted_from_ms", BigInteger, nullable=False),
+    CheckConstraint(
+        "stream_id IS NULL OR source_id IS NOT NULL", name="ck_facts_stream_has_source"
+    ),
+    Index("ix_facts_source_id", "source_id"),
+    Index("ix_facts_stream_id", "stream_id"),
+    Index("ix_facts_suggestion_id", "suggestion_id"),
     sqlite_autoincrement=True,
 )

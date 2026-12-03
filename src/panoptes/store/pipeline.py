@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.crypto import SecretBox
 from panoptes.db.schema import (
+    facts,
     ignore_rules,
     issue_events,
     issue_hours,
@@ -1123,15 +1124,21 @@ async def _restart_rule_counts(
     source_id: int | None = None,
     stream_id: int | None = None,
 ) -> None:
-    """Start a stream's rules' quiet time again once the stream can be read again, since the time
-    it could not be read says nothing about whether they are still needed."""
+    """Start a stream's rules' and facts' quiet time again once the stream can be read again, since
+    the time it could not be read says nothing about whether they are still needed."""
     if stream_id is not None:
         held = ignore_rules.c.stream_id == stream_id
-    else:
+        fact_scope = facts.c.stream_id == stream_id
+    elif source_id is not None:
         held = ignore_rules.c.stream_id.in_(
             select(streams.c.id).where(streams.c.source_id == source_id)
         )
+        # A stream's fact keeps its source, so this is the source's own facts and its streams'.
+        fact_scope = facts.c.source_id == source_id
+    else:
+        return
     await conn.execute(update(ignore_rules).where(held).values(counted_from_ms=now_ms))
+    await conn.execute(update(facts).where(fact_scope).values(counted_from_ms=now_ms))
 
 
 async def ensure_local_source(
