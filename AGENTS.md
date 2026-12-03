@@ -28,7 +28,7 @@ Each owner-facing document makes promises that a change to the code it covers mu
 
 | File | For | Kept true by changes to |
 | --- | --- | --- |
-| `docs/specs/` | everyone: the design of the first release | any behaviour; note a departure there |
+| `docs/specs/` | everyone: the design of the first release, and of the web redesign with its reference pages | any behaviour; note a departure there |
 | `docs/home-assistant.md` | the owner of a Home Assistant instance | `sources/ha_client.py`, `sources/home_assistant.py`, `sources/ha_health.py` |
 | `docs/agents.md` | the owner of a Docker host watched through an agent | `agent/`, `agent/snippet.py`, `sources/agent_client.py` |
 | `docs/threat-model.md` | an owner deciding whether to trust Panoptes, and a reviewer | any control it names, or a new trust boundary |

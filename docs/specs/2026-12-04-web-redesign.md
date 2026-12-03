@@ -1,0 +1,159 @@
+# Panoptes: redesign of the web app
+
+Status: proposed on 4 December 2026, awaiting the owner's approval. Nothing here is built.
+
+This document covers the web app only. Where it departs from section 10 of `2026-11-10-panoptes-design.md`, each departure is noted there when the slice that makes it is built.
+
+## 1. Why
+
+The first release's web app shows log volume by host and a list of issues one to a row. It does not show how long a problem has lasted, which problems belong together, what changed in what is watched, or what Panoptes decided about a log line. The redesign shows those four things. Its look stays the standard one the owner chose: a dark and a light Graphite theme, Geist, a sidebar, tables.
+
+## 2. Decisions made
+
+The owner decided these on 4 December.
+
+1. The sidebar replaces the top bar on every page, including Digests, Rules, Learning and Settings, which are not otherwise redesigned.
+2. Where the hub does not yet have what a screen shows, the screen ships without that part and gains it when the hub does.
+3. The four prototypes are in the repository as the reference.
+4. The verdict stays the largest thing on the overview.
+
+## 3. The reference
+
+`docs/specs/2026-12-04-web-redesign/` holds four working pages over made-up data: `overview.html`, `issues.html`, `hosts.html` and `logs.html`. Each is one file with its own styles and script, uses the app's bundled fonts, and links to the others. Open one in a browser from a clone.
+
+Before any app code is written the prototypes are amended once, so that they obey the rules of section 6, and then their styles and markup are frozen. A later change to how a page looks is a change to its prototype first.
+
+## 4. How a page is accepted
+
+A built page is accepted when it matches its prototype in pictures, not by eye.
+
+- `tests/scene.py` is rewritten to tell the prototypes' story: the hosts `db-1`, `web-1`, `build-1`, `files-1` and Home Assistant on the networks Office and Warehouse, on a Thursday evening when the disk on `db-1` needs the owner.
+- `scripts/screenshots.py` gains a comparison. It photographs each prototype and the matching page of a hub built from the scene, at 1440 by 960 and 390 by 844, in the light and the dark theme, and writes the two pictures side by side with the pixels that differ marked. `make compare` runs it.
+- A slice is done when its pages differ from the reference only in what the slice's own section lists under "ships later". Each slice amends the reference's data, never its styles, to what the hub can feed at that point, in the same commit as the scene. Two examples: bars drawn to the hour, and issues one to a row where stories are not yet built.
+- The owner approves the side-by-side pictures of each slice before it merges.
+
+The comparison needs Playwright and so is not part of `make check`. CI does not run it.
+
+## 5. The screens
+
+Each screen lists what it shows, what the hub already has for it, what ships first and what ships later. "Stored" means in the database; "returned" means some route gives it today.
+
+### 5.1 The shell
+
+A sidebar holds the brand mark, the navigation with its two counts, and the time to the next read. Below 860 px it becomes a bar across the top that scrolls sideways within itself.
+
+- Has: everything. The read ring stays in the brand mark, as now.
+- Ships first: the whole shell, on every page. The pages not redesigned keep their content and take the new frame.
+
+### 5.2 Overview
+
+The verdict; under it one timeline, "What is happening, and since when": time across, hosts and their services down, each issue a bar from when it began to when it stopped. A bar's colour is the issue's type, amber is what needs the owner, a dashed bar keeps recurring, a hatched band is a maintenance window with its count, a diamond is an alert. A strip over the timeline gives lines read each hour and what was sent to the model. Under the timeline, the chosen bar's assessment, its trail and its log lines, beside what was handled today.
+
+- Has: 24 hourly counts for each issue, returned; every hour of an open issue's life, stored (`issue_hours`); maintenance windows with their cause in words and their counts, returned; lines read each hour for each stream, stored (`stream_hours`), returned only summed by host; the day's funnel, returned.
+- Ships first: the 24-hour view, with bars drawn to the hour; the strip of lines read each hour; maintenance bands; the panel for the chosen bar; the day's figures.
+- Ships later: the 7-day view (a route over `issue_hours`); the track of what was sent to the model each hour (from `runs`); "Handled today" as a list (see 7.4); bars finer than an hour, which need sightings stored by the minute and are not planned.
+
+### 5.3 Issues
+
+Three views of the open issues, behind one switch.
+
+- Stories: the groups by what to do stay. Within them, issues that began together are one row, with a sentence saying why they belong together and a lane for each on a shared time axis. A row opens in place.
+- Table: an issue a row, with sorting, selection with Resolve and Mute for several at once, grouping by what to do or by host, a strip of the last seven days, and the chosen issue in a panel at the right.
+- Where it hurts: a service a row and a day a cell for 30 days, shaded by the hours of trouble and coloured by the worst type, with a sentence naming the service to watch.
+
+- Has: every column of the table but the seven-day strip, returned; the groups by what to do, returned as `bucket`; folds by topic, by health check and by pattern across hosts, returned; hourly history for the strip and for the 30 days, stored.
+- Ships first: the table, without the seven-day strip; the list with a shared time axis over 24 hours, one issue to a row, under its present groups.
+- Ships later: the seven-day strip and "Where it hurts" (the route over `issue_hours`, which for a resolved issue is kept 90 days); stories (see 7.1).
+
+### 5.4 Hosts
+
+A list of hosts by network beside the chosen host. A host shows whether it was in reach over the last seven days, a table of its services (what each runs, its state, lines an hour, open issues, seven days of volume, its last line), what changed there, and the routines Panoptes has learned. The page's first sentence says how many services are new, gone or silent this week.
+
+- Has: each stream's state (which already tells silent and gone), lines an hour, last event time and open issues, returned; when a stream was first seen, its image and when it was last listed, stored; stream changes (created, image changed, updated), stored and never pruned; a host's Docker and kernel versions, stored; the last 72 hours of out-of-reach marks, returned.
+- Ships first: the list and the host; the services table with state, lines an hour, open issues and the time of the last line; "new since" and "silent for" from times already stored, once returned; what changed, from stream changes.
+- Ships later: seven days of volume for a service (from `stream_hours`); the text of the last line, which is not stored; "gone since", which has no time of its own and would be taken from when the stream was last listed; the reach line beyond 72 hours (see 7.3); routines (see 7.2).
+
+### 5.5 Logs
+
+A stream's lines, each with what Panoptes made of it at its right edge: ignored by a named rule, seen before, new and judged harmless, or part of a named issue. A switch folds the lines into patterns with their counts. A strip of volume chooses a moment. One control hides everything that is neither new nor part of an issue.
+
+- Has: the lines, read from the source on request and redacted, with time, level and text; each pattern's count and first and last sighting, stored; each issue's fingerprint, stored.
+- Ships first: the new frame for the lines as they are now, with the volume strip, the period and the level filters.
+- Ships later: the margin and the patterns view (see 7.5).
+
+## 6. Rules
+
+These stay, and the prototypes are amended to them before they are frozen.
+
+- Nothing is set smaller than 13 px. The prototypes use 12 px in fourteen places.
+- No `data:` or external address in a stylesheet. Three prototypes draw a select's arrow from one.
+- A state is a mark and a word. Amber is only what needs the owner; red is only a host out of reach. A quiet day shows neither.
+- `--ink3` draws marks and never text. No uppercase labels.
+- WCAG 2.2 AA in both themes, with the contrast floors tested.
+
+These change, in `web/src/tokens.test.ts`, `web/src/test-helpers.ts` and `DESIGN.md`.
+
+- The token list gains four shades for cells and bars, and loses the watch window's own tokens when the lanes go.
+- The class names `side`, `row`, `rest`, `toggle` and `wait` are on the list of deleted classes. The prototypes use them, so they are renamed when the styles are carried over.
+- The rules pinned for the present ledger, lanes and top bar go with the parts they pin, each in the slice that replaces the part.
+- `DESIGN.md` is rewritten from the built pages when the last slice lands, and no longer says that keyboard triage and a split issues view need a new decision.
+
+## 7. Work in the hub
+
+Each item names what it unlocks. None changes what Panoptes reads or sends.
+
+### 7.1 Stories
+
+Issues that began within a few minutes of each other on one host, or that name the same host, are grouped, and the model writes one sentence saying why. It needs a rule for grouping, a place to keep a story, and a request to the model that follows the privacy levels. It is the largest item and gets a design of its own before it is built.
+
+### 7.2 Routines
+
+A job that logs on a schedule is recognised, and a missed or late run is noticed. Nothing of this exists; `learning/rhythms.py` looks only for quiet hours. It gets a design of its own.
+
+### 7.3 History of reach
+
+A table of the periods a host could not be read, with a start and an end. Today only the present outage and the events of its observation are kept.
+
+### 7.4 Handled today
+
+A route that lists the day's alerts with their time and whether the issue has since resolved, and the day's maintenance windows. The link from a notification to its issues is already stored.
+
+### 7.5 What became of a line
+
+For the lines a request returns, the hub fingerprints each as the pipeline does and looks up the ignore rule that matches, the issue with that fingerprint, and the pattern's first sighting. Nothing new is stored. The verdict "judged harmless" comes from the issue's own verdict.
+
+### 7.6 Routes over what is stored
+
+- An issue's hours over 7 and 30 days.
+- A stream's first sighting, image and last listing.
+- A stream's hours of volume.
+- A host's versions.
+- The runs of the day by the hour.
+
+## 8. Order
+
+Each step is one pull request, tests first, with the side-by-side pictures in its description.
+
+1. This document, the amended prototypes, the scene and `make compare`. No change to the app.
+2. The shell.
+3. Overview, 24 hours.
+4. Issues: the table, and the list on a shared axis.
+5. Hosts.
+6. Logs, in its new frame.
+7. Routes over what is stored (7.6), then the 7-day overview, the seven-day strips and "Where it hurts".
+8. Handled today (7.4) and the history of reach (7.3).
+9. What became of a line (7.5), then the margin and the patterns view.
+10. Stories (7.1) and routines (7.2), each after its own design.
+11. `DESIGN.md`, the screenshots in `docs/images/` and the README's pictures.
+
+## 9. Not in this redesign
+
+- Setup, sign-in, and the content of Digests, Rules, Learning and Settings.
+- Emails.
+- A query language, dashboards the owner builds, metrics and traces.
+- Asking Panoptes a question in words.
+
+## 10. Open
+
+- The prototypes were checked in the dark theme by screenshot only. The light theme and every click are checked in step 1, before the prototypes are frozen.
+- Whether a story is kept once its issues resolve, and for how long, is for its own design.
