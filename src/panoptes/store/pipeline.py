@@ -26,6 +26,7 @@ from panoptes.db.schema import (
     sources,
     stream_changes,
     stream_hours,
+    stream_read_hours,
     streams,
 )
 from panoptes.pipeline.lifecycle import IssueState, Status, Transition
@@ -469,6 +470,14 @@ async def add_stream_hours(
             {"stream_id": stream_id, "hour_ms": hour, "events": events, "candidates": candidates}
             for hour, (events, candidates) in hours.items()
         ],
+    )
+
+
+async def mark_read_hour(conn: AsyncConnection, stream_id: int, hour_ms: int) -> None:
+    await conn.execute(
+        insert(stream_read_hours)
+        .values(stream_id=stream_id, hour_ms=hour_ms)
+        .on_conflict_do_nothing()
     )
 
 

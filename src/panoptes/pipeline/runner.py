@@ -930,6 +930,9 @@ async def _record_stream(
         for rule_id in sorted_.unusable:
             await store.set_rule_problem(conn, rule_id, UNUSABLE)
         await store.note_rule_matches(conn, sorted_.matched, run.now_ms)
+    if batch is not None and not batch.truncated:
+        # Only a pass that read the stream to its end says anything of how busy it was in that hour.
+        await store.mark_read_hour(conn, stream_id, _hour(run.now_ms))
     if batch is not None and sorted_ is not None:
         not_recorded = await _record_logs(
             conn, run, source, stream_id, sorted_, tally, catching_up=batch.truncated

@@ -46,6 +46,7 @@ from panoptes.db.schema import (
     runs,
     spend_months,
     stream_hours,
+    stream_read_hours,
     streams,
 )
 from panoptes.pipeline.lifecycle import Status
@@ -77,6 +78,7 @@ class Pruned:
     placeholders: int
     # With their events, which go with them.
     maintenance_windows: int
+    stream_read_hours: int = 0
 
 
 def _previous_month_start_ms(now_ms: int) -> int:
@@ -228,6 +230,12 @@ async def housekeep(
             _by_id(stream_rowid, select(stream_rowid).where(h.hour_ms < runs_before, ~steady))
         )
     )
+    read_rowid = _rowid("stream_read_hours")
+    pruned_read_hours = await prune(
+        delete(stream_read_hours).where(
+            _by_id(read_rowid, select(read_rowid).where(stream_read_hours.c.hour_ms < runs_before))
+        )
+    )
 
     p = placeholders.alias("p")
     q = placeholders.alias("q")
@@ -253,11 +261,12 @@ async def housekeep(
         stream_hours=pruned_hours,
         placeholders=pruned_placeholders,
         maintenance_windows=pruned_windows,
+        stream_read_hours=pruned_read_hours,
     )
     logger.info(
         "Housekeeping removed %d runs, %d model calls, %d deliveries, %d notifications, "
-        "%d digests, %d rows of resolved issues' detail, %d stream hours, %d placeholders and "
-        "%d maintenance windows.",
+        "%d digests, %d rows of resolved issues' detail, %d stream hours, %d placeholders, "
+        "%d maintenance windows and %d hours in which a stream was read.",
         *astuple(result),
     )
     return result

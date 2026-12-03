@@ -1340,6 +1340,61 @@ async def test_steady_stream_gone_quiet_is_observed_silent(env: Env) -> None:
     assert (await env.issue("obs:silent")).status == "resolved"
 
 
+async def read_hours(env: Env, name: str) -> list[int]:
+    stream = await env.stream(name)
+    rows = await env.rows(
+        schema.stream_read_hours, schema.stream_read_hours.c.stream_id == stream.id
+    )
+    return [r.hour_ms for r in rows]
+
+
+async def test_a_whole_read_marks_the_hour_of_the_pass_once(env: Env) -> None:
+    env.fake.add("app", lines=[err("job 4 failed")])
+    await env.run(T0)
+    hour = T0 - T0 % H
+    assert await read_hours(env, "app") == [hour]
+    await env.run(T0 + 5 * MIN)
+    assert await read_hours(env, "app") == [hour]
+    await env.run(T0 + H)
+    assert await read_hours(env, "app") == [hour, hour + H]
+
+
+async def test_a_whole_read_of_a_stream_with_no_new_lines_is_marked(env: Env) -> None:
+    env.fake.add("quiet")
+    s = await env.run(T0)
+    assert s.events_read == 0
+    assert await read_hours(env, "quiet") == [T0 - T0 % H]
+
+
+async def test_a_read_cut_short_marks_no_hour(env: Env) -> None:
+    await env.setting("pipeline.max_events_per_stream", 100)
+    env.fake.add("chatty", lines=[info(f"tick {i}") for i in range(250)])
+    s = await env.run(T0)
+    assert s.truncated_streams == 1
+    assert await read_hours(env, "chatty") == []
+    await env.run(T0 + 5 * MIN)
+    assert await read_hours(env, "chatty") == []
+    s = await env.run(T0 + 10 * MIN)
+    assert s.truncated_streams == 0
+    assert await read_hours(env, "chatty") == [(T0 + 10 * MIN) - (T0 + 10 * MIN) % H]
+
+
+async def test_a_failed_read_marks_no_hour(env: Env) -> None:
+    env.fake.add("bad", lines=[err("job 4 failed")])
+    inner = env.sources[env.source_id]
+    assert isinstance(inner, DockerSource)
+    sources: Mapping[int, Source] = {env.source_id: BrokenStream(inner, "bad")}
+    s = await run_once(env.engine, sources, now_ms=T0, box=BOX)
+    assert len(s.errors) == 1
+    assert await read_hours(env, "bad") == []
+
+
+async def test_a_stream_that_is_not_read_marks_no_hour(env: Env) -> None:
+    env.fake.add("ignored", lines=[err("job 4 failed")], labels={"panoptes.ignore": "true"})
+    await env.run(T0)
+    assert await read_hours(env, "ignored") == []
+
+
 async def test_a_silence_longer_than_the_runs_period_stays_observed(env: Env) -> None:
     await env.setting("pipeline.first_read_hours", 100)
     await env.setting("pipeline.keep_runs_days", 7)
