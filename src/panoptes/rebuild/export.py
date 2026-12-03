@@ -22,6 +22,7 @@ from panoptes.rebuild.document import (
     ChannelEntry,
     Document,
     DocumentRefused,
+    FactEntry,
     HostEntry,
     HostKind,
     Problem,
@@ -32,6 +33,7 @@ from panoptes.rebuild.document import (
     read_document,
     write_document,
 )
+from panoptes.store import facts as fact_store
 from panoptes.store import quiet_hours as quiet
 from panoptes.store.heartbeat import SECRET as HEARTBEAT_SECRET
 from panoptes.store.model import get_model_settings
@@ -89,9 +91,18 @@ async def export_document(conn: AsyncConnection) -> tuple[Document, ExportSummar
     rules, left_out, named = await _rules(conn, streams_by_id)
     host_hours, stream_hours = await _quiet_hours(conn, names, streams_by_id)
     hosts = tuple(dataclasses.replace(h, quiet_hours=host_hours.get(h.name, ())) for h in hosts)
-    pending_streams_held, pending_rules = await _pending(conn, names)
+    held_facts = await _facts(conn, names, streams_by_id)
+    pending_streams_held, pending_rules, pending_facts = await _pending(conn, names)
+    held_facts += pending_facts
     held_streams = (
-        await _streams(conn, streams_by_id, named | set(stream_hours), stream_hours)
+        await _streams(
+            conn,
+            streams_by_id,
+            named
+            | set(stream_hours)
+            | {(f.host, f.stream) for f in held_facts if f.host and f.stream},
+            stream_hours,
+        )
         + pending_streams_held
     )
     rules += pending_rules
@@ -125,6 +136,10 @@ async def export_document(conn: AsyncConnection) -> tuple[Document, ExportSummar
         channels=channels,
         rules=rules,
         heartbeat=await has_secret(conn, HEARTBEAT_SECRET),
+        # A hub holds MAX_FACTS in all, but the facts a restore is still holding for streams not
+        # yet listed are not counted until they are; the excess would be refused then, and would
+        # make a file that its own restore refuses now.
+        facts=tuple(held_facts[: fact_store.MAX_FACTS]),
     )
     return document, ExportSummary(len(hosts), len(channels), len(rules), left_out)
 
@@ -294,13 +309,34 @@ def _pending_hours(held: object) -> tuple[QuietEntry, ...]:
     return tuple(found)
 
 
+async def _facts(
+    conn: AsyncConnection, names: dict[int, str], stream_names: dict[int, tuple[str, str]]
+) -> list[FactEntry]:
+    """Every fact by its host and its stream, whatever made it: a fact says the same however it
+    came to be, and a rebuilt hub should keep it. A restore makes them the owner's."""
+    found: list[FactEntry] = []
+    for fact in await fact_store.all_facts(conn):
+        if fact.stream_id is not None:
+            place = stream_names.get(fact.stream_id)
+            if place is not None:
+                found.append(FactEntry(place[0], place[1], fact.text))
+        elif fact.source_id is not None:
+            if fact.source_id in names:
+                found.append(FactEntry(names[fact.source_id], None, fact.text))
+        else:
+            found.append(FactEntry(None, None, fact.text))
+    # The hub's, then each host's, then each stream's, as the Learning page lists them.
+    return sorted(found, key=lambda f: (f.host is not None) + (f.stream is not None))
+
+
 async def _pending(
     conn: AsyncConnection, names: dict[int, str]
-) -> tuple[tuple[StreamEntry, ...], tuple[RuleEntry, ...]]:
-    """The pins and rules a restore holds for streams the source has not listed yet, which the
-    next restore of this export must not lose."""
+) -> tuple[tuple[StreamEntry, ...], tuple[RuleEntry, ...], list[FactEntry]]:
+    """The pins, rules, quiet hours and facts a restore holds for streams the source has not
+    listed yet, which the next restore of this export must not lose."""
     held_streams: list[StreamEntry] = []
     held_rules: list[RuleEntry] = []
+    held_facts: list[FactEntry] = []
     rows = await conn.execute(
         select(
             pending_streams.c.source_id,
@@ -308,6 +344,7 @@ async def _pending(
             pending_streams.c.pin,
             pending_streams.c.rules,
             pending_streams.c.quiet_hours,
+            pending_streams.c.facts,
         ).order_by(pending_streams.c.source_id, pending_streams.c.key)
     )
     for row in rows:
@@ -315,6 +352,13 @@ async def _pending(
         if host is None:
             continue
         held_streams.append(StreamEntry(host, row.key, row.pin, _pending_hours(row.quiet_hours)))
+        # The texts `owner_problem` holds, so that a row nothing but a restore wrote cannot make
+        # an export that its own restore would refuse.
+        held_facts += [
+            FactEntry(host, row.key, text)
+            for text in (row.facts if isinstance(row.facts, list) else [])
+            if isinstance(text, str) and fact_store.owner_problem(text) is None
+        ]
         for rule in row.rules if isinstance(row.rules, list) else []:
             if not isinstance(rule, dict) or rule.get("kind") not in _RULE_KINDS:
                 continue
@@ -326,7 +370,7 @@ async def _pending(
                         rule["kind"], host, row.key, value, note if isinstance(note, str) else None
                     )
                 )
-    return tuple(held_streams), tuple(held_rules)
+    return tuple(held_streams), tuple(held_rules), held_facts
 
 
 async def _streams(

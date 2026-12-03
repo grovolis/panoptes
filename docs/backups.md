@@ -94,9 +94,10 @@ Everything you set up and chose, by name:
 
 - the pipeline, model and notification settings, every one of them, changed or not;
 - the hosts: the local Docker host (whether it is watched, and its network), each Docker host read through an agent (its name, address, port and network) and Home Assistant (its name, address and network), each with whether it was turned on;
-- the streams you pinned or wrote a rule for, or that have quiet hours, by their host and their name;
+- the streams you pinned or wrote a rule for, or that have quiet hours or facts, by their host and their name;
 - the channels, each with its name, kind, what it takes and whether it was turned on;
 - the ignore rules;
+- the facts on the Learning page;
 - whether a heartbeat address was set.
 
 A stream pin set from a suggestion you accepted is not exported. Calibration may offer such a pin again once the rebuilt hub has gathered enough evidence.
@@ -104,6 +105,8 @@ A stream pin set from a suggestion you accepted is not exported. Calibration may
 Quiet hours are in the file, on their host or their stream, whether you set them or accepted them from a suggestion, and a restore makes them all yours.
 
 Each entry gives its `days` (`mon` to `sun`), its `start` and its `minutes`. Write a start time you add by hand in quotes, as in `start: "22:00"`, as you would `digest_time`, since YAML reads a time such as `22:00` without them as a number, which is refused. Panoptes 0.1.0 refuses a file that holds quiet hours, so restore such a file into a hub of a later version.
+
+Facts are in the file too, each with its host and stream, whether you wrote them or accepted them from a suggestion, and a restore makes them all yours. Panoptes 0.1.0 refuses a file that holds facts, as it does one that holds quiet hours, so restore such a file into a hub of a later version.
 
 It is YAML, and starts with two comments saying which version wrote it and that it holds no secret. An example, shortened (a real file lists every setting, one to a line):
 
@@ -164,7 +167,7 @@ docker compose run --rm --no-deps -v ./panoptes-config.yaml:/config.yaml:ro pano
 docker compose up -d
 ```
 
-The file must be readable by the user Panoptes runs as (uid 10001). When the new hub watches no local Docker host, what the file says of the local host's streams, and any quiet hours set on the local host itself, is left out. The summary counts each of those streams, each rule of theirs and each set of quiet hours on the host itself as one, and says how many were left out.
+The file must be readable by the user Panoptes runs as (uid 10001). When the new hub watches no local Docker host, what the file says of the local host's streams, and any quiet hours or facts set on the local host itself, is left out. The summary counts each of those streams, each rule of theirs, each set of quiet hours and each fact on the host itself as one, and says how many were left out.
 
 ### After restoring
 
@@ -179,4 +182,4 @@ Each one given its secret turns on again if it was on when the file was exported
 
 **Each Docker host read through an agent** comes back waiting for pairing, with a new token, since the old token went with the old hub. On the Hosts page, choose Show the snippet again, replace the agent's service on its host with the new snippet and restart it, then choose Continue and pair it by its fingerprint as when it was first added. Until the agent runs with the new token it refuses the new hub. A host that was off when the file was exported stays off after pairing.
 
-The pins, rules and quiet hours of a host's streams are kept until the host first lists each stream, and apply from that stream's first read. Every restored host starts its learning afresh; the local Docker host keeps the learning it began when the hub first started.
+The pins, rules, quiet hours and facts of a host's streams are kept until the host first lists each stream, and apply from that stream's first read. Every restored host starts its learning afresh; the local Docker host keeps the learning it began when the hub first started.

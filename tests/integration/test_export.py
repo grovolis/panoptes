@@ -22,7 +22,7 @@ from panoptes.config import Settings
 from panoptes.crypto import SecretBox
 from panoptes.db import schema
 from panoptes.pipeline.types import Level
-from panoptes.rebuild.document import DocumentRefused, QuietEntry, read_document
+from panoptes.rebuild.document import DocumentRefused, FactEntry, QuietEntry, read_document
 from panoptes.rebuild.export import (
     SAME_NAME,
     UNREADABLE,
@@ -31,6 +31,7 @@ from panoptes.rebuild.export import (
     export_text,
     summary_text,
 )
+from panoptes.store import facts as fact_store
 from panoptes.store import pipeline as store
 from panoptes.store.heartbeat import store_url
 from panoptes.store.model import key_name, set_model_settings
@@ -443,6 +444,62 @@ async def test_a_pending_streams_quiet_hours_are_exported_as_the_file_wrote_them
     assert [(s.key, s.quiet_hours) for s in read_document(text).streams] == [
         ("name:later", (QuietEntry(("sun",), "01:30", 120),))
     ]
+
+
+async def test_facts_of_every_scope_and_origin_are_exported(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    async with engine.begin() as conn:
+        source_id = await store.ensure_local_source(conn, "dockerhost", NOW, NOW)
+    # Neither stream is pinned or named by a rule: the fact alone puts it in the file.
+    stream_id = await Seed(engine, NOW).stream(source_id, "fact")
+    async with engine.begin() as conn:
+        await fact_store.add(conn, text="The hub's fact.", now_ms=NOW)
+        await fact_store.add(conn, text="Reboots on Sunday.", source_id=source_id, now_ms=NOW)
+        await fact_store.add(
+            conn,
+            text="Warns on every start.",
+            stream_id=stream_id,
+            now_ms=NOW,
+            origin="suggestion",
+        )
+    text, _ = await exported(engine)
+    document = read_document(text)
+    assert document.facts == (
+        FactEntry(None, None, "The hub's fact."),
+        FactEntry("dockerhost", None, "Reboots on Sunday."),
+        FactEntry("dockerhost", "name:fact", "Warns on every start."),
+    )
+    assert [(s.key, s.pin) for s in document.streams] == [("name:fact", None)]
+    assert "origin" not in text
+
+
+async def test_a_hub_without_facts_has_no_facts_key(engine: AsyncEngine, box: SecretBox) -> None:
+    await set_everything_up(engine, box)
+    text, _ = await exported(engine)
+    assert "facts" not in yaml.safe_load(text)
+
+
+async def test_a_pending_streams_facts_are_exported_as_the_file_wrote_them(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    async with engine.begin() as conn:
+        source_id = await store.ensure_local_source(conn, "dockerhost", NOW, NOW)
+        await store.add_pending_stream(
+            conn,
+            source_id,
+            "name:later",
+            None,
+            [],
+            facts=["Starts slowly.", "Reboots on Sunday."],
+        )
+    text, _ = await exported(engine)
+    document = read_document(text)
+    assert document.facts == (
+        FactEntry("dockerhost", "name:later", "Starts slowly."),
+        FactEntry("dockerhost", "name:later", "Reboots on Sunday."),
+    )
+    assert [s.key for s in document.streams] == ["name:later"]
 
 
 async def test_a_restored_host_not_yet_turned_on_exports_what_the_file_had(

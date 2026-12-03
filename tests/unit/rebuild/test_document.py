@@ -1,4 +1,5 @@
 import copy
+import dataclasses
 from datetime import date
 from typing import Any
 from unittest.mock import patch
@@ -8,8 +9,10 @@ import yaml
 
 from panoptes.pipeline.patterns import UNREADABLE
 from panoptes.rebuild.document import (
+    FACT_PLACE,
     FORMAT,
     FORMAT_NUMBER,
+    MANY_FACTS,
     MAX_DEPTH,
     MAX_FILE_BYTES,
     MAX_PROBLEMS,
@@ -20,10 +23,13 @@ from panoptes.rebuild.document import (
     QUIET_DAYS,
     QUIET_MINUTES,
     QUIET_START,
+    STREAM_KEY,
     TOO_LARGE_FILE,
+    UNKNOWN_HOST,
     ChannelEntry,
     Document,
     DocumentRefused,
+    FactEntry,
     HostEntry,
     Problem,
     QuietEntry,
@@ -32,6 +38,7 @@ from panoptes.rebuild.document import (
     read_document,
     write_document,
 )
+from panoptes.store import facts as fact_store
 from panoptes.store.model import ModelSettings
 from panoptes.store.notify import NotificationSettings
 
@@ -608,3 +615,108 @@ def test_another_host_is_still_held_to_the_name_check() -> None:
     problems = refused(dump(data))
     assert "hosts[1].name" in [p.place for p in problems]
     assert all(JWT_LIKE_HOSTNAME not in p.sentence for p in problems)
+
+
+FACTS = (
+    FactEntry(None, None, "The nightly backup logs a warning that is expected."),
+    FactEntry("Kitchen Pi", None, "This host is rebooted every Sunday."),
+    FactEntry("Kitchen Pi", "grafana", "Grafana logs a warning on every start."),
+)
+
+
+def with_facts(*facts: FactEntry) -> dict[str, Any]:
+    data = copy.deepcopy(mapping(dataclasses.replace(sample(), facts=facts)))
+    return data
+
+
+def test_facts_are_written_only_when_there_are_some() -> None:
+    assert "facts" not in mapping()
+    assert read_document(written()).facts == ()
+    data = with_facts(*FACTS)
+    assert data["facts"] == [
+        {
+            "host": None,
+            "stream": None,
+            "text": "The nightly backup logs a warning that is expected.",
+        },
+        {"host": "Kitchen Pi", "stream": None, "text": "This host is rebooted every Sunday."},
+        {
+            "host": "Kitchen Pi",
+            "stream": "grafana",
+            "text": "Grafana logs a warning on every start.",
+        },
+    ]
+    # Before the heartbeat, which stays last.
+    assert list(data)[-2:] == ["facts", "heartbeat"]
+    assert FORMAT == 1
+
+
+def test_facts_round_trip() -> None:
+    document = dataclasses.replace(sample(), facts=FACTS)
+    assert read_document(written(document)) == document
+
+
+@pytest.mark.parametrize(
+    ("edit", "place", "sentence"),
+    [
+        (lambda f: f.update(text=""), "text", fact_store.EMPTY),
+        (lambda f: f.update(text="   "), "text", fact_store.EMPTY),
+        (lambda f: f.update(text=None), "text", fact_store.EMPTY),
+        (lambda f: f.pop("text"), "text", fact_store.EMPTY),
+        (lambda f: f.update(text=5), "text", fact_store.EMPTY),
+        (lambda f: f.update(text="x" * 301), "text", fact_store.TOO_LONG),
+        (lambda f: f.update(text=f"password={'q' * 12}"), "text", fact_store.HOLDS_SECRET),
+        (lambda f: f.update(text=f"The token is {A_TOKEN}"), "text", fact_store.HOLDS_SECRET),
+        (lambda f: f.update(host=None), "", FACT_PLACE),
+        (lambda f: f.pop("host"), "", FACT_PLACE),
+        (lambda f: f.update(host="Nowhere"), "host", UNKNOWN_HOST),
+        (lambda f: f.update(host=7), "host", UNKNOWN_HOST),
+        (lambda f: f.update(stream=""), "stream", STREAM_KEY),
+        (lambda f: f.update(stream=5), "stream", STREAM_KEY),
+        (lambda f: f.update(origin="owner"), "", NOT_USED_HERE),
+    ],
+)
+def test_bad_facts_are_refused_by_place(edit, place: str, sentence: str) -> None:  # type: ignore[no-untyped-def]
+    data = with_facts(FACTS[0], FACTS[2])
+    edit(data["facts"][1])
+    where = "facts[1]" + (f".{place}" if place else "")
+    assert refused(dump(data)) == (Problem(where, sentence),)
+
+
+def test_a_fact_on_an_unknown_host_is_refused_whatever_it_names_after() -> None:
+    data = with_facts(FactEntry("Kitchen Pi", None, "A fact."))
+    data["facts"][0]["host"] = "Nowhere"
+    data["facts"][0]["stream"] = "grafana"
+    assert refused(dump(data)) == (Problem("facts[0].host", UNKNOWN_HOST),)
+
+
+def test_a_stream_without_a_host_is_refused() -> None:
+    data = with_facts(FactEntry(None, None, "A fact."))
+    data["facts"][0]["stream"] = "grafana"
+    assert refused(dump(data)) == (Problem("facts[0]", FACT_PLACE),)
+
+
+def test_too_many_facts_are_refused() -> None:
+    data = with_facts(*[FactEntry(None, None, f"Fact number {n}.") for n in range(101)])
+    assert refused(dump(data)) == (Problem("facts", MANY_FACTS),)
+    data["facts"] = data["facts"][:100]
+    assert len(read_document(dump(data)).facts) == 100
+
+
+def test_a_fact_is_checked_as_the_owner_is() -> None:
+    # Words the model's word check would refuse are the owner's to write.
+    data = with_facts(FactEntry(None, None, "Never alert on crash loops for the nightly job."))
+    assert read_document(dump(data)).facts[0].text.startswith("Never alert")
+
+
+@pytest.mark.parametrize("value", ["a fact", {"text": "x"}, 5, ["nope"]])
+def test_facts_must_be_a_list_of_objects(value: object) -> None:
+    data = with_facts(*FACTS)
+    data["facts"] = value
+    assert [p.place for p in refused(dump(data))] in (["facts"], ["facts[0]"])
+
+
+def test_a_bad_fact_is_not_repeated() -> None:
+    data = with_facts(FactEntry(None, None, "A fact."))
+    data["facts"][0]["text"] = f"password={A_TOKEN}"
+    assert A_TOKEN not in repr(refused(dump(data)))

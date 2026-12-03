@@ -18,6 +18,7 @@ from panoptes.crypto import SecretBox
 from panoptes.db.schema import channels, ignore_rules, secrets, settings, sources, streams
 from panoptes.model.presets import PRESETS
 from panoptes.rebuild.document import Document, DocumentRefused, Problem, QuietEntry
+from panoptes.store import facts as fact_store
 from panoptes.store import quiet_hours as quiet
 from panoptes.store.actions import add_rule, set_stream_pin
 from panoptes.store.auth import setup_completed
@@ -201,6 +202,10 @@ class _Plan:
     streams: dict[tuple[str, str], tuple[str | None, list[PendingRule], tuple[QuietEntry, ...]]]
     global_rules: list[PendingRule]
     host_hours: dict[str, tuple[QuietEntry, ...]]
+    # The texts of the facts, by what they are about.
+    hub_facts: list[str]
+    host_facts: dict[str, list[str]]
+    stream_facts: dict[tuple[str, str], list[str]]
     hosts: int
     left_out: int
 
@@ -232,9 +237,21 @@ def _plan(document: Document, has_local: bool) -> _Plan:
             left_out += 1
             continue
         held[(rule.host, rule.stream)].append(pending)
+    hub_facts: list[str] = []
+    host_facts: dict[str, list[str]] = defaultdict(list)
+    stream_facts: dict[tuple[str, str], list[str]] = defaultdict(list)
+    for fact in document.facts:
+        if fact.host is None:
+            hub_facts.append(fact.text)
+        elif fact.host in skipped:
+            left_out += 1
+        elif fact.stream is None:
+            host_facts[fact.host].append(fact.text)
+        else:
+            stream_facts[(fact.host, fact.stream)].append(fact.text)
     places = {
         place: (pins.get(place), held.get(place, []), hours.get(place, ()))
-        for place in [*pins, *held]
+        for place in dict.fromkeys([*pins, *held, *stream_facts])
     }
     host_hours: dict[str, tuple[QuietEntry, ...]] = {}
     for host in document.hosts:
@@ -243,7 +260,9 @@ def _plan(document: Document, has_local: bool) -> _Plan:
         elif host.quiet_hours:
             host_hours[host.name] = host.quiet_hours
     hosts = sum(1 for host in document.hosts if host.name not in skipped)
-    return _Plan(places, global_rules, host_hours, hosts, left_out)
+    return _Plan(
+        places, global_rules, host_hours, hub_facts, host_facts, stream_facts, hosts, left_out
+    )
 
 
 async def planned(conn: AsyncConnection, document: Document) -> RestoreSummary:
@@ -325,6 +344,10 @@ async def restore_sources(
         for entry in host_hours:
             await _add_quiet_hours(conn, entry, now_ms, source_id=ids[host_name])
 
+    await _add_facts(conn, plan.hub_facts, now_ms)
+    for host_name, texts in plan.host_facts.items():
+        await _add_facts(conn, texts, now_ms, source_id=ids[host_name])
+
     for (host_name, key), (pin, rules, stream_hours) in plan.streams.items():
         source_id = ids[host_name]
         stream_id = (
@@ -345,6 +368,7 @@ async def restore_sources(
                     )
                     for h in stream_hours
                 ],
+                plan.stream_facts.get((host_name, key), []),
             )
             continue
         # Listed by a pass before the restore: the pin and rules land on it at once, the rules
@@ -362,6 +386,9 @@ async def restore_sources(
             )
         for entry in stream_hours:
             await _add_quiet_hours(conn, entry, now_ms, stream_id=stream_id)
+        await _add_facts(
+            conn, plan.stream_facts.get((host_name, key), []), now_ms, stream_id=stream_id
+        )
     for rule in plan.global_rules:
         await add_rule(
             conn, kind=rule.kind, stream_id=None, value=rule.value, note=rule.note, now_ms=now_ms
@@ -407,6 +434,21 @@ async def _add_quiet_hours(
         now_ms=now_ms,
         origin="owner",
     )
+
+
+async def _add_facts(
+    conn: AsyncConnection,
+    texts: list[str],
+    now_ms: int,
+    *,
+    source_id: int | None = None,
+    stream_id: int | None = None,
+) -> None:
+    for text in texts:
+        # The owner's, whatever made them on the hub the file came from.
+        await fact_store.add(
+            conn, text=text, source_id=source_id, stream_id=stream_id, now_ms=now_ms, origin="owner"
+        )
 
 
 async def _settings(conn: AsyncConnection, box: SecretBox, document: Document) -> None:

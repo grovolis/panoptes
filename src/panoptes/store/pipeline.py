@@ -1,6 +1,7 @@
 """What a run reads from and writes to the database. Every function takes an open connection, so
 the caller decides what one transaction holds."""
 
+import contextlib
 import json
 import logging
 import secrets
@@ -33,6 +34,7 @@ from panoptes.db.schema import (
 from panoptes.pipeline.lifecycle import IssueState, Status, Transition
 from panoptes.pipeline.observations import StreamSnapshot
 from panoptes.sources.base import StreamInfo
+from panoptes.store import facts as fact_store
 from panoptes.store import quiet_hours
 from panoptes.store.secrets import delete_secret, put_secret
 from panoptes.store.settings import get_pipeline_settings
@@ -317,9 +319,10 @@ async def add_pending_stream(
     pin: str | None,
     rules: list[PendingRule],
     quiet_hours: Sequence[PendingQuietHours] = (),
+    facts: Sequence[str] = (),
 ) -> None:
-    """Hold a restored stream's pin, rules and quiet hours until the source first lists the
-    stream."""
+    """Hold a restored stream's pin, rules, quiet hours and facts until the source first lists
+    the stream."""
     await conn.execute(
         insert(pending_streams).values(
             source_id=source_id,
@@ -330,6 +333,7 @@ async def add_pending_stream(
                 {"weekdays": h.weekdays, "start_minute": h.start_minute, "minutes": h.minutes}
                 for h in quiet_hours
             ],
+            facts=list(facts),
         )
     )
 
@@ -351,7 +355,10 @@ async def _apply_pending_stream(
             delete(pending_streams)
             .where(pending_streams.c.source_id == source_id, pending_streams.c.key == key)
             .returning(
-                pending_streams.c.pin, pending_streams.c.rules, pending_streams.c.quiet_hours
+                pending_streams.c.pin,
+                pending_streams.c.rules,
+                pending_streams.c.quiet_hours,
+                pending_streams.c.facts,
             )
         )
     ).first()
@@ -386,6 +393,13 @@ async def _apply_pending_stream(
             now_ms=now_ms,
             origin="owner",
         )
+    for text in held.facts:
+        # A listing pass must not fail on a fact that no longer fits: the owner may have added
+        # facts of their own since the restore, and the hub holds a hundred at most.
+        with contextlib.suppress(ValueError):
+            await fact_store.add(
+                conn, text=text, stream_id=stream_id, now_ms=now_ms, origin="owner"
+            )
 
 
 async def insert_rule(
