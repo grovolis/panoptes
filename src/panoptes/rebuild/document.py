@@ -7,6 +7,7 @@ because the owner may have pasted a secret into the wrong field.
 """
 
 import math
+import re
 from dataclasses import dataclass
 from datetime import date
 from typing import Any, Literal
@@ -19,6 +20,15 @@ from panoptes.api.sources import NEEDED, SWITCH, URL, ha_url, name_problem, netw
 from panoptes.pipeline.patterns import EMPTY, PatternProblem, compile_user_pattern
 from panoptes.store.model import ModelSettings, model_problems
 from panoptes.store.notify import NAME_TAKEN, channel_problems, notification_problems
+from panoptes.store.quiet_hours import (
+    DAY_MINUTES,
+    DAY_NAMES,
+    MIN_MINUTES,
+    clock_of,
+    day_names,
+    start_minute_of,
+    weekdays_of,
+)
 from panoptes.store.settings import pipeline_defaults, pipeline_problems
 
 FORMAT = 1
@@ -72,6 +82,9 @@ RULE_PLACE = "Name both a host and a stream, or neither."
 TITLE = f"Must be 1 to {MAX_TITLE} printable characters."
 NOTE = "Must be text or null."
 LOCAL_NAME = f"Must be 1 to {MAX_LOCAL_NAME} printable characters."
+QUIET_DAYS = f"Must be a list of days, each of {', '.join(DAY_NAMES)} at most once."
+QUIET_START = "Must be a time of day as HH:MM, from 00:00 to 23:59."
+QUIET_MINUTES = f"Must be a whole number of minutes from {MIN_MINUTES} to {DAY_MINUTES}."
 
 PINS = ("alert", "digest", "ignore")
 HostKind = Literal["docker_local", "docker_agent", "home_assistant"]
@@ -80,8 +93,10 @@ _HOST_KINDS: tuple[HostKind, ...] = ("docker_local", "docker_agent", "home_assis
 _RULE_KINDS: tuple[RuleKind, ...] = ("stream", "regex", "title")
 _TOP = ("format", "settings", "hosts", "streams", "channels", "ignore_rules", "heartbeat")
 _SETTINGS = ("pipeline", "model", "notifications")
-_HOST_FIELDS = ("kind", "name", "enabled", "network", "address", "port", "url")
-_STREAM_FIELDS = ("host", "key", "pin")
+_HOST_FIELDS = ("kind", "name", "enabled", "network", "address", "port", "url", "quiet_hours")
+_STREAM_FIELDS = ("host", "key", "pin", "quiet_hours")
+_QUIET_FIELDS = ("days", "start", "minutes")
+_CLOCK = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]")
 _CHANNEL_FIELDS = ("name", "kind", "alerts", "digest", "notices", "enabled")
 _RULE_FIELDS = ("kind", "host", "stream", "value", "note")
 
@@ -102,6 +117,14 @@ class DocumentRefused(Exception):
 
 
 @dataclass(frozen=True)
+class QuietEntry:
+    # In the order of the week, Monday first.
+    days: tuple[str, ...]
+    start: str
+    minutes: int
+
+
+@dataclass(frozen=True)
 class HostEntry:
     kind: HostKind
     name: str
@@ -110,6 +133,7 @@ class HostEntry:
     address: str | None
     port: int | None
     url: str | None
+    quiet_hours: tuple[QuietEntry, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -117,6 +141,7 @@ class StreamEntry:
     host: str
     key: str
     pin: str | None
+    quiet_hours: tuple[QuietEntry, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -150,6 +175,10 @@ class Document:
     heartbeat: bool
 
 
+def _quiet_out(hours: tuple[QuietEntry, ...]) -> list[dict[str, object]]:
+    return [{"days": list(h.days), "start": h.start, "minutes": h.minutes} for h in hours]
+
+
 def write_document(document: Document, *, exported: date, version: str) -> str:
     hosts: list[dict[str, object]] = []
     for host in document.hosts:
@@ -163,6 +192,9 @@ def write_document(document: Document, *, exported: date, version: str) -> str:
             entry |= {"address": host.address, "port": host.port}
         elif host.kind == "home_assistant":
             entry["url"] = host.url
+        # Left out when there are none, so that a file without any reads in an older Panoptes.
+        if host.quiet_hours:
+            entry["quiet_hours"] = _quiet_out(host.quiet_hours)
         hosts.append(entry)
     rules: list[dict[str, object]] = []
     for rule in document.rules:
@@ -180,10 +212,7 @@ def write_document(document: Document, *, exported: date, version: str) -> str:
             "notifications": document.notifications,
         },
         "hosts": hosts,
-        "streams": [
-            {"host": stream.host, "key": stream.key, "pin": stream.pin}
-            for stream in document.streams
-        ],
+        "streams": [_stream_out(stream) for stream in document.streams],
         "channels": [
             {
                 "name": channel.name,
@@ -200,6 +229,13 @@ def write_document(document: Document, *, exported: date, version: str) -> str:
     }
     header = _HEADER.format(exported=exported.isoformat(), version=version)
     return header + yaml.safe_dump(body, sort_keys=False, allow_unicode=True)
+
+
+def _stream_out(stream: StreamEntry) -> dict[str, object]:
+    entry: dict[str, object] = {"host": stream.host, "key": stream.key, "pin": stream.pin}
+    if stream.quiet_hours:
+        entry["quiet_hours"] = _quiet_out(stream.quiet_hours)
+    return entry
 
 
 class _UniqueKeys(yaml.SafeLoader):
@@ -441,8 +477,9 @@ def _hosts(value: object, problems: _Problems) -> tuple[tuple[HostEntry, ...], s
                 problems.add(f"{place}.url", NEEDED if "url" not in entry else URL)
         if any(entry.get(field) is not None for field in unused):
             problems.add(place, NOT_USED_HERE)
+        quiet = _quiet_hours(entry.get("quiet_hours"), place, problems)
         if kind in _HOST_KINDS and sentence is None and isinstance(name, str):
-            hosts.append(HostEntry(kind, name, enabled, network, address, port, url))
+            hosts.append(HostEntry(kind, name, enabled, network, address, port, url, quiet))
     return tuple(hosts), names
 
 
@@ -478,12 +515,41 @@ def _streams(value: object, names: set[str], problems: _Problems) -> tuple[Strea
         pin = entry.get("pin")
         if pin is not None and pin not in PINS:
             problems.add(f"{place}.pin", PIN)
+        quiet = _quiet_hours(entry.get("quiet_hours"), place, problems)
         if host is not None and isinstance(key, str) and _stream_key(key):
             if (host, key) in seen:
                 problems.add(place, STREAM_TWICE)
             seen.add((host, key))
-            streams.append(StreamEntry(host, key, pin if pin in PINS else None))
+            streams.append(StreamEntry(host, key, pin if pin in PINS else None, quiet))
     return tuple(streams)
+
+
+def _quiet_hours(value: object, place: str, problems: _Problems) -> tuple[QuietEntry, ...]:
+    found: list[QuietEntry] = []
+    for where, entry in _entries(value, f"{place}.quiet_hours", problems):
+        _only(entry, _QUIET_FIELDS, where, problems)
+        days, start, minutes = entry.get("days"), entry.get("start"), entry.get("minutes")
+        valid = True
+        if not (
+            isinstance(days, list)
+            and days
+            and all(isinstance(day, str) and day in DAY_NAMES for day in days)
+            and len(set(days)) == len(days)
+        ):
+            problems.add(f"{where}.days", QUIET_DAYS)
+            valid = False
+        if not (isinstance(start, str) and _CLOCK.fullmatch(start)):
+            problems.add(f"{where}.start", QUIET_START)
+            valid = False
+        if not (type(minutes) is int and MIN_MINUTES <= minutes <= DAY_MINUTES):
+            problems.add(f"{where}.minutes", QUIET_MINUTES)
+            valid = False
+        if valid and isinstance(days, list) and isinstance(start, str) and isinstance(minutes, int):
+            # The one form a file is read as and written in, whatever order its days came in.
+            found.append(
+                QuietEntry(day_names(weekdays_of(days)), clock_of(start_minute_of(start)), minutes)
+            )
+    return tuple(found)
 
 
 def _channels(value: object, problems: _Problems) -> tuple[ChannelEntry, ...]:

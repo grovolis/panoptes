@@ -32,6 +32,7 @@ from panoptes.db.schema import (
 from panoptes.pipeline.lifecycle import IssueState, Status, Transition
 from panoptes.pipeline.observations import StreamSnapshot
 from panoptes.sources.base import StreamInfo
+from panoptes.store import quiet_hours
 from panoptes.store.secrets import delete_secret, put_secret
 from panoptes.store.settings import get_pipeline_settings
 from panoptes.triage.request import Sample
@@ -89,6 +90,13 @@ class PendingRule:
     kind: Literal["stream", "regex", "title"]
     value: str
     note: str | None
+
+
+@dataclass(frozen=True)
+class PendingQuietHours:
+    weekdays: int
+    start_minute: int
+    minutes: int
 
 
 @dataclass(frozen=True)
@@ -302,15 +310,25 @@ def _watched_again(existing: Any, info: StreamInfo, error: str | None, now_ms: i
 
 
 async def add_pending_stream(
-    conn: AsyncConnection, source_id: int, key: str, pin: str | None, rules: list[PendingRule]
+    conn: AsyncConnection,
+    source_id: int,
+    key: str,
+    pin: str | None,
+    rules: list[PendingRule],
+    quiet_hours: Sequence[PendingQuietHours] = (),
 ) -> None:
-    """Hold a restored stream's pin and rules until the source first lists the stream."""
+    """Hold a restored stream's pin, rules and quiet hours until the source first lists the
+    stream."""
     await conn.execute(
         insert(pending_streams).values(
             source_id=source_id,
             key=key,
             pin=pin,
             rules=[{"kind": r.kind, "value": r.value, "note": r.note} for r in rules],
+            quiet_hours=[
+                {"weekdays": h.weekdays, "start_minute": h.start_minute, "minutes": h.minutes}
+                for h in quiet_hours
+            ],
         )
     )
 
@@ -331,7 +349,9 @@ async def _apply_pending_stream(
         await conn.execute(
             delete(pending_streams)
             .where(pending_streams.c.source_id == source_id, pending_streams.c.key == key)
-            .returning(pending_streams.c.pin, pending_streams.c.rules)
+            .returning(
+                pending_streams.c.pin, pending_streams.c.rules, pending_streams.c.quiet_hours
+            )
         )
     ).first()
     if held is None:
@@ -352,6 +372,18 @@ async def _apply_pending_stream(
             value=rule["value"],
             note=rule["note"],
             now_ms=now_ms,
+        )
+    for hours in held.quiet_hours:
+        # What a restore holds is what a file the owner wrote or exported said, whatever made the
+        # hours first, so they are the owner's.
+        await quiet_hours.add(
+            conn,
+            stream_id=stream_id,
+            weekdays=hours["weekdays"],
+            start_minute=hours["start_minute"],
+            minutes=hours["minutes"],
+            now_ms=now_ms,
+            origin="owner",
         )
 
 

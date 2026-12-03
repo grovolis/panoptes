@@ -25,16 +25,20 @@ from panoptes.db import schema
 from panoptes.rebuild.document import (
     ALREADY_IN_USE,
     MAX_FILE_BYTES,
+    QUIET_MINUTES,
+    QUIET_START,
     ChannelEntry,
     Document,
     DocumentRefused,
     HostEntry,
     Problem,
+    QuietEntry,
     RuleEntry,
     StreamEntry,
     read_document,
     write_document,
 )
+from panoptes.rebuild.export import export_document
 from panoptes.rebuild.restore import (
     Need,
     NotFresh,
@@ -127,6 +131,7 @@ _TABLES = (
     schema.streams,
     schema.pending_streams,
     schema.ignore_rules,
+    schema.quiet_hours,
     schema.channels,
     schema.secrets,
     schema.issues,
@@ -361,6 +366,99 @@ async def test_restore_onto_existing_local_streams(engine: AsyncEngine, box: Sec
     assert (await source_rows(engine))["dockerhost"].learning_until_ms == learning_before
 
 
+SUNDAY_NIGHT = QuietEntry(("sun",), "01:30", 120)
+WEEKDAY_NIGHTS = QuietEntry(("mon", "tue", "wed", "thu", "fri"), "23:45", 1440)
+EVERY_DAY = QuietEntry(("mon", "tue", "wed", "thu", "fri", "sat", "sun"), "03:00", 60)
+
+
+def with_quiet_hours() -> Document:
+    """The file with hours on the local and the agent host, on a stream of the local host, and on
+    a stream of the agent host that nothing else in the file names."""
+    document = everything()
+    hosts = tuple(
+        replace(h, quiet_hours=(EVERY_DAY,)) if h.kind != "home_assistant" else h
+        for h in document.hosts
+    )
+    streams = (
+        replace(document.streams[0], quiet_hours=(SUNDAY_NIGHT, WEEKDAY_NIGHTS)),
+        document.streams[1],
+        StreamEntry("Kitchen Pi", "name:only-hours", None, (SUNDAY_NIGHT,)),
+    )
+    return read_document(text_of(replace(document, hosts=hosts, streams=streams)))
+
+
+async def quiet_rows(engine: AsyncEngine) -> list[tuple[Any, ...]]:
+    async with engine.connect() as conn:
+        rows = await conn.execute(select(schema.quiet_hours).order_by(schema.quiet_hours.c.id))
+        return [
+            (
+                r.source_id,
+                r.stream_id,
+                r.weekdays,
+                r.start_minute,
+                r.minutes,
+                r.created_ms,
+                r.origin,
+            )
+            for r in rows
+        ]
+
+
+async def test_restore_makes_quiet_hours_the_owners_and_holds_those_of_unlisted_streams(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    local_id = await local_source(engine)
+    app_stream = await Seed(engine, NOW).stream(local_id, "app")
+    await restored(engine, box, with_quiet_hours())
+    agent_id = (await source_rows(engine))["Kitchen Pi"].id
+
+    # The stream the hub already lists takes its hours at once, and the others wait.
+    assert await quiet_rows(engine) == [
+        (local_id, None, 0b1111111, 180, 60, NOW, "owner"),
+        (agent_id, None, 0b1111111, 180, 60, NOW, "owner"),
+        (None, app_stream, 1 << 6, 90, 120, NOW, "owner"),
+        (None, app_stream, 0b0011111, 23 * 60 + 45, 1440, NOW, "owner"),
+    ]
+    async with engine.connect() as conn:
+        rows = await conn.execute(select(schema.pending_streams))
+        held = {(r.source_id, r.key): r.quiet_hours for r in rows}
+    assert held == {
+        (agent_id, "name:grafana"): [],
+        (agent_id, "name:only-hours"): [{"weekdays": 1 << 6, "start_minute": 90, "minutes": 120}],
+        (agent_id, "name:watchtower"): [],
+    }
+
+
+@pytest.mark.parametrize("listed", [True, False])
+async def test_quiet_hours_survive_export_and_restore(
+    engine: AsyncEngine, box: SecretBox, listed: bool
+) -> None:
+    local_id = await local_source(engine)
+    if listed:
+        await Seed(engine, NOW).stream(local_id, "app")
+    document = with_quiet_hours()
+    await restored(engine, box, document)
+    async with engine.connect() as conn:
+        again, _ = await export_document(conn)
+    assert {h.name: h.quiet_hours for h in again.hosts} == {
+        h.name: h.quiet_hours for h in document.hosts
+    }
+    assert {(s.host, s.key): s.quiet_hours for s in again.streams if s.quiet_hours} == {
+        (s.host, s.key): s.quiet_hours for s in document.streams if s.quiet_hours
+    }
+
+
+async def test_quiet_hours_on_a_host_left_out_are_counted_with_it(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    summary = await restored(engine, box, with_quiet_hours())
+    # The three the file's local host already had, and its one set of hours; the hours of its
+    # stream go with the stream.
+    assert summary.left_out == 4
+    agent_id = (await source_rows(engine))["Kitchen Pi"].id
+    assert [(row[0], row[6]) for row in await quiet_rows(engine)] == [(agent_id, "owner")]
+
+
 async def test_local_host_left_out_without_local_row(engine: AsyncEngine, box: SecretBox) -> None:
     summary = await restored(engine, box, everything())
     assert summary == RestoreSummary(hosts=2, streams=2, channels=2, rules=2, left_out=3)
@@ -482,6 +580,24 @@ async def test_restore_route_writes_and_lists_needs(
     r = await mid_setup.get(NEEDS)
     assert r.status_code == 200
     assert r.json() == {"needs": body["needs"]}
+
+
+async def test_restore_route_refuses_bad_quiet_hours_and_writes_nothing(
+    mid_setup: AsyncClient, engine: AsyncEngine
+) -> None:
+    text = text_of(with_quiet_hours())
+    text = text.replace("start: 01:30", "start: '25:00'").replace("minutes: 60", "minutes: 5")
+    before = await snapshot(engine)
+    for path in (CHECK, RESTORE):
+        r = await post(mid_setup, path, {"text": text})
+        assert r.status_code == 422, r.text
+        assert [(p["place"], p["sentence"]) for p in r.json()["problems"]] == [
+            ("hosts[0].quiet_hours[0].minutes", QUIET_MINUTES),
+            ("hosts[1].quiet_hours[0].minutes", QUIET_MINUTES),
+            ("streams[0].quiet_hours[0].start", QUIET_START),
+            ("streams[2].quiet_hours[0].start", QUIET_START),
+        ]
+    assert await snapshot(engine) == before
 
 
 async def test_restore_route_refusal_lists_places(

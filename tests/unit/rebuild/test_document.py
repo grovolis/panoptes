@@ -1,5 +1,6 @@
 import copy
 from datetime import date
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -15,12 +16,17 @@ from panoptes.rebuild.document import (
     NEWER_FORMAT,
     NO_ALIASES,
     NOT_A_CONFIGURATION,
+    NOT_USED_HERE,
+    QUIET_DAYS,
+    QUIET_MINUTES,
+    QUIET_START,
     TOO_LARGE_FILE,
     ChannelEntry,
     Document,
     DocumentRefused,
     HostEntry,
     Problem,
+    QuietEntry,
     RuleEntry,
     StreamEntry,
     read_document,
@@ -41,7 +47,16 @@ def sample() -> Document:
         notifications=NotificationSettings(alerts_per_hour=6).model_dump(),
         hosts=(
             HostEntry("docker_local", "Office NAS", True, "Office", None, None, None),
-            HostEntry("docker_agent", "Kitchen Pi", False, "Home", "192.0.2.10", 7267, None),
+            HostEntry(
+                "docker_agent",
+                "Kitchen Pi",
+                False,
+                "Home",
+                "192.0.2.10",
+                7267,
+                None,
+                (QuietEntry(("mon", "tue", "wed", "thu", "fri", "sat", "sun"), "03:00", 60),),
+            ),
             HostEntry("docker_agent", "Waiting", True, None, None, 7267, None),
             HostEntry(
                 "home_assistant",
@@ -54,7 +69,12 @@ def sample() -> Document:
             ),
         ),
         streams=(
-            StreamEntry("Kitchen Pi", "grafana", "digest"),
+            StreamEntry(
+                "Kitchen Pi",
+                "grafana",
+                "digest",
+                (QuietEntry(("sun",), "01:30", 120), QuietEntry(("tue", "fri"), "23:45", 1440)),
+            ),
             StreamEntry("Office NAS", "db", None),
         ),
         channels=(
@@ -103,6 +123,36 @@ def test_round_trip() -> None:
         "after restoring.\n"
     )
     assert read_document(text) == sample()
+
+
+def test_quiet_hours_are_written_only_where_there_are_some() -> None:
+    data: Any = mapping()
+    assert [h.get("quiet_hours") for h in data["hosts"]] == [
+        None,
+        [
+            {
+                "days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+                "start": "03:00",
+                "minutes": 60,
+            }
+        ],
+        None,
+        None,
+    ]
+    assert [s.get("quiet_hours") for s in data["streams"]] == [
+        [
+            {"days": ["sun"], "start": "01:30", "minutes": 120},
+            {"days": ["tue", "fri"], "start": "23:45", "minutes": 1440},
+        ],
+        None,
+    ]
+
+
+def test_days_are_read_in_the_order_of_the_week() -> None:
+    data = copy.deepcopy(mapping())
+    data["streams"][0]["quiet_hours"] = [{"days": ["sat", "mon"], "start": "00:00", "minutes": 15}]  # type: ignore[index]
+    held = read_document(dump(data)).streams[0].quiet_hours
+    assert held == (QuietEntry(("mon", "sat"), "00:00", 15),)
 
 
 def test_the_file_is_in_the_fixed_order() -> None:
@@ -414,6 +464,77 @@ def test_each_check_names_its_place(edit, place: str) -> None:  # type: ignore[n
     data = copy.deepcopy(mapping())
     edit(data)
     assert places(dump(data)) == [place]
+
+
+def _hours() -> dict[str, object]:
+    return {"days": ["sun"], "start": "01:30", "minutes": 120}
+
+
+@pytest.mark.parametrize(
+    ("edit", "place", "sentence"),
+    [
+        (lambda h: h.update(start="25:00"), "start", QUIET_START),
+        (lambda h: h.update(start="1:30"), "start", QUIET_START),
+        (lambda h: h.update(start="01:60"), "start", QUIET_START),
+        (lambda h: h.update(start="01:30:00"), "start", QUIET_START),
+        (lambda h: h.update(start=130), "start", QUIET_START),
+        (lambda h: h.pop("start"), "start", QUIET_START),
+        (lambda h: h.update(minutes=5), "minutes", QUIET_MINUTES),
+        (lambda h: h.update(minutes=14), "minutes", QUIET_MINUTES),
+        (lambda h: h.update(minutes=1441), "minutes", QUIET_MINUTES),
+        (lambda h: h.update(minutes=True), "minutes", QUIET_MINUTES),
+        (lambda h: h.update(minutes=60.5), "minutes", QUIET_MINUTES),
+        (lambda h: h.update(minutes="60"), "minutes", QUIET_MINUTES),
+        (lambda h: h.pop("minutes"), "minutes", QUIET_MINUTES),
+        (lambda h: h.update(days=["funday"]), "days", QUIET_DAYS),
+        (lambda h: h.update(days=["Sun"]), "days", QUIET_DAYS),
+        (lambda h: h.update(days=["sun", "sun"]), "days", QUIET_DAYS),
+        (lambda h: h.update(days=[]), "days", QUIET_DAYS),
+        (lambda h: h.update(days="sun"), "days", QUIET_DAYS),
+        (lambda h: h.update(days=[1]), "days", QUIET_DAYS),
+        (lambda h: h.pop("days"), "days", QUIET_DAYS),
+        (lambda h: h.update(origin="owner"), "", NOT_USED_HERE),
+    ],
+)
+@pytest.mark.parametrize("under", ["hosts[1]", "streams[0]"])
+def test_bad_quiet_hours_are_refused_by_place(edit, place: str, sentence: str, under: str) -> None:  # type: ignore[no-untyped-def]
+    data = copy.deepcopy(mapping())
+    entry = data[under.split("[")[0]][int(under[-2])]  # type: ignore[index]
+    hours = _hours()
+    edit(hours)
+    entry["quiet_hours"] = [{"days": ["mon"], "start": "00:00", "minutes": 15}, hours]
+    where = f"{under}.quiet_hours[1]" + (f".{place}" if place else "")
+    assert refused(dump(data)) == (Problem(where, sentence),)
+
+
+@pytest.mark.parametrize("value", ["sun 01:30", {"days": ["sun"]}, 5, ["nope"]])
+def test_quiet_hours_must_be_a_list_of_objects(value: object) -> None:
+    data = copy.deepcopy(mapping())
+    data["streams"][1]["quiet_hours"] = value  # type: ignore[index]
+    problems = refused(dump(data))
+    assert [p.place for p in problems] in (
+        ["streams[1].quiet_hours"],
+        ["streams[1].quiet_hours[0]"],
+    )
+
+
+def test_too_many_quiet_hours_are_refused() -> None:
+    data = copy.deepcopy(mapping())
+    data["streams"][1]["quiet_hours"] = [_hours() for _ in range(1001)]  # type: ignore[index]
+    assert places(dump(data)) == ["streams[1].quiet_hours"]
+
+
+def test_quiet_hours_are_not_a_field_of_a_channel_or_a_rule() -> None:
+    data = copy.deepcopy(mapping())
+    data["channels"][0]["quiet_hours"] = [_hours()]  # type: ignore[index]
+    data["ignore_rules"][0]["quiet_hours"] = [_hours()]  # type: ignore[index]
+    assert places(dump(data)) == ["channels[0]", "ignore_rules[0]"]
+
+
+def test_a_bad_quiet_hours_value_is_not_repeated() -> None:
+    data = copy.deepcopy(mapping())
+    data["streams"][1]["quiet_hours"] = [{"days": ["sun"], "start": A_TOKEN, "minutes": 60}]  # type: ignore[index]
+    assert A_TOKEN not in repr(refused(dump(data)))
 
 
 def test_names_are_trimmed_and_addresses_stored_as_the_routes_store_them() -> None:

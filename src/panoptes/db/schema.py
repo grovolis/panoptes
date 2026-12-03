@@ -390,7 +390,7 @@ pending_streams = Table(
     Column("key", Text, primary_key=True),
     Column("pin", Text),
     Column("rules", JSON, nullable=False, server_default="[]"),
-    # Its quiet hours, as the file wrote them.
+    # Its quiet hours, as {weekdays, start_minute, minutes} as the store holds them.
     Column("quiet_hours", JSON, nullable=False, server_default="[]"),
 )
 

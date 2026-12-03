@@ -74,6 +74,37 @@ async def test_pending_stream_applies_pin_and_rules_on_first_listing(
     assert await _rows(engine, schema.pending_streams) == []
 
 
+async def test_pending_stream_applies_quiet_hours_as_the_owners_on_first_listing(
+    engine: AsyncEngine, docker: tuple[FakeDocker, dict[int, Source], int]
+) -> None:
+    fake, sources, source_id = docker
+    _container(fake, "app", LINE)
+    _container(fake, "web", LINE)
+    async with engine.begin() as conn:
+        await store.add_pending_stream(
+            conn,
+            source_id,
+            "app",
+            None,
+            [],
+            [
+                store.PendingQuietHours(1 << 6, 90, 120),
+                store.PendingQuietHours(0b0011111, 23 * 60 + 45, 1440),
+            ],
+        )
+    await run_once(engine, sources, now_ms=T0, box=BOX)
+    streams = {s.key: s.id for s in await _rows(engine, schema.streams)}
+    held = await _rows(engine, schema.quiet_hours)
+    assert [
+        (h.source_id, h.stream_id, h.weekdays, h.start_minute, h.minutes, h.created_ms, h.origin)
+        for h in held
+    ] == [
+        (None, streams["app"], 1 << 6, 90, 120, T0, "owner"),
+        (None, streams["app"], 0b0011111, 23 * 60 + 45, 1440, T0, "owner"),
+    ]
+    assert await _rows(engine, schema.pending_streams) == []
+
+
 async def test_pending_stream_ignored_when_stream_never_appears(
     engine: AsyncEngine, docker: tuple[FakeDocker, dict[int, Source], int]
 ) -> None:

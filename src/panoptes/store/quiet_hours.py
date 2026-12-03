@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta, tzinfo
 
@@ -14,6 +14,27 @@ MIN_MINUTES = 15
 # How long before the hours end a linked log issue must have gone unseen to count as stopped, so
 # that what was still going in their last minutes is told rather than resolved.
 QUIET_STOPPED_MS = 15 * 60_000
+
+
+# In the order of the bits, Monday first, as `datetime.weekday()` counts.
+DAY_NAMES = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+def weekdays_of(days: Iterable[str]) -> int:
+    return sum(1 << DAY_NAMES.index(day) for day in set(days))
+
+
+def day_names(weekdays: int) -> tuple[str, ...]:
+    return tuple(name for bit, name in enumerate(DAY_NAMES) if weekdays >> bit & 1)
+
+
+def start_minute_of(clock: str) -> int:
+    hours, minutes = clock.split(":")
+    return int(hours) * 60 + int(minutes)
+
+
+def clock_of(start_minute: int) -> str:
+    return f"{start_minute // 60:02d}:{start_minute % 60:02d}"
 
 
 @dataclass(frozen=True)

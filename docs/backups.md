@@ -94,12 +94,14 @@ Everything you set up and chose, by name:
 
 - the pipeline, model and notification settings, every one of them, changed or not;
 - the hosts: the local Docker host (whether it is watched, and its network), each Docker host read through an agent (its name, address, port and network) and Home Assistant (its name, address and network), each with whether it was turned on;
-- the streams you pinned or wrote a rule for, by their host and their name;
+- the streams you pinned or wrote a rule for, or that have quiet hours, by their host and their name;
 - the channels, each with its name, kind, what it takes and whether it was turned on;
 - the ignore rules;
 - whether a heartbeat address was set.
 
 A stream pin set from a suggestion you accepted is not exported. Calibration may offer such a pin again once the rebuilt hub has gathered enough evidence.
+
+Quiet hours are in the file, on their host or their stream, whether you set them or accepted them from a suggestion, and a restore makes them all yours.
 
 It is YAML, and starts with two comments saying which version wrote it and that it holds no secret. An example, shortened (a real file lists every setting, one to a line):
 
@@ -175,4 +177,4 @@ Each one given its secret turns on again if it was on when the file was exported
 
 **Each Docker host read through an agent** comes back waiting for pairing, with a new token, since the old token went with the old hub. On the Hosts page, choose Show the snippet again, replace the agent's service on its host with the new snippet and restart it, then choose Continue and pair it by its fingerprint as when it was first added. Until the agent runs with the new token it refuses the new hub. A host that was off when the file was exported stays off after pairing.
 
-The pins and rules of a host's streams are kept until the host first lists each stream, and apply from that stream's first read. Every restored host starts its learning afresh; the local Docker host keeps the learning it began when the hub first started.
+The pins, rules and quiet hours of a host's streams are kept until the host first lists each stream, and apply from that stream's first read. Every restored host starts its learning afresh; the local Docker host keeps the learning it began when the hub first started.

@@ -22,7 +22,7 @@ from panoptes.config import Settings
 from panoptes.crypto import SecretBox
 from panoptes.db import schema
 from panoptes.pipeline.types import Level
-from panoptes.rebuild.document import DocumentRefused, read_document
+from panoptes.rebuild.document import DocumentRefused, QuietEntry, read_document
 from panoptes.rebuild.export import (
     SAME_NAME,
     UNREADABLE,
@@ -370,6 +370,79 @@ async def test_a_pending_stream_is_exported_as_the_file_wrote_it(
         ("stream", "name:later", "", None),
     }
     assert summary.rules == 2
+
+
+async def test_quiet_hours_of_every_origin_are_exported_on_their_host_and_stream(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    async with engine.begin() as conn:
+        source_id = await store.ensure_local_source(conn, "dockerhost", NOW, NOW)
+    seed = Seed(engine, NOW)
+    # Neither stream is pinned or named by a rule: the hours alone put it in the file.
+    quiet = await seed.stream(source_id, "quiet")
+    await seed.stream(source_id, "plain")
+    sunday_night = {"start_minute": 90, "minutes": 120, "created_ms": NOW}
+    await seed.insert(
+        schema.quiet_hours, stream_id=quiet, weekdays=1 << 6, origin="owner", **sunday_night
+    )
+    await seed.insert(
+        schema.quiet_hours,
+        stream_id=quiet,
+        weekdays=0b0010010,
+        origin="suggestion",
+        start_minute=23 * 60 + 45,
+        minutes=1440,
+        created_ms=NOW,
+    )
+    await seed.insert(
+        schema.quiet_hours,
+        source_id=source_id,
+        weekdays=0b1111111,
+        origin="suggestion",
+        start_minute=3 * 60,
+        minutes=60,
+        created_ms=NOW,
+    )
+    text, _ = await exported(engine)
+    document = read_document(text)
+    assert [(s.key, s.pin, s.quiet_hours) for s in document.streams] == [
+        (
+            "name:quiet",
+            None,
+            (QuietEntry(("sun",), "01:30", 120), QuietEntry(("tue", "fri"), "23:45", 1440)),
+        )
+    ]
+    [host] = document.hosts
+    assert host.quiet_hours == (
+        QuietEntry(("mon", "tue", "wed", "thu", "fri", "sat", "sun"), "03:00", 60),
+    )
+
+
+async def test_a_file_without_quiet_hours_has_no_quiet_hours_key(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    await set_everything_up(engine, box)
+    text, _ = await exported(engine)
+    assert "quiet_hours" not in text
+
+
+async def test_a_pending_streams_quiet_hours_are_exported_as_the_file_wrote_them(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    async with engine.begin() as conn:
+        source_id = await store.ensure_local_source(conn, "dockerhost", NOW, NOW)
+        await store.add_pending_stream(
+            conn,
+            source_id,
+            "name:later",
+            None,
+            [],
+            [store.PendingQuietHours(1 << 6, 90, 120)],
+        )
+    text, _ = await exported(engine)
+    assert [(s.key, s.quiet_hours) for s in read_document(text).streams] == [
+        ("name:later", (QuietEntry(("sun",), "01:30", 120),))
+    ]
 
 
 async def test_a_restored_host_not_yet_turned_on_exports_what_the_file_had(
