@@ -38,13 +38,13 @@ GONE_WHY = (
     "Not seen for {days} days, so none of its problems are assessed and its facts are never sent."
 )
 UNUSED_WHY = (
-    "Not sent to the model in {days} days in which a model was set up. A fact is sent only with "
-    "problems of {scope} for triage to assess."
+    "Not given to triage in {days} days in which a model was set up. A fact is given to triage "
+    "only with problems of {scope}."
 )
 
 DELETED_ONE = "This fact has already been removed."
 DELETED_ALL = "These facts have already been removed."
-USED_SINCE = "This fact has been sent to the model since this was suggested, so it has been kept."
+USED_SINCE = "This fact has been given to triage since this was suggested, so it has been kept."
 SEEN_AGAIN = "It has been seen again since this was suggested, so its facts have been kept."
 NOT_UNUSED = "This fact no longer looks unused, so it has been kept."
 CHANGED = "This fact has been edited since this was suggested, so it has been kept."
