@@ -1038,7 +1038,7 @@ async def test_a_newer_upgrade_expires_what_an_earlier_one_suggested(
         KIND,
         f"stream:{other['stream']}:2222222222222222",
         proposal={"action": "add", "text": "Kept."},
-        evidence={"change_ids": [older]},
+        evidence={"change_ids": [other["change"]]},
         source_id=other["source"],
         stream_id=other["stream"],
         created_ms=now - 4 * DAY,
@@ -1053,6 +1053,62 @@ async def test_a_newer_upgrade_expires_what_an_earlier_one_suggested(
         "Newer.",
     ]
     assert (await markers(engine))[stream] == newer
+
+
+@pytest.mark.parametrize("later", ["not ripe", "unchanged", "not an upgrade"])
+async def test_a_later_change_expires_an_earlier_upgrade_s_suggestions_that_night(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int, provider: FakeAnthropic, later: str
+) -> None:
+    await configure(engine, box)
+    source, stream = await watched(seed, now)
+    older = await change(seed, stream, now - 5 * DAY)
+    await advance_to(engine, {stream: older})
+    if later == "not ripe":
+        await change(seed, stream, now - 2 * H, "updated")
+    elif later == "unchanged":
+        await change(seed, stream, now - 25 * H)
+    else:
+        await change(seed, stream, now - 2 * H, "checkpoint_reset")
+    earlier = await seed.suggestion(
+        KIND,
+        f"stream:{stream}:1111111111111111",
+        proposal={"action": "add", "text": "Old.", "source_id": source, "stream_id": stream},
+        evidence={"change_ids": [older]},
+        source_id=source,
+        stream_id=stream,
+        created_ms=now - 4 * DAY,
+    )
+
+    await night(box, engine, now)
+
+    assert provider.requests == []
+    expected = SuggestionStatus.OPEN if later == "not an upgrade" else SuggestionStatus.EXPIRED
+    assert {row.id: row.status for row in await offered(engine)} == {earlier: expected}
+
+
+async def advance_to(engine: AsyncEngine, decided: dict[int, int]) -> None:
+    async with engine.begin() as conn:
+        await advance(conn, decided)
+
+
+async def test_the_first_night_logs_no_upgrades_too_old_to_judge(
+    engine: AsyncEngine,
+    box: SecretBox,
+    seed: Seed,
+    now: int,
+    provider: FakeAnthropic,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    await configure(engine, box)
+    made = [await upgraded(seed, now, f"app{n}", at=now - (4 + n) * DAY) for n in range(2)]
+
+    with caplog.at_level(logging.INFO, logger="panoptes"):
+        await night(box, engine, now)
+
+    assert provider.requests == []
+    assert await markers(engine) == {m["stream"]: m["change"] for m in made}
+    assert "too old" not in logged(caplog)
+    assert "lapsed" not in logged(caplog)
 
 
 async def test_a_later_upgrade_waits_behind_one_still_to_be_asked_about(
@@ -1195,8 +1251,8 @@ async def test_many_upgrades_in_one_night_ask_only_what_fits(
 
     assert len(provider.requests) == 2
     assert await markers(engine) == {m["stream"]: m["change"] for m in made}
-    lines = [line for line in logged(caplog).splitlines() if "lapsed" in line]
-    assert lines == ["3 upgrades lapsed before the model could be asked about them."]
+    lines = [line for line in logged(caplog).splitlines() if "too old" in line]
+    assert lines == ["3 upgrades were too old to judge."]
     assert "app" not in logged(caplog)
 
 

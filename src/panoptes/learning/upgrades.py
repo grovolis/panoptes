@@ -478,21 +478,30 @@ class Upgrades:
         async with engine.connect() as conn:
             if not await retained(conn):
                 return Produced(skipped=SKIPPED)
+            # Before the first night every upgrade ever recorded is past its marker, and most
+            # lapse without ever having needed a model.
+            first_night = await conn.scalar(select(settings.c.key).where(settings.c.key == SINCE))
             held_markers = await read_markers(conn)
             judged = [
                 await judge(conn, chain, now_ms)
                 for chain in await ripe_chains(conn, held_markers, now_ms)
             ]
+            any_open = await conn.scalar(
+                select(suggestions.c.id)
+                .where(suggestions.c.kind == KIND, suggestions.c.status == Status.OPEN)
+                .limit(1)
+            )
         decided, asking, lapsed = _waiting(judged)
-        if decided:
+        if decided or any_open is not None:
             async with write_locked(engine) as conn:
-                await advance(conn, decided)
-        if lapsed:
+                if decided:
+                    await advance(conn, decided)
+                # Whether or not a later upgrade is ripe, or brings anything to offer, Accept
+                # already refuses what an earlier one suggested.
+                await _expire_superseded(conn, now_ms)
+        if lapsed and first_night is not None:
             logger.info(
-                "%d upgrade%s lapsed before the model could be asked about %s.",
-                lapsed,
-                "" if lapsed == 1 else "s",
-                "it" if lapsed == 1 else "them",
+                "%d upgrade%s too old to judge.", lapsed, " was" if lapsed == 1 else "s were"
             )
         if not asking:
             return Produced()
@@ -758,10 +767,41 @@ async def _expire_earlier(conn: AsyncConnection, stream_id: int, highest: int, n
         and (held := _highest(row.evidence.get("change_ids"))) is not None
         and held < highest
     ]
-    if earlier:
+    await _expire(conn, earlier, now_ms)
+
+
+async def _expire_superseded(conn: AsyncConnection, now_ms: int) -> None:
+    """Expire every open suggestion of a stream upgraded since the upgrade it names."""
+    c = stream_changes.c
+    latest = (
+        select(c.stream_id, func.max(c.id).label("latest"))
+        .where(c.kind.in_(UPGRADE_KINDS))
+        .group_by(c.stream_id)
+        .subquery()
+    )
+    rows = await conn.execute(
+        select(suggestions.c.id, suggestions.c.evidence, latest.c.latest)
+        .join(latest, latest.c.stream_id == suggestions.c.stream_id)
+        .where(suggestions.c.kind == KIND, suggestions.c.status == Status.OPEN)
+    )
+    await _expire(
+        conn,
+        [
+            row.id
+            for row in rows
+            if isinstance(row.evidence, dict)
+            and (held := _highest(row.evidence.get("change_ids"))) is not None
+            and held < row.latest
+        ],
+        now_ms,
+    )
+
+
+async def _expire(conn: AsyncConnection, ids: Sequence[int], now_ms: int) -> None:
+    if ids:
         await conn.execute(
             update(suggestions)
-            .where(suggestions.c.id.in_(earlier))
+            .where(suggestions.c.id.in_(ids))
             .values(status=Status.EXPIRED, decided_ms=now_ms, revision=suggestions.c.revision + 1)
         )
 
