@@ -18,7 +18,13 @@ from panoptes.config import Settings
 from panoptes.crypto import SecretBox
 from panoptes.db import schema
 from panoptes.digest import make
-from panoptes.digest.content import DigestInput, DigestItem, DigestWindow, digest_input
+from panoptes.digest.content import (
+    DigestInput,
+    DigestItem,
+    DigestUpgrade,
+    DigestWindow,
+    digest_input,
+)
 from panoptes.digest.make import (
     FOOTER,
     DigestGlance,
@@ -1600,6 +1606,146 @@ async def test_suggestions_alone_are_not_news(engine: AsyncEngine, seed: Seed) -
     async with engine.connect() as conn:
         content = await digest_input(conn, START, T)
     assert content.suggestions == 1 and content.empty
+
+
+async def seed_upgrade(
+    seed: Seed,
+    source_id: int,
+    stream_id: int,
+    key: str,
+    new: object,
+    gone: object,
+    **values: Any,
+) -> int:
+    return await seed.suggestion(
+        kind="upgrade",
+        key=key,
+        source_id=source_id,
+        stream_id=stream_id,
+        evidence={"new": new, "gone": gone},
+        **values,
+    )
+
+
+async def test_digest_input_tells_an_upgrade_once_for_a_stream(
+    engine: AsyncEngine, seed: Seed
+) -> None:
+    nas = await seed.source("nas")
+    web = await seed.stream(nas, "web")
+    await seed_upgrade(seed, nas, web, "older", 5, 5, created_ms=START + H)
+    await seed_upgrade(seed, nas, web, "newest", 2, 0, created_ms=T - H)
+    await seed.suggestion(key="other", created_ms=T - H)
+    async with engine.connect() as conn:
+        content = await digest_input(conn, START, T)
+    assert content.upgrades == (DigestUpgrade("web", "nas", 2, 0),)
+    assert content.suggestions == 1
+
+
+async def test_digest_input_breaks_a_tie_in_time_by_the_higher_id(
+    engine: AsyncEngine, seed: Seed
+) -> None:
+    nas = await seed.source("nas")
+    web = await seed.stream(nas, "web")
+    await seed_upgrade(seed, nas, web, "first", 1, 0, created_ms=T - H)
+    await seed_upgrade(seed, nas, web, "second", 0, 4, created_ms=T - H)
+    async with engine.connect() as conn:
+        content = await digest_input(conn, START, T)
+    assert content.upgrades == (DigestUpgrade("web", "nas", 0, 4),)
+
+
+async def test_digest_input_leaves_out_upgrades_not_open_or_not_of_the_period(
+    engine: AsyncEngine, seed: Seed
+) -> None:
+    nas = await seed.source("nas")
+    web = await seed.stream(nas, "web")
+    db = await seed.stream(nas, "db")
+    await seed_upgrade(seed, nas, web, "dismissed", 1, 1, created_ms=T - H, status="dismissed")
+    await seed_upgrade(seed, nas, db, "before", 1, 1, created_ms=START - 1)
+    await seed_upgrade(seed, nas, db, "at the end", 1, 1, created_ms=T)
+    async with engine.connect() as conn:
+        content = await digest_input(conn, START, T)
+    assert content.upgrades == () and content.suggestions == 0
+
+
+async def test_digest_input_reads_upgrade_evidence_defensively(
+    engine: AsyncEngine, seed: Seed
+) -> None:
+    nas = await seed.source("nas")
+    web = await seed.stream(nas, "web")
+    db = await seed.stream(nas, "db")
+    await seed_upgrade(seed, nas, web, "odd", "3", True, created_ms=T - H)
+    await seed.suggestion(
+        kind="upgrade", key="bare", source_id=nas, stream_id=db, evidence=[], created_ms=T - H
+    )
+    await seed.suggestion(kind="upgrade", key="loose", created_ms=T - H)
+    async with engine.connect() as conn:
+        content = await digest_input(conn, START, T)
+    assert content.upgrades == (
+        DigestUpgrade("web", "nas", 0, 0),
+        DigestUpgrade("db", "nas", 0, 0),
+    )
+
+
+def upgrade_content(*upgrades: DigestUpgrade, suggestions: int = 0) -> DigestInput:
+    return DigestInput(START, T, (), {}, 0, 0, 0, suggestions=suggestions, upgrades=upgrades)
+
+
+def test_digest_message_says_what_one_upgrade_changed() -> None:
+    content = upgrade_content(DigestUpgrade("web", "nas", 2, 0))
+    m = digest_message("all_clear", "15 January 2027", content, QUIET, None, None, None)
+    assert m.sections[-1] == Section(
+        None, "After the upgrade of web on nas, 2 new log patterns; see the Learning page.", True
+    )
+
+
+def test_digest_message_sums_several_upgrades_and_counts_the_others() -> None:
+    content = upgrade_content(
+        DigestUpgrade("web", "nas", 2, 1), DigestUpgrade("db", "nas", 1, 0), suggestions=3
+    )
+    m = digest_message("all_clear", "15 January 2027", content, QUIET, None, None, None)
+    assert m.sections[-1].text == (
+        "After the upgrades of 2 streams, 3 new log patterns and 1 gone; see the Learning page."
+        " It has 3 other new suggestions too."
+    )
+    one = upgrade_content(DigestUpgrade("web", "nas", 0, 1), suggestions=1)
+    m = digest_message("all_clear", "15 January 2027", one, QUIET, None, None, None)
+    assert m.sections[-1].text == (
+        "After the upgrade of web on nas, 1 log pattern gone; see the Learning page."
+        " It has 1 other new suggestion too."
+    )
+    many = upgrade_content(DigestUpgrade("web", "nas", 1, 0), suggestions=1_200)
+    m = digest_message("all_clear", "15 January 2027", many, QUIET, None, None, None)
+    assert m.sections[-1].text.endswith(" It has 1,200 other new suggestions too.")
+
+
+def test_digest_message_without_upgrades_keeps_its_line() -> None:
+    m = digest_message("all_clear", "15 January 2027", quiet_content(2), QUIET, None, None, None)
+    assert m.sections[-1] == Section(None, "2 new suggestions on the Learning page.", False)
+
+
+def test_an_upgrade_line_names_are_escaped_in_every_format() -> None:
+    hostile = DigestUpgrade("<script>x</script>", "<b>nas</b>", 1, 0)
+    m = digest_message(
+        "all_clear", "15 January 2027", upgrade_content(hostile), QUIET, None, None, None
+    )
+    for fmt in ("html", "markdown"):
+        body = render(m, fmt)[1]
+        assert "<script>" not in body and "<b>nas" not in body
+        assert "script" in body
+    assert "&lt;script&gt;" in render(m, "html")[1]
+
+
+def test_an_upgrade_line_cuts_long_names() -> None:
+    m = digest_message(
+        "all_clear",
+        "15 January 2027",
+        upgrade_content(DigestUpgrade("s" * 500, "h" * 500, 1, 0)),
+        QUIET,
+        None,
+        None,
+        None,
+    )
+    assert len(m.sections[-1].text) < 400
 
 
 def quiet_content(suggestions: int) -> DigestInput:

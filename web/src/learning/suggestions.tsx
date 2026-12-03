@@ -211,7 +211,7 @@ export function Suggestions(props: {
             {listing.open.map((view) => (
               <li key={view.id} class="offer">
                 <h3>{view.title}</h3>
-                {view.kind === "fact" &&
+                {(view.kind === "fact" || view.kind === "upgrade") &&
                   typeof view.proposal?.text === "string" && (
                     <p>“{view.proposal.text}”</p>
                   )}

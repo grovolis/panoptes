@@ -30,6 +30,8 @@ from panoptes.db.schema import (
     streams,
     suggestions,
 )
+from panoptes.learning.calls import int_or_none
+from panoptes.learning.upgrades import KIND as UPGRADE_KIND
 from panoptes.pipeline.lifecycle import Status
 from panoptes.store.maintenance import EventRef, settle_counts
 from panoptes.store.suggestions import Status as SuggestionStatus
@@ -94,6 +96,16 @@ class DigestWindow:
 
 
 @dataclass(frozen=True)
+class DigestUpgrade:
+    """What an upgrade of a stream changed, as its newest open suggestion of the period counted."""
+
+    stream: str
+    host: str
+    new: int
+    gone: int
+
+
+@dataclass(frozen=True)
 class DigestInput:
     start_ms: int
     end_ms: int
@@ -109,9 +121,11 @@ class DigestInput:
     maintenance: Sequence[DigestWindow] = ()
     # Every source's name when there is maintenance, which Strict hides in an event's words.
     source_names: Sequence[str] = ()
-    # Suggestions made in the period and still open. Only the message mentions them: they are not
-    # news about the watched systems, so they neither make a digest non-empty nor reach the model.
+    # Suggestions made in the period and still open, other than the upgrades below, which the
+    # message tells of on their own. Only the message mentions either: they are not news about
+    # the watched systems, so they neither make a digest non-empty nor reach the model.
     suggestions: int = 0
+    upgrades: Sequence[DigestUpgrade] = ()
 
     @property
     def empty(self) -> bool:
@@ -195,11 +209,49 @@ async def _new_suggestions(conn: AsyncConnection, start_ms: int, end_ms: int) ->
     count = await conn.scalar(
         select(func.count()).where(
             suggestions.c.status == SuggestionStatus.OPEN,
+            suggestions.c.kind != UPGRADE_KIND,
             suggestions.c.created_ms >= start_ms,
             suggestions.c.created_ms < end_ms,
         )
     )
     return count or 0
+
+
+async def _upgrades(conn: AsyncConnection, start_ms: int, end_ms: int) -> tuple[DigestUpgrade, ...]:
+    """One for each stream with an open upgrade suggestion made in the period, counted from the
+    newest, which is the latest judgement of what changed."""
+    s = suggestions.c
+    rows = await conn.execute(
+        select(
+            s.evidence,
+            streams.c.id.label("stream_id"),
+            streams.c.name,
+            sources.c.name.label("host"),
+        )
+        .select_from(
+            suggestions.join(streams, streams.c.id == s.stream_id).join(
+                sources, sources.c.id == streams.c.source_id
+            )
+        )
+        .where(
+            s.kind == UPGRADE_KIND,
+            s.status == SuggestionStatus.OPEN,
+            s.created_ms >= start_ms,
+            s.created_ms < end_ms,
+        )
+        .order_by(s.created_ms, s.id)
+    )
+    # Oldest first, so that a stream's later suggestion replaces its earlier one.
+    newest: dict[int, DigestUpgrade] = {}
+    for row in rows:
+        evidence = row.evidence if isinstance(row.evidence, dict) else {}
+        newest[row.stream_id] = DigestUpgrade(
+            row.name,
+            row.host,
+            int_or_none(evidence.get("new")) or 0,
+            int_or_none(evidence.get("gone")) or 0,
+        )
+    return tuple(newest.values())
 
 
 async def digest_input(conn: AsyncConnection, start_ms: int, end_ms: int) -> DigestInput:
@@ -314,4 +366,5 @@ async def digest_input(conn: AsyncConnection, start_ms: int, end_ms: int) -> Dig
         tuple(windows),
         tuple(await source_names(conn)) if windows else (),
         await _new_suggestions(conn, start_ms, end_ms),
+        await _upgrades(conn, start_ms, end_ms),
     )
