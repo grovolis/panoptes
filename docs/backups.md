@@ -103,7 +103,7 @@ A stream pin set from a suggestion you accepted is not exported. Calibration may
 
 Quiet hours are in the file, on their host or their stream, whether you set them or accepted them from a suggestion, and a restore makes them all yours.
 
-Each entry gives its `days` (`mon` to `sun`), its `start` and its `minutes`. Write a start time you add by hand in quotes, as in `start: "02:30"`, as you would `digest_time`, since YAML reads `02:30` without them as a number. Panoptes 0.1.0 refuses a file that holds quiet hours, so restore such a file into a hub of a later version.
+Each entry gives its `days` (`mon` to `sun`), its `start` and its `minutes`. Write a start time you add by hand in quotes, as in `start: "22:00"`, as you would `digest_time`, since YAML reads a time such as `22:00` without them as a number, which is refused. Panoptes 0.1.0 refuses a file that holds quiet hours, so restore such a file into a hub of a later version.
 
 It is YAML, and starts with two comments saying which version wrote it and that it holds no secret. An example, shortened (a real file lists every setting, one to a line):
 
