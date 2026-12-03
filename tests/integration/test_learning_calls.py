@@ -13,11 +13,20 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from accounts import Clock
 from panoptes.crypto import SecretBox
 from panoptes.db import schema
-from panoptes.learning.calls import ModelCalls, Skip, Stop, Wording, in_turn
+from panoptes.learning.calls import (
+    ModelCalls,
+    Skip,
+    Stop,
+    Wording,
+    in_turn,
+    open_additions,
+    open_removals,
+)
 from panoptes.model.base import ModelReply, ModelRequest, ProviderError, Usage
 from panoptes.model.spend import Gate, triage_gate
 from panoptes.store.model import key_name, set_model_settings
 from panoptes.store.secrets import put_secret
+from seed import Seed
 
 KEY = "synthetic-provider-key-0123456789abcdef"
 WORDING = Wording(
@@ -254,3 +263,102 @@ async def test_past_the_deadline_nothing_more_is_asked() -> None:
     # Each key asked takes 50 s of the 100 left, so after the second less than `needed` is left.
     await turn(["a", "b", "c"], ask, clock=lambda: 50.0 * len(asked))
     assert asked == ["a", "b"]
+
+
+# --- what open suggestions would add or remove ---------------------------------------------------
+
+
+async def test_open_additions_are_every_open_card_that_would_add_a_fact(
+    engine: AsyncEngine, now: int
+) -> None:
+    seed = Seed(engine, now)
+    source = await seed.source()
+    stream = await seed.stream(source, "web")
+    await seed.suggestion(
+        "fact", "a", proposal={"text": "Backups  run NIGHTLY.", "source_id": source}
+    )
+    await seed.suggestion(
+        "upgrade",
+        "b",
+        proposal={
+            "action": "add",
+            "text": "Web logs a warning.",
+            "source_id": source,
+            "stream_id": stream,
+        },
+    )
+    await seed.suggestion(
+        "made_up",
+        "c",
+        proposal={
+            "action": "add",
+            "text": "A made-up kind's fact.",
+            "source_id": source,
+            "stream_id": stream,
+            "more": 1,
+        },
+    )
+    await seed.suggestion(
+        "upgrade",
+        "d",
+        proposal={
+            "action": "remove",
+            "fact_id": 1,
+            "text": "Removed.",
+            "source_id": source,
+            "stream_id": stream,
+        },
+    )
+    await seed.suggestion(
+        "fact",
+        "e",
+        status="dismissed",
+        decided_ms=now,
+        proposal={"text": "Dismissed.", "source_id": source},
+    )
+    await seed.suggestion(
+        "stale_fact", "f", proposal={"delete_facts": [1, 2], "texts": {"1": "One.", "2": "Two."}}
+    )
+    async with engine.connect() as conn:
+        found = await open_additions(conn)
+    assert found == {
+        (source, "backups run nightly.", None),
+        (source, "web logs a warning.", stream),
+        (source, "a made-up kind's fact.", stream),
+    }
+
+
+async def test_open_removals_are_every_fact_an_open_card_would_remove(
+    engine: AsyncEngine, now: int
+) -> None:
+    seed = Seed(engine, now)
+    source = await seed.source()
+    stream = await seed.stream(source, "web")
+    await seed.suggestion(
+        "stale_fact", "a", proposal={"delete_facts": [3, 4], "texts": {"3": "Three.", "4": "4."}}
+    )
+    await seed.suggestion(
+        "upgrade",
+        "b",
+        proposal={
+            "action": "remove",
+            "fact_id": 7,
+            "text": "Seven.",
+            "source_id": source,
+            "stream_id": stream,
+        },
+    )
+    await seed.suggestion(
+        "upgrade",
+        "c",
+        proposal={"action": "add", "text": "Added.", "source_id": source, "stream_id": stream},
+    )
+    await seed.suggestion(
+        "stale_fact",
+        "d",
+        status="dismissed",
+        decided_ms=now,
+        proposal={"delete_facts": [9], "texts": {"9": "Nine."}},
+    )
+    async with engine.connect() as conn:
+        assert await open_removals(conn) == {3, 4, 7}

@@ -39,6 +39,7 @@ from panoptes.learning.upgrades import (
     changed_words,
     judge,
     read_markers,
+    remove_fact,
     retained,
     ripe_chains,
 )
@@ -51,7 +52,7 @@ from panoptes.store.facts import MAX_FACTS
 from panoptes.store.model import key_name, read_last_error, set_model_settings
 from panoptes.store.secrets import put_secret
 from panoptes.store.settings import set_pipeline_settings
-from panoptes.store.suggestions import APPLIERS, Outcome, accept, get, undo
+from panoptes.store.suggestions import APPLIERS, NotApplicable, Outcome, accept, get, undo
 from panoptes.store.suggestions import Status as SuggestionStatus
 from panoptes.triage import phase
 from seed import DAY, MIN, H, Seed
@@ -1686,6 +1687,61 @@ async def test_accept_refuses_a_suggestion_that_names_no_upgrade(
     await refused(engine, add.id, now + 1, REFUSED)
     await refused(engine, remove.id, now + 1, REFUSED)
     assert [row.text for row in await stored_facts(engine)] == [OLD]
+
+
+async def removal(engine: AsyncEngine, seed: Seed, now: int) -> dict[str, Any]:
+    source = await seed.source("nas")
+    stream = await seed.stream(source, "web")
+    fact_id = await add_fact(engine, OLD, {"source": source, "stream": stream}, now)
+    return {"fact_id": fact_id, "text": OLD, "source_id": source, "stream_id": stream}
+
+
+async def removed(engine: AsyncEngine, proposal: dict[str, Any]) -> dict[str, Any]:
+    async with engine.begin() as conn:
+        return await remove_fact(conn, proposal)
+
+
+async def test_remove_fact_deletes_the_row_and_returns_it(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    proposal = await removal(engine, seed, now)
+    [before] = await stored_facts(engine)
+    assert await removed(engine, proposal) == {"facts": [dict(before._mapping)]}
+    assert await stored_facts(engine) == []
+
+
+@pytest.mark.parametrize("missing", ["fact_id", "text"])
+async def test_remove_fact_refuses_a_proposal_without_a_fact_or_its_words(
+    engine: AsyncEngine, seed: Seed, now: int, missing: str
+) -> None:
+    proposal = await removal(engine, seed, now)
+    with pytest.raises(NotApplicable) as refusal:
+        await removed(engine, {**proposal, missing: None})
+    assert refusal.value.sentence == REFUSED
+    assert len(await stored_facts(engine)) == 1
+
+
+async def test_remove_fact_refuses_a_fact_already_gone(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    proposal = await removal(engine, seed, now)
+    async with engine.begin() as conn:
+        await facts_store.remove(conn, proposal["fact_id"])
+    with pytest.raises(NotApplicable) as refusal:
+        await removed(engine, proposal)
+    assert refusal.value.sentence == REMOVED
+
+
+@pytest.mark.parametrize("changed", ["text", "source_id", "stream_id"])
+async def test_remove_fact_refuses_a_fact_whose_words_or_scope_differ(
+    engine: AsyncEngine, seed: Seed, now: int, changed: str
+) -> None:
+    proposal = await removal(engine, seed, now)
+    other = "Another fact." if changed == "text" else proposal[changed] + 100
+    with pytest.raises(NotApplicable) as refusal:
+        await removed(engine, {**proposal, changed: other})
+    assert refusal.value.sentence == CHANGED
+    assert len(await stored_facts(engine)) == 1
 
 
 def test_registered() -> None:

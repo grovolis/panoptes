@@ -19,6 +19,8 @@ DISMISS_MEMORY_MS = 90 * DAY_MS
 OPEN_LIFE_MS = 30 * DAY_MS
 # What one producer may add in a day, so that a bad night cannot bury the page.
 DAILY_CAP = 3
+# A kind whose night needs another cap registers it here when its module is imported.
+CAPS: dict[str, int] = {}
 # The stretch the cap counts back over. The nightly step runs once a day but anywhere in a 30 s
 # tick, or later after downtime, so a full day would often still hold last night's suggestions.
 CAP_WINDOW_MS = 20 * 3_600_000
@@ -173,7 +175,7 @@ async def room(conn: AsyncConnection, kind: str, now_ms: int) -> int:
         .select_from(suggestions)
         .where(suggestions.c.kind == kind, suggestions.c.created_ms > now_ms - CAP_WINDOW_MS)
     )
-    return max(DAILY_CAP - (made_today or 0), 0)
+    return max(CAPS.get(kind, DAILY_CAP) - (made_today or 0), 0)
 
 
 async def offer(conn: AsyncConnection, kind: str, proposed: Sequence[Proposed], now_ms: int) -> int:

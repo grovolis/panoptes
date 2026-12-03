@@ -60,9 +60,9 @@ from panoptes.learning.calls import (
     in_turn,
     int_or_none,
     log_refused,
+    open_additions,
     write_locked,
 )
-from panoptes.learning.decisions import KIND as FACT_KIND
 from panoptes.learning.decisions import REFUSED, FactAddition, _stream_open
 from panoptes.learning.forgetting import _cut
 from panoptes.learning.producers import Night, Produced
@@ -750,7 +750,11 @@ class _Night:
                 return
             # A newer upgrade replaces what an earlier one's suggestions were about.
             await _expire_earlier(conn, chain.stream_id, highest, self.now_ms)
-            already = await _open_texts(conn, chain.stream_id)
+            already = {
+                text
+                for _, text, stream_id in await open_additions(conn)
+                if stream_id == chain.stream_id
+            }
             evidence = {
                 "source_id": chain.source_id,
                 "stream_id": chain.stream_id,
@@ -888,24 +892,23 @@ async def _expire(conn: AsyncConnection, ids: Sequence[int], now_ms: int) -> Non
         )
 
 
-async def _open_texts(conn: AsyncConnection, stream_id: int) -> set[str]:
-    """The normalised text of every open suggestion that would add a fact to the stream."""
-    rows = await conn.execute(
-        select(suggestions.c.kind, suggestions.c.proposal).where(
-            suggestions.c.kind.in_((KIND, FACT_KIND)), suggestions.c.status == Status.OPEN
-        )
-    )
-    found: set[str] = set()
-    for row in rows:
-        proposal = row.proposal
-        if (
-            isinstance(proposal, dict)
-            and isinstance(proposal.get("text"), str)
-            and int_or_none(proposal.get("stream_id")) == stream_id
-            and (row.kind == FACT_KIND or proposal.get("action") == "add")
-        ):
-            found.add(normalised(proposal["text"]))
-    return found
+async def remove_fact(conn: AsyncConnection, proposal: Mapping[str, Any]) -> dict[str, Any]:
+    fact_id, text = int_or_none(proposal.get("fact_id")), proposal.get("text")
+    if fact_id is None or not isinstance(text, str):
+        raise NotApplicable(REFUSED)
+    row = (await conn.execute(select(facts).where(facts.c.id == fact_id))).one_or_none()
+    if row is None:
+        raise NotApplicable(REMOVED)
+    # The owner decided on the words and the scope the card showed; a fact rewritten or moved
+    # since is one they have not been asked about.
+    if (
+        row.text != text
+        or row.source_id != int_or_none(proposal.get("source_id"))
+        or row.stream_id != int_or_none(proposal.get("stream_id"))
+    ):
+        raise NotApplicable(CHANGED)
+    await conn.execute(delete(facts).where(facts.c.id == fact_id))
+    return {"facts": [dict(row._mapping)]}
 
 
 _ADD = FactAddition()
@@ -929,18 +932,7 @@ class UpgradeChange:
             return await _ADD.apply(conn, suggestion, now_ms)
         if action != "remove":
             raise NotApplicable(REFUSED)
-        fact_id, text = int_or_none(proposal.get("fact_id")), proposal.get("text")
-        if fact_id is None or not isinstance(text, str):
-            raise NotApplicable(REFUSED)
-        row = (await conn.execute(select(facts).where(facts.c.id == fact_id))).one_or_none()
-        if row is None:
-            raise NotApplicable(REMOVED)
-        # The owner decided on the words the card showed; a fact rewritten since is one they
-        # have not been asked about.
-        if row.text != text or row.stream_id != stream_id:
-            raise NotApplicable(CHANGED)
-        await conn.execute(delete(facts).where(facts.c.id == fact_id))
-        return {"facts": [dict(row._mapping)]}
+        return await remove_fact(conn, proposal)
 
     async def undo(
         self, conn: AsyncConnection, suggestion: Suggestion, applied: dict[str, Any], now_ms: int
