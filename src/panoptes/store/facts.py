@@ -55,7 +55,7 @@ def normalised(text: str) -> str:
     return " ".join(text.lower().split())
 
 
-def _cleaned(text: str) -> str:
+def cleaned(text: str) -> str:
     # Not cut: a text that is too long once cleaned is refused, never kept in part.
     return tidy(text, len(text) + 1)
 
@@ -63,12 +63,12 @@ def _cleaned(text: str) -> str:
 def owner_problem(text: str) -> str | None:
     """What is wrong with a fact's text short of the stored keys, which only the database can be
     searched for: a sentence, never the text."""
-    cleaned = _cleaned(text)
-    if not cleaned:
+    tidied = cleaned(text)
+    if not tidied:
         return EMPTY
-    if len(cleaned) > MAX_TEXT:
+    if len(tidied) > MAX_TEXT:
         return TOO_LONG
-    if Redactor().redact(cleaned) != cleaned:
+    if Redactor().redact(tidied) != tidied:
         return HOLDS_SECRET
     return None
 
@@ -77,7 +77,7 @@ def _checked(text: str) -> str:
     problem = owner_problem(text)
     if problem is not None:
         raise ValueError(problem)
-    return _cleaned(text)
+    return cleaned(text)
 
 
 async def count(conn: AsyncConnection) -> int:
@@ -101,7 +101,7 @@ async def add(
     """
     if origin not in (OWNER, SUGGESTION):
         raise ValueError("A fact's origin is the owner or a suggestion.")
-    cleaned = _checked(text)
+    tidied = _checked(text)
     if stream_id is not None:
         found = await conn.scalar(select(streams.c.source_id).where(streams.c.id == stream_id))
         if found is None:
@@ -121,7 +121,7 @@ async def add(
         .values(
             source_id=source_id,
             stream_id=stream_id,
-            text=cleaned,
+            text=tidied,
             created_ms=now_ms,
             origin=origin,
             suggestion_id=suggestion_id,
@@ -133,10 +133,10 @@ async def add(
 
 
 async def edit(conn: AsyncConnection, fact_id: int, text: str) -> bool:
-    cleaned = _checked(text)
+    tidied = _checked(text)
     # The owner's words now, whoever first wrote it, as a pin set by hand is.
     result = await conn.execute(
-        update(facts).where(facts.c.id == fact_id).values(text=cleaned, origin=OWNER)
+        update(facts).where(facts.c.id == fact_id).values(text=tidied, origin=OWNER)
     )
     return result.rowcount > 0
 

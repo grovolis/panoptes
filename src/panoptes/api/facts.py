@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from panoptes.api.params import path_id
+from panoptes.api.params import MAX_ID, path_id
 from panoptes.api.settings import INVALID_REQUEST
 from panoptes.api.sources import json_object
 from panoptes.store import facts
@@ -39,6 +39,9 @@ def _scope_id(body: dict[str, Any], name: str) -> int | None:
     # A bool is an int to Python, and is not an id.
     if not isinstance(value, int) or isinstance(value, bool):
         raise HTTPException(status_code=422, detail=INVALID_REQUEST)
+    # SQLite cannot be asked about an id outside its range, and holds none under 1.
+    if not 1 <= value <= MAX_ID:
+        raise HTTPException(status_code=404, detail=NO_SUCH_SCOPE)
     return value
 
 
@@ -54,7 +57,9 @@ async def _checked(request: Request, text: str) -> None:
     problem = facts.owner_problem(text)
     if problem is None:
         async with request.app.state.engine.connect() as conn:
-            if await holds_stored_key(conn, request.app.state.box, text):
+            # Searched as it would be stored, so that a key split by what cleaning removes is
+            # still found.
+            if await holds_stored_key(conn, request.app.state.box, facts.cleaned(text)):
                 problem = facts.HOLDS_SECRET
     if problem is not None:
         raise HTTPException(status_code=422, detail=problem)

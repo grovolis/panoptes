@@ -147,6 +147,12 @@ async def test_adds_a_fact_for_the_hub_a_host_and_a_stream(
         {"source_id": 9999},
         {"stream_id": 9999},
         {"source_id": 9999, "stream_id": 9999},
+        # Past what SQLite can hold, so never an id it has.
+        {"source_id": 2**63},
+        {"source_id": -(2**63) - 1},
+        {"stream_id": 2**63},
+        {"stream_id": -(2**63) - 1},
+        {"source_id": 0},
     ],
 )
 async def test_an_unknown_scope_is_not_found(
@@ -238,6 +244,23 @@ async def test_a_stored_provider_key_in_a_fact_is_refused_and_never_repeated(
         assert (r.status_code, r.json()) == (422, {"detail": HOLDS_SECRET})
         assert KEY not in r.text
     assert KEY not in caplog.text
+    assert [f.text for f in await stored(engine)] == ["A fine note."]
+
+
+@pytest.mark.parametrize("hidden", ["\u0007", "\u200e", "\x1b[0m"])
+async def test_a_stored_key_split_by_what_cleaning_removes_is_refused(
+    signed_in: AsyncClient, engine: AsyncEngine, box: SecretBox, clock: Clock, hidden: str
+) -> None:
+    async with engine.begin() as conn:
+        await put_secret(conn, box, key_name("openai"), KEY, clock.now_ms)
+        kept = await facts.add(conn, text="A fine note.", now_ms=clock.now_ms)
+    split = KEY[:5] + hidden + KEY[5:]
+
+    added = await post(signed_in, {"text": f"The key is {split}."})
+    edited = await put(signed_in, kept, {"text": f"Now {split} here."})
+
+    for r in (added, edited):
+        assert (r.status_code, r.json()) == (422, {"detail": HOLDS_SECRET})
     assert [f.text for f in await stored(engine)] == ["A fine note."]
 
 
