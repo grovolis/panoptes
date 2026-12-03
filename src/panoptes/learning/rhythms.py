@@ -9,6 +9,7 @@ from sqlalchemy import ColumnElement, Text, and_, cast, delete, exists, or_, sel
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.db.schema import (
+    ignore_rules,
     issue_hours,
     issues,
     quiet_hours,
@@ -373,11 +374,13 @@ def _proposed(stream_id: int, source_id: int, stream_name: str, rhythm: _Rhythm)
 
 def _in_scope() -> ColumnElement[bool]:
     """The streams the producer suggests quiet hours for, which Accept asks about again."""
-    s, q = streams.c, quiet_hours.c
+    s, q, rule = streams.c, quiet_hours.c, ignore_rules.c
     return and_(
         s.gone.is_(False),
         s.ignored.is_(False),
         s.pin.is_distinct_from("ignore"),
+        # The owner's whole-stream rule leaves the hours already counted, but no issue to hold.
+        ~exists().where(rule.kind == "stream", rule.stream_id == s.id),
         # Hours the owner or an earlier suggestion set are never added to.
         ~exists().where(or_(q.stream_id == s.id, q.source_id == s.source_id)),
     )
@@ -428,7 +431,7 @@ class SetQuietHours:
             raise NotApplicable(GONE)
         if await hours_store.for_scope(conn, found.source_id, stream_id):
             raise NotApplicable(ALREADY)
-        # Ignored or pinned to ignore since the night it was suggested.
+        # Ignored, pinned to ignore or ignored whole by a rule since the night it was suggested.
         if (await conn.execute(select(s.id).where(s.id == stream_id, _in_scope()))).first() is None:
             raise NotApplicable(STALE)
         # The producer's own question, asked again now: the stream's rhythm, the digest's zone or

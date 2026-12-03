@@ -480,6 +480,16 @@ async def test_streams_skipped(engine: AsyncEngine, seed: Seed, now: int) -> Non
     assert only.stream_id == kept
 
 
+async def test_a_stream_the_owner_ignores_whole_is_skipped(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    _, muted = await rhythm(seed, now, nightly(now), name="muted")
+    await seed.insert(
+        schema.ignore_rules, kind="stream", stream_id=muted, value="muted", created_ms=now
+    )
+    assert await proposed(engine, now) == []
+
+
 async def test_a_long_name_is_cut(engine: AsyncEngine, seed: Seed, now: int) -> None:
     await rhythm(seed, now, nightly(now), name="x" * 81)
     [only] = await proposed(engine, now)
@@ -634,6 +644,17 @@ async def test_accept_refuses_a_stream_ignored_since(
 ) -> None:
     _, stream, suggestion_id = await offered(engine, seed, now)
     await seed.update(schema.streams, stream, **change)
+    await refused(engine, suggestion_id, now, STALE)
+    assert await rows(engine) == []
+
+
+async def test_accept_refuses_a_stream_the_owner_ignored_whole_since(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    _, stream, suggestion_id = await offered(engine, seed, now)
+    await seed.insert(
+        schema.ignore_rules, kind="stream", stream_id=stream, value="backup", created_ms=now
+    )
     await refused(engine, suggestion_id, now, STALE)
     assert await rows(engine) == []
 
