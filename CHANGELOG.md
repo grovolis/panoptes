@@ -12,6 +12,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Forgetting: Panoptes counts what each ignore rule matches and suggests deleting a rule more than 30 days old that has matched nothing for 30 days in which its logs could be read, and the rules of a container gone for 30 days. Undo puts the rules back as they were.
 - Calibration: when you mute, ignore or lower the pin of at least 80 % of a container's delivered alerts over 30 days (three or more), Panoptes suggests sending its log issues to the digest only; when you pin two or more of its issues to alert, it suggests alerting on all of them. A pin from a suggestion applies to log issues only, so crashes, out-of-memory, failing health checks and lost contact still alert; a pin you set by hand works as before and makes the pin yours. Pins now record who set them and what they replaced, the issue and host pages say when a container's pin came from a suggestion, and an exported configuration leaves such pins out.
 
+### Changed
+
+- The daily digest email shows each host's last hours as a strip, shaded as on the dashboard, and what needs you as the dashboard's list at the period's end, with one line for what can wait and a count of what was fixed. Its subject says how many need you, and a digest is sent whenever something needs you, even with the all-clear turned off. The model's summary and the full list stay on the digest's page, which the email links to.
+- Emails have a dark version, which Apple Mail and other clients that follow the system's appearance show in dark mode.
+
 ## [0.1.0] - 2026-12-03
 
 The first release. Panoptes reads the logs and health of Docker hosts and Home Assistant, uses a language model of your choice to decide what matters, and sends an alert or a daily digest only when something needs attention.

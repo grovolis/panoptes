@@ -21,16 +21,10 @@ from dataclasses import dataclass
 from typing import Literal
 
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.crypto import SecretBox
-from panoptes.digest.content import (
-    CATEGORIES,
-    DigestInput,
-    DigestItem,
-    DigestWindow,
-    digest_input,
-)
+from panoptes.digest.content import DigestInput, DigestWindow, digest_input
 from panoptes.digest.request import (
     MAX_EVENTS,
     MAX_WINDOWS,
@@ -52,16 +46,26 @@ from panoptes.model.base import (
 )
 from panoptes.model.factory import build_provider
 from panoptes.model.spend import Budget, Gate, digest_gate
-from panoptes.notify.message import Item, Message, Section
+from panoptes.notify.message import Item, LaneRow, Message, Section
 from panoptes.notify.notices import digest_failed
 from panoptes.pipeline.maintenance import event_words
 from panoptes.pipeline.redact import Redactor
 from panoptes.store.digests import DigestKind, insert_digest, last_period_end
+from panoptes.store.folds import fold_label
+from panoptes.store.lanes import HOUR_MS, MAX_LANE_HOURS, lane_cells
 from panoptes.store.notify import (
     NotificationSettings,
     channels_for,
     create_notification,
     get_notification_settings,
+)
+from panoptes.store.views import (
+    Need,
+    can_wait_issue_ids,
+    need_issue_ids,
+    read_lanes,
+    read_needs,
+    source_states,
 )
 from panoptes.triage.privacy import Placeholders, TooManyPlaceholders, build_hidden
 from panoptes.triage.request import BuiltRequest, StreamRef
@@ -70,10 +74,24 @@ logger = logging.getLogger(__name__)
 
 # A retry is not started with less time than this left of the request's time-out.
 _MIN_RETRY_SECONDS = 1.0
-MAX_LIST_ITEMS = 50
+MAX_NEED_ROWS = 5
+MAX_ALSO = 3
+MAX_LANE_ROWS = 12
+# Said only when nothing else would be, since a channel refuses a message with no body.
 ALL_CLEAR_TEXT = "Nothing to report for this period."
-_LABELS = {"new": "New", "worse": "Worse", "open": "Still open", "fixed": "Fixed"}
-_IN_WORDS = {"new": "new", "worse": "worse", "open": "still open", "fixed": "fixed"}
+LINK_TEXT = "Open the full digest"
+# A need's reason in words, as the web app's `states.ts` writes them on the dashboard.
+_SEEN = {
+    "unreachable": "Unreachable",
+    "hard_rule": "Serious",
+    "urgent": "Urgent",
+    "worse": "Worse",
+    "returned": "Returned",
+    "new": "New",
+    "untriaged": "Not assessed yet",
+    "unread": "Not read",
+    "silent": "Silent",
+}
 
 # The sink takes no stream for the digest, and says so.
 type DigestSink = Callable[[StreamRef | None, BuiltRequest], None]
@@ -137,9 +155,30 @@ TELL_AFTER_MS = 60 * 60_000
 TELL_AFTER_ATTEMPTS = 3
 
 
+@dataclass(frozen=True)
+class DigestGlance:
+    """The dashboard as it stood at the end of the period: its needs, at most `MAX_NEED_ROWS` of
+    them, and their total; a strip of `hours` for each enabled source, at most `MAX_LANE_ROWS`,
+    and how many more there are.
+
+    The two sets of issue ids decide what the message says can wait: an item is listed there only
+    when it is in `can_wait_ids` and not in `need_ids`. Five rows cannot say which issues are
+    needs, since a fold has no issue id and needs past the fifth are not there, so a glance built
+    by hand without the sets says nothing can wait."""
+
+    needs: Sequence[Need]
+    total: int
+    lanes: Sequence[LaneRow]
+    more_lanes: int
+    hours: int
+    need_ids: frozenset[int] = frozenset()
+    can_wait_ids: frozenset[int] = frozenset()
+
+
 @dataclass
 class _Made:
     content: DigestInput
+    glance: DigestGlance
     kind: DigestKind
     summary: DigestSummary | None
     reason: str | None
@@ -222,10 +261,12 @@ async def make_digest(
             now_ms,
             settings,
             made.content,
+            made.glance,
             made.kind,
             made.summary,
             made.reason,
-            notify=made.kind != "all_clear" or settings.all_clear,
+            # Needs at the period's end make it more than an all-clear, whatever it reported.
+            notify=made.kind != "all_clear" or settings.all_clear or made.glance.total > 0,
         )
     except Exception as exc:
         await _failed(engine, attempts, exc, now_ms)
@@ -271,12 +312,43 @@ async def _make(
 ) -> _Made:
     async with engine.connect() as conn:
         content = await digest_input(conn, *period)
+        glance = await _glance(conn, content)
     if content.empty:
-        return _Made(content, "all_clear", None, None)
+        return _Made(content, glance, "all_clear", None, None)
     async with engine.connect() as conn:
         gate = await digest_gate(conn, box, now_ms)
     summary, reason = await _summarise(engine, gate, content, redactor, sink, now_ms)
-    return _Made(content, "list" if summary is None else "summary", summary, reason)
+    return _Made(content, glance, "list" if summary is None else "summary", summary, reason)
+
+
+def _period_hours(content: DigestInput) -> int:
+    return max(1, round((content.end_ms - content.start_ms) / HOUR_MS))
+
+
+async def _glance(conn: AsyncConnection, content: DigestInput) -> DigestGlance:
+    """What the dashboard showed at the period's end, read by the dashboard's own readers so that
+    the message and the dashboard never disagree."""
+    end_ms = content.end_ms
+    hours = min(_period_hours(content), MAX_LANE_HOURS)
+    needs, total = await read_needs(conn, now_ms=end_ms, limit=MAX_NEED_ROWS)
+    # The dashboard shades a lane over all its 72 hours whatever width shows it, so the strip is
+    # shaded over the same hours and then cut to the period, or a host would look busier here.
+    lanes = await read_lanes(conn, now_ms=end_ms, hours=MAX_LANE_HOURS)
+    names = {s.id: s.name for s in await source_states(conn, now_ms=end_ms) if s.enabled}
+    rows = [
+        LaneRow(names[lane.source_id], lane_cells(lane)[-hours:])
+        for lane in lanes.lanes
+        if lane.source_id in names
+    ]
+    return DigestGlance(
+        needs=tuple(needs),
+        total=total,
+        lanes=tuple(rows[:MAX_LANE_ROWS]),
+        more_lanes=max(0, len(rows) - MAX_LANE_ROWS),
+        hours=hours,
+        need_ids=frozenset(await need_issue_ids(conn, now_ms=end_ms)),
+        can_wait_ids=frozenset(await can_wait_issue_ids(conn, now_ms=end_ms)),
+    )
 
 
 # --- the model ---------------------------------------------------------------------------------
@@ -443,6 +515,7 @@ async def _store(
     now_ms: int,
     settings: NotificationSettings,
     content: DigestInput,
+    glance: DigestGlance,
     kind: DigestKind,
     summary: DigestSummary | None,
     reason: str | None,
@@ -470,7 +543,7 @@ async def _store(
         if notify:
             link = None if settings.base_url is None else f"{settings.base_url}/digests/{digest_id}"
             date = date_text(content.end_ms, settings.digest_timezone)
-            message = digest_message(kind, date, content, summary, reason, link, settings.base_url)
+            message = digest_message(kind, date, content, glance, reason, link, settings.base_url)
             notification_id = await create_notification(
                 conn,
                 "digest",
@@ -490,45 +563,55 @@ def _joined(parts: list[str]) -> str:
     return parts[0] if len(parts) == 1 else f"{', '.join(parts[:-1])} and {parts[-1]}"
 
 
-def _times(count: int) -> str:
-    return "once" if count == 1 else f"{count:,} times"
+def _need_you(n: int) -> str:
+    return "1 needs you" if n == 1 else f"{n:,} need you"
 
 
-def _item(item: DigestItem, base_url: str | None) -> Item:
-    """A problem as the web app's digest page shows it: where it is, how often it was seen (not
-    for an observation, which has no count, or for none in the period) and whether it keeps
-    coming back or was there since learning."""
-    where = item.source if item.stream is None else f"{item.stream} on {item.source}"
-    # A log issue still open from before may not have been seen in the period at all.
-    seen = [] if item.kind == "observation" or not item.count else [f"Seen {_times(item.count)}"]
-    if item.flapping:
-        seen.append("Keeps coming back")
-    if item.known_since_learning:
-        seen.append("There since learning")
-    link = None if base_url is None else f"{base_url}/issues/{item.issue_id}"
-    return Item(item.summary or item.title, where, " · ".join(seen), link)
+def _period_words(content: DigestInput) -> str:
+    minutes = round((content.end_ms - content.start_ms) / 60_000)
+    if minutes < 60:
+        return "last minute" if minutes <= 1 else f"last {minutes} minutes"
+    hours = _period_hours(content)
+    if hours == 1:
+        return "last hour"
+    if hours < 48:
+        return f"last {hours} hours"
+    # Half a day rounds up, as a reader would.
+    return f"last {(hours + 12) // 24} days"
 
 
-def _totals(items: Sequence[DigestItem]) -> dict[str, int]:
-    totals: dict[str, int] = dict.fromkeys(CATEGORIES, 0)
-    for item in items:
-        totals[item.category] += 1
-    return totals
+def _need(need: Need, base_url: str | None) -> Item:
+    """A need as the dashboard shows it: what it is, where, why in its words, and the page the
+    dashboard links it to (`href()` in web/src/dashboard/needs.tsx): the issue's, a fold's issues
+    on its source, or else the source's."""
+    title = fold_label(need.fold, need.folded) if need.fold else need.summary or need.title
+    source = need.source.name
+    where = source if need.stream is None else f"{need.stream.name} on {source}"
+    link = None
+    if base_url is not None and need.issue_id is not None:
+        link = f"{base_url}/issues/{need.issue_id}"
+    elif base_url is not None and need.fold is not None:
+        link = f"{base_url}/issues?source={need.source.id}"
+    elif base_url is not None:
+        link = f"{base_url}/hosts/{need.source.id}"
+    return Item(title, where, _SEEN.get(need.reason, need.reason.capitalize()), link)
 
 
-def _headline(content: DigestInput) -> str:
-    totals = _totals(content.items)
-    parts = [f"{count:,} {_IN_WORDS[c]}" for c, count in totals.items() if count]
-    if not parts and content.maintenance:
-        # Maintenance alone still makes a digest; its headline says what there is.
-        count = len(content.maintenance)
-        return f"{count:,} maintenance {'window' if count == 1 else 'windows'}"
-    return _joined(parts)
+def _also(labels: list[str]) -> str | None:
+    """The topics of what can wait, each once whatever its case, in rank order."""
+    kept: dict[str, str] = {}
+    for label in labels:
+        kept.setdefault(label.casefold(), label)
+    if not kept:
+        return None
+    shown = list(kept.values())[:MAX_ALSO]
+    more = len(kept) - len(shown)
+    return f"Also: {', '.join(shown)}{f', and {more:,} more' if more else ''}."
 
 
 def _window_line(window: DigestWindow) -> str:
     """The window's changes in Panoptes's words, then how many issues followed them and how many
-    stopped. The names in it are untrusted, so it goes in an untrusted section whole."""
+    stopped. The names in it are untrusted, so it is an untrusted note whole."""
     words = [event_words(e.kind, e.detail, e.host) for e in window.events[:MAX_EVENTS]]
     if len(window.events) > MAX_EVENTS:
         more = len(window.events) - MAX_EVENTS
@@ -537,35 +620,18 @@ def _window_line(window: DigestWindow) -> str:
     return f"{'; '.join(words)}. {window.began:,} {followed} followed, {window.stopped:,} stopped."
 
 
-def _maintenance_sections(content: DigestInput) -> list[Section]:
-    sections = [Section(None, _window_line(w), True) for w in content.maintenance[:MAX_WINDOWS]]
+def _lane_notes(content: DigestInput) -> tuple[str, ...]:
+    notes = [f"◆ {_window_line(w)}" for w in content.maintenance[:MAX_WINDOWS]]
     if len(content.maintenance) > MAX_WINDOWS:
         more = len(content.maintenance) - MAX_WINDOWS
-        windows = "window" if more == 1 else "windows"
-        sections.append(Section(None, f"And {more:,} more maintenance {windows}.", False))
-    return sections
-
-
-def _counts(content: DigestInput) -> tuple[tuple[str, ...], ...]:
-    if not content.counts:
-        # A table of nothing under a header row says nothing; the note, if any, is a section.
-        return ()
-    rows: list[tuple[str, ...]] = [("Source", *(_LABELS[c] for c in CATEGORIES))]
-    for source, streams in content.counts.items():
-        totals: dict[str, int] = dict.fromkeys(CATEGORIES, 0)
-        for by_category in streams.values():
-            for category, count in by_category.items():
-                totals[category] = totals.get(category, 0) + count
-        rows.append((source, *(f"{totals[c]:,}" for c in CATEGORIES)))
-    note = _not_listed(content)
-    return (*rows, (note,)) if note else tuple(rows)
+        notes.append(f"And {more:,} more maintenance {'window' if more == 1 else 'windows'}.")
+    return tuple(notes)
 
 
 def _not_listed(content: DigestInput) -> str | None:
     hidden = [
         f"{count:,} {what}"
         for count, what in (
-            (len(content.items) - MAX_LIST_ITEMS, f"past the first {MAX_LIST_ITEMS}"),
             (content.muted, "muted"),
             (content.ignored, "ignored"),
             (content.learning, "found while learning"),
@@ -573,6 +639,12 @@ def _not_listed(content: DigestInput) -> str | None:
         if count > 0
     ]
     return f"Not listed: {_joined(hidden)}." if hidden else None
+
+
+def _axis(hours: int) -> tuple[str, str, str]:
+    # Under two hours a middle would say "0 h ago" beside "now".
+    middle = f"{hours // 2} h ago" if hours >= 2 else ""
+    return f"{hours} h ago", middle, "now"
 
 
 def _suggestions_line(content: DigestInput) -> list[Section]:
@@ -587,53 +659,71 @@ def digest_message(
     kind: DigestKind,
     date: str,
     content: DigestInput,
-    summary: DigestSummary | None,
+    glance: DigestGlance,
     reason: str | None,
     link: str | None,
     base_url: str | None,
 ) -> Message:
-    """The digest as a notification: the state in a few words, the model's three texts or why
-    there are none, the problems by category, linked to their pages when the hub's address is
-    set, and the counts by source. Every title, summary and name in it is untrusted."""
-    if kind == "all_clear":
-        # A problem muted, ignored or found while learning may still be going on, so the
-        # all-clear says it is there.
-        note = _not_listed(content)
-        quiet = [Section(None, ALL_CLEAR_TEXT, False)]
-        if note:
-            quiet.append(Section(None, note, False))
-        quiet.extend(_suggestions_line(content))
-        return Message(f"All clear for {date}", tuple(quiet), link, footer=FOOTER)
-    # The windows lead whatever wrote the rest: a model may leave them out, and the owner must
-    # still see them.
-    sections: list[Section] = _maintenance_sections(content)
-    if summary is not None:
-        for label, text in (
-            ("What broke", summary.broke),
-            ("Still broken", summary.still_broken),
-            ("Can wait", summary.can_wait),
-        ):
-            if text:
-                sections.append(Section(label, text, True))
+    """The digest as a notification: what needs the owner as the dashboard had it at the period's
+    end, under each source's strip of hours, then a line for what can wait and a count of what
+    was cleared. The model's texts are the web page's. Every title, topic and name is untrusted.
+
+    An all-clear is decided by what the period reported, for what is stored; a need at the
+    period's end, such as a source out of reach with no issue yet, still makes it a digest."""
+    waiting = [
+        item
+        for item in content.items
+        if item.category != "fixed"
+        and item.issue_id in glance.can_wait_ids
+        and item.issue_id not in glance.need_ids
+    ]
+    cleared = sum(item.category == "fixed" for item in content.items)
+    total = glance.total
+    if total:
+        title = f"Digest for {date}: {_need_you(total)}"
+    elif kind == "all_clear":
+        title = f"All clear for {date}"
     else:
-        sentence = reason_sentence(reason)
-        if sentence is not None:
-            sections.append(Section(None, sentence, False))
-    listed = content.items[:MAX_LIST_ITEMS]
-    items = tuple(
-        (_LABELS[category], tuple(_item(item, base_url) for item in group))
-        for category in CATEGORIES
-        if (group := [item for item in listed if item.category == category])
-    )
-    if not content.counts and (note := _not_listed(content)):
+        title = f"Digest for {date}: nothing needs you"
+    small = [
+        words
+        for count, words in (
+            (len(waiting), f"{len(waiting):,} can wait"),
+            (cleared, f"{cleared:,} cleared"),
+        )
+        if count
+    ]
+    sections: list[Section] = []
+    # A fold stands for as many needs as it holds.
+    shown = sum(need.folded for need in glance.needs)
+    if total > shown:
+        sections.append(Section(None, f"And {total - shown:,} more that need you.", False))
+    also = _also([item.topic or item.title for item in waiting])
+    if also:
+        sections.append(Section(None, also, True))
+    if cleared:
+        sections.append(Section(None, f"Cleared: {cleared:,}.", False))
+    note = _not_listed(content)
+    if note:
         sections.append(Section(None, note, False))
+    if kind == "list" and (sentence := reason_sentence(reason)):
+        sections.append(Section(None, sentence, False))
     sections.extend(_suggestions_line(content))
+    notes = _lane_notes(content)
+    if not (total or small or notes or sections):
+        sections.append(Section(None, ALL_CLEAR_TEXT, False))
     return Message(
-        f"Digest for {date}",
+        title,
         tuple(sections),
         link,
-        headline=_headline(content),
-        items=items,
-        counts=_counts(content),
+        headline=f"{_need_you(total)}." if total else "Nothing needs you.",
         footer=FOOTER,
+        lanes=tuple(glance.lanes),
+        lanes_axis=_axis(glance.hours) if glance.lanes else None,
+        needs=tuple(_need(need, base_url) for need in glance.needs),
+        link_text=LINK_TEXT,
+        kicker=f"{date} · {_period_words(content)}",
+        subline=" · ".join(small) or None,
+        lane_notes=notes,
+        more_lanes=glance.more_lanes,
     )

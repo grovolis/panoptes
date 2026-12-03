@@ -1,3 +1,4 @@
+import json
 import re
 from dataclasses import replace
 
@@ -9,6 +10,7 @@ from panoptes.notify.message import (
     MAX_TITLE,
     Format,
     Item,
+    LaneRow,
     Message,
     Section,
     render,
@@ -36,7 +38,7 @@ def test_render_escapes_per_format() -> None:
 def test_html_is_the_email_layout() -> None:
     m = Message("T", (Section("Cause", "a & b", True), Section(None, "Ours.", False)), None)
     body = render(m, "html")[1]
-    assert body.startswith("<table") and "max-width:600px" in body
+    assert body.startswith("<!DOCTYPE html>") and "max-width:600px" in body
     assert ">Cause</h2>" in body and ">a &amp; b</div>" in body and ">Ours.</div>" in body
 
 
@@ -128,12 +130,14 @@ def test_the_link(fmt: Format, expected: str) -> None:
     assert render(m, fmt)[1] == expected
 
 
-def test_the_link_in_html_is_a_button_with_the_address_beside_it() -> None:
+def test_the_link_in_html_is_a_text_link_with_the_address_beneath_it() -> None:
     m = Message("T", (Section(None, "Body", False),), "https://example.org/issues/7")
     body = render(m, "html")[1]
-    assert re.search(r'<a href="https://example.org/issues/7"[^>]*>Open in Panoptes</a>', body)
+    assert re.search(r'<a href="https://example.org/issues/7"[^>]*>Open in Panoptes →</a>', body)
     # For the plain-text part, which keeps a link's words and not its address.
     assert ">https://example.org/issues/7</div>" in body
+    named = Message("T", (), "https://example.org/digests/7", link_text="Open the full digest")
+    assert ">Open the full digest →</a>" in render(named, "html")[1]
 
 
 def test_a_link_cannot_break_out_of_its_markup() -> None:
@@ -412,3 +416,199 @@ def test_cut_items_leave_the_counts_and_what_is_not_listed() -> None:
         assert "Not listed: 1 muted" in body
         assert body.index("y" * 20) < body.index("By source")
         assert body.endswith("example.org/digests/4>)") or body.endswith("example.org/digests/4")
+
+
+LANES = Message(
+    "Digest for 16 November 2026",
+    (Section(None, "Quiet night.", False),),
+    "https://example.org/digests/4",
+    lanes=(
+        LaneRow("nas <b>", (None, "0", "2", "now")),
+        LaneRow("pi", ("1", "3", "alerted", "maintenance")),
+    ),
+    lanes_axis=("Yesterday", "Overnight", "Now"),
+    needs=(
+        Item("web is down", "web on nas", "Seen 3 times", "https://example.org/issues/1"),
+        Item("disk filling", "nas", "", None),
+    ),
+    link_text="Open the full digest",
+    kicker="Daily digest",
+    subline="Two things need you.",
+    lane_notes=("◆ agent **recreated** on nas @here",),
+    more_lanes=2,
+)
+
+
+def test_lanes_needs_and_link_text_round_trip() -> None:
+    stored = json.loads(json.dumps(LANES.to_json()))
+    assert Message.from_json(stored) == LANES
+
+
+def test_a_message_stored_before_the_lanes_reads_with_none() -> None:
+    stored = ITEMS.to_json()
+    for key in (
+        "lanes",
+        "lanes_axis",
+        "needs",
+        "link_text",
+        "kicker",
+        "subline",
+        "lane_notes",
+        "more_lanes",
+    ):
+        del stored[key]
+    read = Message.from_json(stored)
+    assert read == ITEMS
+    assert read.lanes == () and read.needs == ()
+    assert read.lanes_axis is None and read.link_text is None
+    assert read.kicker is None and read.subline is None and read.lane_notes == ()
+    assert read.more_lanes == 0
+
+
+@pytest.mark.parametrize("cell", ["red;}body{display:none", "4", 1, ["0"], {"0": 1}, True])
+def test_from_json_rejects_an_unknown_cell(cell: object) -> None:
+    stored = LANES.to_json()
+    stored["lanes"] = [{"name": "nas", "cells": ["0", cell]}]
+    with pytest.raises(ValueError, match="not a message"):
+        Message.from_json(stored)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"lanes_axis": ["a", "b"]},
+        {"lanes_axis": ["a", "b", "c", "d"]},
+        {"lanes_axis": ["a", "b", 3]},
+        {"lanes_axis": "abc"},
+        {"lanes": "x"},
+        {"lanes": ["x"]},
+        {"lanes": [{"name": 1, "cells": []}]},
+        {"lanes": [{"name": "n", "cells": "01"}]},
+        {"lanes": [{"name": "n"}]},
+        {"needs": "x"},
+        {"needs": [{"title": "t"}]},
+        {"link_text": 1},
+        {"kicker": []},
+        {"subline": 1},
+        {"lane_notes": "x"},
+        {"lane_notes": [1]},
+        {"lane_notes": [["x"]]},
+        {"lane_notes": None},
+        {"more_lanes": -1},
+        {"more_lanes": "2"},
+        {"more_lanes": 1.0},
+        {"more_lanes": True},
+        {"more_lanes": None},
+    ],
+)
+def test_from_json_refuses_bad_lane_fields(extra: dict[str, object]) -> None:
+    with pytest.raises(ValueError, match="not a message"):
+        Message.from_json(LANES.to_json() | extra)
+
+
+@pytest.mark.parametrize("fmt", ["text", "markdown"])
+def test_text_writes_the_needs_numbered_before_the_sections_and_never_the_lanes(
+    fmt: Format,
+) -> None:
+    m = replace(LANES, lanes=(LaneRow("zzlane-ndx", ("0", "1")),))
+    body = render(m, fmt)[1]
+    assert "zzlane-ndx" not in body
+    assert body.index("1. ") < body.index("Quiet night")
+    assert body.index("2. ") < body.index("Quiet night")
+    assert "Daily digest" not in body
+    assert body.index("Needs you") < body.index("1. ")
+    assert "Two things need you" in body
+    assert body.index("Two things need you") < body.index("Needs you")
+
+
+@pytest.mark.parametrize(
+    ("fmt", "note"),
+    [
+        ("text", f"◆ agent **recreated** on nas @{ZWSP}here"),
+        ("markdown", rf"◆ agent \*\*recreated\*\* on nas @{ZWSP}here"),
+    ],
+)
+def test_lane_notes_are_lines_after_the_needs(fmt: Format, note: str) -> None:
+    body = render(LANES, fmt)[1]
+    assert note in body
+    assert body.index("Two things need you") < body.index("Needs you") < body.index(note)
+    assert body.index("disk filling") < body.index(note) < body.index("Quiet night")
+
+
+@pytest.mark.parametrize("fmt", ["text", "markdown"])
+def test_lane_notes_never_push_a_need_out_under_pushovers_limit(fmt: Format) -> None:
+    m = replace(
+        LANES,
+        needs=tuple(Item(f"need {n}", "web on nas", "Serious", None) for n in range(5)),
+        lane_notes=tuple(
+            f"◆ {'relay recreated on a host, issues followed. ' * 5}" for _ in range(5)
+        ),
+    )
+    body = render(m, fmt, max_body=1_024)[1]
+    assert len(body) <= 1_024
+    assert all(f"need {n}" in body for n in range(5)) and "more." not in body
+
+
+@pytest.mark.parametrize("fmt", ["text", "markdown", "html"])
+def test_the_count_of_more_sources_is_the_email_layouts_alone(fmt: Format) -> None:
+    m = replace(LANES, more_lanes=3)
+    # A bound too small for the layout writes the paragraphs, as text and Markdown do.
+    body = render(m, fmt, max_body=1_500)[1]
+    assert "more source" not in body
+
+
+def test_the_needs_are_lines_in_text() -> None:
+    assert render(LANES, "text")[1] == (
+        "Two things need you.\n\n"
+        "Needs you\n1. web on nas: web is down (Seen 3 times)\n\n"
+        "https://example.org/issues/1\n\n"
+        "2. nas: disk filling\n\n"
+        f"◆ agent **recreated** on nas @{ZWSP}here\n\n"
+        "Quiet night.\n\n"
+        "https://example.org/digests/4"
+    )
+
+
+def test_a_need_is_escaped_in_markdown() -> None:
+    m = replace(LANES, needs=(Item("a *b* @here", "[x](http://x)", "", None),))
+    body = render(m, "markdown")[1]
+    assert "1. \\[x\\]\\(http://x\\): a \\*b\\* @\u200bhere" in body
+
+
+@pytest.mark.parametrize("fmt", ["text", "markdown"])
+def test_needs_that_do_not_fit_end_with_and_n_more(fmt: Format) -> None:
+    many = replace(
+        LANES,
+        needs=tuple(Item("y" * 120, "web on nas", "Seen 3 times", None) for _ in range(30)),
+    )
+    body = render(many, fmt, max_body=1_024)[1]
+    assert len(body) <= 1_024
+    shown = body.count("web on nas")
+    assert 0 < shown < 30
+    assert f"And {30 - shown} more" in body
+    assert body.index("And ") < body.index("example.org/digests/4")
+
+
+def test_the_link_takes_its_own_words() -> None:
+    body = render(LANES, "markdown")[1]
+    assert "[Open the full digest](<https://example.org/digests/4>)" in body
+    assert "Open in Panoptes" not in body
+    assert "[Open in Panoptes](" in render(ITEMS, "markdown")[1]
+
+
+def test_a_need_whose_link_does_not_fit_is_not_followed_by_and_0_more() -> None:
+    m = Message(
+        "T",
+        (),
+        "https://example.org/d",
+        needs=(Item("web down", "nas", "", "https://example.org/issues/1"),),
+    )
+    body = render(m, "text", max_body=62)[1]
+    assert "1. nas: web down" in body and "issues/1" not in body
+    assert "more" not in body and body.endswith("https://example.org/d")
+
+
+def test_a_cut_subline_with_no_needs_is_not_followed_by_and_0_more() -> None:
+    m = Message("T", (), "https://example.org/d", subline="x" * 300)
+    body = render(m, "text", max_body=40)[1]
+    assert "more" not in body and body.endswith("https://example.org/d")

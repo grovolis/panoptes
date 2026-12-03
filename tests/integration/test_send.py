@@ -11,6 +11,7 @@ from urllib3.exceptions import InsecureRequestWarning
 from fakes.notify import FakeSmtp, FakeWebhook
 from panoptes.notify import send as send_module
 from panoptes.notify.addresses import EmailForm, email_url
+from panoptes.notify.email_html import DARK
 from panoptes.notify.message import Item, Message, Section
 from panoptes.notify.send import SENTENCES, SendResult, send
 
@@ -96,12 +97,14 @@ async def test_email_is_the_layout_with_a_readable_plain_part(fake_smtp: FakeSmt
     html_part, text_part = mail.get_body(("html",)), mail.get_body(("plain",))
     assert html_part is not None and text_part is not None
     page = html_part.get_content()
-    assert page.startswith("<table") and "max-width:600px" in page and "<style" not in page
+    assert page.startswith("<!DOCTYPE html>") and "max-width:600px" in page
+    assert f"<style>{DARK}</style>" in page
     assert '<a href="https://panoptes.example.org/issues/7"' in page
     assert "<img" not in page and "@\u200beveryone" in page
     plain = text_part.get_content().splitlines()
     escaped_back = HOSTILE.replace("@", "@\u200b")
     assert plain == [
+        "Panoptes",
         "3 problems on worker",
         "Summary",
         escaped_back,
