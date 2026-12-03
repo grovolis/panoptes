@@ -23,6 +23,7 @@ from panoptes.learning.producers import (
     run_producers,
 )
 from panoptes.learning.rhythms import RHYTHMS
+from panoptes.learning.stale_facts import StaleFacts
 from panoptes.store.settings import set_setting
 from panoptes.store.suggestions import DAY_MS, OPEN_LIFE_MS, Proposed, Status
 from seed import Seed
@@ -237,7 +238,10 @@ def test_the_statistical_producers_keep_five_minutes_and_retire(producer: Produc
 
 
 def test_the_registry_lists_the_producers(box: SecretBox) -> None:
-    assert registry.producers(box) == (FORGETTING, CALIBRATION, RHYTHMS)
+    *statistical, stale = registry.producers(box)
+    assert tuple(statistical) == (FORGETTING, CALIBRATION, RHYTHMS)
+    assert isinstance(stale, StaleFacts)
+    assert stale.box is box
 
 
 async def test_between_marks_progress_as_learning_starts(engine: AsyncEngine, clock: Clock) -> None:

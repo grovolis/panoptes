@@ -1,7 +1,7 @@
 from collections.abc import Collection
 from typing import Any
 
-from sqlalchemy import and_, delete, func, insert, or_, select, update
+from sqlalchemy import ColumnElement, and_, delete, func, insert, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.db.schema import ignore_rules, issues, sources, streams, suggestions
@@ -97,10 +97,29 @@ async def _gone(
     return proposed
 
 
+def source_watched() -> ColumnElement[bool]:
+    """Whether the source joined as `sources` is being read."""
+    return and_(sources.c.enabled, sources.c.unreachable_since_ms.is_(None))
+
+
+def watched() -> ColumnElement[bool]:
+    """Whether the stream joined as `streams`, with its source joined as `sources`, is being read.
+    Only what is being read can show a rule or a fact to be unused; what is not would make
+    everything on it look so."""
+    s = streams.c
+    return and_(
+        s.gone.is_(False),
+        s.ignored.is_(False),
+        s.logs_available,
+        s.last_error.is_(None),
+        source_watched(),
+    )
+
+
 async def _silent(
     conn: AsyncConnection, now_ms: int, *, rule_ids: Collection[int] | None = None
 ) -> list[Proposed]:
-    r, s, src = ignore_rules.c, streams.c, sources.c
+    r, s = ignore_rules.c, streams.c
     cutoff = now_ms - QUIET_DAYS * DAY_MS
     # The latest of the three, since a count restarted when the stream could be read again
     # outweighs a match from before it stopped. SQLite's many-argument max is null if any is.
@@ -108,16 +127,6 @@ async def _silent(
         r.created_ms,
         func.coalesce(r.last_matched_ms, r.created_ms),
         func.coalesce(r.counted_from_ms, r.created_ms),
-    )
-    # Only a stream that is being read can show a rule to be unused; one that is not would make
-    # every rule on it look silent.
-    watched = and_(
-        s.gone.is_(False),
-        s.ignored.is_(False),
-        s.logs_available,
-        s.last_error.is_(None),
-        src.enabled,
-        src.unreachable_since_ms.is_(None),
     )
     # A whole-stream rule takes every line first, so the stream's other rules are never credited
     # with a match and would only look unused.
@@ -146,14 +155,14 @@ async def _silent(
             issues.c.title.label("issue_title"),
         )
         .outerjoin(streams, s.id == r.stream_id)
-        .outerjoin(sources, src.id == s.source_id)
+        .outerjoin(sources, sources.c.id == s.source_id)
         .outerjoin(issues, made_from)
         .where(
             r.created_ms <= cutoff,
             quiet_since <= cutoff,
             r.kind != "stream",
             r.problem.is_(None),
-            or_(r.stream_id.is_(None), and_(watched, ~muted)),
+            or_(r.stream_id.is_(None), and_(watched(), ~muted)),
         )
         .order_by(r.id, issues.c.id)
     )

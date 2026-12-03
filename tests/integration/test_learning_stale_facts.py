@@ -1,0 +1,529 @@
+"""The stale facts producer, which suggests forgetting facts of a stream long gone and facts not
+sent to the model in 60 days in which one was set up, and its applier."""
+
+import json
+from typing import Any
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from accounts import BOX, Clock
+from panoptes.crypto import SecretBox
+from panoptes.db import schema
+from panoptes.learning import registry
+from panoptes.learning.forgetting import GONE_FIRST
+from panoptes.learning.producers import run_producers
+from panoptes.learning.stale_facts import (
+    DELETED_ALL,
+    DELETED_ONE,
+    GONE_DAYS,
+    KIND,
+    NOT_UNUSED,
+    SEEN_AGAIN,
+    SINCE,
+    UNUSED_DAYS,
+    USED_SINCE,
+    FactDeletion,
+    StaleFacts,
+)
+from panoptes.pipeline.observations import StreamSnapshot
+from panoptes.sources.base import ContainerState, StreamInfo
+from panoptes.store import facts as facts_store
+from panoptes.store import pipeline as store
+from panoptes.store.model import key_name, set_model_settings
+from panoptes.store.secrets import put_secret
+from panoptes.store.settings import set_setting
+from panoptes.store.suggestions import (
+    APPLIERS,
+    UNDO_GONE,
+    Outcome,
+    Proposed,
+    accept,
+    get,
+    undo,
+)
+from seed import DAY, Seed
+
+GONE_WHY = (
+    "Not seen for {days} days, so none of its problems are assessed and its facts are never sent."
+)
+UNUSED_WHY = (
+    "Not sent to the model in {days} days in which a model was set up. A fact is sent only with "
+    "problems of {scope} for triage to assess."
+)
+KEY = "synthetic-provider-key-0123456789abcdef"
+
+
+@pytest.fixture
+def now(clock: Clock) -> int:
+    return clock()
+
+
+@pytest.fixture
+def seed(engine: AsyncEngine, now: int) -> Seed:
+    return Seed(engine, now)
+
+
+async def configure(engine: AsyncEngine, box: SecretBox, **changes: Any) -> None:
+    async with engine.begin() as conn:
+        await set_model_settings(conn, {"triage": {"preset": "anthropic"}} | changes, box=box)
+        await put_secret(conn, box, key_name("anthropic"), KEY, 0)
+
+
+async def set_marker(engine: AsyncEngine, value: int) -> None:
+    async with engine.begin() as conn:
+        await set_setting(conn, SINCE, value)
+
+
+async def marker(engine: AsyncEngine) -> Any:
+    s = schema.settings.c
+    async with engine.connect() as conn:
+        raw = await conn.scalar(sa.select(sa.cast(s.value, sa.Text)).where(s.key == SINCE))
+    return None if raw is None else json.loads(raw)
+
+
+async def fact(seed: Seed, text: str = "The backup job runs at night.", **values: Any) -> int:
+    created = values.pop("created_ms", seed.now_ms - 200 * DAY)
+    row: dict[str, Any] = {
+        "text": text,
+        "created_ms": created,
+        "origin": "owner",
+        "counted_from_ms": created,
+    }
+    return await seed.insert(schema.facts, **(row | values))
+
+
+async def proposed(engine: AsyncEngine, box: SecretBox, now: int) -> list[Proposed]:
+    produced = await StaleFacts(box)(engine, now)
+    assert produced.skipped is None
+    return produced.proposed
+
+
+async def keys(engine: AsyncEngine, box: SecretBox, now: int) -> set[str]:
+    return {p.dedupe_key for p in await proposed(engine, box, now)}
+
+
+async def stored(engine: AsyncEngine) -> dict[int, dict[str, Any]]:
+    async with engine.connect() as conn:
+        rows = await conn.execute(sa.select(schema.facts))
+        return {row.id: dict(row._mapping) for row in rows}
+
+
+async def revision(engine: AsyncEngine, suggestion_id: int) -> int:
+    async with engine.connect() as conn:
+        found = await get(conn, suggestion_id)
+    assert found is not None
+    return found.revision
+
+
+async def suggestion(engine: AsyncEngine, key: str) -> int:
+    s = schema.suggestions.c
+    async with engine.connect() as conn:
+        return int(
+            (
+                await conn.execute(sa.select(s.id).where(s.kind == KIND, s.dedupe_key == key))
+            ).scalar_one()
+        )
+
+
+async def offered(engine: AsyncEngine, box: SecretBox, now: int, key: str) -> int:
+    await run_producers(engine, now, [StaleFacts(box)])
+    return await suggestion(engine, key)
+
+
+async def refused(engine: AsyncEngine, suggestion_id: int, now_ms: int, sentence: str) -> None:
+    decided = await accept(engine, suggestion_id, await revision(engine, suggestion_id), now_ms)
+    assert (decided.outcome, decided.sentence) == (Outcome.NOT_APPLICABLE, sentence)
+
+
+def listed(name: str) -> tuple[StreamInfo, StreamSnapshot]:
+    info = StreamInfo(
+        key=f"name:{name}",
+        name=name,
+        container_id="0" * 64,
+        image="example/app:1.0",
+        image_id="sha256:" + "ab" * 32,
+        created_ms=0,
+        log_driver="json-file",
+        logs_available=True,
+        ignored=False,
+        tty=False,
+        state=ContainerState(
+            status="running",
+            health=None,
+            restart_count=0,
+            oom_killed=False,
+            exit_code=None,
+            finished_ms=None,
+            started_ms=None,
+        ),
+    )
+    snapshot = StreamSnapshot(
+        restart_count=0,
+        restart_samples=(),
+        unhealthy_since_ms=None,
+        finished_ms=None,
+        container_id=info.container_id,
+        image_id=info.image_id,
+        created_ms=0,
+        status="running",
+        first_seen_ms=0,
+        started_ms=None,
+    )
+    return info, snapshot
+
+
+# --- gone ----------------------------------------------------------------------------------------
+
+
+async def test_a_stream_gone_for_31_days_gets_one_suggestion_for_its_facts(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app", gone=True, last_listed_ms=now - 31 * DAY - 5)
+    first = await fact(seed, source_id=source, stream_id=stream)
+    second = await fact(seed, "It restarts on Sundays.", source_id=source, stream_id=stream)
+    [only] = await proposed(engine, box, now)
+    assert only.dedupe_key == f"stream:{stream}"
+    assert only.proposal == {"delete_facts": [first, second]}
+    assert only.title == "Forget the 2 facts about app"
+    assert only.why == GONE_WHY.format(days=31)
+    assert only.strength == GONE_FIRST + 31
+    assert (only.source_id, only.stream_id) == (source, stream)
+    assert only.evidence == {
+        "stream_id": stream,
+        "last_listed_ms": now - 31 * DAY - 5,
+        "days": 31,
+        "fact_ids": [first, second],
+    }
+
+
+async def test_a_gone_stream_with_one_fact_and_a_long_name(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
+) -> None:
+    source = await seed.source()
+    name = "a" * 100
+    stream = await seed.stream(source, name, gone=True, last_listed_ms=now - 40 * DAY)
+    await fact(seed, source_id=source, stream_id=stream)
+    [only] = await proposed(engine, box, now)
+    assert only.title == f"Forget the fact about {'a' * 79}…"
+
+
+async def test_a_stream_gone_for_29_days_is_left(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app", gone=True, last_listed_ms=now - 29 * DAY)
+    await fact(seed, source_id=source, stream_id=stream)
+    assert await proposed(engine, box, now) == []
+    assert GONE_DAYS == 30
+
+
+# --- unused --------------------------------------------------------------------------------------
+
+
+async def test_unused_waits_for_the_marker(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
+) -> None:
+    await configure(engine, box)
+    later = now + 61 * DAY
+    never = await fact(seed)
+    stale = await fact(seed, "One.", last_used_ms=later - 61 * DAY)
+    await fact(seed, "Two.", last_used_ms=later - 59 * DAY)
+    await fact(seed, "Three.", created_ms=later - 10 * DAY)
+    # The first night with a model only starts the count.
+    assert await proposed(engine, box, now) == []
+    assert await marker(engine) == now
+    assert await keys(engine, box, later) == {f"fact:{never}", f"fact:{stale}"}
+    assert await marker(engine) == now
+    assert UNUSED_DAYS == 60
+
+
+async def test_an_unused_suggestion_says_what_it_would_be_sent_with(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
+) -> None:
+    await configure(engine, box)
+    await set_marker(engine, now - 100 * DAY)
+    source = await seed.source("nas")
+    stream = await seed.stream(source, "app")
+    long_text = "b" * 120
+    hub = await fact(seed, long_text, last_used_ms=now - 70 * DAY)
+    host = await fact(seed, "Host.", source_id=source)
+    own = await fact(seed, "Stream.", source_id=source, stream_id=stream)
+    found = {p.dedupe_key: p for p in await proposed(engine, box, now)}
+    assert set(found) == {f"fact:{hub}", f"fact:{host}", f"fact:{own}"}
+    assert found[f"fact:{hub}"].title == f"Forget “{'b' * 79}…”"
+    assert found[f"fact:{hub}"].why == UNUSED_WHY.format(days=70, scope="the whole hub")
+    assert found[f"fact:{hub}"].strength == 70
+    assert found[f"fact:{hub}"].proposal == {"delete_facts": [hub]}
+    assert (found[f"fact:{hub}"].source_id, found[f"fact:{hub}"].stream_id) == (None, None)
+    assert found[f"fact:{host}"].title == "Forget “Host.”"
+    assert found[f"fact:{host}"].why == UNUSED_WHY.format(days=100, scope="nas")
+    assert (found[f"fact:{host}"].source_id, found[f"fact:{host}"].stream_id) == (source, None)
+    assert found[f"fact:{own}"].why == UNUSED_WHY.format(days=100, scope="app on nas")
+    assert (found[f"fact:{own}"].source_id, found[f"fact:{own}"].stream_id) == (source, stream)
+
+
+@pytest.mark.parametrize("closed", [{"triage": {"preset": None}}, {"dry_run": True}])
+async def test_a_night_without_a_usable_model_deletes_the_marker(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int, closed: dict[str, Any]
+) -> None:
+    await configure(engine, box)
+    fact_id = await fact(seed)
+    assert await proposed(engine, box, now) == []
+    async with engine.begin() as conn:
+        await set_model_settings(conn, closed, box=box)
+    assert await proposed(engine, box, now + 30 * DAY) == []
+    assert await marker(engine) is None
+    await configure(engine, box, dry_run=False)
+    restarted = now + 31 * DAY
+    assert await proposed(engine, box, restarted) == []
+    assert await marker(engine) == restarted
+    assert await proposed(engine, box, now + 61 * DAY) == []
+    assert await keys(engine, box, restarted + 60 * DAY) == {f"fact:{fact_id}"}
+
+
+async def test_no_model_ever_judges_nothing(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
+) -> None:
+    await fact(seed)
+    assert await proposed(engine, box, now) == []
+    assert await marker(engine) is None
+
+
+async def test_a_source_turned_on_again_starts_its_facts_count_again(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
+) -> None:
+    await configure(engine, box)
+    await set_marker(engine, now - 100 * DAY)
+    back = await seed.source("back", enabled=False)
+    held = await fact(seed, source_id=back, stream_id=await seed.stream(back, "app"))
+    own = await fact(seed, "Host.", source_id=back)
+    async with engine.begin() as conn:
+        await store.set_source_enabled(conn, back, True, now - 10 * DAY)
+    always = await fact(seed, "Hub.")
+    assert await keys(engine, box, now) == {f"fact:{always}"}
+    assert await keys(engine, box, now + 51 * DAY) == {
+        f"fact:{always}",
+        f"fact:{held}",
+        f"fact:{own}",
+    }
+
+
+async def test_facts_of_what_is_not_watched_are_not_judged_unused(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
+) -> None:
+    await configure(engine, box)
+    await set_marker(engine, now - 100 * DAY)
+    disabled = await seed.source("off", enabled=False)
+    unreachable = await seed.source("away", unreachable_since_ms=now - DAY)
+    reachable = await seed.source("nas")
+    for source in (disabled, unreachable):
+        await fact(seed, source_id=source)
+        await fact(seed, source_id=source, stream_id=await seed.stream(source, "a"))
+    for stream in (
+        await seed.stream(reachable, "c", ignored=True),
+        await seed.stream(reachable, "d", logs_available=False),
+        await seed.stream(reachable, "e", last_error="It cannot be read."),
+        await seed.stream(reachable, "f", gone=True, last_listed_ms=now - 10 * DAY),
+    ):
+        await fact(seed, source_id=reachable, stream_id=stream)
+    assert await proposed(engine, box, now) == []
+
+
+async def test_the_marker_is_read_and_written_under_the_write_lock(
+    engine: AsyncEngine, box: SecretBox, now: int
+) -> None:
+    await configure(engine, box)
+    seen: list[tuple[int, str]] = []
+
+    def record(conn: Any, cursor: Any, statement: str, *args: Any) -> None:
+        seen.append((id(conn), statement))
+
+    sa.event.listen(engine.sync_engine, "before_cursor_execute", record)
+    try:
+        await proposed(engine, box, now)
+    finally:
+        sa.event.remove(engine.sync_engine, "before_cursor_execute", record)
+    begun = [i for i, (_, statement) in enumerate(seen) if statement == "BEGIN IMMEDIATE"]
+    written = [i for i, (_, statement) in enumerate(seen) if statement.startswith("INSERT")]
+    assert begun and written
+    assert begun[0] < written[0]
+    assert seen[begun[0]][0] == seen[written[0]][0]
+    # Every statement up to the marker's write ran on the locked connection, the gate's reads and
+    # the marker's own read included.
+    assert {conn for conn, _ in seen[begun[0] : written[0] + 1]} == {seen[begun[0]][0]}
+    assert await marker(engine) == now
+
+
+# --- accept and undo -----------------------------------------------------------------------------
+
+
+async def test_accept_deletes_and_undo_puts_the_fact_back_exactly(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
+) -> None:
+    await configure(engine, box)
+    await set_marker(engine, now - 100 * DAY)
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    fact_id = await fact(seed, source_id=source, stream_id=stream, last_used_ms=now - 80 * DAY)
+    before = (await stored(engine))[fact_id]
+    suggestion_id = await offered(engine, box, now, f"fact:{fact_id}")
+    decided = await accept(engine, suggestion_id, await revision(engine, suggestion_id), now)
+    assert decided.outcome is Outcome.DONE
+    assert fact_id not in await stored(engine)
+    undone = await undo(engine, suggestion_id, await revision(engine, suggestion_id), now + 1)
+    assert undone.outcome is Outcome.DONE
+    assert (await stored(engine))[fact_id] == before
+
+
+async def test_accept_and_undo_every_fact_of_a_gone_stream(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app", gone=True, last_listed_ms=now - 40 * DAY)
+    first = await fact(seed, source_id=source, stream_id=stream)
+    second = await fact(seed, "Two.", source_id=source, stream_id=stream)
+    before = await stored(engine)
+    suggestion_id = await offered(engine, box, now, f"stream:{stream}")
+    decided = await accept(engine, suggestion_id, await revision(engine, suggestion_id), now)
+    assert decided.outcome is Outcome.DONE
+    assert await stored(engine) == {}
+    undone = await undo(engine, suggestion_id, await revision(engine, suggestion_id), now + 1)
+    assert undone.outcome is Outcome.DONE
+    assert await stored(engine) == before
+    assert set(before) == {first, second}
+
+
+async def test_undo_restores_a_model_fact_whose_suggestion_has_gone(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
+) -> None:
+    await configure(engine, box)
+    await set_marker(engine, now - 100 * DAY)
+    origin = await seed.suggestion("fact", "source:1:abc")
+    fact_id = await fact(seed, origin="suggestion", suggestion_id=origin)
+    suggestion_id = await offered(engine, box, now, f"fact:{fact_id}")
+    await accept(engine, suggestion_id, await revision(engine, suggestion_id), now)
+    async with engine.begin() as conn:
+        await conn.execute(sa.delete(schema.suggestions).where(schema.suggestions.c.id == origin))
+    undone = await undo(engine, suggestion_id, await revision(engine, suggestion_id), now + 1)
+    assert undone.outcome is Outcome.DONE
+    restored = (await stored(engine))[fact_id]
+    assert (restored["origin"], restored["suggestion_id"]) == ("suggestion", None)
+
+
+async def test_accept_refuses_a_fact_sent_since(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
+) -> None:
+    await configure(engine, box)
+    await set_marker(engine, now - 100 * DAY)
+    fact_id = await fact(seed)
+    suggestion_id = await offered(engine, box, now, f"fact:{fact_id}")
+    async with engine.begin() as conn:
+        await facts_store.mark_used(conn, [fact_id], now + 1)
+    await refused(engine, suggestion_id, now + 2, USED_SINCE)
+    assert fact_id in await stored(engine)
+
+
+async def test_accept_refuses_a_fact_removed_since(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
+) -> None:
+    await configure(engine, box)
+    await set_marker(engine, now - 100 * DAY)
+    fact_id = await fact(seed)
+    suggestion_id = await offered(engine, box, now, f"fact:{fact_id}")
+    async with engine.begin() as conn:
+        assert await facts_store.remove(conn, fact_id)
+    await refused(engine, suggestion_id, now, DELETED_ONE)
+
+
+async def test_accept_refuses_when_a_gone_streams_facts_are_removed(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app", gone=True, last_listed_ms=now - 40 * DAY)
+    fact_id = await fact(seed, source_id=source, stream_id=stream)
+    suggestion_id = await offered(engine, box, now, f"stream:{stream}")
+    async with engine.begin() as conn:
+        assert await facts_store.remove(conn, fact_id)
+    await refused(engine, suggestion_id, now, DELETED_ALL)
+
+
+async def test_accept_refuses_when_the_stream_is_back(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app", gone=True, last_listed_ms=now - 40 * DAY)
+    fact_id = await fact(seed, source_id=source, stream_id=stream)
+    suggestion_id = await offered(engine, box, now, f"stream:{stream}")
+    async with engine.begin() as conn:
+        await store.save_stream(conn, source, *listed("app"), now)
+    await refused(engine, suggestion_id, now, SEEN_AGAIN)
+    assert fact_id in await stored(engine)
+
+
+async def test_accept_refuses_once_the_count_has_started_again(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
+) -> None:
+    await configure(engine, box)
+    await set_marker(engine, now - 100 * DAY)
+    fact_id = await fact(seed)
+    suggestion_id = await offered(engine, box, now, f"fact:{fact_id}")
+    # A night with no usable model deletes the marker, and the fact's time starts again.
+    async with engine.begin() as conn:
+        await set_model_settings(conn, {"dry_run": True}, box=box)
+    await StaleFacts(box)(engine, now + DAY)
+    await refused(engine, suggestion_id, now + DAY, NOT_UNUSED)
+    assert fact_id in await stored(engine)
+
+
+async def test_undo_skips_a_fact_whose_stream_was_deleted(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app", gone=True, last_listed_ms=now - 40 * DAY)
+    fact_id = await fact(seed, source_id=source, stream_id=stream)
+    # Not tied to the stream, since deleting a stream deletes the suggestions about it.
+    suggestion_id = await seed.suggestion(
+        KIND, f"stream:{stream}", proposal={"delete_facts": [fact_id]}
+    )
+    await accept(engine, suggestion_id, await revision(engine, suggestion_id), now)
+    async with engine.begin() as conn:
+        await conn.execute(sa.delete(schema.streams).where(schema.streams.c.id == stream))
+    undone = await undo(engine, suggestion_id, await revision(engine, suggestion_id), now + 1)
+    assert (undone.outcome, undone.sentence) == (Outcome.NOT_APPLICABLE, UNDO_GONE)
+    assert await stored(engine) == {}
+
+
+async def test_undo_skips_a_fact_whose_source_was_deleted(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
+) -> None:
+    await configure(engine, box)
+    await set_marker(engine, now - 100 * DAY)
+    source = await seed.source()
+    hub = await fact(seed, "Hub.")
+    own = await fact(seed, source_id=source)
+    suggestion_id = await seed.suggestion(KIND, "fact:mixed", proposal={"delete_facts": [hub, own]})
+    decided = await accept(engine, suggestion_id, await revision(engine, suggestion_id), now)
+    assert decided.outcome is Outcome.DONE
+    async with engine.begin() as conn:
+        await conn.execute(sa.delete(schema.sources).where(schema.sources.c.id == source))
+    undone = await undo(engine, suggestion_id, await revision(engine, suggestion_id), now + 1)
+    assert undone.outcome is Outcome.DONE
+    assert set(await stored(engine)) == {hub}
+
+
+def test_registered() -> None:
+    found = [p for p in registry.producers(BOX) if isinstance(p, StaleFacts)]
+    assert len(found) == 1
+    [producer] = found
+    assert (producer.name, producer.kind, producer.timeout_s, producer.retires) == (
+        "stale_facts",
+        "stale_fact",
+        300,
+        True,
+    )
+    assert KIND == "stale_fact"
+    assert SINCE == "learning.facts_sendable_since_ms"
+    assert isinstance(APPLIERS[KIND], FactDeletion)
