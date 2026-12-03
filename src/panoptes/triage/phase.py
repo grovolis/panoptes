@@ -1004,10 +1004,11 @@ async def _attempt(sender: _Sender, request: _Request) -> dict[int, GroupVerdict
     except Exception:
         await _settle_call(sender, call_id, "error", None, body, reserved)
         raise
-    await _mark_facts_used(sender, built.fact_ids)
     answer = _read(reply, built)
     outcome = reply.stop if reply.stop != "done" else ("ok" if answer is not None else "invalid")
     await _settle_call(sender, call_id, outcome, reply.usage, body, reserved)
+    # After the settling, so that a failure here can never leave a call reserved.
+    await _mark_facts_used(sender, built.fact_ids)
     if answer is None:
         raise _Unusable
     return answer

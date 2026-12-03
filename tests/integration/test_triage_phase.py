@@ -2035,6 +2035,21 @@ async def test_a_fact_that_cannot_be_stamped_does_not_fail_the_call(
     assert "could not be marked as sent" in caplog.text
 
 
+async def test_a_failure_stamping_the_facts_leaves_the_call_settled(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await world.configure()
+    await four_facts(world)
+
+    async def broken(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("synthetic")
+
+    monkeypatch.setattr(facts_store, "mark_used", broken)
+    await world.run(T0 + 5 * MIN)
+    [call] = await world.rows(schema.model_calls)
+    assert call.outcome == "ok"
+
+
 async def test_every_part_of_a_split_request_carries_the_facts(world: World) -> None:
     await world.volume("thorough")
     await world.configure()
