@@ -259,6 +259,23 @@ class Placeholders:
 
         return _TOKEN.sub(value, text)
 
+    def reveal_in_words(self, text: str) -> str:
+        """`reveal`, but a token this request handed out is restored even inside a word: a
+        source name is hidden wherever it runs into other words ("spins" goes as `shost-1ns`), and
+        text that is kept must read as it was written. Not for triage's verdicts, where a token
+        the model made up beside other letters stays as it is."""
+        if not self._used or not text:
+            return text
+        # Longest first, and never followed by a digit, so that `host-1` is not read in `host-10`.
+        ordered = sorted(self._used, key=len, reverse=True)
+        # One group for each token, so that what matched is known by its group and not by its
+        # case, which IGNORECASE folds further than `lower` does (the long s matches `s`).
+        pattern = re.compile(
+            "(?:" + "|".join(f"({re.escape(token)})" for token in ordered) + r")(?!\d)",
+            re.IGNORECASE,
+        )
+        return pattern.sub(lambda match: self._used[ordered[(match.lastindex or 1) - 1]][1], text)
+
     @property
     def used(self) -> Mapping[str, tuple[str, str]]:
         """Token to (kind, value), for those handed out so far."""
