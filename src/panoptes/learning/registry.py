@@ -5,8 +5,9 @@ from panoptes.learning.forgetting import FORGETTING
 from panoptes.learning.producers import Producer
 from panoptes.learning.rhythms import RHYTHMS
 from panoptes.learning.stale_facts import StaleFacts
+from panoptes.learning.upgrades import Upgrades
 
 
 def producers(box: SecretBox) -> tuple[Producer, ...]:
     """The producers a night runs, in order. The box is for those that call a model."""
-    return (FORGETTING, CALIBRATION, RHYTHMS, StaleFacts(box), Decisions(box))
+    return (FORGETTING, CALIBRATION, RHYTHMS, StaleFacts(box), Decisions(box), Upgrades(box))

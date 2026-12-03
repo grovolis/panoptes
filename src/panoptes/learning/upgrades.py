@@ -1,26 +1,88 @@
-"""Relearning after an upgrade: noticing a stream's upgrades and judging which log patterns came
-or went in the day after, against the week before."""
+"""Relearning after an upgrade: noticing a stream's upgrades, judging which log patterns came or
+went in the day after, against the week before, and asking a model which facts about the stream
+the upgrade makes or ends, offered to the owner one by one.
 
+The patterns are text from logs, so a crafted line can steer what the model proposes. Nothing it
+proposes is kept without the owner's acceptance, an added fact must pass `model_problem` before it
+is even offered, and a removal can name only one of the stream's own facts, which the owner reads
+in full before deciding."""
+
+import contextlib
+import functools
+import hashlib
 import json
-from collections.abc import Mapping
+import logging
+import time
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
-from sqlalchemy import ColumnElement, Text, and_, case, cast, func, select
-from sqlalchemy.ext.asyncio import AsyncConnection
+from sqlalchemy import ColumnElement, Text, and_, case, cast, delete, func, select, update
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from panoptes.crypto import SecretBox
 from panoptes.db.schema import (
+    facts,
     issue_hours,
     issues,
     settings,
+    sources,
     stream_changes,
     stream_read_hours,
     streams,
+    suggestions,
 )
-from panoptes.learning.calls import int_or_none
-from panoptes.learning.decisions import _stream_open
-from panoptes.learning.upgrades_request import MAX_PATTERNS
+from panoptes.learning.calls import (
+    DEADLINE_MARGIN_S,
+    ModelCalls,
+    Stop,
+    Wording,
+    closed_sentence,
+    in_turn,
+    int_or_none,
+    write_locked,
+)
+from panoptes.learning.decisions import KIND as FACT_KIND
+from panoptes.learning.decisions import REFUSED, FactAddition, _stream_open
+from panoptes.learning.decisions_request import clean_fact, model_problem
+from panoptes.learning.forgetting import _cut
+from panoptes.learning.producers import Produced
+from panoptes.learning.stale_facts import FactDeletion
+from panoptes.learning.upgrades_request import (
+    MAX_CHANGES,
+    MAX_PATTERNS,
+    BuiltUpgrade,
+    build_upgrade_request,
+    parse_changes,
+)
+from panoptes.model.base import Provider
+from panoptes.model.spend import Gate, triage_gate
+from panoptes.pipeline.redact import Redactor
+from panoptes.store import facts as facts_store
+from panoptes.store.facts import normalised
+from panoptes.store.secrets import held_secrets
 from panoptes.store.settings import get_pipeline_settings, set_setting
+from panoptes.store.suggestions import (
+    APPLIERS,
+    NotApplicable,
+    Proposed,
+    Status,
+    Suggestion,
+    offer_counted,
+    room,
+)
+from panoptes.store.triage import source_names
+from panoptes.triage import phase
+from panoptes.triage.privacy import (
+    Placeholders,
+    TooManyPlaceholders,
+    build_hidden,
+    prepare_placeholders,
+)
+
+logger = logging.getLogger(__name__)
 
 KIND = "upgrade"
 # {stream id: the highest change id decided}.
@@ -32,6 +94,59 @@ KEEP_DAYS = 14
 READ_SHARE = 0.8
 GONE_MIN_DAYS = 3
 UPGRADE_KINDS = ("image_changed", "updated")
+JOB = "learning"
+# One request a ripe upgrade, each up to the model's time-out, one after another.
+UPGRADES_SECONDS = 1800.0
+
+ADD_WHY = (
+    "Suggested by the model after {stream} on {host} was upgraded, from {changed} in the day "
+    "after. If you accept, triage can be told it when it assesses problems of {stream} on {host}."
+)
+REMOVE_WHY = (
+    "Suggested by the model after {stream} on {host} was upgraded, from {changed} in the day "
+    "after, as a fact that may no longer hold. If you accept, triage is no longer told it."
+)
+NO_MODEL = (
+    "Relearning after upgrades needs a model that Panoptes can call. Check the Model providers "
+    "page."
+)
+DRY_RUN = "Relearning after upgrades is paused while dry run is on."
+CAPPED = "Relearning after upgrades waits while the monthly spending cap is reached."
+SKIPPED = (
+    "Relearning after upgrades needs two weeks of history. Keep runs, deliveries and model calls, "
+    "and a resolved issue's history, for at least 14 days on the Watching page."
+)
+UPGRADED_AGAIN = (
+    "This stream has been upgraded again since this was suggested, so nothing was changed."
+)
+REMOVED = "This fact has already been removed."
+CHANGED = "This fact has been edited since this was suggested, so it has been kept."
+
+WORDING = Wording(
+    one_unanswerable=(
+        "The model provider could not answer about an upgrade (%s); the other upgrades are still "
+        "asked."
+    ),
+    unreachable=(
+        "The model provider could not be reached (%s), so relearning after upgrades stopped for "
+        "the night."
+    ),
+    spend_busy="The record of spending was busy, so no upgrade was sent to relearn from.",
+    capped="The monthly spending cap left no room to relearn after upgrades.",
+    unreadable="The model's answer about an upgrade could not be read.",
+    out_of_time=(
+        "Relearning after upgrades ran out of time; the upgrades left wait for a later night."
+    ),
+    room_used=(
+        "Today's suggested fact changes are already offered; the upgrades left wait for a later "
+        "night."
+    ),
+    skips_in_a_row=(
+        "The model provider refused more than one upgrade in a row, so relearning after upgrades "
+        "stopped for the night."
+    ),
+    one_failed="relearning after an upgrade",
+)
 
 _HOUR_MS = 3_600_000
 _DAY_MS = 24 * _HOUR_MS
@@ -271,3 +386,424 @@ def changed_words(new: int, gone: int) -> str:
     if new:
         return made
     return "1 log pattern gone" if gone == 1 else f"{gone} log patterns gone"
+
+
+def _highest(change_ids: object) -> int | None:
+    if not isinstance(change_ids, list):
+        return None
+    ids = [found for value in change_ids if (found := int_or_none(value)) is not None]
+    return max(ids) if ids else None
+
+
+def _waiting(judged: Sequence[Judged]) -> tuple[dict[int, int], list[Judged], int]:
+    """The markers that move without a request, the chains to ask about, oldest first, and how
+    many lapsed. A stream's later chains wait behind one still to be asked about, so that its
+    marker never passes a change that was not decided."""
+    decided: dict[int, int] = {}
+    asking: list[Judged] = []
+    held: set[int] = set()
+    lapsed = 0
+    for one in judged:
+        stream_id = one.chain.stream_id
+        if stream_id in held:
+            continue
+        if one.verdict == "changed":
+            asking.append(one)
+            held.add(stream_id)
+            continue
+        lapsed += one.verdict == "lapsed"
+        decided[stream_id] = max(one.chain.change_ids)
+    return decided, asking, lapsed
+
+
+class Upgrades:
+    name = "upgrades"
+    kind = KIND
+    timeout_s = UPGRADES_SECONDS
+    # A night judges only the upgrades past each stream's marker, so it says nothing of what it
+    # offered before. Its changes are offered as it goes, each chain's with its marker.
+    retires = False
+
+    def __init__(self, box: SecretBox) -> None:
+        self.box = box
+        self.clock: Callable[[], float] = time.monotonic
+
+    async def __call__(self, engine: AsyncEngine, now_ms: int) -> Produced:
+        deadline = self.clock() + self.timeout_s
+        async with engine.connect() as conn:
+            if not await retained(conn):
+                return Produced(skipped=SKIPPED)
+            held_markers = await read_markers(conn)
+            judged = [
+                await judge(conn, chain, now_ms)
+                for chain in await ripe_chains(conn, held_markers, now_ms)
+            ]
+        decided, asking, lapsed = _waiting(judged)
+        if decided:
+            async with write_locked(engine) as conn:
+                await advance(conn, decided)
+        if lapsed:
+            logger.info(
+                "%d upgrade%s lapsed before the model could be asked about %s.",
+                lapsed,
+                "" if lapsed == 1 else "s",
+                "it" if lapsed == 1 else "them",
+            )
+        if not asking:
+            return Produced()
+        async with engine.connect() as conn:
+            gate = await triage_gate(conn, self.box, now_ms)
+            if not gate.available:
+                return Produced(
+                    skipped=closed_sentence(gate, no_model=NO_MODEL, dry_run=DRY_RUN, capped=CAPPED)
+                )
+            held = await held_secrets(conn, self.box)
+            names = await source_names(conn)
+        if gate.preset is None or gate.job is None or gate.model is None:
+            raise ValueError("The gate names no provider.")
+        night = _Night(
+            engine,
+            gate,
+            gate.model,
+            # Made as triage makes it, so that a test that stands in for one stands in for both.
+            phase.build_provider(gate.preset, gate.job, gate.key),
+            Redactor(literals=held.whole, token_literals=held.parts),
+            names,
+            now_ms,
+        )
+        needed = gate.settings.timeout_seconds + DEADLINE_MARGIN_S
+
+        async def has_room() -> bool:
+            async with engine.connect() as conn:
+                return await room(conn, KIND, now_ms) != 0
+
+        try:
+            await in_turn(
+                asking,
+                night.ask,
+                clock=self.clock,
+                deadline=deadline,
+                needed=needed,
+                has_room=has_room,
+                wording=WORDING,
+            )
+        finally:
+            with contextlib.suppress(Exception):
+                await night.provider.aclose()
+        return Produced()
+
+
+@dataclass(frozen=True)
+class _Stream:
+    host: str
+    name: str
+    image: str
+
+
+class _Night:
+    def __init__(
+        self,
+        engine: AsyncEngine,
+        gate: Gate,
+        model: str,
+        provider: Provider,
+        redactor: Redactor,
+        names: Sequence[str],
+        now_ms: int,
+    ) -> None:
+        self.engine = engine
+        self.gate = gate
+        self.model = model
+        self.provider = provider
+        self.redactor = redactor
+        self.names = names
+        self.now_ms = now_ms
+        self.calls = ModelCalls(engine, gate, provider, now_ms, job=JOB, wording=WORDING)
+
+    async def ask(self, judged: Judged) -> None:
+        """Send one chain's request and offer the changes it gives. Raises `Stop` when nothing
+        more is to be sent, and `Skip` when this request failed in a way that may be its own."""
+        chain = judged.chain
+        async with self.engine.connect() as conn:
+            # Read again, since a chain asked before this one may have taken some of it.
+            left = await room(conn, KIND, self.now_ms)
+            if left == 0:
+                raise Stop
+            row = (
+                await conn.execute(
+                    select(sources.c.name.label("host"), streams.c.name, streams.c.image)
+                    .join(sources, sources.c.id == streams.c.source_id)
+                    .where(streams.c.id == chain.stream_id)
+                )
+            ).one_or_none()
+            if row is None:
+                return
+            held_facts = await facts_store.all_facts(conn)
+        stream = _Stream(row.host, row.name, row.image)
+        build = functools.partial(
+            build_upgrade_request,
+            source=stream.host,
+            stream_name=stream.name,
+            image=stream.image,
+            chain=chain,
+            facts=held_facts,
+            new=judged.new,
+            gone=judged.gone,
+            most=min(left, MAX_CHANGES),
+            model=self.model,
+            timeout_s=float(self.gate.settings.timeout_seconds),
+            redactor=self.redactor,
+            hide_names=self.names,
+        )
+        placeholders: Placeholders | None = None
+        if self.gate.settings.privacy != "strict":
+            built = build()
+        else:
+            try:
+                # Numbered and committed before anything is sent, as triage's are.
+                built, placeholders = await build_hidden(
+                    self.engine, build, prepare_placeholders, now_ms=self.now_ms
+                )
+            except TooManyPlaceholders:
+                logger.warning(
+                    "There were too many addresses and hostnames to hide, so an upgrade was not "
+                    "sent to relearn from."
+                )
+                return
+        found, call_id = await self.calls.send(
+            built.request, functools.partial(parse_changes, labels=built.labels, most=built.most)
+        )
+        adds, removes = found or ([], [])
+        try:
+            await self._keep(judged, stream, built, adds, removes, call_id, placeholders)
+        except OperationalError:
+            logger.warning(
+                "What an upgrade taught could not be recorded, so relearning stopped for the "
+                "night; it is asked about again on a later night."
+            )
+            # The database would most likely refuse the next upgrade's answer too, after it had
+            # been paid for.
+            raise Stop from None
+
+    async def _keep(
+        self,
+        judged: Judged,
+        stream: _Stream,
+        built: BuiltUpgrade,
+        adds: Sequence[str],
+        removes: Sequence[int],
+        call_id: int,
+        placeholders: Placeholders | None,
+    ) -> None:
+        """Offer the changes that pass the checks and move the stream's marker, in one
+        transaction, so that a night stopped between two upgrades keeps what the first was paid
+        for."""
+        chain = judged.chain
+        highest = max(chain.change_ids)
+        refused: Counter[str] = Counter()
+        proposed: list[Proposed] = []
+        async with write_locked(self.engine) as conn:
+            still = await conn.scalar(
+                select(streams.c.id).where(streams.c.id == chain.stream_id, _stream_open())
+            )
+            if still is None:
+                await advance(conn, {chain.stream_id: highest})
+                return
+            # A newer upgrade replaces what an earlier one's suggestions were about.
+            await _expire_earlier(conn, chain.stream_id, highest, self.now_ms)
+            already = await _open_texts(conn, chain.stream_id)
+            evidence = {
+                "source_id": chain.source_id,
+                "stream_id": chain.stream_id,
+                "change_ids": list(chain.change_ids),
+                "first_ms": chain.first_ms,
+                "last_ms": chain.last_ms,
+                "new": judged.new_total,
+                "gone": judged.gone_total,
+                "new_issue_ids": [p.issue_id for p in judged.new],
+                "gone_issue_ids": [p.issue_id for p in judged.gone],
+                "call_id": call_id,
+            }
+            changed = changed_words(judged.new_total, judged.gone_total)
+            words = {"stream": _cut(stream.name), "host": _cut(stream.host), "changed": changed}
+            for raw in adds:
+                # Revealed before the check, so that the length and the secrets are judged on
+                # what would be stored.
+                text = raw if placeholders is None else placeholders.reveal_in_words(raw)
+                problem = model_problem(text, self.redactor)
+                if problem is not None:
+                    refused[problem] += 1
+                    continue
+                text = clean_fact(text)
+                same = normalised(text)
+                if same in already or await facts_store.exists_same(
+                    conn, text, chain.source_id, chain.stream_id
+                ):
+                    continue
+                already.add(same)
+                digest = hashlib.sha256(same.encode()).hexdigest()[:16]
+                proposed.append(
+                    Proposed(
+                        dedupe_key=f"stream:{chain.stream_id}:{digest}",
+                        title=f"Remember a fact about {words['stream']}",
+                        why=ADD_WHY.format(**words),
+                        # The fact is only ever in the proposal; the title and why are
+                        # Panoptes's own words.
+                        proposal={
+                            "action": "add",
+                            "text": text,
+                            "source_id": chain.source_id,
+                            "stream_id": chain.stream_id,
+                        },
+                        evidence=evidence,
+                        strength=0,
+                        source_id=chain.source_id,
+                        stream_id=chain.stream_id,
+                    )
+                )
+            for fact_id in removes:
+                current = await conn.scalar(
+                    select(facts.c.text).where(
+                        facts.c.id == fact_id, facts.c.stream_id == chain.stream_id
+                    )
+                )
+                sent = built.sent_texts.get(fact_id)
+                # The owner may have edited or removed it while the request was out, and a
+                # removal is offered only of the words the model was shown.
+                if current is None or current != sent:
+                    continue
+                proposed.append(
+                    Proposed(
+                        dedupe_key=f"fact:{fact_id}",
+                        title=f"Forget “{_cut(current)}”",
+                        why=REMOVE_WHY.format(**words),
+                        proposal={
+                            "action": "remove",
+                            "fact_id": fact_id,
+                            "text": current,
+                            "source_id": chain.source_id,
+                            "stream_id": chain.stream_id,
+                        },
+                        evidence=evidence,
+                        strength=0,
+                        source_id=chain.source_id,
+                        stream_id=chain.stream_id,
+                    )
+                )
+            outcome = await offer_counted(conn, KIND, proposed, self.now_ms)
+            if outcome.crowded:
+                # Left where it was, the marker has the upgrade asked about again on a later
+                # night while it is less than three days old.
+                logger.info(
+                    "Today's room for suggested fact changes ran out, so an upgrade waits for a "
+                    "later night."
+                )
+            else:
+                # Moved whatever the answer, so that a reply that cannot be used is not paid for
+                # again each night.
+                await advance(conn, {chain.stream_id: highest})
+        if refused:
+            # Counts and fixed words only: the text may have been steered by a log line.
+            total = sum(refused.values())
+            logger.info(
+                "Left out %d fact%s the model proposed after an upgrade: %s.",
+                total,
+                "" if total == 1 else "s",
+                ", ".join(f"{reason} {n}" for reason, n in sorted(refused.items())),
+            )
+
+
+async def _expire_earlier(conn: AsyncConnection, stream_id: int, highest: int, now_ms: int) -> None:
+    rows = await conn.execute(
+        select(suggestions.c.id, suggestions.c.evidence).where(
+            suggestions.c.kind == KIND,
+            suggestions.c.status == Status.OPEN,
+            suggestions.c.stream_id == stream_id,
+        )
+    )
+    earlier = [
+        row.id
+        for row in rows
+        if isinstance(row.evidence, dict)
+        and (held := _highest(row.evidence.get("change_ids"))) is not None
+        and held < highest
+    ]
+    if earlier:
+        await conn.execute(
+            update(suggestions)
+            .where(suggestions.c.id.in_(earlier))
+            .values(status=Status.EXPIRED, decided_ms=now_ms, revision=suggestions.c.revision + 1)
+        )
+
+
+async def _open_texts(conn: AsyncConnection, stream_id: int) -> set[str]:
+    """The normalised text of every open suggestion that would add a fact to the stream."""
+    rows = await conn.execute(
+        select(suggestions.c.kind, suggestions.c.proposal).where(
+            suggestions.c.kind.in_((KIND, FACT_KIND)), suggestions.c.status == Status.OPEN
+        )
+    )
+    found: set[str] = set()
+    for row in rows:
+        proposal = row.proposal
+        if (
+            isinstance(proposal, dict)
+            and isinstance(proposal.get("text"), str)
+            and int_or_none(proposal.get("stream_id")) == stream_id
+            and (row.kind == FACT_KIND or proposal.get("action") == "add")
+        ):
+            found.add(normalised(proposal["text"]))
+    return found
+
+
+_ADD = FactAddition()
+_DELETE = FactDeletion()
+
+
+class UpgradeChange:
+    async def apply(
+        self, conn: AsyncConnection, suggestion: Suggestion, now_ms: int
+    ) -> dict[str, Any]:
+        proposal = suggestion.proposal
+        stream_id = int_or_none(proposal.get("stream_id"))
+        highest = _highest(suggestion.evidence.get("change_ids"))
+        if stream_id is not None and highest is not None:
+            again = await conn.scalar(
+                select(stream_changes.c.id).where(
+                    stream_changes.c.stream_id == stream_id,
+                    stream_changes.c.kind.in_(UPGRADE_KINDS),
+                    stream_changes.c.id > highest,
+                )
+            )
+            # The suggestion was made of the day after the upgrade it names; after another, what
+            # it says may no longer be so.
+            if again is not None:
+                raise NotApplicable(UPGRADED_AGAIN)
+        action = proposal.get("action")
+        if action == "add":
+            return await _ADD.apply(conn, suggestion, now_ms)
+        if action != "remove":
+            raise NotApplicable(REFUSED)
+        fact_id, text = int_or_none(proposal.get("fact_id")), proposal.get("text")
+        if fact_id is None or not isinstance(text, str):
+            raise NotApplicable(REFUSED)
+        row = (await conn.execute(select(facts).where(facts.c.id == fact_id))).one_or_none()
+        if row is None:
+            raise NotApplicable(REMOVED)
+        # The owner decided on the words the card showed; a fact rewritten since is one they
+        # have not been asked about.
+        if row.text != text or row.stream_id != stream_id:
+            raise NotApplicable(CHANGED)
+        await conn.execute(delete(facts).where(facts.c.id == fact_id))
+        return {"facts": [dict(row._mapping)]}
+
+    async def undo(
+        self, conn: AsyncConnection, suggestion: Suggestion, applied: dict[str, Any], now_ms: int
+    ) -> None:
+        if suggestion.proposal.get("action") == "add":
+            await _ADD.undo(conn, suggestion, applied, now_ms)
+        else:
+            await _DELETE.undo(conn, suggestion, applied, now_ms)
+
+
+APPLIERS[KIND] = UpgradeChange()
