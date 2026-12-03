@@ -571,6 +571,51 @@ async def test_accept_refuses_gone_stream_and_existing_hours(
     assert len(await rows(engine)) == 1
 
 
+@pytest.mark.parametrize("change", [{"ignored": True}, {"pin": "ignore", "pin_origin": "owner"}])
+async def test_accept_refuses_a_stream_ignored_since(
+    engine: AsyncEngine, seed: Seed, now: int, change: dict[str, Any]
+) -> None:
+    _, stream, suggestion_id = await offered(engine, seed, now)
+    await seed.update(schema.streams, stream, **change)
+    await refused(engine, suggestion_id, now, STALE)
+    assert await rows(engine) == []
+
+
+def utc(year: int, month: int, day: int, hour: int) -> int:
+    return int(datetime(year, month, day, hour, tzinfo=UTC).timestamp() * 1000)
+
+
+async def test_a_window_over_the_clocks_going_forward(engine: AsyncEngine) -> None:
+    # 28 March 2027 has no 02:00 in London, so the job at 02:00 local skips it; before it 02:00
+    # local is 02:00 UTC, and after it 01:00 UTC.
+    now = utc(2027, 3, 31, 3)
+    seed = Seed(engine, now)
+    await zone(engine, "Europe/London")
+    await kept_since(engine, now - 30 * DAY)
+    bursts = [utc(2027, 3, day, 2) for day in (24, 25, 26, 27)]
+    bursts += [utc(2027, 3, day, 1) for day in (29, 30)]
+    await rhythm(seed, now, bursts)
+    [only] = await proposed(engine, now)
+    assert only.proposal == {"weekdays": 127, "start_minute": 90, "minutes": 120}
+    assert only.evidence["days"] == 6
+
+
+@pytest.mark.parametrize("both", [True, False])
+async def test_a_window_over_the_clocks_going_back(engine: AsyncEngine, both: bool) -> None:
+    # 01:00 comes twice in London on 31 October 2027, at 00:00 and 01:00 UTC, and is one day's.
+    now = utc(2027, 11, 3, 3)
+    seed = Seed(engine, now)
+    await zone(engine, "Europe/London")
+    await kept_since(engine, now - 30 * DAY)
+    bursts = [utc(2027, 10, day, 0) for day in (27, 28, 29, 30)] + [utc(2027, 10, 31, 1)]
+    if both:
+        bursts.append(utc(2027, 10, 31, 0))
+    await rhythm(seed, now, bursts)
+    [only] = await proposed(engine, now)
+    assert only.proposal == {"weekdays": 127, "start_minute": 30, "minutes": 120}
+    assert only.evidence["days"] == 5
+
+
 async def test_undo_after_the_owner_removed_them(engine: AsyncEngine, seed: Seed, now: int) -> None:
     _, _, suggestion_id = await offered(engine, seed, now)
     decided = await accept(engine, suggestion_id, await revision(engine, suggestion_id), now)

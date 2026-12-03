@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, tzinfo
 from typing import Any
 
-from sqlalchemy import Text, and_, cast, delete, exists, or_, select
+from sqlalchemy import ColumnElement, Text, and_, cast, delete, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.db.schema import (
@@ -316,8 +316,8 @@ def _clock(minute: int) -> str:
     return f"{minute // 60:02d}:{minute % 60:02d}"
 
 
-def _proposed(stream: Any, rhythm: _Rhythm) -> Proposed:
-    name = _cut(stream.name)
+def _proposed(stream_id: int, source_id: int, stream_name: str, rhythm: _Rhythm) -> Proposed:
+    name = _cut(stream_name)
     proposal = rhythm.proposal
     start = _clock(proposal["start_minute"])
     end = _clock(proposal["start_minute"] + proposal["minutes"])
@@ -325,7 +325,7 @@ def _proposed(stream: Any, rhythm: _Rhythm) -> Proposed:
     b = _clock(rhythm.slot_minute + rhythm.hours * 60)
     n = rhythm.count
     evidence: dict[str, Any] = {
-        "stream_id": stream.id,
+        "stream_id": stream_id,
         "rhythm": "weekly" if rhythm.weekly else "daily",
         "slot_start_minute": rhythm.slot_minute,
         "slot_hours": rhythm.hours,
@@ -352,14 +352,26 @@ def _proposed(stream: Any, rhythm: _Rhythm) -> Proposed:
         strength = n / DAILY_MIN
     evidence["outside_share"] = rhythm.outside_share
     return Proposed(
-        dedupe_key=f"stream:{stream.id}",
+        dedupe_key=f"stream:{stream_id}",
         title=title,
         why=why,
         proposal=proposal,
         evidence=evidence,
         strength=strength,
-        source_id=stream.source_id,
-        stream_id=stream.id,
+        source_id=source_id,
+        stream_id=stream_id,
+    )
+
+
+def _in_scope() -> ColumnElement[bool]:
+    """The streams the producer suggests quiet hours for, which Accept asks about again."""
+    s, q = streams.c, quiet_hours.c
+    return and_(
+        s.gone.is_(False),
+        s.ignored.is_(False),
+        s.pin.is_distinct_from("ignore"),
+        # Hours the owner or an earlier suggestion set are never added to.
+        ~exists().where(or_(q.stream_id == s.id, q.source_id == s.source_id)),
     )
 
 
@@ -377,21 +389,19 @@ class Rhythms:
             judged = await _judge(conn, now_ms, zone)
             if not judged:
                 return Produced()
-            s, q = streams.c, quiet_hours.c
+            s = streams.c
             rows = await conn.execute(
                 select(s.id, s.source_id, s.name)
-                .where(
-                    s.id.in_(list(judged)),
-                    s.gone.is_(False),
-                    s.ignored.is_(False),
-                    s.pin.is_distinct_from("ignore"),
-                    # Hours the owner or an earlier suggestion set are never added to.
-                    ~exists().where(or_(q.stream_id == s.id, q.source_id == s.source_id)),
-                )
+                .where(s.id.in_(list(judged)), _in_scope())
                 .order_by(s.id)
             )
-            found = list(rows)
-        return Produced(proposed=[_proposed(stream, judged[stream.id]) for stream in found])
+            found = [(stream_id, source_id, name) for stream_id, source_id, name in rows]
+        return Produced(
+            proposed=[
+                _proposed(stream_id, source_id, name, judged[stream_id])
+                for stream_id, source_id, name in found
+            ]
+        )
 
 
 RHYTHMS = Rhythms()
@@ -410,6 +420,9 @@ class SetQuietHours:
             raise NotApplicable(GONE)
         if await hours_store.for_scope(conn, found.source_id, stream_id):
             raise NotApplicable(ALREADY)
+        # Ignored or pinned to ignore since the night it was suggested.
+        if (await conn.execute(select(s.id).where(s.id == stream_id, _in_scope()))).first() is None:
+            raise NotApplicable(STALE)
         # The producer's own question, asked again now: the stream's rhythm, the digest's zone or
         # the retention may have changed since the night it was asked, and a skipped producer
         # leaves its suggestions open. Accept only reads the nightly mark of kept history.
