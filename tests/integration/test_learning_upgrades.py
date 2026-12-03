@@ -416,6 +416,54 @@ async def test_the_hour_holding_an_upgrade_off_the_hour_counts_as_after(
     assert [(p.title, p.weight) for p in judged.new] == [("right after", 4)]
 
 
+async def indexed(
+    seed: Seed, stream: int, fingerprint: str, first_seen_ms: int, last_seen_ms: int | None = None
+) -> None:
+    """A row of the stream's pattern index, which counts every line by the time it was logged."""
+    await seed.put(
+        schema.patterns,
+        stream_id=stream,
+        fingerprint=fingerprint,
+        level=30,
+        count=1,
+        first_seen_ms=first_seen_ms,
+        last_seen_ms=first_seen_ms if last_seen_ms is None else last_seen_ms,
+    )
+
+
+async def test_a_pattern_indexed_before_the_upgrade_is_not_new(seed: Seed, now: int) -> None:
+    source, stream = await watched(seed, now)
+    at = now - 25 * H
+    await change(seed, stream, at)
+    # Logged before the change but past the cap on new issues, it became one only after.
+    await pattern(seed, source, stream, "capped", at + H, [at + H])
+    await indexed(seed, stream, "log:capped", at - 5 * H, at + H)
+    # The overflow row counts patterns past the cap on the index, and is no pattern's own.
+    await pattern(seed, source, stream, "fresh", at + 2 * H, [at + 2 * H])
+    await indexed(seed, stream, "overflow", at - 9 * DAY, at + 2 * H)
+
+    judged = await judged_one(seed.engine, now)
+
+    assert [p.title for p in judged.new] == ["fresh"]
+
+
+async def test_a_pattern_indexed_in_the_hour_holding_the_upgrade_is_still_new(
+    seed: Seed, now: int
+) -> None:
+    source, stream = await watched(seed, now)
+    at = now - 25 * H + 10 * MIN
+    held = at // H * H
+    await change(seed, stream, at)
+    await pattern(seed, source, stream, "hour before", at + H, [at + H])
+    await indexed(seed, stream, "log:hour before", held - 1)
+    await pattern(seed, source, stream, "same hour", at + H, [at + H])
+    await indexed(seed, stream, "log:same hour", held)
+
+    judged = await judged_one(seed.engine, now)
+
+    assert [p.title for p in judged.new] == ["same hour"]
+
+
 async def no_history_after(seed: Seed, now: int, **values: Any) -> tuple[int, int]:
     source = await seed.source()
     stream = await seed.stream(source, "app", **({"first_seen_ms": now - 10 * DAY} | values))

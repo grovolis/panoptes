@@ -41,6 +41,7 @@ from panoptes.db.schema import (
     issue_events,
     issue_hours,
     issues,
+    patterns,
     settings,
     sources,
     stream_changes,
@@ -379,12 +380,25 @@ async def judge(conn: AsyncConnection, chain: Chain, now_ms: int) -> Judged:
         ),
         0,
     )
+    p = patterns.c
+    # The pattern index counts every line by when it was logged, those of a pattern that reached
+    # no issue then, past the cap on new issues, included. A log issue's key is its fingerprint;
+    # the overflow row, which no fingerprint can match, stands for patterns past the cap on the
+    # index, which only the hours can then judge.
+    indexed_before = exists().where(
+        p.stream_id == i.stream_id, p.fingerprint == i.key, p.first_seen_ms < first_hour
+    )
     new = [
         Pattern(row.id, row.title, row.topic, _summary(row.summary), int(row.times))
         for row in await conn.execute(
             select(i.id, i.title, i.topic, summary.label("summary"), times.label("times"))
             .outerjoin(issue_hours, ih.issue_id == i.id)
-            .where(counted, i.first_seen_ms >= chain.first_ms, i.first_seen_ms < after_hi)
+            .where(
+                counted,
+                ~indexed_before,
+                i.first_seen_ms >= chain.first_ms,
+                i.first_seen_ms < after_hi,
+            )
             .group_by(i.id)
             # An issue is made by the pass that first reads its lines, which may be lines logged
             # before the change: a backlog read after downtime, or the old version's last words.
