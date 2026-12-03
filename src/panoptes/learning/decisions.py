@@ -6,13 +6,15 @@ owner's acceptance, and nothing is even offered unless it passes `model_problem`
 line that the owner's reason echoes can at worst get a fact proposed, which the owner reads in full
 before deciding."""
 
+import asyncio
 import contextlib
 import functools
 import hashlib
 import json
 import logging
+import time
 from collections import Counter
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -31,6 +33,7 @@ from panoptes.db.schema import (
     streams,
     suggestions,
 )
+from panoptes.errors import log_unexpected
 from panoptes.learning.calibration import _by_owner
 from panoptes.learning.decisions_request import (
     MAX_FACTS_PER_REPLY,
@@ -40,6 +43,7 @@ from panoptes.learning.decisions_request import (
     Reason,
     RequestStream,
     build_decisions_request,
+    clean_fact,
     model_problem,
     parse_facts,
 )
@@ -68,7 +72,6 @@ from panoptes.triage.privacy import (
     build_hidden,
     prepare_placeholders,
 )
-from panoptes.triage.response import tidy
 
 __all__ = [
     "ALREADY",
@@ -101,6 +104,9 @@ SINCE = "learning.decisions_since"
 JOB = "learning"
 # One request a source, each up to the model's time-out, one after another.
 DECISIONS_SECONDS = 1800.0
+# A source is sent only while one more time-out and this much besides still fit, so that the night
+# ends by itself and keeps what it found rather than being stopped from outside.
+DEADLINE_MARGIN_S = 60
 _ACTIONS = ("resolved", "muted", "ignored")
 
 WHY = (
@@ -268,8 +274,10 @@ class Decisions:
 
     def __init__(self, box: SecretBox) -> None:
         self.box = box
+        self.clock: Callable[[], float] = time.monotonic
 
     async def __call__(self, engine: AsyncEngine, now_ms: int) -> Produced:
+        deadline = self.clock() + self.timeout_s
         async with engine.connect() as conn:
             reasons = await _reasons(conn, await _markers(conn), now_ms)
         if not reasons:
@@ -292,12 +300,23 @@ class Decisions:
             names,
             now_ms,
         )
+        needed = gate.settings.timeout_seconds + DEADLINE_MARGIN_S
         proposed: list[Proposed] = []
         try:
             for source_id in sorted(reasons):
+                if deadline - self.clock() < needed:
+                    logger.info(
+                        "Learning from the owner's reasons ran out of time; the hosts left wait "
+                        "for the next night."
+                    )
+                    break
                 try:
                     proposed += await night.ask(source_id, reasons[source_id])
                 except _Stop:
+                    break
+                except Exception as exc:
+                    # What the hosts before it gave is kept: their markers have already moved.
+                    log_unexpected(logger, "learning from one host's reasons", exc)
                     break
         finally:
             with contextlib.suppress(Exception):
@@ -338,6 +357,11 @@ class _Night:
                 )
             )
             listed = {row.id: RequestStream(row.id, row.name, row.image) for row in rows}
+            # A stream deleted since the reasons were read would leave its reasons reading as
+            # about the host as a whole.
+            reasons = [r for r in reasons if r.stream_id is None or r.stream_id in listed]
+            if not reasons:
+                return []
             known = _known(await facts_store.all_facts(conn), source_id, list(listed))
         build = functools.partial(
             build_decisions_request,
@@ -404,34 +428,40 @@ class _Night:
             logger.info("The monthly spending cap left no room to learn from the owner's reasons.")
             raise _Stop
         body = sent.data if gate.settings.keep_request_bodies else None
-        try:
-            reply = await self.provider.complete(sent)
-        except ProviderError as error:
-            await self._settle(call_id, error.kind, error.usage, body)
-            # The model's status is triage's to report, so this is only logged.
-            logger.warning(
-                "The model provider could not be reached (%s), so learning from the owner's "
-                "reasons stopped for the night.",
-                error.kind,
-            )
-            raise _Stop from None
-        except Exception:
-            await self._settle(call_id, "error", None, body)
-            raise
-        # Answered, whatever the answer, so that a reply that cannot be used is not paid for again
-        # each night.
-        try:
-            await _advance(self.engine, source_id, built.newest_ms)
-        except OperationalError:
-            logger.warning("Where learning from one host's reasons got to could not be recorded.")
+        outcome, usage = "error", None
         found = None
-        if reply.stop == "done":
+        try:
             try:
-                found = parse_facts(reply.text, built.streams)
-            except InvalidFacts:
-                found = None
-        outcome = reply.stop if reply.stop != "done" else ("ok" if found is not None else "invalid")
-        await self._settle(call_id, outcome, reply.usage, body)
+                reply = await self.provider.complete(sent)
+            except ProviderError as error:
+                outcome, usage = error.kind, error.usage
+                # The model's status is triage's to report, so this is only logged.
+                logger.warning(
+                    "The model provider could not be reached (%s), so learning from the owner's "
+                    "reasons stopped for the night.",
+                    error.kind,
+                )
+                raise _Stop from None
+            usage = reply.usage
+            outcome = reply.stop if reply.stop != "done" else "invalid"
+            # Answered, whatever the answer, so that a reply that cannot be used is not paid for
+            # again each night.
+            try:
+                await _advance(self.engine, source_id, built.newest_ms)
+            except OperationalError:
+                logger.warning(
+                    "Where learning from one host's reasons got to could not be recorded."
+                )
+            if reply.stop == "done":
+                try:
+                    found = parse_facts(reply.text, built.streams)
+                except InvalidFacts:
+                    found = None
+                if found is not None:
+                    outcome = "ok"
+        finally:
+            # Shielded, so that a night stopped from outside still settles what it reserved.
+            await asyncio.shield(self._settle(call_id, outcome, usage, body))
         if found is None:
             logger.info("The model's answer about the owner's reasons could not be read.")
             return None
@@ -483,7 +513,7 @@ class _Night:
                 if problem is not None:
                     refused[problem] += 1
                     continue
-                text = tidy(text, len(text) + 1)
+                text = clean_fact(text)
                 if stream_id is not None and stream_id not in open_streams:
                     continue
                 same = (normalised(text), stream_id)
@@ -592,7 +622,7 @@ class FactAddition:
         # searched for when it was offered.
         if model_problem(text) is not None:
             raise NotApplicable(REFUSED)
-        cleaned = tidy(text, len(text) + 1)
+        cleaned = clean_fact(text)
         try:
             fact_id = await facts_store.add(
                 conn,

@@ -2,6 +2,7 @@
 facts the model proposes checked strictly and offered, and Accept and Undo of each. Against the
 fake Anthropic API and a migrated database; every name, address and reason is synthetic."""
 
+import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable
@@ -13,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from accounts import BOX, Clock
 from fakes.anthropic import FakeAnthropic
-from fakes.server import RawText, Status
+from fakes.server import Delay, RawText, Status
 from panoptes.crypto import SecretBox
 from panoptes.db import schema
 from panoptes.learning import decisions, registry
@@ -34,6 +35,7 @@ from panoptes.learning.decisions import (
     Decisions,
     FactAddition,
 )
+from panoptes.learning.decisions_request import build_decisions_request
 from panoptes.learning.producers import run_producers
 from panoptes.model.anthropic_api import AnthropicProvider
 from panoptes.model.base import Provider
@@ -447,13 +449,21 @@ async def test_an_ordering_fact_is_refused_and_logged_without_its_text(
 
 
 async def test_under_strict_a_placeholder_is_stored_as_its_value(
-    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int, provider: FakeAnthropic
+    engine: AsyncEngine,
+    box: SecretBox,
+    seed: Seed,
+    now: int,
+    provider: FakeAnthropic,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     await configure(engine, box, privacy="strict")
     ids = await setup_one(seed, now, "The copy to 192.0.2.10 runs late.")
     long = "a" * 295 + " ip-1"
     provider.script(facts_reply(("Backups from host-1 go to ip-1 nightly.", "s1"), (long, "s1")))
-    produced = await night(engine, box, now)
+    with caplog.at_level(logging.INFO, logger="panoptes"):
+        produced = await night(engine, box, now)
+    logged = "\n".join(r.getMessage() for r in caplog.records if r.name.startswith("panoptes"))
+    assert "too_long 1" in logged
     data = sent(provider)
     assert data["source"] == "host-1"
     assert data["reasons"][0]["reason"] == "The copy to ip-1 runs late."
@@ -855,3 +865,68 @@ async def test_the_marker_is_read_and_written_under_the_write_lock(
         if statement.startswith("SELECT") and SINCE in str(parameters)
     ]
     assert reads and all(seen[i][0] == seen[begun][0] for i in reads)
+
+
+# --- a night that runs long or fails part of the way ---------------------------------------------
+
+
+async def two_sources(engine: AsyncEngine, box: SecretBox, seed: Seed, now: int) -> dict[str, int]:
+    await configure(engine, box)
+    first = await setup_one(seed, now, "From the first.")
+    other = await seed.source("box")
+    issue_id = await issue(seed, other, await seed.stream(other, "web"), "web <n>")
+    await reason(seed, issue_id, "From the second.", now - 2 * H)
+    return {"first": first["source"], "second": other}
+
+
+async def test_the_night_stops_before_a_source_it_has_no_time_left_for(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int, provider: FakeAnthropic
+) -> None:
+    ids = await two_sources(engine, box, seed, now)
+    provider.script(facts_reply(("One fact.", "s1")), facts_reply(("Another fact.", "")))
+    producer = Decisions(box)
+    # The first answer takes so long that what is left is under one time-out and the margin.
+    left = 60 + decisions.DEADLINE_MARGIN_S - 1
+    producer.clock = lambda: 0.0 if not provider.requests else producer.timeout_s - left
+    produced = await producer(engine, now)
+    assert len(provider.requests) == 1
+    assert [p.proposal["text"] for p in produced.proposed] == ["One fact."]
+    assert await markers(engine) == {str(ids["first"]): now - H}
+    assert decisions.DEADLINE_MARGIN_S == 60
+
+
+async def test_an_unexpected_failure_keeps_what_the_night_found_before_it(
+    engine: AsyncEngine,
+    box: SecretBox,
+    seed: Seed,
+    now: int,
+    provider: FakeAnthropic,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ids = await two_sources(engine, box, seed, now)
+    provider.script(facts_reply(("One fact.", "s1")), facts_reply(("Another fact.", "")))
+    real = build_decisions_request
+
+    def build(**arguments: Any) -> Any:
+        if arguments["source"] == "box":
+            raise RuntimeError("synthetic")
+        return real(**arguments)
+
+    monkeypatch.setattr(decisions, "build_decisions_request", build)
+    produced = await night(engine, box, now)
+    assert [p.proposal["text"] for p in produced.proposed] == ["One fact."]
+    assert await markers(engine) == {str(ids["first"]): now - H}
+
+
+async def test_a_cancelled_send_is_still_settled(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int, provider: FakeAnthropic
+) -> None:
+    await configure(engine, box)
+    await setup_one(seed, now)
+    provider.script(Delay(30, facts_reply()))
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(1):
+            await night(engine, box, now)
+    [call] = await calls(engine)
+    assert call.outcome != "reserved"
+    assert await markers(engine) is None

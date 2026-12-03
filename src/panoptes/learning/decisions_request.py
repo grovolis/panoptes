@@ -8,6 +8,7 @@ that is accepted reaches every later triage request of its scope."""
 
 import json
 import re
+import unicodedata
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -177,7 +178,9 @@ def build_decisions_request(
     stands for the hub as a whole, which only the owner gives facts about. Under Strict `hide_name`
     hides the source's name and every name in `hide_names` wherever a model or the owner may have
     written one."""
-    kept = sorted(reasons, key=lambda r: (r.at_ms, r.event_id), reverse=True)[:MAX_REASONS]
+    # A reason about a stream that is not listed would read as one about the host as a whole.
+    listed = [r for r in reasons if r.stream_id is None or r.stream_id in streams]
+    kept = sorted(listed, key=lambda r: (r.at_ms, r.event_id), reverse=True)[:MAX_REASONS]
     if not kept:
         raise ValueError("A request for facts needs at least one reason.")
     names = {source, *hide_names}
@@ -260,20 +263,25 @@ def parse_facts(text: str, labels: Mapping[str, int | None]) -> list[tuple[str, 
             raise InvalidFacts("A fact has a value that is not a string.")
         if entry["stream"] not in labels:
             continue
-        found.append((_cleaned(entry["text"]), labels[entry["stream"]]))
+        found.append((clean_fact(entry["text"]), labels[entry["stream"]]))
     return found
 
 
-def _cleaned(text: str) -> str:
+def clean_fact(text: str) -> str:
+    """A fact in the form it is checked and kept in. Compatibility forms (full-width letters) are
+    folded and invisible format characters removed first, so that neither can split a word the
+    check would refuse while it still reads the same to the owner and to a model."""
+    folded = unicodedata.normalize("NFKC", text)
+    visible = "".join(char for char in folded if unicodedata.category(char) != "Cf")
     # Not cut: a fact that is too long is refused whole, never kept in part.
-    return tidy(text, len(text) + 1)
+    return tidy(visible, len(visible) + 1)
 
 
 def model_problem(text: str, redactor: Redactor | None = None) -> str | None:
     """Why a fact a model proposed cannot be offered, as a fixed word for the log, never the text:
     `empty`, `too_long`, `secret` (the redactor would change it) or `words` (it reads as an
     order). `redactor` should hold the hub's secrets; without one only their shapes are known."""
-    cleaned = _cleaned(text)
+    cleaned = clean_fact(text)
     if not cleaned:
         return "empty"
     if len(cleaned) > MAX_TEXT:
