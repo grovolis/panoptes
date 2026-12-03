@@ -24,9 +24,13 @@ from panoptes.store.suggestions import (
 KIND = "stale_fact"
 GONE_DAYS = 30
 UNUSED_DAYS = 60
-# Since when, without a break, each night has found a model that triage could use. Time without
-# one says nothing about whether a fact is needed, since no fact could have been sent.
+# {"since": ms, "checked": ms}: since when, without a break, each night has found a model that
+# triage could use, and the last night that did. Time without one says nothing about whether a fact
+# is needed, since no fact could have been sent.
 SINCE = "learning.facts_sendable_since_ms"
+# A night may run late, but a longer gap means nights that never ran, such as a hub that was
+# stopped, and nothing is known of whether a model could be used in them.
+LAPSE_MS = 36 * 3_600_000
 
 GONE_WHY = (
     "Not seen for {days} days, so none of its problems are assessed and its facts are never sent."
@@ -57,7 +61,12 @@ def _scope(stream: str | None, host: str | None) -> str:
     return f"{stream} on {host}"
 
 
-async def _since(conn: AsyncConnection) -> int | None:
+def _int(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+async def _marker(conn: AsyncConnection) -> tuple[int, int] | None:
+    """(since, checked), or None for no marker or one that cannot be read."""
     raw = (
         await conn.execute(select(cast(settings.c.value, Text)).where(settings.c.key == SINCE))
     ).scalar()
@@ -65,7 +74,17 @@ async def _since(conn: AsyncConnection) -> int | None:
         held = None if raw is None else json.loads(raw)
     except ValueError, RecursionError:
         return None
-    return held if isinstance(held, int) and not isinstance(held, bool) else None
+    if not isinstance(held, dict):
+        return None
+    since, checked = _int(held.get("since")), _int(held.get("checked"))
+    if since is None or checked is None:
+        return None
+    return since, checked
+
+
+async def _since(conn: AsyncConnection) -> int | None:
+    marker = await _marker(conn)
+    return None if marker is None else marker[0]
 
 
 async def _gone(
@@ -180,16 +199,16 @@ async def _unused(
 
 
 async def _mark(engine: AsyncEngine, box: SecretBox, now_ms: int) -> int | None:
-    """Keep the marker and give it: set on a night a model can be used, deleted on one it cannot.
-    It reads the gate only, and nothing is sent to a model."""
+    """Keep the marker and give its start: restarted on a night a model can be used after a gap,
+    deleted on one it cannot. It reads the gate only, and nothing is sent to a model."""
     async with _write_locked(engine) as conn:
         if not (await triage_gate(conn, box, now_ms)).available:
             await conn.execute(delete(settings).where(settings.c.key == SINCE))
             return None
-        since = await _since(conn)
-        if since is None:
-            await set_setting(conn, SINCE, now_ms)
-            since = now_ms
+        marker = await _marker(conn)
+        lapsed = marker is None or now_ms - marker[1] > LAPSE_MS
+        since = now_ms if marker is None or lapsed else marker[0]
+        await set_setting(conn, SINCE, {"since": since, "checked": now_ms})
         return since
 
 

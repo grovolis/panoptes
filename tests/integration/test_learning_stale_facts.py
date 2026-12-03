@@ -2,6 +2,7 @@
 sent to the model in 60 days in which one was set up, and its applier."""
 
 import json
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import pytest
@@ -32,7 +33,7 @@ from panoptes.sources.base import ContainerState, StreamInfo
 from panoptes.store import facts as facts_store
 from panoptes.store import pipeline as store
 from panoptes.store.model import key_name, set_model_settings
-from panoptes.store.secrets import put_secret
+from panoptes.store.secrets import delete_secret, put_secret
 from panoptes.store.settings import set_setting
 from panoptes.store.suggestions import (
     APPLIERS,
@@ -43,7 +44,7 @@ from panoptes.store.suggestions import (
     get,
     undo,
 )
-from seed import DAY, Seed
+from seed import DAY, H, Seed
 
 GONE_WHY = (
     "Not seen for {days} days, so none of its problems are assessed and its facts are never sent."
@@ -53,6 +54,8 @@ UNUSED_WHY = (
     "problems of {scope} for triage to assess."
 )
 KEY = "synthetic-provider-key-0123456789abcdef"
+
+Closer = Callable[[AsyncEngine, SecretBox, Seed, int], Awaitable[None]]
 
 
 @pytest.fixture
@@ -71,9 +74,16 @@ async def configure(engine: AsyncEngine, box: SecretBox, **changes: Any) -> None
         await put_secret(conn, box, key_name("anthropic"), KEY, 0)
 
 
-async def set_marker(engine: AsyncEngine, value: int) -> None:
+async def set_marker(engine: AsyncEngine, since: int, checked: int) -> None:
     async with engine.begin() as conn:
-        await set_setting(conn, SINCE, value)
+        await set_setting(conn, SINCE, {"since": since, "checked": checked})
+
+
+async def nights_ran(engine: AsyncEngine, until: int) -> None:
+    """Stand for every night with a model up to the one before `until`."""
+    held = await marker(engine)
+    assert held is not None
+    await set_marker(engine, held["since"], until - DAY)
 
 
 async def marker(engine: AsyncEngine) -> Any:
@@ -234,9 +244,10 @@ async def test_unused_waits_for_the_marker(
     await fact(seed, "Three.", created_ms=later - 10 * DAY)
     # The first night with a model only starts the count.
     assert await proposed(engine, box, now) == []
-    assert await marker(engine) == now
+    assert await marker(engine) == {"since": now, "checked": now}
+    await nights_ran(engine, later)
     assert await keys(engine, box, later) == {f"fact:{never}", f"fact:{stale}"}
-    assert await marker(engine) == now
+    assert await marker(engine) == {"since": now, "checked": later}
     assert UNUSED_DAYS == 60
 
 
@@ -244,7 +255,7 @@ async def test_an_unused_suggestion_says_what_it_would_be_sent_with(
     engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
 ) -> None:
     await configure(engine, box)
-    await set_marker(engine, now - 100 * DAY)
+    await set_marker(engine, now - 100 * DAY, now - DAY)
     source = await seed.source("nas")
     stream = await seed.stream(source, "app")
     long_text = "b" * 120
@@ -265,23 +276,96 @@ async def test_an_unused_suggestion_says_what_it_would_be_sent_with(
     assert (found[f"fact:{own}"].source_id, found[f"fact:{own}"].stream_id) == (source, stream)
 
 
-@pytest.mark.parametrize("closed", [{"triage": {"preset": None}}, {"dry_run": True}])
+async def _no_provider(engine: AsyncEngine, box: SecretBox, seed: Seed, at: int) -> None:
+    async with engine.begin() as conn:
+        await set_model_settings(conn, {"triage": {"preset": None}}, box=box)
+
+
+async def _dry_run(engine: AsyncEngine, box: SecretBox, seed: Seed, at: int) -> None:
+    async with engine.begin() as conn:
+        await set_model_settings(conn, {"dry_run": True}, box=box)
+
+
+async def _capped(engine: AsyncEngine, box: SecretBox, seed: Seed, at: int) -> None:
+    async with engine.begin() as conn:
+        await set_model_settings(conn, {"monthly_cap_usd": "1.00"}, box=box)
+    await seed.call(at - 1, None, "reported", cost_micro=2_000_000)
+
+
+async def _no_key(engine: AsyncEngine, box: SecretBox, seed: Seed, at: int) -> None:
+    async with engine.begin() as conn:
+        await delete_secret(conn, key_name("anthropic"))
+
+
+@pytest.mark.parametrize("close", [_no_provider, _dry_run, _capped, _no_key])
 async def test_a_night_without_a_usable_model_deletes_the_marker(
-    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int, closed: dict[str, Any]
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int, close: Closer
 ) -> None:
     await configure(engine, box)
     fact_id = await fact(seed)
     assert await proposed(engine, box, now) == []
-    async with engine.begin() as conn:
-        await set_model_settings(conn, closed, box=box)
-    assert await proposed(engine, box, now + 30 * DAY) == []
+    shut = now + DAY
+    await close(engine, box, seed, shut)
+    assert await proposed(engine, box, shut) == []
     assert await marker(engine) is None
-    await configure(engine, box, dry_run=False)
-    restarted = now + 31 * DAY
+    async with engine.begin() as conn:
+        await conn.execute(sa.delete(schema.model_calls))
+    await configure(engine, box, dry_run=False, monthly_cap_usd=None)
+    restarted = now + 2 * DAY
     assert await proposed(engine, box, restarted) == []
-    assert await marker(engine) == restarted
+    assert await marker(engine) == {"since": restarted, "checked": restarted}
+    await nights_ran(engine, now + 61 * DAY)
     assert await proposed(engine, box, now + 61 * DAY) == []
+    await nights_ran(engine, restarted + 60 * DAY)
     assert await keys(engine, box, restarted + 60 * DAY) == {f"fact:{fact_id}"}
+
+
+async def test_nights_that_never_ran_do_not_count(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
+) -> None:
+    await configure(engine, box)
+    await fact(seed)
+    assert await proposed(engine, box, now) == []
+    # The hub was stopped: the next night is 61 days on, with none between.
+    back = now + 61 * DAY
+    assert await proposed(engine, box, back) == []
+    assert await marker(engine) == {"since": back, "checked": back}
+
+
+async def test_a_night_late_by_hours_keeps_the_count(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
+) -> None:
+    await configure(engine, box)
+    await set_marker(engine, now - 100 * DAY, now - 36 * H)
+    fact_id = await fact(seed)
+    assert await keys(engine, box, now) == {f"fact:{fact_id}"}
+    await set_marker(engine, now - 100 * DAY, now - 36 * H - 1)
+    assert await keys(engine, box, now) == set()
+    assert await marker(engine) == {"since": now, "checked": now}
+
+
+async def test_nights_run_daily_for_61_days_offer_the_unused_fact(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
+) -> None:
+    await configure(engine, box)
+    fact_id = await fact(seed)
+    # The 61st night is the first 60 days after the first.
+    for day in range(60):
+        assert await proposed(engine, box, now + day * DAY) == []
+    assert await keys(engine, box, now + 60 * DAY) == {f"fact:{fact_id}"}
+    assert await marker(engine) == {"since": now, "checked": now + 60 * DAY}
+
+
+@pytest.mark.parametrize("held", [7, {"since": 7}, {"since": True, "checked": 7}, "x", [1, 2]])
+async def test_a_marker_that_cannot_be_read_starts_again(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int, held: Any
+) -> None:
+    await configure(engine, box)
+    await fact(seed)
+    async with engine.begin() as conn:
+        await set_setting(conn, SINCE, held)
+    assert await proposed(engine, box, now) == []
+    assert await marker(engine) == {"since": now, "checked": now}
 
 
 async def test_no_model_ever_judges_nothing(
@@ -296,7 +380,7 @@ async def test_a_source_turned_on_again_starts_its_facts_count_again(
     engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
 ) -> None:
     await configure(engine, box)
-    await set_marker(engine, now - 100 * DAY)
+    await set_marker(engine, now - 100 * DAY, now - DAY)
     back = await seed.source("back", enabled=False)
     held = await fact(seed, source_id=back, stream_id=await seed.stream(back, "app"))
     own = await fact(seed, "Host.", source_id=back)
@@ -304,6 +388,7 @@ async def test_a_source_turned_on_again_starts_its_facts_count_again(
         await store.set_source_enabled(conn, back, True, now - 10 * DAY)
     always = await fact(seed, "Hub.")
     assert await keys(engine, box, now) == {f"fact:{always}"}
+    await nights_ran(engine, now + 51 * DAY)
     assert await keys(engine, box, now + 51 * DAY) == {
         f"fact:{always}",
         f"fact:{held}",
@@ -315,7 +400,7 @@ async def test_facts_of_what_is_not_watched_are_not_judged_unused(
     engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
 ) -> None:
     await configure(engine, box)
-    await set_marker(engine, now - 100 * DAY)
+    await set_marker(engine, now - 100 * DAY, now - DAY)
     disabled = await seed.source("off", enabled=False)
     unreachable = await seed.source("away", unreachable_since_ms=now - DAY)
     reachable = await seed.source("nas")
@@ -354,7 +439,7 @@ async def test_the_marker_is_read_and_written_under_the_write_lock(
     # Every statement up to the marker's write ran on the locked connection, the gate's reads and
     # the marker's own read included.
     assert {conn for conn, _ in seen[begun[0] : written[0] + 1]} == {seen[begun[0]][0]}
-    assert await marker(engine) == now
+    assert await marker(engine) == {"since": now, "checked": now}
 
 
 # --- accept and undo -----------------------------------------------------------------------------
@@ -364,7 +449,7 @@ async def test_accept_deletes_and_undo_puts_the_fact_back_exactly(
     engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
 ) -> None:
     await configure(engine, box)
-    await set_marker(engine, now - 100 * DAY)
+    await set_marker(engine, now - 100 * DAY, now - DAY)
     source = await seed.source()
     stream = await seed.stream(source, "app")
     fact_id = await fact(seed, source_id=source, stream_id=stream, last_used_ms=now - 80 * DAY)
@@ -400,7 +485,7 @@ async def test_undo_restores_a_model_fact_whose_suggestion_has_gone(
     engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
 ) -> None:
     await configure(engine, box)
-    await set_marker(engine, now - 100 * DAY)
+    await set_marker(engine, now - 100 * DAY, now - DAY)
     origin = await seed.suggestion("fact", "source:1:abc")
     fact_id = await fact(seed, origin="suggestion", suggestion_id=origin)
     suggestion_id = await offered(engine, box, now, f"fact:{fact_id}")
@@ -417,7 +502,7 @@ async def test_accept_refuses_a_fact_sent_since(
     engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
 ) -> None:
     await configure(engine, box)
-    await set_marker(engine, now - 100 * DAY)
+    await set_marker(engine, now - 100 * DAY, now - DAY)
     fact_id = await fact(seed)
     suggestion_id = await offered(engine, box, now, f"fact:{fact_id}")
     async with engine.begin() as conn:
@@ -430,7 +515,7 @@ async def test_accept_refuses_a_fact_removed_since(
     engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
 ) -> None:
     await configure(engine, box)
-    await set_marker(engine, now - 100 * DAY)
+    await set_marker(engine, now - 100 * DAY, now - DAY)
     fact_id = await fact(seed)
     suggestion_id = await offered(engine, box, now, f"fact:{fact_id}")
     async with engine.begin() as conn:
@@ -467,7 +552,7 @@ async def test_accept_refuses_once_the_count_has_started_again(
     engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
 ) -> None:
     await configure(engine, box)
-    await set_marker(engine, now - 100 * DAY)
+    await set_marker(engine, now - 100 * DAY, now - DAY)
     fact_id = await fact(seed)
     suggestion_id = await offered(engine, box, now, f"fact:{fact_id}")
     # A night with no usable model deletes the marker, and the fact's time starts again.
@@ -500,7 +585,7 @@ async def test_undo_skips_a_fact_whose_source_was_deleted(
     engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
 ) -> None:
     await configure(engine, box)
-    await set_marker(engine, now - 100 * DAY)
+    await set_marker(engine, now - 100 * DAY, now - DAY)
     source = await seed.source()
     hub = await fact(seed, "Hub.")
     own = await fact(seed, source_id=source)
