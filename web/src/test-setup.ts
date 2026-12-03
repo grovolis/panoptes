@@ -1,6 +1,24 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/preact";
+import { act, cleanup } from "@testing-library/preact";
+import { options } from "preact";
 import { afterEach, beforeEach, vi } from "vitest";
+
+// Preact runs passive effects, and the cleanups of unmounted components, after
+// the next paint. Outside act that paint can fall after a file's last test,
+// when jsdom's globals are gone, and the cleanups throw. So the paint is
+// scheduled here as Preact would (a frame, or 35 ms at most), and a test's
+// teardown runs whatever is still waiting for it.
+const unpainted = new Set<() => void>();
+options.requestAnimationFrame = (flush) => {
+  const frame = requestAnimationFrame(paint);
+  const timer = setTimeout(paint, 35);
+  function paint() {
+    cancelAnimationFrame(frame);
+    clearTimeout(timer);
+    if (unpainted.delete(paint)) flush();
+  }
+  unpainted.add(paint);
+};
 
 beforeEach(() => {
   // jsdom does not scroll, and says so on every call; navigating scrolls to the top.
@@ -8,7 +26,10 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
+  void act(() => {
+    cleanup();
+    for (const paint of unpainted) paint();
+  });
   // The router reads the address, so one test's page must not leak into the next.
   window.history.replaceState(null, "", "/");
   // And the overview remembers its hosts view.
