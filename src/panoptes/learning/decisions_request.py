@@ -267,11 +267,20 @@ def parse_facts(text: str, labels: Mapping[str, int | None]) -> list[tuple[str, 
     return found
 
 
+# Unicode's Default_Ignorable_Code_Point, which `unicodedata` does not expose: characters drawn as
+# nothing, many of them not format characters (fillers, variation selectors, unassigned ones).
+_IGNORABLE = re.compile(
+    "[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e"
+    "\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\U0001bca0-\U0001bca3"
+    "\U0001d173-\U0001d17a\U000e0000-\U000e0fff]"
+)
+
+
 def clean_fact(text: str) -> str:
     """A fact in the form it is checked and kept in. Compatibility forms (full-width letters) are
-    folded and invisible format characters removed first, so that neither can split a word the
-    check would refuse while it still reads the same to the owner and to a model."""
-    folded = unicodedata.normalize("NFKC", text)
+    folded and invisible characters removed first, so that neither can split a word the check
+    would refuse while it still reads the same to the owner and to a model."""
+    folded = _IGNORABLE.sub("", unicodedata.normalize("NFKC", text))
     visible = "".join(char for char in folded if unicodedata.category(char) != "Cf")
     # Not cut: a fact that is too long is refused whole, never kept in part.
     return tidy(visible, len(visible) + 1)

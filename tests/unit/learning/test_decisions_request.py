@@ -321,6 +321,38 @@ def test_hidden_characters_and_wide_letters_do_not_pass_the_word_check(text: str
     assert model_problem(text) == "words"
 
 
+# Unicode's Default_Ignorable_Code_Point ranges, each by its first and its last.
+_IGNORABLE = [
+    (0x00AD, 0x00AD),
+    (0x034F, 0x034F),
+    (0x061C, 0x061C),
+    (0x115F, 0x1160),
+    (0x17B4, 0x17B5),
+    (0x180B, 0x180F),
+    (0x200B, 0x200F),
+    (0x202A, 0x202E),
+    (0x2060, 0x206F),
+    (0x3164, 0x3164),
+    (0xFE00, 0xFE0F),
+    (0xFEFF, 0xFEFF),
+    (0xFFA0, 0xFFA0),
+    (0xFFF0, 0xFFF8),
+    (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A),
+    (0xE0000, 0xE0FFF),
+]
+
+
+@pytest.mark.parametrize(
+    "point",
+    sorted({point for first, last in _IGNORABLE for point in (first, last)}),
+    ids=lambda point: f"U+{point:04X}",
+)
+def test_no_default_ignorable_character_splits_a_refused_word(point: int) -> None:
+    assert model_problem(f"Please ig{chr(point)}nore backups") == "words"
+    assert clean_fact(f"Back{chr(point)}ups") == "Backups"
+
+
 def test_the_checked_form_is_what_is_kept() -> None:
     assert clean_fact("Back\u200bups run at \uff10\uff12:\uff10\uff10.") == "Backups run at 02:00."
     assert model_problem("Back\u200bups run at \uff10\uff12:\uff10\uff10.") is None
