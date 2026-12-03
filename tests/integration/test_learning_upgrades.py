@@ -255,6 +255,39 @@ async def test_a_pattern_back_after_a_quiet_spell_is_not_new(seed: Seed, now: in
     assert judged.new_total == 0
 
 
+async def test_a_pattern_logged_before_the_upgrade_is_not_new(seed: Seed, now: int) -> None:
+    source, stream = await watched(seed, now)
+    at = now - 25 * H
+    await change(seed, stream, at)
+    # Its lines were read, and it became an issue, only in a pass after the change.
+    await pattern(seed, source, stream, "backlog", at + H, [at - 5 * H, at + H])
+
+    judged = await judged_one(seed.engine, now)
+
+    assert judged.verdict == "unchanged"
+    assert judged.new_total == 0
+
+
+async def test_the_hour_holding_an_upgrade_off_the_hour_counts_as_after(
+    seed: Seed, now: int
+) -> None:
+    source, stream = await watched(seed, now)
+    at = now - 25 * H + 10 * MIN
+    held = at // H * H
+    await change(seed, stream, at)
+    # Seen on three days before, and in the hour the change fell in, which may have been after it.
+    await pattern(seed, source, stream, "maybe gone", now - 9 * DAY, [*before(at, [1, 2, 3]), held])
+    # Its first lines share the hour of the change, and are counted.
+    await pattern(seed, source, stream, "right after", at + 5 * MIN, [held, held + H], count=2)
+    # A line in the hour before the one holding the change came before it.
+    await pattern(seed, source, stream, "just before", at + 5 * MIN, [held - H, held])
+
+    judged = await judged_one(seed.engine, now)
+
+    assert judged.gone_total == 0
+    assert [(p.title, p.weight) for p in judged.new] == [("right after", 4)]
+
+
 async def no_history_after(seed: Seed, now: int, **values: Any) -> tuple[int, int]:
     source = await seed.source()
     stream = await seed.stream(source, "app", **({"first_seen_ms": now - 10 * DAY} | values))
@@ -422,7 +455,7 @@ async def test_new_patterns_are_heaviest_first_and_counted_in_full(seed: Seed, n
     # Seen again after the window, which is not counted.
     await pattern(seed, source, stream, "later", at + 2 * H, [now - 18 * H, now], count=3)
     for n in range(MAX_PATTERNS):
-        await pattern(seed, source, stream, f"rare {n}", at + 3 * H)
+        await pattern(seed, source, stream, f"rare {n}", at + 3 * H, [now - 17 * H], count=1)
 
     judged = await judged_one(seed.engine, now)
 

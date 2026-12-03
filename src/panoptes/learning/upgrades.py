@@ -217,13 +217,12 @@ async def judge(conn: AsyncConnection, chain: Chain, now_ms: int) -> Judged:
     summary = func.json_extract(i.verdict, "$.summary")
     # The hour in which the first change fell begins before it, so a pattern first seen then has
     # its first times there.
+    first_hour = chain.first_ms // _HOUR_MS * _HOUR_MS
     times = func.coalesce(
         func.sum(
             case(
                 (
-                    and_(
-                        ih.hour_ms >= chain.first_ms // _HOUR_MS * _HOUR_MS, ih.hour_ms < after_hi
-                    ),
+                    and_(ih.hour_ms >= first_hour, ih.hour_ms < after_hi),
                     ih.count,
                 ),
                 else_=0,
@@ -238,6 +237,9 @@ async def judge(conn: AsyncConnection, chain: Chain, now_ms: int) -> Judged:
             .outerjoin(issue_hours, ih.issue_id == i.id)
             .where(counted, i.first_seen_ms >= chain.first_ms, i.first_seen_ms < after_hi)
             .group_by(i.id)
+            # An issue is made by the pass that first reads its lines, which may be lines logged
+            # before the change: a backlog read after downtime, or the old version's last words.
+            .having(func.coalesce(func.min(ih.hour_ms), first_hour) >= first_hour)
         )
     ]
 
