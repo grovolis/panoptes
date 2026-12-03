@@ -245,7 +245,7 @@ async def test_a_pattern_seen_on_three_days_before_and_not_after_is_gone(
     at = now - 25 * H
     await change(seed, stream, at)
     issue = await pattern(
-        seed, source, stream, "legacy warning", now - 9 * DAY, before(at, [0, 2, 5])
+        seed, source, stream, "legacy warning", now - 9 * DAY, before(at, [0, 1, 5])
     )
 
     judged = await judged_one(seed.engine, now)
@@ -272,6 +272,101 @@ async def test_a_pattern_seen_once_after_is_not_gone(seed: Seed, now: int) -> No
     await change(seed, stream, at)
     hours = [*before(at, [0, 1, 2]), at + 20 * H]
     await pattern(seed, source, stream, "legacy warning", now - 9 * DAY, hours)
+
+    assert (await judged_one(seed.engine, now)).verdict == "unchanged"
+
+
+async def test_a_pattern_seen_every_day_that_stops_is_gone(seed: Seed, now: int) -> None:
+    source, stream = await watched(seed, now)
+    at = now - 25 * H
+    await change(seed, stream, at)
+    issue = await pattern(seed, source, stream, "daily", now - 9 * DAY, before(at, range(7)))
+
+    judged = await judged_one(seed.engine, now)
+
+    assert [(p.issue_id, p.weight) for p in judged.gone] == [(issue, 7)]
+
+
+@pytest.mark.parametrize(
+    "days", [[0, 2, 4, 6], [1, 2, 3, 4, 5]], ids=["every-other-day", "not-the-day-before"]
+)
+async def test_a_pattern_missing_from_either_of_the_two_days_before_is_not_gone(
+    seed: Seed, now: int, days: list[int]
+) -> None:
+    source, stream = await watched(seed, now)
+    at = now - 25 * H
+    await change(seed, stream, at)
+    await pattern(seed, source, stream, "now and then", now - 9 * DAY, before(at, days))
+
+    assert (await judged_one(seed.engine, now)).verdict == "unchanged"
+
+
+async def test_a_pattern_back_after_the_day_after_is_not_gone(seed: Seed, now: int) -> None:
+    source, stream = await watched(seed, now)
+    at = now - 30 * H
+    await change(seed, stream, at)
+    # Missing for the whole day after, and seen again before the night.
+    back = (at + 26 * H) // H * H
+    await pattern(seed, source, stream, "late", now - 9 * DAY, [*before(at, range(7)), back])
+
+    assert (await judged_one(seed.engine, now)).verdict == "unchanged"
+
+
+async def ignore_rule(seed: Seed, kind: str, value: str, stream: int | None) -> None:
+    await seed.insert(
+        schema.ignore_rules, kind=kind, stream_id=stream, value=value, created_ms=seed.now_ms
+    )
+
+
+@pytest.mark.parametrize("where", ["stream", "everywhere"])
+async def test_a_pattern_with_a_fingerprint_rule_is_not_gone(
+    seed: Seed, now: int, where: str
+) -> None:
+    source, stream = await watched(seed, now)
+    at = now - 25 * H
+    await change(seed, stream, at)
+    await pattern(seed, source, stream, "ruled", now - 9 * DAY, before(at, range(7)))
+    await ignore_rule(seed, "fingerprint", "log:ruled", stream if where == "stream" else None)
+
+    assert (await judged_one(seed.engine, now)).verdict == "unchanged"
+
+
+async def test_a_pattern_with_a_title_rule_is_not_gone(seed: Seed, now: int) -> None:
+    source, stream = await watched(seed, now)
+    at = now - 25 * H
+    await change(seed, stream, at)
+    await pattern(seed, source, stream, "titled", now - 9 * DAY, before(at, range(7)))
+    await ignore_rule(seed, "title", "titled", stream)
+
+    assert (await judged_one(seed.engine, now)).verdict == "unchanged"
+
+
+async def test_a_rule_for_another_pattern_or_stream_leaves_a_pattern_gone(
+    seed: Seed, now: int
+) -> None:
+    source, stream = await watched(seed, now)
+    _, other = await watched(seed, now, "other")
+    at = now - 25 * H
+    await change(seed, stream, at)
+    await pattern(seed, source, stream, "ruled", now - 9 * DAY, before(at, range(7)))
+    await ignore_rule(seed, "fingerprint", "log:ruled", other)
+    await ignore_rule(seed, "fingerprint", "log:something else", stream)
+    await ignore_rule(seed, "title", "ruled", other)
+
+    assert (await judged_one(seed.engine, now)).gone_total == 1
+
+
+async def test_a_pattern_the_owner_ignored_is_not_gone(seed: Seed, now: int) -> None:
+    source, stream = await watched(seed, now)
+    at = now - 25 * H
+    await change(seed, stream, at)
+    issue = await pattern(
+        seed, source, stream, "ignored", now - 9 * DAY, before(at, range(7)), status="resolved"
+    )
+    # Ignored by a regex rule, which resolves what it matches but cannot be tied to the pattern.
+    await seed.insert(
+        schema.issue_events, issue_id=issue, at_ms=at - H, type="ignored", detail={"by": "owner"}
+    )
 
     assert (await judged_one(seed.engine, now)).verdict == "unchanged"
 
@@ -309,7 +404,7 @@ async def test_the_hour_holding_an_upgrade_off_the_hour_counts_as_after(
     held = at // H * H
     await change(seed, stream, at)
     # Seen on three days before, and in the hour the change fell in, which may have been after it.
-    await pattern(seed, source, stream, "maybe gone", now - 9 * DAY, [*before(at, [1, 2, 3]), held])
+    await pattern(seed, source, stream, "maybe gone", now - 9 * DAY, [*before(at, [0, 1, 2]), held])
     # Its first lines share the hour of the change, and are counted.
     await pattern(seed, source, stream, "right after", at + 5 * MIN, [held, held + H], count=2)
     # A line in the hour before the one holding the change came before it.

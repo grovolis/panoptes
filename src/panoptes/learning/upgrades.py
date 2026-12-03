@@ -18,13 +18,27 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from sqlalchemy import ColumnElement, Text, and_, case, cast, delete, func, select, update
+from sqlalchemy import (
+    ColumnElement,
+    Text,
+    and_,
+    case,
+    cast,
+    delete,
+    exists,
+    func,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.crypto import SecretBox
 from panoptes.db.schema import (
     facts,
+    ignore_rules,
+    issue_events,
     issue_hours,
     issues,
     settings,
@@ -363,18 +377,47 @@ async def judge(conn: AsyncConnection, chain: Chain, now_ms: int) -> Judged:
     before_lo = chain.first_ms - WEEK_DAYS * _DAY_MS
     # Days counted as 24 h steps back from the first change, 0 being the day just before it.
     step = (chain.first_ms - 1 - ih.hour_ms) // _DAY_MS
-    days = func.count(func.distinct(case((ih.hour_ms < chain.first_ms, step))))
-    # Any hour that overlaps the window after, the one in which the first change fell among them,
-    # since what was seen then may have come after it.
+    earlier = ih.hour_ms < chain.first_ms
+    days = func.count(func.distinct(case((earlier, step))))
+
+    def seen_in(day: int) -> ColumnElement[int]:
+        return func.max(case((and_(earlier, step == day), 1), else_=0))
+
+    # Any hour from the one in which the first change fell, since what was seen then may have
+    # come after it, up to now, so that a pattern back before the night is not called gone.
     seen_after = func.sum(case((ih.hour_ms > chain.first_ms - _HOUR_MS, 1), else_=0))
+    r, e = ignore_rules.c, issue_events.c
+    # Lines a rule ignores never reach the hours, so a pattern ignored before the change would
+    # look gone. A regex rule cannot be tied to one pattern, though the open issues it matched
+    # when it was made carry the event that those the owner ignored do.
+    ruled = exists().where(
+        or_(
+            and_(
+                r.kind == "fingerprint",
+                r.value == i.key,
+                or_(r.stream_id == i.stream_id, r.stream_id.is_(None)),
+            ),
+            and_(r.kind == "title", r.value == i.title, r.stream_id == i.stream_id),
+        )
+    )
+    ignored = exists().where(e.issue_id == i.id, e.type == "ignored")
     gone = [
         Pattern(row.id, row.title, row.topic, _summary(row.summary), int(row.days))
         for row in await conn.execute(
             select(i.id, i.title, i.topic, summary.label("summary"), days.label("days"))
             .join(issue_hours, ih.issue_id == i.id)
-            .where(counted, ih.hour_ms >= before_lo, ih.hour_ms < after_hi, ih.count > 0)
+            .where(
+                counted,
+                ~ruled,
+                ~ignored,
+                ih.hour_ms >= before_lo,
+                ih.hour_ms < now_ms,
+                ih.count > 0,
+            )
             .group_by(i.id)
-            .having(and_(days >= GONE_MIN_DAYS, seen_after == 0))
+            # Seen in both days just before, as well as on most of the week, so that a pattern
+            # that comes every other day is not called gone for missing one.
+            .having(and_(days >= GONE_MIN_DAYS, seen_in(0) == 1, seen_in(1) == 1, seen_after == 0))
         )
     ]
     verdict: Verdict = "changed" if new or gone else "unchanged"
