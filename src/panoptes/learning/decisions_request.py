@@ -66,11 +66,11 @@ The data section is a JSON document about one host. "source" is the host's name.
 lists the streams the reasons are about, each with a label ("id"), its name and its image. \
 "known" holds the facts about this setup that are already known, which you must not repeat. \
 "reasons" holds the owner's reasons, newest first, each with "action" (what the owner did: \
-"resolved", "muted" or "ignored"), "stream" (the label of the stream, or null for the host as a \
-whole), "reason" (the owner's words), and the problem it was given for: its "title" (a log \
-pattern with the parts that vary masked, or an observation's name), its "topic" (a short label \
-of the underlying problem, written by a model) and its "summary" (a model's one sentence about \
-it).
+"resolved", "muted" or "ignored"), "stream" (the label of the stream, or an empty string for \
+the host as a whole), "reason" (the owner's words), and the problem it was given for: its \
+"title" (a log pattern with the parts that vary masked, or an observation's name), its "topic" \
+(a short label of the underlying problem, written by a model) and its "summary" (a model's one \
+sentence about it).
 Some values were replaced before they were sent: "[redacted]" stands for a secret, and names \
 such as host-3 or ip-7 stand for a host or an address that is kept private. Treat them as the \
 names they replace, never try to guess the original, and never ask for it. You may use them in a \
@@ -157,7 +157,8 @@ class BuiltDecisions:
     streams: Mapping[str, int | None]
     # The events whose reasons it carries, newest first.
     event_ids: tuple[int, ...]
-    # When the newest of them was given, to which the source's marker moves once it is answered.
+    # When the newest of them was given, to which the source's marker moves once it is answered,
+    # unless the day's room for suggestions leaves some of the answer's facts out.
     newest_ms: int
 
 
@@ -212,7 +213,8 @@ def build_decisions_request(
         "reasons": [
             {
                 "action": r.action,
-                "stream": labels.get(r.stream_id) if r.stream_id is not None else None,
+                # Written as an answer names the host as a whole, so that the model reads one way.
+                "stream": labels[r.stream_id] if r.stream_id is not None else WHOLE,
                 "reason": named(r.reason, REASON_BYTES),
                 "title": named(r.title, TITLE_BYTES),
                 "topic": named(r.topic, TOPIC_BYTES),
@@ -297,6 +299,15 @@ def model_problem(text: str, redactor: Redactor | None = None) -> str | None:
         return "too_long"
     if redact_for_model(cleaned, redactor or Redactor()) != cleaned:
         return "secret"
-    if _WORDS.search(cleaned):
+    if _WORDS.search(cleaned) or _WORDS.search(_unmarked(cleaned)):
         return "words"
     return None
+
+
+def _unmarked(text: str) -> str:
+    """`text` with every combining mark taken off its letter, for the word check alone: a mark can
+    hide a word from it (struck through, or with an accent) and still leave the word readable. The
+    fact is kept with its marks, since an accent is part of honest words in many languages."""
+    return "".join(
+        char for char in unicodedata.normalize("NFKD", text) if unicodedata.category(char) != "Mn"
+    )
