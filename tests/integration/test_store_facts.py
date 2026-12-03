@@ -75,6 +75,7 @@ async def test_add_refuses_a_stream_given_with_another_source(engine: AsyncEngin
         ("", EMPTY),
         (" \n\t ", EMPTY),
         ("a" * 301, TOO_LONG),
+        ("a" * 300 + " " + "b" * 50, TOO_LONG),
         ("password=hunter2", HOLDS_SECRET),
     ],
 )
@@ -135,6 +136,28 @@ async def test_edit_makes_the_fact_the_owners_and_keeps_when_it_was_used(
         with raises(ValueError, match=HOLDS_SECRET):
             await store.edit(conn, fact_id, "token: ghp_" + "a" * 36)
     assert await _row(engine, fact_id) == changed
+
+
+async def test_an_origin_that_is_neither_the_owners_nor_a_suggestions_is_refused(
+    engine: AsyncEngine,
+) -> None:
+    async with engine.begin() as conn:
+        with raises(ValueError):
+            await store.add(conn, text="x", now_ms=NOW, origin="model")
+    async with engine.connect() as conn:
+        assert await store.count(conn) == 0
+
+
+async def test_edit_refuses_a_text_that_is_long_once_cleaned_and_keeps_the_old_one(
+    engine: AsyncEngine,
+) -> None:
+    async with engine.begin() as conn:
+        fact_id = await store.add(conn, text="Before.", now_ms=NOW)
+    async with engine.begin() as conn:
+        with raises(ValueError, match=TOO_LONG):
+            await store.edit(conn, fact_id, "a" * 300 + " " + "b" * 50)
+    stored = await _row(engine, fact_id)
+    assert stored is not None and stored.text == "Before."
 
 
 async def test_remove_says_whether_there_was_a_fact(engine: AsyncEngine) -> None:

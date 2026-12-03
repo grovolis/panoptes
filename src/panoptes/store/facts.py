@@ -55,10 +55,15 @@ def normalised(text: str) -> str:
     return " ".join(text.lower().split())
 
 
+def _cleaned(text: str) -> str:
+    # Not cut: a text that is too long once cleaned is refused, never kept in part.
+    return tidy(text, len(text) + 1)
+
+
 def owner_problem(text: str) -> str | None:
     """What is wrong with a fact's text short of the stored keys, which only the database can be
     searched for: a sentence, never the text."""
-    cleaned = tidy(text, MAX_TEXT + 1)
+    cleaned = _cleaned(text)
     if not cleaned:
         return EMPTY
     if len(cleaned) > MAX_TEXT:
@@ -72,7 +77,7 @@ def _checked(text: str) -> str:
     problem = owner_problem(text)
     if problem is not None:
         raise ValueError(problem)
-    return tidy(text, MAX_TEXT)
+    return _cleaned(text)
 
 
 async def count(conn: AsyncConnection) -> int:
@@ -89,6 +94,13 @@ async def add(
     origin: str = OWNER,
     suggestion_id: int | None = None,
 ) -> int:
+    """The id of the new fact.
+
+    The count against MAX_FACTS is read and then inserted, so it is exact only when the caller
+    holds the write lock (BEGIN IMMEDIATE); without it two adds could both pass at 99.
+    """
+    if origin not in (OWNER, SUGGESTION):
+        raise ValueError("A fact's origin is the owner or a suggestion.")
     cleaned = _checked(text)
     if stream_id is not None:
         found = await conn.scalar(select(streams.c.source_id).where(streams.c.id == stream_id))
