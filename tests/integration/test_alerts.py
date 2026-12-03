@@ -943,6 +943,34 @@ async def test_a_muted_alert_in_quiet_hours_is_dropped(engine: AsyncEngine, plac
     assert await rows(engine, schema.alert_queue) == []
 
 
+async def quiet_columns(engine: AsyncEngine, issue: int) -> tuple[int | None, int | None]:
+    [row] = await rows(engine, schema.issues, schema.issues.c.id == issue)
+    return row.quiet_hours_id, row.quiet_until_ms
+
+
+async def test_letting_an_alert_out_ends_its_quiet_hours(engine: AsyncEngine, place: Place) -> None:
+    issue = await place.alerting(await place.stream("worker"), "ERROR first")
+    await hush(engine, place, issue, T + H)
+    assert (await plan(engine, T + H)).messages == 1
+    assert await quiet_columns(engine, issue) == (None, None)
+
+
+async def test_an_alert_let_out_into_a_cool_down_ends_its_quiet_hours(
+    engine: AsyncEngine, place: Place
+) -> None:
+    worker = await place.stream("worker")
+    first = await place.alerting(worker, "ERROR first")
+    hushed = await place.alerting(worker, "ERROR second")
+    await hush(engine, place, hushed, T + 10 * MIN)
+    assert (await plan(engine)).messages == 1
+    assert await quiet_columns(engine, hushed) != (None, None)
+    tally = await plan(engine, T + 10 * MIN)
+    assert (tally.messages, tally.cool_down) == (0, 1)
+    [message] = await alerts(engine)
+    assert await covered(engine, message.id) == {first: "sent", hushed: "cool_down"}
+    assert await quiet_columns(engine, hushed) == (None, None)
+
+
 # --- settling a window ---------------------------------------------------------------------------
 
 SETTLE = T + GRACE_MS

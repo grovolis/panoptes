@@ -121,6 +121,8 @@ UNUSABLE = "This pattern cannot be used and is passed over."
 _ALREADY_READ = "Another run already read this stream, so this run left it alone."
 _IN_PROGRESS = "Another run is in progress."
 _TAKEN_OVER = "Another run took over, so this run stopped early."
+# How long what stopped by the end of a window or of quiet hours must have been quiet to resolve.
+_EARLY_WAIT_MS = {"maintenance": GRACE_MS, "quiet_hours": quiet_hours.QUIET_STOPPED_MS}
 _NO_ALERTS = "Another run took over, so this run planned no alerts."
 _UNREACHABLE = "unreachable"
 _UNREACHABLE_KEY = f"obs:{_UNREACHABLE}"
@@ -1384,6 +1386,8 @@ async def _observe_issue(
             )
         else:
             await quiet_hours.unlink_quiet(conn, issue_id)
+    elif stored is not None and _past_quiet(run, stored):
+        await quiet_hours.unlink_quiet(conn, issue_id)
     muted = stored is not None and (stored.muted_until_ms or 0) > run.now_ms
     return transitions, muted
 
@@ -1460,13 +1464,12 @@ async def _quiet(
     detail = None
     if early_by is not None and not observation and not transitions:
         normal = wait_ms if wait_ms is not None else run.policy.resolve_after_ms
-        short = GRACE_MS if early_by == "maintenance" else quiet_hours.QUIET_STOPPED_MS
         quieted, transitions = quiet(
             issue.state,
             now_ms=run.now_ms,
             is_observation=False,
             policy=run.policy,
-            wait_ms=min(normal, short),
+            wait_ms=min(normal, _EARLY_WAIT_MS[early_by]),
         )
         # Only a resolve that the full wait would not have made is the window's or the hours'.
         if transitions:
@@ -1474,6 +1477,18 @@ async def _quiet(
     if quieted != issue.state:
         await store.update_issue(conn, issue.id, quieted)
     await store.add_transitions(conn, issue.id, run.now_ms, transitions, detail)
+    # The first pass after the hours end is the only one that judges by them, read whole or
+    # not, so that a later resolve is never credited to them after their alert went out.
+    if _past_quiet(run, issue):
+        await quiet_hours.unlink_quiet(conn, issue.id)
+
+
+def _past_quiet(run: _Run, issue: store.StoredIssue) -> bool:
+    return (
+        issue.quiet_hours_id is not None
+        and issue.quiet_until_ms is not None
+        and run.now_ms >= issue.quiet_until_ms
+    )
 
 
 async def _raise_observation(

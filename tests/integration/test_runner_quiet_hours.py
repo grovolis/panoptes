@@ -205,6 +205,7 @@ async def test_what_stopped_resolves_quietly(world: World) -> None:
     assert resolved.status == "resolved"
     [event] = await world.resolved(issue.id)
     assert event.detail == {"by": "quiet_hours"}
+    assert (resolved.quiet_hours_id, resolved.quiet_until_ms) == (None, None)
     assert await world.alerts() == []
     assert await world.queued() == set()
 
@@ -317,9 +318,41 @@ async def test_a_stream_not_read_whole_is_let_out_not_resolved(world: World) -> 
     assert summary.truncated_streams >= 1
     [still] = await world.rows(schema.issues, schema.issues.c.id == issue.id)
     assert still.status != "resolved"
+    assert (still.quiet_hours_id, still.quiet_until_ms) == (None, None)
     # With the flood the capped read raised, in the one message for the stream.
     [alert] = await world.alerts()
     assert issue.id in await world.covered(alert.id)
+
+    # A whole read afterwards is past the hours, so it resolves nothing on their account.
+    async with world.engine.begin() as conn:
+        await set_setting(conn, "pipeline.max_events_per_stream", 50_000)
+    summary = await world.run(at(3, 20))
+    assert summary.truncated_streams == 0
+    [later] = await world.rows(schema.issues, schema.issues.c.id == issue.id)
+    assert later.status != "resolved"
+    assert await world.resolved(issue.id) == []
+
+
+async def test_a_source_not_read_after_the_hours_lets_the_alert_out(world: World) -> None:
+    _, issue = await _held_at_ten_past(world)
+    world.docker.transport_failure = "refuse"
+
+    await world.run(at(3, 1), clean=False)
+
+    [alert] = await world.alerts()
+    assert issue.id in await world.covered(alert.id)
+    [out] = await world.rows(schema.issues, schema.issues.c.id == issue.id)
+    assert out.status != "resolved"
+    assert (out.quiet_hours_id, out.quiet_until_ms) == (None, None)
+
+    # Back and quiet since 02:10, it waits out the ordinary day.
+    world.docker.transport_failure = None
+    await world.run(at(3, 20))
+    assert (await world.log_issue()).status != "resolved"
+    await world.run(at(3, 30) + DAY)
+    assert (await world.log_issue()).status == "resolved"
+    [event] = await world.resolved(issue.id)
+    assert event.detail == {}
 
 
 async def test_observations_are_held_and_resolve_on_their_own(world: World) -> None:

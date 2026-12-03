@@ -570,6 +570,7 @@ async def _attach(conn: AsyncConnection, notification_id: int, issue_ids: Sequen
         ],
     )
     await _dequeue(conn, issue_ids)
+    await _end_quiet(conn, issue_ids)
 
 
 async def _sent_in_hour(conn: AsyncConnection, now_ms: int) -> int:
@@ -604,6 +605,7 @@ async def _notify(
         issues=dict.fromkeys(ids, "sent"),
     )
     await _dequeue(conn, ids)
+    await _end_quiet(conn, ids)
     return notification_id
 
 
@@ -613,6 +615,16 @@ async def _hold(conn: AsyncConnection, issue_ids: Sequence[int], now_ms: int) ->
         update(alert_queue)
         .where(q.issue_id.in_(issue_ids), q.held_since_ms.is_(None))
         .values(held_since_ms=now_ms)
+    )
+
+
+async def _end_quiet(conn: AsyncConnection, issue_ids: Sequence[int]) -> None:
+    # Its alert told, the hours have no more to hold or to credit, even for a source the pass
+    # could not read when they ended.
+    await conn.execute(
+        update(issues)
+        .where(issues.c.id.in_(issue_ids), issues.c.quiet_hours_id.is_not(None))
+        .values(quiet_hours_id=None, quiet_until_ms=None)
     )
 
 
