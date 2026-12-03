@@ -167,7 +167,7 @@ WORDING = Wording(
 _HOUR_MS = 3_600_000
 _DAY_MS = 24 * _HOUR_MS
 
-Verdict = Literal["changed", "unchanged", "no_history", "lapsed", "closed"]
+Verdict = Literal["changed", "unchanged", "no_history", "lapsed", "closed", "superseded"]
 
 
 @dataclass(frozen=True)
@@ -331,6 +331,21 @@ def _heaviest(found: list[Pattern]) -> tuple[Pattern, ...]:
     return tuple(sorted(found, key=lambda p: (-p.weight, p.issue_id))[:MAX_PATTERNS])
 
 
+async def upgraded_since(conn: AsyncConnection, stream_id: int, highest: int) -> bool:
+    """Whether the stream has been upgraded again since the change `highest`, after which what a
+    suggestion made of the day after that change says may no longer be so."""
+    again = await conn.scalar(
+        select(stream_changes.c.id)
+        .where(
+            stream_changes.c.stream_id == stream_id,
+            stream_changes.c.kind.in_(UPGRADE_KINDS),
+            stream_changes.c.id > highest,
+        )
+        .limit(1)
+    )
+    return again is not None
+
+
 async def judge(conn: AsyncConnection, chain: Chain, now_ms: int) -> Judged:
     open_stream = await conn.scalar(
         select(streams.c.id).where(streams.c.id == chain.stream_id, _stream_open())
@@ -339,6 +354,9 @@ async def judge(conn: AsyncConnection, chain: Chain, now_ms: int) -> Judged:
         return _empty(chain, "closed")
     if now_ms - chain.first_ms > LOOKBACK_DAYS * _DAY_MS:
         return _empty(chain, "lapsed")
+    # Anything it gave would be refused by Accept from the start.
+    if await upgraded_since(conn, chain.stream_id, max(chain.change_ids)):
+        return _empty(chain, "superseded")
     after_hi = chain.last_ms + WAIT_MS
     if not await _history(conn, chain, after_hi):
         return _empty(chain, "no_history")
@@ -591,8 +609,12 @@ class _Night:
                 )
             ).one_or_none()
             held_facts = await facts_store.all_facts(conn)
-        if row is None:
-            # Gone or ignored since it was judged: decided as at judging, and nothing is paid for.
+            # Upgraded again since it was judged, as by a pass run while an earlier chain was
+            # asked about.
+            again = await upgraded_since(conn, chain.stream_id, max(chain.change_ids))
+        if row is None or again:
+            # Gone, ignored or upgraded again since it was judged: decided as at judging, and
+            # nothing is paid for.
             async with write_locked(self.engine) as conn:
                 await advance(conn, {chain.stream_id: max(chain.change_ids)})
             return
@@ -663,7 +685,9 @@ class _Night:
             still = await conn.scalar(
                 select(streams.c.id).where(streams.c.id == chain.stream_id, _stream_open())
             )
-            if still is None:
+            # Upgraded again while the request was out: Accept would refuse every change, and
+            # the later upgrade is asked about once it has its own day after.
+            if still is None or await upgraded_since(conn, chain.stream_id, highest):
                 await advance(conn, {chain.stream_id: highest})
                 return
             # A newer upgrade replaces what an earlier one's suggestions were about.
@@ -840,16 +864,7 @@ class UpgradeChange:
         # Without the upgrade it names, whether the stream was upgraded again cannot be known.
         if stream_id is None or highest is None:
             raise NotApplicable(REFUSED)
-        again = await conn.scalar(
-            select(stream_changes.c.id).where(
-                stream_changes.c.stream_id == stream_id,
-                stream_changes.c.kind.in_(UPGRADE_KINDS),
-                stream_changes.c.id > highest,
-            )
-        )
-        # The suggestion was made of the day after the upgrade it names; after another, what it
-        # says may no longer be so.
-        if again is not None:
+        if await upgraded_since(conn, stream_id, highest):
             raise NotApplicable(UPGRADED_AGAIN)
         action = proposal.get("action")
         if action == "add":

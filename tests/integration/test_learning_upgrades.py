@@ -1111,25 +1111,112 @@ async def test_the_first_night_logs_no_upgrades_too_old_to_judge(
     assert "lapsed" not in logged(caplog)
 
 
-async def test_a_later_upgrade_waits_behind_one_still_to_be_asked_about(
+async def read_on(engine: AsyncEngine, stream: int, since: int, until: int) -> None:
+    """The hours from `since`, which `read` did not cover, to `until` read whole as well."""
+    async with engine.begin() as conn:
+        await conn.execute(
+            sa.insert(schema.stream_read_hours),
+            [{"stream_id": stream, "hour_ms": h} for h in range(since // H * H, until, H)],
+        )
+
+
+async def test_a_chain_upgraded_again_before_it_is_asked_about_is_decided_unsent(
     engine: AsyncEngine, box: SecretBox, seed: Seed, now: int, provider: FakeAnthropic
 ) -> None:
     await configure(engine, box, dry_run=True)
     source, stream = await watched(seed, now)
     first = await change(seed, stream, now - 60 * H)
     await pattern(seed, source, stream, "handshake failed", now - 58 * H, [now - 58 * H])
-    second = await change(seed, stream, now - 30 * H)
-    produced = await night(box, engine, now)
+    # Held by dry run, before the stream's next upgrade was recorded.
+    produced = await night(box, engine, now - 31 * H)
     assert produced.skipped == DRY_RUN
     assert await markers(engine) == {}
+    second = await change(seed, stream, now - 30 * H)
+    await pattern(seed, source, stream, "cache warming", now - 28 * H, [now - 28 * H])
     await configure(engine, box, dry_run=False)
+    provider.script(changes_reply(["Since the upgrade web warms its cache at start."]))
+
+    await night(box, engine, now)
+
+    # Only the second chain is asked about, as anything the first gave Accept would refuse.
+    assert len(provider.requests) == 1
+    assert [p["title"] for p in sent(provider)["new"]] == ["cache warming"]
+    [add] = await offered(engine)
+    assert add.evidence["change_ids"] == [second]
+    assert await markers(engine) == {stream: second}
+    assert first < second
+
+
+async def test_a_chain_upgraded_again_while_its_request_is_out_offers_nothing(
+    engine: AsyncEngine,
+    box: SecretBox,
+    seed: Seed,
+    now: int,
+    provider: FakeAnthropic,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await configure(engine, box)
+    ids = await upgraded(seed, now)
+    later: list[int] = []
+
+    async def upgrade() -> None:
+        later.append(await change(seed, ids["stream"], now))
+
+    def build(preset: Any, job: Any, key: str | None) -> Provider:
+        return Meddling(AnthropicProvider(base_url=provider.base_url, key=key), upgrade)
+
+    monkeypatch.setattr(phase, "build_provider", build)
     provider.script(changes_reply(["One."]))
     await night(box, engine, now)
     assert len(provider.requests) == 1
-    assert await markers(engine) == {stream: first}
-    await night(box, engine, now + H)
+    assert await offered(engine) == []
+    assert await markers(engine) == {ids["stream"]: ids["change"]}
+
+    # The upgrade that came during the call is still asked about once it has its day after.
+    monkeypatch.undo()
+    monkeypatch.setattr(
+        phase,
+        "build_provider",
+        lambda preset, job, key: AnthropicProvider(base_url=provider.base_url, key=key),
+    )
+    await read_on(engine, ids["stream"], now, now + 25 * H)
+    await pattern(seed, ids["source"], ids["stream"], "cache warming", now + H, [now + H])
+    provider.script(changes_reply(["Two."]))
+    await night(box, engine, now + 25 * H)
+    assert len(provider.requests) == 2
+    assert [p["title"] for p in sent(provider, 1)["new"]] == ["cache warming"]
+    [add] = await offered(engine)
+    assert (add.proposal["text"], add.evidence["change_ids"]) == ("Two.", later)
+    assert await markers(engine) == {ids["stream"]: later[0]}
+
+
+async def test_a_chain_upgraded_again_while_another_is_asked_about_is_not_sent(
+    engine: AsyncEngine,
+    box: SecretBox,
+    seed: Seed,
+    now: int,
+    provider: FakeAnthropic,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await configure(engine, box)
+    await upgraded(seed, now, "one", at=now - 26 * H)
+    two = await upgraded(seed, now, "two")
+
+    async def upgrade_two() -> None:
+        # Recorded during the first stream's call, after both chains were judged.
+        if len(provider.requests) == 0:
+            await change(seed, two["stream"], now)
+
+    def build(preset: Any, job: Any, key: str | None) -> Provider:
+        return Meddling(AnthropicProvider(base_url=provider.base_url, key=key), upgrade_two)
+
+    monkeypatch.setattr(phase, "build_provider", build)
+    provider.script(changes_reply(["One."]), changes_reply(["Two."]))
+    await night(box, engine, now)
     assert len(provider.requests) == 1
-    assert await markers(engine) == {stream: second}
+    assert sent(provider)["stream"]["name"] == "one"
+    assert [row.proposal["text"] for row in await offered(engine)] == ["One."]
+    assert (await markers(engine))[two["stream"]] == two["change"]
 
 
 async def test_under_strict_a_placeholder_is_put_back_before_the_check(
