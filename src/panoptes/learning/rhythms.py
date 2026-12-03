@@ -49,8 +49,8 @@ _PLURALS = ("Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturd
 
 HELD = (
     "Its alerts in those hours would wait until they end, and a problem not seen in their last "
-    "quarter of an hour would be resolved without one. Crashes, running out of memory, failing "
-    "health checks and losing contact would still alert at once."
+    "quarter of an hour would be resolved without one if its logs can be read then. Crashes, "
+    "running out of memory, failing health checks and losing contact would still alert at once."
 )
 SKIPPED = (
     "Rhythms needs four weeks of history. Keep runs, deliveries and model calls for at least 30 "
@@ -361,14 +361,14 @@ def _proposed(stream_id: int, source_id: int, stream_name: str, rhythm: _Rhythm)
         title = f"Quiet hours for {name}, {title_days} {start}–{end}"
         why = (
             f"Problems in bursts on {days} between {a} and {b} in {n} of the last 4 weeks, and "
-            f"quiet at other times. {HELD}"
+            f"little at other times. {HELD}"
         )
         evidence |= {"weekday": rhythm.weekday, "weeks": n}
         strength = n / WEEKLY_MIN
     else:
         title = f"Quiet hours for {name}, every day {start}–{end}"
         why = (
-            f"Problems in bursts between {a} and {b} on {n} of the last 7 days, and quiet at other "
+            f"Problems in bursts between {a} and {b} on {n} of the last 7 days, and little at other "
             f"times. {HELD}"
         )
         evidence["days"] = n

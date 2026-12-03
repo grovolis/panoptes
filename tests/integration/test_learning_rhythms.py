@@ -21,8 +21,8 @@ from seed import DAY, H, Seed
 
 HELD = (
     "Its alerts in those hours would wait until they end, and a problem not seen in their last "
-    "quarter of an hour would be resolved without one. Crashes, running out of memory, failing "
-    "health checks and losing contact would still alert at once."
+    "quarter of an hour would be resolved without one if its logs can be read then. Crashes, "
+    "running out of memory, failing health checks and losing contact would still alert at once."
 )
 SKIPPED = (
     "Rhythms needs four weeks of history. Keep runs, deliveries and model calls for at least 30 "
@@ -176,7 +176,7 @@ async def test_a_nightly_burst_suggests_daily_quiet_hours(
     assert only.proposal == {"weekdays": 127, "start_minute": 90, "minutes": 120}
     assert only.title == "Quiet hours for backup, every day 01:30–03:30"
     assert only.why == (
-        "Problems in bursts between 02:00 and 03:00 on 6 of the last 7 days, and quiet at other "
+        "Problems in bursts between 02:00 and 03:00 on 6 of the last 7 days, and little at other "
         f"times. {HELD}"
     )
     assert only.evidence == {
@@ -271,7 +271,7 @@ async def test_a_weekly_burst_suggests_weekly_quiet_hours(
     assert only.title == "Quiet hours for backup, Sundays 03:30–05:30"
     assert only.why == (
         "Problems in bursts on Sundays between 04:00 and 05:00 in 4 of the last 4 weeks, and "
-        f"quiet at other times. {HELD}"
+        f"little at other times. {HELD}"
     )
     assert only.evidence == {
         "stream_id": stream,
