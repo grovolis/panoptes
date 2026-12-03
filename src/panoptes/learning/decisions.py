@@ -63,6 +63,8 @@ from panoptes.store.suggestions import (
     Proposed,
     Status,
     Suggestion,
+    offer_counted,
+    room,
 )
 from panoptes.store.triage import source_names
 from panoptes.triage import phase
@@ -167,11 +169,10 @@ async def _markers(conn: AsyncConnection) -> dict[int, int]:
     return found
 
 
-async def _advance(engine: AsyncEngine, source_id: int, newest_ms: int) -> None:
-    async with _write_locked(engine) as conn:
-        held = await _markers(conn)
-        held[source_id] = max(held.get(source_id, newest_ms), newest_ms)
-        await set_setting(conn, SINCE, {str(key): held[key] for key in sorted(held)})
+async def _advance(conn: AsyncConnection, source_id: int, newest_ms: int) -> None:
+    held = await _markers(conn)
+    held[source_id] = max(held.get(source_id, newest_ms), newest_ms)
+    await set_setting(conn, SINCE, {str(key): held[key] for key in sorted(held)})
 
 
 async def _reasons(
@@ -269,7 +270,7 @@ class Decisions:
     kind = KIND
     timeout_s = DECISIONS_SECONDS
     # A night sees only the reasons given since the last, so it says nothing of what it offered
-    # before.
+    # before. Its facts are offered as it goes, each source's with its marker, so it returns none.
     retires = False
 
     def __init__(self, box: SecretBox) -> None:
@@ -301,7 +302,6 @@ class Decisions:
             now_ms,
         )
         needed = gate.settings.timeout_seconds + DEADLINE_MARGIN_S
-        proposed: list[Proposed] = []
         try:
             for source_id in sorted(reasons):
                 if deadline - self.clock() < needed:
@@ -310,18 +310,27 @@ class Decisions:
                         "for the next night."
                     )
                     break
+                async with engine.connect() as conn:
+                    full = await room(conn, KIND, now_ms) == 0
+                if full:
+                    # Asked now, its facts could not be offered, and would be paid for again.
+                    logger.info(
+                        "Today's suggested facts are already offered; the hosts left wait for the "
+                        "next night."
+                    )
+                    break
                 try:
-                    proposed += await night.ask(source_id, reasons[source_id])
+                    await night.ask(source_id, reasons[source_id])
                 except _Stop:
                     break
                 except Exception as exc:
-                    # What the hosts before it gave is kept: their markers have already moved.
+                    # What the hosts before it gave is kept: it was offered as their markers moved.
                     log_unexpected(logger, "learning from one host's reasons", exc)
                     break
         finally:
             with contextlib.suppress(Exception):
                 await night.provider.aclose()
-        return Produced(proposed=proposed)
+        return Produced()
 
 
 class _Night:
@@ -344,13 +353,14 @@ class _Night:
         self.now_ms = now_ms
         self.budget = Budget()
 
-    async def ask(self, source_id: int, reasons: Sequence[Reason]) -> list[Proposed]:
-        """The facts one source's request gives. Raises `_Stop` when nothing more is to be sent."""
+    async def ask(self, source_id: int, reasons: Sequence[Reason]) -> None:
+        """Send one source's request and offer the facts it gives. Raises `_Stop` when nothing
+        more is to be sent."""
         wanted = sorted({r.stream_id for r in reasons if r.stream_id is not None})
         async with self.engine.connect() as conn:
             host = await conn.scalar(select(sources.c.name).where(sources.c.id == source_id))
             if host is None:
-                return []
+                return
             rows = await conn.execute(
                 select(streams.c.id, streams.c.name, streams.c.image).where(
                     streams.c.source_id == source_id, streams.c.id.in_(wanted)
@@ -361,7 +371,7 @@ class _Night:
             # about the host as a whole.
             reasons = [r for r in reasons if r.stream_id is None or r.stream_id in listed]
             if not reasons:
-                return []
+                return
             known = _known(await facts_store.all_facts(conn), source_id, list(listed))
         build = functools.partial(
             build_decisions_request,
@@ -388,18 +398,19 @@ class _Night:
                     "There were too many addresses and hostnames to hide, so one host's reasons "
                     "were not sent to learn from."
                 )
-                return []
-        answer = await self._send(source_id, built)
-        if answer is None:
-            return []
-        found, call_id = answer
-        return await self._offer(source_id, host, listed, built, found, call_id, placeholders)
+                return
+        found, call_id = await self._send(built)
+        try:
+            await self._keep(source_id, host, listed, built, found or [], call_id, placeholders)
+        except OperationalError:
+            logger.warning(
+                "What one host's reasons taught could not be recorded; they are sent again next "
+                "night."
+            )
 
-    async def _send(
-        self, source_id: int, built: BuiltDecisions
-    ) -> tuple[list[tuple[str, int | None]], int] | None:
-        """The facts the answer gives and the call's id, or None for an answer that cannot be
-        read."""
+    async def _send(self, built: BuiltDecisions) -> tuple[list[tuple[str, int | None]] | None, int]:
+        """The facts the answer gives, or None for an answer that cannot be read, and the call's
+        id."""
         sent = built.request
         request_bytes = (
             len(sent.fixed.encode())
@@ -444,14 +455,6 @@ class _Night:
                 raise _Stop from None
             usage = reply.usage
             outcome = reply.stop if reply.stop != "done" else "invalid"
-            # Answered, whatever the answer, so that a reply that cannot be used is not paid for
-            # again each night.
-            try:
-                await _advance(self.engine, source_id, built.newest_ms)
-            except OperationalError:
-                logger.warning(
-                    "Where learning from one host's reasons got to could not be recorded."
-                )
             if reply.stop == "done":
                 try:
                     found = parse_facts(reply.text, built.streams)
@@ -464,7 +467,6 @@ class _Night:
             await asyncio.shield(self._settle(call_id, outcome, usage, body))
         if found is None:
             logger.info("The model's answer about the owner's reasons could not be read.")
-            return None
         return found, call_id
 
     async def _settle(
@@ -481,7 +483,7 @@ class _Night:
                 logger.warning("A call to the model could not be settled; its reservation stays.")
             return
 
-    async def _offer(
+    async def _keep(
         self,
         source_id: int,
         host: str,
@@ -490,11 +492,13 @@ class _Night:
         found: list[tuple[str, int | None]],
         call_id: int,
         placeholders: Placeholders | None,
-    ) -> list[Proposed]:
+    ) -> None:
+        """Offer the facts that pass the check and move the source's marker, in one transaction,
+        so that a night stopped between two sources keeps what the first was paid for."""
         refused: Counter[str] = Counter()
         proposed: list[Proposed] = []
         seen: set[tuple[str, int | None]] = set()
-        async with self.engine.connect() as conn:
+        async with _write_locked(self.engine) as conn:
             open_streams = set(
                 await conn.scalars(
                     select(streams.c.id).where(
@@ -504,7 +508,7 @@ class _Night:
                     )
                 )
             )
-            offered = await _open_facts(conn)
+            already_open = await _open_facts(conn)
             for raw, stream_id in found:
                 # Revealed before the check, so that the length and the secrets are judged on
                 # what would be stored.
@@ -519,7 +523,7 @@ class _Night:
                 same = (normalised(text), stream_id)
                 if (
                     same in seen
-                    or (source_id, *same) in offered
+                    or (source_id, *same) in already_open
                     or await facts_store.exists_same(conn, text, source_id, stream_id)
                 ):
                     continue
@@ -527,6 +531,18 @@ class _Night:
                 proposed.append(
                     _proposed(text, source_id, host, stream_id, listed, built.event_ids, call_id)
                 )
+            outcome = await offer_counted(conn, KIND, proposed, self.now_ms)
+            if outcome.crowded:
+                # Left where it was, the marker has the reasons sent again tomorrow, when the
+                # facts already offered are known and the rest find room.
+                logger.info(
+                    "Today's room for suggested facts ran out, so one host's reasons wait for the "
+                    "next night."
+                )
+            else:
+                # Moved whatever the answer, so that a reply that cannot be used is not paid for
+                # again each night.
+                await _advance(conn, source_id, built.newest_ms)
         if refused:
             # Counts and fixed words only: the text may have been steered by a log line.
             logger.info(
@@ -535,7 +551,6 @@ class _Night:
                 "" if sum(refused.values()) == 1 else "s",
                 ", ".join(f"{reason} {n}" for reason, n in sorted(refused.items())),
             )
-        return proposed
 
 
 async def _open_facts(conn: AsyncConnection) -> set[tuple[int | None, str, int | None]]:

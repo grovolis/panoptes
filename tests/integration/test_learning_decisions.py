@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Any
 
 import pytest
@@ -125,8 +126,24 @@ async def issue(seed: Seed, source: int, stream: int | None, title: str, **value
     )
 
 
-async def night(engine: AsyncEngine, box: SecretBox, now_ms: int) -> Any:
-    return await Decisions(box)(engine, now_ms)
+@dataclass(frozen=True)
+class Night:
+    # The fact suggestions the night stored, oldest first.
+    proposed: list[Any]
+    skipped: str | None
+
+
+async def night(engine: AsyncEngine, box: SecretBox, now_ms: int) -> Night:
+    return await run(Decisions(box), engine, now_ms)
+
+
+async def run(producer: Decisions, engine: AsyncEngine, now_ms: int) -> Night:
+    before = {row.id for row in await suggestions(engine)}
+    produced = await producer(engine, now_ms)
+    # Each source's facts are offered as its marker moves, so there is nothing left to store.
+    assert produced.proposed == []
+    stored = [row for row in await suggestions(engine) if row.id not in before]
+    return Night(stored, produced.skipped)
 
 
 def sent(model: FakeAnthropic, index: int = 0) -> dict[str, Any]:
@@ -252,7 +269,6 @@ async def test_one_source_with_reasons_gets_one_call_and_its_suggestions(
     assert stream_fact.dedupe_key.startswith(f"stream:{backup}:")
     assert len(stream_fact.dedupe_key.split(":")[2]) == 16
     assert (stream_fact.source_id, stream_fact.stream_id) == (source, backup)
-    assert stream_fact.strength == 0
     host_fact = by_text["The proxy restarts nightly."]
     assert host_fact.title == "Remember a fact about nas"
     assert host_fact.why == WHY.format(count="2 reasons", host="nas", scope="nas")
@@ -833,12 +849,12 @@ def test_registered() -> None:
     assert isinstance(APPLIERS[KIND], FactAddition)
 
 
-async def test_the_marker_is_read_and_written_under_the_write_lock(
+async def test_the_marker_moves_with_the_offer_under_the_write_lock(
     engine: AsyncEngine, box: SecretBox, seed: Seed, now: int, provider: FakeAnthropic
 ) -> None:
     await configure(engine, box)
     await setup_one(seed, now)
-    provider.script(facts_reply())
+    provider.script(facts_reply(("Backups run nightly.", "s1")))
     seen: list[tuple[int, str, Any]] = []
 
     def record(conn: Any, cursor: Any, statement: str, parameters: Any, *args: Any) -> None:
@@ -865,6 +881,14 @@ async def test_the_marker_is_read_and_written_under_the_write_lock(
         if statement.startswith("SELECT") and SINCE in str(parameters)
     ]
     assert reads and all(seen[i][0] == seen[begun][0] for i in reads)
+    [inserted] = [
+        i
+        for i, (_, statement, _) in enumerate(seen)
+        if statement.startswith("INSERT INTO suggestions")
+    ]
+    assert begun < inserted < written
+    # On the connection whose BEGIN IMMEDIATE opened the marker's transaction, so in it.
+    assert seen[inserted][0] == seen[begun][0]
 
 
 # --- a night that runs long or fails part of the way ---------------------------------------------
@@ -888,7 +912,7 @@ async def test_the_night_stops_before_a_source_it_has_no_time_left_for(
     # The first answer takes so long that what is left is under one time-out and the margin.
     left = 60 + decisions.DEADLINE_MARGIN_S - 1
     producer.clock = lambda: 0.0 if not provider.requests else producer.timeout_s - left
-    produced = await producer(engine, now)
+    produced = await run(producer, engine, now)
     assert len(provider.requests) == 1
     assert [p.proposal["text"] for p in produced.proposed] == ["One fact."]
     assert await markers(engine) == {str(ids["first"]): now - H}
@@ -929,4 +953,70 @@ async def test_a_cancelled_send_is_still_settled(
             await night(engine, box, now)
     [call] = await calls(engine)
     assert call.outcome != "reserved"
+    assert await markers(engine) is None
+
+
+async def test_a_cancellation_after_the_first_answer_keeps_its_facts(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int, provider: FakeAnthropic
+) -> None:
+    ids = await two_sources(engine, box, seed, now)
+    provider.script(facts_reply(("One fact.", "s1")), Delay(30, facts_reply(("Lost.", ""))))
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(1):
+            await Decisions(box)(engine, now)
+    assert [row.proposal["text"] for row in await suggestions(engine)] == ["One fact."]
+    assert await markers(engine) == {str(ids["first"]): now - H}
+
+
+# --- the cap of three a night --------------------------------------------------------------------
+
+
+async def test_facts_beyond_the_cap_leave_their_source_to_be_asked_again(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int, provider: FakeAnthropic
+) -> None:
+    ids = await two_sources(engine, box, seed, now)
+    provider.script(
+        facts_reply(("One fact.", "s1"), ("Two fact.", "")),
+        facts_reply(("Three fact.", "s1"), ("Four fact.", "")),
+    )
+    ran = await night(engine, box, now)
+    assert [row.proposal["text"] for row in ran.proposed] == [
+        "One fact.",
+        "Two fact.",
+        "Three fact.",
+    ]
+    # The second host's fourth fact had no room, so its reasons are sent again tomorrow.
+    assert await markers(engine) == {str(ids["first"]): now - H}
+    tomorrow = now + DAY
+    provider.script(facts_reply(("Three fact.", "s1"), ("Four fact.", "")))
+    ran = await night(engine, box, tomorrow)
+    assert [sent(provider, 2)["source"]] == ["box"]
+    assert [row.proposal["text"] for row in ran.proposed] == ["Four fact."]
+    assert await markers(engine) == {str(ids["first"]): now - H, str(ids["second"]): now - 2 * H}
+    assert len(await suggestions(engine)) == 4
+
+
+async def test_no_source_is_asked_once_the_cap_is_full(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int, provider: FakeAnthropic
+) -> None:
+    ids = await two_sources(engine, box, seed, now)
+    provider.script(facts_reply(("One.", "s1"), ("Two.", ""), ("Three.", "")))
+    ran = await night(engine, box, now)
+    assert len(ran.proposed) == 3
+    assert len(provider.requests) == 1
+    assert await markers(engine) == {str(ids["first"]): now - H}
+    assert len(await calls(engine)) == 1
+
+
+async def test_a_full_cap_from_earlier_sends_nothing(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int, provider: FakeAnthropic
+) -> None:
+    await configure(engine, box)
+    await setup_one(seed, now)
+    for n in range(3):
+        await seed.suggestion(KIND, f"source:0:{n}", created_ms=now - H)
+    ran = await night(engine, box, now)
+    assert (ran.proposed, ran.skipped) == ([], None)
+    assert provider.requests == []
+    assert await calls(engine) == []
     assert await markers(engine) is None
