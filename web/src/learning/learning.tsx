@@ -25,6 +25,7 @@ import {
   State,
   useAction,
 } from "../ui";
+import { QuietHours } from "./quiet-hours";
 import { Suggestions } from "./suggestions";
 
 type Entry = {
@@ -371,6 +372,9 @@ function Patterns(props: {
 export function Learning(props: { onSuggestions?: (open: number) => void }) {
   const [shown, setShown] = useState<Shown>({ kind: "loading" });
   const [result, setResult] = useState<string | null>(null);
+  // Counts the suggestions decided or undone, which may have changed the
+  // quiet hours.
+  const [decisions, setDecisions] = useState(0);
   const live = useRef(true);
 
   async function load(quiet = false) {
@@ -409,9 +413,11 @@ export function Learning(props: { onSuggestions?: (open: number) => void }) {
         onChanged={() => {
           // An accepted suggestion may have ignored a pattern listed here.
           void load(true);
+          setDecisions((was) => was + 1);
         }}
         onCount={props.onSuggestions}
       >
+        <QuietHours version={decisions} />
         <h2 class="section-head">First days</h2>
         <Panel title="What learning does">
           <div class="body">

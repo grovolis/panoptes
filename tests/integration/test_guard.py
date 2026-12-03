@@ -45,6 +45,7 @@ async def test_every_api_route_needs_a_session_except_the_public_ones(
         "/api/issues/{issue_id}",
         "/api/learning",
         "/api/maintenance",
+        "/api/quiet-hours",
         "/api/streams/{stream_id}/logs",
         "/api/settings/model",
         "/api/settings/presets",
@@ -53,6 +54,7 @@ async def test_every_api_route_needs_a_session_except_the_public_ones(
         "/api/settings/notifications/deliveries",
     ):
         assert ("GET", route) in protected
+    assert ("DELETE", "/api/quiet-hours/{quiet_hours_id}") in protected
     assert ("PATCH", "/api/settings/model") in protected
     assert ("PUT", "/api/settings/model/keys/{preset_id}") in protected
     assert ("DELETE", "/api/settings/model/keys/{preset_id}") in protected

@@ -267,6 +267,7 @@ export function signedInRoutes(routes: Routes): Routes {
     "GET /api/suggestions": {
       body: { open: [], open_total: 0, recent: [], notes: [] },
     },
+    "GET /api/quiet-hours": { body: { zone: "UTC", quiet_hours: [] } },
     ...routes,
   };
 }

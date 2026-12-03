@@ -2,10 +2,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta, tzinfo
 
-from sqlalchemy import delete, exists, insert, or_, select, update
+from sqlalchemy import delete, exists, func, insert, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from panoptes.db.schema import issues, quiet_hours
+from panoptes.db.schema import issues, quiet_hours, sources, streams
 
 ALL_DAYS = 0b1111111
 DAY_MINUTES = 24 * 60
@@ -28,6 +28,15 @@ class QuietHours:
     created_ms: int
     # `owner` or `suggestion`.
     origin: str
+
+
+@dataclass(frozen=True)
+class Named:
+    hours: QuietHours
+    # The stream's name, or the source's for hours on a whole source.
+    name: str
+    host_id: int
+    host: str
 
 
 @dataclass(frozen=True)
@@ -109,6 +118,32 @@ async def remove(conn: AsyncConnection, quiet_hours_id: int) -> bool:
 async def listing(conn: AsyncConnection) -> list[QuietHours]:
     rows = await conn.execute(select(quiet_hours).order_by(quiet_hours.c.id))
     return [QuietHours(**row._mapping) for row in rows]
+
+
+async def named(conn: AsyncConnection) -> list[Named]:
+    """Every row with what it is for, for showing to the owner."""
+    # A stream's row reaches its source through the stream, so the join is on whichever it names.
+    host_id = func.coalesce(quiet_hours.c.source_id, streams.c.source_id)
+    rows = await conn.execute(
+        select(
+            quiet_hours,
+            streams.c.name.label("stream_name"),
+            sources.c.id.label("host_id"),
+            sources.c.name.label("host"),
+        )
+        .select_from(
+            quiet_hours.outerjoin(streams, streams.c.id == quiet_hours.c.stream_id).join(
+                sources, sources.c.id == host_id
+            )
+        )
+        .order_by(quiet_hours.c.id)
+    )
+    found = []
+    for row in rows:
+        values = dict(row._mapping)
+        stream_name, host_id, host = (values.pop(k) for k in ("stream_name", "host_id", "host"))
+        found.append(Named(QuietHours(**values), stream_name or host, host_id, host))
+    return found
 
 
 async def for_scope(
