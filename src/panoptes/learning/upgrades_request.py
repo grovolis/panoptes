@@ -179,7 +179,8 @@ def build_upgrade_request(
         "source": text(source, NAME_BYTES)
         if hide_name is None
         else cut_bytes(hide_name(redacted(source)), NAME_BYTES),
-        "stream": {"name": text(stream_name, NAME_BYTES), "image": text(image, NAME_BYTES)},
+        # A stream or an image is often named after its host.
+        "stream": {"name": named(stream_name, NAME_BYTES), "image": named(image, NAME_BYTES)},
         "versions": None
         if chain.versions is None
         else {

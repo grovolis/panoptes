@@ -199,6 +199,19 @@ def test_under_strict_addresses_and_the_source_name_are_hidden() -> None:
     assert data["facts"][0]["text"] == f"host-1 serves {address}."
 
 
+def test_under_strict_a_source_name_in_the_stream_name_and_image_is_hidden() -> None:
+    data = strict(
+        source="syntheticnode",
+        stream_name="syntheticnode-worker",
+        image="syntheticnode/service:2",
+        hide_names={"syntheticnode"},
+    )
+    sent = json.dumps(data)
+    assert "syntheticnode" not in sent.lower()
+    assert data["source"] == "host-1"
+    assert data["stream"] == {"name": "host-1-worker", "image": "host-1/service:2"}
+
+
 def test_at_most_twenty_patterns_of_each_go_the_heaviest() -> None:
     data, _ = build(
         new=[pattern(n, n) for n in range(1, 31)], gone=[pattern(n, n) for n in range(1, 31)]
