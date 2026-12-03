@@ -287,6 +287,49 @@ async def test_a_pattern_seen_every_day_that_stops_is_gone(seed: Seed, now: int)
     assert [(p.issue_id, p.weight) for p in judged.gone] == [(issue, 7)]
 
 
+async def test_a_daily_pattern_whose_hour_was_not_read_after_is_not_gone(
+    seed: Seed, now: int
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app", first_seen_ms=now - 10 * DAY)
+    at = now - 25 * H
+    # Seen at the same hour each day, and the stream not read in that hour of the day after,
+    # though in all its others.
+    hours = before(at, range(7))
+    await read(seed.engine, stream, now, unread=[hours[0] // H * H + DAY])
+    await change(seed, stream, at)
+    await pattern(seed, source, stream, "daily", now - 9 * DAY, hours)
+
+    assert (await judged_one(seed.engine, now)).verdict == "unchanged"
+
+
+async def test_a_daily_pattern_the_index_saw_after_is_not_gone(seed: Seed, now: int) -> None:
+    source, stream = await watched(seed, now)
+    at = now - 25 * H
+    await change(seed, stream, at)
+    # Its lines since were counted, but made no issue's hours, as below the level that does.
+    await pattern(seed, source, stream, "daily", now - 9 * DAY, before(at, range(7)))
+    await indexed(seed, stream, "log:daily", now - 9 * DAY, at + 3 * H)
+
+    assert (await judged_one(seed.engine, now)).verdict == "unchanged"
+
+
+async def test_a_daily_pattern_that_stops_with_its_hours_read_is_gone(seed: Seed, now: int) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app", first_seen_ms=now - 10 * DAY)
+    at = now - 25 * H
+    hours = before(at, range(7))
+    # An hour of the day after in which it was never seen may go unread.
+    await read(seed.engine, stream, now, unread=[hours[0] // H * H + DAY + 3 * H])
+    await change(seed, stream, at)
+    issue = await pattern(seed, source, stream, "daily", now - 9 * DAY, hours)
+    await indexed(seed, stream, "log:daily", now - 9 * DAY, hours[0])
+
+    judged = await judged_one(seed.engine, now)
+
+    assert [p.issue_id for p in judged.gone] == [issue]
+
+
 @pytest.mark.parametrize(
     "days", [[0, 2, 4, 6], [1, 2, 3, 4, 5]], ids=["every-other-day", "not-the-day-before"]
 )

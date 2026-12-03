@@ -433,7 +433,12 @@ async def judge(conn: AsyncConnection, chain: Chain, now_ms: int) -> Judged:
         )
     )
     ignored = exists().where(e.issue_id == i.id, e.type == "ignored")
-    gone = [
+    # The index counts lines that reach no issue's hours, such as those below the level that
+    # makes a candidate.
+    indexed_since = exists().where(
+        p.stream_id == i.stream_id, p.fingerprint == i.key, p.last_seen_ms >= chain.first_ms
+    )
+    unseen = [
         Pattern(row.id, row.title, row.topic, _summary(row.summary), int(row.days))
         for row in await conn.execute(
             select(i.id, i.title, i.topic, summary.label("summary"), days.label("days"))
@@ -442,6 +447,7 @@ async def judge(conn: AsyncConnection, chain: Chain, now_ms: int) -> Judged:
                 counted,
                 ~ruled,
                 ~ignored,
+                ~indexed_since,
                 ih.hour_ms >= before_lo,
                 ih.hour_ms < now_ms,
                 ih.count > 0,
@@ -452,8 +458,39 @@ async def judge(conn: AsyncConnection, chain: Chain, now_ms: int) -> Judged:
             .having(and_(days >= GONE_MIN_DAYS, seen_in(0) == 1, seen_in(1) == 1, seen_after == 0))
         )
     ]
+    gone = await _watched_when_due(conn, chain, unseen, before_lo, after_hi)
     verdict: Verdict = "changed" if new or gone else "unchanged"
     return Judged(chain, verdict, _heaviest(new), _heaviest(gone), len(new), len(gone))
+
+
+async def _watched_when_due(
+    conn: AsyncConnection, chain: Chain, unseen: list[Pattern], before_lo: int, after_hi: int
+) -> list[Pattern]:
+    """The patterns not seen since whose every hour of the day, as seen in the week before, was
+    read whole in the day after, when they would have come. A share of the day after read whole
+    can leave out the one hour in which a daily pattern comes."""
+    if not unseen:
+        return []
+    ih, r = issue_hours.c, stream_read_hours.c
+    slots: dict[int, set[int]] = {}
+    for row in await conn.execute(
+        select(ih.issue_id, ih.hour_ms).where(
+            ih.issue_id.in_([one.issue_id for one in unseen]),
+            ih.hour_ms >= before_lo,
+            ih.hour_ms < chain.first_ms,
+            ih.count > 0,
+        )
+    ):
+        slots.setdefault(row.issue_id, set()).add(row.hour_ms // _HOUR_MS % 24)
+    read = {
+        hour // _HOUR_MS % 24
+        for hour in await conn.scalars(
+            select(r.hour_ms).where(
+                r.stream_id == chain.stream_id, r.hour_ms >= chain.last_ms, r.hour_ms < after_hi
+            )
+        )
+    }
+    return [one for one in unseen if slots.get(one.issue_id, set()) <= read]
 
 
 def changed_words(new: int, gone: int) -> str:
