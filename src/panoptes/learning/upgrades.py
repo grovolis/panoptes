@@ -65,7 +65,7 @@ from panoptes.learning.calls import (
 from panoptes.learning.decisions import KIND as FACT_KIND
 from panoptes.learning.decisions import REFUSED, FactAddition, _stream_open
 from panoptes.learning.forgetting import _cut
-from panoptes.learning.producers import Produced
+from panoptes.learning.producers import Night, Produced
 from panoptes.learning.stale_facts import FactDeletion
 from panoptes.learning.upgrades_request import (
     MAX_CHANGES,
@@ -541,10 +541,11 @@ class Upgrades:
     def __init__(self, box: SecretBox) -> None:
         self.box = box
         self.clock: Callable[[], float] = time.monotonic
+        self.night: Night | None = None
 
     async def __call__(self, engine: AsyncEngine, now_ms: int) -> Produced:
-        started = self.clock()
-        deadline = started + self.timeout_s
+        deadline = self.clock() + self.timeout_s
+        stamps = self.night or Night(self.clock, self.clock())
         async with engine.connect() as conn:
             if not await retained(conn):
                 return Produced(skipped=SKIPPED)
@@ -594,7 +595,7 @@ class Upgrades:
             Redactor(literals=held.whole, token_literals=held.parts),
             names,
             now_ms,
-            lambda: now_ms + round((self.clock() - started) * 1000),
+            functools.partial(stamps.at, now_ms),
         )
         needed = gate.settings.timeout_seconds + DEADLINE_MARGIN_S
 

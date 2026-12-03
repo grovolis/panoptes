@@ -20,7 +20,7 @@ from panoptes.db import schema
 from panoptes.learning import registry, upgrades
 from panoptes.learning.calls import DEADLINE_MARGIN_S
 from panoptes.learning.decisions import FULL, IGNORED, REFUSED, UNDO_CHANGED
-from panoptes.learning.producers import Produced
+from panoptes.learning.producers import Produced, run_producers
 from panoptes.learning.stale_facts import UNDO_FULL
 from panoptes.learning.upgrades import (
     CAPPED,
@@ -1478,6 +1478,34 @@ async def test_a_change_is_stamped_when_it_is_offered_not_when_the_night_began(
     producer.clock = lambda: 0.0 if not provider.requests else 90.0
     await producer(engine, now)
     assert [row.created_ms for row in await offered(engine)] == [now + 90_000]
+
+
+class Slow:
+    """A producer run before the upgrades, which takes three minutes of the night."""
+
+    name = kind = "slow"
+    timeout_s = 5.0
+    retires = False
+
+    def __init__(self, elapsed: list[float]) -> None:
+        self.elapsed = elapsed
+
+    async def __call__(self, engine: AsyncEngine, now_ms: int) -> Produced:
+        self.elapsed[0] += 180.0
+        return Produced()
+
+
+async def test_a_change_is_stamped_with_the_time_since_the_night_began(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int, provider: FakeAnthropic
+) -> None:
+    await configure(engine, box)
+    await upgraded(seed, now)
+    provider.script(changes_reply(["One."]))
+    elapsed = [0.0]
+    producer = Upgrades(box)
+    producer.clock = lambda: elapsed[0]
+    await run_producers(engine, now, [Slow(elapsed), producer], clock=lambda: elapsed[0])
+    assert [row.created_ms for row in await offered(engine)] == [now + 180_000]
 
 
 async def test_the_night_stops_before_an_upgrade_it_has_no_time_left_for(

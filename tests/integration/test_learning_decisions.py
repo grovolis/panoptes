@@ -37,7 +37,7 @@ from panoptes.learning.decisions import (
     FactAddition,
 )
 from panoptes.learning.decisions_request import build_decisions_request
-from panoptes.learning.producers import run_producers
+from panoptes.learning.producers import Produced, run_producers
 from panoptes.model.anthropic_api import AnthropicProvider
 from panoptes.model.base import Provider
 from panoptes.model.spend import triage_gate
@@ -1027,6 +1027,30 @@ async def test_a_fact_is_stamped_when_it_is_offered_not_when_the_night_began(
     producer.clock = lambda: 0.0 if not provider.requests else 90.0
     produced = await run(producer, engine, now)
     assert [p.created_ms for p in produced.proposed] == [now + 90_000]
+
+
+async def test_a_fact_is_stamped_with_the_time_since_the_night_began(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int, provider: FakeAnthropic
+) -> None:
+    await configure(engine, box)
+    await setup_one(seed, now)
+    provider.script(facts_reply(("Backups run nightly at 02:00.", "s1")))
+    elapsed = [0.0]
+
+    class Slow:
+        name = kind = "slow"
+        timeout_s = 5.0
+        retires = False
+
+        async def __call__(self, engine: AsyncEngine, now_ms: int) -> Produced:
+            # An earlier producer that takes three minutes of the night.
+            elapsed[0] += 180.0
+            return Produced()
+
+    producer = Decisions(box)
+    producer.clock = lambda: elapsed[0]
+    await run_producers(engine, now, [Slow(), producer], clock=lambda: elapsed[0])
+    assert [row.created_ms for row in await suggestions(engine)] == [now + 180_000]
 
 
 async def test_an_unexpected_failure_keeps_what_the_night_found_before_it(
