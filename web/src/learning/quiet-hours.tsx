@@ -37,6 +37,9 @@ const DAYS = [
 
 const ALL_DAYS = 0b1111111;
 
+const STALE =
+  "The quiet hours could not be read again, so this list may be out of date.";
+
 const NONE_YET =
   "No quiet hours yet. Panoptes suggests them when a stream's problems keep to a regular time.";
 
@@ -65,9 +68,13 @@ function span(hours: Hours): string {
 export function QuietHours(props: { version: number }) {
   const [shown, setShown] = useState<Shown>({ kind: "loading" });
   const [error, setError] = useState<string | null>(null);
+  const [stale, setStale] = useState(false);
   const [busy, setBusy] = useState(false);
   const toast = useToast();
   const live = useRef(true);
+  // Only the latest read may show its list: one that began before another, or
+  // before a removal, holds what the page has since moved past.
+  const latest = useRef(0);
   const removes = useRef(new Map<number, HTMLButtonElement>());
   const empty = useRef<HTMLParagraphElement>(null);
   const focusAfter = useRef<number | "empty" | null>(null);
@@ -81,14 +88,17 @@ export function QuietHours(props: { version: number }) {
   });
 
   async function load(quiet = false) {
+    const call = ++latest.current;
     if (!quiet) setShown({ kind: "loading" });
     try {
       const listing = await api<Listing>("GET", "/api/quiet-hours");
-      if (live.current) setShown({ kind: "shown", listing });
+      if (!live.current || call !== latest.current) return;
+      setShown({ kind: "shown", listing });
+      setStale(false);
     } catch (caught) {
-      if (live.current && !quiet) {
-        setShown({ kind: "failed", message: messageOf(caught) });
-      }
+      if (!live.current || call !== latest.current) return;
+      if (quiet) setStale(true);
+      else setShown({ kind: "failed", message: messageOf(caught) });
     }
   }
 
@@ -109,6 +119,7 @@ export function QuietHours(props: { version: number }) {
     setError(null);
     try {
       await api<undefined>("DELETE", `/api/quiet-hours/${String(hours.id)}`);
+      latest.current++;
       if (!live.current) return;
       focusAfter.current = next === undefined ? "empty" : next.id;
       setShown((was) =>
@@ -202,6 +213,20 @@ export function QuietHours(props: { version: number }) {
         {error !== null && (
           <div class="body">
             <ErrorAlert message={error} />
+          </div>
+        )}
+        {stale && listing !== null && (
+          <div class="body">
+            <ErrorAlert message={STALE} />
+            <div class="actions">
+              <Button
+                onClick={() => {
+                  void load(true);
+                }}
+              >
+                Try again
+              </Button>
+            </div>
           </div>
         )}
         {listing !== null && rows.length > 0 && (

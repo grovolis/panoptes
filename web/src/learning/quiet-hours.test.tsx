@@ -283,6 +283,87 @@ test("an accepted suggestion reads the list again, and so does undoing it", asyn
   expect(fetched.to("GET /api/quiet-hours")).toHaveLength(3);
 });
 
+const OFFERED = {
+  id: 1,
+  kind: "quiet_hours",
+  status: "open",
+  title: "Quieten sync on nas from 01:30 to 03:30",
+  why: "Its problems keep to this time.",
+  created_ms: Date.now() - 3_600_000,
+  decided_ms: null,
+  revision: 0,
+  source: { id: 1, name: "nas" },
+  stream: { id: 12, name: "sync" },
+};
+const ACCEPTED = { ...OFFERED, status: "accepted", revision: 1 };
+const SUGGESTIONS = {
+  "GET /api/suggestions": [
+    { body: { open: [OFFERED], open_total: 1, recent: [], notes: [] } },
+    { body: { open: [], open_total: 0, recent: [ACCEPTED], notes: [] } },
+  ],
+  "POST /api/suggestions/1/accept": { body: ACCEPTED },
+};
+
+test("a list read before a removal does not bring the row back", async () => {
+  let release = () => {};
+  const late = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const fetched = open({
+    ...SUGGESTIONS,
+    "GET /api/quiet-hours": [
+      listing([hours(), hours({ id: 2, name: "sync" })]),
+      { ...listing([hours(), hours({ id: 2, name: "sync" })]), after: late },
+    ],
+    "DELETE /api/quiet-hours/1": { status: 204 },
+  });
+  const quiet = await panel();
+  await within(quiet).findByText(/backup on nas/);
+  fireEvent.click(
+    await screen.findByRole("button", { name: `Accept ${OFFERED.title}` }),
+  );
+  await waitFor(() => {
+    expect(fetched.to("GET /api/quiet-hours")).toHaveLength(2);
+  });
+  fireEvent.click(
+    within(quiet).getByRole("button", {
+      name: "Remove quiet hours for backup",
+    }),
+  );
+  await waitFor(() => {
+    expect(toast()).toHaveTextContent("Quiet hours removed.");
+  });
+  release();
+  await late;
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const rows = within(quiet).getAllByRole("listitem");
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toHaveTextContent("sync");
+});
+
+test("a list that cannot be read again says so and can be tried again", async () => {
+  open({
+    ...SUGGESTIONS,
+    "GET /api/quiet-hours": [
+      listing([hours()]),
+      { status: 500, body: { detail: "The hub could not read the hours." } },
+      listing([hours(), hours({ id: 2, name: "sync" })]),
+    ],
+  });
+  const quiet = await panel();
+  await within(quiet).findByText(/backup on nas/);
+  fireEvent.click(
+    await screen.findByRole("button", { name: `Accept ${OFFERED.title}` }),
+  );
+  expect(await within(quiet).findByRole("alert")).toHaveTextContent(
+    "The quiet hours could not be read again, so this list may be out of date.",
+  );
+  expect(within(quiet).getByText(/backup on nas/)).toBeVisible();
+  fireEvent.click(within(quiet).getByRole("button", { name: "Try again" }));
+  expect(await within(quiet).findByText(/sync on nas/)).toBeVisible();
+  expect(within(quiet).queryByRole("alert")).toBeNull();
+});
+
 test("sits between the suggestions and the first days", async () => {
   open({ "GET /api/quiet-hours": listing([hours()]) });
   const quiet = await panel();

@@ -2,11 +2,13 @@ import { fireEvent, screen, within } from "@testing-library/preact";
 import { vi } from "vitest";
 
 // A reply with hang never comes: the request waits until it is aborted. One
-// with text is a file, not JSON, with the headers given.
+// with after comes once that promise settles. One with text is a file, not
+// JSON, with the headers given.
 export type Reply = {
   status?: number;
   body?: unknown;
   hang?: boolean;
+  after?: Promise<unknown>;
   text?: string;
   headers?: Record<string, string>;
 };
@@ -132,7 +134,7 @@ export function stubApi(routes: Record<string, Route>) {
             : reply.body === undefined
               ? null
               : JSON.stringify(reply.body);
-      return Promise.resolve(
+      const response = () =>
         new Response(body, {
           status,
           headers: {
@@ -142,8 +144,10 @@ export function stubApi(routes: Record<string, Route>) {
                 : "application/yaml; charset=utf-8",
             ...reply.headers,
           },
-        }),
-      );
+        });
+      return reply.after === undefined
+        ? Promise.resolve(response())
+        : reply.after.then(response);
     }),
   );
   return {
