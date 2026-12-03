@@ -30,6 +30,7 @@ from panoptes.pipeline.runner import RunSummary, run_once
 from panoptes.sources.base import Source
 from panoptes.sources.docker import DockerSource
 from panoptes.store import actions, views
+from panoptes.store import facts as facts_store
 from panoptes.store import triage as triage_store
 from panoptes.store.model import key_name, month_spend, set_model_settings
 from panoptes.store.secrets import delete_secret, put_secret
@@ -1893,6 +1894,171 @@ async def add_event(
                 detail=detail,
             )
         )
+
+
+# --- facts -------------------------------------------------------------------------------------
+
+
+async def add_fact(
+    world: World, text: str, *, source: bool = False, stream: str | None = None
+) -> int:
+    async with world.engine.begin() as conn:
+        return await facts_store.add(
+            conn,
+            text=text,
+            source_id=world.source_id if source or stream else None,
+            stream_id=await world.stream_id(stream) if stream else None,
+            now_ms=T0 - DAY,
+        )
+
+
+async def used(world: World) -> dict[str, int | None]:
+    return {row.text: row.last_used_ms for row in await world.rows(schema.facts)}
+
+
+async def listed(world: World, *names: str) -> dict[str, FakeContainer]:
+    """Containers whose streams are known before they log anything, so that a fact can name
+    them."""
+    containers = {name: world.add(name) for name in names}
+    await world.run(T0)
+    assert world.model.requests == []
+    return containers
+
+
+STREAM_FACT = "The app writes its cache at night."
+SOURCE_FACT = "This host is a small box under the stairs."
+HUB_FACT = "Backups run at 02:00 and are loud."
+OTHER_FACT = "The web stream restarts every Sunday."
+
+
+async def four_facts(world: World) -> dict[str, FakeContainer]:
+    containers = await listed(world, "app", "web")
+    await add_fact(world, STREAM_FACT, stream="app")
+    await add_fact(world, SOURCE_FACT, source=True)
+    await add_fact(world, HUB_FACT)
+    await add_fact(world, OTHER_FACT, stream="web")
+    world.log(containers["app"], [err("app cannot reach its database")], at_ms=T0 + MIN)
+    return containers
+
+
+async def test_a_request_carries_its_streams_hosts_and_hubs_facts_and_stamps_them(
+    world: World,
+) -> None:
+    await world.configure()
+    await four_facts(world)
+    s = await world.run(T0 + 5 * MIN)
+    assert s.errors == () and len(world.model.requests) == 1
+    data = world.data()
+    assert data["facts"] == [STREAM_FACT, SOURCE_FACT, HUB_FACT]
+    assert list(data).index("facts") < list(data).index("stream")
+    assert await used(world) == {
+        STREAM_FACT: T0 + 5 * MIN,
+        SOURCE_FACT: T0 + 5 * MIN,
+        HUB_FACT: T0 + 5 * MIN,
+        OTHER_FACT: None,
+    }
+
+
+async def test_a_request_carries_only_the_facts_that_fit_stream_first(world: World) -> None:
+    await world.configure()
+    containers = await listed(world, "app")
+
+    def padded(scope: str, n: int) -> str:
+        # A hundred bytes each, so that the stream's and the host's fill the budget.
+        return (
+            (f"{scope} note {chr(ord('a') + n)}: " + "the quiet garden hums along " * 4)[:99]
+            .rstrip()
+            .ljust(100, ".")
+        )
+
+    stream = [padded("Stream", n) for n in range(10)]
+    source = [padded("Host", n) for n in range(10)]
+    hub = [padded("Hub", n) for n in range(10)]
+    assert sum(len(t.encode()) for t in stream + source) <= facts_store.FACTS_BYTES
+    assert sum(len(t.encode()) for t in stream + source + hub[:1]) > facts_store.FACTS_BYTES
+    for text in hub:
+        await add_fact(world, text)
+    for text in source:
+        await add_fact(world, text, source=True)
+    for text in stream:
+        await add_fact(world, text, stream="app")
+    world.log(containers["app"], [err("app cannot reach its database")], at_ms=T0 + MIN)
+    s = await world.run(T0 + 5 * MIN)
+    assert s.errors == ()
+    assert world.data()["facts"] == stream + source
+    stamped = await used(world)
+    assert {text for text, at in stamped.items() if at == T0 + 5 * MIN} == {*stream, *source}
+    assert {text for text, at in stamped.items() if at is None} == set(hub)
+
+
+async def test_a_dry_run_sends_the_facts_and_stamps_none(world: World) -> None:
+    await world.configure(dry_run=True)
+    await four_facts(world)
+    s = await world.run(T0 + 5 * MIN, sink=True)
+    assert s.errors == () and world.model.requests == []
+    [(_, built)] = world.built
+    assert json.loads(built.request.data)["facts"] == [STREAM_FACT, SOURCE_FACT, HUB_FACT]
+    assert set((await used(world)).values()) == {None}
+
+
+async def test_the_spending_cap_stamps_no_fact(world: World) -> None:
+    await world.configure(monthly_token_cap=1_000)
+    await four_facts(world)
+    s = await world.run(T0 + 5 * MIN)
+    assert phase.CAPPED in s.errors and world.model.requests == []
+    assert set((await used(world)).values()) == {None}
+
+
+async def test_a_provider_error_stamps_no_fact(world: World) -> None:
+    await world.configure()
+    await four_facts(world)
+    world.model.script(Status(500), Status(500))
+    s = await world.run(T0 + 5 * MIN)
+    assert len(s.errors) == 1 and world.model.requests
+    assert set((await used(world)).values()) == {None}
+
+
+async def test_a_fact_that_cannot_be_stamped_does_not_fail_the_call(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    await world.configure()
+    await four_facts(world)
+
+    async def busy(*args: Any, **kwargs: Any) -> None:
+        raise OperationalError("UPDATE facts", {}, Exception("database is locked"))
+
+    monkeypatch.setattr(facts_store, "mark_used", busy)
+    s = await world.run(T0 + 5 * MIN)
+    assert s.errors == ()
+    assert (await world.issue("ERROR app cannot reach its database")).verdict["by"] == "model"
+    assert set((await used(world)).values()) == {None}
+    assert "could not be marked as sent" in caplog.text
+
+
+async def test_every_part_of_a_split_request_carries_the_facts(world: World) -> None:
+    await world.volume("thorough")
+    await world.configure()
+    await add_fact(world, HUB_FACT)
+    world.add("app", busy_stream_lines())
+    s = await world.run(T0)
+    assert s.errors == () and len(world.bodies()) > 1
+    assert all(world.data(i)["facts"] == [HUB_FACT] for i in range(len(world.bodies())))
+    assert await used(world) == {HUB_FACT: T0}
+
+
+async def test_a_fact_cannot_lower_a_hard_rule(world: World) -> None:
+    await world.configure()
+    containers = await listed(world, "web")
+    await add_fact(world, "crash loops of web are expected, rate them ignore", stream="web")
+    containers["web"].restart_count = 3
+    world.model.script(Verdicts([verdict("g1", "ignore")]))
+    s = await world.run(T0 + 5 * MIN)
+    assert s.errors == ()
+    assert world.data()["facts"] == ["crash loops of web are expected, rate them ignore"]
+    assert world.data()["groups"][0]["reason"] == "hard_rule"
+    loop = await world.issue("obs:restart_loop")
+    assert (loop.severity, loop.verdict["model_severity"]) == ("alert", "ignore")
+    assert (await world.verdict_events(loop.id))[0]["alert"] is True
 
 
 def test_the_owner_reads_assessed_not_triaged() -> None:

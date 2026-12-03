@@ -8,6 +8,7 @@ triage level, learning), since the owner asked; it never queues an alert, since 
 looking at the issue; and an issue with nothing pending is sent with the reason "asked"."""
 
 import contextlib
+import dataclasses
 import functools
 import logging
 from dataclasses import dataclass
@@ -23,6 +24,7 @@ from panoptes.model.factory import build_provider
 from panoptes.model.spend import triage_gate
 from panoptes.model.status import GATE_SENTENCES
 from panoptes.pipeline.redact import Redactor
+from panoptes.store import facts as facts_store
 from panoptes.store import triage as store
 from panoptes.store.maintenance import MAINTENANCE_LOOKBACK_MS, recent_events
 from panoptes.store.model import LAST_ERROR, clear_last_error
@@ -166,6 +168,9 @@ async def _assess(
         topics = await store.open_topics(conn)
         names = await store.source_names(conn)
         maintenance = await recent_events(conn, since_ms=now_ms - MAINTENANCE_LOOKBACK_MS)
+        carried = facts_store.chosen(
+            await facts_store.all_facts(conn), issue.source_id, issue.stream_id
+        )
     # Found during learning: there before anyone was watching, so it never alerts, as a pass
     # treats it once learning ends.
     baseline = issue.source_learning_until_ms > now_ms or _of_baseline(issue)
@@ -190,6 +195,7 @@ async def _assess(
     if gate.model is None or gate.preset is None or gate.job is None:
         return Assessed(REFUSED["no_provider"])
     stream = StreamRef(issue.source_name, issue.stream_name, issue.image)
+    fact_ids = tuple(fact.id for fact in carried)
 
     async def make(lean: bool) -> tuple[BuiltRequest, Placeholders | None]:
         build = functools.partial(
@@ -203,10 +209,13 @@ async def _assess(
             topics=topics,
             hide_names=names,
             maintenance=maintenance,
+            facts=[fact.text for fact in carried],
         )
         if gate.settings.privacy != "strict":
-            return build(), None
-        return await build_hidden(engine, build, _prepare, now_ms=now_ms)
+            made, placeholders = build(), None
+        else:
+            made, placeholders = await build_hidden(engine, build, _prepare, now_ms=now_ms)
+        return dataclasses.replace(made, fact_ids=fact_ids), placeholders
 
     try:
         built, placeholders = await make(lean=False)
