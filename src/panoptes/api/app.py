@@ -1,5 +1,4 @@
 import asyncio
-import functools
 import logging
 import time
 import weakref
@@ -50,8 +49,8 @@ from panoptes.auth.throttle import GlobalLimit, KnownAddresses, SessionFailures
 from panoptes.config import Settings
 from panoptes.crypto import SecretBox
 from panoptes.digest.make import DigestState, make_digest
-from panoptes.learning.producers import run_producers
-from panoptes.learning.registry import PRODUCERS
+from panoptes.learning import registry
+from panoptes.learning.task import Learning
 from panoptes.nightly import Nightly
 from panoptes.notify.courier import deliver_due
 from panoptes.notify.heartbeat import Heartbeat
@@ -88,6 +87,7 @@ def hub_notifier(
     database_path: Path,
     digest_state: DigestState | None = None,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    learn: Callable[[int], object] | None = None,
 ) -> Notifier:
     """The hub's notification loop: the digest, then notices, so that what they make on a tick
     goes out on it, then the deliveries that are due, then the nightly copy of the database."""
@@ -98,7 +98,7 @@ def hub_notifier(
         engine,
         database_path,
         housekeep=housekeep,
-        learn=functools.partial(run_producers, producers=PRODUCERS),
+        learn=learn,
         progress=lambda: notifier.mark_progress(),
     )
     # In memory rather than stored: a hub down across its first digest time skips that one,
@@ -163,6 +163,7 @@ def create_app(
             # once.
             dry_run_log = DryRunLog()
             digest_state = DigestState()
+            learner = Learning(engine, registry.producers(box))
             notifier = hub_notifier(
                 engine,
                 box,
@@ -170,6 +171,7 @@ def create_app(
                 dry_run_log,
                 database_path=started.state.database_path,
                 digest_state=digest_state,
+                learn=learner.start,
             )
             started.state.notifier = notifier
             # A pass is no sign of life while the hub could not tell the owner anything.
@@ -196,6 +198,8 @@ def create_app(
                 yield
             finally:
                 await notifier.stop()
+                # Before the engine is disposed of; a night's run cut off here is skipped.
+                await learner.stop()
                 await scheduler.stop()
         finally:
             if sources is None:

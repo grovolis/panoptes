@@ -160,7 +160,7 @@ async def test_a_nightly_burst_from_history_to_quiet_hours_and_back(
     await seed.put(schema.settings, key="learning.rhythms_since_ms", value=clock.now_ms - 29 * DAY)
 
     # 2. The night's producers offer quiet hours, with the rhythm as the why.
-    await run_producers(engine, clock.now_ms, registry.PRODUCERS)
+    await run_producers(engine, clock.now_ms, registry.producers(BOX))
     assert (await sign_in(client, account)).status_code == 200
     [offered] = [s for s in (await read("/api/suggestions"))["open"] if s["kind"] == KIND]
     assert offered["title"] == "Quiet hours for app, every day 01:30–03:30"

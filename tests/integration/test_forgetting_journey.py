@@ -3,8 +3,9 @@ test's clock and the fake Docker API: a pass counts the matches of the rule in u
 nightly step, ticked by its notifier, suggests deleting the one that is not, accepting deletes it
 and undoing puts it back as it was, and the digest points at the suggestion while it is open."""
 
+import asyncio
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from typing import Any
 
 import pytest
@@ -18,6 +19,9 @@ from fakes.notify import FakeWebhook
 from panoptes.api.app import hub_notifier
 from panoptes.config import Settings
 from panoptes.db import schema
+from panoptes.learning import registry
+from panoptes.learning.producers import Producer, run_producers
+from panoptes.learning.task import Learning
 from panoptes.pipeline.runner import run_once
 from panoptes.sources.base import Source
 from panoptes.sources.docker import DockerSource
@@ -139,9 +143,25 @@ async def test_an_unused_rule_from_a_pass_to_a_suggestion_and_back(
             "url": fake_webhook.url(),
         },
     )
-    notifier = hub_notifier(engine, BOX, clock, DryRunLog(), database_path=settings.database_path)
+    learned = asyncio.Event()
+
+    async def run(engine: AsyncEngine, now_ms: int, producers: Sequence[Producer]) -> None:
+        await run_producers(engine, now_ms, producers)
+        learned.set()
+
+    learner = Learning(engine, registry.producers(BOX), run=run)
+    notifier = hub_notifier(
+        engine,
+        BOX,
+        clock,
+        DryRunLog(),
+        database_path=settings.database_path,
+        learn=learner.start,
+    )
     assert (await read("/api/suggestions"))["open"] == []
     await notifier.tick()
+    # The step only starts the suggestions, which run beside the notifier.
+    await asyncio.wait_for(learned.wait(), 10)
 
     # 4. One suggestion, for the rule that is not in use.
     [suggestion] = (await read("/api/suggestions"))["open"]

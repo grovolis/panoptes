@@ -30,19 +30,26 @@ class Produced:
 class Producer(Protocol):
     name: str
     kind: str
+    # How long one night's run may take before it is stopped and the next producer runs.
+    timeout_s: float
+    # Whether a night's proposals replace the kind's open suggestions. A producer whose night
+    # may see only part of what it judges, such as one that reads only what is new, leaves the
+    # rest open for the owner.
+    retires: bool
 
     async def __call__(self, engine: AsyncEngine, now_ms: int) -> Produced: ...
 
 
-# Half the notifier's STEP_GRACE_SECONDS, so that one producer that hangs is stopped before the
-# notifier would take the nightly step as stuck and stop the heartbeat.
+# Ample for a producer that only reads the database. Suggestions run beside the notifier rather
+# than in it, so a limit here bounds a night's run, not the notifier's health.
 PRODUCER_SECONDS = 300.0
 
 
 async def _store(engine: AsyncEngine, producer: Producer, produced: Produced, now_ms: int) -> None:
     # One transaction, so that a night's proposals are never half retired and half offered.
     async with engine.begin() as conn:
-        await retire(conn, producer.kind, {p.dedupe_key for p in produced.proposed}, now_ms)
+        if producer.retires:
+            await retire(conn, producer.kind, {p.dedupe_key for p in produced.proposed}, now_ms)
         await offer(conn, producer.kind, produced.proposed, now_ms)
 
 
@@ -52,7 +59,6 @@ async def run_producers(
     producers: Sequence[Producer] = (),
     *,
     between: Callable[[], Awaitable[None]] | None = None,
-    timeout_s: float = PRODUCER_SECONDS,
 ) -> None:
     async with engine.begin() as conn:
         await tidy(conn, now_ms)
@@ -61,7 +67,7 @@ async def run_producers(
     skipped: dict[str, str] = {}
     for producer in producers:
         try:
-            async with asyncio.timeout(timeout_s):
+            async with asyncio.timeout(producer.timeout_s):
                 produced = await producer(engine, now_ms)
             if produced.skipped is not None:
                 skipped[producer.name] = produced.skipped

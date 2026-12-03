@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.db.schema import issue_events, issues, settings, stream_changes, streams
 from panoptes.learning.forgetting import _cut
-from panoptes.learning.producers import Produced
+from panoptes.learning.producers import PRODUCER_SECONDS, Produced
 from panoptes.store.actions import set_stream_pin
 from panoptes.store.settings import get_pipeline_settings, set_setting
 from panoptes.store.suggestions import (
@@ -273,6 +273,8 @@ def _alert(stream: Any, held: _Tally) -> Proposed:
 class Calibration:
     name = "calibration"
     kind = KIND
+    timeout_s = PRODUCER_SECONDS
+    retires = True
 
     async def __call__(self, engine: AsyncEngine, now_ms: int) -> Produced:
         async with engine.begin() as conn:

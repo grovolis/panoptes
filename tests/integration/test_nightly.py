@@ -103,43 +103,28 @@ async def test_housekeeping_runs_after_the_copy(
     assert calls == [(engine, clock(), True)]
 
 
-async def test_learning_runs_after_housekeeping(
+async def test_learning_is_started_after_housekeeping(
     engine: AsyncEngine, settings: Settings, clock: Clock
 ) -> None:
     order: list[str] = []
-    marks: list[None] = []
 
     async def housekeep(_engine: AsyncEngine, _now_ms: int, **_: object) -> None:
         order.append("housekeep")
 
-    async def learn(
-        given: AsyncEngine,
-        now_ms: int,
-        /,
-        *,
-        between: Callable[[], Awaitable[None]] | None = None,
-    ) -> None:
+    def learn(now_ms: int) -> bool:
         order.append("learn")
-        assert (given, now_ms) == (engine, clock())
-        assert between is not None
-        await between()
+        assert now_ms == clock()
+        return True
 
-    nightly = Nightly(
-        engine,
-        settings.database_path,
-        housekeep=housekeep,
-        learn=learn,
-        progress=lambda: marks.append(None),
-    )
+    nightly = Nightly(engine, settings.database_path, housekeep=housekeep, learn=learn)
     assert await nightly(clock()) is True
     assert order == ["housekeep", "learn"]
-    assert len(marks) == 1
 
 
 async def test_a_failing_learn_step_still_counts_as_run(
     engine: AsyncEngine, settings: Settings, clock: Clock, caplog: pytest.LogCaptureFixture
 ) -> None:
-    async def learn(_engine: AsyncEngine, _now_ms: int, /, **_: object) -> None:
+    def learn(_now_ms: int) -> bool:
         raise RuntimeError("a message that could quote a log line")
 
     nightly = Nightly(engine, settings.database_path, learn=learn)

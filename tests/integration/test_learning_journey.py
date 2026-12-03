@@ -22,6 +22,8 @@ TITLE = "A synthetic change"
 class Nightly:
     name = "synthetic"
     kind = KIND
+    timeout_s = 5.0
+    retires = True
 
     async def __call__(self, engine: AsyncEngine, now_ms: int) -> Produced:
         return Produced(

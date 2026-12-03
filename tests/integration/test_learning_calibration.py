@@ -7,7 +7,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from accounts import Clock
+from accounts import BOX, Clock
 from panoptes.db import schema
 from panoptes.learning import registry
 from panoptes.learning.calibration import CALIBRATION, KIND
@@ -764,5 +764,5 @@ async def test_accept_refuses_an_alert_pin_when_an_issue_pin_was_cleared(
 
 
 def test_registered() -> None:
-    assert CALIBRATION in registry.PRODUCERS
+    assert CALIBRATION in registry.producers(BOX)
     assert KIND in APPLIERS

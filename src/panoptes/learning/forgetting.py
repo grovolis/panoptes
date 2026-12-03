@@ -5,7 +5,7 @@ from sqlalchemy import and_, delete, func, insert, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.db.schema import ignore_rules, issues, sources, streams, suggestions
-from panoptes.learning.producers import Produced
+from panoptes.learning.producers import PRODUCER_SECONDS, Produced
 from panoptes.store.suggestions import (
     APPLIERS,
     DAY_MS,
@@ -188,6 +188,8 @@ async def _silent(
 class Forgetting:
     name = "forgetting"
     kind = KIND
+    timeout_s = PRODUCER_SECONDS
+    retires = True
 
     async def __call__(self, engine: AsyncEngine, now_ms: int) -> Produced:
         async with engine.connect() as conn:

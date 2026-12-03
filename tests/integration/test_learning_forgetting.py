@@ -7,7 +7,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from accounts import Clock
+from accounts import BOX, Clock
 from panoptes.db import schema
 from panoptes.learning import registry
 from panoptes.learning.forgetting import FORGETTING, KIND, RuleDeletion
@@ -620,5 +620,5 @@ async def test_a_rule_no_longer_quiet_expires_its_suggestion(
 
 
 async def test_the_hub_runs_forgetting_nightly() -> None:
-    assert FORGETTING in registry.PRODUCERS
+    assert FORGETTING in registry.producers(BOX)
     assert isinstance(APPLIERS[KIND], RuleDeletion)

@@ -19,7 +19,7 @@ from panoptes.db.schema import (
     streams,
 )
 from panoptes.learning.forgetting import _cut
-from panoptes.learning.producers import Produced
+from panoptes.learning.producers import PRODUCER_SECONDS, Produced
 from panoptes.notify.alerts import digest_zone_or_utc
 from panoptes.store import quiet_hours as hours_store
 from panoptes.store.notify import get_notification_settings
@@ -403,6 +403,8 @@ def _in_scope() -> ColumnElement[bool]:
 class Rhythms:
     name = "rhythms"
     kind = KIND
+    timeout_s = PRODUCER_SECONDS
+    retires = True
 
     async def __call__(self, engine: AsyncEngine, now_ms: int) -> Produced:
         async with _write_locked(engine) as conn:
