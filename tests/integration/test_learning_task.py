@@ -9,13 +9,14 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from accounts import BOX, Clock
+from panoptes.api import app as app_module
 from panoptes.api.app import hub_notifier
 from panoptes.config import Settings
 from panoptes.db import schema
 from panoptes.learning.producers import Produced, Producer
 from panoptes.learning.task import Learning
 from panoptes.nightly import LAST_DAY
-from panoptes.notify.notifier import STEP_GRACE_SECONDS
+from panoptes.notify.notifier import STEP_GRACE_SECONDS, TICK_SECONDS
 from panoptes.store.notify import set_notification_settings
 from panoptes.triage.dryrun import DryRunLog
 
@@ -86,7 +87,8 @@ async def test_start_while_running_is_refused_and_said(
     await asyncio.wait_for(hanging.started.wait(), 5)
     with caplog.at_level(logging.INFO):
         assert learning.start(clock() + 1) is False
-    assert len(caplog.records) == 1
+    said = [r for r in caplog.records if r.name == "panoptes.learning.task"]
+    assert len(said) == 1
     await learning.stop()
 
 
@@ -121,20 +123,36 @@ async def test_a_failing_run_is_logged_without_its_message(
 
 
 async def test_a_hanging_producer_neither_delays_nor_sickens_the_notifier(
-    engine: AsyncEngine, settings: Settings, clock: Clock
+    engine: AsyncEngine,
+    settings: Settings,
+    clock: Clock,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async with engine.begin() as conn:
         await set_notification_settings(conn, {"digest_timezone": "UTC"})
     hanging = Hanging()
     learning = Learning(engine, [hanging])
-    sleeps: list[float] = []
-    second_asleep = asyncio.Event()
+    delivered: list[int] = []
+
+    async def deliver_due(_engine: AsyncEngine, _box: object, now_ms: int, **_: object) -> None:
+        delivered.append(now_ms)
+
+    monkeypatch.setattr(app_module, "deliver_due", deliver_due)
+    started_ms = clock()
+    # Past the longest a step stuck in the loop could stay healthy, so that the old design, with
+    # learning inside the nightly step, fails here.
+    until_ms = started_ms + int((STEP_GRACE_SECONDS + 2 * TICK_SECONDS + 60) * 1000)
+    ticks: list[int] = []
+    health: list[bool] = []
+    done = asyncio.Event()
 
     async def sleep(seconds: float) -> None:
-        sleeps.append(seconds)
-        if len(sleeps) >= 2:
-            second_asleep.set()
+        ticks.append(clock())
+        health.append(notifier.healthy(clock()) and learning.running)
+        if clock() > until_ms:
+            done.set()
             await asyncio.Event().wait()
+        clock.advance(int(seconds * 1000))
 
     notifier = hub_notifier(
         engine,
@@ -147,18 +165,17 @@ async def test_a_hanging_producer_neither_delays_nor_sickens_the_notifier(
     )
     await notifier.start()
     try:
-        # Two whole ticks while the producer is still going: the nightly step returned and the
-        # loop went on.
-        await asyncio.wait_for(second_asleep.wait(), 10)
-        await asyncio.wait_for(hanging.started.wait(), 5)
+        await asyncio.wait_for(done.wait(), 30)
+        assert hanging.started.is_set()
         async with engine.connect() as conn:
             day = await conn.execute(
                 sa.select(schema.settings.c.value).where(schema.settings.c.key == LAST_DAY)
             )
             assert day.scalar() is not None
-        assert learning.running
-        clock.now_ms += int((STEP_GRACE_SECONDS + 60) * 1000)
-        assert notifier.healthy(clock())
+        # Every tick delivered, and the notifier was healthy after each, while the producer hung.
+        assert len(ticks) > 2
+        assert delivered == ticks
+        assert all(health)
         # The next night is refused while last night's run still goes.
         assert learning.start(clock()) is False
     finally:

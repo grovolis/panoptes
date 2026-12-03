@@ -146,8 +146,12 @@ async def test_an_unused_rule_from_a_pass_to_a_suggestion_and_back(
     learned = asyncio.Event()
 
     async def run(engine: AsyncEngine, now_ms: int, producers: Sequence[Producer]) -> None:
-        await run_producers(engine, now_ms, producers)
-        learned.set()
+        # Set however the run ends, so that a failing run fails the steps after it with its own
+        # error rather than a wait that times out.
+        try:
+            await run_producers(engine, now_ms, producers)
+        finally:
+            learned.set()
 
     learner = Learning(engine, registry.producers(BOX), run=run)
     notifier = hub_notifier(
