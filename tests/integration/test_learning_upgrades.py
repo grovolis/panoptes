@@ -259,8 +259,8 @@ async def test_a_pattern_seen_on_two_days_before_is_not_gone(seed: Seed, now: in
     source, stream = await watched(seed, now)
     at = now - 25 * H
     await change(seed, stream, at)
-    # Two hours of one day count once.
-    hours = [*before(at, [0, 3]), at - 3 * DAY - 5 * H]
+    # Both of the two days just before, and two hours of one of them, which count once.
+    hours = [*before(at, [0, 1]), at - DAY - 5 * H]
     await pattern(seed, source, stream, "legacy warning", now - 9 * DAY, hours)
 
     assert (await judged_one(seed.engine, now)).verdict == "unchanged"

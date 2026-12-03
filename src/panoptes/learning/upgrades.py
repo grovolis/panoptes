@@ -550,7 +550,7 @@ class Upgrades:
                 return Produced(skipped=SKIPPED)
             # Before the first night every upgrade ever recorded is past its marker, and most
             # lapse without ever having needed a model.
-            first_night = await conn.scalar(select(settings.c.key).where(settings.c.key == SINCE))
+            marked = await conn.scalar(select(settings.c.key).where(settings.c.key == SINCE))
             held_markers = await read_markers(conn)
             judged = [
                 await judge(conn, chain, now_ms)
@@ -569,7 +569,7 @@ class Upgrades:
                 # Whether or not a later upgrade is ripe, or brings anything to offer, Accept
                 # already refuses what an earlier one suggested.
                 await _expire_superseded(conn, now_ms)
-        if lapsed and first_night is not None:
+        if lapsed and marked is not None:
             logger.info(
                 "%d upgrade%s too old to judge.", lapsed, " was" if lapsed == 1 else "s were"
             )
