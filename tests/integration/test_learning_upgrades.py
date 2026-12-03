@@ -10,7 +10,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from accounts import Clock
 from panoptes.db import schema
 from panoptes.learning.upgrades import (
-    MAX_PATTERNS,
     SINCE,
     Chain,
     advance,
@@ -20,6 +19,7 @@ from panoptes.learning.upgrades import (
     retained,
     ripe_chains,
 )
+from panoptes.learning.upgrades_request import MAX_PATTERNS
 from panoptes.store.settings import set_pipeline_settings
 from seed import DAY, MIN, H, Seed
 

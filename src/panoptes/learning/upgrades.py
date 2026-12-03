@@ -19,6 +19,7 @@ from panoptes.db.schema import (
 )
 from panoptes.learning.calls import int_or_none
 from panoptes.learning.decisions import _stream_open
+from panoptes.learning.upgrades_request import MAX_PATTERNS
 from panoptes.store.settings import get_pipeline_settings, set_setting
 
 KIND = "upgrade"
@@ -30,7 +31,6 @@ LOOKBACK_DAYS = 3
 KEEP_DAYS = 14
 READ_SHARE = 0.8
 GONE_MIN_DAYS = 3
-MAX_PATTERNS = 20
 UPGRADE_KINDS = ("image_changed", "updated")
 
 _HOUR_MS = 3_600_000
