@@ -357,6 +357,24 @@ async def test_bursts_that_raised_no_issue_are_not_suggested(
     assert len(await proposed(engine, now)) == 1
 
 
+async def test_an_issue_counts_only_in_a_busy_hour_read_whole(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "backup")
+    unread = at(now, 6, 2)
+    await write(engine, stream, now, {b: 3 for b in [*nightly(now), unread]}, unread=[unread])
+    issue = await problem(seed, source, stream, [unread])
+    assert await proposed(engine, now) == []
+    async with engine.begin() as conn:
+        await conn.execute(
+            sa.update(schema.issue_hours)
+            .where(schema.issue_hours.c.issue_id == issue)
+            .values(hour_ms=at(now, 3, 2))
+        )
+    assert len(await proposed(engine, now)) == 1
+
+
 async def test_a_slot_across_midnight(engine: AsyncEngine, seed: Seed, now: int) -> None:
     await rhythm(seed, now, [at(now, days, 23) for days in (1, 2, 3, 4, 5, 7)])
     [only] = await proposed(engine, now)

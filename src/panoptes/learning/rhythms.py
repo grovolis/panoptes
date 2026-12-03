@@ -220,14 +220,14 @@ class _Stream:
     problems: list[int]
 
 
+def _busy(held: _Stream, hour: int) -> bool:
+    return held.candidates.get(hour, 0) >= BURST and hour in held.read
+
+
 def _judge_one(
     window: _Window, held: _Stream, places: dict[int, tuple[int, int]]
 ) -> _Rhythm | None:
-    busy = {
-        places[hour][0]
-        for hour, count in held.candidates.items()
-        if count >= BURST and hour in held.read and hour in places
-    }
+    busy = {places[hour][0] for hour in held.candidates if _busy(held, hour) and hour in places}
     weekly = False
     bases, first_day = _daily_bases(window)
     found = _search(busy, bases, DAILY_MIN)
@@ -251,9 +251,12 @@ def _judge_one(
     share = noise / total if total else 0.0
     if share > QUIET_SHARE:
         return None
-    # Quiet hours over bursts that raised no issue would hold nothing.
+    # Quiet hours over bursts that raised no issue would hold nothing, and an issue seen only in
+    # an hour not read whole, or outside a counted burst, ties no burst to a problem.
     if not any(
-        places[h][0] in inside and places[h][1] >= first_day for h in held.problems if h in places
+        _busy(held, h) and places[h][0] in inside and places[h][1] >= first_day
+        for h in held.problems
+        if h in places
     ):
         return None
     occurrences = set(bases[start])
