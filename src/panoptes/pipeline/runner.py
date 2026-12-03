@@ -697,7 +697,9 @@ async def _source_reachable(
                     await _quiet(conn, run, issue, counted)
         else:
             await _apply_observations(conn, run, source, None, found, counted)
-        await store.mark_gone(conn, source.id, [info.key for info in listed])
+        keys = [info.key for info in listed]
+        await store.mark_listed(conn, source.id, keys, run.now_ms)
+        await store.mark_gone(conn, source.id, keys)
         # A removed container says nothing more, so its issues resolve once their quiet wait passes.
         gone = await store.unresolved_issues_of_gone_streams(conn, source.id)
         await _quiet_logs(conn, run, gone, counted, own_rhythm=True)
@@ -867,7 +869,7 @@ async def _stream_failed(
     try:
         async with run.engine.begin() as conn:
             if stored is not None:
-                await store.set_stream_error(conn, stored.id, sentence)
+                await store.set_stream_error(conn, stored.id, sentence, run.now_ms)
                 return
             # A stream that fails on its first sighting is still recorded, so its error shows.
             _, snapshot = docker_observations(None, info, now_ms=run.now_ms, settings=run.settings)
@@ -917,6 +919,7 @@ async def _record_stream(
             await store.set_rule_problem(conn, rule_id, TOO_SLOW)
         for rule_id in sorted_.unusable:
             await store.set_rule_problem(conn, rule_id, UNUSABLE)
+        await store.note_rule_matches(conn, sorted_.matched, run.now_ms)
     if batch is not None and sorted_ is not None:
         not_recorded = await _record_logs(
             conn, run, source, stream_id, sorted_, tally, catching_up=batch.truncated
@@ -1038,6 +1041,8 @@ class _Sorted:
     hours: dict[int, tuple[int, int]] = field(default_factory=dict)
     groups: dict[str, _Group] = field(default_factory=dict)
     ignored: set[str] = field(default_factory=set)
+    # Candidate events each rule ignored in this batch, by rule id.
+    matched: dict[int, int] = field(default_factory=dict)
     # Regex rules that ran out of time in this batch, to be marked in the stream's transaction.
     timed_out: list[int] = field(default_factory=list)
     unusable: list[int] = field(default_factory=list)
@@ -1075,8 +1080,10 @@ def _sort(
         if not candidate:
             continue
         out.candidates += 1
-        if _is_ignored(rules, fp, title, text, run.rule_use, out):
+        rule_id = _ignored_by(rules, fp, title, text, run.rule_use, out)
+        if rule_id is not None:
             out.ignored.add(fp)
+            out.matched[rule_id] = out.matched.get(rule_id, 0) + 1
             continue
         group = out.groups.get(fp)
         if group is None:
@@ -1238,11 +1245,15 @@ def _counted(previous: PatternCount | None, level: Level | None, at_ms: int) -> 
     )
 
 
-def _is_ignored(
+def _ignored_by(
     rules: IgnoreRules, fp: str, title: str, text: str, use: _RuleUse, out: _Sorted
-) -> bool:
-    if rules.whole_stream or fp in rules.fingerprints or title in rules.titles:
-        return True
+) -> int | None:
+    if rules.whole_stream is not None:
+        return rules.whole_stream
+    if fp in rules.fingerprints:
+        return rules.fingerprints[fp]
+    if title in rules.titles:
+        return rules.titles[title]
     head = text[:_IGNORE_REGEX_CHARS]
     for rule in rules.regexes:
         if rule.id in use.passed_over:
@@ -1271,8 +1282,8 @@ def _is_ignored(
                 rule.id,
             )
         if found:
-            return True
-    return False
+            return rule.id
+    return None
 
 
 @functools.lru_cache(maxsize=1024)

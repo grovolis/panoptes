@@ -50,6 +50,7 @@ TABLES = [
     "pending_streams",
     "maintenance_windows",
     "maintenance_events",
+    "suggestions",
 ]
 
 
@@ -614,8 +615,24 @@ async def _seed_source(engine: AsyncEngine, name: str) -> dict[str, int]:
         first_seen_ms=1,
         last_seen_ms=1,
     )
-    await _insert(
+    rule = await _insert(
         engine, schema.ignore_rules, kind="stream", stream_id=stream, value="web", created_ms=1
+    )
+    await _insert(
+        engine,
+        schema.suggestions,
+        kind="test",
+        dedupe_key=f"{name}-key",
+        title="t",
+        why="w",
+        proposal={},
+        evidence={},
+        status="open",
+        created_ms=1,
+        source_id=source,
+        stream_id=stream,
+        issue_id=issue,
+        rule_id=rule,
     )
     await _insert(engine, schema.pending_streams, source_id=source, key="later", rules=[])
     await _insert(
@@ -851,6 +868,7 @@ async def test_cascade_removes_a_streams_rows_but_not_its_sources(engine: AsyncE
     for table in [schema.streams, schema.stream_hours, schema.stream_changes, schema.patterns]:
         assert await _count(engine, table) == 0, table.name
     assert await _count(engine, schema.ignore_rules) == 0
+    assert await _count(engine, schema.suggestions) == 0
     assert await _count(engine, schema.sources) == 1
     # What a model call cost is kept after its stream has gone.
     async with engine.connect() as conn:
@@ -890,6 +908,7 @@ def test_every_table_with_an_id_has_one_and_it_is_autoincrement() -> None:
         "passkeys",
         "maintenance_windows",
         "maintenance_events",
+        "suggestions",
         "model_calls",
         "spend_events",
         "channels",
@@ -1002,6 +1021,23 @@ def test_upgrades_a_0005_database_and_keeps_its_rules(tmp_path: Path) -> None:
         columns = {row[1] for row in conn.execute("PRAGMA table_info(ignore_rules)")}
         assert "problem" not in columns
         assert conn.execute("SELECT value FROM ignore_rules").fetchall() == [("job",)]
+
+
+def test_the_rule_counters_are_in_the_schema_and_the_migrated_database(tmp_path: Path) -> None:
+    db = tmp_path / "p.db"
+    upgrade_to_head(db, KEY)
+    assert differences(db, schema.metadata) == []
+    with closing(sqlite3.connect(db)) as conn:
+        columns = {row[1]: row for row in conn.execute("PRAGMA table_info(ignore_rules)")}
+    # name, type, not null, default
+    assert columns["matches"][2:4] == ("INTEGER", 1)
+    assert columns["matches"][4].strip("'") == "0"
+    assert columns["last_matched_ms"][2:4] == ("BIGINT", 0)
+    assert columns["counted_from_ms"][2:4] == ("BIGINT", 0)
+    with closing(sqlite3.connect(db)) as conn:
+        stream_columns = {row[1]: row for row in conn.execute("PRAGMA table_info(streams)")}
+    assert stream_columns["error_since_ms"][2:4] == ("BIGINT", 0)
+    assert stream_columns["pin_origin"][2:4] == ("TEXT", 0)
 
 
 def test_upgrades_a_0007_database_and_its_runs_start_with_nothing_triaged(tmp_path: Path) -> None:

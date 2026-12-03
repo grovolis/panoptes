@@ -330,6 +330,23 @@ async def test_a_stream_a_rule_names_is_exported_without_a_pin(
     assert [(s.key, s.pin) for s in read_document(text).streams] == [("name:named", None)]
 
 
+async def test_a_suggested_pin_is_left_out_of_the_export(
+    engine: AsyncEngine, box: SecretBox
+) -> None:
+    async with engine.begin() as conn:
+        source_id = await store.ensure_local_source(conn, "dockerhost", NOW, NOW)
+    seed = Seed(engine, NOW)
+    await seed.stream(source_id, "owned", pin="alert")
+    await seed.stream(source_id, "suggested", pin="digest", pin_origin="suggestion")
+    named = await seed.stream(source_id, "named", pin="digest", pin_origin="suggestion")
+    await seed.insert(schema.ignore_rules, kind="stream", stream_id=named, value="", created_ms=NOW)
+    text, _ = await exported(engine)
+    assert sorted((s.key, s.pin) for s in read_document(text).streams) == [
+        ("name:named", None),
+        ("name:owned", "alert"),
+    ]
+
+
 async def test_a_pending_stream_is_exported_as_the_file_wrote_it(
     engine: AsyncEngine, box: SecretBox
 ) -> None:

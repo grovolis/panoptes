@@ -29,10 +29,17 @@ import {
   useAction,
   useTitle,
 } from "../ui";
-import { Actions, pinName, pinned, PinSelect } from "./actions";
+import {
+  Actions,
+  pinName,
+  pinned,
+  PinSelect,
+  SUGGESTED_PIN_NOTE,
+} from "./actions";
 import { type ListAction, outcomeText, runAction } from "./list-actions";
 
 export type Pin = "alert" | "digest" | "ignore";
+export type PinOrigin = "owner" | "suggestion";
 
 export type IssueRow = {
   id: number;
@@ -51,6 +58,7 @@ export type IssueRow = {
   pin: string | null;
   severity: Pin | null;
   stream_pin: Pin | null;
+  stream_pin_origin: PinOrigin | null;
   flapping: boolean;
   during_learning: boolean;
   alert_sent_ms: number | null;
@@ -788,7 +796,11 @@ function Details(props: {
             label={`Severity for everything on ${stream.name}`}
             value={issue.stream_pin}
             busy={props.busy}
-            hint="The issue's own choice wins over the stream's."
+            hint={
+              issue.stream_pin_origin === "suggestion"
+                ? `The issue's own choice wins over the stream's. ${SUGGESTED_PIN_NOTE}`
+                : "The issue's own choice wins over the stream's."
+            }
             onChange={pinStream}
           />
         )}
@@ -1177,7 +1189,11 @@ export function Issue(props: { id: string }) {
             if (!here()) return;
             setShown({
               kind: "shown",
-              issue: { ...shown.issue, stream_pin: pin },
+              issue: {
+                ...shown.issue,
+                stream_pin: pin,
+                stream_pin_origin: pin === null ? null : "owner",
+              },
             });
             setResult(pinned(pin));
             // The live region says it, so the toast does not.

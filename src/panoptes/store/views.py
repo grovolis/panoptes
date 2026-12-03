@@ -69,6 +69,7 @@ from panoptes.store.read import (
     hour_events,
     no_logs_reason,
 )
+from panoptes.store.suggestions import open_count
 from panoptes.triage.actions import Action, fits
 from panoptes.triage.response import tidy
 
@@ -206,6 +207,9 @@ class StreamView:
     no_logs: str | None
     # Why the last pass could not read the stream, or None when it could.
     error: str | None
+    pin: str | None
+    # "owner" or "suggestion" when there is a pin.
+    pin_origin: str | None
 
 
 @dataclass(frozen=True)
@@ -268,6 +272,7 @@ class IssueRow:
     during_learning: bool
     severity: str | None
     stream_pin: str | None
+    stream_pin_origin: str | None
     alert_sent_ms: int | None
     # The assessment's summary, written by a model and so shown only as text.
     summary: str | None
@@ -846,6 +851,8 @@ async def _source_views(
             c.checkpoint,
             c.last_event_ms,
             c.last_error,
+            c.pin,
+            c.pin_origin,
             *hour_events(now_ms),
         )
         .order_by(c.source_id, c.gone, c.name, c.id)
@@ -870,6 +877,8 @@ async def _source_views(
                     log_driver=row.log_driver,
                 ),
                 error=row.last_error,
+                pin=row.pin,
+                pin_origin=row.pin_origin,
             )
         )
     unread_sources = {need.source.id for need in unread}
@@ -1120,6 +1129,7 @@ async def _activity(conn: AsyncConnection, found: list[_Source], now_ms: int) ->
     changes = await conn.execute(
         select(s.at_ms, s.kind, streams.c.name, s.detail)
         .join(streams, streams.c.id == s.stream_id)
+        .where(s.kind != "pinned")
         .order_by(s.at_ms.desc(), s.id.desc())
         .limit(MAX_ACTIVITY)
     )
@@ -1189,6 +1199,7 @@ class Attention:
     last_run_ms: int | None
     next_run_ms: int | None
     interval_seconds: int
+    suggestions: int
 
 
 async def read_attention(conn: AsyncConnection, *, now_ms: int, interval_seconds: int) -> Attention:
@@ -1199,6 +1210,7 @@ async def read_attention(conn: AsyncConnection, *, now_ms: int, interval_seconds
         last_run_ms=None if last_run is None else last_run[1],
         next_run_ms=None if last_run is None else last_run[0] + interval_seconds * 1000,
         interval_seconds=interval_seconds,
+        suggestions=await open_count(conn),
     )
 
 
@@ -1545,6 +1557,7 @@ def _row_query(now_ms: int | None = None) -> Any:
             c.during_learning,
             c.severity,
             streams.c.pin.label("stream_pin"),
+            streams.c.pin_origin.label("stream_pin_origin"),
             c.baseline_per_hour,
             _alert_sent_ms().label("alert_sent_ms"),
             c.key,
@@ -1591,6 +1604,7 @@ def _issue_row(row: Any, now_ms: int) -> IssueRow:
         during_learning=row.during_learning,
         severity=row.severity,
         stream_pin=row.stream_pin,
+        stream_pin_origin=row.stream_pin_origin,
         alert_sent_ms=row.alert_sent_ms,
         summary=_summary_line(row.summary),
         fold=_fold_of(row),
@@ -2178,6 +2192,7 @@ async def issue_detail(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> 
                 select(ch.at_ms, ch.kind, ch.detail)
                 .where(
                     ch.stream_id == row.stream_id,
+                    ch.kind != "pinned",
                     ch.at_ms >= row.first_seen_ms - CHANGES_BEFORE_MS,
                 )
                 .order_by(ch.at_ms.desc(), ch.id.desc())

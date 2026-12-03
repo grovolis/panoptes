@@ -647,6 +647,14 @@ def _axis(hours: int) -> tuple[str, str, str]:
     return f"{hours} h ago", middle, "now"
 
 
+def _suggestions_line(content: DigestInput) -> list[Section]:
+    n = content.suggestions
+    if n <= 0:
+        return []
+    what = "1 new suggestion" if n == 1 else f"{n:,} new suggestions"
+    return [Section(None, f"{what} on the Learning page.", False)]
+
+
 def digest_message(
     kind: DigestKind,
     date: str,
@@ -700,6 +708,7 @@ def digest_message(
         sections.append(Section(None, note, False))
     if kind == "list" and (sentence := reason_sentence(reason)):
         sections.append(Section(None, sentence, False))
+    sections.extend(_suggestions_line(content))
     notes = _lane_notes(content)
     if not (total or small or notes or sections):
         sections.append(Section(None, ALL_CLEAR_TEXT, False))

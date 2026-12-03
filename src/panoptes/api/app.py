@@ -1,4 +1,5 @@
 import asyncio
+import functools
 import logging
 import time
 import weakref
@@ -31,6 +32,7 @@ from panoptes.api import (
     rebuild,
     setup,
     streams,
+    suggestions,
 )
 from panoptes.api import settings as settings_routes
 from panoptes.api import sources as source_routes
@@ -47,6 +49,8 @@ from panoptes.auth.throttle import GlobalLimit, KnownAddresses, SessionFailures
 from panoptes.config import Settings
 from panoptes.crypto import SecretBox
 from panoptes.digest.make import DigestState, make_digest
+from panoptes.learning.producers import run_producers
+from panoptes.learning.registry import PRODUCERS
 from panoptes.nightly import Nightly
 from panoptes.notify.courier import deliver_due
 from panoptes.notify.heartbeat import Heartbeat
@@ -90,7 +94,11 @@ def hub_notifier(
     # Kept across ticks, so that a digest whose storing failed is not asked of the model again.
     state = digest_state if digest_state is not None else DigestState()
     nightly = Nightly(
-        engine, database_path, housekeep=housekeep, progress=lambda: notifier.mark_progress()
+        engine,
+        database_path,
+        housekeep=housekeep,
+        learn=functools.partial(run_producers, producers=PRODUCERS),
+        progress=lambda: notifier.mark_progress(),
     )
     # In memory rather than stored: a hub down across its first digest time skips that one,
     # which is cheaper than a marker every first digest would have to account for.
@@ -273,6 +281,7 @@ def create_app(
     app.include_router(logs.router)
     app.include_router(maintenance.router)
     app.include_router(streams.router)
+    app.include_router(suggestions.router)
     if settings.web_dir is not None:
         mount_web(app, settings.web_dir)
     return app

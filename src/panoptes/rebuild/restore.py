@@ -271,7 +271,7 @@ async def restore_sources(
             if local is None:
                 continue
             # Matched by kind, never by name, and its learning is left as the hub began it.
-            await set_source_enabled(conn, local.id, host.enabled)
+            await set_source_enabled(conn, local.id, host.enabled, now_ms)
             await set_source_network(conn, local.id, host.network)
             ids[host.name] = local.id
         elif host.kind == AGENT_KIND:
@@ -320,7 +320,7 @@ async def restore_sources(
         # Listed by a pass before the restore: the pin and rules land on it at once, the rules
         # resolving what they ignore as the rules page does.
         if pin is not None:
-            await set_stream_pin(conn, stream_id, pin)
+            await set_stream_pin(conn, stream_id, pin, now_ms)
         for rule in rules:
             await add_rule(
                 conn,

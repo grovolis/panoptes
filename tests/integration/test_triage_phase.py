@@ -534,7 +534,7 @@ async def test_muted_and_pinned_ignore_are_not_sent(world: World) -> None:
     async with world.engine.begin() as conn:
         assert await actions.set_mute(conn, muted.id, T0 + DAY, now_ms=T0)
         assert await actions.set_pin(conn, pinned.id, "ignore", T0)
-        assert await actions.set_stream_pin(conn, await world.stream_id("noisy"), "ignore")
+        assert await actions.set_stream_pin(conn, await world.stream_id("noisy"), "ignore", T0)
     await world.configure()
     s = await world.run(T0 + 5 * MIN)
     assert s.errors == () and world.model.requests == []
@@ -563,7 +563,7 @@ async def test_stream_pin_alert_overrides_the_model(world: World) -> None:
     world.add("app", [err("app lost its cache")])
     await world.run(T0)
     async with world.engine.begin() as conn:
-        assert await actions.set_stream_pin(conn, await world.stream_id("app"), "alert")
+        assert await actions.set_stream_pin(conn, await world.stream_id("app"), "alert", T0)
     await world.configure()
     world.model.script(Verdicts([verdict("g1", "ignore")]))
     s = await world.run(T0 + 5 * MIN)
@@ -572,6 +572,42 @@ async def test_stream_pin_alert_overrides_the_model(world: World) -> None:
     assert (lost.status, lost.severity) == ("open", "alert")
     assert (lost.verdict["model_severity"], lost.verdict["base"]) == ("ignore", "ignore")
     assert (await world.verdict_events(lost.id))[0]["alert"] is True
+
+
+async def test_a_suggested_digest_pin_leaves_a_new_hard_rule_alerting(world: World) -> None:
+    await world.configure()
+    app = world.add("app")
+    await world.run(T0)
+    async with world.engine.begin() as conn:
+        await actions.set_stream_pin(
+            conn, await world.stream_id("app"), "digest", T0, origin="suggestion"
+        )
+    app.restart_count = 3
+    world.model.script(Verdicts([verdict("g1", "ignore")]))
+    s = await world.run(T0 + 5 * MIN)
+    assert s.errors == ()
+    loop = await world.issue("obs:restart_loop")
+    assert (loop.status, loop.severity) == ("open", "alert")
+    assert (await world.verdict_events(loop.id))[0]["alert"] is True
+
+
+async def test_a_suggested_digest_pin_leaves_an_exited_container_to_the_model(
+    world: World,
+) -> None:
+    await world.configure()
+    app = world.add("app")
+    await world.run(T0)
+    async with world.engine.begin() as conn:
+        await actions.set_stream_pin(
+            conn, await world.stream_id("app"), "digest", T0, origin="suggestion"
+        )
+    app.status, app.exit_code = "exited", 1
+    app.finished_at = docker_ts((T0 + MIN) * 1_000_000)
+    world.model.script(Verdicts([verdict("g1", "alert")]))
+    s = await world.run(T0 + 5 * MIN)
+    assert s.errors == ()
+    exited = await world.issue("obs:exited")
+    assert (exited.status, exited.severity) == ("open", "alert")
 
 
 async def test_owner_change_during_the_request_wins(world: World) -> None:

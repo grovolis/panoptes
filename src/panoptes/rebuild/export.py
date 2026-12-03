@@ -275,12 +275,16 @@ async def _streams(
     named: set[tuple[str, str]],
 ) -> tuple[StreamEntry, ...]:
     """The streams with a pin and those a rule names, which is all a restore needs to say of
-    them; the rest are found again by the sources."""
+    them; the rest are found again by the sources. A pin from an accepted suggestion is left out,
+    since calibration may offer it again once the rebuilt hub has gathered enough evidence."""
     pinned = {
         stream_id: pin
-        for stream_id, pin in await conn.execute(
-            select(streams.c.id, streams.c.pin).where(streams.c.pin.is_not(None))
+        for stream_id, pin, origin in await conn.execute(
+            select(streams.c.id, streams.c.pin, streams.c.pin_origin).where(
+                streams.c.pin.is_not(None)
+            )
         )
+        if origin != "suggestion"
     }
     found: list[StreamEntry] = []
     for stream_id, (host, key) in stream_names.items():

@@ -41,7 +41,7 @@ def set_revision(db: Path, revision: str) -> None:
 def test_creates_database_at_head(tmp_path: Path) -> None:
     db = tmp_path / "panoptes.db"
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0019"
+    assert current_revision(db) == "0022"
 
 
 def test_is_idempotent(tmp_path: Path) -> None:
@@ -595,6 +595,140 @@ def test_migration_0019_adds_start_times_facts_and_the_maintenance_tables(tmp_pa
             ("issues", "maintenance_alert"),
         ):
             assert column not in [row[1] for row in conn.execute(f"PRAGMA table_info({table})")]
+
+
+def test_migration_0020_adds_the_suggestions_table_and_downgrading_removes_it(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0019")
+    upgrade_to_head(db, KEY)
+    with closing(sqlite3.connect(db)) as conn:
+        columns = {row[1]: row for row in conn.execute("PRAGMA table_info(suggestions)")}
+        assert columns["applied"][3] == 0 and columns["decided_ms"][3] == 0
+        assert columns["proposal"][3] == 1 and columns["status"][3] == 1
+        assert (columns["revision"][3], columns["revision"][4]) == (1, "'0'")
+        keys = {
+            (row[2], row[3], row[4], row[6])
+            for row in conn.execute("PRAGMA foreign_key_list(suggestions)")
+        }
+        assert keys == {
+            ("sources", "source_id", "id", "CASCADE"),
+            ("streams", "stream_id", "id", "CASCADE"),
+            ("issues", "issue_id", "id", "CASCADE"),
+            ("ignore_rules", "rule_id", "id", "SET NULL"),
+        }
+        open_key = [
+            row[2] for row in conn.execute("PRAGMA index_info(ux_suggestions_open_kind_key)")
+        ]
+        assert open_key == ["kind", "dedupe_key"]
+        indexes = {row[1] for row in conn.execute("PRAGMA index_list(suggestions)")}
+        assert {
+            "ix_suggestions_status_created_ms",
+            "ux_suggestions_open_kind_key",
+            "ix_suggestions_source_id",
+            "ix_suggestions_stream_id",
+            "ix_suggestions_issue_id",
+            "ix_suggestions_rule_id",
+        } <= indexes
+    command.downgrade(_config(db, KEY), "0019")
+    with closing(sqlite3.connect(db)) as conn:
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
+    assert "suggestions" not in tables
+    assert not {name for name in tables if name.startswith("ux_suggestions_")}
+
+
+def test_existing_rules_are_counted_from_the_upgrade(tmp_path: Path) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0020")
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute(
+            "INSERT INTO ignore_rules (kind, value, created_ms) VALUES ('regex', 'job', 1)"
+        )
+    before = time.time_ns() // 1_000_000
+    upgrade_to_head(db, KEY)
+    after = time.time_ns() // 1_000_000
+    with closing(sqlite3.connect(db)) as conn, conn:
+        [(matches, last, counted)] = conn.execute(
+            "SELECT matches, last_matched_ms, counted_from_ms FROM ignore_rules"
+        ).fetchall()
+        assert (matches, last) == (0, None)
+        assert before <= counted <= after
+        conn.execute("INSERT INTO ignore_rules (kind, value, created_ms) VALUES ('regex', 'x', 2)")
+        assert conn.execute(
+            "SELECT matches, counted_from_ms FROM ignore_rules WHERE value = 'x'"
+        ).fetchall() == [(0, None)]
+    command.downgrade(_config(db, KEY), "0020")
+    with closing(sqlite3.connect(db)) as conn:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(ignore_rules)")}
+        assert not {"matches", "last_matched_ms", "counted_from_ms"} & columns
+        stream_columns = {row[1] for row in conn.execute("PRAGMA table_info(streams)")}
+        assert "error_since_ms" not in stream_columns
+        assert conn.execute("SELECT value FROM ignore_rules ORDER BY id").fetchall() == [
+            ("job",),
+            ("x",),
+        ]
+
+
+def test_existing_stream_pins_are_the_owners_and_downgrading_drops_suggested_pins(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0021")
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute(
+            "INSERT INTO sources (id, kind, name, config, enabled, created_ms, learning_until_ms) "
+            "VALUES (1, 'docker_local', 'nas', '{}', 1, 1, 1)"
+        )
+        for name, pin in (("pinned", "digest"), ("plain", None)):
+            conn.execute(
+                "INSERT INTO streams (source_id, key, name, container_id, image, image_id, "
+                "created_ms, log_driver, status, restart_count, restart_samples, first_seen_ms, "
+                "last_listed_ms, pin) VALUES (1, ?, ?, 'c', 'i', 'd', 1, 'json-file', 'running', "
+                "0, '[]', 1, 1, ?)",
+                (name, name, pin),
+            )
+    upgrade_to_head(db, KEY)
+    with closing(sqlite3.connect(db)) as conn, conn:
+        assert conn.execute("SELECT name, pin, pin_origin FROM streams ORDER BY id").fetchall() == [
+            ("pinned", "digest", "owner"),
+            ("plain", None, None),
+        ]
+        conn.execute(
+            "INSERT INTO streams (source_id, key, name, container_id, image, image_id, "
+            "created_ms, log_driver, status, restart_count, restart_samples, first_seen_ms, "
+            "last_listed_ms, pin, pin_origin) VALUES (1, 'suggested', 'suggested', 'c', 'i', 'd', "
+            "1, 'json-file', 'running', 0, '[]', 1, 1, 'digest', 'suggestion')"
+        )
+    command.downgrade(_config(db, KEY), "0021")
+    with closing(sqlite3.connect(db)) as conn:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(streams)")}
+        assert "pin_origin" not in columns
+        # A suggested pin would otherwise become one the owner set, which outranks hard rules.
+        assert conn.execute("SELECT name, pin FROM streams ORDER BY id").fetchall() == [
+            ("pinned", "digest"),
+            ("plain", None),
+            ("suggested", None),
+        ]
+
+
+def test_downgrading_0021_keeps_a_lapsed_suggestion_as_dismissed(tmp_path: Path) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to_head(db, KEY)
+    with closing(sqlite3.connect(db)) as conn, conn:
+        for key, status in (("rule:1", "lapsed"), ("rule:2", "open")):
+            conn.execute(
+                "INSERT INTO suggestions (kind, dedupe_key, title, why, proposal, evidence, "
+                "status, created_ms, decided_ms) VALUES ('stale_rule', ?, 't', 'w', '{}', '{}', "
+                "?, 1, 2)",
+                (key, status),
+            )
+    command.downgrade(_config(db, KEY), "0020")
+    with closing(sqlite3.connect(db)) as conn:
+        rows = conn.execute(
+            "SELECT dedupe_key, status, decided_ms FROM suggestions ORDER BY id"
+        ).fetchall()
+    assert rows == [("rule:1", "dismissed", 2), ("rule:2", "open", 2)]
 
 
 def test_downgrading_0019_keeps_the_issues_their_children_their_indexes_and_their_ids(

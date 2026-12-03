@@ -264,6 +264,9 @@ export function signedInRoutes(routes: Routes): Routes {
     // Unanswered unless a test answers it, so that the top bar's own read
     // never overrides what a page reports.
     "GET /api/attention": { hang: true },
+    "GET /api/suggestions": {
+      body: { open: [], open_total: 0, recent: [], notes: [] },
+    },
     ...routes,
   };
 }

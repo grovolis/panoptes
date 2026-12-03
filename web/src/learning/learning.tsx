@@ -25,6 +25,7 @@ import {
   State,
   useAction,
 } from "../ui";
+import { Suggestions } from "./suggestions";
 
 type Entry = {
   id: number;
@@ -367,7 +368,7 @@ function Patterns(props: {
   );
 }
 
-export function Learning() {
+export function Learning(props: { onSuggestions?: (open: number) => void }) {
   const [shown, setShown] = useState<Shown>({ kind: "loading" });
   const [result, setResult] = useState<string | null>(null);
   const live = useRef(true);
@@ -404,103 +405,114 @@ export function Learning() {
   return (
     <>
       <PageHead title="Learning" />
-      <Panel title="What learning does">
-        <div class="body">
-          <h3>While a host learns</h3>
-          <p>
-            Panoptes records every problem a learning host&apos;s logs show and
-            lists it on the Issues page, but keeps it off the Overview, does not
-            send it to the model and never alerts on it. Health checks, such as
-            Home Assistant&apos;s repairs and offline devices, and crashes,
-            restart loops and running out of memory are reported straight away.
-          </p>
-          <h3>When learning ends</h3>
-          <p>
-            Problems still open from learning are assessed by the model a few at
-            a time and never alert on their own: they were there before Panoptes
-            was watching. One that gets worse or comes back after learning ends
-            is a real change, and alerts as usual. New problems are assessed as
-            they appear.
-          </p>
-        </div>
-      </Panel>
-      <p role="status" aria-live="polite" class="result notice ok">
-        {result}
-      </p>
-      {shown.kind === "loading" && (
-        <p class="muted">Reading what was learned.</p>
-      )}
-      {shown.kind === "failed" && (
-        <>
-          <ErrorAlert message={shown.message} />
-          <div class="actions">
-            <Button
-              onClick={() => {
-                void load();
-              }}
-            >
-              Try again
-            </Button>
-          </div>
-        </>
-      )}
-      {shown.kind === "shown" && (
-        <div class="stack">
-          <Panel title="Hosts">
-            <Sources
-              sources={shown.review.sources}
-              onEnded={(entry) => {
-                change(
-                  (review) => ({
-                    ...review,
-                    sources: review.sources.map((s) =>
-                      s.id === entry.id ? entry : s,
-                    ),
-                  }),
-                  `${entry.name} has stopped learning.`,
-                );
-                void load(true);
-              }}
-            />
-          </Panel>
-          <Panel title="Noise">
-            <NoiseTable />
-          </Panel>
-          <Panel
-            title="Patterns seen while learning"
-            aside={
-              shown.review.total === 0
-                ? undefined
-                : `${count(shown.review.patterns.length)} of ${count(shown.review.total)}`
-            }
-          >
-            <TriageCost estimate={shown.review.triage_estimate} />
-            <Patterns
-              patterns={shown.review.patterns}
-              onIgnored={(pattern) => {
-                // The hub holds more than it showed, so the next most frequent fills the gap.
-                const more = shown.review.total > shown.review.patterns.length;
-                change(
-                  (review) => ({
-                    ...review,
-                    patterns: review.patterns.filter(
-                      (p) => p.issue_id !== pattern.issue_id,
-                    ),
-                    total: Math.max(0, review.total - 1),
-                  }),
-                  `${pattern.title} is ignored on ${pattern.stream?.name ?? pattern.source.name} from now on.`,
-                );
-                if (more) void load(true);
-              }}
-            />
-            <p class="panel-foot">
-              Each was taken as normal while its host learned, most frequent
-              first. When learning ends, those not ignored become issues that
-              need your attention.
+      <Suggestions
+        onChanged={() => {
+          // An accepted suggestion may have ignored a pattern listed here.
+          void load(true);
+        }}
+        onCount={props.onSuggestions}
+      >
+        <h2 class="section-head">First days</h2>
+        <Panel title="What learning does">
+          <div class="body">
+            <h3>While a host learns</h3>
+            <p>
+              Panoptes records every problem a learning host&apos;s logs show
+              and lists it on the Issues page, but keeps it off the Overview,
+              does not send it to the model and never alerts on it. Health
+              checks, such as Home Assistant&apos;s repairs and offline devices,
+              and crashes, restart loops and running out of memory are reported
+              straight away.
             </p>
-          </Panel>
-        </div>
-      )}
+            <h3>When learning ends</h3>
+            <p>
+              Problems still open from learning are assessed by the model a few
+              at a time and never alert on their own: they were there before
+              Panoptes was watching. One that gets worse or comes back after
+              learning ends is a real change, and alerts as usual. New problems
+              are assessed as they appear.
+            </p>
+          </div>
+        </Panel>
+        <p role="status" aria-live="polite" class="result notice ok">
+          {result}
+        </p>
+        {shown.kind === "loading" && (
+          <p class="muted">Reading what was learned.</p>
+        )}
+        {shown.kind === "failed" && (
+          <>
+            <ErrorAlert message={shown.message} />
+            <div class="actions">
+              <Button
+                onClick={() => {
+                  void load();
+                }}
+              >
+                Try again
+              </Button>
+            </div>
+          </>
+        )}
+        {shown.kind === "shown" && (
+          <div class="stack">
+            <Panel title="Hosts">
+              <Sources
+                sources={shown.review.sources}
+                onEnded={(entry) => {
+                  change(
+                    (review) => ({
+                      ...review,
+                      sources: review.sources.map((s) =>
+                        s.id === entry.id ? entry : s,
+                      ),
+                    }),
+                    `${entry.name} has stopped learning.`,
+                  );
+                  void load(true);
+                }}
+              />
+            </Panel>
+            <Panel title="Noise">
+              <NoiseTable />
+            </Panel>
+            <Panel
+              title="Patterns seen while learning"
+              aside={
+                shown.review.total === 0
+                  ? undefined
+                  : `${count(shown.review.patterns.length)} of ${count(shown.review.total)}`
+              }
+            >
+              <TriageCost estimate={shown.review.triage_estimate} />
+              <Patterns
+                patterns={shown.review.patterns}
+                onIgnored={(pattern) => {
+                  // The hub holds more than it showed, so the next most frequent fills the gap.
+                  const more =
+                    shown.review.total > shown.review.patterns.length;
+                  change(
+                    (review) => ({
+                      ...review,
+                      patterns: review.patterns.filter(
+                        (p) => p.issue_id !== pattern.issue_id,
+                      ),
+                      total: Math.max(0, review.total - 1),
+                    }),
+                    `${pattern.title} is ignored on ${pattern.stream?.name ?? pattern.source.name} from now on.`,
+                  );
+                  if (more) void load(true);
+                }}
+              />
+              <p class="panel-foot">
+                Each was taken as normal while its host learned, most frequent
+                first. When learning ends, those not ignored become issues that
+                need your attention.
+              </p>
+            </Panel>
+          </div>
+        )}
+      </Suggestions>
     </>
   );
 }

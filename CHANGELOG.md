@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Learning that carries on after a source's first days. Each night Panoptes may leave suggestions on the Learning page, which you accept or dismiss and can take back with Undo; nothing changes unless you accept it. A dismissed suggestion is not offered again for 90 days, one left untouched lapses after 30, each kind adds at most three a day, and the daily digest says how many new ones wait. The review of the first days keeps its place on the page.
+- Forgetting: Panoptes counts what each ignore rule matches and suggests deleting a rule more than 30 days old that has matched nothing for 30 days in which its logs could be read, and the rules of a container gone for 30 days. Undo puts the rules back as they were.
+- Calibration: when you mute, ignore or lower the pin of at least 80 % of a container's delivered alerts over 30 days (three or more), Panoptes suggests sending its log issues to the digest only; when you pin two or more of its issues to alert, it suggests alerting on all of them. A pin from a suggestion applies to log issues only, so crashes, out-of-memory, failing health checks and lost contact still alert; a pin you set by hand works as before and makes the pin yours. Pins now record who set them and what they replaced, the issue and host pages say when a container's pin came from a suggestion, and an exported configuration leaves such pins out.
+
+### Changed
+
+- The daily digest email shows each host's last hours as a strip, shaded as on the dashboard, and what needs you as the dashboard's list at the period's end, with one line for what can wait and a count of what was fixed. Its subject says how many need you, and a digest is sent whenever something needs you, even with the all-clear turned off. The model's summary and the full list stay on the digest's page, which the email links to.
+- Emails have a dark version, which Apple Mail and other clients that follow the system's appearance show in dark mode.
+
+## [0.1.0] - 2026-12-03
+
 The first release. Panoptes reads the logs and health of Docker hosts and Home Assistant, uses a language model of your choice to decide what matters, and sends an alert or a daily digest only when something needs attention.
 
 ### Added
@@ -40,9 +53,9 @@ The first release. Panoptes reads the logs and health of Docker hosts and Home A
 
 - Email, Pushover and every service [Apprise](https://github.com/caronc/apprise) supports, each channel taking alerts, the digest, system notices or several. Addresses are sealed at rest and never shown again.
 - Alerts once a pass ends, one message per stream, related problems on several hosts in one, with a cool-down, an hourly cap whose overflow goes in one roll-up, and a failed delivery tried again five times over about five hours.
-- A daily digest at the time and in the zone you choose. The email shows each host's last hours and what needs you, with what can wait and what was fixed beside it, and links to the page of the full digest, where the model writes what broke, what is still broken and what can wait or, without one, a list does.
+- A daily digest at the time and in the zone you choose: what broke, what is still broken and what can wait, written by the model or, without one, as a list.
 - System notices for a spending cap, a source out of reach, a delivery that failed for good, a failed digest or nightly copy, and a failing heartbeat.
-- An email layout of its own, with a light and a dark version and a plain-text part, that loads nothing remote.
+- An email layout of its own, with a plain-text part, that loads nothing remote.
 
 #### The web app
 
@@ -67,4 +80,5 @@ The first release. Panoptes reads the logs and health of Docker hosts and Home A
 - `panoptes doctor`, which checks a hub and says what to fix, reading only; `panoptes status` and `panoptes run-once`.
 - An image for `linux/amd64` and `linux/arm64` that runs as uid 10001 with a read-only root filesystem and one volume at `/data`, signed with cosign and carrying its build provenance and an SPDX SBOM. [SECURITY.md](SECURITY.md) has the commands to verify it.
 
-[Unreleased]: https://github.com/grovolis/panoptes/commits/main
+[Unreleased]: https://github.com/grovolis/panoptes/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/grovolis/panoptes/releases/tag/v0.1.0
