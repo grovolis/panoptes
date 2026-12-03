@@ -17,6 +17,7 @@ from panoptes.learning.forgetting import GONE_FIRST
 from panoptes.learning.producers import run_producers
 from panoptes.learning.stale_facts import (
     CHANGED,
+    CHANGED_SEVERAL,
     DELETED_ALL,
     DELETED_ONE,
     GONE_DAYS,
@@ -622,8 +623,21 @@ async def test_accept_refuses_a_gone_streams_facts_when_one_was_edited_since(
     suggestion_id = await offered(engine, box, now, f"stream:{stream}")
     async with engine.begin() as conn:
         assert await facts_store.edit(conn, second, "Two, rewritten.")
-    await refused(engine, suggestion_id, now, CHANGED)
+    await refused(engine, suggestion_id, now, CHANGED_SEVERAL)
     assert set(await stored(engine)) == {first, second}
+
+
+async def test_accept_refuses_a_gone_streams_only_fact_edited_since_as_one_fact(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app", gone=True, last_listed_ms=now - 40 * DAY)
+    only = await fact(seed, source_id=source, stream_id=stream)
+    suggestion_id = await offered(engine, box, now, f"stream:{stream}")
+    async with engine.begin() as conn:
+        assert await facts_store.edit(conn, only, "One, rewritten.")
+    await refused(engine, suggestion_id, now, CHANGED)
+    assert set(await stored(engine)) == {only}
 
 
 async def test_a_suggestion_from_before_texts_were_kept_reads_its_facts_as_unchanged(

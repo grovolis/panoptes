@@ -48,6 +48,10 @@ USED_SINCE = "This fact has been sent to the model since this was suggested, so 
 SEEN_AGAIN = "It has been seen again since this was suggested, so its facts have been kept."
 NOT_UNUSED = "This fact no longer looks unused, so it has been kept."
 CHANGED = "This fact has been edited since this was suggested, so it has been kept."
+CHANGED_SEVERAL = (
+    "At least one of these facts has been edited since this was suggested, so they have all been "
+    "kept."
+)
 UNDO_FULL = (
     f"Putting this back would take the hub past {MAX_FACTS} facts, so nothing has been put back. "
     "Remove a fact first."
@@ -257,7 +261,7 @@ class FactDeletion:
             isinstance(texts.get(str(row.id)), str) and texts[str(row.id)] != row.text
             for row in rows
         ):
-            raise NotApplicable(CHANGED)
+            raise NotApplicable(CHANGED if len(wanted) == 1 else CHANGED_SEVERAL)
         if any(
             row.last_used_ms is not None and row.last_used_ms > suggestion.created_ms
             for row in rows
