@@ -152,7 +152,6 @@ export function QuietHours(props: { version: number }) {
 
   return (
     <>
-      <h2 class="section-head">What Panoptes has learned</h2>
       <Panel title="Quiet hours">
         {shown.kind === "loading" && (
           <p class="body muted">Reading the quiet hours.</p>

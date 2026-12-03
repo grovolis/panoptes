@@ -21,6 +21,7 @@ type View = {
   // Sent back with each decision, so that one made on a page that has
   // missed a later decision is refused rather than acting on that one.
   revision: number;
+  proposal?: { text?: unknown };
   source: Ref | null;
   stream: Ref | null;
 };
@@ -210,6 +211,10 @@ export function Suggestions(props: {
             {listing.open.map((view) => (
               <li key={view.id} class="offer">
                 <h3>{view.title}</h3>
+                {view.kind === "fact" &&
+                  typeof view.proposal?.text === "string" && (
+                    <p>“{view.proposal.text}”</p>
+                  )}
                 <p>{view.why}</p>
                 <div class="actions">
                   <button

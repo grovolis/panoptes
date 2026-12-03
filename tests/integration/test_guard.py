@@ -41,6 +41,7 @@ async def test_every_api_route_needs_a_session_except_the_public_ones(
     for route in (
         "/api/dashboard",
         "/api/diagnostics",
+        "/api/facts",
         "/api/issues",
         "/api/issues/{issue_id}",
         "/api/learning",
@@ -55,6 +56,9 @@ async def test_every_api_route_needs_a_session_except_the_public_ones(
     ):
         assert ("GET", route) in protected
     assert ("DELETE", "/api/quiet-hours/{quiet_hours_id}") in protected
+    assert ("POST", "/api/facts") in protected
+    assert ("PUT", "/api/facts/{fact_id}") in protected
+    assert ("DELETE", "/api/facts/{fact_id}") in protected
     assert ("PATCH", "/api/settings/model") in protected
     assert ("PUT", "/api/settings/model/keys/{preset_id}") in protected
     assert ("DELETE", "/api/settings/model/keys/{preset_id}") in protected
