@@ -903,7 +903,10 @@ async def test_an_addon_removed_after_the_listing_reads_nothing_and_keeps_its_ch
     fake_home_assistant.remove_addon("example_mqtt")
     second = await fetch(source, info, first.checkpoint)
     assert second.lines == [] and second.checkpoint == first.checkpoint
-    assert (await fetch(source, info)).lines == []
+    # Nothing was read, so nothing says the add-on was quiet.
+    assert second.unavailable and not first.unavailable
+    afresh = await fetch(source, info)
+    assert afresh.lines == [] and afresh.unavailable
 
 
 # Times

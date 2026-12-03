@@ -24,6 +24,7 @@ import uuid
 from collections import Counter, deque
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import UTC, tzinfo
 from itertools import chain
 from pathlib import Path
 from typing import NamedTuple
@@ -33,7 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes import process
 from panoptes.crypto import SecretBox
-from panoptes.notify.alerts import plan_alerts
+from panoptes.notify.alerts import digest_zone_or_utc, plan_alerts
 from panoptes.pipeline import patterns
 from panoptes.pipeline.fingerprint import fingerprint, template, title_of
 from panoptes.pipeline.lifecycle import (
@@ -69,9 +70,10 @@ from panoptes.sources.base import (
     StreamInfo,
     UsesSettings,
 )
-from panoptes.store import maintenance
+from panoptes.store import maintenance, quiet_hours
 from panoptes.store import pipeline as store
 from panoptes.store.model import link_calls
+from panoptes.store.notify import get_notification_settings
 from panoptes.store.pipeline import (
     OVERFLOW,
     STEADY_HOURS,
@@ -120,6 +122,8 @@ UNUSABLE = "This pattern cannot be used and is passed over."
 _ALREADY_READ = "Another run already read this stream, so this run left it alone."
 _IN_PROGRESS = "Another run is in progress."
 _TAKEN_OVER = "Another run took over, so this run stopped early."
+# How long what stopped by the end of a window or of quiet hours must have been quiet to resolve.
+_EARLY_WAIT_MS = {"maintenance": GRACE_MS, "quiet_hours": quiet_hours.QUIET_STOPPED_MS}
 _NO_ALERTS = "Another run took over, so this run planned no alerts."
 _UNREACHABLE = "unreachable"
 _UNREACHABLE_KEY = f"obs:{_UNREACHABLE}"
@@ -219,6 +223,10 @@ class _Run:
     now_ms: int
     lease: _Lease
     on_listed: ListedHook | None = None
+    # The quiet hours open at the pass's start, read once rather than for each issue, and again
+    # when a stream's first listing brings restored ones.
+    quiet_open: list[quiet_hours.Open] = field(default_factory=list, compare=False)
+    zone: tzinfo = UTC
     # Only the worker thread of one stream at a time touches it.
     rule_use: _RuleUse = field(default_factory=_RuleUse, compare=False)
     # For each source, filled as its streams are committed.
@@ -382,7 +390,9 @@ async def _plan_alerts(engine: AsyncEngine, run: _Run, now_ms: int, tally: _Tall
         if not any(sentence in told for sentence in tally.errors):
             tally.errors.append(_NO_ALERTS)
         return False
-    tally.errors += (await plan_alerts(engine, now_ms)).errors
+    # Quiet hours are judged by the pass's start, when the pipeline judged what had stopped, so
+    # that hours ending while it ran let out nothing it had no chance to resolve.
+    tally.errors += (await plan_alerts(engine, now_ms, quiet_ms=run.now_ms)).errors
     return True
 
 
@@ -470,6 +480,8 @@ async def _run_sources(
         settings = await get_pipeline_settings(conn)
         stored = await store.enabled_sources(conn, sources.keys())
         held = await held_secrets(conn, box)
+        zone = digest_zone_or_utc(await get_notification_settings(conn))
+        quiet_open = await quiet_hours.open_now(conn, lease.started_ms, zone)
     policy = Policy(
         escalation_multiple=settings.escalation_multiple,
         escalation_min_count=settings.escalation_min_count,
@@ -483,6 +495,8 @@ async def _run_sources(
         lease.started_ms,
         lease,
         on_listed,
+        quiet_open=quiet_open,
+        zone=zone,
     )
     for source in stored:
         await _run_source(run, source, sources[source.id], tally)
@@ -702,7 +716,7 @@ async def _source_reachable(
         await store.mark_gone(conn, source.id, keys)
         # A removed container says nothing more, so its issues resolve once their quiet wait passes.
         gone = await store.unresolved_issues_of_gone_streams(conn, source.id)
-        await _quiet_logs(conn, run, gone, counted, own_rhythm=True)
+        await _quiet_logs(conn, run, gone, counted, own_rhythm=True, read_whole=True)
     tally.add(counted)
 
 
@@ -787,6 +801,9 @@ async def _save_held(run: _Run, source: StoredSource, info: StreamInfo) -> store
     _, snapshot = docker_observations(None, info, now_ms=run.now_ms, settings=run.settings)
     async with run.engine.begin() as conn:
         stream_id = await store.save_stream(conn, source.id, info, snapshot, run.now_ms)
+        # Its restored quiet hours were not there when the pass read which were open, and must
+        # hold what this first read finds.
+        run.quiet_open[:] = await quiet_hours.open_now(conn, run.now_ms, run.zone)
         return await store.get_ignore_rules(conn, stream_id)
 
 
@@ -920,9 +937,19 @@ async def _record_stream(
         for rule_id in sorted_.unusable:
             await store.set_rule_problem(conn, rule_id, UNUSABLE)
         await store.note_rule_matches(conn, sorted_.matched, run.now_ms)
+    if batch is not None and not batch.truncated and not batch.unavailable:
+        # Only a pass that read the stream to its end says anything of how busy it was in that hour.
+        await store.mark_read_hour(conn, stream_id, _hour(run.now_ms))
     if batch is not None and sorted_ is not None:
         not_recorded = await _record_logs(
-            conn, run, source, stream_id, sorted_, tally, catching_up=batch.truncated
+            conn,
+            run,
+            source,
+            stream_id,
+            sorted_,
+            tally,
+            catching_up=batch.truncated,
+            unavailable=batch.unavailable,
         )
         if not_recorded:
             tally.problems_not_recorded += not_recorded
@@ -1171,6 +1198,7 @@ async def _record_logs(
     tally: _Tally,
     *,
     catching_up: bool,
+    unavailable: bool,
 ) -> int:
     """Write a sorted batch; return how many new problems were past the cap and not recorded."""
     groups = sorted_.groups
@@ -1218,6 +1246,7 @@ async def _record_logs(
         [i for i in open_issues if i.key not in groups],
         tally,
         own_rhythm=not catching_up,
+        read_whole=not (catching_up or unavailable),
     )
     if sorted_.latest_ms is not None:
         await store.save_last_event(conn, stream_id, sorted_.latest_ms)
@@ -1367,7 +1396,17 @@ async def _observe_issue(
     )
     await store.add_transitions(conn, issue_id, run.now_ms, transitions)
     if _BEGAN.intersection(transitions):
-        await maintenance.link_issue(conn, issue_id, source.id, run.now_ms, hard_rule=hard_rule)
+        window_id = await maintenance.link_issue(
+            conn, issue_id, source.id, run.now_ms, hard_rule=hard_rule
+        )
+        if window_id is None:
+            await quiet_hours.link_quiet(
+                conn, issue_id, source.id, key.stream_id, run.quiet_open, hard_rule=hard_rule
+            )
+        else:
+            await quiet_hours.unlink_quiet(conn, issue_id)
+    elif stored is not None and _past_quiet(run, stored):
+        await quiet_hours.unlink_quiet(conn, issue_id)
     muted = stored is not None and (stored.muted_until_ms or 0) > run.now_ms
     return transitions, muted
 
@@ -1379,6 +1418,7 @@ async def _quiet_logs(
     tally: _Tally,
     *,
     own_rhythm: bool,
+    read_whole: bool,
 ) -> None:
     # The hours are read once for the whole batch, not once per issue, so that a stream with many
     # open issues costs one query a chunk.
@@ -1409,7 +1449,18 @@ async def _quiet_logs(
             and run.now_ms >= end + GRACE_MS
             and issue.state.last_seen_ms <= end + GRACE_MS
         )
-        await _quiet(conn, run, issue, tally, wait_ms, early=early)
+        # What had stopped well before its quiet hours ended need never be told; what was still
+        # going near their end is let out as an ordinary alert. A read cut short, or of a log that
+        # could not be had, never counts.
+        until = issue.quiet_until_ms if issue.quiet_hours_id is not None else None
+        quiet_early = (
+            read_whole
+            and until is not None
+            and run.now_ms >= until
+            and issue.state.last_seen_ms <= until - quiet_hours.QUIET_STOPPED_MS
+        )
+        early_by = "maintenance" if early else "quiet_hours" if quiet_early else None
+        await _quiet(conn, run, issue, tally, wait_ms, early_by=early_by)
 
 
 async def _quiet(
@@ -1419,7 +1470,7 @@ async def _quiet(
     tally: _Tally,
     wait_ms: int | None = None,
     *,
-    early: bool = False,
+    early_by: str | None = None,
 ) -> None:
     if _clock_behind(run, issue, tally):
         return
@@ -1432,21 +1483,33 @@ async def _quiet(
         wait_ms=wait_ms,
     )
     detail = None
-    if early and not observation and not transitions:
+    if early_by is not None and not observation and not transitions:
         normal = wait_ms if wait_ms is not None else run.policy.resolve_after_ms
         quieted, transitions = quiet(
             issue.state,
             now_ms=run.now_ms,
             is_observation=False,
             policy=run.policy,
-            wait_ms=min(normal, GRACE_MS),
+            wait_ms=min(normal, _EARLY_WAIT_MS[early_by]),
         )
-        # Only a resolve that the full wait would not have made is the window's doing.
+        # Only a resolve that the full wait would not have made is the window's or the hours'.
         if transitions:
-            detail = {"by": "maintenance"}
+            detail = {"by": early_by}
     if quieted != issue.state:
         await store.update_issue(conn, issue.id, quieted)
     await store.add_transitions(conn, issue.id, run.now_ms, transitions, detail)
+    # The first pass after the hours end is the only one that judges by them, read whole or
+    # not, so that a later resolve is never credited to them after their alert went out.
+    if _past_quiet(run, issue):
+        await quiet_hours.unlink_quiet(conn, issue.id)
+
+
+def _past_quiet(run: _Run, issue: store.StoredIssue) -> bool:
+    return (
+        issue.quiet_hours_id is not None
+        and issue.quiet_until_ms is not None
+        and run.now_ms >= issue.quiet_until_ms
+    )
 
 
 async def _raise_observation(

@@ -229,7 +229,14 @@ async def link_window(conn: AsyncConnection, window_id: int) -> int:
             or_(issues.c.maintenance_id.is_(None), issues.c.maintenance_id != window_id),
             _reaches(issues.c.source_id, window_id),
         )
-        .values(maintenance_id=window_id, maintenance_alert=_queued())
+        # A window explains what it links better than quiet hours do, and tells it once it
+        # settles, so the hours hold it no longer.
+        .values(
+            maintenance_id=window_id,
+            maintenance_alert=_queued(),
+            quiet_hours_id=None,
+            quiet_until_ms=None,
+        )
     )
     await conn.execute(
         update(issues)

@@ -6,6 +6,7 @@ them.
 """
 
 import dataclasses
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -24,12 +25,14 @@ from panoptes.rebuild.document import (
     HostEntry,
     HostKind,
     Problem,
+    QuietEntry,
     RuleEntry,
     RuleKind,
     StreamEntry,
     read_document,
     write_document,
 )
+from panoptes.store import quiet_hours as quiet
 from panoptes.store.heartbeat import SECRET as HEARTBEAT_SECRET
 from panoptes.store.model import get_model_settings
 from panoptes.store.notify import get_notification_settings, list_channels
@@ -84,8 +87,13 @@ async def export_document(conn: AsyncConnection) -> tuple[Document, ExportSummar
     hosts, names = await _hosts(conn)
     streams_by_id = await _stream_names(conn, names)
     rules, left_out, named = await _rules(conn, streams_by_id)
+    host_hours, stream_hours = await _quiet_hours(conn, names, streams_by_id)
+    hosts = tuple(dataclasses.replace(h, quiet_hours=host_hours.get(h.name, ())) for h in hosts)
     pending_streams_held, pending_rules = await _pending(conn, names)
-    held_streams = await _streams(conn, streams_by_id, named) + pending_streams_held
+    held_streams = (
+        await _streams(conn, streams_by_id, named | set(stream_hours), stream_hours)
+        + pending_streams_held
+    )
     rules += pending_rules
 
     # As for a host: a restored channel is off until its address is typed, and the file's own
@@ -235,6 +243,57 @@ def _title_fits(title: str) -> bool:
     return 0 < len(title) <= _MAX_TITLE and title.isprintable()
 
 
+def _entry_of(hours: quiet.QuietHours) -> QuietEntry:
+    return QuietEntry(
+        quiet.day_names(hours.weekdays), quiet.clock_of(hours.start_minute), hours.minutes
+    )
+
+
+async def _quiet_hours(
+    conn: AsyncConnection, names: dict[int, str], stream_names: dict[int, tuple[str, str]]
+) -> tuple[dict[str, tuple[QuietEntry, ...]], dict[tuple[str, str], tuple[QuietEntry, ...]]]:
+    """Every set of quiet hours by its host or its stream, whatever made it: hours act the same
+    however they came to be, and a rebuilt hub should keep them. A restore makes them the
+    owner's."""
+    by_host: dict[str, list[QuietEntry]] = defaultdict(list)
+    by_stream: dict[tuple[str, str], list[QuietEntry]] = defaultdict(list)
+    for hours in await quiet.listing(conn):
+        if hours.source_id is not None and hours.source_id in names:
+            by_host[names[hours.source_id]].append(_entry_of(hours))
+        elif hours.stream_id is not None and hours.stream_id in stream_names:
+            by_stream[stream_names[hours.stream_id]].append(_entry_of(hours))
+    return (
+        {host: tuple(held) for host, held in by_host.items()},
+        {place: tuple(held) for place, held in by_stream.items()},
+    )
+
+
+def _pending_hours(held: object) -> tuple[QuietEntry, ...]:
+    found: list[QuietEntry] = []
+    for item in held if isinstance(held, list) else []:
+        if not isinstance(item, dict):
+            continue
+        weekdays, start, minutes = (
+            item.get("weekdays"),
+            item.get("start_minute"),
+            item.get("minutes"),
+        )
+        # The ranges `quiet.add` holds, so that a row nothing but a restore wrote cannot make an
+        # export that its own restore would refuse.
+        if (
+            type(weekdays) is int
+            and type(start) is int
+            and type(minutes) is int
+            and 1 <= weekdays <= quiet.ALL_DAYS
+            and 0 <= start < quiet.DAY_MINUTES
+            and quiet.MIN_MINUTES <= minutes <= quiet.DAY_MINUTES
+        ):
+            found.append(
+                _entry_of(quiet.QuietHours(0, None, None, weekdays, start, minutes, 0, ""))
+            )
+    return tuple(found)
+
+
 async def _pending(
     conn: AsyncConnection, names: dict[int, str]
 ) -> tuple[tuple[StreamEntry, ...], tuple[RuleEntry, ...]]:
@@ -248,13 +307,14 @@ async def _pending(
             pending_streams.c.key,
             pending_streams.c.pin,
             pending_streams.c.rules,
+            pending_streams.c.quiet_hours,
         ).order_by(pending_streams.c.source_id, pending_streams.c.key)
     )
     for row in rows:
         host = names.get(row.source_id)
         if host is None:
             continue
-        held_streams.append(StreamEntry(host, row.key, row.pin))
+        held_streams.append(StreamEntry(host, row.key, row.pin, _pending_hours(row.quiet_hours)))
         for rule in row.rules if isinstance(row.rules, list) else []:
             if not isinstance(rule, dict) or rule.get("kind") not in _RULE_KINDS:
                 continue
@@ -273,10 +333,12 @@ async def _streams(
     conn: AsyncConnection,
     stream_names: dict[int, tuple[str, str]],
     named: set[tuple[str, str]],
+    hours: dict[tuple[str, str], tuple[QuietEntry, ...]],
 ) -> tuple[StreamEntry, ...]:
-    """The streams with a pin and those a rule names, which is all a restore needs to say of
-    them; the rest are found again by the sources. A pin from an accepted suggestion is left out,
-    since calibration may offer it again once the rebuilt hub has gathered enough evidence."""
+    """The streams with a pin and those a rule or quiet hours name, which is all a restore needs
+    to say of them; the rest are found again by the sources. A pin from an accepted suggestion is
+    left out, since calibration may offer it again once the rebuilt hub has gathered enough
+    evidence."""
     pinned = {
         stream_id: pin
         for stream_id, pin, origin in await conn.execute(
@@ -290,5 +352,5 @@ async def _streams(
     for stream_id, (host, key) in stream_names.items():
         pin = pinned.get(stream_id)
         if pin is not None or (host, key) in named:
-            found.append(StreamEntry(host, key, pin))
+            found.append(StreamEntry(host, key, pin, hours.get((host, key), ())))
     return tuple(found)

@@ -17,7 +17,8 @@ from panoptes.api.sources import DEFAULT_NAME as HA_DEFAULT_NAME
 from panoptes.crypto import SecretBox
 from panoptes.db.schema import channels, ignore_rules, secrets, settings, sources, streams
 from panoptes.model.presets import PRESETS
-from panoptes.rebuild.document import Document, DocumentRefused, Problem
+from panoptes.rebuild.document import Document, DocumentRefused, Problem, QuietEntry
+from panoptes.store import quiet_hours as quiet
 from panoptes.store.actions import add_rule, set_stream_pin
 from panoptes.store.auth import setup_completed
 from panoptes.store.heartbeat import SECRET as HEARTBEAT_SECRET
@@ -27,6 +28,7 @@ from panoptes.store.pipeline import (
     AGENT_KIND,
     HA_KIND,
     LOCAL_KIND,
+    PendingQuietHours,
     PendingRule,
     add_pending_stream,
     add_restored_source,
@@ -196,8 +198,9 @@ class _Plan:
     """What a file writes into this hub: the streams by (host, key) with their pin and rules, and
     what is left out because its host is the local Docker this hub does not have."""
 
-    streams: dict[tuple[str, str], tuple[str | None, list[PendingRule]]]
+    streams: dict[tuple[str, str], tuple[str | None, list[PendingRule], tuple[QuietEntry, ...]]]
     global_rules: list[PendingRule]
+    host_hours: dict[str, tuple[QuietEntry, ...]]
     hosts: int
     left_out: int
 
@@ -210,6 +213,7 @@ def _plan(document: Document, has_local: bool) -> _Plan:
     local = {host.name for host in document.hosts if host.kind == LOCAL_KIND}
     skipped = set() if has_local else local
     pins: dict[tuple[str, str], str | None] = {}
+    hours: dict[tuple[str, str], tuple[QuietEntry, ...]] = {}
     held: dict[tuple[str, str], list[PendingRule]] = defaultdict(list)
     global_rules: list[PendingRule] = []
     left_out = 0
@@ -218,6 +222,7 @@ def _plan(document: Document, has_local: bool) -> _Plan:
             left_out += 1
             continue
         pins[(stream.host, stream.key)] = stream.pin
+        hours[(stream.host, stream.key)] = stream.quiet_hours
     for rule in document.rules:
         pending = PendingRule(rule.kind, rule.value, rule.note)
         if rule.host is None or rule.stream is None:
@@ -227,9 +232,18 @@ def _plan(document: Document, has_local: bool) -> _Plan:
             left_out += 1
             continue
         held[(rule.host, rule.stream)].append(pending)
-    places = {place: (pins.get(place), held.get(place, [])) for place in [*pins, *held]}
+    places = {
+        place: (pins.get(place), held.get(place, []), hours.get(place, ()))
+        for place in [*pins, *held]
+    }
+    host_hours: dict[str, tuple[QuietEntry, ...]] = {}
+    for host in document.hosts:
+        if host.name in skipped:
+            left_out += len(host.quiet_hours)
+        elif host.quiet_hours:
+            host_hours[host.name] = host.quiet_hours
     hosts = sum(1 for host in document.hosts if host.name not in skipped)
-    return _Plan(places, global_rules, hosts, left_out)
+    return _Plan(places, global_rules, host_hours, hosts, left_out)
 
 
 async def planned(conn: AsyncConnection, document: Document) -> RestoreSummary:
@@ -307,7 +321,11 @@ async def restore_sources(
                 learning_until_ms=now_ms + learning_days * _DAY_MS,
             )
 
-    for (host_name, key), (pin, rules) in plan.streams.items():
+    for host_name, host_hours in plan.host_hours.items():
+        for entry in host_hours:
+            await _add_quiet_hours(conn, entry, now_ms, source_id=ids[host_name])
+
+    for (host_name, key), (pin, rules, stream_hours) in plan.streams.items():
         source_id = ids[host_name]
         stream_id = (
             await conn.execute(
@@ -315,7 +333,19 @@ async def restore_sources(
             )
         ).scalar()
         if stream_id is None:
-            await add_pending_stream(conn, source_id, key, pin, rules)
+            await add_pending_stream(
+                conn,
+                source_id,
+                key,
+                pin,
+                rules,
+                [
+                    PendingQuietHours(
+                        quiet.weekdays_of(h.days), quiet.start_minute_of(h.start), h.minutes
+                    )
+                    for h in stream_hours
+                ],
+            )
             continue
         # Listed by a pass before the restore: the pin and rules land on it at once, the rules
         # resolving what they ignore as the rules page does.
@@ -330,6 +360,8 @@ async def restore_sources(
                 note=rule.note,
                 now_ms=now_ms,
             )
+        for entry in stream_hours:
+            await _add_quiet_hours(conn, entry, now_ms, stream_id=stream_id)
     for rule in plan.global_rules:
         await add_rule(
             conn, kind=rule.kind, stream_id=None, value=rule.value, note=rule.note, now_ms=now_ms
@@ -354,6 +386,27 @@ async def restore_sources(
     if document.heartbeat:
         await set_setting(conn, HEARTBEAT_KEY, True)
     return plan.summary(len(document.channels)), sorted(set(ids.values()))
+
+
+async def _add_quiet_hours(
+    conn: AsyncConnection,
+    entry: QuietEntry,
+    now_ms: int,
+    *,
+    source_id: int | None = None,
+    stream_id: int | None = None,
+) -> None:
+    # The owner's, whatever made them on the hub the file came from.
+    await quiet.add(
+        conn,
+        source_id=source_id,
+        stream_id=stream_id,
+        weekdays=quiet.weekdays_of(entry.days),
+        start_minute=quiet.start_minute_of(entry.start),
+        minutes=entry.minutes,
+        now_ms=now_ms,
+        origin="owner",
+    )
 
 
 async def _settings(conn: AsyncConnection, box: SecretBox, document: Document) -> None:

@@ -80,6 +80,32 @@ async def test_stream_hours_go_after_the_runs_period(engine: AsyncEngine) -> Non
     assert left == [hour - 89 * DAY]
 
 
+async def test_read_hours_go_after_the_runs_period_steady_or_not(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    stream = await seed.stream(await seed.source(), "app")
+    hour = NOW - NOW % (60 * MIN)
+    # The last event, an hour after the old hours, spares the stream hours before it, not these.
+    async with engine.begin() as conn:
+        await conn.execute(
+            sa.update(schema.streams)
+            .where(schema.streams.c.id == stream)
+            .values(last_event_ms=hour - 91 * DAY + 60 * MIN)
+        )
+        await conn.execute(
+            sa.insert(schema.stream_read_hours),
+            [
+                {"stream_id": stream, "hour_ms": hour - 91 * DAY},
+                {"stream_id": stream, "hour_ms": hour - 89 * DAY},
+            ],
+        )
+    await seed.hours(stream, hour - 91 * DAY, 5)
+    pruned = await housekeep(engine, NOW)
+    assert (pruned.stream_hours, pruned.stream_read_hours) == (0, 1)
+    async with engine.connect() as conn:
+        left = (await conn.execute(sa.select(schema.stream_read_hours.c.hour_ms))).scalars().all()
+    assert left == [hour - 89 * DAY]
+
+
 async def test_model_calls_of_this_and_last_month_stay(engine: AsyncEngine) -> None:
     await keep(engine, runs=7)
     seed = Seed(engine, NOW)

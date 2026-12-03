@@ -51,6 +51,8 @@ TABLES = [
     "maintenance_windows",
     "maintenance_events",
     "suggestions",
+    "quiet_hours",
+    "stream_read_hours",
 ]
 
 
@@ -724,11 +726,22 @@ async def _seed_source(engine: AsyncEngine, name: str) -> dict[str, int]:
         at_ms=1,
         detected_ms=2,
     )
+    await _insert(engine, schema.stream_read_hours, stream_id=stream, hour_ms=3_600_000)
+    quiet = await _insert(
+        engine,
+        schema.quiet_hours,
+        stream_id=stream,
+        weekdays=127,
+        start_minute=120,
+        minutes=90,
+        created_ms=1,
+        origin="owner",
+    )
     async with engine.begin() as conn:
         await conn.execute(
             sa.update(schema.issues)
             .where(schema.issues.c.id == issue)
-            .values(maintenance_id=window)
+            .values(maintenance_id=window, quiet_hours_id=quiet, quiet_until_ms=5)
         )
     return {
         "source": source,
@@ -738,6 +751,7 @@ async def _seed_source(engine: AsyncEngine, name: str) -> dict[str, int]:
         "channel": channel,
         "notification": notification,
         "window": window,
+        "quiet": quiet,
     }
 
 
@@ -815,6 +829,23 @@ async def test_a_window_going_takes_its_events_and_leaves_what_it_explained(
     assert await _count(engine, schema.issues) == 1
 
 
+async def test_quiet_hours_going_leave_the_issue_they_held(engine: AsyncEngine) -> None:
+    doomed = await _seed_source(engine, "alpha")
+    async with engine.begin() as conn:
+        await conn.execute(
+            sa.delete(schema.quiet_hours).where(schema.quiet_hours.c.id == doomed["quiet"])
+        )
+        issue = (
+            await conn.execute(
+                sa.select(schema.issues.c.quiet_hours_id).where(
+                    schema.issues.c.id == doomed["issue"]
+                )
+            )
+        ).one()
+    assert issue.quiet_hours_id is None
+    assert await _count(engine, schema.issues) == 1
+
+
 async def test_a_notification_going_leaves_its_window(engine: AsyncEngine) -> None:
     doomed = await _seed_source(engine, "alpha")
     async with engine.begin() as conn:
@@ -865,7 +896,14 @@ async def test_cascade_removes_a_streams_rows_but_not_its_sources(engine: AsyncE
     )
     async with engine.begin() as conn:
         await conn.execute(sa.delete(schema.streams).where(schema.streams.c.id == doomed["stream"]))
-    for table in [schema.streams, schema.stream_hours, schema.stream_changes, schema.patterns]:
+    for table in [
+        schema.streams,
+        schema.stream_hours,
+        schema.stream_read_hours,
+        schema.stream_changes,
+        schema.patterns,
+        schema.quiet_hours,
+    ]:
         assert await _count(engine, table) == 0, table.name
     assert await _count(engine, schema.ignore_rules) == 0
     assert await _count(engine, schema.suggestions) == 0
@@ -909,6 +947,7 @@ def test_every_table_with_an_id_has_one_and_it_is_autoincrement() -> None:
         "maintenance_windows",
         "maintenance_events",
         "suggestions",
+        "quiet_hours",
         "model_calls",
         "spend_events",
         "channels",

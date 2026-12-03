@@ -41,6 +41,7 @@ from panoptes.sources.home_assistant import (
 )
 from panoptes.sources.local import TOKEN_UNREADABLE, URL_UNUSABLE, close_sources, open_sources
 from panoptes.store import pipeline as store
+from panoptes.store import quiet_hours
 from panoptes.store.model import set_model_settings
 from panoptes.store.secrets import get_secret, put_secret
 from panoptes.store.settings import PipelineSettings, set_setting
@@ -270,6 +271,46 @@ async def test_a_400_on_the_cursor_s_own_entry_reads_on_from_the_last_event_coun
     world.ha.journal("core").append(crash(world, 3))
     after = await world.run()
     assert (after.errors, after.events_read) == ((), 1)
+
+
+async def test_a_journal_answering_404_neither_counts_as_read_nor_resolves_quietly(
+    world: World,
+) -> None:
+    assert (await world.run()).errors == ()
+    core = (await world.streams(world.ha_id))["core"]
+    [held, *_] = await log_issues_of(world, "core")
+    until = held.last_seen_ms + 20 * MIN
+    async with world.engine.begin() as conn:
+        hours = await quiet_hours.add(
+            conn,
+            stream_id=core.id,
+            weekdays=quiet_hours.ALL_DAYS,
+            start_minute=0,
+            minutes=60,
+            now_ms=held.last_seen_ms,
+            origin="suggestion",
+        )
+        await conn.execute(
+            sa.update(schema.issues)
+            .where(schema.issues.c.id == held.id)
+            .values(severity="alert", quiet_hours_id=hours, quiet_until_ms=until)
+        )
+        await conn.execute(sa.insert(schema.alert_queue).values(issue_id=held.id, queued_ms=0))
+        await conn.execute(sa.delete(schema.stream_read_hours))
+    world.ha.now += timedelta(minutes=30)
+    world.ha.missing_logs.add("core")
+
+    await world.run()
+
+    [out] = await world.rows(schema.issues, schema.issues.c.id == held.id)
+    assert out.status != "resolved"
+    assert (out.quiet_hours_id, out.quiet_until_ms) == (None, None)
+    alerts = await world.rows(schema.notifications, schema.notifications.c.kind == "alert")
+    covered = await world.rows(schema.notification_issues)
+    assert alerts
+    assert held.id in {row.issue_id for row in covered}
+    read = await world.rows(schema.stream_read_hours)
+    assert core.id not in {row.stream_id for row in read}
 
 
 WORDS = ("alpha", "bravo", "charlie", "delta", "echo")

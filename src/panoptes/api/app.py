@@ -29,6 +29,7 @@ from panoptes.api import (
     model,
     notifications,
     passkeys,
+    quiet_hours,
     rebuild,
     setup,
     streams,
@@ -280,6 +281,7 @@ def create_app(
     app.include_router(learning.router)
     app.include_router(logs.router)
     app.include_router(maintenance.router)
+    app.include_router(quiet_hours.router)
     app.include_router(streams.router)
     app.include_router(suggestions.router)
     if settings.web_dir is not None:

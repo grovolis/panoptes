@@ -132,6 +132,15 @@ stream_hours = Table(
     Column("candidates", Integer, nullable=False),
 )
 
+# The hours of a stream that were read whole, whatever they held: a stream not read for an hour
+# says nothing of how busy or quiet it was then.
+stream_read_hours = Table(
+    "stream_read_hours",
+    metadata,
+    Column("stream_id", Integer, _fk("streams.id"), primary_key=True),
+    Column("hour_ms", BigInteger, primary_key=True),
+)
+
 stream_changes = Table(
     "stream_changes",
     metadata,
@@ -200,6 +209,10 @@ issues = Table(
     # Whether a window held back an alert for the issue, which is then owed if the issue is
     # still there when the window settles.
     Column("maintenance_alert", Boolean, nullable=False, server_default=false()),
+    # The quiet hours that held back an alert for the issue, and when they end, kept so that the
+    # hold can be let out then; the hours going leaves the issue as it was.
+    Column("quiet_hours_id", Integer, ForeignKey("quiet_hours.id", ondelete="SET NULL")),
+    Column("quiet_until_ms", BigInteger),
     Index("ix_issues_source_id_stream_id_key", "source_id", "stream_id", "key"),
     Index("ix_issues_lower_topic", text("lower(topic)")),
     # One issue for each key of a stream, and of a source as a whole, which has no stream.
@@ -222,6 +235,7 @@ issues = Table(
     ),
     Index("ix_issues_status", "status"),
     Index("ix_issues_maintenance_id", "maintenance_id"),
+    Index("ix_issues_quiet_hours_id", "quiet_hours_id"),
     Index("ix_issues_stream_id", "stream_id"),
     sqlite_autoincrement=True,
 )
@@ -376,6 +390,8 @@ pending_streams = Table(
     Column("key", Text, primary_key=True),
     Column("pin", Text),
     Column("rules", JSON, nullable=False, server_default="[]"),
+    # Its quiet hours, as {weekdays, start_minute, minutes} as the store holds them.
+    Column("quiet_hours", JSON, nullable=False, server_default="[]"),
 )
 
 settings = Table(
@@ -653,5 +669,27 @@ suggestions = Table(
     Index("ix_suggestions_stream_id", "stream_id"),
     Index("ix_suggestions_issue_id", "issue_id"),
     Index("ix_suggestions_rule_id", "rule_id"),
+    sqlite_autoincrement=True,
+)
+
+# Recurring hours in which alerts for a source or one of its streams are held back and let out when
+# the hours end, such as a nightly job that is loud by design. They are the owner's or are
+# suggested, and `origin` says which (`owner` or `suggestion`). `weekdays` is a bit set with Monday
+# as bit 0; `start_minute` is minutes after midnight in the digest's time zone and the hours last
+# `minutes` of elapsed time, which may run past midnight into the next day.
+quiet_hours = Table(
+    "quiet_hours",
+    metadata,
+    _id(),
+    Column("source_id", Integer, _fk("sources.id")),
+    Column("stream_id", Integer, _fk("streams.id")),
+    Column("weekdays", Integer, nullable=False),
+    Column("start_minute", Integer, nullable=False),
+    Column("minutes", Integer, nullable=False),
+    Column("created_ms", BigInteger, nullable=False),
+    Column("origin", Text, nullable=False),
+    CheckConstraint("(source_id IS NULL) != (stream_id IS NULL)", name="ck_quiet_hours_one_scope"),
+    Index("ix_quiet_hours_source_id", "source_id"),
+    Index("ix_quiet_hours_stream_id", "stream_id"),
     sqlite_autoincrement=True,
 )

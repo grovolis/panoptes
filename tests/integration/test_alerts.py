@@ -17,7 +17,7 @@ from panoptes.notify.courier import deliver_due
 from panoptes.notify.message import Message, render
 from panoptes.notify.send import SendResult
 from panoptes.pipeline.maintenance import GRACE_MS
-from panoptes.store import actions
+from panoptes.store import actions, quiet_hours
 from panoptes.store.model import set_model_settings
 from panoptes.store.notify import (
     Assignment,
@@ -876,6 +876,101 @@ async def test_a_linked_issue_of_a_settled_window_is_not_marked(
     assert not await maintenance_alert(engine, linked)
 
 
+# --- quiet hours ---------------------------------------------------------------------------------
+
+
+async def hush(engine: AsyncEngine, place: Place, issue: int, until_ms: int) -> None:
+    """Link the issue to quiet hours on its source that end at `until_ms`."""
+    async with engine.begin() as conn:
+        hours = await quiet_hours.add(
+            conn,
+            source_id=place.source,
+            weekdays=quiet_hours.ALL_DAYS,
+            start_minute=0,
+            minutes=60,
+            now_ms=T,
+            origin="suggestion",
+        )
+        await conn.execute(
+            sa.update(schema.issues)
+            .where(schema.issues.c.id == issue)
+            .values(quiet_hours_id=hours, quiet_until_ms=until_ms)
+        )
+
+
+async def test_an_alert_waits_until_its_quiet_hours_end(engine: AsyncEngine, place: Place) -> None:
+    issue = await place.alerting(await place.stream("worker"), "ERROR first")
+    await hush(engine, place, issue, T + H)
+    tally = await plan(engine, T + H - 1)
+    assert (tally.messages, tally.held, tally.dropped) == (0, 0, 0)
+    [queued] = await rows(engine, schema.alert_queue)
+    assert queued.issue_id == issue and queued.held_since_ms is None
+    assert (await plan(engine, T + H)).messages == 1
+    [message] = await alerts(engine)
+    assert await covered(engine, message.id) == {issue: "sent"}
+
+
+async def test_quiet_hours_are_judged_by_the_time_given_for_them(
+    engine: AsyncEngine, place: Place
+) -> None:
+    issue = await place.alerting(await place.stream("worker"), "ERROR first")
+    await hush(engine, place, issue, T + H)
+    tally = await plan_alerts(engine, T + H + 30_000, quiet_ms=T + H - 10_000)
+    assert (tally.messages, tally.errors) == (0, ())
+    assert [r.issue_id for r in await rows(engine, schema.alert_queue)] == [issue]
+
+
+async def test_quiet_hours_hold_nothing_else_of_the_place(
+    engine: AsyncEngine, place: Place
+) -> None:
+    worker = await place.stream("worker")
+    hushed = await place.alerting(worker, "ERROR first")
+    free = await place.alerting(worker, "ERROR second")
+    await hush(engine, place, hushed, T + H)
+    assert (await plan(engine)).messages == 1
+    [message] = await alerts(engine)
+    assert await covered(engine, message.id) == {free: "sent"}
+    assert [r.issue_id for r in await rows(engine, schema.alert_queue)] == [hushed]
+
+
+async def test_a_muted_alert_in_quiet_hours_is_dropped(engine: AsyncEngine, place: Place) -> None:
+    issue = await place.alerting(await place.stream("worker"), "ERROR first")
+    await hush(engine, place, issue, T + H)
+    async with engine.begin() as conn:
+        assert await actions.set_mute(conn, issue, T + 2 * H, now_ms=T)
+    tally = await plan(engine)
+    assert (tally.messages, tally.dropped) == (0, 1)
+    assert await rows(engine, schema.alert_queue) == []
+
+
+async def quiet_columns(engine: AsyncEngine, issue: int) -> tuple[int | None, int | None]:
+    [row] = await rows(engine, schema.issues, schema.issues.c.id == issue)
+    return row.quiet_hours_id, row.quiet_until_ms
+
+
+async def test_letting_an_alert_out_ends_its_quiet_hours(engine: AsyncEngine, place: Place) -> None:
+    issue = await place.alerting(await place.stream("worker"), "ERROR first")
+    await hush(engine, place, issue, T + H)
+    assert (await plan(engine, T + H)).messages == 1
+    assert await quiet_columns(engine, issue) == (None, None)
+
+
+async def test_an_alert_let_out_into_a_cool_down_ends_its_quiet_hours(
+    engine: AsyncEngine, place: Place
+) -> None:
+    worker = await place.stream("worker")
+    first = await place.alerting(worker, "ERROR first")
+    hushed = await place.alerting(worker, "ERROR second")
+    await hush(engine, place, hushed, T + 10 * MIN)
+    assert (await plan(engine)).messages == 1
+    assert await quiet_columns(engine, hushed) != (None, None)
+    tally = await plan(engine, T + 10 * MIN)
+    assert (tally.messages, tally.cool_down) == (0, 1)
+    [message] = await alerts(engine)
+    assert await covered(engine, message.id) == {first: "sent", hushed: "cool_down"}
+    assert await quiet_columns(engine, hushed) == (None, None)
+
+
 # --- settling a window ---------------------------------------------------------------------------
 
 SETTLE = T + GRACE_MS
@@ -1104,3 +1199,16 @@ async def test_a_zone_that_cannot_be_read_falls_back_to_utc(
     [message] = await alerts(engine)
     # The event was at T - 30 minutes, 07:30 UTC.
     assert Message.from_json(message.message).sections[0].text.endswith(" at 07:30")
+
+
+async def test_a_settling_window_carries_what_quiet_hours_would_hold(
+    engine: AsyncEngine, place: Place
+) -> None:
+    window = await open_window(engine)
+    await upgrade_event(engine, window, place.source)
+    held = await held_alert(engine, place, window, await place.stream("worker"), "ERROR held")
+    # A window's link clears the hours, but its settling must not depend on that.
+    await hush(engine, place, held, SETTLE + H)
+    assert (await plan(engine, SETTLE)).messages == 1
+    [message] = await alerts(engine)
+    assert await covered(engine, message.id) == {held: "sent"}

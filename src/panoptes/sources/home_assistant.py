@@ -190,6 +190,11 @@ def _read_made(reply: TextReply) -> TextReply:
     return reply
 
 
+def _missing(reply: TextReply) -> bool:
+    # An empty journal answers 200 and has been read; a 404 has not.
+    return reply.status == httpx.codes.NOT_FOUND
+
+
 def _boot_of(cursor: str) -> str | None:
     match = _BOOT.search(cursor)
     return None if match is None else match.group(1)
@@ -474,7 +479,7 @@ class HomeAssistantSource:
                 path, f"entries={position.cursor}:0:1", max_bytes=raw_cap
             )
             if found.status == httpx.codes.NOT_FOUND:
-                return LogBatch([], unchanged, False)
+                return LogBatch([], unchanged, False, unavailable=True)
             if (
                 found.status == httpx.codes.BAD_REQUEST
                 or found.first_cursor != position.cursor
@@ -484,14 +489,14 @@ class HomeAssistantSource:
             own = found.text
         newest = await self._newest(path, raw_cap)
         if newest.first_cursor is None:
-            return LogBatch([], unchanged, False)
+            return LogBatch([], unchanged, False, unavailable=_missing(newest))
         before: list[RawLine] = []
         if position is None:
             first = _read_made(
                 await self._client.get_text(path, f"entries=:-{self.settings.first_read_entries}:1")
             )
             if first.first_cursor is None:
-                return LogBatch([], unchanged, False)
+                return LogBatch([], unchanged, False, unavailable=_missing(first))
             position, own = _Position(first.first_cursor, read=False), ""
             # The journal runs on across boots, so a tail that begins before this boot holds the
             # end of the last one already.
