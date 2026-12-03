@@ -79,6 +79,8 @@ class StoredIssue:
     muted_until_ms: int | None
     severity: str | None
     maintenance_id: int | None = None
+    quiet_hours_id: int | None = None
+    quiet_until_ms: int | None = None
 
 
 @dataclass(frozen=True)
@@ -665,7 +667,15 @@ def _stored(row: Any) -> StoredIssue:
         clear_runs=row.clear_runs,
     )
     return StoredIssue(
-        row.id, row.kind, row.key, state, row.muted_until_ms, row.severity, row.maintenance_id
+        row.id,
+        row.kind,
+        row.key,
+        state,
+        row.muted_until_ms,
+        row.severity,
+        row.maintenance_id,
+        row.quiet_hours_id,
+        row.quiet_until_ms,
     )
 
 
@@ -676,6 +686,8 @@ _ISSUE_COLUMNS = (
     issues.c.muted_until_ms,
     issues.c.severity,
     issues.c.maintenance_id,
+    issues.c.quiet_hours_id,
+    issues.c.quiet_until_ms,
     *(issues.c[name] for name in _STATE_COLUMNS),
 )
 

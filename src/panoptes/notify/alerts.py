@@ -309,23 +309,28 @@ async def _write_locked(engine: AsyncEngine) -> AsyncIterator[AsyncConnection]:
         yield conn
 
 
-async def plan_alerts(engine: AsyncEngine, now_ms: int) -> AlertTally:
+async def plan_alerts(
+    engine: AsyncEngine, now_ms: int, *, quiet_ms: int | None = None
+) -> AlertTally:
     """Turn the alerts waiting in the queue into messages, in one transaction. Never raises: a
-    failure is a sentence in the tally's errors, and the queue is left for the next pass."""
+    failure is a sentence in the tally's errors, and the queue is left for the next pass.
+
+    Quiet hours hold an alert while they end after `quiet_ms`, the time the pass judged what had
+    stopped by, which is `now_ms` when it is not given."""
     try:
         async with _write_locked(engine) as conn:
-            return await _plan(conn, now_ms)
+            return await _plan(conn, now_ms, now_ms if quiet_ms is None else quiet_ms)
     except Exception as exc:
         return AlertTally(errors=(f"Alerts could not be planned. {_unexpected(exc)}",))
 
 
-async def _plan(conn: AsyncConnection, now_ms: int) -> AlertTally:
+async def _plan(conn: AsyncConnection, now_ms: int, quiet_ms: int) -> AlertTally:
     settings = await get_notification_settings(conn)
     channels = await channels_for(conn, "alert")
     # First, so that what a window's message takes is gone from the queue read below and the
     # message counts against the hour before anything else.
     settled, settle_dropped = await _settle(conn, now_ms, settings, channels)
-    places, dropped = await _read_queue(conn, now_ms)
+    places, dropped = await _read_queue(conn, now_ms, quiet_ms=quiet_ms)
     if dropped:
         await _dequeue(conn, dropped)
     dropped_count = settle_dropped + len(dropped)
@@ -398,7 +403,7 @@ async def _settle(
     from panoptes.notify.maintenance import maintenance_message
 
     made = dropped_count = 0
-    zone = _zone(settings)
+    zone = digest_zone_or_utc(settings)
     for window_id in await due_windows(conn, now_ms):
         window = await settle_counts(conn, window_id)
         # With its sources gone there is nothing to name; what it held goes out on its own.
@@ -428,7 +433,7 @@ async def _settle(
     return made, dropped_count
 
 
-def _zone(settings: NotificationSettings) -> tzinfo:
+def digest_zone_or_utc(settings: NotificationSettings) -> tzinfo:
     # The setting is checked when it is written, but the zones on the machine can change under
     # it with an upgrade, and a zone that cannot be read must never keep every alert waiting.
     try:
@@ -438,10 +443,15 @@ def _zone(settings: NotificationSettings) -> tzinfo:
 
 
 async def _read_queue(
-    conn: AsyncConnection, now_ms: int, *, window_id: int | None = None
+    conn: AsyncConnection,
+    now_ms: int,
+    *,
+    window_id: int | None = None,
+    quiet_ms: int | None = None,
 ) -> tuple[list[_Place], list[int]]:
     """The waiting issues by place, in the order a message lists them, and those to drop; with
-    `window_id`, only those that window links, whether or not it is settled."""
+    `window_id`, only those that window links, whether or not it is settled, and quiet hours hold
+    none of them, since a window's link clears an issue's quiet hours."""
     q, i = alert_queue.c, issues.c
     unsettled: set[int] = set()
     if window_id is None:
@@ -460,6 +470,8 @@ async def _read_queue(
             i.verdict,
             i.topic,
             i.maintenance_id,
+            i.quiet_hours_id,
+            i.quiet_until_ms,
             func.lower(i.topic).label("topic_key"),
             source_wide(i).label("source_wide"),
             sources.c.kind.label("source_kind"),
@@ -487,6 +499,14 @@ async def _read_queue(
         # Left in the queue as it is, neither held nor dropped, while its window is open; past the
         # window's limit and grace it is an ordinary alert again, settled or not.
         if row.maintenance_id in unsettled:
+            continue
+        # Left in the queue in the same way until its quiet hours end.
+        if (
+            quiet_ms is not None
+            and row.quiet_hours_id is not None
+            and row.quiet_until_ms is not None
+            and row.quiet_until_ms > quiet_ms
+        ):
             continue
         key = (row.source_id, row.stream_id)
         place = places.get(key)

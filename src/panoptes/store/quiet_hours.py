@@ -1,7 +1,8 @@
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta, tzinfo
 
-from sqlalchemy import delete, insert, or_, select, update
+from sqlalchemy import delete, exists, insert, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from panoptes.db.schema import issues, quiet_hours
@@ -10,6 +11,9 @@ ALL_DAYS = 0b1111111
 DAY_MINUTES = 24 * 60
 MINUTE_MS = 60_000
 MIN_MINUTES = 15
+# How long before the hours end a linked log issue must have gone unseen to count as stopped, so
+# that what was still going in their last minutes is told rather than resolved.
+QUIET_STOPPED_MS = 15 * 60_000
 
 
 @dataclass(frozen=True)
@@ -125,3 +129,48 @@ async def open_now(conn: AsyncConnection, now_ms: int, zone: tzinfo) -> list[Ope
         if until_ms is not None:
             found.append(Open(hours.id, hours.source_id, hours.stream_id, until_ms))
     return found
+
+
+async def link_quiet(
+    conn: AsyncConnection,
+    issue_id: int,
+    source_id: int,
+    stream_id: int | None,
+    opened: Sequence[Open],
+    *,
+    hard_rule: bool,
+) -> int | None:
+    """Link the issue to the open quiet hours of its stream or source that end latest, or end its
+    link when none are open, so that a beginning outside them is not held by hours long over."""
+    if hard_rule:
+        return None
+    matching = sorted(
+        (
+            o
+            for o in opened
+            if o.source_id == source_id or (stream_id is not None and o.stream_id == stream_id)
+        ),
+        key=lambda o: (-o.until_ms, o.quiet_hours_id),
+    )
+    for chosen in matching:
+        # The hours were read at the pass's start, and the owner may have removed them since.
+        linked = await conn.execute(
+            update(issues)
+            .where(
+                issues.c.id == issue_id,
+                exists().where(quiet_hours.c.id == chosen.quiet_hours_id),
+            )
+            .values(quiet_hours_id=chosen.quiet_hours_id, quiet_until_ms=chosen.until_ms)
+        )
+        if linked.rowcount:
+            return chosen.quiet_hours_id
+    await unlink_quiet(conn, issue_id)
+    return None
+
+
+async def unlink_quiet(conn: AsyncConnection, issue_id: int) -> None:
+    await conn.execute(
+        update(issues)
+        .where(issues.c.id == issue_id)
+        .values(quiet_hours_id=None, quiet_until_ms=None)
+    )

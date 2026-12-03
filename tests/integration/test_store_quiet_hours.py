@@ -241,3 +241,85 @@ async def test_open_now_gives_only_the_hours_that_are_open_with_their_end(
         Open(by_source, source_id, None, _ms(13, 0)),
         Open(by_stream, None, stream_id, _ms(12, 29)),
     ]
+
+
+async def _linked(engine: AsyncEngine, issue_id: int) -> tuple[int | None, int | None]:
+    async with engine.connect() as conn:
+        row = (
+            await conn.execute(
+                sa.select(schema.issues.c.quiet_hours_id, schema.issues.c.quiet_until_ms).where(
+                    schema.issues.c.id == issue_id
+                )
+            )
+        ).one()
+    return row.quiet_hours_id, row.quiet_until_ms
+
+
+async def _hours(engine: AsyncEngine, **scope: int) -> int:
+    async with engine.begin() as conn:
+        return await store.add(
+            conn,
+            **scope,
+            weekdays=ALL_DAYS,
+            start_minute=120,
+            minutes=60,
+            now_ms=NOW,
+            origin="suggestion",
+        )
+
+
+async def test_link_quiet_takes_the_matching_hours_that_end_latest(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    alpha = await seed.source("alpha")
+    beta = await seed.source("beta")
+    web = await seed.stream(alpha, "web")
+    db = await seed.stream(alpha, "db")
+    issue = await _issue(seed, alpha, stream_id=web)
+    on_web = await _hours(engine, stream_id=web)
+    on_alpha = await _hours(engine, source_id=alpha)
+    on_db = await _hours(engine, stream_id=db)
+    on_beta = await _hours(engine, source_id=beta)
+    opened = [
+        Open(on_web, None, web, NOW + 10),
+        Open(on_alpha, alpha, None, NOW + 20),
+        Open(on_db, None, db, NOW + 30),
+        Open(on_beta, beta, None, NOW + 40),
+    ]
+    async with engine.begin() as conn:
+        assert await store.link_quiet(conn, issue, alpha, web, opened, hard_rule=False) == on_alpha
+    assert await _linked(engine, issue) == (on_alpha, NOW + 20)
+
+    async with engine.begin() as conn:
+        assert await store.link_quiet(conn, issue, alpha, web, opened[:1], hard_rule=False) == (
+            on_web
+        )
+    assert await _linked(engine, issue) == (on_web, NOW + 10)
+
+    # None open for it: the link ends.
+    async with engine.begin() as conn:
+        assert await store.link_quiet(conn, issue, alpha, web, opened[2:], hard_rule=False) is None
+    assert await _linked(engine, issue) == (None, None)
+
+
+async def test_link_quiet_never_links_a_hard_rule(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    alpha = await seed.source("alpha")
+    issue = await _issue(seed, alpha, hard_rule=True)
+    hours = await _hours(engine, source_id=alpha)
+    opened = [Open(hours, alpha, None, NOW + 10)]
+    async with engine.begin() as conn:
+        assert await store.link_quiet(conn, issue, alpha, None, opened, hard_rule=True) is None
+    assert await _linked(engine, issue) == (None, None)
+
+
+async def test_link_quiet_skips_hours_removed_since_they_were_read(engine: AsyncEngine) -> None:
+    seed = Seed(engine, NOW)
+    alpha = await seed.source("alpha")
+    issue = await _issue(seed, alpha)
+    hours = await _hours(engine, source_id=alpha)
+    opened = [Open(hours, alpha, None, NOW + 10)]
+    async with engine.begin() as conn:
+        assert await store.remove(conn, hours)
+    async with engine.begin() as conn:
+        assert await store.link_quiet(conn, issue, alpha, None, opened, hard_rule=False) is None
+    assert await _linked(engine, issue) == (None, None)
