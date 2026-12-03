@@ -24,6 +24,7 @@ import uuid
 from collections import Counter, deque
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import UTC, tzinfo
 from itertools import chain
 from pathlib import Path
 from typing import NamedTuple
@@ -222,8 +223,10 @@ class _Run:
     now_ms: int
     lease: _Lease
     on_listed: ListedHook | None = None
-    # The quiet hours open at the pass's start, read once rather than for each issue.
-    quiet_open: Sequence[quiet_hours.Open] = ()
+    # The quiet hours open at the pass's start, read once rather than for each issue, and again
+    # when a stream's first listing brings restored ones.
+    quiet_open: list[quiet_hours.Open] = field(default_factory=list, compare=False)
+    zone: tzinfo = UTC
     # Only the worker thread of one stream at a time touches it.
     rule_use: _RuleUse = field(default_factory=_RuleUse, compare=False)
     # For each source, filled as its streams are committed.
@@ -492,7 +495,8 @@ async def _run_sources(
         lease.started_ms,
         lease,
         on_listed,
-        quiet_open=tuple(quiet_open),
+        quiet_open=quiet_open,
+        zone=zone,
     )
     for source in stored:
         await _run_source(run, source, sources[source.id], tally)
@@ -797,6 +801,9 @@ async def _save_held(run: _Run, source: StoredSource, info: StreamInfo) -> store
     _, snapshot = docker_observations(None, info, now_ms=run.now_ms, settings=run.settings)
     async with run.engine.begin() as conn:
         stream_id = await store.save_stream(conn, source.id, info, snapshot, run.now_ms)
+        # Its restored quiet hours were not there when the pass read which were open, and must
+        # hold what this first read finds.
+        run.quiet_open[:] = await quiet_hours.open_now(conn, run.now_ms, run.zone)
         return await store.get_ignore_rules(conn, stream_id)
 
 

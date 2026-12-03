@@ -21,6 +21,7 @@ from panoptes.notify.alerts import plan_alerts
 from panoptes.pipeline.runner import RunSummary, run_once
 from panoptes.sources.base import Source
 from panoptes.sources.docker import DockerSource
+from panoptes.store import pipeline as store
 from panoptes.store import quiet_hours
 from panoptes.store.model import key_name, set_model_settings
 from panoptes.store.notify import set_notification_settings
@@ -171,6 +172,28 @@ async def test_an_issue_that_begins_in_quiet_hours_waits(world: World) -> None:
     _, issue = await _held_at_ten_past(world)
 
     assert issue.severity == "alert"
+    assert issue.quiet_until_ms == at(3)
+    assert await world.queued() == {issue.id}
+    assert await world.alerts() == []
+
+
+async def test_restored_hours_hold_the_first_read_of_their_stream(world: World) -> None:
+    app = world.add("app")
+    async with world.engine.begin() as conn:
+        await store.add_pending_stream(
+            conn,
+            world.source_id,
+            "app",
+            "alert",
+            [],
+            [store.PendingQuietHours(quiet_hours.ALL_DAYS, 2 * 60, 60)],
+        )
+    log(app, at(2, 9))
+
+    await world.run(at(2, 10))
+
+    issue = await world.log_issue()
+    assert issue.quiet_hours_id is not None
     assert issue.quiet_until_ms == at(3)
     assert await world.queued() == {issue.id}
     assert await world.alerts() == []
