@@ -24,8 +24,8 @@ The hub reads `GET /info` from each Docker host every pass, for the Docker and k
 ## Adding a host
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="images/hosts-dark.png">
-  <img src="images/hosts-light.png" alt="The Hosts page with the form to add a Docker host open.">
+  <source media="(prefers-color-scheme: dark)" srcset="images/hosts-add-dark.png">
+  <img src="images/hosts-add-light.png" alt="The Hosts page with the form to add a Docker host open.">
 </picture>
 
 1. In Panoptes, open the Hosts page, choose **Add a host** and keep **A Docker host**. Give the host a name, which is how it is listed (as `docker · name`), the port the agent should listen on, 7267 unless something else on the host uses it, and, if you like, the network it is listed under, then choose **Add host**.
