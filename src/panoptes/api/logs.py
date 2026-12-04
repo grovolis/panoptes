@@ -235,6 +235,9 @@ def _spread(positions: list[int], k: int) -> list[int]:
     """`k` of `positions` spread evenly over them from the newest back, so that a pattern's sample
     shows the whole period rather than its last minutes."""
     n = len(positions)
+    # A step under one would take a line twice and leave the oldest out.
+    if k >= n:
+        return list(positions)
     return [positions[n - 1 - round(j * (n - 1) / k)] for j in range(k)]
 
 
