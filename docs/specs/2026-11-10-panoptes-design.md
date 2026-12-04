@@ -382,6 +382,8 @@ As built, the Hosts page of the December redesign (section 5.4 of the same docum
 
 As built, the Logs page of the December redesign (section 5.5 of the same document) shows the newest 170 lines, newest first, where it showed up to 500 oldest first. Its periods are the last 15 minutes, hour (the default) or 24 hours; the 6 hours and the two time fields of a range between two times are gone, and a window comes from a bar of the strip of the stream's hours, each an hour, or from a link from an issue. The lines can be narrowed to Info, Warning or Error, which the hub filters before its limit, as it does the text filter; a line that names no level is shown under none of them. The live tail is as before, its lines put on top. The mark for a line written to stderr is no longer shown.
 
+As built, the overview and the Issues page of the December redesign also draw a week, from midnight six days back, and the Issues page draws where it hurt over the last 30 days, a service a row and a day a cell, from the hours the hub already keeps; the hosts page draws each service's lines on each of the last seven days. A month is whole only while resolved issues, stream hours and passes are each kept for 30 days or more.
+
 ### Authentication (Decided: strong by default, TOTP and passkeys)
 
 - One administrator account. Passwords hashed with Argon2id; minimum length; checked against a bundled list of common passwords, offline.
