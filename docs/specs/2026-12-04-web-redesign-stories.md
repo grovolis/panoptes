@@ -1,6 +1,6 @@
 # Panoptes: stories
 
-Status: proposed on 4 December 2026, awaiting the owner's approval. Nothing here is built.
+Status: approved on 4 December 2026. Nothing here is built yet.
 
 This is the design that section 7.1 of `2026-12-04-web-redesign.md` asks for before stories are built, and it answers the question about keeping a story that section 10 of that document leaves open. When a slice is built, its departures from the first release's design are noted there as a section beside 6.8, and 7.1 gains its "As built".
 
@@ -22,18 +22,18 @@ A story has no status of its own. It is open while any member is open, and is sh
 
 Each issue gains `onset_ms`, the time of the event at which it last began. An issue begins when it is created, when it returns after being resolved, when it gets worse (`escalated_ms`), and when it is seen again after two hours or more without being seen. The last covers the reference's replication lag, which was quiet from 13:50 and came back at 20:05 inside the long backup without ever resolving. A flapping issue does not begin again by coming back, since it would join a story every time it did. The lifecycle sets `onset_ms` where it already knows the previous `last_seen_ms`, in the same statement, so a pass costs no extra query for it.
 
-Every time in the rule is an event time, never the time of the pass that read it, so that a host read late (an agent out of reach, a hub that was down) groups as it would have on time.
+Every time in the rule is an event time, never the time of the pass that read it, so that a host read late (an agent out of reach, a hub that was down) groups as it would have on time. The lifecycle's own times (`first_seen_ms`, `last_seen_ms`, `episode_started_ms`, `escalated_ms`) are those of the pass that saw the issue, not of its lines, so the onset is taken from the batch instead: the time of the first line of the batch in which the issue began, never later than the pass. A health check has no line, and begins at its pass. The gap of two hours is counted from the pass that last saw the issue to that first line, which is the nearest to event time the hub keeps without storing more.
 
 ### 2.2 Names a host
 
-An issue names a host when its title or one of its stored samples, as redacted, contains the name of another enabled source, case aside, as a whole word: with no letter, digit, `-` or `_` directly before or after it, a `.` after it allowed (so `db-1.lan` and `db-1:5432` name `db-1`, and `db-10` does not). Names shorter than three characters, and names that are only digits, never count. Nothing is stored for it: the step reads the samples of the few issues in the window it judges.
+An issue names a host when its title or one of its stored samples, as redacted, contains the name of another enabled source, case aside, as a whole word: with no letter, digit, `-` or `_` directly before or after it, a `.` after it allowed (so `db-1.lan` and `db-1:5432` name `db-1`, and `db-10` does not). Names shorter than three characters, and names that are only digits, never count. The names are the sources' names only. Docker's own name for a host is not kept apart: the local Docker host's source takes its name from Docker's `GET /info` when it is first listed, and every other source is named by the owner, so the sources' names already include it. Nothing is stored for it: the step reads the samples of the few issues in the window it judges.
 
 ### 2.3 Joining
 
 An issue that begins is judged, in the pass that records it, against the issues that began in the 24 hours before it.
 
 1. **Began together.** It joins another issue whose onset is within 5 minutes of its own, when the two are on the same host, one names the other's host, or both name the same third host. Joining chains: an issue within 5 minutes of any member joins, so a cascade that unrolls over ten minutes is one story.
-2. **Joined while it lasted.** It also joins a story that began on its host, or on a host it names, no more than 60 minutes before it, while at least two members were still going (seen in the 15 minutes before its onset). This is how the lag joins the backup and the disk.
+2. **Joined while it lasted.** It also joins a story that began on its host, or on a host it names, no more than 60 minutes before it, while at least two members were still going (seen in the 15 minutes before its onset). This is how the lag joins the backup and the disk: in the reference the backup and the disk begin at 19:10 and the lag comes back at 20:05, 55 minutes later, while both are still going.
 3. If the issue it joins is in no story, the two form one. If it qualifies for two stories, it joins the one that began first. Stories never merge and never split.
 4. An issue linked to a maintenance window at its onset, and an issue of a source still learning, is left out. An issue that loses its window's link by beginning again outside it is judged at that new onset.
 
@@ -67,7 +67,7 @@ On upgrade, the first pass judges the onsets of the open issues of the last 24 h
 
 After a pass has triaged and planned its alerts, and while it still holds its lease, it asks for the words of each story that formed in the pass, and once more for each that has gained a member since its words were written and has stopped gaining (no member joined in this pass). A story's words are thus written at most twice in its life, and never delay an alert. At most five stories a pass are asked, the newest first; the rest wait for the next pass. A request that fails counts a try, and after three tries the story keeps Panoptes's words for good.
 
-**One request for each story.** Triage asks per stream so that text in one stream's logs cannot sway the verdict on another's; a story is the one place where issues from several streams and hosts are read together, so each request holds one story and nothing else. It goes to the provider and model triage uses, at low effort, with at most 400 tokens of answer, reserved and settled in `model_calls` under the spending cap through `triage_gate`, as the tidy-up is. It is not sent while dry run is on, while a cap is reached or with no model; `run-once --dry-run` and the dry-run log show it as they show the tidy-up.
+**One request for each story.** Triage asks per stream so that text in one stream's logs cannot sway the verdict on another's; a story is the one place where issues from several streams and hosts are read together, so each request holds one story and nothing else. It goes to the provider and model triage uses, at low effort, with at most 400 tokens of answer, reserved and settled in `model_calls` under the spending cap through `triage_gate`, as the tidy-up is. A call there records its `job` (`triage`, which the tidy-up also uses, `digest` or `learning`); the story's calls record `story`, so that what they cost can be told apart. It is not sent while dry run is on, while a cap is reached or with no model; `run-once --dry-run` and the dry-run log show it as they show the tidy-up.
 
 ### 4.2 What it carries
 
@@ -111,7 +111,9 @@ Each is one pull request, tests first.
 
 ## 8. Open questions
 
-1. **Keeping a story once its issues resolve.** Recommended: for `keep_resolved_days` after the last member resolves, then deleted, as in section 3.
-2. **The model writes the title too, not only the sentence.** The reference's titles ("Tonight's backup is filling the disk on db-1") are a model's. Recommended: yes, with Panoptes's title when there is no answer.
-3. **The thresholds as constants.** Recommended: fixed at 5, 60 and 15 minutes and two hours, and looked at again after a month on a real hub, rather than offered as settings no owner can judge.
-4. **Taking an issue out of a story by hand.** Recommended: not now. Resolve and Mute already act on one member, and a wrong story costs a row, not an alert.
+The owner answered all four on 4 December 2026, each as recommended.
+
+1. **Keeping a story once its issues resolve.** Answered: a story is kept for `keep_resolved_days` (90 by default) after its last member resolves, and then the nightly step deletes it, as in section 3.
+2. **The model writes the title too, not only the sentence.** Answered: yes. With no answer, Panoptes's own title and sentence show.
+3. **The thresholds as constants.** Answered: fixed at 5, 60 and 15 minutes and two hours, constants in the module, to be looked at again after a month on a real hub.
+4. **Taking an issue out of a story by hand.** Answered: not now.
