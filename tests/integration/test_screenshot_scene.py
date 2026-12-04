@@ -175,6 +175,47 @@ async def test_every_group_of_the_issues_page_has_the_issues_of_the_story(
     assert body["folds"] == []
 
 
+async def test_the_rule_alone_tells_the_two_stories_of_the_reference(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, scene = scene_client
+    names = {issue_id: name for name, issue_id in scene.issues.items()}
+    stories = (await client.get("/api/stories")).json()["stories"]
+    told = [
+        (s["group"], [(names.get(m["issue_id"]), m["joined_by"]) for m in s["members"]])
+        for s in stories
+    ]
+    # The backup, the disk and the late replication lag on db-1 tonight, and the three on web-1
+    # on Tuesday that name db-1; no other issues, of the 42 that can wait or any other, began
+    # together.
+    assert told == [
+        ("needs", [("disk", "together"), ("backup", "together"), ("lag", "late")]),
+        ("stopped", [("refused", "together"), ("paused", "together"), ("missed", "together")]),
+    ]
+    tonight, tuesday = stories
+    assert tonight["title"] == "3 issues began together on db-1"
+    assert tonight["rule"] == {
+        "together": 2,
+        "within_ms": 0,
+        "began_ms": MIDNIGHT + 19 * H + 10 * MIN,
+        "hosts": ["db-1"],
+        "named": None,
+        "late": [
+            {
+                "issue_id": scene.issues["lag"],
+                "title": "Replication lag over 30 seconds",
+                "after_ms": 55 * MIN,
+            }
+        ],
+    }
+    assert tuesday["title"] == "3 issues began together on web-1"
+    assert (tuesday["rule"]["together"], tuesday["rule"]["named"]) == (3, "db-1")
+    disk = (await client.get(f"/api/issues/{scene.issues['disk']}")).json()
+    assert disk["story"] == {"id": tonight["id"], "shown": 3, "title": tonight["title"]}
+    # Nor any set aside: there are no stories but these two.
+    assert (await client.get("/api/stories/3")).status_code == 404
+
+
 async def test_the_issues_page_reads_its_groups_in_the_order_of_its_reference(
     scene_client: tuple[AsyncClient, Scene],
 ) -> None:

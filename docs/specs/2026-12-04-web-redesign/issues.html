@@ -442,18 +442,16 @@ const WAITING = [
 
 // A unit is what one row tells: a story of issues that began together, or one issue.
 const UNITS = [
-  { id: "u-disk", group: "need", members: ["disk"] },
+  { id: "u-disk", group: "need", members: ["disk", "backup", "lag"], title: "3 issues began together on db-1",
+    why: "These two began in the same minute today at 19:10, on db-1. Replication lag over 30 seconds began 55 minutes later, while both were still going." },
   { id: "u-billing", group: "now", members: ["billing"] },
   { id: "u-bt", group: "now", members: ["bt"] },
-  { id: "u-backup", group: "now", members: ["backup"] },
-  { id: "u-lag", group: "wait", members: ["lag"] },
   { id: "u-slow", group: "wait", members: ["slow"] },
   { id: "u-export", group: "wait", members: ["export"] },
+  { id: "u-db", group: "stopped", members: ["refused", "paused", "missed"], title: "3 issues began together on web-1",
+    why: "These three began within 1 minute of each other on Tuesday at 02:10, on web-1, and each names db-1." },
   { id: "u-renew", group: "stopped", members: ["renew"] },
   { id: "u-cache", group: "stopped", members: ["cache"] },
-  { id: "u-missed", group: "stopped", members: ["missed"] },
-  { id: "u-paused", group: "stopped", members: ["paused"] },
-  { id: "u-refused", group: "stopped", members: ["refused"] },
   { id: "u-logins", group: "stopped", members: ["logins"] },
   { id: "u-ha", group: "explained", members: ["ha"] },
   { id: "u-runner", group: "explained", members: ["runner"] },
@@ -469,7 +467,7 @@ const GROUPS = [
 // How often each was seen; in the app the hub counts this.
 const SEEN = { disk: 44, backup: 412, lag: 38, billing: 955, bt: 3104, slow: 186, export: 9, renew: 1, refused: 44, paused: 12, missed: 4, cache: 27, logins: 212, ha: 123, runner: 24 };
 // A member can wait while the story it belongs to needs the owner.
-const OWN = {};
+const OWN = { backup: "now", lag: "wait" };
 const ORDER = { need: 0, now: 1, wait: 2, stopped: 3, explained: 4 };
 const NAMES = { need: "Needs you", now: "Still happening", wait: "Can wait", stopped: "Stopped", explained: "Explained" };
 

@@ -43,8 +43,7 @@ SCREENS = (
     Screen(
         "overview-week", "overview.html", {"still": "1", "range": "168"}, lambda s: "/?range=168"
     ),
-    # The reference opens on its stories, which ship later; with its data one issue to a row they
-    # are the list on a shared axis that the app opens on. The table ships too.
+    # Both open on the stories: the issues that began together one row each, the rest one to a row.
     Screen("issues", "issues.html", {}, lambda s: "/issues"),
     Screen("issues-week", "issues.html", {"range": "168"}, lambda s: "/issues?range=168"),
     Screen("issues-table", "issues.html", {"view": "table"}, lambda s: "/issues?view=table"),

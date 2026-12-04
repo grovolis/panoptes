@@ -22,6 +22,7 @@ from panoptes.model.presets import PRESETS
 from panoptes.notify.alerts import AlertIssue, alert_message
 from panoptes.pipeline.fingerprint import fingerprint, template, title_of
 from panoptes.pipeline.lifecycle import baseline
+from panoptes.pipeline.stories import BEGINS_AGAIN_MS, TOGETHER_MS
 from panoptes.pipeline.types import Level
 from panoptes.store.auth import create_account, mark_setup_completed, replace_recovery_codes
 from panoptes.store.model import key_name, set_model_settings
@@ -34,6 +35,7 @@ from panoptes.store.notify import (
 from panoptes.store.pipeline import ha_token_name
 from panoptes.store.secrets import put_secret
 from panoptes.store.settings import set_pipeline_settings
+from panoptes.store.stories import judge_began
 from panoptes.store.suggestions import Proposed, offer
 from panoptes.store.views import MUTED_FOREVER, source_label
 from panoptes.triage.templates import hard_rule_summary
@@ -124,6 +126,7 @@ async def build_scene(engine: AsyncEngine, box: SecretBox, now_ms: int) -> Scene
     await _maintenance(seed, scene)
     await _history(seed, scene)
     await _suggestions(seed, scene)
+    await _stories(seed)
     return scene
 
 
@@ -795,6 +798,16 @@ def _verdict(severity: str, at_ms: int, **said: Any) -> dict[str, Any]:
     } | said
 
 
+def _onset(now_ms: int, spec: _Issue) -> int:
+    """When it last began: its first stretch, or a later one after a quiet the lifecycle counts as
+    beginning again."""
+    onset = _at(now_ms, spec.spans[0][0])
+    for (_, ended), (begins, _) in zip(spec.spans, spec.spans[1:], strict=False):
+        if _at(now_ms, begins) - _at(now_ms, ended) >= BEGINS_AGAIN_MS:
+            onset = _at(now_ms, begins)
+    return onset
+
+
 def _seen(now_ms: int, spec: _Issue) -> int:
     """Its last sighting: where its last stretch ends, or for one still going its newest line,
     and an observation's last pass."""
@@ -890,6 +903,7 @@ async def _issues(seed: Seed, scene: Scene, phone: int) -> None:
             "first_seen_ms": began,
             "last_seen_ms": seen,
             "episode_started_ms": began,
+            "onset_ms": _onset(now, spec),
             "count": spec.count,
             "baseline_per_hour": baseline(list(hours.values())),
             "verdict": verdict,
@@ -1125,11 +1139,28 @@ _TROUBLED = {
 }
 
 
+def _apart(onset: int, taken: list[int], latest: int) -> int:
+    """The nearest onset from `onset` on that no other on its host began within the rule's five
+    minutes of, so that the rule tells no story of what the reference keeps each on its own."""
+
+    def clear(at: int) -> bool:
+        return all(abs(at - other) > TOGETHER_MS + MIN for other in taken)
+
+    step = TOGETHER_MS + 2 * MIN
+    forward = range(onset, latest + 1, step)
+    backward = range(latest, onset - 1, -step)
+    return next((at for at in (*forward, *backward) if clear(at)), onset)
+
+
 async def _fillers(seed: Seed, scene: Scene) -> None:
     now = seed.now_ms
     today = now - _SINCE_MIDNIGHT
     hours: list[dict[str, int]] = []
+    began_on: dict[str, list[int]] = {}
+    for spec in (*_ISSUES, *_EARLIER):
+        began_on.setdefault(spec.place.split("/")[0], []).append(_onset(now, spec))
     for host, (waiting, aside, ignorable) in _FILLERS.items():
+        taken = began_on.setdefault(host, [])
         parts = _PARTS[host]
         # Each part with each saying once, and never the same of either twice running.
         said = [
@@ -1157,9 +1188,15 @@ async def _fillers(seed: Seed, scene: Scene) -> None:
                 seen = now - (5 + n * 97 % (6 * 24 * 60)) * MIN
                 began = seen - (3 + n % 20) * DAY
                 severity, level, count = "ignore", (20, 10, 20, 30)[n % 4], 20 + n * 13 % 400
-                # Neither from before its stream was there, nor last seen before it began.
+                # Neither from before its stream was there, nor last seen before it began, and
+                # seen long enough after for each to have begun apart from the rest of a new
+                # stream's.
                 began = max(began, _at(now, _PLACES[place].first or "30d 00:00"))
-                seen = max(seen, began + H)
+                seen = max(seen, began + 3 * H)
+            # Many first began at midnight, when what is counted today starts; each began again
+            # apart from the others, as the hub's rule needs to keep them apart.
+            onset = _apart(began, taken, seen)
+            taken.append(onset)
             issue_id = await seed.issue(
                 scene.sources[host],
                 scene.streams[place],
@@ -1170,6 +1207,7 @@ async def _fillers(seed: Seed, scene: Scene) -> None:
                 first_seen_ms=began,
                 last_seen_ms=seen,
                 episode_started_ms=began,
+                onset_ms=onset,
                 count=count,
                 topic="",
                 verdict=_verdict(
@@ -1864,3 +1902,14 @@ async def _upgrade_suggestions(seed: Seed, scene: Scene) -> None:
     ]
     async with seed.engine.begin() as conn:
         await offer(conn, upgrades.KIND, proposed, at_ms)
+
+
+# --- stories -----------------------------------------------------------------------------------
+
+
+async def _stories(seed: Seed) -> None:
+    """The stories as the hub's rule tells them from what is stored, with no words supplied: every
+    issue judged at its onset, earliest first, as the passes that recorded them would have."""
+    async with seed.engine.begin() as conn:
+        ids = list(await conn.scalars(sa.select(schema.issues.c.id)))
+        await judge_began(conn, ids, now_ms=seed.now_ms)

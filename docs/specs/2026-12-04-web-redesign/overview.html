@@ -162,6 +162,7 @@ h2 { font: 650 16px/1.2 "Geist", sans-serif; letter-spacing: -0.01em; }
 .code { margin-top: 14px; padding: 12px 14px; border-radius: 9px; background: var(--sunk); border: 1px solid var(--line); line-height: 1.8; overflow-x: auto; white-space: nowrap; }
 .code span { color: var(--ink2); margin-right: 14px; }
 .acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 18px; }
+.part { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); color: var(--ink2); }
 .btn { height: 34px; padding: 0 13px; border-radius: 9px; border: 1px solid var(--line2); background: var(--surface); font-weight: 550; }
 .btn:hover { background: var(--raised); }
 .btn.primary { background: var(--ink); border-color: var(--ink); color: var(--page); }
@@ -297,7 +298,7 @@ const HOSTS = [
 ];
 
 const SPANS = [
-  { id: "disk", host: "db-1", svc: "postgres", type: "warning", need: true, title: "Disk nearly full", segs: [[at("19:00"), 0]], pin: at("22:40"), state: "Needs you", tail: "Since 19:10",
+  { id: "disk", host: "db-1", svc: "postgres", type: "warning", need: true, title: "Disk nearly full", segs: [[at("19:00"), 0]], pin: at("22:40"), state: "Needs you", tail: "Since 19:10", story: { n: 3, title: "3 issues began together on db-1" },
     say: "The data volume on db-1 is at 94 % and has grown by about 1 % an hour since 19:10, when tonight's backup began writing a second copy. At this rate it is full at about 04:00, and Postgres will stop accepting writes.",
     trail: [["44", "lines"], ["1", "pattern, new at 19:10"], ["22:40", "alert sent"]],
     lines: [["22:38:04", "postgres", "WARNING: disk usage on /var/lib/postgresql at 94%"], ["21:38:02", "postgres", "WARNING: disk usage on /var/lib/postgresql at 93%"]] },
@@ -451,6 +452,7 @@ function select(id, scroll = true) {
     <h2>${esc(x.title)}</h2><p class="say">${esc(x.say)}</p>
     <ol class="trail">${x.trail.map(([a, b]) => `<li><b>${esc(a)}</b>${esc(b)}</li>`).join("")}</ol>
     <div class="code mono">${x.lines.map(([t, s, l]) => `<div><span>${esc(t)}</span><span>${esc(s)}</span>${esc(l)}</div>`).join("")}</div>
+    ${x.story ? `<p class="part">One of ${x.story.n} issues that began together: ${esc(x.story.title)}. <a href="issues.html">Read the story</a></p>` : ""}
     <div class="acts">${x.need ? '<button class="btn primary" data-todo>Resolve</button><button class="btn" data-todo>Mute</button>' : ""}
       <a class="btn" style="display:inline-flex;align-items:center;color:var(--ink);text-decoration:none" href="issues.html?open=${x.id === "ha-update" ? "ha" : x.id}">${win ? `Show the ${x.burst} issues` : "Open the issue"}</a><a class="btn" style="display:inline-flex;align-items:center;color:var(--ink);text-decoration:none" href="logs.html?host=${encodeURIComponent(x.host)}&svc=${encodeURIComponent(x.svc || "")}&only=1">See these lines in Logs</a>
       ${win ? "" : '<button class="btn" data-todo>Copy details for your agent</button>'}</div>`;
