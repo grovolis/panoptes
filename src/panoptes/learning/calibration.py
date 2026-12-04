@@ -112,9 +112,14 @@ async def _ready(conn: AsyncConnection, now_ms: int) -> bool:
 
 
 async def _tally(
-    conn: AsyncConnection, now_ms: int, *, stream_ids: Collection[int] | None = None
+    conn: AsyncConnection,
+    now_ms: int,
+    *,
+    stream_ids: Collection[int] | None = None,
+    since_ms: int | None = None,
 ) -> dict[int, _Tally]:
-    since_ms = now_ms - DAYS * DAY_MS
+    if since_ms is None:
+        since_ms = now_ms - DAYS * DAY_MS
     tally: dict[int, _Tally] = {}
     await _alerts(conn, since_ms, now_ms, tally, stream_ids)
     await _pinned(conn, since_ms, now_ms, tally, stream_ids)

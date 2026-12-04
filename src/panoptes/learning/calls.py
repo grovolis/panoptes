@@ -10,15 +10,18 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
+from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from panoptes.db.schema import suggestions
 from panoptes.errors import log_unexpected
 from panoptes.learning.decisions_request import clean_fact, model_problem
 from panoptes.model.base import ErrorKind, ModelRequest, Provider, ProviderError, Usage
 from panoptes.model.spend import Budget, Gate
 from panoptes.pipeline.redact import Redactor
-from panoptes.store.suggestions import Offered
+from panoptes.store.facts import normalised
+from panoptes.store.suggestions import Offered, Status
 from panoptes.triage.privacy import Placeholders
 
 logger = logging.getLogger(__name__)
@@ -84,6 +87,50 @@ def checked_fact(
         refused[problem] += 1
         return None
     return clean_fact(text)
+
+
+async def open_additions(
+    conn: AsyncConnection, *, except_kind: str | None = None
+) -> set[tuple[int | None, str, int | None]]:
+    """(source, normalised text, stream) of every fact an open suggestion of any kind but
+    `except_kind` would add."""
+    found: set[tuple[int | None, str, int | None]] = set()
+    query = select(suggestions.c.proposal).where(suggestions.c.status == Status.OPEN)
+    if except_kind is not None:
+        query = query.where(suggestions.c.kind != except_kind)
+    # Told apart by the proposal's shape rather than by kind, so that a kind added later is seen.
+    for proposal in await conn.scalars(query):
+        if (
+            isinstance(proposal, dict)
+            and isinstance(proposal.get("text"), str)
+            and proposal.get("action", "add") == "add"
+        ):
+            found.add(
+                (
+                    int_or_none(proposal.get("source_id")),
+                    normalised(proposal["text"]),
+                    int_or_none(proposal.get("stream_id")),
+                )
+            )
+    return found
+
+
+async def open_removals(conn: AsyncConnection, *, except_kind: str | None = None) -> set[int]:
+    """The id of every fact an open suggestion of any kind but `except_kind` would remove."""
+    found: set[int] = set()
+    query = select(suggestions.c.proposal).where(suggestions.c.status == Status.OPEN)
+    if except_kind is not None:
+        query = query.where(suggestions.c.kind != except_kind)
+    for proposal in await conn.scalars(query):
+        if not isinstance(proposal, dict):
+            continue
+        deleting = proposal.get("delete_facts")
+        if isinstance(deleting, list):
+            found.update(i for value in deleting if (i := int_or_none(value)) is not None)
+        fact_id = int_or_none(proposal.get("fact_id"))
+        if proposal.get("action") == "remove" and fact_id is not None:
+            found.add(fact_id)
+    return found
 
 
 def log_refused(refused: Counter[str], after: str = "") -> None:

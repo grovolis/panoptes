@@ -29,7 +29,6 @@ from panoptes.db.schema import (
     settings,
     sources,
     streams,
-    suggestions,
 )
 from panoptes.learning.calibration import _by_owner
 from panoptes.learning.calls import (
@@ -43,6 +42,7 @@ from panoptes.learning.calls import (
     in_turn,
     int_or_none,
     log_refused,
+    open_additions,
     write_locked,
 )
 from panoptes.learning.decisions_request import (
@@ -70,7 +70,6 @@ from panoptes.store.suggestions import (
     DAY_MS,
     NotApplicable,
     Proposed,
-    Status,
     Suggestion,
     offer_counted,
     room,
@@ -449,7 +448,7 @@ class _Night:
                     )
                 )
             )
-            already_open = await _open_facts(conn)
+            already_open = await open_additions(conn)
             for raw, stream_id in found:
                 text = checked_fact(raw, placeholders, self.redactor, refused)
                 if text is None:
@@ -477,26 +476,6 @@ class _Night:
                 "night.",
             )
         log_refused(refused)
-
-
-async def _open_facts(conn: AsyncConnection) -> set[tuple[int | None, str, int | None]]:
-    """(source, normalised text, stream) of every open fact suggestion."""
-    rows = await conn.scalars(
-        select(suggestions.c.proposal).where(
-            suggestions.c.kind == KIND, suggestions.c.status == Status.OPEN
-        )
-    )
-    found: set[tuple[int | None, str, int | None]] = set()
-    for proposal in rows:
-        if isinstance(proposal, dict) and isinstance(proposal.get("text"), str):
-            found.add(
-                (
-                    int_or_none(proposal.get("source_id")),
-                    normalised(proposal["text"]),
-                    int_or_none(proposal.get("stream_id")),
-                )
-            )
-    return found
 
 
 def _proposed(

@@ -15,22 +15,36 @@ What is kept, each period a pipeline setting:
 - a notification with a dedupe key for good, since without it the notice would be raised again;
 - a digest, with its own notifications and deliveries, for `keep_digests_days`;
 - a resolved issue's samples, events and hours for `keep_resolved_days` after it was resolved,
-  and its row for good;
+  and its row for good; the latest cutoff ever applied is kept in `RESOLVED_PRUNED_BEFORE`, so
+  that a reader of past events can tell whether a span of them may be incomplete;
 - a maintenance window, with its events, for `keep_runs_days` after it settled, and one not
   settled for good, since its alerts are still held;
 - a placeholder for `keep_placeholders_days` after a request last used it, and each kind's
   highest number for good, so that no number is handed out twice.
 """
 
+import json
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import astuple, dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import ColumnElement, Delete, Select, delete, exists, func, literal_column, select
+from sqlalchemy import (
+    ColumnElement,
+    Delete,
+    Integer,
+    Select,
+    Text,
+    cast,
+    delete,
+    exists,
+    func,
+    literal_column,
+    select,
+)
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from panoptes.db.schema import (
     deliveries,
@@ -44,6 +58,7 @@ from panoptes.db.schema import (
     notifications,
     placeholders,
     runs,
+    settings,
     spend_months,
     stream_hours,
     stream_read_hours,
@@ -53,6 +68,8 @@ from panoptes.pipeline.lifecycle import Status
 from panoptes.store.model import UNPRICED, call_tokens
 from panoptes.store.pipeline import STEADY_HOURS
 from panoptes.store.settings import get_pipeline_settings
+
+RESOLVED_PRUNED_BEFORE = "housekeeping.resolved_pruned_before"
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +102,31 @@ def _previous_month_start_ms(now_ms: int) -> int:
     moment = datetime.fromtimestamp(now_ms / 1000, UTC)
     year, month = (moment.year - 1, 12) if moment.month == 1 else (moment.year, moment.month - 1)
     return int(datetime(year, month, 1, tzinfo=UTC).timestamp() * 1000)
+
+
+async def resolved_pruned_before(conn: AsyncConnection) -> int | None:
+    raw = await conn.scalar(
+        select(cast(settings.c.value, Text)).where(settings.c.key == RESOLVED_PRUNED_BEFORE)
+    )
+    try:
+        held = None if raw is None else json.loads(raw)
+    except ValueError, RecursionError:
+        return None
+    return held if isinstance(held, int) and not isinstance(held, bool) else None
+
+
+async def _record_resolved_cutoff(engine: AsyncEngine, before_ms: int) -> None:
+    # One upsert, so that the transaction takes the write lock before it reads, and a shorter
+    # period than before never lowers it: what went is gone.
+    row = sqlite_insert(settings).values(key=RESOLVED_PRUNED_BEFORE, value=before_ms)
+    held = cast(settings.c.value, Integer)
+    async with engine.begin() as conn:
+        await conn.execute(
+            row.on_conflict_do_update(
+                index_elements=[settings.c.key],
+                set_={"value": func.max(held, cast(row.excluded.value, Integer))},
+            )
+        )
 
 
 async def _chunked(engine: AsyncEngine, statement: Delete, between: BetweenChunks | None) -> int:
@@ -201,6 +243,8 @@ async def housekeep(
     )
     other_notifications = await prune(delete(notifications).where(_by_id(n.id, undelivered)))
 
+    # Before the deletes, so that events are never gone with an older cutoff recorded.
+    await _record_resolved_cutoff(engine, resolved_before)
     resolved = select(i.id).where(i.status == Status.RESOLVED, i.resolved_ms < resolved_before)
     details = 0
     for table in (issue_samples, issue_events):

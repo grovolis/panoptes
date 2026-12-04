@@ -100,6 +100,17 @@ async def test_room_is_what_the_cap_has_left_for_the_kind(engine: AsyncEngine) -
         assert await store.room(conn, "test", NOW + DAY) == 3
 
 
+async def test_room_counts_against_the_cap_a_kind_registers(engine: AsyncEngine) -> None:
+    store.CAPS["test_kind"] = 5
+    try:
+        async with engine.begin() as conn:
+            await store.offer(conn, "test_kind", [_proposed(f"k{n}") for n in range(4)], NOW)
+            assert await store.room(conn, "test_kind", NOW) == 1
+            assert await store.room(conn, "other", NOW) == 3
+    finally:
+        del store.CAPS["test_kind"]
+
+
 async def test_offer_counted_says_how_many_the_cap_left_out(engine: AsyncEngine) -> None:
     seed = Seed(engine, NOW)
     await seed.suggestion(

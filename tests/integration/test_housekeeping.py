@@ -14,7 +14,13 @@ from panoptes.config import Settings
 from panoptes.db import schema
 from panoptes.db.engine import create_engine
 from panoptes.notify.notices import raise_notices
-from panoptes.store.housekeeping import CHUNK, Pruned, housekeep
+from panoptes.store.housekeeping import (
+    CHUNK,
+    RESOLVED_PRUNED_BEFORE,
+    Pruned,
+    housekeep,
+    resolved_pruned_before,
+)
 from panoptes.store.model import MonthSpend, month_history
 from panoptes.store.notify import Assignment, add_channel
 from panoptes.store.pipeline import STEADY_HOURS
@@ -239,6 +245,34 @@ async def test_resolved_issue_keeps_its_row_and_loses_its_detail(engine: AsyncEn
     async with engine.connect() as conn:
         after = (await conn.execute(sa.select(schema.issues).order_by(schema.issues.c.id))).all()
     assert after == before
+
+
+async def pruned_before(engine: AsyncEngine) -> int | None:
+    async with engine.connect() as conn:
+        return await resolved_pruned_before(conn)
+
+
+async def test_the_highest_cutoff_of_resolved_issues_is_recorded(engine: AsyncEngine) -> None:
+    assert await pruned_before(engine) is None
+    await keep(engine, resolved=7)
+    await housekeep(engine, NOW)
+    assert await pruned_before(engine) == NOW - 7 * DAY
+    # A longer period later never lowers it: what went is gone.
+    await keep(engine, resolved=14)
+    await housekeep(engine, NOW + DAY)
+    assert await pruned_before(engine) == NOW - 7 * DAY
+    await housekeep(engine, NOW + 8 * DAY)
+    assert await pruned_before(engine) == NOW - 6 * DAY
+
+
+async def test_a_cutoff_that_is_not_a_number_reads_as_none(engine: AsyncEngine) -> None:
+    async with engine.begin() as conn:
+        await conn.exec_driver_sql(
+            "INSERT INTO settings (key, value) VALUES (?, ?)", (RESOLVED_PRUNED_BEFORE, '"x"')
+        )
+    assert await pruned_before(engine) is None
+    await housekeep(engine, NOW)
+    assert await pruned_before(engine) == NOW - 90 * DAY
 
 
 async def test_placeholder_unused_goes_but_each_kinds_highest_number_stays(

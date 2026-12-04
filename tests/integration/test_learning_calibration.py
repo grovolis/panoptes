@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from accounts import BOX, Clock
 from panoptes.db import schema
 from panoptes.learning import registry
-from panoptes.learning.calibration import CALIBRATION, KIND
+from panoptes.learning.calibration import CALIBRATION, KIND, _tally
 from panoptes.store import actions
 from panoptes.store.housekeeping import housekeep
 from panoptes.store.settings import set_pipeline_settings
@@ -176,6 +176,18 @@ async def test_three_quieted_alerts_suggest_the_digest(
         only.why
         == f"3 alerts in 30 days; after 3 of them you muted or ignored the issue. {STILL_ALERT}"
     )
+
+
+async def test_the_tally_counts_only_what_falls_in_the_window_it_is_given(
+    engine: AsyncEngine, seed: Seed, now: int
+) -> None:
+    source = await seed.source()
+    stream = await seed.stream(source, "app")
+    await alert(seed, await seed.issue(source, stream, "old"), now - 10 * DAY)
+    await alert(seed, await seed.issue(source, stream, "new"), now - 2 * DAY)
+    async with engine.connect() as conn:
+        assert (await _tally(conn, now))[stream].alerts == 2
+        assert (await _tally(conn, now, since_ms=now - 7 * DAY))[stream].alerts == 1
 
 
 async def test_the_share_is_at_least_80_percent(engine: AsyncEngine, seed: Seed, now: int) -> None:

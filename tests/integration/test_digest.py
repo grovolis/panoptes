@@ -1601,6 +1601,15 @@ async def test_digest_input_counts_new_open_suggestions(engine: AsyncEngine, see
     assert content.suggestions == 2
 
 
+async def test_digest_input_counts_the_weekly_reflections_cards(
+    engine: AsyncEngine, seed: Seed
+) -> None:
+    await seed.suggestion(kind="reflection", key="pin:1", created_ms=T - H)
+    async with engine.connect() as conn:
+        content = await digest_input(conn, START, T)
+    assert content.suggestions == 1
+
+
 async def test_suggestions_alone_are_not_news(engine: AsyncEngine, seed: Seed) -> None:
     await seed.suggestion(created_ms=T - H)
     async with engine.connect() as conn:

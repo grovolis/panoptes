@@ -300,6 +300,77 @@ test("shows an upgrade suggestion's text in quotes, as text", async () => {
   expect(document.querySelector("main b")).toBeNull();
 });
 
+test("shows a reflection's fact in quotes, and the model's reason as text", async () => {
+  open({
+    "GET /api/suggestions": listing({
+      open: [
+        suggestion({
+          kind: "reflection",
+          title: "Add a fact about web",
+          proposal: {
+            action: "add",
+            text: "Restarts nightly.",
+            reason: "<b>x</b>",
+          },
+        }),
+        suggestion({
+          id: 2,
+          kind: "reflection",
+          title: "Forget a fact about db",
+          proposal: { action: "remove", text: "Runs on the old disk." },
+        }),
+      ],
+    }),
+  });
+  expect(await screen.findByText("“Restarts nightly.”")).toBeInTheDocument();
+  expect(screen.getByText("“Runs on the old disk.”")).toBeInTheDocument();
+  expect(
+    screen.getByText("The model’s reason: “<b>x</b>”"),
+  ).toBeInTheDocument();
+  expect(document.querySelector("main b")).toBeNull();
+  expect(screen.getAllByText(/The model’s reason/)).toHaveLength(1);
+});
+
+test("a reflection's pin shows the reason but no quoted text", async () => {
+  open({
+    "GET /api/suggestions": listing({
+      open: [
+        suggestion({
+          kind: "reflection",
+          title: "Send web's problems to the digest",
+          why: "You muted 2 of its 3 alerts.",
+          proposal: {
+            action: "pin",
+            pin: "digest",
+            text: "stray",
+            reason: "Muted twice.",
+          },
+        }),
+      ],
+    }),
+  });
+  expect(
+    await screen.findByText("The model’s reason: “Muted twice.”"),
+  ).toBeInTheDocument();
+  expect(screen.queryByText("“stray”")).toBeNull();
+});
+
+test("a fact card with a stray reason shows no model's reason", async () => {
+  open({
+    "GET /api/suggestions": listing({
+      open: [
+        suggestion({
+          kind: "fact",
+          title: "Add a fact about web",
+          proposal: { text: "Restarts nightly.", reason: "Because." },
+        }),
+      ],
+    }),
+  });
+  expect(await screen.findByText("“Restarts nightly.”")).toBeInTheDocument();
+  expect(screen.queryByText(/The model’s reason/)).toBeNull();
+});
+
 test("keeps the first-days review below the suggestions", async () => {
   open({
     "GET /api/suggestions": listing({

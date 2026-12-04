@@ -573,6 +573,26 @@ async def test_a_fact_already_known_or_already_offered_is_dropped(
     ]
 
 
+async def test_a_fact_an_open_upgrade_card_would_add_is_not_offered_again(
+    engine: AsyncEngine, box: SecretBox, seed: Seed, now: int, provider: FakeAnthropic
+) -> None:
+    await configure(engine, box)
+    ids = await setup_one(seed, now)
+    await seed.suggestion(
+        "upgrade",
+        f"stream:{ids['stream']}:0000000000000000",
+        proposal={
+            "action": "add",
+            "text": "Backups run nightly.",
+            "source_id": ids["source"],
+            "stream_id": ids["stream"],
+        },
+    )
+    provider.script(facts_reply(("backups RUN nightly.", "s1"), ("A new fact.", "s1")))
+    produced = await night(engine, box, now)
+    assert [p.proposal["text"] for p in produced.proposed] == ["A new fact."]
+
+
 async def test_a_fact_about_an_ignored_or_gone_stream_is_not_offered(
     engine: AsyncEngine, box: SecretBox, seed: Seed, now: int, provider: FakeAnthropic
 ) -> None:

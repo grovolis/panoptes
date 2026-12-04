@@ -21,7 +21,7 @@ type View = {
   // Sent back with each decision, so that one made on a page that has
   // missed a later decision is refused rather than acting on that one.
   revision: number;
-  proposal?: { text?: unknown };
+  proposal?: { action?: unknown; text?: unknown; reason?: unknown };
   source: Ref | null;
   stream: Ref | null;
 };
@@ -211,11 +211,12 @@ export function Suggestions(props: {
             {listing.open.map((view) => (
               <li key={view.id} class="offer">
                 <h3>{view.title}</h3>
-                {(view.kind === "fact" || view.kind === "upgrade") &&
-                  typeof view.proposal?.text === "string" && (
-                    <p>“{view.proposal.text}”</p>
-                  )}
+                {quoted(view) !== null && <p>“{quoted(view)}”</p>}
                 <p>{view.why}</p>
+                {view.kind === "reflection" &&
+                  typeof view.proposal?.reason === "string" && (
+                    <p>The model’s reason: “{view.proposal.reason}”</p>
+                  )}
                 <div class="actions">
                   <button
                     ref={(el) => {
@@ -279,6 +280,16 @@ export function Suggestions(props: {
       )}
     </>
   );
+}
+
+function quoted(view: View): string | null {
+  const text = view.proposal?.text;
+  if (typeof text !== "string") return null;
+  if (view.kind === "fact" || view.kind === "upgrade") return text;
+  const action = view.proposal?.action;
+  if (view.kind === "reflection" && (action === "add" || action === "remove"))
+    return text;
+  return null;
 }
 
 function Recent(props: {
