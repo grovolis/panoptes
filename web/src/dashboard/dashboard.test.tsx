@@ -26,6 +26,9 @@ const MIN = 60_000;
 const H = 60 * MIN;
 // Two days ahead, so that the time is always shown with its day.
 const LEARNS_UNTIL = Date.now() + 2 * 24 * H;
+// Ten seconds before an hour turns, so that the reads of a test that runs
+// for minutes cross into the next clock hour, as they do on a real hub.
+const BEFORE_THE_HOUR = Date.UTC(2026, 11, 3, 15, 59, 50);
 const HEARTBEAT_FAILED =
   /The heartbeat to your outside monitor has failed since/;
 
@@ -522,7 +525,7 @@ test("refreshes every interval and on focus, and the stale note still shows", as
 });
 
 test("reads again five seconds after the next run is due, then every 15 s while it is still due", async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: BEFORE_THE_HOUR });
   const start = Date.now();
   const fetched = open([
     { body: dashboard({ verdict: { next_run_ms: start + 20_000 } }) },
@@ -692,7 +695,7 @@ test("a dashboard the hub refuses says so and can be read again", async () => {
 });
 
 test("a read the hub never answers is given up, and the verdict says it is old", async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: BEFORE_THE_HOUR });
   const fetched = open([
     { body: dashboard({ interval_seconds: 60 }) },
     { hang: true },

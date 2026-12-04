@@ -103,7 +103,11 @@ export function stubApi(routes: Record<string, Route>) {
         headers: new Headers(init?.headers),
       };
       calls.push(call);
-      const route = routes[key] ?? routes[key.split("?")[0] ?? key];
+      // Turns are counted for the route that answers, so that a query that
+      // moves with the clock, as the overview's first hour does, still takes
+      // its replies in order rather than starting them again.
+      const routeKey = key in routes ? key : (key.split("?")[0] ?? key);
+      const route = routes[routeKey];
       if (route === undefined) {
         unanswered.push(key);
         return Promise.reject(new TypeError(`nothing stubbed for ${key}`));
@@ -112,8 +116,8 @@ export function stubApi(routes: Record<string, Route>) {
       if (typeof route === "function") {
         reply = route(call);
       } else if (Array.isArray(route)) {
-        const turn = turns.get(key) ?? 0;
-        turns.set(key, turn + 1);
+        const turn = turns.get(routeKey) ?? 0;
+        turns.set(routeKey, turn + 1);
         reply = route[Math.min(turn, route.length - 1)] ?? {};
       } else {
         reply = route;
