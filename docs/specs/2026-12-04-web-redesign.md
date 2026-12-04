@@ -44,6 +44,7 @@ A sidebar holds the brand mark, the navigation with its two counts, and the time
 
 - Has: everything. The read ring stays in the brand mark, as now.
 - Ships first: the whole shell, on every page. The pages not redesigned keep their content and take the new frame.
+- As built: the read ring is drawn in the foot beside the time, as the reference has it, and the mark keeps the kit's disc, since a ring at the mark's centre showed as a hollow where the reference has a disc. The prototype's switch for a quiet day is not built.
 
 ### 5.2 Overview
 
