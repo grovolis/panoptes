@@ -81,5 +81,6 @@ async def timeline(request: Request) -> JSONResponse:
                 dataclasses.asdict(row) | {"resolved_ms": resolved_ms}
                 for row, resolved_ms in found.issues
             ],
+            "left_out": found.left_out,
         }
     )

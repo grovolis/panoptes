@@ -162,3 +162,43 @@ async def test_an_observation_carries_the_hours_its_condition_held(
     assert issue["kind"] == "observation"
     assert issue["present"][-3:] == [True, True, True]
     assert issue["present"][:-3] == [False] * 21
+
+
+async def test_a_busy_hub_keeps_what_needs_the_owner_and_the_newest(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    now = seed.now_ms
+    host = await seed.source(learning_until_ms=now - DAY)
+    app = await seed.stream(host, "app")
+    # The oldest needs the owner; then 200 still going, each newer than the last.
+    need = await seed.issue(
+        host, app, "disk", status="untriaged", first_seen_ms=now - 23 * H, episode_started_ms=now
+    )
+    going = [
+        await seed.issue(
+            host,
+            app,
+            f"timeouts {n}",
+            status="open",
+            severity="digest",
+            first_seen_ms=now - 22 * H + n * MIN,
+            episode_started_ms=now - 22 * H + n * MIN,
+        )
+        for n in range(200)
+    ]
+
+    body = await timeline(signed_in)
+
+    drawn = [issue["id"] for issue in body["issues"]]
+    assert len(drawn) == 200
+    assert need in drawn
+    # The oldest that is only going on is the one left out, and the rest keep their order.
+    assert going[0] not in drawn
+    assert drawn == sorted(drawn, key=lambda i: (i != need, i))
+    assert body["left_out"] == 1
+
+
+async def test_a_quiet_hub_leaves_nothing_out(signed_in: AsyncClient, seed: Seed) -> None:
+    host = await seed.source()
+    await seed.issue(host, None, "disk", status="untriaged")
+    assert (await timeline(signed_in))["left_out"] == 0

@@ -2324,6 +2324,8 @@ class Timeline:
     # Each issue with when it was resolved, which a row does not carry. A row's `last_day` and
     # `present` hold the timeline's hours, however many.
     issues: list[tuple[IssueRow, int | None]]
+    # How many more the timeline would draw than it holds.
+    left_out: int = 0
 
 
 async def read_timeline(conn: AsyncConnection, *, now_ms: int, hours: int = HOURS) -> Timeline:
@@ -2339,17 +2341,26 @@ async def read_timeline(conn: AsyncConnection, *, now_ms: int, hours: int = HOUR
         select(e.id).where(e.issue_id == c.id, e.type == "alert_sent", e.at_ms >= first).exists()
     )
     going = and_(c.status != _RESOLVED, bucket_case(now_ms).in_(("needs", "live")))
-    query = (
+    drawn = (
         _row_query(now_ms)
         .add_columns(c.resolved_ms)
         .where(or_(going, and_(alerted, c.maintenance_id.is_(None))))
-        .order_by(c.first_seen_ms, c.id)
-        .limit(MAX_LIST)
     )
-    rows = list(await conn.execute(query))
+    # On a busy hub the limit leaves out the oldest of what is only going on, never what needs
+    # the owner or what is new.
+    kept = drawn.order_by(
+        case((bucket_case(now_ms) == "needs", 0), else_=1), c.first_seen_ms.desc(), c.id.desc()
+    ).limit(MAX_LIST)
+    rows = sorted(await conn.execute(kept), key=lambda row: (row.first_seen_ms, row.id))
+    left_out = 0
+    if len(rows) == MAX_LIST:
+        total = await conn.scalar(select(func.count()).select_from(drawn.subquery()))
+        left_out = int(total or 0) - MAX_LIST
     shown = await _with_activity(conn, [_issue_row(row, now_ms) for row in rows], now_ms, hours)
     return Timeline(
-        first, [(row, found.resolved_ms) for row, found in zip(shown, rows, strict=True)]
+        first,
+        [(row, found.resolved_ms) for row, found in zip(shown, rows, strict=True)],
+        left_out,
     )
 
 

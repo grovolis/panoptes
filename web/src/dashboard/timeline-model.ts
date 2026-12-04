@@ -39,6 +39,9 @@ export type TimelineBody = {
   // model across them all.
   volume: { source_id: number; events: number[] }[];
   sent: number[];
+  // How many more issues the hub would draw than it sent, the oldest of
+  // those that do not need the owner.
+  left_out: number;
 };
 
 // The overview's two views, by the hours each draws at most.

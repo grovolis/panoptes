@@ -216,6 +216,7 @@ function timeline(issues: Body[] = [], extra: Body = {}): Reply {
       issues,
       volume: [{ source_id: 1, events: Array.from({ length: 24 }, () => 0) }],
       sent: Array.from({ length: 24 }, () => 0),
+      left_out: 0,
       ...extra,
     },
   };
@@ -928,6 +929,26 @@ test("a bar is drawn to the hour, coloured by its type, dashed while it keeps re
   expect(billing).toHaveClass("t-warning", "rec");
   expect(billing.style.left).toBe("0%");
   expect(screen.getByText("About 4 an hour")).toBeInTheDocument();
+});
+
+test("a timeline that leaves issues out says how many, and only then", async () => {
+  open(dashboard(), {
+    "GET /api/timeline": timeline([issue()], { left_out: 37 }),
+  });
+  const note = await screen.findByText(/older issues are not drawn/);
+  expect(note).toHaveClass("tl-note");
+  expect(note).toHaveTextContent(
+    "37 older issues are not drawn. The Issues page lists every one.",
+  );
+  expect(
+    within(note).getByRole("link", { name: "The Issues page" }),
+  ).toHaveAttribute("href", "/issues");
+  cleanup();
+  open(dashboard(), { "GET /api/timeline": timeline([issue()]) });
+  await screen.findByRole("button", {
+    name: "Backup running far longer than usual, Can wait",
+  });
+  expect(screen.queryByText(/not drawn/)).toBeNull();
 });
 
 test("choosing a bar shows it in the panel and the address, and Escape puts it down", async () => {

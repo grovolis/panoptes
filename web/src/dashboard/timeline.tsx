@@ -10,6 +10,7 @@ import {
 import { api } from "../api";
 import { clock, count } from "../format";
 import type { MaintenanceWindow } from "../maintenance";
+import { Link } from "../router";
 import { State } from "../ui";
 import type { SourceView } from "./dashboard";
 import type { LanesBody } from "./hosts";
@@ -706,6 +707,14 @@ export function Timeline(props: {
           ))}
         </div>
       </div>
+      {(props.timeline?.left_out ?? 0) > 0 && (
+        <p class="tl-note">
+          {props.timeline?.left_out === 1
+            ? "1 older issue is not drawn."
+            : `${count(props.timeline?.left_out ?? 0)} older issues are not drawn.`}{" "}
+          <Link href="/issues">The Issues page</Link> lists every one.
+        </p>
+      )}
       {at !== null && (
         <Readout
           at={at}
