@@ -84,6 +84,7 @@ async def test_dashboard_body_has_every_part(signed_in: AsyncClient, seed: Seed)
             "summary": None,
             "fold": None,
             "folded": 1,
+            "topic": None,
         }
     ]
     assert (body["can_wait"], body["can_wait_more"]) == ([], 0)

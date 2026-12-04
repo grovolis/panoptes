@@ -14,7 +14,7 @@ import { Chosen } from "./chosen";
 import { Day, useHandled } from "./day";
 import { useLanes } from "./hosts";
 import { Timeline, useTimeline } from "./timeline";
-import { type Range, rangeHours } from "./timeline-model";
+import { issueName, type Range, rangeHours } from "./timeline-model";
 
 export type Ref = { id: number; name: string };
 
@@ -47,6 +47,8 @@ export type Need = {
   // The key of the group this row stands for, and how many issues it holds.
   fold: string | null;
   folded: number;
+  // The model's name for the problem, where it gave one.
+  topic?: string | null;
 };
 
 export type StreamView = {
@@ -301,7 +303,7 @@ function Context(props: {
       const down = needs.filter((n) => n.reason === "unreachable").length;
       return (
         <p class="ov-context">
-          {`${first.title} on ${first.source.name}. `}
+          {`${issueName({ title: first.title, topic: first.topic ?? null })} on ${first.source.name}. `}
           {more > 0
             ? `${plural(more, "more thing")} ${more === 1 ? "needs" : "need"} you. `
             : "Everything else is quiet. "}

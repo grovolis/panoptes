@@ -172,6 +172,8 @@ class Need:
     # The key of the fold this row stands for, with how many issues it holds.
     fold: str | None = None
     folded: int = 1
+    # The model's name for the problem, which the page calls it by where there is one.
+    topic: str | None = None
 
 
 @dataclass(frozen=True)
@@ -444,6 +446,7 @@ def _needs_query(now_ms: int) -> Any:
             c.source_id,
             c.stream_id,
             c.title,
+            c.topic,
             c.status,
             c.level,
             c.count.label("occurrences"),
@@ -521,6 +524,7 @@ def _need_of(row: Any) -> Need:
         muted=False,
         alert_sent_ms=row.alert_sent_ms,
         summary=_summary_line(row.summary),
+        topic=row.topic or None,
     )
 
 

@@ -828,6 +828,21 @@ test("a quiet day says what is watched and shows no amber, no red and nothing ch
   expect(screen.getByText("Nothing is selected.")).toBeInTheDocument();
 });
 
+test("what needs the owner is named under the verdict by the model's name for it", async () => {
+  open(
+    dashboard({
+      verdict: { state: "attention", needs: 1 },
+      needs: [
+        need({ title: "WARNING: disk at <n>", topic: "Disk nearly full" }),
+      ],
+    }),
+  );
+  expect(
+    await screen.findByText(/^Disk nearly full on nas\. Everything else/),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/WARNING: disk at/)).toBeNull();
+});
+
 test("what needs the owner is named under the verdict, chosen on the timeline and read in the panel", async () => {
   const disk = issue({
     id: 9,
