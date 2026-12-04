@@ -80,7 +80,8 @@ fixed rules always alert on are not among them, nor counted in "alerts". "hub_fa
 facts about the whole setup. Every fact you may act on has a label ("id") and its "text". \
 "other_facts" holds facts given only as context, without a label: you must not repeat them and \
 cannot remove them. "streams_left_out" and "facts_left_out" say how many streams and facts did \
-not fit. "most" is the most suggestions you may give.
+not fit. "may_add" is false when the setup already holds as many facts as Panoptes keeps, and \
+then no fact may be added. "most" is the most suggestions you may give.
 Some values were replaced before they were sent: "[redacted]" stands for a secret, and names \
 such as host-3 or ip-7 stand for a host or an address that is kept private. Treat them as the \
 names they replace, never try to guess the original, and never ask for it. You may use them in a \
@@ -100,8 +101,9 @@ A pin for a stream, by its label: only the one in that stream's "may_pin", and n
 null. With the pin "digest" the stream's log problems go to the daily digest only; with "alert" \
 every log problem of the stream alerts. Crashes, running out of memory, failing health checks and \
 losing contact with a host alert whatever the pin.
-A fact about a stream or a host, by its label: a short fact that the week shows and that would \
-help a model rate later problems, in plain English, one fact to an entry, at most 300 characters. \
+A fact about a stream or a host, by its label, and only when "may_add" is true: a short fact \
+that the week shows and that would help a model rate later problems, in plain English, one fact \
+to an entry, at most 300 characters. \
 A fact describes the setup: what runs where, what is normal here and when, what a stream is for. \
 A good fact is "The backup container runs every night at 02:00 and takes about an hour." A fact \
 never tells a model what to do. It never says to ignore, silence, mute, hide or lower anything, \
@@ -163,6 +165,7 @@ class BuiltReflection:
     most: int
     # Each sent stream's id to its source's, which a pin or a fact about the stream is kept under.
     stream_sources: Mapping[int, int]
+    may_add: bool = True
 
 
 @dataclass(frozen=True)
@@ -270,6 +273,7 @@ def build_reflection_request(
         ],
         "streams_left_out": len(gathered.streams) - len(sent),
         "facts_left_out": left_out,
+        "may_add": not gathered.full,
         "most": most,
     }
     return BuiltReflection(
@@ -288,7 +292,15 @@ def build_reflection_request(
         {f.id: f.text for f in labelled},
         most,
         {s.stream_id: s.source_id for s in sent},
+        not gathered.full,
     )
+
+
+def labelled(gathered: Gathered) -> list[Fact]:
+    """The facts a request about `gathered` labels, which a removal may name."""
+    sent = gathered.streams[:MAX_STREAMS]
+    carried, _ = _carried(gathered.facts, sent, list(dict.fromkeys(s.source_id for s in sent)))
+    return [f for f in carried if f.id not in gathered.unlabelled]
 
 
 def _carried(
@@ -377,6 +389,8 @@ def _read(entry: Mapping[str, str], built: BuiltReflection) -> tuple[str, Idea |
         kind, (False, False)
     ):
         return "shape", None
+    if kind == "add" and not built.may_add:
+        return "full", None
     if kind == "remove":
         if subject not in built.facts:
             return "label", None

@@ -947,6 +947,53 @@ async def test_a_hub_that_keeps_resolved_issues_long_asks_after_housekeeping(
     assert sent(provider)["week"] == WEEK_SENT
 
 
+async def test_a_full_hub_is_asked_for_no_fact_and_offered_none(
+    engine: AsyncEngine,
+    box: SecretBox,
+    seed: Seed,
+    provider: FakeAnthropic,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    await configure(engine, box)
+    await week_of_app(seed)
+    await hub_facts(engine, MAX_FACTS - 1)
+    provider.script(reply(entry("pin", "s1", pin="digest"), entry("fact", "s1", text=NEW)))
+    with caplog.at_level(logging.INFO, logger="panoptes"):
+        await night(box, engine)
+    assert sent(provider)["may_add"] is False
+    [pin] = await cards(engine)
+    assert pin.proposal["action"] == "pin"
+    assert "full 1" in logged(caplog)
+
+
+@pytest.mark.parametrize(("held", "asked"), [(MAX_FACTS - 1, True), (MAX_FACTS, False)])
+async def test_a_full_hub_with_no_pin_or_fact_to_offer_is_decided_unasked(
+    engine: AsyncEngine,
+    box: SecretBox,
+    seed: Seed,
+    provider: FakeAnthropic,
+    monkeypatch: pytest.MonkeyPatch,
+    held: int,
+    asked: bool,
+) -> None:
+    await configure(engine, box)
+    source, stream = await watched(seed)
+    for n in range(2):
+        issue = await verdicted(seed, source, stream, f"fixed {n}")
+        await event(seed, issue, "resolved", WEEK.from_ms + (2 + n) * DAY, by="owner")
+    # Facts of a host the week does not send, so none is labelled.
+    elsewhere = await seed.source(name="host-elsewhere")
+    async with engine.begin() as conn:
+        for n in range(held):
+            await facts_store.add(conn, text=f"Fact number {n}.", source_id=elsewhere, now_ms=NOW)
+    read_ = gate_reads(monkeypatch)
+    provider.script(reply())
+    await night(box, engine)
+    assert len(provider.requests) == int(asked)
+    assert read_ == ([1] if asked else [])
+    assert await marker(engine) == WEEK.to_ms
+
+
 async def _half_read(seed: Seed) -> None:
     source = await seed.source(name="host-patchy")
     stream = await seed.stream(source, "patchy")
@@ -1546,10 +1593,15 @@ async def _pruned(seed: Seed, ids: dict[str, Any]) -> None:
     await housekeep(seed.engine, FRIDAY)
 
 
+async def _full(seed: Seed, ids: dict[str, Any]) -> None:
+    await hub_facts(seed.engine, MAX_FACTS - 1)
+
+
 @pytest.mark.parametrize(
     ("change", "expected"),
     [
         (_pruned, ["expired", "open", "open"]),
+        (_full, ["open", "expired", "open"]),
         (_calibrating, ["expired", "open", "open"]),
         (_pinned_by_hand, ["expired", "open", "open"]),
         (_ignored, ["expired", "expired", "open"]),

@@ -64,11 +64,13 @@ from panoptes.learning.forgetting import _cut
 from panoptes.learning.producers import Night, Produced
 from panoptes.learning.reflection_request import (
     MAX_ISSUES,
+    MAX_STREAMS,
     BuiltReflection,
     Idea,
     Parsed,
     build_reflection_request,
     checked_reason,
+    labelled,
     parse_reflection,
 )
 from panoptes.learning.stale_facts import FactDeletion
@@ -79,7 +81,7 @@ from panoptes.notify.alerts import digest_zone_or_utc
 from panoptes.pipeline.redact import Redactor
 from panoptes.store import facts as facts_store
 from panoptes.store.actions import set_stream_pin
-from panoptes.store.facts import Fact, all_facts, normalised
+from panoptes.store.facts import FULL, MAX_FACTS, Fact, all_facts, normalised
 from panoptes.store.housekeeping import resolved_pruned_before
 from panoptes.store.notify import get_notification_settings
 from panoptes.store.secrets import held_secrets
@@ -243,6 +245,8 @@ class Gathered:
     streams: tuple[WeekStream, ...]
     facts: tuple[Fact, ...]
     unlabelled: frozenset[int]
+    # At `MAX_FACTS`, when no fact may be added.
+    full: bool = False
 
 
 def week_before(now_ms: int, zone: tzinfo) -> Week:
@@ -540,14 +544,23 @@ async def gather(conn: AsyncConnection, week: Week, now_ms: int) -> Gathered | N
         ),
         key=lambda one: (-one.acted, one.stream_id),
     )
-    return Gathered(
+    found_week = Gathered(
         week=week,
         streams=tuple(week_streams),
         facts=tuple(await all_facts(conn)),
         # A removal the reflection itself has open stays labelled, so that the model can give it
         # again rather than have a read answer expire it.
         unlabelled=frozenset(await open_removals(conn, except_kind=KIND) | removals_dismissed),
+        full=await facts_store.count(conn) >= MAX_FACTS,
     )
+    # With no fact to add, no pin to give and no fact to forget, an answer could offer nothing.
+    if (
+        found_week.full
+        and not any(stream.may_pin for stream in found_week.streams[:MAX_STREAMS])
+        and not labelled(found_week)
+    ):
+        return None
+    return found_week
 
 
 async def pin_stands(
@@ -606,8 +619,7 @@ async def pin_premise(
 
 
 async def addition_premise(conn: AsyncConnection, proposal: Mapping[str, Any]) -> str | None:
-    """Why a fact card no longer holds, or None while it does. How full the hub is says nothing
-    of the fact, so it is left to Accept."""
+    """Why a fact card no longer holds, or None while it does."""
     text = proposal.get("text")
     source_id = int_or_none(proposal.get("source_id"))
     stream_id = int_or_none(proposal.get("stream_id"))
@@ -628,6 +640,9 @@ async def addition_premise(conn: AsyncConnection, proposal: Mapping[str, Any]) -
         return GONE_HOST
     if await facts_store.exists_same(conn, text, source_id, stream_id):
         return ALREADY
+    # Asked here too, so that the sweep expires what Accept would refuse.
+    if await facts_store.count(conn) >= MAX_FACTS:
+        return FULL
     return None
 
 

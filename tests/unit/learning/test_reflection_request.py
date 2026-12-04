@@ -80,8 +80,10 @@ def gathered(
     streams: tuple[WeekStream, ...],
     facts: tuple[Fact, ...] = (),
     unlabelled: frozenset[int] = frozenset(),
+    *,
+    full: bool = False,
 ) -> Gathered:
-    return Gathered(WEEK, streams, facts, unlabelled)
+    return Gathered(WEEK, streams, facts, unlabelled, full=full)
 
 
 def build(gathered_: Gathered, **changes: Any) -> tuple[dict[str, Any], BuiltReflection]:
@@ -135,8 +137,10 @@ def test_the_data_holds_the_week_its_hosts_streams_and_facts() -> None:
         "other_facts",
         "streams_left_out",
         "facts_left_out",
+        "may_add",
         "most",
     ]
+    assert data["may_add"] is True
     assert data["week"] == {"from": "2026-11-30", "to": "2026-12-06"}
     nas, pi = data["hosts"]
     assert list(nas) == ["id", "name", "facts", "streams"]
@@ -382,6 +386,7 @@ def test_the_fixed_part_says_what_it_must() -> None:
         '"text"',
         '"reason"',
         '"forget"',
+        '"may_add"',
         '"most"',
     ):
         assert phrase in FIXED, phrase
@@ -467,6 +472,25 @@ def test_an_entry_is_dropped_alone(bad: Any, word: str) -> None:
     parsed = parse_reflection(answer(bad, good), parse_build())
     assert [i.kind for i in parsed.ideas] == ["remove"]
     assert dict(parsed.dropped) == {word: 1}
+
+
+def test_a_full_hub_is_asked_for_no_fact_and_a_fact_given_is_dropped() -> None:
+    week = gathered(
+        (stream(11, may_pin="digest"),), (fact(5, "The NAS sleeps at night."),), full=True
+    )
+    data, built = build(week)
+    assert data["may_add"] is False
+    parsed = parse_reflection(
+        answer(
+            entry("fact", "s1", text="Web serves a site."),
+            entry("fact", "h1", text="The NAS backs up."),
+            entry("pin", "s1", pin="digest"),
+            entry("forget", "f1"),
+        ),
+        built,
+    )
+    assert [i.kind for i in parsed.ideas] == ["pin", "remove"]
+    assert dict(parsed.dropped) == {"full": 2}
 
 
 def test_a_second_entry_of_a_kind_for_a_subject_is_a_repeat() -> None:
