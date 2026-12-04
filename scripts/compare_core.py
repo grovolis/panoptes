@@ -40,10 +40,15 @@ SCREENS = (
     # `still` ends the overview's entrance at once: with the browser's timers paused for the
     # countdown, the timeout that would end it never fires.
     Screen("overview", "overview.html", {"still": "1"}, lambda s: "/"),
+    Screen(
+        "overview-week", "overview.html", {"still": "1", "range": "168"}, lambda s: "/?range=168"
+    ),
     # The reference opens on its stories, which ship later; with its data one issue to a row they
     # are the list on a shared axis that the app opens on. The table ships too.
     Screen("issues", "issues.html", {}, lambda s: "/issues"),
+    Screen("issues-week", "issues.html", {"range": "168"}, lambda s: "/issues?range=168"),
     Screen("issues-table", "issues.html", {"view": "table"}, lambda s: "/issues?view=table"),
+    Screen("issues-where", "issues.html", {"view": "where"}, lambda s: "/issues?view=where"),
     Screen("hosts", "hosts.html", {}, lambda s: "/hosts"),
     Screen(
         "logs",

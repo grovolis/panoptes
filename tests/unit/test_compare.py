@@ -41,7 +41,16 @@ def png(width: int, height: int) -> bytes:
 
 
 def test_every_screen_of_the_redesign_is_compared() -> None:
-    assert NAMES == ("overview", "issues", "issues-table", "hosts", "logs")
+    assert NAMES == (
+        "overview",
+        "overview-week",
+        "issues",
+        "issues-week",
+        "issues-table",
+        "issues-where",
+        "hosts",
+        "logs",
+    )
     for screen in SCREENS:
         assert (ROOT / "docs" / "specs" / "2026-12-04-web-redesign" / screen.reference).is_file()
 
@@ -50,25 +59,34 @@ def test_each_screen_names_its_page_of_the_app() -> None:
     streams = {"db-1/postgres": 7}
     assert [s.app(streams) for s in SCREENS] == [
         "/",
+        "/?range=168",
         "/issues",
+        "/issues?range=168",
         "/issues?view=table",
+        "/issues?view=where",
         "/hosts",
         "/logs?stream=7",
     ]
 
 
 def test_a_reference_is_opened_by_file_with_its_state() -> None:
-    overview, issues = SCREENS[0], SCREENS[1]
+    by_name = {s.name: s for s in SCREENS}
+    overview = by_name["overview"]
     assert reference_url(ROOT, overview).endswith("/2026-12-04-web-redesign/overview.html?still=1")
     assert reference_url(ROOT, overview).startswith("file:///")
-    assert reference_url(ROOT, issues).endswith("/issues.html")
-    assert reference_url(ROOT, SCREENS[2]).endswith("/issues.html?view=table")
-    assert reference_url(ROOT, SCREENS[4]).endswith("/logs.html?host=db-1&svc=postgres")
+    assert reference_url(ROOT, by_name["overview-week"]).endswith(
+        "/overview.html?still=1&range=168"
+    )
+    assert reference_url(ROOT, by_name["issues"]).endswith("/issues.html")
+    assert reference_url(ROOT, by_name["issues-week"]).endswith("/issues.html?range=168")
+    assert reference_url(ROOT, by_name["issues-table"]).endswith("/issues.html?view=table")
+    assert reference_url(ROOT, by_name["issues-where"]).endswith("/issues.html?view=where")
+    assert reference_url(ROOT, by_name["logs"]).endswith("/logs.html?host=db-1&svc=postgres")
 
 
 def test_every_pair_without_a_filter() -> None:
     chosen = pairs()
-    assert len(chosen) == 5 * 2 * 2
+    assert len(chosen) == 8 * 2 * 2
     assert len({p.stem for p in chosen}) == len(chosen)
     assert chosen[0].stem == "overview-wide-light"
     assert chosen[0].viewport == (1440, 960)
