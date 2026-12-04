@@ -292,3 +292,11 @@ def test_a_zone_that_never_changes_its_clocks_keeps_its_own() -> None:
 def test_a_weekly_schedule_by_utcs_clock_may_fall_on_the_day_before() -> None:
     monday_early = Schedule(10080, 1 << 0, 30, 5, "either", 60)
     assert monday_early.in_utc() == Schedule(10080, 1 << 6, 23 * 60 + 30, 5, "utc")
+
+
+def test_a_service_with_a_nightly_gap_is_not_a_routine() -> None:
+    # It logs all day and stops for half an hour at 02:00 for a backup, so each burst begins at
+    # 02:30 and runs until the next night: a schedule of its gaps, not of a job.
+    assert search(history(daily(2 * 60 + 30, 1410)), W) is None
+    # A job that takes up to half its period is still one.
+    assert search(history(daily(2 * 60 + 30, 720)), W) is not None

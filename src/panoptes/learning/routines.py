@@ -53,6 +53,8 @@ DAILY_SHARE = 0.8
 WEEKDAY_DAYS = 21
 WEEKLY_WEEKS = 4
 OUTSIDE_SHARE = 0.1
+# The most of its period a run usually takes.
+MAX_RUN_SHARE = 0.5
 # The closed runs the usual length is taken from each night.
 RECENT_RUNS = 14
 
@@ -220,6 +222,10 @@ def _fit(history: History, w: Window, period: int, weekdays: int) -> Found | Non
         return None
     lengths = sorted((runs[i].end_ms - runs[i].start_ms) / _MIN_MS for i in hit_runs)
     usual = max(1, round(median(lengths)))
+    # A stream that logs most of the time and stops for a while each night bursts on the schedule
+    # of its gaps; a job is idle for longer than it runs.
+    if usual > period * MAX_RUN_SHARE:
+        return None
     long = max(usual, round(lengths[min(len(lengths) - 1, int(0.9 * len(lengths)))]))
     return Found(schedule, *held, usual, long)
 
