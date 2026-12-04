@@ -33,6 +33,7 @@ from panoptes.api import (
     passkeys,
     quiet_hours,
     rebuild,
+    routines,
     setup,
     stories,
     streams,
@@ -293,6 +294,7 @@ def create_app(
     app.include_router(logs.router)
     app.include_router(maintenance.router)
     app.include_router(quiet_hours.router)
+    app.include_router(routines.router)
     app.include_router(stories.router)
     app.include_router(streams.router)
     app.include_router(suggestions.router)

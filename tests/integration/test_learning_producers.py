@@ -25,6 +25,7 @@ from panoptes.learning.producers import (
 )
 from panoptes.learning.reflection import Reflection
 from panoptes.learning.rhythms import RHYTHMS
+from panoptes.learning.routines import ROUTINES
 from panoptes.learning.stale_facts import StaleFacts
 from panoptes.learning.upgrades import Upgrades
 from panoptes.store.settings import set_setting
@@ -234,7 +235,7 @@ async def test_each_producer_has_its_own_time_limit(engine: AsyncEngine, clock: 
     assert await statuses(engine, "b") == {"k1": Status.OPEN}
 
 
-@pytest.mark.parametrize("producer", [FORGETTING, CALIBRATION, RHYTHMS])
+@pytest.mark.parametrize("producer", [FORGETTING, CALIBRATION, RHYTHMS, ROUTINES])
 def test_the_statistical_producers_keep_five_minutes_and_retire(producer: Producer) -> None:
     assert producer.timeout_s == PRODUCER_SECONDS == 300.0
     assert producer.retires is True
@@ -242,7 +243,7 @@ def test_the_statistical_producers_keep_five_minutes_and_retire(producer: Produc
 
 def test_the_registry_lists_the_producers(box: SecretBox) -> None:
     *statistical, stale, learned, relearned, reflected = registry.producers(box)
-    assert tuple(statistical) == (FORGETTING, CALIBRATION, RHYTHMS)
+    assert tuple(statistical) == (FORGETTING, CALIBRATION, RHYTHMS, ROUTINES)
     assert isinstance(stale, StaleFacts)
     assert stale.box is box
     assert isinstance(learned, Decisions)
