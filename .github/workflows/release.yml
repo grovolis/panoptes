@@ -22,6 +22,8 @@ concurrency:
 env:
   REGISTRY_IMAGE: ghcr.io/grovolis/panoptes
   BINFMT_IMAGE: docker.io/tonistiigi/binfmt:qemu-v10.2.3-68@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+  # The same pin as ci.yml's; Renovate updates both.
+  TRIVY_IMAGE: ghcr.io/aquasecurity/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
 
 jobs:
   version:
@@ -55,8 +57,45 @@ jobs:
           fi
           python3 scripts/release_version.py "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
 
-  checks:
+  # A tag is put on a commit of main, and the push to main already ran every check of ci.yml on
+  # that commit, so a passed run is not repeated. Without one (a change to the documentation alone
+  # runs no CI, and a run by hand may be on any branch), or when the question cannot be answered,
+  # the checks run here. Each run returned is checked again, so that a filter the API ignored
+  # can never pass a run of another commit.
+  tested:
     needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      tested: ${{ steps.find.outputs.tested }}
+    steps:
+      - name: Look for a passed CI run of main on this commit
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PASSED_RUNS: >-
+            [.workflow_runs[] | select(.head_sha == $ENV.GITHUB_SHA and .event == "push"
+            and .head_branch == "main" and .conclusion == "success")] | length
+        run: |
+          # gh writes an error's body to standard output, so a failed call is counted as none.
+          if ! passed=$(gh api \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&branch=main&status=success" \
+            --jq "$PASSED_RUNS"); then
+            passed=0
+          fi
+          if [ "$passed" -gt 0 ]; then
+            echo "CI passed on main for $GITHUB_SHA; its checks are not run again."
+            echo "tested=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No passed CI run of main for $GITHUB_SHA; every check runs here."
+            echo "tested=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  checks:
+    needs: [version, tested]
+    if: needs.tested.outputs.tested != 'true'
     # A reusable workflow may ask for no more than its caller grants, even in a job that skips:
     # the commits job reads pull requests and publish-edge writes packages, and both skip here.
     permissions:
@@ -65,8 +104,37 @@ jobs:
       packages: write
     uses: ./.github/workflows/ci.yml
 
+  # Run on every release, whether or not the checks above ran, since an advisory published after
+  # main's run would otherwise reach the release unseen.
+  audit:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.7"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: web/package.json
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: uv sync --frozen
+      - run: make audit
+
+  # A skipped job fails the implicit success() of every job after it, so from here on each job
+  # names the results it needs.
   build:
-    needs: [version, checks]
+    needs: [version, tested, checks, audit]
+    if: >-
+      !cancelled() && needs.version.result == 'success' && needs.audit.result == 'success'
+      && (needs.checks.result == 'success'
+      || (needs.checks.result == 'skipped' && needs.tested.outputs.tested == 'true'))
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -130,11 +198,24 @@ jobs:
           docker pull --platform linux/amd64 "$REGISTRY_IMAGE@$DIGEST"
           docker tag "$REGISTRY_IMAGE@$DIGEST" "$REGISTRY_IMAGE:$VERSION"
           scripts/smoke.sh "$REGISTRY_IMAGE:$VERSION" linux/amd64
+      # The image users pull, scanned when it is released rather than when main's run built it.
+      - name: Scan the pushed image for fixable vulnerabilities
+        if: env.PUBLISH == 'true'
+        run: |
+          docker run --rm \
+            --volume /var/run/docker.sock:/var/run/docker.sock \
+            "$TRIVY_IMAGE" image \
+            --scanners vuln \
+            --severity HIGH,CRITICAL \
+            --ignore-unfixed \
+            --exit-code 1 \
+            --no-progress \
+            "$REGISTRY_IMAGE:$VERSION"
 
   # Apart from the job that can sign, so that the tool it downloads never holds that token.
   sbom:
     needs: [version, build]
-    if: github.event_name == 'push'
+    if: ${{ !cancelled() && needs.build.result == 'success' && github.event_name == 'push' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -163,6 +244,7 @@ jobs:
 
   sign:
     needs: [version, build, sbom]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.sbom.result == 'success' }}
     # Only a v* tag may deploy to this environment, whatever a workflow on another branch says.
     environment: release
     runs-on: ubuntu-24.04
@@ -225,6 +307,7 @@ jobs:
 
   release:
     needs: [version, build, sign]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.sign.result == 'success' }}
     environment: release
     runs-on: ubuntu-24.04
     timeout-minutes: 10
