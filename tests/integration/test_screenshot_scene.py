@@ -75,6 +75,45 @@ async def test_no_host_is_out_of_reach_now(scene_client: tuple[AsyncClient, Scen
     assert outage["alert_sent_ms"] is not None
 
 
+async def test_the_hosts_week_of_reach_holds_build_1s_monday_outage_and_the_maintenance(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, scene = scene_client
+    week = MIDNIGHT - 6 * 24 * H
+    body = (await client.get("/api/sources/reach", params={"from_ms": week})).json()
+    hosts = {h["source_id"]: h for h in body["hosts"]}
+    monday = MIDNIGHT - 3 * 24 * H
+    assert hosts[scene.sources["build-1"]]["outages"] == [
+        {"start_ms": monday + 9 * H + 20 * MIN, "end_ms": monday + 10 * H}
+    ]
+    assert all(
+        hosts[scene.sources[name]]["outages"] == []
+        for name in ("db-1", "web-1", "Home Assistant", "files-1")
+    )
+    sunday = MIDNIGHT - 4 * 24 * H
+    assert hosts[scene.sources["db-1"]]["maintenance"] == [
+        {"start_ms": sunday + 3 * H, "end_ms": sunday + 4 * H}
+    ]
+    assert hosts[scene.sources["Home Assistant"]]["maintenance"] == [
+        {"start_ms": MIDNIGHT + 12 * H + 8 * MIN, "end_ms": MIDNIGHT + 12 * H + 26 * MIN}
+    ]
+
+
+async def test_handled_today_holds_the_certificate_alert_and_two_windows(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, scene = scene_client
+    body = (await client.get("/api/handled")).json()
+    alerted = [
+        ([i["id"] for i in a["issues"]], [i["status"] for i in a["issues"]]) for a in body["alerts"]
+    ]
+    assert alerted == [([scene.issues["disk"]], ["open"]), ([scene.issues["cert"]], ["resolved"])]
+    assert [w["id"] for w in body["windows"]] == [
+        scene.windows["ha-update"],
+        scene.windows["runner"],
+    ]
+
+
 async def test_the_hosts_show_what_is_silent_gone_and_updated(
     scene_client: tuple[AsyncClient, Scene],
 ) -> None:

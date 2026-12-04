@@ -205,11 +205,11 @@ td.last time { margin-right: 10px; }
 
 <script>
 // Every name, figure and log line here is made up. Now is Thursday 3 December, 22:47.
-// A stretch on the reach line is [from, to, kind], in days from Monday 23:00: the hub keeps 72 hours of reach.
+// A stretch on the reach line is [from, to, kind], in days from Friday 00:00.
 // A service: [name, what runs, state, since, lines an hour, open issues, lines on each of seven days, last line's time, last line]
 const HOSTS = [
   { id: "db-1", net: "Office", kind: "Docker, through an agent", runs: "Docker 27.3, kernel 6.12.8", state: "Needs you", need: true, rate: 2446, total: 8, since: "14 October", read: "22:47",
-    reach: { windows: [], words: "In reach for the last 3 days" },
+    reach: { windows: [[2.125, 2.1667, "mnt"]], words: "In reach all week" },
     services: [
       ["postgres", "postgres:17.7", "log", "", 1480, 12, [20368, 25146, 21017, 24483, 28781, 29286, 36093], "22:46", "checkpoint complete: wrote 412 buffers (2.5%)"],
       ["backup", "backup:2.4", "log", "", 310, 11, [207, 207, 207, 207, 207, 207, 6311], "22:38", "writing base backup 2 of 2 to /var/lib/postgresql/backup"],
@@ -224,7 +224,7 @@ const HOSTS = [
     routines: [["Backup, every evening at about 19:10", "Tonight's is still running after 3 h 37 min", ["ok", "ok", "ok", "ok", "ok", "ok", "run"]], ["WAL archive, every hour", "Last ran 6 days ago", ["ok", "miss", "miss", "miss", "miss", "miss", "miss"]], ["Vacuum, every night at 03:30", "Ran 7 of the last 7 nights", ["ok", "ok", "ok", "ok", "ok", "ok", "ok"]]],
     conn: "Paired with its agent at 192.0.2.11, port 7267. The agent can only relay logs and health." },
   { id: "Home Assistant", net: "Office", kind: "Home Assistant", runs: "Core 2026.12.0", state: "Quiet, 10 can wait", rate: 284, total: 5, since: "2 November", read: "22:47",
-    reach: { windows: [[2.5417, 2.5833, "mnt"]], words: "In reach for the last 3 days" },
+    reach: { windows: [[6.5056, 6.5181, "mnt"]], words: "In reach all week" },
     services: [
       ["core", "2026.12.0", "new", "Updated today", 150, 12, [2474, 2437, 2506, 2528, 2529, 2532, 5799], "22:46", "Finished fetching weather data in 0.4 s"],
       ["bluetooth proxy", "1.4.2", "log", "", 12, 13, [303, 299, 298, 304, 291, 302, 291], "22:41", "transaction failed: device did not respond in 10 s"],
@@ -236,7 +236,7 @@ const HOSTS = [
     routines: [["Backup, every night at 03:00", "Missed on Tuesday; ran 6 of the last 7 nights", ["ok", "ok", "ok", "ok", "miss", "ok", "ok"]]],
     conn: "Read at http://192.0.2.20:8123 with a long-lived token, stored sealed. Panoptes makes read-only calls." },
   { id: "web-1", net: "Office", kind: "Docker, through an agent", runs: "Docker 27.3, kernel 6.12.8", state: "Quiet, 19 can wait", rate: 904, total: 6, since: "14 October", read: "22:47",
-    reach: { windows: [], words: "In reach for the last 3 days" },
+    reach: { windows: [], words: "In reach all week" },
     services: [
       ["app", "app:4.12.1", "log", "", 520, 15, [12839, 13073, 12936, 15509, 13305, 12987, 12679], "22:45", "upstream timed out (110) while connecting to billing.example.org"],
       ["worker", "app:4.12.1", "log", "", 140, 14, [3519, 3544, 3550, 3434, 3456, 3483, 3417], "22:44", "job thumbnails finished in 2.1 s"],
@@ -249,7 +249,7 @@ const HOSTS = [
     routines: [["Invoice export, every day at 16:00", "Failed today after three tries", ["ok", "ok", "ok", "ok", "ok", "ok", "miss"]], ["Nightly cleanup, at 02:00", "Skipped on Tuesday, when the database was away", ["ok", "ok", "ok", "ok", "miss", "ok", "ok"]]],
     conn: "Paired with its agent at 192.0.2.12, port 7267. The agent can only relay logs and health." },
   { id: "build-1", net: "Warehouse", kind: "Docker, through an agent", runs: "Docker 26.1, kernel 6.12.8", state: "Quiet, 5 can wait", rate: 32, total: 4, since: "20 October", read: "22:47",
-    reach: { windows: [[2.125, 2.1667, "mnt"]], words: "In reach for the last 3 days" },
+    reach: { windows: [[3.3889, 3.4167, "gap"], [6.0896, 6.0986, "mnt"]], words: "Out of reach for 40 minutes on Monday" },
     services: [
       ["runner-2", "runner:2.321", "new", "Recreated today", 14, 9, [177, 173, 175, 170, 180, 179, 1901], "22:20", "Listening for jobs"],
       ["runner-1", "runner:2.321", "log", "", 16, 10, [405, 396, 407, 409, 1218, 1213, 391], "22:02", "Job build-web completed with result: Succeeded"],
@@ -260,7 +260,7 @@ const HOSTS = [
     routines: [["Registry clean-up, every night at 03:00", "Skipped last night: a push was in progress", ["ok", "ok", "ok", "ok", "ok", "ok", "miss"]], ["Cache prune, Wednesdays at 11:00", "Ran this week", ["", "", "", "", "", "ok", ""]]],
     conn: "Paired with its agent at 192.0.2.31, port 7267. The agent can only relay logs and health." },
   { id: "files-1", net: "Warehouse", kind: "Docker, on the hub", runs: "Docker 27.3, kernel 6.12.8", state: "Quiet, 7 can wait", rate: 191, total: 4, since: "14 October", read: "22:47",
-    reach: { windows: [], words: "In reach for the last 3 days" },
+    reach: { windows: [], words: "In reach all week" },
     services: [
       ["nextcloud", "nextcloud:30", "log", "", 120, 13, [2917, 4029, 2946, 2991, 2961, 2960, 2928], "22:46", "Cron job finished in 3 s"],
       ["postgres", "postgres:17.7", "log", "", 48, 10, [1192, 1215, 1214, 1220, 1196, 1236, 1171], "22:40", "checkpoint complete"],
@@ -271,8 +271,7 @@ const HOSTS = [
     routines: [["File scan, every night at 04:30", "Took 14 minutes last night; it usually takes 5", ["ok", "ok", "ok", "ok", "ok", "ok", "late"]]],
     conn: "Read from the hub's own Docker, read-only. It is set by the hub's configuration: it can stop being watched, but not be renamed or removed." },
 ];
-// Each day named under the line at the middle of its hours on it, in hours from Monday 23:00.
-const DAYS = [["Tue", 13], ["Wed", 37], ["Thu", 60.5]];
+const DAYS = ["Fri", "Sat", "Sun", "Mon", "Tue", "Wed", "Thu"];
 const WORD = { log: "Logging", new: "", silent: "", gone: "" };
 
 const state = { host: "db-1", filter: "all", sort: { key: "look", dir: 1 } };
@@ -301,8 +300,8 @@ function host() {
   let h = `<div class="host-top"><div><h2>${esc(x.id)}</h2><p>${esc(x.kind)} on the ${esc(x.net)} network. ${esc(x.runs)}.</p></div>
       <div class="acts"><button type="button" class="btn" data-todo>Rename</button><button type="button" class="btn" data-todo>Move to another network</button><button type="button" class="btn" data-todo>Stop watching</button></div></div>
     <div class="facts"><div><b>${esc(x.read)}</b>Last read</div><div><b>${fmt(x.rate)}</b>Lines an hour</div><div><b>${x.total}${silent ? `, ${silent} silent` : ""}</b>Services</div><div><b>${esc(x.since)}</b>Watched since</div></div>
-    <div class="reach"><span>In reach, last 3 days</span><div class="track">${x.reach.windows.map(([a, b, k]) => `<i class="${k}" style="left:${(a / 3) * 100}%;width:${((b - a) / 3) * 100}%"></i>`).join("")}</div><span class="tail">${esc(x.reach.words)}</span></div>
-    <div class="reach days"><span></span><div class="track">${DAYS.map(([d, h]) => `<span class="day" style="left:${(h / 72) * 100}%">${d}</span>`).join("")}</div><span></span></div>
+    <div class="reach"><span>In reach, last 7 days</span><div class="track">${x.reach.windows.map(([a, b, k]) => `<i class="${k}" style="left:${(a / 7) * 100}%;width:${((b - a) / 7) * 100}%"></i>`).join("")}</div><span class="tail">${esc(x.reach.words)}</span></div>
+    <div class="reach days"><span></span><div class="track">${DAYS.map((d, i) => `<span class="day" style="left:${((i + 0.5) / 7) * 100}%">${d}</span>`).join("")}</div><span></span></div>
     <div class="sec"><h3>Services</h3><div class="chips" role="group" aria-label="Which services">
       <button type="button" class="chip" data-filter="all" aria-pressed="${state.filter === "all"}">All ${x.total}</button>
       <button type="button" class="chip" data-filter="look" aria-pressed="${state.filter === "look"}">Changed or silent ${x.services.filter(look).length}</button></div></div>
@@ -328,7 +327,7 @@ function host() {
 
 function render() {
   const n = st => HOSTS.reduce((a, x) => a + count(x, st), 0);
-  $("sum").innerHTML = `5 hosts and 27 services on 2 networks. <b>${n("new")} services are new</b> this week, <b>${n("silent")} is silent</b> and <b>${n("gone")} is gone</b>.`;
+  $("sum").innerHTML = `5 hosts and 27 services on 2 networks. <b>${n("new")} services are new</b> this week, <b>${n("silent")} is silent</b> and <b>${n("gone")} is gone</b>; build-1 was out of reach for 40 minutes on Monday.`;
   roster(); host();
 }
 function toast(text) { const t = $("toast"); t.textContent = text; t.classList.add("on"); clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.remove("on"), 2200); }

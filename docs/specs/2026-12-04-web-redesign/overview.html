@@ -328,7 +328,7 @@ const SPANS = [
 ];
 
 const WINDOWS = [
-  { id: "ha-update", host: "Home Assistant", start: at("12:08"), end: at("12:26"), burst: 123, title: "Home Assistant updated 2026.11.0 to 2026.12.0", state: "Explained", time: "12:12",
+  { id: "ha-update", host: "Home Assistant", start: at("12:08"), end: at("12:26"), burst: 123, title: "Home Assistant Core updated 2026.11.0 → 2026.12.0", state: "Explained", time: "12:12",
     say: "Home Assistant updated itself at 12:12. 123 issues began in the next two minutes and all 123 stopped by 12:19, which is what an update looks like, so no alert was sent.",
     trail: [["2,140", "lines read"], ["131", "patterns, 126 new"], ["123", "issues began and stopped"], ["0", "alerts"]],
     lines: [["12:12:04", "core", "Stopping Home Assistant Core for an update"], ["12:12:31", "supervisor", "Updating core from 2026.11.0 to 2026.12.0"], ["12:13:10", "core", "Entity light.office_1 is unavailable"]] },

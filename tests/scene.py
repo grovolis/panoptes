@@ -775,7 +775,7 @@ _EARLIER = (
 
 # build-1 went out of reach on Monday at 09:20. The hub raises its observation ten minutes on,
 # which is when it alerts, and resolves it when the host is back.
-_OUTAGE = ("build-1", "Mon 09:30", "Mon 10:00")
+_OUTAGE = ("build-1", "Mon 09:20", "Mon 09:30", "Mon 10:00")
 
 
 def _verdict(severity: str, at_ms: int, **said: Any) -> dict[str, Any]:
@@ -954,11 +954,14 @@ async def _issues(seed: Seed, scene: Scene, phone: int) -> None:
 
 
 async def _outage(seed: Seed, scene: Scene, phone: int) -> None:
-    """The forty minutes build-1 was out of reach, of which the hub keeps the observation it
-    raised and nothing of when the host went."""
+    """The forty minutes build-1 was out of reach: the period, and the observation the hub raised
+    ten minutes in."""
     now = seed.now_ms
-    host, raised, back = _OUTAGE
+    host, went, raised, back = _OUTAGE
     began, ended = _at(now, raised), _at(now, back)
+    await seed.insert(
+        schema.outages, source_id=scene.sources[host], start_ms=_at(now, went), end_ms=ended
+    )
     title = "The host cannot be reached"
     detail = "It has not been reachable for 10 minutes or more. The agent did not answer."
     words = hard_rule_summary("obs:unreachable", title, detail)
