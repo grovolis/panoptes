@@ -13,7 +13,7 @@ import {
   fill,
   press,
   signedInRoutes,
-  streamsDashboard,
+  pickerSources,
   stubApi,
 } from "../test-helpers";
 
@@ -676,7 +676,7 @@ test("a host's name and the hub's sentences are rendered as text", async () => {
 test("the logs picker names a host as docker · media-box", async () => {
   stubApi(
     signedInRoutes({
-      "GET /api/dashboard": streamsDashboard([
+      "GET /api/sources/streams": pickerSources([
         {
           id: 5,
           name: "media-box",

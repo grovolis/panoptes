@@ -12,7 +12,7 @@ import { clock } from "../format";
 import {
   fill,
   signedInRoutes,
-  streamsDashboard,
+  pickerSources,
   stubApi,
   type Reply,
 } from "../test-helpers";
@@ -63,7 +63,7 @@ function open(routes: Parameters<typeof stubApi>[0]) {
     signedInRoutes({
       "GET /api/diagnostics/noise": { body: { days: 30, sources: [] } },
       "GET /api/learning": EMPTY_REVIEW,
-      "GET /api/dashboard": streamsDashboard(),
+      "GET /api/sources/streams": pickerSources(),
       ...routes,
     }),
   );
@@ -199,13 +199,13 @@ test("adds a fact about the hub and says so", async () => {
 });
 
 test("offers the hub, each host and each stream that is not gone to be about", async () => {
-  const dashboard = streamsDashboard();
+  const dashboard = pickerSources();
   const sources = (dashboard.body as { sources: Body[] }).sources;
   const streams = (sources[0] as { streams: Body[] }).streams;
-  streams.push({ ...(streams[0] as Body), id: 13, name: "old", state: "gone" });
+  streams.push({ id: 13, name: "old", gone: true });
   open({
     "GET /api/facts": listing([]),
-    "GET /api/dashboard": dashboard,
+    "GET /api/sources/streams": dashboard,
     "POST /api/facts": { status: 201, body: { id: 5 } },
   });
   const facts = await panel();

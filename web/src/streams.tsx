@@ -1,18 +1,26 @@
 import { useEffect, useState } from "preact/hooks";
 
 import { api } from "./api";
-import type { SourceView } from "./dashboard/dashboard";
-import { midnight, sourceLabel } from "./format";
+import { sourceLabel } from "./format";
 
-// The dashboard is the one answer that lists every source with its streams.
-// A change of `version` reads it again, as after the owner changed an issue.
-export function useSources(version = 0): SourceView[] | null {
-  const [sources, setSources] = useState<SourceView[] | null>(null);
+// A source as the pickers name it, with its streams.
+export type PickerSource = {
+  id: number;
+  name: string;
+  kind: string;
+  enabled: boolean;
+  learning_until_ms: number;
+  streams: { id: number; name: string; gone: boolean }[];
+};
+
+// A change of `version` reads them again, as after the owner changed an issue.
+export function useSources(version = 0): PickerSource[] | null {
+  const [sources, setSources] = useState<PickerSource[] | null>(null);
   useEffect(() => {
     const controller = new AbortController();
-    api<{ sources: SourceView[] }>(
+    api<{ sources: PickerSource[] }>(
       "GET",
-      `/api/dashboard?day_start_ms=${String(midnight(Date.now()))}`,
+      "/api/sources/streams",
       undefined,
       controller.signal,
     ).then(
@@ -33,7 +41,10 @@ export function useSources(version = 0): SourceView[] | null {
 
 // The options of a stream picker, grouped by source; with `on`, each names its
 // source too, as a picker that shows only the chosen option needs.
-export function StreamOptions(props: { sources: SourceView[]; on?: boolean }) {
+export function StreamOptions(props: {
+  sources: PickerSource[];
+  on?: boolean;
+}) {
   return (
     <>
       {props.sources

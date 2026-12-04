@@ -2,6 +2,7 @@
 always the caller's, so that what the pages say follows the app's clock."""
 
 import dataclasses
+from collections import defaultdict
 from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any
@@ -361,7 +362,8 @@ class IssuePage:
     next: int | None
     # The folds of every page under the same filters, so that paging never splits a count.
     folds: list[Fold]
-    totals: Totals
+    # None when the read asked to go without, as every read of a page but its first does.
+    totals: Totals | None
     # For a read of one group: where the next page starts, or None on the last.
     cursor: str | None = None
 
@@ -981,6 +983,41 @@ async def source_states(
             learning_until_ms=s.learning_until_ms,
         )
         for s in found
+    ]
+
+
+@dataclass(frozen=True)
+class PickedStream:
+    id: int
+    name: str
+    gone: bool
+
+
+@dataclass(frozen=True)
+class PickedSource:
+    id: int
+    name: str
+    kind: str
+    enabled: bool
+    learning_until_ms: int
+    streams: list[PickedStream]
+
+
+async def picker_sources(conn: AsyncConnection) -> list[PickedSource]:
+    """Every source with its streams, in the dashboard's order, holding only what a page's
+    pickers name them by: the dashboard works out far more, and the pickers were most of its
+    reads."""
+    c = streams.c
+    by_source: dict[int, list[PickedStream]] = defaultdict(list)
+    for row in await conn.execute(
+        select(c.id, c.source_id, c.name, c.gone)
+        .order_by(c.source_id, c.gone, c.name, c.id)
+        .limit(MAX_STREAMS)
+    ):
+        by_source[row.source_id].append(PickedStream(row.id, row.name, bool(row.gone)))
+    return [
+        PickedSource(s.id, s.name, s.kind, s.enabled, s.learning_until_ms, by_source[s.id])
+        for s in await _sources(conn)
     ]
 
 
@@ -2231,12 +2268,14 @@ async def list_issues(
     suggested: bool = False,
     since: int | None = None,
     maintenance: int | None = None,
+    with_totals: bool = True,
 ) -> IssuePage:
     """A page of the list; with `bucket`, a page of one group of open issues in that group's
     order, continued from `after`, a cursor an earlier page gave (ValueError for any other), and,
     with `suggested`, only the rows whose assessment suggests something the page can do. With
     `since`, the totals also say what changed since then. With `maintenance`, the issues that
-    window linked, open and resolved, whatever `status` and `bucket` ask for."""
+    window linked, open and resolved, whatever `status` and `bucket` ask for. Without
+    `with_totals`, no totals, which are the same for every group of one page."""
     c = issues.c
     if maintenance is not None:
         status, bucket, after, suggested = "all", None, None, False
@@ -2262,7 +2301,7 @@ async def list_issues(
             f is not None for f in (q, min_level, kind, severity, topic, title, type_, maintenance)
         ),
     )
-    totals = await _totals(conn, now_ms, filters, scope, type_free, since)
+    totals = await _totals(conn, now_ms, filters, scope, type_free, since) if with_totals else None
     if bucket is not None:
         return await _bucket_page(conn, filters, now_ms, bucket, after, limit, totals, suggested)
     query = _row_query(now_ms).where(*filters)
@@ -2298,7 +2337,7 @@ async def _bucket_page(
     bucket: str,
     after: str | None,
     limit: int,
-    totals: Totals,
+    totals: Totals | None,
     suggested: bool,
 ) -> IssuePage:
     c = issues.c

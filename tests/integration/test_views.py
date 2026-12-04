@@ -1235,6 +1235,12 @@ async def page_of(seed: Seed, **query: Any) -> IssuePage:
         return await list_issues(conn, now_ms=seed.now_ms, **query)
 
 
+async def totals_of(seed: Seed, **query: Any) -> Totals:
+    totals = (await page_of(seed, **query)).totals
+    assert totals is not None
+    return totals
+
+
 async def test_an_issue_row_carries_its_summary_and_fold(seed: Seed) -> None:
     house = await home_assistant(seed)
     docker = await seed.source()
@@ -1317,9 +1323,9 @@ async def test_totals_are_the_hubs_whatever_the_filters(seed: Seed) -> None:
             totals, buckets={}, types={}, suggested_ignores=0, suggestions=0, unread=0, down=0
         )
 
-    assert whole((await page_of(seed)).totals) == want
-    filtered = await page_of(seed, status="resolved", source_id=house, q="none")
-    assert whole(filtered.totals) == want
+    assert whole(await totals_of(seed)) == want
+    filtered = await totals_of(seed, status="resolved", source_id=house, q="none")
+    assert whole(filtered) == want
 
 
 async def test_totals_count_the_needs_the_dashboard_counts(seed: Seed) -> None:
@@ -1333,7 +1339,7 @@ async def test_totals_count_the_needs_the_dashboard_counts(seed: Seed) -> None:
     await seed.issue(near, app, "ERROR counted")
     d = await dashboard(seed)
     assert [n.reason for n in d.needs] == ["unreachable", "unread", "untriaged"]
-    totals = (await page_of(seed)).totals
+    totals = await totals_of(seed)
     assert totals.needs == d.verdict.needs == 3
 
 
@@ -1474,7 +1480,7 @@ async def test_suggestions_leave_set_aside_out(seed: Seed) -> None:
         severity="ignore",
         verdict=verdict("ignore_pattern"),
     )
-    totals = (await page_of(seed)).totals
+    totals = await totals_of(seed)
     assert (totals.suggestions, totals.suggested_ignores) == (3, 1)
 
 
@@ -1547,8 +1553,8 @@ async def test_since_counts_each_issue_once(seed: Seed, news: str) -> None:
     await seed.issue(
         source, app, "WARNING ages", status="open", severity="digest", last_seen_ms=since - 3 * DAY
     )
-    page = await page_of(seed, since=since)
-    assert page.totals.since == {"needs": 2, "new": 1, "stopped": 1}
+    totals = await totals_of(seed, since=since)
+    assert totals.since == {"needs": 2, "new": 1, "stopped": 1}
 
 
 async def test_since_in_the_future_counts_nothing(seed: Seed) -> None:
@@ -1563,8 +1569,8 @@ async def test_since_in_the_future_counts_nothing(seed: Seed) -> None:
         severity="digest",
         last_seen_ms=seed.now_ms - 13 * H,
     )
-    page = await page_of(seed, since=seed.now_ms + H)
-    assert page.totals.since == {"needs": 0, "new": 0, "stopped": 0}
+    totals = await totals_of(seed, since=seed.now_ms + H)
+    assert totals.since == {"needs": 0, "new": 0, "stopped": 0}
 
 
 async def test_since_follows_the_lists_filters(seed: Seed) -> None:
@@ -1576,12 +1582,12 @@ async def test_since_follows_the_lists_filters(seed: Seed) -> None:
         await seed.issue(
             source, stream, "ERROR fresh", hard_rule=True, status="open", first_seen_ms=since + MIN
         )
-    page = await page_of(seed, since=since, source_id=near)
-    assert page.totals.since == {"needs": 1, "new": 0, "stopped": 0}
+    totals = await totals_of(seed, since=since, source_id=near)
+    assert totals.since == {"needs": 1, "new": 0, "stopped": 0}
 
 
 async def test_the_list_has_no_since_unless_asked(seed: Seed) -> None:
-    assert (await page_of(seed)).totals.since is None
+    assert (await totals_of(seed)).since is None
 
 
 # --- one pattern on several hosts -------------------------------------------------------------

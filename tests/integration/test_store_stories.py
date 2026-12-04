@@ -279,6 +279,24 @@ async def test_a_story_read_carries_each_members_row(seed: Seed, signed_in: Asyn
     assert story["members"][1]["issue"]["story"]["shown"] == 2
 
 
+async def test_the_list_carries_rows_only_for_the_members_it_draws(
+    seed: Seed, signed_in: AsyncClient
+) -> None:
+    web = await seed.source("web-1")
+    t = seed.now_ms - 30 * MIN
+    quiet = {"status": "open", "severity": "digest"}
+    a = await began(seed, web, "a", t, **quiet)
+    b = await began(seed, web, "b", t + MIN, **quiet)
+    aside = await began(seed, web, "c", t + 2 * MIN, status="open", severity="ignore")
+    await judge(seed, a, b, aside)
+    [story] = (await signed_in.get("/api/stories")).json()["stories"]
+    members = {m["issue_id"]: m for m in story["members"]}
+    assert [members[i]["shown"] for i in (a, b, aside)] == [True, True, False]
+    assert [members[i]["issue"] is None for i in (a, b, aside)] == [False, False, True]
+    one = (await signed_in.get("/api/stories/1")).json()
+    assert all(m["issue"] is not None for m in one["members"])
+
+
 async def test_a_storys_words_are_written_at_most_twice(seed: Seed) -> None:
     web = await seed.source("web-1")
     t = seed.now_ms - 60 * MIN

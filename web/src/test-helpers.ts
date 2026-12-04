@@ -76,6 +76,17 @@ export function stubUserAgent(userAgent: string, maxTouchPoints = 0) {
   });
 }
 
+// A Thursday afternoon in this machine's own zone. What counts the hours of a
+// day so far, or lays an axis on round hours, reads differently just after
+// midnight than at noon, so a test of it pins the clock here. The clock still
+// moves, so that waiting for the page works as it does on a real one.
+export const AFTERNOON = new Date(2026, 11, 3, 15, 30).getTime();
+
+export function pinClock(at: number = AFTERNOON): void {
+  vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+  vi.setSystemTime(at);
+}
+
 export const healthy: Reply = {
   body: { status: "ok", version: "0.1.0.dev0", checks: { database: "ok" } },
 };
@@ -382,7 +393,18 @@ export function signedInRoutes(routes: Routes): Routes {
 }
 
 // The dashboard as the pickers of streams read it: one source, two streams.
-export function streamsDashboard(
+type Listed = {
+  id: number;
+  name: string;
+  kind: string;
+  enabled?: boolean;
+  learning_until_ms?: number;
+  streams: { id: number; name: string; state?: string; gone?: boolean }[];
+};
+
+// The pickers' list of sources, from sources written as the dashboard
+// describes them, so that a test can say a stream is gone either way.
+export function pickerSources(
   sources: unknown[] = [
     {
       id: 1,
@@ -421,7 +443,22 @@ export function streamsDashboard(
     },
   ],
 ): Reply {
-  return { body: { sources } };
+  return {
+    body: {
+      sources: (sources as Listed[]).map((s) => ({
+        id: s.id,
+        name: s.name,
+        kind: s.kind,
+        enabled: s.enabled ?? true,
+        learning_until_ms: s.learning_until_ms ?? 0,
+        streams: s.streams.map((t) => ({
+          id: t.id,
+          name: t.name,
+          gone: t.gone ?? t.state === "gone",
+        })),
+      })),
+    },
+  };
 }
 
 // Runs `read` as a page in `zone` would; the zone is read each time a date is

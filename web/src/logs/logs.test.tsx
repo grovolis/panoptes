@@ -15,7 +15,7 @@ import {
   selectsOutOfSystem,
   press,
   signedInRoutes,
-  streamsDashboard,
+  pickerSources,
   stubApi,
   type Call,
   type Reply,
@@ -97,7 +97,7 @@ function inTurn(replies: Reply[]): () => Reply {
 function open(path: string, read: Reply | Reply[]) {
   const fetched = stubApi(
     signedInRoutes({
-      "GET /api/dashboard": streamsDashboard(),
+      "GET /api/sources/streams": pickerSources(),
       "GET /api/streams/11/logs": Array.isArray(read) ? inTurn(read) : read,
       "GET /api/streams/12/logs": logs([]),
       "GET /api/streams/11/hours": hours(),
@@ -364,7 +364,7 @@ test("a bar of the strip reads only its hour, and a second press shows everythin
 test("an hour not read has no bar, and a quiet one a sliver", async () => {
   stubApi(
     signedInRoutes({
-      "GET /api/dashboard": streamsDashboard(),
+      "GET /api/sources/streams": pickerSources(),
       "GET /api/streams/11/logs": logs([]),
       "GET /api/streams/11/hours": {
         body: {
@@ -395,7 +395,7 @@ test("an hour not read has no bar, and a quiet one a sliver", async () => {
 test("a strip that cannot be read is left out and the lines are still shown", async () => {
   stubApi(
     signedInRoutes({
-      "GET /api/dashboard": streamsDashboard(),
+      "GET /api/sources/streams": pickerSources(),
       "GET /api/streams/11/logs": logs([event(Date.now(), { text: "shown" })]),
       "GET /api/streams/11/hours": { status: 500, body: { detail: "no" } },
     }),
@@ -463,7 +463,7 @@ test("with no stream chosen the page asks for one", async () => {
 test("with no streams at all it says so", async () => {
   stubApi(
     signedInRoutes({
-      "GET /api/dashboard": streamsDashboard([]),
+      "GET /api/sources/streams": pickerSources([]),
     }),
   );
   window.history.replaceState(null, "", "/logs");
@@ -476,7 +476,7 @@ test("with no streams at all it says so", async () => {
 test("a stream the list does not hold is still chosen by its number", async () => {
   stubApi(
     signedInRoutes({
-      "GET /api/dashboard": streamsDashboard(),
+      "GET /api/sources/streams": pickerSources(),
       "GET /api/streams/77/logs": logs([]),
       "GET /api/streams/77/hours": hours(),
     }),
@@ -849,7 +849,7 @@ function homeAssistantSources() {
       },
     ],
   };
-  const sources = (streamsDashboard().body as { sources: unknown[] }).sources;
+  const sources = (pickerSources().body as { sources: unknown[] }).sources;
   return [...sources, home];
 }
 
@@ -857,7 +857,7 @@ test("Live is off for a Home Assistant stream, even from the address", async () 
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const fetched = stubApi(
     signedInRoutes({
-      "GET /api/dashboard": { body: { sources: homeAssistantSources() } },
+      "GET /api/sources/streams": pickerSources(homeAssistantSources()),
       "GET /api/streams/21/logs": logs([event(Date.now() - MIN)]),
       "GET /api/streams/21/hours": hours(),
     }),
@@ -884,7 +884,7 @@ test("Live is off for a Home Assistant stream, even from the address", async () 
 test("says that Home Assistant's view shows its latest entries", async () => {
   stubApi(
     signedInRoutes({
-      "GET /api/dashboard": { body: { sources: homeAssistantSources() } },
+      "GET /api/sources/streams": pickerSources(homeAssistantSources()),
       "GET /api/streams/11/logs": logs([]),
       "GET /api/streams/21/logs": logs([]),
       "GET /api/streams/11/hours": hours(),
@@ -1164,7 +1164,7 @@ test("the strip caps an hour by the worst issue seen in it", async () => {
   const current = Date.now() - (Date.now() % H);
   stubApi(
     signedInRoutes({
-      "GET /api/dashboard": streamsDashboard(),
+      "GET /api/sources/streams": pickerSources(),
       "GET /api/streams/11/logs": logs([event(Date.now())]),
       "GET /api/streams/11/hours": {
         body: {

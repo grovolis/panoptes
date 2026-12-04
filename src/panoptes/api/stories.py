@@ -18,12 +18,15 @@ router = APIRouter()
 
 
 async def _bodies(
-    conn: AsyncConnection, found: list[StoryView], now_ms: int
+    conn: AsyncConnection, found: list[StoryView], now_ms: int, *, drawn_only: bool = False
 ) -> list[dict[str, Any]]:
     """Each story with each member's row as the list shows it, so that a story's lanes and its
-    opening need no other read."""
+    opening need no other read. With `drawn_only`, only the members the story draws carry one:
+    on a busy hub most members are set aside, and their rows were most of the list's weight."""
     rows = await issue_rows(
-        conn, {m.issue_id for story in found for m in story.members}, now_ms=now_ms
+        conn,
+        {m.issue_id for story in found for m in story.members if m.shown or not drawn_only},
+        now_ms=now_ms,
     )
     bodies = []
     for story in found:
@@ -41,7 +44,7 @@ async def stories(request: Request) -> JSONResponse:
     now_ms = request.app.state.clock()
     async with request.app.state.engine.connect() as conn:
         found = await list_stories(conn, now_ms=now_ms)
-        bodies = await _bodies(conn, found, now_ms)
+        bodies = await _bodies(conn, found, now_ms, drawn_only=True)
     return JSONResponse({"stories": bodies, "now_ms": now_ms})
 
 

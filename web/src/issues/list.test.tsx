@@ -13,7 +13,8 @@ import {
   deletedClassesIn,
   selectsOutOfSystem,
   signedInRoutes,
-  streamsDashboard,
+  pickerSources,
+  pinClock,
   stubApi,
   type Call,
   type Reply,
@@ -219,7 +220,7 @@ function open(
 ) {
   const fetched = stubApi(
     signedInRoutes({
-      "GET /api/dashboard": streamsDashboard(),
+      "GET /api/sources/streams": pickerSources(),
       "GET /api/issues": issues,
       ...more,
     }),
@@ -286,11 +287,13 @@ test("each group is read on its own, and what can wait shows its latest three", 
   const fetched = open();
   await listed();
   const reads = issueReads(fetched);
-  expect(reads.map((q) => [q.bucket, q.limit, q.status])).toEqual([
-    ["needs", "50", "open"],
-    ["live", "50", "open"],
-    ["wait", "3", "open"],
-    ["stopped", "50", "open"],
+  // The totals are the same for every group, so only the first read asks
+  // for them.
+  expect(reads.map((q) => [q.bucket, q.limit, q.status, q.totals])).toEqual([
+    ["needs", "50", "open", undefined],
+    ["live", "50", "open", "0"],
+    ["wait", "3", "open", "0"],
+    ["stopped", "50", "open", "0"],
   ]);
   const wait = document.querySelector('[data-group="wait"]') as HTMLElement;
   expect(wait.querySelectorAll(".il-unit")).toHaveLength(3);
@@ -304,6 +307,7 @@ test("each group is read on its own, and what can wait shows its latest three", 
   expect(issueReads(fetched).at(-1)).toMatchObject({
     bucket: "wait",
     after: "c3",
+    totals: "0",
   });
 });
 
@@ -611,6 +615,7 @@ function hoursOf(seen: Record<number, number[]>): (call: Call) => Reply {
 }
 
 test("over 7 days the list reads its rows' hours once and draws them on a week from midnight", async () => {
+  pinClock();
   const week = hoursSince(7);
   const fetched = open("/issues?range=168", {
     "GET /api/issues/hours": hoursOf({ 6: [100, 99], 1: [0] }),
@@ -1213,6 +1218,7 @@ test("turned off in an earlier visit, no key acts and the line offers to turn th
 });
 
 test("on a touch screen there is no line of keys and no key acts", async () => {
+  pinClock();
   vi.stubGlobal("matchMedia", (q: string) => ({
     matches: q === "(pointer: coarse)",
     addEventListener: () => undefined,
@@ -1316,7 +1322,42 @@ function hurtRows(): string[] {
   );
 }
 
+test("where it hurts reads only the totals, and the groups once another view is chosen", async () => {
+  pinClock();
+  const fetched = open("/issues?view=where", {
+    "GET /api/issues/trouble": trouble(),
+  });
+  const ledger = await screen.findByRole("region", { name: "Where it hurts" });
+  await within(ledger).findByText("postgres on db-1 is the one to watch.");
+  expect(issueReads(fetched).map((q) => [q.limit, q.totals])).toEqual([
+    ["1", undefined],
+  ]);
+  expect(fetched.calls.some((c) => c.path === "/api/stories")).toBe(false);
+  const views = screen.getByRole("group", { name: "View" });
+  fireEvent.click(within(views).getByRole("button", { name: "Stories" }));
+  await listed();
+  expect(groupTitles()).toEqual([
+    "Needs you",
+    "Still happening",
+    "Can wait",
+    "Stopped",
+  ]);
+  expect(fetched.calls.some((c) => c.path === "/api/stories")).toBe(true);
+});
+
+test("where it hurts is read without waiting for the list", async () => {
+  pinClock();
+  open("/issues?view=where", { "GET /api/issues/trouble": trouble() }, () => ({
+    hang: true,
+  }));
+  const ledger = await screen.findByRole("region", { name: "Where it hurts" });
+  expect(
+    await within(ledger).findByText("postgres on db-1 is the one to watch."),
+  ).toBeInTheDocument();
+});
+
 test("where it hurts names the service to watch and draws a service a row and a day a cell", async () => {
+  pinClock();
   const fetched = open("/issues?view=where", {
     "GET /api/issues/trouble": trouble(),
   });
@@ -1364,6 +1405,7 @@ test("where it hurts names the service to watch and draws a service a row and a 
 });
 
 test("a day of where it hurts opens what happened then, and closes with Escape", async () => {
+  pinClock();
   open("/issues?view=where", { "GET /api/issues/trouble": trouble() });
   const ledger = await screen.findByRole("region", { name: "Where it hurts" });
   const cell = await within(ledger).findByRole("button", {
@@ -1405,6 +1447,7 @@ test("a day of where it hurts opens what happened then, and closes with Escape",
 });
 
 test("where it hurts is one stop in the tab order, crossed with the arrow keys", async () => {
+  pinClock();
   open("/issues?view=where", { "GET /api/issues/trouble": trouble() });
   const ledger = await screen.findByRole("region", { name: "Where it hurts" });
   await within(ledger).findByText("postgres on db-1 is the one to watch.");
@@ -1426,6 +1469,7 @@ test("where it hurts is one stop in the tab order, crossed with the arrow keys",
 });
 
 test("where it hurts follows the type and the search, and groups by host when asked", async () => {
+  pinClock();
   open("/issues?view=where", { "GET /api/issues/trouble": trouble() });
   await screen.findByText("postgres on db-1 is the one to watch.");
   fireEvent.change(

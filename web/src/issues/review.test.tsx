@@ -9,7 +9,7 @@ import { expect, test } from "vitest";
 
 import {
   press,
-  streamsDashboard,
+  pickerSources,
   stubApi,
   type Call,
   type Reply,
@@ -125,7 +125,7 @@ const OLD = row({
   action_reason: "It never needed an alert.",
 });
 
-const SOURCES = streamsDashboard([
+const SOURCES = pickerSources([
   {
     id: 1,
     name: "web-1",
@@ -182,7 +182,7 @@ function bucketOf(call: Call): string {
 function open(rows: Body[], path = "/issues/review", more: Body = {}) {
   window.history.replaceState(null, "", path);
   const fetched = stubApi({
-    "GET /api/dashboard": SOURCES,
+    "GET /api/sources/streams": SOURCES,
     "GET /api/issues": (call) => ({
       body: {
         issues: rows.filter((r) => r.bucket === bucketOf(call)),
@@ -541,7 +541,7 @@ test("an empty queue says so and links back", async () => {
 test("a failed read shows the hub's sentence", async () => {
   window.history.replaceState(null, "", "/issues/review");
   stubApi({
-    "GET /api/dashboard": SOURCES,
+    "GET /api/sources/streams": SOURCES,
     "GET /api/issues": {
       status: 500,
       body: { detail: "The issues could not be read." },

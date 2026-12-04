@@ -769,6 +769,30 @@ async def test_bucket_parameters_are_refused_plainly(
     assert (r.status_code, r.json()) == (422, {"detail": detail})
 
 
+async def test_a_read_without_totals_gives_the_same_rows_and_no_totals(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    source = await seed.source()
+    app = await seed.stream(source, "app")
+    await seed.issue(source, app, "ERROR one", status="open")
+    await seed.issue(source, app, "ERROR two", status="open")
+
+    for query in ({"bucket": "live"}, {}):
+        whole = (await signed_in.get("/api/issues", params=query)).json()
+        bare = (await signed_in.get("/api/issues", params={**query, "totals": "0"})).json()
+        assert bare["totals"] is None
+        assert whole["totals"]["open"] == 2
+        assert {k: v for k, v in bare.items() if k != "totals"} == {
+            k: v for k, v in whole.items() if k != "totals"
+        }
+
+
+@pytest.mark.parametrize("value", ["1", "no", "false", ""])
+async def test_totals_is_refused_plainly(signed_in: AsyncClient, value: str) -> None:
+    r = await signed_in.get("/api/issues", params={"totals": value})
+    assert (r.status_code, r.json()) == (422, {"detail": "totals must be 0."})
+
+
 @pytest.mark.parametrize(
     ("query", "detail"),
     [

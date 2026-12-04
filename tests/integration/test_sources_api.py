@@ -46,6 +46,7 @@ from panoptes.sources.home_assistant import HomeAssistantSource
 from panoptes.sources.local import TOKEN_UNREADABLE, URL_UNUSABLE
 from panoptes.store import pipeline as store
 from panoptes.store.secrets import get_secret
+from seed import Seed
 
 INVALID = "Some settings are not valid."
 SOURCES = "/api/sources"
@@ -153,6 +154,47 @@ async def test_the_list_holds_the_local_docker_and_home_assistant(
         "host": None,
     }
     assert not seen_token(r.text)
+
+
+async def test_the_pickers_list_each_source_with_its_streams_and_nothing_more(
+    signed_in: AsyncClient, engine: AsyncEngine, clock: Clock
+) -> None:
+    seed = Seed(engine, clock.now_ms)
+    later = await seed.source("zeta", kind="home_assistant", learning_until_ms=clock.now_ms + 5)
+    first = await seed.source("alpha")
+    db = await seed.stream(first, "db")
+    gone = await seed.stream(first, "old", gone=True)
+    app = await seed.stream(first, "app")
+    r = await signed_in.get(f"{SOURCES}/streams")
+    assert r.status_code == 200
+    assert r.json() == {
+        "sources": [
+            {
+                "id": later,
+                "name": "zeta",
+                "kind": "home_assistant",
+                "enabled": True,
+                "learning_until_ms": clock.now_ms + 5,
+                "streams": [],
+            },
+            {
+                "id": first,
+                "name": "alpha",
+                "kind": "docker_local",
+                "enabled": True,
+                "learning_until_ms": clock.now_ms - 7 * DAY_MS,
+                "streams": [
+                    {"id": app, "name": "app", "gone": False},
+                    {"id": db, "name": "db", "gone": False},
+                    {"id": gone, "name": "old", "gone": True},
+                ],
+            },
+        ]
+    }
+
+
+async def test_the_pickers_list_needs_a_session(client: AsyncClient) -> None:
+    assert (await client.get(f"{SOURCES}/streams")).status_code == 401
 
 
 async def test_the_list_reports_each_state_as_the_dashboard_does(

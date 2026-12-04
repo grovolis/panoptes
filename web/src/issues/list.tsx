@@ -84,9 +84,14 @@ type Page = {
   issues: IssueRow[];
   next: number | null;
   cursor?: string | null;
-  totals: Totals;
+  // Null on a read that went without, which is every read but a page's first.
+  totals: Totals | null;
   now_ms?: number;
 };
+
+// The totals are the same for every group, so all but a page's first read
+// go without them.
+const NO_TOTALS = { totals: "0" };
 
 // A group's rows as read so far, and where its next page starts.
 type GroupRead = { rows: IssueRow[]; cursor: string | null };
@@ -103,6 +108,9 @@ type Data = {
   // The stories, each a row of the group of its most urgent member, which
   // its members leave.
   stories: Story[];
+  // False when read for where it hurts, which needs only the totals: the
+  // groups and stories are read when another view is chosen.
+  whole: boolean;
 };
 
 type Shown =
@@ -364,6 +372,11 @@ function request(
   return `/api/issues?${query.toString()}`;
 }
 
+function totalsOf(page: Page): Totals {
+  if (page.totals === null) throw new Error("The hub sent no totals.");
+  return page.totals;
+}
+
 function cursorOf(page: Page, bucket?: Bucket): string | null {
   if (bucket !== undefined) return page.cursor ?? null;
   return page.next === null ? null : String(page.next);
@@ -381,13 +394,10 @@ async function readWhole(
   for (;;) {
     const page: Page = await api<Page>(
       "GET",
-      request(
-        filters,
-        Math.min(MAX_LIST, cap - rows.length),
-        bucket,
-        after,
-        extra,
-      ),
+      request(filters, Math.min(MAX_LIST, cap - rows.length), bucket, after, {
+        ...extra,
+        ...NO_TOTALS,
+      }),
     );
     rows.push(...page.issues);
     after = cursorOf(page, bucket);
@@ -649,7 +659,10 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   async function read(signal: AbortSignal, had: Data | null): Promise<Data> {
     const asked = filtersOf(new URLSearchParams(window.location.search));
     // Beside the groups, which hold the members too; the list takes them out.
-    const reading = storied(asked) ? readStories(signal) : Promise.resolve([]);
+    const reading =
+      storied(asked) && asked.view !== "where"
+        ? readStories(signal)
+        : Promise.resolve([]);
     if (!byGroup(asked)) {
       const page = await api<Page>(
         "GET",
@@ -658,20 +671,45 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
         signal,
       );
       return {
-        totals: page.totals,
+        totals: totalsOf(page),
         now: page.now_ms ?? Date.now(),
         offset: (page.now_ms ?? Date.now()) - Date.now(),
         groups: {},
         flat: { rows: page.issues, cursor: cursorOf(page) },
         stories: [],
+        whole: true,
+      };
+    }
+    if (asked.view === "where") {
+      const page = await api<Page>(
+        "GET",
+        request(asked, 1, "needs"),
+        undefined,
+        signal,
+      );
+      const now = page.now_ms ?? Date.now();
+      return {
+        totals: totalsOf(page),
+        now,
+        offset: now - Date.now(),
+        groups: {},
+        flat: null,
+        stories: [],
+        whole: false,
       };
     }
     const buckets: Bucket[] = asideOpen ? [...SHOWN, "aside"] : [...SHOWN];
     const pages = await Promise.all(
-      buckets.map((bucket) =>
+      buckets.map((bucket, i) =>
         api<Page>(
           "GET",
-          request(asked, limitOf(bucket, had?.groups[bucket]), bucket),
+          request(
+            asked,
+            limitOf(bucket, had?.groups[bucket]),
+            bucket,
+            undefined,
+            i === 0 ? {} : NO_TOTALS,
+          ),
           undefined,
           signal,
         ),
@@ -686,12 +724,13 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
     });
     const now = first.now_ms ?? Date.now();
     return {
-      totals: first.totals,
+      totals: totalsOf(first),
       now,
       offset: now - Date.now(),
       groups,
       flat: null,
       stories: fresh,
+      whole: true,
     };
   }
 
@@ -761,6 +800,13 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
   useEffect(() => {
     if (asideOpen) void load(false);
   }, [asideOpen]);
+
+  useEffect(() => {
+    const latest = shownNow.current;
+    if (latest.kind === "shown" && !latest.data.whole && !where) {
+      void load(false);
+    }
+  }, [where]);
 
   // A page left open stays true: it reads again after each of the hub's
   // reads and when the tab comes back, but never under the owner's hand.
@@ -926,6 +972,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
           want - had.rows.length,
           bucket === "flat" ? undefined : bucket,
           had.cursor,
+          NO_TOTALS,
         ),
       );
       const latest = shownNow.current;
@@ -1622,7 +1669,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
       {shown.kind === "loading" && (
         <p class="il-loading">Reading the issues.</p>
       )}
-      {data !== null && where && (
+      {where && shown.kind !== "failed" && (
         <WhereItHurts
           q={filters.q}
           type={filters.type}
