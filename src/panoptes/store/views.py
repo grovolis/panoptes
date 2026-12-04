@@ -2,6 +2,7 @@
 always the caller's, so that what the pages say follows the app's clock."""
 
 import dataclasses
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -72,6 +73,7 @@ from panoptes.store.read import (
     hour_events,
     no_logs_reason,
 )
+from panoptes.store.stories import story_refs
 from panoptes.store.suggestions import open_count
 from panoptes.triage.actions import Action, fits
 from panoptes.triage.response import tidy
@@ -313,6 +315,9 @@ class IssueRow:
     # The window of maintenance that explained how it began, as `id` and `words` ("the Docker
     # upgrade on alpha", from the window's lead event); None for an issue no window explains.
     maintenance: dict[str, Any] | None = None
+    # Its story, as `id`, `shown` (how many of its members are open and not set aside) and
+    # `title`, when two or more are; None otherwise. The title may be a model's, shown as text.
+    story: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -1835,8 +1840,14 @@ async def _with_activity(
     ids = [row.id for row in rows]
     counts = await row_hours(conn, ids, now_ms, hours)
     present = await row_presence(conn, ids, now_ms, hours)
+    told = await story_refs(conn, ids, now_ms=now_ms)
     return [
-        dataclasses.replace(row, last_day=counts[row.id], present=present.get(row.id))
+        dataclasses.replace(
+            row,
+            last_day=counts[row.id],
+            present=present.get(row.id),
+            story=dataclasses.asdict(told[row.id]) if row.id in told else None,
+        )
         for row in rows
     ]
 
@@ -2362,6 +2373,17 @@ async def read_timeline(conn: AsyncConnection, *, now_ms: int, hours: int = HOUR
         [(row, found.resolved_ms) for row, found in zip(shown, rows, strict=True)],
         left_out,
     )
+
+
+async def issue_rows(
+    conn: AsyncConnection, issue_ids: Collection[int], *, now_ms: int
+) -> dict[int, IssueRow]:
+    """The rows of `issue_ids`, each as the list shows it, by id."""
+    if not issue_ids:
+        return {}
+    found = await conn.execute(_row_query(now_ms).where(issues.c.id.in_(list(issue_ids))))
+    rows = await _with_activity(conn, [_issue_row(row, now_ms) for row in found], now_ms)
+    return {row.id: row for row in rows}
 
 
 async def issue_row(conn: AsyncConnection, issue_id: int, *, now_ms: int) -> IssueRow | None:

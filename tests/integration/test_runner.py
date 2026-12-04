@@ -2300,3 +2300,49 @@ def test_the_runner_s_observations_name_what_the_stream_is(
     settings = PipelineSettings()
     assert _flood(settings, kind).title == flood
     assert _silent(settings, kind).title == silent
+
+
+# --- stories -----------------------------------------------------------------------------------
+
+
+async def test_issues_begin_at_their_first_line_and_a_pass_tells_them_as_a_story(env: Env) -> None:
+    app = env.fake.add("app")
+    worker = env.fake.add("worker")
+    # Read an hour late, as a host back from being out of reach is.
+    env.fake.stamp(app, T0 - 62 * MIN, err("could not connect to the database"))
+    env.fake.stamp(worker, T0 - 60 * MIN, err("pausing all queues"))
+    # Twenty minutes on, when neither of the two had logged for 15, so it is no late member.
+    env.fake.stamp(app, T0 - 40 * MIN, err("an unrelated failure much later"))
+    summary = await env.run(T0)
+    assert not summary.errors
+    issues = {i.title: i for i in await env.issues()}
+    refused = issues["ERROR could not connect to the database"]
+    paused = issues["ERROR pausing all queues"]
+    later = issues["ERROR an unrelated failure much later"]
+    assert (refused.onset_ms, paused.onset_ms, later.onset_ms) == (
+        T0 - 62 * MIN,
+        T0 - 60 * MIN,
+        T0 - 40 * MIN,
+    )
+    members = await env.rows(schema.story_members)
+    assert {(m.issue_id, m.joined_by) for m in members} == {
+        (refused.id, "together"),
+        (paused.id, "together"),
+    }
+    [story] = await env.rows(schema.stories)
+    assert (story.began_ms, story.created_ms, story.resolved_ms) == (T0 - 62 * MIN, T0, None)
+
+
+async def test_a_failure_to_tell_stories_costs_the_pass_nothing_else(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from panoptes.store import stories
+
+    async def broken(*_: object, **__: object) -> int:
+        raise RuntimeError("made up")
+
+    monkeypatch.setattr(stories, "judge_began", broken)
+    env.fake.add("app", lines=[err("one"), err("two")])
+    summary = await env.run(T0)
+    assert summary.new_issues == 2
+    assert any(e.startswith("Stories were not told.") for e in summary.errors)

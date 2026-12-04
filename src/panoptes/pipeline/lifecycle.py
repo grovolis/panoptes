@@ -9,6 +9,8 @@ from dataclasses import dataclass, fields, replace
 from enum import StrEnum
 from itertools import pairwise
 
+from panoptes.pipeline.stories import begins_again
+
 
 class Status(StrEnum):
     NEW = "new"
@@ -78,6 +80,15 @@ class IssueState:
     # Only the returns still inside the flapping window, oldest first.
     returns: tuple[int, ...] = ()
     clear_runs: int = 0
+    # When the issue last began, by the time of a line: created, returned, worse, or seen again
+    # after a long quiet. None for a state from before onsets were kept, read as `began_ms` says.
+    onset_ms: int | None = None
+
+    @property
+    def began_ms(self) -> int:
+        if self.onset_ms is not None:
+            return self.onset_ms
+        return max(self.episode_started_ms, self.escalated_ms or self.episode_started_ms)
 
 
 # Below three busy hours a median says nothing about what is normal.
@@ -121,11 +132,16 @@ def observe(
     occurrences: int,
     last_hour_count: int,
     policy: Policy,
+    first_line_ms: int | None = None,
 ) -> tuple[IssueState, list[Transition]]:
+    """`first_line_ms` is the time of the first line of the batch, which is when the issue began
+    if it begins now; without one, as for a health check, it begins at the pass."""
     if occurrences < 1:
         raise ValueError(f"occurrences must be at least 1, not {occurrences}")
     if last_hour_count < 0:
         raise ValueError(f"last_hour_count must not be negative, not {last_hour_count}")
+    # A line stamped ahead of the hub's clock begins nothing in the future.
+    at_ms = now_ms if first_line_ms is None else min(first_line_ms, now_ms)
     if state is None:
         created = IssueState(
             status=Status.NEW,
@@ -133,19 +149,31 @@ def observe(
             last_seen_ms=now_ms,
             count=occurrences,
             episode_started_ms=now_ms,
+            onset_ms=at_ms,
         )
         return created, [Transition.CREATED]
     _check_clock(state, now_ms)
 
-    seen = replace(state, count=state.count + occurrences, last_seen_ms=now_ms, clear_runs=0)
+    seen = replace(
+        state,
+        count=state.count + occurrences,
+        last_seen_ms=now_ms,
+        clear_runs=0,
+        onset_ms=state.began_ms,
+    )
     if state.status is Status.RESOLVED:
-        return _returned(seen, now_ms, policy)
+        return _returned(seen, now_ms, policy, at_ms)
     if state.status in _ESCALATABLE and _escalates(state, now_ms, last_hour_count, policy):
-        return replace(seen, status=Status.WORSE, escalated_ms=now_ms), [Transition.ESCALATED]
+        worse = replace(seen, status=Status.WORSE, escalated_ms=now_ms, onset_ms=at_ms)
+        return worse, [Transition.ESCALATED]
+    if begins_again(state.last_seen_ms, at_ms, flapping=state.flapping):
+        return replace(seen, onset_ms=at_ms), []
     return seen, []
 
 
-def _returned(seen: IssueState, now_ms: int, policy: Policy) -> tuple[IssueState, list[Transition]]:
+def _returned(
+    seen: IssueState, now_ms: int, policy: Policy, at_ms: int
+) -> tuple[IssueState, list[Transition]]:
     returns = (
         *(r for r in seen.returns if now_ms - r < policy.flapping_window_ms),
         now_ms,
@@ -163,6 +191,8 @@ def _returned(seen: IssueState, now_ms: int, policy: Policy) -> tuple[IssueState
         escalated_ms=None,
         returns=returns,
         flapping=flapping,
+        # A flapping issue would join a story each time it came back.
+        onset_ms=seen.began_ms if flapping else at_ms,
     )
     return returned, transitions
 

@@ -723,6 +723,7 @@ def _state_values(state: IssueState) -> dict[str, Any]:
     values = {name: getattr(state, name) for name in _STATE_COLUMNS}
     values["status"] = str(state.status)
     values["returns"] = list(state.returns)
+    values["onset_ms"] = state.began_ms
     return values
 
 
@@ -739,6 +740,7 @@ def _stored(row: Any) -> StoredIssue:
         flapping=row.flapping,
         returns=tuple(int(r) for r in row.returns),
         clear_runs=row.clear_runs,
+        onset_ms=row.onset_ms,
     )
     return StoredIssue(
         row.id,
@@ -762,6 +764,7 @@ _ISSUE_COLUMNS = (
     issues.c.maintenance_id,
     issues.c.quiet_hours_id,
     issues.c.quiet_until_ms,
+    issues.c.onset_ms,
     *(issues.c[name] for name in _STATE_COLUMNS),
 )
 

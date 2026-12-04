@@ -21,6 +21,8 @@ What is kept, each period a pipeline setting:
   settled for good, since its alerts are still held;
 - a period a host was out of reach for `keep_runs_days` after it ended, and one still going for
   good;
+- a story for `keep_resolved_days` after its last member resolved, with its memberships, as long
+  as its members' samples and hours, which are what it speaks of, and one still open for good;
 - a placeholder for `keep_placeholders_days` after a request last used it, and each kind's
   highest number for good, so that no number is handed out twice.
 """
@@ -63,6 +65,7 @@ from panoptes.db.schema import (
     runs,
     settings,
     spend_months,
+    stories,
     stream_hours,
     stream_read_hours,
     streams,
@@ -71,6 +74,7 @@ from panoptes.pipeline.lifecycle import Status
 from panoptes.store.model import UNPRICED, call_tokens
 from panoptes.store.pipeline import STEADY_HOURS
 from panoptes.store.settings import get_pipeline_settings
+from panoptes.store.stories import over_before
 
 RESOLVED_PRUNED_BEFORE = "housekeeping.resolved_pruned_before"
 
@@ -100,6 +104,8 @@ class Pruned:
     maintenance_windows: int
     stream_read_hours: int = 0
     outages: int = 0
+    # With their memberships, which go with them.
+    stories: int = 0
 
 
 def _previous_month_start_ms(now_ms: int) -> int:
@@ -303,6 +309,10 @@ async def housekeep(
     over = select(o.id).where(o.end_ms.is_not(None), o.end_ms < runs_before)
     pruned_outages = await prune(delete(outages).where(_by_id(o.id, over)))
 
+    pruned_stories = await prune(
+        delete(stories).where(_by_id(stories.c.id, over_before(resolved_before)))
+    )
+
     result = Pruned(
         runs=pruned_runs,
         model_calls=calls,
@@ -315,11 +325,13 @@ async def housekeep(
         maintenance_windows=pruned_windows,
         stream_read_hours=pruned_read_hours,
         outages=pruned_outages,
+        stories=pruned_stories,
     )
     logger.info(
         "Housekeeping removed %d runs, %d model calls, %d deliveries, %d notifications, "
         "%d digests, %d rows of resolved issues' detail, %d stream hours, %d placeholders, "
-        "%d maintenance windows, %d hours in which a stream was read and %d periods out of reach.",
+        "%d maintenance windows, %d hours in which a stream was read, %d periods out of reach and "
+        "%d stories.",
         *astuple(result),
     )
     return result

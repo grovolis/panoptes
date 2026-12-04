@@ -55,6 +55,8 @@ TABLES = [
     "stream_read_hours",
     "facts",
     "outages",
+    "stories",
+    "story_members",
 ]
 
 
@@ -750,6 +752,16 @@ async def _seed_source(engine: AsyncEngine, name: str) -> dict[str, int]:
         origin="owner",
         counted_from_ms=1,
     )
+    story = await _insert(engine, schema.stories, began_ms=1, created_ms=1)
+    await _insert(
+        engine,
+        schema.story_members,
+        story_id=story,
+        issue_id=issue,
+        onset_ms=1,
+        joined_by="names",
+        named_source_id=source,
+    )
     async with engine.begin() as conn:
         await conn.execute(
             sa.update(schema.issues)
@@ -805,6 +817,8 @@ SEEDED = [
         "deliveries",
         # A window is the hub's, not a source's; its events go with the source.
         "maintenance_windows",
+        # So is a story, whose members go with their issues and which housekeeping deletes.
+        "stories",
         *SIGN_IN_TABLES,
     )
 ]
@@ -963,6 +977,7 @@ def test_every_table_with_an_id_has_one_and_it_is_autoincrement() -> None:
         "quiet_hours",
         "facts",
         "outages",
+        "stories",
         "model_calls",
         "spend_events",
         "channels",
@@ -1024,10 +1039,12 @@ def test_upgrades_a_0004_database(tmp_path: Path) -> None:
     assert current_revision(db) == head_revision()
     assert differences(db, schema.metadata) == []
     with closing(sqlite3.connect(db)) as conn:
-        # The setting it had, and the key check the upgrade wrote.
+        # The setting it had, the key check the upgrade wrote, and the mark for the first pass
+        # to judge the open issues' stories.
         assert conn.execute("SELECT key FROM settings ORDER BY key").fetchall() == [
             ("pipeline.learning_days",),
             ("secrets.check",),
+            ("stories:first_pass",),
         ]
 
 

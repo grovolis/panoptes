@@ -1,0 +1,277 @@
+"""Stories as the hub keeps them: judging what began, the story an issue belongs to, when a story
+is over, the first pass after the upgrade, housekeeping and the routes that read them."""
+
+from typing import Any
+
+import pytest
+import sqlalchemy as sa
+from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from accounts import Clock, Owner, sign_in
+from panoptes.db import schema
+from panoptes.store import stories
+from panoptes.store.housekeeping import housekeep
+from seed import DAY, MIN, Seed
+
+
+@pytest.fixture
+def seed(engine: AsyncEngine, clock: Clock) -> Seed:
+    return Seed(engine, clock.now_ms)
+
+
+@pytest.fixture
+async def signed_in(account: Owner, client: AsyncClient) -> AsyncClient:
+    assert (await sign_in(client, account)).status_code == 200
+    return client
+
+
+async def began(seed: Seed, source: int, title: str, onset_ms: int, **values: Any) -> int:
+    values.setdefault("last_seen_ms", seed.now_ms - MIN)
+    return await seed.issue(
+        source, None, title, onset_ms=onset_ms, episode_started_ms=onset_ms, **values
+    )
+
+
+async def sample(seed: Seed, issue_id: int, text: str) -> None:
+    await seed.insert(
+        schema.issue_samples, issue_id=issue_id, at_ms=seed.now_ms, slot="first", text=text
+    )
+
+
+async def judge(seed: Seed, *ids: int) -> int:
+    async with seed.engine.begin() as conn:
+        return await stories.judge_began(conn, ids, now_ms=seed.now_ms)
+
+
+async def settle(seed: Seed) -> None:
+    async with seed.engine.begin() as conn:
+        await stories.settle(conn, now_ms=seed.now_ms)
+
+
+async def members(seed: Seed) -> list[tuple[int, int, str, int | None]]:
+    async with seed.engine.connect() as conn:
+        m = schema.story_members.c
+        rows = await conn.execute(
+            sa.select(m.story_id, m.issue_id, m.joined_by, m.named_source_id).order_by(
+                m.story_id, m.issue_id
+            )
+        )
+        return [(row[0], row[1], row[2], row[3]) for row in rows]
+
+
+async def test_three_on_one_host_that_name_another_are_one_story(seed: Seed) -> None:
+    web = await seed.source("web-1")
+    db = await seed.source("db-1")
+    t = seed.now_ms - 2 * DAY
+    stopped = {"status": "open", "severity": "digest", "last_seen_ms": t + 30 * MIN}
+    refused = await began(seed, web, "Database connection refused", t, **stopped)
+    paused = await began(seed, web, "Jobs paused: database unavailable", t + 2_000, **stopped)
+    missed = await began(seed, web, "Scheduler missed two runs", t + 29_000, **stopped)
+    await sample(seed, refused, "could not connect to server: Connection refused (db-1:5432)")
+    await sample(seed, paused, "pausing all queues: database unavailable (db-1)")
+    await sample(seed, missed, "skipped run nightly_cleanup: no database connection to db-1")
+    # Judged in any order, they chain by onset.
+    assert await judge(seed, missed, refused, paused) == 2
+    assert await members(seed) == [
+        (1, refused, "together", db),
+        (1, paused, "together", db),
+        (1, missed, "together", db),
+    ]
+    async with seed.engine.connect() as conn:
+        listed = await stories.list_stories(conn, now_ms=seed.now_ms)
+    assert len(listed) == 1
+    story = listed[0]
+    assert story.title == "3 issues began together on web-1"
+    assert story.hosts == ["web-1"]
+    assert story.rule == {
+        "together": 3,
+        "within_ms": 29_000,
+        "began_ms": t,
+        "hosts": ["web-1"],
+        "named": "db-1",
+        "late": [],
+    }
+    assert story.group == "stopped"
+    assert [m.issue_id for m in story.members] == [refused, paused, missed]
+
+
+async def test_judging_again_changes_nothing(seed: Seed) -> None:
+    web = await seed.source("web-1")
+    a = await began(seed, web, "a", seed.now_ms - 10 * MIN)
+    b = await began(seed, web, "b", seed.now_ms - 9 * MIN)
+    assert await judge(seed, a, b) == 1
+    assert await judge(seed, a, b) == 0
+    assert len(await members(seed)) == 2
+
+
+async def test_a_late_member_joins_while_two_are_going(seed: Seed) -> None:
+    db = await seed.source("db-1")
+    t = seed.now_ms - 3 * 60 * MIN
+    disk = await began(seed, db, "Disk nearly full", t)
+    backup = await began(seed, db, "Backup running far longer than usual", t + 20_000)
+    lag = await began(seed, db, "Replication lag over 30 seconds", t + 55 * MIN)
+    assert await judge(seed, disk, backup, lag) == 2
+    assert [(row[1], row[2]) for row in await members(seed)] == [
+        (disk, "together"),
+        (backup, "together"),
+        (lag, "late"),
+    ]
+    async with seed.engine.connect() as conn:
+        story = (await stories.list_stories(conn, now_ms=seed.now_ms))[0]
+    assert story.rule["late"] == [
+        {"issue_id": lag, "title": "Replication lag over 30 seconds", "after_ms": 55 * MIN}
+    ]
+    assert story.rule["together"] == 2
+
+
+async def test_left_out_are_a_windows_issues_and_a_learning_sources(
+    seed: Seed, clock: Clock
+) -> None:
+    web = await seed.source("web-1")
+    learning = await seed.source("new-1", learning_until_ms=seed.now_ms + DAY)
+    t = seed.now_ms - 30 * MIN
+    window = await seed.insert(
+        schema.maintenance_windows, start_ms=t - MIN, end_ms=t + 10 * MIN, limit_ms=t + 60 * MIN
+    )
+    explained = await began(seed, web, "restarted", t, maintenance_id=window)
+    other = await began(seed, web, "other", t + MIN)
+    fresh = await began(seed, learning, "learning web-1", t + MIN)
+    assert await judge(seed, explained, other, fresh) == 0
+    assert await members(seed) == []
+
+
+async def test_an_issue_that_begins_again_leaves_its_story(seed: Seed) -> None:
+    web = await seed.source("web-1")
+    t = seed.now_ms - 5 * 60 * MIN
+    a = await began(seed, web, "a", t)
+    b = await began(seed, web, "b", t + MIN)
+    c = await began(seed, web, "c", t + 2 * MIN)
+    await judge(seed, a, b, c)
+    await seed.update(schema.issues, c, onset_ms=seed.now_ms - MIN)
+    async with seed.engine.connect() as conn:
+        story = (await stories.list_stories(conn, now_ms=seed.now_ms))[0]
+        refs = await stories.story_refs(conn, [a, b, c], now_ms=seed.now_ms)
+    assert [m.issue_id for m in story.members] == [a, b]
+    assert set(refs) == {a, b} and refs[a].shown == 2
+
+
+async def test_a_story_with_one_member_shown_is_not_listed(seed: Seed) -> None:
+    web = await seed.source("web-1")
+    t = seed.now_ms - 60 * MIN
+    a = await began(seed, web, "a", t)
+    b = await began(seed, web, "b", t + MIN, muted_until_ms=seed.now_ms + DAY)
+    await judge(seed, a, b)
+    async with seed.engine.connect() as conn:
+        assert await stories.list_stories(conn, now_ms=seed.now_ms) == []
+        assert await stories.story_refs(conn, [a, b], now_ms=seed.now_ms) == {}
+        story = await stories.read_story(conn, 1, now_ms=seed.now_ms)
+    assert story is not None and story.group is None
+    assert [(m.issue_id, m.shown) for m in story.members] == [(a, True), (b, False)]
+
+
+async def test_a_story_is_over_when_its_last_member_resolves_and_open_again_if_reopened(
+    seed: Seed,
+) -> None:
+    web = await seed.source("web-1")
+    t = seed.now_ms - 60 * MIN
+    a = await began(seed, web, "a", t)
+    b = await began(seed, web, "b", t + MIN)
+    await judge(seed, a, b)
+    await seed.update(schema.issues, a, status="resolved", resolved_ms=seed.now_ms)
+    await settle(seed)
+    assert await resolved_ms(seed) is None
+    await seed.update(schema.issues, b, status="resolved", resolved_ms=seed.now_ms)
+    await settle(seed)
+    assert await resolved_ms(seed) == seed.now_ms
+    await seed.update(schema.issues, b, status="open", resolved_ms=None)
+    await settle(seed)
+    assert await resolved_ms(seed) is None
+
+
+async def resolved_ms(seed: Seed) -> int | None:
+    async with seed.engine.connect() as conn:
+        return await conn.scalar(sa.select(schema.stories.c.resolved_ms))
+
+
+async def test_the_first_pass_judges_the_last_days_open_issues_once(seed: Seed) -> None:
+    web = await seed.source("web-1")
+    old = seed.now_ms - 2 * DAY
+    t = seed.now_ms - 60 * MIN
+    await began(seed, web, "a", t)
+    await began(seed, web, "b", t + MIN)
+    await began(seed, web, "c", old)
+    await began(seed, web, "d", old + MIN)
+    async with seed.engine.begin() as conn:
+        assert await stories.first_pass(conn, now_ms=seed.now_ms) == 1
+        assert await stories.first_pass(conn, now_ms=seed.now_ms) == 0
+    assert len(await members(seed)) == 2
+
+
+async def test_housekeeping_deletes_a_story_kept_resolved_days_after_it_ended(
+    seed: Seed,
+) -> None:
+    web = await seed.source("web-1")
+    a = await began(seed, web, "a", seed.now_ms - 100 * DAY, status="resolved")
+    gone = await seed.insert(
+        schema.stories, began_ms=0, created_ms=0, resolved_ms=seed.now_ms - 91 * DAY
+    )
+    await seed.put(
+        schema.story_members, story_id=gone, issue_id=a, onset_ms=0, joined_by="together"
+    )
+    kept = await seed.insert(
+        schema.stories, began_ms=0, created_ms=0, resolved_ms=seed.now_ms - 89 * DAY
+    )
+    going = await seed.insert(schema.stories, began_ms=0, created_ms=0)
+    pruned = await housekeep(seed.engine, seed.now_ms)
+    assert pruned.stories == 1
+    async with seed.engine.connect() as conn:
+        left = set(await conn.scalars(sa.select(schema.stories.c.id)))
+        assert await conn.scalar(sa.select(sa.func.count()).select_from(schema.story_members)) == 0
+    assert left == {kept, going}
+
+
+async def test_the_routes_read_the_stories_and_an_issue_says_its_story(
+    seed: Seed, signed_in: AsyncClient
+) -> None:
+    web = await seed.source("web-1")
+    db = await seed.source("db-1")
+    t = seed.now_ms - 30 * MIN
+    quiet = {"status": "open", "severity": "digest"}
+    a = await began(seed, web, "a names db-1", t, **quiet)
+    b = await began(seed, db, "b", t + MIN, **quiet)
+    await judge(seed, a, b)
+    listed = (await signed_in.get("/api/stories")).json()
+    assert [s["id"] for s in listed["stories"]] == [1]
+    story = listed["stories"][0]
+    assert story["title"] == "2 issues began together on web-1 and db-1"
+    assert story["group"] == "live"
+    assert [(m["issue_id"], m["joined_by"]) for m in story["members"]] == [
+        (a, "names"),
+        (b, "names"),
+    ]
+    one = await signed_in.get("/api/stories/1")
+    assert one.status_code == 200 and one.json()["id"] == 1
+    assert (await signed_in.get("/api/stories/2")).status_code == 404
+    assert (await signed_in.get("/api/stories/x")).status_code == 404
+    issue = (await signed_in.get(f"/api/issues/{a}")).json()
+    assert issue["story"] == {"id": 1, "shown": 2, "title": story["title"]}
+    rows = (await signed_in.get("/api/issues")).json()["issues"]
+    assert {row["id"]: row["story"] for row in rows}[b]["id"] == 1
+
+
+async def test_the_routes_need_a_session(client: AsyncClient) -> None:
+    assert (await client.get("/api/stories")).status_code == 401
+    assert (await client.get("/api/stories/1")).status_code == 401
+
+
+async def test_a_story_read_carries_each_members_row(seed: Seed, signed_in: AsyncClient) -> None:
+    web = await seed.source("web-1")
+    t = seed.now_ms - 30 * MIN
+    a = await began(seed, web, "a", t, topic="The first problem")
+    b = await began(seed, web, "b", t + MIN)
+    await judge(seed, a, b)
+    story = (await signed_in.get("/api/stories/1")).json()
+    assert [m["issue"]["id"] for m in story["members"]] == [a, b]
+    assert story["members"][0]["title"] == "The first problem"
+    assert story["members"][1]["issue"]["story"]["shown"] == 2

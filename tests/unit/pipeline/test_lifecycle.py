@@ -653,3 +653,88 @@ def test_reopen_by_owner_puts_back_the_status_it_had(before: Status) -> None:
 def test_reopen_by_owner_leaves_an_issue_not_resolved_alone() -> None:
     opened = state(Status.OPEN)
     assert reopen_by_owner(opened, Status.WORSE) == opened
+
+
+# --- onset ------------------------------------------------------------------------------------
+
+MIN = 60_000
+
+
+def test_a_new_issue_begins_at_the_first_line_of_its_batch() -> None:
+    s, _ = observe(
+        None, now_ms=T0, occurrences=1, last_hour_count=1, policy=P, first_line_ms=T0 - 4 * MIN
+    )
+    assert s.onset_ms == T0 - 4 * MIN
+
+
+def test_an_onset_is_never_later_than_its_pass() -> None:
+    s, _ = observe(
+        None, now_ms=T0, occurrences=1, last_hour_count=1, policy=P, first_line_ms=T0 + H
+    )
+    assert s.onset_ms == T0
+
+
+def test_without_a_line_an_issue_begins_at_its_pass() -> None:
+    s, _ = observe(None, now_ms=T0, occurrences=1, last_hour_count=1, policy=P)
+    assert s.onset_ms == T0
+
+
+def test_a_returned_issue_begins_again() -> None:
+    before = replace(resolved, onset_ms=T0 - 10 * DAY)
+    s, _ = observe(
+        before,
+        now_ms=T0 + H,
+        occurrences=1,
+        last_hour_count=1,
+        policy=P,
+        first_line_ms=T0 + 50 * MIN,
+    )
+    assert s.onset_ms == T0 + 50 * MIN
+
+
+def test_a_flapping_issue_does_not_begin_again_by_returning() -> None:
+    before = replace(
+        resolved, onset_ms=T0 - 10 * DAY, flapping=True, returns=(T0 - 2 * DAY, T0 - DAY)
+    )
+    s, _ = observe(before, now_ms=T0 + H, occurrences=1, last_hour_count=1, policy=P)
+    assert s.onset_ms == T0 - 10 * DAY
+
+
+def test_an_issue_that_gets_worse_begins_again() -> None:
+    before = replace(open_, baseline_per_hour=2.0, onset_ms=T0 - 10 * DAY)
+    s, t = observe(
+        before, now_ms=T0 + H, occurrences=50, last_hour_count=50, policy=P, first_line_ms=T0 + H
+    )
+    assert t == [Transition.ESCALATED] and s.onset_ms == T0 + H
+
+
+def test_an_issue_seen_again_after_two_hours_begins_again() -> None:
+    before = replace(open_, onset_ms=T0 - 10 * DAY)
+    s, t = observe(
+        before,
+        now_ms=T0 + 3 * H,
+        occurrences=1,
+        last_hour_count=1,
+        policy=P,
+        first_line_ms=T0 + 2 * H,
+    )
+    assert t == [] and s.onset_ms == T0 + 2 * H
+
+
+def test_an_issue_seen_again_sooner_keeps_its_onset() -> None:
+    before = replace(open_, onset_ms=T0 - 10 * DAY)
+    s, _ = observe(
+        before,
+        now_ms=T0 + 2 * H,
+        occurrences=1,
+        last_hour_count=1,
+        policy=P,
+        first_line_ms=T0 + 90 * MIN,
+    )
+    assert s.onset_ms == T0 - 10 * DAY
+
+
+def test_a_stored_state_without_an_onset_reads_as_its_latest_beginning() -> None:
+    assert open_.began_ms == T0 - 10 * DAY
+    assert replace(open_, escalated_ms=T0 - DAY).began_ms == T0 - DAY
+    assert replace(open_, onset_ms=T0 - 2 * DAY, escalated_ms=T0 - DAY).began_ms == T0 - 2 * DAY

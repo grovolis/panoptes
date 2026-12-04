@@ -41,7 +41,7 @@ def set_revision(db: Path, revision: str) -> None:
 def test_creates_database_at_head(tmp_path: Path) -> None:
     db = tmp_path / "panoptes.db"
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0025"
+    assert current_revision(db) == "0026"
 
 
 def test_is_idempotent(tmp_path: Path) -> None:
@@ -739,7 +739,7 @@ def test_migration_0023_adds_quiet_hours_and_downgrading_removes_them_keeping_th
             )
         )
         issues = conn.execute("SELECT * FROM issues ORDER BY id").fetchall()
-    upgrade_to_head(db, KEY)
+    upgrade_to(db, "0023")
     with closing(sqlite3.connect(db)) as conn, conn:
         conn.execute("PRAGMA foreign_keys = ON")
         columns = {row[1]: row for row in conn.execute("PRAGMA table_info(quiet_hours)")}
@@ -816,7 +816,7 @@ def test_migration_0023_adds_quiet_hours_and_downgrading_removes_them_keeping_th
         conn.execute(insert, ("d",))
         assert conn.execute("SELECT id FROM issues WHERE key = 'd'").fetchone() == (4,)
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0025"
+    assert current_revision(db) == "0026"
 
 
 def test_downgrading_0023_forgets_rhythm_suggestions_and_their_history_marker(
@@ -872,7 +872,7 @@ def test_migration_0024_adds_facts_and_downgrading_removes_them(tmp_path: Path) 
         )
         conn.execute("INSERT INTO pending_streams (source_id, key, pin) VALUES (1, 'k', 'alert')")
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0025"
+    assert current_revision(db) == "0026"
     with closing(sqlite3.connect(db)) as conn, conn:
         conn.execute("PRAGMA foreign_keys = ON")
         columns = {row[1]: row for row in conn.execute("PRAGMA table_info(facts)")}
@@ -916,7 +916,7 @@ def test_migration_0024_adds_facts_and_downgrading_removes_them(tmp_path: Path) 
         assert "facts" not in pending
         assert conn.execute("SELECT key, pin FROM pending_streams").fetchall() == [("k", "alert")]
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0025"
+    assert current_revision(db) == "0026"
 
 
 def test_downgrading_0024_clears_what_undoing_an_accepted_fact_suggestion_would_remove(
@@ -1131,4 +1131,84 @@ def test_migration_0025_adds_outages_backfilled_from_what_is_stored(tmp_path: Pa
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
         assert "outages" not in tables
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0025"
+    assert current_revision(db) == "0026"
+
+
+def test_migration_0026_adds_onsets_and_stories_and_downgrading_removes_them(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0025")
+    insert = (
+        "INSERT INTO issues (source_id, kind, key, title, status, first_seen_ms, last_seen_ms,"
+        " count, episode_started_ms, escalated_ms, returns)"
+        " VALUES (1, 'log', ?, 'T', 'open', 1, 900, 1, ?, ?, '[]')"
+    )
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute(
+            "INSERT INTO sources (kind, name, config, created_ms, learning_until_ms)"
+            " VALUES ('docker_local', 'alpha', '{}', 1, 1)"
+        )
+        # Began at 100; began at 200 and got worse at 300; got worse in an earlier episode.
+        conn.execute(insert, ("a", 100, None))
+        conn.execute(insert, ("b", 200, 300))
+        conn.execute(insert, ("c", 500, 400))
+    upgrade_to_head(db, KEY)
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("PRAGMA foreign_keys = ON")
+        assert conn.execute("SELECT id, onset_ms FROM issues ORDER BY id").fetchall() == [
+            (1, 100),
+            (2, 300),
+            (3, 500),
+        ]
+        names = {row[1] for row in conn.execute("PRAGMA index_list(issues)")}
+        assert "ix_issues_onset_ms" in names
+        stories = {row[1]: row for row in conn.execute("PRAGMA table_info(stories)")}
+        assert list(stories) == [
+            "id",
+            "began_ms",
+            "title",
+            "cause",
+            "related",
+            "written_ms",
+            "written_members",
+            "tries",
+            "resolved_ms",
+            "created_ms",
+        ]
+        members = {row[1]: row for row in conn.execute("PRAGMA table_info(story_members)")}
+        assert list(members) == ["story_id", "issue_id", "onset_ms", "joined_by", "named_source_id"]
+        assert [members[n][5] for n in ("story_id", "issue_id", "onset_ms")] == [1, 2, 3]
+        keys = {
+            (row[2], row[3], row[6])
+            for row in conn.execute("PRAGMA foreign_key_list(story_members)")
+        }
+        assert keys == {
+            ("stories", "story_id", "CASCADE"),
+            ("issues", "issue_id", "CASCADE"),
+            ("sources", "named_source_id", "SET NULL"),
+        }
+        assert conn.execute(
+            "SELECT value FROM settings WHERE key = 'stories:first_pass'"
+        ).fetchall()
+        conn.execute("INSERT INTO stories (began_ms, created_ms) VALUES (100, 900)")
+        conn.execute(
+            "INSERT INTO story_members (story_id, issue_id, onset_ms, joined_by, named_source_id)"
+            " VALUES (1, 1, 100, 'names', 1)"
+        )
+        conn.execute("DELETE FROM sources WHERE id = 1")
+        # The issues go with their source and their memberships with them; the story stays for
+        # housekeeping.
+        assert conn.execute("SELECT count(*) FROM story_members").fetchone() == (0,)
+        assert conn.execute("SELECT count(*) FROM stories").fetchone() == (1,)
+    command.downgrade(_config(db, KEY), "0025")
+    with closing(sqlite3.connect(db)) as conn:
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
+        assert not {"stories", "story_members"} & tables
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(issues)")}
+        assert "onset_ms" not in columns
+        assert not conn.execute(
+            "SELECT key FROM settings WHERE key = 'stories:first_pass'"
+        ).fetchall()
+    upgrade_to_head(db, KEY)
+    assert current_revision(db) == "0026"

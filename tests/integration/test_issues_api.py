@@ -104,6 +104,7 @@ async def test_issue_row_has_every_field(signed_in: AsyncClient, seed: Seed) -> 
         "action_reason": None,
         "baseline_per_hour": None,
         "maintenance": None,
+        "story": None,
     }
     first = body["issues"][0]
     assert (first["id"], first["stream"], first["hard_rule"], first["level"]) == (

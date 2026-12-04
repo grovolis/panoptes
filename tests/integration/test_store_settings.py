@@ -23,7 +23,8 @@ from panoptes.store.settings import (
 )
 
 # Every row but the secret key's check, which every migrated database holds.
-OURS = schema.settings.c.key != CHECK_KEY
+# The key check, and the mark the upgrade leaves for the first pass's stories, are not settings.
+OURS = schema.settings.c.key.not_in([CHECK_KEY, "stories:first_pass"])
 
 
 @pytest.fixture(autouse=True)

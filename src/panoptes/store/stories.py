@@ -1,0 +1,479 @@
+"""The stories: judging the issues that began in a pass by the rule of `pipeline/stories.py`,
+keeping what it decides, saying when a story is over, and reading the stories for the pages.
+
+An issue's story is the one whose membership has the issue's present onset, so an issue that
+begins again leaves its story without anything being written.
+"""
+
+from collections import defaultdict
+from collections.abc import Collection, Iterable, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from sqlalchemy import and_, case, delete, func, insert, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from panoptes.db.schema import (
+    issue_samples,
+    issues,
+    maintenance_windows,
+    settings,
+    sources,
+    stories,
+    story_members,
+    streams,
+)
+from panoptes.pipeline.lifecycle import Status
+from panoptes.pipeline.stories import (
+    GOING_MS,
+    LATE_MS,
+    LOOKBACK_MS,
+    TOGETHER_MS,
+    Began,
+    Join,
+    Member,
+    Story,
+    judge,
+    names_in,
+    story_title,
+)
+from panoptes.store.buckets import BUCKETS, bucket_case
+
+FIRST_PASS_KEY = "stories:first_pass"  # noqa: S105  (a settings key)
+_RESOLVED = str(Status.RESOLVED)
+# The most urgent first; a story sits in the group of its most urgent member.
+_URGENCY = {name: n for n, name in enumerate(BUCKETS)}
+_SHOWN = ("needs", "live", "wait", "stopped")
+
+
+def _current() -> Any:
+    """The memberships that are their issue's story now."""
+    return and_(
+        story_members.c.issue_id == issues.c.id, story_members.c.onset_ms == issues.c.onset_ms
+    )
+
+
+# --- judging -----------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Issue:
+    id: int
+    source_id: int
+    onset_ms: int
+    last_seen_ms: int
+    title: str
+    left_out: bool
+
+
+async def _hosts(conn: AsyncConnection) -> dict[int, str]:
+    rows = await conn.execute(select(sources.c.id, sources.c.name).where(sources.c.enabled))
+    return {row.id: row.name for row in rows}
+
+
+def _issue_query(now_ms: int) -> Any:
+    c, w = issues.c, maintenance_windows.c
+    # An issue a window explained at its onset is the window's to tell, and one of a source still
+    # learning is not yet anyone's.
+    explained = select(w.id).where(w.id == c.maintenance_id, c.onset_ms <= w.limit_ms).exists()
+    left_out = or_(explained, sources.c.learning_until_ms > now_ms, ~sources.c.enabled)
+    return select(
+        c.id, c.source_id, c.onset_ms, c.last_seen_ms, c.title, left_out.label("left_out")
+    ).join(sources, sources.c.id == c.source_id)
+
+
+def _issue(row: Any) -> _Issue:
+    return _Issue(
+        row.id, row.source_id, row.onset_ms, row.last_seen_ms, row.title, bool(row.left_out)
+    )
+
+
+async def _texts(conn: AsyncConnection, wanted: Iterable[_Issue]) -> dict[int, list[str]]:
+    found = {issue.id: [issue.title] for issue in wanted}
+    rows = await conn.execute(
+        select(issue_samples.c.issue_id, issue_samples.c.text).where(
+            issue_samples.c.issue_id.in_(list(found))
+        )
+    )
+    for row in rows:
+        found[row.issue_id].append(row.text)
+    return found
+
+
+async def _story_of(conn: AsyncConnection, ids: Collection[int]) -> dict[int, int]:
+    rows = await conn.execute(
+        select(story_members.c.issue_id, story_members.c.story_id)
+        .join(issues, _current())
+        .where(issues.c.id.in_(list(ids)))
+    )
+    return {row.issue_id: row.story_id for row in rows}
+
+
+async def _late_candidates(conn: AsyncConnection, onset_ms: int) -> list[Story]:
+    s, m = stories.c, story_members.c
+    rows = await conn.execute(
+        select(s.id, s.began_ms, issues.c.id.label("issue_id"), issues.c.source_id)
+        .join(story_members, m.story_id == s.id)
+        .join(issues, _current())
+        .where(s.began_ms >= onset_ms - LATE_MS, s.began_ms <= onset_ms, s.resolved_ms.is_(None))
+    )
+    members: dict[int, list[Any]] = defaultdict(list)
+    began: dict[int, int] = {}
+    for row in rows:
+        members[row.id].append(row)
+        began[row.id] = row.began_ms
+    if not members:
+        return []
+    # The newest sample's time is the time of a line, where `last_seen_ms` is the pass's, which
+    # for a host read late is long after the line.
+    latest_line = (
+        select(func.max(issue_samples.c.at_ms))
+        .where(issue_samples.c.issue_id == issues.c.id)
+        .scalar_subquery()
+    )
+    seen = {
+        row.id: row.seen
+        for row in await conn.execute(
+            select(
+                issues.c.id, func.coalesce(latest_line, issues.c.last_seen_ms).label("seen")
+            ).where(issues.c.id.in_([r.issue_id for rows_ in members.values() for r in rows_]))
+        )
+    }
+    return [
+        Story(
+            story_id,
+            began[story_id],
+            tuple(
+                Member(r.issue_id, r.source_id, seen[r.issue_id] >= onset_ms - GOING_MS)
+                for r in found
+            ),
+        )
+        for story_id, found in members.items()
+    ]
+
+
+async def _judge_one(
+    conn: AsyncConnection, issue: _Issue, hosts: dict[int, str], now_ms: int
+) -> bool:
+    c = issues.c
+    already = await conn.scalar(
+        select(story_members.c.story_id).where(
+            story_members.c.issue_id == issue.id, story_members.c.onset_ms == issue.onset_ms
+        )
+    )
+    if already is not None:
+        return False
+    around = [
+        _issue(row)
+        for row in await conn.execute(
+            _issue_query(now_ms).where(
+                c.onset_ms >= issue.onset_ms - TOGETHER_MS,
+                c.onset_ms <= issue.onset_ms + TOGETHER_MS,
+                c.id != issue.id,
+            )
+        )
+    ]
+    around = [other for other in around if not other.left_out]
+    host_of = {other.id: other.source_id for other in (issue, *around)}
+    # A host naming itself, as a container's lines often do, is no link to anything.
+    named = {
+        i: frozenset(names_in(t, hosts) - {host_of[i]})
+        for i, t in (await _texts(conn, [issue, *around])).items()
+    }
+    their_story = await _story_of(conn, [other.id for other in around])
+    others = [
+        Began(o.id, o.source_id, o.onset_ms, named[o.id], their_story.get(o.id)) for o in around
+    ]
+    candidates = await _late_candidates(conn, issue.onset_ms)
+    told = {s.id: s for s in candidates}
+    for story_id in {b.story_id for b in others if b.story_id is not None} - told.keys():
+        began = await conn.scalar(select(stories.c.began_ms).where(stories.c.id == story_id))
+        if began is not None:
+            told[story_id] = Story(story_id, int(began), ())
+    new = Began(issue.id, issue.source_id, issue.onset_ms, named[issue.id])
+    decided = judge(new, others, list(told.values()))
+    if decided is None:
+        return False
+    await _write(conn, decided, issue, {o.id: o for o in around}, now_ms)
+    return True
+
+
+async def _write(
+    conn: AsyncConnection, decided: Join, issue: _Issue, around: dict[int, _Issue], now_ms: int
+) -> None:
+    s = stories.c
+    if decided.story_id is not None:
+        story_id = decided.story_id
+        await conn.execute(
+            update(stories)
+            .where(s.id == story_id)
+            .values(began_ms=func.min(s.began_ms, issue.onset_ms), resolved_ms=None)
+        )
+    else:
+        # The rule names a partner whenever it names no story.
+        partner = around[decided.partner or 0]
+        result = await conn.execute(
+            insert(stories)
+            .values(began_ms=min(issue.onset_ms, partner.onset_ms), created_ms=now_ms)
+            .returning(s.id)
+        )
+        story_id = int(result.scalar_one())
+        await _add_member(conn, story_id, partner.id, partner.onset_ms, decided)
+    await _add_member(conn, story_id, issue.id, issue.onset_ms, decided)
+
+
+async def _add_member(
+    conn: AsyncConnection, story_id: int, issue_id: int, onset_ms: int, decided: Join
+) -> None:
+    await conn.execute(
+        insert(story_members).values(
+            story_id=story_id,
+            issue_id=issue_id,
+            onset_ms=onset_ms,
+            joined_by=decided.joined_by,
+            named_source_id=decided.named,
+        )
+    )
+
+
+async def judge_began(conn: AsyncConnection, issue_ids: Collection[int], *, now_ms: int) -> int:
+    """Judge each issue at its present onset, earliest first, so that a cascade chains as it
+    unrolled; return how many joined or formed a story. An issue gone since is skipped."""
+    if not issue_ids:
+        return 0
+    rows = await conn.execute(_issue_query(now_ms).where(issues.c.id.in_(list(set(issue_ids)))))
+    began = sorted((_issue(row) for row in rows), key=lambda i: (i.onset_ms, i.id))
+    hosts = await _hosts(conn)
+    joined = 0
+    for issue in began:
+        if not issue.left_out and await _judge_one(conn, issue, hosts, now_ms):
+            joined += 1
+    return joined
+
+
+async def first_pass(conn: AsyncConnection, *, now_ms: int) -> int:
+    """Once after the upgrade that brought stories: judge the open issues that began in the last
+    day, so that the page has its stories at once."""
+    marked = await conn.scalar(select(settings.c.key).where(settings.c.key == FIRST_PASS_KEY))
+    if marked is None:
+        return 0
+    c = issues.c
+    ids = await conn.scalars(
+        select(c.id).where(c.status != _RESOLVED, c.onset_ms >= now_ms - LOOKBACK_MS)
+    )
+    joined = await judge_began(conn, list(ids), now_ms=now_ms)
+    await conn.execute(delete(settings).where(settings.c.key == FIRST_PASS_KEY))
+    return joined
+
+
+async def settle(conn: AsyncConnection, *, now_ms: int) -> None:
+    """Mark a story over once no issue whose story it is remains open, and open again one whose
+    issue the owner reopened."""
+    s = stories.c
+    open_member = (
+        select(story_members.c.story_id)
+        .join(issues, _current())
+        .where(story_members.c.story_id == s.id, issues.c.status != _RESOLVED)
+        .exists()
+    )
+    await conn.execute(
+        update(stories).where(s.resolved_ms.is_(None), ~open_member).values(resolved_ms=now_ms)
+    )
+    await conn.execute(
+        update(stories).where(s.resolved_ms.is_not(None), open_member).values(resolved_ms=None)
+    )
+
+
+def over_before(before_ms: int) -> Any:
+    """The stories housekeeping deletes: over since before `before_ms`."""
+    s = stories.c
+    return select(s.id).where(s.resolved_ms.is_not(None), s.resolved_ms < before_ms)
+
+
+# --- reading -----------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class StoryMember:
+    issue_id: int
+    title: str
+    source: dict[str, Any]
+    stream: dict[str, Any] | None
+    joined_by: str
+    onset_ms: int
+    last_seen_ms: int
+    # The group of the Issues page the issue is in by its own state; None once resolved.
+    bucket: str | None
+    # Open and not set aside, so drawn in the story.
+    shown: bool
+    named: str | None = None
+
+
+@dataclass(frozen=True)
+class StoryView:
+    id: int
+    # The model's, when it wrote words and judged the members related; else the hub's.
+    title: str
+    hub_title: str
+    # The model's sentence of likely cause, written by a model and so shown only as text.
+    cause: str | None
+    began_ms: int
+    # The most urgent group of its shown members; None for a story with fewer than two shown.
+    group: str | None
+    hosts: list[str]
+    # The facts the rule's sentence is made of, over the members it tells of.
+    rule: dict[str, Any]
+    resolved_ms: int | None
+    members: list[StoryMember] = field(default_factory=list)
+
+
+def _member_query(now_ms: int) -> Any:
+    c, m = issues.c, story_members.c
+    named = sources.alias("named")
+    return (
+        select(
+            m.story_id,
+            m.joined_by,
+            c.id,
+            c.title,
+            c.topic,
+            c.source_id,
+            sources.c.name.label("source_name"),
+            c.stream_id,
+            streams.c.name.label("stream_name"),
+            c.onset_ms,
+            c.last_seen_ms,
+            case((c.status == _RESOLVED, None), else_=bucket_case(now_ms)).label("bucket"),
+            named.c.name.label("named"),
+        )
+        .join(issues, _current())
+        .join(sources, sources.c.id == c.source_id)
+        .outerjoin(streams, streams.c.id == c.stream_id)
+        .outerjoin(named, named.c.id == m.named_source_id)
+    )
+
+
+def _member(row: Any) -> StoryMember:
+    return StoryMember(
+        issue_id=row.id,
+        # The model's name for the problem where it gave one, as the pages name an issue.
+        title=row.topic or row.title,
+        source={"id": row.source_id, "name": row.source_name},
+        stream=None if row.stream_id is None else {"id": row.stream_id, "name": row.stream_name},
+        joined_by=row.joined_by,
+        onset_ms=row.onset_ms,
+        last_seen_ms=row.last_seen_ms,
+        bucket=row.bucket,
+        shown=row.bucket in _SHOWN,
+        named=row.named,
+    )
+
+
+def _distinct(values: Iterable[str]) -> list[str]:
+    return list(dict.fromkeys(values))
+
+
+def rule_facts(members: Sequence[StoryMember]) -> dict[str, Any]:
+    """What the rule found, over `members` by onset: how many began together and within how
+    long, on which hosts, the host they all name, and each that joined late, how long after."""
+    together = [m for m in members if m.joined_by != "late"]
+    first = min(m.onset_ms for m in members)
+    names = {m.named for m in together}
+    return {
+        "together": len(together),
+        "within_ms": max(m.onset_ms for m in together) - min(m.onset_ms for m in together)
+        if together
+        else 0,
+        "began_ms": first,
+        "hosts": _distinct(m.source["name"] for m in together),
+        "named": next(iter(names)) if len(names) == 1 else None,
+        "late": [
+            {"issue_id": m.issue_id, "title": m.title, "after_ms": m.onset_ms - first}
+            for m in members
+            if m.joined_by == "late"
+        ],
+    }
+
+
+def _view(row: Any, members: list[StoryMember]) -> StoryView:
+    members = sorted(members, key=lambda m: (m.onset_ms, m.issue_id))
+    shown = [m for m in members if m.shown]
+    told = shown if len(shown) >= 2 else members
+    hosts = _distinct(m.source["name"] for m in told)
+    hub_title = story_title(len(told), hosts) if told else ""
+    worded = row.title is not None and row.related is not False
+    group = (
+        min((m.bucket for m in shown if m.bucket), key=lambda b: _URGENCY[b])
+        if len(shown) >= 2
+        else None
+    )
+    return StoryView(
+        id=row.id,
+        title=row.title if worded else hub_title,
+        hub_title=hub_title,
+        cause=row.cause if worded and row.related else None,
+        began_ms=row.began_ms,
+        group=group,
+        hosts=hosts,
+        rule=rule_facts(told) if told else {},
+        resolved_ms=row.resolved_ms,
+        members=members,
+    )
+
+
+async def _views(conn: AsyncConnection, story_ids: Collection[int], now_ms: int) -> list[StoryView]:
+    if not story_ids:
+        return []
+    s = stories.c
+    rows = list(await conn.execute(select(stories).where(s.id.in_(list(story_ids)))))
+    found: dict[int, list[StoryMember]] = defaultdict(list)
+    for row in await conn.execute(
+        _member_query(now_ms).where(story_members.c.story_id.in_(list(story_ids)))
+    ):
+        found[row.story_id].append(_member(row))
+    return [_view(row, found[row.id]) for row in rows]
+
+
+async def list_stories(conn: AsyncConnection, *, now_ms: int) -> list[StoryView]:
+    """Every story with at least two members open and not set aside, the newest first."""
+    s = stories.c
+    open_ids = await conn.scalars(
+        select(story_members.c.story_id)
+        .join(issues, _current())
+        .join(stories, s.id == story_members.c.story_id)
+        .where(issues.c.status != _RESOLVED, s.resolved_ms.is_(None))
+        .group_by(story_members.c.story_id)
+        .having(func.count() >= 2)
+    )
+    views = [v for v in await _views(conn, list(open_ids), now_ms) if v.group is not None]
+    return sorted(views, key=lambda v: (-v.began_ms, -v.id))
+
+
+async def read_story(conn: AsyncConnection, story_id: int, *, now_ms: int) -> StoryView | None:
+    found = await _views(conn, [story_id], now_ms)
+    return found[0] if found else None
+
+
+@dataclass(frozen=True)
+class StoryRef:
+    id: int
+    # How many of its members are open and not set aside.
+    shown: int
+    title: str
+
+
+async def story_refs(
+    conn: AsyncConnection, issue_ids: Collection[int], *, now_ms: int
+) -> dict[int, StoryRef]:
+    """For each of `issue_ids` whose story has two or more members shown, that story."""
+    if not issue_ids:
+        return {}
+    of = await _story_of(conn, issue_ids)
+    views = {v.id: v for v in await _views(conn, set(of.values()), now_ms)}
+    refs = {}
+    for issue_id, story_id in of.items():
+        view = views.get(story_id)
+        if view is None or view.group is None:
+            continue
+        refs[issue_id] = StoryRef(view.id, sum(m.shown for m in view.members), view.title)
+    return refs

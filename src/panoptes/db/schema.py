@@ -16,6 +16,8 @@ every value in `secrets` are sealed under the hub's key (see crypto.py), so that
 database alone gives neither away.
 """
 
+from typing import Any
+
 from sqlalchemy import (
     JSON,
     BigInteger,
@@ -46,6 +48,15 @@ def _id() -> Column[int]:
 
 def _fk(target: str) -> ForeignKey:
     return ForeignKey(target, ondelete="CASCADE")
+
+
+def _latest_beginning(context: Any) -> int:
+    # A row written without an onset began when its episode did, or later if it got worse, as
+    # the upgrade to revision 0026 fills it.
+    values = context.get_current_parameters()
+    started = int(values["episode_started_ms"])
+    escalated = values.get("escalated_ms")
+    return started if escalated is None else max(started, int(escalated))
 
 
 sources = Table(
@@ -213,6 +224,9 @@ issues = Table(
     # hold can be let out then; the hours going leaves the issue as it was.
     Column("quiet_hours_id", Integer, ForeignKey("quiet_hours.id", ondelete="SET NULL")),
     Column("quiet_until_ms", BigInteger),
+    # When it last began, by the time of a line: what the rule of stories judges it by.
+    # The server's 0 is for a row written outside SQLAlchemy, which has none of the hub's writers.
+    Column("onset_ms", BigInteger, nullable=False, default=_latest_beginning, server_default="0"),
     Index("ix_issues_source_id_stream_id_key", "source_id", "stream_id", "key"),
     Index("ix_issues_lower_topic", text("lower(topic)")),
     # One issue for each key of a stream, and of a source as a whole, which has no stream.
@@ -237,6 +251,7 @@ issues = Table(
     Index("ix_issues_maintenance_id", "maintenance_id"),
     Index("ix_issues_quiet_hours_id", "quiet_hours_id"),
     Index("ix_issues_stream_id", "stream_id"),
+    Index("ix_issues_onset_ms", "onset_ms"),
     sqlite_autoincrement=True,
 )
 
@@ -739,4 +754,41 @@ facts = Table(
     Index("ix_facts_stream_id", "stream_id"),
     Index("ix_facts_suggestion_id", "suggestion_id"),
     sqlite_autoincrement=True,
+)
+
+# Two or more issues that began together by the rule of `pipeline/stories.py`. `title`, `cause`
+# and `related` are a model's words for it, null until written; `resolved_ms` is set once every
+# issue whose story it is has resolved, and housekeeping counts from it.
+stories = Table(
+    "stories",
+    metadata,
+    _id(),
+    Column("began_ms", BigInteger, nullable=False),
+    Column("title", Text),
+    Column("cause", Text),
+    Column("related", Boolean),
+    Column("written_ms", BigInteger),
+    # How many members the words were written for, so that a story that grew is worded again.
+    Column("written_members", Integer),
+    Column("tries", Integer, nullable=False, server_default="0"),
+    Column("resolved_ms", BigInteger),
+    Column("created_ms", BigInteger, nullable=False),
+    Index("ix_stories_resolved_ms", "resolved_ms"),
+    sqlite_autoincrement=True,
+)
+
+# An issue's place in a story for one onset. An issue's story is the one whose membership has its
+# present onset; one that began again since belongs to it no more.
+story_members = Table(
+    "story_members",
+    metadata,
+    Column("story_id", Integer, _fk("stories.id"), primary_key=True),
+    Column("issue_id", Integer, _fk("issues.id"), primary_key=True),
+    Column("onset_ms", BigInteger, primary_key=True),
+    # `together`, `names` or `late`.
+    Column("joined_by", Text, nullable=False),
+    # The host the members name, for the rule's words; the source going leaves the membership.
+    Column("named_source_id", Integer, ForeignKey("sources.id", ondelete="SET NULL")),
+    Index("ix_story_members_issue_id", "issue_id"),
+    Index("ix_story_members_named_source_id", "named_source_id"),
 )

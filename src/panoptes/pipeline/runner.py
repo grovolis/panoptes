@@ -69,7 +69,7 @@ from panoptes.sources.base import (
     StreamInfo,
     UsesSettings,
 )
-from panoptes.store import maintenance, quiet_hours
+from panoptes.store import maintenance, quiet_hours, stories
 from panoptes.store import pipeline as store
 from panoptes.store.model import link_calls
 from panoptes.store.notify import get_notification_settings
@@ -169,6 +169,8 @@ class _Tally:
     clock_behind: int = 0
     problems_not_recorded: int = 0
     errors: list[str] = field(default_factory=list)
+    # The issues that began in the pass, for the rule of stories to judge once all are read.
+    began: list[int] = field(default_factory=list)
     triage: TriageTally | None = None
     tidy: TidyTally | None = None
 
@@ -190,6 +192,7 @@ class _Tally:
         self.clock_behind += other.clock_behind
         self.problems_not_recorded += other.problems_not_recorded
         self.errors += other.errors
+        self.began += other.began
 
 
 @dataclass
@@ -248,6 +251,8 @@ class _Group:
     level: Level | None = None
     count: int = 0
     latest_ms: int = 0
+    # The time of its first line in the batch, which is when its issue began if it begins now.
+    earliest_ms: int | None = None
     hours: Counter[int] = field(default_factory=Counter)
     # The context lines of the kept samples, by their place in the batch.
     context: dict[int, tuple[str, ...]] = field(default_factory=dict)
@@ -255,6 +260,8 @@ class _Group:
     def add(self, pick: _Pick, level: Level | None, keep_first: int) -> None:
         self.count += 1
         self.latest_ms = max(self.latest_ms, pick.at_ms)
+        if self.earliest_ms is None or pick.at_ms < self.earliest_ms:
+            self.earliest_ms = pick.at_ms
         self.hours[_hour(pick.at_ms)] += 1
         if level is not None and (self.level is None or level > self.level):
             self.level = level
@@ -320,6 +327,7 @@ async def run_once(
         except Exception as exc:
             tally.errors.append(f"The run stopped early. {_sentence(exc, 'the run')}")
         if run is not None:
+            await _tell_stories(engine, tally, started_ms)
             # A pass cut short, by an error or by losing its lease, leaves its issues new for the
             # next pass to settle.
             tally.triage = await triage_pass(
@@ -361,6 +369,18 @@ async def run_once(
     return _summary(
         run_id, started_ms, finished_ms, tally, completed=completed and run_id is not None
     )
+
+
+async def _tell_stories(engine: AsyncEngine, tally: _Tally, now_ms: int) -> None:
+    """Judge what began in the pass once every source is read, since the rule groups issues across
+    hosts, and say which stories are over. A failure costs the pass its stories and nothing else."""
+    try:
+        async with engine.begin() as conn:
+            await stories.first_pass(conn, now_ms=now_ms)
+            await stories.judge_began(conn, tally.began, now_ms=now_ms)
+            await stories.settle(conn, now_ms=now_ms)
+    except Exception as exc:
+        tally.errors.append(f"Stories were not told. {_sentence(exc, 'the stories')}")
 
 
 async def _plan_alerts(engine: AsyncEngine, run: _Run, now_ms: int, tally: _Tally) -> bool:
@@ -1307,6 +1327,8 @@ async def _observe_issue(
         occurrences=group.count,
         last_hour_count=this_hour,
         policy=run.policy,
+        # A finding of a source's own has no line of its own, so it begins at the pass.
+        first_line_ms=group.earliest_ms if key.kind == "log" else None,
     )
     observed = replace(observed, baseline_per_hour=rate)
     if stored is None:
@@ -1334,6 +1356,8 @@ async def _observe_issue(
         keep_recent=run.settings.samples_recent,
     )
     await store.add_transitions(conn, issue_id, run.now_ms, transitions)
+    if stored is None or observed.began_ms != stored.state.began_ms:
+        tally.began.append(issue_id)
     if _BEGAN.intersection(transitions):
         window_id = await maintenance.link_issue(
             conn, issue_id, source.id, run.now_ms, hard_rule=hard_rule
