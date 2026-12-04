@@ -451,8 +451,19 @@ def routine_entry(row: object) -> RoutineEntry | None:
         and routine_name_problem(name) is None
     ):
         return None
+    frame, offset = row.get("frame") or "local", row.get("learned_offset_minutes")
+    if frame not in ("local", "utc", "either") or (frame == "either") != isinstance(offset, int):
+        return None
     return RoutineEntry(
-        name, period, quiet.day_names(weekdays), quiet.clock_of(phase), tolerance, usual, on_miss
+        name,
+        period,
+        quiet.day_names(weekdays),
+        quiet.clock_of(phase),
+        tolerance,
+        usual,
+        on_miss,
+        frame,
+        offset if frame == "either" else None,
     )
 
 

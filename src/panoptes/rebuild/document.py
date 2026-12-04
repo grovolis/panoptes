@@ -104,6 +104,10 @@ ROUTINE_TOLERANCE = f"Must be a whole number of minutes from 1 to {MAX_TOLERANCE
 ROUTINE_USUAL = f"Must be a whole number of minutes from 1 to {DAY_MINUTES}."
 ROUTINE_ON_MISS = "Must be digest or alert."
 ROUTINE_ONE = "A stream has at most one routine."
+ROUTINE_CLOCK = "Must be local, utc or either."
+ROUTINE_OFFSET = (
+    "Must be a whole number of minutes from -720 to 840, given with clock either and only then."
+)
 
 PINS = ("alert", "digest", "ignore")
 HostKind = Literal["docker_local", "docker_agent", "home_assistant"]
@@ -132,6 +136,8 @@ _ROUTINE_FIELDS = (
     "tolerance_minutes",
     "usual_minutes",
     "on_miss",
+    "clock",
+    "offset_minutes",
 )
 _CLOCK = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]")
 _CHANNEL_FIELDS = ("name", "kind", "alerts", "digest", "notices", "enabled")
@@ -175,6 +181,10 @@ class RoutineEntry:
     tolerance_minutes: int
     usual_minutes: int
     on_miss: str
+    # `local` for the digest zone's clock, `utc`, or `either` with the zone's distance from UTC
+    # when it was learned, as `pipeline.routines` says.
+    clock: str = "local"
+    offset_minutes: int | None = None
 
 
 @dataclass(frozen=True)
@@ -314,6 +324,9 @@ def _stream_out(stream: StreamEntry) -> dict[str, object]:
                 "tolerance_minutes": r.tolerance_minutes,
                 "usual_minutes": r.usual_minutes,
                 "on_miss": r.on_miss,
+                # Left out for the zone's clock, so that such a file reads in an older Panoptes.
+                **({} if r.clock == "local" else {"clock": r.clock}),
+                **({} if r.offset_minutes is None else {"offset_minutes": r.offset_minutes}),
             }
             for r in stream.routines
         ]
@@ -648,7 +661,16 @@ def _routines(value: object, place: str, problems: _Problems) -> tuple[RoutineEn
         name, every, days = entry.get("name"), entry.get("every_minutes"), entry.get("days")
         at, tolerance = entry.get("at"), entry.get("tolerance_minutes")
         usual, on_miss = entry.get("usual_minutes"), entry.get("on_miss")
+        clock, offset = entry.get("clock", "local"), entry.get("offset_minutes")
         valid = True
+        if clock not in ("local", "utc", "either"):
+            problems.add(f"{where}.clock", ROUTINE_CLOCK)
+            valid = False
+        elif (clock == "either") != (offset is not None) or not (
+            offset is None or (type(offset) is int and -720 <= offset <= 840)
+        ):
+            problems.add(f"{where}.offset_minutes", ROUTINE_OFFSET)
+            valid = False
         if (sentence := routine_name_problem(name)) is not None:
             problems.add(f"{where}.name", sentence)
             valid = False
@@ -712,6 +734,8 @@ def _routines(value: object, place: str, problems: _Problems) -> tuple[RoutineEn
                     tolerance,
                     usual,
                     on_miss,
+                    str(clock),
+                    offset if isinstance(offset, int) else None,
                 )
             )
     return tuple(found)

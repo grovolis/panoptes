@@ -519,6 +519,8 @@ async def test_db_1_has_the_three_routines_of_the_hosts_reference(
         "weekdays": 127,
         "phase_minute": 19 * 60 + 10,
         "tolerance_minutes": 10,
+        "frame": "local",
+        "learned_offset_minutes": None,
     }
     assert [r["state"] for r in backup["runs"]] == ["ok"] * 6 + ["running"]
     assert backup["runs"][-1]["start_ms"] == MIDNIGHT + 19 * H + 10 * MIN + 11_000

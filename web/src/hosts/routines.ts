@@ -32,6 +32,10 @@ export type Schedule = {
   weekdays: number;
   phase_minute: number;
   tolerance_minutes: number;
+  // The clock its slots keep: the digest zone's, UTC's, or either until the
+  // next change of the clocks tells which. A UTC schedule's time is UTC's.
+  frame?: "local" | "utc" | "either";
+  learned_offset_minutes?: number | null;
 };
 
 export type RunState = "ok" | "late" | "missed" | "unknown" | "running";
@@ -91,7 +95,8 @@ export function cadence(s: Schedule): string {
   if (period < DAY_MINUTES)
     return period === 60 ? "every hour" : `every ${String(period / 60)} hours`;
   const about = s.tolerance_minutes > EXACT_MINUTES ? "about " : "";
-  const at = `at ${about}${clockOf(s.phase_minute)}`;
+  const utc = s.frame === "utc" ? " UTC" : "";
+  const at = `at ${about}${clockOf(s.phase_minute)}${utc}`;
   if (period === WEEK_MINUTES) {
     const day = Math.max(0, Math.round(Math.log2(s.weekdays)));
     return `${PLURALS[day] ?? ""} ${at}`;

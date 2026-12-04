@@ -72,6 +72,19 @@ describe("cadence", () => {
   });
 });
 
+test("a schedule kept by UTC's clock says so", () => {
+  const nightly = {
+    period_minutes: 1440,
+    weekdays: 127,
+    phase_minute: 2 * 60,
+    tolerance_minutes: 5,
+  };
+  expect(cadence({ ...nightly, frame: "utc" })).toBe(
+    "every night at 02:00 UTC",
+  );
+  expect(cadence({ ...nightly, frame: "either" })).toBe("every night at 02:00");
+});
+
 test("an overrun begins at three times the usual length and half an hour more", () => {
   expect(overrunAfter(40)).toBe(120 * MIN);
   expect(overrunAfter(5)).toBe(35 * MIN);

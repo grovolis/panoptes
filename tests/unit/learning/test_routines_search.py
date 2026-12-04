@@ -12,6 +12,7 @@ from panoptes.learning.routines import (
     circular_median,
     default_name,
     search,
+    search_frames,
     tolerance,
 )
 from panoptes.pipeline.bursts import Burst
@@ -234,3 +235,60 @@ def test_default_name() -> None:
 def test_window() -> None:
     assert W.first == date(2026, 11, 5)
     assert datetime.fromtimestamp(W.hi_ms / 1000, LONDON).date() == TODAY
+
+
+UTC_ZONE = ZoneInfo("UTC")
+
+
+def both(runs: list[Burst], today: date) -> History:
+    w = Window(LONDON, today)
+    return History(runs, frozenset(range(w.lo_ms - 2 * H, w.hi_ms + 2 * H, H)), [])
+
+
+def noon(day: date) -> int:
+    return local_ms(day, 12 * 60, LONDON)
+
+
+def test_a_job_kept_in_utc_learned_in_summer_could_keep_either_clock() -> None:
+    today = date(2026, 8, 20)
+    runs = daily(2 * 60, 30, w=Window(UTC_ZONE, today))
+    found = search_frames(both(runs, today), noon(today), LONDON)
+    assert found is not None
+    s = found.schedule
+    assert (s.frame, s.phase_minute, s.learned_offset_minutes) == ("either", 3 * 60, 60)
+    assert s.in_utc() == Schedule(1440, ALL_DAYS, 2 * 60, s.tolerance_minutes, "utc")
+    assert cadence(s) == "every night at 03:00"
+
+
+def test_a_job_kept_in_utc_across_a_change_of_the_clocks_keeps_utc() -> None:
+    today = date(2026, 11, 5)
+    runs = daily(2 * 60, 30, w=Window(UTC_ZONE, today))
+    found = search_frames(both(runs, today), noon(today), LONDON)
+    assert found is not None
+    s = found.schedule
+    assert (s.frame, s.phase_minute, s.learned_offset_minutes) == ("utc", 2 * 60, None)
+    assert found.hits == 14
+    assert cadence(s) == "every night at 02:00 UTC"
+
+
+def test_a_job_kept_by_the_zones_clock_across_a_change_keeps_the_zones() -> None:
+    today = date(2026, 11, 5)
+    runs = daily(3 * 60 + 30, 1, w=Window(LONDON, today))
+    found = search_frames(both(runs, today), noon(today), LONDON)
+    assert found is not None
+    assert (found.schedule.frame, found.schedule.phase_minute) == ("local", 210)
+
+
+def test_a_zone_that_never_changes_its_clocks_keeps_its_own() -> None:
+    tokyo = ZoneInfo("Asia/Tokyo")
+    today = date(2026, 8, 20)
+    w = Window(tokyo, today)
+    runs = daily(2 * 60, 30, w=w)
+    found = search_frames(history(runs, w=w), local_ms(today, 12 * 60, tokyo), tokyo)
+    assert found is not None
+    assert found.schedule.frame == "local"
+
+
+def test_a_weekly_schedule_by_utcs_clock_may_fall_on_the_day_before() -> None:
+    monday_early = Schedule(10080, 1 << 0, 30, 5, "either", 60)
+    assert monday_early.in_utc() == Schedule(10080, 1 << 6, 23 * 60 + 30, 5, "utc")

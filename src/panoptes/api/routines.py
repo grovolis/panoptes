@@ -40,7 +40,7 @@ CHOICE = "Must be digest or alert."
 router = APIRouter()
 
 
-def _schedule(s: Schedule) -> dict[str, int]:
+def _schedule(s: Schedule) -> dict[str, int | str | None]:
     return s.as_dict()
 
 

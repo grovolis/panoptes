@@ -1,8 +1,9 @@
 """Routines as the hub keeps them: the producer that offers them, accepting and undoing, and the
 routes the Hosts panel reads and changes them through."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 import sqlalchemy as sa
@@ -13,6 +14,7 @@ from accounts import Clock, Owner, csrf_headers, sign_in
 from panoptes.db import schema
 from panoptes.learning.routines import KIND, ROUTINES, SKIPPED
 from panoptes.pipeline.bursts import WHOLE, Gather
+from panoptes.pipeline.routines import Schedule, local_ms
 from panoptes.store import routines as routine_store
 from panoptes.store.bursts import add_bursts
 from panoptes.store.notify import set_notification_settings
@@ -106,6 +108,8 @@ async def test_a_job_every_evening_is_offered_and_accepting_watches_it(
         "weekdays": 127,
         "phase_minute": 19 * 60 + 10,
         "tolerance_minutes": 5,
+        "frame": "local",
+        "learned_offset_minutes": None,
     }
     assert (row.source_id, row.stream_id) == (source, stream)
     decided = await accept(engine, row.id, row.revision, seed.now_ms)
@@ -224,6 +228,8 @@ async def test_the_hosts_panel_reads_routines_with_runs_and_those_offered(
         "weekdays": 127,
         "phase_minute": 19 * 60 + 10,
         "tolerance_minutes": 10,
+        "frame": "local",
+        "learned_offset_minutes": None,
     }
     # Only the runs since the page's first day; the last run that began, however long ago.
     assert [r["state"] for r in one["runs"]] == ["missed", "ok"]
@@ -357,3 +363,97 @@ async def test_a_weekly_job_is_offered_from_the_runs_the_passes_wrote(
     await produce(engine, now_ms)
     [row] = await suggested(engine)
     assert row.title == "Learn Archive as a routine, Wednesdays at 11:00"
+
+
+LONDON = ZoneInfo("Europe/London")
+
+
+def utc_ms(year: int, month: int, day: int, hour: int = 0, minute: int = 0) -> int:
+    return int(datetime(year, month, day, hour, minute, tzinfo=UTC).timestamp() * 1000)
+
+
+async def daily_runs(seed: Seed, stream: int, starts: list[int]) -> None:
+    async with seed.engine.begin() as conn:
+        await conn.execute(
+            sa.insert(schema.bursts),
+            [
+                {
+                    "stream_id": stream,
+                    "fingerprint": "",
+                    "start_ms": start,
+                    "end_ms": start + 20 * MIN,
+                    "lines": 50,
+                }
+                for start in starts
+            ],
+        )
+
+
+async def read_whole(seed: Seed, stream: int, lo_ms: int, hi_ms: int) -> None:
+    async with seed.engine.begin() as conn:
+        await conn.execute(
+            sa.insert(schema.stream_read_hours),
+            [{"stream_id": stream, "hour_ms": h} for h in range(lo_ms - lo_ms % H, hi_ms, H)],
+        )
+
+
+async def judge(seed: Seed, stream: int, now_ms: int, zone: Any = LONDON) -> list[str]:
+    async with seed.engine.begin() as conn:
+        await routine_store.judge_stream(conn, stream, now_ms, zone)
+        return list(await conn.scalars(sa.select(schema.routine_runs.c.state)))
+
+
+async def test_a_job_kept_in_utc_learned_in_summer_is_not_missed_after_the_clocks_go_back(
+    engine: AsyncEngine, seed: Seed
+) -> None:
+    async with engine.begin() as conn:
+        await set_notification_settings(conn, {"digest_timezone": "Europe/London"})
+    source = await seed.source("db-1")
+    stream = await seed.stream(source, "backup", last_event_ms=None)
+    first, learned = utc_ms(2026, 7, 20), utc_ms(2026, 8, 20, 12)
+    await read_whole(seed, stream, first - DAY, utc_ms(2026, 11, 10))
+    await daily_runs(seed, stream, [utc_ms(2026, 7, 20, 2) + n * DAY for n in range(31)])
+    await produce(engine, learned)
+    [row] = await suggested(engine)
+    assert row.title == "Learn Backup as a routine, every night at 03:00"
+    assert (row.proposal["frame"], row.proposal["learned_offset_minutes"]) == ("either", 60)
+    assert (await accept(engine, row.id, row.revision, learned)).outcome is Outcome.DONE
+    # It keeps 02:00 by UTC's clock, through the change on 25 October.
+    await daily_runs(seed, stream, [utc_ms(2026, 8, 20, 2) + n * DAY for n in range(1, 80)])
+    states = await judge(seed, stream, utc_ms(2026, 11, 3, 12))
+    assert states and "missed" not in states
+    async with engine.connect() as conn:
+        routine = await routine_store.for_stream(conn, stream)
+    assert routine is not None
+    s = routine.schedule
+    assert (s.frame, s.phase_minute, s.learned_offset_minutes) == ("utc", 2 * 60, None)
+    # The digest's zone changing does not move a routine kept in UTC.
+    async with engine.begin() as conn:
+        await set_notification_settings(conn, {"digest_timezone": "Asia/Tokyo"})
+    states = await judge(seed, stream, utc_ms(2026, 11, 7, 12), ZoneInfo("Asia/Tokyo"))
+    assert len(states) == 12 and set(states) == {"ok"}
+
+
+async def test_a_job_kept_by_the_zones_clock_is_not_missed_across_the_change(
+    engine: AsyncEngine, seed: Seed
+) -> None:
+    source = await seed.source("db-1")
+    stream = await seed.stream(source, "backup", last_event_ms=None)
+    days = [date(2026, 10, 15) + timedelta(days=n) for n in range(20)]
+    await daily_runs(seed, stream, [local_ms(day, 3 * 60 + 30, LONDON) for day in days])
+    await read_whole(seed, stream, utc_ms(2026, 10, 14), utc_ms(2026, 11, 5))
+    async with engine.begin() as conn:
+        await routine_store.create(
+            conn,
+            source_id=source,
+            stream_id=stream,
+            name="Backup",
+            schedule=Schedule(1440, 127, 3 * 60 + 30, 5),
+            usual_minutes=20,
+            long_minutes=20,
+            origin="owner",
+            now_ms=utc_ms(2026, 10, 21),
+        )
+    states = await judge(seed, stream, utc_ms(2026, 10, 28, 12))
+    states = await judge(seed, stream, utc_ms(2026, 11, 3, 12))
+    assert len(states) == 14 and set(states) == {"ok"}

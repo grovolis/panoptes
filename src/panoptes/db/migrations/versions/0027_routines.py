@@ -69,6 +69,8 @@ def upgrade() -> None:
         sa.Column("weekdays", sa.Integer(), nullable=False),
         sa.Column("phase_minute", sa.Integer(), nullable=False),
         sa.Column("tolerance_minutes", sa.Integer(), nullable=False),
+        sa.Column("frame", sa.Text(), nullable=False, server_default="local"),
+        sa.Column("learned_offset_minutes", sa.Integer()),
         sa.Column("usual_minutes", sa.Integer(), nullable=False),
         sa.Column("long_minutes", sa.Integer(), nullable=False),
         sa.Column("on_miss", sa.Text(), nullable=False),

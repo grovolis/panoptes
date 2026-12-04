@@ -821,11 +821,12 @@ bursts = Table(
 )
 
 # A job that logs on a schedule, watched once the owner accepted it. Slots fall at `phase_minute`
-# minutes after midnight in the digest's time zone, and every `period_minutes` after that within
-# the day when the period is under a day, on the days `weekdays` holds (a bit set with Monday as
-# bit 0); a weekly routine has a period of 10080 and one day. `fingerprint` is empty for a
-# routine of the stream as a whole. `on_miss` is `digest` or `alert`, `origin` `suggestion` or
-# `owner`; `judged_ms` is the end of the latest slot the pass has judged.
+# minutes after midnight by the clock `frame` names (the digest's time zone or UTC), and every
+# `period_minutes` after that within the day when the period is under a day, on the days
+# `weekdays` holds (a bit set with Monday as bit 0); a weekly routine has a period of 10080 and
+# one day. `fingerprint` is empty for a routine of the stream as a whole. `on_miss` is `digest`
+# or `alert`, `origin` `suggestion` or `owner`; `judged_ms` is the end of the latest slot the
+# pass has judged.
 routines = Table(
     "routines",
     metadata,
@@ -839,6 +840,9 @@ routines = Table(
     Column("weekdays", Integer, nullable=False),
     Column("phase_minute", Integer, nullable=False),
     Column("tolerance_minutes", Integer, nullable=False),
+    # `local`, `utc` or `either`, as `pipeline.routines` says.
+    Column("frame", Text, nullable=False, server_default="local"),
+    Column("learned_offset_minutes", Integer),
     Column("usual_minutes", Integer, nullable=False),
     Column("long_minutes", Integer, nullable=False),
     Column("on_miss", Text, nullable=False),

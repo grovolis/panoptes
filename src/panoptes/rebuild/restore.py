@@ -447,6 +447,8 @@ def _held(entry: RoutineEntry) -> dict[str, object]:
             quiet.weekdays_of(entry.days),
             quiet.start_minute_of(entry.at),
             entry.tolerance_minutes,
+            entry.clock,
+            entry.offset_minutes,
         ),
         entry.usual_minutes,
         entry.on_miss,

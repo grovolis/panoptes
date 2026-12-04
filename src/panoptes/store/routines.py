@@ -1,7 +1,7 @@
 """The routines the owner accepted, their judged runs, and the ones offered on the Learning page."""
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, tzinfo
 from statistics import median
 from typing import Any
@@ -24,10 +24,15 @@ from panoptes.db.schema import (
 from panoptes.pipeline.bursts import WHOLE, Burst
 from panoptes.pipeline.lifecycle import Status
 from panoptes.pipeline.routines import (
+    EITHER,
+    LOCAL,
+    UTC_FRAME,
     Outcome,
     Schedule,
     deadline_ms,
+    hit,
     judge_slot,
+    schedule_of,
     settle_running,
 )
 from panoptes.store.needs import needs_filter, rank
@@ -68,9 +73,7 @@ def _routine(row: Any) -> Routine:
         stream_id=row.stream_id,
         fingerprint=row.fingerprint,
         name=row.name,
-        schedule=Schedule(
-            row.period_minutes, row.weekdays, row.phase_minute, row.tolerance_minutes
-        ),
+        schedule=schedule_of(row._mapping),
         usual_minutes=row.usual_minutes,
         long_minutes=row.long_minutes,
         on_miss=row.on_miss,
@@ -242,13 +245,7 @@ async def offered(conn: AsyncConnection, source_id: int) -> list[Offered]:
     found = []
     for row in rows:
         try:
-            p = row.proposal
-            schedule = Schedule(
-                int(p["period_minutes"]),
-                int(p["weekdays"]),
-                int(p["phase_minute"]),
-                int(p["tolerance_minutes"]),
-            )
+            schedule = schedule_of(row.proposal)
             name = str(row.evidence["name"])
         except KeyError, TypeError, ValueError:
             continue
@@ -402,23 +399,53 @@ async def judge_stream(
         return not any(a <= end and (z is None or z >= start) for a, z in away)
 
     judged = []
-    today = datetime.fromtimestamp(now_ms / 1000, zone).date()
     for routine in found:
         schedule = routine.schedule
-        first_day = datetime.fromtimestamp((since[routine.id] - _DAY_MS) / 1000, zone).date()
+        clock = schedule.zone(zone)
+        today = datetime.fromtimestamp(now_ms / 1000, clock).date()
+        first_day = datetime.fromtimestamp((since[routine.id] - _DAY_MS) / 1000, clock).date()
         tolerance = schedule.tolerance_minutes * _MIN_MS
         outcomes = []
-        for slot in schedule.slots(first_day, today, zone):
-            if deadline_ms(schedule, slot) <= since[routine.id] or slot - tolerance > now_ms:
+        settled: str | None = None
+        for slot in schedule.slots(first_day, today, clock):
+            other = schedule.other_slot(slot, zone)
+            due = max(deadline_ms(schedule, s) for s in (slot, other or slot))
+            if due <= since[routine.id] or min(slot, other or slot) - tolerance > now_ms:
                 continue
             outcome = judge_slot(schedule, routine.usual_minutes, slot, runs, now_ms, readable)
+            if other is not None:
+                # The clocks have changed since the schedule was learned, and the clock its run
+                # keeps is the one whose slot it filled.
+                by_utc = judge_slot(schedule, routine.usual_minutes, other, runs, now_ms, readable)
+                if hit(by_utc) and not hit(outcome):
+                    outcome, settled = by_utc, UTC_FRAME
+                elif hit(outcome) and by_utc.state == "missed":
+                    settled = LOCAL
             # A slot still open is recorded once its run has begun, so that a run going far
             # longer than usual is told before the slot would have been missed.
-            if deadline_ms(schedule, slot) <= now_ms or outcome.start_ms is not None:
+            if due <= now_ms or outcome.start_ms is not None:
                 outcomes.append(outcome)
         await _record(conn, routine, outcomes, runs, now_ms)
+        if settled is not None and schedule.frame == EITHER:
+            routine = await _settle_frame(conn, routine, settled)
         judged.append(await _now(conn, routine, row.name, runs))
     return judged
+
+
+async def _settle_frame(conn: AsyncConnection, routine: Routine, frame: str) -> Routine:
+    schedule = routine.schedule
+    kept = (
+        schedule.in_utc()
+        if frame == UTC_FRAME
+        else Schedule(
+            schedule.period_minutes,
+            schedule.weekdays,
+            schedule.phase_minute,
+            schedule.tolerance_minutes,
+        )
+    )
+    await conn.execute(update(routines).where(routines.c.id == routine.id).values(**kept.as_dict()))
+    return replace(routine, schedule=kept)
 
 
 async def _record(
@@ -540,12 +567,7 @@ async def create_held(
         source_id=source_id,
         stream_id=stream_id,
         name=str(row["name"]),
-        schedule=Schedule(
-            int(row["period_minutes"]),
-            int(row["weekdays"]),
-            int(row["phase_minute"]),
-            int(row["tolerance_minutes"]),
-        ),
+        schedule=schedule_of(row),
         usual_minutes=usual,
         long_minutes=usual,
         origin="owner",

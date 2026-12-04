@@ -1271,6 +1271,8 @@ def test_migration_0027_adds_bursts_and_routines_and_downgrading_removes_them(
             "weekdays",
             "phase_minute",
             "tolerance_minutes",
+            "frame",
+            "learned_offset_minutes",
             "usual_minutes",
             "long_minutes",
             "on_miss",

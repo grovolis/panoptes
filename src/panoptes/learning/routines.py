@@ -10,8 +10,8 @@ import bisect
 import math
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass
-from datetime import date, datetime, timedelta, tzinfo
+from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from statistics import median
 from typing import Any
 
@@ -25,11 +25,14 @@ from panoptes.pipeline.bursts import WHOLE, Burst
 from panoptes.pipeline.routines import (
     ALL_DAYS,
     DAY_MINUTES,
+    EITHER,
+    UTC_FRAME,
     WEEK_MINUTES,
     WEEKDAYS,
     Schedule,
     ended,
     local_ms,
+    schedule_of,
 )
 from panoptes.store import routines as routine_store
 from panoptes.store.notify import get_notification_settings
@@ -272,6 +275,51 @@ def search(history: History, w: Window) -> Found | None:
     return None
 
 
+def _offsets(w: Window, now_ms: int) -> set[int]:
+    """The digest zone's distances from UTC, in minutes, over the window and now."""
+    times = [local_ms(w.first + timedelta(days=d), 0, w.zone) for d in range(DAYS + 1)]
+    found = set()
+    for ms in [*times, now_ms]:
+        offset = datetime.fromtimestamp(ms / 1000, w.zone).utcoffset() or timedelta()
+        found.add(round(offset.total_seconds() / 60))
+    return found
+
+
+def _keeps_one_distance(zone: tzinfo, now_ms: int) -> bool:
+    """Whether the zone keeps the same distance from UTC all year, as UTC itself does, so that
+    its clock and UTC's never part."""
+    year = datetime.fromtimestamp(now_ms / 1000, zone).year
+    winter, summer = (datetime(year, month, 1, tzinfo=zone).utcoffset() for month in (1, 7))
+    return winter == summer
+
+
+def search_frames(history: History, now_ms: int, zone: tzinfo) -> Found | None:
+    """The schedule that fits better by the digest zone's clock or by UTC's, the zone's on a tie.
+    A job's container keeps one or the other, and only a change of the clocks within the window
+    tells which: with none, a daily or weekly fit is kept as `either`, so that judging can tell
+    after the next change."""
+    local = search(history, window(now_ms, zone))
+    if _keeps_one_distance(zone, now_ms):
+        return local
+    by_utc = search(history, window(now_ms, UTC))
+    if by_utc is not None:
+        by_utc = replace(by_utc, schedule=replace(by_utc.schedule, frame=UTC_FRAME))
+    if local is None or (
+        by_utc is not None and (by_utc.strength, by_utc.hits) > (local.strength, local.hits)
+    ):
+        return by_utc
+    offsets = _offsets(window(now_ms, zone), now_ms)
+    if (
+        by_utc is not None
+        and (by_utc.strength, by_utc.hits) == (local.strength, local.hits)
+        and local.schedule.period_minutes >= DAY_MINUTES
+        and len(offsets) == 1
+    ):
+        schedule = replace(local.schedule, frame=EITHER, learned_offset_minutes=offsets.pop())
+        return replace(local, schedule=schedule)
+    return local
+
+
 def clock(minute: int) -> str:
     return f"{minute // 60:02d}:{minute % 60:02d}"
 
@@ -292,7 +340,8 @@ def cadence(schedule: Schedule) -> str:
     if period < DAY_MINUTES:
         return "every hour" if period == 60 else f"every {period // 60} hours"
     about = "about " if schedule.tolerance_minutes > EXACT_MINUTES else ""
-    at = f"at {about}{clock(schedule.phase_minute)}"
+    utc = " UTC" if schedule.frame == UTC_FRAME else ""
+    at = f"at {about}{clock(schedule.phase_minute)}{utc}"
     if period == WEEK_MINUTES:
         return f"{_PLURALS[schedule.weekdays.bit_length() - 1]} {at}"
     if schedule.weekdays == WEEKDAYS:
@@ -318,7 +367,8 @@ def _proposed(stream_id: int, source_id: int, stream_name: str, found: Found) ->
             "could be judged in"
         )
         when = (
-            f"It began within {s.tolerance_minutes} minutes of {clock(s.phase_minute)} on "
+            f"It began within {s.tolerance_minutes} minutes of {clock(s.phase_minute)}"
+            f"{' UTC' if s.frame == UTC_FRAME else ''} on "
             f"{found.hits} of {span}"
         )
     usual = found.usual_minutes
@@ -425,6 +475,8 @@ class Routines:
                 return Produced(skipped=SKIPPED)
             zone = await _zone(conn)
             w = window(now_ms, zone)
+            by_utc = window(now_ms, UTC)
+            lo_ms, hi_ms = min(w.lo_ms, by_utc.lo_ms), max(w.hi_ms, by_utc.hi_ms)
             s, b = streams.c, bursts.c
             rows = (
                 await conn.execute(
@@ -433,18 +485,18 @@ class Routines:
                         _in_scope(),
                         or_(
                             exists().where(
-                                b.stream_id == s.id, b.fingerprint == WHOLE, b.start_ms >= w.lo_ms
+                                b.stream_id == s.id, b.fingerprint == WHOLE, b.start_ms >= lo_ms
                             ),
-                            s.burst_start_ms >= w.lo_ms,
+                            s.burst_start_ms >= lo_ms,
                         ),
                     )
                     .order_by(s.id)
                 )
             ).all()
-            history = await read_history(conn, [r.id for r in rows], w.lo_ms, w.hi_ms, now_ms)
+            history = await read_history(conn, [r.id for r in rows], lo_ms, hi_ms, now_ms)
         proposed = []
         for stream_id, source_id, name in rows:
-            found = search(history[stream_id], w)
+            found = search_frames(history[stream_id], now_ms, zone)
             if found is not None:
                 proposed.append(_proposed(stream_id, source_id, name, found))
         async with engine.begin() as conn:
@@ -474,12 +526,7 @@ class AcceptRoutine:
             source_id=found.source_id,
             stream_id=stream_id,
             name=default_name(found.name),
-            schedule=Schedule(
-                int(p["period_minutes"]),
-                int(p["weekdays"]),
-                int(p["phase_minute"]),
-                int(p["tolerance_minutes"]),
-            ),
+            schedule=schedule_of(p),
             usual_minutes=int(e["usual_minutes"]),
             long_minutes=int(e["long_minutes"]),
             origin="suggestion",
