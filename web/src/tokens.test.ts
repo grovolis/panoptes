@@ -9,6 +9,8 @@ import { DELETED_CLASSES } from "./test-helpers";
 
 const TOKENS = {
   page: ["#f6f6f7", "#0a0b0d"],
+  // The sidebar's ground, a step off the page's.
+  rail: ["#f0f1f3", "#0d0e10"],
   surface: ["#ffffff", "#121316"],
   raised: ["#ffffff", "#181a1e"],
   sunk: ["#f0f1f3", "#0e0f12"],
@@ -123,6 +125,11 @@ const FLOORS: [string, string, number][] = [
       [fg, "sunk", 4.5],
     ],
   ),
+  // The sidebar: its words, the current page's on its raised ground, and the
+  // count of what needs the owner.
+  ["ink", "rail", 4.5],
+  ["ink2", "rail", 4.5],
+  ["ink", "raised", 4.5],
   ["amber", "amber-wash", 4.5],
   ...["obs", "error", "warning"].flatMap((type): [string, string, number][] => [
     [`type-${type}`, "surface", 4.5],
@@ -525,11 +532,7 @@ test("controls take their type longhand and inherit the root's features", () => 
   // The font shorthand, the browsers' own for buttons and inputs included,
   // sets ss01 and the tabular figures back to normal.
   for (const rule of rules(css)) {
-    if (
-      !rule.selectors.some((s) =>
-        /^(\.menu-button|\.btn|\.input|\.tok)$/.test(s),
-      )
-    )
+    if (!rule.selectors.some((s) => /^(\.btn|\.input|\.tok)$/.test(s)))
       continue;
     expect(rule.body, rule.selectors.join(", ")).not.toMatch(/(^|[\s;])font:/);
   }

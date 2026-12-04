@@ -1,16 +1,10 @@
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/preact";
+import { act, render, screen, within } from "@testing-library/preact";
 import { afterEach, expect, test, vi } from "vitest";
 
 import type { RunTiming } from "./run";
 import { Bare, type Section, Shell } from "./shell";
 import style from "./style.css?raw";
-import { healthy, stubApi } from "./test-helpers";
+import { deletedClassesIn, healthy, stubApi } from "./test-helpers";
 import { PageHead } from "./ui";
 
 afterEach(() => {
@@ -83,10 +77,27 @@ const LINKS: [string, string][] = [
   ["Settings", "/settings"],
 ];
 
-test("the top bar's navigation has the seven pages in order, then Settings", () => {
+function rail(): HTMLElement {
+  const found = document.querySelector<HTMLElement>("header.rail");
+  if (found === null) throw new Error("the page has no sidebar");
+  return found;
+}
+
+test("the sidebar holds the brand, the navigation and the time to the next read, in that order", () => {
   renderShell({ needs: 0 });
-  const bar = screen.getByRole("banner");
-  const main = within(bar).getByRole("navigation", { name: "Main" });
+  const side = screen.getByRole("banner");
+  expect(side).toBe(rail());
+  expect(Array.from(side.children).map((child) => child.className)).toEqual([
+    "brand",
+    "rail-nav",
+    "rail-foot",
+  ]);
+  expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
+});
+
+test("the sidebar's navigation has the eight pages in order, Settings last", () => {
+  renderShell({ needs: 0 });
+  const main = within(rail()).getByRole("navigation", { name: "Main" });
   expect(
     within(main)
       .getAllByRole("link")
@@ -94,10 +105,12 @@ test("the top bar's navigation has the seven pages in order, then Settings", () 
   ).toEqual(LINKS);
   expect(screen.getAllByRole("navigation")).toHaveLength(1);
   expect(screen.queryByText("Configure")).not.toBeInTheDocument();
-  expect(within(main).getByRole("link", { name: "Settings" })).toHaveClass(
-    "settings-link",
-  );
-  expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
+});
+
+test("there is no Menu button and no sheet, since the bar scrolls on a phone", () => {
+  renderShell();
+  expect(screen.queryByRole("button", { name: "Menu" })).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 test("the current page is marked, and Settings is current under Settings", () => {
@@ -133,40 +146,7 @@ test("the count beside Issues is what needs attention, and none shows at nought"
   );
 });
 
-test("the bar gives way to the Menu button under 820 px", () => {
-  const css = style.replace(/\s+/g, " ");
-  const narrow = css.slice(css.indexOf("@media (max-width: 819px)"));
-  expect(narrow).toContain("@media (max-width: 819px)");
-  expect(narrow).toMatch(/\.topbar nav \{ display: none;/);
-  expect(narrow).toMatch(/\.topbar \.menu-button \{ display: inline-flex;/);
-  expect(css).toMatch(/\.topbar \.menu-button \{ display: none;/);
-});
-
-test("the sheet closes when the bar comes back at 820 px", () => {
-  const listeners: ((event: Event) => void)[] = [];
-  const queries: string[] = [];
-  const wide = {
-    matches: false,
-    addEventListener: (_: string, fn: (event: Event) => void) => {
-      listeners.push(fn);
-    },
-    removeEventListener: () => undefined,
-  };
-  vi.stubGlobal("matchMedia", (query: string) => {
-    queries.push(query);
-    return wide;
-  });
-  renderShell();
-  fireEvent.click(screen.getByRole("button", { name: "Menu" }));
-  expect(queries).toEqual(["(min-width: 820px)"]);
-  wide.matches = true;
-  for (const fn of listeners) fn(new Event("change"));
-  return vi.waitFor(() => {
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  });
-});
-
-test("the hub line is a footer after the page", async () => {
+test("the hub line is a footer after the page, beside the sidebar", async () => {
   renderShell();
   const foot = await vi.waitFor(footer);
   expect(await within(foot).findByText("0.1.0.dev0")).toBeInTheDocument();
@@ -176,64 +156,10 @@ test("the hub line is a footer after the page", async () => {
     page.compareDocumentPosition(foot) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
   expect(page).not.toContainElement(foot);
-});
-
-test("the phone menu opens, traps focus, closes on Escape and returns focus", async () => {
-  renderShell();
-  const menu = screen.getByRole("button", { name: "Menu" });
-  expect(menu).toHaveAttribute("aria-expanded", "false");
-  menu.focus();
-  fireEvent.click(menu);
-
-  const sheet = screen.getByRole("dialog", { name: "Menu" });
-  expect(menu).toHaveAttribute("aria-expanded", "true");
-  const nav = within(sheet).getByRole("navigation", { name: "Main" });
-  expect(within(nav).getByRole("link", { name: "Settings" })).toBeVisible();
-  const close = within(sheet).getByRole("button", { name: "Close" });
-  expect(close).toHaveFocus();
-  expect(
-    within(sheet)
-      .getAllByRole("link")
-      .map((link) => link.getAttribute("href")),
-  ).toEqual([
-    "/",
-    "/issues",
-    "/hosts",
-    "/logs",
-    "/digests",
-    "/ignore-rules",
-    "/learning",
-    "/settings",
-  ]);
-  await within(sheet).findByText("5 min");
-
-  // Tab from the last item comes round to the first, and back again.
-  const links = within(sheet).getAllByRole("link");
-  const last = links[links.length - 1];
-  if (last === undefined) throw new Error("the sheet has no links");
-  last.focus();
-  fireEvent.keyDown(last, { key: "Tab" });
-  expect(close).toHaveFocus();
-  fireEvent.keyDown(close, { key: "Tab", shiftKey: true });
-  expect(last).toHaveFocus();
-
-  fireEvent.keyDown(last, { key: "Escape" });
-  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  expect(menu).toHaveFocus();
-
-  fireEvent.click(menu);
-  fireEvent.click(screen.getByRole("button", { name: "Close" }));
-  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  expect(menu).toHaveFocus();
-});
-
-test("choosing a page in the phone menu goes there and closes the menu", () => {
-  renderShell();
-  fireEvent.click(screen.getByRole("button", { name: "Menu" }));
-  const sheet = screen.getByRole("dialog", { name: "Menu" });
-  fireEvent.click(within(sheet).getByRole("link", { name: "Logs" }));
-  expect(window.location.pathname).toBe("/logs");
-  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(rail()).not.toContainElement(foot);
+  // The page and its foot share the column to the right of the sidebar.
+  expect(page.parentElement).toBe(foot.parentElement);
+  expect(page.parentElement).toHaveClass("frame");
 });
 
 test("the foot leaves out what the hub could not give", async () => {
@@ -283,10 +209,8 @@ const RUN: RunTiming = {
 };
 
 function ring(): SVGCircleElement {
-  const found = screen
-    .getByRole("banner")
-    .querySelector<SVGCircleElement>("circle.run");
-  if (found === null) throw new Error("the bar has no read ring");
+  const found = rail().querySelector<SVGCircleElement>(".next-read circle.run");
+  if (found === null) throw new Error("the foot has no read ring");
   return found;
 }
 
@@ -294,28 +218,36 @@ function offset(): number {
   return Number(ring().getAttribute("stroke-dashoffset"));
 }
 
-test("the brand is the mark with the read ring at its centre, and the word", () => {
+test("the brand is the kit's eye with its disc, and the word", () => {
   renderShell();
-  const bar = screen.getByRole("banner");
-  const brand = bar.querySelector(".brand");
+  const brand = rail().querySelector(".brand");
   expect(brand).toHaveTextContent(/^Panoptes$/);
   const mark = brand?.querySelector("svg");
   expect(mark).toHaveAttribute("aria-hidden", "true");
-  expect(mark).toHaveAttribute("viewBox", "6 27 188 146");
+  expect(mark).toHaveAttribute("viewBox", "4 29 192 142");
+  expect(mark?.querySelectorAll("path")).toHaveLength(2);
+  // The read ring is the foot's, as the reference draws it, not the mark's.
+  expect(mark?.querySelector("circle")).toBeNull();
   expect(brand?.querySelector(".word")).toHaveTextContent("Panoptes");
-  // The ring is the mark's centre, so the bar holds one and only one.
-  expect(bar.querySelectorAll("circle.run")).toHaveLength(1);
-  expect(bar.querySelectorAll("circle.track")).toHaveLength(1);
-  expect(mark).toContainElement(ring());
-  expect(ring()).toHaveAttribute("pathLength", "100");
 });
 
-test("the bar counts down to the next read and the ring fills with the interval gone", () => {
+test("the logo in the sidebar goes to the Overview", () => {
+  renderShell();
+  const home = within(rail()).getByRole("link", { name: "Panoptes, Overview" });
+  expect(home).toHaveAttribute("href", "/");
+  expect(home.querySelector(".brand-mark")).not.toBeNull();
+});
+
+test("the foot counts down to the next read beside a ring that fills with the interval gone", () => {
   vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
   vi.setSystemTime(START);
   renderShell({ run: RUN });
-  const bar = screen.getByRole("banner");
-  expect(within(bar).getByText("Next read in 3:12")).toBeInTheDocument();
+  const foot = rail().querySelector<HTMLElement>(".rail-foot");
+  if (foot === null) throw new Error("the sidebar has no foot");
+  const next = within(foot).getByText("Next read in 3:12");
+  expect(next.closest(".next-read")).toContainElement(ring());
+  expect(rail().querySelectorAll("circle.run")).toHaveLength(1);
+  expect(ring()).toHaveAttribute("pathLength", "100");
   expect(offset()).toBeCloseTo(100 * (1 - 108 / 300), 1);
   expect(ring().closest("svg")).toHaveAttribute("aria-hidden", "true");
 });
@@ -335,53 +267,49 @@ test("the ring blinks while the hub reads and stops counting", async () => {
   vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
   vi.setSystemTime(START);
   renderShell({ run: RUN });
-  expect(ring().closest(".brand")).not.toHaveClass("reading");
+  expect(ring().closest(".next-read")).not.toHaveClass("reading");
   await act(() => {
     vi.advanceTimersByTime(193_000);
   });
   expect(screen.getByText("Reading your hosts")).toBeInTheDocument();
-  expect(ring().closest(".brand")).toHaveClass("reading");
+  expect(ring().closest(".next-read")).toHaveClass("reading");
   expect(offset()).toBe(0);
 });
 
-test("a timing more than an interval past due hides the label and empties the ring", async () => {
+test("a timing more than an interval past due leaves the foot empty", async () => {
   vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
   vi.setSystemTime(START);
   renderShell({ run: RUN });
   await act(() => {
     vi.advanceTimersByTime(192_000 + 301_000);
   });
-  expect(screen.getByRole("banner")).not.toHaveTextContent(/Next read|Reading/);
-  expect(offset()).toBe(100);
-  expect(ring().closest(".brand")).not.toHaveClass("reading");
+  expect(rail()).not.toHaveTextContent(/Next read|Reading/);
+  expect(document.querySelector(".next-read")).toBeNull();
 });
 
-test("with no run known the ring sits empty and there is no countdown", () => {
+test("with no run known there is no countdown and no ring", () => {
   renderShell();
-  expect(offset()).toBe(100);
-  expect(screen.getByRole("banner")).not.toHaveTextContent(/Next read|Reading/);
-  expect(document.querySelector(".read-label")).toBeNull();
+  expect(rail()).not.toHaveTextContent(/Next read|Reading/);
+  expect(document.querySelector(".next-read")).toBeNull();
+  expect(rail().querySelector("circle")).toBeNull();
 });
 
-test("the ring is amber only while something needs attention", () => {
-  const { rerender } = renderShell({ needs: 3 });
-  expect(ring().closest(".brand")).toHaveClass("attention");
-  rerender(
-    <Shell current="issues" needs={0}>
-      <PageHead title="Issues" />
-    </Shell>,
-  );
-  expect(ring().closest(".brand")).not.toHaveClass("attention");
+test("the ring stays in the ink while something needs attention, which the amber count says", () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  vi.setSystemTime(START);
+  renderShell({ needs: 3, run: RUN });
+  expect(ring().closest(".attention")).toBeNull();
+  expect(rail().querySelector(".needs-count")).toHaveTextContent("3");
 });
 
 test("the Learning item shows the open count without the attention state", () => {
   const { unmount } = renderShell({ needs: 0, suggestions: 4 });
   const learning = screen.getByRole("link", { name: "Learning 4 suggestions" });
-  const count = learning.querySelector(".tag");
+  const count = learning.querySelector(".nav-count");
   expect(count).toHaveTextContent(/^4$/);
+  expect(count).toHaveClass("calm");
   expect(count).not.toHaveClass("needs-count");
   expect(learning.closest(".attention")).toBeNull();
-  expect(ring().closest(".brand")).not.toHaveClass("attention");
   expect(document.title).not.toMatch(/\(4\)/);
   unmount();
   const one = renderShell({ needs: 0, suggestions: 1 });
@@ -395,10 +323,13 @@ test("the Learning item shows the open count without the attention state", () =>
   );
 });
 
-test("the needs count is a tag after Issues", () => {
+test("the needs count is the sidebar's amber count after Issues", () => {
   renderShell({ needs: 3 });
   const issues = screen.getByRole("link", { name: "Issues 3 need you" });
-  expect(issues.querySelector(".needs-count")).toHaveClass("tag");
+  const count = issues.querySelector(".needs-count");
+  expect(count).toHaveClass("nav-count");
+  expect(count).not.toHaveClass("tag");
+  expect(count).not.toHaveClass("calm");
 });
 
 test("the tab carries the count and its icon turns to the attention one", () => {
@@ -448,60 +379,80 @@ test("the tab's icons go back to the plain ones when the shell is gone", async (
   expect(ico).toHaveAttribute("href", "/favicon.ico");
 });
 
-test("the ring stops its blink under reduced motion and keeps its colours when forced", () => {
+test("the ring stops moving under reduced motion and keeps its colours when forced", () => {
   const css = style.replace(/\s+/g, " ");
-  expect(css).toMatch(/\.brand\.reading \.run \{ animation: [^}]*blink/);
+  expect(css).toMatch(/\.next-read\.reading \.run \{ animation: [^}]*blink/);
+  expect(css).toMatch(/\.next-read \.run \{[^}]*transition: stroke-dashoffset/);
   const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion"));
   expect(reduced).toMatch(/animation: none !important/);
+  expect(reduced).toMatch(/transition: none !important/);
   const forced = css.slice(css.indexOf("@media (forced-colors: active)"));
-  expect(forced).toMatch(/\.brand \.track \{ stroke: GrayText/);
-  expect(forced).toMatch(/\.brand\.attention \.run \{ stroke: CanvasText/);
-});
-
-test("the bar's contents sit in an inner wrapper, the bar itself staying full width", () => {
-  renderShell({ current: "issues" });
-  const bar = screen.getByRole("banner");
-  const inner = bar.querySelector(".topbar-in");
-  expect(inner).not.toBeNull();
-  expect(bar.children).toHaveLength(1);
-  expect(inner).toContainElement(bar.querySelector(".brand"));
-  expect(inner).toContainElement(screen.getAllByRole("navigation")[0] ?? null);
-  expect(inner).toContainElement(
-    bar.querySelector<HTMLElement>(".menu-button"),
+  expect(forced).toMatch(
+    /\.bare-bar \.brand \.track, \.next-read \.track \{ stroke: GrayText/,
   );
+  expect(forced).toMatch(/\.next-read \.run \{ stroke: CanvasText/);
 });
 
-test("the inner bar is capped at the page's width with the page's gutters", () => {
-  const css = style.replace(/\s+/g, " ");
-  const maxOf = (selector: string) =>
-    new RegExp(`${selector} \\{[^}]*max-width: (\\d+px)`).exec(css)?.[1];
-  expect(maxOf("\\.page")).toBe("1440px");
-  expect(maxOf("\\.topbar-in")).toBe(maxOf("\\.page"));
-  expect(maxOf("footer\\.hub")).toBe(maxOf("\\.page"));
-  expect(css).toMatch(/\.topbar-in \{[^}]*margin: 0 auto/);
-  expect(css).toMatch(/\.topbar-in \{[^}]*padding: 0 var\(--s4\)/);
-  expect(css).toMatch(
-    /@media \(min-width: 720px\) \{[^@]*\.topbar-in \{ padding: 0 var\(--s6\)/,
+// One rule's body, whitespace folded, from the first block that opens with
+// the selector; inside the given media block when one is named.
+function ruleOf(selector: string, media?: string): string {
+  const css = style.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ");
+  const scope = media === undefined ? css : css.slice(css.indexOf(media));
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const found = new RegExp(`(^|[}\\s])${escaped} \\{([^}]*)\\}`).exec(scope);
+  if (found === null) throw new Error(`no rule for ${selector}`);
+  return found[2] ?? "";
+}
+
+test("the sidebar is the reference's 224 px column, held in view as the page scrolls", () => {
+  const shell = ruleOf(".shell");
+  expect(shell).toMatch(/grid-template-columns: 224px minmax\(0, 1fr\);/);
+  // The reference's text is smoothed so; the pages outside the shell keep
+  // their own.
+  expect(shell).toMatch(/-webkit-font-smoothing: antialiased;/);
+  const side = ruleOf(".rail");
+  expect(side).toMatch(/position: sticky;/);
+  expect(side).toMatch(/height: 100vh;/);
+  expect(side).toMatch(/padding: 20px 12px 16px;/);
+  expect(side).toMatch(/background: var\(--rail\);/);
+  expect(side).toMatch(/border-right: 1px solid var\(--line\);/);
+  expect(ruleOf(".rail .brand-mark")).toMatch(/width: 26px;/);
+  expect(ruleOf(".rail-nav a")).toMatch(/padding: 7px 10px;/);
+  expect(ruleOf('.rail-nav a[aria-current="page"]')).toMatch(
+    /background: var\(--raised\);/,
   );
-  // The bar's own band holds no side padding, or the cap would not line up.
-  expect(css).not.toMatch(/\.topbar \{[^}]*padding/);
-  expect(css).not.toMatch(/max-width: 819px\) \{ \.topbar \{ padding/);
+  expect(ruleOf(".rail-foot")).toMatch(/margin-top: auto;/);
 });
 
-test("the logo in the top bar goes to the Overview", () => {
+test("below 860 px the sidebar is a bar across the top that scrolls sideways within itself", () => {
+  const narrow = "@media (max-width: 860px)";
+  const shell = ruleOf(".shell", narrow);
+  expect(shell).toMatch(/grid-template-columns: minmax\(0, 1fr\);/);
+  // A short page gives its spare height to the page, not to the bar.
+  expect(shell).toMatch(/grid-template-rows: auto 1fr;/);
+  const bar = ruleOf(".rail", narrow);
+  expect(bar).toMatch(/position: static;/);
+  expect(bar).toMatch(/flex-direction: row;/);
+  expect(bar).toMatch(/overflow-x: auto;/);
+  expect(bar).toMatch(/border-bottom: 1px solid var\(--line\);/);
+  expect(ruleOf(".rail-nav a", narrow)).toMatch(/white-space: nowrap;/);
+  expect(ruleOf(".rail-foot", narrow)).toMatch(/display: none;/);
+});
+
+test("no part of the top bar is left on the page", () => {
   renderShell();
-  const bar = document.querySelector<HTMLElement>(".topbar");
-  if (bar === null) throw new Error("no top bar");
-  const home = within(bar).getByRole("link", { name: "Panoptes, Overview" });
-  expect(home).toHaveAttribute("href", "/");
-  expect(home.querySelector(".brand-mark")).not.toBeNull();
+  expect(deletedClassesIn()).toEqual([]);
 });
 
-test("the bare bar of sign-in and setup has no logo link", () => {
+test("the bare bar of sign-in and setup has no logo link and no navigation", () => {
   render(
-    <Bare>
+    <Bare label="Setup">
       <p>Sign in</p>
     </Bare>,
   );
   expect(screen.queryByRole("link", { name: "Panoptes, Overview" })).toBeNull();
+  expect(screen.queryByRole("navigation")).toBeNull();
+  const bar = screen.getByRole("banner");
+  expect(bar).toHaveClass("bare-bar");
+  expect(bar).toHaveTextContent(/^PanoptesSetup$/);
 });

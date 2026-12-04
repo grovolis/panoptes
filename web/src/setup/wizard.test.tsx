@@ -1512,7 +1512,7 @@ test("every step is a ruled section in the narrow column, not a card", async () 
   expectRuledStep("Add a notification channel");
 });
 
-test("the account step opens like sign-in: the brand head, one card and no top bar", async () => {
+test("the account step opens like sign-in: the brand head, one card and no sidebar", async () => {
   stubApi({
     "GET /api/health": healthy,
     "GET /api/auth/state": authState({ account: false, csrf: "token-start" }),

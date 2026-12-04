@@ -1,4 +1,4 @@
-"""The needs count and the hub's run timing on their own, which the top bar reads on every page."""
+"""The needs count and the hub's run timing on their own, which the sidebar reads on every page."""
 
 import pytest
 from httpx import AsyncClient

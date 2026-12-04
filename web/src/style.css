@@ -23,6 +23,7 @@
   color-scheme: light dark;
   /* Surfaces, from the page up. */
   --page: #f6f6f7;
+  --rail: #f0f1f3;
   --surface: #ffffff;
   --raised: #ffffff;
   --sunk: #f0f1f3;
@@ -95,6 +96,7 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --page: #0a0b0d;
+    --rail: #0d0e10;
     --surface: #121316;
     --raised: #181a1e;
     --sunk: #0e0f12;
@@ -201,43 +203,13 @@ pre,
   flex: none;
 }
 
-/* Top bar and brand. The bar carries the navigation from 820 px and gives way
-   to the Menu button below it. */
-.topbar {
-  height: 56px;
-  border-bottom: 1px solid var(--line);
-  background: var(--page);
-}
-
-/* The bar's band runs the full width; what is in it keeps to the page's width
-   and gutters, so that the brand and the last control line up with the
-   content below at every window size. */
-.topbar-in {
-  display: flex;
-  align-items: center;
-  gap: var(--s5);
-  width: 100%;
-  max-width: 1440px;
-  height: 100%;
-  margin: 0 auto;
-  padding: 0 var(--s4);
-}
-
-@media (min-width: 720px) {
-  .topbar-in {
-    padding: 0 var(--s6);
-  }
-}
-
+/* The brand: the mark and the word. */
 .brand {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 9px;
   color: var(--ink);
   font-size: 16px;
-  font-weight: 700;
-  letter-spacing: -0.035em;
 }
 
 a.brand {
@@ -246,28 +218,113 @@ a.brand {
 
 .brand-mark {
   display: block;
-  width: auto;
-  height: 20px;
   overflow: visible;
 }
 
-/* The mark's centre is the read ring: a track, and over it the share of the
-   interval gone. Amber while something needs attention. */
-.brand .track {
+/* Shell: the sidebar, and beside it the page with the hub's line at its
+   foot. The sizes are the reference pages' frame, carried over as they are so
+   that the two match in pictures. */
+.shell {
+  display: grid;
+  grid-template-columns: 224px minmax(0, 1fr);
+  min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
+}
+
+.rail {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  padding: 20px 12px 16px;
+  background: var(--rail);
+  border-right: 1px solid var(--line);
+}
+
+.rail .brand {
+  gap: 10px;
+  padding: 0 10px 22px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.rail .brand-mark {
+  width: 26px;
+  height: auto;
+}
+
+.rail-nav a {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 7px 10px;
+  border-radius: 7px;
+  color: var(--ink2);
+}
+
+.rail-nav a:hover {
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.rail-nav a[aria-current="page"] {
+  background: var(--raised);
+  color: var(--ink);
+  font-weight: 550;
+}
+
+/* Learning's count is calm; only what needs the owner is amber. */
+.nav-count {
+  padding: 0 6px;
+  border-radius: 5px;
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.nav-count.needs-count {
+  background: var(--amber-wash);
+  color: var(--amber);
+}
+
+.rail-foot {
+  display: grid;
+  gap: 12px;
+  margin-top: auto;
+  padding: 0 10px;
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.next-read {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.next-read svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  transform: rotate(-90deg);
+}
+
+.next-read circle {
+  fill: none;
+  stroke-width: 2.5;
+}
+
+.next-read .track {
   stroke: var(--line2);
 }
 
-.brand .run {
+.next-read .run {
   stroke: var(--ink);
   stroke-linecap: round;
-  transition: stroke-dashoffset 0.9s linear;
+  transition: stroke-dashoffset 1s linear;
 }
 
-.brand.attention .run {
-  stroke: var(--amber-mark);
-}
-
-.brand.reading .run {
+.next-read.reading .run {
   animation: blink 1s ease-in-out 2;
 }
 
@@ -277,95 +334,11 @@ a.brand {
   }
 }
 
-.read-label {
-  flex: none;
-  margin-left: auto;
-  color: var(--ink2);
-  font-size: 14px;
-  white-space: nowrap;
-}
-
-/* The count is Panoptes's own amber tag, not the grey one a fact gets. */
-.tag.needs-count {
-  padding: 0 6px;
-  border-color: transparent;
-  border-radius: var(--r-tag);
-  background: var(--amber-wash);
-  color: var(--amber);
-}
-
-.topbar-label {
-  margin-left: auto;
-  color: var(--ink2);
-  font-size: 13px;
-}
-
-.menu-button {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s2);
-  min-width: 44px;
-  min-height: 44px;
-  margin-left: auto;
-  padding: 0 var(--s3);
-  border: 1px solid var(--edge);
-  border-radius: var(--r-control);
-  background: var(--page);
-  color: var(--ink);
-  font-family: var(--sans);
-  font-size: var(--t-14);
-  font-weight: 500;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.menu-button:hover {
-  border-color: var(--ink2);
-}
-
-.topbar .menu-button {
-  display: none;
-}
-
-/* Settings is the navigation's last link, held at the right of the bar. */
-.topbar nav {
-  display: flex;
-  flex: 1;
-  align-self: stretch;
-  gap: var(--s1);
-}
-
-.topbar nav a {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: -1px;
-  padding: 0 var(--s3);
-  border-bottom: 2px solid transparent;
-  color: var(--ink2);
-  font-weight: 500;
-}
-
-.topbar .settings-link {
-  margin-left: auto;
-}
-
-.topbar nav a:hover,
-.topbar nav a[aria-current="page"] {
-  color: var(--ink);
-  text-decoration: none;
-}
-
-.topbar nav a[aria-current="page"] {
-  border-bottom-color: var(--ink);
-}
-
-/* Shell: the top bar, the page, then a line for the hub at the foot. */
-.shell {
+.frame {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto 1fr auto;
-  min-height: 100vh;
+  grid-template-rows: 1fr auto;
+  min-width: 0;
 }
 
 .hub {
@@ -385,83 +358,54 @@ footer.hub {
   width: 100%;
   max-width: 1440px;
   margin: 0 auto;
-  padding: var(--s4) var(--s4) var(--s5);
+  padding: var(--s4) 40px var(--s5);
 }
 
-.sheet {
-  position: fixed;
-  z-index: 10;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--s5);
-  overflow-y: auto;
-  padding: var(--s2) var(--s4) var(--s5);
+/* The bar of the pages outside the shell: the brand, and a word at its
+   right. Its band runs the full width; what is in it keeps to the page's
+   width and gutters. */
+.bare-bar {
+  height: 56px;
+  border-bottom: 1px solid var(--line);
   background: var(--page);
 }
 
-.sheet-head {
+.bare-bar-in {
   display: flex;
   align-items: center;
-  min-height: 48px;
-  margin: 0 calc(-1 * var(--s4));
-  padding: 0 var(--s4) var(--s2);
-  border-bottom: 1px solid var(--line);
-}
-
-.sheet nav {
-  display: grid;
-  gap: 2px;
-}
-
-.sheet nav a {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  color: var(--ink2);
-  font-weight: 500;
-  min-height: 44px;
-  padding: 7px var(--s3);
-  border-radius: var(--r-control);
-}
-
-.sheet nav a:hover,
-.sheet nav a[aria-current="page"] {
-  background: var(--sunk);
-  color: var(--ink);
-}
-
-.sheet .hub {
-  margin-top: auto;
+  gap: var(--s5);
+  width: 100%;
+  max-width: 1440px;
+  height: 100%;
+  margin: 0 auto;
+  padding: 0 var(--s4);
 }
 
 @media (min-width: 720px) {
-  footer.hub {
-    padding-right: var(--s6);
-    padding-left: var(--s6);
+  .bare-bar-in {
+    padding: 0 var(--s6);
   }
 }
 
-@media (max-width: 819px) {
-  .topbar nav {
-    display: none;
-  }
-
-  .topbar .menu-button {
-    display: inline-flex;
-  }
+.bare-bar .brand {
+  gap: 9px;
+  font-weight: 700;
+  letter-spacing: -0.035em;
 }
 
-@media (max-width: 859px) {
-  .read-label {
-    display: none;
-  }
+.bare-bar .brand-mark {
+  width: auto;
+  height: 20px;
 }
 
-@media (min-width: 820px) {
-  .sheet {
-    display: none;
-  }
+.bare-bar .brand .track {
+  stroke: var(--line2);
+}
+
+.bare-label {
+  margin-left: auto;
+  color: var(--ink2);
+  font-size: 13px;
 }
 
 /* Page */
@@ -473,13 +417,60 @@ footer.hub {
   width: 100%;
   max-width: 1440px;
   margin: 0 auto;
-  padding: var(--s4);
+  padding: 34px 40px 56px;
 }
 
 @media (min-width: 720px) {
   .page {
     gap: var(--s5);
-    padding: var(--s6) var(--s6) var(--s7);
+  }
+}
+
+/* Below 860 px the sidebar is a bar across the top, which scrolls sideways
+   within itself rather than wrap or hide a page behind a menu. */
+@media (max-width: 860px) {
+  .shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+
+  .rail {
+    position: static;
+    height: auto;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    overflow-x: auto;
+  }
+
+  .rail .brand {
+    padding: 0 8px 0 4px;
+  }
+
+  .rail-nav {
+    display: flex;
+    gap: 2px;
+  }
+
+  .rail-nav a {
+    white-space: nowrap;
+    gap: 6px;
+  }
+
+  .rail-foot {
+    display: none;
+  }
+
+  .page {
+    padding: 22px 16px 40px;
+  }
+
+  footer.hub {
+    padding-right: 16px;
+    padding-left: 16px;
   }
 }
 
@@ -1362,7 +1353,7 @@ textarea.input {
 }
 
 /* Sign-in and the first setup step: one centred column, the mark over the
-   name and what the hub does, then a narrow card. There is no top bar, since
+   name and what the hub does, then a narrow card. There is no sidebar, since
    nothing is signed in to navigate. */
 .auth {
   display: grid;
@@ -6011,7 +6002,8 @@ a.btn.quiet:hover {
 
   /* The ring's two strokes are all that tells how far off the read is, so a
      forced palette keeps them apart. */
-  .brand .track {
+  .bare-bar .brand .track,
+  .next-read .track {
     stroke: GrayText;
   }
 
@@ -6053,8 +6045,7 @@ a.btn.quiet:hover {
     background: transparent;
   }
 
-  .brand .run,
-  .brand.attention .run {
+  .next-read .run {
     stroke: CanvasText;
   }
 

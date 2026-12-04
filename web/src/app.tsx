@@ -370,7 +370,7 @@ export function attentionWait(
   return Math.min(interval, AFTER_READ_MS * 2 ** late);
 }
 
-// The top bar's own read of what needs attention and when the hub reads, on
+// The sidebar's own read of what needs attention and when the hub reads, on
 // every page: again after each of the hub's reads and whenever the tab comes
 // back. A failed read keeps what was shown; a page that reads the dashboard
 // still reports at once.

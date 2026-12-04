@@ -514,7 +514,7 @@ test("on a phone there is no hint line and no key acts", async () => {
   expect(posted(fetched)).toHaveLength(0);
 });
 
-test("with the Menu sheet open, Z and J send nothing and move no focus", async () => {
+test("with a modal dialog open, Z and J send nothing and move no focus", async () => {
   const fetched = open();
   await shown();
   wordsOf("Container unhealthy").focus();
@@ -523,9 +523,12 @@ test("with the Menu sheet open, Z and J send nothing and move no focus", async (
     expect(document.querySelector(".lrow-undo")).not.toBeNull();
   });
   await idle();
-  fireEvent.click(screen.getByRole("button", { name: "Menu" }));
-  const sheet = screen.getByRole("dialog", { name: "Menu" });
-  const inside = sheet.querySelector<HTMLElement>("a, button") as HTMLElement;
+  const sheet = document.createElement("div");
+  sheet.setAttribute("role", "dialog");
+  sheet.setAttribute("aria-modal", "true");
+  sheet.innerHTML = '<button type="button">Close</button>';
+  document.body.append(sheet);
+  const inside = sheet.querySelector<HTMLElement>("button") as HTMLElement;
   inside.focus();
   key("z");
   key("j");
@@ -536,6 +539,7 @@ test("with the Menu sheet open, Z and J send nothing and move no focus", async (
   key("j", {}, document.body);
   await settle();
   expect(document.activeElement).toBe(inside);
+  sheet.remove();
 });
 
 test("a Mute menu asked for is not opened over a failed read, nor later", async () => {

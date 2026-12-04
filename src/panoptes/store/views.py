@@ -1193,7 +1193,7 @@ async def _all_needs(conn: AsyncConnection, found: list[_Source], now_ms: int) -
 
 @dataclass(frozen=True)
 class Attention:
-    """What the top bar shows on every page: the dashboard's needs count and its run timing."""
+    """What the sidebar shows on every page: the dashboard's needs count and its run timing."""
 
     needs: int
     last_run_ms: int | None

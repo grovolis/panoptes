@@ -8,17 +8,13 @@ import {
   CheckIcon,
   ChevronRightIcon,
   ClockIcon,
-  CloseIcon,
   CopyIcon,
   EyeIcon,
   ExternalIcon,
-  MenuIcon,
 } from "./icons";
 
 test("icons are 16 px marks in the text colour that are hidden from assistive technology", () => {
   for (const Icon of [
-    MenuIcon,
-    CloseIcon,
     ChevronRightIcon,
     CheckIcon,
     ExternalIcon,

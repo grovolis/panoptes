@@ -225,6 +225,15 @@ export const DELETED_CLASSES = [
   "issue-tools",
   "more-filters",
   "lrow-glyph",
+  // The top bar and its Menu sheet, before the sidebar.
+  "topbar",
+  "topbar-in",
+  "topbar-label",
+  "menu-button",
+  "sheet",
+  "sheet-head",
+  "read-label",
+  "settings-link",
 ];
 
 export function deletedClassesIn(root: ParentNode = document): string[] {
@@ -265,7 +274,7 @@ export function signedInRoutes(routes: Routes): Routes {
       body: { first_hour_ms: 0, hours: 24, lanes: [] },
     },
     "GET /api/maintenance": { body: { windows: [] } },
-    // Unanswered unless a test answers it, so that the top bar's own read
+    // Unanswered unless a test answers it, so that the sidebar's own read
     // never overrides what a page reports.
     "GET /api/attention": { hang: true },
     "GET /api/suggestions": {
