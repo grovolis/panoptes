@@ -25,8 +25,9 @@ _HOUR_NS = 3_600_000 * _NS
 # A read reaches back no further than this: the hub asks for at most seven days.
 _KEPT_MS = 7 * 86_400_000
 
-_APPS = ("web", "worker", "scheduler")
-_TABLES = ("invoices", "customers", "sessions", "events")
+# No "sessions": Postgres quotes the table before its value, which redaction reads as a session
+# token.
+_TABLES = ("invoices", "customers", "orders", "events")
 _PATHS = ("invoices", "customers/412", "health", "search", "export/status")
 _ROOMS = ("office", "hall", "kitchen", "stairs", "workshop")
 
@@ -63,9 +64,7 @@ def _n(key: str, low: int, high: int) -> int:
 _SAYINGS: dict[str, tuple[_Steady, ...]] = {
     "db-1/postgres": (
         _Steady(
-            lambda k: (
-                f"connection authorized: user=app database=prod application_name={_pick(k, _APPS)}"
-            ),
+            lambda k: "connection authorized: user=app database=prod application_name=web",
             0.955,
         ),
         _Steady(
@@ -91,11 +90,10 @@ _SAYINGS: dict[str, tuple[_Steady, ...]] = {
             (0, 93),
         ),
         _Steady(
-            # A slow query as Postgres logs it: text, never run.
+            # A slow query as the issue's sample has it: text, never run.
             lambda k: (
                 f"duration: {_n(k, 2000, 3400)}.{_n(k + 'f', 100, 999)} ms  statement: "  # noqa: S608
-                f"SELECT * FROM invoices WHERE customer_id = {_n(k + 'c', 2, 900)} "
-                "ORDER BY issued_at"
+                "SELECT * FROM invoices WHERE ..."
             ),
             0.021,
             (337, 527),

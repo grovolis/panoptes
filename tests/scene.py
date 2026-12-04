@@ -120,6 +120,7 @@ async def build_scene(engine: AsyncEngine, box: SecretBox, now_ms: int) -> Scene
     await _home_assistant_token(engine, box, scene, now_ms)
     await _issues(seed, scene, phone)
     await _fillers(seed, scene)
+    await _postgres(seed, scene)
     await _maintenance(seed, scene)
     await _history(seed, scene)
     await _suggestions(seed, scene)
@@ -468,7 +469,8 @@ _ISSUES = (
         "disk",
         "db-1/postgres",
         "Disk nearly full",
-        None,
+        # Postgres's own warning, as a pass would make an issue of it.
+        Level.WARNING,
         (("19:10", "now"),),
         44,
         "The data volume on db-1 is at 94 % and has grown by about 1 % an hour since 19:10, when "
@@ -1104,7 +1106,8 @@ _SAYINGS = (
 # suggests ignoring: 42, 225 and 72, which with the named issues make the 45 and the 228 the
 # reference pages count, and the 72 ignore rules the Issues page offers.
 _FILLERS = {
-    "db-1": (10, 50, 16),
+    # One fewer set aside on db-1, for the temporary files judged harmless.
+    "db-1": (10, 49, 16),
     "web-1": (13, 60, 19),
     "Home Assistant": (9, 50, 16),
     "build-1": (4, 30, 10),
@@ -1177,6 +1180,83 @@ async def _fillers(seed: Seed, scene: Scene) -> None:
             hours.append({"issue_id": issue_id, "hour_ms": _hour(seen), "count": min(count, 6)})
     async with seed.engine.begin() as conn:
         await conn.execute(sa.insert(schema.issue_hours), hours)
+
+
+# What became of Postgres's lines, as the Logs page tells it: the rule that ignores its
+# connections, the patterns seen since it was first read, and the temporary files a sort wrote
+# since 21:14, which triage judged harmless. Each is the pattern a pass makes of the line
+# `scene_logs.py` writes. Rules for the noise of two other streams stand beside it.
+_RULES = (
+    ("db-1/postgres", "^connection authorized:", "Routine connections"),
+    ("web-1/app", "^GET /api/\\S+ 200 ", "Successful requests"),
+    ("Home Assistant/core", "^Finished fetching weather data", "Weather polling"),
+)
+_KNOWN = (
+    "connection authorized: user=app database=prod application_name=web",
+    'automatic vacuum of table "prod.public.invoices": index scans: 4',
+    "checkpoint complete: wrote 12 buffers (4%); write=2100.200 ms",
+)
+_TEMPORARY = 'temporary file: path "base/pgsql_tmp/pgsql_tmp101.2", size 4'
+
+
+async def _postgres(seed: Seed, scene: Scene) -> None:
+    now = seed.now_ms
+    place = _PLACES["db-1/postgres"]
+    source_id, stream_id = scene.sources["db-1"], scene.streams["db-1/postgres"]
+    for where, pattern, note in _RULES:
+        await seed.insert(
+            schema.ignore_rules,
+            kind="regex",
+            stream_id=scene.streams[where],
+            value=pattern,
+            note=note,
+            created_ms=_at(now, "29d 10:00"),
+        )
+    first = _at(now, place.first or "30d 00:00")
+    rows = [
+        {
+            "stream_id": stream_id,
+            "fingerprint": fingerprint(source_id, place.key, template(text)),
+            "level": None,
+            "count": 1 + n * 977 % 40_000,
+            "first_seen_ms": first + n * H,
+            "last_seen_ms": now - MIN,
+        }
+        for n, text in enumerate(_KNOWN)
+    ]
+    began, shape = _at(now, "21:14"), template(_TEMPORARY)
+    key = fingerprint(source_id, place.key, shape)
+    rows.append(
+        {
+            "stream_id": stream_id,
+            "fingerprint": key,
+            "level": None,
+            "count": 9,
+            "first_seen_ms": began,
+            "last_seen_ms": now - 2 * MIN,
+        }
+    )
+    async with seed.engine.begin() as conn:
+        await conn.execute(sa.insert(schema.patterns), rows)
+    summary = "Postgres wrote a temporary file for a large sort, as it does now and then."
+    issue_id = await seed.issue(
+        source_id,
+        stream_id,
+        title_of(shape),
+        key=key,
+        level=None,
+        status="open",
+        severity="ignore",
+        first_seen_ms=began,
+        last_seen_ms=now - 2 * MIN,
+        episode_started_ms=began,
+        count=9,
+        topic="",
+        verdict=_verdict("ignore", began + MIN, summary=summary),
+        triaged_ms=began + MIN,
+    )
+    await seed.insert(schema.issue_hours, issue_id=issue_id, hour_ms=_hour(began), count=9)
+    scene.issues["temporary"] = issue_id
 
 
 def _logs_today(now_ms: int, place: str) -> bool:

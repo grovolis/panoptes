@@ -53,8 +53,9 @@ async def test_the_overview_has_five_hosts_on_two_networks_and_one_need(
         ("files-1", "Warehouse"),
     ]
     assert dashboard["verdict"]["needs"] == 1
-    assert [(n["title"], n["source"]["name"]) for n in dashboard["needs"]] == [
-        ("Disk nearly full", "db-1")
+    # Postgres's warning, which the model named "Disk nearly full".
+    assert [(n["title"], n["topic"], n["source"]["name"]) for n in dashboard["needs"]] == [
+        ("WARNING: disk usage on /var/lib/postgresql at <n>", "Disk nearly full", "db-1")
     ]
     assert dashboard["model"]["state"] == "on"
 
@@ -141,7 +142,7 @@ async def test_the_disk_issue_needs_the_owner_and_was_alerted(
     needs = (await client.get("/api/issues", params={"bucket": "needs"})).json()["issues"]
     assert [issue["id"] for issue in needs] == [scene.issues["disk"]]
     detail = (await client.get(f"/api/issues/{scene.issues['disk']}")).json()
-    assert detail["kind"] == "observation"
+    assert detail["kind"] == "log" and detail["topic"] == "Disk nearly full"
     assert detail["stream"]["name"] == "postgres"
     assert detail["first_seen_ms"] == NOW - 3 * H - 37 * MIN
     assert detail["alert_sent_ms"] == NOW - 7 * MIN
@@ -355,6 +356,53 @@ async def test_the_logs_page_reads_each_stream_from_its_made_up_host(
     for place in ("db-1/backup", "web-1/app", "Home Assistant/core", "files-1/nextcloud"):
         r = await client.get(f"/api/streams/{scene.streams[place]}/logs")
         assert r.status_code == 200 and r.json()["events"], place
+
+
+async def test_the_logs_page_tells_what_became_of_postgress_lines(
+    scene_client: tuple[AsyncClient, Scene],
+) -> None:
+    client, scene = scene_client
+    postgres = f"/api/streams/{scene.streams['db-1/postgres']}"
+    params: dict[str, int] = {"from_ms": NOW - H, "limit": 170, "sample": 1}
+    hour = (await client.get(f"{postgres}/logs", params=params)).json()
+    made = {p["text"]: p["made"] for p in hour["patterns"]}
+    rules = {int(k): v["note"] for k, v in hour["rules"].items()}
+    issues = {int(k): v for k, v in hour["issues"].items()}
+    connections = made["connection authorized: user=app database=prod application_name=web"]
+    assert connections["kind"] == "ignored" and rules[connections["rule"]] == "Routine connections"
+    disk = made["WARNING: disk usage on /var/lib/postgresql at <n>"]
+    assert disk == {"kind": "issue", "issue": scene.issues["disk"]}
+    assert issues[scene.issues["disk"]] == {"name": "Disk nearly full", "level": 30, "needs": True}
+    assert made["temporary file: path <str>, size <n>"] == {
+        "kind": "harmless",
+        "issue": scene.issues["temporary"],
+    }
+    assert made["automatic vacuum of table <str>: index scans: <n>"] == {"kind": "known"}
+    assert made["checkpoint complete: wrote <n> buffers (<n>); write=<n> ms"] == {"kind": "known"}
+    assert hour["fold"]["patterns"] == 5 and hour["fold"]["in_issue"] == 1
+    # A sample of each pattern, the disk's warning at 22:38 among them.
+    texts = [e["text"] for e in hour["events"]]
+    assert "WARNING: disk usage on /var/lib/postgresql at 94%" in texts
+    only = (await client.get(f"{postgres}/logs", params=params | {"only": 1})).json()
+    assert {e["made"]["kind"] for e in only["events"]} == {"issue", "harmless"}
+    # The day's slow queries are the issue's own pattern.
+    afternoon: dict[str, str | int] = {
+        "from_ms": MIDNIGHT + 15 * H,
+        "to_ms": MIDNIGHT + 16 * H,
+        "q": "duration:",
+    }
+    slow = (await client.get(f"{postgres}/logs", params=afternoon)).json()
+    assert slow["events"]
+    assert {e["made"].get("issue") for e in slow["events"]} == {scene.issues["slow"]}
+    # The strip's hours since 19:00 hold the disk, which needs the owner; the slow queries'
+    # afternoon is marked by its level, or by the worse of what can wait from then.
+    caps = {
+        (h["hour_ms"] - MIDNIGHT) // H: h["cap"]
+        for h in (await client.get(f"{postgres}/hours")).json()["hours"]
+        if h["hour_ms"] >= MIDNIGHT
+    }
+    assert [caps[h] for h in (19, 20, 21, 22)] == ["needs"] * 4
+    assert caps[15] in ("warning", "error") and caps[18] is None
 
 
 async def test_a_stream_draws_its_hours_of_volume(scene_client: tuple[AsyncClient, Scene]) -> None:

@@ -204,19 +204,18 @@ tr.dim td.pat { color: var(--ink2); }
 <script>
 // Every name, figure and log line here is made up. Now is Thursday 3 December, 22:47:00.
 const NOW = 22 * 3600 + 47 * 60;
-const ISSUES = { disk: ["Disk nearly full", "obs", true], slow: ["Queries slower than 2 seconds", "warning"], backup: ["Backup running far longer than usual", "warning"],
+const ISSUES = { disk: ["Disk nearly full", "warning", true], slow: ["Queries slower than 2 seconds", "warning"], backup: ["Backup running far longer than usual", "warning"],
   billing: ["Upstream timeouts to the billing API", "warning"], bt: ["Bluetooth proxy transaction failures", "warning"], ha: ["Home Assistant updated 2026.11.0 to 2026.12.0", "info"] };
 // A pattern: t the text with <placeholders>, lv its level, per how many an hour, at exact minutes ago, win the minutes ago it ran between,
 // lv its level as the hub reads it, "none" for a line that names none, v what Panoptes made of it: ["ignored", rule] | ["known"] | ["harmless"] | ["issue", id] | ["explained", id]
 const STREAMS = {
   "db-1|postgres": [
-    { t: "connection authorized: user=app database=prod application_name=<app>", lv: "none", per: 1389, v: ["ignored", "Routine connections"], first: "14 October" },
-    { t: m => `WARNING: disk usage on /var/lib/postgresql at ${94 - Math.floor(m / 60)}%`, show: "WARNING: disk usage on /var/lib/postgresql at <pct>%", lv: "warning", at: [9, 69, 129, 189], v: ["issue", "disk"], first: "today at 19:38" },
-    { t: "duration: <ms> ms  statement: SELECT * FROM invoices WHERE customer_id = <n> ORDER BY issued_at", lv: "none", per: 31, win: [337, 527], v: ["issue", "slow"], first: "Saturday" },
-    { t: "temporary file: path \"base/pgsql_tmp/pgsql_tmp<n>.<n>\", size <n>", lv: "none", per: 9, win: [0, 93], v: ["harmless"], first: "today at 21:14" },
-    { t: "automatic vacuum of table \"prod.public.<table>\": index scans: <n>", lv: "none", per: 22, v: ["known"], first: "14 October" },
-    { t: "checkpoint complete: wrote <n> buffers (<n>%); write=<ms> ms", lv: "none", per: 12, v: ["known"], first: "14 October" },
-    { t: "received SIGHUP, reloading configuration files", lv: "none", at: [300], v: ["known"], first: "2 November" },
+    { t: "connection authorized: user=app database=prod application_name=web", lv: "none", per: 1391, v: ["ignored", "Routine connections"], first: "3 November" },
+    { t: m => `WARNING: disk usage on /var/lib/postgresql at ${94 - Math.floor(m / 60)}%`, show: "WARNING: disk usage on /var/lib/postgresql at <n>", lv: "warning", at: [9, 69, 129, 189], v: ["issue", "disk"], first: "today at 19:10" },
+    { t: "duration: <ms> ms  statement: SELECT * FROM invoices WHERE ...", show: "duration: <n> ms statement: SELECT * FROM invoices WHERE ...", lv: "none", per: 31, win: [337, 527], v: ["issue", "slow"], first: "Saturday" },
+    { t: "temporary file: path \"base/pgsql_tmp/pgsql_tmp<n>.<n>\", size <n>", show: "temporary file: path <str>, size <n>", lv: "none", per: 8, win: [0, 93], v: ["harmless"], first: "today at 21:14" },
+    { t: "automatic vacuum of table \"prod.public.<table>\": index scans: <n>", show: "automatic vacuum of table <str>: index scans: <n>", lv: "none", per: 18, v: ["known"], first: "3 November" },
+    { t: "checkpoint complete: wrote <n> buffers (<n>%); write=<ms> ms", show: "checkpoint complete: wrote <n> buffers (<n>); write=<n> ms", lv: "none", per: 11, v: ["known"], first: "3 November" },
   ],
   "db-1|backup": [
     { t: "copied <n> MB of 48210 MB", lv: "info", per: 300, win: [0, 217], v: ["issue", "backup"], first: "today at 19:10" },
@@ -247,7 +246,7 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;",
 const fmt = n => n.toLocaleString("en-GB");
 const rng = seed => () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const clock = s => { const v = (((NOW - Math.round(s)) % 86400) + 86400) % 86400; return [v / 3600, (v % 3600) / 60, v % 60].map(n => String(Math.floor(n)).padStart(2, "0")).join(":"); };
-const VALUES = { n: r => 2 + Math.floor(r() * 900), ms: r => (2000 + r() * 1400).toFixed(3), app: r => ["web", "worker", "scheduler"][Math.floor(r() * 3)], table: r => ["invoices", "customers", "sessions", "events"][Math.floor(r() * 4)], path: r => ["invoices", "customers/" + (100 + Math.floor(r() * 800)), "health", "search?q=…"][Math.floor(r() * 4)] };
+const VALUES = { n: r => 2 + Math.floor(r() * 900), ms: r => (2000 + r() * 1400).toFixed(3), app: r => ["web", "worker", "scheduler"][Math.floor(r() * 3)], table: r => ["invoices", "customers", "orders", "events"][Math.floor(r() * 4)], path: r => ["invoices", "customers/" + (100 + Math.floor(r() * 800)), "health", "search?q=…"][Math.floor(r() * 4)] };
 // A line's text, with what was redacted on the hub shown as a chip and never as a value.
 function text(p, m, r, asPattern) {
   const src = asPattern ? p.show || p.t : typeof p.t === "function" ? p.t(m) : p.t;

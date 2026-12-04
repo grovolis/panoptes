@@ -331,7 +331,7 @@ const at = (clock, day = 0) => { const [h, m] = clock.split(":").map(Number); re
 const TYPES = { obs: "Observation", error: "Error", warning: "Warning", info: "Info" };
 
 const ISSUES = {
-  disk: { title: "Disk nearly full", host: "db-1", svc: "postgres", type: "obs", need: true, segs: [[at("19:00"), 0]], pin: at("22:40"), since: "Since 19:10",
+  disk: { title: "Disk nearly full", host: "db-1", svc: "postgres", type: "warning", need: true, segs: [[at("19:00"), 0]], pin: at("22:40"), since: "Since 19:10",
     say: "The data volume on db-1 is at 94 % and has grown by about 1 % an hour since 19:10. At this rate it is full at about 04:00, and Postgres will stop accepting writes.",
     trail: [["2,140", "lines read"], ["1", "pattern, new at 19:10"], ["22:40", "alert sent"]],
     lines: [["22:38:04", "postgres", "WARNING: disk usage on /var/lib/postgresql at 94%"], ["21:38:02", "postgres", "WARNING: disk usage on /var/lib/postgresql at 93%"]] },
