@@ -101,6 +101,8 @@ async def test_dashboard_body_has_every_part(signed_in: AsyncClient, seed: Seed)
         "last_read_ms",
         "open_issues",
         "learning_until_ms",
+        "created_ms",
+        "versions",
         "streams",
     }
     assert set(src["streams"][0]) == {
@@ -115,6 +117,10 @@ async def test_dashboard_body_has_every_part(signed_in: AsyncClient, seed: Seed)
         "error",
         "pin",
         "pin_origin",
+        "image",
+        "version",
+        "first_seen_ms",
+        "last_listed_ms",
     }
     assert set(body["kpis"]) == {
         "streams_watched",
@@ -138,6 +144,50 @@ async def test_a_stream_carries_its_pin_and_where_it_came_from(
         ("b-suggested", "digest", "suggestion"),
         ("c-plain", None, None),
     ]
+
+
+async def test_a_stream_says_what_it_runs_and_when_it_was_first_and_last_listed(
+    signed_in: AsyncClient, seed: Seed
+) -> None:
+    now = seed.now_ms
+    docker = await seed.source(facts={"docker": "27.3", "kernel": "6.12.8", "boot": "b-1"})
+    await seed.stream(
+        docker,
+        "app",
+        image="example/app:4.1",
+        first_seen_ms=now - 3 * DAY,
+        last_listed_ms=now - 2 * H,
+    )
+    home = await seed.source(
+        "Home Assistant", kind="home_assistant", created_ms=now - 20 * DAY, facts={"boot": "b-2"}
+    )
+    await seed.stream(
+        home,
+        "core",
+        key="ha:core",
+        container_id="core",
+        image="Home Assistant Core",
+        image_id="2026.12.0",
+        log_driver="journal",
+    )
+    sources = {s["name"]: s for s in (await get(signed_in))["sources"]}
+    # Only the versions: the boot is no version of anything.
+    assert sources["nas"]["versions"] == {"docker": "27.3", "kernel": "6.12.8"}
+    assert sources["nas"]["created_ms"] == now - 10 * DAY
+    assert sources["Home Assistant"]["versions"] == {}
+    assert sources["Home Assistant"]["created_ms"] == now - 20 * DAY
+    [app] = sources["nas"]["streams"]
+    assert (app["image"], app["version"]) == ("example/app:4.1", None)
+    assert (app["first_seen_ms"], app["last_listed_ms"]) == (now - 3 * DAY, now - 2 * H)
+    # A container's image id is a digest, which says nothing; Home Assistant's is its version.
+    [core] = sources["Home Assistant"]["streams"]
+    assert (core["image"], core["version"]) == ("Home Assistant Core", "2026.12.0")
+
+
+async def test_a_host_never_read_has_no_versions(signed_in: AsyncClient, seed: Seed) -> None:
+    await seed.source(facts=None)
+    [src] = (await get(signed_in))["sources"]
+    assert src["versions"] == {}
 
 
 async def test_day_start_defaults_to_a_day_ago(signed_in: AsyncClient, seed: Seed) -> None:

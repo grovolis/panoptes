@@ -28,7 +28,7 @@ from panoptes.sources.local import TOKEN_UNREADABLE, URL_UNUSABLE, LiveSources
 from panoptes.store import pipeline as store
 from panoptes.store.lanes import MAX_LANE_HOURS
 from panoptes.store.secrets import get_secret, has_secret
-from panoptes.store.views import SourceState, read_lanes, source_states
+from panoptes.store.views import SourceState, host_changes, read_lanes, source_states
 
 MAX_NAME = 60
 MAX_NETWORK = 60
@@ -304,6 +304,32 @@ def _failed(part: str, sentence: str) -> JSONResponse:
 
 
 _PASSED = {"outcome": "passed", "part": None, "sentence": None}
+
+
+@router.get("/api/sources/{source_id}/changes")
+async def source_changes(source_id: str, request: Request) -> JSONResponse:
+    """What changed in what the host runs over the last seven days, from the stored changes."""
+    found_id = _source_id(source_id)
+    async with request.app.state.engine.connect() as conn:
+        found = await host_changes(conn, found_id, now_ms=request.app.state.clock())
+    if found is None:
+        raise HTTPException(status_code=404, detail=NO_SUCH_SOURCE)
+    return JSONResponse(
+        {
+            "changes": [
+                {
+                    "at_ms": c.at_ms,
+                    "kind": c.kind,
+                    "first": c.first,
+                    "stream": asdict(c.stream),
+                    "image": c.image,
+                    "from": c.from_,
+                    "to": c.to,
+                }
+                for c in found
+            ]
+        }
+    )
 
 
 @router.post("/api/sources/home-assistant/test")

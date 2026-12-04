@@ -210,6 +210,12 @@ class StreamView:
     pin: str | None
     # "owner" or "suggestion" when there is a pin.
     pin_origin: str | None
+    # A container's image, or the label of what a Home Assistant stream is.
+    image: str
+    # Home Assistant's own version of the stream; None for a container, whose image id is a digest.
+    version: str | None
+    first_seen_ms: int
+    last_listed_ms: int
 
 
 @dataclass(frozen=True)
@@ -225,6 +231,9 @@ class SourceView:
     last_read_ms: int | None
     open_issues: int
     learning_until_ms: int
+    created_ms: int
+    # Docker's and the kernel's, as the host last said them; empty until read.
+    versions: dict[str, str]
     streams: list[StreamView]
 
 
@@ -655,6 +664,7 @@ class _Source:
     last_ok_ms: int | None
     unreachable_since_ms: int | None
     last_error: str | None
+    facts: Any = None
 
 
 async def _sources(conn: AsyncConnection, only: int | None = None) -> list[_Source]:
@@ -670,6 +680,7 @@ async def _sources(conn: AsyncConnection, only: int | None = None) -> list[_Sour
         c.last_ok_ms,
         c.unreachable_since_ms,
         c.last_error,
+        c.facts,
     )
     if only is not None:
         query = query.where(c.id == only)
@@ -800,6 +811,21 @@ async def _open_by_stream(conn: AsyncConnection) -> tuple[dict[int, _Open], dict
     return by_stream, by_source
 
 
+_VERSION_FACTS = ("docker", "kernel")
+
+
+def _versions(facts: Any) -> dict[str, str]:
+    """The versions among what the host said of itself; a boot is no version."""
+    if not isinstance(facts, dict):
+        return {}
+    return {k: v for k in _VERSION_FACTS if isinstance(v := facts.get(k), str) and v}
+
+
+def _stream_version(log_driver: str, image_id: str) -> str | None:
+    # Home Assistant's streams are read from its journal and hold their version as the image id.
+    return image_id or None if log_driver == "journal" else None
+
+
 def _stream_state(row: Any, open_: _Open | None, need_rank: int | None) -> str:
     if row.ignored:
         return "ignored"
@@ -853,6 +879,10 @@ async def _source_views(
             c.last_error,
             c.pin,
             c.pin_origin,
+            c.image,
+            c.image_id,
+            c.first_seen_ms,
+            c.last_listed_ms,
             *hour_events(now_ms),
         )
         .order_by(c.source_id, c.gone, c.name, c.id)
@@ -879,6 +909,10 @@ async def _source_views(
                 error=row.last_error,
                 pin=row.pin,
                 pin_origin=row.pin_origin,
+                image=row.image,
+                version=_stream_version(row.log_driver, row.image_id),
+                first_seen_ms=row.first_seen_ms,
+                last_listed_ms=row.last_listed_ms,
             )
         )
     unread_sources = {need.source.id for need in unread}
@@ -895,6 +929,8 @@ async def _source_views(
             last_read_ms=s.last_ok_ms,
             open_issues=open_sources.get(s.id, 0),
             learning_until_ms=s.learning_until_ms,
+            created_ms=s.created_ms,
+            versions=_versions(s.facts),
             streams=by_source.get(s.id, []),
         )
         for s in found
@@ -1151,6 +1187,66 @@ async def _activity(conn: AsyncConnection, found: list[_Source], now_ms: int) ->
             )
     items.sort(key=lambda a: a.at_ms, reverse=True)
     return items[:MAX_ACTIVITY]
+
+
+# --- what changed on a host -------------------------------------------------------------------
+
+MAX_HOST_CHANGES = 50
+HOST_CHANGES_MS = 7 * 86_400_000
+# What changed in what runs; a log read again or a pin is not one.
+_RUN_CHANGES = ("created", "image_changed", "updated")
+
+
+@dataclass(frozen=True)
+class HostChange:
+    at_ms: int
+    kind: str
+    # A container created as the hub first saw it, rather than made again in its place.
+    first: bool
+    stream: Ref
+    # The source's own text, from the detail the pipeline wrote; None where it said none.
+    image: str | None
+    # An update's versions.
+    from_: str | None
+    to: str | None
+
+
+def _said(detail: Any, key: str) -> str | None:
+    value = detail.get(key) if isinstance(detail, dict) else None
+    return value if isinstance(value, str) and value else None
+
+
+async def host_changes(
+    conn: AsyncConnection, source_id: int, *, now_ms: int
+) -> list[HostChange] | None:
+    """What changed in what the host runs over the last seven days, newest first; None for no
+    such host."""
+    if await _sources(conn, source_id) == []:
+        return None
+    s = stream_changes.c
+    rows = await conn.execute(
+        select(s.at_ms, s.kind, s.detail, streams.c.id, streams.c.name, streams.c.first_seen_ms)
+        .join(streams, streams.c.id == s.stream_id)
+        .where(
+            streams.c.source_id == source_id,
+            s.kind.in_(_RUN_CHANGES),
+            s.at_ms >= now_ms - HOST_CHANGES_MS,
+        )
+        .order_by(s.at_ms.desc(), s.id.desc())
+        .limit(MAX_HOST_CHANGES)
+    )
+    return [
+        HostChange(
+            at_ms=row.at_ms,
+            kind=row.kind,
+            first=row.kind == "created" and row.at_ms <= row.first_seen_ms,
+            stream=Ref(row.id, row.name),
+            image=None if row.kind == "updated" else _said(row.detail, "image"),
+            from_=_said(row.detail, "from") if row.kind == "updated" else None,
+            to=_said(row.detail, "to") if row.kind == "updated" else None,
+        )
+        for row in rows
+    ]
 
 
 # --- the dashboard -----------------------------------------------------------------------------
