@@ -47,7 +47,7 @@ a:hover { text-decoration: underline; }
 .nav a { display: flex; justify-content: space-between; align-items: center; padding: 7px 10px; border-radius: 7px; color: var(--ink2); }
 .nav a:hover { text-decoration: none; color: var(--ink); }
 .nav a[aria-current] { background: var(--raised); color: var(--ink); font-weight: 550; }
-.nav .count { font-size: 12px; padding: 0 6px; border-radius: 5px; background: var(--amber-wash); color: var(--amber); }
+.nav .count { font-size: 13px; padding: 0 6px; border-radius: 5px; background: var(--amber-wash); color: var(--amber); }
 .nav .count.calm { background: none; color: var(--ink2); }
 .side-foot { margin-top: auto; padding: 0 10px; color: var(--ink2); font-size: 13px; }
 
@@ -75,7 +75,7 @@ h1 { font: 650 28px/1.15 "Geist", sans-serif; letter-spacing: -0.03em; }
 .state.need { color: var(--amber); font-weight: 600; }
 .state.need::before { border: 0; background: var(--amber-mark); }
 .notes { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
-.note { padding: 0 7px; border: 1px solid var(--line2); border-radius: 6px; font-size: 12px; color: var(--ink2); }
+.note { padding: 0 7px; border: 1px solid var(--line2); border-radius: 6px; font-size: 13px; color: var(--ink2); }
 .note.new { color: var(--link); }
 .note.silent { color: var(--ink); font-weight: 600; }
 .roster .add { padding: 12px 16px; border-top: 1px solid var(--line); }
@@ -93,7 +93,7 @@ h1 { font: 650 28px/1.15 "Geist", sans-serif; letter-spacing: -0.03em; }
 .reach .track::before { content: ""; position: absolute; left: 0; right: 0; top: 10px; height: 2px; border-radius: 1px; background: rgba(var(--bar), 0.45); }
 .reach .gap { position: absolute; top: 5px; height: 12px; min-width: 6px; border-radius: 3px; background: var(--red); }
 .reach .mnt { position: absolute; top: 2px; height: 18px; min-width: 8px; border-radius: 3px; background: var(--surface) repeating-linear-gradient(135deg, rgba(var(--bar), 0.4) 0 2px, transparent 2px 5px); }
-.reach .day { position: absolute; top: 24px; font-size: 12px; transform: translateX(-50%); }
+.reach .day { position: absolute; top: 24px; font-size: 13px; transform: translateX(-50%); }
 .reach .tail { text-align: right; color: var(--ink); }
 .reach.days { padding-top: 0; padding-bottom: 12px; border-top: 0; margin-top: -1px; }
 .reach.days .track { height: 16px; } .reach.days .track::before { display: none; } .reach.days .day { top: 0; }
@@ -149,6 +149,12 @@ td.last time { margin-right: 10px; }
 
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 20px); padding: 9px 14px; border-radius: 9px; background: var(--ink); color: var(--page); font-weight: 500; opacity: 0; transition: opacity 0.2s, transform 0.2s; pointer-events: none; z-index: 20; }
 .toast.on { opacity: 1; transform: translate(-50%, 0); }
+
+/* Light: the hover was written for a dark ground, and the line of reach falls just short of 3:1 on white. */
+@media (prefers-color-scheme: light) {
+  .btn:not(.primary):hover { background: var(--sunk); }
+  .reach .track::before { background: rgba(var(--bar), 0.5); }
+}
 
 @media (max-width: 1180px) { .split { grid-template-columns: minmax(0, 1fr); } .roster { position: static; } .two { grid-template-columns: minmax(0, 1fr); } .two > div + div { border-left: 0; border-top: 1px solid var(--line); } .reach { grid-template-columns: 120px minmax(0, 1fr); } .reach .tail { grid-column: 1 / -1; text-align: left; padding-top: 6px; } }
 @media (max-width: 860px) {

@@ -52,7 +52,7 @@ a:hover { text-decoration: underline; }
 .nav a { display: flex; justify-content: space-between; align-items: center; padding: 7px 10px; border-radius: 7px; color: var(--ink2); }
 .nav a:hover { text-decoration: none; color: var(--ink); }
 .nav a[aria-current] { background: var(--raised); color: var(--ink); font-weight: 550; }
-.nav .count { font-size: 12px; padding: 0 6px; border-radius: 5px; background: var(--amber-wash); color: var(--amber); }
+.nav .count { font-size: 13px; padding: 0 6px; border-radius: 5px; background: var(--amber-wash); color: var(--amber); }
 .nav .count.calm { background: none; color: var(--ink2); }
 .side-foot { margin-top: auto; padding: 0 10px; display: grid; gap: 12px; color: var(--ink2); font-size: 13px; }
 .next { display: flex; align-items: center; gap: 9px; }
@@ -75,7 +75,9 @@ h1 .pulse { display: inline-block; width: 12px; height: 12px; margin-right: 14px
 .seg { display: flex; padding: 3px; gap: 2px; border-radius: 9px; background: var(--sunk); border: 1px solid var(--line); }
 .seg button { height: 28px; padding: 0 12px; border-radius: 6px; color: var(--ink2); font-weight: 500; }
 .seg button[aria-pressed="true"] { background: var(--raised); color: var(--ink); box-shadow: 0 0 0 1px var(--line2); }
-.select { height: 36px; padding: 0 30px 0 12px; border: 1px solid var(--line2); border-radius: 9px; background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E") no-repeat right 8px center; appearance: none; font-weight: 500; }
+.select { height: 36px; padding: 0 30px 0 12px; border: 1px solid var(--line2); border-radius: 9px; background: var(--surface); appearance: none; font-weight: 500; }
+.select-box { position: relative; display: inline-flex; }
+.select-box svg { position: absolute; right: 9px; top: 50%; width: 16px; height: 16px; margin-top: -8px; color: var(--ink2); pointer-events: none; }
 
 /* The watch */
 .watch { margin-top: 28px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 18px 0 10px; overflow: hidden; }
@@ -102,8 +104,8 @@ h2 { font: 650 16px/1.2 "Geist", sans-serif; letter-spacing: -0.01em; }
 
 .axis { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); min-height: 28px; }
 .axis .track { height: 28px; }
-.axis .tick { position: absolute; top: 6px; transform: translateX(-50%); font-size: 12px; color: var(--ink2); white-space: nowrap; }
-.axis .now { position: absolute; right: 0; top: 4px; padding: 1px 7px; border-radius: 6px; background: var(--ink); color: var(--page); font-size: 12px; font-weight: 600; transform: translateX(50%); z-index: 2; }
+.axis .tick { position: absolute; top: 6px; transform: translateX(-50%); font-size: 13px; color: var(--ink2); white-space: nowrap; }
+.axis .now { position: absolute; right: 0; top: 4px; padding: 1px 7px; border-radius: 6px; background: var(--ink); color: var(--page); font-size: 13px; font-weight: 600; transform: translateX(50%); z-index: 2; }
 .grid { position: absolute; left: var(--label); right: var(--tail); top: 0; bottom: 0; pointer-events: none; }
 .grid i { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line); }
 .grid .edge { right: 0; background: var(--line2); }
@@ -133,7 +135,7 @@ h2 { font: 650 16px/1.2 "Geist", sans-serif; letter-spacing: -0.01em; }
 .span[aria-pressed="true"], .burst[aria-pressed="true"] { outline: 2px solid var(--ink); outline-offset: 3px; }
 .track .pin { position: absolute; top: 2px; width: 7px; height: 7px; margin-left: -3.5px; background: var(--ink); transform: rotate(45deg); pointer-events: none; }
 .track .mnt { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, rgba(var(--bar), 0.13) 0 2px, transparent 2px 6px); pointer-events: none; }
-.burst { position: absolute; top: 5px; height: 20px; padding: 0 7px; border-radius: 6px; background: var(--raised); box-shadow: 0 0 0 1px var(--line2); font-size: 12px; font-weight: 600; white-space: nowrap; z-index: 1; }
+.burst { position: absolute; top: 5px; height: 20px; padding: 0 7px; border-radius: 6px; background: var(--raised); box-shadow: 0 0 0 1px var(--line2); font-size: 13px; font-weight: 600; white-space: nowrap; z-index: 1; }
 .loading .span { animation: draw 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) backwards; animation-delay: calc(var(--i) * 45ms); }
 @keyframes draw { from { transform: scaleX(0); opacity: 0; } }
 
@@ -180,6 +182,13 @@ h2 { font: 650 16px/1.2 "Geist", sans-serif; letter-spacing: -0.01em; }
 
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 20px); padding: 9px 14px; border-radius: 9px; background: var(--ink); color: var(--page); font-weight: 500; opacity: 0; transition: opacity 0.2s, transform 0.2s; pointer-events: none; }
 .toast.on { opacity: 1; transform: translate(-50%, 0); }
+
+/* Light: the shadow, the hover and the grey of Info were written for a dark ground. */
+@media (prefers-color-scheme: light) {
+  .readout { box-shadow: 0 2px 4px rgba(var(--bar), 0.06), 0 16px 40px -8px rgba(var(--bar), 0.22); }
+  .btn:not(.primary):hover, .day li button:hover { background: var(--sunk); }
+  .type[style*="--info"] { color: var(--ink2); }
+}
 
 @media (max-width: 1180px) { .below { grid-template-columns: minmax(0, 1fr); } :root { --label: 190px; --tail: 132px; } }
 @media (max-width: 860px) {
@@ -239,9 +248,9 @@ h2 { font: 650 16px/1.2 "Geist", sans-serif; letter-spacing: -0.01em; }
           <button type="button" data-range="24" aria-pressed="true">24 hours</button>
           <button type="button" data-range="168" aria-pressed="false">7 days</button>
         </div>
-        <select class="select" id="net" aria-label="Network">
+        <span class="select-box"><select class="select" id="net" aria-label="Network">
           <option value="">Every network</option><option>Office</option><option>Warehouse</option>
-        </select>
+        </select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></span>
       </div>
     </header>
 
@@ -442,6 +451,9 @@ function render() {
   }
   h += "</div>";
   $("plot").innerHTML = h;
+  // On a narrow screen the time tag sits inside the axis, and a tick too near it would lie under it.
+  const tag = document.querySelector(".axis .now").getBoundingClientRect();
+  for (const t of document.querySelectorAll(".axis .tick")) t.hidden = t.getBoundingClientRect().right > tag.left - 4;
 
   const known = [...spans, ...windows].some(x => x.id === state.sel);
   if (!known) state.sel = need.length ? need[0].id : null;

@@ -48,7 +48,7 @@ a:hover { text-decoration: underline; }
 .nav a { display: flex; justify-content: space-between; align-items: center; padding: 7px 10px; border-radius: 7px; color: var(--ink2); }
 .nav a:hover { text-decoration: none; color: var(--ink); }
 .nav a[aria-current] { background: var(--raised); color: var(--ink); font-weight: 550; }
-.nav .count { font-size: 12px; padding: 0 6px; border-radius: 5px; background: var(--amber-wash); color: var(--amber); }
+.nav .count { font-size: 13px; padding: 0 6px; border-radius: 5px; background: var(--amber-wash); color: var(--amber); }
 .nav .count.calm { background: none; color: var(--ink2); }
 .side-foot { margin-top: auto; padding: 0 10px; color: var(--ink2); font-size: 13px; }
 
@@ -58,7 +58,9 @@ h1 { font: 650 28px/1.15 "Geist", sans-serif; letter-spacing: -0.03em; }
 .sum { margin-top: 8px; max-width: 86ch; color: var(--ink2); font-size: 16px; }
 .sum b { color: var(--ink); font-weight: 600; }
 .controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-.select { height: 36px; padding: 0 30px 0 12px; border: 1px solid var(--line2); border-radius: 9px; background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E") no-repeat right 8px center; appearance: none; font-weight: 550; }
+.select { height: 36px; padding: 0 30px 0 12px; border: 1px solid var(--line2); border-radius: 9px; background: var(--surface); appearance: none; font-weight: 550; }
+.select-box { position: relative; display: inline-flex; }
+.select-box svg { position: absolute; right: 9px; top: 50%; width: 16px; height: 16px; margin-top: -8px; color: var(--ink2); pointer-events: none; }
 .seg { display: flex; padding: 3px; gap: 2px; border-radius: 9px; background: var(--sunk); border: 1px solid var(--line); }
 .seg button { height: 28px; padding: 0 12px; border-radius: 6px; color: var(--ink2); font-weight: 500; }
 .seg button[aria-pressed="true"] { background: var(--raised); color: var(--ink); box-shadow: 0 0 0 1px var(--line2); }
@@ -83,7 +85,7 @@ h1 { font: 650 28px/1.15 "Geist", sans-serif; letter-spacing: -0.03em; }
 .cols i.cap { background: var(--c); border-radius: 2px; }
 .cols button:hover i:first-child { background: rgba(var(--bar), 0.4); }
 .cols button[aria-pressed="true"] { background: rgba(var(--bar), 0.1); box-shadow: 0 0 0 1px var(--ink2); border-radius: 3px; }
-.ticks { position: relative; height: 26px; border-bottom: 1px solid var(--line); margin: 0 -22px; color: var(--ink2); font-size: 12px; }
+.ticks { position: relative; height: 26px; border-bottom: 1px solid var(--line); margin: 0 -22px; color: var(--ink2); font-size: 13px; }
 .ticks span { position: absolute; top: 5px; transform: translateX(-50%); white-space: nowrap; }
 .ticks .now { right: 22px; left: auto; transform: none; padding: 1px 7px; border-radius: 6px; background: var(--ink); color: var(--page); font-weight: 600; top: 3px; }
 .scope { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 22px; border-bottom: 1px solid var(--line); background: var(--raised); font-size: 13px; }
@@ -126,6 +128,12 @@ tr.dim td.pat { color: var(--ink2); }
 
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 20px); padding: 9px 14px; border-radius: 9px; background: var(--ink); color: var(--page); font-weight: 500; opacity: 0; transition: opacity 0.2s, transform 0.2s; pointer-events: none; z-index: 20; }
 .toast.on { opacity: 1; transform: translate(-50%, 0); }
+
+/* Light: the hover and the grey of Info were written for a dark ground. */
+@media (prefers-color-scheme: light) {
+  .btn:hover { background: var(--sunk); }
+  .lv[style*="--info"] { color: var(--ink2); }
+}
 
 @media (max-width: 1180px) { .ln { grid-template-columns: 82px 74px minmax(0, 1fr); } .ln .made { grid-column: 3; text-align: left; white-space: normal; } .more-in { padding-left: 22px; } td.share, th.share { display: none; } }
 @media (max-width: 860px) {
@@ -171,7 +179,7 @@ tr.dim td.pat { color: var(--ink2); }
         <p class="sum" id="sum"></p>
       </div>
       <div class="controls">
-        <select class="select" id="stream" aria-label="Stream"></select>
+        <span class="select-box"><select class="select" id="stream" aria-label="Stream"></select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></span>
         <div class="seg" role="group" aria-label="Period">
           <button type="button" data-range="15">15 minutes</button><button type="button" data-range="60">1 hour</button><button type="button" data-range="1440">24 hours</button>
         </div>
@@ -327,6 +335,9 @@ function render() {
     h += `</tbody></table>${rows.length ? "" : '<p class="foot">No pattern matches.</p>'}`;
   }
   $("sheet").innerHTML = h;
+  // On a narrow screen the last tick would lie under the time tag.
+  const tag = document.querySelector(".ticks .now").getBoundingClientRect();
+  for (const t of document.querySelectorAll(".ticks span:not(.now)")) t.hidden = t.getBoundingClientRect().right > tag.left - 4;
 }
 function toast(t) { const el = $("toast"); el.textContent = t; el.classList.add("on"); clearTimeout(toast.timer); toast.timer = setTimeout(() => el.classList.remove("on"), 2200); }
 
@@ -349,12 +360,13 @@ $("stream").addEventListener("change", e => { state.stream = e.target.value; sta
 document.addEventListener("keydown", e => { if (e.key === "/" && !e.target.matches("input, select")) { e.preventDefault(); $("search").focus(); } });
 
 // Following live: a new line every second or so, drawn from the stream's own patterns.
+// Each is named by its tick: the list is cut to sixty, so its length would repeat.
 let timer = null; const liveRng = rng(42);
 $("live").addEventListener("change", e => {
   state.live = e.target.checked; clearInterval(timer);
   if (state.live) timer = setInterval(() => { state.tick += 1.4; const pats = STREAMS[state.stream].map((p, i) => ({ ...p, i })).filter(p => p.per && (!p.win || p.win[0] === 0));
     const sum = pats.reduce((n, p) => n + p.per, 0); let pick = liveRng() * sum, p = pats[0]; for (const c of pats) { pick -= c.per; if (pick <= 0) { p = c; break; } }
-    const html = text(p, 0, liveRng); state.extra.unshift({ id: "live-" + state.extra.length, s: -state.tick, p: { ...p, count: build().pats[p.i].count }, html, plain: html.replace(/<[^>]+>/g, "").toLowerCase() });
+    const html = text(p, 0, liveRng); state.extra.unshift({ id: "live-" + Math.round(state.tick / 1.4), s: -state.tick, p: { ...p, count: build().pats[p.i].count }, html, plain: html.replace(/<[^>]+>/g, "").toLowerCase() });
     state.extra.length = Math.min(state.extra.length, 60); render(); }, 1400);
   else { state.extra = []; state.tick = 0; }
   render();

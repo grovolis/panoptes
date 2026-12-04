@@ -48,7 +48,7 @@ a:hover { text-decoration: underline; }
 .nav a { display: flex; justify-content: space-between; align-items: center; padding: 7px 10px; border-radius: 7px; color: var(--ink2); }
 .nav a:hover { text-decoration: none; color: var(--ink); }
 .nav a[aria-current] { background: var(--raised); color: var(--ink); font-weight: 550; }
-.nav .count { font-size: 12px; padding: 0 6px; border-radius: 5px; background: var(--amber-wash); color: var(--amber); }
+.nav .count { font-size: 13px; padding: 0 6px; border-radius: 5px; background: var(--amber-wash); color: var(--amber); }
 .nav .count.calm { background: none; color: var(--ink2); }
 .side-foot { margin-top: auto; padding: 0 10px; color: var(--ink2); font-size: 13px; }
 
@@ -73,7 +73,7 @@ h1 .pulse { display: inline-block; width: 10px; height: 10px; margin-right: 12px
 /* The ledger: every row shares one time axis */
 .ledger { margin-top: 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; }
 .grid3 { display: grid; grid-template-columns: var(--words) minmax(0, 1fr) var(--tail); align-items: center; }
-.axis { position: sticky; top: 0; z-index: 4; height: 34px; background: var(--surface); border-bottom: 1px solid var(--line); border-radius: 16px 16px 0 0; color: var(--ink2); font-size: 12px; }
+.axis { position: sticky; top: 0; z-index: 4; height: 34px; background: var(--surface); border-bottom: 1px solid var(--line); border-radius: 16px 16px 0 0; color: var(--ink2); font-size: 13px; }
 .axis .track { position: relative; height: 34px; }
 .axis .tick { position: absolute; top: 9px; transform: translateX(-50%); white-space: nowrap; }
 .axis .now { position: absolute; right: 0; top: 7px; transform: translateX(50%); padding: 1px 7px; border-radius: 6px; background: var(--ink); color: var(--page); font-weight: 600; }
@@ -99,7 +99,7 @@ h1 .pulse { display: inline-block; width: 10px; height: 10px; margin-right: 12px
 .words > span { color: var(--ink2); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .type { display: inline-flex; align-items: center; gap: 6px; font-weight: 550; color: var(--c); margin-right: 8px; }
 .type::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
-.n { flex: none; padding: 0 6px; border: 1px solid var(--line2); border-radius: 6px; font-size: 12px; font-weight: 600; color: var(--ink2); vertical-align: 1px; }
+.n { flex: none; padding: 0 6px; border: 1px solid var(--line2); border-radius: 6px; font-size: 13px; font-weight: 600; color: var(--ink2); vertical-align: 1px; }
 .track { position: relative; height: 58px; }
 .track::before { content: ""; position: absolute; right: 0; top: 0; bottom: 0; width: 1px; background: var(--line2); }
 .span { position: absolute; height: 10px; min-width: 6px; border-radius: 5px; background: var(--c); }
@@ -134,7 +134,7 @@ h1 .pulse { display: inline-block; width: 10px; height: 10px; margin-right: 12px
 .btn { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 13px; border-radius: 9px; border: 1px solid var(--line2); background: var(--surface); font-weight: 550; white-space: nowrap; }
 .btn:hover { background: var(--raised); }
 .btn.primary { background: var(--ink); border-color: var(--ink); color: var(--page); }
-kbd { font: 500 12px/1 "Geist Mono", monospace; padding: 3px 5px; border: 1px solid color-mix(in srgb, currentColor 45%, transparent); border-radius: 4px; }
+kbd { font: 500 13px/1 "Geist Mono", monospace; padding: 3px 5px; border: 1px solid color-mix(in srgb, currentColor 45%, transparent); border-radius: 4px; }
 .rest { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 14px 22px; border-top: 1px solid var(--line); color: var(--ink2); }
 .none { padding: 14px 22px 18px 50px; border-top: 1px solid var(--line); color: var(--ink2); }
 .keys { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 16px; color: var(--ink2); font-size: 13px; }
@@ -145,7 +145,9 @@ kbd { font: 500 12px/1 "Geist Mono", monospace; padding: 3px 5px; border: 1px so
 
 
 /* The table: the same issues, one a row, for working through many */
-.select { height: 36px; padding: 0 30px 0 12px; border: 1px solid var(--line2); border-radius: 9px; background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E") no-repeat right 8px center; appearance: none; font: inherit; font-weight: 500; color: inherit; }
+.select { height: 36px; padding: 0 30px 0 12px; border: 1px solid var(--line2); border-radius: 9px; background: var(--surface); appearance: none; font: inherit; font-weight: 500; color: inherit; }
+.select-box { position: relative; display: inline-flex; }
+.select-box svg { position: absolute; right: 9px; top: 50%; width: 16px; height: 16px; margin-top: -8px; color: var(--ink2); pointer-events: none; }
 [hidden] { display: none !important; }
 .tablewrap { overflow-x: auto; border-radius: 16px 16px 0 0; }
 table { width: 100%; border-collapse: collapse; }
@@ -166,6 +168,8 @@ tr[data-issue]:hover td { background: color-mix(in srgb, var(--ink) 3%, transpar
 tr.need td { background: color-mix(in srgb, var(--amber-mark) 6%, transparent); }
 tr.on td { background: color-mix(in srgb, var(--ink) 7%, transparent); }
 tr.on td:first-child { box-shadow: inset 2px 0 0 var(--ink); }
+/* The grey of Info is too faint for a word on the selected row's ground. */
+tr.on .type[style*="--info"] { color: var(--ink2); }
 tr.grp th { padding: 18px 22px 8px; border-top: 1px solid var(--line); text-align: left; font: 650 14px/1.2 "Geist", sans-serif; }
 tr.grp th span { margin-left: 6px; font-weight: 400; color: var(--ink2); }
 input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--ink); vertical-align: middle; }
@@ -179,8 +183,9 @@ button.n:hover { color: var(--ink); border-color: var(--ink2); }
 .state.need::before { border: 0; background: var(--amber-mark); }
 .bulk { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 22px; border-bottom: 1px solid var(--line); background: var(--raised); border-radius: 16px 16px 0 0; }
 .bulk b { margin-right: 6px; font-weight: 600; }
-.drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 10; width: 470px; max-width: 100vw; padding: 24px; overflow-y: auto; background: var(--surface); border-left: 1px solid var(--line2); box-shadow: -24px 0 60px -24px rgba(0, 0, 0, 0.55); transform: translateX(105%); transition: transform 0.18s ease-out; }
-.drawer.on { transform: none; }
+/* Hidden while closed, so that its shadow stays off the page and its buttons out of the tab order. */
+.drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 10; width: 470px; max-width: 100vw; padding: 24px; overflow-y: auto; background: var(--surface); border-left: 1px solid var(--line2); box-shadow: -24px 0 60px -24px rgba(0, 0, 0, 0.55); transform: translateX(105%); visibility: hidden; transition: transform 0.18s ease-out, visibility 0s 0.18s; }
+.drawer.on { transform: none; visibility: visible; transition-delay: 0s; }
 .drawer .detail { grid-template-columns: minmax(0, 1fr); gap: 16px; clear: both; }
 .drawer .detail h3 { font-size: 20px; letter-spacing: -0.02em; }
 .drawer .say { font-size: 16px; }
@@ -207,7 +212,7 @@ button.cell:hover { filter: brightness(1.25); }
 .cell.l1 { --a: 28%; } .cell.l2 { --a: 48%; } .cell.l3 { --a: 72%; } .cell.l4 { --a: 100%; }
 .cell.need { --c: var(--amber-mark) !important; --a: 100%; }
 .cell[aria-pressed="true"] { outline: 2px solid var(--ink); outline-offset: 2px; }
-.hhead { min-height: 32px; color: var(--ink2); font-size: 12px; }
+.hhead { min-height: 32px; color: var(--ink2); font-size: 13px; }
 .hhead .hlab { font-weight: 400; font-size: 13px; }
 .hhead .cell { height: 32px; background: none; }
 .hhead .cell span { position: absolute; left: 0; top: 9px; white-space: nowrap; }
@@ -220,6 +225,18 @@ button.cell:hover { filter: brightness(1.25); }
 .readout { position: absolute; z-index: 15; display: none; padding: 9px 12px; border-radius: 9px; background: var(--raised); border: 1px solid var(--line2); box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2), 0 16px 40px -8px rgba(0, 0, 0, 0.5); font-size: 13px; pointer-events: none; }
 .readout b { display: block; font-weight: 600; }
 .readout span { display: block; color: var(--ink2); }
+
+/* Light: the shadows, the hover and the grey of Info were written for a dark ground.
+   A layer of ink darkens the ground here, where in the dark it lightens it, and amber keeps 3:1 only on less of it. */
+@media (prefers-color-scheme: light) {
+  .readout { box-shadow: 0 2px 4px rgba(var(--bar), 0.06), 0 16px 40px -8px rgba(var(--bar), 0.22); }
+  .drawer { box-shadow: -24px 0 60px -24px rgba(var(--bar), 0.22); }
+  .btn:not(.primary):hover { background: var(--sunk); }
+  .type[style*="--info"] { color: var(--ink2); }
+  .unit.open > button, .inside { background: color-mix(in srgb, var(--ink) 3%, transparent); }
+  .member[aria-pressed="true"] { background: var(--raised); }
+  tr.on td { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+}
 
 @media (max-width: 1180px) { :root { --words: 340px; --tail: 150px; } .detail { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 860px) {
@@ -236,6 +253,7 @@ button.cell:hover { filter: brightness(1.25); }
   .axis.grid3 { grid-template-columns: minmax(0, 1fr) 96px; }
   .axis .track { grid-column: 2; }
   .axis .tick { display: none; }
+  .axis .now { transform: none; }
   .words { padding-left: 14px; }
   .inside { padding-left: 14px; padding-right: 14px; }
   .members { margin-left: -14px; margin-right: -14px; }
@@ -275,12 +293,12 @@ button.cell:hover { filter: brightness(1.25); }
           <button type="button" data-view="table" aria-pressed="false">Table</button>
           <button type="button" data-view="where" aria-pressed="false">Where it hurts</button>
         </div>
-        <select class="select" id="groupby" aria-label="Group the table" hidden>
+        <span class="select-box" hidden><select class="select" id="groupby" aria-label="Group the table">
           <option value="none">No grouping</option><option value="state">Group by what to do</option><option value="host">Group by host</option>
-        </select>
-        <select class="select" id="hurtsort" aria-label="Order the services" hidden>
+        </select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></span>
+        <span class="select-box" hidden><select class="select" id="hurtsort" aria-label="Order the services">
           <option value="most">Most trouble first</option><option value="host">Group by host</option>
-        </select>
+        </select><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></span>
         <div class="seg" role="group" aria-label="Period" id="period">
           <button type="button" data-range="24" aria-pressed="true">24 hours</button>
           <button type="button" data-range="168" aria-pressed="false">7 days</button>
@@ -601,7 +619,7 @@ function cellDetail({ key, d }) {
 
 function drawer() {
   const el = $("drawer"), id = state.drawer;
-  if (state.view === "where") { el.classList.toggle("on", !!state.cell); if (state.cell) el.innerHTML = cellDetail(state.cell); return; }
+  if (state.view === "where") { const day = state.cell ? cellDetail(state.cell) : ""; el.classList.toggle("on", !!day); if (day) el.innerHTML = day; return; }
   el.classList.toggle("on", !!id && state.view === "table");
   if (!id) return;
   const u = unitOf(id), n = alive(u).length;
@@ -617,7 +635,7 @@ function render() {
   $("counts").innerHTML = `<b>${need}</b> needs you, <b>${left("now")}</b> still happening, <b>${left("wait") + 42}</b> can wait, <b>${left("stopped")}</b> stopped, <b>${state.aside}</b> set aside.`;
   $("nav-count").textContent = need; $("nav-count").hidden = !need;
   document.querySelectorAll("[data-view]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.view === state.view)));
-  $("period").hidden = state.view !== "stories"; $("groupby").hidden = state.view !== "table"; $("hurtsort").hidden = state.view !== "where"; $("keys").hidden = state.view === "where";
+  $("period").hidden = state.view !== "stories"; $("groupby").parentElement.hidden = state.view !== "table"; $("hurtsort").parentElement.hidden = state.view !== "where"; $("keys").hidden = state.view === "where";
   $("keys-x").hidden = state.view !== "table";
   $("ledger").innerHTML = state.view === "stories" ? stories() : state.view === "table" ? table() : where();
   drawer();
@@ -674,12 +692,13 @@ document.addEventListener("keydown", e => {
   if (k === "j" || k === "k") { e.preventDefault(); const next = rows[Math.max(0, Math.min(rows.length - 1, at < 0 ? 0 : at + (k === "j" ? 1 : -1)))]; if (next) next.focus(); }
   else if (k === "enter" && e.target.matches("tr[data-issue]")) { state.drawer = e.target.dataset.issue; render(); }
   else if (k === "x" && at >= 0 && state.view === "table") { const id = rows[at].dataset.issue; state.picked.has(id) ? state.picked.delete(id) : state.picked.add(id); render(); }
-  else if (k === "e" || k === "m") act(k === "e" ? "resolve" : "mute", targets());
+  else if ((k === "e" || k === "m") && state.view !== "where") act(k === "e" ? "resolve" : "mute", targets());
   else if (k === "z") undo();
   else if (k === "/") { e.preventDefault(); $("search").focus(); }
-  else if (k === "escape") { if (state.cell) state.cell = null; else if (state.drawer) state.drawer = null; else if (state.open) state.open = null; else return; render(); }
+  else if (k === "escape") { if (state.cell) state.cell = null; else if (state.drawer && state.view === "table") state.drawer = null; else if (state.open && state.view === "stories") state.open = null; else return; render(); }
 });
-$("search").addEventListener("input", e => { state.q = e.target.value.trim(); render(); });
+// Escape empties a search field after it has lost focus, and then only the search event says so.
+for (const type of ["input", "search"]) $("search").addEventListener(type, e => { state.q = e.target.value.trim(); render(); });
 $("groupby").addEventListener("change", e => { state.groupBy = e.target.value; render(); });
 $("hurtsort").addEventListener("change", e => { state.hurt = e.target.value; render(); });
 $("ledger").addEventListener("mousemove", e => { const c = e.target.closest("[data-tip]"), out = $("readout"); if (!c) { out.style.display = "none"; return; }
@@ -694,7 +713,7 @@ if (q.get("open")) { const u = UNITS.find(x => x.id === q.get("open") || x.membe
 if (["table", "where"].includes(q.get("view"))) state.view = q.get("view");
 if (q.get("cell")) { const [key, d] = q.get("cell").split("@"); state.cell = { key, d: +d }; }
 if (q.get("sort") === "host") { state.hurt = "host"; $("hurtsort").value = "host"; }
-if (q.get("row")) state.drawer = q.get("row");
+if (ISSUES[q.get("row")]) state.drawer = q.get("row");
 if (q.get("q")) { state.q = q.get("q"); $("search").value = state.q; }
 if (q.get("group")) { state.groupBy = q.get("group"); $("groupby").value = state.groupBy; }
 if (q.get("pick")) q.get("pick").split(",").forEach(id => state.picked.add(id));
