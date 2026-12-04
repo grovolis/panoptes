@@ -84,9 +84,14 @@ type Page = {
   issues: IssueRow[];
   next: number | null;
   cursor?: string | null;
-  totals: Totals;
+  // Null on a read that went without, which is every read but a page's first.
+  totals: Totals | null;
   now_ms?: number;
 };
+
+// The totals are the same for every group, so all but a page's first read
+// go without them.
+const NO_TOTALS = { totals: "0" };
 
 // A group's rows as read so far, and where its next page starts.
 type GroupRead = { rows: IssueRow[]; cursor: string | null };
@@ -364,6 +369,11 @@ function request(
   return `/api/issues?${query.toString()}`;
 }
 
+function totalsOf(page: Page): Totals {
+  if (page.totals === null) throw new Error("The hub sent no totals.");
+  return page.totals;
+}
+
 function cursorOf(page: Page, bucket?: Bucket): string | null {
   if (bucket !== undefined) return page.cursor ?? null;
   return page.next === null ? null : String(page.next);
@@ -381,13 +391,10 @@ async function readWhole(
   for (;;) {
     const page: Page = await api<Page>(
       "GET",
-      request(
-        filters,
-        Math.min(MAX_LIST, cap - rows.length),
-        bucket,
-        after,
-        extra,
-      ),
+      request(filters, Math.min(MAX_LIST, cap - rows.length), bucket, after, {
+        ...extra,
+        ...NO_TOTALS,
+      }),
     );
     rows.push(...page.issues);
     after = cursorOf(page, bucket);
@@ -658,7 +665,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
         signal,
       );
       return {
-        totals: page.totals,
+        totals: totalsOf(page),
         now: page.now_ms ?? Date.now(),
         offset: (page.now_ms ?? Date.now()) - Date.now(),
         groups: {},
@@ -668,10 +675,16 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
     }
     const buckets: Bucket[] = asideOpen ? [...SHOWN, "aside"] : [...SHOWN];
     const pages = await Promise.all(
-      buckets.map((bucket) =>
+      buckets.map((bucket, i) =>
         api<Page>(
           "GET",
-          request(asked, limitOf(bucket, had?.groups[bucket]), bucket),
+          request(
+            asked,
+            limitOf(bucket, had?.groups[bucket]),
+            bucket,
+            undefined,
+            i === 0 ? {} : NO_TOTALS,
+          ),
           undefined,
           signal,
         ),
@@ -686,7 +699,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
     });
     const now = first.now_ms ?? Date.now();
     return {
-      totals: first.totals,
+      totals: totalsOf(first),
       now,
       offset: now - Date.now(),
       groups,
@@ -926,6 +939,7 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
           want - had.rows.length,
           bucket === "flat" ? undefined : bucket,
           had.cursor,
+          NO_TOTALS,
         ),
       );
       const latest = shownNow.current;

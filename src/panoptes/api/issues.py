@@ -210,6 +210,9 @@ async def issues(request: Request) -> JSONResponse:
         raise HTTPException(status_code=422, detail="suggested can only be given with bucket.")
     if suggested is not None and bucket == "aside":
         raise HTTPException(status_code=422, detail="suggested cannot be given with bucket=aside.")
+    totals_wanted = request.query_params.get("totals")
+    if totals_wanted is not None and totals_wanted != "0":
+        raise HTTPException(status_code=422, detail="totals must be 0.")
     now_ms = request.app.state.clock()
     async with request.app.state.engine.connect() as conn:
         try:
@@ -233,15 +236,22 @@ async def issues(request: Request) -> JSONResponse:
                 suggested=suggested is not None,
                 since=since,
                 maintenance=maintenance,
+                with_totals=totals_wanted is None,
             )
         except ValueError:
             raise HTTPException(
                 status_code=422, detail="after is not a cursor this list gave."
             ) from None
-        digest_ms = next_digest_ms(now_ms, await get_notification_settings(conn))
-    totals = dataclasses.asdict(page.totals) | {"next_digest_ms": digest_ms}
-    if page.totals.since is None:
-        del totals["since"]
+        digest_ms = (
+            None
+            if page.totals is None
+            else next_digest_ms(now_ms, await get_notification_settings(conn))
+        )
+    totals: dict[str, Any] | None = None
+    if page.totals is not None:
+        totals = dataclasses.asdict(page.totals) | {"next_digest_ms": digest_ms}
+        if page.totals.since is None:
+            del totals["since"]
     return JSONResponse(
         {
             "issues": [issue_body(row) for row in page.issues],

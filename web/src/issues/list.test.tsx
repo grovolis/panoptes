@@ -286,11 +286,13 @@ test("each group is read on its own, and what can wait shows its latest three", 
   const fetched = open();
   await listed();
   const reads = issueReads(fetched);
-  expect(reads.map((q) => [q.bucket, q.limit, q.status])).toEqual([
-    ["needs", "50", "open"],
-    ["live", "50", "open"],
-    ["wait", "3", "open"],
-    ["stopped", "50", "open"],
+  // The totals are the same for every group, so only the first read asks
+  // for them.
+  expect(reads.map((q) => [q.bucket, q.limit, q.status, q.totals])).toEqual([
+    ["needs", "50", "open", undefined],
+    ["live", "50", "open", "0"],
+    ["wait", "3", "open", "0"],
+    ["stopped", "50", "open", "0"],
   ]);
   const wait = document.querySelector('[data-group="wait"]') as HTMLElement;
   expect(wait.querySelectorAll(".il-unit")).toHaveLength(3);
@@ -304,6 +306,7 @@ test("each group is read on its own, and what can wait shows its latest three", 
   expect(issueReads(fetched).at(-1)).toMatchObject({
     bucket: "wait",
     after: "c3",
+    totals: "0",
   });
 });
 
