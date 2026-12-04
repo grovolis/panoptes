@@ -1,17 +1,35 @@
 """The routines the owner accepted, their judged runs, and the ones offered on the Learning page."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime, tzinfo
 from statistics import median
 from typing import Any
 
-from sqlalchemy import and_, delete, func, insert, select, update
+from sqlalchemy import and_, delete, func, insert, or_, select, update
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from panoptes.db.schema import issues, routine_runs, routines, sources, streams, suggestions
-from panoptes.pipeline.bursts import WHOLE
+from panoptes.db.schema import (
+    bursts,
+    issues,
+    outages,
+    routine_runs,
+    routines,
+    sources,
+    stream_read_hours,
+    streams,
+    suggestions,
+)
+from panoptes.pipeline.bursts import WHOLE, Burst
 from panoptes.pipeline.lifecycle import Status
-from panoptes.pipeline.routines import Schedule
+from panoptes.pipeline.routines import (
+    Outcome,
+    Schedule,
+    deadline_ms,
+    judge_slot,
+    settle_running,
+)
 from panoptes.store.needs import needs_filter, rank
 
 ON_MISS = ("digest", "alert")
@@ -310,3 +328,227 @@ async def open_issues(
         )
     )
     return {by_key[row.key]: {"id": row.id, "needs_you": bool(row.needs)} for row in rows}
+
+
+_HOUR_MS = 3_600_000
+_DAY_MS = 86_400_000
+# How far back a pass judges slots it has not judged, as after the hub was down: the panel's week
+# and a day more.
+JUDGE_DAYS = 8
+
+
+@dataclass(frozen=True)
+class Judged:
+    routine: Routine
+    stream_name: str
+    # Its run going now, if any.
+    running: Outcome | None
+    # Its latest judged slot, when that was missed and no run has begun since.
+    missed: Outcome | None
+
+
+async def judge_stream(
+    conn: AsyncConnection, stream_id: int, now_ms: int, zone: tzinfo
+) -> list[Judged]:
+    """Judge each slot of the stream's routines whose deadline has passed since it was last
+    judged, record the runs that ended, and say what is going on now. Called only once the
+    stream has been read whole to now, so that a run found in a backlog counts."""
+    found = [r for r in await for_stream_all(conn, stream_id) if r.fingerprint == WHOLE]
+    if not found:
+        return []
+    s = streams.c
+    row = (
+        await conn.execute(
+            select(s.name, s.source_id, s.last_event_ms, s.burst_start_ms, s.burst_lines).where(
+                s.id == stream_id
+            )
+        )
+    ).one()
+    floor = now_ms - JUDGE_DAYS * _DAY_MS
+    since = {r.id: max(r.judged_ms or r.created_ms, floor) for r in found}
+    lo = min(since.values()) - _DAY_MS
+    b = bursts.c
+    runs = [
+        Burst(start, end, lines)
+        for start, end, lines in await conn.execute(
+            select(b.start_ms, b.end_ms, b.lines)
+            .where(b.stream_id == stream_id, b.fingerprint == WHOLE, b.start_ms >= lo)
+            .order_by(b.start_ms)
+        )
+    ]
+    if row.burst_start_ms is not None and row.last_event_ms is not None:
+        runs.append(Burst(row.burst_start_ms, row.last_event_ms, row.burst_lines or 0))
+    h = stream_read_hours.c
+    read = set(
+        (
+            await conn.execute(
+                select(h.hour_ms).where(h.stream_id == stream_id, h.hour_ms >= lo - _HOUR_MS)
+            )
+        ).scalars()
+    )
+    o = outages.c
+    away = (
+        await conn.execute(
+            select(o.start_ms, o.end_ms).where(
+                o.source_id == row.source_id, or_(o.end_ms.is_(None), o.end_ms >= lo)
+            )
+        )
+    ).all()
+
+    def readable(start: int, end: int) -> bool:
+        first = start - start % _HOUR_MS
+        if any(hour not in read for hour in range(first, end + 1, _HOUR_MS)):
+            return False
+        return not any(a <= end and (z is None or z >= start) for a, z in away)
+
+    judged = []
+    today = datetime.fromtimestamp(now_ms / 1000, zone).date()
+    for routine in found:
+        schedule = routine.schedule
+        first_day = datetime.fromtimestamp((since[routine.id] - _DAY_MS) / 1000, zone).date()
+        tolerance = schedule.tolerance_minutes * _MIN_MS
+        outcomes = []
+        for slot in schedule.slots(first_day, today, zone):
+            if deadline_ms(schedule, slot) <= since[routine.id] or slot - tolerance > now_ms:
+                continue
+            outcome = judge_slot(schedule, routine.usual_minutes, slot, runs, now_ms, readable)
+            # A slot still open is recorded once its run has begun, so that a run going far
+            # longer than usual is told before the slot would have been missed.
+            if deadline_ms(schedule, slot) <= now_ms or outcome.start_ms is not None:
+                outcomes.append(outcome)
+        await _record(conn, routine, outcomes, runs, now_ms)
+        judged.append(await _now(conn, routine, row.name, runs))
+    return judged
+
+
+async def _record(
+    conn: AsyncConnection,
+    routine: Routine,
+    outcomes: Sequence[Outcome],
+    runs: Sequence[Burst],
+    now_ms: int,
+) -> None:
+    r = routine_runs.c
+    if outcomes:
+        statement = sqlite_insert(routine_runs).on_conflict_do_nothing()
+        await conn.execute(
+            statement,
+            [
+                {
+                    "routine_id": routine.id,
+                    "slot_ms": o.slot_ms,
+                    "start_ms": o.start_ms,
+                    "end_ms": o.end_ms,
+                    "state": o.state,
+                }
+                for o in outcomes
+            ],
+        )
+        await conn.execute(
+            update(routines)
+            .where(routines.c.id == routine.id)
+            .values(judged_ms=max(deadline_ms(routine.schedule, o.slot_ms) for o in outcomes))
+        )
+    going = await conn.execute(
+        select(r.slot_ms, r.start_ms).where(r.routine_id == routine.id, r.state == "running")
+    )
+    for slot, start in going.all():
+        held = Outcome(slot, start, None, "running")
+        done = settle_running(routine.schedule, routine.usual_minutes, held, runs, now_ms)
+        if done is not None:
+            await conn.execute(
+                update(routine_runs)
+                .where(r.routine_id == routine.id, r.slot_ms == slot)
+                .values(end_ms=done.end_ms, state=done.state)
+            )
+
+
+async def _now(
+    conn: AsyncConnection, routine: Routine, stream_name: str, runs: Sequence[Burst]
+) -> Judged:
+    r = routine_runs.c
+    latest = (
+        await conn.execute(
+            select(r.slot_ms, r.start_ms, r.end_ms, r.state)
+            .where(r.routine_id == routine.id, r.state != "unknown")
+            .order_by(r.slot_ms.desc())
+            .limit(1)
+        )
+    ).one_or_none()
+    if latest is None:
+        return Judged(routine, stream_name, None, None)
+    last = Outcome(latest.slot_ms, latest.start_ms, latest.end_ms, latest.state)
+    if last.state == "running":
+        return Judged(routine, stream_name, last, None)
+    if last.state == "missed":
+        lo = last.slot_ms - routine.schedule.tolerance_minutes * _MIN_MS
+        # A run that began since, late as it was, ends the miss.
+        if not any(run.start_ms > lo for run in runs):
+            return Judged(routine, stream_name, None, last)
+    return Judged(routine, stream_name, None, None)
+
+
+async def for_stream_all(conn: AsyncConnection, stream_id: int) -> list[Routine]:
+    rows = await conn.execute(
+        select(routines).where(routines.c.stream_id == stream_id).order_by(routines.c.id)
+    )
+    return [_routine(row) for row in rows]
+
+
+async def longest_period(conn: AsyncConnection, stream_id: int) -> int | None:
+    """The longest period of the stream's routines, in minutes, for the silence check."""
+    found = await conn.scalar(
+        select(func.max(routines.c.period_minutes)).where(
+            routines.c.stream_id == stream_id, routines.c.fingerprint == WHOLE
+        )
+    )
+    return None if found is None else int(found)
+
+
+async def alerting_misses(conn: AsyncConnection, keys: Sequence[str]) -> set[str]:
+    """Of the issue keys given, those of a missed run whose routine the owner asked to be told of
+    at once."""
+    wanted = {}
+    for key in keys:
+        if key.startswith(f"obs:{MISSED}:"):
+            tail = key.removeprefix(f"obs:{MISSED}:")
+            if tail.isdigit():
+                wanted[int(tail)] = key
+    if not wanted:
+        return set()
+    rows = await conn.execute(
+        select(routines.c.id).where(routines.c.id.in_(list(wanted)), routines.c.on_miss == "alert")
+    )
+    return {wanted[routine_id] for routine_id in rows.scalars()}
+
+
+def held(name: str, schedule: Schedule, usual_minutes: int, on_miss: str) -> dict[str, object]:
+    """A routine as a restore holds it for a stream not yet listed."""
+    return {"name": name, **schedule.as_dict(), "usual_minutes": usual_minutes, "on_miss": on_miss}
+
+
+async def create_held(
+    conn: AsyncConnection, row: Mapping[str, Any], source_id: int, stream_id: int, now_ms: int
+) -> None:
+    """Make a routine a restore held, as the owner's: what a file says is what the owner kept,
+    whatever made the routine first."""
+    if await for_stream(conn, stream_id) is not None:
+        return
+    usual = int(row["usual_minutes"])
+    await create(
+        conn,
+        source_id=source_id,
+        stream_id=stream_id,
+        name=str(row["name"]),
+        schedule=Schedule(
+            int(row["period_minutes"]),
+            int(row["weekdays"]),
+            int(row["phase_minute"]),
+            int(row["tolerance_minutes"]),
+        ),
+        usual_minutes=usual,
+        long_minutes=usual,
+        origin="owner",
+        on_miss=str(row["on_miss"]),
+        now_ms=now_ms,
+    )

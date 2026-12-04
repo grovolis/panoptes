@@ -18,6 +18,8 @@ class Observation:
     title: str
     detail: str
     hard_rule: bool
+    # When what it observes began, if before the pass, as a routine's run that overran did.
+    began_ms: int | None = None
 
 
 @dataclass(frozen=True)

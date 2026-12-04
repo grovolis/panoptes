@@ -42,6 +42,7 @@ from panoptes.store import pipeline as store
 from panoptes.store import triage as verdicts
 from panoptes.store.heartbeat import SECRET as HEARTBEAT_SECRET
 from panoptes.store.housekeeping import housekeep
+from panoptes.store.notify import set_notification_settings
 from panoptes.store.secrets import put_secret
 from panoptes.store.settings import PipelineSettings, set_setting
 from panoptes.store.suggestions import Outcome, accept
@@ -2386,3 +2387,187 @@ async def test_bursts_are_written_only_once_a_gap_closes_them(env: Env) -> None:
         (T0 - 90 * MIN, T0 - 88 * MIN, 2),
         (T0 - 40 * MIN, T0 - 30 * MIN, 3),
     ]
+
+
+# --- routines ---------------------------------------------------------------------------------
+
+
+async def routine_on(env: Env, name: str, slot_ms: int, **values: Any) -> int:
+    """A routine of the stream, accepted at T0, expected every day at the minute of `slot_ms`."""
+    async with env.engine.begin() as conn:
+        await set_notification_settings(conn, {"digest_timezone": "UTC"})
+    stream = await env.stream(name)
+    row: dict[str, Any] = {
+        "source_id": env.source_id,
+        "stream_id": stream.id,
+        "fingerprint": "",
+        "members": [],
+        "name": "Nightly",
+        "period_minutes": 1440,
+        "weekdays": 127,
+        "phase_minute": slot_ms % DAY // MIN,
+        "tolerance_minutes": 5,
+        "usual_minutes": 10,
+        "long_minutes": 12,
+        "on_miss": "digest",
+        "origin": "owner",
+        "created_ms": T0,
+        "judged_ms": T0,
+    }
+    return await env.insert(schema.routines, **(row | values))
+
+
+async def runs_of(env: Env, routine: int) -> list[tuple[int, str]]:
+    rows = await env.rows(schema.routine_runs, schema.routine_runs.c.routine_id == routine)
+    return [(r.slot_ms, r.state) for r in rows]
+
+
+async def hourly(env: Env, start: int, end: int) -> None:
+    for at in range(start, end + 1, H):
+        await env.run(at)
+
+
+async def test_a_missed_run_goes_to_the_digest_and_resolves_when_a_run_begins(
+    env: Env,
+) -> None:
+    job = env.fake.add("job", lines=[info("job ready")])
+    await env.run(T0)
+    slot = T0 + 2 * H - T0 % MIN
+    routine = await routine_on(env, "job", slot)
+    await hourly(env, T0 + H, T0 + 5 * H)
+    assert await runs_of(env, routine) == [(slot, "missed")]
+    issue = await env.issue(f"obs:routine_missed:{routine}")
+    assert issue.title == "Job was missed"
+    assert issue.severity == "digest"
+    [sample] = await env.samples(issue.id, "first")
+    assert sample.startswith("No run began by ")
+    # The owner's name for the routine is never in what the hub raises.
+    assert "Nightly" not in issue.title + sample
+    env.fake.stamp(job, T0 + 5 * H + 30 * MIN, info("job started"))
+    await env.run(T0 + 5 * H + 35 * MIN)
+    await env.run(T0 + 6 * H)
+    assert (await env.issue(f"obs:routine_missed:{routine}")).status == "resolved"
+
+
+async def test_a_miss_alerts_when_the_owner_chose_to_be_told_at_once(env: Env) -> None:
+    env.fake.add("job", lines=[info("job ready")])
+    await env.run(T0)
+    slot = T0 + 2 * H - T0 % MIN
+    routine = await routine_on(env, "job", slot, on_miss="alert")
+    await hourly(env, T0 + H, T0 + 5 * H)
+    assert (await env.issue(f"obs:routine_missed:{routine}")).severity == "alert"
+
+
+async def test_a_slot_over_an_outage_is_unknown_and_never_missed(env: Env) -> None:
+    env.fake.add("job", lines=[info("job ready")])
+    await env.run(T0)
+    slot = T0 + 2 * H - T0 % MIN
+    routine = await routine_on(env, "job", slot)
+    await env.insert(
+        schema.outages, source_id=env.source_id, start_ms=slot - 30 * MIN, end_ms=slot + H
+    )
+    await hourly(env, T0 + H, T0 + 5 * H)
+    assert await runs_of(env, routine) == [(slot, "unknown")]
+    assert f"obs:routine_missed:{routine}" not in await env.issue_keys()
+
+
+async def test_an_open_silence_stands_for_the_misses_of_its_stream(env: Env) -> None:
+    env.fake.add("job", lines=[info("job ready")])
+    await env.run(T0)
+    hour = T0 - T0 % H
+    routine = await routine_on(
+        env, "job", hour, period_minutes=60, phase_minute=0, tolerance_minutes=2
+    )
+    stream = await env.stream("job")
+    # Steady for days before it went quiet, so that the silence check finds it silent.
+    async with env.engine.begin() as conn:
+        await conn.execute(
+            sa.insert(schema.stream_hours),
+            [
+                {"stream_id": stream.id, "hour_ms": hour - h * H, "events": 5, "candidates": 0}
+                for h in range(2, 80)
+            ],
+        )
+    await hourly(env, T0 + H, T0 + 9 * H)
+    # The first slot touches an hour before the stream was first read, which tells nothing.
+    assert [state for _, state in await runs_of(env, routine)][1:] == ["missed"] * 8
+    assert (await env.issue("obs:silent")).status != "resolved"
+    missed = [i for i in await env.issues() if i.key == f"obs:routine_missed:{routine}"]
+    assert all(i.status == "resolved" for i in missed)
+
+
+async def test_a_run_far_longer_than_usual_is_raised_and_resolves_when_it_ends(
+    env: Env,
+) -> None:
+    job = env.fake.add("job", lines=[info("job ready")])
+    await env.run(T0)
+    slot = T0 + H - T0 % MIN
+    routine = await routine_on(env, "job", slot)
+    for minutes in range(0, 50, 5):
+        env.fake.stamp(job, slot + minutes * MIN, info(f"copied part {minutes}"))
+    await env.run(slot + 46 * MIN)
+    assert await runs_of(env, routine) == [(slot, "running")]
+    issue = await env.issue(f"obs:routine_overran:{routine}")
+    assert issue.title == "Job running far longer than usual"
+    assert await env.samples(issue.id, "first") == ["Running for 46 minutes; it usually takes 10."]
+    # It began with the run, so that it joins what began then.
+    assert issue.onset_ms == slot
+    for minutes in (70, 75, 80, 85):
+        await env.run(slot + minutes * MIN)
+    assert await runs_of(env, routine) == [(slot, "late")]
+    assert (await env.issue(f"obs:routine_overran:{routine}")).status == "resolved"
+
+
+async def test_a_routine_is_not_judged_on_a_read_cut_short(env: Env) -> None:
+    job = env.fake.add("job", lines=[info("job ready")])
+    await env.run(T0)
+    slot = T0 + H - T0 % MIN
+    routine = await routine_on(env, "job", slot)
+    for minutes in range(0, 50, 5):
+        env.fake.stamp(job, slot + minutes * MIN, info(f"copied part {minutes}"))
+    await env.run(slot + 46 * MIN)
+    await env.setting("pipeline.max_events_per_stream", 1)
+    for minutes in range(50, 60):
+        env.fake.stamp(job, slot + minutes * MIN, info(f"copied part {minutes}"))
+    await env.run(slot + 61 * MIN)
+    # Held while the read catches up, not resolved for want of being raised.
+    assert (await env.issue(f"obs:routine_overran:{routine}")).status != "resolved"
+
+
+async def test_a_routine_that_runs_less_often_than_silence_keeps_the_silence_check_off(
+    env: Env,
+) -> None:
+    env.fake.add("job", lines=[info("job ready")])
+    await env.run(T0)
+    await routine_on(env, "job", T0 + 2 * H)
+    stream = await env.stream("job")
+    async with env.engine.begin() as conn:
+        await conn.execute(
+            sa.insert(schema.stream_hours),
+            [
+                {"stream_id": stream.id, "hour_ms": T0 - h * H, "events": 5, "candidates": 0}
+                for h in range(1, 80)
+            ],
+        )
+    await env.run(T0 + 30 * H)
+    assert "obs:silent" not in await env.issue_keys()
+
+
+async def test_a_miss_inside_a_window_of_maintenance_is_held_like_any_issue(env: Env) -> None:
+    env.fake.add("job", lines=[info("job ready")])
+    await env.run(T0)
+    slot = T0 + 2 * H - T0 % MIN
+    routine = await routine_on(env, "job", slot)
+    window = await env.insert(
+        schema.maintenance_windows, start_ms=T0 + H, end_ms=T0 + 10 * H, limit_ms=T0 + 11 * H
+    )
+    await env.insert(
+        schema.maintenance_events,
+        window_id=window,
+        source_id=env.source_id,
+        kind="docker_restarted",
+        at_ms=T0 + H,
+        detected_ms=T0 + H,
+    )
+    await hourly(env, T0 + H, T0 + 5 * H)
+    assert (await env.issue(f"obs:routine_missed:{routine}")).maintenance_id == window

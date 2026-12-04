@@ -22,9 +22,9 @@ import time
 import traceback
 import uuid
 from collections import Counter, deque
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import UTC, tzinfo
+from datetime import UTC, datetime, tzinfo
 from itertools import chain
 from pathlib import Path
 from typing import NamedTuple
@@ -56,6 +56,7 @@ from panoptes.pipeline.observations import (
     stream_changes,
 )
 from panoptes.pipeline.redact import Redactor
+from panoptes.pipeline.routines import overrun_after_ms
 from panoptes.pipeline.select import is_candidate
 from panoptes.pipeline.types import Level, LogEvent
 from panoptes.sources.base import (
@@ -73,6 +74,7 @@ from panoptes.sources.base import (
 from panoptes.store import bursts as burst_store
 from panoptes.store import maintenance, quiet_hours, stories
 from panoptes.store import pipeline as store
+from panoptes.store import routines as routine_store
 from panoptes.store.model import link_calls
 from panoptes.store.notify import get_notification_settings
 from panoptes.store.pipeline import (
@@ -995,10 +997,95 @@ async def _record_stream(
             if _floods(batch, run.settings):
                 observations.append(_flood(run.settings, info.kind))
         # A read cut short is still catching up, and its last event says nothing about now.
-        elif await _is_silent(conn, run, stream_id):
+        elif not await _routine_expects_quiet(conn, run, stream_id) and await _is_silent(
+            conn, run, stream_id
+        ):
             observations.append(_silent(run.settings, info.kind))
-    await _apply_observations(conn, run, source, stream_id, observations, tally)
+    keep: set[str] = set()
+    if info.ignored:
+        # An ignored container has opted out of being watched, its routines included.
+        pass
+    elif batch is not None and not batch.truncated and not batch.unavailable:
+        observations += await _routines(conn, run, source, stream_id, observations)
+    else:
+        # Not judged on a read that did not reach now, so what the routines raised stands.
+        keep = {
+            issue.key
+            for issue in await store.unresolved_issues(conn, source.id, stream_id, "observation")
+            if issue.key.startswith(
+                (f"obs:{routine_store.MISSED}:", f"obs:{routine_store.OVERRAN}:")
+            )
+        }
+    await _apply_observations(conn, run, source, stream_id, observations, tally, keep)
     return tally
+
+
+async def _routine_expects_quiet(conn: AsyncConnection, run: _Run, stream_id: int) -> bool:
+    """Whether a routine of the stream runs less often than the silence check's hours, in which
+    case the routine knows when to hear from it and the check does not run."""
+    period = await routine_store.longest_period(conn, stream_id)
+    return period is not None and period > run.settings.silence_after_hours * 60
+
+
+async def _routines(
+    conn: AsyncConnection,
+    run: _Run,
+    source: StoredSource,
+    stream_id: int,
+    raised: Sequence[Observation],
+) -> list[Observation]:
+    """What the stream's routines say once their slots are judged: a run far longer than usual,
+    or a run that did not come, which an open silence of the stream stands for instead."""
+    judged = await routine_store.judge_stream(conn, stream_id, run.now_ms, run.zone)
+    if not judged:
+        return []
+    silent = any(o.key == "silent" for o in raised) or any(
+        issue.key == "obs:silent"
+        for issue in await store.unresolved_issues(conn, source.id, stream_id, "observation")
+    )
+    found = []
+    for one in judged:
+        name = one.stream_name[:1].upper() + one.stream_name[1:]
+        missed_key, overran_key = routine_store.observation_keys(one.routine.id)
+        usual = one.routine.usual_minutes
+        going = one.running
+        if going is not None and going.start_ms is not None:
+            lasted = run.now_ms - going.start_ms
+            if lasted >= overrun_after_ms(usual):
+                found.append(
+                    Observation(
+                        overran_key,
+                        f"{name} running far longer than usual",
+                        f"Running for {_lasting(lasted)}; it usually takes {usual}.",
+                        hard_rule=False,
+                        # The trouble began with the run, so that it joins what began then.
+                        began_ms=going.start_ms,
+                    )
+                )
+        elif one.missed is not None and not silent:
+            expected = datetime.fromtimestamp(one.missed.slot_ms / 1000, run.zone)
+            found.append(
+                Observation(
+                    missed_key,
+                    f"{name} was missed",
+                    f"No run began by {expected:%H:%M} on {expected:%A}, within "
+                    f"{one.routine.schedule.tolerance_minutes + one.routine.schedule.grace_minutes}"
+                    " minutes of when it usually does.",
+                    hard_rule=False,
+                )
+            )
+    return found
+
+
+def _lasting(ms: int) -> str:
+    minutes = ms // 60_000
+    hours, rest = divmod(minutes, 60)
+    words = []
+    if hours:
+        words.append(f"{hours} {'hour' if hours == 1 else 'hours'}")
+    if rest or not hours:
+        words.append(f"{rest} {'minute' if rest == 1 else 'minutes'}")
+    return " ".join(words)
 
 
 def _note_maintenance(
@@ -1348,6 +1435,7 @@ async def _observe_issue(
     tally: _Tally,
     *,
     hard_rule: bool = False,
+    began_ms: int | None = None,
 ) -> tuple[list[Transition], bool] | None:
     """Count a group into its issue; return the transitions and whether the issue is muted, or
     None if the issue was left alone because the clock is behind it."""
@@ -1361,8 +1449,9 @@ async def _observe_issue(
         occurrences=group.count,
         last_hour_count=this_hour,
         policy=run.policy,
-        # A finding of a source's own has no line of its own, so it begins at the pass.
-        first_line_ms=group.earliest_ms if key.kind == "log" else None,
+        # A finding of a source's own has no line of its own, so it begins at the pass, unless
+        # it knows when what it found began.
+        first_line_ms=group.earliest_ms if key.kind == "log" else began_ms,
     )
     observed = replace(observed, baseline_per_hour=rate)
     if stored is None:
@@ -1533,6 +1622,7 @@ async def _raise_observation(
         {},
         tally,
         hard_rule=observation.hard_rule,
+        began_ms=observation.began_ms,
     )
     if seen is not None and _NEW.intersection(seen[0]):
         tally.new_issues += 1
@@ -1545,10 +1635,11 @@ async def _apply_observations(
     stream_id: int | None,
     raised: Sequence[Observation],
     tally: _Tally,
+    keep: Collection[str] = (),
 ) -> None:
     for observation in raised:
         await _raise_observation(conn, run, source, stream_id, observation, tally)
-    keys = {f"obs:{o.key}" for o in raised}
+    keys = {f"obs:{o.key}" for o in raised} | set(keep)
     for issue in await store.unresolved_issues(conn, source.id, stream_id, "observation"):
         if issue.key not in keys:
             await _quiet(conn, run, issue, tally)

@@ -1,5 +1,6 @@
 """How much an issue matters, decided in a fixed order in which the first rung that applies wins:
-the issue's pin, its stream's pin, a hard rule, a silent stream, flapping, a level below the one
+the issue's pin, its stream's pin, a hard rule, a silent stream or a routine's missed run,
+flapping, a level below the one
 sent to triage, the model's verdict, and a digest when there is none.
 
 The order is split in two so that a pin can change without the issue being triaged again: the
@@ -26,12 +27,17 @@ def base_severity(
     silent: bool,
     flapping: bool,
     below_triage_level: bool,
+    missed: Severity | None = None,
 ) -> Severity:
+    """`missed` is what the owner chose for a routine's missed run, which has no lines to judge
+    and takes the silent stream's rung."""
     # The model cannot suppress a hard rule, which bounds what a crafted log line can achieve.
     if hard_rule:
         return Severity.ALERT
     if silent:
         return Severity.DIGEST
+    if missed is not None:
+        return missed
     found = Severity.DIGEST if below_triage_level or model is None else model
     # An issue that keeps coming back is reported in the digest only, never louder.
     if flapping and found is Severity.ALERT:
