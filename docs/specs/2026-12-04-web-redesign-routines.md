@@ -1,6 +1,6 @@
 # Panoptes: routines
 
-Status: proposed on 4 December 2026, awaiting the owner's approval. Nothing here is built.
+Status: approved by the owner on 4 December 2026, with the answers of section 9. Slices 1 to 3 are to be built now; slices 4 and 5 come later.
 
 This is the design that item 7.2 of `2026-12-04-web-redesign.md` asks for. It covers the hub's side of routines and the Hosts panel that shows them (5.4), and it departs from `2026-11-10-panoptes-design.md` only where section 4 adds two observations; each departure is noted there when its slice is built.
 
@@ -112,8 +112,12 @@ Each is one pull request, tests first.
 
 ## 9. Open questions
 
-1. **Suggested or learned silently?** Recommended: suggested, and watched only once accepted, with offered routines shown on the panel. A silent routine that alerts on a wrong schedule is the noise Panoptes exists to remove.
-2. **Should a miss alert by default?** Recommended: no, the digest, with an alert chosen per routine. A missed backup matters, but the owner knows which ones do, and "Tell me at once" is one choice on the panel.
-3. **Should the model name a routine?** Recommended: no. The stream's name is right for stream routines, which are most of them; a pattern routine shows its first line, and the owner renames it once.
-4. **Pattern routines in the first cut?** Recommended: after stream routines (slice 4). The reference's three routines on db-1 are all streams, and a stream routine is cheaper and surer.
-5. **Telling why a run failed or was skipped**, as three of the reference's lines do? Recommended: not planned. It needs the text of a run's lines and the model's reading of it; a failed run's errors already make log issues of their own.
+The owner answered all five on 4 December 2026, each as recommended.
+
+1. **Suggested or learned silently?** Answered: suggested. A routine found is offered in the Learning inbox and watched only once accepted, and an offered one shows on the Hosts panel as offered.
+2. **Should a miss alert by default?** Answered: no. A missed run goes to the daily digest, and "Tell me at once" is a choice for each routine.
+3. **Should the model name a routine?** Answered: no.
+4. **Pattern routines in the first cut?** Answered: later. Only stream routines are built now (slices 1 to 3); pattern routines and the moved and gone follow-ups (slices 4 and 5) wait.
+5. **Telling why a run failed or was skipped?** Answered: not planned. The reference's lines that need it take the hub's words.
+
+The owner also noted that amber is only for an overrun that needs the owner, so the reference's amber dot for a run in progress that does not is not carried; its data is amended so that a run in progress is amber only when it needs the owner.
