@@ -706,7 +706,9 @@ test("the logs picker names a host as docker · media-box", async () => {
   );
   window.history.replaceState(null, "", "/logs");
   render(<App />);
-  const option = await screen.findByRole("option", { name: "web" });
+  const option = await screen.findByRole("option", {
+    name: "web on media-box",
+  });
   expect(option.closest("optgroup")).toHaveAttribute(
     "label",
     "docker · media-box",

@@ -316,6 +316,14 @@ export const DELETED_CLASSES = [
   "tr",
   "hiss",
   "nm",
+  // The Logs page before its sheet: the form of labelled fields, the panel's
+  // notes and the well of events with their facts.
+  "log-tools",
+  "log-meta",
+  "log-text",
+  "panel-note",
+  "filter-actions",
+  "form-note",
 ];
 
 export function deletedClassesIn(root: ParentNode = document): string[] {

@@ -3865,12 +3865,10 @@ a.btn.quiet:hover {
   color: var(--ink2);
 }
 
-/* Log text sits in one well: the issue's samples and the logs view. On the
-   issue, a block of numbered lines; each sample says when it was logged and
+/* Log text sits in a well: on the issue, a block of numbered lines; each sample says when it was logged and
    why it was kept, and the numbers run on through them. A long line scrolls
    inside the block, never the page, and the numbers are not selected, so that
    a copy is the log's own text. */
-.log.code,
 .issue-page .code {
   margin: 0 var(--s4) var(--s4);
   overflow: hidden;
@@ -4128,73 +4126,8 @@ a.btn.quiet:hover {
   overflow-wrap: anywhere;
 }
 
-/* The logs' choices are one toolbar: labelled fields over a row, each as tall
-   as the next and lined up by its bottom edge, with the stream given the most
-   room, and stacked once the screen is too narrow for a row. */
-.log-tools {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: var(--s3) var(--s4);
-}
-
-.log-tools > .field {
-  flex: 1 1 160px;
-  min-width: 0;
-}
-
-.log-tools > .field:first-child {
-  flex: 3 1 260px;
-}
-
-.log-tools .form-note {
-  flex-basis: 100%;
-}
-
-@media (pointer: fine) {
-  .log-tools .btn {
-    min-height: 36px;
-  }
-}
-
-@media (max-width: 719px) {
-  .log-tools > .field,
-  .log-tools > .field:first-child {
-    flex-basis: 100%;
-  }
-
-  .log-tools .filter-actions {
-    flex-basis: 100%;
-  }
-
-  .log-tools .filter-actions .btn {
-    flex: 1;
-  }
-}
-
-/* A toggle that is on: the selection colour, and a filled dot where an off
-   toggle has a ring, so that the state is not told by colour alone. */
-.btn.live::before {
-  width: 8px;
-  height: 8px;
-  border: 1.5px solid currentColor;
-  border-radius: 50%;
-  content: "";
-}
-
-.btn[aria-pressed="true"] {
-  border-color: var(--link);
-  background: var(--sunk);
-}
-
-.btn[aria-pressed="true"]::before {
-  border-color: var(--link);
-  background: var(--link);
-}
-
-/* A forced palette replaces the fills that tell a pressed toggle from one that
-   is not, so a pressed one takes the system's selection colours, and the Live
-   dot is filled in the text colour that reads on them. */
+/* A forced palette replaces the fills that tell a pressed control from one
+   that is not, so a pressed one takes the system's selection colours. */
 @media (forced-colors: active) {
   .go {
     color: LinkText;
@@ -4264,17 +4197,19 @@ a.btn.quiet:hover {
   }
 
   .seg button[aria-pressed="true"],
-  .btn[aria-pressed="true"],
   .hp-h[aria-pressed="true"],
-  .hp-chip[aria-pressed="true"] {
+  .hp-chip[aria-pressed="true"],
+  .lg-chip[aria-pressed="true"],
+  .lg-cols button[aria-pressed="true"] {
     forced-color-adjust: none;
     background: Highlight;
     color: HighlightText;
   }
 
-  .btn[aria-pressed="true"]::before {
-    border-color: HighlightText;
-    background: HighlightText;
+  /* The strip's bars are colour and nothing else. */
+  .lg-cols i {
+    forced-color-adjust: none;
+    background: CanvasText;
   }
 
   /* The open list's rows are told apart by their ground, which a forced
@@ -4294,95 +4229,6 @@ a.btn.quiet:hover {
   .select option::checkmark,
   .pick option::checkmark {
     color: inherit;
-  }
-}
-
-.panel-note {
-  padding: var(--s2) var(--s4);
-  border-bottom: 1px solid var(--line);
-  color: var(--ink2);
-  font-size: 13px;
-}
-
-/* Logs: redacted log text, shown as text and wrapped, in the samples' well,
-   with each event's time as its gutter. */
-.panel > .log.code {
-  margin-top: var(--s4);
-  padding: 0;
-  list-style: none;
-}
-
-.log li {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 2px var(--s3);
-  padding: 6px var(--s3);
-  border-bottom: 1px solid var(--line);
-}
-
-.log li:hover {
-  background: rgba(var(--cell), 0.04);
-}
-
-.log li:last-child {
-  border-bottom: 0;
-}
-
-.log-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s1) var(--s2);
-}
-
-.log-meta time {
-  color: var(--ink2);
-  font-family: var(--mono);
-  font-size: 13px;
-}
-
-.log-meta .fact {
-  padding: 0 6px;
-  font-family: var(--sans);
-}
-
-.log .redacted {
-  border: 1px solid var(--edge);
-  background: var(--surface);
-  font-family: var(--sans);
-  font-size: 13px;
-}
-
-.log-text {
-  margin: 0;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-@media (min-width: 720px) {
-  .log li {
-    grid-template-columns: max-content minmax(0, 1fr);
-  }
-
-  /* Where subgrid is known the rows share one time column, as wide as its widest content, so that
-     the text starts at one place down the list; elsewhere each row sizes its own. */
-  @supports (grid-template-columns: subgrid) {
-    .log {
-      display: grid;
-      grid-template-columns: max-content minmax(0, 1fr);
-    }
-
-    .log li {
-      grid-column: 1 / -1;
-      grid-template-columns: subgrid;
-    }
-  }
-
-  .log-meta {
-    flex-wrap: nowrap;
-    align-content: start;
-    align-items: baseline;
   }
 }
 
@@ -4476,10 +4322,6 @@ td.act {
 
   .stack-sm td.act .btn {
     width: 100%;
-  }
-
-  .filter-actions .btn {
-    flex: 1 1 auto;
   }
 
   .stack-sm .confirm-row {
@@ -6545,5 +6387,385 @@ td.act {
 @media (max-width: 860px) {
   .hp-facts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Logs: the stream's head and its choices, then one sheet with the strip of
+   its hours over its lines, newest first. A line's text wraps within its own
+   column, so that the page never scrolls sideways. */
+.logs-page {
+  display: block;
+  min-width: 0;
+}
+
+.lg-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px 24px;
+}
+
+.lg-head h1 {
+  font-size: 28px;
+  font-weight: 650;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+}
+
+.lg-sum {
+  max-width: 86ch;
+  margin-top: 8px;
+  color: var(--ink2);
+  font-size: 16px;
+}
+
+.lg-sum b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.lg-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.lg-controls .select-box {
+  display: inline-block;
+  max-width: 100%;
+}
+
+.lg-controls .select {
+  width: auto;
+  max-width: 100%;
+  font-weight: 550;
+}
+
+.lg-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.lg-search {
+  width: 250px;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-control);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: var(--t-14);
+}
+
+.lg-search::placeholder {
+  color: var(--ink2);
+}
+
+.lg-search:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.lg-chips {
+  display: contents;
+}
+
+.lg-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--line2);
+  border-radius: 999px;
+  background: none;
+  color: var(--ink2);
+  font-family: var(--sans);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.lg-chip::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--c);
+}
+
+.lg-chip[aria-pressed="true"] {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.lg-chip.lv-info,
+.lg-lv.lv-info {
+  --c: var(--type-info);
+}
+
+.lg-chip.lv-warning,
+.lg-lv.lv-warning {
+  --c: var(--type-warning);
+}
+
+.lg-chip.lv-error,
+.lg-lv.lv-error {
+  --c: var(--type-error);
+}
+
+.lg-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-control);
+  background: var(--surface);
+  font-weight: 500;
+}
+
+.lg-check input {
+  margin: 0;
+  accent-color: var(--ink);
+}
+
+.lg-check:has(input:disabled) {
+  color: var(--ink2);
+}
+
+.lg-check.live {
+  margin-left: auto;
+}
+
+.lg-note {
+  flex-basis: 100%;
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.lg-well {
+  margin-top: 16px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-window);
+  background: var(--surface);
+}
+
+.lg-vol {
+  padding: 16px 22px 0;
+}
+
+.lg-vol-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.lg-cols {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 64px;
+  margin-top: 10px;
+}
+
+.lg-cols button {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.lg-cols i {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: 2px 2px 0 0;
+  background: rgba(var(--cell), 0.22);
+}
+
+.lg-cols button:hover i {
+  background: rgba(var(--cell), 0.4);
+}
+
+.lg-cols button[aria-pressed="true"] {
+  border-radius: 3px;
+  background: rgba(var(--cell), 0.1);
+  box-shadow: inset 0 0 0 1px var(--ink2);
+}
+
+.lg-ticks {
+  position: relative;
+  height: 26px;
+  margin: 0 -22px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.lg-tick {
+  position: absolute;
+  top: 5px;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.lg-now {
+  position: absolute;
+  top: 3px;
+  right: 22px;
+  padding: 1px 7px;
+  border-radius: var(--r-tag);
+  background: var(--ink);
+  color: var(--page);
+  font-weight: 600;
+}
+
+.lg-scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 22px;
+  border-bottom: 1px solid var(--line);
+  background: var(--raised);
+  font-size: 13px;
+}
+
+.lg-scope .btn {
+  min-height: 30px;
+  padding: 0 11px;
+  font-size: 13px;
+}
+
+.lg-status {
+  padding: 10px 22px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.lg-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 22px;
+}
+
+.lg-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lg-ln {
+  display: grid;
+  grid-template-columns: 82px 74px minmax(0, 1fr);
+  align-items: baseline;
+  padding: 5px 22px;
+  border-top: 1px solid transparent;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.lg-ln:hover {
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
+}
+
+.lg-ln time {
+  color: var(--ink2);
+}
+
+.lg-lv {
+  color: var(--c, var(--ink2));
+  font-family: var(--sans);
+  font-weight: 550;
+}
+
+/* Info's grey is a mark's; as a word it is set in the second ink. */
+.lg-lv.lv-info {
+  color: var(--ink2);
+}
+
+.lg-txt {
+  padding-right: 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.lg-tok {
+  padding: 0 5px;
+  border: 1px solid var(--line2);
+  border-radius: 4px;
+  background: var(--sunk);
+  color: var(--ink2);
+}
+
+.lg-foot {
+  padding: 14px 22px;
+  border-top: 1px solid var(--line);
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.lg-vol + .lg-foot,
+.lg-scope + .lg-foot,
+.lg-status + .lg-foot {
+  border-top: 0;
+}
+
+@media (max-width: 860px) {
+  .lg-search {
+    width: 100%;
+  }
+
+  .lg-check.live {
+    margin-left: 0;
+  }
+
+  .lg-vol {
+    padding: 14px 14px 0;
+  }
+
+  .lg-ticks {
+    margin: 0 -14px;
+  }
+
+  /* The level goes over the text, and only where a line names one. */
+  .lg-ln {
+    grid-template-columns: 70px minmax(0, 1fr);
+    padding: 6px 14px;
+  }
+
+  .lg-lv {
+    grid-column: 2;
+  }
+
+  .lg-lv:empty {
+    display: none;
+  }
+
+  .lg-txt {
+    grid-column: 2;
   }
 }

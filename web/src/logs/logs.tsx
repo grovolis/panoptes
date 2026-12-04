@@ -1,29 +1,25 @@
-import type { ComponentChildren } from "preact";
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
-import { count, localInput, precise } from "../format";
-import { LEVELS, Redacted } from "../issues/issue";
+import type { SourceView } from "../dashboard/dashboard";
+import { count } from "../format";
+import { typing, useKeysSetting } from "../issues/keys";
 import { navigate, useQuery } from "../router";
 import { StreamOptions, useSources } from "../streams";
-import {
-  Button,
-  ErrorAlert,
-  Fact,
-  messageOf,
-  PageHead,
-  Panel,
-  Select,
-} from "../ui";
+import { ErrorAlert, messageOf, useTitle } from "../ui";
+import { HOUR, hourOf, Volume, type VolumeHour } from "./volume";
 
-type Range = "15m" | "1h" | "6h" | "1d" | "custom";
+type Range = "15m" | "1h" | "24h";
+type LevelName = "info" | "warning" | "error";
 
 type Choice = {
   stream: string;
   range: Range;
+  // A window of its own, from a bar of the strip or a link from an issue.
   from: number | null;
   to: number | null;
   q: string;
+  levels: LevelName[];
   live: boolean;
 };
 
@@ -34,7 +30,13 @@ type LogEvent = {
   text: string;
 };
 
-type Answer = { events: LogEvent[]; truncated: boolean; until_ns: string };
+type Answer = {
+  events: LogEvent[];
+  truncated: boolean;
+  until_ns: string;
+  matched?: number;
+  cut?: boolean;
+};
 
 // Each shown event carries a number of its own, since two can share a time.
 type Shown = LogEvent & { n: number };
@@ -46,14 +48,28 @@ type Read =
   | { kind: "shown" };
 
 const MIN = 60_000;
-const RANGES: [Range, string, number][] = [
-  ["15m", "Last 15 minutes", 15 * MIN],
-  ["1h", "Last hour", 60 * MIN],
-  ["6h", "Last 6 hours", 360 * MIN],
-  ["1d", "Last day", 1440 * MIN],
-  ["custom", "Between two times", 0],
+const RANGES: [Range, string, string, number][] = [
+  ["15m", "15 minutes", "the last 15 minutes", 15 * MIN],
+  ["1h", "1 hour", "the last hour", 60 * MIN],
+  ["24h", "24 hours", "the last 24 hours", 1440 * MIN],
 ];
-const LIMIT = 500;
+const DEFAULT_RANGE: Range = "1h";
+const LEVEL_CHIPS: [LevelName, string][] = [
+  ["info", "Info"],
+  ["warning", "Warning"],
+  ["error", "Error"],
+];
+// The level as a line's own word, with the colour of its chip.
+const LEVEL_WORDS: Record<number, [string, LevelName]> = {
+  10: ["Debug", "info"],
+  20: ["Info", "info"],
+  30: ["Warning", "warning"],
+  40: ["Error", "error"],
+  50: ["Critical", "error"],
+};
+// About a screen and a half of lines: the newest, since a log is read back
+// from now. A bar or a search narrows to older ones.
+const LIMIT = 170;
 const TAIL_MS = 3_000;
 // The most events the page keeps while it follows a stream live.
 const KEEP = 2_000;
@@ -61,10 +77,16 @@ const KEEP = 2_000;
 // the tail for ever.
 const READ_TIMEOUT_MS = 15_000;
 const MAX_FILTER = 200;
+const TYPING_MS = 300;
 
 function stamp(text: string | null): number | null {
   if (text === null || !/^\d{1,15}$/.test(text)) return null;
   return Number(text);
+}
+
+function levelsOf(text: string | null): LevelName[] {
+  const named = new Set((text ?? "").split(","));
+  return LEVEL_CHIPS.map(([level]) => level).filter((l) => named.has(l));
 }
 
 function choiceOf(query: URLSearchParams): Choice {
@@ -72,53 +94,56 @@ function choiceOf(query: URLSearchParams): Choice {
   const from = stamp(query.get("from"));
   const to = stamp(query.get("to"));
   const named = query.get("range");
-  const custom = from !== null && to !== null;
-  const range: Range = custom
-    ? "custom"
-    : (RANGES.find(([r]) => r === named && r !== "custom")?.[0] ?? "15m");
+  const windowed = from !== null && to !== null;
   return {
     stream: /^[1-9]\d{0,15}$/.test(stream) ? stream : "",
-    range,
-    from: custom ? from : null,
-    to: custom ? to : null,
+    range: RANGES.find(([r]) => r === named)?.[0] ?? DEFAULT_RANGE,
+    from: windowed ? from : null,
+    to: windowed ? to : null,
     q: (query.get("q") ?? "").slice(0, MAX_FILTER),
-    live: !custom && query.get("live") === "1",
+    levels: levelsOf(query.get("level")),
+    live: !windowed && query.get("live") === "1",
   };
 }
 
 function address(choice: Choice): string {
   const query = new URLSearchParams();
   if (choice.stream !== "") query.set("stream", choice.stream);
-  if (choice.range === "custom") {
-    query.set("from", String(choice.from ?? 0));
-    query.set("to", String(choice.to ?? 0));
-  } else if (choice.range !== "15m") {
+  if (choice.from !== null && choice.to !== null) {
+    query.set("from", String(choice.from));
+    query.set("to", String(choice.to));
+  } else if (choice.range !== DEFAULT_RANGE) {
     query.set("range", choice.range);
   }
   if (choice.q !== "") query.set("q", choice.q);
-  if (choice.live && choice.range !== "custom") query.set("live", "1");
+  if (choice.levels.length > 0) query.set("level", choice.levels.join(","));
+  if (choice.live && choice.from === null) query.set("live", "1");
   const search = query.toString();
   return search === "" ? "/logs" : `/logs?${search}`;
 }
 
+function narrowing(choice: Choice, query: URLSearchParams) {
+  if (choice.q !== "") query.set("q", choice.q);
+  if (choice.levels.length > 0) query.set("level", choice.levels.join(","));
+  query.set("limit", String(LIMIT));
+}
+
 function windowRequest(choice: Choice): string {
   const query = new URLSearchParams();
-  if (choice.range === "custom") {
-    query.set("from_ms", String(choice.from ?? 0));
-    query.set("to_ms", String(choice.to ?? 0));
+  if (choice.from !== null && choice.to !== null) {
+    query.set("from_ms", String(choice.from));
+    query.set("to_ms", String(choice.to));
   } else {
-    const span = RANGES.find(([r]) => r === choice.range)?.[2] ?? 15 * MIN;
+    const span = RANGES.find(([r]) => r === choice.range)?.[3] ?? HOUR;
     query.set("from_ms", String(Date.now() - span));
   }
-  if (choice.q !== "") query.set("q", choice.q);
-  query.set("limit", String(LIMIT));
+  narrowing(choice, query);
   return `/api/streams/${choice.stream}/logs?${query.toString()}`;
 }
 
 function tailRequest(choice: Choice, after: string): string {
   const query = new URLSearchParams({ after_ns: after });
-  if (choice.q !== "") query.set("q", choice.q);
-  query.set("limit", String(LIMIT));
+  narrowing(choice, query);
   return `/api/streams/${choice.stream}/logs?${query.toString()}`;
 }
 
@@ -128,6 +153,15 @@ function millis(tsNs: string): number {
   } catch {
     return 0;
   }
+}
+
+function two(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+function timeOf(ms: number): string {
+  const at = new Date(ms);
+  return `${two(at.getHours())}:${two(at.getMinutes())}:${two(at.getSeconds())}`;
 }
 
 function useHidden(): boolean {
@@ -144,15 +178,12 @@ function useHidden(): boolean {
   return hidden;
 }
 
-async function read(
-  path: string,
-  controller: AbortController,
-): Promise<Answer> {
+async function read<T>(path: string, controller: AbortController): Promise<T> {
   const timer = window.setTimeout(() => {
     controller.abort();
   }, READ_TIMEOUT_MS);
   try {
-    return await api<Answer>("GET", path, undefined, controller.signal);
+    return await api<T>("GET", path, undefined, controller.signal);
   } finally {
     window.clearTimeout(timer);
   }
@@ -164,12 +195,24 @@ function failure(caught: unknown, controller: AbortController): string {
     : messageOf(caught);
 }
 
+function windowKey(choice: Choice): string {
+  return [
+    choice.stream,
+    choice.range,
+    choice.from,
+    choice.to,
+    choice.q,
+    choice.levels.join(","),
+  ].join("|");
+}
+
 // Reads the chosen window, then, while live, what came after it every few
 // seconds; one read at a time, and none while the page is hidden.
 function useLogs(choice: Choice, hidden: boolean) {
   const [state, setState] = useState<Read>({ kind: "idle" });
   const [events, setEvents] = useState<Shown[]>([]);
-  const [truncated, setTruncated] = useState(false);
+  const [matched, setMatched] = useState(0);
+  const [cut, setCut] = useState(false);
   const [skipped, setSkipped] = useState(false);
   const [dropped, setDropped] = useState(false);
   const [tailError, setTailError] = useState<string | null>(null);
@@ -195,7 +238,8 @@ function useLogs(choice: Choice, hidden: boolean) {
     until.current = null;
     setReady(false);
     show([]);
-    setTruncated(false);
+    setMatched(0);
+    setCut(false);
     setSkipped(false);
     setDropped(false);
     setTailError(null);
@@ -210,11 +254,12 @@ function useLogs(choice: Choice, hidden: boolean) {
     busy.current = true;
     setState({ kind: "loading" });
     try {
-      const answer = await read(windowRequest(choice), controller);
+      const answer = await read<Answer>(windowRequest(choice), controller);
       if (reading.current !== controller) return;
       until.current = answer.until_ns;
       show(number(answer.events));
-      setTruncated(answer.truncated);
+      setMatched(answer.matched ?? answer.events.length);
+      setCut(answer.cut ?? false);
       setState({ kind: "shown" });
       setReady(true);
     } catch (caught) {
@@ -232,7 +277,7 @@ function useLogs(choice: Choice, hidden: boolean) {
     reading.current = controller;
     busy.current = true;
     try {
-      const answer = await read(tailRequest(choice, after), controller);
+      const answer = await read<Answer>(tailRequest(choice, after), controller);
       if (reading.current !== controller) return;
       until.current = answer.until_ns;
       setTailError(null);
@@ -240,6 +285,7 @@ function useLogs(choice: Choice, hidden: boolean) {
       if (answer.events.length > 0) {
         const all = [...shown.current, ...number(answer.events)];
         if (all.length > KEEP) setDropped(true);
+        setMatched((n) => n + (answer.matched ?? answer.events.length));
         show(all.slice(-KEEP));
       }
     } catch (caught) {
@@ -276,44 +322,108 @@ function useLogs(choice: Choice, hidden: boolean) {
     };
   }, [following, key]);
 
-  return { state, events, truncated, skipped, dropped, tailError, load };
+  return { state, events, matched, cut, skipped, dropped, tailError, load };
 }
 
-function endsInPast(choice: Choice): boolean {
+// The stream's stored hours, for the strip; a strip that cannot be read is
+// left out, and the lines are shown without it.
+function useHours(stream: string): VolumeHour[] | null {
+  const [hours, setHours] = useState<VolumeHour[] | null>(null);
+  useEffect(() => {
+    setHours(null);
+    if (stream === "") return;
+    const controller = new AbortController();
+    read<{ hours: VolumeHour[] }>(`/api/streams/${stream}/hours`, controller)
+      .then((body) => {
+        setHours(body.hours);
+      })
+      .catch(() => {
+        // Left out: the lines are what the page is for.
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [stream]);
+  return hours;
+}
+
+function SearchField(props: {
+  value: string;
+  field: { current: HTMLInputElement | null };
+  keys: boolean;
+  onChange: (q: string) => void;
+}) {
+  const [text, setText] = useState(props.value);
+  const onChange = useRef(props.onChange);
+  onChange.current = props.onChange;
+  // The field follows the address when it changes from outside it.
+  useEffect(() => {
+    setText(props.value);
+  }, [props.value]);
+  useEffect(() => {
+    if (text.trim() === props.value) return;
+    const timer = window.setTimeout(() => {
+      onChange.current(text.trim().slice(0, MAX_FILTER));
+    }, TYPING_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [text]);
   return (
-    choice.range === "custom" && choice.to !== null && choice.to < Date.now()
+    <input
+      ref={props.field}
+      class="lg-search"
+      type="search"
+      placeholder="Search these lines"
+      aria-label="Search these lines"
+      aria-keyshortcuts={props.keys ? "/" : undefined}
+      maxLength={MAX_FILTER}
+      spellcheck={false}
+      autocapitalize="off"
+      value={text}
+      onInput={(event) => {
+        setText(event.currentTarget.value);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") onChange.current(text.trim());
+        if (event.key === "Escape") event.currentTarget.blur();
+      }}
+    />
   );
 }
 
-function windowKey(choice: Choice): string {
-  return [choice.stream, choice.range, choice.from, choice.to, choice.q].join(
-    "|",
+// What the hub redacted is drawn as a token and never as a value.
+function Text(props: { text: string }) {
+  const parts = props.text.split("[redacted]");
+  return (
+    <>
+      {parts.map((part, index) => (
+        <span key={index}>
+          {index > 0 && <span class="lg-tok">redacted</span>}
+          {part}
+        </span>
+      ))}
+    </>
   );
 }
 
-function levelFact(level: number | null) {
-  if (level === null) return null;
-  return <Fact>{LEVELS[level] ?? `Level ${String(level)}`}</Fact>;
-}
-
-function Events(props: { events: Shown[] }) {
-  const now = Date.now();
+function Lines(props: { events: Shown[] }) {
+  // Newest first, as a log is read back from now.
+  const newest = [...props.events].reverse();
   return (
-    <ol class="code log" aria-label="Events">
-      {props.events.map((event) => {
+    <ol class="lg-lines" aria-label="Lines, newest first">
+      {newest.map((event) => {
         const ms = millis(event.ts_ns);
+        const level = event.level === null ? null : LEVEL_WORDS[event.level];
         return (
-          <li key={event.n}>
-            <div class="log-meta">
-              <time dateTime={new Date(ms).toISOString()}>
-                {precise(ms, now)}
-              </time>
-              {event.stderr && <Fact>stderr</Fact>}
-              {levelFact(event.level)}
-            </div>
-            <pre class="log-text">
-              <Redacted text={event.text} />
-            </pre>
+          <li key={event.n} class="lg-ln">
+            <time dateTime={new Date(ms).toISOString()}>{timeOf(ms)}</time>
+            <span class={level ? `lg-lv lv-${level[1]}` : "lg-lv"}>
+              {level?.[0] ?? ""}
+            </span>
+            <span class="lg-txt">
+              <Text text={event.text} />
+            </span>
           </li>
         );
       })}
@@ -321,17 +431,52 @@ function Events(props: { events: Shown[] }) {
   );
 }
 
-function Field(props: {
-  label: string;
-  children: (id: string) => ComponentChildren;
+function rangeWords(choice: Choice): string {
+  if (choice.from !== null && choice.to !== null) {
+    return `from ${timeOf(choice.from)} to ${timeOf(choice.to)}`;
+  }
+  return `in ${RANGES.find(([r]) => r === choice.range)?.[2] ?? "the last hour"}`;
+}
+
+function linesWord(n: number): string {
+  return n === 1 ? "line" : "lines";
+}
+
+function Summary(props: {
+  choice: Choice;
+  host: string | null;
+  matched: number;
+  cut: boolean;
+  shown: boolean;
 }) {
-  const id = useId();
+  const { choice } = props;
+  const narrowed = choice.q !== "" || choice.levels.length > 0;
+  const from = props.host === null ? "the host" : props.host;
+  const kept = " Panoptes stores none of them; the host keeps the only copy.";
+  if (!props.shown) {
+    return (
+      <p class="lg-sum">{`Read from ${from} just now and redacted.${kept}`}</p>
+    );
+  }
   return (
-    <div class="field">
-      <label for={id}>{props.label}</label>
-      {props.children(id)}
-    </div>
+    <p class="lg-sum">
+      <b>
+        {props.cut ? "More than " : ""}
+        {count(props.matched)} {linesWord(props.matched)}
+      </b>{" "}
+      {rangeWords(choice)}
+      {narrowed ? (props.matched === 1 ? " matches" : " match") : ""}
+      {`, read from ${from} just now and redacted.${kept}`}
+    </p>
   );
+}
+
+function hostOf(sources: SourceView[] | null, stream: string) {
+  const source = sources?.find((s) =>
+    s.streams.some((st) => String(st.id) === stream),
+  );
+  const found = source?.streams.find((st) => String(st.id) === stream);
+  return { source, name: found?.name ?? null };
 }
 
 export function Logs() {
@@ -339,275 +484,296 @@ export function Logs() {
   const choice = choiceOf(query);
   const sources = useSources();
   const hidden = useHidden();
-  const chosen = sources?.find((s) =>
-    s.streams.some((stream) => String(stream.id) === choice.stream),
-  );
-  const fromHomeAssistant = chosen?.kind === "home_assistant";
+  const [keys] = useKeysSetting();
+  const { source, name } = hostOf(sources, choice.stream);
+  const fromHomeAssistant = source?.kind === "home_assistant";
+  const windowed = choice.from !== null;
   // Home Assistant's journal cannot be followed by time, since many of its
   // lines carry none; and until the sources are known, neither can be told.
-  const canFollow = sources !== null && !fromHomeAssistant;
+  const canFollow = sources !== null && !fromHomeAssistant && !windowed;
   const live = choice.live && canFollow;
   const logs = useLogs({ ...choice, live }, hidden);
-  const [filter, setFilter] = useState(choice.q);
-  const [from, setFrom] = useState(
-    choice.from === null ? "" : localInput(choice.from),
-  );
-  const [to, setTo] = useState(choice.to === null ? "" : localInput(choice.to));
-  const liveHint = useId();
+  const hours = useHours(choice.stream);
+  const search = useRef<HTMLInputElement>(null);
+  const liveNote = useId();
+  const now = Date.now();
 
-  // The fields follow the address when it changes from outside the form.
   useEffect(() => {
-    setFilter(choice.q);
-  }, [choice.q]);
-  useEffect(() => {
-    setFrom(choice.from === null ? "" : localInput(choice.from));
-    setTo(choice.to === null ? "" : localInput(choice.to));
-  }, [choice.from, choice.to]);
+    if (!keys) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "/" || typing(event.target)) return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      event.preventDefault();
+      search.current?.focus();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [keys]);
 
   function choose(change: Partial<Choice>) {
-    navigate(address({ ...choice, ...change }), { replace: true });
-  }
-
-  function chooseRange(range: Range) {
-    if (range !== "custom") {
-      choose({ range, from: null, to: null });
-      return;
-    }
-    const end = Date.now();
-    choose({ range, from: end - 15 * MIN, to: end, live: false });
-  }
-
-  function apply() {
-    const change: Partial<Choice> = { q: filter.slice(0, MAX_FILTER) };
-    if (choice.range === "custom") {
-      const start = new Date(from).getTime();
-      const end = new Date(to).getTime();
-      if (Number.isFinite(start)) change.from = start;
-      if (Number.isFinite(end)) change.to = end;
-    }
     const next = address({ ...choice, ...change });
-    // Unchanged choices read again, so that a range ending now ends now again.
+    // Unchanged choices read again, so that a period ending now ends now again.
     if (next === address(choice)) void logs.load();
     else navigate(next, { replace: true });
   }
 
-  const streamName =
-    chosen?.streams.find((s) => String(s.id) === choice.stream)?.name ?? null;
-  const latestOnly = useId();
-  const known = streamName !== null;
-  const custom = choice.range === "custom";
+  function chooseHour(hourMs: number | null) {
+    if (hourMs === null) {
+      choose({ from: null, to: null });
+      return;
+    }
+    choose({ from: hourMs, to: hourMs + HOUR - 1, live: false });
+  }
+
+  function toggleLevel(level: LevelName) {
+    const on = choice.levels.includes(level);
+    const next = LEVEL_CHIPS.map(([l]) => l).filter((l) =>
+      l === level ? !on : choice.levels.includes(l),
+    );
+    choose({ levels: next });
+  }
+
+  const chosenHour =
+    choice.from !== null &&
+    choice.to === choice.from + HOUR - 1 &&
+    choice.from % HOUR === 0
+      ? choice.from
+      : null;
   const noStreams =
     sources !== null && sources.every((s) => s.streams.length === 0);
+  const title =
+    name === null
+      ? "Logs"
+      : source === undefined
+        ? name
+        : `${name} on ${source.name}`;
+  useTitle(name === null ? "Logs" : `Logs of ${title}`);
+  const shownCount = logs.events.length;
+  const more = logs.matched > shownCount;
 
   return (
-    <>
-      <PageHead title="Logs" />
-      <form
-        class="log-tools"
-        aria-label="Choose the logs"
-        onSubmit={(event) => {
-          event.preventDefault();
-          apply();
-        }}
-      >
-        <Field label="Stream">
-          {(id) => (
-            <Select
-              id={id}
-              value={choice.stream}
-              aria-describedby={fromHomeAssistant ? latestOnly : undefined}
-              onChange={(event) => {
-                choose({ stream: event.currentTarget.value });
-              }}
-            >
-              <option value="">Choose a stream</option>
-              {/* A stream the list does not hold, or not yet, is still chosen. */}
-              {choice.stream !== "" && !known && (
-                <option value={choice.stream}>Stream {choice.stream}</option>
-              )}
-              {sources !== null && <StreamOptions sources={sources} />}
-            </Select>
-          )}
-        </Field>
-        <Field label="Range">
-          {(id) => (
-            <Select
-              id={id}
-              value={choice.range}
-              onChange={(event) => {
-                chooseRange(event.currentTarget.value as Range);
-              }}
-            >
-              {RANGES.map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </Select>
-          )}
-        </Field>
-        {custom && (
-          <>
-            <Field label="From">
-              {(id) => (
-                <input
-                  id={id}
-                  class="input"
-                  type="datetime-local"
-                  step={1}
-                  value={from}
-                  onInput={(event) => {
-                    setFrom(event.currentTarget.value);
-                  }}
-                />
-              )}
-            </Field>
-            <Field label="To">
-              {(id) => (
-                <input
-                  id={id}
-                  class="input"
-                  type="datetime-local"
-                  step={1}
-                  value={to}
-                  onInput={(event) => {
-                    setTo(event.currentTarget.value);
-                  }}
-                />
-              )}
-            </Field>
-          </>
-        )}
-        <Field label="Filter">
-          {(id) => (
-            <input
-              id={id}
-              class="input"
-              type="search"
-              maxLength={MAX_FILTER}
-              spellcheck={false}
-              autocapitalize="off"
-              value={filter}
-              onInput={(event) => {
-                setFilter(event.currentTarget.value);
-              }}
+    <div class="logs-page">
+      <header class="lg-head">
+        <div>
+          <h1>{title}</h1>
+          {choice.stream === "" ? (
+            <p class="lg-sum">
+              {noStreams
+                ? "There are no streams to read yet."
+                : "Choose a stream to read its lines."}
+            </p>
+          ) : (
+            <Summary
+              choice={choice}
+              host={source?.name ?? null}
+              matched={logs.matched}
+              cut={logs.cut}
+              shown={logs.state.kind === "shown"}
             />
           )}
-        </Field>
-        <div class="actions filter-actions">
-          <Button type="submit" primary>
-            Show
-          </Button>
-          <button
-            type="button"
-            class="btn live"
-            aria-pressed={live ? "true" : "false"}
-            aria-disabled={custom || fromHomeAssistant ? "true" : undefined}
-            aria-describedby={
-              fromHomeAssistant ? latestOnly : custom ? liveHint : undefined
-            }
-            onClick={() => {
-              if (!custom && !fromHomeAssistant) choose({ live: !choice.live });
-            }}
-          >
-            Live
-          </button>
         </div>
+        <div class="lg-controls">
+          <span class="select-box">
+            <select
+              class="select"
+              aria-label="Stream"
+              aria-describedby={fromHomeAssistant ? liveNote : undefined}
+              value={choice.stream}
+              onChange={(event) => {
+                choose({
+                  stream: event.currentTarget.value,
+                  from: null,
+                  to: null,
+                });
+              }}
+            >
+              {choice.stream === "" && (
+                <option value="">Choose a stream</option>
+              )}
+              {/* A stream the list does not hold, or not yet, is still chosen. */}
+              {choice.stream !== "" && name === null && (
+                <option value={choice.stream}>Stream {choice.stream}</option>
+              )}
+              {sources !== null && <StreamOptions sources={sources} on />}
+            </select>
+          </span>
+          <div class="seg" role="group" aria-label="Period">
+            {RANGES.map(([range, words]) => (
+              <button
+                key={range}
+                type="button"
+                aria-pressed={!windowed && choice.range === range}
+                onClick={() => {
+                  choose({ range, from: null, to: null });
+                }}
+              >
+                {words}
+              </button>
+            ))}
+          </div>
+          <div class="seg" role="group" aria-label="View">
+            <button type="button" aria-pressed>
+              Lines
+            </button>
+            {/* Drawn where it will be, and pressed once the hub folds the
+                lines it returns into their patterns. */}
+            <button
+              type="button"
+              aria-pressed={false}
+              disabled
+              title="Not yet available"
+            >
+              Patterns
+            </button>
+          </div>
+        </div>
+      </header>
+      <div class="lg-tools">
+        <SearchField
+          value={choice.q}
+          field={search}
+          keys={keys}
+          onChange={(q) => {
+            choose({ q });
+          }}
+        />
+        <div class="lg-chips" role="group" aria-label="Level">
+          {LEVEL_CHIPS.map(([level, words]) => (
+            <button
+              key={level}
+              type="button"
+              class={`lg-chip lv-${level}`}
+              aria-pressed={choice.levels.includes(level)}
+              onClick={() => {
+                toggleLevel(level);
+              }}
+            >
+              {words}
+            </button>
+          ))}
+        </div>
+        {/* Ships with what became of each line. */}
+        <label class="lg-check" title="Not yet available">
+          <input type="checkbox" disabled />
+          Only what is new or part of an issue
+        </label>
+        <label class="lg-check live">
+          <input
+            type="checkbox"
+            checked={live}
+            disabled={!canFollow || choice.stream === ""}
+            aria-describedby={
+              fromHomeAssistant || windowed ? liveNote : undefined
+            }
+            onChange={(event) => {
+              choose({ live: event.currentTarget.checked });
+            }}
+          />
+          Follow live
+        </label>
         {fromHomeAssistant && (
-          <p id={latestOnly} class="hint form-note">
+          <p id={liveNote} class="lg-note">
             Home Assistant's logs show their latest 500 entries, and a line
             without a time of its own takes the time of the line before it, so
-            Live cannot follow them. Refresh to see newer entries.
+            they cannot be followed live. Choose the period again to see newer
+            entries.
           </p>
         )}
-        {custom && !fromHomeAssistant && (
-          <p id={liveHint} class="hint form-note">
-            Live follows a range that ends now.
+        {windowed && !fromHomeAssistant && (
+          <p id={liveNote} class="lg-note">
+            Follow live reads on from now, so it waits until the whole period is
+            shown again.
           </p>
         )}
-      </form>
-      {choice.stream === "" ? (
-        <section class="panel surface headless">
-          <p class="empty">
-            {noStreams
-              ? "There are no streams to read yet."
-              : "Choose a stream to read its logs."}
-          </p>
-        </section>
-      ) : (
-        <Panel
-          title={streamName ?? "Logs"}
-          aside={
-            live
-              ? hidden
+      </div>
+      {choice.stream !== "" && (
+        <section class="lg-well" aria-label="Log lines">
+          {hours !== null && hours.length > 0 && (
+            <Volume
+              hours={hours}
+              chosen={chosenHour}
+              now={now}
+              onChoose={chooseHour}
+            />
+          )}
+          {windowed && choice.from !== null && choice.to !== null && (
+            <div class="lg-scope">
+              <span>
+                {chosenHour !== null
+                  ? `Only ${hourOf(chosenHour)} to ${hourOf(chosenHour + HOUR)}.`
+                  : `Only ${timeOf(choice.from)} to ${timeOf(choice.to)}.`}
+              </span>
+              <button
+                type="button"
+                class="btn"
+                onClick={() => {
+                  chooseHour(null);
+                }}
+              >
+                Show everything again
+              </button>
+            </div>
+          )}
+          {live && (
+            <p class="lg-status" role="status">
+              {hidden
                 ? "Paused while this page is hidden."
-                : "Reading every 3 s · oldest first"
-              : logs.state.kind === "shown"
-                ? `${count(logs.events.length)} ${logs.events.length === 1 ? "event" : "events"} · oldest first`
-                : undefined
-          }
-        >
-          <p class="panel-note">
-            Read from the host just now. Nothing here is stored.
-          </p>
+                : "Following live: new lines are read every 3 s and shown at the top."}
+            </p>
+          )}
           {logs.state.kind === "loading" && (
-            <p role="status" class="body muted">
-              Reading the logs.
+            <p role="status" class="lg-foot">
+              Reading the lines.
             </p>
           )}
           {logs.state.kind === "failed" && (
-            <div class="body stack">
+            <div class="lg-failed">
               <ErrorAlert message={logs.state.message} />
-              <div class="actions">
-                <Button
-                  onClick={() => {
-                    void logs.load();
-                  }}
-                >
-                  Try again
-                </Button>
-              </div>
+              <button
+                type="button"
+                class="btn"
+                onClick={() => {
+                  void logs.load();
+                }}
+              >
+                Try again
+              </button>
             </div>
           )}
           {logs.state.kind === "shown" && (
             <>
               {logs.tailError !== null && (
-                <div class="body">
+                <div class="lg-failed">
                   <ErrorAlert message={logs.tailError} />
                 </div>
               )}
-              {logs.truncated && (
-                <p class="panel-note">
-                  Some lines are not shown: the range holds more than can be
-                  read at once. Choose a shorter range or add a filter.
-                </p>
-              )}
               {logs.skipped && (
-                <p class="panel-note">
+                <p class="lg-status">
                   Lines came faster than Panoptes reads them; some were skipped.
                 </p>
               )}
-              {logs.dropped && (
-                <p class="panel-note">
-                  Only the newest {count(KEEP)} events are shown. Older ones
-                  were dropped from this page.
-                </p>
-              )}
-              {logs.events.length === 0 ? (
-                <p class="body muted">
-                  {choice.q === ""
-                    ? "No events in this range."
-                    : "No events in this range match the filter."}
-                  {endsInPast(choice) &&
-                    " The source may no longer keep logs this old."}
-                </p>
-              ) : (
-                <Events events={logs.events} />
-              )}
+              {shownCount > 0 && <Lines events={logs.events} />}
+              <p class="lg-foot">
+                {shownCount === 0
+                  ? `${
+                      choice.q === "" && choice.levels.length === 0
+                        ? "No lines in this period. Choose a longer one, or another hour."
+                        : "No line matches. Clear a filter, or choose a longer period."
+                    }${choice.to !== null && choice.to < now ? " The source may no longer keep lines this old." : ""}`
+                  : logs.dropped
+                    ? `Showing the newest ${count(shownCount)} ${linesWord(shownCount)}; older ones were dropped from this page.`
+                    : logs.cut
+                      ? `Showing the newest ${count(shownCount)} ${linesWord(shownCount)}. There are more than Panoptes reads at once: choose an hour, or search.`
+                      : more
+                        ? `Showing the newest ${count(shownCount)} of ${count(logs.matched)} lines. Choose an hour, or search, to see older ones.`
+                        : `Showing all ${count(shownCount)} ${linesWord(shownCount)}, newest first.`}
+              </p>
             </>
           )}
-        </Panel>
+        </section>
       )}
-    </>
+    </div>
   );
 }

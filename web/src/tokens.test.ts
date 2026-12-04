@@ -363,9 +363,10 @@ test("a pressed toggle keeps its state under a forced palette", () => {
   );
   for (const selector of [
     '.seg button[aria-pressed="true"]',
-    '.btn[aria-pressed="true"]',
     '.hp-h[aria-pressed="true"]',
     '.hp-chip[aria-pressed="true"]',
+    '.lg-chip[aria-pressed="true"]',
+    '.lg-cols button[aria-pressed="true"]',
   ]) {
     const rule = new RegExp(
       `${selector.replace(/[\\.[\]"]/g, "\\$&")}[^{]*\\{([^}]*)\\}`,
@@ -375,9 +376,6 @@ test("a pressed toggle keeps its state under a forced palette", () => {
     expect(rule?.[1]).toMatch(/background: Highlight;/);
     expect(rule?.[1]).toMatch(/color: HighlightText;/);
   }
-  expect(forced).toMatch(
-    /\.btn\[aria-pressed="true"\]::before \{[^}]*background: HighlightText;/,
-  );
 });
 
 // Every rule inside the forced-colours blocks, whitespace folded.
@@ -569,24 +567,24 @@ describe("the sentence's select", () => {
   });
 });
 
-describe("the logs' toolbar", () => {
-  test("lines every control up by its bottom edge", () => {
-    const tools = rulesFor(/^\.log-tools$/);
-    expect(tools.map((r) => r.body).join(" ")).toMatch(
-      /align-items:\s*(flex-)?end;/,
-    );
+describe("the logs", () => {
+  test("wrap a long line within its own column, never past it", () => {
+    const text = rulesFor(/^\.lg-txt$/)
+      .map((r) => r.body)
+      .join(" ");
+    expect(text).toMatch(/white-space:\s*pre-wrap;/);
+    expect(text).toMatch(/overflow-wrap:\s*anywhere;/);
+    const line = rulesFor(/^\.lg-ln$/)
+      .map((r) => r.body)
+      .join(" ");
+    expect(line).toMatch(/minmax\(0, 1fr\)/);
   });
 
-  test("makes its buttons as tall as its fields, on a fine pointer only", () => {
-    const fine = [...css.matchAll(/@media \(pointer: fine\)\s*\{/g)]
-      .map((m) => block(css.slice(m.index), /@media[^{]*\{/))
-      .join("\n");
-    expect(fine).toMatch(/\.log-tools \.btn\s*\{[^}]*min-height:\s*36px;/);
-    for (const rule of rulesFor(/^\.log-tools \.btn/)) {
-      if (/min-height/.test(rule.body)) {
-        expect(fine).toContain(rule.body.trim());
-      }
-    }
+  test("set Info's level in the second ink, since its grey is a mark's", () => {
+    const info = rulesFor(/^\.lg-lv\.lv-info$/)
+      .map((r) => r.body)
+      .join(" ");
+    expect(info).toMatch(/color:\s*var\(--ink2\);/);
   });
 });
 

@@ -49,7 +49,7 @@ The Supervisor serves its journal by cursor. A request names a range of entries,
 
 ### The logs view
 
-The logs view reads at most the newest 500 entries of a Home Assistant stream, however long the range, since the Supervisor reads every entry it serves. A line without a time of its own takes the time of the line before it, and those at the start of a read the time of the first that has one, so that old lines stay old however often you read them. Live is off for Home Assistant's streams, since following by time would show their undated lines again on every poll: refresh to see newer entries.
+The logs view reads at most the newest 500 entries of a Home Assistant stream, however long the range, since the Supervisor reads every entry it serves. A line without a time of its own takes the time of the line before it, and those at the start of a read the time of the first that has one, so that old lines stay old however often you read them. Follow live is off for Home Assistant's streams, since following by time would show their undated lines again on every poll: choose the period again to see newer entries.
 
 ### Other reads
 
