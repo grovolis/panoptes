@@ -56,6 +56,12 @@ SCREENS = (
         {"host": "db-1", "svc": "postgres"},
         lambda s: f"/logs?stream={s['db-1/postgres']}",
     ),
+    Screen(
+        "logs-patterns",
+        "logs.html",
+        {"host": "db-1", "svc": "postgres", "view": "patterns"},
+        lambda s: f"/logs?stream={s['db-1/postgres']}&view=patterns",
+    ),
 )
 NAMES = tuple(s.name for s in SCREENS)
 

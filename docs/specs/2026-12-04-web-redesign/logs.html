@@ -214,7 +214,7 @@ const STREAMS = {
     { t: m => `WARNING: disk usage on /var/lib/postgresql at ${94 - Math.floor(m / 60)}%`, show: "WARNING: disk usage on /var/lib/postgresql at <n>", lv: "warning", at: [9, 69, 129, 189], v: ["issue", "disk"], first: "today at 19:10" },
     { t: "duration: <ms> ms  statement: SELECT * FROM invoices WHERE ...", show: "duration: <n> ms statement: SELECT * FROM invoices WHERE ...", lv: "none", per: 31, win: [337, 527], v: ["issue", "slow"], first: "Saturday" },
     { t: "temporary file: path \"base/pgsql_tmp/pgsql_tmp<n>.<n>\", size <n>", show: "temporary file: path <str>, size <n>", lv: "none", per: 8, win: [0, 93], v: ["harmless"], first: "today at 21:14" },
-    { t: "automatic vacuum of table \"prod.public.<table>\": index scans: <n>", show: "automatic vacuum of table <str>: index scans: <n>", lv: "none", per: 18, v: ["known"], first: "3 November" },
+    { t: "automatic vacuum of table \"prod.public.<table>\": index scans: <n>", show: "automatic vacuum of table <str>: index scans: <n>", lv: "none", per: 22, v: ["known"], first: "3 November" },
     { t: "checkpoint complete: wrote <n> buffers (<n>%); write=<ms> ms", show: "checkpoint complete: wrote <n> buffers (<n>); write=<n> ms", lv: "none", per: 11, v: ["known"], first: "3 November" },
   ],
   "db-1|backup": [
