@@ -19,6 +19,8 @@ What is kept, each period a pipeline setting:
   that a reader of past events can tell whether a span of them may be incomplete;
 - a maintenance window, with its events, for `keep_runs_days` after it settled, and one not
   settled for good, since its alerts are still held;
+- a period a host was out of reach for `keep_runs_days` after it ended, and one still going for
+  good;
 - a placeholder for `keep_placeholders_days` after a request last used it, and each kind's
   highest number for good, so that no number is handed out twice.
 """
@@ -56,6 +58,7 @@ from panoptes.db.schema import (
     maintenance_windows,
     model_calls,
     notifications,
+    outages,
     placeholders,
     runs,
     settings,
@@ -96,6 +99,7 @@ class Pruned:
     # With their events, which go with them.
     maintenance_windows: int
     stream_read_hours: int = 0
+    outages: int = 0
 
 
 def _previous_month_start_ms(now_ms: int) -> int:
@@ -295,6 +299,10 @@ async def housekeep(
     settled = select(w.id).where(w.settled_ms.is_not(None), w.settled_ms < runs_before)
     pruned_windows = await prune(delete(maintenance_windows).where(_by_id(w.id, settled)))
 
+    o = outages.c
+    over = select(o.id).where(o.end_ms.is_not(None), o.end_ms < runs_before)
+    pruned_outages = await prune(delete(outages).where(_by_id(o.id, over)))
+
     result = Pruned(
         runs=pruned_runs,
         model_calls=calls,
@@ -306,11 +314,12 @@ async def housekeep(
         placeholders=pruned_placeholders,
         maintenance_windows=pruned_windows,
         stream_read_hours=pruned_read_hours,
+        outages=pruned_outages,
     )
     logger.info(
         "Housekeeping removed %d runs, %d model calls, %d deliveries, %d notifications, "
         "%d digests, %d rows of resolved issues' detail, %d stream hours, %d placeholders, "
-        "%d maintenance windows and %d hours in which a stream was read.",
+        "%d maintenance windows, %d hours in which a stream was read and %d periods out of reach.",
         *astuple(result),
     )
     return result

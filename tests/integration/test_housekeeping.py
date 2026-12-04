@@ -112,6 +112,27 @@ async def test_read_hours_go_after_the_runs_period_steady_or_not(engine: AsyncEn
     assert left == [hour - 89 * DAY]
 
 
+async def test_periods_out_of_reach_go_after_the_runs_period_once_over(
+    engine: AsyncEngine,
+) -> None:
+    seed = Seed(engine, NOW)
+    source = await seed.source()
+    async with engine.begin() as conn:
+        await conn.execute(
+            sa.insert(schema.outages),
+            [
+                {"source_id": source, "start_ms": NOW - 95 * DAY, "end_ms": NOW - 91 * DAY},
+                {"source_id": source, "start_ms": NOW - 95 * DAY, "end_ms": NOW - 89 * DAY},
+                # Still going, however long ago it began.
+                {"source_id": source, "start_ms": NOW - 200 * DAY, "end_ms": None},
+            ],
+        )
+    assert (await housekeep(engine, NOW)).outages == 1
+    async with engine.connect() as conn:
+        left = (await conn.execute(sa.select(schema.outages.c.end_ms))).scalars().all()
+    assert sorted(left, key=lambda v: v or 0) == [None, NOW - 89 * DAY]
+
+
 async def test_model_calls_of_this_and_last_month_stay(engine: AsyncEngine) -> None:
     await keep(engine, runs=7)
     seed = Seed(engine, NOW)

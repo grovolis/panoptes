@@ -1223,6 +1223,27 @@ async def test_unreachable_source_is_recorded_then_observed_then_recovers_withou
     assert (await env.issue(fp_of("ERROR disk almost full", env))).count == 1
 
 
+async def test_each_period_out_of_reach_is_kept_from_its_first_failed_read_to_its_return(
+    env: Env,
+) -> None:
+    env.fake.add("app", lines=[err("job 4 failed")])
+    await env.run(T0)
+    assert await env.rows(schema.outages) == []
+    env.fake.fail("refuse")
+    await env.run(T0 + 5 * MIN)
+    await env.run(T0 + 10 * MIN)
+    await env.run(T0 + 20 * MIN)
+    periods = [(o.start_ms, o.end_ms) for o in await env.rows(schema.outages)]
+    assert periods == [(T0 + 5 * MIN, None)]
+    env.fake.fail(None)
+    await env.run(T0 + 25 * MIN)
+    await env.run(T0 + 30 * MIN)
+    env.fake.fail("refuse")
+    await env.run(T0 + 35 * MIN)
+    periods = [(o.start_ms, o.end_ms) for o in await env.rows(schema.outages)]
+    assert periods == [(T0 + 5 * MIN, T0 + 25 * MIN), (T0 + 35 * MIN, None)]
+
+
 class BrokenStream:
     """A source that fails to read one stream's logs, with log text in the error it raises."""
 

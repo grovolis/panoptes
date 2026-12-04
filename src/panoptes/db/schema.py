@@ -625,6 +625,25 @@ maintenance_events = Table(
     sqlite_autoincrement=True,
 )
 
+# A period a source could not be read, from its first failed read to the read that reached it
+# again; `end_ms` is null while it lasts, and a source has at most one such period open.
+outages = Table(
+    "outages",
+    metadata,
+    _id(),
+    Column("source_id", Integer, _fk("sources.id"), nullable=False),
+    Column("start_ms", BigInteger, nullable=False),
+    Column("end_ms", BigInteger),
+    Index("ix_outages_source_id", "source_id"),
+    Index(
+        "ux_outages_open",
+        "source_id",
+        unique=True,
+        sqlite_where=text("end_ms IS NULL"),
+    ),
+    sqlite_autoincrement=True,
+)
+
 # What the nightly step offers the owner on the Learning page: a change to the rules, as one
 # proposal they accept or dismiss. A decided row is kept, a dismissed one so that the same
 # proposal is not made again for a while and an accepted one so that it can be undone, until the

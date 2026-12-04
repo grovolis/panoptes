@@ -41,7 +41,7 @@ def set_revision(db: Path, revision: str) -> None:
 def test_creates_database_at_head(tmp_path: Path) -> None:
     db = tmp_path / "panoptes.db"
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0024"
+    assert current_revision(db) == "0025"
 
 
 def test_is_idempotent(tmp_path: Path) -> None:
@@ -816,7 +816,7 @@ def test_migration_0023_adds_quiet_hours_and_downgrading_removes_them_keeping_th
         conn.execute(insert, ("d",))
         assert conn.execute("SELECT id FROM issues WHERE key = 'd'").fetchone() == (4,)
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0024"
+    assert current_revision(db) == "0025"
 
 
 def test_downgrading_0023_forgets_rhythm_suggestions_and_their_history_marker(
@@ -872,7 +872,7 @@ def test_migration_0024_adds_facts_and_downgrading_removes_them(tmp_path: Path) 
         )
         conn.execute("INSERT INTO pending_streams (source_id, key, pin) VALUES (1, 'k', 'alert')")
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0024"
+    assert current_revision(db) == "0025"
     with closing(sqlite3.connect(db)) as conn, conn:
         conn.execute("PRAGMA foreign_keys = ON")
         columns = {row[1]: row for row in conn.execute("PRAGMA table_info(facts)")}
@@ -916,7 +916,7 @@ def test_migration_0024_adds_facts_and_downgrading_removes_them(tmp_path: Path) 
         assert "facts" not in pending
         assert conn.execute("SELECT key, pin FROM pending_streams").fetchall() == [("k", "alert")]
     upgrade_to_head(db, KEY)
-    assert current_revision(db) == "0024"
+    assert current_revision(db) == "0025"
 
 
 def test_downgrading_0024_clears_what_undoing_an_accepted_fact_suggestion_would_remove(
@@ -1064,3 +1064,66 @@ def test_upgrading_to_0019_keeps_every_issue_its_children_and_its_ids(tmp_path: 
         conn.execute("DELETE FROM issues WHERE id = 2")
         assert conn.execute("SELECT issue_id FROM issue_hours").fetchall() == [(1,)]
         assert conn.execute("SELECT count(*) FROM alert_queue").fetchone() == (0,)
+
+
+def test_migration_0025_adds_outages_backfilled_from_what_is_stored(tmp_path: Path) -> None:
+    db = tmp_path / "panoptes.db"
+    upgrade_to(db, "0024")
+    source = (
+        "INSERT INTO sources (kind, name, config, created_ms, learning_until_ms, last_ok_ms,"
+        " unreachable_since_ms) VALUES ('docker_agent', ?, '{}', 1, 1, ?, ?)"
+    )
+    issue = (
+        "INSERT INTO issues (source_id, stream_id, kind, key, title, status, first_seen_ms,"
+        " last_seen_ms, count, episode_started_ms, returns) VALUES (?, NULL, 'observation', ?,"
+        " 't', ?, 1, 1, 1, 1, '[]')"
+    )
+    event = "INSERT INTO issue_events (issue_id, at_ms, type, detail) VALUES (?, ?, ?, '{}')"
+    with closing(sqlite3.connect(db)) as conn, conn:
+        # alpha was out twice and is back; beta is out now, since before its issue was raised;
+        # gamma's issue is open though it was read again at 900.
+        conn.execute(source, ("alpha", 5_000, None))
+        conn.execute(source, ("beta", 100, 400))
+        conn.execute(source, ("gamma", 900, None))
+        conn.execute(issue, (1, "obs:unreachable", "resolved"))
+        conn.execute(issue, (2, "obs:unreachable", "open"))
+        conn.execute(issue, (3, "obs:unreachable", "open"))
+        conn.execute(issue, (1, "obs:disk", "resolved"))
+        for issue_id, at_ms, type_ in (
+            (1, 100, "created"),
+            (1, 200, "alert_sent"),
+            (1, 300, "resolved"),
+            (1, 1_000, "returned"),
+            (1, 1_500, "resolved"),
+            (2, 600, "created"),
+            (3, 700, "created"),
+            (4, 50, "created"),
+            (4, 60, "resolved"),
+        ):
+            conn.execute(event, (issue_id, at_ms, type_))
+    upgrade_to_head(db, KEY)
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("PRAGMA foreign_keys = ON")
+        columns = {row[1]: row for row in conn.execute("PRAGMA table_info(outages)")}
+        assert list(columns) == ["id", "source_id", "start_ms", "end_ms"]
+        assert [columns[name][3] for name in ("source_id", "start_ms", "end_ms")] == [1, 1, 0]
+        keys = {
+            (row[2], row[3], row[6]) for row in conn.execute("PRAGMA foreign_key_list(outages)")
+        }
+        assert keys == {("sources", "source_id", "CASCADE")}
+        names = {row[1] for row in conn.execute("PRAGMA index_list(outages)")}
+        assert {"ix_outages_source_id", "ux_outages_open"} <= names
+        assert conn.execute(
+            "SELECT source_id, start_ms, end_ms FROM outages ORDER BY source_id, start_ms"
+        ).fetchall() == [(1, 100, 300), (1, 1_000, 1_500), (2, 400, None), (3, 700, 900)]
+        # One period open at a time for each host.
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO outages (source_id, start_ms) VALUES (2, 800)")
+        conn.execute("DELETE FROM sources WHERE id = 1")
+        assert conn.execute("SELECT count(*) FROM outages WHERE source_id = 1").fetchone() == (0,)
+    command.downgrade(_config(db, KEY), "0024")
+    with closing(sqlite3.connect(db)) as conn:
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
+        assert "outages" not in tables
+    upgrade_to_head(db, KEY)
+    assert current_revision(db) == "0025"

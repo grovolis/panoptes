@@ -155,6 +155,25 @@ async def test_a_removed_source_is_not_marked_unreachable(engine: AsyncEngine) -
         assert not await store.source_exists(conn, source_id)
 
 
+async def test_turning_a_host_off_ends_its_period_out_of_reach_for_good(
+    engine: AsyncEngine,
+) -> None:
+    source_id, _ = await _pending(engine)
+    async with engine.begin() as conn:
+        await store.mark_unreachable(conn, source_id, "Down.", NOW)
+        await store.set_source_enabled(conn, source_id, False, NOW + 10)
+        await store.set_source_enabled(conn, source_id, True, NOW + 20)
+        # Still out of reach since NOW by its own record, but not read between 10 and 20.
+        assert await store.mark_unreachable(conn, source_id, "Down.", NOW + 30) == NOW
+        await store.mark_reachable(conn, source_id, NOW + 40)
+        rows = await conn.execute(
+            sa.select(schema.outages.c.start_ms, schema.outages.c.end_ms).order_by(
+                schema.outages.c.id
+            )
+        )
+    assert [tuple(row) for row in rows] == [(NOW, NOW + 10), (NOW + 30, NOW + 40)]
+
+
 async def test_a_host_and_a_home_assistant_source_keep_the_network_they_are_added_with(
     engine: AsyncEngine,
 ) -> None:

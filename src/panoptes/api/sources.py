@@ -27,6 +27,7 @@ from panoptes.sources.ha_client import check_connection
 from panoptes.sources.local import TOKEN_UNREADABLE, URL_UNUSABLE, LiveSources
 from panoptes.store import pipeline as store
 from panoptes.store.lanes import MAX_LANE_HOURS
+from panoptes.store.reach import read_reach
 from panoptes.store.secrets import get_secret, has_secret
 from panoptes.store.views import SourceState, host_changes, read_lanes, source_states
 
@@ -49,6 +50,10 @@ URL = (
 TOKEN = f"Must be 1 to {MAX_TOKEN} ASCII letters, digits or symbols, with no spaces."
 SWITCH = "Must be true or false."
 HOURS = f"hours must be a whole number from 1 to {MAX_LANE_HOURS}."
+_DAY_MS = 86_400_000
+# A week, and a day more for a page whose midnight six days back is further than seven days ago.
+REACH_DAYS = 8
+REACH_FROM = f"from_ms must be within the last {REACH_DAYS} days."
 NEEDED = "Needed."
 NOT_USED_HERE = "Holds a field that is not used here."
 # The key a refusal names for fields a route does not take, which are never named themselves,
@@ -285,6 +290,21 @@ async def source_lanes(request: Request) -> JSONResponse:
             hours=MAX_LANE_HOURS if hours is None else hours,
         )
     return JSONResponse(asdict(found))
+
+
+@router.get("/api/sources/reach")
+async def source_reach(request: Request) -> JSONResponse:
+    """Each host's periods out of reach and its windows of maintenance since `from_ms`, which the
+    page sends as its own midnight six days back, the last seven days unless sent."""
+    now_ms: int = request.app.state.clock()
+    from_ms = whole_number(request, "from_ms", now_ms - REACH_DAYS * _DAY_MS, now_ms, REACH_FROM)
+    if from_ms is None:
+        from_ms = now_ms - 7 * _DAY_MS
+    async with request.app.state.engine.connect() as conn:
+        found = await read_reach(conn, from_ms=from_ms, now_ms=now_ms)
+    return JSONResponse(
+        {"from_ms": from_ms, "now_ms": now_ms, "hosts": [asdict(host) for host in found]}
+    )
 
 
 def _address_and_token(

@@ -35,6 +35,7 @@ from panoptes.pipeline.observations import StreamSnapshot
 from panoptes.sources.base import StreamInfo
 from panoptes.store import facts as fact_store
 from panoptes.store import quiet_hours
+from panoptes.store.reach import close_outage, open_outage
 from panoptes.store.secrets import delete_secret, put_secret
 from panoptes.store.settings import get_pipeline_settings
 from panoptes.triage.request import Sample
@@ -169,7 +170,10 @@ async def mark_unreachable(
         .returning(sources.c.unreachable_since_ms)
     )
     since_ms = result.scalar()
-    return None if since_ms is None else int(since_ms)
+    if since_ms is None:
+        return None
+    await open_outage(conn, source_id, int(since_ms), now_ms)
+    return int(since_ms)
 
 
 async def source_exists(conn: AsyncConnection, source_id: int) -> bool:
@@ -194,6 +198,7 @@ async def mark_reachable(conn: AsyncConnection, source_id: int, now_ms: int) -> 
         .where(sources.c.id == source_id)
         .values(last_error=None, unreachable_since_ms=None, last_ok_ms=now_ms)
     )
+    await close_outage(conn, source_id, now_ms)
 
 
 # --- streams -----------------------------------------------------------------------------------
@@ -1138,6 +1143,9 @@ async def set_source_enabled(
         )
         if was_off is not None:
             await _restart_rule_counts(conn, now_ms, source_id=source_id)
+    else:
+        # A source not read is neither in reach nor out of it, so its period ends here.
+        await close_outage(conn, source_id, now_ms)
     await conn.execute(update(sources).where(sources.c.id == source_id).values(enabled=enabled))
 
 

@@ -54,6 +54,7 @@ TABLES = [
     "quiet_hours",
     "stream_read_hours",
     "facts",
+    "outages",
 ]
 
 
@@ -609,6 +610,7 @@ async def _seed_source(engine: AsyncEngine, name: str) -> dict[str, int]:
     await _insert(
         engine, schema.stream_changes, stream_id=stream, at_ms=1, kind="created", detail={}
     )
+    await _insert(engine, schema.outages, source_id=source, start_ms=1, end_ms=2)
     await _insert(
         engine,
         schema.patterns,
@@ -960,6 +962,7 @@ def test_every_table_with_an_id_has_one_and_it_is_autoincrement() -> None:
         "suggestions",
         "quiet_hours",
         "facts",
+        "outages",
         "model_calls",
         "spend_events",
         "channels",
