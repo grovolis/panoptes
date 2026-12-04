@@ -5,6 +5,7 @@ Nothing read here is stored: the source's own logs are the only copy.
 
 import asyncio
 import heapq
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -59,6 +60,7 @@ READ_LINES = 2_000
 # The patterns a read answers, beyond those of the lines it returns: a read of thousands of
 # distinct lines would otherwise answer each one twice.
 MAX_PATTERNS = 200
+_PATTERN = re.compile(r"[0-9a-f]{32}")
 # What the owner's regex rules may spend on one read's lines in all. Past it the rest of its lines
 # are told without them, which may call a line new that a rule would ignore.
 _RULE_BUDGET_S = 0.5
@@ -235,6 +237,7 @@ def _judged(
     *,
     new_from_ms: int,
     only: bool = False,
+    of_pattern: str | None = None,
     sample: bool = False,
 ) -> dict[str, Any]:
     """What became of each line found, the newest `limit` of them (or a sample of each pattern)
@@ -261,7 +264,12 @@ def _judged(
         # The newest line's, which is what the pattern is now.
         pattern["last_ms"] = line.ts_ns // _MS
         pattern["made"] = what
-    picked = [i for i, what in enumerate(made) if not only or what["kind"] in WORTH]
+    picked = [
+        i
+        for i, what in enumerate(made)
+        if (not only or what["kind"] in WORTH)
+        and (of_pattern is None or found[i].shape.fingerprint == of_pattern)
+    ]
     if sample:
         kept = _sampled(picked, [line.shape.fingerprint for line in found], limit)
     else:
@@ -368,6 +376,9 @@ async def stream_logs(request: Request, stream_id: str) -> JSONResponse:
         )
     levels = _levels(request)
     new_from_ms = _new_from(request, since_ns, after_ns)
+    pattern = request.query_params.get("pattern")
+    if pattern is not None and _PATTERN.fullmatch(pattern) is None:
+        raise HTTPException(status_code=422, detail="pattern must be a pattern's fingerprint.")
     async with request.app.state.engine.connect() as conn:
         target = await log_target(conn, wanted)
         line_bytes = min((await get_pipeline_settings(conn)).max_line_bytes, MAX_LINE_BYTES)
@@ -428,6 +439,7 @@ async def stream_logs(request: Request, stream_id: str) -> JSONResponse:
         DEFAULT_LIMIT if limit is None else limit,
         new_from_ms=new_from_ms,
         only=_flag(request, "only"),
+        of_pattern=pattern,
         sample=_flag(request, "sample"),
     )
     # Where the next tail reads from: past every line read, shown or filtered out.

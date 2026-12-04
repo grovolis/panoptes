@@ -755,3 +755,16 @@ async def test_a_tail_counts_as_new_what_was_first_seen_in_the_period(hub: Hub) 
 async def test_a_flag_is_0_or_1(hub: Hub, name: str) -> None:
     r = await hub.get(**{name: "yes"})
     assert r.status_code == 422 and r.json()["detail"] == f"{name} must be 0 or 1."
+
+
+async def test_the_lines_can_be_narrowed_to_one_pattern(hub: Hub) -> None:
+    hub.log(9 * MIN, "WARNING disk at 93%")
+    hub.log(8 * MIN, "something else")
+    hub.log(7 * MIN, "WARNING disk at 94%")
+    body = await hub.logs(pattern=_fp(hub, "WARNING disk at 91%"))
+    assert texts(body) == ["WARNING disk at 93%", "WARNING disk at 94%"]
+    assert body["matched"] == 2 and body["fold"]["lines"] == 3
+    for wrong in ("abc", "G" * 32, _fp(hub, "x").upper()):
+        r = await hub.get(pattern=wrong)
+        assert r.status_code == 422
+        assert r.json()["detail"] == "pattern must be a pattern's fingerprint."
