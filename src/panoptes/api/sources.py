@@ -29,7 +29,13 @@ from panoptes.store import pipeline as store
 from panoptes.store.lanes import MAX_LANE_HOURS
 from panoptes.store.reach import read_reach
 from panoptes.store.secrets import get_secret, has_secret
-from panoptes.store.views import SourceState, host_changes, read_lanes, source_states
+from panoptes.store.views import (
+    SourceState,
+    host_changes,
+    picker_sources,
+    read_lanes,
+    source_states,
+)
 
 MAX_NAME = 60
 MAX_NETWORK = 60
@@ -280,6 +286,14 @@ async def list_sources(request: Request) -> JSONResponse:
 
 # Registered before the routes under /api/sources/{source_id}, which would otherwise take the path
 # and answer that GET is not allowed.
+@router.get("/api/sources/streams")
+async def source_streams(request: Request) -> JSONResponse:
+    """Every source with its streams, as the pages' pickers name them."""
+    async with request.app.state.engine.connect() as conn:
+        found = await picker_sources(conn)
+    return JSONResponse({"sources": [asdict(source) for source in found]})
+
+
 @router.get("/api/sources/lanes")
 async def source_lanes(request: Request) -> JSONResponse:
     hours = whole_number(request, "hours", 1, MAX_LANE_HOURS, HOURS)

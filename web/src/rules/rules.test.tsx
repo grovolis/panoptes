@@ -14,7 +14,7 @@ import {
   fill,
   press,
   signedInRoutes,
-  streamsDashboard,
+  pickerSources,
   selectsOutOfSystem,
   stubApi,
   type Reply,
@@ -41,7 +41,7 @@ function rule(overrides: Body = {}): Body {
 function open(routes: Parameters<typeof stubApi>[0]) {
   const fetched = stubApi(
     signedInRoutes({
-      "GET /api/dashboard": streamsDashboard(),
+      "GET /api/sources/streams": pickerSources(),
       ...routes,
     }),
   );

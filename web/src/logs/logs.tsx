@@ -1,11 +1,10 @@
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 
 import { api } from "../api";
-import type { SourceView } from "../dashboard/dashboard";
 import { count } from "../format";
 import { typing, useKeysSetting } from "../issues/keys";
 import { navigate, useQuery } from "../router";
-import { StreamOptions, useSources } from "../streams";
+import { type PickerSource, StreamOptions, useSources } from "../streams";
 import { ErrorAlert, messageOf, useTitle } from "../ui";
 import {
   type Fold,
@@ -721,7 +720,7 @@ function Summary(props: {
   );
 }
 
-function hostOf(sources: SourceView[] | null, stream: string) {
+function hostOf(sources: PickerSource[] | null, stream: string) {
   const source = sources?.find((s) =>
     s.streams.some((st) => String(st.id) === stream),
   );

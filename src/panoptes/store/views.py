@@ -2,6 +2,7 @@
 always the caller's, so that what the pages say follows the app's clock."""
 
 import dataclasses
+from collections import defaultdict
 from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any
@@ -982,6 +983,41 @@ async def source_states(
             learning_until_ms=s.learning_until_ms,
         )
         for s in found
+    ]
+
+
+@dataclass(frozen=True)
+class PickedStream:
+    id: int
+    name: str
+    gone: bool
+
+
+@dataclass(frozen=True)
+class PickedSource:
+    id: int
+    name: str
+    kind: str
+    enabled: bool
+    learning_until_ms: int
+    streams: list[PickedStream]
+
+
+async def picker_sources(conn: AsyncConnection) -> list[PickedSource]:
+    """Every source with its streams, in the dashboard's order, holding only what a page's
+    pickers name them by: the dashboard works out far more, and the pickers were most of its
+    reads."""
+    c = streams.c
+    by_source: dict[int, list[PickedStream]] = defaultdict(list)
+    for row in await conn.execute(
+        select(c.id, c.source_id, c.name, c.gone)
+        .order_by(c.source_id, c.gone, c.name, c.id)
+        .limit(MAX_STREAMS)
+    ):
+        by_source[row.source_id].append(PickedStream(row.id, row.name, bool(row.gone)))
+    return [
+        PickedSource(s.id, s.name, s.kind, s.enabled, s.learning_until_ms, by_source[s.id])
+        for s in await _sources(conn)
     ]
 
 

@@ -13,7 +13,7 @@ import {
   deletedClassesIn,
   selectsOutOfSystem,
   signedInRoutes,
-  streamsDashboard,
+  pickerSources,
   stubApi,
   type Call,
   type Reply,
@@ -219,7 +219,7 @@ function open(
 ) {
   const fetched = stubApi(
     signedInRoutes({
-      "GET /api/dashboard": streamsDashboard(),
+      "GET /api/sources/streams": pickerSources(),
       "GET /api/issues": issues,
       ...more,
     }),

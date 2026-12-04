@@ -382,7 +382,18 @@ export function signedInRoutes(routes: Routes): Routes {
 }
 
 // The dashboard as the pickers of streams read it: one source, two streams.
-export function streamsDashboard(
+type Listed = {
+  id: number;
+  name: string;
+  kind: string;
+  enabled?: boolean;
+  learning_until_ms?: number;
+  streams: { id: number; name: string; state?: string; gone?: boolean }[];
+};
+
+// The pickers' list of sources, from sources written as the dashboard
+// describes them, so that a test can say a stream is gone either way.
+export function pickerSources(
   sources: unknown[] = [
     {
       id: 1,
@@ -421,7 +432,22 @@ export function streamsDashboard(
     },
   ],
 ): Reply {
-  return { body: { sources } };
+  return {
+    body: {
+      sources: (sources as Listed[]).map((s) => ({
+        id: s.id,
+        name: s.name,
+        kind: s.kind,
+        enabled: s.enabled ?? true,
+        learning_until_ms: s.learning_until_ms ?? 0,
+        streams: s.streams.map((t) => ({
+          id: t.id,
+          name: t.name,
+          gone: t.gone ?? t.state === "gone",
+        })),
+      })),
+    },
+  };
 }
 
 // Runs `read` as a page in `zone` would; the zone is read each time a date is

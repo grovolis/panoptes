@@ -84,7 +84,7 @@ function AddForm(props: { onAdded: () => void; busy: boolean }) {
     for (const stream of source.streams) {
       // A gone stream is shown on the Hosts page for a while; a note about it
       // would never be sent.
-      if (stream.state === "gone") continue;
+      if (stream.gone) continue;
       options.push([
         `t${String(stream.id)}`,
         `${stream.name} on ${source.name}`,

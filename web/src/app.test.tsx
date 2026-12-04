@@ -15,7 +15,7 @@ import {
   healthy,
   press,
   signedInRoutes,
-  streamsDashboard,
+  pickerSources,
   stubApi,
 } from "./test-helpers";
 
@@ -180,7 +180,7 @@ test("each page the app knows opens inside the shell", async () => {
     window.history.replaceState(null, "", path);
     stubApi(
       signedInRoutes({
-        "GET /api/dashboard": streamsDashboard(),
+        "GET /api/sources/streams": pickerSources(),
         "GET /api/issues": {
           body: {
             issues: [],
@@ -401,7 +401,7 @@ test("/issues/review is the review page, not an issue", async () => {
   window.history.replaceState(null, "", "/issues/review");
   const fetched = stubApi(
     signedInRoutes({
-      "GET /api/dashboard": streamsDashboard(),
+      "GET /api/sources/streams": pickerSources(),
       "GET /api/issues": {
         body: { issues: [], next: null, folds: [], totals: { open: 0 } },
       },
