@@ -314,6 +314,24 @@ function storyMatches(story: Story, filters: Filters): boolean {
   );
 }
 
+// Whether the hub's filters, as it reads them, find the issue: the search in
+// its title or topic, case aside, and the place, type, severity and topic.
+function counted(issue: IssueRow, filters: Filters): boolean {
+  const q = filters.q.toLowerCase();
+  return (
+    (q === "" ||
+      issue.title.toLowerCase().includes(q) ||
+      (issue.topic ?? "").toLowerCase().includes(q)) &&
+    (filters.source === "" || String(issue.source.id) === filters.source) &&
+    (filters.stream === "" || String(issue.stream?.id) === filters.stream) &&
+    (filters.type === "" || typeOf(issue) === filters.type) &&
+    (filters.severity === "" || issue.severity === filters.severity) &&
+    (filters.topic === "" ||
+      (issue.topic ?? "").toLowerCase() === filters.topic.toLowerCase()) &&
+    filters.maintenance === ""
+  );
+}
+
 // Narrowed by more than the search and the chips: said in a line of its own,
 // with the way back to every open issue.
 function narrowed(filters: Filters): boolean {
@@ -1200,9 +1218,11 @@ export function IssueList(props: { onNeeds?: (n: number) => void }) {
       const rows = (read?.rows ?? [])
         .slice(0, depthOf(bucket))
         .filter((issue) => !inStories.has(issue.id));
+      // The group's total is of what the filters found, so only the members
+      // they would have found are taken from it.
       const elsewhere = d.stories
         .flatMap(membersOf)
-        .filter((m) => m.bucket === bucket).length;
+        .filter((m) => m.bucket === bucket && counted(m, filters)).length;
       const left = Math.max(0, total - elsewhere - rows.length);
       const hasMore =
         left > 0 ||

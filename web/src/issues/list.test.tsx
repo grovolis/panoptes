@@ -1636,6 +1636,31 @@ test("Stories is the default view, and a story is one row of its most urgent mem
   );
 });
 
+test("under a search, a group's count leaves out only the story members the search found", async () => {
+  // The hub's totals are of what the search found: the five waiting, not the
+  // story's replication lag, which the search does not match.
+  const narrowed = { ...TOTALS, buckets: { ...BUCKETS, wait: 5 } };
+  open(
+    "/issues?q=Waiting",
+    { "GET /api/stories": { body: { stories: [STORY] } } },
+    (call) => {
+      const q = query(call);
+      if (q.bucket === "wait")
+        return page(WAIT_ALL.slice(0, Number(q.limit)), {
+          cursor: "c3",
+          totals: narrowed,
+        });
+      return page([], { totals: narrowed });
+    },
+  );
+  await listed();
+  const wait = document.querySelector('[data-group="wait"]') as HTMLElement;
+  expect(wait.querySelectorAll(".il-unit")).toHaveLength(3);
+  expect(
+    within(wait).getByText("2 more can wait, each on its own."),
+  ).toBeInTheDocument();
+});
+
 test("a story opens to why, its members on the axis, the chosen one and Resolve all with one Undo", async () => {
   const fetched = open(
     "/issues?story=5",
