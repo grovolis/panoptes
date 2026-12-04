@@ -76,6 +76,17 @@ export function stubUserAgent(userAgent: string, maxTouchPoints = 0) {
   });
 }
 
+// A Thursday afternoon in this machine's own zone. What counts the hours of a
+// day so far, or lays an axis on round hours, reads differently just after
+// midnight than at noon, so a test of it pins the clock here. The clock still
+// moves, so that waiting for the page works as it does on a real one.
+export const AFTERNOON = new Date(2026, 11, 3, 15, 30).getTime();
+
+export function pinClock(at: number = AFTERNOON): void {
+  vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+  vi.setSystemTime(at);
+}
+
 export const healthy: Reply = {
   body: { status: "ok", version: "0.1.0.dev0", checks: { database: "ok" } },
 };

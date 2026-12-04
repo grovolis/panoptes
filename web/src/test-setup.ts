@@ -26,6 +26,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // A test that pinned the clock must not leave it pinned for the next.
+  vi.useRealTimers();
   void act(() => {
     cleanup();
     for (const paint of unpainted) paint();

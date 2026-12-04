@@ -15,21 +15,21 @@ import { PASSKEYS_UNAVAILABLE } from "./passkeys";
 const PHONE = {
   id: 1,
   name: "Phone",
-  created_ms: Date.UTC(2026, 10, 1, 9, 0),
-  last_used_ms: Date.UTC(2026, 10, 20, 18, 30),
+  created_ms: new Date(2026, 10, 1, 9, 0).getTime(),
+  last_used_ms: new Date(2026, 10, 20, 18, 30).getTime(),
   here: true,
 };
 const LAPTOP = {
   id: 2,
   name: "Laptop",
-  created_ms: Date.UTC(2026, 10, 2, 9, 0),
+  created_ms: new Date(2026, 10, 2, 9, 0).getTime(),
   last_used_ms: null,
   here: true,
 };
 const ELSEWHERE = {
   id: 3,
   name: "Key made elsewhere",
-  created_ms: Date.UTC(2026, 9, 2, 9, 0),
+  created_ms: new Date(2026, 9, 2, 9, 0).getTime(),
   last_used_ms: null,
   here: false,
 };

@@ -14,6 +14,7 @@ import {
   selectsOutOfSystem,
   signedInRoutes,
   pickerSources,
+  pinClock,
   stubApi,
   type Call,
   type Reply,
@@ -614,6 +615,7 @@ function hoursOf(seen: Record<number, number[]>): (call: Call) => Reply {
 }
 
 test("over 7 days the list reads its rows' hours once and draws them on a week from midnight", async () => {
+  pinClock();
   const week = hoursSince(7);
   const fetched = open("/issues?range=168", {
     "GET /api/issues/hours": hoursOf({ 6: [100, 99], 1: [0] }),
@@ -1216,6 +1218,7 @@ test("turned off in an earlier visit, no key acts and the line offers to turn th
 });
 
 test("on a touch screen there is no line of keys and no key acts", async () => {
+  pinClock();
   vi.stubGlobal("matchMedia", (q: string) => ({
     matches: q === "(pointer: coarse)",
     addEventListener: () => undefined,
@@ -1320,6 +1323,7 @@ function hurtRows(): string[] {
 }
 
 test("where it hurts reads only the totals, and the groups once another view is chosen", async () => {
+  pinClock();
   const fetched = open("/issues?view=where", {
     "GET /api/issues/trouble": trouble(),
   });
@@ -1342,6 +1346,7 @@ test("where it hurts reads only the totals, and the groups once another view is 
 });
 
 test("where it hurts is read without waiting for the list", async () => {
+  pinClock();
   open("/issues?view=where", { "GET /api/issues/trouble": trouble() }, () => ({
     hang: true,
   }));
@@ -1352,6 +1357,7 @@ test("where it hurts is read without waiting for the list", async () => {
 });
 
 test("where it hurts names the service to watch and draws a service a row and a day a cell", async () => {
+  pinClock();
   const fetched = open("/issues?view=where", {
     "GET /api/issues/trouble": trouble(),
   });
@@ -1399,6 +1405,7 @@ test("where it hurts names the service to watch and draws a service a row and a 
 });
 
 test("a day of where it hurts opens what happened then, and closes with Escape", async () => {
+  pinClock();
   open("/issues?view=where", { "GET /api/issues/trouble": trouble() });
   const ledger = await screen.findByRole("region", { name: "Where it hurts" });
   const cell = await within(ledger).findByRole("button", {
@@ -1440,6 +1447,7 @@ test("a day of where it hurts opens what happened then, and closes with Escape",
 });
 
 test("where it hurts is one stop in the tab order, crossed with the arrow keys", async () => {
+  pinClock();
   open("/issues?view=where", { "GET /api/issues/trouble": trouble() });
   const ledger = await screen.findByRole("region", { name: "Where it hurts" });
   await within(ledger).findByText("postgres on db-1 is the one to watch.");
@@ -1461,6 +1469,7 @@ test("where it hurts is one stop in the tab order, crossed with the arrow keys",
 });
 
 test("where it hurts follows the type and the search, and groups by host when asked", async () => {
+  pinClock();
   open("/issues?view=where", { "GET /api/issues/trouble": trouble() });
   await screen.findByText("postgres on db-1 is the one to watch.");
   fireEvent.change(
