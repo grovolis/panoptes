@@ -25,6 +25,8 @@ const TOKENS = {
   amber: ["#8a4b00", "#ffc266"],
   "amber-mark": ["#c47a00", "#f5a524"],
   "amber-wash": ["#fdf3e1", "#2a2010"],
+  // The edge of what needs the owner where it is a pill.
+  "amber-edge": ["#e9c98b", "#5a3d0c"],
   red: ["#b93026", "#ff6b5e"],
   win: ["#ffffff", "#0f1013"],
   "win-edge": ["#e6e7ea", "#1f2125"],
@@ -37,6 +39,8 @@ const TOKENS = {
   "type-error-wash": ["#f2ecf9", "#221a2e"],
   "type-warning": ["#1d6763", "#7fcfc8"],
   "type-warning-wash": ["#e5f2f1", "#132624"],
+  // Info's mark on the timeline, which is never set as words.
+  "type-info": ["#868b94", "#80868f"],
 };
 
 // Defined in both blocks but not as a hex colour: the cells' rgb, the window's
@@ -136,6 +140,10 @@ const FLOORS: [string, string, number][] = [
     [`type-${type}`, `type-${type}-wash`, 4.5],
   ]),
   ["win-ink2", "win", 4.5],
+  // The timeline's bars are marks on the overview's surface.
+  ...["type-obs", "type-error", "type-warning", "type-info", "amber-mark"].map(
+    (fg): [string, string, number] => [fg, "surface", 3],
+  ),
   ["page", "ink", 4.5],
   ...["edge", "ink3", "amber-mark", "red"].flatMap(
     (fg): [string, string, number][] => [
@@ -216,6 +224,14 @@ test("a shadow is a depth token, an inset ring or the window's highlight", () =>
     if (shadow === undefined || shadow === "none") continue;
     expect(shadow, rule.selectors.join(", ")).toMatch(
       /^(var\(--sh-(1|2|pop)\)|inset 0 0 0 [\d.]+px [^,]+|inset 0 1px 0 var\(--win-top\), var\(--sh-2\))$/,
+    );
+  }
+});
+
+test("no rule sets text in Info's grey, which is a mark", () => {
+  for (const rule of rules(css)) {
+    expect(rule.body, rule.selectors.join(", ")).not.toMatch(
+      /(^|[;\s])color:\s*var\(--type-info\)/,
     );
   }
 });
@@ -421,7 +437,7 @@ test("a pressed toggle keeps its state under a forced palette", () => {
     " ",
   );
   for (const selector of [
-    '.view-switch button[aria-pressed="true"]',
+    '.seg button[aria-pressed="true"]',
     '.btn[aria-pressed="true"]',
   ]) {
     const rule = new RegExp(

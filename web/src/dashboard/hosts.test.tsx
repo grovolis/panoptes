@@ -1,9 +1,8 @@
-import { render, screen } from "@testing-library/preact";
 import { expect, test } from "vitest";
 
 import { clock } from "../format";
 import type { SourceView } from "./dashboard";
-import { HostList, hostWords, type Lane } from "./hosts";
+import { hostWords, type Lane } from "./hosts";
 
 function source(overrides: Partial<SourceView> = {}): SourceView {
   return {
@@ -86,15 +85,6 @@ test("without its lane a host in trouble keeps its state's word", () => {
     "down",
     "Unreachable",
   ]);
-});
-
-test("a List row says what its figure counts", () => {
-  render(
-    <HostList sources={[source({ events_per_hour: 1234 })]} lanes={null} />,
-  );
-  const row = screen.getByRole("link", { name: /db-1/ });
-  expect(row).toHaveAccessibleName(/1,234 lines an hour/);
-  expect(row.querySelector(".rate .sr")).toHaveTextContent(/^lines an hour$/);
 });
 
 const NOW = Date.parse("2026-11-19T22:46:00");

@@ -41,6 +41,7 @@
   /* Dark enough for 3:1 on the page, which a mark needs to be seen. */
   --amber-mark: #c47a00;
   --amber-wash: #fdf3e1;
+  --amber-edge: #e9c98b;
   --red: #b93026;
   /* The watch window, which holds the lanes. */
   --win: #ffffff;
@@ -52,6 +53,9 @@
   --type-error-wash: #f2ecf9;
   --type-warning: #1d6763;
   --type-warning-wash: #e5f2f1;
+  /* Info's mark, the third ink's grey: never its words, which are in the
+     second. */
+  --type-info: #868b94;
   --win-top: rgba(255, 255, 255, 1);
   /* The cells' colour as rgb, taken at 0.05, 0.14, 0.30 and 0.58. */
   --cell: 18, 20, 23;
@@ -111,6 +115,7 @@
     --amber: #ffc266;
     --amber-mark: #f5a524;
     --amber-wash: #2a2010;
+    --amber-edge: #5a3d0c;
     --red: #ff6b5e;
     --win: #0f1013;
     --win-edge: #1f2125;
@@ -121,6 +126,7 @@
     --type-error-wash: #221a2e;
     --type-warning: #7fcfc8;
     --type-warning-wash: #132624;
+    --type-info: #80868f;
     --win-top: rgba(255, 255, 255, 0.06);
     --cell: 232, 235, 240;
     --sh-1: 0 1px 2px rgba(0, 0, 0, 0.4);
@@ -1985,365 +1991,12 @@ textarea.input {
   overflow-wrap: anywhere;
 }
 
-/* The day as a sieve: a label and a figure on each row over a track that
-   shows how much of the largest it is. What stays on the hub is faint; what
-   goes past the line is solid. */
-.funnel {
-  min-width: 0;
-}
-
-.funnel > header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--s3);
-  padding: 16px 20px 12px;
-}
-
-.funnel > header h2 {
-  font-size: var(--t-16);
-  font-weight: 650;
-}
-
-.funnel > header .aside {
-  margin-left: auto;
-  color: var(--ink2);
-  font-size: var(--t-13);
-}
-
-.funnel .stages {
-  display: grid;
-  gap: var(--s3);
-  margin: 0;
-  padding: 4px 20px 0;
-  list-style: none;
-}
-
-.funnel .stage {
-  display: grid;
-  gap: 6px;
-  min-width: 0;
-}
-
-.funnel .top {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--s3);
-  min-width: 0;
-}
-
-.funnel .l {
-  min-width: 0;
-  color: var(--ink2);
-  font-size: var(--t-13);
-}
-
-.funnel .v {
-  font-size: var(--t-16);
-  font-weight: 650;
-  letter-spacing: -0.02em;
-  text-align: right;
-  overflow-wrap: anywhere;
-}
-
-.funnel .v small {
-  margin-left: 6px;
-  color: var(--ink2);
-  font-size: var(--t-13);
-  font-weight: 450;
-  letter-spacing: 0;
-}
-
-.funnel .track {
-  display: block;
-  height: 6px;
-  border-radius: 3px;
-  background: var(--sunk);
-  overflow: hidden;
-}
-
-.funnel .track i {
-  display: block;
-  height: 100%;
-  border-radius: 3px;
-  background: color-mix(in srgb, var(--ink) 22%, transparent);
-  transform-origin: left;
-  animation: fill 0.9s ease-out both;
-}
-
-.funnel .stage.out .track i {
-  background: var(--ink);
-}
-
-@keyframes fill {
-  from {
-    transform: scaleX(0);
-  }
-}
-
-.funnel .boundary {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: var(--ink2);
-  font-size: var(--t-13);
-}
-
-.funnel .boundary::before,
-.funnel .boundary::after {
-  content: "";
-  flex: 1;
-  height: 0;
-  border-top: 1px dashed var(--line2);
-}
-
-.funnel .cap {
-  display: grid;
-  gap: var(--s1);
-  padding: var(--s3) 20px 18px;
-  color: var(--ink2);
-  font-size: var(--t-13);
-}
-
-.overview,
-.overview-issues {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-items: start;
-  gap: var(--s5);
-  min-width: 0;
-}
-
 /* The host column takes its full width only where the tables keep room
    for a title beside it. */
-@media (min-width: 1180px) {
-  .overview,
-  .overview-issues {
-    gap: 40px;
-  }
-
-  .overview.list {
-    grid-template-columns: minmax(0, 1fr) 340px;
-  }
-
-  .overview.across .overview-issues {
-    grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
-    grid-template-areas: "needs funnel";
-    align-items: start;
-  }
-
-  .overview.across .overview-issues > :first-child {
-    grid-area: needs;
-  }
-
-  .overview.across .overview-issues > .funnel {
-    grid-area: funnel;
-  }
-
-  .overview.list .host-axis,
-  .overview.list .host-row {
-    grid-template-columns: minmax(0, 1fr) 96px 64px;
-  }
-
-  .overview.list .host-list {
-    grid-row: 1;
-    grid-column: 2;
-  }
-
-  .overview.list .overview-issues {
-    grid-row: 1;
-    grid-column: 1;
-  }
-}
-
-@media (min-width: 1440px) {
-  .overview.list {
-    grid-template-columns: minmax(0, 1fr) 420px;
-    gap: 56px;
-  }
-
-  .overview.list .host-axis,
-  .overview.list .host-row {
-    grid-template-columns: minmax(0, 1fr) 148px 78px;
-  }
-}
-
 .rows {
   margin: 0;
   padding: 0;
   list-style: none;
-}
-
-/* A need is one link: the host's tile, what is wrong and where, and how many
-   times since when. */
-.need {
-  display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 2px 14px;
-  padding: 14px 20px;
-  color: var(--ink);
-  transition: background 0.12s;
-}
-
-.rows li + li .need {
-  border-top: 1px solid var(--line);
-}
-
-.need:hover {
-  background: color-mix(in srgb, var(--sunk) 70%, transparent);
-  text-decoration: none;
-}
-
-.panel > .rows:last-child li:last-child .need {
-  border-radius: 0 0 var(--r-card) var(--r-card);
-}
-
-.need .tile {
-  position: relative;
-  margin-top: 1px;
-  background: var(--sunk);
-  border-color: var(--line);
-  color: var(--ink2);
-}
-
-/* The dot sits on the corner, ringed in the surface so that it reads on the
-   tile and on the hover. */
-.need .tile::after {
-  content: "";
-  position: absolute;
-  top: -3px;
-  right: -3px;
-  width: 9px;
-  height: 9px;
-  border: 2px solid var(--surface);
-  border-radius: 50%;
-  background: var(--amber-mark);
-  forced-color-adjust: none;
-}
-
-.need .tile.down::after {
-  background: var(--red);
-}
-
-.need .tile.off::after {
-  display: none;
-}
-
-.need .words {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-
-.need .t {
-  font-size: var(--t-14);
-  font-weight: 600;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-
-.need .t .fact {
-  max-width: 100%;
-  margin-left: var(--s2);
-  vertical-align: 1px;
-  white-space: normal;
-}
-
-.need .s {
-  color: var(--ink2);
-  font-size: var(--t-13);
-  overflow-wrap: anywhere;
-}
-
-.need .m {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 12px;
-  margin-top: 4px;
-  color: var(--ink2);
-  font-size: var(--t-13);
-}
-
-.need .where {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 12px;
-  min-width: 0;
-}
-
-.need .where span {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.need .c {
-  display: grid;
-  justify-items: end;
-  padding-top: 2px;
-  font-size: var(--t-13);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.need .seen:empty {
-  display: none;
-}
-
-.need .since {
-  color: var(--ink2);
-  font-size: var(--t-13);
-  font-weight: 400;
-}
-
-/* The card's last line: how many can wait, and for which digest. */
-.foot-link {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s3);
-  padding: var(--s3) 20px;
-  border-top: 1px solid var(--line);
-  border-radius: 0 0 var(--r-card) var(--r-card);
-  color: var(--ink2);
-  font-size: var(--t-13);
-  overflow-wrap: anywhere;
-}
-
-.foot-link:hover {
-  background: color-mix(in srgb, var(--sunk) 70%, transparent);
-  color: var(--ink);
-  text-decoration: none;
-}
-
-.foot-link b {
-  color: var(--ink);
-  font-weight: 600;
-}
-
-.foot-link svg {
-  flex: none;
-}
-
-@media (pointer: coarse) {
-  .foot-link {
-    min-height: 44px;
-  }
-}
-
-@media (max-width: 719px) {
-  .need {
-    grid-template-columns: 28px minmax(0, 1fr);
-    padding: var(--s3) var(--s4);
-  }
-
-  .need .c {
-    grid-column: 2;
-    grid-auto-flow: column;
-    justify-content: start;
-    gap: var(--s3);
-  }
 }
 
 /* A ruled row that is one link: state, what, where, seen, since. */
@@ -2415,104 +2068,6 @@ a.tr:hover {
   font-size: 13px;
 }
 
-/* The hosts: name and state, a day of hourly bars, and lines an hour. */
-.host-axis,
-.host-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 148px 78px;
-  align-items: center;
-  gap: var(--s4);
-  padding: var(--s2) var(--s4);
-  border-bottom: 1px solid var(--line);
-}
-
-.host-axis {
-  color: var(--ink2);
-  font-size: 13px;
-}
-
-.host-axis .ticks {
-  display: flex;
-  justify-content: space-between;
-}
-
-.host-row {
-  min-height: 48px;
-  color: var(--ink);
-}
-
-a.host-row:hover {
-  background: var(--sunk);
-  text-decoration: none;
-}
-
-.host-row .n {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-
-.host-row .name {
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
-.host-row .state {
-  font-size: 13px;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.host-row .rate span {
-  display: block;
-  color: var(--ink2);
-  font-size: 13px;
-}
-
-.spark {
-  display: flex;
-  align-items: flex-end;
-  gap: 2px;
-  height: 26px;
-}
-
-.spark i {
-  flex: 1;
-  min-height: 2px;
-  border-radius: 1px;
-  background: rgba(var(--cell), 0.58);
-}
-
-.spark i.none {
-  min-height: 0;
-  background: transparent;
-}
-
-.spark i.o {
-  background: var(--amber-wash);
-}
-
-.spark i.a {
-  background: var(--amber-mark);
-}
-
-.spark i.r {
-  background: var(--red);
-}
-
-.spark i.x {
-  border: 1px solid var(--line2);
-  background: transparent;
-}
-
-.spark i.m {
-  background: repeating-linear-gradient(
-    135deg,
-    rgba(var(--cell), 0.58) 0 1.5px,
-    transparent 1.5px 4px
-  );
-}
-
 .net {
   display: flex;
   flex-wrap: wrap;
@@ -2537,40 +2092,13 @@ a.host-row:hover {
 
 /* The Lanes / List control: two buttons in a sunk pill, the pressed one
    raised. It sits in the verdict's row. */
-.view-switch {
-  display: inline-flex;
-  gap: 2px;
-  padding: 3px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--sunk);
-}
-
-.view-switch button {
-  min-height: 28px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--ink2);
-  font-size: 14px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.view-switch button[aria-pressed="true"] {
-  background: var(--raised);
-  color: var(--ink);
-  box-shadow: var(--sh-1);
-}
-
 /* The verdict is the title, with the view's switch at the end of its row. */
 .verdict-head {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
-  gap: var(--s3) var(--s5);
+  gap: var(--s5);
 }
 
 .verdict-head .page-head {
@@ -2578,11 +2106,12 @@ a.host-row:hover {
 }
 
 .verdict-head .page-head h1 {
+  line-height: 1.05;
   letter-spacing: -0.035em;
   text-wrap: balance;
 }
 
-@media (min-width: 900px) {
+@media (min-width: 861px) {
   .verdict-head .page-head h1 {
     font-size: 44px;
     line-height: 1.05;
@@ -2594,8 +2123,8 @@ a.host-row:hover {
 .pulse {
   position: relative;
   display: inline-block;
-  width: 10px;
-  height: 10px;
+  width: 12px;
+  height: 12px;
   margin-right: 14px;
   border-radius: 50%;
   background: var(--amber-mark);
@@ -2616,6 +2145,741 @@ a.host-row:hover {
   100% {
     opacity: 0;
     transform: scale(2.6);
+  }
+}
+
+/* The overview: the verdict and its line, the period and the network, the
+   timeline of the last 24 hours, and under it the chosen bar beside the
+   day's figures. Its measures are the reference page's. */
+.verdict-head .ov-context {
+  margin-top: 10px;
+  color: var(--ink2);
+  font-size: 16px;
+}
+
+.ov-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.seg {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--sunk);
+}
+
+.seg button {
+  height: 28px;
+  font-family: var(--sans);
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--r-tag);
+  background: none;
+  color: var(--ink2);
+  font-size: var(--t-14);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.seg button[aria-pressed="true"] {
+  background: var(--raised);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--line2);
+}
+
+.seg button:disabled {
+  cursor: default;
+}
+
+.watch {
+  min-width: 0;
+  margin-top: 4px;
+  padding: 18px 0 10px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-window);
+  background: var(--surface);
+  --label: 268px;
+  --tail: 156px;
+}
+
+.watch-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 22px 14px;
+}
+
+.watch-head h2 {
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+
+.tl-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.tl-key span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.tl-key i {
+  width: 18px;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--c);
+}
+
+.tl-key i.rec {
+  background: repeating-linear-gradient(
+    90deg,
+    var(--type-info) 0 5px,
+    transparent 5px 9px
+  );
+}
+
+.tl-key i.pin {
+  width: 7px;
+  height: 7px;
+  border-radius: 0;
+  background: var(--ink);
+  transform: rotate(45deg);
+}
+
+.tl-key i.mnt {
+  height: 12px;
+  border-radius: 2px;
+  background: repeating-linear-gradient(
+    135deg,
+    rgba(var(--cell), 0.22) 0 2px,
+    transparent 2px 5px
+  );
+}
+
+.t-obs {
+  --c: var(--type-obs);
+}
+
+.t-error {
+  --c: var(--type-error);
+}
+
+.t-warning {
+  --c: var(--type-warning);
+}
+
+.t-info {
+  --c: var(--type-info);
+}
+
+.tl-note {
+  padding: 0 22px 12px;
+  color: var(--ink2);
+}
+
+.tl-plot,
+.tl-rows {
+  position: relative;
+}
+
+.tl-row {
+  display: grid;
+  grid-template-columns: var(--label) minmax(0, 1fr) var(--tail);
+  align-items: center;
+  min-height: 30px;
+}
+
+.tl-row > .tl-lab {
+  padding-left: 22px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tl-row > .tl-tail {
+  padding: 0 22px 0 14px;
+  color: var(--ink2);
+  font-size: 13px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.tl-track {
+  position: relative;
+  height: 30px;
+}
+
+.tl-vol .tl-track {
+  height: 58px;
+}
+
+.tl-vol .tl-lab,
+.tl-vol .tl-tail {
+  align-self: end;
+  padding-bottom: 2px;
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.tl-vol .tl-tail b {
+  display: block;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.tl-col {
+  position: absolute;
+  bottom: 10px;
+  border-radius: 2px 2px 0 0;
+  background: rgba(var(--cell), 0.2);
+}
+
+.tl-axis {
+  min-height: 28px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.tl-axis .tl-track {
+  height: 28px;
+}
+
+.tl-tick {
+  position: absolute;
+  top: 6px;
+  color: var(--ink2);
+  font-size: 13px;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.tl-now {
+  position: absolute;
+  top: 4px;
+  right: 0;
+  z-index: 2;
+  padding: 1px 7px;
+  border-radius: var(--r-tag);
+  background: var(--ink);
+  color: var(--page);
+  font-size: 13px;
+  font-weight: 600;
+  transform: translateX(50%);
+}
+
+.tl-grid {
+  position: absolute;
+  top: 0;
+  right: var(--tail);
+  bottom: 0;
+  left: var(--label);
+  pointer-events: none;
+}
+
+.tl-grid i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--line);
+}
+
+.tl-grid .tl-edge {
+  right: 0;
+  background: var(--line2);
+}
+
+.tl-grid .tl-cross {
+  z-index: 3;
+  background: var(--ink2);
+}
+
+.tl-net {
+  padding: 14px 22px 4px;
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.tl-host .tl-lab {
+  font-weight: 600;
+}
+
+.tl-host .tl-lab small {
+  margin-left: 8px;
+  color: var(--ink2);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.tl-host .tl-track::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 0;
+  left: 0;
+  height: 1px;
+  background: var(--line2);
+}
+
+.tl-host .tl-tail .state {
+  justify-content: flex-end;
+}
+
+.tl-svc .tl-lab {
+  padding-left: 40px;
+  color: var(--ink2);
+}
+
+.tl-svc.needs .tl-track {
+  background: color-mix(in srgb, var(--amber-mark) 8%, transparent);
+}
+
+.tl-more .tl-lab {
+  grid-column: 1 / -1;
+  padding-left: 40px;
+}
+
+.tl-more button {
+  padding: 0;
+  font-family: var(--sans);
+  line-height: 1.45;
+  border: 0;
+  background: none;
+  color: var(--ink2);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.tl-more button:hover {
+  color: var(--ink);
+}
+
+.tl-names {
+  grid-column: 1 / -1;
+  padding: 2px 22px 8px 40px;
+  color: var(--ink2);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.tl-bar {
+  position: absolute;
+  top: 9px;
+  min-width: 7px;
+  height: 12px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: var(--c);
+  transform-origin: left center;
+  cursor: pointer;
+}
+
+.tl-bar.rec {
+  border-radius: 0;
+  background: repeating-linear-gradient(
+    90deg,
+    var(--c) 0 6px,
+    transparent 6px 11px
+  );
+  opacity: 0.8;
+}
+
+.tl-bar.need {
+  background: var(--amber-mark);
+}
+
+/* A taller target than the bar it is drawn as. */
+.tl-bar::after {
+  content: "";
+  position: absolute;
+  inset: -9px -2px;
+}
+
+.tl-bar:hover,
+.tl-burst:hover {
+  filter: brightness(1.2);
+}
+
+.tl-bar[aria-pressed="true"],
+.tl-burst[aria-pressed="true"] {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+
+.tl-pin {
+  position: absolute;
+  top: 2px;
+  width: 7px;
+  height: 7px;
+  margin-left: -3.5px;
+  background: var(--ink);
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+
+.tl-mnt {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: repeating-linear-gradient(
+    135deg,
+    rgba(var(--cell), 0.13) 0 2px,
+    transparent 2px 6px
+  );
+  pointer-events: none;
+}
+
+.tl-burst {
+  position: absolute;
+  font-family: var(--sans);
+  top: 5px;
+  z-index: 1;
+  height: 20px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: var(--r-tag);
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line2);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.watch.drawing .tl-bar {
+  animation: draw 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+  animation-delay: calc(var(--i) * 45ms);
+}
+
+@keyframes draw {
+  from {
+    opacity: 0;
+    transform: scaleX(0);
+  }
+}
+
+.tl-readout {
+  position: fixed;
+  z-index: 5;
+  min-width: 190px;
+  padding: 10px 12px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-control);
+  background: var(--raised);
+  box-shadow: var(--sh-pop);
+  font-size: 13px;
+  pointer-events: none;
+}
+
+.tl-readout b {
+  display: block;
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+
+.tl-readout div {
+  display: flex;
+  justify-content: space-between;
+  gap: 18px;
+  color: var(--ink2);
+}
+
+.tl-readout p {
+  display: grid;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.ov-below {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 400px;
+  align-items: start;
+  gap: 24px;
+}
+
+.ov-panel {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  background: var(--surface);
+}
+
+.chosen {
+  padding: 22px 24px;
+}
+
+.chosen-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.chosen-type {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--c);
+  font-weight: 550;
+}
+
+.chosen-type::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--c);
+}
+
+/* Info's grey and maintenance are marks in a hue too faint for words. */
+.chosen-type.t-info,
+.chosen-type.t-mnt {
+  --c: var(--ink2);
+  color: var(--ink2);
+}
+
+.chosen-pill {
+  margin-left: auto;
+  padding: 2px 10px;
+  border: 1px solid var(--line2);
+  border-radius: 999px;
+  color: var(--ink2);
+}
+
+.chosen-pill.need {
+  border-color: var(--amber-edge);
+  background: var(--amber-wash);
+  color: var(--amber);
+  font-weight: 550;
+}
+
+.chosen h2 {
+  margin-top: 12px;
+  font-size: 20px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+
+.chosen-say {
+  max-width: 68ch;
+  margin-top: 10px;
+  font-size: 16px;
+  line-height: 1.55;
+}
+
+.chosen-trail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chosen-trail li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 12px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-control);
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.chosen-trail li b {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.chosen-trail li + li::before {
+  content: "";
+  align-self: center;
+  width: 10px;
+  height: 1px;
+  margin-right: 3px;
+  margin-left: -21px;
+  background: var(--line2);
+}
+
+.chosen-lines {
+  margin-top: 14px;
+  padding: 12px 14px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--sunk);
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.8;
+  white-space: nowrap;
+}
+
+.chosen-lines span {
+  margin-right: 14px;
+  color: var(--ink2);
+}
+
+.chosen-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.chosen-acts a.btn:hover {
+  text-decoration: none;
+}
+
+.chosen-empty {
+  color: var(--ink2);
+  font-size: 16px;
+}
+
+.chosen-empty b {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--ink);
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+.ov-day h2 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--line);
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.ov-day h2 small {
+  color: var(--ink2);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.ov-waits {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding: 13px 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.ov-figs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  padding: 14px 20px 16px;
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+.ov-figs b {
+  display: block;
+  color: var(--ink);
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+.ov-offnet {
+  padding: 0 20px 16px;
+  color: var(--ink2);
+  font-size: 13px;
+}
+
+/* The page's own gap is 16 px below 720, where the reference keeps its
+   28 px over the timeline and 24 px under it. */
+@media (max-width: 719px) {
+  .watch {
+    margin-top: 12px;
+  }
+
+  .ov-below {
+    margin-top: 8px;
+  }
+}
+
+@media (max-width: 1180px) {
+  .ov-below {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .watch {
+    --label: 190px;
+    --tail: 132px;
+  }
+}
+
+@media (max-width: 860px) {
+  .watch {
+    --label: 118px;
+    --tail: 0px;
+  }
+
+  .tl-row > .tl-tail {
+    display: none;
+  }
+
+  .tl-vol .tl-lab {
+    visibility: hidden;
+  }
+
+  .tl-now {
+    transform: none;
+  }
+
+  .tl-row > .tl-lab {
+    padding-left: 14px;
+  }
+
+  .tl-svc .tl-lab,
+  .tl-more .tl-lab {
+    padding-left: 24px;
+  }
+
+  .tl-host .tl-lab small {
+    display: none;
+  }
+
+  .watch-head {
+    padding: 0 14px 12px;
+  }
+
+  .tl-net {
+    padding-left: 14px;
+  }
+
+  .tl-key {
+    gap: 10px;
   }
 }
 
@@ -2679,47 +2943,6 @@ a.host-row:hover {
   color: var(--win-ink2);
 }
 
-.lanes {
-  position: relative;
-}
-
-/* A lane: the host, an hour a cell for the last three days, lines an hour
-   and the state in words. The oldest cells give way on narrower screens. */
-.lane {
-  display: grid;
-  grid-template-columns: 184px minmax(0, 1fr) 76px 148px;
-  align-items: center;
-  gap: 0 20px;
-  margin-inline: -10px;
-  padding: 7px 10px;
-  border-radius: 10px;
-  color: var(--ink);
-}
-
-a.lane:hover {
-  background: rgba(var(--cell), 0.035);
-  text-decoration: none;
-}
-
-.lane.lane-head {
-  padding-block: 0 4px;
-  color: var(--win-ink2);
-  font-size: 13px;
-}
-
-.lane.lane-head .ticks {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s2);
-  min-height: 22px;
-}
-
-.lane.lane-head .from-48,
-.lane.lane-head .from-24 {
-  display: none;
-}
-
 /* A dark tag at the end of the strip with the time of the last read. */
 .ticks .read-tag {
   padding: 1px 7px;
@@ -2727,13 +2950,6 @@ a.lane:hover {
   background: var(--ink);
   color: var(--win);
   font-weight: 600;
-}
-
-.lane .name {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
 }
 
 .tile {
@@ -2749,49 +2965,6 @@ a.lane:hover {
   font-size: 13px;
   font-weight: 650;
   letter-spacing: -0.01em;
-}
-
-.lane .who {
-  min-width: 0;
-}
-
-.lane .name b {
-  display: block;
-  overflow: hidden;
-  font-weight: 600;
-  line-height: 1.25;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.lane .who small {
-  display: block;
-  overflow: hidden;
-  color: var(--win-ink2);
-  font-size: 13px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.lane .rate {
-  font-size: 14px;
-  font-weight: 500;
-  text-align: right;
-}
-
-.lane .say {
-  min-width: 0;
-  font-size: 13px;
-}
-
-.lane .say .state {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.lane .cells-gap {
-  display: block;
-  height: 22px;
 }
 
 .cells {
@@ -2867,118 +3040,6 @@ a.lane:hover {
   );
 }
 
-/* Written over the dotted hours: the first hour the host was watched. Its
-   width is those hours of the cells shown, set below for each width. */
-.cells .since {
-  position: absolute;
-  top: 50%;
-  left: 0;
-  width: max(0px, calc(100% * var(--n, 0) / 72));
-  padding-left: 6px;
-  overflow: hidden;
-  color: var(--win-ink2);
-  font-size: 13px;
-  pointer-events: none;
-  text-overflow: clip;
-  transform: translateY(-50%);
-  white-space: nowrap;
-}
-
-/* The crosshair is one column over an hour across every lane, and the readout
-   gives that hour's figures. Both follow the pointer and nothing else, so they
-   move without a transition and are left out where there is no hover. */
-.cross-layer {
-  position: absolute;
-  z-index: 3;
-  inset: 0;
-  pointer-events: none;
-}
-
-.cross {
-  position: absolute;
-  box-sizing: border-box;
-  border: 1px solid rgba(var(--cell), 0.35);
-  border-radius: 3px;
-  background: rgba(var(--cell), 0.06);
-  pointer-events: none;
-}
-
-.readout {
-  position: absolute;
-  z-index: 1;
-  /* Never wider than the lanes, whatever a host is called. */
-  min-width: min(190px, 100%);
-  max-width: 100%;
-  padding: 10px 12px;
-  border: 1px solid var(--line2);
-  border-radius: var(--r-control);
-  background: var(--raised);
-  box-shadow: var(--sh-pop);
-  color: var(--ink);
-  font-size: 13px;
-  pointer-events: none;
-  white-space: nowrap;
-}
-
-.readout b {
-  display: block;
-  overflow: hidden;
-  font-weight: 600;
-  text-overflow: ellipsis;
-}
-
-.readout .when {
-  color: var(--ink2);
-}
-
-.readout .figs {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 16px;
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px solid var(--line);
-}
-
-.readout .state {
-  color: var(--ink2);
-}
-
-.readout .state.warm {
-  color: var(--amber);
-  font-weight: 600;
-}
-
-.readout .state.red {
-  color: var(--red);
-  font-weight: 600;
-}
-
-/* The lanes sweep in once in a visit, each cell a little after the one before
-   it, and the newest hour is marked with each read after that. */
-.lanes:not(.settled) .cells i {
-  animation: sweep 0.6s ease-out both;
-  animation-delay: calc(var(--c, 0) * 7ms);
-}
-
-.lanes .cells i.fresh {
-  animation: fresh 1.6s ease-out;
-}
-
-@keyframes sweep {
-  from {
-    opacity: 0.06;
-  }
-}
-
-@keyframes fresh {
-  0%,
-  25% {
-    box-shadow: inset 0 0 0 2px var(--ink);
-  }
-}
-
 .lane-key {
   display: flex;
   flex-wrap: wrap;
@@ -3009,25 +3070,8 @@ a.lane:hover {
 }
 
 @media (max-width: 1179px) {
-  .lane {
-    grid-template-columns: 148px minmax(0, 1fr) 64px 132px;
-    gap: 0 16px;
-  }
-
   .cells i:nth-last-child(n + 49) {
     display: none;
-  }
-
-  .cells .since {
-    width: max(0px, calc(100% * (var(--n, 0) - 24) / 48));
-  }
-
-  .lane.lane-head .from-72 {
-    display: none;
-  }
-
-  .lane.lane-head .from-48 {
-    display: inline;
   }
 
   .lane-key {
@@ -3084,20 +3128,6 @@ a.lane:hover {
 }
 
 @media (max-width: 719px) {
-  .funnel .stages {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: var(--s4) var(--s2);
-  }
-
-  /* Small enough on the narrowest phone for eight figures to stay whole. */
-  .funnel .v {
-    font-size: clamp(16px, 5.2vw, 22px);
-  }
-
-  .funnel svg {
-    display: none;
-  }
-
   .tr {
     grid-template-columns: minmax(0, 1fr) auto;
     row-gap: 2px;
@@ -3174,71 +3204,12 @@ a.lane:hover {
     white-space: normal;
   }
 
-  .host-axis,
-  .host-row {
-    grid-template-columns: minmax(0, 1fr) 96px;
-  }
-
-  .host-axis .num,
-  .host-row .rate {
-    display: none;
-  }
-
-  .lane {
-    /* On a phone, the host and its state, then a day of cells under them. */
-    grid-template-areas:
-      "name say"
-      "cells cells";
-    grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
-    row-gap: 6px;
-    min-height: 44px;
-    padding: var(--s2) 10px;
-  }
-
   .window {
     padding: 16px 16px 14px;
   }
 
-  .cells .since {
-    width: max(0px, calc(100% * (var(--n, 0) - 48) / 24));
-  }
-
-  .lane .name {
-    grid-area: name;
-  }
-
-  .lane .say {
-    grid-area: say;
-  }
-
-  .lane .cells,
-  .lane .cells-gap,
-  .lane.lane-head .ticks {
-    grid-area: cells;
-  }
-
-  .lane .rate,
-  .lane.lane-head > span:first-child,
-  .lane.lane-head .say {
-    display: none;
-  }
-
-  .lane.lane-head {
-    grid-template-areas: "cells";
-    grid-template-columns: minmax(0, 1fr);
-    min-height: 0;
-  }
-
   .cells i:nth-last-child(n + 25) {
     display: none;
-  }
-
-  .lane.lane-head .from-48 {
-    display: none;
-  }
-
-  .lane.lane-head .from-24 {
-    display: inline;
   }
 }
 
@@ -5992,7 +5963,12 @@ a.btn.quiet:hover {
      the rules for the cells and marks still keep theirs. */
   .window,
   .window .tile,
-  .pulse {
+  .pulse,
+  .tl-key i,
+  .tl-bar,
+  .tl-pin,
+  .tl-mnt,
+  .tl-col {
     forced-color-adjust: none;
   }
 
@@ -6015,36 +5991,6 @@ a.btn.quiet:hover {
     stroke: GrayText;
   }
 
-  /* The window keeps its own ground, but the readout is read on the system's. */
-  .readout {
-    forced-color-adjust: auto;
-  }
-
-  /* The bars' fill is what tells how much of the day is left; the faint one
-     before the line keeps its own ink, and the track a rule round it. */
-  .funnel .track,
-  .funnel .track i {
-    forced-color-adjust: none;
-  }
-
-  .funnel .track {
-    background: Canvas;
-    outline: 1px solid GrayText;
-  }
-
-  .funnel .track i {
-    background: GrayText;
-  }
-
-  .funnel .stage.out .track i {
-    background: CanvasText;
-  }
-
-  .cross {
-    outline: 2px solid Highlight;
-    background: transparent;
-  }
-
   .next-read .run {
     stroke: CanvasText;
   }
@@ -6053,7 +5999,6 @@ a.btn.quiet:hover {
      colours too, each with a rule round its track so that an empty one shows. */
   .cells i,
   .lane-key i,
-  .spark i,
   .meter .track,
   .meter .fill,
   .progress span {
@@ -6072,7 +6017,7 @@ a.btn.quiet:hover {
     color: HighlightText;
   }
 
-  .view-switch button[aria-pressed="true"],
+  .seg button[aria-pressed="true"],
   .btn[aria-pressed="true"] {
     forced-color-adjust: none;
     background: Highlight;
@@ -6301,7 +6246,7 @@ td.act {
     min-height: 44px;
   }
 
-  .view-switch button {
+  .seg button {
     min-height: 44px;
   }
 
@@ -6375,13 +6320,6 @@ td.act {
     display: inline-flex;
     align-items: center;
     min-height: 44px;
-  }
-}
-
-@media (hover: none) {
-  .cross,
-  .readout {
-    display: none;
   }
 }
 

@@ -234,6 +234,21 @@ export const DELETED_CLASSES = [
   "sheet-head",
   "read-label",
   "settings-link",
+  // The overview before its timeline: the Lanes and List switch, the lanes,
+  // the list of hosts, the needs table and the funnel.
+  "view-switch",
+  "lanes",
+  "lane-head",
+  "cross-layer",
+  "host-row",
+  "host-axis",
+  "host-list",
+  "spark",
+  "overview-issues",
+  "foot-link",
+  "funnel",
+  "stages",
+  "boundary",
 ];
 
 export function deletedClassesIn(root: ParentNode = document): string[] {
