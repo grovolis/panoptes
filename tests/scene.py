@@ -126,7 +126,7 @@ async def build_scene(engine: AsyncEngine, box: SecretBox, now_ms: int) -> Scene
     await _maintenance(seed, scene)
     await _history(seed, scene)
     await _suggestions(seed, scene)
-    await _stories(seed)
+    await _stories(seed, scene)
     return scene
 
 
@@ -1907,9 +1907,46 @@ async def _upgrade_suggestions(seed: Seed, scene: Scene) -> None:
 # --- stories -----------------------------------------------------------------------------------
 
 
-async def _stories(seed: Seed) -> None:
-    """The stories as the hub's rule tells them from what is stored, with no words supplied: every
-    issue judged at its onset, earliest first, as the passes that recorded them would have."""
+# The words a model gave each story, by the name of its first member, as the reference has them.
+_STORY_WORDS = {
+    "disk": (
+        "Tonight's backup is filling the disk on db-1",
+        "The backup is writing a second full copy, which is what is filling the disk.",
+        "22:40",
+    ),
+    "refused": (
+        "Three services lost the database for two minutes",
+        "Postgres was restarting; they recovered by themselves when it came back.",
+        "Tue 02:15",
+    ),
+}
+
+
+async def _stories(seed: Seed, scene: Scene) -> None:
+    """The stories as the hub's rule tells them from what is stored, every issue judged at its
+    onset, earliest first, as the passes that recorded them would have; then the words a model
+    gave each."""
+    m = schema.story_members.c
     async with seed.engine.begin() as conn:
         ids = list(await conn.scalars(sa.select(schema.issues.c.id)))
         await judge_began(conn, ids, now_ms=seed.now_ms)
+        for first, (title, cause, at) in _STORY_WORDS.items():
+            story_id = await conn.scalar(
+                sa.select(m.story_id).where(m.issue_id == scene.issues[first])
+            )
+            members = await conn.scalar(
+                sa.select(sa.func.count())
+                .select_from(schema.story_members)
+                .where(m.story_id == story_id)
+            )
+            await conn.execute(
+                sa.update(schema.stories)
+                .where(schema.stories.c.id == story_id)
+                .values(
+                    title=title,
+                    cause=cause,
+                    related=True,
+                    written_ms=_at(seed.now_ms, at),
+                    written_members=members,
+                )
+            )

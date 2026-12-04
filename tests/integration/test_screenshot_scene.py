@@ -193,7 +193,9 @@ async def test_the_rule_alone_tells_the_two_stories_of_the_reference(
         ("stopped", [("refused", "together"), ("paused", "together"), ("missed", "together")]),
     ]
     tonight, tuesday = stories
-    assert tonight["title"] == "3 issues began together on db-1"
+    assert tonight["title"] == "Tonight's backup is filling the disk on db-1"
+    assert tonight["hub_title"] == "3 issues began together on db-1"
+    assert tonight["cause"].startswith("The backup is writing a second full copy")
     assert tonight["rule"] == {
         "together": 2,
         "within_ms": 0,
@@ -208,7 +210,8 @@ async def test_the_rule_alone_tells_the_two_stories_of_the_reference(
             }
         ],
     }
-    assert tuesday["title"] == "3 issues began together on web-1"
+    assert tuesday["title"] == "Three services lost the database for two minutes"
+    assert tuesday["hub_title"] == "3 issues began together on web-1"
     assert (tuesday["rule"]["together"], tuesday["rule"]["named"]) == (3, "db-1")
     disk = (await client.get(f"/api/issues/{scene.issues['disk']}")).json()
     assert disk["story"] == {"id": tonight["id"], "shown": 3, "title": tonight["title"]}

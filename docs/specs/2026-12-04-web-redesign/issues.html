@@ -442,14 +442,14 @@ const WAITING = [
 
 // A unit is what one row tells: a story of issues that began together, or one issue.
 const UNITS = [
-  { id: "u-disk", group: "need", members: ["disk", "backup", "lag"], title: "3 issues began together on db-1",
-    why: "These two began in the same minute today at 19:10, on db-1. Replication lag over 30 seconds began 55 minutes later, while both were still going." },
+  { id: "u-disk", group: "need", members: ["disk", "backup", "lag"], title: "Tonight's backup is filling the disk on db-1",
+    why: "These two began in the same minute today at 19:10, on db-1. Replication lag over 30 seconds began 55 minutes later, while both were still going. The backup is writing a second full copy, which is what is filling the disk." },
   { id: "u-billing", group: "now", members: ["billing"] },
   { id: "u-bt", group: "now", members: ["bt"] },
   { id: "u-slow", group: "wait", members: ["slow"] },
   { id: "u-export", group: "wait", members: ["export"] },
-  { id: "u-db", group: "stopped", members: ["refused", "paused", "missed"], title: "3 issues began together on web-1",
-    why: "These three began within 1 minute of each other on Tuesday at 02:10, on web-1, and each names db-1." },
+  { id: "u-db", group: "stopped", members: ["refused", "paused", "missed"], title: "Three services lost the database for two minutes",
+    why: "These three began within 1 minute of each other on Tuesday at 02:10, on web-1, and each names db-1. Postgres was restarting; they recovered by themselves when it came back." },
   { id: "u-renew", group: "stopped", members: ["renew"] },
   { id: "u-cache", group: "stopped", members: ["cache"] },
   { id: "u-logins", group: "stopped", members: ["logins"] },
